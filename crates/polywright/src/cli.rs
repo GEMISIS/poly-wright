@@ -37,7 +37,7 @@ switches to reading its own key.";
 
 /// PolyWright's command line.
 #[derive(Debug, Clone, PartialEq, Eq, Parser)]
-#[command(name = "polywright", version, about, long_about = None, after_help = AFTER_HELP)]
+#[command(name = "polywright", bin_name = "polywright", version, about, long_about = None, after_help = AFTER_HELP)]
 pub struct Cli {
     /// Log filter, such as "debug" or "polywright_ui=trace"; overrides
     /// POLYWRIGHT_LOG
