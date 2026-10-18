@@ -1,0 +1,161 @@
+//! How `polywright chat` words questions, tasks and decisions. Pure
+//! functions over the core types, with no state.
+
+use polywright_core::TaskStatus;
+use polywright_core::conversation::Question;
+use polywright_core::decision::{DecidedBy, DecisionRecord, DecisionStatus, Door};
+use polywright_core::task::{ChangedFile, FileChange, TaskDisposition, TaskRecord};
+
+/// How many characters of an id [`short_id`] keeps: the random end of a
+/// time-ordered id, which tells apart ids made in the same second.
+pub const SHORT_ID: usize = 6;
+
+/// `id` shortened for display, such as `#3fa9c1`. `/apply` and `/discard`
+/// accept it.
+pub fn short_id(id: &str) -> String {
+    let start = id.len().saturating_sub(SHORT_ID);
+    format!("#{}", id.get(start..).unwrap_or(id))
+}
+
+/// A question with its options numbered from 1 and how to answer it.
+pub fn question(question: &Question) -> String {
+    let door = match question.door {
+        Door::OneWay => " (a one-way door: hard to undo)",
+        Door::TwoWay => "",
+    };
+    let mut text = format!("agent asks{door}: {}\n", question.prompt);
+    for (index, option) in question.options.iter().enumerate() {
+        let recommended = if question.recommended == Some(index) {
+            " (recommended)"
+        } else {
+            ""
+        };
+        let description = if option.description.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", option.description)
+        };
+        text.push_str(&format!(
+            "  {}. {}{recommended}{description}\n",
+            index + 1,
+            option.label
+        ));
+    }
+    let how = match (question.options.is_empty(), question.allow_free_text) {
+        (false, true) => "Answer with /answer N, or in your own words.",
+        (false, false) => "Answer with /answer N.",
+        (true, _) => "Answer in your own words.",
+    };
+    text.push_str(&format!("  {how}\n"));
+    text
+}
+
+/// Where a task stands, in a few words.
+pub fn status(status: &TaskStatus) -> String {
+    match status {
+        TaskStatus::Queued => "queued".to_string(),
+        TaskStatus::Starting => "starting".to_string(),
+        TaskStatus::Running { stage: Some(stage) } => format!("running ({stage})"),
+        TaskStatus::Running { stage: None } => "running".to_string(),
+        TaskStatus::NeedsAttention { reason } => format!("needs attention: {reason}"),
+        TaskStatus::Succeeded => "succeeded".to_string(),
+        TaskStatus::Failed { message } => format!("failed: {message}"),
+        TaskStatus::Cancelled => "cancelled".to_string(),
+    }
+}
+
+/// A task's status line, with the files it changed once it has a result.
+pub fn task(record: &TaskRecord) -> String {
+    let state = match record.disposition {
+        TaskDisposition::Pending => status(&record.status),
+        TaskDisposition::Applied => format!("{}, applied", status(&record.status)),
+        TaskDisposition::Discarded => format!("{}, discarded", status(&record.status)),
+    };
+    let mut text = format!(
+        "task {} ({}: {}): {state}\n",
+        short_id(&record.id.0),
+        record.specialist,
+        record.title
+    );
+    let changed = record
+        .result
+        .as_ref()
+        .map_or(&[][..], |result| &result.changed_files[..]);
+    if !changed.is_empty() {
+        text.push_str(&format!("  changed: {}\n", changed_files(changed)));
+    }
+    text
+}
+
+/// Changed files as `M app.js, A todo.test.js`.
+pub fn changed_files(files: &[ChangedFile]) -> String {
+    let marked: Vec<String> = files
+        .iter()
+        .map(|file| {
+            let mark = match file.change {
+                FileChange::Added => 'A',
+                FileChange::Modified => 'M',
+                FileChange::Deleted => 'D',
+                FileChange::Other => 'R',
+            };
+            format!("{mark} {}", file.path)
+        })
+        .collect();
+    marked.join(", ")
+}
+
+/// A task list for `/tasks`.
+pub fn tasks(records: &[&TaskRecord]) -> String {
+    if records.is_empty() {
+        return "No tasks yet.\n".to_string();
+    }
+    let mut text = "Tasks:\n".to_string();
+    for record in records {
+        text.push_str(&task(record));
+    }
+    text
+}
+
+/// The decision ledger for `/decisions`.
+pub fn decisions(records: &[DecisionRecord]) -> String {
+    if records.is_empty() {
+        return "No decisions yet.\n".to_string();
+    }
+    let mut text = "Decisions:\n".to_string();
+    for record in records {
+        text.push_str(&decision(record));
+    }
+    text
+}
+
+/// One ledger entry: what was decided, what kind of door it is, who decided,
+/// and how to undo it.
+pub fn decision(record: &DecisionRecord) -> String {
+    let door = match record.door {
+        Door::OneWay => "one-way",
+        Door::TwoWay => "two-way",
+    };
+    let by = match record.decided_by {
+        DecidedBy::User => "you",
+        DecidedBy::Agent => "the Project Agent",
+    };
+    let state = match record.status {
+        DecisionStatus::Pending => "pending",
+        DecisionStatus::Accepted => "accepted",
+        DecisionStatus::Rejected => "rejected",
+        DecisionStatus::Superseded => "superseded",
+    };
+    let category = format!("{:?}", record.category).to_lowercase();
+    let mut text = format!(
+        "  {}: {}\n    {door} door, {category}, decided by {by}, {state}\n",
+        record.summary, record.choice
+    );
+    if let Some(revert) = &record.revert {
+        text.push_str(&format!("    to undo: {revert}\n"));
+    }
+    text
+}
+
+#[cfg(test)]
+#[path = "render_tests.rs"]
+mod tests;

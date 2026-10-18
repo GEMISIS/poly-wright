@@ -3654,6 +3654,7 @@ dependencies = [
  "anyhow",
  "clap",
  "eframe",
+ "polywright-a2ui",
  "polywright-agents",
  "polywright-audio",
  "polywright-backend",

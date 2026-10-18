@@ -2,17 +2,29 @@
 //! `main.rs` wires together, kept here so it can be tested.
 //!
 //! [`run_from`] is the whole program: it parses the arguments, configures
-//! logging, and either prints a project summary or opens the window. Every
-//! piece of real I/O it needs comes in through [`Host`], so tests drive it with
-//! in-memory writers, a fake environment and a recording GUI launcher, and the
-//! binary passes the real ones.
+//! logging, and either opens the window, prints a project summary or a setup
+//! report, stores an API key, or holds a conversation in the terminal. Every
+//! piece of real I/O it needs comes in through [`Host`], so tests drive it
+//! with in-memory streams, a fake environment, a recording GUI launcher and
+//! a scripted service, and the binary passes the real ones. [`parts`]
+//! assembles the real service from the constructors `main.rs` passes in.
 
 pub mod audio_out;
+pub mod chat;
 pub mod cli;
 pub mod env;
+pub mod headless;
 pub mod info;
+pub mod key;
 pub mod logging;
+pub mod parts;
 mod run;
+pub mod setup;
+
+#[cfg(test)]
+#[path = "fakes_tests.rs"]
+mod fakes;
 
 pub use env::{Env, SystemEnv};
-pub use run::{EXIT_FAILURE, EXIT_OK, EXIT_USAGE, Host, run_from};
+pub use headless::{Doorbell, POLL_INTERVAL, ServiceRequest};
+pub use run::{EXIT_FAILURE, EXIT_OK, EXIT_USAGE, Host, UsageError, run_from};

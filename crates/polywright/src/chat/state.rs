@@ -1,0 +1,611 @@
+//! What `polywright chat` knows about the conversation, and what it prints.
+//!
+//! [`ChatState::apply`] folds each service event into the state and returns
+//! the text to print for it; [`ChatState::plan`] turns a typed line into the
+//! command to send and what to wait for. Neither does any I/O, so the whole
+//! conversation logic is tested without a terminal or a service.
+//!
+//! # Waiting
+//!
+//! After a command, the session pumps events until [`ChatState::done`]:
+//!
+//! - A request (`/tasks`, `/apply`, ...) waits for its one reply.
+//! - A message or an answer waits until the Project Agent has *settled*:
+//!   its turn has finished and no task started in this session is still
+//!   queued or running. A specialist's progress therefore streams by until
+//!   the agent has its results and has said what they mean.
+//! - Whatever the wait, it ends as soon as the user is needed: an open
+//!   question, or a task asking for approval.
+//!
+//! Any notice ends a wait too, since it is how the service refuses a command.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use polywright_core::conversation::{Answer, Message, MessageContent, Question, Role};
+use polywright_core::decision::{DecisionRecord, Door};
+use polywright_core::setup::SetupReport;
+use polywright_core::task::{TaskDisposition, TaskRecord};
+use polywright_core::worker::NoticeLevel;
+use polywright_core::{Command, ConversationId, Event, QuestionId, TaskId, TaskStatus};
+
+use super::render;
+use crate::headless::notice_prefix;
+use crate::setup;
+
+/// How many messages of an earlier conversation are shown when it opens.
+pub const HISTORY_SHOWN: usize = 20;
+
+/// What the session prints once the conversation is open.
+pub const READY: &str = "Type a message and press Enter, or /help for the commands.\n";
+
+/// `/help`.
+pub const HELP: &str = "\
+Type a message and press Enter. While a question is waiting, a plain message
+answers it in your own words.
+  /answer N|TEXT   answer the waiting question with option N, or in words
+  /approve [NOTE]  let a task do what it asked to
+  /deny [NOTE]     refuse what a task asked to do
+  /apply [TASK]    merge a finished task's changes into your branch
+  /discard [TASK]  throw a finished task's changes away
+  /tasks           list the tasks
+  /decisions       list the decision ledger
+  /keep            keep this project's state in .polywright/
+  /stop            stop the Project Agent's turn
+  /quit            leave (tasks keep running in Leviath)
+A blank line shows anything that arrived while you were typing.
+";
+
+const NO_CONVERSATION: &str = "No conversation is open yet.\n";
+const NO_QUESTION: &str = "No question is waiting for an answer.\n";
+const ANSWER_HOW: &str = "Answer with /answer N, or /answer followed by your own words.\n";
+const NEEDS_OPTION: &str = "This question needs one of its numbered options: /answer N.\n";
+const NO_TASK_INPUT: &str = "No task is waiting for /approve or /deny.\n";
+const NO_FINISHED_TASK: &str = "No finished task is waiting for /apply or /discard. \
+     /tasks loads the list.\n";
+const STATE_READY: &str = "PolyWright now keeps this project's state in .polywright/ \
+     (conversations and task records are git-ignored).\n";
+const KEEP_HINT: &str = "  Type /keep to keep this project's state in .polywright/; \
+     specialist tasks need it.\n";
+const APPLY_HINT: &str =
+    "  /apply merges its changes into your branch; /discard throws them away.\n";
+
+/// A reply the session is waiting for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reply {
+    /// [`Event::Setup`].
+    Setup,
+    /// [`Event::ConversationOpened`].
+    Conversation,
+    /// [`Event::Tasks`].
+    Tasks,
+    /// [`Event::Decisions`].
+    Decisions,
+    /// [`Event::ProjectStateReady`].
+    StateReady,
+    /// [`Event::TaskUpdated`] for this task.
+    Task(TaskId),
+}
+
+/// What to wait for after sending a command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Wait {
+    /// One reply.
+    Reply(Reply),
+    /// A turn of the Project Agent, then for it to settle.
+    Turn,
+    /// For the Project Agent to settle.
+    Settle,
+    /// The task's next update, then for the Project Agent to settle.
+    Task(TaskId),
+}
+
+/// A command to send, and what to wait for after it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    /// The command.
+    pub command: Command,
+    /// What to wait for.
+    pub wait: Wait,
+}
+
+/// What a typed line comes to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Plan {
+    /// Leave the session.
+    Quit,
+    /// Print this, and send nothing.
+    Say(String),
+    /// Send this.
+    Send(Request),
+}
+
+impl Plan {
+    fn send(command: Command, wait: Wait) -> Self {
+        Self::Send(Request { command, wait })
+    }
+}
+
+/// A task's request for input, waiting for `/approve` or `/deny`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingInput {
+    /// The task.
+    pub task: TaskId,
+    /// The backend's id for the request.
+    pub interaction: String,
+}
+
+/// Everything the session knows.
+#[derive(Debug, Default)]
+pub struct ChatState {
+    /// The open conversation.
+    pub conversation: Option<ConversationId>,
+    /// Whether it is the Project Creator's interview.
+    pub creator: bool,
+    setup: Option<SetupReport>,
+    /// Unanswered questions, oldest first.
+    questions: Vec<Question>,
+    /// Every question seen, to name the option an answer chose.
+    asked: BTreeMap<QuestionId, Question>,
+    /// Tasks asking for input, oldest first.
+    inputs: Vec<PendingInput>,
+    tasks: BTreeMap<TaskId, TaskRecord>,
+    /// Tasks that reported in this session: only these hold a wait open.
+    live: BTreeSet<TaskId>,
+    turn_running: bool,
+    awaiting_turn: bool,
+    awaiting: Option<Reply>,
+    settling: bool,
+    /// Reply text is being streamed on the current line.
+    in_reply: bool,
+    /// Reply text was streamed since the agent's last full message, which
+    /// therefore repeats it.
+    streamed: bool,
+    /// The last thing printed did not end its line.
+    line_open: bool,
+}
+
+impl ChatState {
+    /// Prepare to wait as `wait` says, after sending its command.
+    pub fn expect(&mut self, wait: Wait) {
+        self.awaiting = None;
+        self.settling = true;
+        match wait {
+            Wait::Reply(reply) => {
+                self.awaiting = Some(reply);
+                self.settling = false;
+            }
+            Wait::Turn => self.awaiting_turn = true,
+            Wait::Settle => {}
+            Wait::Task(task) => self.awaiting = Some(Reply::Task(task)),
+        }
+    }
+
+    /// Whether the wait [`ChatState::expect`] began is over.
+    pub fn done(&self) -> bool {
+        self.awaiting.is_none() && (!self.settling || self.settled())
+    }
+
+    /// Whether the Project Agent has nothing in hand, or needs the user.
+    fn settled(&self) -> bool {
+        self.needs_user() || !(self.turn_running || self.awaiting_turn || self.tasks_active())
+    }
+
+    fn needs_user(&self) -> bool {
+        !self.questions.is_empty() || !self.inputs.is_empty()
+    }
+
+    fn tasks_active(&self) -> bool {
+        self.tasks.values().any(|task| {
+            self.live.contains(&task.id)
+                && matches!(
+                    task.status,
+                    TaskStatus::Queued | TaskStatus::Starting | TaskStatus::Running { .. }
+                )
+        })
+    }
+
+    /// Fold `event` into the state and return what to print for it.
+    pub fn apply(&mut self, event: Event) -> String {
+        match event {
+            Event::Setup(report) => self.setup(report),
+            Event::ProjectStateReady => {
+                self.take_reply(&Reply::StateReady);
+                self.block(STATE_READY.to_string())
+            }
+            Event::ConversationOpened {
+                conversation,
+                messages,
+                creator,
+            } => self.opened(conversation, messages, creator),
+            Event::MessageAdded { message, .. } => self.message(message, true),
+            Event::TurnStarted { .. } => {
+                self.turn_running = true;
+                self.awaiting_turn = false;
+                self.streamed = false;
+                String::new()
+            }
+            Event::ReplyDelta { text, .. } => self.delta(&text),
+            Event::TurnFinished { .. } => {
+                self.turn_running = false;
+                self.end_line()
+            }
+            Event::TaskUpdated(record) => self.task_updated(record),
+            Event::Tasks(records) => self.tasks_listed(records),
+            Event::TaskNeedsInput {
+                task,
+                interaction,
+                prompt,
+                door,
+            } => self.needs_input(task, interaction, &prompt, door),
+            Event::Decisions(records) => self.decisions_listed(&records),
+            Event::Notice { level, text } => self.notice(level, &text),
+            Event::ActivityUpdated { .. }
+            | Event::ThinkingDelta { .. }
+            | Event::Diff { .. }
+            | Event::DecisionRecorded(_)
+            | Event::Workspace(_)
+            | Event::ActivityStarted { .. }
+            | Event::ActivityFinished { .. }
+            | Event::SummaryLoaded(_) => String::new(),
+        }
+    }
+
+    /// Clear the reply being waited for if it is `reply`; say whether it was.
+    fn take_reply(&mut self, reply: &Reply) -> bool {
+        let matched = self.awaiting.as_ref() == Some(reply);
+        if matched {
+            self.awaiting = None;
+        }
+        matched
+    }
+
+    /// `text` on lines of its own, ending any streamed line first.
+    fn block(&mut self, text: String) -> String {
+        let mut out = self.end_line();
+        out.push_str(&text);
+        out
+    }
+
+    /// A newline if the last thing printed did not end its line.
+    fn end_line(&mut self) -> String {
+        let out = if self.line_open { "\n" } else { "" };
+        self.line_open = false;
+        self.in_reply = false;
+        out.to_string()
+    }
+
+    fn setup(&mut self, report: SetupReport) -> String {
+        let wanted = self.take_reply(&Reply::Setup);
+        let changed = self.setup.as_ref() != Some(&report);
+        let text = if wanted || changed {
+            let keep = if report.project_state { "" } else { KEEP_HINT };
+            self.block(format!("Setup:\n{}{keep}", setup::lines(&report)))
+        } else {
+            String::new()
+        };
+        self.setup = Some(report);
+        text
+    }
+
+    fn opened(
+        &mut self,
+        conversation: ConversationId,
+        messages: Vec<Message>,
+        creator: bool,
+    ) -> String {
+        self.conversation = Some(conversation);
+        self.creator = creator;
+        self.questions.clear();
+        let title = if creator {
+            "The Project Creator's interview"
+        } else {
+            "Conversation with the Project Agent"
+        };
+        let mut text = self.block(format!("{title}\n"));
+        let hidden = messages.len().saturating_sub(HISTORY_SHOWN);
+        if hidden > 0 {
+            text.push_str(&format!("  ({hidden} earlier messages not shown)\n"));
+        }
+        for (index, message) in messages.into_iter().enumerate() {
+            let line = self.message(message, false);
+            if index >= hidden {
+                text.push_str(&line);
+            }
+        }
+        // Replaying history waits for nothing.
+        self.awaiting_turn = false;
+        self.streamed = false;
+        self.take_reply(&Reply::Conversation);
+        text.push_str(READY);
+        text
+    }
+
+    /// What to print for `message`; `live` is false while replaying history,
+    /// when the user's own messages are shown too.
+    fn message(&mut self, message: Message, live: bool) -> String {
+        match message.content {
+            MessageContent::Text { text } => match message.role {
+                Role::User if live => String::new(),
+                Role::User => self.block(format!("you: {text}\n")),
+                Role::Agent if self.streamed => {
+                    self.streamed = false;
+                    self.end_line()
+                }
+                Role::Agent => self.block(format!("agent: {text}\n")),
+                Role::System => self.block(format!("polywright: {text}\n")),
+            },
+            MessageContent::Question(question) => {
+                let text = render::question(&question);
+                self.asked.insert(question.id.clone(), question.clone());
+                self.questions.push(question);
+                self.block(text)
+            }
+            MessageContent::Answer { question, answer } => {
+                self.questions.retain(|open| open.id != question);
+                let chosen = self.answer_label(&question, &answer);
+                self.block(format!("you answered: {chosen}\n"))
+            }
+            MessageContent::Assumption { text, .. } => self.block(format!("assumed: {text}\n")),
+            MessageContent::TaskStarted {
+                task,
+                specialist,
+                title,
+            } => self.block(format!(
+                "task {} started: {specialist}: {title}\n",
+                render::short_id(&task.0)
+            )),
+            MessageContent::TaskFinished {
+                task,
+                status,
+                summary,
+            } => {
+                // The Project Agent carries on with the task's results.
+                self.awaiting_turn = true;
+                self.block(format!(
+                    "task {} finished, {}: {summary}\n",
+                    render::short_id(&task.0),
+                    render::status(&status)
+                ))
+            }
+            MessageContent::Notice { text } => {
+                self.end_waits();
+                self.block(format!("notice: {text}\n"))
+            }
+        }
+    }
+
+    fn answer_label(&self, question: &QuestionId, answer: &Answer) -> String {
+        match answer {
+            Answer::Text(text) => text.clone(),
+            Answer::Option(index) => {
+                let asked = self.asked.get(question);
+                match asked.and_then(|asked| asked.options.get(*index)) {
+                    Some(option) => option.label.clone(),
+                    None => format!("option {}", index + 1),
+                }
+            }
+        }
+    }
+
+    fn delta(&mut self, text: &str) -> String {
+        let mut out = String::new();
+        if !self.in_reply {
+            out = self.end_line();
+            out.push_str("agent: ");
+            self.in_reply = true;
+        }
+        out.push_str(text);
+        self.streamed = true;
+        self.line_open = !text.ends_with('\n');
+        out
+    }
+
+    fn task_updated(&mut self, record: TaskRecord) -> String {
+        let id = record.id.clone();
+        self.take_reply(&Reply::Task(id.clone()));
+        self.live.insert(id.clone());
+        if record.status.is_terminal() {
+            self.inputs.retain(|input| input.task != id);
+        }
+        let changed = self.tasks.get(&id).is_none_or(|previous| {
+            previous.status != record.status || previous.disposition != record.disposition
+        });
+        let mut text = String::new();
+        if changed {
+            text = render::task(&record);
+            if record.status.is_terminal() && record.disposition == TaskDisposition::Pending {
+                text.push_str(APPLY_HINT);
+            }
+            text = self.block(text);
+        }
+        self.tasks.insert(id, record);
+        text
+    }
+
+    fn tasks_listed(&mut self, records: Vec<TaskRecord>) -> String {
+        for record in records {
+            self.tasks.insert(record.id.clone(), record);
+        }
+        if self.take_reply(&Reply::Tasks) {
+            let listed: Vec<&TaskRecord> = self.tasks.values().collect();
+            let text = render::tasks(&listed);
+            self.block(text)
+        } else {
+            String::new()
+        }
+    }
+
+    fn needs_input(
+        &mut self,
+        task: TaskId,
+        interaction: String,
+        prompt: &str,
+        door: Door,
+    ) -> String {
+        let door = match door {
+            Door::OneWay => " (a one-way door: hard to undo)",
+            Door::TwoWay => "",
+        };
+        let text = format!(
+            "task {} needs your input{door}: {prompt}\n  /approve [NOTE] lets it go ahead; /deny [NOTE] refuses.\n",
+            render::short_id(&task.0)
+        );
+        self.inputs.push(PendingInput { task, interaction });
+        self.block(text)
+    }
+
+    fn decisions_listed(&mut self, records: &[DecisionRecord]) -> String {
+        if self.take_reply(&Reply::Decisions) {
+            self.block(render::decisions(records))
+        } else {
+            String::new()
+        }
+    }
+
+    fn notice(&mut self, level: NoticeLevel, text: &str) -> String {
+        self.end_waits();
+        self.block(format!("{}: {text}\n", notice_prefix(level)))
+    }
+
+    /// A notice is how the service refuses a command: stop waiting for it.
+    fn end_waits(&mut self) {
+        self.awaiting = None;
+        self.awaiting_turn = false;
+    }
+
+    /// What to do with a typed line.
+    pub fn plan(&mut self, input: super::input::Input) -> Plan {
+        use super::input::Input;
+        match input {
+            Input::Empty => Plan::Say(String::new()),
+            Input::Quit => Plan::Quit,
+            Input::Help => Plan::Say(HELP.to_string()),
+            Input::Unknown(name) => {
+                Plan::Say(format!("There is no /{name} command; /help lists them.\n"))
+            }
+            Input::Message(text) => self.message_plan(text),
+            Input::Answer(arg) => self.answer_plan(&arg),
+            Input::Approve(note) => self.task_input_plan(true, note),
+            Input::Deny(note) => self.task_input_plan(false, note),
+            Input::Apply(task) => self.finished_task_plan(task.as_deref(), true),
+            Input::Discard(task) => self.finished_task_plan(task.as_deref(), false),
+            Input::Tasks => Plan::send(Command::LoadTasks, Wait::Reply(Reply::Tasks)),
+            Input::Decisions => Plan::send(Command::LoadDecisions, Wait::Reply(Reply::Decisions)),
+            Input::Keep => Plan::send(Command::InitProjectState, Wait::Reply(Reply::StateReady)),
+            Input::Stop => match &self.conversation {
+                Some(conversation) => {
+                    Plan::send(Command::StopTurn(conversation.clone()), Wait::Settle)
+                }
+                None => Plan::Say(NO_CONVERSATION.to_string()),
+            },
+        }
+    }
+
+    /// A message, or the answer to a waiting question in the user's words.
+    fn message_plan(&mut self, text: String) -> Plan {
+        let Some(conversation) = self.conversation.clone() else {
+            return Plan::Say(NO_CONVERSATION.to_string());
+        };
+        match self.questions.last() {
+            None => Plan::send(Command::SendMessage { conversation, text }, Wait::Turn),
+            Some(question) if question.allow_free_text => {
+                let question = question.id.clone();
+                self.answer(conversation, question, Answer::Text(text))
+            }
+            Some(_) => Plan::Say(NEEDS_OPTION.to_string()),
+        }
+    }
+
+    fn answer_plan(&mut self, arg: &str) -> Plan {
+        let Some(conversation) = self.conversation.clone() else {
+            return Plan::Say(NO_CONVERSATION.to_string());
+        };
+        let Some(question) = self.questions.last() else {
+            return Plan::Say(NO_QUESTION.to_string());
+        };
+        let (id, count, free_text) = (
+            question.id.clone(),
+            question.options.len(),
+            question.allow_free_text,
+        );
+        let arg = arg.trim();
+        if arg.is_empty() {
+            return Plan::Say(ANSWER_HOW.to_string());
+        }
+        let answer = match arg.parse::<usize>() {
+            Ok(number) if (1..=count).contains(&number) => Answer::Option(number - 1),
+            Ok(number) if count > 0 => {
+                return Plan::Say(format!(
+                    "There is no option {number}: choose 1 to {count}.\n"
+                ));
+            }
+            _ if free_text => Answer::Text(arg.to_string()),
+            _ => return Plan::Say(NEEDS_OPTION.to_string()),
+        };
+        self.answer(conversation, id, answer)
+    }
+
+    /// Answer `question`, which is then no longer waiting.
+    fn answer(
+        &mut self,
+        conversation: ConversationId,
+        question: QuestionId,
+        answer: Answer,
+    ) -> Plan {
+        self.questions.retain(|open| open.id != question);
+        Plan::send(
+            Command::AnswerQuestion {
+                conversation,
+                question,
+                answer,
+            },
+            Wait::Turn,
+        )
+    }
+
+    fn task_input_plan(&mut self, approve: bool, note: Option<String>) -> Plan {
+        match self.inputs.pop() {
+            Some(pending) => Plan::send(
+                Command::AnswerTask {
+                    task: pending.task.clone(),
+                    interaction: pending.interaction,
+                    approve,
+                    note,
+                },
+                Wait::Task(pending.task),
+            ),
+            None => Plan::Say(NO_TASK_INPUT.to_string()),
+        }
+    }
+
+    /// `/apply` or `/discard`: the task named (by its id or the end of it),
+    /// or else the latest finished task whose changes are still pending.
+    fn finished_task_plan(&self, named: Option<&str>, apply: bool) -> Plan {
+        let mut waiting = self.tasks.values().filter(|task| {
+            task.status.is_terminal() && task.disposition == TaskDisposition::Pending
+        });
+        let chosen = match named {
+            Some(named) => {
+                let named = named.trim_start_matches('#');
+                waiting.find(|task| task.id.0.ends_with(named))
+            }
+            None => waiting.next_back(),
+        };
+        match chosen {
+            Some(task) => {
+                let id = task.id.clone();
+                let command = if apply {
+                    Command::ApplyTask(id.clone())
+                } else {
+                    Command::DiscardTask(id.clone())
+                };
+                Plan::send(command, Wait::Reply(Reply::Task(id)))
+            }
+            None => Plan::Say(NO_FINISHED_TASK.to_string()),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "state_tests.rs"]
+mod tests;

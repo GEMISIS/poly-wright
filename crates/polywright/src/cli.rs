@@ -4,11 +4,15 @@
 //! |---|---|
 //! | `polywright` | Open the current directory |
 //! | `polywright open [DIR] [--debug-ui] [--exit-after-frames N]` | Open `DIR` |
+//! | `polywright new <DIR> [--debug-ui] [--exit-after-frames N]` | Create `DIR` if needed and open it on the Project Creator |
+//! | `polywright chat [DIR]` | Talk to the Project Agent in the terminal ([`crate::chat`]) |
 //! | `polywright info [DIR] [--json]` | Print a project summary without a window |
+//! | `polywright setup [DIR] [--json]` | Print what PolyWright needs and what is missing ([`crate::setup`]) |
+//! | `polywright key [--share] < FILE` | Store the model API key read from stdin ([`crate::key`]) |
 //!
 //! `--log <FILTER>` is accepted anywhere. The window flags may also be given
 //! with no command at all (`polywright --debug-ui`), but never alongside
-//! `info`.
+//! another command.
 
 use std::path::PathBuf;
 
@@ -20,6 +24,15 @@ With no command, PolyWright opens the current directory in a window.
 
 The log filter is taken from --log, then the POLYWRIGHT_LOG environment
 variable, then a default that shows warnings and PolyWright's own info lines.";
+
+/// Shown after the options in `polywright key --help`.
+const KEY_HELP: &str = "\
+The key is read from stdin, which must be a pipe or a file, never the
+terminal, so it is not echoed: `polywright key < key.txt`.
+
+With --share, the key is stored for PolyWright and in Leviath's keychain item,
+so both use it. Without it, the key is PolyWright's own, and PolyWright
+switches to reading its own key.";
 
 /// PolyWright's command line.
 #[derive(Debug, Clone, PartialEq, Eq, Parser)]
@@ -45,11 +58,23 @@ pub struct Cli {
 pub enum CliCommand {
     /// Open a project folder in a window
     Open(OpenArgs),
+    /// Start a new project: create the folder if needed and open the Project
+    /// Creator's interview
+    New(NewArgs),
+    /// Talk to the Project Agent in the terminal, without a window
+    #[command(after_help = crate::chat::HELP)]
+    Chat(ChatArgs),
     /// Print a project folder's summary without opening a window
     Info(InfoArgs),
+    /// Print what PolyWright needs (API key, Leviath, git, project state) and
+    /// what is missing
+    Setup(SetupArgs),
+    /// Store the model API key, read from stdin
+    #[command(after_help = KEY_HELP)]
+    Key(KeyArgs),
 }
 
-/// Options for the window, shared by `open` and the bare command.
+/// Options for the window, shared by `open`, `new` and the bare command.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Args)]
 pub struct WindowArgs {
     /// Show the debug window from the first frame
@@ -81,6 +106,26 @@ pub struct OpenArgs {
     pub window: WindowArgs,
 }
 
+/// Arguments to `polywright new`.
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct NewArgs {
+    /// The new project's folder, created if it does not exist
+    #[arg(value_name = "DIR")]
+    pub dir: PathBuf,
+
+    /// Window options.
+    #[command(flatten)]
+    pub window: WindowArgs,
+}
+
+/// Arguments to `polywright chat`.
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct ChatArgs {
+    /// The project folder [default: the current directory]
+    #[arg(value_name = "DIR")]
+    pub dir: Option<PathBuf>,
+}
+
 /// Arguments to `polywright info`.
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct InfoArgs {
@@ -91,4 +136,25 @@ pub struct InfoArgs {
     /// Print the summary as JSON (the format is unstable before 1.0)
     #[arg(long)]
     pub json: bool,
+}
+
+/// Arguments to `polywright setup`.
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct SetupArgs {
+    /// The project folder [default: the current directory]
+    #[arg(value_name = "DIR")]
+    pub dir: Option<PathBuf>,
+
+    /// Print the report as JSON (the format is unstable before 1.0)
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments to `polywright key`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Args)]
+pub struct KeyArgs {
+    /// Also store the key where Leviath reads it, so both share one key
+    /// (this changes your Leviath setup)
+    #[arg(long)]
+    pub share: bool,
 }

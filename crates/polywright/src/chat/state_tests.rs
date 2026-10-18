@@ -1,0 +1,739 @@
+use polywright_core::conversation::{Answer, MessageContent, Role};
+use polywright_core::decision::{DecidedBy, DecisionCategory, DecisionStatus, Impact};
+use polywright_core::task::TaskResult;
+use polywright_core::{ActivityId, DecisionId, TurnId};
+
+use super::super::input::Input;
+use super::*;
+use crate::fakes::{bare_report, message, question_with, ready_report, record, text};
+
+fn conversation() -> ConversationId {
+    ConversationId("conv_1".to_string())
+}
+
+fn turn() -> TurnId {
+    TurnId("turn_1".to_string())
+}
+
+fn opened(messages: Vec<Message>, creator: bool) -> Event {
+    Event::ConversationOpened {
+        conversation: conversation(),
+        messages,
+        creator,
+    }
+}
+
+fn added(message: Message) -> Event {
+    Event::MessageAdded {
+        conversation: conversation(),
+        message,
+    }
+}
+
+fn delta(text: &str) -> Event {
+    Event::ReplyDelta {
+        conversation: conversation(),
+        turn: turn(),
+        text: text.to_string(),
+    }
+}
+
+fn started() -> Event {
+    Event::TurnStarted {
+        conversation: conversation(),
+        turn: turn(),
+    }
+}
+
+fn finished() -> Event {
+    Event::TurnFinished {
+        conversation: conversation(),
+        turn: turn(),
+    }
+}
+
+fn asked(question: &Question) -> Event {
+    added(message(
+        Role::Agent,
+        MessageContent::Question(question.clone()),
+    ))
+}
+
+/// A state with an open, empty conversation.
+fn open() -> ChatState {
+    let mut state = ChatState::default();
+    state.apply(opened(Vec::new(), false));
+    state
+}
+
+/// Apply every event and return everything printed.
+fn feed(state: &mut ChatState, events: Vec<Event>) -> String {
+    events.into_iter().map(|event| state.apply(event)).collect()
+}
+
+fn needs_input(task: &str) -> Event {
+    Event::TaskNeedsInput {
+        task: TaskId(task.to_string()),
+        interaction: "int_1".to_string(),
+        prompt: "run `npm install`?".to_string(),
+        door: Door::OneWay,
+    }
+}
+
+fn running(id: &str) -> TaskRecord {
+    record(
+        id,
+        TaskStatus::Running {
+            stage: Some("implement".to_string()),
+        },
+        TaskDisposition::Pending,
+    )
+}
+
+/// The request a plan sends. This file is not measured, so the panic arm
+/// costs nothing.
+fn sent(plan: Plan) -> Request {
+    match plan {
+        Plan::Send(request) => request,
+        other => panic!("expected a request, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_setup_prints_when_asked_for_or_changed() {
+    let mut state = ChatState::default();
+    state.expect(Wait::Reply(Reply::Setup));
+    assert!(!state.done());
+    let first = state.apply(Event::Setup(ready_report()));
+    assert!(first.starts_with("Setup:\n  API key:  found"), "{first}");
+    assert!(!first.contains("/keep"), "{first}");
+    assert!(state.done());
+
+    // The same report again, unasked: nothing new to say.
+    assert_eq!(state.apply(Event::Setup(ready_report())), "");
+    // A changed one is shown, with the consent hint.
+    let changed = state.apply(Event::Setup(bare_report()));
+    assert!(changed.ends_with(KEEP_HINT), "{changed}");
+}
+
+#[test]
+fn opening_shows_the_history_and_who_is_talking() {
+    let mut state = ChatState::default();
+    state.expect(Wait::Reply(Reply::Conversation));
+    let question = question_with(&[("localStorage", ""), ("A file", "")], true, Door::TwoWay);
+    let history = vec![
+        text(Role::User, "add due dates"),
+        text(Role::Agent, "Sure."),
+        message(Role::Agent, MessageContent::Question(question.clone())),
+        message(
+            Role::User,
+            MessageContent::Answer {
+                question: question.id.clone(),
+                answer: Answer::Option(0),
+            },
+        ),
+        message(
+            Role::System,
+            MessageContent::TaskFinished {
+                task: TaskId("task_abc123".to_string()),
+                status: TaskStatus::Succeeded,
+                summary: "Added due dates.".to_string(),
+            },
+        ),
+    ];
+    let shown = state.apply(opened(history, false));
+    assert_eq!(
+        shown,
+        format!(
+            "Conversation with the Project Agent\nyou: add due dates\nagent: Sure.\n{}you \
+             answered: localStorage\ntask #abc123 finished, succeeded: Added due dates.\n{READY}",
+            render::question(&question)
+        )
+    );
+    assert_eq!(state.conversation, Some(conversation()));
+    assert!(!state.creator);
+    assert!(
+        state.done(),
+        "history waits for nothing, and its question was answered"
+    );
+}
+
+#[test]
+fn a_long_history_shows_only_its_end_and_keeps_open_questions() {
+    let mut state = ChatState::default();
+    let question = question_with(&[], true, Door::TwoWay);
+    let mut history = vec![message(Role::Agent, MessageContent::Question(question))];
+    for n in 0..HISTORY_SHOWN {
+        history.push(text(Role::Agent, &format!("line {n}")));
+    }
+    let shown = state.apply(opened(history, true));
+    assert!(
+        shown.starts_with(
+            "The Project Creator's interview\n  (1 earlier messages not shown)\nagent: line 0\n"
+        ),
+        "{shown}"
+    );
+    assert!(state.creator);
+    // The hidden question is still waiting: a message answers it.
+    let request = sent(state.plan(Input::Message("in a file".to_string())));
+    assert_eq!(
+        request.command,
+        Command::AnswerQuestion {
+            conversation: conversation(),
+            question: QuestionId("q_1".to_string()),
+            answer: Answer::Text("in a file".to_string()),
+        }
+    );
+}
+
+#[test]
+fn a_reply_streams_on_one_line_and_its_full_text_is_not_repeated() {
+    let mut state = open();
+    state.expect(Wait::Turn);
+    assert!(!state.done(), "a turn is awaited");
+    let printed = feed(
+        &mut state,
+        vec![
+            added(text(Role::User, "add due dates")),
+            started(),
+            Event::ThinkingDelta {
+                conversation: conversation(),
+                turn: turn(),
+                text: "hmm".to_string(),
+            },
+            delta("Sure, "),
+            delta("adding them.\n"),
+            delta("Done"),
+            added(text(Role::Agent, "Sure, adding them.\nDone")),
+        ],
+    );
+    assert_eq!(printed, "agent: Sure, adding them.\nDone\n");
+    assert!(!state.done(), "the turn is still running");
+    assert_eq!(state.apply(finished()), "");
+    assert!(state.done());
+}
+
+#[test]
+fn an_unstreamed_reply_is_printed_whole_and_a_cut_line_is_ended() {
+    let mut state = open();
+    assert_eq!(
+        state.apply(added(text(Role::Agent, "Hello."))),
+        "agent: Hello.\n"
+    );
+    assert_eq!(
+        state.apply(added(text(Role::System, "Saved."))),
+        "polywright: Saved.\n"
+    );
+    // A streamed line cut off by something else is ended first, and the
+    // reply after it starts a new line.
+    let printed = feed(
+        &mut state,
+        vec![
+            started(),
+            delta("Let me check"),
+            added(message(
+                Role::Agent,
+                MessageContent::Assumption {
+                    decision: DecisionId("dec_1".to_string()),
+                    text: "Dates use ISO format".to_string(),
+                },
+            )),
+            delta("ok"),
+            finished(),
+        ],
+    );
+    assert_eq!(
+        printed,
+        "agent: Let me check\nassumed: Dates use ISO format\nagent: ok\n"
+    );
+}
+
+#[test]
+fn a_question_needs_the_user_until_it_is_answered() {
+    let mut state = open();
+    let question = question_with(&[("localStorage", ""), ("A file", "")], false, Door::TwoWay);
+    state.expect(Wait::Turn);
+    let printed = feed(&mut state, vec![started(), asked(&question)]);
+    assert_eq!(printed, render::question(&question));
+    assert!(state.done(), "the user is needed, even mid-turn");
+
+    // Only an option will do for this question.
+    assert_eq!(
+        state.plan(Input::Message("whatever".to_string())),
+        Plan::Say(NEEDS_OPTION.to_string())
+    );
+    assert_eq!(
+        state.plan(Input::Answer("maybe".to_string())),
+        Plan::Say(NEEDS_OPTION.to_string())
+    );
+    assert_eq!(
+        state.plan(Input::Answer("3".to_string())),
+        Plan::Say("There is no option 3: choose 1 to 2.\n".to_string())
+    );
+    assert_eq!(
+        state.plan(Input::Answer(" ".to_string())),
+        Plan::Say(ANSWER_HOW.to_string())
+    );
+    let request = sent(state.plan(Input::Answer("2".to_string())));
+    assert_eq!(
+        request,
+        Request {
+            command: Command::AnswerQuestion {
+                conversation: conversation(),
+                question: question.id.clone(),
+                answer: Answer::Option(1),
+            },
+            wait: Wait::Turn,
+        }
+    );
+    // Answered: nothing is waiting any more.
+    assert_eq!(
+        state.plan(Input::Answer("2".to_string())),
+        Plan::Say(NO_QUESTION.to_string())
+    );
+}
+
+#[test]
+fn answers_are_named_by_their_option_or_their_words() {
+    let mut state = open();
+    let question = question_with(&[("localStorage", "")], true, Door::TwoWay);
+    state.apply(asked(&question));
+    let answer = |answer: Answer| {
+        added(message(
+            Role::User,
+            MessageContent::Answer {
+                question: question.id.clone(),
+                answer,
+            },
+        ))
+    };
+    assert_eq!(
+        state.apply(answer(Answer::Option(0))),
+        "you answered: localStorage\n"
+    );
+    assert_eq!(
+        state.apply(answer(Answer::Option(4))),
+        "you answered: option 5\n"
+    );
+    assert_eq!(
+        state.apply(answer(Answer::Text("a file".to_string()))),
+        "you answered: a file\n"
+    );
+    let unknown = added(message(
+        Role::User,
+        MessageContent::Answer {
+            question: QuestionId("q_unknown".to_string()),
+            answer: Answer::Option(0),
+        },
+    ));
+    assert_eq!(state.apply(unknown), "you answered: option 1\n");
+}
+
+#[test]
+fn a_number_answers_a_question_without_options_in_words() {
+    let mut state = open();
+    state.apply(asked(&question_with(&[], true, Door::TwoWay)));
+    let request = sent(state.plan(Input::Answer("10".to_string())));
+    assert_eq!(
+        request.command,
+        Command::AnswerQuestion {
+            conversation: conversation(),
+            question: QuestionId("q_1".to_string()),
+            answer: Answer::Text("10".to_string()),
+        }
+    );
+
+    // Words answer a question that takes them.
+    state.apply(asked(&question_with(&[("Yes", "")], true, Door::TwoWay)));
+    let request = sent(state.plan(Input::Answer("in a file".to_string())));
+    assert_eq!(
+        request.command,
+        Command::AnswerQuestion {
+            conversation: conversation(),
+            question: QuestionId("q_1".to_string()),
+            answer: Answer::Text("in a file".to_string()),
+        }
+    );
+
+    // A degenerate question with no options and no free text cannot be
+    // answered with a number either.
+    state.apply(asked(&question_with(&[], false, Door::TwoWay)));
+    assert_eq!(
+        state.plan(Input::Answer("1".to_string())),
+        Plan::Say(NEEDS_OPTION.to_string())
+    );
+}
+
+#[test]
+fn a_plain_message_starts_a_turn() {
+    let mut state = open();
+    assert_eq!(
+        sent(state.plan(Input::Message("add due dates".to_string()))),
+        Request {
+            command: Command::SendMessage {
+                conversation: conversation(),
+                text: "add due dates".to_string(),
+            },
+            wait: Wait::Turn,
+        }
+    );
+}
+
+#[test]
+fn without_a_conversation_nothing_is_sent() {
+    let mut state = ChatState::default();
+    for input in [
+        Input::Message("hi".to_string()),
+        Input::Answer("1".to_string()),
+        Input::Stop,
+    ] {
+        assert_eq!(state.plan(input), Plan::Say(NO_CONVERSATION.to_string()));
+    }
+}
+
+#[test]
+fn simple_commands_plan_their_request() {
+    let mut state = open();
+    let cases = [
+        (Input::Tasks, Command::LoadTasks, Wait::Reply(Reply::Tasks)),
+        (
+            Input::Decisions,
+            Command::LoadDecisions,
+            Wait::Reply(Reply::Decisions),
+        ),
+        (
+            Input::Keep,
+            Command::InitProjectState,
+            Wait::Reply(Reply::StateReady),
+        ),
+        (Input::Stop, Command::StopTurn(conversation()), Wait::Settle),
+    ];
+    for (input, command, wait) in cases {
+        assert_eq!(state.plan(input), Plan::Send(Request { command, wait }));
+    }
+    assert_eq!(state.plan(Input::Quit), Plan::Quit);
+    assert_eq!(state.plan(Input::Help), Plan::Say(HELP.to_string()));
+    assert_eq!(state.plan(Input::Empty), Plan::Say(String::new()));
+    assert_eq!(
+        state.plan(Input::Unknown("frob".to_string())),
+        Plan::Say("There is no /frob command; /help lists them.\n".to_string())
+    );
+}
+
+#[test]
+fn a_task_streams_its_status_until_the_agent_has_its_results() {
+    let mut state = open();
+    state.expect(Wait::Turn);
+    let mut done_record = record(
+        "task_abc123",
+        TaskStatus::Succeeded,
+        TaskDisposition::Pending,
+    );
+    done_record.result = Some(TaskResult {
+        summary: "Added due dates.".to_string(),
+        changed_files: vec![polywright_core::task::ChangedFile {
+            path: "app.js".to_string(),
+            change: polywright_core::task::FileChange::Modified,
+        }],
+        ..TaskResult::default()
+    });
+    let printed = feed(
+        &mut state,
+        vec![
+            started(),
+            added(message(
+                Role::System,
+                MessageContent::TaskStarted {
+                    task: TaskId("task_abc123".to_string()),
+                    specialist: "coder".to_string(),
+                    title: "Add due dates".to_string(),
+                },
+            )),
+            Event::TaskUpdated(record(
+                "task_abc123",
+                TaskStatus::Queued,
+                TaskDisposition::Pending,
+            )),
+            finished(),
+        ],
+    );
+    assert_eq!(
+        printed,
+        "task #abc123 started: coder: Add due dates\ntask #abc123 (coder: Add due dates): queued\n"
+    );
+    assert!(!state.done(), "the task is still queued");
+
+    assert_eq!(
+        state.apply(Event::TaskUpdated(running("task_abc123"))),
+        "task #abc123 (coder: Add due dates): running (implement)\n"
+    );
+    assert_eq!(
+        state.apply(Event::TaskUpdated(running("task_abc123"))),
+        "",
+        "an update that changes nothing is not repeated"
+    );
+    let finished_text = feed(
+        &mut state,
+        vec![
+            Event::TaskUpdated(done_record),
+            added(message(
+                Role::System,
+                MessageContent::TaskFinished {
+                    task: TaskId("task_abc123".to_string()),
+                    status: TaskStatus::Succeeded,
+                    summary: "Added due dates.".to_string(),
+                },
+            )),
+        ],
+    );
+    assert_eq!(
+        finished_text,
+        format!(
+            "task #abc123 (coder: Add due dates): succeeded\n  changed: M app.js\n{APPLY_HINT}\
+             task #abc123 finished, succeeded: Added due dates.\n"
+        )
+    );
+    assert!(!state.done(), "the agent carries on with the results");
+    feed(&mut state, vec![started(), finished()]);
+    assert!(state.done());
+}
+
+#[test]
+fn a_task_asking_for_input_needs_the_user() {
+    let mut state = open();
+    state.expect(Wait::Settle);
+    state.apply(Event::TaskUpdated(running("task_abc123")));
+    assert!(!state.done());
+    let printed = state.apply(needs_input("task_abc123"));
+    assert_eq!(
+        printed,
+        "task #abc123 needs your input (a one-way door: hard to undo): run `npm install`?\n  \
+         /approve [NOTE] lets it go ahead; /deny [NOTE] refuses.\n"
+    );
+    assert!(state.done());
+
+    let request = sent(state.plan(Input::Approve(Some("fine".to_string()))));
+    assert_eq!(
+        request,
+        Request {
+            command: Command::AnswerTask {
+                task: TaskId("task_abc123".to_string()),
+                interaction: "int_1".to_string(),
+                approve: true,
+                note: Some("fine".to_string()),
+            },
+            wait: Wait::Task(TaskId("task_abc123".to_string())),
+        }
+    );
+    state.expect(request.wait);
+    assert!(!state.done(), "waiting for the task's next update");
+    state.apply(Event::TaskUpdated(running("task_abc123")));
+    assert!(!state.done(), "it is running again");
+    assert_eq!(
+        state.plan(Input::Deny(None)),
+        Plan::Say(NO_TASK_INPUT.to_string())
+    );
+}
+
+#[test]
+fn a_two_way_request_says_no_door_and_a_finished_task_drops_its_requests() {
+    let mut state = open();
+    let text = state.apply(Event::TaskNeedsInput {
+        task: TaskId("task_abc123".to_string()),
+        interaction: "int_2".to_string(),
+        prompt: "continue?".to_string(),
+        door: Door::TwoWay,
+    });
+    assert!(
+        text.starts_with("task #abc123 needs your input: continue?\n"),
+        "{text}"
+    );
+    state.apply(needs_input("task_other1"));
+    let cancelled = state.apply(Event::TaskUpdated(record(
+        "task_abc123",
+        TaskStatus::Cancelled,
+        TaskDisposition::Pending,
+    )));
+    assert!(cancelled.contains("cancelled"), "{cancelled}");
+    let request = sent(state.plan(Input::Deny(None)));
+    assert_eq!(
+        request.command,
+        Command::AnswerTask {
+            task: TaskId("task_other1".to_string()),
+            interaction: "int_1".to_string(),
+            approve: false,
+            note: None,
+        }
+    );
+    assert_eq!(
+        state.plan(Input::Deny(None)),
+        Plan::Say(NO_TASK_INPUT.to_string())
+    );
+}
+
+#[test]
+fn apply_and_discard_pick_a_finished_pending_task() {
+    let mut state = open();
+    assert_eq!(
+        state.plan(Input::Apply(None)),
+        Plan::Say(NO_FINISHED_TASK.to_string())
+    );
+    state.expect(Wait::Reply(Reply::Tasks));
+    let listed = state.apply(Event::Tasks(vec![
+        record(
+            "task_aaaaaa",
+            TaskStatus::Succeeded,
+            TaskDisposition::Pending,
+        ),
+        record(
+            "task_bbbbbb",
+            TaskStatus::Failed {
+                message: "x".to_string(),
+            },
+            TaskDisposition::Pending,
+        ),
+        record(
+            "task_cccccc",
+            TaskStatus::Succeeded,
+            TaskDisposition::Applied,
+        ),
+        running("task_dddddd"),
+    ]));
+    assert!(listed.starts_with("Tasks:\ntask #aaaaaa"), "{listed}");
+    assert!(state.done());
+    assert!(
+        state
+            .tasks
+            .values()
+            .all(|task| !state.live.contains(&task.id))
+    );
+    // Listed tasks never reported in this session, so none holds a wait.
+    state.expect(Wait::Settle);
+    assert!(state.done());
+
+    // The latest pending one by default; a named one by the end of its id.
+    assert_eq!(
+        state.plan(Input::Apply(None)),
+        Plan::send(
+            Command::ApplyTask(TaskId("task_bbbbbb".to_string())),
+            Wait::Reply(Reply::Task(TaskId("task_bbbbbb".to_string())))
+        )
+    );
+    assert_eq!(
+        state.plan(Input::Discard(Some("#aaaaaa".to_string()))),
+        Plan::send(
+            Command::DiscardTask(TaskId("task_aaaaaa".to_string())),
+            Wait::Reply(Reply::Task(TaskId("task_aaaaaa".to_string())))
+        )
+    );
+    for named in ["cccccc", "dddddd", "zzzzzz"] {
+        assert_eq!(
+            state.plan(Input::Apply(Some(named.to_string()))),
+            Plan::Say(NO_FINISHED_TASK.to_string()),
+            "{named}"
+        );
+    }
+
+    // The reply to an apply is the task's update.
+    state.expect(Wait::Reply(Reply::Task(TaskId("task_bbbbbb".to_string()))));
+    let applied = state.apply(Event::TaskUpdated(record(
+        "task_bbbbbb",
+        TaskStatus::Failed {
+            message: "x".to_string(),
+        },
+        TaskDisposition::Applied,
+    )));
+    assert_eq!(
+        applied,
+        "task #bbbbbb (coder: Add due dates): failed: x, applied\n"
+    );
+    assert!(state.done());
+
+    // An unasked list is kept quietly.
+    assert_eq!(state.apply(Event::Tasks(Vec::new())), "");
+}
+
+#[test]
+fn decisions_print_when_asked_for() {
+    let mut state = open();
+    let record = DecisionRecord {
+        id: DecisionId("dec_1".to_string()),
+        at: serde_json::from_value(serde_json::json!("2026-10-18T09:00:00Z")).unwrap(),
+        conversation: None,
+        task: None,
+        summary: "Storage".to_string(),
+        choice: "localStorage".to_string(),
+        rationale: String::new(),
+        door: Door::TwoWay,
+        category: DecisionCategory::Code,
+        impact: Impact::Low,
+        decided_by: DecidedBy::Agent,
+        status: DecisionStatus::Accepted,
+        revert: None,
+    };
+    assert_eq!(state.apply(Event::Decisions(vec![record.clone()])), "");
+    state.expect(Wait::Reply(Reply::Decisions));
+    assert_eq!(
+        state.apply(Event::Decisions(vec![record.clone()])),
+        render::decisions(&[record])
+    );
+    assert!(state.done());
+}
+
+#[test]
+fn consent_is_confirmed() {
+    let mut state = open();
+    state.expect(Wait::Reply(Reply::StateReady));
+    assert_eq!(state.apply(Event::ProjectStateReady), STATE_READY);
+    assert!(state.done());
+}
+
+#[test]
+fn any_notice_ends_a_wait() {
+    let mut state = open();
+    state.expect(Wait::Reply(Reply::Tasks));
+    assert_eq!(
+        state.apply(Event::Notice {
+            level: NoticeLevel::Warning,
+            text: "the store is unreadable".to_string(),
+        }),
+        "warning: the store is unreadable\n"
+    );
+    assert!(state.done());
+
+    state.expect(Wait::Turn);
+    assert_eq!(
+        state.apply(added(message(
+            Role::System,
+            MessageContent::Notice {
+                text: "No API key: see Settings".to_string(),
+            },
+        ))),
+        "notice: No API key: see Settings\n"
+    );
+    assert!(state.done());
+}
+
+#[test]
+fn events_the_terminal_does_not_show_print_nothing() {
+    let mut state = open();
+    let quiet = [
+        Event::ActivityUpdated {
+            id: ActivityId(1),
+            detail: "implement".to_string(),
+        },
+        Event::Diff {
+            task: TaskId("task_1".to_string()),
+            diff: Ok(String::new()),
+        },
+        Event::Workspace(polywright_core::workspace::WorkspaceManifest::default()),
+        Event::SummaryLoaded(Err("x".to_string())),
+        Event::ActivityFinished {
+            id: ActivityId(1),
+            outcome: polywright_core::ActivityOutcome::Succeeded,
+        },
+    ];
+    for event in quiet {
+        assert_eq!(state.apply(event), "");
+    }
+}

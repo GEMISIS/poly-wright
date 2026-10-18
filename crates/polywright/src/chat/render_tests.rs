@@ -1,0 +1,204 @@
+use polywright_core::DecisionId;
+use polywright_core::decision::{DecisionCategory, Impact};
+use polywright_core::task::TaskResult;
+
+use super::*;
+use crate::fakes::{question_with, record};
+
+fn decision_record(
+    door: Door,
+    by: DecidedBy,
+    status: DecisionStatus,
+    revert: Option<&str>,
+) -> DecisionRecord {
+    DecisionRecord {
+        id: DecisionId("dec_1".to_string()),
+        at: serde_json::from_value(serde_json::json!("2026-10-18T09:00:00Z")).unwrap(),
+        conversation: None,
+        task: None,
+        summary: "Storage".to_string(),
+        choice: "localStorage".to_string(),
+        rationale: String::new(),
+        door,
+        category: DecisionCategory::Dependencies,
+        impact: Impact::Low,
+        decided_by: by,
+        status,
+        revert: revert.map(str::to_string),
+    }
+}
+
+#[test]
+fn ids_keep_their_random_end() {
+    assert_eq!(short_id("task_0190f2a3b4c5d6e7f8a9b0c1d2e3f4a5"), "#e3f4a5");
+    assert_eq!(short_id("t1"), "#t1");
+    // Not on a character boundary: shown whole rather than cut.
+    assert_eq!(short_id("\u{e9}abcde"), "#\u{e9}abcde");
+}
+
+#[test]
+fn a_question_numbers_its_options_and_marks_the_recommendation() {
+    let q = question_with(
+        &[("localStorage", "in this browser"), ("A file", "")],
+        true,
+        Door::OneWay,
+    );
+    assert_eq!(
+        question(&q),
+        "agent asks (a one-way door: hard to undo): Where should todos be kept?\n  \
+         1. localStorage: in this browser\n  2. A file (recommended)\n  \
+         Answer with /answer N, or in your own words.\n"
+    );
+}
+
+#[test]
+fn a_question_says_how_it_can_be_answered() {
+    let options_only = question_with(&[("Yes", ""), ("No", "")], false, Door::TwoWay);
+    assert!(question(&options_only).ends_with("  Answer with /answer N.\n"));
+    let words_only = question_with(&[], true, Door::TwoWay);
+    assert_eq!(
+        question(&words_only),
+        "agent asks: Where should todos be kept?\n  Answer in your own words.\n"
+    );
+}
+
+#[test]
+fn every_status_has_words() {
+    let cases = [
+        (TaskStatus::Queued, "queued"),
+        (TaskStatus::Starting, "starting"),
+        (
+            TaskStatus::Running {
+                stage: Some("implement".to_string()),
+            },
+            "running (implement)",
+        ),
+        (TaskStatus::Running { stage: None }, "running"),
+        (
+            TaskStatus::NeedsAttention {
+                reason: "approve a command".to_string(),
+            },
+            "needs attention: approve a command",
+        ),
+        (TaskStatus::Succeeded, "succeeded"),
+        (
+            TaskStatus::Failed {
+                message: "tests failed".to_string(),
+            },
+            "failed: tests failed",
+        ),
+        (TaskStatus::Cancelled, "cancelled"),
+    ];
+    for (task_status, words) in cases {
+        assert_eq!(status(&task_status), words);
+    }
+}
+
+#[test]
+fn a_task_line_shows_its_disposition_and_changed_files() {
+    let running = record(
+        "task_abc123",
+        TaskStatus::Starting,
+        TaskDisposition::Pending,
+    );
+    assert_eq!(
+        task(&running),
+        "task #abc123 (coder: Add due dates): starting\n"
+    );
+
+    let mut applied = record(
+        "task_abc123",
+        TaskStatus::Succeeded,
+        TaskDisposition::Applied,
+    );
+    applied.result = Some(TaskResult {
+        summary: "done".to_string(),
+        changed_files: vec![
+            ChangedFile {
+                path: "todo.js".to_string(),
+                change: FileChange::Added,
+            },
+            ChangedFile {
+                path: "app.js".to_string(),
+                change: FileChange::Modified,
+            },
+            ChangedFile {
+                path: "old.js".to_string(),
+                change: FileChange::Deleted,
+            },
+            ChangedFile {
+                path: "new.js".to_string(),
+                change: FileChange::Other,
+            },
+        ],
+        ..TaskResult::default()
+    });
+    assert_eq!(
+        task(&applied),
+        "task #abc123 (coder: Add due dates): succeeded, applied\n  \
+         changed: A todo.js, M app.js, D old.js, R new.js\n"
+    );
+
+    let mut discarded = record(
+        "task_abc123",
+        TaskStatus::Cancelled,
+        TaskDisposition::Discarded,
+    );
+    discarded.result = Some(TaskResult::default());
+    assert_eq!(
+        task(&discarded),
+        "task #abc123 (coder: Add due dates): cancelled, discarded\n"
+    );
+}
+
+#[test]
+fn task_and_decision_lists_say_when_they_are_empty() {
+    assert_eq!(tasks(&[]), "No tasks yet.\n");
+    let one = record("task_1", TaskStatus::Queued, TaskDisposition::Pending);
+    assert_eq!(
+        tasks(&[&one]),
+        "Tasks:\ntask #task_1 (coder: Add due dates): queued\n"
+    );
+    assert_eq!(decisions(&[]), "No decisions yet.\n");
+}
+
+#[test]
+fn a_decision_shows_its_door_maker_state_and_undo() {
+    let accepted = decision_record(
+        Door::TwoWay,
+        DecidedBy::Agent,
+        DecisionStatus::Accepted,
+        Some("git revert the merge"),
+    );
+    assert_eq!(
+        decisions(&[accepted]),
+        "Decisions:\n  Storage: localStorage\n    two-way door, dependencies, decided by the \
+         Project Agent, accepted\n    to undo: git revert the merge\n"
+    );
+    let cases = [
+        (
+            Door::OneWay,
+            DecidedBy::User,
+            DecisionStatus::Pending,
+            "one-way door, dependencies, decided by you, pending",
+        ),
+        (
+            Door::OneWay,
+            DecidedBy::User,
+            DecisionStatus::Rejected,
+            "one-way door, dependencies, decided by you, rejected",
+        ),
+        (
+            Door::TwoWay,
+            DecidedBy::User,
+            DecisionStatus::Superseded,
+            "two-way door, dependencies, decided by you, superseded",
+        ),
+    ];
+    for (door, by, state, words) in cases {
+        assert_eq!(
+            decision(&decision_record(door, by, state, None)),
+            format!("  Storage: localStorage\n    {words}\n")
+        );
+    }
+}

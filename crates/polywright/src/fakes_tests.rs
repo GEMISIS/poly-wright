@@ -1,0 +1,257 @@
+//! Test doubles shared by the unit tests: a scripted service behind a real
+//! core channel, played from the `wait` seam so no test starts a thread or
+//! sleeps, plus builders for the events it sends.
+
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::io::{self, Write};
+use std::sync::Arc;
+
+use std::path::PathBuf;
+
+use polywright_core::conversation::{Message, MessageContent, Question, QuestionOption, Role};
+use polywright_core::decision::{DecisionCategory, Door, Impact};
+use polywright_core::settings::CredentialSource;
+use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin, SetupReport};
+use polywright_core::task::{TaskDisposition, TaskRecord};
+use polywright_core::{Command, Event, MessageId, WorkerEndpoint, WorkerLink, channel};
+use polywright_core::{QuestionId, TaskId, TaskStatus};
+
+use crate::headless::{LIVENESS_PROBE, ServiceRequest};
+
+/// What the fake does on a `wait` with no command left to answer.
+pub(crate) enum Step {
+    /// Emit these events, as the service would later.
+    Emit(Vec<Event>),
+    /// Stop: drop the endpoint, as a crashed service would.
+    Stop,
+}
+
+/// How the fake answers a command.
+type Respond = Box<dyn Fn(&Command) -> Vec<Event>>;
+
+/// A service played from the `wait` seam.
+///
+/// Each `wait` answers every command sent since the last one with
+/// `respond`; when there was none to answer, it plays the next [`Step`].
+pub(crate) struct FakeService {
+    endpoint: RefCell<Option<WorkerEndpoint>>,
+    respond: Respond,
+    steps: RefCell<VecDeque<Step>>,
+    /// Every command received, without the liveness probes.
+    pub(crate) commands: RefCell<Vec<Command>>,
+    /// Every start request.
+    pub(crate) requests: RefCell<Vec<ServiceRequest>>,
+    /// How many times `wait` was called.
+    pub(crate) waits: Cell<usize>,
+    /// How many liveness probes arrived.
+    pub(crate) probes: Cell<usize>,
+}
+
+impl FakeService {
+    /// A service that answers with `respond`, then plays `steps`.
+    pub(crate) fn new(
+        respond: impl Fn(&Command) -> Vec<Event> + 'static,
+        steps: Vec<Step>,
+    ) -> Self {
+        Self {
+            endpoint: RefCell::new(None),
+            respond: Box::new(respond),
+            steps: RefCell::new(steps.into()),
+            commands: RefCell::new(Vec::new()),
+            requests: RefCell::new(Vec::new()),
+            waits: Cell::new(0),
+            probes: Cell::new(0),
+        }
+    }
+
+    /// A service that never answers anything.
+    pub(crate) fn silent(steps: Vec<Step>) -> Self {
+        Self::new(|_| Vec::new(), steps)
+    }
+
+    /// Start: the link the command under test holds.
+    pub(crate) fn start(&self, request: ServiceRequest) -> WorkerLink {
+        self.requests.borrow_mut().push(request);
+        self.link()
+    }
+
+    /// A fresh link, replacing any earlier endpoint.
+    pub(crate) fn link(&self) -> WorkerLink {
+        let (link, endpoint) = channel(Arc::new(|| {}));
+        *self.endpoint.borrow_mut() = Some(endpoint);
+        link
+    }
+
+    /// Emit `event` now, before the command under test waits.
+    pub(crate) fn emit(&self, event: Event) {
+        let endpoint = self.endpoint.borrow();
+        endpoint.as_ref().expect("started").emit(event);
+    }
+
+    /// Stop now.
+    pub(crate) fn stop(&self) {
+        *self.endpoint.borrow_mut() = None;
+    }
+
+    /// The `wait` seam.
+    pub(crate) fn wait(&self) {
+        self.waits.set(self.waits.get() + 1);
+        let mut answered = false;
+        let endpoint = self.endpoint.borrow();
+        if let Some(endpoint) = endpoint.as_ref() {
+            while let Some(command) = endpoint.try_recv() {
+                if command == polywright_core::Command::Cancel(LIVENESS_PROBE) {
+                    self.probes.set(self.probes.get() + 1);
+                    continue;
+                }
+                for event in (self.respond)(&command) {
+                    endpoint.emit(event);
+                    answered = true;
+                }
+                self.commands.borrow_mut().push(command);
+            }
+        }
+        drop(endpoint);
+        if answered {
+            return;
+        }
+        match self.steps.borrow_mut().pop_front() {
+            Some(Step::Emit(events)) => {
+                for event in events {
+                    self.emit(event);
+                }
+            }
+            Some(Step::Stop) => self.stop(),
+            None => panic!("the fake service has nothing left to say"),
+        }
+    }
+}
+
+/// A report with everything ready.
+pub(crate) fn ready_report() -> SetupReport {
+    SetupReport {
+        credentials: CredentialStatus {
+            source: CredentialSource::Leviath,
+            found: Some(KeyOrigin::LeviathKeychain),
+            detail: String::new(),
+        },
+        backend: BackendStatus::Ready {
+            version: "lev 0.6.4".to_string(),
+        },
+        model: "muse-spark-1.3".to_string(),
+        project_state: true,
+        git_repo: true,
+    }
+}
+
+/// A report with nothing ready.
+pub(crate) fn bare_report() -> SetupReport {
+    SetupReport {
+        credentials: CredentialStatus {
+            source: CredentialSource::Leviath,
+            found: None,
+            detail: "Leviath has no Meta key.".to_string(),
+        },
+        backend: BackendStatus::NotInstalled {
+            hint: "install Leviath".to_string(),
+        },
+        model: "muse-spark-1.3".to_string(),
+        project_state: false,
+        git_repo: false,
+    }
+}
+
+/// A message from `role` at a fixed time.
+pub(crate) fn message(role: Role, content: MessageContent) -> Message {
+    Message {
+        id: MessageId("msg_1".to_string()),
+        role,
+        author: None,
+        // chrono is not a dependency here; serde knows the field's type.
+        at: serde_json::from_value(serde_json::json!("2026-10-18T09:00:00Z")).unwrap(),
+        content,
+    }
+}
+
+/// A text message from `role`.
+pub(crate) fn text(role: Role, text: &str) -> Message {
+    message(
+        role,
+        MessageContent::Text {
+            text: text.to_string(),
+        },
+    )
+}
+
+/// A writer that refuses every write, like a closed pipe.
+pub(crate) struct ClosedPipe;
+
+impl Write for ClosedPipe {
+    fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+        Err(io::Error::from(io::ErrorKind::BrokenPipe))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A writer that keeps everything until it is asked to write `needle`.
+pub(crate) struct FailOn {
+    pub(crate) needle: &'static str,
+    pub(crate) written: Vec<u8>,
+}
+
+impl Write for FailOn {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if String::from_utf8_lossy(buf).contains(self.needle) {
+            return Err(io::Error::from(io::ErrorKind::BrokenPipe));
+        }
+        self.written.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A question with `options` (label, description) and the second one
+/// recommended.
+pub(crate) fn question_with(options: &[(&str, &str)], free_text: bool, door: Door) -> Question {
+    Question {
+        id: QuestionId("q_1".to_string()),
+        prompt: "Where should todos be kept?".to_string(),
+        options: options
+            .iter()
+            .map(|(label, description)| QuestionOption {
+                label: (*label).to_string(),
+                description: (*description).to_string(),
+            })
+            .collect(),
+        recommended: Some(1),
+        allow_free_text: free_text,
+        door,
+        category: DecisionCategory::Product,
+        impact: Impact::High,
+    }
+}
+
+pub(crate) fn record(id: &str, status: TaskStatus, disposition: TaskDisposition) -> TaskRecord {
+    TaskRecord {
+        id: TaskId(id.to_string()),
+        conversation: None,
+        specialist: "coder".to_string(),
+        title: "Add due dates".to_string(),
+        instructions: String::new(),
+        constraints: Vec::new(),
+        workdir: PathBuf::from("/work/todo-web/.polywright/worktrees/x"),
+        branch: None,
+        created_at: serde_json::from_value(serde_json::json!("2026-10-18T09:00:00Z")).unwrap(),
+        status,
+        run_id: None,
+        result: None,
+        disposition,
+    }
+}
