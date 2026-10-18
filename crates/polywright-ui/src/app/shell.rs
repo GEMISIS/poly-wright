@@ -160,10 +160,7 @@ impl PolyWrightApp {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
             MenuAction::NewProject => self.new_project(),
-            MenuAction::OpenFolder => self
-                .shell
-                .launcher
-                .push(LauncherCommand::PickFolder(PickPurpose::OpenProject)),
+            MenuAction::OpenFolder => self.open_folder(),
             MenuAction::OpenRecent(path) => self.open_recent(path),
             MenuAction::ClearRecents => self.shell.launcher.push(LauncherCommand::ClearRecents),
             MenuAction::NewWindow => self
@@ -217,11 +214,23 @@ impl PolyWrightApp {
     /// new window on it from a project.
     fn new_project(&mut self) {
         match &mut self.screen {
-            Screen::Start(start) => start.new_name = Some(String::new()),
+            Screen::Start(start) => start.new_project(),
             Screen::Project(_) => self
                 .shell
                 .launcher
                 .push(LauncherCommand::OpenWindow(WindowRequest::NewProject)),
+        }
+    }
+
+    /// File > Open Folder…: the folder picker, for the start page or, from
+    /// a project, for a window of its own.
+    fn open_folder(&mut self) {
+        match &mut self.screen {
+            Screen::Start(start) => start.pick_folder(),
+            Screen::Project(_) => self
+                .shell
+                .launcher
+                .push(LauncherCommand::PickFolder(PickPurpose::OpenProject)),
         }
     }
 

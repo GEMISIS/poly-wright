@@ -242,9 +242,12 @@ fn on_the_start_page_projects_open_in_this_window() {
         rig.launched(),
         [LauncherCommand::OpenProject(PathBuf::from("/work/alpha"))]
     );
-    rig.choose(MenuAction::NewProject);
+    rig.choose(MenuAction::OpenFolder);
     rig.harness.run();
-    assert!(rig.has_label("Name your project"), "the New project form");
+    assert_eq!(
+        rig.launched(),
+        [LauncherCommand::PickFolder(PickPurpose::OpenProject)]
+    );
     for action in [
         MenuAction::ToggleDrawer,
         MenuAction::ToggleNav,
@@ -254,6 +257,12 @@ fn on_the_start_page_projects_open_in_this_window() {
         rig.choose(action);
     }
     assert!(rig.has_label(crate::screens::start::TITLE), "nothing to do");
+    rig.choose(MenuAction::NewProject);
+    rig.harness.run();
+    assert!(
+        rig.has_label(crate::screens::start::new_project::NEXT),
+        "the New project page"
+    );
 }
 
 #[test]

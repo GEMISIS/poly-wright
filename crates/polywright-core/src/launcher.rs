@@ -119,6 +119,9 @@ pub enum LauncherSubject {
     Open(PathBuf),
     /// Creating a project.
     Create,
+    /// Creating a project in this folder, which already exists and holds
+    /// files: the user can open it instead.
+    NotEmpty(PathBuf),
     /// Starting a new window.
     Window,
     /// Showing a folder in the file manager.

@@ -1,20 +1,39 @@
-//! The Project Creator's flows: a new project's interview and generation,
-//! and setting up a folder that has no `.polywright/` yet.
+//! The Project Creator's flows: a new project's interview, proposal and
+//! generation, and setting up a folder that has no `.polywright/` yet.
 
-use polywright_core::conversation::{ConversationKind, CreatorMode};
+use eframe::egui;
+use egui::accesskit::Role as AccessRole;
+use polywright_core::conversation::{
+    Answer, ConversationKind, CreatorMode, MessageContent, Question, QuestionOption, Role,
+};
+use polywright_core::manifest::ProjectManifest;
+use polywright_core::setup::SetupReport;
 use polywright_core::worker::{CreationProgress, CreationStep, StepState};
 use polywright_core::workspace::WorkspaceManifest;
-use polywright_core::{Command, Event};
+use polywright_core::{Command, Event, QuestionId, Subject, TurnId};
 use polywright_testkit::tracing_guard;
 
 use super::{LaunchConfig, Rig, Setup, config};
-use crate::screens::creator::row_state;
+use crate::screens::Screen;
+use crate::screens::creator::generation::{RETRY_PANELS, SOME_FAILED, doing};
+use crate::screens::creator::{CONNECT_TITLE, LEAVE_TITLE, row_state};
 use crate::screens::project::ProjectMode;
-use crate::tests::fixtures::{conv, missing_report, ready_report};
+use crate::screens::settings::SettingsSection;
+use crate::tests::fixtures::{conv, message, missing_report, question, ready_report, text};
+use crate::views::DrawerTab;
 use crate::widgets::ProgressState;
 
-/// A window opened on a new project's Project Creator.
-fn creating() -> Rig {
+/// A report for a folder that is not set up, with a model connected.
+fn fresh() -> SetupReport {
+    SetupReport {
+        project_state: false,
+        ..ready_report()
+    }
+}
+
+/// A window opened on a new project's Project Creator, its conversation
+/// open with `messages`.
+fn creating_with(messages: Vec<polywright_core::conversation::Message>) -> Rig {
     let mut rig = Setup {
         config: LaunchConfig {
             creator: true,
@@ -24,17 +43,19 @@ fn creating() -> Rig {
     }
     .build();
     rig.commands();
-    rig.emit(Event::Setup(polywright_core::setup::SetupReport {
-        project_state: false,
-        ..ready_report()
-    }));
+    rig.emit(Event::Setup(fresh()));
     rig.emit(Event::ConversationOpened {
         conversation: conv(),
-        messages: Vec::new(),
+        messages,
         kind: ConversationKind::Creator(CreatorMode::NewProject),
     });
     rig.harness.run();
     rig
+}
+
+/// A new project's Project Creator, before it has said anything.
+fn creating() -> Rig {
+    creating_with(Vec::new())
 }
 
 fn progress(step: CreationStep, state: StepState, detail: Option<&str>) -> Event {
@@ -45,18 +66,185 @@ fn progress(step: CreationStep, state: StepState, detail: Option<&str>) -> Event
     })
 }
 
+/// The Project Creator's proposal, as it asks it.
+fn proposal(new: bool) -> Question {
+    let (verb, accept) = if new {
+        ("Create", "Create it")
+    } else {
+        ("Set up", "Set it up")
+    };
+    Question {
+        id: QuestionId("proposal".to_string()),
+        prompt: format!(
+            "{verb} \"Northstar\"?\n\nA planning app.\n\nKind: desktop app\nStack: Tauri, \
+             TypeScript\nWhy: Offline first.\n\nThis saves the configuration."
+        ),
+        options: vec![
+            QuestionOption {
+                label: accept.to_string(),
+                description: String::new(),
+            },
+            QuestionOption {
+                label: "Change something".to_string(),
+                description: String::new(),
+            },
+        ],
+        ..question("proposal")
+    }
+}
+
+fn asked(question: Question) -> Event {
+    Event::MessageAdded {
+        conversation: conv(),
+        message: message(Role::Agent, MessageContent::Question(question)),
+    }
+}
+
 #[test]
-fn a_new_project_interviews_then_generates_then_opens() {
+fn the_creator_says_what_it_is_doing_before_it_speaks() {
     let _trace = tracing_guard();
     let mut rig = creating();
-    assert!(rig.has_label("Create a project with an agent"));
-    assert!(rig.has_label("Project Creator"));
-    assert!(rig.has_label("Message"), "the interview's composer");
+    assert!(rig.has_label("Starting the Project Creator…"));
+    assert!(rig.has_label("Project Creator · starting"));
+    assert!(rig.has_label("Step 2: Shape the approach (current)"));
+    rig.emit(Event::MessageAdded {
+        conversation: conv(),
+        message: text(Role::Agent, "Tell me about it."),
+    });
+    rig.harness.run();
+    assert!(rig.has_label("Project Creator · interview"));
+    assert!(rig.has_label("Tell me about it."));
+    rig.emit(Event::TurnStarted {
+        conversation: conv(),
+        turn: TurnId("t1".to_string()),
+    });
+    rig.harness.run();
+    assert!(rig.has_label("Project Creator · thinking"));
+}
+
+#[test]
+fn without_a_model_the_creator_asks_to_connect_one_and_then_starts() {
+    let _trace = tracing_guard();
+    let mut rig = creating();
+    if let Screen::Project(project) = &mut rig.harness.state_mut().screen
+        && let ProjectMode::Creating(flow) = &mut project.mode
+    {
+        flow.brief = Some("A planning app.".to_string());
+    }
+    rig.emit(Event::Setup(SetupReport {
+        project_state: false,
+        ..missing_report()
+    }));
+    rig.harness.run();
+    assert!(rig.has_label(CONNECT_TITLE));
+    assert!(rig.has_label("Project Creator · needs a model"));
+    assert!(rig.commands().is_empty(), "the brief waits for a model");
+    rig.click("Connect");
+    rig.harness.run();
+    assert_eq!(rig.app().settings_section(), Some(SettingsSection::Model));
+    rig.emit(Event::Setup(fresh()));
+    rig.harness.run();
+    assert_eq!(
+        rig.commands(),
+        [Command::SendMessage {
+            conversation: conv(),
+            text: "A planning app.".to_string(),
+            panel: None,
+        }]
+    );
+}
+
+#[test]
+fn the_proposal_is_a_summary_card_that_creates_the_project() {
+    let _trace = tracing_guard();
+    let mut rig = creating_with(vec![text(Role::Agent, "Here is the plan.")]);
+    rig.emit(asked(proposal(true)));
+    rig.harness.run();
+    assert!(rig.has_label("Project Creator · review"));
+    assert!(rig.has_label("Here is the plan."));
+    assert!(rig.has_label("Create Northstar"));
+    assert!(rig.has_label("Offline first."));
+    assert!(rig.has_label("TypeScript"));
+    assert!(rig.has_label("This saves the configuration."));
+    rig.commands();
+    rig.click("Create Northstar");
+    assert_eq!(
+        rig.commands(),
+        [Command::AnswerQuestion {
+            conversation: conv(),
+            question: QuestionId("proposal".to_string()),
+            answer: Answer::Option(0),
+        }]
+    );
+    assert!(rig.has_label("Create Northstar"), "until setting up starts");
+    rig.emit(Event::Refused {
+        subject: Subject::Question(QuestionId("proposal".to_string())),
+        message: "That answer could not be sent.".to_string(),
+    });
+    rig.harness.run();
+    assert!(rig.has_label("That answer could not be sent."));
+}
+
+#[test]
+fn change_something_sends_what_to_change_back_to_the_interview() {
+    let _trace = tracing_guard();
+    let mut rig = creating();
+    rig.emit(asked(proposal(true)));
+    rig.harness.run();
+    rig.commands();
+    rig.click("Change something");
+    rig.harness.run();
+    assert!(rig.has_label("What should change?"));
+    rig.click("Cancel");
+    rig.harness.run();
+    assert!(!rig.has_label("What should change?"));
+
+    rig.click("Change something");
+    rig.harness.run();
+    rig.type_into(AccessRole::MultilineTextInput, "Message", "Use SQLite");
+    rig.click("Send");
+    rig.harness.run();
+    assert_eq!(
+        rig.commands(),
+        [Command::AnswerQuestion {
+            conversation: conv(),
+            question: QuestionId("proposal".to_string()),
+            answer: Answer::Text("Use SQLite".to_string()),
+        }]
+    );
+    assert!(!rig.has_label("Create Northstar"), "back to the interview");
+}
+
+#[test]
+fn enter_sends_the_change_too() {
+    let _trace = tracing_guard();
+    let mut rig = creating();
+    rig.emit(asked(proposal(true)));
+    rig.harness.run();
+    rig.click("Change something");
+    rig.harness.run();
+    rig.commands();
+    rig.type_into(AccessRole::MultilineTextInput, "Message", "Smaller");
+    rig.harness.key_press(egui::Key::Enter);
+    rig.harness.run();
+    assert_eq!(
+        rig.commands(),
+        [Command::AnswerQuestion {
+            conversation: conv(),
+            question: QuestionId("proposal".to_string()),
+            answer: Answer::Text("Smaller".to_string()),
+        }]
+    );
+}
+
+#[test]
+fn a_new_project_generates_then_opens() {
+    let _trace = tracing_guard();
+    let mut rig = creating();
     assert!(matches!(
         rig.project_screen().mode,
         ProjectMode::Creating(_)
     ));
-
     rig.emit(progress(CreationStep::Panels, StepState::Pending, None));
     rig.emit(progress(CreationStep::SaveConfig, StepState::Done, None));
     rig.emit(progress(
@@ -69,9 +257,9 @@ fn a_new_project_interviews_then_generates_then_opens() {
         StepState::Running,
         Some("Installing packages"),
     ));
-    rig.harness.step();
-    rig.harness.step();
+    rig.harness.run();
     assert!(rig.has_label("Building todo-web’s workspace"));
+    assert!(rig.has_label("Project Creator · generating"));
     assert!(rig.has_label("Step 3: Generate workspace (current)"));
     assert!(rig.has_label("Save project configuration: done"));
     assert!(rig.has_label("Set up version control: skipped"));
@@ -79,34 +267,7 @@ fn a_new_project_interviews_then_generates_then_opens() {
     assert!(rig.has_label("Generate the workspace panels: pending"));
     assert!(!rig.has_label("Open todo-web"), "not before it is ready");
 
-    rig.emit(progress(
-        CreationStep::Scaffold,
-        StepState::Done,
-        Some("12 files"),
-    ));
-    rig.emit(progress(
-        CreationStep::Panels,
-        StepState::Failed("The Project Agent timed out.".to_string()),
-        Some("timeout after 120 s"),
-    ));
-    rig.emit(Event::CreationFinished {
-        conversation: conv(),
-    });
-    rig.emit(Event::Workspace(WorkspaceManifest::default()));
-    rig.harness.run();
-    assert!(rig.has_label("Generate the workspace panels: failed"));
-    assert!(rig.has_label_containing("Some steps didn’t finish."));
-    assert!(rig.has_label("todo-web is ready in its own project window."));
-    rig.click("Open todo-web");
-    rig.harness.run();
-    assert_eq!(rig.project_screen().mode, ProjectMode::Workspace);
-    assert!(rig.has_label("Project start"));
-}
-
-#[test]
-fn a_clean_generation_says_nothing_about_failures() {
-    let _trace = tracing_guard();
-    let mut rig = creating();
+    rig.emit(progress(CreationStep::Scaffold, StepState::Done, None));
     rig.emit(progress(
         CreationStep::Panels,
         StepState::Done,
@@ -115,16 +276,153 @@ fn a_clean_generation_says_nothing_about_failures() {
     rig.emit(Event::CreationFinished {
         conversation: conv(),
     });
+    rig.emit(Event::Workspace(WorkspaceManifest::default()));
     rig.harness.run();
-    assert!(!rig.has_label_containing("Some steps didn’t finish."));
-    assert!(rig.has_label("Open todo-web"));
+    assert!(rig.has_label("todo-web’s workspace is ready"));
+    assert!(rig.has_label("Project Creator · workspace ready"));
+    assert!(rig.has_label("Step 3: Generate workspace (done)"));
+    assert!(!rig.has_label(SOME_FAILED));
+    assert!(rig.has_label("todo-web is ready in its own project window."));
+    rig.click("Open todo-web");
+    rig.harness.run();
+    assert_eq!(rig.project_screen().mode, ProjectMode::Workspace);
+    assert!(rig.has_label("Project start"));
 }
 
 #[test]
-fn the_breadcrumb_goes_back_to_the_projects() {
+fn the_flow_uses_the_configured_name_once_there_is_one() {
+    let _trace = tracing_guard();
+    let mut rig = creating();
+    rig.emit(progress(CreationStep::SaveConfig, StepState::Running, None));
+    rig.emit(Event::ProjectConfig(Some(ProjectManifest::named(
+        "Northstar",
+    ))));
+    rig.harness.run();
+    assert!(rig.has_label("Building Northstar’s workspace"));
+    rig.emit(Event::ProjectConfig(Some(ProjectManifest::named(" "))));
+    rig.harness.run();
+    assert!(rig.has_label("Building todo-web’s workspace"));
+}
+
+#[test]
+fn running_steps_say_what_they_are_doing() {
+    assert_eq!(doing(CreationStep::SaveConfig), "Writing the configuration");
+    assert_eq!(
+        doing(CreationStep::VersionControl),
+        "Making the first commit"
+    );
+    assert_eq!(doing(CreationStep::Scaffold), "Starting the scaffolder");
+    assert_eq!(doing(CreationStep::Panels), "Choosing the panels");
+}
+
+#[test]
+fn a_failed_save_goes_back_to_the_interview() {
+    let _trace = tracing_guard();
+    let mut rig = creating();
+    rig.emit(progress(
+        CreationStep::SaveConfig,
+        StepState::Failed("Couldn't save the configuration.".to_string()),
+        Some("permission denied: .polywright/project.toml"),
+    ));
+    rig.emit(progress(
+        CreationStep::VersionControl,
+        StepState::Failed("Couldn't make it a repository.".to_string()),
+        None,
+    ));
+    rig.harness.run();
+    assert!(rig.has_label("Couldn't save the configuration."));
+    assert!(!rig.has_label("Retry set up version control"), "no retry");
+    rig.click("Details");
+    rig.harness.run();
+    assert!(rig.has_label("permission denied: .polywright/project.toml"));
+    rig.click("Retry save project configuration");
+    rig.harness.run();
+    assert!(rig.project_screen().model.creation.steps.is_empty());
+    assert!(rig.has_label("Starting the Project Creator…"));
+}
+
+#[test]
+fn failed_steps_are_retried_by_the_project_agent_once_the_project_opens() {
+    let _trace = tracing_guard();
+    for (step, expected) in [
+        (CreationStep::Scaffold, "Scaffold todo-web as we planned."),
+        (CreationStep::Panels, RETRY_PANELS),
+    ] {
+        let mut rig = creating();
+        rig.emit(progress(
+            step,
+            StepState::Failed("It didn't work.".to_string()),
+            None,
+        ));
+        rig.harness.run();
+        let name = format!(
+            "Retry {}",
+            crate::model::creation::step_label(step).to_lowercase()
+        );
+        assert!(!rig.has_label(&name), "not before setting up is over");
+        rig.emit(Event::CreationFinished {
+            conversation: conv(),
+        });
+        rig.harness.run();
+        assert!(rig.has_label("ready, with gaps"));
+        assert!(rig.has_label(SOME_FAILED));
+        rig.commands();
+        rig.click(&name);
+        rig.harness.run();
+        let screen = rig.project_screen();
+        assert_eq!(screen.mode, ProjectMode::Workspace);
+        assert!(screen.ui_state.drawer_open);
+        assert_eq!(screen.ui_state.drawer_tab, DrawerTab::Chat);
+        assert!(
+            rig.commands().contains(&Command::SendMessage {
+                conversation: conv(),
+                text: expected.to_string(),
+                panel: None,
+            }),
+            "{expected}"
+        );
+    }
+}
+
+#[test]
+fn going_back_before_the_interview_starts_asks_nothing() {
     let _trace = tracing_guard();
     let mut rig = creating();
     rig.click("Projects");
+    rig.harness.run();
+    assert!(rig.has_label(crate::screens::start::TITLE));
+}
+
+#[test]
+fn going_back_during_the_interview_asks_first() {
+    let _trace = tracing_guard();
+    let mut rig = creating_with(vec![text(Role::User, "A planning app.")]);
+    rig.click("Back to projects");
+    rig.harness.run();
+    assert!(rig.has_label(LEAVE_TITLE));
+    rig.click("Cancel");
+    rig.harness.run();
+    assert!(!rig.has_label(LEAVE_TITLE));
+    assert!(matches!(
+        rig.project_screen().mode,
+        ProjectMode::Creating(_)
+    ));
+    rig.click("Back to projects");
+    rig.harness.run();
+    rig.click("Leave");
+    rig.harness.run();
+    assert!(rig.has_label(crate::screens::start::TITLE));
+}
+
+#[test]
+fn going_back_once_it_is_ready_asks_nothing() {
+    let _trace = tracing_guard();
+    let mut rig = creating_with(vec![text(Role::User, "A planning app.")]);
+    rig.emit(Event::CreationFinished {
+        conversation: conv(),
+    });
+    rig.harness.run();
+    rig.click("Back to projects");
     rig.harness.run();
     assert!(rig.has_label(crate::screens::start::TITLE));
 }
@@ -150,13 +448,18 @@ fn every_step_state_has_a_row_state() {
     );
 }
 
-/// A window on a folder without `.polywright/`.
-fn setting_up() -> Rig {
+/// A window on a folder without `.polywright/`, with `report`.
+fn setting_up_with(report: SetupReport) -> Rig {
     let mut rig = Rig::new();
     rig.commands();
-    rig.answer_startup(missing_report(), Vec::new());
+    rig.answer_startup(report, Vec::new());
     rig.harness.run();
     rig
+}
+
+/// A window on a folder without `.polywright/` and no model connected.
+fn setting_up() -> Rig {
+    setting_up_with(missing_report())
 }
 
 #[test]
@@ -173,7 +476,82 @@ fn a_folder_without_configuration_is_set_up_by_the_creator() {
         "asked once"
     );
     assert!(rig.has_label("Set up todo-web for PolyWright"));
+    assert!(rig.has_label("Step 1: Read the project (current)"));
+    assert!(rig.has_label(CONNECT_TITLE));
+}
+
+#[test]
+fn the_creator_reads_the_folder_then_proposes() {
+    let _trace = tracing_guard();
+    let mut rig = setting_up_with(fresh());
+    rig.emit(Event::ConversationOpened {
+        conversation: conv(),
+        messages: Vec::new(),
+        kind: ConversationKind::Creator(CreatorMode::ExistingProject),
+    });
+    rig.harness.run();
+    assert!(rig.has_label("Reading todo-web…"));
+    assert!(rig.has_label("Project Creator · reading"));
+    rig.emit(asked(proposal(false)));
+    rig.harness.run();
     assert!(rig.has_label("Step 2: Confirm the details (current)"));
+    rig.commands();
+    rig.click("Set up Northstar");
+    assert_eq!(
+        rig.commands(),
+        [Command::AnswerQuestion {
+            conversation: conv(),
+            question: QuestionId("proposal".to_string()),
+            answer: Answer::Option(0),
+        }]
+    );
+}
+
+#[test]
+fn a_proposal_without_its_facts_still_reads() {
+    let _trace = tracing_guard();
+    let mut rig = setting_up_with(fresh());
+    rig.emit(asked(Question {
+        prompt: "Set up \"todo\"?\n\nKind: \n\nNothing else changes.".to_string(),
+        ..proposal(false)
+    }));
+    rig.harness.run();
+    assert!(rig.has_label("Set up todo"));
+    assert!(rig.has_label("Nothing else changes."));
+    assert!(!rig.has_label("Stack"));
+}
+
+#[test]
+fn the_proposal_can_skip_the_interview_too() {
+    let _trace = tracing_guard();
+    let mut rig = setting_up_with(fresh());
+    rig.emit(asked(proposal(false)));
+    rig.harness.run();
+    rig.commands();
+    rig.click("Skip the interview");
+    assert_eq!(rig.commands(), [Command::InitProjectState]);
+}
+
+#[test]
+fn setting_up_shows_only_the_steps_it_needs() {
+    let _trace = tracing_guard();
+    let mut rig = setting_up_with(fresh());
+    rig.emit(progress(CreationStep::SaveConfig, StepState::Running, None));
+    rig.emit(progress(
+        CreationStep::VersionControl,
+        StepState::Skipped,
+        None,
+    ));
+    rig.emit(progress(CreationStep::Scaffold, StepState::Skipped, None));
+    rig.harness.run();
+    assert!(rig.has_label("Save project configuration: running"));
+    assert!(!rig.has_label("Set up version control: skipped"));
+    assert!(!rig.has_label("Scaffold the project: skipped"));
+    assert!(rig.has_label("Generate the workspace panels: pending"));
+    assert!(
+        !rig.has_label("Not now"),
+        "no way out while it is generating"
+    );
 }
 
 #[test]
