@@ -23,6 +23,7 @@ fn bench_ui(ui: &mut Ui, bench: &mut Bench) {
         view: "v",
         edits: &mut bench.edits,
         out: &mut out,
+        in_card: false,
     };
     node(ui, &bench.tree, &mut ctx);
 }
@@ -202,4 +203,80 @@ fn text_sizes_follow_their_variant() {
     ] {
         assert_eq!(text_style("a", variant).text(), "a");
     }
+}
+
+fn card(child: Node) -> Node {
+    Node::Card(Box::new(child))
+}
+
+fn field(id: &str) -> Node {
+    Node::TextField {
+        id: id.to_string(),
+        label: id.to_string(),
+        value: String::new(),
+        path: None,
+    }
+}
+
+/// A row of three cards and two fields, then a card holding a list.
+fn blocks() -> Node {
+    Node::Column(vec![
+        text("Intro", TextVariant::Body),
+        text("Parts", TextVariant::H1),
+        Node::Row(vec![
+            card(text("One", TextVariant::H2)),
+            card(Node::Column(vec![text("Two", TextVariant::Body)])),
+            Node::List(vec![text("Three", TextVariant::Body)]),
+        ]),
+        Node::Row(vec![field("Version"), field("Owner")]),
+        card(Node::List(vec![
+            text("Inside", TextVariant::Body),
+            text("A card", TextVariant::Body),
+        ])),
+        Node::List(Vec::new()),
+    ])
+}
+
+#[test]
+fn rows_of_blocks_sit_side_by_side_when_there_is_room_and_stack_when_not() {
+    let wide = harness(blocks());
+    let one = wide.get_by_label("One").rect();
+    let two = wide.get_by_label("Two").rect();
+    assert!((one.top() - two.top()).abs() < 1.0, "side by side");
+    assert!(wide.query_by_label(EMPTY_LIST).is_some());
+    assert!(wide.query_by_label("Inside").is_some());
+
+    let mut narrow = harness(blocks());
+    narrow.set_size(egui::vec2(420.0, 768.0));
+    narrow.run();
+    let one = narrow.get_by_label("One").rect();
+    let two = narrow.get_by_label("Two").rect();
+    assert!(two.top() > one.bottom(), "stacked");
+}
+
+#[test]
+fn a_tree_is_empty_when_it_shows_nothing() {
+    assert!(is_empty(&text("  ", TextVariant::Body)));
+    assert!(!is_empty(&text("Hi", TextVariant::Body)));
+    assert!(is_empty(&Node::Column(vec![
+        Node::Divider,
+        Node::Row(Vec::new()),
+        Node::List(Vec::new()),
+        card(Node::Column(Vec::new())),
+    ])));
+    assert!(!is_empty(&card(field("f"))));
+    assert!(!is_empty(&Node::CheckBox {
+        id: "c".to_string(),
+        label: "c".to_string(),
+        checked: false,
+        path: None,
+    }));
+    assert!(!is_empty(&Node::Button {
+        id: "b".to_string(),
+        label: "b".to_string(),
+        primary: false,
+        action: None,
+    }));
+    assert!(is_block(&field("f")));
+    assert!(!is_block(&text("t", TextVariant::Body)));
 }

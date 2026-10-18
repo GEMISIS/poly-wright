@@ -162,6 +162,8 @@ pub(crate) struct UiState {
     pub(crate) asks: BTreeMap<String, String>,
     /// Edits made in generated views this frame.
     pub(crate) edits: Vec<ViewEdit>,
+    /// The panel being renamed in the nav, if one is.
+    pub(crate) renaming: Option<crate::screens::project::nav::Renaming>,
 }
 
 impl UiState {

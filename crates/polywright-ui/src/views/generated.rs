@@ -1,45 +1,90 @@
 //! A generated panel's body: the banner while it is only proposed (Keep it
-//! or Remove), and its A2UI tree, drawn natively. Buttons send their action
-//! to the Project Agent; checkboxes and text fields edit the panel's local
-//! data. The panel container draws its header.
+//! or Remove), and its A2UI tree, drawn natively with the shell's own
+//! widgets so a panel the agent made looks like it belongs.
+//!
+//! Buttons send their action to the Project Agent; checkboxes and text
+//! fields edit the panel's local data. A list is a grouped card of rows, a
+//! card is a raised card, headings use the type scale. A panel still
+//! loading shows skeleton rows, one with nothing in it an invitation to ask
+//! for content, and one that cannot be drawn says so with its details
+//! tucked away. The panel container draws its header.
 
-use eframe::egui::{self, Margin, Ui};
+use eframe::egui::{self, Align, Layout, Margin, Stroke, Ui, vec2};
 use polywright_a2ui::{Node, TextVariant};
 use polywright_core::Command;
 use polywright_core::workspace::ViewSpec;
 
 use super::common;
-use super::{Out, ViewEdit};
+use super::{Out, UiState, ViewEdit};
 use crate::a2ui_bridge::EditValue;
 use crate::icons::{self, Icon};
 use crate::model::workspace::{GeneratedView, Workspace};
-use crate::theme::{Text, colors, radius, space};
-use crate::widgets::{Button, Size, checkbox, disclosure, divider, text_field};
+use crate::theme::{Text, Tone, colors, radius, space};
+use crate::widgets::{
+    Button, CardOpts, Size, card, checkbox, disclosure, divider, empty_state, skeleton, spinner,
+    text_field,
+};
 
 /// What a proposed panel says about itself.
 pub(crate) const PROPOSED_NOTE: &str = "The Project Agent proposed this panel.";
+
+/// What a proposed panel says to do about it.
+pub(crate) const PROPOSED_HINT: &str = "Keep it to add it to your workspace, or remove it.";
+
+/// What a panel that cannot be drawn says.
+pub(crate) const FAILED: &str = "This panel couldn’t be shown.";
+
+/// What a panel with nothing in it says.
+pub(crate) const EMPTY: &str = "This panel has nothing in it yet. Ask the Project Agent to fill \
+    it in.";
+
+/// What an empty list in a panel says.
+pub(crate) const EMPTY_LIST: &str = "Nothing here yet.";
+
+/// The widest a text field in a panel grows.
+const FIELD_WIDTH: f32 = 440.0;
 
 /// Draw the generated panel `id`'s body.
 pub(crate) fn show(
     ui: &mut Ui,
     id: &str,
     workspace: &Workspace,
-    edits: &mut Vec<ViewEdit>,
+    ui_state: &mut UiState,
     out: &mut Out<'_>,
 ) {
     let Some(view) = workspace.get(id) else {
+        if workspace.loading {
+            loading(ui);
+        }
         return;
     };
     proposal(ui, &view.spec, workspace, out);
     let p = colors(ui);
     if let Some(action) = workspace.sent_actions.get(id) {
         let text = format!("Sent “{action}” to the Project Agent.");
-        ui.label(Text::Caption.color(text, p.text_tertiary));
+        ui.horizontal(|ui| {
+            icons::show(ui, Icon::Sparkle, 14.0, p.accent_text);
+            ui.label(Text::Caption.color(text, p.text_secondary));
+        });
+        ui.add_space(space::S8);
     }
     if let Some(refusal) = workspace.refusals.get(id) {
         common::refusal(ui, refusal);
+        ui.add_space(space::S8);
     }
-    body(ui, view, edits, out);
+    body(ui, view, ui_state, out);
+}
+
+/// Skeleton rows while the workspace is on its way.
+fn loading(ui: &mut Ui) {
+    skeleton(ui, vec2(220.0, 26.0));
+    ui.add_space(space::S8);
+    skeleton(ui, vec2(ui.available_width().min(420.0), 14.0));
+    ui.add_space(space::S24);
+    for _ in 0..4 {
+        skeleton(ui, vec2(ui.available_width(), 40.0));
+        ui.add_space(space::S8);
+    }
 }
 
 /// The banner of a proposed panel, with Keep it and Remove.
@@ -47,24 +92,24 @@ fn proposal(ui: &mut Ui, spec: &ViewSpec, workspace: &Workspace, out: &mut Out<'
     if spec.accepted {
         return;
     }
-    let p = colors(ui);
-    egui::Frame::NONE
-        .fill(p.warning_subtle)
-        .corner_radius(radius::CARD)
-        .inner_margin(Margin::symmetric(space::S16 as i8, space::S12 as i8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                icons::show(ui, Icon::Sparkle, 16.0, p.warning);
-                ui.label(Text::Body.color(PROPOSED_NOTE, p.text));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if workspace.pending.contains(&spec.id) {
-                        ui.label(Text::Callout.color("Saving…", p.text_secondary));
-                        return;
-                    }
-                    if Button::ghost("Remove").size(Size::Small).show(ui).clicked() {
-                        out.outbox.push(Command::RemoveView(spec.id.clone()));
-                    }
+    card(ui, CardOpts::default(), |ui| {
+        let p = colors(ui);
+        ui.horizontal(|ui| {
+            let (circle, _) = ui.allocate_exact_size(vec2(36.0, 36.0), egui::Sense::hover());
+            ui.painter()
+                .circle_filled(circle.center(), 18.0, p.accent_subtle);
+            icons::paint(
+                ui.painter(),
+                egui::Rect::from_center_size(circle.center(), vec2(18.0, 18.0)),
+                Icon::Sparkle,
+                p.accent_text,
+            );
+            ui.add_space(space::S4);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if workspace.pending.contains(&spec.id) {
+                    ui.label(Text::Callout.color("Saving…", p.text_secondary));
+                    spinner(ui, 14.0);
+                } else {
                     if Button::primary("Keep it")
                         .size(Size::Small)
                         .show(ui)
@@ -72,39 +117,66 @@ fn proposal(ui: &mut Ui, spec: &ViewSpec, workspace: &Workspace, out: &mut Out<'
                     {
                         out.outbox.push(Command::AcceptView(spec.id.clone()));
                     }
+                    if Button::ghost("Remove").size(Size::Small).show(ui).clicked() {
+                        out.outbox.push(Command::RemoveView(spec.id.clone()));
+                    }
+                }
+                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = space::S2;
+                    ui.label(Text::BodyStrong.color(PROPOSED_NOTE, p.text));
+                    ui.add(
+                        egui::Label::new(Text::Callout.color(PROPOSED_HINT, p.text_secondary))
+                            .wrap(),
+                    );
                 });
             });
         });
-    ui.add_space(space::S16);
+    });
+    ui.add_space(space::S20);
+}
+
+/// Whether `tree` shows nothing: no text, no controls, only empty
+/// containers and dividers.
+pub(crate) fn is_empty(tree: &Node) -> bool {
+    match tree {
+        Node::Text { text, .. } => text.trim().is_empty(),
+        Node::Row(children) | Node::Column(children) | Node::List(children) => {
+            children.iter().all(is_empty)
+        }
+        Node::Card(child) => is_empty(child),
+        Node::Divider => true,
+        Node::Button { .. } | Node::CheckBox { .. } | Node::TextField { .. } => false,
+    }
 }
 
 /// The panel's tree, or honestly why it cannot be drawn.
-fn body(ui: &mut Ui, view: &GeneratedView, edits: &mut Vec<ViewEdit>, out: &mut Out<'_>) {
+fn body(ui: &mut Ui, view: &GeneratedView, ui_state: &mut UiState, out: &mut Out<'_>) {
     let p = colors(ui);
     let drawn = match &view.drawn {
         Ok(drawn) => drawn,
         Err(message) => {
-            egui::Frame::NONE
-                .fill(p.danger_subtle)
-                .corner_radius(radius::CARD)
-                .inner_margin(Margin::same(space::S16 as i8))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(Text::BodyStrong.color("This panel couldn’t be shown.", p.text));
-                    ui.label(Text::Callout.color(
-                        "Ask the Project Agent to fix it, or remove it.",
-                        p.text_secondary,
-                    ));
-                    disclosure(ui, "Details", |ui| {
-                        ui.add(egui::Label::new(Text::Mono.color(message, p.text_tertiary)).wrap());
-                    });
-                });
+            failed(ui, &view.spec.title, message, ui_state);
             return;
         }
     };
     if let Some(message) = &drawn.edit_error {
         let text = format!("That change couldn’t be saved: {message}");
-        ui.label(Text::Callout.color(text, p.danger));
+        ui.horizontal(|ui| {
+            icons::show(ui, Icon::Close, 14.0, p.danger);
+            ui.label(Text::Callout.color(text, p.danger));
+        });
+        ui.add_space(space::S8);
+    }
+    if is_empty(&drawn.tree) {
+        ui.add_space(space::S32);
+        let ask = Button::secondary("Ask the agent").icon(Icon::Sparkle);
+        if empty_state(ui, Icon::Panel, "Nothing here yet", EMPTY, Some(ask))
+            .is_some_and(|response| response.clicked())
+        {
+            let prompt = format!("Fill in the {} panel: ", view.spec.title);
+            ui_state.ask_agent(Some(&prompt));
+        }
+        return;
     }
     egui::ScrollArea::vertical()
         .id_salt("polywright-generated")
@@ -112,10 +184,51 @@ fn body(ui: &mut Ui, view: &GeneratedView, edits: &mut Vec<ViewEdit>, out: &mut 
         .show(ui, |ui| {
             let mut tree = TreeCtx {
                 view: &view.spec.id,
-                edits,
+                edits: &mut ui_state.edits,
                 out,
+                in_card: false,
             };
             node(ui, &drawn.tree, &mut tree);
+            ui.add_space(space::S24);
+        });
+}
+
+/// The danger card of a panel that cannot be drawn: what happened, what to
+/// do, and the technical reason under Details.
+fn failed(ui: &mut Ui, title: &str, message: &str, ui_state: &mut UiState) {
+    let p = colors(ui);
+    egui::Frame::NONE
+        .fill(p.danger_subtle)
+        .corner_radius(radius::CARD)
+        .inner_margin(Margin::same(space::S16 as i8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_top(|ui| {
+                icons::show(ui, Icon::Close, 18.0, p.danger);
+                ui.add_space(space::S4);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = space::S4;
+                    ui.label(Text::BodyStrong.color(FAILED, p.text));
+                    ui.label(Text::Callout.color(
+                        "Ask the Project Agent to fix it, or remove it.",
+                        p.text_secondary,
+                    ));
+                    ui.add_space(space::S4);
+                    if Button::secondary("Ask the agent to fix it")
+                        .icon(Icon::Sparkle)
+                        .size(Size::Small)
+                        .show(ui)
+                        .clicked()
+                    {
+                        let prompt = format!("The {title} panel couldn’t be shown. Fix it: ");
+                        ui_state.ask_agent(Some(&prompt));
+                    }
+                    ui.add_space(space::S4);
+                    disclosure(ui, "Details", |ui| {
+                        ui.add(egui::Label::new(Text::Mono.color(message, p.text_tertiary)).wrap());
+                    });
+                });
+            });
         });
 }
 
@@ -127,42 +240,46 @@ pub(crate) struct TreeCtx<'a, 'b> {
     pub(crate) edits: &'a mut Vec<ViewEdit>,
     /// Commands.
     pub(crate) out: &'a mut Out<'b>,
+    /// Whether the node is inside a card, so a list in it needs no card of
+    /// its own.
+    pub(crate) in_card: bool,
 }
 
 /// Draw one node and everything under it.
 pub(crate) fn node(ui: &mut Ui, tree: &Node, ctx: &mut TreeCtx<'_, '_>) {
     match tree {
-        Node::Text { text, variant } => {
-            let color = match variant {
-                TextVariant::Caption => colors(ui).text_secondary,
-                _ => colors(ui).text,
-            };
-            ui.add(egui::Label::new(text_style(text, *variant).color(color)).wrap());
-        }
+        Node::Text { text, variant } => text_node(ui, text, *variant),
         Node::Button {
             id,
             label,
             primary,
             action,
         } => button(ui, id, label, *primary, action.as_ref(), ctx),
+        Node::Row(children) if children.iter().any(is_block) => columns(ui, children, ctx),
         Node::Row(children) => {
-            ui.horizontal_wrapped(|ui| children_of(ui, children, ctx));
-        }
-        Node::Column(children) => {
-            ui.vertical(|ui| children_of(ui, children, ctx));
-        }
-        Node::List(children) => {
-            ui.vertical(|ui| {
-                for (index, child) in children.iter().enumerate() {
-                    if index > 0 {
-                        divider(ui);
-                    }
-                    node(ui, child, ctx);
-                }
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(space::S8, space::S8);
+                children_of(ui, children, ctx);
             });
         }
-        Node::Card(child) => common::card(ui, &mut |ui| node(ui, child, ctx)),
-        Node::Divider => divider(ui),
+        Node::Column(children) => {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = space::S12;
+                children_of(ui, children, ctx);
+            });
+        }
+        Node::List(children) => list(ui, children, ctx),
+        Node::Card(child) => {
+            let outer = ctx.in_card;
+            ctx.in_card = true;
+            card(ui, CardOpts::default(), |ui| node(ui, child, ctx));
+            ctx.in_card = outer;
+        }
+        Node::Divider => {
+            ui.add_space(space::S4);
+            divider(ui);
+            ui.add_space(space::S4);
+        }
         Node::CheckBox {
             id,
             label,
@@ -186,15 +303,109 @@ pub(crate) fn node(ui: &mut Ui, tree: &Node, ctx: &mut TreeCtx<'_, '_>) {
         } => {
             let mut text = value.clone();
             ui.push_id(id, |ui| {
-                ui.label(Text::Callout.color(label, colors(ui).text_secondary));
-                ui.add_enabled_ui(path.is_some(), |ui| {
-                    text_field(ui, &mut text, label, "");
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = space::S4;
+                    ui.set_max_width(FIELD_WIDTH);
+                    ui.label(Text::Callout.color(label, colors(ui).text_secondary));
+                    ui.add_enabled_ui(path.is_some(), |ui| {
+                        text_field(ui, &mut text, label, "");
+                    });
                 });
             });
             let changed = text != *value;
             edit(ctx, path.as_deref(), changed, EditValue::Text(text));
         }
     }
+}
+
+/// A Text node: headings in the type scale, captions secondary.
+fn text_node(ui: &mut Ui, text: &str, variant: TextVariant) {
+    let p = colors(ui);
+    let heading = matches!(variant, TextVariant::H1 | TextVariant::H2);
+    if heading && ui.cursor().top() > ui.min_rect().top() {
+        // A heading after other content starts a new section.
+        ui.add_space(space::S8);
+    }
+    let color = match variant {
+        TextVariant::Caption => p.text_secondary,
+        _ => p.text,
+    };
+    ui.add(egui::Label::new(text_style(text, variant).color(color)).wrap());
+}
+
+/// A list: its rows split by hairlines, inside a grouped card unless it is
+/// already in one; an empty list says so.
+fn list(ui: &mut Ui, children: &[Node], ctx: &mut TreeCtx<'_, '_>) {
+    let p = colors(ui);
+    if children.is_empty() {
+        ui.label(Text::Callout.color(EMPTY_LIST, p.text_tertiary));
+        return;
+    }
+    let rows = |ui: &mut Ui, ctx: &mut TreeCtx<'_, '_>| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for (index, child) in children.iter().enumerate() {
+            if index > 0 {
+                divider(ui);
+            }
+            egui::Frame::NONE
+                .inner_margin(Margin::symmetric(0, space::S8 as i8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    node(ui, child, ctx);
+                });
+        }
+    };
+    if ctx.in_card {
+        ui.vertical(|ui| rows(ui, ctx));
+        return;
+    }
+    egui::Frame::NONE
+        .fill(p.raised)
+        .stroke(Stroke::new(1.0, p.hairline))
+        .corner_radius(radius::CARD)
+        .inner_margin(Margin::symmetric(space::S16 as i8, space::S4 as i8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ctx.in_card = true;
+            rows(ui, ctx);
+            ctx.in_card = false;
+        });
+}
+
+/// Whether `node` fills the width it is given, as a card, a column, a list
+/// or a text field does, rather than sizing to its contents.
+pub(crate) fn is_block(node: &Node) -> bool {
+    matches!(
+        node,
+        Node::Card(_) | Node::Column(_) | Node::List(_) | Node::TextField { .. }
+    )
+}
+
+/// The narrowest a column of a row gets before the row stacks instead.
+const COLUMN_MIN: f32 = 200.0;
+
+/// A row of blocks as equal columns side by side, or stacked when there is
+/// no room for them.
+fn columns(ui: &mut Ui, children: &[Node], ctx: &mut TreeCtx<'_, '_>) {
+    let gap = space::S16;
+    let count = children.len() as f32;
+    let width = (ui.available_width() - gap * (count - 1.0)) / count;
+    if width < COLUMN_MIN {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = space::S12;
+            children_of(ui, children, ctx);
+        });
+        return;
+    }
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        for child in children {
+            ui.allocate_ui(vec2(width, 0.0), |ui| {
+                ui.set_width(width);
+                node(ui, child, ctx);
+            });
+        }
+    });
 }
 
 fn children_of(ui: &mut Ui, children: &[Node], ctx: &mut TreeCtx<'_, '_>) {
@@ -250,6 +461,17 @@ fn edit(ctx: &mut TreeCtx<'_, '_>, path: Option<&str>, changed: bool, value: Edi
             path: path.to_string(),
             value,
         });
+    }
+}
+
+/// The tone a panel's state reads in on Project start's cards.
+pub(crate) fn state_tone(view: &GeneratedView) -> (&'static str, Tone) {
+    if view.drawn.is_err() {
+        ("failed", Tone::Danger)
+    } else if view.spec.accepted {
+        ("ready", Tone::Success)
+    } else {
+        ("proposed", Tone::Warning)
     }
 }
 
