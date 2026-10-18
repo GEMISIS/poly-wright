@@ -11,7 +11,16 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use crate::activity::{ActivityIds, ActivityKind, ActivityOutcome};
-use crate::{ActivityId, Project, ProjectSummary};
+use crate::conversation::{Answer, Message};
+use crate::decision::{AutonomyLevel, DecisionRecord, Door};
+use crate::secret::Secret;
+use crate::settings::CredentialSource;
+use crate::setup::SetupReport;
+use crate::task::TaskRecord;
+use crate::workspace::WorkspaceManifest;
+use crate::{
+    ActivityId, ConversationId, DecisionId, Project, ProjectSummary, QuestionId, TaskId, TurnId,
+};
 
 /// Wakes the UI so it repaints and drains new events.
 ///
@@ -26,11 +35,208 @@ pub enum Command {
     LoadSummary,
     /// Cancel an activity, if it is still running and can be cancelled.
     Cancel(ActivityId),
+    /// Check what PolyWright needs (API key, Leviath, git, project state) and
+    /// answer with [`Event::Setup`].
+    LoadSetup,
+    /// The user agreed to let PolyWright keep state in `.polywright/`.
+    InitProjectState,
+    /// The user agreed to make the project a git repository (a one-way door).
+    InitGit,
+    /// Choose where the API key comes from.
+    SetCredentialSource(CredentialSource),
+    /// Store an API key, for PolyWright only or shared with Leviath.
+    StoreApiKey {
+        /// The key.
+        key: Secret,
+        /// Store it where Leviath reads it too.
+        share_with_leviath: bool,
+    },
+    /// Change the default autonomy level.
+    SetAutonomy(AutonomyLevel),
+    /// Change the Project Agent's model.
+    SetModel(String),
+    /// Open the latest conversation, or start one; answers with
+    /// [`Event::ConversationOpened`].
+    OpenConversation,
+    /// Start a fresh conversation.
+    NewConversation,
+    /// The user wrote to the Project Agent.
+    SendMessage {
+        /// The conversation.
+        conversation: ConversationId,
+        /// What they wrote.
+        text: String,
+    },
+    /// The user answered a question.
+    AnswerQuestion {
+        /// The conversation.
+        conversation: ConversationId,
+        /// The question.
+        question: QuestionId,
+        /// The answer.
+        answer: Answer,
+    },
+    /// The user changed an assumption the Project Agent made.
+    ChangeAssumption {
+        /// The conversation.
+        conversation: ConversationId,
+        /// The assumption's ledger entry.
+        decision: DecisionId,
+        /// What they want instead.
+        correction: String,
+    },
+    /// Stop the Project Agent's current turn.
+    StopTurn(ConversationId),
+    /// Answer a specialist's request for input, such as a tool approval.
+    AnswerTask {
+        /// The task.
+        task: TaskId,
+        /// The backend's id for the request.
+        interaction: String,
+        /// Approve (or choose the first option) when `true`; deny when `false`.
+        approve: bool,
+        /// Optional words to pass along, such as why it was denied.
+        note: Option<String>,
+    },
+    /// Cancel a specialist task.
+    CancelTask(TaskId),
+    /// Read every task record; answers with [`Event::Tasks`].
+    LoadTasks,
+    /// Read a task's changes; answers with [`Event::Diff`].
+    LoadDiff(TaskId),
+    /// Merge a finished task's changes into the project.
+    ApplyTask(TaskId),
+    /// Throw a finished task's changes away.
+    DiscardTask(TaskId),
+    /// Read the decision ledger; answers with [`Event::Decisions`].
+    LoadDecisions,
+    /// Read the generated workspace; answers with [`Event::Workspace`].
+    LoadWorkspace,
+    /// Accept a proposed view.
+    AcceptView(String),
+    /// Remove a view.
+    RemoveView(String),
+    /// A control in a generated view fired an action.
+    ViewAction {
+        /// The view.
+        view: String,
+        /// The action's name.
+        action: String,
+        /// The action's context, with bindings resolved.
+        context: serde_json::Value,
+    },
+    /// Start the Project Creator interview for this (empty or new) folder.
+    StartCreator,
+}
+
+/// How prominent a notice is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NoticeLevel {
+    /// For information.
+    Info,
+    /// Something the user should know about.
+    Warning,
+    /// Something failed.
+    Error,
 }
 
 /// Something the worker reports back to the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
+    /// A running activity has news, such as a task entering a new stage.
+    ActivityUpdated {
+        /// The activity.
+        id: ActivityId,
+        /// What it is doing now, in a few words.
+        detail: String,
+    },
+    /// What PolyWright needs, and what is missing.
+    Setup(SetupReport),
+    /// `.polywright/` now exists.
+    ProjectStateReady,
+    /// A conversation is open, with its history so far.
+    ConversationOpened {
+        /// The conversation.
+        conversation: ConversationId,
+        /// Its messages, oldest first.
+        messages: Vec<Message>,
+        /// Whether this is the Project Creator's interview.
+        creator: bool,
+    },
+    /// A message was added to a conversation.
+    MessageAdded {
+        /// The conversation.
+        conversation: ConversationId,
+        /// The message.
+        message: Message,
+    },
+    /// The Project Agent started a turn; the UI shows it as thinking.
+    TurnStarted {
+        /// The conversation.
+        conversation: ConversationId,
+        /// The turn.
+        turn: TurnId,
+    },
+    /// More of the Project Agent's reply, streamed as it is written.
+    ReplyDelta {
+        /// The conversation.
+        conversation: ConversationId,
+        /// The turn.
+        turn: TurnId,
+        /// The new text.
+        text: String,
+    },
+    /// More of the Project Agent's reasoning summary, streamed.
+    ThinkingDelta {
+        /// The conversation.
+        conversation: ConversationId,
+        /// The turn.
+        turn: TurnId,
+        /// The new text.
+        text: String,
+    },
+    /// The turn ended. Its final reply arrives as a [`Event::MessageAdded`].
+    TurnFinished {
+        /// The conversation.
+        conversation: ConversationId,
+        /// The turn.
+        turn: TurnId,
+    },
+    /// A task's record changed.
+    TaskUpdated(TaskRecord),
+    /// Every task record.
+    Tasks(Vec<TaskRecord>),
+    /// A specialist needs the user: a tool approval or a question.
+    TaskNeedsInput {
+        /// The task.
+        task: TaskId,
+        /// The backend's id for the request.
+        interaction: String,
+        /// What it is asking.
+        prompt: String,
+        /// The decision class behind it, from the decision policy.
+        door: Door,
+    },
+    /// A task's changes as a unified diff, or why they could not be read.
+    Diff {
+        /// The task.
+        task: TaskId,
+        /// The diff.
+        diff: Result<String, String>,
+    },
+    /// The decision ledger, current state of each decision.
+    Decisions(Vec<DecisionRecord>),
+    /// A decision was recorded or changed.
+    DecisionRecorded(DecisionRecord),
+    /// The generated workspace.
+    Workspace(WorkspaceManifest),
+    /// Something the user should see, outside any conversation.
+    Notice {
+        /// How prominent it is.
+        level: NoticeLevel,
+        /// What to say.
+        text: String,
+    },
     /// An activity started.
     ActivityStarted {
         /// The new activity's id.
@@ -176,6 +382,9 @@ fn handle(
         }
         Command::Cancel(id) => {
             tracing::debug!(id = id.0, "cancel ignored: nothing cancellable is running");
+        }
+        other => {
+            tracing::debug!(?other, "the basic worker only scans the project");
         }
     }
 }

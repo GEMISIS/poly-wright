@@ -11,13 +11,17 @@ description = "PolyWright's domain core: projects, activities, and the backgroun
 
 [dependencies]
 serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+dirs = { workspace = true }
 thiserror = { workspace = true }
 dunce = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
 polywright-testkit = { workspace = true }
-serde_json = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]

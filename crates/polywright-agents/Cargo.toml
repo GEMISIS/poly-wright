@@ -1,0 +1,20 @@
+[package]
+name = "polywright-agents"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "PolyWright's built-in agents: the Project Agent, the Project Creator, and specialist presets"
+
+[dependencies]
+polywright-core = { workspace = true }
+polywright-backend = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+
+[lints]
+workspace = true

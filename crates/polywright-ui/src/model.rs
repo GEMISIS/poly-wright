@@ -60,6 +60,7 @@ impl Model {
             }
             Event::SummaryLoaded(Ok(summary)) => self.summary = SummaryState::Loaded(summary),
             Event::SummaryLoaded(Err(message)) => self.summary = SummaryState::Failed(message),
+            _ => {}
         }
     }
 
@@ -70,6 +71,7 @@ impl Model {
             Command::Cancel(id) => {
                 self.activities.request_cancel(*id);
             }
+            _ => {}
         }
     }
 
@@ -79,6 +81,7 @@ impl Model {
         match command {
             Command::LoadSummary => self.summary = SummaryState::Failed(WORKER_STOPPED.to_string()),
             Command::Cancel(id) => self.activities.cancel_failed(*id),
+            _ => {}
         }
     }
 }

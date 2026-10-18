@@ -1,0 +1,173 @@
+//! Specialist backends: where bounded tasks run (Leviath, at first).
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use polywright_core::TaskId;
+use polywright_core::setup::BackendStatus;
+use polywright_core::task::{TaskResult, TaskStatus};
+
+use crate::BoxFuture;
+
+/// One bounded task for one specialist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskRequest {
+    /// PolyWright's id for the task, also sent to the backend as metadata so a
+    /// lost response can be reconciled.
+    pub task: TaskId,
+    /// The specialist's id, such as `coder`.
+    pub specialist: String,
+    /// A short title.
+    pub title: String,
+    /// What to do: the bounded request.
+    pub instructions: String,
+    /// What it must not do.
+    pub constraints: Vec<String>,
+    /// How to tell it is done.
+    pub acceptance: Vec<String>,
+    /// Where it works: the task's git worktree, an absolute path.
+    pub workdir: PathBuf,
+    /// The specialist's inline run graph.
+    pub graph: serde_json::Value,
+    /// Named context PolyWright assembled for it, such as `("project", "...")`.
+    pub context: Vec<(String, String)>,
+    /// Tags for the backend's run, such as `polywright.project`.
+    pub metadata: BTreeMap<String, String>,
+    /// Whether it may edit files and run commands inside `workdir` without
+    /// asking. Anything else still needs the user.
+    pub unattended: bool,
+}
+
+/// Something that happened to a running task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TaskEvent {
+    /// The backend accepted it under its own run id.
+    Accepted {
+        /// The task.
+        task: TaskId,
+        /// The backend's run id.
+        run_id: String,
+    },
+    /// Its status changed.
+    Status {
+        /// The task.
+        task: TaskId,
+        /// The new status.
+        status: TaskStatus,
+    },
+    /// It is doing something worth showing, such as calling a tool.
+    Activity {
+        /// The task.
+        task: TaskId,
+        /// What, in a few words.
+        detail: String,
+    },
+    /// It needs the user.
+    NeedsInput {
+        /// The task.
+        task: TaskId,
+        /// What it needs.
+        interaction: Interaction,
+    },
+    /// It ended. Always the last event for a task.
+    Finished {
+        /// The task.
+        task: TaskId,
+        /// How it ended; always terminal.
+        status: TaskStatus,
+        /// What it produced, when it got that far.
+        result: Option<TaskResult>,
+    },
+}
+
+/// Where a backend sends a task's events, from any thread.
+pub type TaskSink = Arc<dyn Fn(TaskEvent) + Send + Sync>;
+
+/// What a specialist is asking the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Interaction {
+    /// The backend's id for the request.
+    pub id: String,
+    /// What kind of request it is.
+    pub kind: InteractionKind,
+    /// The question, in the specialist's words.
+    pub prompt: String,
+    /// The options offered, if any.
+    pub options: Vec<String>,
+    /// For a tool approval: the tool and what it would do, such as
+    /// `shell: npm install left-pad`.
+    pub tool: Option<String>,
+}
+
+/// What kind of request an [`Interaction`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum InteractionKind {
+    /// May the specialist run this tool?
+    ToolApproval,
+    /// Yes or no.
+    Confirm,
+    /// One of several options.
+    Choice,
+    /// An answer in words.
+    FreeText,
+}
+
+/// The user's answer to an [`Interaction`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InteractionAnswer {
+    /// Yes, or allow this once.
+    Approve,
+    /// No, optionally saying why.
+    Deny {
+        /// Why, passed to the specialist.
+        feedback: Option<String>,
+    },
+    /// The option with this label.
+    Choice(String),
+    /// An answer in words.
+    Text(String),
+}
+
+/// Why a backend operation failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum BackendError {
+    /// The backend is not installed, not running, or not ready.
+    #[error("the backend is unavailable: {0}")]
+    Unavailable(String),
+    /// The backend refused the request, such as an invalid graph.
+    #[error("the backend refused the request: {0}")]
+    Rejected(String),
+    /// No such task or interaction.
+    #[error("not found: {0}")]
+    NotFound(String),
+    /// The connection failed; the request may or may not have taken effect.
+    #[error("could not reach the backend: {0}")]
+    Transport(String),
+}
+
+/// Runs specialist tasks.
+pub trait Backend: Send + Sync {
+    /// Check whether the backend is installed and ready, starting whatever it
+    /// needs (such as a sidecar process).
+    fn probe(&self) -> BoxFuture<'_, BackendStatus>;
+    /// Start `request`. Resolves once the backend has accepted it; its events
+    /// then arrive on `sink` until [`TaskEvent::Finished`].
+    fn start(
+        &self,
+        request: TaskRequest,
+        sink: TaskSink,
+    ) -> BoxFuture<'_, Result<(), BackendError>>;
+    /// Cancel a running task.
+    fn cancel(&self, task: TaskId) -> BoxFuture<'_, Result<(), BackendError>>;
+    /// Answer a task's request for input.
+    fn answer(
+        &self,
+        task: TaskId,
+        interaction: String,
+        answer: InteractionAnswer,
+    ) -> BoxFuture<'_, Result<(), BackendError>>;
+    /// Release everything the backend started, such as its sidecar. Running
+    /// tasks keep running in the backend itself.
+    fn shutdown(&self) -> BoxFuture<'_, ()>;
+}
