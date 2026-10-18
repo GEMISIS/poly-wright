@@ -1,0 +1,104 @@
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# A second push to a PR supersedes the analysis of the first, so that one is
+# cancelled. Pull requests only: a push to main must run to completion, since
+# it is the result CodeQL reports for that ref, so it is grouped by its
+# commit, where no later run can cancel it even while it waits.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # The policy is zero findings with nothing dismissed, in public or not.
+  #
+  # A public repository uploads the results to code scanning, which reports
+  # them on the PR. A private repository on a personal account has no code
+  # scanning to upload to (it needs GitHub Code Security), so there the
+  # analysis keeps its SARIF on the runner and this job fails on any result
+  # in it. Either way a finding blocks the change.
+  CodeQL:
+    runs-on: ubuntu-latest
+    # Roughly double the longest analysis expected; nearly all of it is the
+    # analyze step.
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      # Uploading results, used only once the repository is public.
+      security-events: write
+      # The CodeQL action reads the workflow run's details through the API,
+      # which a private repository's token needs granted explicitly.
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # Asked of the API rather than read from the event payload, so a rerun
+      # after the repository goes public sees the answer as it is now.
+      - name: Read the repository's visibility
+        id: visibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          visibility=$(gh api "repos/$GITHUB_REPOSITORY" --jq .visibility)
+          echo "Repository visibility: $visibility"
+          echo "visibility=$visibility" >> "$GITHUB_OUTPUT"
+
+      # The Rust extractor runs the workspace's build scripts, and alsa-sys's
+      # needs the ALSA headers, so the toolchain and the Linux build
+      # dependencies come first.
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache: "false"
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@24c54180a607b1449ed407dd24f251e4e9147c8d # v4.38.3
+        with:
+          languages: actions, rust
+          queries: security-and-quality
+
+      - name: Autobuild
+        uses: github/codeql-action/autobuild@24c54180a607b1449ed407dd24f251e4e9147c8d # v4.38.3
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@24c54180a607b1449ed407dd24f251e4e9147c8d # v4.38.3
+        with:
+          upload: ${{ steps.visibility.outputs.visibility == 'public' && 'always' || 'never' }}
+          output: sarif-results
+
+      - name: Fail on any finding (private repository)
+        if: steps.visibility.outputs.visibility != 'public'
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(sarif-results/*.sarif)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::The analysis wrote no SARIF to sarif-results/, so there is nothing to check."
+            exit 1
+          fi
+          count=$(jq -s '[.[].runs[].results[]?] | length' "${files[@]}")
+          if [ "$count" -ne 0 ]; then
+            jq -r '.runs[] | .results[]? |
+              "\(.ruleId): \(.message.text) (\(.locations[0].physicalLocation.artifactLocation.uri // "?"):\(.locations[0].physicalLocation.region.startLine // "?"))"' \
+              "${files[@]}"
+            echo "::error::CodeQL found $count result(s). The policy is zero; fix the code rather than dismissing the finding."
+            exit 1
+          fi
+          echo "CodeQL found nothing in ${#files[@]} SARIF file(s)."
+
+      - name: Upload the SARIF for inspection
+        if: failure() && steps.visibility.outputs.visibility != 'public'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: codeql-sarif
+          path: sarif-results/
+          retention-days: 14

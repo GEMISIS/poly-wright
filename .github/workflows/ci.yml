@@ -1,0 +1,411 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    # Deliberately no `labeled`/`unlabeled`. A label event starts a whole
+    # second CI suite to re-decide a five-second guard check, and it does not
+    # even unblock the PR: the original suite's guard check run stays FAILURE
+    # on that commit, and the merge rollup counts each suite's copy of a check
+    # separately. The guards read labels live (see `guard-main-rs`), so after
+    # applying an override label, rerun the failed job in its own suite:
+    # `gh run rerun <id> --failed`.
+    types: [opened, synchronize, reopened]
+  # The release workflows call this file instead of restating a gate of their
+  # own. Two definitions of the gate drift apart: a release gate that lints a
+  # different set of OSes than the `clippy` job below fails a release on a
+  # `#[cfg(windows)]` lint that no PR ever saw. One definition, called from
+  # both places, means "green on main" and "green for a release" are the same
+  # statement.
+  #
+  # No `merge_group`: the repository is private on a personal account, where
+  # GitHub offers no merge queue.
+  workflow_call:
+
+# A second push to a PR supersedes the first, so the older run is cancelled.
+# Pull requests only: a push to main and a release calling this file must run
+# to completion, so each is grouped by its commit, where no later run can
+# cancel it even while it waits. And `github.workflow` is the caller's name
+# when this file is called, so a release run never shares a group with the CI
+# run for the same commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"
+
+# CI never writes to the repo. The two label guards widen this for themselves.
+permissions:
+  contents: read
+
+# Every job carries a `timeout-minutes`. The default is 360, so without one a
+# hung test holds a runner for six hours, and the coverage matrix can hang a
+# dozen of them at once.
+#
+# `cargo xtask version --check` reads this file: the coverage matrix must list
+# every gated workspace member, and `ci-success.needs` must name every other
+# job. Keep both as one-line flow sequences.
+jobs:
+  # Four legs, not three. `ubuntu-24.04-arm` is here because the release
+  # builds ship `aarch64-unknown-linux-gnu`, and nothing else runs it on an ARM
+  # machine: `macos-latest` is Apple Silicon, which covers macOS, but the Linux
+  # ARM binary would ship tested only on x64. Only this job: clippy and
+  # coverage are per-OS because a `#[cfg]` arm invisible to one platform is
+  # invisible to its lint and coverage map, but architecture changes no `cfg`.
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/rust-setup
+        with:
+          # Same key as Clippy: both compile every target on this OS.
+          shared-key: build-${{ matrix.os }}
+      # The same arguments as the Test step, not `cargo build --all-targets`:
+      # the two resolve dependency features differently, so a Build step that
+      # does not ask for exactly what the tests ask for leaves the Test step to
+      # compile everything a second time. Split out so a compile failure and
+      # a test failure read differently in the run summary.
+      - name: Build
+        run: cargo test --workspace --all-features --no-run
+      - name: Test
+        run: cargo test --workspace --all-features
+
+  # Every OS, because a lint can only be reported for code the compiler
+  # actually builds, and each platform's `#[cfg]` arms are invisible to the
+  # other legs. `--all-features` matches the coverage jobs and the pre-commit
+  # hook.
+  clippy:
+    name: Clippy (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/rust-setup
+        with:
+          shared-key: build-${{ matrix.os }}
+      - name: Clippy
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+  fmt:
+    name: Format
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache: "false"
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+  # Rejects broken or private intra-doc links, stray HTML in doc comments and,
+  # through the workspace `missing_docs` lint, an undocumented public item
+  # (`-D warnings` promotes every rustdoc lint to an error). OS-independent,
+  # so it runs once.
+  rustdoc:
+    name: Rustdoc
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/rust-setup
+      - name: Check docs
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps
+
+  # Supply chain. The shipped binary's transitive crates are part of the attack
+  # surface, and this job is what keeps that graph reviewable:
+  #
+  #   - `advisories` fails on any RUSTSEC advisory or yanked crate. Accepting
+  #     one requires an explicit `ignore` entry in deny.toml with a reason.
+  #   - `licenses` keeps the graph permissively licensed (PolyWright is MIT).
+  #   - `bans` catches wildcard requirements.
+  #   - `sources` refuses anything not from crates.io.
+  #
+  # `cargo deny` audits a lockfile, which is why Cargo.lock is committed.
+  supply-chain:
+    name: Supply chain
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/rust-setup
+      - uses: taiki-e/install-action@183e4297cca2404691e9380e1307288dced5c82a # v2
+        with:
+          tool: cargo-deny
+      - name: Check advisories, licenses, bans and sources
+        run: cargo deny --all-features check
+
+      # The lockfile is the point of the step above, so prove it is current.
+      # `--locked` fails if Cargo.toml and Cargo.lock disagree, which catches a
+      # dependency edit committed without the lockfile update.
+      - name: Verify Cargo.lock is up to date
+        run: cargo metadata --locked --format-version 1 > /dev/null
+
+      # This file and alpha.yml restate facts about the workspace: the gated
+      # members in the coverage matrix, every job in `ci-success.needs`, and
+      # the release archive count. The check fails when they drift.
+      - name: Verify the version and workflow declarations agree
+        run: cargo xtask version --check
+
+      # The 1,200-line production cap per file, the lint-inheritance check,
+      # and the ban on blocking crates in the UI crate. Pure file reading.
+      - name: Check structural limits
+        run: cargo xtask structure
+
+  # Each (os x package) leg gates one package at a hard 100% on lines,
+  # functions and regions with llvm-cov's own thresholds: `cargo xtask
+  # coverage --package <pkg>` runs `cargo llvm-cov --package <pkg>
+  # --fail-under-{lines,functions,regions} 100`, ignoring every `main.rs`.
+  #
+  # Per package, not `--workspace`: `-C instrument-coverage` records every
+  # function in every binary that links it, so a whole-workspace merge lets a
+  # never-run record shadow the covered one. Every OS, because each platform's
+  # `#[cfg]` arms only exist in its own coverage map.
+  #
+  # `package` is every workspace member except the ungated `xtask` (the
+  # coverage tool itself) and `polywright-testkit` (test-only scaffolding).
+  coverage:
+    name: Coverage (${{ matrix.os }} / ${{ matrix.package }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      # One package's failure must not cancel the others' runs.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        package: [polywright-core, polywright-audio, polywright-ui, polywright]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/rust-setup
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@183e4297cca2404691e9380e1307288dced5c82a # v2
+        with:
+          tool: cargo-llvm-cov
+      # Writes the package's browsable HTML report to coverage/html/. Bash on
+      # every OS, so `$PACKAGE` reads the environment on Windows too (in
+      # PowerShell, the default there, it would be an unset local variable).
+      - name: Gate ${{ matrix.package }} at 100%
+        shell: bash
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: cargo xtask coverage --package "$PACKAGE"
+      - name: Upload HTML coverage report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: coverage-html-${{ matrix.os }}-${{ matrix.package }}
+          path: coverage/html/
+          retention-days: 14
+
+  # The zero-exclusions policy scan, plus the responsiveness contract's
+  # `no-blocking-in-ui` and `ui-controls-via-widgets` rules. ast-grep matches
+  # structurally (tree-sitter), so a `#[cfg(not(test))]` attribute is caught
+  # but a backtick mention of it in a doc comment is not. Rules live in
+  # `.sgrules/` (see `sgconfig.yml`). Explicit scan paths are required because
+  # `.github/` is a hidden directory a bare `ast-grep scan` would skip.
+  check-exclusions:
+    name: Check suppressions and UI rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install ast-grep
+        uses: taiki-e/install-action@183e4297cca2404691e9380e1307288dced5c82a # v2
+        with:
+          tool: ast-grep
+      - name: Scan for banned patterns
+        run: ast-grep scan crates xtask .github/workflows
+      # The rules' own valid/invalid cases, when sgconfig.yml declares a test
+      # directory. Snapshot comparison is skipped: it pins the exact report
+      # layout, which says nothing about whether a rule matches the right code.
+      - name: Test the rules against their own cases
+        run: |
+          if grep -Eq '^testConfigs:' sgconfig.yml; then
+            ast-grep test --skip-snapshot-tests
+          else
+            echo "sgconfig.yml declares no testConfigs; no rule tests to run."
+          fi
+      # Guard against a vacuous pass: `ast-grep scan` exits 0 on a mistyped or
+      # empty path, so a green scan alone does not prove the rules ran. Plant a
+      # real violation and require ast-grep to catch it.
+      - name: Verify the suppression lint actually fires
+        run: |
+          probe=crates/polywright-core/src/__astgrep_ci_probe.rs
+          printf '#[cfg(not(test))]\nfn __probe() {}\n' > "$probe"
+          if ast-grep scan crates xtask .github/workflows; then
+            rm -f "$probe"
+            echo "::error::ast-grep did NOT catch a planted #[cfg(not(test))] - the suppression lint is misconfigured (bad rules or scan paths)."
+            exit 1
+          fi
+          rm -f "$probe"
+          echo "Suppression lint confirmed: the planted probe was caught."
+
+  # Every `main.rs` is excluded from coverage measurement: it is the thin
+  # composition root where the real window, audio device, terminal and
+  # filesystem are wired into the tested libraries. Changing one needs
+  # deliberate maintainer sign-off: this job fails any PR that touches a
+  # `main.rs` unless the `allow-main-rs-change` label is applied.
+  guard-main-rs:
+    name: Guard bin entrypoints (main.rs)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event_name == 'pull_request'
+    # Reading the labels needs more than the workflow-wide `contents: read`.
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - name: Require maintainer override to change main.rs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Three dots, so this asks "what did the PR change" rather than "how
+          # do these two trees differ"; two dots would also report everything
+          # main gained since the branch point.
+          #
+          # Any main.rs, not just the ones that exist today: the coverage
+          # exclusion matches every `main.rs`, so a new bin's entrypoint would
+          # be unmeasured the day it is added.
+          CHANGED=$(git diff --name-only "$BASE...$HEAD" | grep -E '(^|/)main\.rs$' || true)
+          if [ -z "$CHANGED" ]; then
+            echo "No main.rs changed."
+            exit 0
+          fi
+
+          # Asked over the API rather than read from the event payload, because
+          # a rerun replays the payload it was given the first time: a label
+          # applied after CI started would be invisible to the rerun. Only
+          # asked once the answer can change the outcome, since a Dependabot PR
+          # gets a token that cannot read labels.
+          LABELS=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '[.[].name] | join(",")')
+          echo "Labels on this PR right now: ${LABELS:-(none)}"
+
+          case ",$LABELS," in
+            *,allow-main-rs-change,*)
+              echo "main.rs change approved via 'allow-main-rs-change' label: $CHANGED" ;;
+            *)
+              echo "::error::main.rs files are the coverage-excluded composition roots; changing one needs maintainer approval. Apply the 'allow-main-rs-change' label to override. Changed: $CHANGED"
+              exit 1 ;;
+          esac
+
+  # Merging a version bump to main publishes an alpha within minutes, and the
+  # same commit later becomes a permanent `vX.Y.Z` tag. That is a release
+  # decision, not a code change, so it gets its own deliberate sign-off. It
+  # compares the declared version rather than whether Cargo.toml was touched:
+  # dependency edits land in that file constantly and none of them ship.
+  guard-version-bump:
+    name: Guard release version bump
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event_name == 'pull_request'
+    # See `guard-main-rs`: the live label read needs its own scope.
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - name: Require maintainer override to bump the release version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # The merge base, not the base branch tip: comparing against the tip
+          # would report a bump for every PR opened after someone else's
+          # release landed on main.
+          base=$(git merge-base "$BASE" "$HEAD")
+          read_version() {
+            git show "$1:Cargo.toml" | grep '^version' | head -1 | sed 's/.*"\(.*\)"/\1/' || true
+          }
+          before=$(read_version "$base")
+          after=$(read_version "$HEAD")
+
+          if [ "$before" = "$after" ]; then
+            echo "Workspace version unchanged at $after."
+            exit 0
+          fi
+
+          # Read live rather than from the event payload; see `guard-main-rs`.
+          LABELS=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '[.[].name] | join(",")')
+          echo "Labels on this PR right now: ${LABELS:-(none)}"
+
+          case ",$LABELS," in
+            *,allow-version-bump,*)
+              echo "Release bump $before -> $after approved via 'allow-version-bump' label." ;;
+            *)
+              echo "::error file=Cargo.toml::This PR moves the workspace version $before -> $after, which cuts an alpha release the moment it merges and a permanent vX.Y.Z tag on the following prod run. Apply the 'allow-version-bump' label to confirm that is intended."
+              exit 1 ;;
+          esac
+
+  # The terminal debugger path works end to end: `cargo xtask debug --batch`
+  # builds the binary, runs it under `rust-lldb` with a panic breakpoint, and
+  # quits. `info` is headless, so no display is needed. The toolchain ships
+  # `rust-lldb`, a wrapper script; `lldb` itself comes from the distribution.
+  debug-smoke:
+    name: Debugger smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/rust-setup
+      - name: Install lldb
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y lldb
+      - name: Run info under the debugger
+        run: cargo xtask debug --batch -- info samples/todo-web --json
+
+  # The single required check. Branch protection names one stable job instead
+  # of every matrix leg, so adding a job or a leg never needs a settings change
+  # - only an entry in `needs`, which `cargo xtask version --check` enforces.
+  #
+  # `if: always()` so it reports a result even when a job it needs failed;
+  # without it this job would be skipped, and a skipped required check counts
+  # as passing. The label guards are skipped outside pull requests, which is
+  # a pass.
+  ci-success:
+    name: CI success
+    if: always()
+    needs: [test, clippy, fmt, rustdoc, supply-chain, coverage, check-exclusions, guard-main-rs, guard-version-bump, debug-smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to have passed or been skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          failed=$(printf '%s' "$NEEDS" | jq -r '[to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key] | join(", ")')
+          if [ -n "$failed" ]; then
+            echo "::error::These jobs failed or were cancelled: $failed"
+            exit 1
+          fi
+          echo "Every required job passed or was skipped."

@@ -1,0 +1,60 @@
+name: Rust setup
+description: >-
+  Install the system libraries the build links against on Linux, the toolchain
+  rust-toolchain.toml pins and, by default, restore the cargo cache. One
+  definition instead of the same steps in every job.
+
+# `rustup toolchain install` with no arguments reads rust-toolchain.toml - the
+# channel and the components - which is the single source of truth for the
+# compiler this repo builds with. Don't swap it for a toolchain action with
+# `toolchain: stable`: that installs stable, and rustup then installs the
+# pinned toolchain on the first cargo call anyway - two toolchains per job,
+# with only the second one used.
+
+inputs:
+  cache:
+    description: Restore and save the cargo cache (Swatinem/rust-cache).
+    required: false
+    default: "true"
+  shared-key:
+    description: >-
+      rust-cache `shared-key`, so jobs that compile the same targets on the
+      same OS share one cache entry instead of each keeping their own.
+    required: false
+    default: ""
+  target:
+    description: An extra target triple to add to the pinned toolchain (cross builds).
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    # rodio's `playback` feature pulls in cpal, which links ALSA on Linux, and
+    # alsa-sys finds it through pkg-config at build time. That is the only
+    # system library the build needs: eframe loads X11, Wayland, Vulkan and GL
+    # at run time, and the UI tests are headless, so there is no xvfb either.
+    # Here rather than in each job so that every job that compiles the
+    # workspace - and every one added later - gets it.
+    - name: Install the Linux build dependencies
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+    - name: Install the pinned toolchain
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        set -euo pipefail
+        rustup toolchain install
+        if [ -n "$TARGET" ]; then
+          rustup target add "$TARGET"
+        fi
+        rustup show active-toolchain
+    - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+      if: inputs.cache == 'true'
+      with:
+        shared-key: ${{ inputs.shared-key }}
