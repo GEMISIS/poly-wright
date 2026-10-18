@@ -49,6 +49,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force }}
         run: |
+          set -euo pipefail
           if ! gh release view alpha --json tagName >/dev/null 2>&1; then
             echo "No alpha release found. Skipping beta promotion."
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -74,7 +75,14 @@ jobs:
           echo "sha_short=${sha:0:7}" >> "$GITHUB_OUTPUT"
           # Version at the promoted commit, for the release title. Same
           # extraction prod.yml applies to the beta SHA.
-          version=$(git show "$sha:Cargo.toml" | grep '^version' | head -1 | sed 's/.*"\(.*\)"/\1/')
+          version=$(git show "$sha:Cargo.toml" | python3 -I .github/scripts/workspace-version.py) || {
+            echo "::error::No [workspace.package] version in Cargo.toml at $sha."
+            exit 1
+          }
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::'$version' in Cargo.toml at $sha is not a valid semver version."
+            exit 1
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
           # A promotion has to have something to promote. Alpha is republished
@@ -89,7 +97,8 @@ jobs:
                 echo "ERROR: COMMIT_SHA in the beta release is not a 40-hex commit id."
                 exit 1
               fi
-              beta_version=$(git show "$beta_sha:Cargo.toml" 2>/dev/null | grep '^version' | head -1 | sed 's/.*"\(.*\)"/\1/' || true)
+              beta_version=$(git show "$beta_sha:Cargo.toml" 2>/dev/null |
+                python3 -I .github/scripts/workspace-version.py 2>/dev/null || true)
               if [ "$version" = "$beta_version" ]; then
                 echo "Beta already carries $version. Nothing to promote."
                 echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -119,12 +128,7 @@ jobs:
           # Verify the checksums before republishing, so a tampered asset
           # cannot travel on to beta and prod with its stale checksum beside
           # it.
-          if [ -f release/SHA256SUMS ]; then
-            (cd release && grep -v '^SHA256SUMS$' SHA256SUMS | sha256sum -c -)
-          else
-            echo "ERROR: no SHA256SUMS in the alpha release - refusing to promote unverified binaries."
-            exit 1
-          fi
+          bash .github/scripts/verify-release-assets.sh release
 
       # 'beta' is a rolling channel release: delete the previous release AND
       # its tag together before republishing (deleting only the tag orphans

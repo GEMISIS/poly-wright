@@ -16,6 +16,12 @@ on:
         description: Deploy even if the version was not bumped
         type: boolean
         default: false
+      # `force` does not cover this. A revert is a deliberate "not this
+      # build", and overriding one is its own decision.
+      force_redeploy_reverted:
+        description: Deploy even if revert.yml ruled out beta's version or commit (lifts that revert)
+        type: boolean
+        default: false
 
 # Two scheduled slots plus manual dispatch means two runs can be alive at
 # once. They must not overlap: `check-beta` reads what stable currently
@@ -39,10 +45,16 @@ jobs:
       sha: ${{ steps.beta.outputs.sha }}
       sha_short: ${{ steps.beta.outputs.sha_short }}
       skip: ${{ steps.decide.outputs.skip }}
-      version: ${{ steps.version.outputs.version }}
+      version: ${{ steps.beta.outputs.version }}
+      # Set only when `force_redeploy_reverted` deploys over a revert: the
+      # markers the deploy job deletes once it has published.
+      reverted_markers: ${{ steps.beta.outputs.reverted_markers }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          # Every commit and tag: the versions are read out of the commits
+          # the channels name, and revert markers and release commits out of
+          # the tags.
           fetch-depth: 0
 
       - name: Get beta release info
@@ -50,18 +62,32 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force }}
+          FORCE_REDEPLOY_REVERTED: ${{ inputs.force_redeploy_reverted }}
         run: |
+          set -euo pipefail
+          . .github/scripts/stable-channel.sh
+
+          # Each key written once: a key appearing twice in $GITHUB_OUTPUT
+          # leaves which value wins up to the runner.
+          skip=true
+          reverted=""
+          finish() {
+            {
+              echo "skip=$skip"
+              echo "reverted_markers=$reverted"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+
           if ! gh release view beta --json tagName >/dev/null 2>&1; then
             echo "No beta release found. Skipping prod deployment."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            exit 0
+            finish
           fi
 
           gh release download beta --pattern "COMMIT_SHA" --dir "$RUNNER_TEMP/beta/" 2>/dev/null || true
           if [ ! -f "$RUNNER_TEMP/beta/COMMIT_SHA" ]; then
             echo "No COMMIT_SHA in beta release. Skipping."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            exit 0
+            finish
           fi
           sha=$(cat "$RUNNER_TEMP/beta/COMMIT_SHA")
           # This value comes out of a release asset, which is attacker-
@@ -72,13 +98,41 @@ jobs:
             echo "ERROR: COMMIT_SHA in the beta release is not a 40-hex commit id."
             exit 1
           fi
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "sha_short=${sha:0:7}" >> "$GITHUB_OUTPUT"
+          # Read the version from the promoted commit, not the tip of main:
+          # main may have moved past the beta build since it was cut.
+          version=$(git show "$sha:Cargo.toml" | python3 -I .github/scripts/workspace-version.py) || {
+            echo "::error::No [workspace.package] version in Cargo.toml at $sha."
+            exit 1
+          }
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::'$version' in Cargo.toml at $sha is not a valid semver version."
+            exit 1
+          fi
+          {
+            echo "sha=$sha"
+            echo "sha_short=${sha:0:7}"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+
+          # revert.yml rules a build out by commit and by version. `force`
+          # does not override that; only `force_redeploy_reverted` does.
+          reverted=$(reverted_markers "$sha" "$version" | tr '\n' ' ')
+          reverted=${reverted% }
+          if [ -n "$reverted" ]; then
+            if [ "$FORCE_REDEPLOY_REVERTED" != "true" ]; then
+              message="Beta carries v$version ($sha), which was reverted ($reverted). Not redeploying it: bump the version, or run gh workflow run prod.yml -f force_redeploy_reverted=true"
+              echo "::warning::$message"
+              echo "$message" >> "$GITHUB_STEP_SUMMARY"
+              reverted=""
+              finish
+            fi
+            echo "::warning::force_redeploy_reverted=true: deploying v$version over its revert ($reverted). The deploy deletes those markers once it has published."
+          fi
 
           if [ "$FORCE" = "true" ]; then
             echo "force=true: deploying $sha regardless of what stable carries."
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-            exit 0
+            skip=false
+            finish
           fi
 
           # Check if this SHA was already released as prod.
@@ -86,12 +140,15 @@ jobs:
           gh release download latest --pattern "COMMIT_SHA" --dir "$RUNNER_TEMP/prod/" 2>/dev/null || true
           if [ -f "$RUNNER_TEMP/prod/COMMIT_SHA" ]; then
             current_prod_sha=$(cat "$RUNNER_TEMP/prod/COMMIT_SHA")
+            if ! printf '%s' "$current_prod_sha" | grep -Eq '^[0-9a-f]{40}$'; then
+              echo "ERROR: COMMIT_SHA in the stable release is not a 40-hex commit id."
+              exit 1
+            fi
           fi
 
           if [ "$sha" = "$current_prod_sha" ]; then
             echo "Beta SHA matches current prod. Nothing new to deploy."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            exit 0
+            finish
           fi
 
           # A different commit is not by itself a release. What makes a build
@@ -99,35 +156,35 @@ jobs:
           # both channels record theirs in the Cargo.toml of the commit their
           # COMMIT_SHA names.
           if [ -n "$current_prod_sha" ]; then
-            if ! printf '%s' "$current_prod_sha" | grep -Eq '^[0-9a-f]{40}$'; then
-              echo "ERROR: COMMIT_SHA in the stable release is not a 40-hex commit id."
-              exit 1
+            prod_version=$(git show "$current_prod_sha:Cargo.toml" 2>/dev/null |
+              python3 -I .github/scripts/workspace-version.py 2>/dev/null || true)
+            if [ -n "$prod_version" ] && [ "$version" = "$prod_version" ]; then
+              echo "Stable already carries $prod_version. Nothing new to deploy."
+              finish
             fi
-            beta_version=$(git show "$sha:Cargo.toml" 2>/dev/null | grep '^version' | head -1 | sed 's/.*"\(.*\)"/\1/' || true)
-            prod_version=$(git show "$current_prod_sha:Cargo.toml" 2>/dev/null | grep '^version' | head -1 | sed 's/.*"\(.*\)"/\1/' || true)
-            if [ -n "$prod_version" ] && [ "$beta_version" = "$prod_version" ]; then
-              echo "Stable already shipped $prod_version. Nothing new to deploy."
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            echo "Version moves $prod_version -> $beta_version. Deploying."
           fi
 
-          echo "skip=false" >> "$GITHUB_OUTPUT"
+          # `latest` alone is not the whole answer: after a revert it carries
+          # an older build, and with it missing or unreadable every build looks
+          # new. The newest versioned release no revert ruled out is what
+          # stable last shipped and still stands behind, and a build matching
+          # it by commit or by version is not new either.
+          baseline=$(newest_unreverted_release)
+          if [ -n "$baseline" ]; then
+            base_tag=${baseline%% *}
+            base_sha=${baseline#* }
+            base_version=$(tag_version "$base_tag")
+            if [ "$sha" = "$base_sha" ] || [ "$version" = "$base_version" ]; then
+              echo "Stable already shipped $version as $base_tag. Nothing new to deploy."
+              finish
+            fi
+            echo "Version moves $base_version ($base_tag) -> $version. Deploying."
+          else
+            echo "No versioned release yet. Deploying $version."
+          fi
 
-      - name: Get version from Cargo.toml
-        id: version
-        if: steps.beta.outputs.skip != 'true'
-        env:
-          # Through `env` rather than interpolated into the script: `${{ }}` is
-          # expanded before bash parses the line, so a crafted value would run
-          # as a command rather than be read as one.
-          BETA_SHA: ${{ steps.beta.outputs.sha }}
-        run: |
-          # Read the version from the promoted commit, not the tip of main:
-          # main may have moved past the beta build since it was cut.
-          version=$(git show "$BETA_SHA:Cargo.toml" | grep '^version' | head -1 | sed 's/.*"\(.*\)"/\1/')
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          skip=false
+          finish
 
       # While the repository is private on a personal account, the
       # `production` environment cannot require a reviewer, so `approve` below
@@ -143,7 +200,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           SKIP: ${{ steps.beta.outputs.skip }}
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ steps.beta.outputs.version }}
           BETA_SHA: ${{ steps.beta.outputs.sha }}
         run: |
           set -euo pipefail
@@ -182,6 +239,11 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write
+    # revert.yml rewrites `latest` too. Each workflow's own group keeps it to
+    # one run at a time; this keeps a deploy and a revert apart.
+    concurrency:
+      group: stable-channel
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -190,6 +252,7 @@ jobs:
       - name: Download beta binaries
         env:
           GH_TOKEN: ${{ github.token }}
+          BETA_SHA: ${{ needs.check-beta.outputs.sha }}
         run: |
           set -euo pipefail
           mkdir -p release/
@@ -199,10 +262,13 @@ jobs:
           # Verify the checksums before republishing these binaries as a
           # permanent versioned release, so a tampered asset cannot reach
           # `latest` with its stale checksum beside it.
-          if [ -f release/SHA256SUMS ]; then
-            (cd release && grep -v '^SHA256SUMS$' SHA256SUMS | sha256sum -c -)
-          else
-            echo "ERROR: no SHA256SUMS in the beta release - refusing to promote unverified binaries."
+          bash .github/scripts/verify-release-assets.sh release
+
+          # The approval can sit for days, and beta can be republished in
+          # the meantime. Promote only the build `check-beta` vetted.
+          recorded=$(cat release/COMMIT_SHA 2>/dev/null || true)
+          if [ "$recorded" != "$BETA_SHA" ]; then
+            echo "::error::beta now carries '$recorded', not the $BETA_SHA this run checked. Run prod.yml again."
             exit 1
           fi
 
@@ -211,19 +277,30 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BETA_VERSION: ${{ needs.check-beta.outputs.version }}
         run: |
+          set -euo pipefail
           # `BETA_VERSION` derives from the `Cargo.toml` of a commit named by a
           # release asset, so it is validated here rather than trusted.
           if ! printf '%s' "$BETA_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
             echo "ERROR: '$BETA_VERSION' is not a valid semver version."
             exit 1
           fi
+          # `git/ref/` (singular) answers for exactly one ref. The plural
+          # `git/refs/tags/v1.2.3` is a prefix match, and answers for v1.2.30.
+          tag_exists() {
+            gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$1" >/dev/null 2>&1
+          }
           VERSION="v$BETA_VERSION"
           # `check-beta` skips an un-bumped promotion outright, so in normal
           # operation the tag cannot already exist. This is the fallback for a
-          # `force=true` re-deploy of a version already released: it
-          # disambiguates with the date rather than moving an immutable tag.
-          if gh api "repos/$GITHUB_REPOSITORY/git/refs/tags/$VERSION" >/dev/null 2>&1; then
+          # `force=true` or `force_redeploy_reverted=true` re-deploy of a
+          # version already released: it disambiguates with the date rather
+          # than moving an immutable tag.
+          if tag_exists "$VERSION"; then
             VERSION="${VERSION}+$(date -u +%Y%m%d)"
+            if tag_exists "$VERSION"; then
+              echo "::error::$VERSION already exists. One same-version redeploy a day; bump the version instead."
+              exit 1
+            fi
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
@@ -243,6 +320,7 @@ jobs:
             **Stable release** ${{ env.VERSION }}
 
             Source commit: ${{ needs.check-beta.outputs.sha }}
+            ${{ needs.check-beta.outputs.reverted_markers != '' && format('Redeployed over an earlier revert ({0}) with force_redeploy_reverted.', needs.check-beta.outputs.reverted_markers) || '' }}
 
             ### Install
 
@@ -292,3 +370,29 @@ jobs:
           prerelease: false
           make_latest: false
           files: release/*
+
+      # A `force_redeploy_reverted` deploy overrules the revert, so its
+      # markers go: later prod and revert runs then treat this release like
+      # any other. Last, so a deploy that fails leaves the revert standing.
+      - name: Lift the revert this deploy overrode
+        if: needs.check-beta.outputs.reverted_markers != ''
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+          MARKERS: ${{ needs.check-beta.outputs.reverted_markers }}
+        run: |
+          set -euo pipefail
+          read -r -a markers <<<"$MARKERS"
+          for marker in "${markers[@]}"; do
+            # Tag names, so pinned to the marker shape before they reach gh.
+            if ! printf '%s' "$marker" | grep -Eq '^reverted-v[0-9]+\.[0-9]+\.[0-9]+(\+[0-9]{8})?$'; then
+              echo "::error::'$marker' is not a revert marker."
+              exit 1
+            fi
+            # Gone already (someone lifted it by hand) is as good as deleted.
+            if ! gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$marker" &&
+              gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$marker" >/dev/null 2>&1; then
+              echo "::error::Could not delete $marker. Delete it by hand, or the next prod run refuses $VERSION's build again."
+              exit 1
+            fi
+            echo "Lifted $marker: $VERSION was redeployed over that revert." | tee -a "$GITHUB_STEP_SUMMARY"
+          done

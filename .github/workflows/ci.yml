@@ -340,11 +340,18 @@ jobs:
           # would report a bump for every PR opened after someone else's
           # release landed on main.
           base=$(git merge-base "$BASE" "$HEAD")
+          # A TOML parser, not a line pattern: `cargo xtask version` keeps a
+          # trailing comment on the version line, which a pattern reads as
+          # part of the version.
           read_version() {
-            git show "$1:Cargo.toml" | grep '^version' | head -1 | sed 's/.*"\(.*\)"/\1/' || true
+            git show "$1:Cargo.toml" | python3 -I .github/scripts/workspace-version.py
           }
-          before=$(read_version "$base")
-          after=$(read_version "$HEAD")
+          before=$(read_version "$base" || true)
+          # The PR's own version must read, or "unchanged" would pass vacuously.
+          after=$(read_version "$HEAD") || {
+            echo "::error file=Cargo.toml::No [workspace.package] version in this PR's Cargo.toml."
+            exit 1
+          }
 
           if [ "$before" = "$after" ]; then
             echo "Workspace version unchanged at $after."

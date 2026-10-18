@@ -34,6 +34,7 @@
 /deny.toml                              @gemisis
 /.github/workflows/                     @gemisis
 /.github/actions/                       @gemisis
+/.github/scripts/                       @gemisis
 /.github/dependabot.yml                 @gemisis
 /.github/CODEOWNERS                     @gemisis
 /SECURITY.md                            @gemisis

@@ -68,7 +68,10 @@ jobs:
         run: |
           set -euo pipefail
 
-          version=$(grep '^version' Cargo.toml | head -1 | sed 's/.*"\(.*\)"/\1/' || true)
+          # A TOML parser, not a line pattern: `cargo xtask version` keeps a
+          # trailing comment on the version line, and other tables have
+          # `version =` keys of their own.
+          version=$(python3 -I .github/scripts/workspace-version.py < Cargo.toml || true)
           if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
             echo "::error::'$version' in Cargo.toml is not a valid semver version."
             exit 1
@@ -96,7 +99,8 @@ jobs:
                 echo "::error::COMMIT_SHA in the alpha release is not a 40-hex commit id."
                 exit 1
               fi
-              prev=$(git show "$sha:Cargo.toml" 2>/dev/null | grep '^version' | head -1 | sed 's/.*"\(.*\)"/\1/' || true)
+              prev=$(git show "$sha:Cargo.toml" 2>/dev/null |
+                python3 -I .github/scripts/workspace-version.py 2>/dev/null || true)
               if [ -z "$prev" ]; then
                 echo "No readable version at $sha - publishing $version."
               elif [ "$version" = "$prev" ]; then
@@ -231,7 +235,9 @@ jobs:
 
   release:
     name: Publish Alpha
-    needs: build
+    # `check-version` for the version it already read and validated, which
+    # titles the release.
+    needs: [check-version, build]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -256,8 +262,6 @@ jobs:
             echo "sha_short=$(git rev-parse --short HEAD)"
             echo "sha_full=$(git rev-parse HEAD)"
             echo "date=$(date -u +%Y%m%d)"
-            # For the release title. Same line-anchored extraction prod.yml uses.
-            echo "version=$(grep '^version' Cargo.toml | head -1 | sed 's/.*"\(.*\)"/\1/')"
             # Asked of the API rather than read from the event payload, so a
             # rerun after the repository goes public sees the answer as it is.
             echo "visibility=$(gh api "repos/$GITHUB_REPOSITORY" --jq .visibility)"
@@ -325,7 +329,7 @@ jobs:
         with:
           tag_name: alpha
           target_commitish: ${{ steps.info.outputs.sha_full }}
-          name: "PolyWright v${{ steps.info.outputs.version }}-Alpha"
+          name: "PolyWright v${{ needs.check-version.outputs.version }}-Alpha"
           body: |
             **Alpha build** from `main` at ${{ steps.info.outputs.sha_full }}
 
