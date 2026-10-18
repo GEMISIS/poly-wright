@@ -21,24 +21,23 @@ use std::cmp::Reverse;
 use std::time::SystemTime;
 
 use eframe::egui::{self, Align, Layout, Ui, vec2};
-use polywright_core::setup::{BackendStatus, SetupReport};
 use polywright_core::task::{TaskDisposition, TaskRecord};
 use polywright_core::{Command, Entry, EntryKind, Project, ProjectSummary, TaskStatus};
 
 use super::common::{self, status_tone};
 use super::decisions::{relative, when};
 use super::generated::state_tone;
+use super::setup_checklist::{self, Variant};
 use super::{Out, Page, UiState};
 use crate::format::truncate_middle;
 use crate::icons::{self, Icon};
 use crate::model::workspace::GeneratedView;
 use crate::model::{Model, SummaryState};
-use crate::screens::settings::SettingsSection;
 use crate::theme::{Text, Tone, colors, space};
 use crate::widgets::indicator::initials;
 use crate::widgets::{
-    Button, CardOpts, Size, add_tile, card, disclosure, divider, empty_state, key_value, link,
-    monogram, section_label, skeleton, status_dot, tag,
+    Button, CardOpts, Size, add_tile, card, disclosure, divider, empty_state, link, monogram,
+    section_label, skeleton, status_dot, tag,
 };
 
 /// What the hero says for a project with no description.
@@ -98,12 +97,14 @@ pub(crate) fn show(
                         hero(ui, project, model, ui_state);
                     });
                     ui.add_space(space::S32 - ui.spacing().item_spacing.x);
-                    ui.allocate_ui(vec2(STATUS_WIDTH, 0.0), |ui| status(ui, model, ui_state));
+                    ui.allocate_ui(vec2(STATUS_WIDTH, 0.0), |ui| {
+                        status(ui, model, ui_state, out);
+                    });
                 });
             } else {
                 hero(ui, project, model, ui_state);
                 ui.add_space(space::S24);
-                status(ui, model, ui_state);
+                status(ui, model, ui_state, out);
             }
             ui.add_space(space::S32);
             divider(ui);
@@ -182,43 +183,9 @@ fn hero(ui: &mut Ui, project: &Project, model: &Model, ui_state: &mut UiState) {
     });
 }
 
-/// One row of the status card: what it is, how it stands, in what tone.
-pub(crate) type StatusRow = (&'static str, &'static str, Tone);
-
-/// The status card's rows for `report`.
-pub(crate) fn status_rows(report: &SetupReport) -> [StatusRow; 4] {
-    let model = if report.credentials.found.is_some() {
-        ("Connected", Tone::Success)
-    } else {
-        ("Not connected", Tone::Warning)
-    };
-    let runner = match &report.backend {
-        BackendStatus::Ready { .. } => ("Ready", Tone::Success),
-        BackendStatus::NotInstalled { .. } => ("Not installed", Tone::Warning),
-        BackendStatus::NeedsAttention { .. } => ("Needs attention", Tone::Warning),
-        BackendStatus::Unknown => ("Checking…", Tone::Neutral),
-    };
-    let git = if report.git_repo {
-        ("Ready", Tone::Success)
-    } else {
-        ("Not a repository", Tone::Warning)
-    };
-    let config = if report.project_state {
-        ("Saved with the project", Tone::Success)
-    } else {
-        ("Not set up", Tone::Warning)
-    };
-    [
-        ("Model connection", model.0, model.1),
-        ("Task runner", runner.0, runner.1),
-        ("Version control", git.0, git.1),
-        ("Project configuration", config.0, config.1),
-    ]
-}
-
-/// The status card: whether everything the project needs is ready, and a
-/// way to fix what is not.
-fn status(ui: &mut Ui, model: &Model, ui_state: &mut UiState) {
+/// The status card: whether everything the project needs is ready, as the
+/// compact setup checklist, with each missing item's action.
+fn status(ui: &mut Ui, model: &Model, ui_state: &mut UiState, out: &mut Out<'_>) {
     let opts = CardOpts {
         padding: space::S20,
         ..CardOpts::default()
@@ -226,32 +193,7 @@ fn status(ui: &mut Ui, model: &Model, ui_state: &mut UiState) {
     card(ui, opts, |ui| {
         section_label(ui, "Project status");
         ui.add_space(space::S8);
-        match &model.setup.report {
-            Some(report) => {
-                let rows = status_rows(report);
-                for (index, (what, value, tone)) in rows.into_iter().enumerate() {
-                    if index > 0 {
-                        divider(ui);
-                    }
-                    key_value(ui, what, value, tone);
-                }
-                if rows.iter().any(|(_, _, tone)| *tone == Tone::Warning) {
-                    ui.add_space(space::S8);
-                    if link(ui, "Finish setting up").clicked() {
-                        ui_state.open_settings = Some(SettingsSection::Setup);
-                    }
-                }
-            }
-            None => {
-                for index in 0..4 {
-                    if index > 0 {
-                        ui.add_space(space::S16);
-                    }
-                    skeleton(ui, vec2(ui.available_width(), 14.0));
-                }
-                ui.add_space(space::S8);
-            }
-        }
+        setup_checklist::show(ui, Variant::Compact, &model.setup, ui_state, out);
     });
 }
 

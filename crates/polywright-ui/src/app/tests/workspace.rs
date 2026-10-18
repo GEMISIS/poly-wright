@@ -462,13 +462,12 @@ fn project_start_offers_to_finish_setting_up() {
     report.git_repo = false;
     rig.answer_startup(report, Vec::new());
     rig.harness.run();
-    assert!(rig.has_label("Version control: Not a repository"));
-    rig.reveal_and_click("Finish setting up");
+    assert!(rig.has_label(
+        "3 of 4 ready — make this folder a repository so every change stays reversible."
+    ));
+    rig.reveal_and_click("Make it a repository");
     rig.harness.run();
-    assert_eq!(
-        rig.app().settings_section(),
-        Some(crate::screens::settings::SettingsSection::Setup)
-    );
+    assert!(rig.has_label(crate::views::setup_checklist::GIT_CONFIRM));
 }
 
 #[test]

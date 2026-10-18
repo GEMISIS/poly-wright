@@ -26,8 +26,6 @@ use eframe::egui::{Key, KeyboardShortcut, Modifiers, Ui};
 use polywright_core::launcher::{LauncherCommand, LauncherEvent, PickPurpose, ProjectCard};
 
 use super::ShellCtx;
-use super::settings::SettingsSection;
-use crate::views::settings_view;
 use new_project::NewProjectDraft;
 
 /// The page's title.
@@ -189,11 +187,7 @@ impl StartScreen {
 
 /// Draw the start page, and the Settings dialog's user sections when it is
 /// open.
-pub(crate) fn show(ui: &mut Ui, screen: &mut StartScreen, shell: &mut ShellCtx<'_>) {
-    let prefs = &mut *shell.prefs;
-    super::settings::show(ui, shell.settings, &SettingsSection::USER, |ui, section| {
-        settings_view::user_section(ui, section, None, prefs);
-    });
+pub(crate) fn show(ui: &mut Ui, screen: &mut StartScreen, _shell: &mut ShellCtx<'_>) {
     if ui.input_mut(|input| input.consume_shortcut(&NEW_PROJECT_SHORTCUT)) {
         screen.new_project();
     }

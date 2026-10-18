@@ -15,12 +15,14 @@ pub(crate) mod messages;
 pub(crate) mod notices;
 pub(crate) mod project_start;
 pub(crate) mod settings_view;
+pub(crate) mod setup_checklist;
 pub(crate) mod task_card;
 
 use std::collections::BTreeMap;
 
 use polywright_core::{Command, DecisionId, QuestionId, TaskId};
 
+use polywright_core::decision::{AutonomyLevel, Preferences};
 use polywright_core::manifest::ProjectManifest;
 
 use crate::a2ui_bridge::EditValue;
@@ -162,6 +164,11 @@ pub(crate) struct UiState {
     pub(crate) asks: BTreeMap<String, String>,
     /// Edits made in generated views this frame.
     pub(crate) edits: Vec<ViewEdit>,
+    /// Whether the user hid the nav, from View > Hide Panels.
+    pub(crate) nav_hidden: bool,
+    /// What the Settings sections remember: fields being saved, the key
+    /// form.
+    pub(crate) settings: settings_view::SettingsUi,
     /// The panel being renamed in the nav, if one is.
     pub(crate) renaming: Option<crate::screens::project::nav::Renaming>,
     /// What the conversation and the drawer's Tasks tab keep between
@@ -209,6 +216,9 @@ pub(crate) struct ConfigDraft {
     pub(crate) kind: String,
     /// What it is built with, comma-separated.
     pub(crate) stack: String,
+    /// The project's own autonomy level, or `None` to follow the user's
+    /// default.
+    pub(crate) autonomy: Option<AutonomyLevel>,
 }
 
 impl ConfigDraft {
@@ -220,6 +230,7 @@ impl ConfigDraft {
             description: base.description.clone(),
             kind: base.kind.clone().unwrap_or_default(),
             stack: base.stack.join(", "),
+            autonomy: base.preferences.autonomy,
         }
     }
 
@@ -238,6 +249,10 @@ impl ConfigDraft {
                 .filter(|part| !part.is_empty())
                 .map(str::to_string)
                 .collect(),
+            preferences: Preferences {
+                autonomy: self.autonomy,
+                ..self.base.preferences.clone()
+            },
             ..self.base.clone()
         }
     }

@@ -26,7 +26,7 @@ use polywright_core::{Project, Repaint};
 use polywright_leviath::LeviathBackend;
 use polywright_llm::{KeyringCredentials, MetaReasoner};
 use polywright_project_agent::{ServiceParts, ViewValidator};
-use polywright_ui::{APP_NAME, LaunchConfig, PolyWrightApp, Services, native_options};
+use polywright_ui::{APP_NAME, LaunchConfig, NativeMenu, PolyWrightApp, Services, native_options};
 
 fn main() -> ExitCode {
     // Dropped last, once every service has shut down: queued log lines reach
@@ -166,11 +166,154 @@ fn launch_gui(cfg: LaunchConfig, services: Arc<ServiceThreads>) -> anyhow::Resul
         let services = Services {
             launcher,
             open_project,
-            native_menu: None,
+            native_menu: native_menu(&cc.egui_ctx),
         };
         let app = PolyWrightApp::new(&cc.egui_ctx, cc.storage, cfg, services, cues);
         Ok(Box::new(app))
     });
     // `eframe::Error` is neither Send nor Sync, so it is carried as text.
     eframe::run_native(APP_NAME, options, app).map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+/// The system menu bar on macOS. Windows and Linux draw the menus in the
+/// window instead, so they have none.
+#[cfg(target_os = "macos")]
+fn native_menu(ctx: &eframe::egui::Context) -> Option<Box<dyn NativeMenu>> {
+    Some(Box::new(mac_menu::MacMenu::new(ctx.clone())))
+}
+
+/// The system menu bar on macOS. Windows and Linux draw the menus in the
+/// window instead, so they have none.
+#[cfg(not(target_os = "macos"))]
+fn native_menu(_ctx: &eframe::egui::Context) -> Option<Box<dyn NativeMenu>> {
+    None
+}
+
+/// The macOS menu bar, through `muda`: the app's menu model rebuilt as an
+/// NSMenu whenever it changes, and each chosen item handed back to the app
+/// as its `MenuAction`. There is no Edit menu: its key equivalents would
+/// take Cmd+C and Cmd+V away from the text fields.
+#[cfg(target_os = "macos")]
+mod mac_menu {
+    use std::collections::HashMap;
+    use std::sync::mpsc::{self, Receiver};
+
+    use muda::accelerator::Accelerator;
+    use muda::{CheckMenuItem, MenuId, PredefinedMenuItem, Submenu};
+    use polywright_ui::menu::accelerator;
+    use polywright_ui::{Menu, MenuAction, MenuItem, NativeMenu, StandardItem};
+
+    /// The menu bar shown, and what each of its items does.
+    pub(crate) struct MacMenu {
+        /// The bar; it must outlive its time in NSApp's main menu.
+        bar: Option<muda::Menu>,
+        /// Each item's command, by its id.
+        actions: HashMap<MenuId, MenuAction>,
+        /// The ids of the items chosen, from muda's handler.
+        chosen: Receiver<MenuId>,
+    }
+
+    impl MacMenu {
+        /// A menu bar that wakes the window whenever an item is chosen.
+        pub(crate) fn new(ctx: eframe::egui::Context) -> Self {
+            let (sender, chosen) = mpsc::channel();
+            muda::MenuEvent::set_event_handler(Some(move |event: muda::MenuEvent| {
+                if sender.send(event.id).is_ok() {
+                    ctx.request_repaint();
+                }
+            }));
+            Self {
+                bar: None,
+                actions: HashMap::new(),
+                chosen,
+            }
+        }
+    }
+
+    impl NativeMenu for MacMenu {
+        fn sync(&mut self, menus: &[Menu]) {
+            let bar = muda::Menu::new();
+            let mut actions = HashMap::new();
+            for menu in menus {
+                let submenu = build(menu, &mut actions);
+                if let Err(e) = bar.append(&submenu) {
+                    tracing::warn!("could not add the {} menu: {e}", menu.label);
+                }
+                match menu.label.as_str() {
+                    "Window" => submenu.set_as_windows_menu_for_nsapp(),
+                    "Help" => submenu.set_as_help_menu_for_nsapp(),
+                    _ => {}
+                }
+            }
+            bar.init_for_nsapp();
+            let count = menus.len();
+            tracing::debug!(count, "the menu bar was updated");
+            self.bar = Some(bar);
+            self.actions = actions;
+        }
+
+        fn take_actions(&mut self) -> Vec<MenuAction> {
+            self.chosen
+                .try_iter()
+                .filter_map(|id| self.actions.get(&id).cloned())
+                .collect()
+        }
+    }
+
+    /// `menu` as a submenu, recording each command's id in `actions`.
+    fn build(menu: &Menu, actions: &mut HashMap<MenuId, MenuAction>) -> Submenu {
+        let submenu = Submenu::new(escape(&menu.label), true);
+        for item in &menu.items {
+            let added = match item {
+                MenuItem::Action {
+                    label,
+                    action,
+                    shortcut,
+                    enabled,
+                    checked,
+                } => {
+                    let id = MenuId::new(format!("polywright-{}", actions.len()));
+                    actions.insert(id.clone(), action.clone());
+                    let keys = shortcut
+                        .and_then(|shortcut| accelerator(&shortcut).parse::<Accelerator>().ok());
+                    match checked {
+                        Some(on) => submenu.append(&CheckMenuItem::with_id(
+                            id,
+                            escape(label),
+                            *enabled,
+                            *on,
+                            keys,
+                        )),
+                        None => submenu.append(&muda::MenuItem::with_id(
+                            id,
+                            escape(label),
+                            *enabled,
+                            keys,
+                        )),
+                    }
+                }
+                MenuItem::Standard(StandardItem::Hide) => {
+                    submenu.append(&PredefinedMenuItem::hide(None))
+                }
+                MenuItem::Standard(StandardItem::HideOthers) => {
+                    submenu.append(&PredefinedMenuItem::hide_others(None))
+                }
+                MenuItem::Standard(StandardItem::ShowAll) => {
+                    submenu.append(&PredefinedMenuItem::show_all(None))
+                }
+                MenuItem::Submenu(inner) => submenu.append(&build(inner, actions)),
+                MenuItem::Separator => submenu.append(&PredefinedMenuItem::separator()),
+            };
+            if let Err(e) = added {
+                tracing::warn!("could not add a menu item: {e}");
+            }
+        }
+        submenu
+    }
+
+    /// `text` with its ampersands doubled, since muda reads one as a
+    /// mnemonic marker.
+    fn escape(text: &str) -> String {
+        text.replace('&', "&&")
+    }
 }

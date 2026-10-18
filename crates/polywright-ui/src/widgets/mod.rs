@@ -23,6 +23,8 @@
 //! | [`nav`] | [`nav_row`] |
 //! | [`live`] | [`agent_pill`], [`sparkline`], [`add_tile`] |
 //! | [`menu`] | [`more_menu`], [`context_menu`], [`confirm_popover`] |
+//! | [`option`] | [`option_row`] |
+//! | [`menu_bar`](mod@menu_bar) | [`menu_bar()`], [`menu_title`], [`menu_entry`], [`submenu`] |
 
 pub mod button;
 pub mod choice;
@@ -31,7 +33,9 @@ pub mod indicator;
 pub mod layout;
 pub mod live;
 pub mod menu;
+pub mod menu_bar;
 pub mod nav;
+pub mod option;
 
 use eframe::egui::{Color32, CornerRadius, CursorIcon, Rect, Response, Stroke, StrokeKind, Ui};
 
@@ -50,7 +54,9 @@ pub use layout::{
 };
 pub use live::{AgentPill, add_tile, agent_pill, sparkline};
 pub use menu::{Confirm, confirm_popover, context_menu, more_menu};
+pub use menu_bar::{MenuEntry, menu_bar, menu_entry, menu_title, submenu};
 pub use nav::{NavItem, NavState, nav_row};
+pub use option::option_row;
 
 /// How big a control is. Everything in a row lines up on one of these
 /// heights.

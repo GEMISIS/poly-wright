@@ -4,12 +4,15 @@
 //! This file holds the rig and the tests of the shell itself; each page's
 //! and region's tests are in `tests/`.
 
+mod about;
 mod banners;
 mod changes;
+mod checklist;
 mod conversation;
 mod decisions;
 mod drawer;
 mod generated;
+mod menus;
 mod refusals;
 mod screens;
 mod settings;
@@ -40,7 +43,7 @@ use polywright_core::{
 use polywright_testkit::{FakeStorage, Recorder, tracing_guard};
 
 use super::*;
-use crate::menu::Menu;
+use crate::menu::{Menu, MenuAction};
 use crate::prefs::{DEFAULT_VOLUME, PREFS_KEY};
 use crate::screens::project::first_commands;
 use crate::tests::fixtures::{conv, ready_report};
@@ -124,6 +127,8 @@ pub(crate) struct Rig {
     pub(crate) cues: Recorder<(Cue, f32)>,
     /// What the fake native menu reports next.
     pub(crate) menu: Arc<Mutex<Vec<MenuAction>>>,
+    /// Every menu bar the shell sent the fake native menu, oldest first.
+    pub(crate) synced: Arc<Mutex<Vec<Vec<Menu>>>>,
     /// The fake launcher.
     pub(crate) launcher: LauncherEndpoint,
 }
@@ -180,10 +185,11 @@ impl Setup {
         });
         let (launcher_link, launcher) = launcher_channel(Arc::new(|| {}));
         let menu = Arc::new(Mutex::new(Vec::new()));
+        let synced = Arc::new(Mutex::new(Vec::new()));
         let native_menu = self.native_menu.then(|| {
             Box::new(FakeMenu {
                 actions: Arc::clone(&menu),
-                synced: Arc::new(Mutex::new(Vec::new())),
+                synced: Arc::clone(&synced),
             }) as Box<dyn NativeMenu>
         });
         let cues = Recorder::new();
@@ -217,6 +223,7 @@ impl Setup {
             opened,
             cues,
             menu,
+            synced,
             launcher,
         }
     }
