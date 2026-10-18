@@ -73,7 +73,7 @@ async fn open_waits_for_the_opening_frame() {
         conn.hold().await;
     });
     assert!(
-        open(&endpoint, &task(), Duration::from_secs(5))
+        open(&endpoint, &task(), None, Duration::from_secs(5))
             .await
             .is_ok()
     );
@@ -92,7 +92,10 @@ async fn open_fails_when_the_subscription_does_not_open() {
             .await;
         conn.hold().await;
     });
-    let error = open(&endpoint, &task(), t).await.err().expect("refused");
+    let error = open(&endpoint, &task(), None, t)
+        .await
+        .err()
+        .expect("refused");
     assert!(error.contains("bad filter"), "{error}");
     rig.mock.ws_script(|mut conn| async move {
         conn.ack().await;
@@ -100,19 +103,22 @@ async fn open_fails_when_the_subscription_does_not_open() {
         conn.send(json!({ "type": "complete", "id": "1" })).await;
         conn.hold().await;
     });
-    let error = open(&endpoint, &task(), t).await.err().expect("closed");
+    let error = open(&endpoint, &task(), None, t)
+        .await
+        .err()
+        .expect("closed");
     assert_eq!(error, "the subscription closed before it opened");
     rig.mock.ws_script(|mut conn| async move {
         conn.ack().await;
         conn.hold().await;
     });
-    let error = open(&endpoint, &task(), Duration::from_millis(200))
+    let error = open(&endpoint, &task(), None, Duration::from_millis(200))
         .await
         .err()
         .expect("timed out");
     assert_eq!(error, "the subscription did not open in time");
     rig.mock.ws(WsPlan::Refuse(401));
-    assert!(open(&endpoint, &task(), t).await.is_err());
+    assert!(open(&endpoint, &task(), None, t).await.is_err());
 }
 
 #[test]
@@ -149,9 +155,14 @@ async fn a_run_is_followed_over_its_subscription_to_the_end() {
         }
         conn.hold().await;
     });
-    let socket = open(&endpoint_of(&sidecar), &task(), Duration::from_secs(5))
-        .await
-        .expect("open");
+    let socket = open(
+        &endpoint_of(&sidecar),
+        &task(),
+        None,
+        Duration::from_secs(5),
+    )
+    .await
+    .expect("open");
     let (sink, events) = recorder();
     Watcher::new(sidecar.clone(), sink, task(), "r1".into())
         .run(Some(socket))
@@ -168,6 +179,10 @@ async fn a_run_is_followed_over_its_subscription_to_the_end() {
                 task: task(),
                 detail: "running read_file".into()
             },
+            TaskEvent::Actions {
+                task: task(),
+                count: 1
+            },
             TaskEvent::NeedsInput {
                 task: task(),
                 interaction: Interaction {
@@ -182,7 +197,10 @@ async fn a_run_is_followed_over_its_subscription_to_the_end() {
         ]
     );
     let read = rig.mock.requests("PolywrightRun");
-    assert_eq!(read[0].variables, json!({ "id": "r1" }));
+    assert_eq!(
+        read[0].variables,
+        json!({ "id": "r1", "below": crate::inputs::running_below("r1") })
+    );
     sidecar.stop();
 }
 

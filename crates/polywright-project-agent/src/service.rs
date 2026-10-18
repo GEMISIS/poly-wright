@@ -37,6 +37,7 @@ use polywright_core::{
 };
 use tokio::runtime::Handle;
 
+use crate::actions::{Actions, REPORT_EVERY};
 use crate::conversation::Conversation;
 use crate::policy::{self, EffectivePreferences};
 use crate::tasks::LiveTask;
@@ -77,7 +78,7 @@ pub(crate) struct State {
 }
 
 /// Counts work in flight; dropping it marks the work done.
-pub(crate) struct BusyGuard(Arc<AtomicUsize>);
+pub(crate) struct BusyGuard(pub(crate) Arc<AtomicUsize>);
 
 impl Drop for BusyGuard {
     fn drop(&mut self) {
@@ -100,6 +101,8 @@ pub(crate) struct Service {
     pub(crate) events: EventSender,
     /// Jobs in flight.
     pub(crate) busy: Arc<AtomicUsize>,
+    /// What agents did, for the pace the UI shows.
+    pub(crate) actions: Actions,
     /// Raised once the UI has gone: tasks still running are left to the
     /// backend, and their records as they are.
     pub(crate) closing: AtomicBool,
@@ -115,6 +118,13 @@ impl Service {
     /// A service over `parts`, running its async work on `runtime` and
     /// sending its events to `events`.
     pub(crate) fn new(parts: ServiceParts, runtime: Handle, events: EventSender) -> Arc<Self> {
+        let busy = Arc::new(AtomicUsize::new(0));
+        let actions = Actions::new(
+            events.clone(),
+            runtime.clone(),
+            Arc::clone(&busy),
+            REPORT_EVERY,
+        );
         Arc::new(Self {
             project: parts.project,
             store: parts.store,
@@ -127,7 +137,8 @@ impl Service {
             validate_view: parts.validate_view,
             runtime,
             events,
-            busy: Arc::new(AtomicUsize::new(0)),
+            busy,
+            actions,
             closing: AtomicBool::new(false),
             resumed: AtomicBool::new(false),
             backend_status: Mutex::new(BackendStatus::Unknown),

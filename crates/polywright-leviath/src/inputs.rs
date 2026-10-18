@@ -125,9 +125,34 @@ pub fn task_filter(task: &TaskId) -> Value {
     })
 }
 
-/// The variables of the `runEvents` subscription for `task`.
-pub fn events_variables(task: &TaskId) -> Value {
-    json!({ "filter": task_filter(task), "types": EVENT_TYPES })
+/// The filter that names every run below `run`, at any depth.
+fn below(run: &str) -> Value {
+    json!({ "ancestorIds": { "has": run } })
+}
+
+/// The filter that names the runs below `run` that are still going.
+pub fn running_below(run: &str) -> Value {
+    let mut filter = below(run);
+    filter["status"] = json!({ "notIn": TERMINAL });
+    filter
+}
+
+/// The statuses a run never leaves, in Leviath's words.
+const TERMINAL: [&str; 4] = ["COMPLETE", "COMPLETE_INTERACTIVE", "ERROR", "CANCELLED"];
+
+/// The variables of the `runEvents` subscription for `task`, whose run is
+/// `run` once Leviath has named it.
+///
+/// The subscription takes in sub-agents as they spawn, but Leviath decides
+/// which runs it covers when it opens, and a run spawned before then carries
+/// none of the task's metadata. So once the run is known, the filter names
+/// the runs below it too, and a reconnect still hears its sub-agents end.
+pub fn events_variables(task: &TaskId, run: Option<&str>) -> Value {
+    let filter = match run {
+        Some(run) => json!({ "or": [task_filter(task), below(run)] }),
+        None => task_filter(task),
+    };
+    json!({ "filter": filter, "types": EVENT_TYPES })
 }
 
 /// The `answer` of `answerInteraction`. A choice is sent as its zero-based

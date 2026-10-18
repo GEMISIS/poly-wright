@@ -40,6 +40,7 @@ fn record(
         run_id: run_id.map(str::to_string),
         result: None,
         disposition: TaskDisposition::Pending,
+        sub_agents: 0,
     }
 }
 

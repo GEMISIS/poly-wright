@@ -485,6 +485,7 @@ fn a_stop_reaches_the_turn_while_the_dispatcher_is_busy() {
             run_id: None,
             result: None,
             disposition: TaskDisposition::Pending,
+            sub_agents: 0,
         })
         .unwrap();
     rig.vcs.fail.set("gate_apply");

@@ -16,6 +16,7 @@ use polywright_core::manifest::ProjectManifest;
 use polywright_core::{Command, Event, ProjectSummary, Subject};
 
 use crate::activity::Activities;
+use crate::pace::Pace;
 use crate::widgets::Feedback;
 use conversation::Conversation;
 use ledger::Ledger;
@@ -53,6 +54,8 @@ pub(crate) struct Model {
     pub(crate) workspace: Workspace,
     /// Notices outside any conversation.
     pub(crate) notices: Notices,
+    /// What agents did over the last minute.
+    pub(crate) pace: Pace,
     /// The project's own configuration; `None` until it is read, or when the
     /// project has no `.polywright/` yet.
     pub(crate) project_config: Option<ProjectManifest>,
@@ -78,6 +81,7 @@ impl Default for Model {
             ledger: Ledger::default(),
             workspace: Workspace::default(),
             notices: Notices::default(),
+            pace: Pace::default(),
             project_config: None,
             worker_stopped: false,
             follow_ups: Vec::new(),
@@ -98,6 +102,7 @@ impl Model {
                 cancellable,
             } => self.activities.start(id, label, kind, cancellable, now),
             Event::ActivityUpdated { id, detail } => self.activities.update(id, detail),
+            Event::Actions(count) => self.pace.add(count, now),
             Event::ActivityFinished { id, outcome } => {
                 if let Some(cue) = self.activities.finish(id, outcome, now) {
                     feedback.push(cue);

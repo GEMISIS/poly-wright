@@ -135,6 +135,31 @@ async fn a_scripted_task_plays_its_events_before_start_resolves() {
 }
 
 #[tokio::test]
+async fn sub_agents_and_actions_can_be_scripted_and_sent_later() {
+    let task = TaskId("task_1".to_string());
+    let spawned = vec![
+        TaskEvent::SubAgents {
+            task: task.clone(),
+            running: 2,
+        },
+        TaskEvent::Actions {
+            task: task.clone(),
+            count: 2,
+        },
+    ];
+    let backend = FakeBackend::new(ready(), vec![FakeTaskScript::Events(spawned.clone())]);
+    let (sink, seen) = task_sink();
+    backend.start(request("task_1"), sink).await.unwrap();
+    assert_eq!(seen.take(), spawned);
+    let ended = TaskEvent::SubAgents {
+        task: task.clone(),
+        running: 0,
+    };
+    assert!(backend.emit(&task, ended.clone()));
+    assert_eq!(seen.take(), vec![ended]);
+}
+
+#[tokio::test]
 async fn scripts_are_used_one_per_start_in_order() {
     let backend = FakeBackend::new(
         ready(),

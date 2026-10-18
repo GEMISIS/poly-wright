@@ -25,8 +25,8 @@ use tokio::time::Instant;
 
 use crate::events::{Next, Tracker};
 use crate::gql::{Client, Endpoint, GqlError, decode, read_response};
-use crate::inputs::events_variables;
-use crate::ops::{EVENTS, EventData, Frame, RESULT, RUN, ResultData, RunData, RunResult, RunState};
+use crate::inputs::{events_variables, running_below};
+use crate::ops::{EVENTS, EventData, Frame, RESULT, RUN, ResultData, RunData, RunResult};
 use crate::preflight::describe;
 use crate::sidecar::{Live, Phase, Sidecar, backoff};
 use crate::ws::{Incoming, Socket};
@@ -35,12 +35,18 @@ use crate::ws::{Incoming, Socket};
 /// is lost.
 pub const STREAM_FAILURES: u32 = 5;
 
-/// Open a socket subscribed to `task`'s runs, and wait for the opening
-/// frame, which says the subscription is live.
-pub async fn open(endpoint: &Endpoint, task: &TaskId, timeout: Duration) -> Result<Socket, String> {
+/// Open a socket subscribed to `task`'s runs and the runs below them, and
+/// wait for the opening frame, which says the subscription is live. `run` is
+/// the task's run, once Leviath has named it.
+pub async fn open(
+    endpoint: &Endpoint,
+    task: &TaskId,
+    run: Option<&str>,
+    timeout: Duration,
+) -> Result<Socket, String> {
     let mut socket = Socket::connect(endpoint, timeout).await?;
     // A write that fails here shows as the wait below failing.
-    let _ = socket.subscribe(EVENTS, events_variables(task)).await;
+    let _ = socket.subscribe(EVENTS, events_variables(task, run)).await;
     tokio::time::timeout(timeout, opened(&mut socket))
         .await
         .map_err(|_| "the subscription did not open in time".to_string())??;
@@ -73,16 +79,16 @@ pub fn frame(payload: &Value) -> Result<Frame, GqlError> {
     decode::<EventData>(data).map(|data| data.run_events)
 }
 
-/// The run as it stands, or `None` when Leviath has no such run.
+/// The run as it stands, `None` when Leviath has no such run, with the runs
+/// below it still going.
 pub async fn read_run(
     client: &Client,
     run_id: &str,
     timeout: Duration,
-) -> Result<Option<RunState>, GqlError> {
-    let data = client
-        .request(RUN, json!({ "id": run_id }), timeout)
-        .await?;
-    decode::<RunData>(data).map(|data| data.run)
+) -> Result<RunData, GqlError> {
+    let variables = json!({ "id": run_id, "below": running_below(run_id) });
+    let data = client.request(RUN, variables, timeout).await?;
+    decode::<RunData>(data)
 }
 
 /// A finished run's result, or `None` when Leviath has no such run.
@@ -204,7 +210,7 @@ impl Watcher {
         let timings = self.sidecar.timings().clone();
         let mut socket = match socket {
             Some(socket) => socket,
-            None => match open(live.client.endpoint(), self.tracker.task(), timings.ws).await {
+            None => match self.subscribe(live, timings.ws).await {
                 Ok(socket) => socket,
                 Err(error) => {
                     tracing::warn!(%error, "could not subscribe to a Leviath run");
@@ -267,6 +273,13 @@ impl Watcher {
         }
     }
 
+    /// Subscribe again to the task's runs, the runs already below its own
+    /// included.
+    async fn subscribe(&self, live: &Live, timeout: Duration) -> Result<Socket, String> {
+        let run = Some(self.tracker.run_id());
+        open(live.client.endpoint(), self.tracker.task(), run, timeout).await
+    }
+
     /// Follow by reading the run on a timer: for good, for a sidecar without
     /// subscriptions, or until `until`, while a subscription is lost. `Go`
     /// once `until` has passed.
@@ -302,16 +315,19 @@ impl Watcher {
     async fn reread(&mut self, live: &Live) -> Step {
         let timeout = self.sidecar.timings().request;
         match read_run(&live.client, self.tracker.run_id(), timeout).await {
-            Ok(Some(run)) => {
+            Ok(RunData {
+                run: Some(run),
+                below,
+            }) => {
                 let mut out = Vec::new();
-                let next = self.tracker.snapshot(&run, &mut out);
+                let next = self.tracker.snapshot(&run, below.as_ref(), &mut out);
                 self.emit(out);
                 match next {
                     Next::Complete => self.complete(live).await,
                     _ => Step::Go,
                 }
             }
-            Ok(None) => {
+            Ok(RunData { run: None, .. }) => {
                 (self.sink)(self.tracker.vanished());
                 Step::Done
             }
@@ -346,3 +362,7 @@ impl Watcher {
 #[cfg(test)]
 #[path = "watch_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sub_agents_tests.rs"]
+mod sub_agents_tests;

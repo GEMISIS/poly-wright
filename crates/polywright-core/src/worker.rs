@@ -257,6 +257,11 @@ pub enum Event {
         /// What it is doing now, in a few words.
         detail: String,
     },
+    /// How many things agents did since the last of these: each Project
+    /// Agent tool call, and each tool call, stage change and sub-agent spawn a
+    /// specialist's backend reported. Never 0, and coalesced to a few a
+    /// second, so the UI can show the pace of work.
+    Actions(u32),
     /// What PolyWright needs, and what is missing.
     Setup(SetupReport),
     /// `.polywright/` now exists.

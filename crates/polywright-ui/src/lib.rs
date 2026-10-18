@@ -17,6 +17,7 @@ mod frame_stats;
 mod launch;
 mod markdown;
 mod model;
+pub mod pace;
 mod settings;
 mod theme;
 mod views;

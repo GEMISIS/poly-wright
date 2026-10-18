@@ -228,6 +228,7 @@ impl Service {
             run_id: None,
             result: None,
             disposition: TaskDisposition::Pending,
+            sub_agents: 0,
         };
         if let Err(error) = self.store.save_task(&record) {
             return Err(self.abandon(&branch.name, &workdir, &error));
@@ -383,6 +384,13 @@ impl Service {
                 };
                 self.report_detail(id, scaffolding, detail);
             }
+            TaskEvent::SubAgents { running, .. } => {
+                self.update_task(task, &mut |live| {
+                    live.record.sub_agents = running;
+                    None
+                });
+            }
+            TaskEvent::Actions { count, .. } => self.actions.add(count),
             TaskEvent::NeedsInput { interaction, .. } => self.needs_input(task, interaction),
             TaskEvent::Finished { status, result, .. } => {
                 self.task_finished(task, status, result);
@@ -578,6 +586,8 @@ impl Service {
         result.changed_files = changed;
         result.notes.extend(notes);
         record.status = status;
+        // Whatever ran below it is over with it.
+        record.sub_agents = 0;
         record.result = Some(result.clone());
         self.save_task(&record);
         self.emit(Event::TaskUpdated(Box::new(record.clone())));

@@ -141,6 +141,11 @@ pub struct TaskRecord {
     pub result: Option<TaskResult>,
     /// What happened to its changes.
     pub disposition: TaskDisposition,
+    /// How many runs below the task's own run are running now: the
+    /// sub-agents its specialist spawned, theirs, and so on down. 0 once the
+    /// task has ended.
+    #[serde(default)]
+    pub sub_agents: u32,
 }
 
 #[cfg(test)]
@@ -205,6 +210,7 @@ mod tests {
                 notes: vec!["the commit failed: hook rejected it".to_string()],
             }),
             disposition: TaskDisposition::Applied,
+            sub_agents: 2,
         }
     }
 
@@ -300,6 +306,16 @@ mod tests {
         assert_eq!(record.run_id, None);
         assert_eq!(record.result, None);
         assert_eq!(record.disposition, TaskDisposition::Pending);
+        assert_eq!(record.sub_agents, 0);
+    }
+
+    #[test]
+    fn a_record_written_before_sub_agents_still_loads_with_none() {
+        let mut old = serde_json::to_value(record()).unwrap();
+        assert_eq!(old["sub_agents"], 2);
+        old.as_object_mut().unwrap().remove("sub_agents");
+        let loaded: TaskRecord = serde_json::from_value(old).unwrap();
+        assert_eq!(loaded.sub_agents, 0);
     }
 
     #[test]

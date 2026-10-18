@@ -43,6 +43,7 @@ fn task(n: usize, status: TaskStatus, files: &[&str]) -> TaskRecord {
             ..TaskResult::default()
         }),
         disposition: TaskDisposition::Pending,
+        sub_agents: 0,
     }
 }
 

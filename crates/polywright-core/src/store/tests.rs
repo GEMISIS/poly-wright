@@ -90,6 +90,7 @@ fn task(id: &str, created: i64) -> TaskRecord {
         run_id: None,
         result: None,
         disposition: TaskDisposition::Pending,
+        sub_agents: 0,
     }
 }
 
