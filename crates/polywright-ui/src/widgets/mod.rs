@@ -24,7 +24,7 @@
 //! | [`live`] | [`agent_pill`], [`sparkline`], [`add_tile`] |
 //! | [`menu`] | [`more_menu`], [`context_menu`], [`confirm_popover`] |
 //! | [`option`] | [`option_row`] |
-//! | [`menu_bar`] | [`menu_bar()`], [`menu_title`], [`menu_entry`], [`submenu`] |
+//! | [`menu_bar`](mod@menu_bar) | [`menu_bar()`], [`menu_title`], [`menu_entry`], [`submenu`] |
 
 pub mod button;
 pub mod choice;

@@ -31,7 +31,7 @@ impl Rig {
 
     /// Choose `action` from the fake native menu and draw a frame.
     fn choose(&mut self, action: MenuAction) {
-        self.menu.lock().expect("menu").push(action);
+        self.menu.try_lock().expect("menu").push(action);
         self.harness.step();
     }
 
@@ -62,7 +62,7 @@ impl Rig {
     /// The last menu bar sent to the fake native menu.
     fn last_synced(&self) -> Vec<Menu> {
         self.synced
-            .lock()
+            .try_lock()
             .expect("synced")
             .last()
             .cloned()
@@ -125,11 +125,11 @@ fn labels(menu: &Menu) -> Vec<String> {
 fn the_native_menu_bar_follows_the_window() {
     let _trace = tracing_guard();
     let mut rig = native();
-    let first = rig.synced.lock().expect("synced").len();
+    let first = rig.synced.try_lock().expect("synced").len();
     assert!(first >= 1, "synced on the first frame");
     rig.harness.run();
     assert_eq!(
-        rig.synced.lock().expect("synced").len(),
+        rig.synced.try_lock().expect("synced").len(),
         first,
         "not again while nothing changed"
     );
