@@ -41,3 +41,38 @@ impl Cue {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_lists_every_cue_once_in_a_stable_order() {
+        assert_eq!(
+            Cue::ALL,
+            [
+                Cue::Click,
+                Cue::ToggleOn,
+                Cue::ToggleOff,
+                Cue::Confirm,
+                Cue::Error,
+                Cue::Done,
+            ]
+        );
+    }
+
+    #[test]
+    fn labels_are_human_readable() {
+        assert_eq!(
+            Cue::ALL.map(Cue::label),
+            [
+                "Click",
+                "Toggle on",
+                "Toggle off",
+                "Confirm",
+                "Error",
+                "Done"
+            ]
+        );
+    }
+}
