@@ -151,7 +151,7 @@ Beta and prod tag an older commit than `main`'s tip. When that commit's workflow
 
 ## CI cost on a private repository
 
-A private repository spends Actions minutes, and macOS minutes are billed at 10 times the Linux rate and Windows at twice. Each push to a PR runs about 27 CI jobs plus CodeQL. The six macOS jobs (test, clippy and four coverage legs) cost the most.
+A private repository spends Actions minutes, and macOS minutes are billed at 10 times the Linux rate and Windows at twice. Each push to a PR runs 45 CI jobs plus CodeQL. The twelve macOS jobs (test, clippy and ten coverage legs) cost the most, then the twelve Windows jobs.
 
 What keeps the bill down:
 
