@@ -1,0 +1,55 @@
+name: Bug report
+description: Something in PolyWright doesn't work the way it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. For a suspected **security vulnerability**, don't open
+        an issue: report it privately as [SECURITY.md](../blob/main/SECURITY.md) describes.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+      placeholder: |
+        1. Ran `polywright open samples/todo-web`
+        2. Expected the Overview to list the project's files
+        3. Instead it ...
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: The smallest command sequence or project folder that triggers it.
+      render: shell
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: PolyWright version
+      description: Output of `polywright --version`, and the channel (stable / beta / alpha) or commit.
+      placeholder: polywright 0.1.0 (alpha)
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      placeholder: macOS 15.5 (arm64) / Ubuntu 24.04 on Wayland / Windows 11
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: >-
+        Terminal output, ideally with `--log debug` (or `POLYWRIGHT_LOG=debug`), and
+        `RUST_BACKTRACE=1` for a panic. For a hang or a crash,
+        `cargo xtask debug --batch -- <args>` prints every thread's backtrace.
+        Redact anything sensitive before pasting.
+      render: text
+    validations:
+      required: false

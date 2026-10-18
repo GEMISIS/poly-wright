@@ -1,0 +1,64 @@
+version: 2
+
+# Two ecosystems, because both are part of the attack surface:
+#
+# - `cargo` - the transitive crates that end up in the shipped binary. Because
+#   Cargo.lock is committed, these updates arrive as reviewable diffs instead
+#   of happening invisibly on every CI run.
+# - `github-actions` - the actions that build and publish releases. These run
+#   with `contents: write` on the release path, so a compromised action is a
+#   compromised release. Dependabot moves the SHA pin and its `# vN` comment
+#   together.
+#
+# Both run Thursday afternoon, a few hours after the Thursday 9am prod cut, so
+# a dependency bump lands with a whole weekend to be reviewed and integrated
+# before the next Monday beta goes out.
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: thursday
+      time: "13:00"
+      timezone: America/Los_Angeles
+    open-pull-requests-limit: 5
+    groups:
+      # egui's crates release in lockstep and depend on each other's exact
+      # minor, so a bump to one alone does not resolve. One PR for all of
+      # them, whatever the update type. Listed first because a dependency
+      # joins the first group it matches.
+      egui:
+        patterns:
+          - "egui*"
+          - "eframe"
+          - "epaint*"
+          - "emath"
+          - "ecolor"
+      # One PR for the routine churn, so security updates stand out instead of
+      # being lost in a queue of patch bumps.
+      patch-and-minor:
+        update-types:
+          - minor
+          - patch
+    labels:
+      - dependencies
+    commit-message:
+      prefix: "deps"
+
+  - package-ecosystem: github-actions
+    # `/` covers .github/workflows only. The composite actions pin actions of
+    # their own (rust-setup pins rust-cache), so their directories are listed
+    # too.
+    directories:
+      - /
+      - /.github/actions/*
+    schedule:
+      interval: weekly
+      day: thursday
+      time: "13:00"
+      timezone: America/Los_Angeles
+    labels:
+      - dependencies
+      - ci
+    commit-message:
+      prefix: "ci"
