@@ -3,15 +3,15 @@
 
 use std::time::SystemTime;
 
-use eframe::egui::{RichText, Ui};
-use polywright_audio::Cue;
+use eframe::egui::{self, Align, Layout, Ui};
 use polywright_core::{Command, TaskId};
 
 use super::common::{self, door_badge, status_text, status_tone, tone_color};
 use super::{Out, UiState};
 use crate::activity::format_elapsed;
 use crate::model::tasks::{self, NeedsInput, Tasks};
-use crate::widgets;
+use crate::theme::{Text, colors, space};
+use crate::widgets::{Button, Size, divider, spinner, text_field};
 
 /// What a task card reads.
 pub(crate) struct TaskCard<'a> {
@@ -35,6 +35,7 @@ pub(crate) fn show(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out
 }
 
 fn contents(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut Out<'_>) {
+    let p = colors(ui);
     let record = card.tasks.get(card.task);
     let running = record.is_some_and(|record| {
         !record.status.is_terminal()
@@ -45,19 +46,22 @@ fn contents(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut 
     });
     ui.horizontal(|ui| {
         if running {
-            ui.spinner();
+            spinner(ui, 14.0);
         }
-        ui.label(RichText::new(format!("{}: {}", card.specialist, card.title)).strong());
+        ui.label(Text::BodyStrong.color(card.title, p.text));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(Text::Mono.color(card.specialist, p.text_tertiary));
+        });
     });
     let Some(record) = record else {
-        ui.label(RichText::new("Waiting for the task to start...").weak());
+        ui.label(Text::Callout.color("Waiting for the task to start…", p.text_secondary));
         return;
     };
     ui.horizontal_wrapped(|ui| {
         let color = tone_color(ui, status_tone(&record.status));
-        ui.label(RichText::new(status_text(&record.status)).color(color));
+        ui.label(Text::Callout.color(status_text(&record.status), color));
         if let Some(secs) = common::task_elapsed(record, card.finished, card.wall) {
-            ui.label(RichText::new(format_elapsed(secs)).weak());
+            ui.label(Text::Mono.color(format_elapsed(secs), p.text_tertiary));
         }
     });
     if let Some(request) = card.tasks.needs_input.get(card.task) {
@@ -66,14 +70,18 @@ fn contents(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut 
     if let Some(refusal) = card.tasks.refusals.get(card.task) {
         common::refusal(ui, refusal);
     }
+    ui.add_space(space::S4);
     ui.horizontal(|ui| {
         if record.status.is_terminal() {
-            if widgets::button(ui, out.feedback, "View changes").clicked() {
+            let review = Button::secondary("View changes")
+                .size(Size::Small)
+                .trailing_icon(crate::icons::Icon::ArrowRight);
+            if review.show(ui).clicked() {
                 ui_state.open_changes(card.task, out.outbox);
             }
         } else if card.tasks.cancelling.contains(card.task) {
-            ui.label(RichText::new("Cancelling...").weak());
-        } else if widgets::button(ui, out.feedback, "Cancel task").clicked() {
+            ui.label(Text::Caption.color("Cancelling…", p.text_tertiary));
+        } else if Button::ghost("Cancel task").size(Size::Small).show(ui).clicked() {
             out.outbox.push(Command::CancelTask(card.task.clone()));
         }
     });
@@ -110,24 +118,28 @@ fn needs_input(
     ui_state: &mut UiState,
     out: &mut Out<'_>,
 ) {
-    ui.separator();
+    let p = colors(ui);
+    ui.add_space(space::S4);
+    divider(ui);
+    ui.add_space(space::S4);
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("The specialist asks:").strong());
+        ui.label(Text::BodyStrong.color("The specialist asks:", p.text));
         door_badge(ui, request.door);
     });
     let ask = tasks::ask(&request.prompt);
     let approve = ask.approve.as_deref();
     if !ask.text.is_empty() {
-        ui.label(&ask.text);
+        ui.add(egui::Label::new(Text::Body.color(&ask.text, p.text)).wrap());
     }
     if !ask.options.is_empty() {
-        ui.label(RichText::new("Options:").small().weak());
+        ui.label(Text::Caption.color("Options:", p.text_tertiary));
         for option in &ask.options {
-            ui.label(option_text(option, approve));
+            ui.label(Text::Callout.color(option_text(option, approve), p.text_secondary));
         }
     }
     if tasks.answering.contains(task) {
-        ui.label(RichText::new("Answer sent. Waiting for the specialist...").weak());
+        let sent = "Answer sent. Waiting for the specialist…";
+        ui.label(Text::Callout.color(sent, p.text_secondary));
         return;
     }
     let note = ui_state.task_notes.entry(task.clone()).or_default();
@@ -136,14 +148,15 @@ fn needs_input(
     } else {
         OTHER_OPTION_HINT
     };
-    widgets::text_input(ui, note, "Note (optional)", hint);
+    text_field(ui, note, "Note (optional)", hint);
     let mut answer = None;
+    ui.add_space(space::S4);
     ui.horizontal(|ui| {
         let label = approve_label(approve);
-        if widgets::cue_button(ui, out.feedback, &label, Cue::Confirm).clicked() {
+        if Button::primary(label).size(Size::Small).show(ui).clicked() {
             answer = Some(true);
         }
-        if widgets::button(ui, out.feedback, "Deny").clicked() {
+        if Button::secondary("Deny").size(Size::Small).show(ui).clicked() {
             answer = Some(false);
         }
     });

@@ -2,52 +2,61 @@
 //! and notices. Task cards live in [`super::task_card`].
 
 use eframe::egui::{
-    self, Align, FontSelection, Layout, Margin, RichText, TextStyle, Ui, text::LayoutJob,
+    self, Align, FontSelection, Layout, Margin, RichText, Stroke, TextStyle, Ui, text::LayoutJob,
 };
-use polywright_audio::Cue;
 use polywright_core::conversation::{Answer, Question};
 use polywright_core::decision::{Door, Impact};
 use polywright_core::{Command, ConversationId, DecisionId};
 
-use super::common::{self, badge, door_badge};
-use super::{Out, UiState, ViewId};
+use super::common::{self, door_badge};
+use super::{Out, UiState};
+use crate::screens::settings::SettingsSection;
 use crate::markdown::{self, Block, Span};
 use crate::model::conversation::Conversation;
 use crate::model::ledger::Ledger;
-use crate::theme;
-use crate::widgets;
+use crate::theme::{Text, Tone, colors, radius, space};
+use crate::widgets::{Button, Size, chip, tag, text_field};
 
-/// How much of the width a bubble may take.
-const BUBBLE_SHARE: f32 = 0.82;
+/// How much of the width a user's message may take.
+const BUBBLE_SHARE: f32 = 0.86;
 
-/// Who a bubble is from, which decides its side and fill.
+/// Who a message is from, which decides its side and look.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Side {
-    /// The user: on the right, in the accent's tint.
+    /// The user: a card on the right, in the information tint.
     User,
-    /// The Project Agent: on the left, softly filled.
+    /// The Project Agent: plain text on the left, read like a document.
     Agent,
 }
 
-/// Draw `add` in a chat bubble on `side`, as wide as its contents up to
-/// most of the width.
+/// Draw `add` as a message from `side`: the user's as a tinted card on the
+/// right, labelled "You"; the Project Agent's under its name, unboxed.
 pub(crate) fn bubble(ui: &mut Ui, side: Side, add: &mut dyn FnMut(&mut Ui)) {
-    let palette = theme::palette(ui.visuals());
-    let (fill, align) = match side {
-        Side::User => (palette.accent_muted, Align::Max),
-        Side::Agent => (ui.visuals().faint_bg_color, Align::Min),
-    };
-    let max_width = ui.available_width() * BUBBLE_SHARE;
-    ui.with_layout(Layout::top_down(align), |ui| {
-        egui::Frame::new()
-            .fill(fill)
-            .corner_radius(10)
-            .inner_margin(Margin::symmetric(12, 8))
-            .show(ui, |ui| {
-                ui.set_max_width(max_width);
+    let p = colors(ui);
+    match side {
+        Side::User => {
+            let max_width = ui.available_width() * BUBBLE_SHARE;
+            ui.with_layout(Layout::top_down(Align::Max), |ui| {
+                ui.label(Text::Caption.color("You", p.text_tertiary));
+                egui::Frame::NONE
+                    .fill(p.info_subtle)
+                    .stroke(Stroke::new(1.0, p.info_border))
+                    .corner_radius(radius::CARD)
+                    .inner_margin(Margin::symmetric(space::S12 as i8, space::S8 as i8))
+                    .show(ui, |ui| {
+                        ui.set_max_width(max_width);
+                        ui.with_layout(Layout::top_down(Align::Min), |ui| add(ui));
+                    });
+            });
+        }
+        Side::Agent => {
+            ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                ui.label(Text::Caption.color("Project Agent", p.accent_text));
+                ui.add_space(space::S2);
                 add(ui);
             });
-    });
+        }
+    }
 }
 
 /// Draw `text` as Markdown.
@@ -68,31 +77,39 @@ pub(crate) fn markdown(ui: &mut Ui, text: &str) {
 /// One wrapped line of runs, after `prefix`, in `style` (the body text by
 /// default).
 fn spans_label(ui: &mut Ui, prefix: &str, spans: &[Span], style: Option<TextStyle>) {
+    let p = colors(ui);
     let mut job = LayoutJob::default();
     let font = FontSelection::Style(style.unwrap_or(TextStyle::Body));
     let base = ui.style().clone();
     let mut append = |text: RichText| text.append_to(&mut job, &base, font.clone(), Align::Center);
     if !prefix.is_empty() {
-        append(RichText::new(prefix));
+        append(RichText::new(prefix).color(p.text_tertiary));
     }
     for span in spans {
         append(match span {
-            Span::Text(text) => RichText::new(text),
-            Span::Code(code) => RichText::new(code).code(),
-            Span::Strong(text) => RichText::new(text).strong(),
+            Span::Text(text) => RichText::new(text).color(p.text),
+            Span::Code(code) => RichText::new(code)
+                .font(Text::Mono.font())
+                .color(p.accent_text)
+                .background_color(p.raised_hover),
+            Span::Strong(text) => RichText::new(text)
+                .font(crate::theme::font(14.0, crate::theme::Weight::SemiBold))
+                .color(p.text),
         });
     }
-    ui.add(egui::Label::new(job).selectable(true));
+    ui.add(egui::Label::new(job).selectable(true).wrap());
 }
 
-/// A fenced code block: monospace, on the code background, selectable.
+/// A fenced code block: mono, on the inset background, selectable.
 fn code_block(ui: &mut Ui, code: &str) {
-    egui::Frame::new()
-        .fill(ui.visuals().code_bg_color)
-        .corner_radius(theme::CORNER_RADIUS)
-        .inner_margin(Margin::symmetric(8, 6))
+    let p = colors(ui);
+    egui::Frame::NONE
+        .fill(p.inset)
+        .stroke(Stroke::new(1.0, p.hairline))
+        .corner_radius(radius::CONTROL)
+        .inner_margin(Margin::symmetric(space::S12 as i8, space::S8 as i8))
         .show(ui, |ui| {
-            ui.add(egui::Label::new(RichText::new(code).monospace()).selectable(true));
+            ui.add(egui::Label::new(Text::Mono.color(code, p.text)).selectable(true));
         });
 }
 
@@ -115,31 +132,31 @@ pub(crate) fn question(
     out: &mut Out<'_>,
 ) {
     common::card(ui, &mut |ui| {
+        let p = colors(ui);
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Question").small().strong());
+            ui.label(Text::Label.color("Question", p.text_tertiary));
             if question.door == Door::OneWay {
                 door_badge(ui, Door::OneWay);
             }
             if question.impact == Impact::High {
-                badge(ui, "High impact", theme::palette(ui.visuals()).text_weak);
+                tag(ui, "high impact", Tone::Neutral);
             }
-            ui.label(
-                RichText::new(common::category_label(question.category))
-                    .small()
-                    .weak(),
-            );
+            tag(ui, &common::category_label(question.category).to_lowercase(), Tone::Neutral);
         });
+        ui.add_space(space::S4);
         markdown(ui, &question.prompt);
         if let Some(refusal) = card.conversation.answer_refusals.get(&question.id) {
             common::refusal(ui, refusal);
         }
+        ui.add_space(space::S4);
         match card.conversation.answer_to(&question.id) {
             Some((_, false)) => {
-                ui.label(RichText::new("Answered").small().weak());
+                ui.label(Text::Caption.color("Answered", p.text_tertiary));
             }
             Some((answer, true)) => {
                 let text = card.conversation.answer_text(&question.id, answer);
-                ui.label(RichText::new(format!("Sending your answer: {text}")).weak());
+                let line = format!("Sending your answer: {text}");
+                ui.label(Text::Callout.color(line, p.text_secondary));
             }
             None => options(ui, question, card.id, card.ui_state, out),
         }
@@ -157,33 +174,32 @@ fn options(
     let mut chosen = None;
     ui.horizontal_wrapped(|ui| {
         for (index, option) in question.options.iter().enumerate() {
-            let mut response = if question.recommended == Some(index) {
-                let label = format!("{} (recommended)", option.label);
-                widgets::primary_button(ui, out.feedback, &label, Cue::Confirm)
-            } else {
-                widgets::cue_button(ui, out.feedback, &option.label, Cue::Confirm)
-            };
+            let mut response = chip(ui, &option.label, false, &option.label);
             if !option.description.is_empty() {
                 response = response.on_hover_text(&option.description);
             }
             if response.clicked() {
                 chosen = Some(Answer::Option(index));
             }
+            if question.recommended == Some(index) {
+                tag(ui, "recommended", Tone::Accent);
+            }
         }
     });
     if question.allow_free_text {
+        ui.add_space(space::S4);
         let draft = ui_state
             .answer_drafts
             .entry(question.id.clone())
             .or_default();
         let hint = "Or answer in your own words";
-        widgets::text_input(ui, draft, "Your answer", hint);
+        text_field(ui, draft, "Your answer", hint);
         let text = draft.trim().to_string();
-        let sent = ui
-            .add_enabled_ui(!text.is_empty(), |ui| {
-                widgets::cue_button(ui, out.feedback, "Send answer", Cue::Confirm)
-            })
-            .inner
+        ui.add_space(space::S4);
+        let sent = Button::primary("Send answer")
+            .size(Size::Small)
+            .enabled(!text.is_empty())
+            .show(ui)
             .clicked();
         if sent {
             ui_state.answer_drafts.remove(&question.id);
@@ -218,20 +234,21 @@ pub(crate) fn assumption(
     ui_state: &mut UiState,
     out: &mut Out<'_>,
 ) {
-    let accent = theme::palette(ui.visuals()).accent;
-    egui::Frame::new()
-        .stroke(egui::Stroke::new(1.0, accent))
-        .corner_radius(12)
-        .inner_margin(Margin::symmetric(10, 4))
+    let p = colors(ui);
+    egui::Frame::NONE
+        .fill(p.raised)
+        .stroke(Stroke::new(1.0, p.hairline))
+        .corner_radius(radius::CONTROL)
+        .inner_margin(Margin::symmetric(space::S12 as i8, space::S4 as i8))
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(format!("Assumed: {text}"));
+                ui.label(Text::Callout.color(format!("Assumed: {text}"), p.text_secondary));
                 if chip.ledger.is_superseded(decision) {
-                    ui.label(RichText::new("(changed)").weak());
+                    ui.label(Text::Caption.color("(changed)", p.text_tertiary));
                 } else if chip.conversation.changing.contains(decision) {
-                    ui.label(RichText::new("Change sent").weak());
+                    ui.label(Text::Caption.color("Change sent", p.text_tertiary));
                 } else if !editing(ui_state, decision)
-                    && widgets::button(ui, out.feedback, "Change").clicked()
+                    && crate::widgets::link(ui, "Change").clicked()
                 {
                     ui_state.assumption_edit = Some((decision.clone(), String::new()));
                 }
@@ -240,7 +257,7 @@ pub(crate) fn assumption(
                 common::refusal(ui, refusal);
             }
             let outcome = match ui_state.assumption_edit.as_mut() {
-                Some((editing, text)) if editing == decision => correction(ui, text, out),
+                Some((editing, text)) if editing == decision => correction(ui, text),
                 _ => None,
             };
             if let Some(sent) = outcome {
@@ -267,20 +284,21 @@ fn editing(ui_state: &UiState, decision: &DecisionId) -> bool {
 /// The inline correction of an assumption. Returns `None` while it is being
 /// written, and once it is done, the correction to send or `None` when it
 /// was cancelled.
-fn correction(ui: &mut Ui, text: &mut String, out: &mut Out<'_>) -> Option<Option<String>> {
-    widgets::text_input(ui, text, "Correction", "What should it be instead?");
+fn correction(ui: &mut Ui, text: &mut String) -> Option<Option<String>> {
+    text_field(ui, text, "Correction", "What should it be instead?");
     let correction = text.trim().to_string();
     let mut outcome = None;
     ui.horizontal(|ui| {
         let ready = !correction.is_empty();
-        let clicked = ui
-            .add_enabled_ui(ready, |ui| widgets::button(ui, out.feedback, "Send change"))
-            .inner
+        let clicked = Button::primary("Send change")
+            .size(Size::Small)
+            .enabled(ready)
+            .show(ui)
             .clicked();
         if clicked {
             outcome = Some(Some(correction.clone()));
         }
-        if widgets::button(ui, out.feedback, "Cancel").clicked() {
+        if Button::ghost("Cancel").size(Size::Small).show(ui).clicked() {
             outcome = Some(None);
         }
     });
@@ -288,27 +306,26 @@ fn correction(ui: &mut Ui, text: &mut String, out: &mut Out<'_>) -> Option<Optio
 }
 
 /// A notice from PolyWright in the conversation, such as a turn that hit
-/// its step limit or a missing key. One that mentions Settings offers to
-/// open them.
-pub(crate) fn notice(ui: &mut Ui, text: &str, ui_state: &mut UiState, out: &mut Out<'_>) {
-    let warn = theme::palette(ui.visuals()).warn;
-    egui::Frame::new()
-        .stroke(egui::Stroke::new(1.0, warn))
-        .corner_radius(theme::CORNER_RADIUS)
-        .inner_margin(Margin::symmetric(10, 6))
+/// its step limit or a missing key: a calm inline row. One that mentions
+/// Settings offers to open them.
+pub(crate) fn notice(ui: &mut Ui, text: &str, ui_state: &mut UiState) {
+    let p = colors(ui);
+    egui::Frame::NONE
+        .fill(p.warning_subtle)
+        .corner_radius(radius::CONTROL)
+        .inner_margin(Margin::symmetric(space::S12 as i8, space::S8 as i8))
         .show(ui, |ui| {
-            ui.label(RichText::new(text).color(warn));
-            if text.contains("Settings")
-                && widgets::button(ui, out.feedback, "Open Settings").clicked()
-            {
-                ui_state.view = ViewId::Settings;
+            ui.set_width(ui.available_width());
+            ui.add(egui::Label::new(Text::Callout.color(text, p.text)).wrap());
+            if text.contains("Settings") && crate::widgets::link(ui, "Open Settings").clicked() {
+                ui_state.open_settings = Some(SettingsSection::Model);
             }
         });
 }
 
 /// Something PolyWright says in passing, quietly.
 pub(crate) fn system(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).italics().weak());
+    ui.add(egui::Label::new(Text::Caption.color(text, colors(ui).text_tertiary)).wrap());
 }
 
 /// The line that shows what the Project Agent is thinking: the latest line
@@ -321,8 +338,8 @@ pub(crate) fn thinking_line(thinking: &str) -> String {
         .map(str::trim)
         .find(|line| !line.is_empty())
     {
-        Some(line) => super::top_bar::truncate_end(line, THINKING_CHARS),
-        None => "Thinking...".to_string(),
+        Some(line) => crate::format::truncate_end(line, THINKING_CHARS),
+        None => "Thinking…".to_string(),
     }
 }
 

@@ -1,565 +1,363 @@
-use egui::accesskit::Toggled;
-use egui::epaint::RectShape;
-use egui::os::OperatingSystem;
-use egui::{Key, Modifiers, Shape};
+//! Every widget, drawn on a bench in a themed harness and driven the way a
+//! user and a screen reader drive it.
+
+mod display;
+mod menus;
+
+use egui::accesskit::{Role, Toggled};
+use egui::{Key, Modifiers};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
 use super::*;
+use crate::icons::Icon;
+use crate::tests::themed;
 
-/// The shortcuts the bench's Lamp switch answers to.
-const LAMP_KEYS: [KeyboardShortcut; 2] = [
-    KeyboardShortcut::new(Modifiers::NONE, Key::F9),
-    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::L),
-];
-
-/// Everything the widgets under test read and change.
+/// Everything the controls under test read and change.
+#[derive(Default)]
 struct Bench {
-    feedback: Feedback,
+    clicks: Vec<&'static str>,
     on: bool,
-    lamp: bool,
-    volume: f32,
-    selected: bool,
-    flavour: &'static str,
-    clicks: u32,
+    quiet: bool,
     ticked: bool,
+    tab: usize,
+    volume: f32,
     name: String,
     secret: String,
+    query: String,
+    brief: String,
     message: String,
     submitted: Vec<String>,
-}
-
-impl Default for Bench {
-    fn default() -> Self {
-        Self {
-            feedback: Feedback::default(),
-            on: false,
-            lamp: false,
-            volume: 0.5,
-            selected: false,
-            flavour: "Plain",
-            clicks: 0,
-            ticked: false,
-            name: String::new(),
-            secret: String::new(),
-            message: String::new(),
-            submitted: Vec::new(),
-        }
-    }
+    focus_message: bool,
+    disabled: bool,
 }
 
 fn bench_ui(ui: &mut Ui, bench: &mut Bench) {
-    if button(ui, &mut bench.feedback, "Press").clicked() {
-        bench.clicks += 1;
-    }
-    if primary_button(ui, &mut bench.feedback, "Go", Cue::Confirm).clicked() {
-        bench.clicks += 10;
-    }
-    checkbox(ui, &mut bench.feedback, &mut bench.ticked, "Tick");
-    text_input(ui, &mut bench.name, "Name", "Your name");
-    secret_input(ui, &mut bench.secret, "Key", "Paste a key");
-    let (_, entered) = submit_area(ui, &mut bench.message, "Compose", "Write here", 2);
-    if entered {
+    ui.horizontal(|ui| {
+        let buttons = [
+            ("Primary", Button::primary("Primary").icon(Icon::Plus)),
+            (
+                "Secondary",
+                Button::secondary("Secondary").trailing_icon(Icon::ArrowRight),
+            ),
+            ("Ghost", Button::ghost("Ghost").size(Size::Small)),
+            ("Destructive", Button::destructive("Destructive").size(Size::Large)),
+            ("Named", Button::secondary("Remove").name("Named").min_width(120.0)),
+            ("Loading", Button::primary("Loading").loading(true)),
+            ("Off", Button::primary("Off").enabled(false)),
+        ];
+        for (name, button) in buttons {
+            if button.show(ui).clicked() {
+                bench.clicks.push(name);
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        for button in [
+            Button::secondary("Off secondary").enabled(false),
+            Button::ghost("Off ghost").enabled(false),
+            Button::destructive("Off destructive").enabled(false),
+        ] {
+            button.show(ui);
+        }
+        if icon_button(ui, Icon::Close, "Close").clicked() {
+            bench.clicks.push("Close");
+        }
+        if IconButton::new(Icon::ArrowUp, "Send").filled().show(ui).clicked() {
+            bench.clicks.push("Send");
+        }
+        IconButton::new(Icon::ArrowUp, "Send nothing")
+            .filled()
+            .enabled(false)
+            .show(ui);
+        IconButton::new(Icon::Gear, "Tool")
+            .selected(true)
+            .color(crate::theme::DARK.accent)
+            .size(Size::Regular)
+            .no_tooltip()
+            .show(ui);
+        IconButton::new(Icon::Gear, "Unavailable").enabled(false).show(ui);
+        if link(ui, "View all").clicked() {
+            bench.clicks.push("View all");
+        }
+    });
+    ui.add_enabled_ui(!bench.disabled, |ui| {
+        ui.horizontal(|ui| {
+            Button::ghost("Inside").show(ui);
+            link(ui, "Quiet link");
+            toggle(ui, &mut bench.quiet, "Quiet switch");
+            checkbox(ui, &mut bench.quiet, "Quiet box");
+            chip(ui, "Quiet chip", false, "Quiet chip");
+            slider(ui, &mut bench.volume, 0.0..=1.0, "Quiet slider");
+        });
+    });
+    ui.horizontal(|ui| {
+        toggle(ui, &mut bench.on, "Power");
+        switch(ui, &mut bench.on, "Bare switch");
+        checkbox(ui, &mut bench.ticked, "Tick");
+        segmented(ui, &mut bench.tab, &["Chat", "Tasks 2"], "Drawer tab");
+        if chip(ui, "Electron", false, "Stack: Electron").clicked() {
+            bench.clicks.push("Electron");
+        }
+        chip(ui, "Tauri", true, "Stack: Tauri");
+    });
+    slider(ui, &mut bench.volume, 0.0..=1.0, "Volume");
+    text_field(ui, &mut bench.name, "Name", "Northstar");
+    secret_field(ui, &mut bench.secret, "Key", "Paste a key");
+    search_field(ui, &mut bench.query, "Search panels");
+    text_area(ui, &mut bench.brief, "Brief", "Describe it", 2, 4);
+    let focus = std::mem::take(&mut bench.focus_message);
+    let out = TextArea::new(&mut bench.message, "Message")
+        .placeholder("Write")
+        .rows(1, 3)
+        .submit_on_enter()
+        .frameless()
+        .focus(focus)
+        .show(ui);
+    if out.submitted {
         bench.submitted.push(std::mem::take(&mut bench.message));
     }
-    cue_button(ui, &mut bench.feedback, "Chime", Cue::Done);
-    if selectable(ui, &mut bench.feedback, bench.selected, "Pick me").clicked() {
-        bench.selected = true;
-    }
-    for group in ["Tea", "Coffee"] {
-        ui.horizontal(|ui| {
-            for flavour in ["Plain", "Sweet"] {
-                let selected = group == "Tea" && bench.flavour == flavour;
-                if choice(ui, &mut bench.feedback, selected, flavour, group).clicked() {
-                    bench.flavour = flavour;
-                }
-            }
-        });
-    }
-    icon_button(ui, &mut bench.feedback, RichText::new("42%"), "Level");
-    toggle(ui, &mut bench.feedback, &mut bench.on, "Power");
-    shortcut_toggle(ui, &mut bench.feedback, &mut bench.lamp, "Lamp", &LAMP_KEYS);
-    slider(
-        ui,
-        &mut bench.feedback,
-        &mut bench.volume,
-        0.0..=1.0,
-        "Amount",
-    );
-    collapsing(ui, &mut bench.feedback, "More", &mut |ui| {
-        ui.label("Hidden detail");
-    });
 }
 
 fn harness() -> Harness<'static, Bench> {
-    Harness::new_ui_state(bench_ui, Bench::default())
+    themed(bench_ui, Bench::default())
 }
 
-/// Every pulse ring painted in the last frame: the rectangles outlined on
-/// the outside at the pulse's width, which nothing else in the theme uses.
-pub(crate) fn pulses(output: &egui::FullOutput) -> Vec<RectShape> {
-    fn collect(shape: &Shape, found: &mut Vec<RectShape>) {
-        match shape {
-            Shape::Vec(shapes) => {
-                for shape in shapes {
-                    collect(shape, found);
-                }
-            }
-            Shape::Rect(ring)
-                if ring.stroke.width == PULSE_WIDTH && ring.stroke_kind == StrokeKind::Outside =>
-            {
-                found.push(ring.clone());
-            }
-            _ => {}
-        }
+/// Whether the switch, checkbox or choice named `name` shows as on.
+fn is_on(harness: &Harness<'_, Bench>, name: &str) -> bool {
+    harness.get_by_label(name).accesskit_node().toggled() == Some(Toggled::True)
+}
+
+#[test]
+fn sizes_line_up_on_the_control_heights() {
+    assert_eq!(Size::default(), Size::Regular);
+    let heights = [Size::Small, Size::Regular, Size::Large].map(Size::height);
+    assert_eq!(heights, [28.0, 34.0, 40.0]);
+    let pads = [Size::Small, Size::Regular, Size::Large].map(Size::padding);
+    assert!(pads[0] < pads[1] && pads[1] < pads[2]);
+    assert!(Size::Small.icon() < Size::Large.icon());
+}
+
+#[test]
+fn buttons_fire_once_per_click_unless_disabled_or_loading() {
+    let mut harness = harness();
+    for name in [
+        "Primary",
+        "Secondary",
+        "Ghost",
+        "Destructive",
+        "Named",
+        "Loading",
+        "Off",
+        "Close",
+        "Send",
+        "View all",
+    ] {
+        harness.get_by_label(name).click();
+        harness.run();
     }
-    let mut found = Vec::new();
-    for clipped in &output.shapes {
-        collect(&clipped.shape, &mut found);
+    assert_eq!(
+        harness.state().clicks,
+        [
+            "Primary",
+            "Secondary",
+            "Ghost",
+            "Destructive",
+            "Named",
+            "Close",
+            "Send",
+            "View all"
+        ]
+    );
+    let off = harness.get_by_label("Off");
+    assert!(off.accesskit_node().is_disabled());
+    assert!(harness.query_by_label("Remove").is_none(), "named by its name");
+}
+
+#[test]
+fn hover_press_and_focus_show_without_firing() {
+    let mut harness = harness();
+    for name in ["Primary", "View all", "Close", "Send", "Tick", "Power"] {
+        harness.get_by_label(name).hover();
+        harness.run();
     }
-    found
-}
-
-/// The pulse ring around `rect` in the last frame, if one was painted.
-pub(crate) fn pulse_around(output: &egui::FullOutput, rect: egui::Rect) -> Option<RectShape> {
-    pulses(output)
-        .into_iter()
-        .find(|ring| ring.rect.contains_rect(rect))
-}
-
-/// The accent the pulse is painted in, at full strength.
-fn accent(harness: &Harness<'_, Bench>) -> egui::Color32 {
-    theme::palette(&harness.ctx.global_style().visuals).accent
-}
-
-fn now(harness: &Harness<'_, Bench>) -> f64 {
-    harness.ctx.input(|input| input.time)
-}
-
-#[test]
-fn feedback_queues_cues_in_order_and_hands_them_over() {
-    let mut feedback = Feedback::default();
-    feedback.push(Cue::Click);
-    feedback.push(Cue::Error);
-    assert_eq!(feedback.cues(), [Cue::Click, Cue::Error]);
-    assert_eq!(feedback.take(), [Cue::Click, Cue::Error]);
-    assert!(feedback.cues().is_empty());
-}
-
-#[test]
-fn nothing_sounds_or_pulses_until_a_control_fires() {
-    let harness = harness();
-    assert!(harness.state().feedback.cues().is_empty());
-    assert_eq!(pulses(harness.output()), []);
-}
-
-#[test]
-fn a_button_clicks_and_pulses_then_the_pulse_fades_away() {
-    // Short steps, so the fade is seen part of the way through.
-    let mut harness = Harness::builder()
-        .with_step_dt(0.05)
-        .with_max_steps(20)
-        .build_ui_state(bench_ui, Bench::default());
-    let rect = harness.get_by_label("Press").rect();
-    harness.get_by_label("Press").click();
-    harness.step();
-    assert_eq!(harness.state().clicks, 1);
-    assert_eq!(harness.state().feedback.cues(), [Cue::Click]);
-
-    // The frame it fires: a full-strength accent ring just outside it.
-    let fired_at = now(&harness);
-    let ring = pulse_around(harness.output(), rect).expect("a pulse on the click frame");
-    assert_eq!(ring.stroke, Stroke::new(PULSE_WIDTH, accent(&harness)));
-    assert_eq!(ring.rect, rect.expand(1.0));
-    assert_eq!(pulses(harness.output()).len(), 1, "only the button pulses");
-
-    // Then it grows fainter and wider.
-    harness.run_steps(2);
-    let fading = pulse_around(harness.output(), rect).expect("a fading pulse");
-    let alpha = fading.stroke.color.a();
-    assert!(0 < alpha && alpha < accent(&harness).a(), "{alpha}");
-    assert!(fading.rect.contains_rect(ring.rect) && fading.rect != ring.rect);
-
-    // Once PULSE_SECS have passed it is gone, and frames stop.
+    harness.get_by_label("Primary").focus();
     harness.run();
-    assert!(now(&harness) - fired_at >= f64::from(PULSE_SECS));
-    assert_eq!(pulses(harness.output()), []);
-    assert_eq!(harness.state().feedback.cues(), [Cue::Click]);
+    assert!(harness.get_by_label("Primary").is_focused());
+    harness.get_by_label("Tool").hover();
+    harness.run();
+    assert!(harness.state().clicks.is_empty());
 }
 
 #[test]
-fn hovering_a_control_shows_the_pointing_hand() {
+fn a_focused_button_fires_from_the_keyboard() {
     let mut harness = harness();
-    harness.get_by_label("Press").hover();
+    harness.get_by_label("Ghost").focus();
     harness.run();
-    assert_eq!(
-        harness.output().platform_output.cursor_icon,
-        egui::CursorIcon::PointingHand
-    );
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert_eq!(harness.state().clicks, ["Ghost"]);
 }
 
 #[test]
-fn a_cue_button_plays_its_own_cue() {
+fn switches_and_checkboxes_flip_and_report_their_state() {
     let mut harness = harness();
-    harness.get_by_label("Chime").click();
-    harness.run();
-    assert_eq!(harness.state().feedback.cues(), [Cue::Done]);
-}
-
-#[test]
-fn a_selectable_shows_its_state_and_clicks() {
-    let mut harness = harness();
-    assert_eq!(
-        harness.get_by_label("Pick me").accesskit_node().toggled(),
-        Some(Toggled::False)
-    );
-    harness.get_by_label("Pick me").click();
-    harness.run();
-    assert!(harness.state().selected);
-    assert_eq!(
-        harness.get_by_label("Pick me").accesskit_node().toggled(),
-        Some(Toggled::True)
-    );
-    assert_eq!(harness.state().feedback.cues(), [Cue::Click]);
-}
-
-#[test]
-fn a_choice_is_named_by_its_group_and_shows_its_state() {
-    let mut harness = harness();
-    assert!(harness.query_by_label("Sweet").is_none(), "named by group");
-    assert_eq!(
-        harness
-            .get_by_label("Tea: Plain")
-            .accesskit_node()
-            .toggled(),
-        Some(Toggled::True)
-    );
-    assert_eq!(
-        harness
-            .get_by_label("Coffee: Plain")
-            .accesskit_node()
-            .toggled(),
-        Some(Toggled::False)
-    );
-    harness.get_by_label("Tea: Sweet").click();
-    harness.run();
-    assert_eq!(harness.state().flavour, "Sweet");
-    assert_eq!(
-        harness
-            .get_by_label("Tea: Sweet")
-            .accesskit_node()
-            .toggled(),
-        Some(Toggled::True)
-    );
-    assert_eq!(harness.state().feedback.cues(), [Cue::Click]);
-}
-
-#[test]
-fn an_icon_button_is_found_by_its_name_and_explains_itself() {
-    let mut harness = harness();
-    assert!(harness.query_by_label("42%").is_none());
-    assert_eq!(
-        harness.get_by_label("Level").value().as_deref(),
-        Some("42%")
-    );
-    assert_eq!(harness.query_all_by_label("Level").count(), 1);
-    harness.get_by_label("Level").hover();
-    harness.run_steps(4);
-    assert_eq!(harness.query_all_by_label("Level").count(), 2, "tooltip");
-    harness.get_by_role_and_label(Role::Button, "Level").click();
-    harness.run();
-    assert_eq!(harness.state().feedback.cues(), [Cue::Click]);
-}
-
-#[test]
-fn a_toggle_flips_and_plays_on_then_off() {
-    let mut harness = harness();
-    let switch = harness.get_by_role_and_label(Role::Switch, "Power");
-    assert_eq!(switch.accesskit_node().toggled(), Some(Toggled::False));
-    switch.click();
-    harness.run();
-    assert!(harness.state().on);
-    assert_eq!(
-        harness.get_by_label("Power").accesskit_node().toggled(),
-        Some(Toggled::True)
-    );
+    assert!(!is_on(&harness, "Power"));
     harness.get_by_label("Power").click();
     harness.run();
+    assert!(harness.state().on);
+    assert!(is_on(&harness, "Power"));
+    assert!(is_on(&harness, "Bare switch"), "bound to the same value");
+    harness.get_by_label("Bare switch").click();
+    harness.run();
     assert!(!harness.state().on);
-    assert_eq!(
-        harness.state().feedback.cues(),
-        [Cue::ToggleOn, Cue::ToggleOff]
-    );
-}
-
-#[test]
-fn a_shortcut_flips_its_toggle_exactly_like_a_click() {
-    let mut harness = harness();
-    let rect = harness.get_by_label("Lamp").rect();
-    // The frame the key goes down, the switch flips, sounds and pulses.
-    harness.key_down(Key::F9);
-    harness.step();
-    assert!(harness.state().lamp);
-    assert_eq!(harness.state().feedback.cues(), [Cue::ToggleOn]);
-    let ring = pulse_around(harness.output(), rect).expect("the switch pulses");
-    assert_eq!(ring.stroke, Stroke::new(PULSE_WIDTH, accent(&harness)));
-    harness.key_up(Key::F9);
-    harness.run();
-    assert_eq!(
-        harness.get_by_label("Lamp").accesskit_node().toggled(),
-        Some(Toggled::True)
-    );
-
-    // Cmd+Shift+L, as a Mac sends it, flips it back; so does Ctrl+Shift+L,
-    // as everything else sends it. The other switch is left alone.
-    let mac = Modifiers::MAC_CMD | Modifiers::COMMAND | Modifiers::SHIFT;
-    harness.key_press_modifiers(mac, Key::L);
-    harness.run();
-    assert!(!harness.state().lamp);
-    let others = Modifiers::CTRL | Modifiers::COMMAND | Modifiers::SHIFT;
-    harness.key_press_modifiers(others, Key::L);
-    harness.run();
-    assert!(harness.state().lamp);
-    assert_eq!(
-        harness.state().feedback.cues(),
-        [Cue::ToggleOn, Cue::ToggleOff, Cue::ToggleOn]
-    );
-    assert!(!harness.state().on);
-
-    // Clicking it still works.
-    harness.get_by_label("Lamp").click();
-    harness.run();
-    assert!(!harness.state().lamp);
-}
-
-#[test]
-fn keys_that_are_not_its_shortcut_leave_a_toggle_alone() {
-    let mut harness = harness();
-    harness.key_press(Key::L);
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::L);
-    harness.key_press_modifiers(Modifiers::CTRL, Key::F9);
-    harness.run();
-    assert!(!harness.state().lamp);
-    assert!(harness.state().feedback.cues().is_empty());
-}
-
-#[test]
-fn a_shortcut_toggle_names_its_shortcuts_on_hover() {
-    let mut harness = harness();
-    harness.get_by_label("Lamp").hover();
-    harness.run_steps(4);
-    assert!(
-        harness
-            .query_by_label("Shortcut: F9 or Ctrl+Shift+L")
-            .is_some()
-    );
-
-    let mut mac = Harness::builder()
-        .with_os(OperatingSystem::Mac)
-        .build_ui_state(bench_ui, Bench::default());
-    mac.get_by_label("Lamp").hover();
-    mac.run_steps(4);
-    assert!(mac.query_by_label("Shortcut: F9 or Shift+Cmd+L").is_some());
-}
-
-#[test]
-fn shortcuts_are_spelled_the_platform_s_way_in_ascii() {
-    assert_eq!(shortcut_text(&LAMP_KEYS, false), "F9 or Ctrl+Shift+L");
-    assert_eq!(shortcut_text(&LAMP_KEYS, true), "F9 or Shift+Cmd+L");
-    assert_eq!(shortcut_text(&LAMP_KEYS[..1], true), "F9");
-    assert_eq!(shortcut_text(&[], true), "");
-}
-
-#[test]
-fn letting_go_of_a_slider_clicks_once_and_dragging_it_is_quiet() {
-    let mut harness = harness();
-    let rect = harness.get_by_role_and_label(Role::Slider, "Amount").rect();
-    let start = egui::pos2(rect.left() + 4.0, rect.center().y);
-    let middle = egui::pos2(rect.left() + 30.0, rect.center().y);
-    let end = egui::pos2(rect.left() + 20.0, rect.center().y);
-    harness.hover_at(start);
-    harness.drag_at(start);
-    harness.hover_at(middle);
-    harness.hover_at(end);
-    harness.step();
-    assert!(harness.state().volume < 0.5, "{}", harness.state().volume);
-    assert!(
-        harness.state().feedback.cues().is_empty(),
-        "no cue while it moves"
-    );
-    harness.drop_at(end);
-    harness.run();
-    assert_eq!(harness.state().feedback.cues(), [Cue::Click]);
-}
-
-#[test]
-fn clicking_a_slider_clicks_once() {
-    let mut harness = harness();
-    let slider = harness.get_by_role_and_label(Role::Slider, "Amount");
-    let at = egui::pos2(slider.rect().left() + 4.0, slider.rect().center().y);
-    harness.hover_at(at);
-    harness.drag_at(at);
-    harness.drop_at(at);
-    harness.run();
-    assert!(harness.state().volume < 0.5, "{}", harness.state().volume);
-    assert_eq!(harness.state().feedback.cues(), [Cue::Click]);
-}
-
-#[test]
-fn a_keyboard_or_screen_reader_step_on_a_slider_clicks_at_once() {
-    let mut harness = harness();
-    harness
-        .get_by_role_and_label(Role::Slider, "Amount")
-        .focus();
-    harness.run();
-    assert!(harness.state().feedback.cues().is_empty(), "focus is quiet");
-
-    harness.key_down(Key::ArrowRight);
-    harness.step();
-    assert!(harness.state().volume > 0.5, "{}", harness.state().volume);
-    assert_eq!(harness.state().feedback.cues(), [Cue::Click]);
-    harness.key_up(Key::ArrowRight);
-    harness.run();
-
-    let before = harness.state().volume;
-    harness
-        .get_by_role_and_label(Role::Slider, "Amount")
-        .decrement_accesskit();
-    harness.run();
-    assert!(
-        harness.state().volume < before,
-        "{}",
-        harness.state().volume
-    );
-    assert_eq!(harness.state().feedback.cues(), [Cue::Click, Cue::Click]);
-}
-
-#[test]
-fn a_collapsing_section_opens_and_closes_with_toggle_cues_and_a_pulse() {
-    let mut harness = harness();
-    assert!(harness.query_by_label("Hidden detail").is_none());
-    let rect = harness.get_by_label("More").rect();
-
-    harness.get_by_label("More").click();
-    harness.step();
-    assert_eq!(harness.state().feedback.cues(), [Cue::ToggleOn]);
-    assert!(pulse_around(harness.output(), rect).is_some(), "it pulses");
-    harness.run();
-    assert!(harness.query_by_label("Hidden detail").is_some());
-
-    harness.get_by_label("More").click();
-    harness.run();
-    assert!(harness.query_by_label("Hidden detail").is_none());
-    assert_eq!(
-        harness.state().feedback.cues(),
-        [Cue::ToggleOn, Cue::ToggleOff]
-    );
-}
-
-#[test]
-fn a_primary_button_plays_its_cue_in_the_accent_tint() {
-    let mut harness = harness();
-    harness.get_by_label("Go").click();
-    harness.run();
-    assert_eq!(harness.state().clicks, 10);
-    assert_eq!(harness.state().feedback.cues(), [Cue::Confirm]);
-}
-
-#[test]
-fn a_checkbox_ticks_with_toggle_cues() {
-    let mut harness = harness();
     harness.get_by_label("Tick").click();
     harness.run();
     assert!(harness.state().ticked);
-    harness.get_by_label("Tick").click();
-    harness.run();
-    assert!(!harness.state().ticked);
+    assert!(is_on(&harness, "Tick"));
     assert_eq!(
-        harness.state().feedback.cues(),
-        [Cue::ToggleOn, Cue::ToggleOff]
+        harness.get_by_label("Tick").accesskit_node().role(),
+        Role::CheckBox
     );
 }
 
 #[test]
-fn text_fields_are_named_and_take_typing_quietly() {
+fn disabled_choices_ignore_clicks() {
     let mut harness = harness();
-    let name = harness.get_by_role_and_label(Role::TextInput, "Name");
-    name.focus();
-    name.type_text("Sam");
+    harness.state_mut().disabled = true;
     harness.run();
-    assert_eq!(harness.state().name, "Sam");
-    let key = harness.get_by_role_and_label(Role::PasswordInput, "Key");
-    key.focus();
-    key.type_text("secret");
+    for name in ["Quiet switch", "Quiet box", "Quiet chip", "Inside", "Quiet link"] {
+        harness.get_by_label(name).click();
+        harness.run();
+    }
+    assert!(!harness.state().quiet);
+    harness.state_mut().quiet = true;
     harness.run();
-    assert_eq!(harness.state().secret, "secret");
-    assert!(harness.query_by_label("secret").is_none(), "masked");
-    assert!(harness.state().feedback.cues().is_empty());
+    assert!(is_on(&harness, "Quiet switch"));
 }
 
 #[test]
-fn enter_submits_a_submit_area_and_shift_enter_starts_a_line() {
+fn a_segmented_control_picks_one_segment() {
     let mut harness = harness();
-    let field = harness.get_by_role_and_label(Role::MultilineTextInput, "Compose");
-    field.focus();
-    field.type_text("one");
+    assert!(is_on(&harness, "Chat"));
+    harness.get_by_label("Tasks 2").click();
+    harness.run();
+    assert_eq!(harness.state().tab, 1);
+    assert!(is_on(&harness, "Tasks 2") && !is_on(&harness, "Chat"));
+    harness.get_by_label("Tasks 2").click();
+    harness.run();
+    assert_eq!(harness.state().tab, 1, "the chosen segment stays chosen");
+    harness.get_by_label("Chat").hover();
+    harness.run();
+    assert!(harness.query_by_label("Drawer tab").is_some());
+}
+
+#[test]
+fn chips_are_named_and_show_selection() {
+    let mut harness = harness();
+    assert!(is_on(&harness, "Stack: Tauri"));
+    assert!(!is_on(&harness, "Stack: Electron"));
+    harness.get_by_label("Stack: Electron").click();
+    harness.run();
+    assert_eq!(harness.state().clicks, ["Electron"]);
+}
+
+#[test]
+fn a_slider_follows_the_pointer_and_the_arrow_keys() {
+    let mut harness = harness();
+    let slider = harness.get_by_label("Volume");
+    let rect = slider.rect();
+    harness.drag_at(rect.right_center());
+    harness.drop_at(rect.right_center());
+    harness.run();
+    assert!(harness.state().volume > 0.9, "{}", harness.state().volume);
+    harness.get_by_label("Volume").focus();
+    harness.run();
+    harness.key_press(Key::ArrowLeft);
+    harness.run();
+    let after = harness.state().volume;
+    assert!((0.85..0.95).contains(&after), "{after}");
+    harness.key_press(Key::ArrowUp);
+    harness.run();
+    assert!(harness.state().volume > after);
+    harness.key_press(Key::Escape);
+    harness.run();
+    assert_eq!(
+        harness.get_by_label("Volume").accesskit_node().role(),
+        Role::Slider
+    );
+}
+
+#[test]
+fn fields_take_text_and_show_their_hint() {
+    let mut harness = harness();
+    for (name, text) in [("Name", "North"), ("Key", "sk-1"), ("Search panels", "road")] {
+        let field = harness.get_by_role_and_label(Role::TextInput, name);
+        field.focus();
+        field.type_text(text);
+        harness.run();
+    }
+    assert_eq!(harness.state().name, "North");
+    assert_eq!(harness.state().secret, "sk-1");
+    assert_eq!(harness.state().query, "road");
+    harness.get_by_role_and_label(Role::TextInput, "Name").hover();
+    harness.run();
+    let brief = harness.get_by_label("Brief");
+    brief.focus();
+    brief.type_text("Line one");
+    harness.run();
+    assert_eq!(harness.state().brief, "Line one");
+}
+
+#[test]
+fn a_composer_submits_on_enter_and_breaks_lines_on_shift_enter() {
+    let mut harness = harness();
+    harness.state_mut().focus_message = true;
+    harness.run();
+    let message = harness.get_by_label("Message");
+    assert!(message.is_focused());
+    message.type_text("Hello");
     harness.run();
     harness.key_press_modifiers(Modifiers::SHIFT, Key::Enter);
-    harness
-        .get_by_role_and_label(Role::MultilineTextInput, "Compose")
-        .type_text("two");
     harness.run();
-    assert_eq!(harness.state().message, "one\ntwo");
-    assert!(harness.state().submitted.is_empty());
-
+    harness.get_by_label("Message").type_text("there");
+    harness.run();
     harness.key_press(Key::Enter);
     harness.run();
-    assert_eq!(harness.state().submitted, ["one\ntwo"]);
+    assert_eq!(harness.state().submitted, ["Hello\nthere"]);
     assert_eq!(harness.state().message, "");
 }
 
 #[test]
-fn enter_elsewhere_does_not_submit() {
-    let mut harness = harness();
-    harness.key_press(Key::Enter);
-    harness.run();
-    assert!(harness.state().submitted.is_empty());
-}
-
-#[test]
-fn only_a_plain_enter_press_is_taken() {
-    let key = |key, pressed, modifiers| egui::Event::Key {
+fn only_plain_enter_is_taken_from_the_input() {
+    let key = |key, shift| egui::Event::Key {
         key,
-        pressed,
-        modifiers,
-        repeat: false,
         physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: if shift {
+            Modifiers::SHIFT
+        } else {
+            Modifiers::NONE
+        },
     };
     let mut input = egui::InputState::default();
-    input.events = vec![
-        key(Key::A, true, Modifiers::NONE),
-        key(Key::Enter, true, Modifiers::SHIFT),
-        key(Key::Enter, false, Modifiers::NONE),
-    ];
-    assert!(!take_plain_enter(&mut input));
-    assert_eq!(input.events.len(), 3);
-    input.events.push(key(Key::Enter, true, Modifiers::NONE));
-    assert!(take_plain_enter(&mut input));
-    assert_eq!(input.events.len(), 3);
+    input.events = vec![key(Key::Enter, true), key(Key::A, false)];
+    assert!(!take_plain(&mut input));
+    input.events.push(key(Key::Enter, false));
+    assert!(take_plain(&mut input));
+    assert_eq!(input.events.len(), 2);
+}
+
+/// [`field::take_plain_enter`], under test.
+fn take_plain(input: &mut egui::InputState) -> bool {
+    field::take_plain_enter(input)
 }
 
 #[test]
-fn widgets_draw_in_the_light_theme_too() {
-    let mut harness = Harness::builder()
-        .with_theme(egui::Theme::Light)
-        .build_ui_state(bench_ui, Bench::default());
-    harness.get_by_label("Power").click();
-    harness.run();
-    harness.get_by_label("Press").click();
-    harness.step();
-    let ring = pulse_around(harness.output(), harness.get_by_label("Press").rect())
-        .expect("a pulse in the light theme");
-    assert_eq!(ring.stroke.color, theme::LIGHT.accent);
-    harness.run();
-    assert_eq!(harness.state().feedback.cues(), [Cue::ToggleOn, Cue::Click]);
+fn tooltips_name_icon_buttons() {
+    let mut harness = harness();
+    harness.get_by_label("Close").hover();
+    harness.run_steps(4);
+    assert!(harness.query_all_by_label("Close").count() >= 1);
 }

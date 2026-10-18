@@ -5,6 +5,15 @@ use super::*;
 const SCAN: ActivityId = ActivityId(1);
 const AGENT: ActivityId = ActivityId(2);
 
+/// How many activities are still running.
+fn running(activities: &Activities) -> usize {
+    activities
+        .items()
+        .iter()
+        .filter(|item| item.finished.is_none())
+        .count()
+}
+
 fn failed(message: &str) -> ActivityOutcome {
     ActivityOutcome::Failed {
         message: message.to_string(),
@@ -27,7 +36,7 @@ fn with_scan_and_agent() -> Activities {
 #[test]
 fn started_activities_are_listed_as_running_in_order() {
     let activities = with_scan_and_agent();
-    assert_eq!(activities.running(), 2);
+    assert_eq!(running(&activities), 2);
     let labels: Vec<&str> = activities
         .items()
         .iter()
@@ -70,17 +79,17 @@ fn finishing_sets_the_outcome_and_returns_its_cue() {
         activities.finish(SCAN, ActivityOutcome::Succeeded, 3.0),
         None
     );
-    assert_eq!(activities.running(), 1);
+    assert_eq!(running(&activities), 1);
     assert_eq!(activities.items()[0].state_text(), "Done");
-    assert_eq!(activities.items()[0].tone(), Tone::Good);
+    assert_eq!(activities.items()[0].tone(), Tone::Success);
 
     assert_eq!(
         activities.finish(AGENT, failed("no key"), 3.0),
         Some(Cue::Error)
     );
     assert_eq!(activities.items()[1].state_text(), "Failed: no key");
-    assert_eq!(activities.items()[1].tone(), Tone::Bad);
-    assert_eq!(activities.running(), 0);
+    assert_eq!(activities.items()[1].tone(), Tone::Danger);
+    assert_eq!(running(&activities), 0);
 }
 
 #[test]
@@ -91,13 +100,13 @@ fn a_finish_for_an_unknown_activity_is_ignored() {
         activities.finish(ActivityId(99), ActivityOutcome::Succeeded, 3.0),
         None
     );
-    assert_eq!(activities.running(), 2);
+    assert_eq!(running(&activities), 2);
 }
 
 #[test]
 fn the_cue_policy_sounds_failures_and_agents_only() {
     use ActivityKind::{Agent, Background};
-    assert_eq!(outcome_cue(Background, &failed("x")), Some(Cue::Error));
+    assert_eq!(outcome_cue(Background, &failed("x")), None);
     assert_eq!(outcome_cue(Agent, &failed("x")), Some(Cue::Error));
     assert_eq!(
         outcome_cue(Agent, &ActivityOutcome::Succeeded),
@@ -153,7 +162,7 @@ fn finished_activities_linger_then_disappear() {
 fn running_activities_never_expire() {
     let mut activities = with_scan_and_agent();
     activities.prune(1_000.0);
-    assert_eq!(activities.running(), 2);
+    assert_eq!(running(&activities), 2);
 }
 
 #[test]
@@ -223,5 +232,5 @@ fn only_running_agents_count_as_agents_running() {
     assert_eq!(activities.agents_running(), 2);
     activities.finish(AGENT, ActivityOutcome::Succeeded, 3.0);
     assert_eq!(activities.agents_running(), 1);
-    assert_eq!(activities.running(), 2);
+    assert_eq!(running(&activities), 2);
 }

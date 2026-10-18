@@ -25,8 +25,8 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail};
 use eframe::egui::Theme;
 
-use scenes::Scene;
-use stage::Stage;
+use scenes::{Kind, Scene};
+use stage::{MemoryStorage, Stage};
 
 /// The window sizes every scene is rendered at, in points.
 const SIZES: [(u32, u32); 2] = [(1280, 800), (960, 620)];
@@ -96,9 +96,16 @@ fn render(scene: &Scene, args: &Args) -> Result<usize> {
     let mut written = 0;
     for &(w, h) in &args.sizes {
         for &theme in &args.themes {
-            let mut stage = Stage::new(scene, w as f32, h as f32, theme, args.scale);
-            (scene.run)(&mut stage);
-            let image = stage.render()?;
+            let size = (w as f32, h as f32);
+            let image = match &scene.kind {
+                Kind::App { launch, run } => {
+                    let mut stage =
+                        Stage::new(*launch, MemoryStorage::default(), size, theme, args.scale);
+                    run(&mut stage);
+                    stage.render()?
+                }
+                Kind::Ui(ui) => stage::render_ui(*ui, size, theme, args.scale)?,
+            };
             let path = args
                 .out
                 .join(format!("{}-{w}x{h}-{}.png", scene.name, theme_name(theme)));

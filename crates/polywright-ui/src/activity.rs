@@ -7,6 +7,8 @@
 use polywright_audio::Cue;
 use polywright_core::{ActivityId, ActivityKind, ActivityOutcome};
 
+use crate::theme::Tone;
+
 /// How long a finished activity stays listed, in seconds.
 pub(crate) const LINGER_SECS: f64 = 4.0;
 
@@ -43,20 +45,6 @@ pub(crate) struct Finished {
     pub(crate) at: f64,
 }
 
-/// How an activity's state should be colored.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Tone {
-    /// Running, or stopped by the user: nothing to celebrate or worry about.
-    Neutral,
-    /// An agent is at work: shown in the accent, so it is never missed.
-    Agent,
-    /// Something waits for the user.
-    Warn,
-    /// It finished and did its job.
-    Good,
-    /// It failed.
-    Bad,
-}
 
 impl Tracked {
     /// How long it has run, or ran, at `now`.
@@ -83,28 +71,28 @@ impl Tracked {
         }
     }
 
-    /// How its state should be colored.
+    /// How its state should be colored: running or cancelled work is
+    /// neutral.
     pub(crate) fn tone(&self) -> Tone {
         match self.finished.as_ref().map(|finished| &finished.outcome) {
-            Some(ActivityOutcome::Succeeded) => Tone::Good,
-            Some(ActivityOutcome::Failed { .. }) => Tone::Bad,
+            Some(ActivityOutcome::Succeeded) => Tone::Success,
+            Some(ActivityOutcome::Failed { .. }) => Tone::Danger,
             Some(ActivityOutcome::Cancelled) | None => Tone::Neutral,
         }
     }
 }
 
-/// The cue to play when an activity of `kind` ends with `outcome`.
+/// The cue to queue when an activity of `kind` ends with `outcome`.
 ///
-/// Failures always sound, so they are never missed. An agent finishing is
-/// worth a chime, since the user may have looked away; the shell's own
-/// background work finishing is routine and stays quiet, as does anything the
-/// user cancelled themselves.
+/// Only an agent's long work is worth a chime, since the user may have
+/// looked away: Done when it finishes, Error when it fails. The shell's own
+/// background work is routine and stays quiet, as does anything the user
+/// cancelled themselves.
 pub(crate) fn outcome_cue(kind: ActivityKind, outcome: &ActivityOutcome) -> Option<Cue> {
     match (outcome, kind) {
-        (ActivityOutcome::Failed { .. }, _) => Some(Cue::Error),
+        (ActivityOutcome::Failed { .. }, ActivityKind::Agent) => Some(Cue::Error),
         (ActivityOutcome::Succeeded, ActivityKind::Agent) => Some(Cue::Done),
-        (ActivityOutcome::Succeeded, ActivityKind::Background)
-        | (ActivityOutcome::Cancelled, _) => None,
+        (_, ActivityKind::Background) | (ActivityOutcome::Cancelled, _) => None,
     }
 }
 
@@ -147,13 +135,6 @@ impl Activities {
         &self.items
     }
 
-    /// How many activities are still running.
-    pub(crate) fn running(&self) -> usize {
-        self.items
-            .iter()
-            .filter(|item| item.finished.is_none())
-            .count()
-    }
 
     /// How many agents are still running.
     pub(crate) fn agents_running(&self) -> usize {

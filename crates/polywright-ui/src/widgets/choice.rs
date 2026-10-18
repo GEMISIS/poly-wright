@@ -1,0 +1,309 @@
+//! Controls that choose: switches, checkboxes, segmented controls, chips
+//! and sliders.
+//!
+//! ```ignore
+//! toggle(ui, &mut prefs.background_chime, "Play a sound when background work finishes");
+//! checkbox(ui, &mut share, "Also use this key for specialists");
+//! segmented(ui, &mut tab, &["Chat", "Tasks 2"], "Drawer tab");
+//! if chip(ui, "Electron", chosen == 1, "Preferred stack: Electron").clicked() { .. }
+//! slider(ui, &mut prefs.volume, 0.0..=1.0, "Volume");
+//! ```
+
+use std::ops::RangeInclusive;
+
+use eframe::egui::{
+    Color32, CornerRadius, Key, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, Vec2,
+    WidgetInfo, WidgetText, pos2, vec2,
+};
+
+use super::{Size, blend, ease, focus_ring, hand};
+use crate::icons::{self, Icon};
+use crate::theme::{Text, Weight, colors, font, motion, radius};
+
+/// The on/off switch's track.
+const TRACK: Vec2 = vec2(34.0, 20.0);
+
+/// An iOS-style on/off switch with `label` beside it. Clicking flips `on`.
+pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
+    switch_with(ui, on, label, true)
+}
+
+/// The same switch with no visible label, for rows that show the label
+/// themselves; `name` is what screen readers call it.
+pub fn switch(ui: &mut Ui, on: &mut bool, name: &str) -> Response {
+    switch_with(ui, on, name, false)
+}
+
+fn switch_with(ui: &mut Ui, on: &mut bool, label: &str, show_label: bool) -> Response {
+    let p = colors(ui);
+    let galley = show_label.then(|| {
+        WidgetText::from(Text::Body.rich(label)).into_galley(
+            ui,
+            Some(eframe::egui::TextWrapMode::Extend),
+            f32::INFINITY,
+            Text::Body.font(),
+        )
+    });
+    let label_width = galley.as_ref().map_or(0.0, |g| g.size().x + 10.0);
+    let size = vec2(TRACK.x + label_width, Size::Small.height());
+    let enabled = ui.is_enabled();
+    let (rect, mut response) = ui.allocate_exact_size(size, Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    let state = *on;
+    response.widget_info(|| WidgetInfo::selected(Role::Switch, enabled, state, label));
+    let how_on = ui
+        .ctx()
+        .animate_bool_with_time(response.id, state, motion::HOVER);
+    let ease = ease(ui, &response);
+    let track = Rect::from_center_size(pos2(rect.left() + TRACK.x / 2.0, rect.center().y), TRACK);
+    let off = blend(ease, p.border, p.border_strong, p.border_strong);
+    let on_color = if enabled {
+        p.accent
+    } else {
+        p.accent.gamma_multiply(0.35)
+    };
+    let corner = CornerRadius::same(radius::PILL);
+    ui.painter()
+        .rect_filled(track, corner, off.lerp_to_gamma(on_color, how_on));
+    let knob_r = TRACK.y / 2.0 - 2.0;
+    let x = eframe::egui::lerp(
+        (track.left() + knob_r + 2.0)..=(track.right() - knob_r - 2.0),
+        how_on,
+    );
+    let knob = pos2(x, track.center().y);
+    ui.painter()
+        .circle_filled(knob + vec2(0.0, 0.5), knob_r + 0.5, p.knob_shadow);
+    ui.painter().circle_filled(knob, knob_r, p.knob);
+    focus_ring(ui, &response, track, corner);
+    if let Some(galley) = galley {
+        let color = if enabled { p.text } else { p.text_disabled };
+        ui.painter().galley(
+            pos2(track.right() + 10.0, rect.center().y - galley.size().y / 2.0),
+            galley,
+            color,
+        );
+    }
+    hand(ui, response)
+}
+
+/// A checkbox with `label` beside it. Clicking flips `checked`.
+pub fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response {
+    let p = colors(ui);
+    let galley = WidgetText::from(Text::Body.rich(label)).into_galley(
+        ui,
+        Some(eframe::egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        Text::Body.font(),
+    );
+    let box_side = 16.0;
+    let size = vec2(box_side + 8.0 + galley.size().x, Size::Small.height());
+    let enabled = ui.is_enabled();
+    let (rect, mut response) = ui.allocate_exact_size(size, Sense::click());
+    if response.clicked() {
+        *checked = !*checked;
+        response.mark_changed();
+    }
+    let state = *checked;
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, state, label));
+    let ease = ease(ui, &response);
+    let square = Rect::from_center_size(
+        pos2(rect.left() + box_side / 2.0, rect.center().y),
+        Vec2::splat(box_side),
+    );
+    let corner = CornerRadius::same(4);
+    if state {
+        let fill = if enabled {
+            blend(ease, p.accent, p.accent_hover, p.accent_pressed)
+        } else {
+            p.accent.gamma_multiply(0.35)
+        };
+        ui.painter().rect_filled(square, corner, fill);
+        icons::paint(ui.painter(), square.shrink(2.5), Icon::Check, p.on_accent);
+    } else {
+        let border = blend(ease, p.border_strong, p.text_tertiary, p.text_tertiary);
+        ui.painter().rect(
+            square,
+            corner,
+            p.inset,
+            Stroke::new(1.0, border),
+            StrokeKind::Inside,
+        );
+    }
+    focus_ring(ui, &response, square, corner);
+    let color = if enabled { p.text } else { p.text_disabled };
+    ui.painter().galley(
+        pos2(square.right() + 8.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        color,
+    );
+    hand(ui, response)
+}
+
+/// A segmented control: one choice of several, shown side by side in a
+/// track, such as Chat | Tasks. Clicking a segment sets `selected` to its
+/// index. Each segment is named by its label; the group by `name`.
+pub fn segmented(ui: &mut Ui, selected: &mut usize, labels: &[&str], name: &str) -> Response {
+    let p = colors(ui);
+    let pad = 12.0;
+    let galleys: Vec<_> = labels
+        .iter()
+        .map(|label| {
+            WidgetText::from(*label).into_galley(
+                ui,
+                Some(eframe::egui::TextWrapMode::Extend),
+                f32::INFINITY,
+                font(13.0, Weight::Medium),
+            )
+        })
+        .collect();
+    let widths: Vec<f32> = galleys.iter().map(|g| g.size().x + 2.0 * pad).collect();
+    let total = widths.iter().sum::<f32>() + 4.0;
+    let (rect, mut group) = ui.allocate_exact_size(vec2(total, Size::Small.height()), Sense::hover());
+    group.widget_info(|| WidgetInfo::labeled(Role::RadioGroup, true, name));
+    let corner = CornerRadius::same(radius::CONTROL);
+    ui.painter().rect_filled(rect, corner, p.inset);
+    ui.painter().rect_stroke(
+        rect,
+        corner,
+        Stroke::new(1.0, p.hairline),
+        StrokeKind::Inside,
+    );
+    let mut x = rect.left() + 2.0;
+    let enabled = ui.is_enabled();
+    for (index, (galley, width)) in galleys.into_iter().zip(widths).enumerate() {
+        let segment = Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(width, rect.height() - 4.0));
+        x += width;
+        let id = group.id.with(index);
+        let response = ui.interact(segment, id, Sense::click());
+        let is_selected = *selected == index;
+        let label = labels[index];
+        response.widget_info(|| WidgetInfo::selected(Role::RadioButton, enabled, is_selected, label));
+        if response.clicked() && !is_selected {
+            *selected = index;
+            group.mark_changed();
+        }
+        let ease = ease(ui, &response);
+        let inner = CornerRadius::same(radius::CONTROL - 2);
+        if *selected == index {
+            ui.painter().rect(
+                segment,
+                inner,
+                p.raised_hover,
+                Stroke::new(1.0, p.border),
+                StrokeKind::Inside,
+            );
+        } else {
+            let fill = blend(ease, Color32::TRANSPARENT, p.raised.gamma_multiply(0.6), p.raised);
+            ui.painter().rect_filled(segment, inner, fill);
+        }
+        focus_ring(ui, &response, segment, inner);
+        let color = if *selected == index {
+            p.text
+        } else {
+            p.text_secondary
+        };
+        ui.painter().galley(
+            segment.center() - galley.size() / 2.0,
+            galley,
+            color,
+        );
+        hand(ui, response);
+    }
+    group
+}
+
+/// A choice chip, such as an option of a question. A selected chip has the
+/// accent's tint and outline. `name` is what screen readers call it, so two
+/// questions can offer the same label.
+pub fn chip(ui: &mut Ui, label: &str, selected: bool, name: &str) -> Response {
+    let p = colors(ui);
+    let galley = WidgetText::from(label).into_galley(
+        ui,
+        Some(eframe::egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        font(13.0, Weight::Medium),
+    );
+    let size = vec2(galley.size().x + 24.0, Size::Small.height() + 2.0);
+    let enabled = ui.is_enabled();
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::Button, enabled, selected, name));
+    let ease = ease(ui, &response);
+    let corner = CornerRadius::same(radius::CONTROL);
+    let (fill, border, text) = match (selected, enabled) {
+        (true, _) => (p.accent_subtle, p.accent, p.accent_text),
+        (false, true) => (
+            blend(ease, p.raised, p.raised_hover, p.hairline),
+            blend(ease, p.border, p.border_strong, p.border_strong),
+            p.text,
+        ),
+        (false, false) => (p.raised, p.hairline, p.text_disabled),
+    };
+    ui.painter()
+        .rect(rect, corner, fill, Stroke::new(1.0, border), StrokeKind::Inside);
+    focus_ring(ui, &response, rect, corner);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, text);
+    hand(ui, response)
+}
+
+/// A horizontal slider over `range`, named `label` for screen readers (the
+/// row it sits in shows the label). Dragging or clicking sets `value`; arrow
+/// keys step it by a twentieth of the range.
+pub fn slider(ui: &mut Ui, value: &mut f32, range: RangeInclusive<f32>, label: &str) -> Response {
+    let p = colors(ui);
+    let width = ui.available_width().clamp(160.0, 320.0);
+    let enabled = ui.is_enabled();
+    let (rect, mut response) =
+        ui.allocate_exact_size(vec2(width, Size::Small.height()), Sense::click_and_drag());
+    let (low, high) = (*range.start(), *range.end());
+    let track = Rect::from_center_size(rect.center(), vec2(rect.width() - 16.0, 4.0));
+    if let Some(pointer) = response.interact_pointer_pos() {
+        let t = ((pointer.x - track.left()) / track.width()).clamp(0.0, 1.0);
+        *value = low + t * (high - low);
+        response.mark_changed();
+    }
+    if response.has_focus() {
+        let step = (high - low) / 20.0;
+        let delta = ui.input(|input| {
+            let right = input.key_pressed(Key::ArrowRight) || input.key_pressed(Key::ArrowUp);
+            let left = input.key_pressed(Key::ArrowLeft) || input.key_pressed(Key::ArrowDown);
+            f32::from(u8::from(right)) - f32::from(u8::from(left))
+        });
+        if delta != 0.0 {
+            *value = (*value + delta * step).clamp(low, high);
+            response.mark_changed();
+        }
+    }
+    let shown = *value;
+    response.widget_info(|| WidgetInfo::slider(enabled, f64::from(shown), label));
+    let t = ((shown - low) / (high - low).max(f32::EPSILON)).clamp(0.0, 1.0);
+    let corner = CornerRadius::same(radius::PILL);
+    ui.painter().rect_filled(track, corner, p.border);
+    let filled = Rect::from_min_max(track.min, pos2(track.left() + track.width() * t, track.bottom()));
+    let accent = if enabled {
+        p.accent
+    } else {
+        p.accent.gamma_multiply(0.35)
+    };
+    ui.painter().rect_filled(filled, corner, accent);
+    let knob = pos2(filled.right(), track.center().y);
+    let ease = ease(ui, &response);
+    let knob_r = 8.0 + ease.hover;
+    ui.painter()
+        .circle_filled(knob + vec2(0.0, 1.0), knob_r + 0.5, p.knob_shadow);
+    ui.painter().circle(
+        knob,
+        knob_r,
+        p.knob,
+        Stroke::new(1.0, p.border),
+    );
+    focus_ring(
+        ui,
+        &response,
+        Rect::from_center_size(knob, Vec2::splat(knob_r * 2.0)),
+        corner,
+    );
+    hand(ui, response)
+}

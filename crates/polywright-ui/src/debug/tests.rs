@@ -19,7 +19,3 @@ fn build_facts_are_constants() {
     assert_eq!(ARCH, std::env::consts::ARCH);
 }
 
-#[test]
-fn the_window_starts_closed() {
-    assert_eq!(DebugState::default(), DebugState { open: false });
-}

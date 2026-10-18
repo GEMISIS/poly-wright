@@ -1,31 +1,81 @@
 //! Every scene, one file per area of the app, so each area's owner adds
-//! scenes without touching anyone else's file.
+//! scenes without touching anyone else's file:
+//!
+//! | File | Area | Owner |
+//! |---|---|---|
+//! | `start.rs` | the start page | U1 |
+//! | `creator.rs` | the new project and set-up flows | U1 |
+//! | `project.rs` | the project window: toolbar, nav, pages, status bar | U2 |
+//! | `drawer.rs` | the Project Agent drawer | U3 |
+//! | `settings.rs` | Settings, the setup checklist | U4 |
+//! | `about.rs` | About and the menus | U4 |
+//! | `components.rs` | the widgets library on its own | foundation |
 
+mod about;
 mod common;
+mod components;
+mod creator;
+mod drawer;
 mod project;
+mod settings;
+mod start;
+
+use eframe::egui;
 
 use crate::stage::Stage;
 
 /// How a scene's window is opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Launch {
-    /// On a project's workspace.
+    /// On the start page, with no project.
+    Start,
+    /// On a project.
     Project,
+    /// On a new project's Project Creator.
+    Creator,
 }
 
-/// A named, scripted state of the app.
+/// What a scene draws.
+pub enum Kind {
+    /// The real app, opened as `launch`, then scripted by `run`.
+    App {
+        /// How the window opens.
+        launch: Launch,
+        /// Script the fake service and the user until the app shows the
+        /// state.
+        run: fn(&mut Stage),
+    },
+    /// A bare `Ui` styled like the app, for showing widgets on their own.
+    Ui(fn(&mut egui::Ui)),
+}
+
+/// A named state of the app.
 pub struct Scene {
     /// The file name stem, such as `drawer-chat`.
     pub name: &'static str,
-    /// How the window opens.
-    pub launch: Launch,
-    /// Script the fake worker and the user until the app shows the state.
-    pub run: fn(&mut Stage),
+    /// What it draws.
+    pub kind: Kind,
+}
+
+impl Scene {
+    /// A scene of the app opened as `launch` and scripted by `run`.
+    pub const fn app(name: &'static str, launch: Launch, run: fn(&mut Stage)) -> Self {
+        Self {
+            name,
+            kind: Kind::App { launch, run },
+        }
+    }
 }
 
 /// Every scene, area by area.
 pub fn all() -> Vec<Scene> {
     let mut scenes = Vec::new();
+    scenes.extend(start::scenes());
+    scenes.extend(creator::scenes());
     scenes.extend(project::scenes());
+    scenes.extend(drawer::scenes());
+    scenes.extend(settings::scenes());
+    scenes.extend(about::scenes());
+    scenes.extend(components::scenes());
     scenes
 }

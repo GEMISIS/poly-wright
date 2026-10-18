@@ -247,6 +247,14 @@ pub fn ready_report() -> SetupReport {
     }
 }
 
+/// A setup report for a folder PolyWright has not set up yet.
+pub fn fresh_report() -> SetupReport {
+    SetupReport {
+        project_state: false,
+        ..ready_report()
+    }
+}
+
 /// A setup report with no key and no task runner.
 pub fn missing_report() -> SetupReport {
     SetupReport {

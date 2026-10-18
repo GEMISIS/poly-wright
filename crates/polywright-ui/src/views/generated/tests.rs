@@ -4,22 +4,19 @@ use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use polywright_a2ui::ResolvedAction;
-use polywright_audio::Cue;
 
 use super::*;
-use crate::widgets::Feedback;
+use crate::tests::themed;
 
 /// What the tree under test reads and writes.
 struct Bench {
     tree: Node,
-    feedback: Feedback,
     outbox: Vec<Command>,
     edits: Vec<ViewEdit>,
 }
 
 fn bench_ui(ui: &mut Ui, bench: &mut Bench) {
     let mut out = Out {
-        feedback: &mut bench.feedback,
         outbox: &mut bench.outbox,
     };
     let mut ctx = TreeCtx {
@@ -31,11 +28,10 @@ fn bench_ui(ui: &mut Ui, bench: &mut Bench) {
 }
 
 fn harness(tree: Node) -> Harness<'static, Bench> {
-    Harness::new_ui_state(
+    themed(
         bench_ui,
         Bench {
             tree,
-            feedback: Feedback::default(),
             outbox: Vec::new(),
             edits: Vec::new(),
         },
@@ -163,7 +159,6 @@ fn buttons_with_an_action_send_it_and_inert_ones_do_nothing() {
             },
         ]
     );
-    assert_eq!(harness.state().feedback.cues(), [Cue::Click, Cue::Click]);
 }
 
 #[test]
@@ -199,6 +194,12 @@ fn bound_controls_queue_edits_and_unbound_ones_are_read_only() {
 
 #[test]
 fn text_sizes_follow_their_variant() {
-    assert_eq!(text_style("a", TextVariant::Body).text(), "a");
-    assert_eq!(text_style("a", TextVariant::H1).text(), "a");
+    for variant in [
+        TextVariant::H1,
+        TextVariant::H2,
+        TextVariant::Body,
+        TextVariant::Caption,
+    ] {
+        assert_eq!(text_style("a", variant).text(), "a");
+    }
 }

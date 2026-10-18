@@ -1,63 +1,39 @@
-//! Pieces several views share: cards, badges, and the words and colors for
+//! Pieces several views share: cards, tags, and the words and colors for
 //! task states and decisions.
 
 use std::time::SystemTime;
 
-use eframe::egui::{self, Color32, Margin, RichText, Stroke, Ui};
+use eframe::egui::{self, Ui};
 use polywright_core::TaskStatus;
 use polywright_core::decision::{DecidedBy, DecisionCategory, DecisionStatus, Door};
 use polywright_core::task::{TaskDisposition, TaskRecord};
 
-use crate::activity::Tone;
-use crate::theme;
+use crate::theme::{Text, Tone, colors};
+use crate::widgets::{CardOpts, tag};
 
-/// Draw `add` inside a softly filled, outlined card.
+/// Draw `add` inside a card with comfortable padding.
 pub(crate) fn card(ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)) {
-    egui::Frame::new()
-        .fill(ui.visuals().faint_bg_color)
-        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-        .corner_radius(theme::CORNER_RADIUS)
-        .inner_margin(Margin::symmetric(12, 10))
-        .show(ui, |ui| add(ui));
-}
-
-/// A small outlined label, such as `One-way door`.
-pub(crate) fn badge(ui: &mut Ui, text: &str, color: Color32) {
-    egui::Frame::new()
-        .stroke(Stroke::new(1.0, color))
-        .corner_radius(4)
-        .inner_margin(Margin::symmetric(6, 1))
-        .show(ui, |ui| {
-            ui.label(RichText::new(text).small().color(color));
-        });
+    crate::widgets::card(ui, CardOpts::default(), |ui| add(ui));
 }
 
 /// Why a command was refused, said where it was given, in the color of
 /// failure.
 pub(crate) fn refusal(ui: &mut Ui, text: &str) {
-    let bad = theme::palette(ui.visuals()).bad;
-    ui.label(RichText::new(text).color(bad));
+    ui.add(egui::Label::new(Text::Callout.color(text, colors(ui).danger)).wrap());
 }
 
-/// The badge for how reversible a decision is.
+/// The tag for how reversible a decision is: a one-way door in the warning
+/// tint.
 pub(crate) fn door_badge(ui: &mut Ui, door: Door) {
-    let palette = theme::palette(ui.visuals());
     match door {
-        Door::OneWay => badge(ui, "One-way door", palette.warn),
-        Door::TwoWay => badge(ui, "Two-way door", palette.text_weak),
-    }
+        Door::OneWay => tag(ui, "one-way door", Tone::Warning),
+        Door::TwoWay => tag(ui, "two-way door", Tone::Neutral),
+    };
 }
 
 /// The color text in `tone` is drawn in.
-pub(crate) fn tone_color(ui: &Ui, tone: Tone) -> Color32 {
-    let palette = theme::palette(ui.visuals());
-    match tone {
-        Tone::Neutral => ui.visuals().text_color(),
-        Tone::Agent => palette.accent,
-        Tone::Warn => palette.warn,
-        Tone::Good => palette.good,
-        Tone::Bad => palette.bad,
-    }
+pub(crate) fn tone_color(ui: &Ui, tone: Tone) -> egui::Color32 {
+    colors(ui).tone(tone)
 }
 
 /// Where a task stands, in words.
@@ -80,10 +56,10 @@ pub(crate) fn status_text(status: &TaskStatus) -> String {
 /// How a task's state is colored: agents at work in the accent.
 pub(crate) fn status_tone(status: &TaskStatus) -> Tone {
     match status {
-        TaskStatus::Queued | TaskStatus::Starting | TaskStatus::Running { .. } => Tone::Agent,
-        TaskStatus::NeedsAttention { .. } => Tone::Warn,
-        TaskStatus::Succeeded => Tone::Good,
-        TaskStatus::Failed { .. } => Tone::Bad,
+        TaskStatus::Queued | TaskStatus::Starting | TaskStatus::Running { .. } => Tone::Accent,
+        TaskStatus::NeedsAttention { .. } => Tone::Warning,
+        TaskStatus::Succeeded => Tone::Success,
+        TaskStatus::Failed { .. } => Tone::Danger,
         TaskStatus::Cancelled => Tone::Neutral,
     }
 }
@@ -150,9 +126,9 @@ pub(crate) fn decided_by_label(by: DecidedBy) -> &'static str {
 /// Where a decision stands, in words, with its tone.
 pub(crate) fn decision_status(status: DecisionStatus) -> (&'static str, Tone) {
     match status {
-        DecisionStatus::Pending => ("Pending", Tone::Warn),
-        DecisionStatus::Accepted => ("Accepted", Tone::Good),
-        DecisionStatus::Rejected => ("Rejected", Tone::Bad),
+        DecisionStatus::Pending => ("Pending", Tone::Warning),
+        DecisionStatus::Accepted => ("Accepted", Tone::Success),
+        DecisionStatus::Rejected => ("Rejected", Tone::Danger),
         DecisionStatus::Superseded => ("Superseded", Tone::Neutral),
     }
 }

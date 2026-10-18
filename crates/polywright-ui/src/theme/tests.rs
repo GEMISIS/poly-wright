@@ -1,3 +1,6 @@
+use eframe::egui::{Color32, FontDefinitions, FontFamily, FontId, TextStyle};
+
+use super::palette::{MONOGRAM_HUES, monogram_colors};
 use super::*;
 
 /// The WCAG relative luminance of an sRGB color.
@@ -20,90 +23,234 @@ fn contrast(a: Color32, b: Color32) -> f64 {
 }
 
 #[test]
-fn both_themes_share_one_shape_language() {
-    for theme in [Theme::Dark, Theme::Light] {
-        let style = style(theme);
-        assert_eq!(style.spacing.item_spacing, egui::vec2(8.0, 6.0));
-        assert_eq!(style.spacing.button_padding, egui::vec2(10.0, 6.0));
-        assert_eq!(style.animation_time, ANIMATION_SECS);
-        assert!(!style.interaction.selectable_labels);
-        let widgets = &style.visuals.widgets;
-        for visuals in [
-            &widgets.noninteractive,
-            &widgets.inactive,
-            &widgets.hovered,
-            &widgets.active,
-            &widgets.open,
-        ] {
-            assert_eq!(visuals.corner_radius, CornerRadius::same(CORNER_RADIUS));
-        }
-        assert_eq!(
-            style.visuals.window_corner_radius,
-            CornerRadius::same(WINDOW_RADIUS)
-        );
-        assert_eq!(
-            style.text_styles.get(&TextStyle::Body),
-            Some(&FontId::proportional(14.0))
-        );
-    }
-}
-
-#[test]
-fn each_theme_knows_whether_it_is_dark() {
-    assert!(style(Theme::Dark).visuals.dark_mode);
-    assert!(!style(Theme::Light).visuals.dark_mode);
-    assert_eq!(palette(&style(Theme::Dark).visuals), &DARK);
-    assert_eq!(palette(&style(Theme::Light).visuals), &LIGHT);
-}
-
-#[test]
-fn the_accent_marks_selection_links_and_presses() {
-    for theme in [Theme::Dark, Theme::Light] {
-        let p = palette_of(theme);
-        let visuals = style(theme).visuals;
-        assert_eq!(visuals.hyperlink_color, p.accent);
-        assert_eq!(visuals.selection.bg_fill, p.accent_muted);
-        assert_eq!(visuals.widgets.active.bg_stroke.color, p.accent);
-    }
-}
-
-#[test]
-fn hover_and_press_are_visibly_different_from_rest() {
-    for theme in [Theme::Dark, Theme::Light] {
-        let widgets = style(theme).visuals.widgets;
-        assert_ne!(widgets.inactive.bg_fill, widgets.hovered.bg_fill);
-        assert_ne!(widgets.hovered.bg_fill, widgets.active.bg_fill);
-    }
+fn the_palettes_start_from_the_spec() {
+    assert_eq!(DARK.canvas, Color32::from_rgb(0x12, 0x14, 0x17));
+    assert_eq!(DARK.accent, Color32::from_rgb(0xE0, 0x7A, 0x35));
+    assert_eq!(DARK.info_border, Color32::from_rgb(0x26, 0x38, 0x4F));
+    assert_eq!(LIGHT.canvas, Color32::from_rgb(0xEC, 0xEE, 0xF1));
+    assert_eq!(LIGHT.accent, Color32::from_rgb(0xD2, 0x65, 0x1E));
+    assert_eq!(LIGHT.raised, Color32::WHITE);
+    assert_eq!(DARK.card_shadow, Color32::TRANSPARENT, "dark has no card shadow");
+    assert_ne!(LIGHT.card_shadow, Color32::TRANSPARENT);
 }
 
 #[test]
 fn text_is_readable_in_both_themes() {
     for p in [&DARK, &LIGHT] {
-        assert!(contrast(p.text, p.panel) >= 7.0, "body text on panels");
-        assert!(contrast(p.text, p.widget) >= 7.0, "button text");
-        assert!(contrast(p.text_weak, p.panel) >= 4.5, "secondary text");
-        assert!(
-            contrast(p.on_accent, p.accent_muted) >= 4.5,
-            "selected text"
-        );
-        assert!(contrast(p.bad, p.panel) >= 4.5, "error text");
-        assert!(contrast(p.good, p.panel) >= 3.0, "success text");
+        for surface in [p.base, p.raised, p.sidebar, p.inset] {
+            assert!(contrast(p.text, surface) >= 7.0, "body text");
+            assert!(contrast(p.text_secondary, surface) >= 4.5, "secondary text");
+        }
+        assert!(contrast(p.text_tertiary, p.base) >= 3.0, "hints");
+        assert!(contrast(p.on_accent, p.accent) >= 2.5, "primary buttons");
+        assert!(contrast(p.accent_text, p.accent_subtle) >= 4.5, "accent tags");
+        assert!(contrast(p.danger, p.base) >= 3.0, "errors");
+        assert!(contrast(p.success, p.base) >= 3.0, "done");
+        assert!(contrast(p.warning, p.warning_subtle) >= 3.0, "warnings");
     }
 }
 
 #[test]
-fn installing_follows_the_system_theme_with_both_styles() {
-    let ctx = egui::Context::default();
-    install(&ctx);
-    assert_eq!(ctx.options(|o| o.theme_preference), ThemePreference::System);
+fn surfaces_step_up_in_layers() {
+    assert!(luminance(DARK.canvas) < luminance(DARK.base));
+    assert!(luminance(DARK.base) < luminance(DARK.sidebar));
+    assert!(luminance(DARK.sidebar) < luminance(DARK.raised));
+    assert!(luminance(DARK.raised) < luminance(DARK.raised_hover));
+    assert!(luminance(LIGHT.canvas) < luminance(LIGHT.base));
+    assert!(luminance(LIGHT.base) < luminance(LIGHT.raised));
+}
+
+#[test]
+fn tones_map_to_their_colors() {
+    for p in [&DARK, &LIGHT] {
+        assert_eq!(p.tone(Tone::Neutral), p.text_secondary);
+        assert_eq!(p.tone(Tone::Accent), p.accent_text);
+        assert_eq!(p.tone(Tone::Success), p.success);
+        assert_eq!(p.tone(Tone::Warning), p.warning);
+        assert_eq!(p.tone(Tone::Danger), p.danger);
+        assert_eq!(p.tone(Tone::Info), p.info);
+        assert_eq!(p.tone_subtle(Tone::Neutral), p.raised_hover);
+        assert_eq!(p.tone_subtle(Tone::Accent), p.accent_subtle);
+        assert_eq!(p.tone_subtle(Tone::Success), p.success_subtle);
+        assert_eq!(p.tone_subtle(Tone::Warning), p.warning_subtle);
+        assert_eq!(p.tone_subtle(Tone::Danger), p.danger_subtle);
+        assert_eq!(p.tone_subtle(Tone::Info), p.info_subtle);
+        assert_eq!(p.tone_dot(Tone::Accent), p.accent);
+        assert_eq!(p.tone_dot(Tone::Neutral), p.text_tertiary);
+        assert_eq!(p.tone_dot(Tone::Success), p.success);
+    }
+}
+
+#[test]
+fn a_monogram_keeps_its_hue_per_seed() {
+    let (fill, text) = monogram_colors("Northstar", true);
+    assert_eq!(monogram_colors("Northstar", true), (fill, text));
+    assert_ne!(monogram_colors("Northstar", false), (fill, text), "light differs");
+    let hues: std::collections::BTreeSet<[u8; 4]> = ["a", "b", "c", "d", "e", "f", "g", "h"]
+        .iter()
+        .map(|seed| monogram_colors(seed, true).0.to_array())
+        .collect();
+    assert!(hues.len() > 2, "seeds spread over the hues");
+    assert_eq!(MONOGRAM_HUES.len(), 6);
+}
+
+#[test]
+fn the_palette_follows_the_visuals() {
+    assert_eq!(palette(&style(Theme::Dark).visuals), &DARK);
+    assert_eq!(palette(&style(Theme::Light).visuals), &LIGHT);
+    assert!(style(Theme::Dark).visuals.dark_mode);
+    assert!(!style(Theme::Light).visuals.dark_mode);
+}
+
+#[test]
+fn both_themes_share_one_shape_language() {
     for theme in [Theme::Dark, Theme::Light] {
-        // `Style` compares its number formatter by identity, so compare the
-        // parts the theme sets.
+        let p = palette_of(theme);
+        let style = style(theme);
+        assert_eq!(style.animation_time, motion::HOVER);
+        assert!(!style.interaction.selectable_labels);
+        let v = &style.visuals;
+        assert_eq!(v.panel_fill, p.base);
+        assert_eq!(v.window_fill, p.overlay);
+        assert_eq!(v.extreme_bg_color, p.inset);
+        assert_eq!(v.window_corner_radius, CornerRadius::same(radius::DIALOG));
+        assert_eq!(v.selection.stroke.color, p.accent);
+        assert_eq!(v.widgets.active.bg_stroke.color, p.accent);
+        assert_ne!(v.widgets.inactive.bg_fill, v.widgets.hovered.bg_fill);
+        assert_eq!(
+            style.text_styles.get(&TextStyle::Body),
+            Some(&Text::Body.font())
+        );
+        assert_eq!(
+            style.text_styles.get(&TextStyle::Monospace),
+            Some(&Text::Mono.font())
+        );
+    }
+    assert_eq!(style(Theme::Dark).visuals.window_shadow.blur, 28);
+    assert_eq!(style(Theme::Light).visuals.window_shadow.blur, 24);
+}
+
+#[test]
+fn appearances_have_labels_and_preferences() {
+    assert_eq!(Appearance::default(), Appearance::System);
+    let labels = Appearance::ALL.map(Appearance::label);
+    assert_eq!(labels, ["System", "Light", "Dark"]);
+    let preferences = Appearance::ALL.map(Appearance::preference);
+    assert_eq!(
+        preferences,
+        [
+            ThemePreference::System,
+            ThemePreference::Light,
+            ThemePreference::Dark
+        ]
+    );
+}
+
+#[test]
+fn installing_sets_both_styles_the_fonts_and_the_appearance() {
+    let ctx = egui::Context::default();
+    install(&ctx, Appearance::Light);
+    assert_eq!(ctx.options(|o| o.theme_preference), ThemePreference::Light);
+    for theme in [Theme::Dark, Theme::Light] {
         let installed = ctx.style_of(theme);
         let expected = style(theme);
         assert_eq!(installed.visuals, expected.visuals);
         assert_eq!(installed.spacing, expected.spacing);
         assert_eq!(installed.text_styles, expected.text_styles);
-        assert_eq!(installed.animation_time, ANIMATION_SECS);
     }
+}
+
+#[test]
+fn every_weight_is_a_family_with_egui_fallbacks() {
+    let fonts = fonts::definitions();
+    let fallback = FontDefinitions::default();
+    let egui_text = &fallback.families[&FontFamily::Proportional];
+    let egui_mono = &fallback.families[&FontFamily::Monospace];
+    for weight in Weight::ALL {
+        let chain = &fonts.families[&family(weight)];
+        assert_eq!(chain[0], weight.name());
+        assert!(fonts.font_data.contains_key(weight.name()));
+        let rest = &chain[1..];
+        let expected = if weight.is_mono() { egui_mono } else { egui_text };
+        assert_eq!(rest, &expected[..], "{weight:?} falls back to egui's fonts");
+    }
+    assert_eq!(family(Weight::Regular), FontFamily::Proportional);
+    assert_eq!(family(Weight::Mono), FontFamily::Monospace);
+    assert_eq!(
+        family(Weight::SemiBold),
+        FontFamily::Name("inter-semibold".into())
+    );
+    assert_eq!(font(14.0, Weight::Medium), FontId::new(14.0, family(Weight::Medium)));
+    assert!(!Weight::Bold.is_mono() && Weight::MonoMedium.is_mono());
+}
+
+#[test]
+fn every_style_lays_out_with_the_bundled_fonts() {
+    let ctx = egui::Context::default();
+    install(&ctx, Appearance::Dark);
+    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        for style in Text::ALL {
+            ui.label(style.rich("Typographic ’ “ ” – — · → ✓ …"));
+        }
+    });
+}
+
+#[test]
+fn the_type_scale_matches_the_spec() {
+    let scale: Vec<(f32, Weight, f32)> = Text::ALL
+        .iter()
+        .map(|t| (t.size(), t.weight(), t.letter_spacing()))
+        .collect();
+    assert_eq!(
+        scale,
+        [
+            (30.0, Weight::Bold, -0.4),
+            (22.0, Weight::SemiBold, -0.2),
+            (16.0, Weight::SemiBold, 0.0),
+            (14.0, Weight::Regular, 0.0),
+            (14.0, Weight::Medium, 0.0),
+            (13.0, Weight::Regular, 0.0),
+            (12.0, Weight::Regular, 0.0),
+            (11.0, Weight::SemiBold, 0.7),
+            (12.0, Weight::Mono, 0.0),
+            (11.0, Weight::Mono, 0.0),
+        ]
+    );
+    for style in Text::ALL {
+        assert!(style.line_height() > style.size(), "{style:?}");
+        assert_eq!(style.font(), font(style.size(), style.weight()));
+    }
+    assert_eq!(Text::Label.rich("Northstar panels").text(), "NORTHSTAR PANELS");
+    assert_eq!(Text::Body.rich("As is").text(), "As is");
+    assert_eq!(
+        Text::Caption.color("x", DARK.accent).color_override(),
+        Some(DARK.accent)
+    );
+}
+
+#[test]
+fn the_metrics_sit_on_the_grid() {
+    for gap in [
+        space::S2,
+        space::S4,
+        space::S8,
+        space::S12,
+        space::S16,
+        space::S20,
+        space::S24,
+        space::S32,
+        space::S40,
+        space::S48,
+        space::S64,
+    ] {
+        assert_eq!(gap % 2.0, 0.0);
+    }
+    assert_eq!(
+        [control::SMALL, control::REGULAR, control::LARGE],
+        [28.0, 34.0, 40.0]
+    );
+    assert!(shell::NAV_MIN < shell::NAV_WIDTH && shell::NAV_WIDTH < shell::NAV_MAX);
+    assert!(shell::DRAWER_MIN < shell::DRAWER_WIDTH && shell::DRAWER_WIDTH < shell::DRAWER_MAX);
+    assert_eq!(radius::PILL, u8::MAX);
+    assert!(motion::DRAWER > motion::HOVER);
 }

@@ -1,26 +1,35 @@
 //! Changes: every specialist task, waiting ones first, and the selected
-//! task's diff with two-step Apply and Discard.
+//! task's diff, with Apply and Discard each confirmed in plain words.
 
 use std::cmp::Reverse;
 
-use eframe::egui::{self, RichText, TextStyle, Ui};
-use polywright_audio::Cue;
+use eframe::egui::{self, Align, Layout, Margin, Stroke, Ui, vec2};
 use polywright_core::task::{ChangedFile, FileChange, TaskDisposition, TaskRecord};
 use polywright_core::{Command, TaskId};
 
 use super::common::{self, status_text, status_tone, tone_color};
 use super::{Confirm, Out, UiState};
 use crate::diff::{self, DiffLine, LineKind};
+use crate::icons::Icon;
 use crate::model::tasks::{DiffState, TaskAction, Tasks};
-use crate::theme;
-use crate::widgets;
+use crate::theme::{Text, colors, radius, space};
+use crate::widgets::{
+    self, Button, NavItem, Size, empty_state, nav_row, skeleton, spinner,
+};
 
 /// How wide the task list is, in points.
-const LIST_WIDTH: f32 = 280.0;
+const LIST_WIDTH: f32 = 300.0;
 
-/// What the list says before there are tasks.
-pub(crate) const NO_TASKS: &str = "No tasks yet. When the Project Agent hands work to a \
-    specialist, its changes wait here for your review.";
+/// What the page says before there are tasks.
+pub(crate) const NO_TASKS: &str = "When a specialist finishes a task, its changes wait here \
+    for you to apply or discard.";
+
+/// What applying does, as its confirmation says.
+pub(crate) const APPLY_NOTE: &str = "This merges the task's changes into your branch. You can \
+    undo it with git.";
+
+/// What discarding does, as its confirmation says.
+pub(crate) const DISCARD_NOTE: &str = "This deletes the task's changes. It can't be undone.";
 
 /// The tasks in the order the list shows them: finished ones whose changes
 /// wait for a decision first, then those still running, then those already
@@ -41,54 +50,71 @@ fn rank(record: &TaskRecord) -> u8 {
     }
 }
 
-/// Draw the Changes view.
+/// Draw the Changes page.
 pub(crate) fn show(ui: &mut Ui, tasks: &Tasks, ui_state: &mut UiState, out: &mut Out<'_>) {
+    if tasks.records.is_empty() {
+        if tasks.loading {
+            ui.label(Text::Caption.color("Loading tasks…", colors(ui).text_tertiary));
+            for _ in 0..3 {
+                skeleton(ui, vec2(LIST_WIDTH, 40.0));
+                ui.add_space(space::S8);
+            }
+        } else {
+            ui.add_space(space::S32);
+            empty_state(ui, Icon::Diff, "No changes to review", NO_TASKS, None);
+        }
+        return;
+    }
+    let p = colors(ui);
     egui::Panel::left("polywright-changes-list")
         .resizable(false)
         .exact_size(LIST_WIDTH)
+        .frame(egui::Frame::NONE.inner_margin(Margin {
+            left: 0,
+            right: space::S16 as i8,
+            top: 0,
+            bottom: 0,
+        }))
         .show(ui, |ui| list(ui, tasks, ui_state, out));
     let selected = ui_state.selected_task.clone();
     match selected {
         None => {
-            ui.label(RichText::new("Pick a task to see its changes.").weak());
+            ui.add_space(space::S32);
+            ui.vertical_centered(|ui| {
+                ui.label(Text::Callout.color("Pick a task to see its changes.", p.text_tertiary));
+            });
         }
         Some(task) => match tasks.get(&task) {
             Some(record) => detail(ui, record, tasks, ui_state, out),
             None => {
-                ui.label(RichText::new("That task is not listed.").weak());
+                ui.label(Text::Callout.color("That task is not listed.", p.text_tertiary));
             }
         },
     }
 }
 
 fn list(ui: &mut Ui, tasks: &Tasks, ui_state: &mut UiState, out: &mut Out<'_>) {
-    ui.heading("Changes");
-    if tasks.records.is_empty() {
-        let text = if tasks.loading {
-            "Loading tasks..."
-        } else {
-            NO_TASKS
-        };
-        ui.label(RichText::new(text).weak());
-        return;
-    }
     egui::ScrollArea::vertical()
         .id_salt("polywright-task-list")
         .auto_shrink([false, false])
         .show(ui, |ui| {
             for record in ordered(&tasks.records) {
                 let selected = ui_state.selected_task.as_ref() == Some(&record.id);
-                if widgets::selectable(ui, out.feedback, selected, &record.title).clicked() {
+                let item = NavItem {
+                    label: &record.title,
+                    badge: Some(&record.specialist),
+                    selected,
+                    ..NavItem::default()
+                };
+                if nav_row(ui, item).clicked() {
                     ui_state.select_task(&record.id, out.outbox);
                 }
                 let color = tone_color(ui, status_tone(&record.status));
-                let line = format!(
-                    "{} - {}",
-                    record.specialist,
-                    common::disposition_text(record)
-                );
-                ui.label(RichText::new(line).small().color(color));
-                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(10.0);
+                    ui.label(Text::Caption.color(common::disposition_text(record), color));
+                });
+                ui.add_space(space::S8);
             }
         });
 }
@@ -100,28 +126,36 @@ fn detail(
     ui_state: &mut UiState,
     out: &mut Out<'_>,
 ) {
-    ui.heading(&record.title);
+    let p = colors(ui);
+    ui.horizontal(|ui| {
+        ui.label(Text::Headline.color(&record.title, p.text));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            actions(ui, record, tasks, ui_state, out);
+        });
+    });
     let color = tone_color(ui, status_tone(&record.status));
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(&record.specialist).weak());
-        ui.label(RichText::new(status_text(&record.status)).color(color));
-        ui.label(RichText::new(common::disposition_text(record)).weak());
+        ui.label(Text::Mono.color(&record.specialist, p.text_tertiary));
+        ui.label(Text::Callout.color(status_text(&record.status), color));
+        ui.label(Text::Callout.color(common::disposition_text(record), p.text_secondary));
     });
     if let Some(result) = &record.result {
-        ui.label(&result.summary);
+        ui.add_space(space::S8);
+        ui.add(egui::Label::new(Text::Body.color(&result.summary, p.text)).wrap());
         for file in &result.changed_files {
-            ui.label(RichText::new(changed_file(file)).monospace().small());
+            ui.label(Text::Mono.color(changed_file(file), p.text_secondary));
         }
-        let warn = theme::palette(ui.visuals()).warn;
         for note in &result.notes {
-            ui.label(RichText::new(note).color(warn));
+            ui.label(Text::Callout.color(note, p.warning));
+        }
+        if !can_apply(record) {
+            ui.label(Text::Callout.color(NOT_APPLICABLE, p.text_secondary));
         }
     }
     if let Some(refusal) = tasks.action_refusal(&record.id) {
         common::refusal(ui, refusal);
     }
-    actions(ui, record, tasks, ui_state, out);
-    ui.add_space(6.0);
+    ui.add_space(space::S12);
     diff_pane(ui, &record.id, tasks.diffs.get(&record.id), out);
 }
 
@@ -136,10 +170,10 @@ pub(crate) fn changed_file(file: &ChangedFile) -> String {
     format!("{letter} {}", file.path)
 }
 
-/// What the Changes view says instead of offering Apply for a task whose
-/// result has notes: its changes were not committed whole.
+/// What the page says instead of offering Apply for a task whose result
+/// has notes: its changes were not committed whole.
 pub(crate) const NOT_APPLICABLE: &str =
-    "These changes cannot be applied because of the problems above. You can discard them.";
+    "These changes can't be applied because of the problems above. You can discard them.";
 
 /// Whether a task's changes can be applied: not when collecting its result
 /// ran into problems, which its notes list.
@@ -152,7 +186,7 @@ pub(crate) fn can_apply(record: &TaskRecord) -> bool {
 
 /// Apply and Discard, each confirmed before it is sent, for a finished task
 /// whose changes wait for a decision. Apply is not offered for changes
-/// with problems.
+/// with problems. Drawn right to left.
 fn actions(
     ui: &mut Ui,
     record: &TaskRecord,
@@ -160,119 +194,162 @@ fn actions(
     ui_state: &mut UiState,
     out: &mut Out<'_>,
 ) {
+    let p = colors(ui);
     if let Some(action) = tasks.acting.get(&record.id) {
         let text = match action {
-            TaskAction::Apply => "Applying the changes...",
-            TaskAction::Discard => "Discarding the changes...",
+            TaskAction::Apply => "Applying the changes…",
+            TaskAction::Discard => "Discarding the changes…",
         };
-        ui.label(RichText::new(text).weak());
+        ui.label(Text::Callout.color(text, p.text_secondary));
+        spinner(ui, 14.0);
         return;
     }
     if !record.status.is_terminal() || record.disposition != TaskDisposition::Pending {
         return;
     }
     let id = &record.id;
-    let confirming = confirming(ui_state.confirm.as_ref(), id);
-    ui.horizontal(|ui| match confirming {
-        Some(action) => {
-            let (text, command) = match action {
-                TaskAction::Apply => ("Confirm apply", Command::ApplyTask(id.clone())),
-                TaskAction::Discard => ("Confirm discard", Command::DiscardTask(id.clone())),
-            };
-            if widgets::primary_button(ui, out.feedback, text, Cue::Click).clicked() {
-                out.outbox.push(command);
-                ui_state.confirm = None;
-            }
-            if widgets::button(ui, out.feedback, "Cancel").clicked() {
-                ui_state.confirm = None;
-            }
-        }
-        None => {
-            if !can_apply(record) {
-                ui.label(RichText::new(NOT_APPLICABLE).small().weak());
-            } else if widgets::button(ui, out.feedback, "Apply...").clicked() {
-                ui_state.confirm = Some(Confirm::Apply(id.clone()));
-            }
-            if widgets::button(ui, out.feedback, "Discard...").clicked() {
-                ui_state.confirm = Some(Confirm::Discard(id.clone()));
-            }
-        }
-    });
-    if confirming.is_some() {
-        let note = "Applying merges the task's branch into your project; discarding deletes it.";
-        ui.label(RichText::new(note).small().weak());
+    if can_apply(record) {
+        let apply = Button::primary("Apply changes").size(Size::Small).show(ui);
+        let step = Confirm::Apply(id.clone());
+        confirmed(ui_state, out, &apply, step, APPLY, Command::ApplyTask(id.clone()));
     }
+    let discard = Button::destructive("Discard").size(Size::Small).show(ui);
+    let step = Confirm::Discard(id.clone());
+    confirmed(ui_state, out, &discard, step, DISCARD, Command::DiscardTask(id.clone()));
 }
 
-/// The action on `task` waiting for its confirmation, if any.
-pub(crate) fn confirming(confirm: Option<&Confirm>, task: &TaskId) -> Option<TaskAction> {
-    match confirm {
-        Some(Confirm::Apply(waiting)) if waiting == task => Some(TaskAction::Apply),
-        Some(Confirm::Discard(waiting)) if waiting == task => Some(TaskAction::Discard),
-        _ => None,
+/// How Apply is confirmed.
+pub(crate) const APPLY: widgets::Confirm<'static> = widgets::Confirm {
+    title: "Apply these changes?",
+    body: APPLY_NOTE,
+    confirm: "Apply",
+    destructive: false,
+};
+
+/// How Discard is confirmed.
+pub(crate) const DISCARD: widgets::Confirm<'static> = widgets::Confirm {
+    title: "Discard these changes?",
+    body: DISCARD_NOTE,
+    confirm: "Discard changes",
+    destructive: true,
+};
+
+/// Open `step`'s confirmation, which asks `ask`, when `button` is clicked,
+/// and send `command` once it is confirmed.
+fn confirmed(
+    ui_state: &mut UiState,
+    out: &mut Out<'_>,
+    button: &egui::Response,
+    step: Confirm,
+    ask: widgets::Confirm<'_>,
+    command: Command,
+) {
+    if button.clicked() {
+        ui_state.confirm = Some(step.clone());
+    }
+    let mut open = ui_state.confirm.as_ref() == Some(&step);
+    let was_open = open;
+    if widgets::confirm_popover(button, &mut open, ask) == Some(true) {
+        out.outbox.push(command);
+    }
+    if was_open && !open {
+        ui_state.confirm = None;
     }
 }
 
 /// The diff, or where it is.
 fn diff_pane(ui: &mut Ui, task: &TaskId, state: Option<&DiffState>, out: &mut Out<'_>) {
+    let p = colors(ui);
     match state {
         None => load_button(ui, task, "Load changes", out),
         Some(DiffState::Failed(message)) => {
-            let bad = theme::palette(ui.visuals()).bad;
             let text = format!("Could not read the changes: {message}");
-            ui.label(RichText::new(text).color(bad));
+            ui.label(Text::Callout.color(text, p.danger));
             load_button(ui, task, "Try again", out);
         }
         Some(DiffState::Loading) => {
-            ui.label(RichText::new("Loading the changes...").weak());
+            ui.label(Text::Caption.color("Loading the changes…", p.text_tertiary));
+            for _ in 0..6 {
+                skeleton(ui, vec2(ui.available_width(), 14.0));
+                ui.add_space(space::S8);
+            }
         }
         Some(DiffState::Loaded(lines)) if lines.is_empty() => {
-            ui.label(RichText::new("No changes.").weak());
+            ui.label(Text::Callout.color("No changes.", p.text_tertiary));
         }
         Some(DiffState::Loaded(lines)) => {
-            ui.label(RichText::new(diff::stats_text(diff::stats(lines))).weak());
+            ui.label(Text::Mono.color(diff::stats_text(diff::stats(lines)), p.text_tertiary));
+            ui.add_space(space::S4);
             diff_lines(ui, lines);
         }
     }
 }
 
 fn load_button(ui: &mut Ui, task: &TaskId, text: &str, out: &mut Out<'_>) {
-    if widgets::button(ui, out.feedback, text).clicked() {
+    if Button::secondary(text).size(Size::Small).show(ui).clicked() {
         out.outbox.push(Command::LoadDiff(task.clone()));
     }
 }
 
-/// The diff's lines, monospace and colored. Only the rows in view are laid
-/// out, so a diff of any size draws in the same time.
+/// The diff's lines, mono on the inset background, added and removed lines
+/// tinted. Only the rows in view are laid out, so a diff of any size draws
+/// in the same time.
 fn diff_lines(ui: &mut Ui, lines: &[DiffLine]) {
-    let row_height = ui.text_style_height(&TextStyle::Monospace);
-    egui::Frame::new()
-        .fill(ui.visuals().extreme_bg_color)
-        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-        .corner_radius(theme::CORNER_RADIUS)
-        .inner_margin(egui::Margin::symmetric(10, 8))
+    let p = colors(ui);
+    let row_height = Text::Mono.line_height() + 2.0;
+    egui::Frame::NONE
+        .fill(p.inset)
+        .stroke(Stroke::new(1.0, p.hairline))
+        .corner_radius(radius::CONTROL)
+        .inner_margin(Margin::symmetric(0, space::S4 as i8))
         .show(ui, |ui| {
             egui::ScrollArea::both()
                 .id_salt("polywright-diff")
                 .auto_shrink([false, false])
                 .show_rows(ui, row_height, lines.len(), |ui, rows| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
                     for line in lines.get(rows).unwrap_or_default() {
-                        ui.add(egui::Label::new(line_text(ui, line)).extend());
+                        diff_line(ui, line, row_height);
                     }
                 });
         });
 }
 
-/// How one diff line is drawn.
-pub(crate) fn line_text(ui: &Ui, line: &DiffLine) -> RichText {
-    let palette = theme::palette(ui.visuals());
-    let text = RichText::new(&line.text).monospace();
-    match line.kind {
-        LineKind::File => text.strong().color(palette.text_strong),
-        LineKind::Meta => text.weak(),
-        LineKind::Hunk => text.color(palette.accent),
-        LineKind::Added => text.color(palette.good),
-        LineKind::Removed => text.color(palette.bad),
-        LineKind::Context => text,
+/// One diff line: its tint across the full width, then its text.
+fn diff_line(ui: &mut Ui, line: &DiffLine, height: f32) {
+    let p = colors(ui);
+    let (fill, color) = line_colors(p, line.kind);
+    let width = ui.available_width().max(400.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &line.text));
+    if let Some(fill) = fill {
+        ui.painter().rect_filled(rect, 0, fill);
+    }
+    let font = if line.kind == LineKind::File {
+        crate::theme::font(12.0, crate::theme::Weight::MonoMedium)
+    } else {
+        Text::Mono.font()
+    };
+    ui.painter().text(
+        rect.left_center() + vec2(space::S12, 0.0),
+        egui::Align2::LEFT_CENTER,
+        &line.text,
+        font,
+        color,
+    );
+}
+
+/// The background and text colors of a line of `kind`.
+pub(crate) fn line_colors(
+    p: &crate::theme::Palette,
+    kind: LineKind,
+) -> (Option<egui::Color32>, egui::Color32) {
+    match kind {
+        LineKind::File => (Some(p.raised_hover), p.text),
+        LineKind::Meta => (None, p.text_tertiary),
+        LineKind::Hunk => (Some(p.info_subtle), p.info),
+        LineKind::Added => (Some(p.success_subtle), p.text),
+        LineKind::Removed => (Some(p.danger_subtle), p.text),
+        LineKind::Context => (None, p.text_secondary),
     }
 }

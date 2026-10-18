@@ -305,7 +305,7 @@ fn run_open(
     let name = &project.name;
     tracing::info!(project = %name, %root, "opening the window");
     launch_gui(LaunchConfig {
-        project,
+        project: Some(project),
         debug_ui: window.debug_ui,
         exit_after_frames: window.exit_after_frames,
         launched_at,
