@@ -245,7 +245,7 @@ fn header(ui: &mut Ui, recent: &ProjectCard, cue: Cue, hovered: bool) -> Option<
         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
             ui.add_space(fade * (MORE + space::S4));
             if let Some(kind) = &recent.kind {
-                ui.vertical(|ui| {
+                ui.with_layout(Layout::top_down(Align::Max), |ui| {
                     ui.add_space(space::S4);
                     tag(ui, kind, Tone::Secondary);
                 });
