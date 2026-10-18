@@ -157,6 +157,24 @@ pub fn selectable(ui: &mut Ui, feedback: &mut Feedback, selected: bool, text: &s
     acknowledge(ui, feedback, response, Cue::Click, fired)
 }
 
+/// One choice of several in a group, such as an autonomy level: like
+/// [`selectable`], but named `<group>: <text>` for screen readers and tests,
+/// so two groups can offer the same choice and each stays unambiguous.
+pub fn choice(
+    ui: &mut Ui,
+    feedback: &mut Feedback,
+    selected: bool,
+    text: &str,
+    group: &str,
+) -> Response {
+    let response = ui.add(egui::Button::selectable(selected, text));
+    let enabled = ui.is_enabled();
+    let name = format!("{group}: {text}");
+    response.widget_info(|| WidgetInfo::selected(Role::Button, enabled, selected, &name));
+    let fired = response.clicked();
+    acknowledge(ui, feedback, response, Cue::Click, fired)
+}
+
 /// A compact toolbar button that shows `icon` (short ASCII text, such as
 /// `60%`, styled as the caller likes) with no frame until hovered. `name`
 /// says what it does: it is the tooltip and the name screen readers and tests

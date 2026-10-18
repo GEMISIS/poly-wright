@@ -35,6 +35,9 @@ pub(crate) fn show(
         let text = format!("Sent \"{action}\" to the Project Agent.");
         ui.label(RichText::new(text).small().weak());
     }
+    if let Some(refusal) = workspace.refusals.get(id) {
+        common::refusal(ui, refusal);
+    }
     ui.add_space(6.0);
     body(ui, view, edits, out);
 }

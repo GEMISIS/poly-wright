@@ -10,7 +10,7 @@ use polywright_core::{Command, TaskId};
 use super::common::{self, door_badge, status_text, status_tone, tone_color};
 use super::{Out, UiState};
 use crate::activity::format_elapsed;
-use crate::model::tasks::{NeedsInput, Tasks};
+use crate::model::tasks::{self, NeedsInput, Tasks};
 use crate::widgets;
 
 /// What a task card reads.
@@ -63,6 +63,9 @@ fn contents(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut 
     if let Some(request) = card.tasks.needs_input.get(card.task) {
         needs_input(ui, card.task, request, card.tasks, ui_state, out);
     }
+    if let Some(refusal) = card.tasks.refusals.get(card.task) {
+        common::refusal(ui, refusal);
+    }
     ui.horizontal(|ui| {
         if record.status.is_terminal() {
             if widgets::button(ui, out.feedback, "View changes").clicked() {
@@ -76,8 +79,29 @@ fn contents(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut 
     });
 }
 
-/// A specialist's request: what it asks, how reversible yes is, an optional
-/// note, and Approve or Deny.
+/// The note field's hint when the request offers options.
+pub(crate) const OTHER_OPTION_HINT: &str = "To pick another option, Deny and name it here";
+
+/// What the Approve button says: what it chooses, when the request says.
+pub(crate) fn approve_label(choice: Option<&str>) -> String {
+    match choice {
+        Some(choice) => format!("Approve: {choice}"),
+        None => "Approve".to_string(),
+    }
+}
+
+/// How an option of a request is listed, marked when Approve picks it.
+pub(crate) fn option_text(option: &str, approve: Option<&str>) -> String {
+    if approve == Some(option) {
+        format!("- {option} (Approve picks this)")
+    } else {
+        format!("- {option}")
+    }
+}
+
+/// A specialist's request: what it asks, how reversible yes is, the options
+/// it offers, an optional note, and Approve (saying what it chooses) or
+/// Deny.
 fn needs_input(
     ui: &mut Ui,
     task: &TaskId,
@@ -91,21 +115,32 @@ fn needs_input(
         ui.label(RichText::new("The specialist asks:").strong());
         door_badge(ui, request.door);
     });
-    ui.label(&request.prompt);
+    let ask = tasks::ask(&request.prompt);
+    let approve = ask.approve.as_deref();
+    if !ask.text.is_empty() {
+        ui.label(&ask.text);
+    }
+    if !ask.options.is_empty() {
+        ui.label(RichText::new("Options:").small().weak());
+        for option in &ask.options {
+            ui.label(option_text(option, approve));
+        }
+    }
     if tasks.answering.contains(task) {
         ui.label(RichText::new("Answer sent. Waiting for the specialist...").weak());
         return;
     }
     let note = ui_state.task_notes.entry(task.clone()).or_default();
-    widgets::text_input(
-        ui,
-        note,
-        "Note (optional)",
-        "Optional note for the specialist",
-    );
+    let hint = if ask.options.is_empty() {
+        "Optional note for the specialist"
+    } else {
+        OTHER_OPTION_HINT
+    };
+    widgets::text_input(ui, note, "Note (optional)", hint);
     let mut answer = None;
     ui.horizontal(|ui| {
-        if widgets::cue_button(ui, out.feedback, "Approve", Cue::Confirm).clicked() {
+        let label = approve_label(approve);
+        if widgets::cue_button(ui, out.feedback, &label, Cue::Confirm).clicked() {
             answer = Some(true);
         }
         if widgets::button(ui, out.feedback, "Deny").clicked() {

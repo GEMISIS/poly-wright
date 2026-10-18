@@ -5,8 +5,8 @@ use eframe::egui::{self, Margin, RichText, Stroke, Ui};
 use polywright_audio::Cue;
 use polywright_core::Command;
 
-use super::{Out, UiState, ViewId};
-use crate::model::setup::{SetupState, missing};
+use super::{Out, UiState, ViewId, common};
+use crate::model::setup::{CHECKING_LEVIATH, SetupState, checking_backend, missing};
 use crate::theme;
 use crate::widgets;
 
@@ -29,6 +29,9 @@ pub(crate) fn show(ui: &mut Ui, setup: &SetupState, ui_state: &mut UiState, out:
     if !report.project_state && !ui_state.consent_dismissed {
         consent(ui, setup, ui_state, out);
     }
+    if checking_backend(report) {
+        ui.label(RichText::new(CHECKING_LEVIATH).small().weak());
+    }
     let missing = missing(report);
     if !missing.is_empty() {
         let warn = theme::palette(ui.visuals()).warn;
@@ -50,6 +53,9 @@ fn consent(ui: &mut Ui, setup: &SetupState, ui_state: &mut UiState, out: &mut Ou
     banner(ui, accent, &mut |ui| {
         ui.label(CONSENT_TEXT);
         ui.label(RichText::new(CONSENT_NOTE).small().weak());
+        if let Some(refusal) = setup.refusal.as_ref().filter(|_| setup.state_refused) {
+            common::refusal(ui, refusal);
+        }
         if setup.initializing_state {
             ui.label(RichText::new("Setting up .polywright/...").weak());
             return;

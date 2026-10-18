@@ -20,6 +20,7 @@ struct Bench {
     lamp: bool,
     volume: f32,
     selected: bool,
+    flavour: &'static str,
     clicks: u32,
     ticked: bool,
     name: String,
@@ -36,6 +37,7 @@ impl Default for Bench {
             lamp: false,
             volume: 0.5,
             selected: false,
+            flavour: "Plain",
             clicks: 0,
             ticked: false,
             name: String::new(),
@@ -63,6 +65,16 @@ fn bench_ui(ui: &mut Ui, bench: &mut Bench) {
     cue_button(ui, &mut bench.feedback, "Chime", Cue::Done);
     if selectable(ui, &mut bench.feedback, bench.selected, "Pick me").clicked() {
         bench.selected = true;
+    }
+    for group in ["Tea", "Coffee"] {
+        ui.horizontal(|ui| {
+            for flavour in ["Plain", "Sweet"] {
+                let selected = group == "Tea" && bench.flavour == flavour;
+                if choice(ui, &mut bench.feedback, selected, flavour, group).clicked() {
+                    bench.flavour = flavour;
+                }
+            }
+        });
     }
     icon_button(ui, &mut bench.feedback, RichText::new("42%"), "Level");
     toggle(ui, &mut bench.feedback, &mut bench.on, "Power");
@@ -206,6 +218,37 @@ fn a_selectable_shows_its_state_and_clicks() {
     assert!(harness.state().selected);
     assert_eq!(
         harness.get_by_label("Pick me").accesskit_node().toggled(),
+        Some(Toggled::True)
+    );
+    assert_eq!(harness.state().feedback.cues(), [Cue::Click]);
+}
+
+#[test]
+fn a_choice_is_named_by_its_group_and_shows_its_state() {
+    let mut harness = harness();
+    assert!(harness.query_by_label("Sweet").is_none(), "named by group");
+    assert_eq!(
+        harness
+            .get_by_label("Tea: Plain")
+            .accesskit_node()
+            .toggled(),
+        Some(Toggled::True)
+    );
+    assert_eq!(
+        harness
+            .get_by_label("Coffee: Plain")
+            .accesskit_node()
+            .toggled(),
+        Some(Toggled::False)
+    );
+    harness.get_by_label("Tea: Sweet").click();
+    harness.run();
+    assert_eq!(harness.state().flavour, "Sweet");
+    assert_eq!(
+        harness
+            .get_by_label("Tea: Sweet")
+            .accesskit_node()
+            .toggled(),
         Some(Toggled::True)
     );
     assert_eq!(harness.state().feedback.cues(), [Cue::Click]);

@@ -61,6 +61,9 @@ pub(crate) struct Tasks {
     pub(crate) acting: BTreeMap<TaskId, TaskAction>,
     /// Diffs, by task.
     pub(crate) diffs: BTreeMap<TaskId, DiffState>,
+    /// Why the last command about a task was refused, until the user sends
+    /// another about it.
+    pub(crate) refusals: BTreeMap<TaskId, String>,
 }
 
 impl Tasks {
@@ -125,6 +128,31 @@ impl Tasks {
         self.diffs.insert(task, state);
     }
 
+    /// A command about `task` was refused. The event does not say which, so
+    /// everything the task waited on is settled: an answer, a cancel, an
+    /// apply or discard, and a diff, which shows the reason in its place.
+    pub(crate) fn refused(&mut self, task: TaskId, message: String) {
+        self.answering.remove(&task);
+        self.cancelling.remove(&task);
+        self.acting.remove(&task);
+        if self.diffs.get(&task) == Some(&DiffState::Loading) {
+            self.diffs
+                .insert(task.clone(), DiffState::Failed(message.clone()));
+        }
+        self.refusals.insert(task, message);
+    }
+
+    /// The refusal the Changes view shows for `task` beside its actions:
+    /// none when the diff pane already says it.
+    pub(crate) fn action_refusal(&self, task: &TaskId) -> Option<&str> {
+        let message = self.refusals.get(task)?;
+        let in_diff = matches!(
+            self.diffs.get(task),
+            Some(DiffState::Failed(shown)) if shown == message
+        );
+        (!in_diff).then_some(message.as_str())
+    }
+
     /// A notice arrived. Apply and Discard answer only by changing the
     /// record, so a notice in their place says why they could not.
     pub(crate) fn notice(&mut self) {
@@ -157,6 +185,80 @@ pub(crate) fn change_cue(old: Option<&TaskRecord>, new: &TaskRecord) -> Option<C
             _ => None,
         },
     }
+}
+
+/// A specialist's request as the task card shows it: what it asks, the
+/// options it offers, and what Approve chooses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ask {
+    /// The request in words, without its list of options.
+    pub(crate) text: String,
+    /// The options offered, if any.
+    pub(crate) options: Vec<String>,
+    /// What Approve chooses, when the request says or offers options.
+    pub(crate) approve: Option<String>,
+}
+
+/// Read a specialist's request out of the prompt the worker sends.
+///
+/// The worker writes the options into the prompt, on a line `Options: a, b`
+/// or as `- a` lines after an `Options:` line, and says what Approve does on
+/// a line starting `Approve`, quoting the choice: `Approve chooses "a".`
+/// Approve picks the first option when no line says otherwise. A prompt
+/// without these lines is shown as it is, with a plain Approve.
+pub(crate) fn ask(prompt: &str) -> Ask {
+    let mut text = Vec::new();
+    let mut options = Vec::new();
+    let mut listing = false;
+    let mut approve = None;
+    for line in prompt.lines() {
+        let trimmed = line.trim();
+        if let Some(inline) = trimmed.strip_prefix("Options:") {
+            listing = true;
+            options.extend(
+                inline
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|option| !option.is_empty())
+                    .map(str::to_string),
+            );
+            continue;
+        }
+        match bullet(trimmed).filter(|_| listing) {
+            Some(option) => {
+                options.push(option.to_string());
+                continue;
+            }
+            None => listing = false,
+        }
+        if approve.is_none() && trimmed.starts_with("Approve") {
+            approve = quoted(trimmed);
+        }
+        text.push(line);
+    }
+    let approve = approve.or_else(|| options.first().cloned());
+    Ask {
+        text: text.join("\n").trim().to_string(),
+        options,
+        approve,
+    }
+}
+
+/// The text of a `- item` or `* item` line.
+fn bullet(line: &str) -> Option<&str> {
+    ["- ", "* "]
+        .iter()
+        .find_map(|marker| line.strip_prefix(marker))
+        .map(str::trim)
+}
+
+/// The first double-quoted text in `line`, if it has any.
+fn quoted(line: &str) -> Option<String> {
+    let mut parts = line.split('"');
+    parts.next();
+    let inside = parts.next()?;
+    parts.next()?;
+    (!inside.is_empty()).then(|| inside.to_string())
 }
 
 #[cfg(test)]

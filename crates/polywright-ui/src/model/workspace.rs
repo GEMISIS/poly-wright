@@ -51,6 +51,9 @@ pub(crate) struct Workspace {
     pub(crate) pending: BTreeSet<String>,
     /// The last action each view sent to the Project Agent.
     pub(crate) sent_actions: BTreeMap<String, String>,
+    /// Why the last command about a view was refused, until the user sends
+    /// another about it.
+    pub(crate) refusals: BTreeMap<String, String>,
 }
 
 impl Workspace {
@@ -91,6 +94,15 @@ impl Workspace {
                 Err(message) => drawn.edit_error = Some(message),
             }
         }
+    }
+
+    /// A command about the view `id` was refused: an accept or remove
+    /// waits no more, an action was not sent after all, and the reason
+    /// shows instead.
+    pub(crate) fn refused(&mut self, id: String, message: String) {
+        self.pending.remove(&id);
+        self.sent_actions.remove(&id);
+        self.refusals.insert(id, message);
     }
 
     /// Forget everything waiting on the worker, which has stopped.

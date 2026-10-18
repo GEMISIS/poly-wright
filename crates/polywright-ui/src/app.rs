@@ -3,7 +3,8 @@
 //! Each frame:
 //!
 //! 1. applies every event the worker has sent since the last frame, through
-//!    the pure reducer in [`crate::model`];
+//!    the pure reducer in [`crate::model`], queueing any command an event
+//!    calls for and returning refused messages to the composer;
 //! 2. draws the top bar, the views list, the notices, the current view and
 //!    the debug window, collecting commands, edits and sound cues as controls
 //!    fire;
@@ -112,7 +113,8 @@ impl PolyWrightApp {
     /// and ask for the project summary.
     fn first_frame(&mut self) {
         let ms = self.config.launched_at.elapsed().as_secs_f64() * 1000.0;
-        tracing::info!(ms, project = %self.config.project.name, "time to first frame");
+        let project = &self.config.project.name;
+        tracing::info!(ms, %project, "time to first frame");
         self.outbox.push(Command::LoadSummary);
         self.outbox.extend(first_commands(self.config.creator));
     }
@@ -165,13 +167,9 @@ impl PolyWrightApp {
             ),
             ViewId::Changes => changes::show(ui, &self.model.tasks, &mut self.ui_state, &mut out),
             ViewId::Decisions => decisions::show(ui, &self.model.ledger),
-            ViewId::Settings => settings_view::show(
-                ui,
-                &self.model.setup,
-                &mut self.settings,
-                &mut self.ui_state,
-                &mut out,
-            ),
+            ViewId::Settings => {
+                settings_view::show(ui, &self.model.setup, &mut self.ui_state, &mut out);
+            }
             ViewId::Generated(id) => generated::show(
                 ui,
                 &id,
@@ -262,6 +260,8 @@ impl eframe::App for PolyWrightApp {
         for event in self.worker.drain() {
             self.model.apply(event, now, &mut self.feedback);
         }
+        self.outbox.extend(self.model.take_follow_ups());
+        conversation::return_refused(&mut self.model.conversation, &mut self.ui_state);
         if !self.started {
             self.started = true;
             self.first_frame();

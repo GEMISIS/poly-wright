@@ -8,29 +8,26 @@ use polywright_core::settings::CredentialSource;
 use polywright_core::setup::{BackendStatus, KeyOrigin, SetupReport};
 use polywright_core::{Command, Secret};
 
-use super::common::door_badge;
+use super::common::{self, door_badge, tone_color};
 use super::{Confirm, Out, UiState};
-use crate::model::setup::SetupState;
-use crate::settings::Settings;
+use crate::activity::Tone;
+use crate::model::setup::{CHECKING_LEVIATH, SetupState};
 use crate::theme;
 use crate::widgets;
 
 /// The autonomy levels, each with the sentence that explains it.
-pub(crate) const AUTONOMY: [(AutonomyLevel, &str, &str); 3] = [
+pub(crate) const AUTONOMY: [(AutonomyLevel, &str); 3] = [
     (
         AutonomyLevel::GuideMe,
-        "Guide me",
         "Asks before every decision, even ones that are easy to undo, and explains the options.",
     ),
     (
         AutonomyLevel::Balanced,
-        "Balanced",
         "Asks about decisions that matter, and makes small, easily undone choices itself, \
          showing each one as an assumption you can change.",
     ),
     (
         AutonomyLevel::Autonomous,
-        "Autonomous",
         "Makes every easily undone decision itself and shows each assumption. Decisions that are \
          hard to undo are always yours.",
     ),
@@ -44,14 +41,37 @@ pub(crate) const SHARE_NOTE: &str = "Also writes the key to Leviath's item in th
 /// What the views list says while the setup report is on its way.
 pub(crate) const WAITING: &str = "Waiting for the setup report...";
 
+/// The group the project's own autonomy choices are named by.
+pub(crate) const PROJECT_GROUP: &str = "This project";
+
+/// The group the user's default autonomy choices are named by.
+pub(crate) const DEFAULT_GROUP: &str = "Your default";
+
+/// The project choice that follows the user's default.
+pub(crate) const USE_DEFAULT: &str = "Use my default";
+
+/// Why the project's own level cannot be set yet.
+pub(crate) const PROJECT_LEVEL_NEEDS_STATE: &str =
+    "Keep state in .polywright/ to give this project its own level.";
+
+/// What the user's default is for, while this project's own level hides it.
+pub(crate) const DEFAULT_HIDDEN: &str = "Projects without their own level use your default.";
+
+/// The suffix of a model id whose provider may train on what is sent.
+pub(crate) const CONTRIBUTOR_SUFFIX: &str = "-contributor";
+
+/// What the data-sharing confirmation says.
+pub(crate) const DATA_SHARING_NOTE: &str = "Meta trains on what you send to this model.";
+
+/// The button that confirms sharing data with a contributor model.
+pub(crate) const SHARE_DATA: &str = "Use it and share my data";
+
+/// What the Git section says about a folder that is not a repository.
+pub(crate) const NOT_A_REPO: &str = "Not a git repository. Specialists make their changes on \
+    task branches you review, so they need one.";
+
 /// Draw the Settings view.
-pub(crate) fn show(
-    ui: &mut Ui,
-    setup: &SetupState,
-    settings: &mut Settings,
-    ui_state: &mut UiState,
-    out: &mut Out<'_>,
-) {
+pub(crate) fn show(ui: &mut Ui, setup: &SetupState, ui_state: &mut UiState, out: &mut Out<'_>) {
     egui::ScrollArea::vertical()
         .id_salt("polywright-settings")
         .auto_shrink([false, false])
@@ -60,7 +80,9 @@ pub(crate) fn show(
             if setup.saving {
                 ui.label(RichText::new("Saving...").weak());
             }
-            autonomy(ui, settings, out);
+            if let Some(refusal) = &setup.refusal {
+                common::refusal(ui, refusal);
+            }
             match &setup.report {
                 Some(report) => with_report(ui, report, setup, ui_state, out),
                 None => {
@@ -75,23 +97,6 @@ fn section(ui: &mut Ui, title: &str) {
     ui.label(RichText::new(title).strong());
 }
 
-/// The default autonomy level: three choices, each explained.
-fn autonomy(ui: &mut Ui, settings: &mut Settings, out: &mut Out<'_>) {
-    section(ui, "Default autonomy");
-    let note = "How much the Project Agent decides by itself. A project can set its own.";
-    ui.label(RichText::new(note).small().weak());
-    let current = settings.autonomy.unwrap_or_default();
-    for (level, name, explanation) in AUTONOMY {
-        ui.horizontal_wrapped(|ui| {
-            if widgets::selectable(ui, out.feedback, current == level, name).clicked() {
-                settings.autonomy = Some(level);
-                out.outbox.push(Command::SetAutonomy(level));
-            }
-            ui.label(RichText::new(explanation).weak());
-        });
-    }
-}
-
 fn with_report(
     ui: &mut Ui,
     report: &SetupReport,
@@ -99,11 +104,91 @@ fn with_report(
     ui_state: &mut UiState,
     out: &mut Out<'_>,
 ) {
+    autonomy(ui, report, out);
     credentials(ui, report, setup, ui_state, out);
     model(ui, report, ui_state, out);
     leviath(ui, &report.backend, out);
-    git(ui, report.git_repo, setup.initializing_git, ui_state, out);
+    git(ui, report, setup.initializing_git, ui_state, out);
     project_state(ui, report.project_state, setup.initializing_state, out);
+}
+
+/// The name of `level`, as its choice shows it.
+pub(crate) fn level_name(level: AutonomyLevel) -> &'static str {
+    match level {
+        AutonomyLevel::GuideMe => "Guide me",
+        AutonomyLevel::Balanced => "Balanced",
+        AutonomyLevel::Autonomous => "Autonomous",
+    }
+}
+
+/// The autonomy level in effect and where it comes from, in words, such as
+/// `In effect: Balanced (your default)`.
+pub(crate) fn effective_text(report: &SetupReport) -> String {
+    let whose = if report.autonomy_from_project {
+        "this project's own level"
+    } else {
+        "your default"
+    };
+    format!("In effect: {} ({whose})", level_name(report.autonomy))
+}
+
+/// Autonomy: the level in effect and where it comes from, this project's own
+/// level (or the user's default), and the user's default, each explained.
+/// The worker's report is the only source of truth, so a choice shows as
+/// made once the report says it is.
+fn autonomy(ui: &mut Ui, report: &SetupReport, out: &mut Out<'_>) {
+    section(ui, "Autonomy");
+    ui.label(effective_text(report));
+    let own = report.autonomy_from_project.then_some(report.autonomy);
+    ui.label(RichText::new(PROJECT_GROUP).small().weak());
+    ui.add_enabled_ui(report.project_state, |ui| {
+        ui.horizontal_wrapped(|ui| project_levels(ui, own, out));
+    });
+    if !report.project_state {
+        ui.label(RichText::new(PROJECT_LEVEL_NEEDS_STATE).small().weak());
+    }
+    let default = (!report.autonomy_from_project).then_some(report.autonomy);
+    ui.label(RichText::new(DEFAULT_GROUP).small().weak());
+    ui.horizontal_wrapped(|ui| {
+        for (level, _) in AUTONOMY {
+            let selected = default == Some(level);
+            let name = level_name(level);
+            let clicked =
+                widgets::choice(ui, out.feedback, selected, name, DEFAULT_GROUP).clicked();
+            if clicked && !selected {
+                out.outbox.push(Command::SetAutonomy(level));
+            }
+        }
+    });
+    if default.is_none() {
+        ui.label(RichText::new(DEFAULT_HIDDEN).small().weak());
+    }
+    for (level, explanation) in AUTONOMY {
+        let name = level_name(level);
+        ui.label(
+            RichText::new(format!("{name}: {explanation}"))
+                .small()
+                .weak(),
+        );
+    }
+}
+
+/// The project's own level: the user's default, or one of the levels.
+fn project_levels(ui: &mut Ui, own: Option<AutonomyLevel>, out: &mut Out<'_>) {
+    let following = own.is_none();
+    let clicked =
+        widgets::choice(ui, out.feedback, following, USE_DEFAULT, PROJECT_GROUP).clicked();
+    if clicked && !following {
+        out.outbox.push(Command::SetProjectAutonomy(None));
+    }
+    for (level, _) in AUTONOMY {
+        let selected = own == Some(level);
+        let name = level_name(level);
+        let clicked = widgets::choice(ui, out.feedback, selected, name, PROJECT_GROUP).clicked();
+        if clicked && !selected {
+            out.outbox.push(Command::SetProjectAutonomy(Some(level)));
+        }
+    }
 }
 
 /// Where a key was found, in words.
@@ -183,7 +268,14 @@ fn credentials(
     }
 }
 
-/// The Project Agent's model.
+/// Whether `model` lets its provider train on what is sent to it, which
+/// takes the user's explicit consent.
+pub(crate) fn shares_data(model: &str) -> bool {
+    model.ends_with(CONTRIBUTOR_SUFFIX)
+}
+
+/// The Project Agent's model. Saving one that lets its provider train on
+/// the user's data is a one-way door, confirmed first.
 fn model(ui: &mut Ui, report: &SetupReport, ui_state: &mut UiState, out: &mut Out<'_>) {
     section(ui, "Model");
     // The field shows the reported model until the user edits it, and the
@@ -194,34 +286,62 @@ fn model(ui: &mut Ui, report: &SetupReport, ui_state: &mut UiState, out: &mut Ou
         .unwrap_or_else(|| report.model.clone());
     widgets::text_input(ui, &mut draft, "Model", "Model name");
     let name = draft.trim().to_string();
-    let changed = !name.is_empty() && name != report.model;
-    let save = ui
-        .add_enabled_ui(changed, |ui| {
-            widgets::button(ui, out.feedback, "Save model")
-        })
-        .inner
-        .clicked();
-    if save {
-        out.outbox.push(Command::SetModel {
-            model: name,
-            allow_data_sharing: false,
-        });
+    if ui_state.confirm == Some(Confirm::ShareData(name.clone())) {
+        confirm_sharing(ui, &name, ui_state, out);
+    } else {
+        let changed = !name.is_empty() && name != report.model;
+        let save = ui
+            .add_enabled_ui(changed, |ui| {
+                widgets::button(ui, out.feedback, "Save model")
+            })
+            .inner
+            .clicked();
+        if save && shares_data(&name) {
+            ui_state.confirm = Some(Confirm::ShareData(name));
+        } else if save {
+            out.outbox.push(Command::SetModel {
+                model: name,
+                allow_data_sharing: false,
+            });
+        }
     }
     if draft != report.model {
         ui_state.model_draft = Some(draft);
     }
 }
 
-/// Leviath's state, in words, with its tone: ready or not, and what to do.
-pub(crate) fn backend_text(backend: &BackendStatus) -> (String, Option<String>, bool) {
+/// The confirmation, a one-way door, before the Project Agent uses `name`, a
+/// model that trains on what the user sends.
+fn confirm_sharing(ui: &mut Ui, name: &str, ui_state: &mut UiState, out: &mut Out<'_>) {
+    ui.horizontal_wrapped(|ui| {
+        door_badge(ui, Door::OneWay);
+        ui.label(RichText::new(DATA_SHARING_NOTE).small());
+    });
+    ui.horizontal(|ui| {
+        if widgets::primary_button(ui, out.feedback, SHARE_DATA, Cue::Confirm).clicked() {
+            out.outbox.push(Command::SetModel {
+                model: name.to_string(),
+                allow_data_sharing: true,
+            });
+            ui_state.confirm = None;
+        }
+        if widgets::button(ui, out.feedback, "Cancel").clicked() {
+            ui_state.confirm = None;
+        }
+    });
+}
+
+/// Leviath's state, in words, with its tone and what to do: ready, still
+/// being checked, or what is wrong.
+pub(crate) fn backend_text(backend: &BackendStatus) -> (String, Option<String>, Tone) {
     match backend {
-        BackendStatus::Unknown => ("Not checked yet".to_string(), None, false),
-        BackendStatus::Ready { version } => (format!("Ready ({version})"), None, true),
+        BackendStatus::Unknown => (CHECKING_LEVIATH.to_string(), None, Tone::Neutral),
+        BackendStatus::Ready { version } => (format!("Ready ({version})"), None, Tone::Good),
         BackendStatus::NotInstalled { hint } => {
-            ("Not installed".to_string(), Some(hint.clone()), false)
+            ("Not installed".to_string(), Some(hint.clone()), Tone::Warn)
         }
         BackendStatus::NeedsAttention { problem, remedy } => {
-            (problem.clone(), Some(remedy.clone()), false)
+            (problem.clone(), Some(remedy.clone()), Tone::Warn)
         }
     }
 }
@@ -229,10 +349,8 @@ pub(crate) fn backend_text(backend: &BackendStatus) -> (String, Option<String>, 
 /// Leviath, which runs specialist tasks.
 fn leviath(ui: &mut Ui, backend: &BackendStatus, out: &mut Out<'_>) {
     section(ui, "Leviath");
-    let (status, remedy, ready) = backend_text(backend);
-    let palette = theme::palette(ui.visuals());
-    let color = if ready { palette.good } else { palette.warn };
-    ui.label(RichText::new(status).color(color));
+    let (status, remedy, tone) = backend_text(backend);
+    ui.label(RichText::new(status).color(tone_color(ui, tone)));
     if let Some(remedy) = remedy {
         ui.label(remedy);
     }
@@ -242,15 +360,22 @@ fn leviath(ui: &mut Ui, backend: &BackendStatus, out: &mut Out<'_>) {
 }
 
 /// Git, which task branches need, with a confirmed "Initialize git".
-fn git(ui: &mut Ui, repo: bool, initializing: bool, ui_state: &mut UiState, out: &mut Out<'_>) {
+fn git(
+    ui: &mut Ui,
+    report: &SetupReport,
+    initializing: bool,
+    ui_state: &mut UiState,
+    out: &mut Out<'_>,
+) {
     section(ui, "Git");
-    if repo {
+    if report.git_repo {
         ui.label("This folder is a git repository.");
         return;
     }
-    let note = "Not a git repository. Specialists make their changes on task branches you \
-        review, so they need one.";
-    ui.label(note);
+    ui.label(NOT_A_REPO);
+    if let Some(note) = &report.git_note {
+        ui.label(note);
+    }
     if initializing {
         ui.label(RichText::new("Initializing git...").weak());
         return;

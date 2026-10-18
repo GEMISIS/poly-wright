@@ -249,7 +249,11 @@ fn every_command() -> Vec<Command> {
             share_with_leviath: true,
         },
         Command::SetAutonomy(AutonomyLevel::GuideMe),
-        Command::SetModel("m".to_string()),
+        Command::SetModel {
+            model: "m".to_string(),
+            allow_data_sharing: false,
+        },
+        Command::SetProjectAutonomy(None),
         Command::OpenConversation,
         Command::NewConversation,
         Command::StartCreator,
@@ -363,6 +367,90 @@ fn a_stopped_worker_undoes_every_pending_state_and_says_so() {
     assert!(model.tasks.acting.is_empty() && model.tasks.diffs.is_empty());
     assert!(!model.ledger.loading && !model.workspace.loading);
     assert!(model.workspace.pending.is_empty());
+}
+
+#[test]
+fn refusals_settle_every_pending_state_with_an_error_each() {
+    let mut model = Model::default();
+    apply_all(
+        &mut model,
+        vec![
+            started(7, ActivityKind::Agent),
+            Event::ConversationOpened {
+                conversation: conv(),
+                messages: Vec::new(),
+                creator: false,
+            },
+        ],
+    );
+    for command in every_command() {
+        model.sent(&command);
+    }
+    let t1 = TaskId("t1".to_string());
+    let refusals = vec![
+        Subject::Task(t1.clone()),
+        Subject::Task(TaskId("t2".to_string())),
+        Subject::Question(QuestionId("q1".to_string())),
+        Subject::Decision(DecisionId("d1".to_string())),
+        Subject::View("a".to_string()),
+        Subject::View("r".to_string()),
+        Subject::Activity(ActivityId(7)),
+        Subject::Settings,
+        Subject::Conversation(conv()),
+        Subject::Conversation(conv()),
+    ];
+    let count = refusals.len();
+    let events = refusals
+        .into_iter()
+        .map(|subject| Event::Refused {
+            subject,
+            message: "No.".to_string(),
+        })
+        .collect();
+    assert_eq!(apply_all(&mut model, events), vec![Cue::Error; count]);
+
+    assert!(!model.activities.items()[0].cancel_requested);
+    let setup = &model.setup;
+    assert!(!setup.loading && !setup.saving && !setup.saving_key);
+    assert!(!setup.initializing_state && !setup.initializing_git);
+    assert!(setup.state_refused);
+    let conversation = &model.conversation;
+    assert!(!conversation.opening && !conversation.stopping);
+    assert!(conversation.answering.is_empty() && conversation.changing.is_empty());
+    assert!(conversation.outgoing.is_empty());
+    assert_eq!(
+        conversation.returned,
+        ["hi"],
+        "the second refusal returns it"
+    );
+    let tasks = &model.tasks;
+    assert!(tasks.answering.is_empty() && tasks.cancelling.is_empty());
+    assert!(tasks.acting.is_empty());
+    assert_eq!(
+        tasks.diffs.get(&t1),
+        Some(&DiffState::Failed("No.".to_string()))
+    );
+    assert!(model.workspace.pending.is_empty() && model.workspace.sent_actions.is_empty());
+
+    // Trying again drops each refusal.
+    for command in every_command() {
+        model.sent(&command);
+    }
+    assert_eq!(model.setup.refusal, None);
+    assert_eq!(model.conversation.refusal, None);
+    assert!(model.conversation.answer_refusals.is_empty());
+    assert!(model.conversation.change_refusals.is_empty());
+    assert!(model.tasks.refusals.is_empty());
+    assert!(model.workspace.refusals.is_empty());
+    assert_eq!(model.activities.items()[0].cancel_refusal, None);
+}
+
+#[test]
+fn project_state_ready_asks_for_a_fresh_summary() {
+    let mut model = Model::default();
+    apply_all(&mut model, vec![Event::ProjectStateReady]);
+    assert_eq!(model.take_follow_ups(), [Command::LoadSummary]);
+    assert!(model.take_follow_ups().is_empty());
 }
 
 #[test]

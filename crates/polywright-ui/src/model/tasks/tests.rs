@@ -119,6 +119,115 @@ fn diffs_load_or_fail_with_an_error_cue() {
 }
 
 #[test]
+fn a_refusal_settles_everything_the_task_waited_on() {
+    let mut tasks = Tasks::default();
+    tasks.answering.insert(id("t"));
+    tasks.cancelling.insert(id("t"));
+    tasks.acting.insert(id("t"), TaskAction::Apply);
+    tasks.diffs.insert(id("t"), DiffState::Loading);
+    tasks.refused(id("t"), "No.".to_string());
+    assert!(tasks.answering.is_empty() && tasks.cancelling.is_empty());
+    assert!(tasks.acting.is_empty());
+    assert_eq!(
+        tasks.diffs.get(&id("t")),
+        Some(&DiffState::Failed("No.".to_string()))
+    );
+    assert_eq!(
+        tasks.refusals.get(&id("t")).map(String::as_str),
+        Some("No.")
+    );
+    assert_eq!(tasks.action_refusal(&id("t")), None, "the diff says it");
+
+    tasks
+        .diffs
+        .insert(id("loaded"), DiffState::Loaded(Vec::new()));
+    tasks.refused(id("loaded"), "Not now.".to_string());
+    assert_eq!(
+        tasks.diffs.get(&id("loaded")),
+        Some(&DiffState::Loaded(Vec::new())),
+        "a diff already read stays"
+    );
+    assert_eq!(tasks.action_refusal(&id("loaded")), Some("Not now."));
+
+    tasks
+        .diffs
+        .insert(id("failed"), DiffState::Failed("gone".to_string()));
+    tasks.refused(id("failed"), "Other.".to_string());
+    assert_eq!(tasks.action_refusal(&id("failed")), Some("Other."));
+    assert_eq!(tasks.action_refusal(&id("none")), None);
+}
+
+/// What `ask` reads out of `prompt`.
+fn asked(text: &str, options: &[&str], approve: Option<&str>) -> Ask {
+    Ask {
+        text: text.to_string(),
+        options: options.iter().map(|option| option.to_string()).collect(),
+        approve: approve.map(str::to_string),
+    }
+}
+
+#[test]
+fn a_plain_request_is_shown_as_it_is() {
+    assert_eq!(
+        ask("May I run npm test?\nshell: npm test"),
+        asked("May I run npm test?\nshell: npm test", &[], None)
+    );
+}
+
+#[test]
+fn options_are_read_inline_or_as_a_list() {
+    assert_eq!(
+        ask("Which one?\nOptions: a,  b , ,c\nThen go."),
+        asked("Which one?\nThen go.", &["a", "b", "c"], Some("a"))
+    );
+    assert_eq!(
+        ask("Which one?\nOptions:\n- a\n* b\n\n- not an option"),
+        asked("Which one?\n\n- not an option", &["a", "b"], Some("a"))
+    );
+}
+
+#[test]
+fn the_approve_line_names_its_choice_in_quotes() {
+    assert_eq!(
+        ask("Pick.\nOptions: a, b\nApprove chooses \"b\"."),
+        asked("Pick.\nApprove chooses \"b\".", &["a", "b"], Some("b"))
+    );
+    assert_eq!(
+        ask("Say it.\nApprove sends \"yes\" unless you write a note."),
+        asked(
+            "Say it.\nApprove sends \"yes\" unless you write a note.",
+            &[],
+            Some("yes")
+        )
+    );
+    // Only the first Approve line counts.
+    assert_eq!(
+        ask("Approve picks \"a\".\nApprove picks \"b\".")
+            .approve
+            .as_deref(),
+        Some("a")
+    );
+}
+
+#[test]
+fn an_approve_line_without_a_whole_quote_names_nothing() {
+    for line in [
+        "Approve sends your note.",
+        "Approve sends \"half",
+        "Approve sends \"\" quietly",
+    ] {
+        assert_eq!(ask(line).approve, None, "{line}");
+    }
+    assert_eq!(
+        ask("Approve sends your note.\nOptions: x")
+            .approve
+            .as_deref(),
+        Some("x"),
+        "the first option otherwise"
+    );
+}
+
+#[test]
 fn a_stopped_worker_drops_only_what_was_waiting() {
     let mut tasks = Tasks {
         loading: true,

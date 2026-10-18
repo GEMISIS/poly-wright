@@ -9,7 +9,7 @@ use polywright_testkit::tracing_guard;
 
 use super::Rig;
 use crate::tests::fixtures::{finished_task, task, task_at};
-use crate::views::changes::{NO_TASKS, changed_file, ordered};
+use crate::views::changes::{NO_TASKS, NOT_APPLICABLE, can_apply, changed_file, ordered};
 
 fn id(name: &str) -> TaskId {
     TaskId(name.to_string())
@@ -88,6 +88,7 @@ fn selecting_a_task_loads_and_colors_its_diff() {
         }],
         artifacts: Vec::new(),
         cost_micros: None,
+        notes: Vec::new(),
     });
     let mut rig = changes_with(vec![record]);
     rig.click("Add a footer");
@@ -199,6 +200,26 @@ fn a_refused_apply_is_explained_by_a_notice_and_can_be_tried_again() {
     assert!(rig.has_label("Apply..."));
     rig.click("Dismiss");
     assert!(!rig.has_label("Warning"));
+}
+
+#[test]
+fn changes_with_problems_list_them_and_can_only_be_discarded() {
+    let _trace = tracing_guard();
+    let mut record = finished_task("t1", "Add a footer");
+    if let Some(result) = record.result.as_mut() {
+        result.notes = vec!["Could not commit the task's changes: disk full".to_string()];
+    }
+    let mut rig = changes_with(vec![record]);
+    rig.click("Add a footer");
+    assert!(rig.has_label("Could not commit the task's changes: disk full"));
+    assert!(rig.has_label(NOT_APPLICABLE));
+    assert!(!rig.has_label("Apply..."));
+    assert!(rig.has_label("Discard..."));
+
+    let mut no_result = finished_task("t2", "No result");
+    no_result.result = None;
+    assert!(can_apply(&no_result));
+    assert!(can_apply(&finished_task("t3", "Clean")));
 }
 
 #[test]

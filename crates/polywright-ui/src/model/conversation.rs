@@ -46,6 +46,16 @@ pub(crate) struct Conversation {
     pub(crate) answers: BTreeMap<QuestionId, Answer>,
     /// When each finished task's result was posted.
     pub(crate) finished: BTreeMap<TaskId, SystemTime>,
+    /// Why an answer was refused, by question, until the user answers again.
+    pub(crate) answer_refusals: BTreeMap<QuestionId, String>,
+    /// Why a change to an assumption was refused, until the user tries again.
+    pub(crate) change_refusals: BTreeMap<DecisionId, String>,
+    /// Why the last message, stop or conversation command was refused,
+    /// until the user sends another. It outlives the conversation, since a
+    /// refused start is followed by another conversation opening.
+    pub(crate) refusal: Option<String>,
+    /// Messages the worker refused, to go back into the composer.
+    pub(crate) returned: Vec<String>,
 }
 
 impl Conversation {
@@ -54,6 +64,8 @@ impl Conversation {
         *self = Self {
             id: Some(id),
             creator,
+            refusal: self.refusal.take(),
+            returned: std::mem::take(&mut self.returned),
             ..Self::default()
         };
         for message in messages {
@@ -182,6 +194,36 @@ impl Conversation {
                     |option| option.label.clone(),
                 ),
         }
+    }
+
+    /// The answer to `question` was refused: the question is open again,
+    /// with the reason.
+    pub(crate) fn answer_refused(&mut self, question: QuestionId, message: String) {
+        self.answering.remove(&question);
+        self.answer_refusals.insert(question, message);
+    }
+
+    /// The change to the assumption `decision` was refused: it can be
+    /// changed again, and the reason shows.
+    pub(crate) fn change_refused(&mut self, decision: DecisionId, message: String) {
+        self.changing.remove(&decision);
+        self.change_refusals.insert(decision, message);
+    }
+
+    /// A message, stop or conversation command about `conversation` was
+    /// refused. Opening one stops waiting. In the open conversation, a
+    /// pending Stop is what was refused if there is one; otherwise the
+    /// messages not yet shown were, and they go back to the composer.
+    pub(crate) fn refused(&mut self, conversation: &ConversationId, message: String) {
+        self.opening = false;
+        if self.is_current(conversation) {
+            if self.stopping {
+                self.stopping = false;
+            } else {
+                self.returned.append(&mut self.outgoing);
+            }
+        }
+        self.refusal = Some(message);
     }
 
     /// Forget everything waiting on the worker, which has stopped.

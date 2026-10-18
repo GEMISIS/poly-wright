@@ -8,6 +8,7 @@ mod changes;
 mod conversation;
 mod decisions;
 mod generated;
+mod refusals;
 mod settings;
 mod tasks;
 
@@ -1020,7 +1021,6 @@ fn settings_load_from_storage_and_save_back() {
     crate::settings::Settings {
         sound_enabled: false,
         volume: 0.25,
-        autonomy: None,
     }
     .save(&mut storage);
     let mut rig = Setup {

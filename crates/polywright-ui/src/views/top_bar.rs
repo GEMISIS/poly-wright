@@ -6,7 +6,7 @@ use eframe::egui::{
 };
 use polywright_core::{ActivityKind, Command, Project};
 
-use super::common::tone_color;
+use super::common::{self, tone_color};
 use crate::APP_NAME;
 use crate::activity::{self, Activities, Tone, Tracked};
 use crate::settings::Settings;
@@ -244,6 +244,9 @@ fn activity_row(
     ui.label(kind);
     if let Some(detail) = &item.detail {
         ui.label(detail);
+    }
+    if let Some(refusal) = &item.cancel_refusal {
+        common::refusal(ui, refusal);
     }
     let color = tone_color(ui, item.tone());
     ui.label(RichText::new(item.state_text()).color(color));

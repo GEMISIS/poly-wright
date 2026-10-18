@@ -196,6 +196,20 @@ fn updates_record_what_a_running_activity_is_doing() {
 }
 
 #[test]
+fn a_refused_cancel_runs_again_with_its_reason_until_asked_again() {
+    let mut activities = with_scan_and_agent();
+    assert!(activities.request_cancel(AGENT));
+    activities.cancel_refused(AGENT, "Too late.".to_string());
+    activities.cancel_refused(ActivityId(99), "ignored".to_string());
+    let agent = &activities.items()[1];
+    assert!(!agent.cancel_requested && agent.can_cancel());
+    assert_eq!(agent.cancel_refusal.as_deref(), Some("Too late."));
+    assert_eq!(agent.state_text(), "Running");
+    assert!(activities.request_cancel(AGENT));
+    assert_eq!(activities.items()[1].cancel_refusal, None);
+}
+
+#[test]
 fn only_running_agents_count_as_agents_running() {
     let mut activities = with_scan_and_agent();
     assert_eq!(activities.agents_running(), 1);

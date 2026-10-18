@@ -73,6 +73,8 @@ pub(crate) enum Confirm {
     Discard(TaskId),
     /// Make the project a git repository.
     InitGit,
+    /// Use this model, which trains on what the user sends it.
+    ShareData(String),
 }
 
 /// An edit a control in a generated view made, applied after the frame is

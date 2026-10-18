@@ -1,10 +1,12 @@
 //! The consent and setup banners at the top of the conversation.
 
+use polywright_core::setup::{BackendStatus, SetupReport};
 use polywright_core::{Command, Event};
 use polywright_testkit::tracing_guard;
 
 use super::{Rig, startup_commands, summary};
-use crate::tests::fixtures::missing_report;
+use crate::model::setup::CHECKING_LEVIATH;
+use crate::tests::fixtures::{missing_report, ready_report};
 use crate::views::ViewId;
 use crate::views::banners::{CONSENT_NOTE, CONSENT_TEXT};
 
@@ -52,6 +54,39 @@ fn consent_keeps_state_here_and_the_banner_goes() {
     rig.emit(Event::ProjectStateReady);
     rig.harness.run();
     assert!(!rig.has_label(CONSENT_TEXT));
+    assert_eq!(
+        rig.commands(),
+        [Command::LoadSummary],
+        "the Overview reads the folder again"
+    );
+    rig.click("Overview");
+    assert!(rig.has_label("Reading the project folder..."));
+    let mut marked = summary(Vec::new(), false);
+    marked.polywright_dir = true;
+    rig.emit(Event::SummaryLoaded(Ok(marked)));
+    rig.harness.run();
+    assert!(rig.has_label("Present"));
+}
+
+#[test]
+fn leviath_being_checked_is_not_a_problem() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new();
+    rig.commands();
+    rig.answer_startup(
+        SetupReport {
+            backend: BackendStatus::Unknown,
+            ..ready_report()
+        },
+        Vec::new(),
+    );
+    rig.harness.run();
+    assert!(rig.has_label(CHECKING_LEVIATH));
+    assert!(!rig.has_label("Setup needed"));
+
+    rig.emit(Event::Setup(ready_report()));
+    rig.harness.run();
+    assert!(!rig.has_label(CHECKING_LEVIATH));
 }
 
 #[test]

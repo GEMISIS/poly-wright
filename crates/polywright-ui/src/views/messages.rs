@@ -130,6 +130,9 @@ pub(crate) fn question(
             );
         });
         markdown(ui, &question.prompt);
+        if let Some(refusal) = card.conversation.answer_refusals.get(&question.id) {
+            common::refusal(ui, refusal);
+        }
         match card.conversation.answer_to(&question.id) {
             Some((_, false)) => {
                 ui.label(RichText::new("Answered").small().weak());
@@ -233,6 +236,9 @@ pub(crate) fn assumption(
                     ui_state.assumption_edit = Some((decision.clone(), String::new()));
                 }
             });
+            if let Some(refusal) = chip.conversation.change_refusals.get(decision) {
+                common::refusal(ui, refusal);
+            }
             let outcome = match ui_state.assumption_edit.as_mut() {
                 Some((editing, text)) if editing == decision => correction(ui, text, out),
                 _ => None,

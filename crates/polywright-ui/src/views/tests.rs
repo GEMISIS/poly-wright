@@ -251,3 +251,19 @@ fn entry_counts_read_naturally() {
     assert_eq!(entry_count(1), "1 entry");
     assert_eq!(entry_count(3), "3 entries");
 }
+
+#[test]
+fn refused_messages_go_back_into_the_composer_in_order() {
+    let mut conversation = crate::model::conversation::Conversation::default();
+    let mut ui_state = UiState {
+        composer: "  ".to_string(),
+        ..UiState::default()
+    };
+    conversation::return_refused(&mut conversation, &mut ui_state);
+    assert_eq!(ui_state.composer, "  ", "nothing to return");
+
+    conversation.returned = vec!["one".to_string(), "two".to_string()];
+    conversation::return_refused(&mut conversation, &mut ui_state);
+    assert_eq!(ui_state.composer, "one\n\ntwo", "blank drafts give way");
+    assert!(conversation.returned.is_empty());
+}

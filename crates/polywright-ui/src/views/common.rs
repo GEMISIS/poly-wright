@@ -32,6 +32,13 @@ pub(crate) fn badge(ui: &mut Ui, text: &str, color: Color32) {
         });
 }
 
+/// Why a command was refused, said where it was given, in the color of
+/// failure.
+pub(crate) fn refusal(ui: &mut Ui, text: &str) {
+    let bad = theme::palette(ui.visuals()).bad;
+    ui.label(RichText::new(text).color(bad));
+}
+
 /// The badge for how reversible a decision is.
 pub(crate) fn door_badge(ui: &mut Ui, door: Door) {
     let palette = theme::palette(ui.visuals());
@@ -60,7 +67,10 @@ pub(crate) fn status_text(status: &TaskStatus) -> String {
         TaskStatus::Starting => "Starting".to_string(),
         TaskStatus::Running { stage: Some(stage) } => format!("Running: {stage}"),
         TaskStatus::Running { stage: None } => "Running".to_string(),
-        TaskStatus::NeedsAttention { reason } => format!("Needs your input: {reason}"),
+        TaskStatus::NeedsAttention { reason } => {
+            let first = reason.lines().next().unwrap_or_default();
+            format!("Needs your input: {first}")
+        }
         TaskStatus::Succeeded => "Succeeded".to_string(),
         TaskStatus::Failed { message } => format!("Failed: {message}"),
         TaskStatus::Cancelled => "Cancelled".to_string(),

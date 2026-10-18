@@ -25,6 +25,8 @@ pub(crate) struct Tracked {
     pub(crate) started_at: f64,
     /// Whether the user asked to cancel it and the worker has not answered yet.
     pub(crate) cancel_requested: bool,
+    /// Why the worker refused to cancel it, until the user asks again.
+    pub(crate) cancel_refusal: Option<String>,
     /// What it is doing now, as the worker last reported, such as the stage
     /// a specialist is in.
     pub(crate) detail: Option<String>,
@@ -189,6 +191,7 @@ impl Activities {
             cancellable,
             started_at: now,
             cancel_requested: false,
+            cancel_refusal: None,
             detail: None,
             finished: None,
         });
@@ -229,9 +232,19 @@ impl Activities {
         match self.items.iter_mut().find(|item| item.id == id) {
             Some(item) if item.can_cancel() => {
                 item.cancel_requested = true;
+                item.cancel_refusal = None;
                 true
             }
             _ => false,
+        }
+    }
+
+    /// The worker refused to cancel the activity `id`: it shows as running
+    /// again, with the reason. An id the shell does not list is ignored.
+    pub(crate) fn cancel_refused(&mut self, id: ActivityId, message: String) {
+        if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
+            item.cancel_requested = false;
+            item.cancel_refusal = Some(message);
         }
     }
 

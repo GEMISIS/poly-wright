@@ -1,6 +1,8 @@
 //! The user's shell settings, persisted through eframe's storage.
+//!
+//! Only what the shell itself owns lives here. Settings the worker keeps,
+//! such as the autonomy level, are shown from its setup report.
 
-use polywright_core::decision::AutonomyLevel;
 use serde::{Deserialize, Serialize};
 
 /// The storage key every setting is saved under, as one value.
@@ -17,10 +19,6 @@ pub(crate) struct Settings {
     pub(crate) sound_enabled: bool,
     /// How loud cues play, from 0 (silent) to 1 (full).
     pub(crate) volume: f32,
-    /// The default autonomy level the user last chose here. The worker keeps
-    /// the real setting but does not report it back, so the Settings view
-    /// remembers the choice to show it; `None` until the user picks one.
-    pub(crate) autonomy: Option<AutonomyLevel>,
 }
 
 impl Default for Settings {
@@ -28,7 +26,6 @@ impl Default for Settings {
         Self {
             sound_enabled: true,
             volume: DEFAULT_VOLUME,
-            autonomy: None,
         }
     }
 }

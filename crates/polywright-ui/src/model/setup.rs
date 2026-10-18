@@ -19,6 +19,12 @@ pub(crate) struct SetupState {
     pub(crate) initializing_state: bool,
     /// Whether the project is being made a git repository.
     pub(crate) initializing_git: bool,
+    /// Why the last settings or setup command was refused, until the user
+    /// sends another.
+    pub(crate) refusal: Option<String>,
+    /// Whether that refusal ended a pending `.polywright/` set-up, so the
+    /// consent banner shows it as well as Settings.
+    pub(crate) state_refused: bool,
 }
 
 /// One thing setup is missing, as the setup banner lists it.
@@ -31,12 +37,33 @@ pub(crate) struct Missing {
 }
 
 impl SetupState {
-    /// A report arrived: everything waiting on one is settled.
+    /// A report arrived: everything waiting on one is settled. A refusal
+    /// stays on show, since the worker sends a fresh report after one.
     pub(crate) fn loaded(&mut self, report: SetupReport) {
         *self = Self {
             report: Some(report),
+            refusal: self.refusal.take(),
+            state_refused: self.state_refused,
             ..Self::default()
         };
+    }
+
+    /// A settings or setup command was refused: nothing waits on it any
+    /// more, and the reason shows until the user tries again.
+    pub(crate) fn refused(&mut self, message: String) {
+        self.state_refused = self.initializing_state;
+        self.loading = false;
+        self.saving = false;
+        self.saving_key = false;
+        self.initializing_state = false;
+        self.initializing_git = false;
+        self.refusal = Some(message);
+    }
+
+    /// The user sent another settings command: the last refusal is old news.
+    pub(crate) fn clear_refusal(&mut self) {
+        self.refusal = None;
+        self.state_refused = false;
     }
 
     /// `.polywright/` now exists.
@@ -80,10 +107,31 @@ pub(crate) fn missing(report: &SetupReport) -> Vec<Missing> {
     if !report.git_repo {
         missing.push(Missing {
             what: "Not a git repository",
-            detail: "Specialists work on task branches, so the folder needs git.".to_string(),
+            detail: git_detail(report),
         });
     }
     missing
+}
+
+/// Why the folder needs git, in a sentence: the worker's note when it has
+/// one, such as the folder being inside another repository.
+pub(crate) fn git_detail(report: &SetupReport) -> String {
+    match &report.git_note {
+        Some(note) => note.clone(),
+        None => GIT_NEEDED.to_string(),
+    }
+}
+
+/// Why a folder that is not a repository needs one.
+pub(crate) const GIT_NEEDED: &str = "Specialists work on task branches, so the folder needs git.";
+
+/// What setup says while Leviath has not been checked yet.
+pub(crate) const CHECKING_LEVIATH: &str = "Checking Leviath...";
+
+/// Whether the report still waits for Leviath to be checked: the worker
+/// reports the cheap checks at once and Leviath's state after it.
+pub(crate) fn checking_backend(report: &SetupReport) -> bool {
+    report.backend == BackendStatus::Unknown
 }
 
 #[cfg(test)]

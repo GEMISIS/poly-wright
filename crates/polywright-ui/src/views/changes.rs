@@ -112,6 +112,13 @@ fn detail(
         for file in &result.changed_files {
             ui.label(RichText::new(changed_file(file)).monospace().small());
         }
+        let warn = theme::palette(ui.visuals()).warn;
+        for note in &result.notes {
+            ui.label(RichText::new(note).color(warn));
+        }
+    }
+    if let Some(refusal) = tasks.action_refusal(&record.id) {
+        common::refusal(ui, refusal);
     }
     actions(ui, record, tasks, ui_state, out);
     ui.add_space(6.0);
@@ -129,8 +136,23 @@ pub(crate) fn changed_file(file: &ChangedFile) -> String {
     format!("{letter} {}", file.path)
 }
 
+/// What the Changes view says instead of offering Apply for a task whose
+/// result has notes: its changes were not committed whole.
+pub(crate) const NOT_APPLICABLE: &str =
+    "These changes cannot be applied because of the problems above. You can discard them.";
+
+/// Whether a task's changes can be applied: not when collecting its result
+/// ran into problems, which its notes list.
+pub(crate) fn can_apply(record: &TaskRecord) -> bool {
+    record
+        .result
+        .as_ref()
+        .is_none_or(|result| result.notes.is_empty())
+}
+
 /// Apply and Discard, each confirmed before it is sent, for a finished task
-/// whose changes wait for a decision.
+/// whose changes wait for a decision. Apply is not offered for changes
+/// with problems.
 fn actions(
     ui: &mut Ui,
     record: &TaskRecord,
@@ -166,7 +188,9 @@ fn actions(
             }
         }
         None => {
-            if widgets::button(ui, out.feedback, "Apply...").clicked() {
+            if !can_apply(record) {
+                ui.label(RichText::new(NOT_APPLICABLE).small().weak());
+            } else if widgets::button(ui, out.feedback, "Apply...").clicked() {
                 ui_state.confirm = Some(Confirm::Apply(id.clone()));
             }
             if widgets::button(ui, out.feedback, "Discard...").clicked() {

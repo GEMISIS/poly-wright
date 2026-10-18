@@ -9,9 +9,9 @@ use polywright_core::{Command, ConversationId};
 
 use super::messages::{self, AssumptionChip, QuestionCard, Side};
 use super::task_card::{self, TaskCard};
-use super::{Out, UiState, banners};
+use super::{Out, UiState, banners, common};
 use crate::model::Model;
-use crate::model::conversation::Turn;
+use crate::model::conversation::{Conversation, Turn};
 use crate::widgets;
 
 /// How many messages the list shows at first, and how many more each
@@ -238,6 +238,9 @@ fn pending_bubble(ui: &mut Ui, text: &str, state: &str) {
 /// The message field, Send, and Stop while a turn runs. It is never
 /// disabled: what is written while the Project Agent works is queued.
 fn composer(ui: &mut Ui, model: &Model, ui_state: &mut UiState, out: &mut Out<'_>) {
+    if let Some(refusal) = &model.conversation.refusal {
+        common::refusal(ui, refusal);
+    }
     let (_, entered) =
         widgets::submit_area(ui, &mut ui_state.composer, "Message", COMPOSER_HINT, 3);
     let mut send = entered;
@@ -274,6 +277,19 @@ fn submit(model: &Model, ui_state: &mut UiState, out: &mut Out<'_>) {
         }),
         None => ui_state.unsent.push(text),
     }
+}
+
+/// Put the messages the worker refused back into the composer, ahead of
+/// anything written since, so they can be sent again.
+pub(crate) fn return_refused(conversation: &mut Conversation, ui_state: &mut UiState) {
+    let mut texts = std::mem::take(&mut conversation.returned);
+    if texts.is_empty() {
+        return;
+    }
+    if !ui_state.composer.trim().is_empty() {
+        texts.push(std::mem::take(&mut ui_state.composer));
+    }
+    ui_state.composer = texts.join("\n\n");
 }
 
 /// The messages written before a conversation opened, as commands for the

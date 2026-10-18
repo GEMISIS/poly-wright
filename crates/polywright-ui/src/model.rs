@@ -11,7 +11,8 @@ pub(crate) mod setup;
 pub(crate) mod tasks;
 pub(crate) mod workspace;
 
-use polywright_core::{Command, Event, ProjectSummary};
+use polywright_audio::Cue;
+use polywright_core::{Command, Event, ProjectSummary, Subject};
 
 use crate::activity::Activities;
 use crate::widgets::Feedback;
@@ -53,6 +54,9 @@ pub(crate) struct Model {
     pub(crate) notices: Notices,
     /// Whether a command could not be sent because the worker has stopped.
     pub(crate) worker_stopped: bool,
+    /// Commands an event calls for, such as a fresh summary once
+    /// `.polywright/` exists, which the shell sends with the frame's own.
+    follow_ups: Vec<Command>,
 }
 
 /// What the shell says when the worker has gone away.
@@ -71,6 +75,7 @@ impl Default for Model {
             workspace: Workspace::default(),
             notices: Notices::default(),
             worker_stopped: false,
+            follow_ups: Vec::new(),
         }
     }
 }
@@ -80,8 +85,7 @@ impl Model {
     /// it deserves.
     pub(crate) fn apply(&mut self, event: Event, now: f64, feedback: &mut Feedback) {
         match event {
-            // Placeholder until the UI fix pass clears pending state per subject.
-            Event::Refused { .. } => {}
+            Event::Refused { subject, message } => self.refused(subject, message, feedback),
             Event::ActivityStarted {
                 id,
                 label,
@@ -97,7 +101,11 @@ impl Model {
             Event::SummaryLoaded(Ok(summary)) => self.summary = SummaryState::Loaded(summary),
             Event::SummaryLoaded(Err(message)) => self.summary = SummaryState::Failed(message),
             Event::Setup(report) => self.setup.loaded(report),
-            Event::ProjectStateReady => self.setup.state_ready(),
+            Event::ProjectStateReady => {
+                self.setup.state_ready();
+                // The Overview says whether .polywright/ exists.
+                self.follow_ups.push(Command::LoadSummary);
+            }
             Event::ConversationOpened {
                 conversation,
                 messages,
@@ -149,8 +157,81 @@ impl Model {
         }
     }
 
-    /// Show the pending state of `command` at once, before the worker answers.
+    /// A command was refused: clear exactly the pending state shown for
+    /// what it was about, keep the reason to show in its place, and sound
+    /// an error.
+    fn refused(&mut self, subject: Subject, message: String, feedback: &mut Feedback) {
+        feedback.push(Cue::Error);
+        match subject {
+            Subject::Task(task) => self.tasks.refused(task, message),
+            Subject::Question(question) => self.conversation.answer_refused(question, message),
+            Subject::Decision(decision) => self.conversation.change_refused(decision, message),
+            Subject::View(view) => self.workspace.refused(view, message),
+            Subject::Activity(id) => self.activities.cancel_refused(id, message),
+            Subject::Settings => self.setup.refused(message),
+            Subject::Conversation(conversation) => {
+                self.conversation.refused(&conversation, message);
+            }
+        }
+    }
+
+    /// The commands events have called for since the last call.
+    pub(crate) fn take_follow_ups(&mut self) -> Vec<Command> {
+        std::mem::take(&mut self.follow_ups)
+    }
+
+    /// Show the pending state of `command` at once, before the worker
+    /// answers, and drop any refusal it tries again after.
     pub(crate) fn sent(&mut self, command: &Command) {
+        self.retrying(command);
+        self.pending(command);
+    }
+
+    /// Drop the refusal about what `command` is about: the user is trying
+    /// again.
+    fn retrying(&mut self, command: &Command) {
+        match command {
+            Command::SetCredentialSource(_)
+            | Command::SetAutonomy(_)
+            | Command::SetProjectAutonomy(_)
+            | Command::SetModel { .. }
+            | Command::StoreApiKey { .. }
+            | Command::InitProjectState
+            | Command::InitGit => self.setup.clear_refusal(),
+            Command::SendMessage { .. }
+            | Command::StopTurn(_)
+            | Command::NewConversation
+            | Command::StartCreator => self.conversation.refusal = None,
+            Command::AnswerQuestion { question, .. } => {
+                self.conversation.answer_refusals.remove(question);
+            }
+            Command::ChangeAssumption { decision, .. } => {
+                self.conversation.change_refusals.remove(decision);
+            }
+            Command::AnswerTask { task, .. }
+            | Command::CancelTask(task)
+            | Command::LoadDiff(task)
+            | Command::ApplyTask(task)
+            | Command::DiscardTask(task) => {
+                self.tasks.refusals.remove(task);
+            }
+            Command::AcceptView(view)
+            | Command::RemoveView(view)
+            | Command::ViewAction { view, .. } => {
+                self.workspace.refusals.remove(view);
+            }
+            Command::LoadSummary
+            | Command::Cancel(_)
+            | Command::LoadSetup
+            | Command::OpenConversation
+            | Command::LoadTasks
+            | Command::LoadDecisions
+            | Command::LoadWorkspace => {}
+        }
+    }
+
+    /// Show the pending state of `command`.
+    fn pending(&mut self, command: &Command) {
         match command {
             Command::LoadSummary => self.summary = SummaryState::Loading,
             Command::Cancel(id) => {

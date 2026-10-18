@@ -11,6 +11,8 @@ use polywright_testkit::tracing_guard;
 use super::{Rig, startup_commands, summary};
 use crate::tests::fixtures::{message, message_at, ready_report, task, task_at};
 use crate::views::ViewId;
+use crate::views::task_card::OTHER_OPTION_HINT;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 fn id() -> TaskId {
     TaskId("t1".to_string())
@@ -207,4 +209,87 @@ fn a_task_succeeding_chimes_and_failing_sounds_an_error() {
     )));
     rig.harness.run();
     assert_eq!(rig.played(), [Cue::Error]);
+}
+
+/// A rig whose task `t1` waits for an answer to `prompt`.
+fn asking(prompt: &str) -> Rig {
+    let mut rig = rig_with(vec![started()]);
+    rig.emit(Event::TaskUpdated(task(
+        "t1",
+        "Add a footer",
+        TaskStatus::NeedsAttention {
+            reason: prompt.to_string(),
+        },
+    )));
+    rig.emit(Event::TaskNeedsInput {
+        task: id(),
+        interaction: "i3".to_string(),
+        prompt: prompt.to_string(),
+        door: Door::OneWay,
+    });
+    rig.harness.run();
+    rig
+}
+
+#[test]
+fn a_specialist_s_options_are_listed_and_approve_says_what_it_chooses() {
+    let _trace = tracing_guard();
+    let prompt = "Which test runner should I use?\nOptions:\n- vitest\n- jest\nApprove \
+        chooses \"vitest\"; Deny with a note to pick another.";
+    let mut rig = asking(prompt);
+    assert!(rig.has_label("Needs your input: Which test runner should I use?"));
+    assert!(rig.has_label(
+        "Which test runner should I use?\nApprove chooses \"vitest\"; Deny with a note to \
+         pick another."
+    ));
+    assert!(rig.has_label("Options:"));
+    assert!(rig.has_label("- vitest (Approve picks this)"));
+    assert!(rig.has_label("- jest"));
+    rig.click("Approve: vitest");
+    assert_eq!(
+        rig.commands(),
+        [Command::AnswerTask {
+            task: id(),
+            interaction: "i3".to_string(),
+            approve: true,
+            note: None,
+        }]
+    );
+}
+
+#[test]
+fn another_option_is_picked_by_denying_with_its_name() {
+    let _trace = tracing_guard();
+    let mut rig = asking("Which test runner?\nOptions: vitest, jest");
+    assert!(
+        rig.has_label("Approve: vitest"),
+        "the first option by default"
+    );
+    assert!(rig.has_label("- jest"));
+    let hint = rig
+        .harness
+        .get_by_role_and_label(Role::TextInput, "Note (optional)")
+        .accesskit_node()
+        .placeholder()
+        .map(str::to_string);
+    assert_eq!(hint.as_deref(), Some(OTHER_OPTION_HINT));
+    rig.type_into(Role::TextInput, "Note (optional)", "jest");
+    rig.click("Deny");
+    assert_eq!(
+        rig.commands(),
+        [Command::AnswerTask {
+            task: id(),
+            interaction: "i3".to_string(),
+            approve: false,
+            note: Some("jest".to_string()),
+        }]
+    );
+}
+
+#[test]
+fn a_request_that_is_only_options_still_shows_them() {
+    let _trace = tracing_guard();
+    let rig = asking("Options: yes, no");
+    assert!(rig.has_label("- yes (Approve picks this)"));
+    assert!(rig.has_label("Approve: yes"));
 }

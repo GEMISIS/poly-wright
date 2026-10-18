@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use polywright_core::conversation::{Message, MessageContent, Question, QuestionOption, Role};
 use polywright_core::decision::{
-    DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
+    AutonomyLevel, DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
 use polywright_core::settings::CredentialSource;
 use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin, SetupReport};
@@ -85,6 +85,7 @@ pub(crate) fn task_at(id: &str, title: &str, status: TaskStatus, secs: u64) -> T
         constraints: Vec::new(),
         workdir: PathBuf::from("/work/task"),
         branch: Some(format!("polywright/{id}")),
+        base: Some("base0".to_string()),
         created_at: time(secs).into(),
         status,
         run_id: None,
@@ -106,6 +107,7 @@ pub(crate) fn finished_task(id: &str, title: &str) -> TaskRecord {
             changed_files: Vec::new(),
             artifacts: Vec::new(),
             cost_micros: None,
+            notes: Vec::new(),
         }),
         ..task(id, title, TaskStatus::Succeeded)
     }
@@ -144,6 +146,9 @@ pub(crate) fn ready_report() -> SetupReport {
         model: "muse-spark-1.3".to_string(),
         project_state: true,
         git_repo: true,
+        git_note: None,
+        autonomy: AutonomyLevel::Balanced,
+        autonomy_from_project: false,
     }
 }
 
@@ -161,6 +166,9 @@ pub(crate) fn missing_report() -> SetupReport {
         model: "muse-spark-1.3".to_string(),
         project_state: false,
         git_repo: false,
+        git_note: None,
+        autonomy: AutonomyLevel::Balanced,
+        autonomy_from_project: false,
     }
 }
 
