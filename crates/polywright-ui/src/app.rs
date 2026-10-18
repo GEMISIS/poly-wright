@@ -104,12 +104,8 @@ impl PolyWrightApp {
     /// The one-off work of the first frame: report how long start-up took
     /// and ask for the project summary.
     fn first_frame(&mut self) {
-        let elapsed = self.config.launched_at.elapsed();
-        tracing::info!(
-            ms = elapsed.as_secs_f64() * 1000.0,
-            project = %self.config.project.name,
-            "time to first frame"
-        );
+        let ms = self.config.launched_at.elapsed().as_secs_f64() * 1000.0;
+        tracing::info!(ms, project = %self.config.project.name, "time to first frame");
         self.outbox.push(Command::LoadSummary);
     }
 

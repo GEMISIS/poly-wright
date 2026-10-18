@@ -76,7 +76,9 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
     if let Err(e) = install_logging(&spec) {
         let _ = writeln!(err, "warning: logging is disabled: {e:#}");
     }
-    tracing::debug!(filter = %spec.filter, source = spec.source.label(), "logging configured");
+    // Field values are computed first: see CONTRIBUTING's note on tracing fields.
+    let source = spec.source.label();
+    tracing::debug!(filter = %spec.filter, source, "logging configured");
 
     let result = match cli.command {
         Some(CliCommand::Info(args)) => run_info(args, env, out),
@@ -144,7 +146,8 @@ fn run_open(
 ) -> anyhow::Result<()> {
     let dir = project_dir(dir, env)?;
     let project = Project::open(&dir)?;
-    tracing::info!(project = %project.name, root = %project.root.display(), "opening the window");
+    let root = project.root.display();
+    tracing::info!(project = %project.name, %root, "opening the window");
     launch_gui(LaunchConfig {
         project,
         debug_ui: window.debug_ui,

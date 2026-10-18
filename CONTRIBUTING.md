@@ -71,6 +71,7 @@ Traps that have already cost a run:
 - Every closure is its own function and must run in some test: `map_err`, `unwrap_or_else`, and egui's `|ui| { .. }` bodies, popups, tooltips and collapsing sections.
 - Both sides of `&&` and `||`, and every `?` error path, need a test.
 - `tracing` macros evaluate their fields only when a subscriber is installed. In a test that reaches a log line, hold `let _t = polywright_testkit::tracing_guard();`.
+- `tracing` fields must be plain names or field accesses, never computed in the macro. The `log` feature (on for every target, because eframe's calloop turns it on for Linux) adds a second branch to each macro that recomputes `ms = x * 1000.0` or `root = %path.display()`, and no test with a subscriber reaches it. Compute the value first: `let ms = x * 1000.0; tracing::info!(ms, "...");`.
 - `if cfg!(..) { .. } else { .. }` leaves a dead branch. Choose a `const` with `#[cfg]` attributes, or take `std::env::consts::OS` as a parameter.
 - `egui_kittest` panics on a glyph the font lacks (keep UI text ASCII), checks accessibility (label every input), and `run()` must settle (bound the repaints).
 

@@ -52,7 +52,8 @@ impl FrameStats {
         };
         if self.first.is_none() {
             self.first = Some(secs);
-            tracing::info!(ms = secs * 1000.0, "the first frame rendered");
+            let ms = secs * 1000.0;
+            tracing::info!(ms, "the first frame rendered");
             return;
         }
         if self.samples.len() == WINDOW {
@@ -60,10 +61,8 @@ impl FrameStats {
         }
         self.samples.push_back(secs);
         if secs > SLOW_SECS {
-            tracing::warn!(
-                ms = secs * 1000.0,
-                "slow frame: the UI thread was busy for over 50 ms"
-            );
+            let ms = secs * 1000.0;
+            tracing::warn!(ms, "slow frame: the UI thread was busy for over 50 ms");
         }
     }
 
