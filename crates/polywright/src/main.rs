@@ -7,11 +7,10 @@
 use std::process::ExitCode;
 use std::sync::{Arc, OnceLock};
 
-use polywright::audio_out::{self, CUE_SAMPLE_RATE, MixerSlot};
+use polywright::audio_out::{self, PlayerSlot};
 use polywright::{Host, SystemEnv, logging, run_from};
-use polywright_audio::{CueBank, Player};
 use polywright_core::Repaint;
-use polywright_ui::{APP_NAME, CueSink, LaunchConfig, PolyWrightApp, native_options};
+use polywright_ui::{APP_NAME, LaunchConfig, PolyWrightApp, native_options};
 
 fn main() -> ExitCode {
     let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
@@ -25,12 +24,13 @@ fn main() -> ExitCode {
     ExitCode::from(run_from(std::env::args_os().collect(), host))
 }
 
-/// Open the default output on its own thread, so a slow or Bluetooth device
-/// never delays the window, and keep it open; until then cues are dropped.
-fn open_audio(slot: MixerSlot) {
+/// Open the default output and render the cues on their own thread, so a
+/// slow or Bluetooth device and the synthesis never delay the window, and keep
+/// the device open; until the player is published, cues are dropped.
+fn open_audio(players: PlayerSlot) {
     let opener = move || match rodio::DeviceSinkBuilder::open_default_sink() {
         Ok(sink) => {
-            let _ = slot.set(sink.mixer().clone());
+            audio_out::publish_player(&players, sink.mixer().clone());
             loop {
                 std::thread::park(); // `sink` must outlive every cue.
             }
@@ -44,10 +44,9 @@ fn open_audio(slot: MixerSlot) {
 }
 
 fn launch_gui(cfg: LaunchConfig) -> anyhow::Result<()> {
-    let slot: MixerSlot = Arc::new(OnceLock::new());
-    open_audio(Arc::clone(&slot));
-    let player = Player::new(CueBank::new(CUE_SAMPLE_RATE), audio_out::output(slot));
-    let cues: CueSink = Box::new(move |cue, volume| player.play(cue, volume));
+    let players: PlayerSlot = Arc::new(OnceLock::new());
+    open_audio(Arc::clone(&players));
+    let cues = audio_out::cue_sink(players);
     let options = native_options(&cfg);
     let app: eframe::AppCreator<'_> = Box::new(move |cc| {
         let ctx = cc.egui_ctx.clone();
