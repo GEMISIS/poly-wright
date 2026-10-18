@@ -29,6 +29,11 @@ pub(crate) fn show(ui: &mut Ui, menus: &[Menu]) -> Option<MenuAction> {
     chosen
 }
 
+/// `shortcut` in words, such as `Ctrl+Shift+N` or `Ctrl+,`.
+fn keys(ui: &Ui, shortcut: &eframe::egui::KeyboardShortcut) -> String {
+    ui.ctx().format_shortcut(shortcut).replace("Comma", ",")
+}
+
 /// A menu's entries, top to bottom.
 fn items(ui: &mut Ui, entries: &[MenuItem], chosen: &mut Option<MenuAction>) {
     for item in entries {
@@ -40,7 +45,7 @@ fn items(ui: &mut Ui, entries: &[MenuItem], chosen: &mut Option<MenuAction>) {
                 enabled,
                 checked,
             } => {
-                let keys = shortcut.map(|shortcut| ui.ctx().format_shortcut(&shortcut));
+                let keys = shortcut.map(|shortcut| keys(ui, &shortcut));
                 let entry = MenuEntry {
                     label,
                     shortcut: keys.as_deref(),

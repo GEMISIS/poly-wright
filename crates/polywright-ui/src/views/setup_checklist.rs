@@ -345,7 +345,7 @@ fn compact(ui: &mut Ui, rows: &[Row], ui_state: &mut UiState, chosen: &mut Optio
         if row.state == RowState::NotReady {
             let action = link(ui, row.item.action());
             act(&action, row.item, ui_state, chosen);
-            ui.add_space(space::S8);
+            ui.add_space(space::S4);
         }
     }
 }
@@ -424,14 +424,10 @@ fn full_row(
             ui.horizontal_top(|ui| {
                 glyph(ui, row.state);
                 ui.add_space(space::S12 - ui.spacing().item_spacing.x);
-                let text_width = (ui.available_width() - 180.0).max(200.0);
-                ui.allocate_ui_with_layout(
-                    vec2(text_width, 0.0),
-                    Layout::top_down(Align::Min),
-                    |ui| row_text(ui, row),
-                );
                 ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                     row_action(ui, row, primary, ui_state, chosen);
+                    ui.add_space(space::S12);
+                    ui.with_layout(Layout::top_down(Align::Min), |ui| row_text(ui, row));
                 });
             });
         });

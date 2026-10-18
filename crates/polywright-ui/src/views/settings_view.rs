@@ -23,7 +23,7 @@ pub(crate) mod project;
 
 use std::path::PathBuf;
 
-use eframe::egui::{self, Align, Layout, Margin, Ui, vec2};
+use eframe::egui::{self, Margin, Ui, vec2};
 use polywright_audio::Cue;
 use polywright_core::launcher::LauncherCommand;
 use polywright_core::manifest::ProjectManifest;
@@ -282,23 +282,27 @@ fn row_boxed(ui: &mut Ui, label: &str, note: Option<&str>, control: Box<dyn FnOn
         .inner_margin(Margin::symmetric(space::S16 as i8, space::S12 as i8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.set_min_height(28.0);
-                let text_width = (ui.available_width() * 0.55).max(160.0);
-                ui.allocate_ui_with_layout(
-                    vec2(text_width, 0.0),
-                    Layout::top_down(Align::Min),
+            // The control takes the room it needs on the right; the words
+            // wrap in what is left.
+            egui::containers::Sides::new()
+                .shrink_left()
+                .wrap()
+                .height(28.0)
+                .spacing(space::S16)
+                .show(
+                    ui,
                     |ui| {
-                        ui.spacing_mut().item_spacing.y = space::S2;
-                        ui.label(Text::Body.color(label, p.text));
-                        if let Some(note) = note {
-                            let text = Text::Caption.color(note, p.text_tertiary);
-                            ui.add(egui::Label::new(text).wrap());
-                        }
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = space::S2;
+                            ui.label(Text::Body.color(label, p.text));
+                            if let Some(note) = note {
+                                let text = Text::Caption.color(note, p.text_tertiary);
+                                ui.add(egui::Label::new(text).wrap());
+                            }
+                        });
                     },
+                    control,
                 );
-                ui.with_layout(Layout::right_to_left(Align::Center), control);
-            });
         });
 }
 

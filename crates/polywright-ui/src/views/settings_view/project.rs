@@ -81,7 +81,7 @@ pub(crate) fn show(ui: &mut Ui, project: &mut ProjectCtx<'_, '_>, now: f64) {
         .map(|report| report.autonomy);
     group(ui, Some("Autonomy"), |ui| {
         let hint = layer_hint(draft.autonomy, default);
-        row(ui, "How much it decides by itself", Some(&hint), |ui| {
+        row(ui, "Level", Some(&hint), |ui| {
             let mut chosen = LEVELS
                 .iter()
                 .position(|level| *level == draft.autonomy)

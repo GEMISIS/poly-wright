@@ -19,7 +19,7 @@ use crate::widgets::{IconButton, NavItem, nav_row};
 pub(crate) const SIZE: egui::Vec2 = vec2(780.0, 560.0);
 
 /// The width of the list of sections.
-pub(crate) const LIST_WIDTH: f32 = 208.0;
+pub(crate) const LIST_WIDTH: f32 = 228.0;
 
 /// What the close button is called.
 pub(crate) const CLOSE: &str = "Close Settings";

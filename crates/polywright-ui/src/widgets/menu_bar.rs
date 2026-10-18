@@ -107,8 +107,9 @@ fn row(ui: &mut Ui, entry: MenuEntry<'_>, opens_submenu: bool) -> Response {
     let shortcut = entry.shortcut.map(|keys| galley(ui, keys, Text::Callout));
     let pad = 8.0;
     let trailing = shortcut.as_ref().map_or(0.0, |g| g.size().x + 24.0) + 16.0;
-    let width = (GUTTER + label.size().x + trailing + pad).max(ui.available_width());
-    let (rect, response) = ui.allocate_exact_size(vec2(width, ROW), Sense::click());
+    let width = GUTTER + label.size().x + trailing + pad;
+    // At least as wide as its words; as wide as the menu in a menu.
+    let (rect, response) = ui.allocate_at_least(vec2(width, ROW), Sense::click());
     let enabled = ui.is_enabled();
     let checked = entry.checked == Some(true);
     response.widget_info(|| match entry.checked {

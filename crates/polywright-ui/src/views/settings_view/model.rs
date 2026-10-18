@@ -190,7 +190,7 @@ fn source(ui: &mut Ui, report: &SetupReport, project: &mut ProjectCtx<'_, '_>, n
         .iter()
         .position(|(source, _)| *source == current)
         .unwrap_or(0);
-    let note = "Shared, specialists use the same key. PolyWright only keeps a separate key.";
+    let note = "Shared lets specialists use it too.";
     let mut changed = false;
     row(ui, "Key source", Some(note), |ui| {
         let labels = SOURCES.map(|(_, label)| label);

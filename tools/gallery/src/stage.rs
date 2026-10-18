@@ -86,6 +86,9 @@ impl Stage {
             .with_theme(theme)
             .with_max_steps(64)
             .with_render_cursor(false)
+            // macOS, where the menus live in the system menu bar; the menu
+            // strip scenes switch to Linux to show it in the window.
+            .with_os(egui::os::OperatingSystem::Mac)
             .wgpu()
             .build_eframe(move |cc| {
                 let services = Services {
