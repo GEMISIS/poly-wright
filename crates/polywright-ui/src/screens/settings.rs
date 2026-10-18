@@ -73,7 +73,7 @@ impl SettingsSection {
     fn icon(self) -> Icon {
         match self {
             Self::General => Icon::Gear,
-            Self::Model => Icon::Sparkle,
+            Self::Model => Icon::Chat,
             Self::Project => Icon::Folder,
             Self::Decisions => Icon::Book,
             Self::Setup => Icon::Check,
