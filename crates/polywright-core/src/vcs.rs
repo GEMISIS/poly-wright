@@ -182,11 +182,22 @@ impl GitVcs {
     /// commit an empty folder; a task commit only runs with staged changes.
     fn commit(&self, dir: &Path, message: &str) -> Result<String, VcsError> {
         let identity = self.identity(dir);
+        // PolyWright's own commits (a task's branch, the initial commit) never
+        // sign or run hooks: a passphrase prompt or a project hook would stall
+        // the task with no one watching. Applying a task, which merges into the
+        // user's branch, still honours their configuration.
         self.run(
             "commit",
             self.git(dir)
                 .args(identity)
-                .args(["commit", "--allow-empty", "-m"])
+                .args([
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "--no-verify",
+                    "--allow-empty",
+                    "-m",
+                ])
                 .arg(message),
         )
     }

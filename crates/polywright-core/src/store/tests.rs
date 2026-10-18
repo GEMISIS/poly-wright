@@ -577,13 +577,23 @@ fn the_workspace_round_trips_through_toml() {
 }
 
 #[test]
-fn a_view_toml_cannot_hold_is_invalid() {
+fn any_json_in_a_view_survives_a_save() {
     let (_temp, store) = initialized();
     let mut workspace = workspace();
-    workspace.views[0].a2ui = serde_json::json!({"data": {"selected": null}});
-    let err = store.save_workspace(&workspace).unwrap_err();
-    assert_eq!(variant(&err), "Invalid");
-    assert!(!store.dir().join("workspace.toml").exists());
+    workspace.views[0].a2ui = serde_json::json!({"data": {"selected": null, "big": u64::MAX}});
+    store.save_workspace(&workspace).unwrap();
+    assert_eq!(store.load_workspace().unwrap(), workspace);
+}
+
+#[test]
+fn a_view_whose_json_text_is_broken_is_invalid() {
+    let (_temp, store) = initialized();
+    std::fs::write(
+        store.dir().join("workspace.toml"),
+        "[[views]]\nid = \"v\"\ntitle = \"V\"\na2ui = \"{not json\"\naccepted = true\n",
+    )
+    .unwrap();
+    assert_eq!(variant(&store.load_workspace().unwrap_err()), "Invalid");
 }
 
 #[test]

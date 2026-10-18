@@ -1,7 +1,7 @@
 //! The generated workspace, `.polywright/workspace.toml`: the views a project
 //! has beyond the built-in ones.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// The views generated for a project.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,10 +23,24 @@ pub struct ViewSpec {
     pub description: String,
     /// The view's UI as an A2UI v0.9 subset document: `{"components": [...],
     /// "data": {...}}`. Validated by polywright-a2ui before it is stored or drawn.
+    /// Stored as JSON text, so any JSON value (including `null`, which TOML
+    /// cannot represent) survives a save.
+    #[serde(serialize_with = "json_text", deserialize_with = "from_json_text")]
     pub a2ui: serde_json::Value,
     /// Whether the user accepted it. Proposed views are shown, marked as
     /// proposals, until accepted or removed.
     pub accepted: bool,
+}
+
+fn json_text<S: Serializer>(value: &serde_json::Value, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&value.to_string())
+}
+
+fn from_json_text<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<serde_json::Value, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    serde_json::from_str(&text).map_err(serde::de::Error::custom)
 }
 
 #[cfg(test)]
@@ -81,7 +95,20 @@ mod tests {
     #[test]
     fn a_view_without_a_description_takes_an_empty_one() {
         let view: ViewSpec =
-            serde_json::from_str(r#"{"id":"v","title":"V","a2ui":{},"accepted":false}"#).unwrap();
+            serde_json::from_str(r#"{"id":"v","title":"V","a2ui":"{}","accepted":false}"#).unwrap();
         assert_eq!(view.description, "");
+        assert_eq!(view.a2ui, serde_json::json!({}));
+    }
+
+    #[test]
+    fn a2ui_must_be_json_text() {
+        let not_text = serde_json::from_str::<ViewSpec>(
+            r#"{"id":"v","title":"V","a2ui":{},"accepted":false}"#,
+        );
+        assert!(not_text.is_err());
+        let not_json = serde_json::from_str::<ViewSpec>(
+            r#"{"id":"v","title":"V","a2ui":"{nope","accepted":false}"#,
+        );
+        assert!(not_json.is_err());
     }
 }

@@ -305,12 +305,13 @@ impl StateStore for FsStateStore {
         }
     }
 
-    /// Fails with [`StoreError::Invalid`] when a view's A2UI document holds a
-    /// value TOML cannot represent, such as `null`.
     fn save_workspace(&self, workspace: &WorkspaceManifest) -> Result<(), StoreError> {
         self.require()?;
         let path = self.file(WORKSPACE_FILE);
-        let text = toml::to_string_pretty(workspace).map_err(|e| invalid(&path, &e))?;
+        // Every field is a string, a bool or a list of views; each A2UI
+        // document is stored as JSON text. Nothing in it can fail to serialize.
+        let text = toml::to_string_pretty(workspace)
+            .expect("a workspace holds only strings, bools and lists");
         files::write_atomic(&path, text.as_bytes()).map_err(io(&path))
     }
 
