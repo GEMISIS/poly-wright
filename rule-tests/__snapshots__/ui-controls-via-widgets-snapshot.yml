@@ -15,6 +15,19 @@ snapshots:
       end: 50
   ? |
     fn add(ui: &mut egui::Ui) {
+        ui.add(Hyperlink::from_label_and_url("Docs", "https://example.com"));
+    }
+  : labels:
+    - source: Hyperlink::from_label_and_url("Docs", "https://example.com")
+      style: primary
+      start: 39
+      end: 99
+    - source: Hyperlink::from_label_and_url
+      style: secondary
+      start: 39
+      end: 68
+  ? |
+    fn add(ui: &mut egui::Ui) {
         ui.add(eframe::egui::Button::selectable(true, "Open"));
     }
   : labels:
@@ -28,6 +41,19 @@ snapshots:
       end: 71
   ? |
     fn add(ui: &mut egui::Ui) {
+        ui.add(eframe::egui::Hyperlink::new("https://example.com"));
+    }
+  : labels:
+    - source: eframe::egui::Hyperlink::new("https://example.com")
+      style: primary
+      start: 39
+      end: 90
+    - source: eframe::egui::Hyperlink::new
+      style: secondary
+      start: 39
+      end: 67
+  ? |
+    fn add(ui: &mut egui::Ui) {
         ui.add(egui::Button::new("Open"));
     }
   : labels:
@@ -39,6 +65,243 @@ snapshots:
       style: secondary
       start: 39
       end: 56
+  ? |
+    fn add(ui: &mut egui::Ui) {
+        ui.add(egui::Link::new("Docs"));
+    }
+  : labels:
+    - source: egui::Link::new("Docs")
+      style: primary
+      start: 39
+      end: 62
+    - source: egui::Link::new
+      style: secondary
+      start: 39
+      end: 54
+  ? |
+    fn add(ui: &mut egui::Ui, count: &mut u32) {
+        ui.add(egui::DragValue::new(count));
+    }
+  : labels:
+    - source: egui::DragValue::new(count)
+      style: primary
+      start: 56
+      end: 83
+    - source: egui::DragValue::new
+      style: secondary
+      start: 56
+      end: 76
+  ? |
+    fn add(ui: &mut egui::Ui, dark: bool) {
+        ui.add(egui::RadioButton::new(dark, "Dark"));
+    }
+  : labels:
+    - source: egui::RadioButton::new(dark, "Dark")
+      style: primary
+      start: 51
+      end: 87
+    - source: egui::RadioButton::new
+      style: secondary
+      start: 51
+      end: 73
+  ? |
+    fn add(ui: &mut egui::Ui, get_set: impl FnMut(Option<f64>) -> f64) {
+        ui.add(DragValue::from_get_set(get_set));
+    }
+  : labels:
+    - source: DragValue::from_get_set(get_set)
+      style: primary
+      start: 80
+      end: 112
+    - source: DragValue::from_get_set
+      style: secondary
+      start: 80
+      end: 103
+  ? |
+    fn add(ui: &mut egui::Ui, get_set: impl FnMut(Option<f64>) -> f64) {
+        ui.add(Slider::from_get_set(0.0..=1.0, get_set));
+    }
+  : labels:
+    - source: Slider::from_get_set(0.0..=1.0, get_set)
+      style: primary
+      start: 80
+      end: 120
+    - source: Slider::from_get_set
+      style: secondary
+      start: 80
+      end: 100
+  ? |
+    fn add(ui: &mut egui::Ui, low: &mut f32, high: &mut f32) {
+        ui.add(egui::RangeSlider::new(low, high, 0.0..=1.0));
+    }
+  : labels:
+    - source: egui::RangeSlider::new(low, high, 0.0..=1.0)
+      style: primary
+      start: 70
+      end: 114
+    - source: egui::RangeSlider::new
+      style: secondary
+      start: 70
+      end: 92
+  ? |
+    fn add(ui: &mut egui::Ui, on: &mut bool) {
+        ui.add(Checkbox::new(on, "Mute"));
+    }
+  : labels:
+    - source: Checkbox::new(on, "Mute")
+      style: primary
+      start: 54
+      end: 79
+    - source: Checkbox::new
+      style: secondary
+      start: 54
+      end: 67
+  ? |
+    fn add(ui: &mut egui::Ui, on: &mut bool) {
+        ui.add(egui::Checkbox::without_text(on));
+    }
+  : labels:
+    - source: egui::Checkbox::without_text(on)
+      style: primary
+      start: 54
+      end: 86
+    - source: egui::Checkbox::without_text
+      style: secondary
+      start: 54
+      end: 82
+  ? |
+    fn add(ui: &mut egui::Ui, on: bool) {
+        ui.add(SelectableLabel::new(on, "Overview"));
+    }
+  : labels:
+    - source: SelectableLabel::new(on, "Overview")
+      style: primary
+      start: 49
+      end: 85
+    - source: SelectableLabel::new
+      style: secondary
+      start: 49
+      end: 69
+  ? |
+    fn add(ui: &mut egui::Ui, volume: &mut f32) {
+        ui.add(eframe::egui::Slider::new::<f32>(volume, 0.0..=1.0));
+    }
+  : labels:
+    - source: eframe::egui::Slider::new::<f32>(volume, 0.0..=1.0)
+      style: primary
+      start: 57
+      end: 108
+    - source: eframe::egui::Slider::new::<f32>
+      style: secondary
+      start: 57
+      end: 89
+  ? |
+    fn add(ui: &mut egui::Ui, volume: &mut f32) {
+        ui.add(egui::Slider::new(volume, 0.0..=1.0));
+    }
+  : labels:
+    - source: egui::Slider::new(volume, 0.0..=1.0)
+      style: primary
+      start: 57
+      end: 93
+    - source: egui::Slider::new
+      style: secondary
+      start: 57
+      end: 74
+  ? |
+    fn details(ui: &mut egui::Ui) {
+        ui.collapsing("Details", |ui| {
+            ui.label("inside");
+        });
+    }
+  : labels:
+    - source: |-
+        ui.collapsing("Details", |ui| {
+                ui.label("inside");
+            })
+      style: primary
+      start: 36
+      end: 102
+  ? |
+    fn docs(ui: &mut egui::Ui) {
+        if ui.link("Open the docs").clicked() {}
+    }
+  : labels:
+    - source: ui.link("Open the docs")
+      style: primary
+      start: 36
+      end: 60
+  ? |
+    fn docs(ui: &mut egui::Ui) {
+        ui.hyperlink("https://example.com");
+    }
+  : labels:
+    - source: ui.hyperlink("https://example.com")
+      style: primary
+      start: 33
+      end: 68
+  ? |
+    fn docs(ui: &mut egui::Ui) {
+        ui.hyperlink_to("Docs", "https://example.com");
+    }
+  : labels:
+    - source: ui.hyperlink_to("Docs", "https://example.com")
+      style: primary
+      start: 33
+      end: 79
+  ? |
+    fn inspect(ui: &mut egui::Ui) {
+        egui::CollapsingHeader::new("egui inspection").show(ui, |_| {});
+    }
+  : labels:
+    - source: egui::CollapsingHeader::new("egui inspection")
+      style: primary
+      start: 36
+      end: 82
+    - source: egui::CollapsingHeader::new
+      style: secondary
+      start: 36
+      end: 63
+  ? |
+    fn menu(ui: &mut egui::Ui) {
+        egui::containers::menu::MenuButton::new("File").ui(ui, |_| {});
+    }
+  : labels:
+    - source: egui::containers::menu::MenuButton::new("File")
+      style: primary
+      start: 33
+      end: 80
+    - source: egui::containers::menu::MenuButton::new
+      style: secondary
+      start: 33
+      end: 72
+  ? |
+    fn menu(ui: &mut egui::Ui) {
+        ui.menu_button("File", |_| {});
+    }
+  : labels:
+    - source: ui.menu_button("File", |_| {})
+      style: primary
+      start: 33
+      end: 63
+  ? |
+    fn menu(ui: &mut egui::Ui, icon: egui::Image<'_>) {
+        ui.menu_image_button(icon, |_| {});
+    }
+  : labels:
+    - source: ui.menu_image_button(icon, |_| {})
+      style: primary
+      start: 56
+      end: 90
+  ? |
+    fn menu(ui: &mut egui::Ui, icon: egui::Image<'_>) {
+        ui.menu_image_text_button(icon, "File", |_| {});
+    }
+  : labels:
+    - source: ui.menu_image_text_button(icon, "File", |_| {})
+      style: primary
+      start: 56
+      end: 103
   ? |
     fn settings(ui: &mut egui::Ui, muted: &mut bool) {
         ui.checkbox(muted, "Mute");
@@ -57,6 +320,63 @@ snapshots:
       style: primary
       start: 43
       end: 78
+  ? |
+    fn tabs(ui: &mut egui::Ui, tab: &mut Tab) {
+        ui.selectable_value(tab, Tab::Overview, "Overview");
+    }
+  : labels:
+    - source: ui.selectable_value(tab, Tab::Overview, "Overview")
+      style: primary
+      start: 48
+      end: 99
+  ? |
+    fn theme(ui: &mut egui::Ui) {
+        ComboBox::new("theme", "Theme").show_ui(ui, |_| {});
+    }
+  : labels:
+    - source: ComboBox::new("theme", "Theme")
+      style: primary
+      start: 34
+      end: 65
+    - source: ComboBox::new
+      style: secondary
+      start: 34
+      end: 47
+  ? |
+    fn theme(ui: &mut egui::Ui) {
+        eframe::egui::ComboBox::from_id_salt("theme").show_ui(ui, |_| {});
+    }
+  : labels:
+    - source: eframe::egui::ComboBox::from_id_salt("theme")
+      style: primary
+      start: 34
+      end: 79
+    - source: eframe::egui::ComboBox::from_id_salt
+      style: secondary
+      start: 34
+      end: 70
+  ? |
+    fn theme(ui: &mut egui::Ui) {
+        egui::ComboBox::from_label("Theme").show_ui(ui, |_| {});
+    }
+  : labels:
+    - source: egui::ComboBox::from_label("Theme")
+      style: primary
+      start: 34
+      end: 69
+    - source: egui::ComboBox::from_label
+      style: secondary
+      start: 34
+      end: 60
+  ? |
+    fn theme(ui: &mut egui::Ui, dark: bool) {
+        ui.radio(dark, "Dark");
+    }
+  : labels:
+    - source: ui.radio(dark, "Dark")
+      style: primary
+      start: 46
+      end: 68
   ? |
     fn theme(ui: &mut egui::Ui, theme: &mut Theme) {
         ui.radio_value(theme, Theme::Dark, "Dark");
