@@ -15,11 +15,9 @@ use polywright_core::launcher::{
 };
 
 use super::ShellCtx;
-use super::settings::SettingsSection;
 use crate::format::truncate_middle;
 use crate::icons::{self, Icon};
 use crate::theme::{Text, Tone, colors, shell, space};
-use crate::views::settings_view;
 use crate::widgets::indicator::initials;
 use crate::widgets::{
     Button, CardOpts, card, divider, monogram, section_label, skeleton, tag, text_field,
@@ -96,11 +94,7 @@ impl StartScreen {
 
 /// Draw the start page, and the Settings dialog's user sections when it is
 /// open.
-pub(crate) fn show(ui: &mut Ui, screen: &mut StartScreen, shell: &mut ShellCtx<'_>) {
-    let prefs = &mut *shell.prefs;
-    super::settings::show(ui, shell.settings, &SettingsSection::USER, |ui, section| {
-        settings_view::user_section(ui, section, None, prefs);
-    });
+pub(crate) fn show(ui: &mut Ui, screen: &mut StartScreen, _shell: &mut ShellCtx<'_>) {
     let p = colors(ui);
     let frame = egui::Frame::NONE
         .fill(p.canvas)

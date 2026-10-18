@@ -16,23 +16,26 @@
 
 use std::time::{Duration, SystemTime};
 
-use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, ViewportCommand};
+use eframe::egui::{self, ViewportCommand};
 use polywright_audio::Cue;
-use polywright_core::launcher::{LauncherEvent, LauncherLink};
+use polywright_core::launcher::{LauncherCommand, LauncherEvent, LauncherLink};
 use polywright_core::{Project, WorkerLink};
 
 use crate::LaunchConfig;
 use crate::debug::{self, DebugOut};
 use crate::frame_stats::FrameStats;
 use crate::launch::{BudgetStep, FrameBudget};
-use crate::menu::{MenuAction, NativeMenu};
+use crate::menu::NativeMenu;
 use crate::prefs::Prefs;
 use crate::screens::project::ProjectScreen;
 use crate::screens::settings::SettingsSection;
 use crate::screens::start::{self, StartScreen};
 use crate::screens::{Screen, ShellCtx, ShellRequest};
 use crate::theme;
-use crate::views::Page;
+use crate::views::settings_view::Locations;
+use shell::Shell;
+
+mod shell;
 
 /// How often eframe saves the preferences while the window is open.
 ///
@@ -41,19 +44,6 @@ use crate::views::Page;
 /// Saving writes a small file on eframe's own background thread, and only
 /// when something changed.
 pub(crate) const AUTO_SAVE_INTERVAL: Duration = Duration::from_secs(2);
-
-/// The keys that show or hide the debug window from anywhere: F12, and
-/// Cmd+Option+I on macOS (Ctrl+Alt+I elsewhere), since F12 is a media key
-/// on a Mac keyboard.
-pub(crate) const DEBUG_SHORTCUTS: [KeyboardShortcut; 2] = [
-    KeyboardShortcut::new(Modifiers::NONE, Key::F12),
-    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::ALT), Key::I),
-];
-
-/// The key that opens Settings: Cmd+, on macOS, Ctrl+, elsewhere. The menu
-/// bar shows it beside Settings….
-pub(crate) const SETTINGS_SHORTCUT: KeyboardShortcut =
-    KeyboardShortcut::new(Modifiers::COMMAND, Key::Comma);
 
 /// Where the shell sends sound cues, with the volume to play them at.
 ///
@@ -83,6 +73,8 @@ pub struct PolyWrightApp {
     screen: Screen,
     /// The Settings dialog's section, while it is open.
     settings: Option<SettingsSection>,
+    /// The menus, the dialogs, and what the launcher tells the shell.
+    shell: Shell,
     services: Services,
     cues: CueSink,
     prefs: Prefs,
@@ -127,6 +119,7 @@ impl PolyWrightApp {
         let mut app = Self {
             screen: Screen::Start(StartScreen::new(new_project)),
             settings: None,
+            shell: Shell::new(Locations::system()),
             services,
             cues,
             saved: prefs.clone(),
@@ -150,6 +143,9 @@ impl PolyWrightApp {
     /// Project Creator when it was just created (`new`), otherwise on its
     /// workspace, or on setting it up when it has no `.polywright/` yet.
     pub fn open_project(&mut self, project: Project, new: bool) {
+        // The recents change as a project opens, and File > Open Recent
+        // lists them in a project window too.
+        self.shell.launcher.push(LauncherCommand::LoadRecents);
         let link = (self.services.open_project)(project.clone());
         let screen = ProjectScreen::new(project, link, new, &mut self.prefs);
         self.screen = Screen::Project(Box::new(screen));
@@ -189,62 +185,13 @@ impl PolyWrightApp {
         }
     }
 
-    /// Apply what the native menu reports and what the keyboard asks for.
-    fn commands(&mut self, ctx: &egui::Context) -> Vec<MenuAction> {
-        let mut actions = self
-            .services
-            .native_menu
-            .as_mut()
-            .map(|menu| menu.take_actions())
-            .unwrap_or_default();
-        let debug = ctx.input_mut(|input| {
-            DEBUG_SHORTCUTS
-                .iter()
-                .any(|shortcut| input.consume_shortcut(shortcut))
-        });
-        if debug {
-            actions.push(MenuAction::ToggleDebug);
-        }
-        if ctx.input_mut(|input| input.consume_shortcut(&SETTINGS_SHORTCUT)) {
-            actions.push(MenuAction::Settings);
-        }
-        actions
-    }
-
-    /// Apply one menu command.
-    fn apply_action(&mut self, ctx: &egui::Context, action: MenuAction) {
-        match (action, &mut self.screen) {
-            (MenuAction::ToggleDebug, _) => self.prefs.debug_window = !self.prefs.debug_window,
-            (MenuAction::CloseProject, Screen::Project(_)) => self.close_project(),
-            (MenuAction::CloseWindow | MenuAction::Quit, _) => {
-                ctx.send_viewport_cmd(ViewportCommand::Close);
-            }
-            (MenuAction::Minimize, _) => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
-            (MenuAction::ToggleFullScreen, _) => {
-                let full = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
-                ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!full));
-            }
-            (MenuAction::ToggleDrawer, Screen::Project(project)) => {
-                project.ui_state.drawer_open = !project.ui_state.drawer_open;
-            }
-            (MenuAction::ShowProjectStart, Screen::Project(project)) => {
-                project.ui_state.page = Page::ProjectStart;
-            }
-            (MenuAction::ShowChanges, Screen::Project(project)) => {
-                project.ui_state.page = Page::Changes;
-            }
-            (MenuAction::ShowDecisions, Screen::Project(project)) => {
-                project.ui_state.page = Page::Decisions;
-            }
-            (MenuAction::Settings, _) => self.open_settings(None),
-            (other, _) => tracing::debug!(?other, "a menu command with nothing to do here"),
-        }
-    }
-
     /// Apply what the launcher answered: an opened project replaces the
     /// start page; the rest is the start page's.
-    fn launcher_events(&mut self) {
+    fn launcher_events(&mut self, now: f64) {
         for event in self.services.launcher.drain() {
+            let Some(event) = self.shell_event(event, now) else {
+                continue;
+            };
             match (event, &mut self.screen) {
                 (LauncherEvent::ProjectOpened { project, new }, _) => {
                     self.open_project(project, new);
@@ -257,8 +204,9 @@ impl PolyWrightApp {
         }
     }
 
-    /// Send what the start page queued for the launcher.
+    /// Send what the shell and the start page queued for the launcher.
     fn send_launcher_commands(&mut self) {
+        self.send_shell_commands();
         if let Screen::Start(start) = &mut self.screen {
             for command in std::mem::take(&mut start.outbox) {
                 if !self.services.launcher.send(command) {
@@ -347,10 +295,14 @@ impl eframe::App for PolyWrightApp {
         let frame_number = ctx.cumulative_frame_nr() + 1;
         self.first_frame();
         self.measure(frame_number, frame.info().cpu_usage);
-        for action in self.commands(&ctx) {
+        self.launcher_events(now);
+        let menus = self.menus(&ctx);
+        for action in self.commands(&ctx, &menus) {
             self.apply_action(&ctx, action);
         }
-        self.launcher_events();
+        if let Some(action) = self.strip(ui, &menus) {
+            self.apply_action(&ctx, action);
+        }
 
         let mut requests = Vec::new();
         let mut shell = ShellCtx {
@@ -360,24 +312,29 @@ impl eframe::App for PolyWrightApp {
             now,
             wall: SystemTime::now(),
         };
-        let cues = match &mut self.screen {
-            Screen::Start(screen) => {
-                start::show(ui, screen, &mut shell);
-                Vec::new()
-            }
+        match &mut self.screen {
+            Screen::Start(screen) => start::show(ui, screen, &mut shell),
             Screen::Project(project) => {
                 project.update(now);
                 project.show(ui, &mut shell);
+            }
+        }
+        let auditioned = self.dialogs(ui, now);
+        let cues = match &mut self.screen {
+            Screen::Start(_) => Vec::new(),
+            Screen::Project(project) => {
                 project.finish_frame();
                 project.take_cues()
             }
         };
         let mut debug_out = DebugOut::default();
         debug::window(&ctx, &mut self.prefs, &self.stats, &mut debug_out);
+        debug_out.auditioned.extend(auditioned);
 
         self.apply_requests(requests);
         self.send_launcher_commands();
         self.sync_window(&ctx);
+        self.sync_menus(&ctx);
         self.schedule_repaint(&ctx, frame_number, now);
         self.play(&ctx, cues, debug_out.auditioned);
     }

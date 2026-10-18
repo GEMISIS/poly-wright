@@ -1,0 +1,240 @@
+//! The setup checklist: in full in Settings > Setup, and compact on its own.
+
+use eframe::egui::OutputCommand;
+use egui_kittest::kittest::Queryable;
+use polywright_core::setup::{BackendStatus, SetupReport};
+use polywright_core::{Command, Event, Subject};
+use polywright_testkit::tracing_guard;
+
+use super::Rig;
+use super::banners::set_up_but_missing;
+use super::settings::settings_with;
+use crate::model::setup::SetupState;
+use crate::screens::settings::SettingsSection;
+use crate::tests::fixtures::{missing_report, ready_report};
+use crate::views::setup_checklist::{
+    ALL_SET, CHECKING, FULL_FROM, GIT_CONFIRM, Item, RUNNER_URL, RowState, Variant, rows, show,
+    summary,
+};
+use crate::views::{Confirm, Out, UiState};
+
+/// Setup that has `report`.
+fn loaded(report: SetupReport) -> SetupState {
+    SetupState {
+        report: Some(report),
+        ..SetupState::default()
+    }
+}
+
+/// The URL the last frame asked to open, if any.
+fn opened(rig: &Rig) -> Option<String> {
+    rig.harness
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .find_map(|command| match command {
+            OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+            _ => None,
+        })
+}
+
+#[test]
+fn the_full_checklist_leads_with_one_primary_action_and_keeps_details_folded() {
+    let _trace = tracing_guard();
+    let mut rig = settings_with(set_up_but_missing(), SettingsSection::Setup);
+    assert!(
+        rig.has_label("1 of 4 ready — connect a model to start talking with the Project Agent.")
+    );
+    assert!(rig.has_label("The Project Agent needs an API key to talk with you."));
+    assert!(rig.has_label("Saved with the project"));
+    assert!(!rig.has_label_containing("Leviath"), "only in Details");
+    rig.click("Details");
+    rig.harness.run();
+    assert!(rig.has_label_containing("No key found"));
+
+    rig.control("Learn how").click_accesskit();
+    rig.harness.step();
+    assert_eq!(opened(&rig).as_deref(), Some(RUNNER_URL));
+    rig.reveal_and_click("Check again");
+    assert_eq!(rig.commands(), [Command::LoadSetup]);
+
+    rig.reveal_and_click("Connect");
+    rig.harness.run();
+    assert_eq!(rig.app().settings_section(), Some(SettingsSection::Model));
+}
+
+#[test]
+fn making_the_folder_a_repository_is_confirmed_first() {
+    let _trace = tracing_guard();
+    let mut rig = settings_with(set_up_but_missing(), SettingsSection::Setup);
+    rig.reveal_and_click("Make it a repository");
+    rig.harness.run();
+    assert!(rig.has_label(GIT_CONFIRM));
+    assert!(rig.commands().is_empty(), "not before the confirmation");
+    rig.reveal_and_click("Cancel");
+    rig.harness.run();
+    assert!(!rig.has_label(GIT_CONFIRM));
+    assert_eq!(rig.project_screen().ui_state.confirm, None);
+
+    rig.reveal_and_click("Make it a repository");
+    rig.harness.run();
+    let confirm = rig
+        .harness
+        .query_all_by_label("Make it a repository")
+        .last()
+        .expect("the popover's button");
+    confirm.click();
+    rig.harness.step();
+    rig.harness.step();
+    assert_eq!(rig.commands(), [Command::InitGit]);
+    rig.harness.run();
+    assert!(rig.has_label("Making it a repository…"));
+    rig.emit(Event::Refused {
+        subject: Subject::Settings,
+        message: "git is not installed.".to_string(),
+    });
+    rig.harness.run();
+    assert!(rig.has_label("git is not installed."));
+}
+
+#[test]
+fn a_project_without_its_configuration_can_be_set_up_from_the_checklist() {
+    let _trace = tracing_guard();
+    let mut rig = settings_with(
+        SetupReport {
+            project_state: false,
+            ..ready_report()
+        },
+        SettingsSection::Setup,
+    );
+    assert!(rig.has_label("Not set up"));
+    rig.reveal_and_click("Set up project");
+    assert_eq!(rig.commands(), [Command::InitProjectState]);
+    rig.harness.run();
+    assert!(rig.has_label("Setting up…"));
+    let ready = settings_with(ready_report(), SettingsSection::Setup);
+    assert!(ready.has_label(ALL_SET));
+}
+
+#[test]
+fn rows_still_being_checked_show_a_skeleton_not_unknown() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new();
+    rig.commands();
+    rig.harness
+        .state_mut()
+        .open_settings(Some(SettingsSection::Setup));
+    rig.harness.run();
+    assert!(rig.has_label(CHECKING));
+    rig.emit(Event::Setup(SetupReport {
+        backend: BackendStatus::Unknown,
+        ..ready_report()
+    }));
+    rig.harness.run();
+    assert!(rig.has_label("3 of 4 ready — checking the rest…"));
+    assert!(!rig.has_label_containing("Unknown"));
+}
+
+#[test]
+fn the_summary_counts_what_is_ready_and_names_the_next_step() {
+    let mut working = loaded(ready_report());
+    working.initializing_git = true;
+    assert_eq!(summary(&rows(&working)), "3 of 4 ready — finishing setup…");
+    let needs = loaded(SetupReport {
+        backend: BackendStatus::NeedsAttention {
+            problem: "Old.".to_string(),
+            remedy: "Restart.".to_string(),
+        },
+        ..ready_report()
+    });
+    assert_eq!(
+        summary(&rows(&needs)),
+        "3 of 4 ready — set up the task runner so specialists can make changes."
+    );
+    let missing = rows(&loaded(SetupReport {
+        credentials: ready_report().credentials,
+        ..missing_report()
+    }));
+    assert_eq!(
+        summary(&missing),
+        "1 of 4 ready — set up the task runner so specialists can make changes."
+    );
+    let git = rows(&loaded(SetupReport {
+        git_repo: false,
+        git_note: Some("Inside the repository at /code.".to_string()),
+        ..ready_report()
+    }));
+    assert_eq!(git[2].details, "Inside the repository at /code.");
+    assert!(summary(&git).ends_with("every change stays reversible."));
+    let config = rows(&loaded(SetupReport {
+        project_state: false,
+        ..ready_report()
+    }));
+    assert!(summary(&config).ends_with("travel with it."));
+    assert_eq!(
+        Item::ALL.map(Item::action),
+        [
+            "Connect",
+            "Learn how",
+            "Make it a repository",
+            "Set up project"
+        ]
+    );
+    assert_eq!(Variant::fitting(FULL_FROM), Variant::Full);
+    assert_eq!(Variant::fitting(FULL_FROM - 1.0), Variant::Compact);
+}
+
+/// What the compact checklist's harness holds: the setup, the window's
+/// state, and the commands sent.
+type Compact = (SetupState, UiState, Vec<Command>);
+
+/// A harness drawing the compact checklist of `setup`.
+fn compact(setup: SetupState) -> egui_kittest::Harness<'static, Compact> {
+    crate::tests::themed(
+        |ui, (setup, ui_state, outbox): &mut Compact| {
+            let mut out = Out { outbox };
+            show(ui, Variant::Compact, setup, ui_state, &mut out);
+        },
+        (setup, UiState::default(), Vec::new()),
+    )
+}
+
+#[test]
+fn the_compact_checklist_links_each_missing_item_to_its_action() {
+    let _trace = tracing_guard();
+    let mut harness = compact(loaded(missing_report()));
+    harness.run();
+    assert!(
+        harness
+            .query_by_label(
+                "0 of 4 ready — connect a model to start talking with the Project Agent."
+            )
+            .is_some()
+    );
+    harness.get_by_label("Connect").click();
+    harness.run();
+    assert_eq!(
+        harness.state().1.open_settings,
+        Some(SettingsSection::Model)
+    );
+    harness.get_by_label("Set up project").click();
+    harness.run();
+    assert_eq!(harness.state().2, [Command::InitProjectState]);
+    harness.get_by_label("Learn how").click();
+    harness.run();
+    harness.get_by_label("Make it a repository").click();
+    harness.run();
+    assert_eq!(harness.state().1.confirm, Some(Confirm::InitGit));
+    assert!(harness.query_by_label(GIT_CONFIRM).is_some());
+
+    let mut busy = loaded(ready_report());
+    busy.saving_key = true;
+    let mut harness = compact(busy);
+    harness.run();
+    assert!(harness.query_by_label("Connecting…").is_some());
+    let mut checking = compact(SetupState::default());
+    checking.run();
+    assert!(checking.query_by_label(CHECKING).is_some());
+    assert_eq!(rows(&SetupState::default())[0].state, RowState::Loading);
+}

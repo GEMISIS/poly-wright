@@ -1,9 +1,10 @@
-//! The Settings dialog: its sections, autonomy, the key and the model,
-//! setup, this project's configuration, and the user's own preferences.
+//! The Settings dialog: its sections, the user's own preferences, the key
+//! and the model, autonomy, this project's configuration and Advanced.
 
 use eframe::egui;
 use eframe::egui::accesskit::{Role, Toggled};
 use egui_kittest::kittest::{NodeT, Queryable};
+use polywright_audio::Cue;
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::CredentialSource;
@@ -16,15 +17,20 @@ use super::{LaunchConfig, Rig, Setup, config, startup_commands, summary};
 use crate::screens::settings::{CLOSE, SettingsSection};
 use crate::tests::fixtures::ready_report;
 use crate::theme::Tone;
-use crate::views::settings_view::{
-    CHIME, DATA_SHARING_NOTE, DEFAULT_HIDDEN, NO_CONFIG, NOT_A_REPO, PROJECT_LEVEL_NEEDS_STATE,
-    SHARE_DATA, SHARE_NOTE, SHOW_DEBUG, WAITING, backend_text, effective_text, level_name,
-    origin_text, shares_data,
+use crate::views::settings_view::advanced::{RUNNER, SHOW_DEBUG, location_text, runner_text};
+use crate::views::settings_view::autonomy::{
+    INTRO, PROJECT_LINK, effective_text, layer_hint, level_name,
 };
+use crate::views::settings_view::general::CHIME;
+use crate::views::settings_view::model::{
+    DATA_SHARING_NOTE, REPLACE_KEY, SHARE_DATA, SHARE_NOTE, origin_text, shares_data,
+};
+use crate::views::settings_view::project::{FOLLOW_DEFAULT, NO_CONFIG};
+use crate::views::settings_view::{Field, FieldStatus, SettingsUi, WAITING};
 
 /// A rig with the Settings dialog open at `section`, whose setup report is
 /// `report`.
-fn settings_with(report: SetupReport, section: SettingsSection) -> Rig {
+pub(crate) fn settings_with(report: SetupReport, section: SettingsSection) -> Rig {
     let mut rig = Rig::new();
     assert_eq!(rig.commands(), startup_commands(false));
     rig.answer_startup(report, Vec::new());
@@ -91,11 +97,11 @@ fn settings_wait_for_the_report() {
     let _trace = tracing_guard();
     let mut rig = Rig::new();
     rig.commands();
-    rig.harness
-        .state_mut()
-        .open_settings(Some(SettingsSection::Model));
-    rig.harness.run();
-    assert!(rig.has_label(WAITING));
+    for section in [SettingsSection::Model, SettingsSection::Decisions] {
+        rig.harness.state_mut().open_settings(Some(section));
+        rig.harness.run();
+        assert!(rig.has_label(WAITING), "{section:?}");
+    }
 }
 
 #[test]
@@ -103,6 +109,7 @@ fn the_general_section_sets_the_appearance_and_the_chime() {
     let _trace = tracing_guard();
     let mut rig = settings_with(ready_report(), SettingsSection::General);
     assert!(chosen(&rig, "System"));
+    assert!(rig.has_label("Follows your system’s light or dark setting."));
     assert!(
         !rig.has_label("Volume"),
         "the volume shows only with the chime on"
@@ -112,10 +119,11 @@ fn the_general_section_sets_the_appearance_and_the_chime() {
     assert!(rig.has_label("Volume"));
     rig.click("Light");
     assert_eq!(rig.app().prefs.appearance, crate::theme::Appearance::Light);
+    assert!(rig.has_label("Stays this way whatever the system does."));
 }
 
 #[test]
-fn the_advanced_section_shows_the_debug_window_and_the_task_runner() {
+fn the_advanced_section_shows_debugging_timing_cues_the_task_runner_and_storage() {
     let _trace = tracing_guard();
     let mut rig = Setup {
         tofu: true,
@@ -123,13 +131,51 @@ fn the_advanced_section_shows_the_debug_window_and_the_task_runner() {
     }
     .build()
     .loaded();
+    rig.harness.state_mut().stats.record(Some(0.2));
+    rig.harness.state_mut().stats.record(Some(0.004));
+    rig.harness.state_mut().stats.record(Some(0.020));
     rig.harness
         .state_mut()
         .open_settings(Some(SettingsSection::Advanced));
     rig.harness.run();
-    assert!(rig.has_label("Task runner: Leviath, lev 0.6.4"));
-    rig.click(SHOW_DEBUG);
+    assert!(rig.has_label("Frames sampled: 2"));
+    assert!(rig.has_label(RUNNER));
+    assert!(rig.has_label("Ready, lev 0.6.4"));
+    rig.reveal_and_click("Check again");
+    assert_eq!(rig.commands(), [Command::LoadSetup]);
+    rig.reveal_and_click(&format!("Play {}", Cue::Done.label()));
+    rig.harness.run();
+    assert_eq!(rig.played(), [Cue::Done], "auditioned, whatever the chime");
+    rig.reveal_and_click(SHOW_DEBUG);
     assert!(rig.app().prefs.debug_window);
+}
+
+#[test]
+fn advanced_explains_a_task_runner_that_needs_attention() {
+    let _trace = tracing_guard();
+    let problem = "An older daemon is running.";
+    let mut rig = settings_with(
+        SetupReport {
+            backend: BackendStatus::NeedsAttention {
+                problem: problem.to_string(),
+                remedy: "Restart it.".to_string(),
+            },
+            ..ready_report()
+        },
+        SettingsSection::Advanced,
+    );
+    assert!(rig.has_label("Needs attention"));
+    let before = rig.label_count("An older daemon is running. Restart it.");
+    rig.harness
+        .query_all_by_label("Details")
+        .last()
+        .expect("the task runner's details")
+        .click_accesskit();
+    rig.harness.run();
+    assert_eq!(
+        rig.label_count("An older daemon is running. Restart it."),
+        before + 1
+    );
 }
 
 #[test]
@@ -153,34 +199,20 @@ fn the_start_page_offers_only_the_user_s_own_sections() {
     assert!(rig.has_label(CHIME), "it fell back to General");
     rig.click("Advanced");
     assert!(rig.has_label(SHOW_DEBUG));
-    assert!(!rig.has_label_containing("Task runner:"));
+    assert!(rig.has_label_containing("No frame times yet."));
+    assert!(rig.has_label("Open a project to see the task runner’s details."));
+    assert!(!rig.has_label(RUNNER));
 }
 
 #[test]
-fn autonomy_shows_the_level_in_effect_from_the_report() {
-    let _trace = tracing_guard();
-    let rig = settings_with(ready_report(), SettingsSection::Decisions);
-    assert!(rig.has_label("In effect: Balanced (your default)"));
-    assert!(chosen(&rig, "This project: Use my default"));
-    assert!(chosen(&rig, "Your default: Balanced"));
-    assert!(!chosen(&rig, "Your default: Guide me"));
-    assert!(!rig.has_label(DEFAULT_HIDDEN));
-    assert!(rig.has_label_containing("Guide me: Asks before every decision"));
-
-    let own = settings_with(
-        own_level(AutonomyLevel::Autonomous),
-        SettingsSection::Decisions,
-    );
-    assert!(own.has_label("In effect: Autonomous (this project's own level)"));
-    assert!(chosen(&own, "This project: Autonomous"));
-    assert!(!chosen(&own, "This project: Use my default"));
-    assert!(own.has_label(DEFAULT_HIDDEN));
-}
-
-#[test]
-fn the_default_level_is_sent_and_shown_once_the_report_says_so() {
+fn the_default_level_is_explained_sent_and_shown_saved_once_the_report_says_so() {
     let _trace = tracing_guard();
     let mut rig = settings_with(ready_report(), SettingsSection::Decisions);
+    assert!(rig.has_label(INTRO));
+    assert!(rig.has_label("In effect: Balanced (your default)"));
+    assert!(chosen(&rig, "Your default: Balanced"));
+    assert!(!chosen(&rig, "Your default: Guide me"));
+    assert!(rig.has_label_containing("Asks before every decision"));
     rig.click("Your default: Balanced");
     assert!(rig.commands().is_empty(), "already the default");
     rig.click("Your default: Guide me");
@@ -197,58 +229,30 @@ fn the_default_level_is_sent_and_shown_once_the_report_says_so() {
     }));
     rig.harness.run();
     assert!(!rig.has_label("Saving…"));
+    assert!(rig.has_label("Saved"));
     assert!(chosen(&rig, "Your default: Guide me"));
 }
 
 #[test]
-fn the_project_s_own_level_is_set_and_cleared() {
-    let _trace = tracing_guard();
-    let mut rig = settings_with(ready_report(), SettingsSection::Decisions);
-    rig.click("This project: Use my default");
-    assert!(rig.commands().is_empty(), "already following the default");
-    rig.click("This project: Autonomous");
-    assert_eq!(
-        rig.commands(),
-        [Command::SetProjectAutonomy(Some(AutonomyLevel::Autonomous))]
-    );
-    rig.emit(Event::Setup(own_level(AutonomyLevel::Autonomous)));
-    rig.harness.run();
-    rig.click("This project: Autonomous");
-    assert!(rig.commands().is_empty(), "already the project's level");
-    rig.click("This project: Use my default");
-    assert_eq!(rig.commands(), [Command::SetProjectAutonomy(None)]);
-}
-
-#[test]
-fn a_project_without_state_cannot_have_its_own_level_yet() {
+fn a_project_with_its_own_level_says_so_and_links_to_it() {
     let _trace = tracing_guard();
     let mut rig = settings_with(
-        SetupReport {
-            project_state: false,
-            ..ready_report()
-        },
+        own_level(AutonomyLevel::Autonomous),
         SettingsSection::Decisions,
     );
-    assert!(rig.has_label(PROJECT_LEVEL_NEEDS_STATE));
-    rig.click("This project: Guide me");
+    assert!(rig.has_label("In effect: Autonomous (set for this project)"));
+    assert!(rig.has_label_containing("This project has its own level, Autonomous."));
     assert!(
-        !rig.commands()
-            .contains(&Command::SetProjectAutonomy(Some(AutonomyLevel::GuideMe))),
-        "disabled"
+        !chosen(&rig, "Your default: Balanced"),
+        "hidden by the project's"
     );
+    rig.reveal_and_click(PROJECT_LINK);
+    rig.harness.run();
+    assert_eq!(rig.app().settings_section(), Some(SettingsSection::Project));
 }
 
 #[test]
-fn levels_read_naturally() {
-    assert_eq!(level_name(AutonomyLevel::Autonomous), "Autonomous");
-    assert_eq!(
-        effective_text(&own_level(AutonomyLevel::GuideMe)),
-        "In effect: Guide me (this project's own level)"
-    );
-}
-
-#[test]
-fn a_refused_setting_clears_saving_and_says_why_until_the_next_try() {
+fn a_refused_setting_says_why_and_is_not_shown_saved() {
     let _trace = tracing_guard();
     let mut rig = settings_with(ready_report(), SettingsSection::Decisions);
     rig.click("Your default: Autonomous");
@@ -260,8 +264,8 @@ fn a_refused_setting_clears_saving_and_says_why_until_the_next_try() {
     rig.emit(Event::Setup(ready_report()));
     rig.harness.run();
     assert!(!rig.has_label("Saving…"));
+    assert!(!rig.has_label("Saved"));
     assert!(rig.has_label("Could not save your settings: disk full."));
-    assert!(rig.played().is_empty());
     rig.click("Your default: Autonomous");
     assert_eq!(
         rig.commands(),
@@ -277,28 +281,40 @@ fn the_key_source_switches_only_when_it_changes() {
     assert!(rig.has_label("Connected"));
     rig.click("Details");
     assert!(rig.has_label("Found in Leviath's credential store item"));
-    rig.reveal_and_click("Shared with specialists (default)");
+    rig.reveal_and_click("Shared with specialists");
     assert!(rig.commands().is_empty(), "already the source");
-    rig.reveal_and_click("Separate PolyWright key");
+    rig.reveal_and_click("PolyWright only");
     assert_eq!(
         rig.commands(),
         [Command::SetCredentialSource(CredentialSource::PolyWright)]
     );
+    assert!(rig.has_label("Saving…"));
 }
 
 #[test]
-fn a_key_is_saved_masked_shared_only_when_ticked_and_cleared() {
+fn a_missing_key_is_asked_for_saved_masked_and_shared_only_when_ticked() {
     let _trace = tracing_guard();
     let mut rig = settings_with(set_up_but_missing(), SettingsSection::Model);
     assert!(rig.has_label("Not connected"));
+    assert!(!rig.has_label(REPLACE_KEY), "the form is already open");
     rig.click("Details");
     assert!(rig.has_label("No key found"));
     assert!(rig.has_label("Store a key in Settings."));
-    rig.click("What this changes");
-    assert!(rig.has_label(SHARE_NOTE));
+    assert!(!rig.has_label("Cancel"), "nothing to go back to");
+    assert!(
+        rig.control("Save key").accesskit_node().is_disabled(),
+        "no key yet"
+    );
     rig.type_into(Role::PasswordInput, "API key", " sk-secret ");
     assert!(!rig.has_label_containing("sk-secret"), "masked");
     rig.reveal_and_click("Also use this key for specialists");
+    rig.harness
+        .query_all_by_label("Details")
+        .last()
+        .expect("the sharing details")
+        .click();
+    rig.harness.run();
+    assert!(rig.has_label(SHARE_NOTE));
     rig.reveal_and_click("Save key");
     assert_eq!(
         rig.commands(),
@@ -307,13 +323,28 @@ fn a_key_is_saved_masked_shared_only_when_ticked_and_cleared() {
             share_with_leviath: true,
         }]
     );
-    assert!(rig.has_label("Saving the key…"));
     assert!(rig.project_screen().ui_state.api_key.is_empty());
     assert!(!rig.project_screen().ui_state.share_key);
+    assert!(rig.has_label("Saving…"));
 
     rig.emit(Event::Setup(ready_report()));
     rig.harness.run();
-    assert!(!rig.has_label("Saving the key…"));
+    assert!(rig.has_label("Saved"));
+    assert!(rig.has_label("Connected"));
+}
+
+#[test]
+fn a_connected_key_is_replaced_from_a_form_that_can_be_cancelled() {
+    let _trace = tracing_guard();
+    let mut rig = settings_with(ready_report(), SettingsSection::Model);
+    assert!(!rig.has_label("Save key"));
+    rig.click(REPLACE_KEY);
+    rig.harness.run();
+    rig.type_into(Role::PasswordInput, "API key", "sk-new");
+    rig.reveal_and_click("Cancel");
+    rig.harness.run();
+    assert!(!rig.has_label("Save key"));
+    assert!(rig.project_screen().ui_state.api_key.is_empty());
 }
 
 #[test]
@@ -341,6 +372,7 @@ fn the_model_is_edited_and_saved() {
     }));
     rig.harness.run();
     assert_eq!(rig.project_screen().ui_state.model_draft, None);
+    assert!(rig.has_label("Saved"));
 }
 
 #[test]
@@ -348,15 +380,19 @@ fn a_model_that_trains_on_your_data_is_used_only_after_a_confirmation() {
     let _trace = tracing_guard();
     let mut rig = settings_with(ready_report(), SettingsSection::Model);
     rig.type_into(Role::TextInput, "Model", "-contributor");
+    assert!(rig.has_label("trains on your data"));
     rig.reveal_and_click("Save model");
+    rig.harness.run();
     assert!(rig.commands().is_empty(), "not before the confirmation");
     assert!(rig.has_label(DATA_SHARING_NOTE));
-    assert!(!rig.has_label("Save model"));
     rig.reveal_and_click("Cancel");
+    rig.harness.run();
     assert!(rig.commands().is_empty());
     assert!(!rig.has_label(DATA_SHARING_NOTE));
+    assert_eq!(rig.project_screen().ui_state.confirm, None);
 
     rig.reveal_and_click("Save model");
+    rig.harness.run();
     rig.reveal_and_click(SHARE_DATA);
     assert_eq!(
         rig.commands(),
@@ -365,103 +401,21 @@ fn a_model_that_trains_on_your_data_is_used_only_after_a_confirmation() {
             allow_data_sharing: true,
         }]
     );
-    assert!(rig.has_label("Save model"));
-}
-
-#[test]
-fn only_contributor_models_share_data() {
-    assert!(shares_data("muse-spark-1.3-contributor"));
-    assert!(!shares_data("muse-spark-1.3"));
-}
-
-#[test]
-fn the_task_runner_s_state_is_shown_with_its_remedy_and_can_be_checked_again() {
-    let _trace = tracing_guard();
-    let mut rig = settings_with(ready_report(), SettingsSection::Setup);
-    assert!(rig.has_label("Ready"));
-    rig.reveal_and_click("Check again");
-    assert_eq!(rig.commands(), [Command::LoadSetup]);
-
-    rig.emit(Event::Setup(SetupReport {
-        backend: BackendStatus::NeedsAttention {
-            problem: "An older daemon is running.".to_string(),
-            remedy: "Restart it with lev daemon restart.".to_string(),
-        },
-        ..ready_report()
-    }));
     rig.harness.run();
-    assert!(rig.has_label("Needs attention"));
-    rig.click("Details");
-    assert!(rig.has_label("An older daemon is running. Restart it with lev daemon restart."));
-
-    assert_eq!(backend_text(&BackendStatus::Unknown).2, Tone::Neutral);
-    assert_eq!(
-        backend_text(&BackendStatus::NotInstalled {
-            hint: "brew install lev".to_string()
-        }),
-        (
-            "Not installed".to_string(),
-            Some("brew install lev".to_string()),
-            Tone::Warning
-        )
-    );
+    assert!(!rig.has_label(DATA_SHARING_NOTE));
 }
 
 #[test]
-fn git_is_initialized_only_after_a_confirmation() {
-    let _trace = tracing_guard();
-    let note = "This folder is inside the repository at /code.";
-    let mut rig = settings_with(
-        SetupReport {
-            git_note: Some(note.to_string()),
-            ..set_up_but_missing()
-        },
-        SettingsSection::Setup,
-    );
-    assert!(rig.has_label(NOT_A_REPO));
-    assert!(rig.has_label(note));
-    rig.reveal_and_click("Make it a repository…");
-    assert!(rig.has_label("Runs git init here and commits everything in the folder."));
-    rig.reveal_and_click("Cancel");
-    rig.reveal_and_click("Make it a repository…");
-    rig.reveal_and_click("Confirm");
-    assert_eq!(rig.commands(), [Command::InitGit]);
-    assert!(rig.has_label("Making it a repository…"));
-    rig.emit(Event::Refused {
-        subject: Subject::Settings,
-        message: "git is not installed.".to_string(),
-    });
-    rig.harness.run();
-    assert!(rig.has_label("git is not installed."));
-    assert!(rig.has_label("Make it a repository…"));
-}
-
-#[test]
-fn project_state_can_be_set_up_from_settings() {
-    let _trace = tracing_guard();
-    let mut rig = settings_with(
-        SetupReport {
-            project_state: false,
-            ..ready_report()
-        },
-        SettingsSection::Setup,
-    );
-    assert!(rig.has_label("Not set up"));
-    rig.reveal_and_click("Set up project");
-    assert_eq!(rig.commands(), [Command::InitProjectState]);
-    assert!(rig.has_label("Setting up the project…"));
-    let ready = settings_with(ready_report(), SettingsSection::Setup);
-    assert!(ready.has_label("Saved with the project"));
-}
-
-#[test]
-fn this_project_s_configuration_is_edited_and_saved() {
+fn this_project_s_configuration_is_edited_and_saved_with_its_own_level() {
     let _trace = tracing_guard();
     let mut rig = settings_with(ready_report(), SettingsSection::Project);
     assert!(
         rig.control("Save").accesskit_node().is_disabled(),
         "nothing changed"
     );
+    assert!(rig.has_label("Using your default (Balanced)"));
+    assert!(chosen(&rig, FOLLOW_DEFAULT));
+    assert!(rig.has_label("Separate with commas."));
     rig.type_into(
         Role::MultilineTextInput,
         "Project description",
@@ -469,13 +423,17 @@ fn this_project_s_configuration_is_edited_and_saved() {
     );
     rig.type_into(Role::TextInput, "Project kind", "web app");
     rig.type_into(Role::TextInput, "Project stack", "html, , js");
+    assert!(rig.has_label("html"), "the stack as tags");
+    rig.reveal_and_click("Guide me");
+    assert!(rig.has_label("Set for this project"));
     rig.reveal_and_click("Save");
-    let saved = ProjectManifest {
+    let mut saved = ProjectManifest {
         description: "A todo app.".to_string(),
         kind: Some("web app".to_string()),
         stack: vec!["html".to_string(), "js".to_string()],
         ..ProjectManifest::named("todo-web")
     };
+    saved.preferences.autonomy = Some(AutonomyLevel::GuideMe);
     assert_eq!(rig.commands(), [Command::SaveProjectConfig(saved.clone())]);
     rig.emit(Event::Refused {
         subject: Subject::Settings,
@@ -483,11 +441,15 @@ fn this_project_s_configuration_is_edited_and_saved() {
     });
     rig.harness.run();
     assert!(rig.has_label("The project folder is read-only."));
+    rig.reveal_and_click("Save");
+    rig.commands();
     rig.emit(Event::ProjectConfig(Some(saved)));
-    rig.emit(Event::Setup(ready_report()));
+    rig.emit(Event::Setup(own_level(AutonomyLevel::GuideMe)));
     rig.harness.run();
     assert!(rig.has_label("Saved with the project"));
+    assert!(rig.has_label("Saved"));
     assert!(rig.has_label("web app · html, js"), "the toolbar shows it");
+    assert!(chosen(&rig, "Guide me"));
 }
 
 #[test]
@@ -512,7 +474,38 @@ fn a_project_needs_a_name_and_a_setup_to_be_configured() {
 }
 
 #[test]
-fn every_key_origin_reads_naturally() {
+fn a_field_settles_saved_or_refused_and_saved_fades() {
+    let mut ui = SettingsUi::default();
+    let mut setup = crate::model::setup::SetupState::default();
+    ui.settle(&setup, 0.0);
+    assert_eq!(ui.status(Field::Model, 0.0), FieldStatus::Idle);
+    ui.sent(Field::Model);
+    setup.saving = true;
+    ui.settle(&setup, 1.0);
+    assert_eq!(ui.status(Field::Model, 1.0), FieldStatus::Saving);
+    setup.saving = false;
+    ui.settle(&setup, 2.0);
+    assert_eq!(ui.status(Field::Model, 2.0), FieldStatus::Saved);
+    assert_eq!(ui.status(Field::Key, 2.0), FieldStatus::Idle);
+    assert_eq!(ui.status(Field::Model, 9.0), FieldStatus::Idle, "faded");
+    ui.sent(Field::Key);
+    setup.refusal = Some("No.".to_string());
+    ui.settle(&setup, 3.0);
+    assert_eq!(ui.status(Field::Key, 3.0), FieldStatus::Idle);
+}
+
+#[test]
+fn words_for_levels_layers_keys_runners_and_places() {
+    assert_eq!(level_name(AutonomyLevel::Autonomous), "Autonomous");
+    assert_eq!(
+        effective_text(&own_level(AutonomyLevel::GuideMe)),
+        "In effect: Guide me (set for this project)"
+    );
+    assert_eq!(layer_hint(None, None), "Using your default");
+    assert_eq!(
+        layer_hint(Some(AutonomyLevel::GuideMe), Some(AutonomyLevel::Balanced)),
+        "Set for this project"
+    );
     assert_eq!(
         origin_text(Some(&KeyOrigin::PolyWrightKeychain)),
         "Found in PolyWright's credential store item"
@@ -521,5 +514,19 @@ fn every_key_origin_reads_naturally() {
         origin_text(Some(&KeyOrigin::Environment("META_AI_API_KEY".to_string()))),
         "Found in the environment variable META_AI_API_KEY"
     );
-    assert_eq!(origin_text(None), "No key found");
+    assert!(shares_data("muse-spark-1.3-contributor"));
+    assert!(!shares_data("muse-spark-1.3"));
+    assert_eq!(runner_text(&BackendStatus::Unknown).2, Tone::Neutral);
+    assert_eq!(
+        runner_text(&BackendStatus::NotInstalled {
+            hint: "brew install lev".to_string()
+        }),
+        (
+            "Not installed".to_string(),
+            Some("brew install lev".to_string()),
+            Tone::Warning
+        )
+    );
+    assert_eq!(location_text(None), "Not available on this system");
+    assert_eq!(location_text(Some(std::path::Path::new("/a/b"))), "/a/b");
 }

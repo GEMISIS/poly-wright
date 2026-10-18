@@ -10,6 +10,7 @@
 //!       Workspace                    the normal project window
 //! ```
 
+pub(crate) mod about;
 pub(crate) mod creator;
 pub(crate) mod project;
 pub(crate) mod settings;

@@ -102,6 +102,10 @@ dirs = "7"
 # Native open-folder dialogs. Defaults only: the xdg-desktop-portal backend on
 # Linux (no gtk), Wayland support, and the system dialogs on macOS and Windows.
 rfd = "0.17"
+# The macOS menu bar (NSMenu), driven from the app's menu model. macOS only,
+# so its gtk default feature is off: Windows and Linux draw the menus in the
+# window instead.
+muda = { version = "0.21", default-features = false }
 # Random bytes for the `lev serve` sidecar's bearer token.
 getrandom = "0.3"
 

@@ -28,12 +28,11 @@ use polywright_core::conversation::CreatorMode;
 use polywright_core::{Command, Project, WorkerLink};
 
 use super::creator::{self, CreatorFlow, FlowOutcome};
-use super::settings::SettingsSection;
 use super::{ShellCtx, ShellRequest};
 use crate::model::Model;
 use crate::prefs::Prefs;
 use crate::theme::shell;
-use crate::views::{Out, Page, UiState, conversation, settings_view};
+use crate::views::{Page, UiState, conversation};
 
 /// Which part of its life the project window is in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,7 +59,7 @@ pub(crate) struct ProjectScreen {
     /// What the window remembers.
     pub(crate) ui_state: UiState,
     /// Commands to send at the end of the frame.
-    outbox: Vec<Command>,
+    pub(crate) outbox: Vec<Command>,
     /// Whether the first frame's requests were sent.
     started: bool,
     /// Whether the first setup report was checked for a missing
@@ -218,15 +217,6 @@ impl ProjectScreen {
         if let Some(section) = ctx.ui_state.open_settings.take() {
             *shell.settings = Some(section);
         }
-        super::settings::show(ui, shell.settings, &SettingsSection::ALL, |ui, section| {
-            let mut out = Out { outbox: ctx.outbox };
-            let model = &*ctx.model;
-            let state = settings_view::SettingsState {
-                setup: &model.setup,
-                config: model.project_config.as_ref(),
-            };
-            settings_view::project_section(ui, section, &state, ctx.ui_state, ctx.prefs, &mut out);
-        });
         remember(&mut ctx);
         if outcome == Some(FlowOutcome::OpenWorkspace) {
             self.mode = ProjectMode::Workspace;
@@ -267,7 +257,9 @@ impl ProjectScreen {
 fn workspace(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     toolbar::show(ui, ctx);
     status_bar::show(ui, ctx);
-    nav::show(ui, ctx);
+    if !ctx.ui_state.nav_hidden {
+        nav::show(ui, ctx);
+    }
     let docked = ui.ctx().content_rect().width() >= shell::DOCK_DRAWER_FROM;
     if docked {
         drawer::docked(ui, ctx);
