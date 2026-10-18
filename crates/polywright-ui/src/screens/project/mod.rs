@@ -24,14 +24,15 @@ use std::time::SystemTime;
 
 use eframe::egui::Ui;
 use polywright_audio::Cue;
+use polywright_core::conversation::CreatorMode;
 use polywright_core::{Command, Project, WorkerLink};
 
 use super::creator::{self, CreatorFlow, FlowOutcome};
+use super::settings::SettingsSection;
 use super::{ShellCtx, ShellRequest};
 use crate::model::Model;
 use crate::prefs::Prefs;
 use crate::theme::shell;
-use super::settings::SettingsSection;
 use crate::views::{Out, Page, UiState, conversation, settings_view};
 
 /// Which part of its life the project window is in.
@@ -94,17 +95,17 @@ impl Ctx<'_> {
     }
 }
 
-/// What the first frame asks for after the summary: setup, the conversation
-/// (the Project Creator's interview for a new project), tasks, the ledger and
-/// the generated workspace.
-pub(crate) fn first_commands(creator: bool) -> [Command; 5] {
-    let conversation = if creator {
-        Command::StartCreator
-    } else {
-        Command::OpenConversation
+/// What the first frame asks for after the summary: setup, the project's
+/// configuration, the conversation (the Project Creator's interview for a
+/// new project), tasks, the ledger and the generated workspace.
+pub(crate) fn first_commands(creator: Option<CreatorMode>) -> [Command; 6] {
+    let conversation = match creator {
+        Some(mode) => Command::StartCreator(mode),
+        None => Command::OpenConversation,
     };
     [
         Command::LoadSetup,
+        Command::LoadProjectConfig,
         conversation,
         Command::LoadTasks,
         Command::LoadDecisions,
@@ -159,18 +160,20 @@ impl ProjectScreen {
         conversation::return_refused(&mut self.model.conversation, &mut self.ui_state);
         if !self.started {
             self.started = true;
-            let creating = matches!(self.mode, ProjectMode::Creating(_));
+            let creator =
+                matches!(self.mode, ProjectMode::Creating(_)).then_some(CreatorMode::NewProject);
             tracing::info!(project = %self.project.name, "opening the project");
             self.outbox.push(Command::LoadSummary);
-            self.outbox.extend(first_commands(creating));
+            self.outbox.extend(first_commands(creator));
         }
         self.model.activities.prune(now);
         self.check_setup();
     }
 
     /// Move between modes as setup reports come in: a folder without
-    /// `.polywright/` is set up first, once; setting it up opens the
-    /// workspace.
+    /// `.polywright/` is set up first, once, with the Project Creator
+    /// reading the existing code; skipping the interview opens the workspace
+    /// as soon as the basic configuration is saved.
     fn check_setup(&mut self) {
         let Some(report) = &self.model.setup.report else {
             return;
@@ -180,9 +183,12 @@ impl ProjectScreen {
             self.setup_checked = true;
             if !state && self.mode == ProjectMode::Workspace {
                 self.mode = ProjectMode::SettingUp(CreatorFlow::existing_folder());
+                self.outbox
+                    .push(Command::StartCreator(CreatorMode::ExistingProject));
             }
         }
-        if state && matches!(self.mode, ProjectMode::SettingUp(_)) {
+        let skipped = self.ui_state.skip_setup;
+        if state && skipped && matches!(self.mode, ProjectMode::SettingUp(_)) {
             self.mode = ProjectMode::Workspace;
         }
     }
@@ -213,17 +219,13 @@ impl ProjectScreen {
             *shell.settings = Some(section);
         }
         super::settings::show(ui, shell.settings, &SettingsSection::ALL, |ui, section| {
-            let mut out = Out {
-                outbox: ctx.outbox,
+            let mut out = Out { outbox: ctx.outbox };
+            let model = &*ctx.model;
+            let state = settings_view::SettingsState {
+                setup: &model.setup,
+                config: model.project_config.as_ref(),
             };
-            settings_view::project_section(
-                ui,
-                section,
-                &ctx.model.setup,
-                ctx.ui_state,
-                ctx.prefs,
-                &mut out,
-            );
+            settings_view::project_section(ui, section, &state, ctx.ui_state, ctx.prefs, &mut out);
         });
         remember(&mut ctx);
         if outcome == Some(FlowOutcome::OpenWorkspace) {

@@ -4,6 +4,8 @@
 use eframe::egui::{self, Align, Layout, Margin, Ui};
 
 use super::Ctx;
+use polywright_core::manifest::ProjectManifest;
+
 use crate::format::truncate_middle;
 use crate::icons::Icon;
 use crate::model::Model;
@@ -51,6 +53,20 @@ pub(crate) fn agent_status(model: &Model) -> AgentStatus {
     }
 }
 
+/// The mono line under the project's name: its kind and stack from its
+/// configuration, such as `web app · Tauri, TypeScript`, or `None` when the
+/// configuration says neither.
+pub(crate) fn caption(config: Option<&ProjectManifest>) -> Option<String> {
+    let config = config?;
+    let parts: Vec<String> = config
+        .kind
+        .iter()
+        .cloned()
+        .chain((!config.stack.is_empty()).then(|| config.stack.join(", ")))
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
 /// Draw the toolbar.
 pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     let p = colors(ui);
@@ -75,11 +91,13 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     monogram(ui, &initials(name), name, 28.0);
     ui.add_space(space::S4);
     let path = ctx.project.root.display().to_string();
+    let line = caption(ctx.model.project_config.as_ref())
+        .unwrap_or_else(|| truncate_middle(&path, PATH_CHARS));
     ui.vertical(|ui| {
         ui.add_space(8.0);
         ui.spacing_mut().item_spacing.y = 0.0;
         ui.label(Text::Headline.color(name, p.text));
-        ui.label(Text::MonoSmall.color(truncate_middle(&path, PATH_CHARS), p.text_tertiary))
+        ui.label(Text::MonoSmall.color(line, p.text_tertiary))
             .on_hover_text(&path);
     });
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -89,7 +107,12 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         } else {
             Button::primary(AGENT_BUTTON)
         };
-        if toggle.icon(Icon::Sparkle).size(Size::Small).show(ui).clicked() {
+        if toggle
+            .icon(Icon::Sparkle)
+            .size(Size::Small)
+            .show(ui)
+            .clicked()
+        {
             ctx.ui_state.drawer_open = !open;
         }
         ui.add_space(space::S4);

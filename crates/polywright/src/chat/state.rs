@@ -236,8 +236,8 @@ impl ChatState {
             Event::ConversationOpened {
                 conversation,
                 messages,
-                creator,
-            } => self.opened(conversation, messages, creator),
+                kind,
+            } => self.opened(conversation, messages, kind.is_creator()),
             Event::MessageAdded { message, .. } => self.message(message, true),
             Event::TurnStarted { .. } => {
                 self.turn_running = true;
@@ -268,8 +268,11 @@ impl ChatState {
             | Event::Diff { .. }
             | Event::DecisionRecorded(_)
             | Event::Workspace(_)
+            | Event::ProjectConfig(_)
             | Event::ActivityStarted { .. }
             | Event::ActivityFinished { .. }
+            | Event::CreationProgress(_)
+            | Event::CreationFinished { .. }
             | Event::SummaryLoaded(_) => String::new(),
         }
     }
@@ -596,7 +599,14 @@ impl ChatState {
             return Plan::Say(NO_CONVERSATION.to_string());
         };
         match self.questions.last() {
-            None => Plan::send(Command::SendMessage { conversation, text }, Wait::Turn),
+            None => Plan::send(
+                Command::SendMessage {
+                    conversation,
+                    text,
+                    panel: None,
+                },
+                Wait::Turn,
+            ),
             Some(question) if question.allow_free_text => {
                 let question = question.id.clone();
                 self.answer(conversation, question, Answer::Text(text))

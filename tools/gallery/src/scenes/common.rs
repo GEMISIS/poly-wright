@@ -1,8 +1,9 @@
 //! Scripts several scenes share: answering the app's first requests the way
 //! the real project service does.
 
-use polywright_core::conversation::Message;
+use polywright_core::conversation::{ConversationKind, Message};
 use polywright_core::decision::DecisionRecord;
+use polywright_core::manifest::ProjectManifest;
 use polywright_core::setup::SetupReport;
 use polywright_core::task::TaskRecord;
 use polywright_core::workspace::WorkspaceManifest;
@@ -18,6 +19,7 @@ pub struct Startup {
     pub tasks: Vec<TaskRecord>,
     pub decisions: Vec<DecisionRecord>,
     pub workspace: WorkspaceManifest,
+    pub config: Option<ProjectManifest>,
 }
 
 impl Default for Startup {
@@ -28,6 +30,7 @@ impl Default for Startup {
             tasks: Vec::new(),
             decisions: Vec::new(),
             workspace: WorkspaceManifest::default(),
+            config: Some(crate::fixtures::config()),
         }
     }
 }
@@ -65,8 +68,9 @@ pub fn answer(stage: &mut Stage, startup: Startup) {
     stage.emit(Event::ConversationOpened {
         conversation: conv(),
         messages: startup.messages,
-        creator: false,
+        kind: ConversationKind::ProjectAgent,
     });
+    stage.emit(Event::ProjectConfig(startup.config));
     stage.emit(Event::Tasks(startup.tasks));
     stage.emit(Event::Decisions(startup.decisions));
     stage.emit(Event::Workspace(startup.workspace));

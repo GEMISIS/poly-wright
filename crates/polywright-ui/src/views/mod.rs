@@ -21,6 +21,8 @@ use std::collections::BTreeMap;
 
 use polywright_core::{Command, DecisionId, QuestionId, TaskId};
 
+use polywright_core::manifest::ProjectManifest;
+
 use crate::a2ui_bridge::EditValue;
 use crate::screens::settings::SettingsSection;
 
@@ -129,9 +131,14 @@ pub(crate) struct UiState {
     /// The message being written.
     pub(crate) composer: String,
     /// Messages written before a conversation opened, sent once one does.
-    pub(crate) unsent: Vec<String>,
+    pub(crate) unsent: Vec<Unsent>,
     /// Whether the user said Not now to keeping state in `.polywright/`.
     pub(crate) consent_dismissed: bool,
+    /// Whether the user skipped the set-up interview, so the workspace
+    /// opens once the basic configuration is saved.
+    pub(crate) skip_setup: bool,
+    /// The project configuration being edited in Settings.
+    pub(crate) config_draft: Option<ConfigDraft>,
     /// Free-text answers being written, by question.
     pub(crate) answer_drafts: BTreeMap<QuestionId, String>,
     /// The assumption being changed, and the correction being written.
@@ -182,6 +189,62 @@ impl UiState {
             self.composer = text.to_string();
         }
     }
+}
+
+/// The project configuration as Settings edits it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ConfigDraft {
+    /// The configuration the edit started from.
+    pub(crate) base: ProjectManifest,
+    /// The product's name.
+    pub(crate) name: String,
+    /// What it is, in a sentence or two.
+    pub(crate) description: String,
+    /// What kind of product it is.
+    pub(crate) kind: String,
+    /// What it is built with, comma-separated.
+    pub(crate) stack: String,
+}
+
+impl ConfigDraft {
+    /// A draft of `base`, as it stands.
+    pub(crate) fn of(base: &ProjectManifest) -> Self {
+        Self {
+            base: base.clone(),
+            name: base.name.clone(),
+            description: base.description.clone(),
+            kind: base.kind.clone().unwrap_or_default(),
+            stack: base.stack.join(", "),
+        }
+    }
+
+    /// The configuration the draft describes, keeping everything else of
+    /// its base.
+    pub(crate) fn manifest(&self) -> ProjectManifest {
+        let kind = self.kind.trim();
+        ProjectManifest {
+            name: self.name.trim().to_string(),
+            description: self.description.trim().to_string(),
+            kind: (!kind.is_empty()).then(|| kind.to_string()),
+            stack: self
+                .stack
+                .split(',')
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+                .map(str::to_string)
+                .collect(),
+            ..self.base.clone()
+        }
+    }
+}
+
+/// A message written before a conversation opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Unsent {
+    /// What was written.
+    pub(crate) text: String,
+    /// The panel it was asked from, if any.
+    pub(crate) panel: Option<String>,
 }
 
 /// Where views send what they do: commands for the worker.

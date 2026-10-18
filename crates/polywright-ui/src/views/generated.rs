@@ -14,7 +14,7 @@ use crate::a2ui_bridge::EditValue;
 use crate::icons::{self, Icon};
 use crate::model::workspace::{GeneratedView, Workspace};
 use crate::theme::{Text, colors, radius, space};
-use crate::widgets::{Button, Size, checkbox, divider, disclosure, text_field};
+use crate::widgets::{Button, Size, checkbox, disclosure, divider, text_field};
 
 /// What a proposed panel says about itself.
 pub(crate) const PROPOSED_NOTE: &str = "The Project Agent proposed this panel.";
@@ -65,7 +65,11 @@ fn proposal(ui: &mut Ui, spec: &ViewSpec, workspace: &Workspace, out: &mut Out<'
                     if Button::ghost("Remove").size(Size::Small).show(ui).clicked() {
                         out.outbox.push(Command::RemoveView(spec.id.clone()));
                     }
-                    if Button::primary("Keep it").size(Size::Small).show(ui).clicked() {
+                    if Button::primary("Keep it")
+                        .size(Size::Small)
+                        .show(ui)
+                        .clicked()
+                    {
                         out.outbox.push(Command::AcceptView(spec.id.clone()));
                     }
                 });

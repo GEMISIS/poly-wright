@@ -109,6 +109,7 @@ fn the_project_agent_shuts_its_backend_down_before_join_returns() {
         catalog: AgentCatalog {
             project_agent: agent("project-agent"),
             project_creator: agent("project-creator"),
+            existing_project_creator: agent("project-creator"),
             specialists: Vec::new(),
         },
         validate_view: Arc::new(|_| Ok(())),
@@ -128,4 +129,47 @@ fn the_project_agent_shuts_its_backend_down_before_join_returns() {
     drop(link);
     assert_eq!(threads.join(PATIENT), 0);
     assert_eq!(backend.calls().last(), Some(&FakeBackendCall::Shutdown));
+}
+
+struct NoPicker;
+
+impl crate::launcher::FolderPicker for NoPicker {
+    fn pick_folder(&self, _title: &str, _start: &std::path::Path) -> Option<std::path::PathBuf> {
+        None
+    }
+}
+
+struct NoSpawner;
+
+impl crate::launcher::Spawner for NoSpawner {
+    fn spawn(
+        &self,
+        _program: &std::ffi::OsStr,
+        _args: &[std::ffi::OsString],
+    ) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn the_launcher_answers_on_its_own_thread_and_is_joined_with_the_rest() {
+    let parts = LauncherParts {
+        recents: Arc::new(polywright_core::recents::MemoryRecentsStore::default()),
+        settings: Arc::new(MemorySettingsStore::default()),
+        picker: Arc::new(NoPicker),
+        spawner: Arc::new(NoSpawner),
+        exe: std::path::PathBuf::from("polywright"),
+        os: "linux",
+        now: std::time::SystemTime::now,
+    };
+    let threads = ServiceThreads::default();
+    let link = threads.spawn_launcher(parts, no_repaint());
+    assert!(link.send(polywright_core::LauncherCommand::LoadRecents));
+    let mut got = Vec::new();
+    wait_until("the recents and the defaults", &mut || {
+        got.extend(link.drain());
+        got.len() == 2
+    });
+    drop(link);
+    assert_eq!(threads.join(PATIENT), 0);
 }

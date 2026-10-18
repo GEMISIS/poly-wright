@@ -8,8 +8,7 @@
 //! open and how wide it is are remembered per project.
 
 use eframe::egui::{
-    self, Align, Id, Layout, Margin, Order, Rect, Shadow, Ui, UiBuilder, emath::easing,
-    pos2, vec2,
+    self, Align, Id, Layout, Margin, Order, Rect, Shadow, Ui, UiBuilder, emath::easing, pos2, vec2,
 };
 use polywright_core::Command;
 
@@ -18,9 +17,7 @@ use crate::icons::Icon;
 use crate::theme::{Text, colors, motion, shell, space};
 use crate::views::common::{status_text, status_tone};
 use crate::views::{DrawerTab, Out, conversation};
-use crate::widgets::{
-    IconButton, NavItem, empty_state, menu_item, more_menu, nav_row, segmented,
-};
+use crate::widgets::{IconButton, NavItem, empty_state, menu_item, more_menu, nav_row, segmented};
 
 /// What the drawer's close button is called.
 pub(crate) const CLOSE: &str = "Close the Project Agent";
@@ -54,7 +51,8 @@ pub(crate) fn docked(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             .resizable(false)
             .exact_size(width * t)
             .show(ui, |ui| {
-                let full = Rect::from_min_size(ui.max_rect().min, vec2(width, ui.max_rect().height()));
+                let full =
+                    Rect::from_min_size(ui.max_rect().min, vec2(width, ui.max_rect().height()));
                 ui.scope_builder(UiBuilder::new().max_rect(full), |ui| {
                     frame.show(ui, |ui| contents(ui, ctx));
                 });
@@ -121,7 +119,7 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            let title = if ctx.model.conversation.creator {
+            let title = if ctx.model.conversation.kind.is_creator() {
                 "Project Creator"
             } else {
                 "Project Agent"
@@ -170,9 +168,7 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     ui.add_space(space::S12);
     match ctx.ui_state.drawer_tab {
         DrawerTab::Chat => {
-            let mut out = Out {
-                outbox: ctx.outbox,
-            };
+            let mut out = Out { outbox: ctx.outbox };
             conversation::show(ui, ctx.model, ctx.ui_state, &mut out, ctx.wall);
         }
         DrawerTab::Tasks => tasks_tab(ui, ctx),

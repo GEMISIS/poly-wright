@@ -13,8 +13,10 @@ mod generated;
 mod refusals;
 mod screens;
 mod settings;
+mod start;
 mod tasks;
 
+use eframe::egui;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -25,12 +27,14 @@ use egui::os::OperatingSystem;
 use egui::{Key, Modifiers, ViewportId};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use polywright_core::conversation::Message;
+use polywright_core::conversation::{ConversationKind, CreatorMode, Message};
+use polywright_core::launcher::{LauncherEndpoint, launcher_channel};
+use polywright_core::manifest::ProjectManifest;
 use polywright_core::setup::SetupReport;
 use polywright_core::workspace::WorkspaceManifest;
 use polywright_core::{
-    ActivityId, ActivityKind, ActivityOutcome, Entry, EntryKind, Event, Project, ProjectSummary,
-    WorkerEndpoint, channel,
+    ActivityId, ActivityKind, ActivityOutcome, Command, Entry, EntryKind, Event, Project,
+    ProjectSummary, WorkerEndpoint, channel,
 };
 use polywright_testkit::{FakeStorage, Recorder, tracing_guard};
 
@@ -89,7 +93,7 @@ pub(crate) fn sample_entries() -> Vec<Entry> {
 /// What the first frame sends, for a project or for a new one.
 pub(crate) fn startup_commands(creator: bool) -> Vec<Command> {
     let mut commands = vec![Command::LoadSummary];
-    commands.extend(first_commands(creator));
+    commands.extend(first_commands(creator.then_some(CreatorMode::NewProject)));
     commands
 }
 
@@ -119,6 +123,8 @@ pub(crate) struct Rig {
     pub(crate) cues: Recorder<(Cue, f32)>,
     /// What the fake native menu reports next.
     pub(crate) menu: Arc<Mutex<Vec<MenuAction>>>,
+    /// The fake launcher.
+    pub(crate) launcher: LauncherEndpoint,
 }
 
 pub(crate) struct Setup {
@@ -127,6 +133,8 @@ pub(crate) struct Setup {
     pub(crate) theme: egui::Theme,
     pub(crate) size: egui::Vec2,
     pub(crate) max_steps: u64,
+    /// Seconds between frames: short enough to catch an animation midway.
+    pub(crate) step_dt: f32,
     pub(crate) worker_alive: bool,
     pub(crate) native_menu: bool,
     /// Draw missing glyphs as boxes instead of panicking: egui's own
@@ -146,6 +154,7 @@ impl Default for Setup {
             theme: egui::Theme::Dark,
             size: egui::vec2(1280.0, 800.0),
             max_steps: 8,
+            step_dt: 0.25,
             worker_alive: true,
             native_menu: false,
             tofu: false,
@@ -168,6 +177,7 @@ impl Setup {
             }
             link
         });
+        let (launcher_link, launcher) = launcher_channel(Arc::new(|| {}));
         let menu = Arc::new(Mutex::new(Vec::new()));
         let native_menu = self.native_menu.then(|| {
             Box::new(FakeMenu {
@@ -189,10 +199,12 @@ impl Setup {
             .with_size(self.size)
             .with_theme(self.theme)
             .with_max_steps(self.max_steps)
+            .with_step_dt(self.step_dt)
             .with_os(self.os)
             .build_eframe(move |cc| {
                 let storage = storage.as_ref().map(|s| s as &dyn eframe::Storage);
                 let services = Services {
+                    launcher: launcher_link,
                     open_project,
                     native_menu,
                 };
@@ -204,6 +216,7 @@ impl Setup {
             opened,
             cues,
             menu,
+            launcher,
         }
     }
 }
@@ -260,8 +273,11 @@ impl Rig {
         self.emit(Event::ConversationOpened {
             conversation: conv(),
             messages,
-            creator: false,
+            kind: ConversationKind::ProjectAgent,
         });
+        self.emit(Event::ProjectConfig(Some(ProjectManifest::named(
+            "todo-web",
+        ))));
         self.emit(Event::Tasks(Vec::new()));
         self.emit(Event::Decisions(Vec::new()));
         self.emit(Event::Workspace(WorkspaceManifest::default()));
@@ -309,7 +325,7 @@ impl Rig {
 
     /// The control named `label`: the first node so named that is not plain
     /// text.
-    pub(crate) fn control(&self, label: &str) -> egui_kittest::Node<'_> {
+    pub(crate) fn control<'a>(&'a self, label: &'a str) -> egui_kittest::Node<'a> {
         self.harness
             .query_all_by_label(label)
             .find(|node| node.accesskit_node().role() != Role::Label)
@@ -349,11 +365,6 @@ impl Rig {
         field.type_text(text);
         self.harness.step();
         self.harness.step();
-    }
-
-    /// Whether the switch, checkbox, chip or row `name` shows as chosen.
-    pub(crate) fn is_on(&self, name: &str) -> bool {
-        self.control(name).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
     }
 
     pub(crate) fn app(&self) -> &PolyWrightApp {
@@ -396,6 +407,22 @@ impl Rig {
             .contains(&egui::ViewportCommand::Close)
     }
 
+    /// What the status bar's summary says.
+    pub(crate) fn activity(&self) -> String {
+        self.control(crate::screens::project::status_bar::SUMMARY_NAME)
+            .value()
+            .unwrap_or_default()
+    }
+
+    /// What a nav row says beside its label: its badge and state.
+    pub(crate) fn nav_value(&self, label: &str) -> String {
+        self.harness
+            .query_all_by_label(label)
+            .find(|node| node.accesskit_node().role() == Role::Tab)
+            .and_then(|node| node.value())
+            .unwrap_or_default()
+    }
+
     pub(crate) fn repaint_delay(&self) -> Duration {
         self.harness.output().viewport_output[&ViewportId::ROOT].repaint_delay
     }
@@ -416,7 +443,7 @@ fn the_first_frame_asks_for_everything_once_and_shows_it_loading() {
     assert!(rig.has_label("todo-web"));
     assert!(rig.has_label("Opening the conversation…"));
     assert!(rig.has_label("Checking setup…"));
-    assert!(rig.has_label("Project Agent ready"));
+    assert_eq!(rig.activity(), "Project Agent ready");
     rig.harness.run();
     rig.reveal_and_click("Files");
     assert!(rig.has_label("Reading the project folder…"));
@@ -427,7 +454,7 @@ fn the_first_frame_asks_for_everything_once_and_shows_it_loading() {
 #[test]
 fn a_new_project_opens_on_the_project_creator() {
     let _trace = tracing_guard();
-    let mut rig = Setup {
+    let rig = Setup {
         config: LaunchConfig {
             creator: true,
             ..config()
@@ -436,13 +463,12 @@ fn a_new_project_opens_on_the_project_creator() {
     }
     .build();
     assert_eq!(rig.commands(), startup_commands(true));
-    assert_eq!(first_commands(true)[1], Command::StartCreator);
+    assert_eq!(
+        first_commands(Some(CreatorMode::NewProject))[2],
+        Command::StartCreator(CreatorMode::NewProject)
+    );
     assert!(rig.has_label("Create a project with an agent"));
     assert!(rig.has_label("Step 2: Shape the approach (current)"));
-    rig.click("Open todo-web");
-    rig.harness.run();
-    assert!(rig.has_label("Project start"));
-    assert!(!rig.has_label("Create a project with an agent"));
 }
 
 #[test]
@@ -459,17 +485,9 @@ fn without_a_project_the_window_opens_on_the_start_page() {
     rig.harness.run();
     assert!(rig.opened.lock().expect("opened").is_empty());
     assert!(rig.has_label(crate::screens::start::TITLE));
-    assert!(rig.has_label(crate::screens::start::NO_RECENTS));
+    assert!(rig.has_label(crate::screens::start::LOADING));
     assert_eq!(rig.app().title(), "PolyWright");
-    rig.click("New project");
-    rig.click("Open a folder");
-    match &rig.app().screen {
-        crate::screens::Screen::Start(start) => assert_eq!(
-            start.intent,
-            Some(crate::screens::start::StartIntent::OpenFolder)
-        ),
-        crate::screens::Screen::Project(_) => panic!("still on the start page"),
-    }
+    assert!(rig.commands().is_empty(), "no project service");
 }
 
 #[test]
@@ -528,27 +546,33 @@ fn the_window_title_follows_the_screen() {
         "{:?}",
         rig.viewport_commands()
     );
-    assert_ne!(title, egui::ViewportCommand::Title("PolyWright".to_string()));
+    assert_ne!(
+        title,
+        egui::ViewportCommand::Title("PolyWright".to_string())
+    );
 }
 
 #[test]
 fn the_status_bar_summarizes_activity_and_its_popover_lists_it() {
     let _trace = tracing_guard();
     let mut rig = Rig::new().loaded();
-    assert!(rig.has_label("Done: Scanning todo-web"));
+    assert_eq!(rig.activity(), "Done: Scanning todo-web");
     rig.click(crate::screens::project::status_bar::SUMMARY_NAME);
     rig.harness.run();
     assert!(rig.has_label("Running and recent work"));
     assert!(rig.has_label("Scanning todo-web"));
     assert!(rig.has_label("Done"));
     assert!(rig.has_label_containing("Background · "));
-    assert!(rig.repaint_delay() > Duration::ZERO, "no spinning while idle");
+    assert!(
+        rig.repaint_delay() > Duration::ZERO,
+        "no spinning while idle"
+    );
 
     // Four seconds after it finished, the scan drops off the list.
     rig.harness.run_steps(20);
     assert!(!rig.has_label("Scanning todo-web"));
     assert!(rig.has_label("Nothing is running."));
-    assert!(rig.has_label("Project Agent ready"));
+    assert_eq!(rig.activity(), "Project Agent ready");
 }
 
 #[test]
@@ -570,17 +594,17 @@ fn agents_at_work_lead_the_summary() {
     let mut rig = Rig::new().loaded();
     rig.start(7, "Coder: add a button", ActivityKind::Agent, true);
     rig.harness.step();
-    assert!(rig.has_label("1 task running"));
+    assert_eq!(rig.activity(), "1 task running");
     assert!(rig.has_label("Working"), "the toolbar's pill");
     rig.start(8, "Tester", ActivityKind::Agent, true);
     rig.harness.step();
-    assert!(rig.has_label("2 tasks running"));
+    assert_eq!(rig.activity(), "2 tasks running");
     rig.emit(Event::TurnStarted {
         conversation: conv(),
         turn: polywright_core::TurnId("turn".to_string()),
     });
     rig.harness.step();
-    assert!(rig.has_label("Project Agent thinking…"));
+    assert_eq!(rig.activity(), "Project Agent thinking…");
 }
 
 #[test]
@@ -602,13 +626,19 @@ fn cancelling_shows_at_once_and_sends_cancel() {
     rig.click("Cancel Coder: add a button");
     assert_eq!(rig.commands(), [Command::Cancel(ActivityId(7))]);
     assert!(rig.has_label("Cancelling"));
-    assert!(!rig.has_label("Cancel Coder: add a button"), "no second cancel");
+    assert!(
+        !rig.has_label("Cancel Coder: add a button"),
+        "no second cancel"
+    );
 
     rig.finish(7, ActivityOutcome::Cancelled);
     rig.harness.run();
     assert!(rig.has_label("Cancelled"));
-    assert!(rig.has_label("Cancelled: Coder: add a button"));
-    assert!(rig.cues.is_empty(), "nothing is ever played in the foreground");
+    assert_eq!(rig.activity(), "Cancelled: Coder: add a button");
+    assert!(
+        rig.cues.is_empty(),
+        "nothing is ever played in the foreground"
+    );
 }
 
 #[test]
@@ -654,7 +684,10 @@ fn the_chime_plays_only_in_the_background_and_only_when_turned_on() {
     rig.harness.step();
     rig.finish(3, ActivityOutcome::Succeeded);
     rig.harness.run();
-    assert!(rig.cues.is_empty(), "nothing plays for work the user watches");
+    assert!(
+        rig.cues.is_empty(),
+        "nothing plays for work the user watches"
+    );
 
     // On and in the background: once per kind of finish.
     rig.set_focused(false);
@@ -692,8 +725,10 @@ fn f12_and_cmd_option_i_show_and_hide_the_debug_window() {
     rig.harness.run();
     assert!(rig.has_label(debug::TITLE));
     assert!(rig.app().prefs.debug_window);
-    rig.harness
-        .key_press_modifiers(Modifiers::MAC_CMD | Modifiers::ALT, Key::I);
+    rig.harness.key_press_modifiers(
+        Modifiers::COMMAND | Modifiers::MAC_CMD | Modifiers::ALT,
+        Key::I,
+    );
     rig.harness.run();
     assert!(!rig.has_label(debug::TITLE));
 }
@@ -716,7 +751,9 @@ fn debug_rig() -> Rig {
 fn the_debug_window_reports_measured_frames_and_closes() {
     let _trace = tracing_guard();
     let mut rig = debug_rig();
-    assert!(rig.has_label("No frame times yet. The renderer reports them from the second frame on."));
+    assert!(
+        rig.has_label("No frame times yet. The renderer reports them from the second frame on.")
+    );
     rig.harness.state_mut().stats.record(Some(0.2));
     rig.harness.state_mut().stats.record(Some(0.004));
     rig.harness.state_mut().stats.record(Some(0.020));
@@ -795,21 +832,30 @@ fn native_menu_commands_reach_the_window() {
     }
     .build()
     .loaded();
-    let mut choose = |rig: &mut Rig, action: MenuAction| {
+    let choose = |rig: &mut Rig, action: MenuAction| {
         rig.menu.lock().expect("menu").push(action);
         rig.harness.run();
     };
     choose(&mut rig, MenuAction::ShowChanges);
-    assert_eq!(rig.project_screen().ui_state.page, crate::views::Page::Changes);
+    assert_eq!(
+        rig.project_screen().ui_state.page,
+        crate::views::Page::Changes
+    );
     choose(&mut rig, MenuAction::ShowDecisions);
-    assert_eq!(rig.project_screen().ui_state.page, crate::views::Page::Decisions);
+    assert_eq!(
+        rig.project_screen().ui_state.page,
+        crate::views::Page::Decisions
+    );
     choose(&mut rig, MenuAction::Settings);
     assert_eq!(rig.app().settings_section(), Some(SettingsSection::General));
     rig.harness.key_press(Key::Escape);
     rig.harness.run();
     assert_eq!(rig.app().settings_section(), None);
     choose(&mut rig, MenuAction::ShowProjectStart);
-    assert_eq!(rig.project_screen().ui_state.page, crate::views::Page::ProjectStart);
+    assert_eq!(
+        rig.project_screen().ui_state.page,
+        crate::views::Page::ProjectStart
+    );
     assert!(rig.project_screen().ui_state.drawer_open);
     choose(&mut rig, MenuAction::ToggleDrawer);
     assert!(!rig.project_screen().ui_state.drawer_open);
@@ -818,18 +864,26 @@ fn native_menu_commands_reach_the_window() {
     choose(&mut rig, MenuAction::About);
     rig.menu.lock().expect("menu").push(MenuAction::Minimize);
     rig.harness.step();
-    assert!(rig
-        .viewport_commands()
-        .contains(&egui::ViewportCommand::Minimized(true)));
-    rig.menu.lock().expect("menu").push(MenuAction::ToggleFullScreen);
+    assert!(
+        rig.viewport_commands()
+            .contains(&egui::ViewportCommand::Minimized(true))
+    );
+    rig.menu
+        .lock()
+        .expect("menu")
+        .push(MenuAction::ToggleFullScreen);
     rig.harness.step();
-    assert!(rig
-        .viewport_commands()
-        .contains(&egui::ViewportCommand::Fullscreen(true)));
+    assert!(
+        rig.viewport_commands()
+            .contains(&egui::ViewportCommand::Fullscreen(true))
+    );
     choose(&mut rig, MenuAction::CloseProject);
     assert!(rig.has_label(crate::screens::start::TITLE));
     choose(&mut rig, MenuAction::ShowChanges);
-    assert!(rig.has_label(crate::screens::start::TITLE), "nothing to show");
+    assert!(
+        rig.has_label(crate::screens::start::TITLE),
+        "nothing to show"
+    );
     rig.menu.lock().expect("menu").push(MenuAction::CloseWindow);
     rig.harness.step();
     assert!(rig.closed_this_frame());
@@ -892,12 +946,12 @@ fn preferences_load_from_storage_and_save_back() {
     .build()
     .loaded();
     assert!(rig.app().prefs.background_chime);
-    assert_eq!(rig.project_screen().ui_state.page, crate::views::Page::Decisions);
-    assert!(!rig.project_screen().ui_state.drawer_open);
     assert_eq!(
-        rig.harness.ctx.options(|o| o.theme_preference),
-        egui::ThemePreference::Light
+        rig.project_screen().ui_state.page,
+        crate::views::Page::Decisions
     );
+    assert!(!rig.project_screen().ui_state.drawer_open);
+    assert_eq!(rig.app().appearance, crate::theme::Appearance::Light);
     rig.show("Changes");
     rig.click(crate::screens::project::toolbar::AGENT_BUTTON);
     rig.harness.run();
@@ -942,7 +996,10 @@ fn a_changed_preference_asks_for_a_frame_to_save_it_in() {
 
     rig.harness.state_mut().save(&mut storage);
     rig.harness.step();
-    assert!(rig.repaint_delay() > AUTO_SAVE_INTERVAL, "saved: nothing due");
+    assert!(
+        rig.repaint_delay() > AUTO_SAVE_INTERVAL,
+        "saved: nothing due"
+    );
 }
 
 #[test]
@@ -969,7 +1026,10 @@ fn a_stopped_worker_is_reported_instead_of_waiting_forever() {
     assert!(rig.has_label("No conversation is open."));
     assert!(!rig.has_label("Checking setup…"));
     rig.reveal_and_click("Files");
-    let message = format!("Could not read the project: {}", crate::model::WORKER_STOPPED);
+    let message = format!(
+        "Could not read the project: {}",
+        crate::model::WORKER_STOPPED
+    );
     assert!(rig.has_label(&message));
 }
 
@@ -984,7 +1044,10 @@ fn a_cancel_the_worker_never_got_is_withdrawn() {
     rig.endpoint().clear();
     rig.click("Cancel Investigator");
     assert!(rig.has_label("Running"));
-    assert!(rig.has_label("Cancel Investigator"), "it can be tried again");
+    assert!(
+        rig.has_label("Cancel Investigator"),
+        "it can be tried again"
+    );
 }
 
 #[test]
@@ -1003,17 +1066,14 @@ fn the_shell_works_in_the_light_theme() {
     .loaded();
     rig.click(crate::screens::project::status_bar::SUMMARY_NAME);
     rig.harness.run();
-    assert!(rig.has_label("Done: Scanning todo-web"));
+    assert_eq!(rig.activity(), "Done: Scanning todo-web");
 }
 
 #[test]
 fn the_appearance_follows_the_preference() {
     let _trace = tracing_guard();
     let mut rig = Rig::new().loaded();
-    assert_eq!(
-        rig.harness.ctx.options(|o| o.theme_preference),
-        egui::ThemePreference::System
-    );
+    assert_eq!(rig.app().appearance, crate::theme::Appearance::System);
     rig.harness
         .key_press_modifiers(Modifiers::COMMAND, Key::Comma);
     rig.harness.run();

@@ -4,7 +4,9 @@
 use chrono::Utc;
 use polywright_backend::TurnItem;
 use polywright_backend::tools::ASK_USER;
-use polywright_core::conversation::{Answer, MessageContent, Question, Role};
+use polywright_core::conversation::{
+    Answer, ConversationKind, CreatorMode, MessageContent, Question, Role,
+};
 use polywright_core::decision::{
     DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
@@ -23,7 +25,7 @@ fn opened(
 ) -> (
     ConversationId,
     Vec<polywright_core::conversation::Message>,
-    bool,
+    ConversationKind,
 ) {
     match h.next("a conversation", &|e| {
         matches!(e, Event::ConversationOpened { .. })
@@ -31,8 +33,8 @@ fn opened(
         Event::ConversationOpened {
             conversation,
             messages,
-            creator,
-        } => (conversation, messages, creator),
+            kind,
+        } => (conversation, messages, kind),
         other => unreachable!("{other:?}"),
     }
 }
@@ -59,15 +61,15 @@ fn assumption(id: &str, choice: &str) -> DecisionRecord {
 fn opening_starts_or_returns_the_open_conversation() {
     let mut h = Rig::new(Vec::new()).start();
     h.send(Command::OpenConversation);
-    let (first, messages, creator) = opened(&mut h);
+    let (first, messages, kind) = opened(&mut h);
     assert!(messages.is_empty());
-    assert!(!creator);
+    assert_eq!(kind, ConversationKind::ProjectAgent);
     h.send(Command::OpenConversation);
     assert_eq!(opened(&mut h).0, first);
     h.send(Command::NewConversation);
-    let (second, _, creator) = opened(&mut h);
+    let (second, _, kind) = opened(&mut h);
     assert_ne!(second, first);
-    assert!(!creator);
+    assert_eq!(kind, ConversationKind::ProjectAgent);
     h.send(Command::OpenConversation);
     assert_eq!(opened(&mut h).0, second);
     h.stop();
@@ -237,7 +239,7 @@ fn every_conversation_starts_by_saying_whether_it_is_the_creators() {
     for id in [&first, &second] {
         assert_eq!(
             h.rig.store.transcript(id),
-            vec![TranscriptRecord::Opened { creator: false }]
+            vec![TranscriptRecord::opened(ConversationKind::ProjectAgent)]
         );
     }
     h.stop();
@@ -248,7 +250,11 @@ fn reopening_the_creators_interview_restores_it() {
     let rig = Rig::new(vec![reply("Tell me more.")]);
     let id = ConversationId("conv_interview".to_string());
     for record in [
-        TranscriptRecord::Opened { creator: true },
+        // Written before the creator had modes.
+        TranscriptRecord::Opened {
+            creator: true,
+            mode: None,
+        },
         TranscriptRecord::Message {
             message: new_message(
                 Role::User,
@@ -262,10 +268,10 @@ fn reopening_the_creators_interview_restores_it() {
     }
     let mut h = rig.start();
     h.send(Command::OpenConversation);
-    let (conversation, messages, creator) = opened(&mut h);
+    let (conversation, messages, kind) = opened(&mut h);
     assert_eq!(
-        (conversation.clone(), messages.len(), creator),
-        (id, 1, true)
+        (conversation.clone(), messages.len(), kind),
+        (id, 1, ConversationKind::Creator(CreatorMode::NewProject))
     );
     h.say(&conversation, "With tags");
     h.turn_finished();
@@ -280,9 +286,9 @@ fn reopening_the_creators_interview_restores_it() {
 #[test]
 fn the_creator_is_refused_once_the_project_is_set_up() {
     let mut h = Rig::new(Vec::new()).start();
-    h.send(Command::StartCreator);
-    let (conversation, _, creator) = opened(&mut h);
-    assert!(!creator);
+    h.send(Command::StartCreator(CreatorMode::ExistingProject));
+    let (conversation, _, kind) = opened(&mut h);
+    assert_eq!(kind, ConversationKind::ProjectAgent);
     assert_eq!(
         h.refused(&Subject::Conversation(conversation)),
         ALREADY_SET_UP

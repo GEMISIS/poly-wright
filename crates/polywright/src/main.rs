@@ -6,15 +6,19 @@
 //! from the console on Windows and swallow the CLI's output.
 
 use std::io::{BufReader, IsTerminal};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, OnceLock};
+use std::time::SystemTime;
 
 use polywright::audio_out::{self, PlayerSlot};
+use polywright::launcher::{self, FolderPicker, LauncherParts, SystemSpawner};
 use polywright::parts::{self, Makers};
 use polywright::{
     Doorbell, Host, POLL_INTERVAL, SHUTDOWN_TIMEOUT, ServiceRequest, ServiceThreads, SystemEnv,
     logging, run_from,
 };
+use polywright_core::recents::FileRecentsStore;
 use polywright_core::settings::FileSettingsStore;
 use polywright_core::store::FsStateStore;
 use polywright_core::vcs::GitVcs;
@@ -49,6 +53,7 @@ fn run(services: &Arc<ServiceThreads>) -> u8 {
         |request: ServiceRequest| services.spawn(service_parts(request.project), bell.repaint());
     let wait = || bell.wait(POLL_INTERVAL);
     let launch = |cfg: LaunchConfig| launch_gui(cfg, Arc::clone(services));
+    let recents = launcher::recents_store(FileRecentsStore::default_path());
     let host = Host {
         out: &mut out,
         err: &mut err,
@@ -57,6 +62,7 @@ fn run(services: &Arc<ServiceThreads>) -> u8 {
         env: &SystemEnv,
         install_logging: &logging::install,
         launch_gui: &launch,
+        recents: &*recents,
         run_service: &run_service,
         wait: &wait,
         wake: bell.repaint(),
@@ -85,6 +91,34 @@ fn service_parts(project: Project) -> ServiceParts {
         validate_view,
     };
     parts::build(project, &SystemEnv, makers)
+}
+
+/// The system's folder dialog. `rfd` shows the native one on macOS and Windows,
+/// and goes through the desktop portal on Linux. The launcher calls this on its
+/// own thread, so the window never waits for the dialog.
+struct RfdPicker;
+
+impl FolderPicker for RfdPicker {
+    fn pick_folder(&self, title: &str, start: &Path) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_title(title)
+            .set_directory(start)
+            .pick_folder()
+    }
+}
+
+/// The real launcher: its files in the user's config directory, the system's
+/// folder dialog, and this program for new windows.
+fn launcher_parts() -> LauncherParts {
+    LauncherParts {
+        recents: launcher::recents_store(FileRecentsStore::default_path()),
+        settings: launcher::settings_store(FileSettingsStore::default_path()),
+        picker: Arc::new(RfdPicker),
+        spawner: Arc::new(SystemSpawner::default()),
+        exe: launcher::program_path(std::env::current_exe()),
+        os: std::env::consts::OS,
+        now: SystemTime::now,
+    }
 }
 
 /// Open the default output and render the cues on their own thread, so a
@@ -116,12 +150,21 @@ fn launch_gui(cfg: LaunchConfig, services: Arc<ServiceThreads>) -> anyhow::Resul
     let options = native_options(&cfg);
     let app: eframe::AppCreator<'_> = Box::new(move |cc| {
         let ctx = cc.egui_ctx.clone();
+        let repaint: Repaint = Arc::new({
+            let ctx = ctx.clone();
+            move || ctx.request_repaint()
+        });
+        // The launcher runs on its own thread, which stops when the app,
+        // which holds this link, is dropped.
+        let launcher = services.spawn_launcher(launcher_parts(), repaint);
+        let threads = Arc::clone(&services);
         let open_project = Box::new(move |project: Project| {
             let ctx = ctx.clone();
             let repaint: Repaint = Arc::new(move || ctx.request_repaint());
-            services.spawn(service_parts(project), repaint)
+            threads.spawn(service_parts(project), repaint)
         });
         let services = Services {
+            launcher,
             open_project,
             native_menu: None,
         };

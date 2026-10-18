@@ -44,6 +44,10 @@ pub struct UserSettings {
     /// The reasoning effort the Project Agent asks for, such as `low`.
     #[serde(default = "default_effort")]
     pub effort: String,
+    /// The folder new projects are created in, or `None` for the default,
+    /// `~/Projects` (see [`default_projects_folder`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projects_folder: Option<PathBuf>,
 }
 
 fn default_model() -> String {
@@ -61,9 +65,38 @@ impl Default for UserSettings {
             credentials: CredentialSource::default(),
             model: default_model(),
             effort: default_effort(),
+            projects_folder: None,
         }
     }
 }
+
+impl UserSettings {
+    /// The folder new projects are created in: the one the user chose, else
+    /// [`default_projects_folder`].
+    pub fn effective_projects_folder(&self) -> PathBuf {
+        self.projects_folder
+            .clone()
+            .unwrap_or_else(default_projects_folder)
+    }
+}
+
+/// The folder new projects are created in until the user chooses another:
+/// `Projects` in the user's home directory.
+pub fn default_projects_folder() -> PathBuf {
+    projects_folder_in(dirs::home_dir())
+}
+
+/// `Projects` inside `home`, or a bare `Projects` (relative to wherever
+/// PolyWright is run) when the OS reports no home directory.
+fn projects_folder_in(home: Option<PathBuf>) -> PathBuf {
+    home.map_or_else(
+        || PathBuf::from(PROJECTS_DIR_NAME),
+        |home| home.join(PROJECTS_DIR_NAME),
+    )
+}
+
+/// The default projects folder's name inside the home directory.
+const PROJECTS_DIR_NAME: &str = "Projects";
 
 /// Why settings could not be read or written.
 #[derive(Debug, thiserror::Error)]

@@ -1,4 +1,5 @@
-//! The Decisions view: the ledger, newest first, with door badges.
+//! The Decisions page: the ledger, those that need the user first, with
+//! door tags.
 
 use polywright_core::Event;
 use polywright_core::decision::{DecidedBy, DecisionCategory, DecisionStatus, Door};
@@ -14,6 +15,7 @@ fn an_empty_ledger_says_so() {
     let mut rig = Rig::new().loaded();
     rig.show("Decisions");
     assert!(rig.has_label(INTRO));
+    assert!(rig.has_label("No decisions yet"));
     assert!(rig.has_label(EMPTY));
 }
 
@@ -22,8 +24,8 @@ fn the_ledger_shows_its_loading_state() {
     let _trace = tracing_guard();
     let mut rig = Rig::new();
     assert_eq!(rig.commands(), startup_commands(false));
-    rig.click("Decisions");
-    assert!(rig.has_label("Loading the ledger..."));
+    rig.show("Decisions");
+    assert!(!rig.has_label(EMPTY), "skeletons while it loads");
     rig.emit(Event::Decisions(Vec::new()));
     rig.harness.step();
     rig.harness.step();
@@ -41,26 +43,37 @@ fn each_decision_shows_its_door_category_status_author_and_undo() {
     asked.status = DecisionStatus::Rejected;
     asked.rationale = String::new();
     asked.revert = None;
+    let mut pending = decision("d3", "Which database", 180);
+    pending.status = DecisionStatus::Pending;
     rig.emit(Event::Decisions(vec![
         decision("d1", "Accent color", 60),
         asked.clone(),
+        pending,
     ]));
     rig.show("Decisions");
-    assert!(rig.has_label("One-way door"));
-    assert!(rig.has_label("Two-way door"));
-    assert!(rig.has_label("Architecture"));
-    assert!(rig.has_label("Design"));
-    assert!(rig.has_label("Rejected"));
-    assert!(rig.has_label("Accepted"));
+    assert!(rig.has_label("NEEDS YOU"));
+    assert!(rig.has_label("RECENT"));
+    assert!(rig.has_label("one-way door"));
+    assert_eq!(rig.label_count("two-way door"), 2);
+    assert!(rig.has_label("architecture"));
+    assert!(rig.has_label("rejected"));
+    assert!(rig.has_label("accepted"));
+    assert!(rig.has_label("pending"));
     assert!(rig.has_label("Decided by you"));
-    assert!(rig.has_label("Assumed by the Project Agent"));
-    assert_eq!(rig.label_count("Choice: Keep it"), 2);
-    assert_eq!(
-        rig.label_count("Easy to change."),
-        1,
-        "only one has a reason"
-    );
-    assert_eq!(rig.label_count("To undo: Ask for another"), 1);
+    assert_eq!(rig.label_count("Choice: Keep it"), 3);
+    assert_eq!(rig.label_count("Easy to change."), 2, "one has no reason");
+    assert_eq!(rig.label_count("To undo: Ask for another"), 2);
     assert_eq!(when(&asked), "1970-01-01 00:02 UTC");
     assert!(rig.has_label("1970-01-01 00:01 UTC"));
+    assert_eq!(rig.nav_value("Decisions"), "3", "the nav counts them");
+}
+
+#[test]
+fn only_recent_decisions_skip_the_needs_you_group() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new().loaded();
+    rig.emit(Event::Decisions(vec![decision("d1", "Accent color", 60)]));
+    rig.show("Decisions");
+    assert!(!rig.has_label("NEEDS YOU"));
+    assert!(rig.has_label("RECENT"));
 }

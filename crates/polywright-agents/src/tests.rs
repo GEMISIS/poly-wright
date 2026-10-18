@@ -285,6 +285,36 @@ fn every_project_creator_tool_matches_its_argument_type() {
     );
 }
 
+#[test]
+fn every_existing_project_creator_tool_matches_its_argument_type() {
+    let tools = catalog().existing_project_creator.tools;
+    holds::<ReadFileArgs>(
+        &tools,
+        READ_FILE,
+        json!({"path": "README.md", "start_line": 1, "max_lines": 5}),
+    );
+    holds::<ListDirArgs>(&tools, LIST_DIR, json!({"path": ""}));
+    holds::<SearchFilesArgs>(
+        &tools,
+        SEARCH_FILES,
+        json!({"query": "fn main", "path": "src", "max_results": 20}),
+    );
+    holds::<AskUserArgs>(&tools, ASK_USER, ask_user_args());
+    holds::<ProposeProjectArgs>(
+        &tools,
+        PROPOSE_PROJECT,
+        json!({
+            "name": "Tally",
+            "description": "A habit tracker for the browser.",
+            "kind": "static web app",
+            "stack": ["html", "javascript", "node:test"],
+            "rationale": "Plain files and a headless test runner already.",
+            "autonomy": "balanced",
+            "scaffold": ""
+        }),
+    );
+}
+
 /// Every value of an enum, as serde writes them.
 fn names<T: Serialize>(values: &[T]) -> Vec<Value> {
     values
@@ -403,11 +433,16 @@ fn the_agents_have_the_contracted_tools_in_order() {
         tool_names(&catalog.project_creator.tools),
         [ASK_USER, PROPOSE_PROJECT, READ_FILE, LIST_DIR]
     );
+    assert_eq!(
+        tool_names(&catalog.existing_project_creator.tools),
+        [READ_FILE, LIST_DIR, SEARCH_FILES, ASK_USER, PROPOSE_PROJECT]
+    );
     for t in catalog
         .project_agent
         .tools
         .iter()
         .chain(&catalog.project_creator.tools)
+        .chain(&catalog.existing_project_creator.tools)
     {
         assert!(!t.description.is_empty(), "{} has a description", t.name);
         assert_eq!(t.parameters["type"], "object", "{}", t.name);
@@ -417,7 +452,11 @@ fn the_agents_have_the_contracted_tools_in_order() {
 #[test]
 fn tool_names_and_ids_are_unique() {
     let catalog = catalog();
-    for tools in [&catalog.project_agent.tools, &catalog.project_creator.tools] {
+    for tools in [
+        &catalog.project_agent.tools,
+        &catalog.project_creator.tools,
+        &catalog.existing_project_creator.tools,
+    ] {
         let unique: BTreeSet<&str> = tools.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(unique.len(), tools.len());
     }
@@ -432,6 +471,9 @@ fn tool_names_and_ids_are_unique() {
     assert_eq!(catalog.project_agent.name, "Project Agent");
     assert_eq!(catalog.project_creator.id, PROJECT_CREATOR_ID);
     assert_eq!(catalog.project_creator.name, "Project Creator");
+    // The same agent, in its other mode.
+    assert_eq!(catalog.existing_project_creator.id, PROJECT_CREATOR_ID);
+    assert_eq!(catalog.existing_project_creator.name, "Project Creator");
 }
 
 // ── Instructions ─────────────────────────────────────────────────────────────
@@ -485,6 +527,42 @@ fn the_project_creator_covers_the_interview_and_names_its_tools() {
     ] {
         assert!(text.contains(phrase), "says {phrase:?}");
     }
+}
+
+#[test]
+fn the_existing_project_creator_reads_first_and_proposes_no_scaffold() {
+    let catalog = catalog();
+    let text = &catalog.existing_project_creator.instructions;
+    assert_ne!(text, &catalog.project_creator.instructions);
+    for t in &catalog.existing_project_creator.tools {
+        assert!(text.contains(&t.name), "names {}", t.name);
+    }
+    for phrase in [
+        "already exists",
+        "Read the code first",
+        "Before you say anything, read the project",
+        "Summarize what you found",
+        "plain language",
+        "Ask only what you cannot infer",
+        "How much they want to be consulted. Always ask this",
+        "What the product is for, only when",
+        "Don't ask about the stack",
+        "Guide me",
+        "Balanced",
+        "Autonomous",
+        "hard for agents to build, run or debug",
+        "closed binary formats",
+        "GUI-only toolchains",
+        "no test runner",
+        "scaffold: leave it empty",
+        "git repository if it is not one",
+    ] {
+        assert!(text.contains(phrase), "says {phrase:?}");
+    }
+    let order = |phrase: &str| text.find(phrase).expect(phrase);
+    assert!(order("# Read the code first") < order("# Summarize what you found"));
+    assert!(order("# Summarize what you found") < order("# Ask only what you cannot infer"));
+    assert!(order("# Ask only what you cannot infer") < order("# Proposing the set-up"));
 }
 
 // ── Specialists ──────────────────────────────────────────────────────────────
@@ -799,12 +877,14 @@ fn every_name_shown_to_people_is_ascii() {
         catalog.project_agent.instructions.as_str(),
         catalog.project_creator.name.as_str(),
         catalog.project_creator.instructions.as_str(),
+        catalog.existing_project_creator.instructions.as_str(),
     ];
     for t in catalog
         .project_agent
         .tools
         .iter()
         .chain(&catalog.project_creator.tools)
+        .chain(&catalog.existing_project_creator.tools)
     {
         texts.push(t.description.as_str());
         texts.extend(strings(&t.parameters));

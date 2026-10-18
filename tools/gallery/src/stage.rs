@@ -11,6 +11,7 @@ use eframe::egui::accesskit::Role;
 use eframe::egui::{self, Theme};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use polywright_core::launcher::{LauncherEndpoint, launcher_channel};
 use polywright_core::{Event, Project, WorkerEndpoint, channel};
 use polywright_ui::{LaunchConfig, PolyWrightApp, Services};
 
@@ -38,10 +39,12 @@ impl eframe::Storage for MemoryStorage {
     fn flush(&mut self) {}
 }
 
-/// The app under the camera and its fake project service.
+/// The app under the camera, its fake project services and its fake
+/// launcher.
 pub struct Stage {
     pub harness: Harness<'static, PolyWrightApp>,
     endpoints: Arc<Mutex<Vec<WorkerEndpoint>>>,
+    pub launcher: LauncherEndpoint,
 }
 
 /// The project every scene opens.
@@ -76,6 +79,7 @@ impl Stage {
             launched_at: Instant::now(),
             creator: launch == Launch::Creator,
         };
+        let (launcher, launcher_endpoint) = launcher_channel(Arc::new(|| {}));
         let mut harness = Harness::builder()
             .with_size(egui::vec2(size.0, size.1))
             .with_pixels_per_point(scale)
@@ -85,6 +89,7 @@ impl Stage {
             .wgpu()
             .build_eframe(move |cc| {
                 let services = Services {
+                    launcher,
                     open_project,
                     native_menu: None,
                 };
@@ -93,7 +98,11 @@ impl Stage {
             });
         harness.input_mut().system_theme = Some(theme);
         harness.step();
-        Self { harness, endpoints }
+        Self {
+            harness,
+            endpoints,
+            launcher: launcher_endpoint,
+        }
     }
 
     /// Send `event` as the project service would.

@@ -9,8 +9,8 @@
 use eframe::egui::{self, Margin, Ui};
 
 use super::{Out, UiState};
-use crate::screens::settings::SettingsSection;
 use crate::model::setup::{CHECKING_BACKEND, SetupState, checking_backend, missing};
+use crate::screens::settings::SettingsSection;
 use crate::theme::{Text, colors, radius, space};
 use crate::widgets::{disclosure, link};
 
@@ -45,7 +45,9 @@ pub(crate) fn show(ui: &mut Ui, setup: &SetupState, ui_state: &mut UiState, _out
             }
             disclosure(ui, "Details", |ui| {
                 for item in &missing {
-                    ui.add(egui::Label::new(Text::Caption.color(&item.detail, p.text_tertiary)).wrap());
+                    ui.add(
+                        egui::Label::new(Text::Caption.color(&item.detail, p.text_tertiary)).wrap(),
+                    );
                 }
             });
             if link(ui, "Open Settings").clicked() {

@@ -1,4 +1,4 @@
-use polywright_core::conversation::{Answer, MessageContent, Role};
+use polywright_core::conversation::{Answer, ConversationKind, CreatorMode, MessageContent, Role};
 use polywright_core::decision::{DecidedBy, DecisionCategory, DecisionStatus, Impact};
 use polywright_core::setup::BackendStatus;
 use polywright_core::task::TaskResult;
@@ -20,7 +20,11 @@ fn opened(messages: Vec<Message>, creator: bool) -> Event {
     Event::ConversationOpened {
         conversation: conversation(),
         messages,
-        creator,
+        kind: if creator {
+            ConversationKind::Creator(CreatorMode::NewProject)
+        } else {
+            ConversationKind::ProjectAgent
+        },
     }
 }
 
@@ -385,6 +389,7 @@ fn a_plain_message_starts_a_turn() {
             command: Command::SendMessage {
                 conversation: conversation(),
                 text: "add due dates".to_string(),
+                panel: None,
             },
             wait: Wait::Turn,
         }

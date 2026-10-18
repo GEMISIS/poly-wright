@@ -13,9 +13,7 @@ use crate::diff::{self, DiffLine, LineKind};
 use crate::icons::Icon;
 use crate::model::tasks::{DiffState, TaskAction, Tasks};
 use crate::theme::{Text, colors, radius, space};
-use crate::widgets::{
-    self, Button, NavItem, Size, empty_state, nav_row, skeleton, spinner,
-};
+use crate::widgets::{self, Button, NavItem, Size, empty_state, nav_row, skeleton, spinner};
 
 /// How wide the task list is, in points.
 const LIST_WIDTH: f32 = 300.0;
@@ -211,11 +209,25 @@ fn actions(
     if can_apply(record) {
         let apply = Button::primary("Apply changes").size(Size::Small).show(ui);
         let step = Confirm::Apply(id.clone());
-        confirmed(ui_state, out, &apply, step, APPLY, Command::ApplyTask(id.clone()));
+        confirmed(
+            ui_state,
+            out,
+            &apply,
+            step,
+            APPLY,
+            Command::ApplyTask(id.clone()),
+        );
     }
     let discard = Button::destructive("Discard").size(Size::Small).show(ui);
     let step = Confirm::Discard(id.clone());
-    confirmed(ui_state, out, &discard, step, DISCARD, Command::DiscardTask(id.clone()));
+    confirmed(
+        ui_state,
+        out,
+        &discard,
+        step,
+        DISCARD,
+        Command::DiscardTask(id.clone()),
+    );
 }
 
 /// How Apply is confirmed.

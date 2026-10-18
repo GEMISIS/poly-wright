@@ -1,6 +1,7 @@
 //! The Changes page: the task list, the diff, and confirmed Apply and
 //! Discard.
 
+use eframe::egui;
 use polywright_core::task::{ChangedFile, FileChange, TaskDisposition, TaskRecord, TaskResult};
 use polywright_core::worker::NoticeLevel;
 use polywright_core::{Command, Event, TaskId, TaskStatus};
@@ -62,7 +63,7 @@ fn the_list_puts_work_waiting_for_review_first() {
     assert_eq!(rig.label_count("Waiting for your review"), 2);
     assert!(rig.has_label("In progress"));
     assert!(rig.has_label("Pick a task to see its changes."));
-    assert!(rig.has_label("2"), "the nav's badge counts work waiting for review");
+    assert_eq!(rig.nav_value("Changes"), "2", "work waiting for review");
 }
 
 #[test]
@@ -104,7 +105,14 @@ fn selecting_a_task_loads_and_tints_its_diff() {
     });
     rig.harness.run();
     assert!(rig.has_label("1 file, +1 -1"));
-    for line in ["app.js", "@@ -1,2 +1,2 @@", " same line", "-old line", "+new line", "--- a/app.js"] {
+    for line in [
+        "app.js",
+        "@@ -1,2 +1,2 @@",
+        " same line",
+        "-old line",
+        "+new line",
+        "--- a/app.js",
+    ] {
         assert!(rig.has_label(line), "{line}");
     }
     let p = &crate::theme::DARK;

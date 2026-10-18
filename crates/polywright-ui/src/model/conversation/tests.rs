@@ -1,4 +1,5 @@
 use polywright_core::TaskStatus;
+use polywright_core::conversation::CreatorMode;
 
 use super::*;
 use crate::tests::fixtures::{conv, message, message_at, question, text, time};
@@ -13,7 +14,7 @@ fn turn(id: &str) -> TurnId {
 
 fn opened(messages: Vec<Message>) -> Conversation {
     let mut conversation = Conversation::default();
-    conversation.opened(conv(), messages, false);
+    conversation.opened(conv(), messages, ConversationKind::ProjectAgent);
     conversation
 }
 
@@ -47,10 +48,10 @@ fn opening_replaces_everything_and_indexes_the_history() {
                 30,
             ),
         ],
-        true,
+        ConversationKind::Creator(CreatorMode::NewProject),
     );
     assert_eq!(conversation.id, Some(conv()));
-    assert!(conversation.creator && !conversation.opening);
+    assert!(conversation.kind.is_creator() && !conversation.opening);
     assert!(conversation.outgoing.is_empty());
     assert_eq!(conversation.messages.len(), 3);
     assert_eq!(conversation.questions.get(&asked.id), Some(&asked));

@@ -40,7 +40,12 @@ pub(crate) struct DebugOut {
 
 /// Show the debug window while the preference says it is open. Closing it
 /// with its title bar's button turns the preference off.
-pub(crate) fn window(ctx: &egui::Context, prefs: &mut Prefs, stats: &FrameStats, out: &mut DebugOut) {
+pub(crate) fn window(
+    ctx: &egui::Context,
+    prefs: &mut Prefs,
+    stats: &FrameStats,
+    out: &mut DebugOut,
+) {
     let mut open = prefs.debug_window;
     // Start at the top right, below the toolbar, so it does not cover the
     // view being debugged. It can be dragged anywhere.
@@ -85,7 +90,11 @@ fn contents(ui: &mut Ui, stats: &FrameStats, out: &mut DebugOut) {
     section(ui, "Sound cues");
     ui.horizontal_wrapped(|ui| {
         for cue in Cue::ALL {
-            if Button::secondary(cue.label()).size(Size::Small).show(ui).clicked() {
+            if Button::secondary(cue.label())
+                .size(Size::Small)
+                .show(ui)
+                .clicked()
+            {
                 out.auditioned.push(cue);
             }
         }

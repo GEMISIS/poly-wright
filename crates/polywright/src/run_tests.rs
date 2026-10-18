@@ -3,7 +3,8 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
-use polywright_core::conversation::Role;
+use polywright_core::conversation::{ConversationKind, Role};
+use polywright_core::recents::{MemoryRecentsStore, RecentEntry, RecentsError};
 use polywright_core::setup::KeyOrigin;
 use polywright_core::{Command, ConversationId, Event, Secret};
 use polywright_testkit::{TempProject, tracing_guard};
@@ -42,10 +43,27 @@ impl Env for FakeEnv {
     }
 }
 
+/// Recents that read as empty and cannot be saved.
+struct UnsavableRecents;
+
+impl RecentsStore for UnsavableRecents {
+    fn load(&self) -> Vec<RecentEntry> {
+        Vec::new()
+    }
+
+    fn save(&self, _entries: &[RecentEntry]) -> Result<(), RecentsError> {
+        Err(RecentsError::Io {
+            path: PathBuf::from("recents.toml"),
+            source: io::Error::other("disk full"),
+        })
+    }
+}
+
 /// How the seams behave in one run.
 struct Seams {
     install_fails: bool,
     launch_fails: bool,
+    recents_fail: bool,
     /// What stdin holds.
     stdin: &'static [u8],
     /// Whether stdin is a terminal.
@@ -60,6 +78,7 @@ impl Default for Seams {
         Self {
             install_fails: false,
             launch_fails: false,
+            recents_fail: false,
             stdin: b"",
             terminal: false,
             service: FakeService::silent(Vec::new()),
@@ -74,6 +93,8 @@ struct Outcome {
     err: String,
     installs: Vec<LogSpec>,
     launches: Vec<LaunchConfig>,
+    /// The recent projects after the run.
+    recents: Vec<RecentEntry>,
     /// The projects the service was started on.
     started: Vec<Project>,
     /// The commands the service received.
@@ -111,6 +132,13 @@ fn run_seams(list: &[&str], env: &FakeEnv, seams: &Seams, out: &mut dyn Write) -
         inner: out,
         copy: &mut captured,
     };
+    let memory = MemoryRecentsStore::default();
+    let unsavable = UnsavableRecents;
+    let recents: &dyn RecentsStore = if seams.recents_fail {
+        &unsavable
+    } else {
+        &memory
+    };
     let start = |request: ServiceRequest| seams.service.start(request);
     let wait = || seams.service.wait();
     let code = run_from(
@@ -123,6 +151,7 @@ fn run_seams(list: &[&str], env: &FakeEnv, seams: &Seams, out: &mut dyn Write) -
             env,
             install_logging: &install,
             launch_gui: &launch,
+            recents,
             run_service: &start,
             wait: &wait,
             wake: Arc::new(|| {}),
@@ -134,6 +163,7 @@ fn run_seams(list: &[&str], env: &FakeEnv, seams: &Seams, out: &mut dyn Write) -
         err: String::from_utf8(err).unwrap(),
         installs: installs.into_inner(),
         launches: launches.into_inner(),
+        recents: memory.load(),
         started: seams
             .service
             .requests
@@ -401,21 +431,69 @@ fn info_fails_when_stdout_is_closed() {
 }
 
 #[test]
-fn the_bare_command_opens_the_working_directory_with_its_window_options() {
-    let temp = TempProject::named("here");
+fn the_bare_command_opens_the_start_page_with_its_window_options() {
     let before = Instant::now();
-    let outcome = run_in(
-        &["--debug-ui", "--exit-after-frames", "5"],
-        &FakeEnv::at(temp.path()),
-    );
+    let outcome = run(&["--debug-ui", "--exit-after-frames", "5"]);
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
     assert_eq!(outcome.launches.len(), 1);
     let config = &outcome.launches[0];
-    assert_eq!(config.project, Project::open(temp.path()).unwrap());
+    assert_eq!(config.project, None, "no project: the start page");
     assert!(config.debug_ui);
     assert_eq!(config.exit_after_frames, Some(5));
+    assert!(!config.creator);
     assert!(config.launched_at >= before);
     assert!(config.launched_at <= Instant::now());
+}
+
+#[test]
+fn the_bare_command_neither_reads_the_working_directory_nor_records_a_project() {
+    let temp = TempProject::named("here");
+    let outcome = run_in(&[], &FakeEnv::at(temp.path()));
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    assert_eq!(outcome.launches[0].project, None);
+    assert!(outcome.recents.is_empty());
+    // With no working directory at all it still opens.
+    assert_eq!(run(&[]).code, EXIT_OK);
+}
+
+#[test]
+fn the_new_project_flag_opens_the_start_page_on_the_new_project_form() {
+    let outcome = run(&["--new-project"]);
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    let config = &outcome.launches[0];
+    assert_eq!(config.project, None);
+    assert!(config.creator, "on the start page this opens the form");
+    let outcome = run(&["--new-project", "--debug-ui"]);
+    assert!(outcome.launches[0].debug_ui);
+}
+
+#[test]
+fn the_new_project_flag_is_refused_beside_a_command() {
+    for list in [
+        ["--new-project", "open", "."].as_slice(),
+        ["new", ".", "--new-project"].as_slice(),
+        ["--new-project", "info"].as_slice(),
+    ] {
+        let outcome = run(list);
+        assert_eq!(outcome.code, EXIT_USAGE, "{list:?}: {}", outcome.err);
+        assert!(outcome.launches.is_empty(), "{list:?}");
+    }
+    let outcome = run(&["--new-project", "info"]);
+    assert!(
+        outcome.err.starts_with(
+            "error: --new-project applies only to opening the start page; leave out the command"
+        ),
+        "{}",
+        outcome.err
+    );
+}
+
+#[test]
+fn the_new_project_flag_is_not_advertised() {
+    let help = run(&["--help"]).out;
+    assert!(!help.contains("--new-project"), "{help}");
+    assert!(help.contains("start page"), "{help}");
+    assert!(help.contains("--debug-ui"), "{help}");
 }
 
 #[test]
@@ -424,7 +502,7 @@ fn open_launches_the_given_folder_with_default_options() {
     let outcome = run(&["open", path_arg(temp.path())]);
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
     let config = &outcome.launches[0];
-    assert_eq!(config.project.name, "demo");
+    assert_eq!(config.project.as_ref().unwrap().name, "demo");
     assert!(!config.debug_ui);
     assert_eq!(config.exit_after_frames, None);
     assert_eq!(outcome.out, "");
@@ -450,8 +528,19 @@ fn open_fails_on_a_missing_folder_without_launching() {
 }
 
 #[test]
-fn the_bare_command_fails_without_a_working_directory() {
-    let outcome = run(&[]);
+fn open_defaults_to_the_working_directory() {
+    let temp = TempProject::named("here");
+    let outcome = run_in(&["open"], &FakeEnv::at(temp.path()));
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    assert_eq!(
+        outcome.launches[0].project,
+        Some(Project::open(temp.path()).unwrap())
+    );
+}
+
+#[test]
+fn open_fails_without_a_working_directory() {
+    let outcome = run(&["open"]);
     assert_eq!(outcome.code, EXIT_FAILURE);
     assert!(
         outcome
@@ -461,6 +550,45 @@ fn the_bare_command_fails_without_a_working_directory() {
         outcome.err
     );
     assert!(outcome.launches.is_empty());
+}
+
+#[test]
+fn open_records_the_project_in_the_recents() {
+    let temp = TempProject::named("demo");
+    let outcome = run(&["open", path_arg(temp.path())]);
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    assert_eq!(outcome.recents.len(), 1);
+    assert_eq!(
+        outcome.recents[0].path,
+        Project::open(temp.path()).unwrap().root
+    );
+    assert_eq!(outcome.recents[0].name, "demo");
+}
+
+#[test]
+fn a_project_that_cannot_open_is_not_recorded() {
+    let temp = TempProject::new();
+    let outcome = run(&["open", path_arg(&temp.path().join("missing"))]);
+    assert_eq!(outcome.code, EXIT_FAILURE);
+    assert!(outcome.recents.is_empty());
+}
+
+#[test]
+fn the_window_opens_even_when_the_recents_cannot_be_saved() {
+    let temp = TempProject::named("demo");
+    let seams = Seams {
+        recents_fail: true,
+        ..Seams::default()
+    };
+    let outcome = run_seams(
+        &["open", path_arg(temp.path())],
+        &FakeEnv::default(),
+        &seams,
+        &mut io::sink(),
+    );
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    assert_eq!(outcome.launches.len(), 1);
+    assert!(outcome.recents.is_empty());
 }
 
 #[test]
@@ -496,7 +624,7 @@ fn conversing() -> FakeService {
             Command::OpenConversation => vec![Event::ConversationOpened {
                 conversation: ConversationId("conv_1".to_string()),
                 messages: vec![crate::fakes::text(Role::Agent, "Welcome back.")],
-                creator: false,
+                kind: ConversationKind::ProjectAgent,
             }],
             _ => Vec::new(),
         },
@@ -735,7 +863,7 @@ fn new_creates_the_folder_and_opens_the_project_creator() {
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
     assert!(dir.is_dir());
     let config = &outcome.launches[0];
-    assert_eq!(config.project, Project::open(&dir).unwrap());
+    assert_eq!(config.project, Some(Project::open(&dir).unwrap()));
     assert!(config.creator);
     assert_eq!(config.exit_after_frames, Some(2));
     assert!(!config.debug_ui);
@@ -748,6 +876,7 @@ fn new_accepts_an_existing_folder() {
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
     assert!(outcome.launches[0].creator);
     assert!(outcome.launches[0].debug_ui);
+    assert_eq!(outcome.recents.len(), 1, "new projects are recorded too");
 }
 
 #[test]

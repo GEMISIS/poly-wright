@@ -10,8 +10,8 @@
 //! ```
 
 use eframe::egui::{
-    Color32, CornerRadius, Galley, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui,
-    Vec2, WidgetInfo, WidgetText, pos2, vec2,
+    Color32, CornerRadius, Galley, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, Vec2,
+    WidgetInfo, WidgetText, pos2, vec2,
 };
 use std::sync::Arc;
 
@@ -47,6 +47,7 @@ pub struct Button {
     loading: bool,
     enabled: bool,
     name: Option<String>,
+    value: Option<String>,
     min_width: f32,
     fill_width: bool,
 }
@@ -62,6 +63,7 @@ impl Button {
             loading: false,
             enabled: true,
             name: None,
+            value: None,
             min_width: 0.0,
             fill_width: false,
         }
@@ -127,6 +129,13 @@ impl Button {
         self
     }
 
+    /// What screen readers read after the name, such as the summary a
+    /// "Project activity" button shows.
+    pub fn value(mut self, value: impl Into<String>) -> Self {
+        self.value = Some(value.into());
+        self
+    }
+
     /// At least this wide.
     pub fn min_width(mut self, width: f32) -> Self {
         self.min_width = width;
@@ -175,7 +184,11 @@ impl Button {
         };
         let (rect, response) = ui.allocate_exact_size(size, sense);
         let name = self.name.clone().unwrap_or_else(|| self.label.clone());
-        response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, &name));
+        let value = self.value.clone();
+        response.widget_info(|| WidgetInfo {
+            current_text_value: value.clone(),
+            ..WidgetInfo::labeled(Role::Button, enabled, &name)
+        });
         if ui.is_rect_visible(rect) {
             let looks_enabled = self.enabled && ui.is_enabled();
             self.paint(ui, &response, rect, &galley, looks_enabled);
@@ -389,8 +402,7 @@ impl IconButton {
             } else {
                 p.accent.gamma_multiply(0.35)
             };
-            ui.painter()
-                .circle_filled(rect.center(), side / 2.0, fill);
+            ui.painter().circle_filled(rect.center(), side / 2.0, fill);
             focus_ring(ui, &response, rect, CornerRadius::same(radius::PILL));
             let icon = Rect::from_center_size(rect.center(), Vec2::splat(self.size.icon()));
             icons::paint(ui.painter(), icon, self.icon, p.on_accent);
@@ -448,11 +460,8 @@ pub fn link(ui: &mut Ui, text: &str) -> Response {
     let underline = response.hovered();
     ui.painter().galley(rect.min, galley, color);
     if underline {
-        ui.painter().hline(
-            rect.x_range(),
-            rect.bottom() - 1.0,
-            Stroke::new(1.0, color),
-        );
+        ui.painter()
+            .hline(rect.x_range(), rect.bottom() - 1.0, Stroke::new(1.0, color));
     }
     focus_ring(ui, &response, rect, CornerRadius::same(2));
     hand(ui, response)
@@ -477,7 +486,11 @@ pub fn menu_item(ui: &mut Ui, icon: Option<Icon>, text: &str, danger: bool) -> R
     let hovered = response.hovered() || response.has_focus();
     let corner = CornerRadius::same(6);
     if hovered && enabled {
-        let fill = if danger { p.danger_subtle } else { p.raised_hover };
+        let fill = if danger {
+            p.danger_subtle
+        } else {
+            p.raised_hover
+        };
         ui.painter().rect_filled(rect, corner, fill);
     }
     let color = match (enabled, danger) {
@@ -486,7 +499,10 @@ pub fn menu_item(ui: &mut Ui, icon: Option<Icon>, text: &str, danger: bool) -> R
         (true, false) => p.text,
     };
     if let Some(icon) = icon {
-        let at = Rect::from_center_size(pos2(rect.left() + pad + 8.0, rect.center().y), Vec2::splat(15.0));
+        let at = Rect::from_center_size(
+            pos2(rect.left() + pad + 8.0, rect.center().y),
+            Vec2::splat(15.0),
+        );
         icons::paint(ui.painter(), at, icon, color);
     }
     let text_x = rect.left() + pad + icon.map_or(0.0, |_| icon_space);

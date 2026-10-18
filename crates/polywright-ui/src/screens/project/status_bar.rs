@@ -80,9 +80,10 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     let (text, tone) = summary(ctx.model);
     let working = tone == Tone::Accent;
     status_dot(ui, tone, working);
-    let button = Button::ghost(text)
+    let button = Button::ghost(text.clone())
         .size(Size::Small)
         .name(SUMMARY_NAME)
+        .value(text)
         .show(ui);
     egui::Popup::from_toggle_button_response(&button)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)

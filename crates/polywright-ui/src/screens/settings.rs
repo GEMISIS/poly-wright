@@ -28,6 +28,8 @@ pub enum SettingsSection {
     General,
     /// The model and its key.
     Model,
+    /// This project's own configuration: name, description, kind, stack.
+    Project,
     /// The user's default autonomy, and this project's own.
     Decisions,
     /// What the project needs: the setup checklist.
@@ -38,9 +40,10 @@ pub enum SettingsSection {
 
 impl SettingsSection {
     /// Every section, in the order the list shows them.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::General,
         Self::Model,
+        Self::Project,
         Self::Decisions,
         Self::Setup,
         Self::Advanced,
@@ -54,6 +57,7 @@ impl SettingsSection {
         match self {
             Self::General => "General",
             Self::Model => "Model",
+            Self::Project => "This project",
             Self::Decisions => "Decisions & autonomy",
             Self::Setup => "Setup",
             Self::Advanced => "Advanced",
@@ -65,6 +69,7 @@ impl SettingsSection {
         match self {
             Self::General => Icon::Gear,
             Self::Model => Icon::Sparkle,
+            Self::Project => Icon::Folder,
             Self::Decisions => Icon::Book,
             Self::Setup => Icon::Check,
             Self::Advanced => Icon::Bug,

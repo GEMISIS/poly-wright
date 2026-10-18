@@ -81,7 +81,10 @@ fn switch_with(ui: &mut Ui, on: &mut bool, label: &str, show_label: bool) -> Res
     if let Some(galley) = galley {
         let color = if enabled { p.text } else { p.text_disabled };
         ui.painter().galley(
-            pos2(track.right() + 10.0, rect.center().y - galley.size().y / 2.0),
+            pos2(
+                track.right() + 10.0,
+                rect.center().y - galley.size().y / 2.0,
+            ),
             galley,
             color,
         );
@@ -135,7 +138,10 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response {
     focus_ring(ui, &response, square, corner);
     let color = if enabled { p.text } else { p.text_disabled };
     ui.painter().galley(
-        pos2(square.right() + 8.0, rect.center().y - galley.size().y / 2.0),
+        pos2(
+            square.right() + 8.0,
+            rect.center().y - galley.size().y / 2.0,
+        ),
         galley,
         color,
     );
@@ -161,7 +167,8 @@ pub fn segmented(ui: &mut Ui, selected: &mut usize, labels: &[&str], name: &str)
         .collect();
     let widths: Vec<f32> = galleys.iter().map(|g| g.size().x + 2.0 * pad).collect();
     let total = widths.iter().sum::<f32>() + 4.0;
-    let (rect, mut group) = ui.allocate_exact_size(vec2(total, Size::Small.height()), Sense::hover());
+    let (rect, mut group) =
+        ui.allocate_exact_size(vec2(total, Size::Small.height()), Sense::hover());
     group.widget_info(|| WidgetInfo::labeled(Role::RadioGroup, true, name));
     let corner = CornerRadius::same(radius::CONTROL);
     ui.painter().rect_filled(rect, corner, p.inset);
@@ -174,13 +181,15 @@ pub fn segmented(ui: &mut Ui, selected: &mut usize, labels: &[&str], name: &str)
     let mut x = rect.left() + 2.0;
     let enabled = ui.is_enabled();
     for (index, (galley, width)) in galleys.into_iter().zip(widths).enumerate() {
-        let segment = Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(width, rect.height() - 4.0));
+        let segment =
+            Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(width, rect.height() - 4.0));
         x += width;
         let id = group.id.with(index);
         let response = ui.interact(segment, id, Sense::click());
         let is_selected = *selected == index;
         let label = labels[index];
-        response.widget_info(|| WidgetInfo::selected(Role::RadioButton, enabled, is_selected, label));
+        response
+            .widget_info(|| WidgetInfo::selected(Role::RadioButton, enabled, is_selected, label));
         if response.clicked() && !is_selected {
             *selected = index;
             group.mark_changed();
@@ -196,7 +205,12 @@ pub fn segmented(ui: &mut Ui, selected: &mut usize, labels: &[&str], name: &str)
                 StrokeKind::Inside,
             );
         } else {
-            let fill = blend(ease, Color32::TRANSPARENT, p.raised.gamma_multiply(0.6), p.raised);
+            let fill = blend(
+                ease,
+                Color32::TRANSPARENT,
+                p.raised.gamma_multiply(0.6),
+                p.raised,
+            );
             ui.painter().rect_filled(segment, inner, fill);
         }
         focus_ring(ui, &response, segment, inner);
@@ -205,11 +219,8 @@ pub fn segmented(ui: &mut Ui, selected: &mut usize, labels: &[&str], name: &str)
         } else {
             p.text_secondary
         };
-        ui.painter().galley(
-            segment.center() - galley.size() / 2.0,
-            galley,
-            color,
-        );
+        ui.painter()
+            .galley(segment.center() - galley.size() / 2.0, galley, color);
         hand(ui, response);
     }
     group
@@ -241,10 +252,16 @@ pub fn chip(ui: &mut Ui, label: &str, selected: bool, name: &str) -> Response {
         ),
         (false, false) => (p.raised, p.hairline, p.text_disabled),
     };
-    ui.painter()
-        .rect(rect, corner, fill, Stroke::new(1.0, border), StrokeKind::Inside);
+    ui.painter().rect(
+        rect,
+        corner,
+        fill,
+        Stroke::new(1.0, border),
+        StrokeKind::Inside,
+    );
     focus_ring(ui, &response, rect, corner);
-    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, text);
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, text);
     hand(ui, response)
 }
 
@@ -281,7 +298,10 @@ pub fn slider(ui: &mut Ui, value: &mut f32, range: RangeInclusive<f32>, label: &
     let t = ((shown - low) / (high - low).max(f32::EPSILON)).clamp(0.0, 1.0);
     let corner = CornerRadius::same(radius::PILL);
     ui.painter().rect_filled(track, corner, p.border);
-    let filled = Rect::from_min_max(track.min, pos2(track.left() + track.width() * t, track.bottom()));
+    let filled = Rect::from_min_max(
+        track.min,
+        pos2(track.left() + track.width() * t, track.bottom()),
+    );
     let accent = if enabled {
         p.accent
     } else {
@@ -293,12 +313,8 @@ pub fn slider(ui: &mut Ui, value: &mut f32, range: RangeInclusive<f32>, label: &
     let knob_r = 8.0 + ease.hover;
     ui.painter()
         .circle_filled(knob + vec2(0.0, 1.0), knob_r + 0.5, p.knob_shadow);
-    ui.painter().circle(
-        knob,
-        knob_r,
-        p.knob,
-        Stroke::new(1.0, p.border),
-    );
+    ui.painter()
+        .circle(knob, knob_r, p.knob, Stroke::new(1.0, p.border));
     focus_ring(
         ui,
         &response,

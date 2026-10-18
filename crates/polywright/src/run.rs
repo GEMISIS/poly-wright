@@ -4,11 +4,12 @@ use std::ffi::OsString;
 use std::fmt;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use anyhow::Context;
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
+use polywright_core::recents::{self, RecentsStore};
 use polywright_core::{Project, Repaint, WorkerLink};
 use polywright_ui::LaunchConfig;
 
@@ -70,6 +71,9 @@ pub struct Host<'a> {
     pub install_logging: &'a dyn Fn(&LogSpec) -> anyhow::Result<()>,
     /// Opens the window and returns when it closes.
     pub launch_gui: &'a dyn Fn(LaunchConfig) -> anyhow::Result<()>,
+    /// The recent projects: every project `open` and `new` open is recorded
+    /// here, as it is when a window opens one from the start page.
+    pub recents: &'a dyn RecentsStore,
     /// Starts the service for a headless command and returns its link.
     pub run_service: &'a dyn Fn(ServiceRequest) -> WorkerLink,
     /// Waits a little for the service to have news; see
@@ -117,6 +121,7 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
         env,
         install_logging,
         launch_gui,
+        recents,
         run_service,
         wait,
         wake,
@@ -124,6 +129,11 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
     let services = Services {
         run: run_service,
         wait,
+    };
+    let gui = Gui {
+        launched_at,
+        launch: launch_gui,
+        recents,
     };
 
     let cli = match parse(args) {
@@ -147,10 +157,8 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
 
     let result = match cli.command {
         Some(CliCommand::Info(args)) => run_info(args, env, out),
-        Some(CliCommand::Open(args)) => {
-            run_open(args.dir, args.window, false, launched_at, env, launch_gui)
-        }
-        Some(CliCommand::New(args)) => run_new(args, launched_at, env, launch_gui),
+        Some(CliCommand::Open(args)) => run_open(args.dir, args.window, false, env, &gui),
+        Some(CliCommand::New(args)) => run_new(args, env, &gui),
         Some(CliCommand::Chat(args)) => {
             let typing = Typing {
                 stdin,
@@ -163,7 +171,7 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
         Some(CliCommand::Key(args)) => {
             run_key(args, env, &services, stdin, stdin_is_terminal, out, err)
         }
-        None => run_open(None, cli.window, false, launched_at, env, launch_gui),
+        None => run_start(cli.window, cli.new_project, &gui),
     };
     match result {
         Ok(()) => EXIT_OK,
@@ -191,6 +199,12 @@ fn parse(args: Vec<OsString>) -> Result<Cli, clap::Error> {
             ErrorKind::ArgumentConflict,
             "--debug-ui and --exit-after-frames apply only to opening a window; \
              put them after `open` or `new`",
+        ));
+    }
+    if cli.command.is_some() && cli.new_project {
+        return Err(Cli::command().error(
+            ErrorKind::ArgumentConflict,
+            "--new-project applies only to opening the start page; leave out the command",
         ));
     }
     Ok(cli)
@@ -271,47 +285,63 @@ fn run_key(
     key::run(secret, args.share, &link, services.wait, out, err)
 }
 
+/// What opening a window needs: when the process started, how to open the
+/// window, and where to record the project it opens.
+struct Gui<'a> {
+    launched_at: Instant,
+    launch: &'a dyn Fn(LaunchConfig) -> anyhow::Result<()>,
+    recents: &'a dyn RecentsStore,
+}
+
+impl Gui<'_> {
+    fn launch(&self, config: LaunchConfig) -> anyhow::Result<()> {
+        (self.launch)(config).context("could not open the window")
+    }
+}
+
+/// The bare command: open the start page. `new_project` opens it with the
+/// New project form already showing.
+fn run_start(window: WindowArgs, new_project: bool, gui: &Gui<'_>) -> anyhow::Result<()> {
+    tracing::info!("opening the start page");
+    gui.launch(LaunchConfig {
+        project: None,
+        debug_ui: window.debug_ui,
+        exit_after_frames: window.exit_after_frames,
+        launched_at: gui.launched_at,
+        creator: new_project,
+    })
+}
+
 /// `new`: create the folder if it is missing, then open it on the Project
 /// Creator.
-fn run_new(
-    args: NewArgs,
-    launched_at: Instant,
-    env: &dyn Env,
-    launch_gui: &dyn Fn(LaunchConfig) -> anyhow::Result<()>,
-) -> anyhow::Result<()> {
+fn run_new(args: NewArgs, env: &dyn Env, gui: &Gui<'_>) -> anyhow::Result<()> {
     std::fs::create_dir_all(&args.dir)
         .with_context(|| format!("could not create {}", args.dir.display()))?;
-    run_open(
-        Some(args.dir),
-        args.window,
-        true,
-        launched_at,
-        env,
-        launch_gui,
-    )
+    run_open(Some(args.dir), args.window, true, env, gui)
 }
 
 fn run_open(
     dir: Option<PathBuf>,
     window: WindowArgs,
     creator: bool,
-    launched_at: Instant,
     env: &dyn Env,
-    launch_gui: &dyn Fn(LaunchConfig) -> anyhow::Result<()>,
+    gui: &Gui<'_>,
 ) -> anyhow::Result<()> {
     let dir = project_dir(dir, env)?;
     let project = Project::open(&dir)?;
     let root = project.root.display();
     let name = &project.name;
     tracing::info!(project = %name, %root, "opening the window");
-    launch_gui(LaunchConfig {
+    if let Err(error) = recents::touch(gui.recents, &project, SystemTime::now()) {
+        tracing::warn!(%error, "the project could not be added to the recent projects");
+    }
+    gui.launch(LaunchConfig {
         project: Some(project),
         debug_ui: window.debug_ui,
         exit_after_frames: window.exit_after_frames,
-        launched_at,
+        launched_at: gui.launched_at,
         creator,
     })
-    .context("could not open the window")
 }
 
 #[cfg(test)]

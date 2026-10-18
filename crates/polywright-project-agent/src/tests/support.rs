@@ -716,6 +716,15 @@ pub(crate) fn catalog() -> AgentCatalog {
                 .map(tool)
                 .collect(),
         },
+        existing_project_creator: AgentDefinition {
+            id: "project-creator".to_string(),
+            name: "Project Creator".to_string(),
+            instructions: "You are the Project Creator, for an existing project.".to_string(),
+            tools: [READ_FILE, LIST_DIR, SEARCH_FILES, ASK_USER, PROPOSE_PROJECT]
+                .into_iter()
+                .map(tool)
+                .collect(),
+        },
         specialists: vec![
             specialist("coder", false),
             specialist("investigator", true),
@@ -956,6 +965,16 @@ impl Harness {
         self.send(Command::SendMessage {
             conversation: conversation.clone(),
             text: text.to_string(),
+            panel: None,
+        });
+    }
+
+    /// Say `text` from the panel `panel`.
+    pub(crate) fn say_from(&self, conversation: &ConversationId, text: &str, panel: &str) {
+        self.send(Command::SendMessage {
+            conversation: conversation.clone(),
+            text: text.to_string(),
+            panel: Some(panel.to_string()),
         });
     }
 

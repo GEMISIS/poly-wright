@@ -55,6 +55,12 @@ impl Default for CardOpts<'_> {
 /// inside. It takes the full width it is given. In light, a whisper of
 /// shadow lifts it.
 pub fn card(ui: &mut Ui, opts: CardOpts<'_>, add: impl FnOnce(&mut Ui)) -> Response {
+    // One body for every caller, however many closure types there are.
+    card_boxed(ui, opts, Box::new(add))
+}
+
+/// The card, drawn once for every kind of contents.
+fn card_boxed(ui: &mut Ui, opts: CardOpts<'_>, add: Box<dyn FnOnce(&mut Ui) + '_>) -> Response {
     let p = colors(ui);
     let shadow_slot = ui.painter().add(Shape::Noop);
     let fill_slot = ui.painter().add(Shape::Noop);
@@ -100,8 +106,7 @@ pub fn card(ui: &mut Ui, opts: CardOpts<'_>, add: impl FnOnce(&mut Ui)) -> Respo
         spread: 0,
         color: p.card_shadow,
     };
-    ui.painter()
-        .set(shadow_slot, shadow.as_shape(rect, corner));
+    ui.painter().set(shadow_slot, shadow.as_shape(rect, corner));
     ui.painter().set(
         fill_slot,
         Shape::Rect(egui::epaint::RectShape::new(
@@ -164,7 +169,9 @@ pub fn page_header(ui: &mut Ui, header: Header<'_>) {
                 ui.add(egui::Label::new(Text::Title.color(title, p.text)).wrap());
                 if let Some(subtitle) = subtitle {
                     ui.add_space(space::S2);
-                    ui.add(egui::Label::new(Text::Callout.color(subtitle, p.text_secondary)).wrap());
+                    ui.add(
+                        egui::Label::new(Text::Callout.color(subtitle, p.text_secondary)).wrap(),
+                    );
                 }
             });
         });
@@ -206,8 +213,11 @@ pub fn divider(ui: &mut Ui) {
     let p = colors(ui);
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
-    ui.painter()
-        .hline(rect.x_range(), rect.center().y, Stroke::new(1.0, p.hairline));
+    ui.painter().hline(
+        rect.x_range(),
+        rect.center().y,
+        Stroke::new(1.0, p.hairline),
+    );
 }
 
 /// A calm placeholder for a page or list with nothing in it: the icon in a
@@ -290,6 +300,13 @@ pub fn breadcrumb(ui: &mut Ui, crumbs: &[&str]) -> Option<usize> {
 /// as it opens, and `add`'s contents below while it is open. Closed at
 /// first. Returns the header.
 pub fn disclosure(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) -> Response {
+    let add: Box<dyn FnOnce(&mut Ui) + '_> = Box::new(add);
+    // A column of its own, so it works inside a row too.
+    ui.vertical(|ui| disclosure_column(ui, label, add)).inner
+}
+
+/// The disclosure, in a top-down layout.
+fn disclosure_column(ui: &mut Ui, label: &str, add: Box<dyn FnOnce(&mut Ui) + '_>) -> Response {
     let p = colors(ui);
     let id = ui.scope_id().with("disclosure").with(label);
     let mut open = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(false);
@@ -307,15 +324,17 @@ pub fn disclosure(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) -> Respon
     }
     let enabled = ui.is_enabled();
     response.widget_info(|| WidgetInfo::selected(Role::Button, enabled, open, label));
-    let turn = ui
-        .ctx()
-        .animate_bool_with_time(id, open, motion::HOVER);
+    let turn = ui.ctx().animate_bool_with_time(id, open, motion::HOVER);
     let ease = ease(ui, &response);
     let color = p.text_secondary.lerp_to_gamma(p.text, ease.hover);
-    let chevron = Rect::from_center_size(pos2(rect.left() + 7.0, rect.center().y), Vec2::splat(14.0));
+    let chevron =
+        Rect::from_center_size(pos2(rect.left() + 7.0, rect.center().y), Vec2::splat(14.0));
     paint_chevron(ui, chevron, turn * FRAC_PI_2, color);
     ui.painter().galley(
-        pos2(chevron.right() + 6.0, rect.center().y - galley.size().y / 2.0),
+        pos2(
+            chevron.right() + 6.0,
+            rect.center().y - galley.size().y / 2.0,
+        ),
         galley,
         color,
     );

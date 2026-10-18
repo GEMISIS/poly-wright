@@ -247,6 +247,16 @@ pub fn ready_report() -> SetupReport {
     }
 }
 
+/// Northstar's own configuration.
+pub fn config() -> polywright_core::manifest::ProjectManifest {
+    polywright_core::manifest::ProjectManifest {
+        description: "A local-first planning app for small product teams.".to_string(),
+        kind: Some("desktop app".to_string()),
+        stack: vec!["Tauri".to_string(), "TypeScript".to_string()],
+        ..polywright_core::manifest::ProjectManifest::named("Northstar")
+    }
+}
+
 /// A setup report for a folder PolyWright has not set up yet.
 pub fn fresh_report() -> SetupReport {
     SetupReport {

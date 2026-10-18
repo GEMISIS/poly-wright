@@ -68,7 +68,11 @@ fn entry(ui: &mut Ui, record: &DecisionRecord) {
     ui.label(Text::Callout.color(format!("Choice: {}", record.choice), p.text_secondary));
     ui.add_space(space::S8);
     ui.horizontal_wrapped(|ui| {
-        tag(ui, &common::category_label(record.category).to_lowercase(), Tone::Neutral);
+        tag(
+            ui,
+            &common::category_label(record.category).to_lowercase(),
+            Tone::Neutral,
+        );
         door_badge(ui, record.door);
         let (status, tone) = common::decision_status(record.status);
         tag(ui, &status.to_lowercase(), tone);

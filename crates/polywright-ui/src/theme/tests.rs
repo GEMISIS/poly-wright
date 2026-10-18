@@ -24,13 +24,18 @@ fn contrast(a: Color32, b: Color32) -> f64 {
 
 #[test]
 fn the_palettes_start_from_the_spec() {
-    assert_eq!(DARK.canvas, Color32::from_rgb(0x12, 0x14, 0x17));
-    assert_eq!(DARK.accent, Color32::from_rgb(0xE0, 0x7A, 0x35));
-    assert_eq!(DARK.info_border, Color32::from_rgb(0x26, 0x38, 0x4F));
-    assert_eq!(LIGHT.canvas, Color32::from_rgb(0xEC, 0xEE, 0xF1));
-    assert_eq!(LIGHT.accent, Color32::from_rgb(0xD2, 0x65, 0x1E));
+    assert_eq!(DARK.canvas, Color32::from_rgb(0x0F, 0x11, 0x12));
+    assert_eq!(DARK.accent, Color32::from_rgb(0xFF, 0x5C, 0x6C));
+    assert_eq!(DARK.secondary, Color32::from_rgb(0x3F, 0xE0, 0xA8));
+    assert_eq!(DARK.success, DARK.secondary, "mint doubles as success");
+    assert_eq!(LIGHT.canvas, Color32::from_rgb(0xED, 0xF1, 0xF0));
+    assert_eq!(LIGHT.accent, Color32::from_rgb(0xF0, 0x41, 0x4F));
     assert_eq!(LIGHT.raised, Color32::WHITE);
-    assert_eq!(DARK.card_shadow, Color32::TRANSPARENT, "dark has no card shadow");
+    assert_eq!(
+        DARK.card_shadow,
+        Color32::TRANSPARENT,
+        "dark has no card shadow"
+    );
     assert_ne!(LIGHT.card_shadow, Color32::TRANSPARENT);
 }
 
@@ -43,7 +48,10 @@ fn text_is_readable_in_both_themes() {
         }
         assert!(contrast(p.text_tertiary, p.base) >= 3.0, "hints");
         assert!(contrast(p.on_accent, p.accent) >= 2.5, "primary buttons");
-        assert!(contrast(p.accent_text, p.accent_subtle) >= 4.5, "accent tags");
+        assert!(
+            contrast(p.accent_text, p.accent_subtle) >= 4.5,
+            "accent tags"
+        );
         assert!(contrast(p.danger, p.base) >= 3.0, "errors");
         assert!(contrast(p.success, p.base) >= 3.0, "done");
         assert!(contrast(p.warning, p.warning_subtle) >= 3.0, "warnings");
@@ -85,7 +93,11 @@ fn tones_map_to_their_colors() {
 fn a_monogram_keeps_its_hue_per_seed() {
     let (fill, text) = monogram_colors("Northstar", true);
     assert_eq!(monogram_colors("Northstar", true), (fill, text));
-    assert_ne!(monogram_colors("Northstar", false), (fill, text), "light differs");
+    assert_ne!(
+        monogram_colors("Northstar", false),
+        (fill, text),
+        "light differs"
+    );
     let hues: std::collections::BTreeSet<[u8; 4]> = ["a", "b", "c", "d", "e", "f", "g", "h"]
         .iter()
         .map(|seed| monogram_colors(seed, true).0.to_array())
@@ -171,7 +183,11 @@ fn every_weight_is_a_family_with_egui_fallbacks() {
         assert_eq!(chain[0], weight.name());
         assert!(fonts.font_data.contains_key(weight.name()));
         let rest = &chain[1..];
-        let expected = if weight.is_mono() { egui_mono } else { egui_text };
+        let expected = if weight.is_mono() {
+            egui_mono
+        } else {
+            egui_text
+        };
         assert_eq!(rest, &expected[..], "{weight:?} falls back to egui's fonts");
     }
     assert_eq!(family(Weight::Regular), FontFamily::Proportional);
@@ -180,7 +196,10 @@ fn every_weight_is_a_family_with_egui_fallbacks() {
         family(Weight::SemiBold),
         FontFamily::Name("inter-semibold".into())
     );
-    assert_eq!(font(14.0, Weight::Medium), FontId::new(14.0, family(Weight::Medium)));
+    assert_eq!(
+        font(14.0, Weight::Medium),
+        FontId::new(14.0, family(Weight::Medium))
+    );
     assert!(!Weight::Bold.is_mono() && Weight::MonoMedium.is_mono());
 }
 
@@ -188,11 +207,12 @@ fn every_weight_is_a_family_with_egui_fallbacks() {
 fn every_style_lays_out_with_the_bundled_fonts() {
     let ctx = egui::Context::default();
     install(&ctx, Appearance::Dark);
-    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
         for style in Text::ALL {
             ui.label(style.rich("Typographic ’ “ ” – — · → ✓ …"));
         }
     });
+    output.textures_delta.clear();
 }
 
 #[test]
@@ -220,7 +240,10 @@ fn the_type_scale_matches_the_spec() {
         assert!(style.line_height() > style.size(), "{style:?}");
         assert_eq!(style.font(), font(style.size(), style.weight()));
     }
-    assert_eq!(Text::Label.rich("Northstar panels").text(), "NORTHSTAR PANELS");
+    assert_eq!(
+        Text::Label.rich("Northstar panels").text(),
+        "NORTHSTAR PANELS"
+    );
     assert_eq!(Text::Body.rich("As is").text(), "As is");
     assert_eq!(
         Text::Caption.color("x", DARK.accent).color_override(),
@@ -249,8 +272,10 @@ fn the_metrics_sit_on_the_grid() {
         [control::SMALL, control::REGULAR, control::LARGE],
         [28.0, 34.0, 40.0]
     );
-    assert!(shell::NAV_MIN < shell::NAV_WIDTH && shell::NAV_WIDTH < shell::NAV_MAX);
-    assert!(shell::DRAWER_MIN < shell::DRAWER_WIDTH && shell::DRAWER_WIDTH < shell::DRAWER_MAX);
+    let nav = [shell::NAV_MIN, shell::NAV_WIDTH, shell::NAV_MAX];
+    assert!(nav.is_sorted());
+    let drawer = [shell::DRAWER_MIN, shell::DRAWER_WIDTH, shell::DRAWER_MAX];
+    assert!(drawer.is_sorted());
     assert_eq!(radius::PILL, u8::MAX);
-    assert!(motion::DRAWER > motion::HOVER);
+    assert_eq!([motion::HOVER, motion::DRAWER], [0.12, 0.18]);
 }

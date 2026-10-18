@@ -21,7 +21,7 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use crate::conversation::Message;
+use crate::conversation::{ConversationKind, CreatorMode, Message};
 use crate::decision::DecisionRecord;
 use crate::files;
 use crate::manifest::ProjectManifest;
@@ -33,10 +33,16 @@ use crate::{ConversationId, MARKER_DIR, TaskId};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "record")]
 pub enum TranscriptRecord {
-    /// The conversation started. Always the first record.
+    /// The conversation started. Always the first record. Build it with
+    /// [`TranscriptRecord::opened`] and read it with
+    /// [`TranscriptRecord::kind`].
     Opened {
         /// Whether it is the Project Creator's interview.
         creator: bool,
+        /// The creator's mode, for its interview. Transcripts written before
+        /// there were modes have none: they are new projects.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<CreatorMode>,
     },
     /// A message shown in the conversation.
     Message {
@@ -49,6 +55,35 @@ pub enum TranscriptRecord {
         /// The provider's items, verbatim.
         items: Vec<serde_json::Value>,
     },
+}
+
+impl TranscriptRecord {
+    /// The first record of a conversation of `kind`.
+    pub fn opened(kind: ConversationKind) -> Self {
+        match kind {
+            ConversationKind::ProjectAgent => Self::Opened {
+                creator: false,
+                mode: None,
+            },
+            ConversationKind::Creator(mode) => Self::Opened {
+                creator: true,
+                mode: Some(mode),
+            },
+        }
+    }
+
+    /// The kind of conversation an [`TranscriptRecord::Opened`] record
+    /// starts; `None` for any other record.
+    pub fn kind(&self) -> Option<ConversationKind> {
+        match self {
+            Self::Opened { creator: false, .. } => Some(ConversationKind::ProjectAgent),
+            Self::Opened {
+                creator: true,
+                mode,
+            } => Some(ConversationKind::Creator(mode.unwrap_or_default())),
+            Self::Message { .. } | Self::ModelItems { .. } => None,
+        }
+    }
 }
 
 /// Why project state could not be read or written.

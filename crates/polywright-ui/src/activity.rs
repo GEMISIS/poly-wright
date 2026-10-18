@@ -45,7 +45,6 @@ pub(crate) struct Finished {
     pub(crate) at: f64,
 }
 
-
 impl Tracked {
     /// How long it has run, or ran, at `now`.
     pub(crate) fn elapsed(&self, now: f64) -> f64 {
@@ -134,7 +133,6 @@ impl Activities {
     pub(crate) fn items(&self) -> &[Tracked] {
         &self.items
     }
-
 
     /// How many agents are still running.
     pub(crate) fn agents_running(&self) -> usize {

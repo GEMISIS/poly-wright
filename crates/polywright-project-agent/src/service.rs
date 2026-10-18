@@ -18,6 +18,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use polywright_backend::{AgentCatalog, AgentDefinition, Backend, CredentialProvider, Reasoner};
+use polywright_core::conversation::{ConversationKind, CreatorMode};
 use polywright_core::decision::DecisionRecord;
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::{SettingsStore, UserSettings};
@@ -25,8 +26,11 @@ use polywright_core::setup::BackendStatus;
 use polywright_core::store::{StateStore, StoreError, TranscriptRecord};
 use polywright_core::task::TaskRecord;
 use polywright_core::vcs::Vcs;
-use polywright_core::worker::{Event, EventSender, NoticeLevel, SCAN_CANCELLED, Subject};
-use polywright_core::workspace::WorkspaceManifest;
+use polywright_core::worker::{
+    CreationProgress, CreationStep, Event, EventSender, NoticeLevel, SCAN_CANCELLED, StepState,
+    Subject,
+};
+use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
 use polywright_core::{
     ActivityId, ActivityIds, ActivityKind, ActivityOutcome, Command, ConversationId, MARKER_DIR,
     Project, TaskId,
@@ -231,9 +235,13 @@ impl Service {
                 self.open_conversation();
             }
             Command::NewConversation => {
-                self.new_conversation(false);
+                self.new_conversation(ConversationKind::ProjectAgent);
             }
-            Command::SendMessage { conversation, text } => self.send_message(&conversation, text),
+            Command::SendMessage {
+                conversation,
+                text,
+                panel,
+            } => self.send_message(&conversation, text, panel),
             Command::AnswerQuestion {
                 conversation,
                 question,
@@ -265,22 +273,37 @@ impl Service {
             Command::LoadWorkspace => self.load_workspace(),
             Command::AcceptView(id) => self.edit_view(&id, true),
             Command::RemoveView(id) => self.edit_view(&id, false),
+            Command::RenameView { view, title } => self.rename_view(&view, &title),
+            Command::MoveView { view, index } => self.move_view(&view, index),
+            Command::LoadProjectConfig => self.load_project_config(),
+            Command::SaveProjectConfig(manifest) => self.save_project_config(manifest),
             Command::ViewAction {
                 view,
                 action,
                 context,
             } => self.view_action(&view, &action, &context),
-            Command::StartCreator => self.start_creator(),
+            Command::StartCreator(mode) => self.start_creator(mode),
         }
     }
 
-    /// The agent a conversation runs.
-    pub(crate) fn agent(&self, creator: bool) -> &AgentDefinition {
-        if creator {
-            &self.catalog.project_creator
-        } else {
-            &self.catalog.project_agent
+    /// The agent a conversation of `kind` runs.
+    pub(crate) fn agent(&self, kind: ConversationKind) -> &AgentDefinition {
+        match kind {
+            ConversationKind::ProjectAgent => &self.catalog.project_agent,
+            ConversationKind::Creator(CreatorMode::NewProject) => &self.catalog.project_creator,
+            ConversationKind::Creator(CreatorMode::ExistingProject) => {
+                &self.catalog.existing_project_creator
+            }
         }
+    }
+
+    /// Report a step of setting the project up.
+    pub(crate) fn progress(&self, step: CreationStep, state: StepState, detail: Option<String>) {
+        self.emit(Event::CreationProgress(CreationProgress {
+            step,
+            state,
+            detail,
+        }));
     }
 
     /// The user's settings, or the defaults (with one warning) when they
@@ -400,6 +423,56 @@ impl Service {
 
     /// AcceptView (`accept`) or RemoveView.
     fn edit_view(&self, id: &str, accept: bool) {
+        self.change_view(id, &mut |workspace| {
+            let found = if accept {
+                accept_view(workspace, id)
+            } else {
+                remove_view(workspace, id)
+            };
+            found.then_some(()).ok_or_else(|| no_such_view(id))
+        });
+    }
+
+    /// RenameView: a title of one to [`MAX_TITLE_CHARS`] characters once
+    /// trimmed.
+    fn rename_view(&self, id: &str, title: &str) {
+        let title = title.trim();
+        self.change_view(id, &mut |workspace| {
+            if title.is_empty() {
+                return Err(TITLE_BLANK.to_string());
+            }
+            if title.chars().count() > MAX_TITLE_CHARS {
+                return Err(TITLE_TOO_LONG.to_string());
+            }
+            let view = find_view(workspace, id)?;
+            view.title = title.to_string();
+            Ok(())
+        });
+    }
+
+    /// MoveView: to `index`, or the end of the list when that is past it.
+    fn move_view(&self, id: &str, index: usize) {
+        self.change_view(id, &mut |workspace| {
+            let at = workspace
+                .views
+                .iter()
+                .position(|view| view.id == id)
+                .ok_or_else(|| no_such_view(id))?;
+            let view = workspace.views.remove(at);
+            let to = index.min(workspace.views.len());
+            workspace.views.insert(to, view);
+            Ok(())
+        });
+    }
+
+    /// Change the workspace with `change`, save it and show it. A change that
+    /// returns `Err` refuses the command with that message, and nothing is
+    /// saved.
+    fn change_view(
+        &self,
+        id: &str,
+        change: &mut dyn FnMut(&mut WorkspaceManifest) -> Result<(), String>,
+    ) {
         let subject = Subject::View(id.to_string());
         let mut workspace = match self.store.load_workspace() {
             Ok(workspace) => workspace,
@@ -408,13 +481,7 @@ impl Service {
                 return self.refuse_with(NoticeLevel::Warning, subject, message);
             }
         };
-        let found = if accept {
-            accept_view(&mut workspace, id)
-        } else {
-            remove_view(&mut workspace, id)
-        };
-        if !found {
-            let message = format!("There is no view called \"{id}\".");
+        if let Err(message) = change(&mut workspace) {
             return self.refuse_with(NoticeLevel::Warning, subject, message);
         }
         if let Err(error) = self.store.save_workspace(&workspace) {
@@ -491,6 +558,30 @@ pub(crate) fn fold(records: Vec<DecisionRecord>) -> Vec<DecisionRecord> {
         }
     }
     folded
+}
+
+/// The most characters a view's title may have.
+pub(crate) const MAX_TITLE_CHARS: usize = 60;
+
+/// Why a blank title is refused.
+pub(crate) const TITLE_BLANK: &str = "A panel needs a name.";
+
+/// Why a title over [`MAX_TITLE_CHARS`] is refused.
+pub(crate) const TITLE_TOO_LONG: &str = "Panel names can be at most 60 characters long.";
+
+fn no_such_view(id: &str) -> String {
+    format!("There is no view called \"{id}\".")
+}
+
+fn find_view<'a>(
+    workspace: &'a mut WorkspaceManifest,
+    id: &str,
+) -> Result<&'a mut ViewSpec, String> {
+    workspace
+        .views
+        .iter_mut()
+        .find(|view| view.id == id)
+        .ok_or_else(|| no_such_view(id))
 }
 
 fn accept_view(workspace: &mut WorkspaceManifest, id: &str) -> bool {

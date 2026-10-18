@@ -1,7 +1,7 @@
 //! The look of the shell: every color, font, size and motion comes from
 //! here, and both themes are designed.
 //!
-//! - [`palette`]: the color tokens ([`Palette`], [`Tone`], [`colors`]).
+//! - [`mod@palette`]: the color tokens ([`Palette`], [`Tone`], [`colors`]).
 //! - [`text`]: the type scale ([`Text`]).
 //! - [`fonts`]: the bundled fonts and their weights ([`Weight`]).
 //! - [`metrics`]: spacing, radii, control heights, the shell's measurements
@@ -18,8 +18,7 @@ pub mod text;
 use std::collections::BTreeMap;
 
 use eframe::egui::{
-    self, CornerRadius, Margin, Shadow, Stroke, Style, TextStyle, Theme, ThemePreference,
-    Visuals,
+    self, CornerRadius, Margin, Shadow, Stroke, Style, TextStyle, Theme, ThemePreference, Visuals,
     style::{ScrollStyle, Selection, WidgetVisuals},
 };
 use serde::{Deserialize, Serialize};

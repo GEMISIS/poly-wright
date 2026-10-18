@@ -10,15 +10,16 @@ use polywright_core::setup::{BackendStatus, KeyOrigin, SetupReport};
 use polywright_core::{Command, Secret};
 
 use super::common::{self, door_badge, tone_color};
-use super::{Confirm, Out, UiState};
+use super::{ConfigDraft, Confirm, Out, UiState};
 use crate::model::setup::{CHECKING_BACKEND, SetupState};
 use crate::prefs::Prefs;
 use crate::screens::settings::SettingsSection;
 use crate::theme::{Appearance, Text, Tone, colors, space};
 use crate::widgets::{
-    Button, Size, checkbox, chip, disclosure, divider, secret_field, segmented, slider,
+    Button, Size, checkbox, chip, disclosure, divider, secret_field, segmented, slider, text_area,
     text_field, toggle,
 };
+use polywright_core::manifest::ProjectManifest;
 
 /// The autonomy levels, each with the sentence that explains it.
 pub(crate) const AUTONOMY: [(AutonomyLevel, &str); 3] = [
@@ -56,8 +57,7 @@ pub(crate) const DEFAULT_GROUP: &str = "Your default";
 pub(crate) const USE_DEFAULT: &str = "Use my default";
 
 /// Why the project's own level cannot be set yet.
-pub(crate) const PROJECT_LEVEL_NEEDS_STATE: &str =
-    "Set up this project to give it its own level.";
+pub(crate) const PROJECT_LEVEL_NEEDS_STATE: &str = "Set up this project to give it its own level.";
 
 /// What the user's default is for, while this project's own level hides it.
 pub(crate) const DEFAULT_HIDDEN: &str = "Projects without their own level use your default.";
@@ -97,18 +97,34 @@ pub(crate) fn user_section(
     }
 }
 
+/// What a project window's Settings sections read.
+pub(crate) struct SettingsState<'a> {
+    /// What the project needs, and the settings commands in flight.
+    pub(crate) setup: &'a SetupState,
+    /// The project's own configuration, once read; `None` when it has none.
+    pub(crate) config: Option<&'a ProjectManifest>,
+}
+
 /// Draw `section` in a project window.
 pub(crate) fn project_section(
     ui: &mut Ui,
     section: SettingsSection,
-    setup: &SetupState,
+    state: &SettingsState<'_>,
     ui_state: &mut UiState,
     prefs: &mut Prefs,
     out: &mut Out<'_>,
 ) {
     let p = colors(ui);
-    if matches!(section, SettingsSection::General | SettingsSection::Advanced) {
+    let setup = state.setup;
+    if matches!(
+        section,
+        SettingsSection::General | SettingsSection::Advanced
+    ) {
         user_section(ui, section, Some(setup), prefs);
+        return;
+    }
+    if section == SettingsSection::Project {
+        project_config(ui, state, ui_state, out);
         return;
     }
     if setup.saving {
@@ -136,6 +152,78 @@ pub(crate) fn project_section(
             project_state(ui, report.project_state, setup.initializing_state, out);
         }
     }
+}
+
+/// What This project says before the project is set up.
+pub(crate) const NO_CONFIG: &str =
+    "Set up this project to give it its own name, description and stack.";
+
+/// This project's own configuration, saved with its code: name,
+/// description, kind and stack, with Save.
+fn project_config(
+    ui: &mut Ui,
+    state: &SettingsState<'_>,
+    ui_state: &mut UiState,
+    out: &mut Out<'_>,
+) {
+    let p = colors(ui);
+    let Some(config) = state.config else {
+        ui.add(egui::Label::new(Text::Callout.color(NO_CONFIG, p.text_secondary)).wrap());
+        return;
+    };
+    // A configuration that changed under the draft (saved, or edited
+    // elsewhere) starts a fresh draft.
+    let stale = ui_state
+        .config_draft
+        .as_ref()
+        .is_some_and(|draft| draft.base != *config);
+    if stale {
+        ui_state.config_draft = None;
+    }
+    let draft = ui_state
+        .config_draft
+        .get_or_insert_with(|| ConfigDraft::of(config));
+    row_label(ui, "Name");
+    text_field(ui, &mut draft.name, "Project name", "Northstar");
+    ui.add_space(space::S12);
+    row_label(ui, "Description");
+    text_area(
+        ui,
+        &mut draft.description,
+        "Project description",
+        "What it is, in a sentence or two",
+        2,
+        6,
+    );
+    ui.add_space(space::S12);
+    row_label(ui, "Kind");
+    text_field(ui, &mut draft.kind, "Project kind", "web app");
+    ui.add_space(space::S12);
+    row_label(ui, "Stack");
+    text_field(ui, &mut draft.stack, "Project stack", "Tauri, TypeScript");
+    ui.label(Text::Caption.color("Separate with commas.", p.text_tertiary));
+    ui.add_space(space::S12);
+    let changed = draft.manifest() != *config;
+    let valid = !draft.name.trim().is_empty();
+    if let Some(refusal) = &state.setup.refusal {
+        common::refusal(ui, refusal);
+    }
+    ui.horizontal(|ui| {
+        let save = Button::primary("Save")
+            .size(Size::Small)
+            .loading(state.setup.saving)
+            .enabled(changed && valid);
+        if save.show(ui).clicked() {
+            out.outbox
+                .push(Command::SaveProjectConfig(draft.manifest()));
+        }
+        let note = if changed {
+            "Saved with the project’s code, so it travels with it."
+        } else {
+            "Saved with the project"
+        };
+        ui.label(Text::Caption.color(note, p.text_tertiary));
+    });
 }
 
 /// A hairline between groups of a section.
@@ -174,7 +262,6 @@ fn general(ui: &mut Ui, prefs: &mut Prefs) {
         colors(ui).text_tertiary,
     ));
 }
-
 
 /// The name of `level`, as its choice shows it.
 pub(crate) fn level_name(level: AutonomyLevel) -> &'static str {
@@ -232,8 +319,10 @@ fn autonomy(ui: &mut Ui, report: &SetupReport, out: &mut Out<'_>) {
     for (level, explanation) in AUTONOMY {
         let name = level_name(level);
         ui.add(
-            egui::Label::new(Text::Caption.color(format!("{name}: {explanation}"), p.text_tertiary))
-                .wrap(),
+            egui::Label::new(
+                Text::Caption.color(format!("{name}: {explanation}"), p.text_tertiary),
+            )
+            .wrap(),
         );
     }
 }
@@ -296,7 +385,10 @@ fn credentials(
     ui.add_space(space::S8);
     ui.horizontal_wrapped(|ui| {
         let sources = [
-            (CredentialSource::Leviath, "Shared with specialists (default)"),
+            (
+                CredentialSource::Leviath,
+                "Shared with specialists (default)",
+            ),
             (CredentialSource::PolyWright, "Separate PolyWright key"),
         ];
         for (source, name) in sources {
@@ -313,7 +405,11 @@ fn credentials(
     }
     secret_field(ui, &mut ui_state.api_key, "API key", "Paste a Meta API key");
     ui.add_space(space::S4);
-    checkbox(ui, &mut ui_state.share_key, "Also use this key for specialists");
+    checkbox(
+        ui,
+        &mut ui_state.share_key,
+        "Also use this key for specialists",
+    );
     ui.horizontal_wrapped(|ui| {
         door_badge(ui, Door::OneWay);
         disclosure(ui, "What this changes", |ui| {
@@ -387,7 +483,11 @@ fn confirm_sharing(ui: &mut Ui, name: &str, ui_state: &mut UiState, out: &mut Ou
         ui.label(Text::Callout.color(DATA_SHARING_NOTE, p.text));
     });
     ui.horizontal(|ui| {
-        if Button::primary(SHARE_DATA).size(Size::Small).show(ui).clicked() {
+        if Button::primary(SHARE_DATA)
+            .size(Size::Small)
+            .show(ui)
+            .clicked()
+        {
             out.outbox.push(Command::SetModel {
                 model: name.to_string(),
                 allow_data_sharing: true,
@@ -406,9 +506,11 @@ pub(crate) fn backend_text(backend: &BackendStatus) -> (String, Option<String>, 
     match backend {
         BackendStatus::Unknown => (CHECKING_BACKEND.to_string(), None, Tone::Neutral),
         BackendStatus::Ready { .. } => ("Ready".to_string(), None, Tone::Success),
-        BackendStatus::NotInstalled { hint } => {
-            ("Not installed".to_string(), Some(hint.clone()), Tone::Warning)
-        }
+        BackendStatus::NotInstalled { hint } => (
+            "Not installed".to_string(),
+            Some(hint.clone()),
+            Tone::Warning,
+        ),
         BackendStatus::NeedsAttention { problem, remedy } => (
             "Needs attention".to_string(),
             Some(format!("{problem} {remedy}")),
@@ -430,7 +532,11 @@ fn task_runner(ui: &mut Ui, backend: &BackendStatus, out: &mut Out<'_>) {
             ui.add(egui::Label::new(Text::Caption.color(remedy, p.text_tertiary)).wrap());
         });
     }
-    if Button::secondary("Check again").size(Size::Small).show(ui).clicked() {
+    if Button::secondary("Check again")
+        .size(Size::Small)
+        .show(ui)
+        .clicked()
+    {
         out.outbox.push(Command::LoadSetup);
     }
 }
@@ -466,7 +572,11 @@ fn git(
         return;
     }
     if ui_state.confirm != Some(Confirm::InitGit) {
-        if Button::secondary("Make it a repository…").size(Size::Small).show(ui).clicked() {
+        if Button::secondary("Make it a repository…")
+            .size(Size::Small)
+            .show(ui)
+            .clicked()
+        {
             ui_state.confirm = Some(Confirm::InitGit);
         }
         return;
@@ -477,7 +587,11 @@ fn git(
         ui.label(Text::Callout.color(what, p.text));
     });
     ui.horizontal(|ui| {
-        if Button::primary("Confirm").size(Size::Small).show(ui).clicked() {
+        if Button::primary("Confirm")
+            .size(Size::Small)
+            .show(ui)
+            .clicked()
+        {
             out.outbox.push(Command::InitGit);
             ui_state.confirm = None;
         }
@@ -505,7 +619,11 @@ fn project_state(ui: &mut Ui, present: bool, initializing: bool, out: &mut Out<'
     }
     if initializing {
         ui.label(Text::Callout.color("Setting up the project…", p.text_secondary));
-    } else if Button::secondary("Set up project").size(Size::Small).show(ui).clicked() {
+    } else if Button::secondary("Set up project")
+        .size(Size::Small)
+        .show(ui)
+        .clicked()
+    {
         out.outbox.push(Command::InitProjectState);
     }
 }
@@ -515,7 +633,9 @@ fn advanced(ui: &mut Ui, setup: Option<&SetupState>, prefs: &mut Prefs) {
     let p = colors(ui);
     toggle(ui, &mut prefs.debug_window, SHOW_DEBUG);
     ui.label(Text::Caption.color("Also F12, or Cmd+Option+I.", p.text_tertiary));
-    let backend = setup.and_then(|setup| setup.report.as_ref()).map(|r| &r.backend);
+    let backend = setup
+        .and_then(|setup| setup.report.as_ref())
+        .map(|r| &r.backend);
     if let Some(BackendStatus::Ready { version }) = backend {
         ui.add_space(space::S8);
         ui.label(Text::Caption.color(format!("Task runner: Leviath, {version}"), p.text_tertiary));

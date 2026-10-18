@@ -64,9 +64,10 @@ fn a_project_is_remembered_once_it_is_asked_for() {
 #[test]
 fn missing_fields_fall_back_to_their_defaults() {
     let mut storage = FakeStorage::default();
-    storage
-        .values
-        .insert(PREFS_KEY.to_string(), "(background_chime: true)".to_string());
+    storage.values.insert(
+        PREFS_KEY.to_string(),
+        "(background_chime: true)".to_string(),
+    );
     assert_eq!(
         Prefs::load(Some(&storage)),
         Prefs {

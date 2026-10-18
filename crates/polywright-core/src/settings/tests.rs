@@ -19,6 +19,7 @@ fn custom() -> UserSettings {
         credentials: CredentialSource::PolyWright,
         model: "muse-spark-1.3-contributor".to_string(),
         effort: "high".to_string(),
+        projects_folder: Some(PathBuf::from("/work/projects")),
     }
 }
 
@@ -32,8 +33,45 @@ fn the_defaults_are_balanced_leviath_and_the_default_model() {
             credentials: CredentialSource::Leviath,
             model: DEFAULT_MODEL.to_string(),
             effort: "low".to_string(),
+            projects_folder: None,
         }
     );
+}
+
+#[test]
+fn the_projects_folder_defaults_to_projects_in_the_home_directory() {
+    let home = dirs::home_dir().unwrap();
+    assert_eq!(default_projects_folder(), home.join("Projects"));
+    assert_eq!(
+        UserSettings::default().effective_projects_folder(),
+        home.join("Projects")
+    );
+}
+
+#[test]
+fn a_chosen_projects_folder_wins() {
+    assert_eq!(
+        custom().effective_projects_folder(),
+        PathBuf::from("/work/projects")
+    );
+}
+
+#[test]
+fn without_a_home_directory_the_default_folder_is_relative() {
+    assert_eq!(projects_folder_in(None), PathBuf::from("Projects"));
+    assert_eq!(
+        projects_folder_in(Some(PathBuf::from("/home/me"))),
+        PathBuf::from("/home/me/Projects")
+    );
+}
+
+#[test]
+fn an_unset_projects_folder_is_not_written() {
+    let text = toml::to_string(&UserSettings::default()).unwrap();
+    assert!(!text.contains("projects_folder"), "{text}");
+    let text = toml::to_string(&custom()).unwrap();
+    let back: UserSettings = toml::from_str(&text).unwrap();
+    assert_eq!(back, custom());
 }
 
 #[test]

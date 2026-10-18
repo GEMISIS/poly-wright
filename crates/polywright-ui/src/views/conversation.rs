@@ -10,7 +10,7 @@ use polywright_core::{Command, ConversationId};
 
 use super::messages::{self, AssumptionChip, QuestionCard, Side};
 use super::task_card::{self, TaskCard};
-use super::{Out, UiState, banners, common};
+use super::{Out, UiState, Unsent, banners, common};
 use crate::icons::Icon;
 use crate::model::Model;
 use crate::model::conversation::{Conversation, Turn};
@@ -217,8 +217,8 @@ fn pending(ui: &mut Ui, model: &Model, ui_state: &UiState) {
     for text in &conversation.outgoing {
         pending_bubble(ui, text, state);
     }
-    for text in &ui_state.unsent {
-        pending_bubble(ui, text, "Waiting for the conversation to open");
+    for unsent in &ui_state.unsent {
+        pending_bubble(ui, &unsent.text, "Waiting for the conversation to open");
     }
 }
 
@@ -301,8 +301,9 @@ fn submit(model: &Model, ui_state: &mut UiState, out: &mut Out<'_>) {
         Some(id) => out.outbox.push(Command::SendMessage {
             conversation: id.clone(),
             text,
+            panel: None,
         }),
-        None => ui_state.unsent.push(text),
+        None => ui_state.unsent.push(Unsent { text, panel: None }),
     }
 }
 
@@ -323,10 +324,11 @@ pub(crate) fn return_refused(conversation: &mut Conversation, ui_state: &mut UiS
 /// one that is open now.
 pub(crate) fn flush_unsent(model: &Model, ui_state: &mut UiState, outbox: &mut Vec<Command>) {
     if let Some(id) = &model.conversation.id {
-        for text in ui_state.unsent.drain(..) {
+        for unsent in ui_state.unsent.drain(..) {
             outbox.push(Command::SendMessage {
                 conversation: id.clone(),
-                text,
+                text: unsent.text,
+                panel: unsent.panel,
             });
         }
     }

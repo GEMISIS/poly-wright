@@ -8,6 +8,7 @@
 //! is in the background and the user turned the chime on.
 
 pub(crate) mod conversation;
+pub(crate) mod creation;
 pub(crate) mod ledger;
 pub(crate) mod notices;
 pub(crate) mod setup;
@@ -15,10 +16,12 @@ pub(crate) mod tasks;
 pub(crate) mod workspace;
 
 use polywright_audio::Cue;
+use polywright_core::manifest::ProjectManifest;
 use polywright_core::{Command, Event, ProjectSummary, Subject};
 
 use crate::activity::Activities;
 use conversation::Conversation;
+use creation::Creation;
 use ledger::Ledger;
 use notices::Notices;
 use setup::SetupState;
@@ -54,6 +57,11 @@ pub(crate) struct Model {
     pub(crate) workspace: Workspace,
     /// Notices outside any conversation.
     pub(crate) notices: Notices,
+    /// The project's own configuration; `None` until it is read, or when the
+    /// project has no `.polywright/` yet.
+    pub(crate) project_config: Option<ProjectManifest>,
+    /// Setting the project up after the Project Creator's proposal.
+    pub(crate) creation: Creation,
     /// Whether a command could not be sent because the worker has stopped.
     pub(crate) worker_stopped: bool,
     /// Commands an event calls for, such as a fresh summary once
@@ -78,6 +86,8 @@ impl Default for Model {
             ledger: Ledger::default(),
             workspace: Workspace::default(),
             notices: Notices::default(),
+            project_config: None,
+            creation: Creation::default(),
             worker_stopped: false,
             follow_ups: Vec::new(),
             cues: Vec::new(),
@@ -114,8 +124,10 @@ impl Model {
             Event::ConversationOpened {
                 conversation,
                 messages,
-                creator,
-            } => self.conversation.opened(conversation, messages, creator),
+                kind,
+            } => self.conversation.opened(conversation, messages, kind),
+            Event::CreationProgress(progress) => self.creation.progressed(progress),
+            Event::CreationFinished { .. } => self.creation.finished = true,
             Event::MessageAdded {
                 conversation,
                 message,
@@ -159,6 +171,7 @@ impl Model {
             Event::Decisions(records) => self.ledger.loaded(records),
             Event::DecisionRecorded(record) => self.ledger.recorded(record),
             Event::Workspace(manifest) => self.workspace.loaded(manifest),
+            Event::ProjectConfig(config) => self.project_config = config,
             Event::Notice { level, text } => {
                 self.notices.push(level, text);
                 self.tasks.notice();
@@ -218,11 +231,12 @@ impl Model {
             | Command::SetModel { .. }
             | Command::StoreApiKey { .. }
             | Command::InitProjectState
+            | Command::SaveProjectConfig(_)
             | Command::InitGit => self.setup.clear_refusal(),
             Command::SendMessage { .. }
             | Command::StopTurn(_)
             | Command::NewConversation
-            | Command::StartCreator => self.conversation.refusal = None,
+            | Command::StartCreator(_) => self.conversation.refusal = None,
             Command::AnswerQuestion { question, .. } => {
                 self.conversation.answer_refusals.remove(question);
             }
@@ -238,12 +252,15 @@ impl Model {
             }
             Command::AcceptView(view)
             | Command::RemoveView(view)
+            | Command::RenameView { view, .. }
+            | Command::MoveView { view, .. }
             | Command::ViewAction { view, .. } => {
                 self.workspace.refusals.remove(view);
             }
             Command::LoadSummary
             | Command::Cancel(_)
             | Command::LoadSetup
+            | Command::LoadProjectConfig
             | Command::OpenConversation
             | Command::LoadTasks
             | Command::LoadDecisions
@@ -264,11 +281,12 @@ impl Model {
             Command::SetCredentialSource(_)
             | Command::SetAutonomy(_)
             | Command::SetProjectAutonomy(_)
-            | Command::SetModel { .. } => {
+            | Command::SetModel { .. }
+            | Command::SaveProjectConfig(_) => {
                 self.setup.saving = true;
             }
             Command::StoreApiKey { .. } => self.setup.saving_key = true,
-            Command::OpenConversation | Command::NewConversation | Command::StartCreator => {
+            Command::OpenConversation | Command::NewConversation | Command::StartCreator(_) => {
                 self.conversation.opening = true;
             }
             Command::SendMessage { text, .. } => self.conversation.outgoing.push(text.clone()),
@@ -301,7 +319,11 @@ impl Model {
             }
             Command::LoadDecisions => self.ledger.loading = true,
             Command::LoadWorkspace => self.workspace.loading = true,
-            Command::AcceptView(view) | Command::RemoveView(view) => {
+            Command::LoadProjectConfig => {}
+            Command::AcceptView(view)
+            | Command::RemoveView(view)
+            | Command::RenameView { view, .. }
+            | Command::MoveView { view, .. } => {
                 self.workspace.pending.insert(view.clone());
             }
             Command::ViewAction { view, action, .. } => {

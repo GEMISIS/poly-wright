@@ -19,11 +19,9 @@ use polywright_core::{Command, Project};
 use super::Ctx;
 use crate::model::workspace::Workspace;
 use crate::theme::{Text, Tone, colors, radius, shell, space};
-use crate::views::{Out, Page, changes, decisions, generated, notices, project_start};
+use crate::views::{Out, Page, Unsent, changes, decisions, generated, notices, project_start};
 use crate::widgets::indicator::initials;
-use crate::widgets::{
-    Button, Size, menu_item, monogram, more_menu, page_header, tag, text_field,
-};
+use crate::widgets::{Button, Size, menu_item, monogram, more_menu, page_header, tag, text_field};
 
 /// What a page's frame holds.
 #[derive(Debug, Clone, PartialEq)]
@@ -98,14 +96,12 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     let content = egui::Frame::NONE.fill(p.base);
     egui::CentralPanel::default().frame(content).show(ui, |ui| {
         if let Some(about) = &frame.ask_about {
-            let bar = egui::Frame::NONE
-                .fill(p.base)
-                .inner_margin(Margin {
-                    left: space::S24 as i8,
-                    right: space::S24 as i8,
-                    top: space::S8 as i8,
-                    bottom: space::S16 as i8,
-                });
+            let bar = egui::Frame::NONE.fill(p.base).inner_margin(Margin {
+                left: space::S24 as i8,
+                right: space::S24 as i8,
+                top: space::S8 as i8,
+                bottom: space::S16 as i8,
+            });
             egui::Panel::bottom("polywright-ask-bar")
                 .frame(bar)
                 .show_separator_line(false)
@@ -180,11 +176,11 @@ fn panel_menu(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &str, title: &str) {
 
 /// The page itself.
 fn body(ui: &mut Ui, ctx: &mut Ctx<'_>) {
-    let mut out = Out {
-        outbox: ctx.outbox,
-    };
+    let mut out = Out { outbox: ctx.outbox };
     match ctx.ui_state.page.clone() {
-        Page::ProjectStart => project_start::show(ui, ctx.project, ctx.model, ctx.ui_state, &mut out),
+        Page::ProjectStart => {
+            project_start::show(ui, ctx.project, ctx.model, ctx.ui_state, &mut out)
+        }
         Page::Changes => changes::show(ui, &ctx.model.tasks, ctx.ui_state, &mut out),
         Page::Decisions => decisions::show(ui, &ctx.model.ledger),
         Page::Panel(id) => generated::show(
@@ -245,11 +241,13 @@ fn ask(ctx: &mut Ctx<'_>, key: &str) {
         return;
     }
     ctx.ui_state.ask_agent(None);
+    let panel = (!key.is_empty()).then(|| key.to_string());
     match &ctx.model.conversation.id {
         Some(conversation) => ctx.outbox.push(Command::SendMessage {
             conversation: conversation.clone(),
             text,
+            panel,
         }),
-        None => ctx.ui_state.unsent.push(text),
+        None => ctx.ui_state.unsent.push(Unsent { text, panel }),
     }
 }

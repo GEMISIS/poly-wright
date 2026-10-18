@@ -18,4 +18,3 @@ fn build_facts_are_constants() {
     assert_eq!(OS, std::env::consts::OS);
     assert_eq!(ARCH, std::env::consts::ARCH);
 }
-

@@ -33,7 +33,9 @@ fn next_frame(ui: &Ui) {
         .request_repaint_after(std::time::Duration::from_secs_f32(FRAME_SECS));
 }
 
-/// A small tinted label in mono type, such as `web app` or `proposed`.
+/// A small tinted label in mono type, such as `web app` or `proposed`. A
+/// danger tag carries the x icon, since the danger red sits close to the
+/// accent and a failure is never told by color alone.
 pub fn tag(ui: &mut Ui, text: &str, tone: Tone) -> Response {
     let p = colors(ui);
     let galley = WidgetText::from(Text::Mono.rich(text)).into_galley(
@@ -42,15 +44,24 @@ pub fn tag(ui: &mut Ui, text: &str, tone: Tone) -> Response {
         f32::INFINITY,
         Text::Mono.font(),
     );
-    let size = vec2(galley.size().x + 16.0, 20.0);
+    let icon = if tone == Tone::Danger { 14.0 } else { 0.0 };
+    let size = vec2(galley.size().x + 16.0 + icon, 20.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
     let fill = p.tone_subtle(tone);
     let text_color = p.tone(tone);
     ui.painter()
         .rect_filled(rect, CornerRadius::same(radius::TAG), fill);
+    if tone == Tone::Danger {
+        let at =
+            Rect::from_center_size(pos2(rect.left() + 13.0, rect.center().y), Vec2::splat(10.0));
+        icons::paint(ui.painter(), at, Icon::Close, text_color);
+    }
     ui.painter().galley(
-        pos2(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0),
+        pos2(
+            rect.left() + 8.0 + icon,
+            rect.center().y - galley.size().y / 2.0,
+        ),
         galley,
         text_color,
     );
@@ -152,7 +163,10 @@ pub fn status_pill(ui: &mut Ui, status: AgentStatus) -> Response {
         status == AgentStatus::Working,
     );
     ui.painter().galley(
-        pos2(rect.left() + 12.0 + 8.0 + 8.0, rect.center().y - galley.size().y / 2.0),
+        pos2(
+            rect.left() + 12.0 + 8.0 + 8.0,
+            rect.center().y - galley.size().y / 2.0,
+        ),
         galley,
         p.text_secondary,
     );
@@ -223,7 +237,11 @@ pub fn initials(title: &str) -> String {
     let letters: String = match words.as_slice() {
         [] => "?".to_string(),
         [one] => one.chars().take(2).collect(),
-        [first, second, ..] => first.chars().take(1).chain(second.chars().take(1)).collect(),
+        [first, second, ..] => first
+            .chars()
+            .take(1)
+            .chain(second.chars().take(1))
+            .collect(),
     };
     letters.to_uppercase()
 }
@@ -328,8 +346,12 @@ pub fn step_list(ui: &mut Ui, steps: &[&str], current: usize) -> Response {
         let top = rect.top() + row * index as f32;
         let center = pos2(rect.left() + 12.0, top + row / 2.0);
         let (circle_fill, number_color, text, text_font) = match index.cmp(&current) {
-            std::cmp::Ordering::Less => (p.accent, p.on_accent, p.text_secondary, Text::Body.font()),
-            std::cmp::Ordering::Equal => (p.accent, p.on_accent, p.text, font(14.0, Weight::SemiBold)),
+            std::cmp::Ordering::Less => {
+                (p.accent, p.on_accent, p.text_secondary, Text::Body.font())
+            }
+            std::cmp::Ordering::Equal => {
+                (p.accent, p.on_accent, p.text, font(14.0, Weight::SemiBold))
+            }
             std::cmp::Ordering::Greater => (
                 Color32::TRANSPARENT,
                 p.text_tertiary,
@@ -342,7 +364,14 @@ pub fn step_list(ui: &mut Ui, steps: &[&str], current: usize) -> Response {
             center,
             11.0,
             circle_fill,
-            Stroke::new(1.5, if index > current { p.border_strong } else { p.accent }),
+            Stroke::new(
+                1.5,
+                if index > current {
+                    p.border_strong
+                } else {
+                    p.accent
+                },
+            ),
         );
         if index < current {
             icons::paint(

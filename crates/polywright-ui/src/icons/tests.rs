@@ -22,6 +22,13 @@ fn shapes(output: &egui::FullOutput) -> Vec<Shape> {
     found
 }
 
+/// One frame of `add` on `ctx`, its texture changes dropped on purpose.
+fn run(ctx: &egui::Context, add: impl FnMut(&mut egui::Ui)) -> egui::FullOutput {
+    let mut output = ctx.run_ui(egui::RawInput::default(), add);
+    output.textures_delta.clear();
+    output
+}
+
 #[test]
 fn every_icon_paints_inside_its_square() {
     let mut harness = themed(
@@ -43,7 +50,7 @@ fn every_icon_paints_inside_its_square() {
 fn each_icon_paints_something_of_its_own() {
     for icon in Icon::ALL {
         let ctx = egui::Context::default();
-        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let output = run(&ctx, |ui| {
             let rect = Rect::from_min_size(egui::pos2(0.0, 0.0), Vec2::splat(16.0));
             paint(ui.painter(), rect, icon, Color32::WHITE);
         });
@@ -64,7 +71,7 @@ fn icons_scale_with_the_size_asked_for() {
     let ctx = egui::Context::default();
     let mut widths = Vec::new();
     for side in [16.0, 64.0] {
-        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let output = run(&ctx, |ui| {
             let rect = Rect::from_min_size(egui::pos2(0.0, 0.0), Vec2::splat(side));
             paint(ui.painter(), rect, Icon::Plus, Color32::WHITE);
         });
@@ -82,7 +89,7 @@ fn the_spinner_turns_with_its_angle() {
     let ctx = egui::Context::default();
     let mut firsts = Vec::new();
     for angle in [0.0, 1.0] {
-        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let output = run(&ctx, |ui| {
             let rect = Rect::from_min_size(egui::pos2(0.0, 0.0), Vec2::splat(16.0));
             paint_spinner(ui.painter(), rect, Color32::WHITE, angle);
         });
@@ -98,9 +105,12 @@ fn the_spinner_turns_with_its_angle() {
 #[test]
 fn the_logo_fills_its_tile_at_every_size() {
     for side in [20.0, 28.0, 64.0] {
-        let mut harness = themed(move |ui, _: &mut ()| {
-            logo(ui, side);
-        }, ());
+        let mut harness = themed(
+            move |ui, _: &mut ()| {
+                logo(ui, side);
+            },
+            (),
+        );
         harness.run();
         let painted = shapes(harness.output());
         let meshes = painted

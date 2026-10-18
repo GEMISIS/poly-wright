@@ -1,9 +1,11 @@
 //! The color tokens of both themes.
 //!
 //! Dark separates surfaces by layered fills and hairlines; light adds a
-//! whisper of shadow under cards. The accent, PolyWright orange, marks the
-//! primary action, selection and "the agent is working", and nothing else.
-//! Green means healthy or done, amber "needs you", red failed.
+//! whisper of shadow under cards. The accent, Watermelon, marks the primary
+//! action, selection and "the agent is working", and nothing else; mint,
+//! the second color, means done. Amber means "needs you", red failed.
+//! Watermelon and the danger red are close, so a failure always carries
+//! its x icon and its words, never color alone.
 
 use eframe::egui::{Color32, Theme, Ui, Visuals};
 
@@ -55,6 +57,13 @@ pub struct Palette {
     pub accent_subtle_border: Color32,
     /// Accent-colored text on its tint.
     pub accent_text: Color32,
+    /// The playful second color, mint: done states, updated cues, a monogram
+    /// hue.
+    pub secondary: Color32,
+    /// The tint behind the second color.
+    pub secondary_subtle: Color32,
+    /// Second-colored text on its tint.
+    pub secondary_text: Color32,
     /// Healthy or done.
     pub success: Color32,
     /// The tint behind success.
@@ -89,92 +98,98 @@ pub struct Palette {
     pub logo_mark: Color32,
 }
 
-/// The dark theme.
+/// The dark theme: Watermelon on deep green-tinted grays.
 pub const DARK: Palette = Palette {
-    canvas: Color32::from_rgb(0x12, 0x14, 0x17),
-    base: Color32::from_rgb(0x16, 0x18, 0x1B),
-    sidebar: Color32::from_rgb(0x1A, 0x1D, 0x21),
-    toolbar: Color32::from_rgb(0x1B, 0x1E, 0x22),
-    raised: Color32::from_rgb(0x1F, 0x22, 0x26),
-    raised_hover: Color32::from_rgb(0x25, 0x29, 0x30),
-    overlay: Color32::from_rgb(0x23, 0x27, 0x2C),
-    inset: Color32::from_rgb(0x10, 0x12, 0x15),
-    hairline: Color32::from_rgb(0x26, 0x2A, 0x2F),
-    border: Color32::from_rgb(0x30, 0x35, 0x3B),
-    border_strong: Color32::from_rgb(0x3D, 0x43, 0x4A),
-    text: Color32::from_rgb(0xEC, 0xEE, 0xF1),
-    text_secondary: Color32::from_rgb(0xA4, 0xAA, 0xB3),
-    text_tertiary: Color32::from_rgb(0x6E, 0x75, 0x7F),
-    text_disabled: Color32::from_rgb(0x4E, 0x54, 0x5C),
+    canvas: Color32::from_rgb(0x0F, 0x11, 0x12),
+    base: Color32::from_rgb(0x14, 0x17, 0x18),
+    sidebar: Color32::from_rgb(0x18, 0x1C, 0x1D),
+    toolbar: Color32::from_rgb(0x19, 0x1D, 0x1E),
+    raised: Color32::from_rgb(0x1F, 0x24, 0x25),
+    raised_hover: Color32::from_rgb(0x25, 0x2B, 0x2C),
+    overlay: Color32::from_rgb(0x22, 0x28, 0x29),
+    inset: Color32::from_rgb(0x0E, 0x10, 0x11),
+    hairline: Color32::from_rgb(0x28, 0x30, 0x31),
+    border: Color32::from_rgb(0x33, 0x3C, 0x3D),
+    border_strong: Color32::from_rgb(0x41, 0x4B, 0x4C),
+    text: Color32::from_rgb(0xEE, 0xF3, 0xF2),
+    text_secondary: Color32::from_rgb(0xA6, 0xB2, 0xB0),
+    text_tertiary: Color32::from_rgb(0x6F, 0x7B, 0x79),
+    text_disabled: Color32::from_rgb(0x4C, 0x56, 0x55),
     on_accent: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-    accent: Color32::from_rgb(0xE0, 0x7A, 0x35),
-    accent_hover: Color32::from_rgb(0xEA, 0x88, 0x43),
-    accent_pressed: Color32::from_rgb(0xC9, 0x6A, 0x2A),
-    accent_subtle: Color32::from_rgb(0x2E, 0x22, 0x19),
-    accent_subtle_border: Color32::from_rgb(0x5A, 0x3A, 0x22),
-    accent_text: Color32::from_rgb(0xF2, 0xA5, 0x6E),
-    success: Color32::from_rgb(0x5B, 0xC4, 0x8A),
-    success_subtle: Color32::from_rgb(0x18, 0x29, 0x1F),
-    warning: Color32::from_rgb(0xE5, 0xB4, 0x54),
-    warning_subtle: Color32::from_rgb(0x2E, 0x26, 0x14),
-    danger: Color32::from_rgb(0xEF, 0x6B, 0x6B),
-    danger_subtle: Color32::from_rgb(0x2F, 0x1A, 0x1C),
-    info: Color32::from_rgb(0x7F, 0xB0, 0xF0),
-    info_subtle: Color32::from_rgb(0x18, 0x22, 0x2F),
-    info_border: Color32::from_rgb(0x26, 0x38, 0x4F),
+    accent: Color32::from_rgb(0xFF, 0x5C, 0x6C),
+    accent_hover: Color32::from_rgb(0xFF, 0x73, 0x81),
+    accent_pressed: Color32::from_rgb(0xE8, 0x48, 0x58),
+    accent_subtle: Color32::from_rgb(0x3A, 0x1A, 0x1E),
+    accent_subtle_border: Color32::from_rgb(0x6A, 0x2A, 0x32),
+    accent_text: Color32::from_rgb(0xFF, 0x96, 0xA0),
+    secondary: Color32::from_rgb(0x3F, 0xE0, 0xA8),
+    secondary_subtle: Color32::from_rgb(0x11, 0x30, 0x2A),
+    secondary_text: Color32::from_rgb(0x6F, 0xEB, 0xC0),
+    success: Color32::from_rgb(0x3F, 0xE0, 0xA8),
+    success_subtle: Color32::from_rgb(0x11, 0x30, 0x2A),
+    warning: Color32::from_rgb(0xFF, 0xCB, 0x57),
+    warning_subtle: Color32::from_rgb(0x32, 0x2A, 0x12),
+    danger: Color32::from_rgb(0xE8, 0x38, 0x3F),
+    danger_subtle: Color32::from_rgb(0x3A, 0x12, 0x14),
+    info: Color32::from_rgb(0x7F, 0xB6, 0xE8),
+    info_subtle: Color32::from_rgb(0x16, 0x22, 0x2A),
+    info_border: Color32::from_rgb(0x24, 0x39, 0x4A),
     shadow: Color32::from_black_alpha(140),
     card_shadow: Color32::TRANSPARENT,
     scrim: Color32::from_black_alpha(140),
     knob: Color32::WHITE,
     knob_shadow: Color32::from_black_alpha(60),
     logo: [
-        Color32::from_rgb(0xE0, 0x7A, 0x35),
-        Color32::from_rgb(0xC2, 0x55, 0x2A),
+        Color32::from_rgb(0xFF, 0x5C, 0x6C),
+        Color32::from_rgb(0xE8, 0x48, 0x58),
     ],
     logo_mark: Color32::WHITE,
 };
 
-/// The light theme.
+/// The light theme: Watermelon on cool, airy surfaces.
 pub const LIGHT: Palette = Palette {
-    canvas: Color32::from_rgb(0xEC, 0xEE, 0xF1),
-    base: Color32::from_rgb(0xF7, 0xF7, 0xF8),
-    sidebar: Color32::from_rgb(0xF1, 0xF2, 0xF4),
-    toolbar: Color32::from_rgb(0xF7, 0xF7, 0xF8),
+    canvas: Color32::from_rgb(0xED, 0xF1, 0xF0),
+    base: Color32::from_rgb(0xF9, 0xFB, 0xFA),
+    sidebar: Color32::from_rgb(0xF1, 0xF5, 0xF4),
+    toolbar: Color32::from_rgb(0xF9, 0xFB, 0xFA),
     raised: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-    raised_hover: Color32::from_rgb(0xF5, 0xF6, 0xF8),
+    raised_hover: Color32::from_rgb(0xF4, 0xF7, 0xF6),
     overlay: Color32::from_rgb(0xFF, 0xFF, 0xFF),
     inset: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-    hairline: Color32::from_rgb(0xE4, 0xE6, 0xEA),
-    border: Color32::from_rgb(0xD8, 0xDB, 0xE0),
-    border_strong: Color32::from_rgb(0xC3, 0xC7, 0xCE),
-    text: Color32::from_rgb(0x1C, 0x1E, 0x21),
-    text_secondary: Color32::from_rgb(0x5A, 0x60, 0x69),
-    text_tertiary: Color32::from_rgb(0x8A, 0x90, 0x99),
-    text_disabled: Color32::from_rgb(0xB4, 0xB8, 0xBE),
+    hairline: Color32::from_rgb(0xE1, 0xE8, 0xE6),
+    border: Color32::from_rgb(0xD0, 0xDA, 0xD7),
+    border_strong: Color32::from_rgb(0xBA, 0xC6, 0xC3),
+    text: Color32::from_rgb(0x18, 0x20, 0x1F),
+    text_secondary: Color32::from_rgb(0x56, 0x62, 0x5F),
+    text_tertiary: Color32::from_rgb(0x87, 0x92, 0x8F),
+    text_disabled: Color32::from_rgb(0xB3, 0xBC, 0xBA),
     on_accent: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-    accent: Color32::from_rgb(0xD2, 0x65, 0x1E),
-    accent_hover: Color32::from_rgb(0xDE, 0x71, 0x28),
-    accent_pressed: Color32::from_rgb(0xB9, 0x58, 0x1A),
-    accent_subtle: Color32::from_rgb(0xFB, 0xEB, 0xDF),
-    accent_subtle_border: Color32::from_rgb(0xF1, 0xCB, 0xAE),
-    accent_text: Color32::from_rgb(0xB0, 0x52, 0x1A),
-    success: Color32::from_rgb(0x1E, 0x8A, 0x52),
-    success_subtle: Color32::from_rgb(0xE2, 0xF3, 0xE9),
-    warning: Color32::from_rgb(0x9A, 0x6A, 0x00),
-    warning_subtle: Color32::from_rgb(0xFB, 0xF0, 0xD6),
-    danger: Color32::from_rgb(0xC9, 0x35, 0x35),
-    danger_subtle: Color32::from_rgb(0xFB, 0xE4, 0xE4),
-    info: Color32::from_rgb(0x2C, 0x63, 0xB5),
-    info_subtle: Color32::from_rgb(0xE6, 0xEE, 0xFA),
-    info_border: Color32::from_rgb(0xC9, 0xDA, 0xF2),
+    accent: Color32::from_rgb(0xF0, 0x41, 0x4F),
+    accent_hover: Color32::from_rgb(0xF6, 0x56, 0x63),
+    accent_pressed: Color32::from_rgb(0xD5, 0x2F, 0x3D),
+    accent_subtle: Color32::from_rgb(0xFF, 0xE6, 0xE8),
+    accent_subtle_border: Color32::from_rgb(0xF8, 0xC2, 0xC7),
+    accent_text: Color32::from_rgb(0xC9, 0x20, 0x2F),
+    secondary: Color32::from_rgb(0x0E, 0x9F, 0x72),
+    secondary_subtle: Color32::from_rgb(0xDD, 0xF6, 0xEC),
+    secondary_text: Color32::from_rgb(0x0B, 0x84, 0x5F),
+    success: Color32::from_rgb(0x0E, 0x9F, 0x72),
+    success_subtle: Color32::from_rgb(0xDD, 0xF6, 0xEC),
+    warning: Color32::from_rgb(0x9A, 0x67, 0x00),
+    warning_subtle: Color32::from_rgb(0xFC, 0xF0, 0xD6),
+    danger: Color32::from_rgb(0xB4, 0x12, 0x1E),
+    danger_subtle: Color32::from_rgb(0xFA, 0xDD, 0xDF),
+    info: Color32::from_rgb(0x2C, 0x6F, 0xB5),
+    info_subtle: Color32::from_rgb(0xEA, 0xF2, 0xF7),
+    info_border: Color32::from_rgb(0xCF, 0xE0, 0xEC),
     shadow: Color32::from_black_alpha(36),
     card_shadow: Color32::from_black_alpha(15),
     scrim: Color32::from_black_alpha(64),
     knob: Color32::WHITE,
     knob_shadow: Color32::from_black_alpha(40),
     logo: [
-        Color32::from_rgb(0xE0, 0x7A, 0x35),
-        Color32::from_rgb(0xC2, 0x55, 0x2A),
+        Color32::from_rgb(0xF0, 0x41, 0x4F),
+        Color32::from_rgb(0xD5, 0x2F, 0x3D),
     ],
     logo_mark: Color32::WHITE,
 };
@@ -216,6 +231,8 @@ pub enum Tone {
     Danger,
     /// For information.
     Info,
+    /// The playful second color: a project's kind, something fresh.
+    Secondary,
 }
 
 impl Palette {
@@ -228,6 +245,7 @@ impl Palette {
             Tone::Warning => self.warning,
             Tone::Danger => self.danger,
             Tone::Info => self.info,
+            Tone::Secondary => self.secondary_text,
         }
     }
 
@@ -240,6 +258,7 @@ impl Palette {
             Tone::Warning => self.warning_subtle,
             Tone::Danger => self.danger_subtle,
             Tone::Info => self.info_subtle,
+            Tone::Secondary => self.secondary_subtle,
         }
     }
 
@@ -253,32 +272,68 @@ impl Palette {
     }
 }
 
-/// The hues a monogram tile can take: orange, green, blue, violet, teal and
-/// rose, each as `(fill, text)` for dark and for light.
+/// The hues a monogram tile can take: watermelon, mint, sunflower, sky,
+/// grape and peach, each as `(fill, text)` for dark and for light.
 pub const MONOGRAM_HUES: [[(Color32, Color32); 2]; 6] = [
     [
-        (Color32::from_rgb(0x3A, 0x26, 0x18), Color32::from_rgb(0xF2, 0xA5, 0x6E)),
-        (Color32::from_rgb(0xFB, 0xE4, 0xD2), Color32::from_rgb(0xA8, 0x4C, 0x14)),
+        (
+            Color32::from_rgb(0x3A, 0x26, 0x18),
+            Color32::from_rgb(0xF2, 0xA5, 0x6E),
+        ),
+        (
+            Color32::from_rgb(0xFB, 0xE4, 0xD2),
+            Color32::from_rgb(0xA8, 0x4C, 0x14),
+        ),
     ],
     [
-        (Color32::from_rgb(0x1B, 0x33, 0x26), Color32::from_rgb(0x7F, 0xD6, 0xA4)),
-        (Color32::from_rgb(0xDC, 0xF2, 0xE5), Color32::from_rgb(0x1A, 0x7A, 0x48)),
+        (
+            Color32::from_rgb(0x1B, 0x33, 0x26),
+            Color32::from_rgb(0x7F, 0xD6, 0xA4),
+        ),
+        (
+            Color32::from_rgb(0xDC, 0xF2, 0xE5),
+            Color32::from_rgb(0x1A, 0x7A, 0x48),
+        ),
     ],
     [
-        (Color32::from_rgb(0x1A, 0x29, 0x3D), Color32::from_rgb(0x8F, 0xBC, 0xF5)),
-        (Color32::from_rgb(0xDF, 0xEA, 0xFA), Color32::from_rgb(0x2A, 0x5C, 0xA8)),
+        (
+            Color32::from_rgb(0x1A, 0x29, 0x3D),
+            Color32::from_rgb(0x8F, 0xBC, 0xF5),
+        ),
+        (
+            Color32::from_rgb(0xDF, 0xEA, 0xFA),
+            Color32::from_rgb(0x2A, 0x5C, 0xA8),
+        ),
     ],
     [
-        (Color32::from_rgb(0x2B, 0x22, 0x3F), Color32::from_rgb(0xBC, 0xA4, 0xF5)),
-        (Color32::from_rgb(0xEA, 0xE3, 0xFA), Color32::from_rgb(0x5E, 0x42, 0xB0)),
+        (
+            Color32::from_rgb(0x2B, 0x22, 0x3F),
+            Color32::from_rgb(0xBC, 0xA4, 0xF5),
+        ),
+        (
+            Color32::from_rgb(0xEA, 0xE3, 0xFA),
+            Color32::from_rgb(0x5E, 0x42, 0xB0),
+        ),
     ],
     [
-        (Color32::from_rgb(0x16, 0x31, 0x33), Color32::from_rgb(0x74, 0xD3, 0xD0)),
-        (Color32::from_rgb(0xD9, 0xF1, 0xF0), Color32::from_rgb(0x16, 0x76, 0x74)),
+        (
+            Color32::from_rgb(0x16, 0x31, 0x33),
+            Color32::from_rgb(0x74, 0xD3, 0xD0),
+        ),
+        (
+            Color32::from_rgb(0xD9, 0xF1, 0xF0),
+            Color32::from_rgb(0x16, 0x76, 0x74),
+        ),
     ],
     [
-        (Color32::from_rgb(0x3A, 0x1F, 0x2A), Color32::from_rgb(0xF2, 0x9C, 0xB8)),
-        (Color32::from_rgb(0xFA, 0xE1, 0xE9), Color32::from_rgb(0xA8, 0x36, 0x5C)),
+        (
+            Color32::from_rgb(0x3A, 0x1F, 0x2A),
+            Color32::from_rgb(0xF2, 0x9C, 0xB8),
+        ),
+        (
+            Color32::from_rgb(0xFA, 0xE1, 0xE9),
+            Color32::from_rgb(0xA8, 0x36, 0x5C),
+        ),
     ],
 ];
 

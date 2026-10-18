@@ -81,7 +81,11 @@ fn contents(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut 
             }
         } else if card.tasks.cancelling.contains(card.task) {
             ui.label(Text::Caption.color("Cancelling…", p.text_tertiary));
-        } else if Button::ghost("Cancel task").size(Size::Small).show(ui).clicked() {
+        } else if Button::ghost("Cancel task")
+            .size(Size::Small)
+            .show(ui)
+            .clicked()
+        {
             out.outbox.push(Command::CancelTask(card.task.clone()));
         }
     });
@@ -156,7 +160,11 @@ fn needs_input(
         if Button::primary(label).size(Size::Small).show(ui).clicked() {
             answer = Some(true);
         }
-        if Button::secondary("Deny").size(Size::Small).show(ui).clicked() {
+        if Button::secondary("Deny")
+            .size(Size::Small)
+            .show(ui)
+            .clicked()
+        {
             answer = Some(false);
         }
     });

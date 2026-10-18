@@ -1,15 +1,16 @@
 use std::path::PathBuf;
 
 use polywright_audio::Cue;
-use polywright_core::conversation::{Answer, Role};
+use polywright_core::conversation::{Answer, ConversationKind, CreatorMode, Role};
 use polywright_core::decision::{AutonomyLevel, Door};
+use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::CredentialSource;
 use polywright_core::task::TaskDisposition;
 use polywright_core::worker::NoticeLevel;
 use polywright_core::workspace::WorkspaceManifest;
 use polywright_core::{
-    ActivityId, ActivityKind, ActivityOutcome, DecisionId, Entry, EntryKind, QuestionId, Secret,
-    TaskId, TaskStatus, TurnId,
+    ActivityId, ActivityKind, ActivityOutcome, CreationProgress, CreationStep, DecisionId, Entry,
+    EntryKind, QuestionId, Secret, StepState, TaskId, TaskStatus, TurnId,
 };
 use polywright_testkit::tracing_guard;
 
@@ -148,7 +149,15 @@ fn every_event_reaches_its_part_of_the_model() {
             Event::ConversationOpened {
                 conversation: conv(),
                 messages: vec![text(Role::User, "hi")],
-                creator: true,
+                kind: ConversationKind::Creator(CreatorMode::NewProject),
+            },
+            Event::CreationProgress(CreationProgress {
+                step: CreationStep::Panels,
+                state: StepState::Running,
+                detail: None,
+            }),
+            Event::CreationFinished {
+                conversation: conv(),
             },
             Event::MessageAdded {
                 conversation: conv(),
@@ -191,7 +200,7 @@ fn every_event_reaches_its_part_of_the_model() {
     );
     assert!(cues.is_empty());
     assert_eq!(model.setup.report, Some(ready_report()));
-    assert!(model.conversation.creator);
+    assert!(model.conversation.kind.is_creator());
     assert_eq!(model.conversation.messages.len(), 2);
     let streamed = model.conversation.turn.as_ref().expect("a turn");
     assert_eq!(
@@ -271,10 +280,11 @@ fn every_command() -> Vec<Command> {
         Command::SetProjectAutonomy(None),
         Command::OpenConversation,
         Command::NewConversation,
-        Command::StartCreator,
+        Command::StartCreator(CreatorMode::NewProject),
         Command::SendMessage {
             conversation: conv(),
             text: "hi".to_string(),
+            panel: None,
         },
         Command::AnswerQuestion {
             conversation: conv(),
@@ -302,6 +312,16 @@ fn every_command() -> Vec<Command> {
         Command::LoadWorkspace,
         Command::AcceptView("a".to_string()),
         Command::RemoveView("r".to_string()),
+        Command::RenameView {
+            view: "n".to_string(),
+            title: "New".to_string(),
+        },
+        Command::MoveView {
+            view: "m".to_string(),
+            index: 0,
+        },
+        Command::LoadProjectConfig,
+        Command::SaveProjectConfig(ProjectManifest::named("demo")),
         Command::ViewAction {
             view: "a".to_string(),
             action: "plan".to_string(),
@@ -351,7 +371,7 @@ fn sending_shows_every_pending_state_at_once() {
     );
     assert!(model.ledger.loading && model.workspace.loading);
     let pending: Vec<&str> = model.workspace.pending.iter().map(String::as_str).collect();
-    assert_eq!(pending, ["a", "r"]);
+    assert_eq!(pending, ["a", "m", "n", "r"]);
     assert_eq!(
         model.workspace.sent_actions.get("a").map(String::as_str),
         Some("plan")
@@ -394,7 +414,7 @@ fn refusals_settle_every_pending_state_with_an_error_each() {
             Event::ConversationOpened {
                 conversation: conv(),
                 messages: Vec::new(),
-                creator: false,
+                kind: ConversationKind::ProjectAgent,
             },
         ],
     );
@@ -409,6 +429,8 @@ fn refusals_settle_every_pending_state_with_an_error_each() {
         Subject::Decision(DecisionId("d1".to_string())),
         Subject::View("a".to_string()),
         Subject::View("r".to_string()),
+        Subject::View("n".to_string()),
+        Subject::View("m".to_string()),
         Subject::Activity(ActivityId(7)),
         Subject::Settings,
         Subject::Conversation(conv()),
@@ -423,7 +445,10 @@ fn refusals_settle_every_pending_state_with_an_error_each() {
         })
         .collect();
     assert_eq!(count, 12);
-    assert!(apply_all(&mut model, events).is_empty(), "refusals are silent");
+    assert!(
+        apply_all(&mut model, events).is_empty(),
+        "refusals are silent"
+    );
 
     assert!(!model.activities.items()[0].cancel_requested);
     let setup = &model.setup;
@@ -462,6 +487,20 @@ fn refusals_settle_every_pending_state_with_an_error_each() {
 }
 
 #[test]
+fn the_project_config_is_kept_as_the_worker_sends_it() {
+    let mut model = Model::default();
+    assert_eq!(model.project_config, None);
+    let manifest = ProjectManifest::named("demo");
+    apply_all(
+        &mut model,
+        vec![Event::ProjectConfig(Some(manifest.clone()))],
+    );
+    assert_eq!(model.project_config, Some(manifest));
+    apply_all(&mut model, vec![Event::ProjectConfig(None)]);
+    assert_eq!(model.project_config, None);
+}
+
+#[test]
 fn project_state_ready_asks_for_a_fresh_summary() {
     let mut model = Model::default();
     apply_all(&mut model, vec![Event::ProjectStateReady]);
@@ -491,9 +530,13 @@ fn task_cues_follow_the_record() {
         diff: Err("no branch".to_string()),
     };
     assert!(apply_all(&mut model, vec![failed]).is_empty());
-    let broke = task("t2", "Break", TaskStatus::Failed {
-        message: "x".to_string(),
-    });
+    let broke = task(
+        "t2",
+        "Break",
+        TaskStatus::Failed {
+            message: "x".to_string(),
+        },
+    );
     let cues = apply_all(&mut model, vec![Event::TaskUpdated(Box::new(broke))]);
     assert_eq!(cues, [Cue::Error]);
 }

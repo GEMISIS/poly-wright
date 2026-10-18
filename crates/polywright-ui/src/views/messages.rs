@@ -10,10 +10,10 @@ use polywright_core::{Command, ConversationId, DecisionId};
 
 use super::common::{self, door_badge};
 use super::{Out, UiState};
-use crate::screens::settings::SettingsSection;
 use crate::markdown::{self, Block, Span};
 use crate::model::conversation::Conversation;
 use crate::model::ledger::Ledger;
+use crate::screens::settings::SettingsSection;
 use crate::theme::{Text, Tone, colors, radius, space};
 use crate::widgets::{Button, Size, chip, tag, text_field};
 
@@ -141,7 +141,11 @@ pub(crate) fn question(
             if question.impact == Impact::High {
                 tag(ui, "high impact", Tone::Neutral);
             }
-            tag(ui, &common::category_label(question.category).to_lowercase(), Tone::Neutral);
+            tag(
+                ui,
+                &common::category_label(question.category).to_lowercase(),
+                Tone::Neutral,
+            );
         });
         ui.add_space(space::S4);
         markdown(ui, &question.prompt);

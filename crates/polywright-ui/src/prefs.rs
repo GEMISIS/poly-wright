@@ -97,7 +97,12 @@ impl Prefs {
     /// panel.
     fn sanitized(mut self) -> Self {
         self.volume = clamp_or(self.volume, 0.0, 1.0, DEFAULT_VOLUME);
-        self.nav_width = clamp_or(self.nav_width, shell::NAV_MIN, shell::NAV_MAX, shell::NAV_WIDTH);
+        self.nav_width = clamp_or(
+            self.nav_width,
+            shell::NAV_MIN,
+            shell::NAV_MAX,
+            shell::NAV_WIDTH,
+        );
         for project in self.projects.values_mut() {
             project.drawer_width = clamp_or(
                 project.drawer_width,

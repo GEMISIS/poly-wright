@@ -1,6 +1,7 @@
 //! The nav: the project's own panels, then its tools, then Settings.
 //!
-//! "<PROJECT> PANELS", Project start, the generated panels in workspace
+//! "NORTHSTAR PANELS" (the project's name), Project start, the generated
+//! panels in workspace
 //! order and "New panel"; then a quieter group with Changes and Decisions.
 //! Settings is not here: it is a dialog the menu bar opens. The nav is
 //! resizable, and its width is remembered.
@@ -38,8 +39,7 @@ pub(crate) fn waiting_for_review(ctx: &Ctx<'_>) -> usize {
         .records
         .iter()
         .filter(|record| {
-            record.disposition == TaskDisposition::Pending
-                && record.status == TaskStatus::Succeeded
+            record.disposition == TaskDisposition::Pending && record.status == TaskStatus::Succeeded
         })
         .count()
 }

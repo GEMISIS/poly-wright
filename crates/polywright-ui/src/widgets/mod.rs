@@ -7,7 +7,7 @@
 //!
 //! - it has a name for screen readers and tests;
 //! - it shows hover, press and keyboard focus (an accent ring outside it),
-//!   easing between states over [`motion::HOVER`](crate::theme::motion::HOVER);
+//!   easing between states over [`crate::theme::motion::HOVER`];
 //! - the pointer becomes a hand over it;
 //! - it draws only from the theme's tokens;
 //! - it plays no sound. Routine interactions are silent; only the shell's
@@ -39,8 +39,8 @@ pub use button::{Button, IconButton, Variant, icon_button, link, menu_item};
 pub use choice::{checkbox, chip, segmented, slider, switch, toggle};
 pub use field::{TextArea, TextAreaOutput, search_field, secret_field, text_area, text_field};
 pub use indicator::{
-    AgentStatus, ProgressState, monogram, progress_row, skeleton, spinner, status_dot,
-    status_pill, step_list, tag,
+    AgentStatus, ProgressState, monogram, progress_row, skeleton, spinner, status_dot, status_pill,
+    step_list, tag,
 };
 pub use layout::{
     CardOpts, Header, breadcrumb, card, disclosure, divider, empty_state, key_value, page_header,
@@ -48,7 +48,6 @@ pub use layout::{
 };
 pub use menu::{Confirm, confirm_popover, context_menu, more_menu};
 pub use nav::{NavItem, NavState, nav_row};
-
 
 /// How big a control is. Everything in a row lines up on one of these
 /// heights.
@@ -143,7 +142,6 @@ pub(crate) fn hand(ui: &Ui, response: Response) -> Response {
         response
     }
 }
-
 
 #[cfg(test)]
 pub(crate) mod tests;

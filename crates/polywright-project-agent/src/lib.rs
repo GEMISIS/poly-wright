@@ -7,7 +7,8 @@
 //! tasks to specialists on a [`Backend`] in their own git worktrees, records
 //! every decision in the ledger, and streams everything back as
 //! [`polywright_core::worker::Event`]s. It also runs the Project Creator
-//! interview for new projects.
+//! interview, for a new product or a codebase that already exists, and the
+//! workspace generation that follows it.
 //!
 //! # Threads
 //!
@@ -36,6 +37,7 @@ mod calls;
 mod context;
 mod conversation;
 mod creator;
+mod generate;
 pub mod policy;
 mod restart;
 mod service;

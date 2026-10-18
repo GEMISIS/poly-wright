@@ -15,7 +15,7 @@ use crate::model::{Model, SummaryState};
 use crate::theme::{Text, Tone, colors, space};
 use crate::widgets::{
     Button, CardOpts, Size, card, disclosure, divider, empty_state, key_value, section_label,
-    skeleton,
+    skeleton, tag,
 };
 
 /// What the hero says for a project with no description.
@@ -73,9 +73,18 @@ pub(crate) fn show(
 fn hero(ui: &mut Ui, project: &Project, model: &Model, ui_state: &mut UiState) {
     let p = colors(ui);
     ui.vertical(|ui| {
+        let config = model.project_config.as_ref();
+        if let Some(kind) = config.and_then(|config| config.kind.as_deref()) {
+            tag(ui, kind, Tone::Secondary);
+            ui.add_space(space::S8);
+        }
         ui.label(Text::Display.color(&project.name, p.text));
         ui.add_space(space::S8);
-        ui.add(egui::Label::new(Text::Body.color(NO_DESCRIPTION, p.text_secondary)).wrap());
+        let description = config
+            .map(|config| config.description.as_str())
+            .filter(|description| !description.is_empty())
+            .unwrap_or(NO_DESCRIPTION);
+        ui.add(egui::Label::new(Text::Body.color(description, p.text_secondary)).wrap());
         ui.add_space(space::S8);
         let path = project.root.display().to_string();
         ui.add(egui::Label::new(Text::Mono.color(&path, p.text_tertiary)).truncate())
@@ -89,7 +98,8 @@ fn hero(ui: &mut Ui, project: &Project, model: &Model, ui_state: &mut UiState) {
                 ui_state.ask_agent(None);
             }
             if let Some(first) = model.workspace.views.first() {
-                let open = Button::secondary(format!("Open {}", first.spec.title)).size(Size::Large);
+                let open =
+                    Button::secondary(format!("Open {}", first.spec.title)).size(Size::Large);
                 if open.show(ui).clicked() {
                     ui_state.page = Page::Panel(first.spec.id.clone());
                 }
@@ -161,7 +171,10 @@ fn status(ui: &mut Ui, model: &Model) {
 fn panels(ui: &mut Ui, project: &Project, model: &Model, ui_state: &mut UiState) {
     let p = colors(ui);
     ui.label(Text::Headline.color("Project panels", p.text));
-    let caption = format!("Generated from {}’s needs, and yours to change.", project.name);
+    let caption = format!(
+        "Generated from {}’s needs, and yours to change.",
+        project.name
+    );
     ui.label(Text::Callout.color(caption, p.text_secondary));
     ui.add_space(space::S16);
     let views = &model.workspace.views;
@@ -175,7 +188,9 @@ fn panels(ui: &mut Ui, project: &Project, model: &Model, ui_state: &mut UiState)
         return;
     }
     let width = ui.available_width();
-    let columns = ((width + space::S16) / (260.0 + space::S16)).floor().max(1.0) as usize;
+    let columns = ((width + space::S16) / (260.0 + space::S16))
+        .floor()
+        .max(1.0) as usize;
     let card_width = (width - space::S16 * (columns as f32 - 1.0)) / columns as f32;
     let mut chosen = None;
     for row in views.chunks(columns) {
@@ -210,8 +225,7 @@ fn panel_card(ui: &mut Ui, view: &GeneratedView) -> egui::Response {
         ui.label(Text::Headline.color(&view.spec.title, p.text));
         ui.add_space(space::S4);
         ui.add(
-            egui::Label::new(Text::Callout.color(&view.spec.description, p.text_secondary))
-                .wrap(),
+            egui::Label::new(Text::Callout.color(&view.spec.description, p.text_secondary)).wrap(),
         );
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             let (state, color) = if view.spec.accepted {
@@ -234,7 +248,11 @@ fn files(ui: &mut Ui, summary: &SummaryState, out: &mut Out<'_>) {
         SummaryState::Failed(message) => {
             let text = format!("Could not read the project: {message}");
             ui.label(Text::Callout.color(text, p.danger));
-            if Button::secondary("Try again").size(Size::Small).show(ui).clicked() {
+            if Button::secondary("Try again")
+                .size(Size::Small)
+                .show(ui)
+                .clicked()
+            {
                 out.outbox.push(Command::LoadSummary);
             }
         }
@@ -281,15 +299,20 @@ fn entries(ui: &mut Ui, summary: &ProjectSummary) {
         .id_salt("polywright-entries")
         .max_height(240.0)
         .auto_shrink([false, true])
-        .show_rows(ui, Text::Mono.line_height(), summary.entries.len(), |ui, rows| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for entry in summary.entries.get(rows).unwrap_or_default() {
-                let color = if entry.kind == EntryKind::Dir {
-                    p.text
-                } else {
-                    p.text_secondary
-                };
-                ui.label(Text::Mono.color(entry_text(entry), color));
-            }
-        });
+        .show_rows(
+            ui,
+            Text::Mono.line_height(),
+            summary.entries.len(),
+            |ui, rows| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for entry in summary.entries.get(rows).unwrap_or_default() {
+                    let color = if entry.kind == EntryKind::Dir {
+                        p.text
+                    } else {
+                        p.text_secondary
+                    };
+                    ui.label(Text::Mono.color(entry_text(entry), color));
+                }
+            },
+        );
 }

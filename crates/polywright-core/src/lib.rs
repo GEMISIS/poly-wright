@@ -11,9 +11,11 @@ pub mod conversation;
 pub mod decision;
 mod files;
 pub mod ids;
+pub mod launcher;
 pub mod manifest;
 pub mod process;
 pub mod project;
+pub mod recents;
 pub mod secret;
 pub mod settings;
 pub mod setup;
@@ -25,12 +27,16 @@ pub mod workspace;
 
 pub use activity::{ActivityId, ActivityIds, ActivityKind, ActivityOutcome};
 pub use ids::{ConversationId, DecisionId, MessageId, QuestionId, TaskId, TurnId, new_id};
+pub use launcher::{
+    CardStatus, LauncherCommand, LauncherEndpoint, LauncherEvent, LauncherLink, LauncherSubject,
+    PickPurpose, ProjectCard, WindowRequest, launcher_channel,
+};
 pub use project::{
     Entry, EntryKind, MARKER_DIR, MAX_ENTRIES, Project, ProjectError, ProjectSummary,
 };
 pub use secret::Secret;
 pub use task::TaskStatus;
 pub use worker::{
-    Command, CommandReceiver, Event, EventSender, Repaint, Subject, WorkerEndpoint, WorkerLink,
-    channel, run_worker, spawn_worker,
+    Command, CommandReceiver, CreationProgress, CreationStep, Event, EventSender, Repaint,
+    StepState, Subject, WorkerEndpoint, WorkerLink, channel, run_worker, spawn_worker,
 };

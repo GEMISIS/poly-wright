@@ -68,7 +68,10 @@ pub fn confirm_popover(anchor: &Response, open: &mut bool, confirm: Confirm<'_>)
             ui.add_space(space::S4);
             ui.label(Text::Headline.color(confirm.title, p.text));
             ui.add_space(space::S4);
-            ui.add(eframe::egui::Label::new(Text::Callout.color(confirm.body, p.text_secondary)).wrap());
+            ui.add(
+                eframe::egui::Label::new(Text::Callout.color(confirm.body, p.text_secondary))
+                    .wrap(),
+            );
             ui.add_space(space::S12);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let button = if confirm.destructive {
@@ -79,7 +82,11 @@ pub fn confirm_popover(anchor: &Response, open: &mut bool, confirm: Confirm<'_>)
                 if button.size(Size::Small).show(ui).clicked() {
                     answer = Some(true);
                 }
-                if Button::secondary("Cancel").size(Size::Small).show(ui).clicked() {
+                if Button::secondary("Cancel")
+                    .size(Size::Small)
+                    .show(ui)
+                    .clicked()
+                {
                     answer = Some(false);
                 }
             });

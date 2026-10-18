@@ -18,6 +18,7 @@ use std::time::{Duration, SystemTime};
 
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, ViewportCommand};
 use polywright_audio::Cue;
+use polywright_core::launcher::{LauncherEvent, LauncherLink};
 use polywright_core::{Project, WorkerLink};
 
 use crate::LaunchConfig;
@@ -66,12 +67,10 @@ pub type CueSink = Box<dyn Fn(Cue, f32) + Send>;
 pub type OpenProject = Box<dyn Fn(Project) -> WorkerLink>;
 
 /// What the shell needs from the outside world.
-///
-/// The launcher link (recent projects, the folder picker, creating a
-/// project) joins these once it exists; until then the start page records
-/// what the user chose and [`PolyWrightApp::open_project`] is how a project
-/// is opened.
 pub struct Services {
+    /// The launcher: recent projects, the folder picker, opening and
+    /// creating projects. Always present.
+    pub launcher: LauncherLink,
     /// Starts a project's service.
     pub open_project: OpenProject,
     /// The platform's menu bar, on macOS; `None` elsewhere and in tests.
@@ -124,8 +123,9 @@ impl PolyWrightApp {
             prefs.debug_window = true;
         }
         theme::install(ctx, prefs.appearance);
+        let new_project = config.creator && config.project.is_none();
         let mut app = Self {
-            screen: Screen::Start(StartScreen::default()),
+            screen: Screen::Start(StartScreen::new(new_project)),
             settings: None,
             services,
             cues,
@@ -157,7 +157,7 @@ impl PolyWrightApp {
 
     /// Close the project, which stops its service, and show the start page.
     pub fn close_project(&mut self) {
-        self.screen = Screen::Start(StartScreen::default());
+        self.screen = Screen::Start(StartScreen::new(false));
     }
 
     /// Open the Settings dialog, at `section` or where it was left (General
@@ -238,6 +238,33 @@ impl PolyWrightApp {
             }
             (MenuAction::Settings, _) => self.open_settings(None),
             (other, _) => tracing::debug!(?other, "a menu command with nothing to do here"),
+        }
+    }
+
+    /// Apply what the launcher answered: an opened project replaces the
+    /// start page; the rest is the start page's.
+    fn launcher_events(&mut self) {
+        for event in self.services.launcher.drain() {
+            match (event, &mut self.screen) {
+                (LauncherEvent::ProjectOpened { project, new }, _) => {
+                    self.open_project(project, new);
+                }
+                (event, Screen::Start(start)) => start.apply(event),
+                (event, Screen::Project(_)) => {
+                    tracing::debug!(?event, "a launcher answer for a window showing a project");
+                }
+            }
+        }
+    }
+
+    /// Send what the start page queued for the launcher.
+    fn send_launcher_commands(&mut self) {
+        if let Screen::Start(start) = &mut self.screen {
+            for command in std::mem::take(&mut start.outbox) {
+                if !self.services.launcher.send(command) {
+                    tracing::warn!("the launcher has stopped");
+                }
+            }
         }
     }
 
@@ -323,6 +350,7 @@ impl eframe::App for PolyWrightApp {
         for action in self.commands(&ctx) {
             self.apply_action(&ctx, action);
         }
+        self.launcher_events();
 
         let mut requests = Vec::new();
         let mut shell = ShellCtx {
@@ -348,6 +376,7 @@ impl eframe::App for PolyWrightApp {
         debug::window(&ctx, &mut self.prefs, &self.stats, &mut debug_out);
 
         self.apply_requests(requests);
+        self.send_launcher_commands();
         self.sync_window(&ctx);
         self.schedule_repaint(&ctx, frame_number, now);
         self.play(&ctx, cues, debug_out.auditioned);

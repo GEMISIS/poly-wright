@@ -21,7 +21,6 @@ use eframe::egui::{
 /// The stroke of a line icon on its 16-point grid.
 pub const STROKE: f32 = 1.5;
 
-
 /// Every icon the shell draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Icon {
@@ -137,10 +136,8 @@ impl Grid<'_> {
         for end in [points.first(), points.last()].into_iter().flatten() {
             self.painter.circle_filled(*end, width / 2.0, self.color);
         }
-        self.painter.add(PathShape::line(
-            points,
-            PathStroke::new(width, self.color),
-        ));
+        self.painter
+            .add(PathShape::line(points, PathStroke::new(width, self.color)));
     }
 
     /// A closed outline through `points`.
@@ -344,7 +341,13 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             g.disc(8.0, 11.75, 0.95);
         }
         Icon::External => {
-            g.line(&[(12.5, 9.5), (12.5, 13.0), (3.0, 13.0), (3.0, 3.5), (6.5, 3.5)]);
+            g.line(&[
+                (12.5, 9.5),
+                (12.5, 13.0),
+                (3.0, 13.0),
+                (3.0, 3.5),
+                (6.5, 3.5),
+            ]);
             g.line(&[(9.5, 3.0), (13.0, 3.0), (13.0, 6.5)]);
             g.line(&[(13.0, 3.0), (7.5, 8.5)]);
         }
@@ -391,71 +394,68 @@ fn gradient_at(palette: &Palette, t: f32) -> Color32 {
     from.lerp_to_gamma(to, t.clamp(0.0, 1.0))
 }
 
-/// Paint the logo mark in the square centered in `rect`: a rounded tile with
-/// a diagonal accent gradient, holding a white faceted hexagon whose top is
-/// cut into a W.
+/// Paint the logo mark, "Building blocks", in the square centered in
+/// `rect`. On a 64-unit grid: an accent tile (radius 15) shading softly
+/// toward the pressed accent; a white square (x 15–31, y 31–47, radius 3);
+/// beside it a mint quarter disc whose corner sits at (33, 47), radius 16,
+/// curving at its top right; and on top a white triangle at 90%: (23, 13),
+/// (33, 29), (13, 29). Many shapes, built by a maker. Flat shapes, no
+/// outlines.
 pub fn paint_logo(painter: &Painter, rect: Rect) {
     let p = crate::theme::palette_of(painter.ctx().theme());
-    let gradient_at = |t: f32| gradient_at(p, t);
     let side = rect.width().min(rect.height());
     let tile = Rect::from_center_size(rect.center(), Vec2::splat(side));
-    let corner = side * 0.24;
+    let unit = side / 64.0;
+    let at = |x: f32, y: f32| tile.min + vec2(x, y) * unit;
+
+    // The tile, its fill shading along the diagonal.
     let mut outline = Vec::new();
     egui::epaint::tessellator::path::rounded_rectangle(
         &mut outline,
-        egui::epaint::RoundedRect::new(tile, corner),
+        egui::epaint::RoundedRect::new(tile, 15.0 * unit),
     );
-    let along = |p: Pos2| {
-        let d = p - tile.min;
+    let along = |q: Pos2| {
+        let d = q - tile.min;
         (d.x + d.y) / (2.0 * side)
     };
     let mut mesh = Mesh::default();
-    mesh.colored_vertex(tile.center(), gradient_at(0.5));
-    for p in &outline {
-        mesh.colored_vertex(*p, gradient_at(along(*p)));
+    mesh.colored_vertex(tile.center(), gradient_at(p, 0.5));
+    for q in &outline {
+        mesh.colored_vertex(*q, gradient_at(p, along(*q)));
     }
     let n = outline.len() as u32;
     for i in 0..n {
         mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
     }
     painter.add(Shape::mesh(mesh));
-    // A soft edge, since a mesh is not antialiased.
-    painter.rect_stroke(
-        tile,
-        CornerRadius::same(corner.round() as u8),
-        Stroke::new(side / 64.0, gradient_at(0.5).gamma_multiply(0.6)),
-        StrokeKind::Inside,
-    );
+    // A mesh has no antialiasing: a hairline of the tile's own color softens
+    // its edge.
+    painter.add(PathShape::closed_line(
+        outline,
+        PathStroke::new(unit.max(0.5), gradient_at(p, 0.5)),
+    ));
 
-    // The hexagon, point up, faceted into the three faces of a block: a
-    // bright top and two shaded sides.
-    let c = tile.center() + vec2(0.0, -side * 0.01);
-    let r = side * 0.32;
-    let v: Vec<Pos2> = (0..6)
-        .map(|i| {
-            let t = -TAU / 4.0 + i as f32 * TAU / 6.0;
-            c + vec2(t.cos(), t.sin()) * r
-        })
-        .collect();
-    let faces = [
-        (vec![v[5], v[0], v[1], c], 1.0),
-        (vec![v[5], c, v[3], v[4]], 0.82),
-        (vec![c, v[1], v[2], v[3]], 0.64),
-    ];
-    for (points, shade) in faces {
-        let color = p.logo_mark.gamma_multiply(shade);
-        painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
-    }
-    // The cut: a notch up from the bottom point, which leaves two feet, a W.
-    let bottom = v[3];
-    let notch = vec![
-        bottom + vec2(-r * 0.3, -r * 0.173),
-        bottom + vec2(0.0, -r * 0.5),
-        bottom + vec2(r * 0.3, -r * 0.173),
-        bottom + vec2(0.0, side * 0.02),
-    ];
-    let notch_color = gradient_at(along(bottom + vec2(0.0, -r * 0.2)));
-    painter.add(Shape::convex_polygon(notch, notch_color, Stroke::NONE));
+    // The white square.
+    painter.rect_filled(
+        Rect::from_min_max(at(15.0, 31.0), at(31.0, 47.0)),
+        CornerRadius::same((3.0 * unit).round() as u8),
+        p.logo_mark,
+    );
+    // The mint quarter disc.
+    let corner = at(33.0, 47.0);
+    let steps = 24;
+    let mut quarter = vec![corner];
+    quarter.extend((0..=steps).map(|i| {
+        let t = -TAU / 4.0 + i as f32 / steps as f32 * TAU / 4.0;
+        corner + vec2(t.cos(), t.sin()) * 16.0 * unit
+    }));
+    painter.add(Shape::convex_polygon(quarter, p.secondary, Stroke::NONE));
+    // The triangle.
+    painter.add(Shape::convex_polygon(
+        vec![at(23.0, 13.0), at(33.0, 29.0), at(13.0, 29.0)],
+        p.logo_mark.gamma_multiply(0.9),
+        Stroke::NONE,
+    ));
 }
 
 /// Allocate a `size`-point square and paint the logo mark in it.

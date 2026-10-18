@@ -43,7 +43,10 @@ fn the_notice_lists_what_is_missing_in_plain_words_and_opens_settings() {
     assert!(rig.has_label(SETUP_TITLE));
     assert!(rig.has_label("Connect a model so the Project Agent can talk with you."));
     assert!(rig.has_label("Install the task runner so specialists can make changes."));
-    assert!(!rig.has_label("Install lev."), "technical text waits behind Details");
+    assert!(
+        !rig.has_label("Install lev."),
+        "technical text waits behind Details"
+    );
     rig.click("Details");
     assert!(rig.has_label("Install lev."));
     assert!(rig.has_label("Needs setup"), "the toolbar says so too");

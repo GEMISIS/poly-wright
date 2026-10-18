@@ -1,5 +1,6 @@
 //! Menus and confirmations.
 
+use eframe::egui;
 use egui::PointerButton;
 use egui_kittest::kittest::Queryable;
 

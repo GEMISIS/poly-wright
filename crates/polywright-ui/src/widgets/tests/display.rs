@@ -1,5 +1,6 @@
 //! Indicators, layout pieces and nav rows.
 
+use eframe::egui;
 use egui::accesskit::{Role, Toggled};
 use egui::vec2;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -18,6 +19,59 @@ struct Shelf {
 }
 
 fn shelf_ui(ui: &mut Ui, shelf: &mut Shelf) {
+    ui.columns(2, |columns| {
+        let (left, right) = columns.split_at_mut(1);
+        structure(&mut left[0], shelf);
+        indicators(&mut right[0], shelf);
+    });
+}
+
+/// Nav rows, a breadcrumb, a disclosure and empty states.
+fn structure(ui: &mut Ui, shelf: &mut Shelf) {
+    let width = if shelf.narrow { 120.0 } else { 260.0 };
+    ui.allocate_ui(vec2(width, 300.0), |ui| {
+        for (label, state, selected, subtle) in [
+            ("Project start", NavState::Idle, true, false),
+            ("Roadmap", NavState::Updated, false, false),
+            ("Architecture", NavState::Generating, false, false),
+            ("Release checklist", NavState::Proposed, false, false),
+            ("Telemetry", NavState::Failed, false, false),
+            ("New panel", NavState::Idle, false, true),
+        ] {
+            let item = NavItem {
+                label,
+                badge: (label == "Roadmap").then_some("3 goals"),
+                selected,
+                state,
+                icon: (!subtle).then_some(Icon::Panel),
+                subtle,
+            };
+            if nav_row(ui, item).clicked() {
+                shelf.clicked.push(label.to_string());
+            }
+        }
+    });
+    if let Some(index) = breadcrumb(ui, &["Projects", "Northstar", "Panels"]) {
+        shelf.clicked.push(format!("crumb {index}"));
+    }
+    disclosure(ui, "Details", |ui| {
+        ui.label("The technical text");
+    });
+    let action = empty_state(
+        ui,
+        Icon::Diff,
+        "No changes",
+        "Nothing waits.",
+        Some(Button::secondary("Ask")),
+    );
+    if action.is_some_and(|response| response.clicked()) {
+        shelf.clicked.push("ask".to_string());
+    }
+    assert!(empty_state(ui, Icon::Book, "No decisions", "None yet.", None).is_none());
+}
+
+/// Tags, dots, pills, progress, cards and headers.
+fn indicators(ui: &mut Ui, shelf: &mut Shelf) {
     ui.horizontal_wrapped(|ui| {
         for tone in [
             Tone::Neutral,
@@ -95,50 +149,39 @@ fn shelf_ui(ui: &mut Ui, shelf: &mut Shelf) {
             ..Header::default()
         },
     );
-    if let Some(index) = breadcrumb(ui, &["Projects", "Northstar", "Roadmap"]) {
-        shelf.clicked.push(format!("crumb {index}"));
-    }
-    disclosure(ui, "Details", |ui| {
-        ui.label("The technical text");
-    });
-    let action = empty_state(
-        ui,
-        Icon::Diff,
-        "No changes",
-        "Nothing waits.",
-        Some(Button::secondary("Ask")),
-    );
-    if action.is_some_and(|response| response.clicked()) {
-        shelf.clicked.push("ask".to_string());
-    }
-    assert!(empty_state(ui, Icon::Book, "No decisions", "None yet.", None).is_none());
-    let width = if shelf.narrow { 120.0 } else { 260.0 };
-    ui.allocate_ui(vec2(width, 300.0), |ui| {
-        for (label, state, selected, subtle) in [
-            ("Project start", NavState::Idle, true, false),
-            ("Roadmap", NavState::Updated, false, false),
-            ("Architecture", NavState::Generating, false, false),
-            ("Release checklist", NavState::Proposed, false, false),
-            ("Telemetry", NavState::Failed, false, false),
-            ("New panel", NavState::Idle, false, true),
-        ] {
-            let item = NavItem {
-                label,
-                badge: (label == "Roadmap").then_some("3 goals"),
-                selected,
-                state,
-                icon: (!subtle).then_some(Icon::Panel),
-                subtle,
-            };
-            if nav_row(ui, item).clicked() {
-                shelf.clicked.push(label.to_string());
-            }
-        }
-    });
 }
 
 fn harness_in(theme: Theme) -> egui_kittest::Harness<'static, Shelf> {
     crate::tests::themed_in(theme, shelf_ui, Shelf::default())
+}
+
+#[test]
+fn a_long_nav_label_is_cut_short_and_named_in_full_on_hover() {
+    let mut harness = crate::tests::themed(
+        |ui: &mut Ui, _: &mut ()| {
+            ui.allocate_ui(vec2(110.0, 40.0), |ui| {
+                nav_row(
+                    ui,
+                    NavItem {
+                        label: "A very long panel name indeed",
+                        ..NavItem::default()
+                    },
+                );
+            });
+        },
+        (),
+    );
+    harness.run();
+    harness
+        .get_by_label("A very long panel name indeed")
+        .hover();
+    harness.run_steps(4);
+    assert!(
+        harness
+            .query_all_by_label("A very long panel name indeed")
+            .count()
+            >= 1
+    );
 }
 
 #[test]
@@ -221,7 +264,7 @@ fn cards_crumbs_disclosures_and_empty_states_respond() {
     harness.run();
     harness.get_by_label("Ask").click();
     harness.run();
-    assert!(harness.query_by_label("Roadmap").is_some(), "the last crumb");
+    assert!(harness.query_by_label("Panels").is_some(), "the last crumb");
     assert!(harness.query_by_label("The technical text").is_none());
     harness.get_by_label("Details").hover();
     harness.run();
@@ -260,7 +303,10 @@ fn nav_rows_show_state_and_selection_and_truncate_long_labels() {
             .click();
         harness.run();
     }
-    assert_eq!(harness.state().clicked, ["Roadmap", "New panel", "Telemetry"]);
+    assert_eq!(
+        harness.state().clicked,
+        ["Roadmap", "New panel", "Telemetry"]
+    );
     harness.state_mut().narrow = true;
     harness.run();
     harness

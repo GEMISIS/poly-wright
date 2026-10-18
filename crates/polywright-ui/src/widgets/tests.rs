@@ -4,6 +4,7 @@
 mod display;
 mod menus;
 
+use eframe::egui;
 use egui::accesskit::{Role, Toggled};
 use egui::{Key, Modifiers};
 use egui_kittest::Harness;
@@ -41,10 +42,17 @@ fn bench_ui(ui: &mut Ui, bench: &mut Bench) {
                 Button::secondary("Secondary").trailing_icon(Icon::ArrowRight),
             ),
             ("Ghost", Button::ghost("Ghost").size(Size::Small)),
-            ("Destructive", Button::destructive("Destructive").size(Size::Large)),
-            ("Named", Button::secondary("Remove").name("Named").min_width(120.0)),
+            (
+                "Destructive",
+                Button::destructive("Destructive").size(Size::Large),
+            ),
+            (
+                "Named",
+                Button::secondary("Remove").name("Named").min_width(120.0),
+            ),
             ("Loading", Button::primary("Loading").loading(true)),
             ("Off", Button::primary("Off").enabled(false)),
+            ("Wide", Button::secondary("Wide").fill_width()),
         ];
         for (name, button) in buttons {
             if button.show(ui).clicked() {
@@ -63,7 +71,11 @@ fn bench_ui(ui: &mut Ui, bench: &mut Bench) {
         if icon_button(ui, Icon::Close, "Close").clicked() {
             bench.clicks.push("Close");
         }
-        if IconButton::new(Icon::ArrowUp, "Send").filled().show(ui).clicked() {
+        if IconButton::new(Icon::ArrowUp, "Send")
+            .filled()
+            .show(ui)
+            .clicked()
+        {
             bench.clicks.push("Send");
         }
         IconButton::new(Icon::ArrowUp, "Send nothing")
@@ -76,7 +88,9 @@ fn bench_ui(ui: &mut Ui, bench: &mut Bench) {
             .size(Size::Regular)
             .no_tooltip()
             .show(ui);
-        IconButton::new(Icon::Gear, "Unavailable").enabled(false).show(ui);
+        IconButton::new(Icon::Gear, "Unavailable")
+            .enabled(false)
+            .show(ui);
         if link(ui, "View all").clicked() {
             bench.clicks.push("View all");
         }
@@ -171,7 +185,10 @@ fn buttons_fire_once_per_click_unless_disabled_or_loading() {
     );
     let off = harness.get_by_label("Off");
     assert!(off.accesskit_node().is_disabled());
-    assert!(harness.query_by_label("Remove").is_none(), "named by its name");
+    assert!(
+        harness.query_by_label("Remove").is_none(),
+        "named by its name"
+    );
 }
 
 #[test]
@@ -226,7 +243,13 @@ fn disabled_choices_ignore_clicks() {
     let mut harness = harness();
     harness.state_mut().disabled = true;
     harness.run();
-    for name in ["Quiet switch", "Quiet box", "Quiet chip", "Inside", "Quiet link"] {
+    for name in [
+        "Quiet switch",
+        "Quiet box",
+        "Quiet chip",
+        "Inside",
+        "Quiet link",
+    ] {
         harness.get_by_label(name).click();
         harness.run();
     }
@@ -276,7 +299,7 @@ fn a_slider_follows_the_pointer_and_the_arrow_keys() {
     harness.key_press(Key::ArrowLeft);
     harness.run();
     let after = harness.state().volume;
-    assert!((0.85..0.95).contains(&after), "{after}");
+    assert!((0.85..=0.95).contains(&after), "{after}");
     harness.key_press(Key::ArrowUp);
     harness.run();
     assert!(harness.state().volume > after);
@@ -291,8 +314,12 @@ fn a_slider_follows_the_pointer_and_the_arrow_keys() {
 #[test]
 fn fields_take_text_and_show_their_hint() {
     let mut harness = harness();
-    for (name, text) in [("Name", "North"), ("Key", "sk-1"), ("Search panels", "road")] {
-        let field = harness.get_by_role_and_label(Role::TextInput, name);
+    for (role, name, text) in [
+        (Role::TextInput, "Name", "North"),
+        (Role::PasswordInput, "Key", "sk-1"),
+        (Role::TextInput, "Search panels", "road"),
+    ] {
+        let field = harness.get_by_role_and_label(role, name);
         field.focus();
         field.type_text(text);
         harness.run();
@@ -300,7 +327,9 @@ fn fields_take_text_and_show_their_hint() {
     assert_eq!(harness.state().name, "North");
     assert_eq!(harness.state().secret, "sk-1");
     assert_eq!(harness.state().query, "road");
-    harness.get_by_role_and_label(Role::TextInput, "Name").hover();
+    harness
+        .get_by_role_and_label(Role::TextInput, "Name")
+        .hover();
     harness.run();
     let brief = harness.get_by_label("Brief");
     brief.focus();
