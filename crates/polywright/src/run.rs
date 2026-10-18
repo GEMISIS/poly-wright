@@ -9,10 +9,10 @@ use std::time::Instant;
 use anyhow::Context;
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
-use polywright_core::{Project, WorkerLink};
+use polywright_core::{Project, Repaint, WorkerLink};
 use polywright_ui::LaunchConfig;
 
-use crate::chat::Session;
+use crate::chat::{Session, StdinKeyboard};
 use crate::cli::{ChatArgs, Cli, CliCommand, InfoArgs, KeyArgs, NewArgs, SetupArgs, WindowArgs};
 use crate::headless::ServiceRequest;
 use crate::logging::{self, LogSpec};
@@ -47,15 +47,21 @@ impl std::error::Error for UsageError {}
 /// The binary passes the real process streams, [`SystemEnv`](crate::SystemEnv),
 /// [`logging::install`], a launcher that opens the audio device and runs
 /// eframe, and a service starter backed by the real store, git, credentials,
-/// Leviath and Meta's API. Tests pass in-memory streams and fakes.
+/// Leviath and Meta's API, each service on a thread of
+/// [`ServiceThreads`](crate::services::ServiceThreads) so the process can
+/// wait for it to shut down once `run_from` returns. Tests pass in-memory
+/// streams and fakes.
 pub struct Host<'a> {
     /// Where normal output goes: stdout.
     pub out: &'a mut dyn Write,
     /// Where errors and warnings go: stderr.
     pub err: &'a mut dyn Write,
-    /// Where `chat` reads lines and `key` reads the key: stdin.
-    pub stdin: &'a mut dyn BufRead,
-    /// Whether stdin is a terminal, where a typed key would be echoed.
+    /// Where `chat` reads lines and `key` reads the key: stdin. Owned, so
+    /// `chat` can read it on a thread of its own while it waits on the
+    /// service.
+    pub stdin: Box<dyn BufRead + Send>,
+    /// Whether stdin is a terminal: a typed key would be echoed there, and
+    /// `chat` lets `/stop` and `/quit` act during a wait.
     pub stdin_is_terminal: bool,
     /// The working directory and environment variables.
     pub env: &'a dyn Env,
@@ -69,6 +75,9 @@ pub struct Host<'a> {
     /// Waits a little for the service to have news; see
     /// [`crate::headless`].
     pub wait: &'a dyn Fn(),
+    /// Ends a `wait` in progress early, from another thread: `chat` calls it
+    /// after each line typed. The binary rings the doorbell `wait` waits on.
+    pub wake: Repaint,
 }
 
 /// What a headless command needs to reach the service.
@@ -110,6 +119,7 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
         launch_gui,
         run_service,
         wait,
+        wake,
     } = host;
     let services = Services {
         run: run_service,
@@ -132,7 +142,8 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
     }
     // Field values are computed first: see CONTRIBUTING's note on tracing fields.
     let source = spec.source.label();
-    tracing::debug!(filter = %spec.filter, source, "logging configured");
+    let filter = &spec.filter;
+    tracing::debug!(%filter, source, "logging configured");
 
     let result = match cli.command {
         Some(CliCommand::Info(args)) => run_info(args, env, out),
@@ -140,7 +151,14 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
             run_open(args.dir, args.window, false, launched_at, env, launch_gui)
         }
         Some(CliCommand::New(args)) => run_new(args, launched_at, env, launch_gui),
-        Some(CliCommand::Chat(args)) => run_chat(args, env, &services, stdin, out),
+        Some(CliCommand::Chat(args)) => {
+            let typing = Typing {
+                stdin,
+                terminal: stdin_is_terminal,
+                wake,
+            };
+            run_chat(args, env, &services, typing, out)
+        }
         Some(CliCommand::Setup(args)) => run_setup(args, env, &services, out, err),
         Some(CliCommand::Key(args)) => {
             run_key(args, env, &services, stdin, stdin_is_terminal, out, err)
@@ -201,11 +219,18 @@ fn run_info(args: InfoArgs, env: &dyn Env, out: &mut dyn Write) -> anyhow::Resul
     info::run(&dir, args.json, out)
 }
 
+/// What `chat` reads from.
+struct Typing {
+    stdin: Box<dyn BufRead + Send>,
+    terminal: bool,
+    wake: Repaint,
+}
+
 fn run_chat(
     args: ChatArgs,
     env: &dyn Env,
     services: &Services<'_>,
-    stdin: &mut dyn BufRead,
+    typing: Typing,
     out: &mut dyn Write,
 ) -> anyhow::Result<()> {
     let (project, link) = services.start(args.dir, env)?;
@@ -215,7 +240,8 @@ fn run_chat(
         project.root.display()
     );
     headless::write_text(out, &title)?;
-    Session::new(&link, stdin, out, services.wait).run()
+    let mut keyboard = StdinKeyboard::spawn(typing.stdin, typing.wake);
+    Session::new(&link, &mut keyboard, typing.terminal, out, services.wait).run()
 }
 
 fn run_setup(
@@ -235,12 +261,12 @@ fn run_key(
     args: KeyArgs,
     env: &dyn Env,
     services: &Services<'_>,
-    stdin: &mut dyn BufRead,
+    mut stdin: Box<dyn BufRead + Send>,
     stdin_is_terminal: bool,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> anyhow::Result<()> {
-    let secret = key::read_key(stdin, stdin_is_terminal)?;
+    let secret = key::read_key(&mut *stdin, stdin_is_terminal)?;
     let (_, link) = services.start(None, env)?;
     key::run(secret, args.share, &link, services.wait, out, err)
 }
@@ -276,7 +302,8 @@ fn run_open(
     let dir = project_dir(dir, env)?;
     let project = Project::open(&dir)?;
     let root = project.root.display();
-    tracing::info!(project = %project.name, %root, "opening the window");
+    let name = &project.name;
+    tracing::info!(project = %name, %root, "opening the window");
     launch_gui(LaunchConfig {
         project,
         debug_ui: window.debug_ui,

@@ -17,7 +17,11 @@
 //! - Whatever the wait, it ends as soon as the user is needed: an open
 //!   question, or a task asking for approval.
 //!
-//! Any notice ends a wait too, since it is how the service refuses a command.
+//! A refusal ([`Event::Refused`]) ends the wait for what it is about: a
+//! refused answer reopens its question, a refused task command ends the wait
+//! for that task's reply, a refused message ends the wait for its turn, and a
+//! refused settings command ends the wait for its report. Any notice ends a
+//! wait too, since a service may refuse a command with a notice alone.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -26,7 +30,7 @@ use polywright_core::decision::{DecisionRecord, Door};
 use polywright_core::setup::SetupReport;
 use polywright_core::task::{TaskDisposition, TaskRecord};
 use polywright_core::worker::NoticeLevel;
-use polywright_core::{Command, ConversationId, Event, QuestionId, TaskId, TaskStatus};
+use polywright_core::{Command, ConversationId, Event, QuestionId, Subject, TaskId, TaskStatus};
 
 use super::render;
 use crate::headless::notice_prefix;
@@ -52,10 +56,16 @@ answers it in your own words.
   /keep            keep this project's state in .polywright/
   /stop            stop the Project Agent's turn
   /quit            leave (tasks keep running in Leviath)
-A blank line shows anything that arrived while you were typing.
+A blank line shows anything that arrived while you were typing. In a
+terminal, /stop and /quit also work while PolyWright is busy; anything else
+you type then waits its turn. Piped input is taken one line at a time.
 ";
 
-const NO_CONVERSATION: &str = "No conversation is open yet.\n";
+/// What `/stop` says when there is no conversation to stop.
+pub const NO_CONVERSATION: &str = "No conversation is open yet.\n";
+
+/// What `/stop` says during a wait, once it has asked for the stop.
+pub const STOPPING: &str = "Stopping the Project Agent's turn.\n";
 const NO_QUESTION: &str = "No question is waiting for an answer.\n";
 const ANSWER_HOW: &str = "Answer with /answer N, or /answer followed by your own words.\n";
 const NEEDS_OPTION: &str = "This question needs one of its numbered options: /answer N.\n";
@@ -162,6 +172,16 @@ pub struct ChatState {
     streamed: bool,
     /// The last thing printed did not end its line.
     line_open: bool,
+    /// The last notice or refusal, so the other kind repeating it, as a
+    /// service may send both for one refused command, is printed once.
+    last_alert: Option<Alert>,
+}
+
+/// A notice or a refusal, by its text.
+#[derive(Debug, PartialEq, Eq)]
+enum Alert {
+    Notice(String),
+    Refusal(String),
 }
 
 impl ChatState {
@@ -207,8 +227,7 @@ impl ChatState {
     /// Fold `event` into the state and return what to print for it.
     pub fn apply(&mut self, event: Event) -> String {
         match event {
-            // Placeholder until the CLI fix pass prints refusals.
-            Event::Refused { .. } => String::new(),
+            Event::Refused { subject, message } => self.refused(subject, message),
             Event::Setup(report) => self.setup(report),
             Event::ProjectStateReady => {
                 self.take_reply(&Reply::StateReady);
@@ -279,17 +298,79 @@ impl ChatState {
         out.to_string()
     }
 
+    /// The report in full when it was asked for or has changed; just the
+    /// Leviath line when only that changed, as when the service has checked
+    /// Leviath after its first, quick report.
     fn setup(&mut self, report: SetupReport) -> String {
         let wanted = self.take_reply(&Reply::Setup);
-        let changed = self.setup.as_ref() != Some(&report);
-        let text = if wanted || changed {
-            let keep = if report.project_state { "" } else { KEEP_HINT };
-            self.block(format!("Setup:\n{}{keep}", setup::lines(&report)))
-        } else {
-            String::new()
-        };
-        self.setup = Some(report);
-        text
+        let previous = self.setup.replace(report.clone());
+        match previous {
+            Some(previous) if !wanted && previous == report => String::new(),
+            Some(previous)
+                if !wanted
+                    && SetupReport {
+                        backend: report.backend.clone(),
+                        ..previous.clone()
+                    } == report =>
+            {
+                self.block(format!(
+                    "Leviath: {}\n",
+                    setup::backend_text(&report.backend)
+                ))
+            }
+            _ => {
+                let keep = if report.project_state { "" } else { KEEP_HINT };
+                self.block(format!("Setup:\n{}{keep}", setup::lines(&report)))
+            }
+        }
+    }
+
+    /// Print a refusal, and end the wait for what it is about.
+    fn refused(&mut self, subject: Subject, message: String) -> String {
+        match subject {
+            Subject::Settings => {
+                self.take_reply(&Reply::Setup);
+                self.take_reply(&Reply::StateReady);
+            }
+            Subject::Task(task) => {
+                self.take_reply(&Reply::Task(task));
+            }
+            Subject::Question(question) => {
+                self.awaiting_turn = false;
+                self.reopen(&question);
+            }
+            Subject::Conversation(_) => self.awaiting_turn = false,
+            Subject::Decision(_) | Subject::View(_) | Subject::Activity(_) => {}
+        }
+        let repeat = Some(Alert::Notice(message.clone()));
+        if self.last_alert.replace(Alert::Refusal(message.clone())) == repeat {
+            return String::new();
+        }
+        self.block(format!("refused: {message}\n"))
+    }
+
+    /// Wait for an answer to `question` again, after its answer was refused.
+    fn reopen(&mut self, question: &QuestionId) {
+        let open = self.questions.iter().any(|open| &open.id == question);
+        match self.asked.get(question) {
+            Some(asked) if !open => self.questions.push(asked.clone()),
+            _ => {}
+        }
+    }
+
+    /// The command for a `/stop` typed while waiting, and what to print for
+    /// it. Unlike a `/stop` at the prompt, it leaves the wait as it is: the
+    /// turn's end is still what it waits for.
+    pub fn stop_now(&mut self) -> (Option<Command>, String) {
+        match self.stop_command() {
+            Some(command) => (Some(command), self.block(STOPPING.to_string())),
+            None => (None, NO_CONVERSATION.to_string()),
+        }
+    }
+
+    /// `StopTurn` for the open conversation, if there is one.
+    fn stop_command(&self) -> Option<Command> {
+        self.conversation.clone().map(Command::StopTurn)
     }
 
     fn opened(
@@ -467,8 +548,13 @@ impl ChatState {
         }
     }
 
+    /// A notice, unless it only repeats the refusal just printed.
     fn notice(&mut self, level: NoticeLevel, text: &str) -> String {
         self.end_waits();
+        let alert = Alert::Notice(text.to_string());
+        if self.last_alert.replace(alert) == Some(Alert::Refusal(text.to_string())) {
+            return String::new();
+        }
         self.block(format!("{}: {text}\n", notice_prefix(level)))
     }
 
@@ -497,10 +583,8 @@ impl ChatState {
             Input::Tasks => Plan::send(Command::LoadTasks, Wait::Reply(Reply::Tasks)),
             Input::Decisions => Plan::send(Command::LoadDecisions, Wait::Reply(Reply::Decisions)),
             Input::Keep => Plan::send(Command::InitProjectState, Wait::Reply(Reply::StateReady)),
-            Input::Stop => match &self.conversation {
-                Some(conversation) => {
-                    Plan::send(Command::StopTurn(conversation.clone()), Wait::Settle)
-                }
+            Input::Stop => match self.stop_command() {
+                Some(command) => Plan::send(command, Wait::Settle),
                 None => Plan::Say(NO_CONVERSATION.to_string()),
             },
         }

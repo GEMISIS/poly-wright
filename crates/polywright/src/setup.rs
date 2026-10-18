@@ -2,9 +2,12 @@
 //! without opening a window.
 //!
 //! It asks the service for its [`SetupReport`], exactly as the window does
-//! on its first frame. The human form says what to do about each missing
-//! piece. `--json` prints one object, the report's fields between the
-//! project's and the version:
+//! on its first frame. The service answers at once with what is cheap to
+//! learn, Leviath not checked yet, and again once it has checked Leviath;
+//! the command prints the checked report. The human form says what to do
+//! about each missing piece. `--json` prints one object, the report's fields
+//! between the project's and the version (`git_note` only when there is
+//! one):
 //!
 //! ```json
 //! {
@@ -14,7 +17,10 @@
 //!   "backend": { "state": "ready", "version": "lev 0.6.4" },
 //!   "model": "muse-spark-1.3",
 //!   "project_state": false,
-//!   "git_repo": true,
+//!   "git_repo": false,
+//!   "git_note": "inside the repository at /home/me",
+//!   "autonomy": "balanced",
+//!   "autonomy_from_project": false,
 //!   "polywright_version": "0.1.0"
 //! }
 //! ```
@@ -24,10 +30,11 @@
 use std::io::Write;
 
 use anyhow::Context;
+use polywright_core::decision::AutonomyLevel;
 use polywright_core::settings::CredentialSource;
 use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin, SetupReport};
 use polywright_core::worker::NoticeLevel;
-use polywright_core::{Command, Event, Project, WorkerLink};
+use polywright_core::{Command, Event, Project, Subject, WorkerLink};
 use serde::Serialize;
 
 use crate::headless::{self, Listener};
@@ -44,7 +51,7 @@ pub fn run(
     err: &mut dyn Write,
 ) -> anyhow::Result<()> {
     headless::send(link, Command::LoadSetup)?;
-    let report = await_setup(link, wait, err)?;
+    let report = await_report(link, wait, err, true)?;
     let text = if json {
         render_json(project, &report)
     } else {
@@ -53,29 +60,60 @@ pub fn run(
     headless::write_text(out, &text)
 }
 
-/// Wait for the service's next [`Event::Setup`] and return its report.
+/// Wait for the service's next [`Event::Setup`] and return its report,
+/// whether or not Leviath was checked for it: what follows a settings
+/// change, such as storing a key, which never checks Leviath again.
 ///
 /// An informational or warning notice that arrives first is written to
-/// `err` as one line; an error notice ends the wait with its text.
+/// `err` as one line; an error notice, or a refused settings command, ends
+/// the wait with its text.
 pub fn await_setup(
     link: &WorkerLink,
     wait: &dyn Fn(),
     err: &mut dyn Write,
 ) -> anyhow::Result<SetupReport> {
-    let mut waiting = SetupWait { report: None, err };
+    await_report(link, wait, err, false)
+}
+
+/// Wait for a setup report, as [`await_setup`] does. When `checked`, a
+/// report whose Leviath status is still [`BackendStatus::Unknown`] is passed
+/// over for the next one, which the service sends once it has checked.
+fn await_report(
+    link: &WorkerLink,
+    wait: &dyn Fn(),
+    err: &mut dyn Write,
+    checked: bool,
+) -> anyhow::Result<SetupReport> {
+    let mut waiting = SetupWait {
+        report: None,
+        reports: 0,
+        checked,
+        err,
+    };
     headless::pump(link, wait, &mut waiting)?;
     waiting.report.context(headless::SERVICE_STOPPED)
 }
 
 struct SetupWait<'a> {
     report: Option<SetupReport>,
+    /// How many reports arrived.
+    reports: usize,
+    /// Whether the wait is for a report with Leviath checked.
+    checked: bool,
     err: &'a mut dyn Write,
 }
 
 impl Listener for SetupWait<'_> {
     fn event(&mut self, event: Event) -> anyhow::Result<()> {
         match event {
-            Event::Setup(report) => self.report = Some(report),
+            Event::Setup(report) => {
+                self.report = Some(report);
+                self.reports += 1;
+            }
+            Event::Refused {
+                subject: Subject::Settings,
+                message,
+            } => anyhow::bail!("{message}"),
             Event::Notice {
                 level: NoticeLevel::Error,
                 text,
@@ -89,8 +127,20 @@ impl Listener for SetupWait<'_> {
         Ok(())
     }
 
+    fn between(&mut self) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    /// Over at the first report, or with `checked`, at the first one with
+    /// Leviath checked. A second report always ends it: the service checks
+    /// once per request, so one that still says Unknown is its answer.
     fn done(&self) -> bool {
-        self.report.is_some()
+        match &self.report {
+            None => false,
+            Some(report) => {
+                !self.checked || report.backend != BackendStatus::Unknown || self.reports > 1
+            }
+        }
     }
 }
 
@@ -136,22 +186,53 @@ pub fn render_human(project: &Project, report: &SetupReport) -> String {
 /// One line per thing PolyWright needs, each saying what to do when it is
 /// missing. Shared with `polywright chat`.
 pub fn lines(report: &SetupReport) -> String {
-    let git = if report.git_repo {
-        "a git repository"
-    } else {
-        "not a git repository; specialist tasks need one (the window can create it)"
-    };
     let state = if report.project_state {
         "kept in .polywright/"
     } else {
         "not kept yet; conversations stay in memory until you agree to .polywright/"
     };
     format!(
-        "{key}  Leviath:  {backend}\n  Model:    {model}\n  Git:      {git}\n  State:    {state}\n",
+        "{key}  Leviath:  {backend}\n  Model:    {model}\n  Git:      {git}\n  State:    {state}\n  \
+         Autonomy: {autonomy}\n",
         key = key_line(&report.credentials),
         backend = backend_text(&report.backend),
         model = report.model,
+        git = git_text(report),
+        autonomy = autonomy_text(report),
     )
+}
+
+/// Whether the project is its own git repository, and what to do if not.
+fn git_text(report: &SetupReport) -> String {
+    match (report.git_repo, &report.git_note) {
+        (true, _) => "a git repository".to_string(),
+        (false, Some(note)) => format!(
+            "not a git repository of its own ({note}); specialist tasks need one here (the \
+             window can create it)"
+        ),
+        (false, None) => {
+            "not a git repository; specialist tasks need one (the window can create it)".to_string()
+        }
+    }
+}
+
+/// The autonomy level in effect, and where it comes from.
+fn autonomy_text(report: &SetupReport) -> String {
+    let from = if report.autonomy_from_project {
+        "this project's own level"
+    } else {
+        "your default"
+    };
+    format!("{} ({from})", autonomy_name(report.autonomy))
+}
+
+/// An autonomy level's name, as the window's settings show it.
+pub fn autonomy_name(level: AutonomyLevel) -> &'static str {
+    match level {
+        AutonomyLevel::GuideMe => "Guide me",
+        AutonomyLevel::Balanced => "Balanced",
+        AutonomyLevel::Autonomous => "Autonomous",
+    }
 }
 
 /// The API key's line, and its detail on a second line when there is one.
@@ -187,10 +268,11 @@ fn source_text(source: CredentialSource) -> &'static str {
     }
 }
 
-/// Leviath's state, and what to do about it.
-fn backend_text(status: &BackendStatus) -> String {
+/// Leviath's state, and what to do about it. Shared with `polywright chat`,
+/// which shows the checked state when it arrives.
+pub fn backend_text(status: &BackendStatus) -> String {
     match status {
-        BackendStatus::Unknown => "not checked yet".to_string(),
+        BackendStatus::Unknown => "checking...".to_string(),
         BackendStatus::Ready { version } => format!("ready ({version})"),
         BackendStatus::NotInstalled { hint } => format!("not installed; {hint}"),
         BackendStatus::NeedsAttention { problem, remedy } => {

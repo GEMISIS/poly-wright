@@ -11,6 +11,10 @@ struct Collect {
     events: Vec<Event>,
     want: usize,
     fail: bool,
+    /// How many times `between` ran.
+    betweens: usize,
+    /// Fail `between` on this call, counting from 1.
+    fail_between: Option<usize>,
 }
 
 impl Collect {
@@ -19,6 +23,8 @@ impl Collect {
             events: Vec::new(),
             want,
             fail: false,
+            betweens: 0,
+            fail_between: None,
         }
     }
 }
@@ -27,6 +33,15 @@ impl Listener for Collect {
     fn event(&mut self, event: Event) -> anyhow::Result<()> {
         anyhow::ensure!(!self.fail, "the listener refused {event:?}");
         self.events.push(event);
+        Ok(())
+    }
+
+    fn between(&mut self) -> anyhow::Result<()> {
+        self.betweens += 1;
+        anyhow::ensure!(
+            self.fail_between != Some(self.betweens),
+            "the user typed /oops"
+        );
         Ok(())
     }
 
@@ -106,6 +121,20 @@ fn an_idle_service_is_probed_then_waited_on() {
     assert_eq!(listener.events, [ready()]);
     assert_eq!(service.waits.get(), 2);
     assert_eq!(service.probes.get(), 2, "one probe before each wait");
+    assert_eq!(listener.betweens, 4, "before every check of done");
+}
+
+#[test]
+fn a_failure_between_events_ends_the_wait() {
+    let service = FakeService::silent(vec![Step::Emit(Vec::new())]);
+    let link = service.link();
+    let mut listener = Collect {
+        fail_between: Some(2),
+        ..Collect::wanting(1)
+    };
+    let err = pump(&link, &|| service.wait(), &mut listener).unwrap_err();
+    assert_eq!(err.to_string(), "the user typed /oops");
+    assert_eq!(service.waits.get(), 1, "it ran after the first wait");
 }
 
 #[test]
@@ -135,9 +164,8 @@ fn a_listener_error_ends_the_wait() {
     let link = service.link();
     service.emit(ready());
     let mut listener = Collect {
-        events: Vec::new(),
-        want: 1,
         fail: true,
+        ..Collect::wanting(1)
     };
     let err = pump(&link, &|| service.wait(), &mut listener).unwrap_err();
     assert_eq!(err.to_string(), "the listener refused ProjectStateReady");

@@ -8,7 +8,7 @@ use polywright_backend::{AgentDefinition, BackendStatus, CredentialProvider};
 use polywright_core::settings::{CredentialSource, UserSettings};
 use polywright_core::store::MemoryStateStore;
 use polywright_core::task::ChangedFile;
-use polywright_core::vcs::VcsError;
+use polywright_core::vcs::{TaskBranch, VcsError};
 use polywright_core::{Secret, TaskId};
 use polywright_testkit::tracing_guard;
 
@@ -37,22 +37,36 @@ impl Vcs for NoVcs {
     fn init(&self) -> Result<(), VcsError> {
         Err(VcsError::NotARepository)
     }
-    fn create_task_worktree(&self, _task: &TaskId, _worktree: &Path) -> Result<String, VcsError> {
+    fn enclosing_repo(&self) -> Option<PathBuf> {
+        None
+    }
+    fn create_task_worktree(
+        &self,
+        _task: &TaskId,
+        _worktree: &Path,
+    ) -> Result<TaskBranch, VcsError> {
         Err(VcsError::NotARepository)
     }
     fn commit_task(&self, _worktree: &Path, _message: &str) -> Result<bool, VcsError> {
         Err(VcsError::NotARepository)
     }
-    fn changed_files(&self, _branch: &str) -> Result<Vec<ChangedFile>, VcsError> {
+    fn changed_files(
+        &self,
+        _base: Option<&str>,
+        _branch: &str,
+    ) -> Result<Vec<ChangedFile>, VcsError> {
         Err(VcsError::NotARepository)
     }
-    fn diff(&self, _branch: &str) -> Result<String, VcsError> {
+    fn diff(&self, _base: Option<&str>, _branch: &str) -> Result<String, VcsError> {
         Err(VcsError::NotARepository)
     }
     fn apply(&self, _branch: &str) -> Result<(), VcsError> {
         Err(VcsError::NotARepository)
     }
     fn discard(&self, _branch: &str, _worktree: &Path) -> Result<(), VcsError> {
+        Err(VcsError::NotARepository)
+    }
+    fn remove_worktree(&self, _worktree: &Path) -> Result<(), VcsError> {
         Err(VcsError::NotARepository)
     }
 }
@@ -221,8 +235,10 @@ fn the_test_doubles_answer_as_documented() {
     assert!(vcs.init().is_err());
     assert!(vcs.create_task_worktree(&task, here).is_err());
     assert!(vcs.commit_task(here, "m").is_err());
-    assert!(vcs.changed_files("b").is_err());
-    assert!(vcs.diff("b").is_err());
+    assert!(vcs.enclosing_repo().is_none());
+    assert!(vcs.changed_files(None, "b").is_err());
+    assert!(vcs.diff(Some("base"), "b").is_err());
+    assert!(vcs.remove_worktree(here).is_err());
     assert!(vcs.apply("b").is_err());
     assert!(vcs.discard("b", here).is_err());
     assert!(Vars(BTreeMap::new()).current_dir().is_err());

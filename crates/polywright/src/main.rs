@@ -5,48 +5,63 @@
 //! thin. No `windows_subsystem` attribute: it would detach the one binary
 //! from the console on Windows and swallow the CLI's output.
 
-use std::io::IsTerminal;
+use std::io::{BufReader, IsTerminal};
 use std::process::ExitCode;
 use std::sync::{Arc, OnceLock};
 
 use polywright::audio_out::{self, PlayerSlot};
 use polywright::parts::{self, Makers};
-use polywright::{Doorbell, Host, POLL_INTERVAL, ServiceRequest, SystemEnv, logging, run_from};
+use polywright::{
+    Doorbell, Host, POLL_INTERVAL, SHUTDOWN_TIMEOUT, ServiceRequest, ServiceThreads, SystemEnv,
+    logging, run_from,
+};
 use polywright_core::settings::FileSettingsStore;
 use polywright_core::store::FsStateStore;
 use polywright_core::vcs::GitVcs;
 use polywright_core::{Project, Repaint};
 use polywright_leviath::LeviathBackend;
 use polywright_llm::{KeyringCredentials, MetaReasoner};
-use polywright_project_agent::{ServiceParts, ViewValidator, spawn_service};
+use polywright_project_agent::{ServiceParts, ViewValidator};
 use polywright_ui::{APP_NAME, LaunchConfig, PolyWrightApp, native_options};
 
 fn main() -> ExitCode {
-    // Dropped last, once `run_from` has returned: queued log lines reach
+    // Dropped last, once every service has shut down: queued log lines reach
     // stderr before the process exits.
     let _logs = logging::FlushOnDrop;
+    // Every service runs on one of these threads. Once `run_from` returns,
+    // every link is gone (a headless command drops its own; the window's app
+    // is dropped before `run_native` returns), so each service is shutting
+    // its backend down, and Leviath's sidecar with it: wait for that.
+    let services = ServiceThreads::default();
+    let code = run(&services);
+    services.join(SHUTDOWN_TIMEOUT);
+    ExitCode::from(code)
+}
+
+fn run(services: &ServiceThreads) -> u8 {
     let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
     let stdin = std::io::stdin();
     let stdin_is_terminal = stdin.is_terminal();
-    let mut input = stdin.lock();
     // Headless commands wait on this bell; the service rings it where the
-    // window would repaint.
+    // window would repaint, and `chat` rings it for each line typed.
     let bell = Doorbell::default();
     let run_service =
-        |request: ServiceRequest| spawn_service(service_parts(request.project), bell.repaint());
+        |request: ServiceRequest| services.spawn(service_parts(request.project), bell.repaint());
     let wait = || bell.wait(POLL_INTERVAL);
+    let launch = |cfg: LaunchConfig| launch_gui(cfg, services);
     let host = Host {
         out: &mut out,
         err: &mut err,
-        stdin: &mut input,
+        stdin: Box::new(BufReader::new(stdin)),
         stdin_is_terminal,
         env: &SystemEnv,
         install_logging: &logging::install,
-        launch_gui: &launch_gui,
+        launch_gui: &launch,
         run_service: &run_service,
         wait: &wait,
+        wake: bell.repaint(),
     };
-    ExitCode::from(run_from(std::env::args_os().collect(), host))
+    run_from(std::env::args_os().collect(), host)
 }
 
 /// The real service parts for `project`.
@@ -91,7 +106,10 @@ fn open_audio(players: PlayerSlot) {
     }
 }
 
-fn launch_gui(cfg: LaunchConfig) -> anyhow::Result<()> {
+/// Open the window on a service from `services`. `run_native` drops the app,
+/// and with it the service's link, before it returns; `main` then waits for
+/// the service to shut down.
+fn launch_gui(cfg: LaunchConfig, services: &ServiceThreads) -> anyhow::Result<()> {
     let players: PlayerSlot = Arc::new(OnceLock::new());
     open_audio(Arc::clone(&players));
     let cues = audio_out::cue_sink(players);
@@ -99,7 +117,7 @@ fn launch_gui(cfg: LaunchConfig) -> anyhow::Result<()> {
     let app: eframe::AppCreator<'_> = Box::new(move |cc| {
         let ctx = cc.egui_ctx.clone();
         let repaint: Repaint = Arc::new(move || ctx.request_repaint());
-        let link = spawn_service(service_parts(cfg.project.clone()), repaint);
+        let link = services.spawn(service_parts(cfg.project.clone()), repaint);
         let app = PolyWrightApp::new(&cc.egui_ctx, cc.storage, cfg, link, cues);
         Ok(Box::new(app))
     });

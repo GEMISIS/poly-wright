@@ -4,12 +4,18 @@
 //! the terminal would be echoed, so that is refused. It is wrapped in a
 //! [`Secret`] at once and stored by the service ([`Command::StoreApiKey`]),
 //! which always writes PolyWright's own keychain item and, with `--share`,
-//! Leviath's too (consent to change the user's Leviath setup).
+//! Leviath's too (consent to change the user's Leviath setup). Leviath reads
+//! that item only when its own config sets `credential_store = "keychain"`,
+//! and the command says so.
 //!
 //! Without `--share` the key is PolyWright's alone, which it reads only when
 //! its credential source is [`CredentialSource::PolyWright`], so the command
 //! switches the source too. It then reports where PolyWright now finds a key,
 //! and fails if it still finds none.
+//!
+//! Storing a key never asks the service to check Leviath: the command waits
+//! for the one setup report that follows each settings command, and reads
+//! only its credentials.
 
 use std::io::{BufRead, Write};
 
@@ -88,7 +94,8 @@ pub fn stored_text(share: bool, status: &CredentialStatus) -> anyhow::Result<Str
         );
     };
     let stored = if share {
-        "Stored the API key for PolyWright and in Leviath's keychain item, so both use it."
+        "Stored the API key for PolyWright and in Leviath's keychain item. Leviath reads that \
+         item only when its config sets credential_store = \"keychain\"."
     } else {
         "Stored the API key for PolyWright only, and switched PolyWright to reading its own key."
     };

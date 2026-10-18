@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 
 use polywright_core::conversation::Role;
 use polywright_core::setup::KeyOrigin;
@@ -110,7 +111,6 @@ fn run_seams(list: &[&str], env: &FakeEnv, seams: &Seams, out: &mut dyn Write) -
         inner: out,
         copy: &mut captured,
     };
-    let mut stdin = seams.stdin;
     let start = |request: ServiceRequest| seams.service.start(request);
     let wait = || seams.service.wait();
     let code = run_from(
@@ -118,13 +118,14 @@ fn run_seams(list: &[&str], env: &FakeEnv, seams: &Seams, out: &mut dyn Write) -
         Host {
             out: &mut tee,
             err: &mut err,
-            stdin: &mut stdin,
+            stdin: Box::new(seams.stdin),
             stdin_is_terminal: seams.terminal,
             env,
             install_logging: &install,
             launch_gui: &launch,
             run_service: &start,
             wait: &wait,
+            wake: Arc::new(|| {}),
         },
     );
     Outcome {
@@ -799,4 +800,43 @@ fn a_usage_error_names_itself() {
     assert_eq!(error.to_string(), "pipe a key in");
     let source: &dyn std::error::Error = &error;
     assert!(source.source().is_none());
+}
+
+#[test]
+fn chat_in_a_terminal_reads_stdin_on_its_own_thread() {
+    // When the reader hands `/quit` over is up to its thread: during the
+    // opening's waits, or at the first prompt. Either way the session ends
+    // cleanly, having sent no more than the opening.
+    let temp = TempProject::named("demo");
+    let seams = Seams {
+        stdin: b"/quit\nnever read\n",
+        terminal: true,
+        service: conversing(),
+        ..Seams::default()
+    };
+    let outcome = run_with(&["chat", path_arg(temp.path())], &FakeEnv::default(), seams);
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    let opening = [Command::LoadSetup, Command::OpenConversation];
+    assert!(
+        opening.starts_with(&outcome.commands),
+        "{:?}",
+        outcome.commands
+    );
+}
+
+#[test]
+fn key_never_asks_the_service_to_check_leviath() {
+    let temp = TempProject::named("here");
+    let seams = Seams {
+        stdin: b"sk-test\n",
+        service: reporting(),
+        ..Seams::default()
+    };
+    let outcome = run_with(&["key"], &FakeEnv::at(temp.path()), seams);
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    assert!(
+        !outcome.commands.contains(&Command::LoadSetup),
+        "{:?}",
+        outcome.commands
+    );
 }

@@ -39,21 +39,24 @@ python3 -m http.server 8000   # then open http://localhost:8000
 
 ## Use it with PolyWright
 
-From the repository root:
+Open a copy made by `cargo xtask demo`, never `samples/todo-web` in
+PolyWright's repository itself: that folder sits inside PolyWright's own
+repository, so it is not a repository of its own, which specialist tasks need.
+From PolyWright's repository root:
 
 ```sh
-# A fresh copy in a temp folder, as its own git repository
+# A fresh copy in a new temp folder, as its own git repository
 cargo xtask demo
-
-# Print a summary of the folder without opening a window
-cargo run -p polywright -- info samples/todo-web --json
-
-# Open it in the PolyWright shell, or talk to the Project Agent in the terminal
-cargo run -p polywright -- open samples/todo-web
-cargo run -p polywright -- chat samples/todo-web
 ```
 
-Work on a copy from `cargo xtask demo` rather than on this folder: the agents
-change files, and the copy keeps the repository's sample pristine. Opening a
-folder is read-only; PolyWright does not create `.polywright/` until you agree
-to it.
+It prints the copy's path and the commands to open it, in the PolyWright shell
+or in the terminal:
+
+```sh
+cargo run -p polywright -- open <copy>
+cargo run -p polywright -- chat <copy>
+```
+
+`cargo xtask demo --dir PATH` puts the copy in a new or empty folder of your
+choice. If you are reading this in such a copy, this folder is the one to
+open. PolyWright creates `.polywright/` in it only once you agree to it.

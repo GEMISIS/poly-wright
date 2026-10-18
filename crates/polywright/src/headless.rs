@@ -86,6 +86,11 @@ pub trait Listener {
     /// Take one event. An error ends the wait with that error.
     fn event(&mut self, event: Event) -> anyhow::Result<()>;
 
+    /// Act on anything other than the service, such as a line the user typed
+    /// during the wait. Called before every check of [`Listener::done`]. An
+    /// error ends the wait with that error.
+    fn between(&mut self) -> anyhow::Result<()>;
+
     /// Whether the wait is over.
     fn done(&self) -> bool;
 }
@@ -97,11 +102,16 @@ pub fn send(link: &WorkerLink, command: Command) -> anyhow::Result<()> {
 }
 
 /// Give `listener` the service's events until it is done, calling `wait`
-/// whenever none are pending. Fails with [`SERVICE_STOPPED`] if the service
-/// stops first, once every event it sent has been taken.
+/// whenever none are pending, and [`Listener::between`] before each check.
+/// Fails with [`SERVICE_STOPPED`] if the service stops first, once every
+/// event it sent has been taken.
 pub fn pump(link: &WorkerLink, wait: &dyn Fn(), listener: &mut dyn Listener) -> anyhow::Result<()> {
     let mut stopped = false;
-    while !listener.done() {
+    loop {
+        listener.between()?;
+        if listener.done() {
+            return Ok(());
+        }
         let events = link.drain();
         if !events.is_empty() {
             for event in events {
@@ -117,7 +127,6 @@ pub fn pump(link: &WorkerLink, wait: &dyn Fn(), listener: &mut dyn Listener) -> 
             stopped = true;
         }
     }
-    Ok(())
 }
 
 /// How a notice is introduced on a line of its own, such as `warning`.

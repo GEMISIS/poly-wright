@@ -5,19 +5,63 @@
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::io::{self, Write};
-use std::sync::Arc;
+use std::rc::Rc;
+use std::sync::{Arc, mpsc};
 
 use std::path::PathBuf;
 
 use polywright_core::conversation::{Message, MessageContent, Question, QuestionOption, Role};
-use polywright_core::decision::{DecisionCategory, Door, Impact};
+use polywright_core::decision::{AutonomyLevel, DecisionCategory, Door, Impact};
 use polywright_core::settings::CredentialSource;
 use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin, SetupReport};
 use polywright_core::task::{TaskDisposition, TaskRecord};
 use polywright_core::{Command, Event, MessageId, WorkerEndpoint, WorkerLink, channel};
 use polywright_core::{QuestionId, TaskId, TaskStatus};
 
+use crate::chat::keyboard::read_lines;
+use crate::chat::{Keyboard, Typed};
 use crate::headless::{LIVENESS_PROBE, ServiceRequest};
+
+/// A keyboard that types its `lines` at the prompt, one per `next` and then
+/// the end, and offers whatever is in `during` to `typed`. `during` is
+/// shared, so a test's `wait` can type into it while the session waits.
+pub(crate) struct Keys {
+    pub(crate) lines: VecDeque<Typed>,
+    pub(crate) during: Rc<RefCell<VecDeque<Typed>>>,
+}
+
+impl Keys {
+    /// `text` typed at the prompt, split as the real reader splits stdin.
+    pub(crate) fn typing(text: &'static [u8]) -> Self {
+        Self {
+            lines: typed_lines(text),
+            during: Rc::default(),
+        }
+    }
+}
+
+impl Keyboard for Keys {
+    fn next(&mut self) -> Typed {
+        self.lines.pop_front().unwrap_or(Typed::End)
+    }
+
+    fn typed(&mut self) -> Option<Typed> {
+        self.during.borrow_mut().pop_front()
+    }
+}
+
+/// What the real reader makes of `text`: its lines, then the end, a
+/// failure, or nothing after `/quit`.
+pub(crate) fn typed_lines(text: &'static [u8]) -> VecDeque<Typed> {
+    let (sender, lines) = mpsc::channel();
+    read_lines(&mut &text[..], &sender, &|| {});
+    lines.try_iter().collect()
+}
+
+/// A typed line.
+pub(crate) fn line(text: &str) -> Typed {
+    Typed::Line(format!("{text}\n"))
+}
 
 /// What the fake does on a `wait` with no command left to answer.
 pub(crate) enum Step {
@@ -142,6 +186,9 @@ pub(crate) fn ready_report() -> SetupReport {
         model: "muse-spark-1.3".to_string(),
         project_state: true,
         git_repo: true,
+        git_note: None,
+        autonomy: AutonomyLevel::Balanced,
+        autonomy_from_project: false,
     }
 }
 
@@ -159,6 +206,9 @@ pub(crate) fn bare_report() -> SetupReport {
         model: "muse-spark-1.3".to_string(),
         project_state: false,
         git_repo: false,
+        git_note: None,
+        autonomy: AutonomyLevel::Balanced,
+        autonomy_from_project: false,
     }
 }
 
@@ -248,6 +298,7 @@ pub(crate) fn record(id: &str, status: TaskStatus, disposition: TaskDisposition)
         constraints: Vec::new(),
         workdir: PathBuf::from("/work/todo-web/.polywright/worktrees/x"),
         branch: None,
+        base: None,
         created_at: serde_json::from_value(serde_json::json!("2026-10-18T09:00:00Z")).unwrap(),
         status,
         run_id: None,

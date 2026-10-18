@@ -1,5 +1,6 @@
 use polywright_core::conversation::{Answer, MessageContent, Role};
 use polywright_core::decision::{DecidedBy, DecisionCategory, DecisionStatus, Impact};
+use polywright_core::setup::BackendStatus;
 use polywright_core::task::TaskResult;
 use polywright_core::{ActivityId, DecisionId, TurnId};
 
@@ -747,4 +748,185 @@ fn events_the_terminal_does_not_show_print_nothing() {
     for event in quiet {
         assert_eq!(state.apply(event), "");
     }
+}
+
+fn refused(subject: Subject, message: &str) -> Event {
+    Event::Refused {
+        subject,
+        message: message.to_string(),
+    }
+}
+
+#[test]
+fn a_checked_leviath_after_a_quick_report_prints_only_its_line() {
+    let mut quick = ready_report();
+    quick.backend = BackendStatus::Unknown;
+    let mut state = ChatState::default();
+    state.expect(Wait::Reply(Reply::Setup));
+    let first = state.apply(Event::Setup(quick.clone()));
+    assert!(first.contains("  Leviath:  checking...\n"), "{first}");
+    assert!(state.done(), "the quick report is enough to go on");
+
+    // Only Leviath changed: just its line.
+    assert_eq!(
+        state.apply(Event::Setup(ready_report())),
+        "Leviath: ready (lev 0.6.4)\n"
+    );
+
+    // A report asked for again is printed whole, changed or not.
+    state.expect(Wait::Reply(Reply::Setup));
+    let again = state.apply(Event::Setup(ready_report()));
+    assert!(again.starts_with("Setup:\n"), "{again}");
+    state.expect(Wait::Reply(Reply::Setup));
+    let asked = state.apply(Event::Setup(quick));
+    assert!(asked.starts_with("Setup:\n"), "{asked}");
+}
+
+#[test]
+fn a_refused_settings_command_ends_its_wait() {
+    let mut state = open();
+    state.expect(Wait::Reply(Reply::StateReady));
+    assert_eq!(
+        state.apply(refused(Subject::Settings, "the folder is read-only")),
+        "refused: the folder is read-only\n"
+    );
+    assert!(state.done());
+
+    state.expect(Wait::Reply(Reply::Setup));
+    state.apply(refused(Subject::Settings, "the keychain is locked"));
+    assert!(state.done());
+}
+
+#[test]
+fn a_refused_task_command_ends_the_wait_for_that_task_only() {
+    let mut state = open();
+    let task = TaskId("task_abc123".to_string());
+    state.expect(Wait::Reply(Reply::Task(task.clone())));
+    state.apply(refused(
+        Subject::Task(TaskId("task_other".to_string())),
+        "not that one",
+    ));
+    assert!(!state.done(), "a refusal about another task");
+    assert_eq!(
+        state.apply(refused(
+            Subject::Task(task),
+            "This task's changes were discarded."
+        )),
+        "refused: This task's changes were discarded.\n"
+    );
+    assert!(state.done());
+}
+
+#[test]
+fn a_refused_answer_reopens_its_question() {
+    let mut state = open();
+    let question = question_with(&[("localStorage", ""), ("A file", "")], false, Door::TwoWay);
+    state.expect(Wait::Turn);
+    feed(&mut state, vec![started(), asked(&question), finished()]);
+    let request = sent(state.plan(Input::Answer("1".to_string())));
+    state.expect(request.wait);
+    assert!(!state.done(), "waiting for the turn the answer starts");
+    state.apply(refused(
+        Subject::Question(question.id.clone()),
+        "a turn is still running",
+    ));
+    assert!(state.done(), "the question is open again");
+    // Answerable again, and reopened once only.
+    state.apply(refused(Subject::Question(question.id.clone()), "again"));
+    let again = sent(state.plan(Input::Answer("2".to_string())));
+    assert_eq!(again.wait, Wait::Turn);
+    assert_eq!(
+        state.plan(Input::Answer("2".to_string())),
+        Plan::Say(NO_QUESTION.to_string())
+    );
+
+    // A question never seen cannot be reopened.
+    state.expect(Wait::Turn);
+    state.apply(refused(
+        Subject::Question(QuestionId("q_unknown".to_string())),
+        "unknown question",
+    ));
+    assert!(state.done());
+    assert_eq!(
+        state.plan(Input::Answer("1".to_string())),
+        Plan::Say(NO_QUESTION.to_string())
+    );
+}
+
+#[test]
+fn a_refused_message_ends_the_wait_for_its_turn() {
+    let mut state = open();
+    state.expect(Wait::Turn);
+    assert!(!state.done());
+    state.apply(refused(Subject::Conversation(conversation()), "no API key"));
+    assert!(state.done());
+}
+
+#[test]
+fn refusals_about_what_chat_never_asks_end_no_wait() {
+    let mut state = open();
+    state.expect(Wait::Turn);
+    for subject in [
+        Subject::Decision(DecisionId("dec_1".to_string())),
+        Subject::View("board".to_string()),
+        Subject::Activity(ActivityId(3)),
+    ] {
+        assert_eq!(state.apply(refused(subject, "no")), "refused: no\n");
+    }
+    assert!(!state.done());
+}
+
+#[test]
+fn a_refusal_and_a_notice_saying_the_same_print_once() {
+    let mut state = open();
+    let notice = |text: &str| Event::Notice {
+        level: NoticeLevel::Error,
+        text: text.to_string(),
+    };
+    // Refusal first, then the notice repeating it.
+    assert_eq!(
+        feed(
+            &mut state,
+            vec![refused(Subject::Settings, "locked"), notice("locked")]
+        ),
+        "refused: locked\n"
+    );
+    // Notice first, then the refusal repeating it.
+    assert_eq!(
+        feed(
+            &mut state,
+            vec![notice("read-only"), refused(Subject::Settings, "read-only")]
+        ),
+        "error: read-only\n"
+    );
+    // Different words are both printed, and two notices alike are too.
+    assert_eq!(
+        feed(
+            &mut state,
+            vec![
+                refused(Subject::Settings, "a"),
+                notice("b"),
+                notice("b"),
+                refused(Subject::Settings, "a"),
+            ]
+        ),
+        "refused: a\nerror: b\nerror: b\nrefused: a\n"
+    );
+}
+
+#[test]
+fn stop_during_a_wait_asks_for_the_stop_and_keeps_waiting() {
+    let mut state = ChatState::default();
+    assert_eq!(state.stop_now(), (None, NO_CONVERSATION.to_string()));
+
+    let mut state = open();
+    state.expect(Wait::Turn);
+    let mut printed = feed(&mut state, vec![started(), delta("Thinking")]);
+    let (command, text) = state.stop_now();
+    printed.push_str(&text);
+    assert_eq!(command, Some(Command::StopTurn(conversation())));
+    assert_eq!(printed, format!("agent: Thinking\n{STOPPING}"));
+    assert!(!state.done(), "the turn's end is still what it waits for");
+    state.apply(finished());
+    assert!(state.done());
 }

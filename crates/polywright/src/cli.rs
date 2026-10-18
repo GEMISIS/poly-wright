@@ -30,8 +30,9 @@ const KEY_HELP: &str = "\
 The key is read from stdin, which must be a pipe or a file, never the
 terminal, so it is not echoed: `polywright key < key.txt`.
 
-With --share, the key is stored for PolyWright and in Leviath's keychain item,
-so both use it. Without it, the key is PolyWright's own, and PolyWright
+With --share, the key is stored for PolyWright and in Leviath's keychain item.
+Leviath reads that item only when its config sets credential_store =
+\"keychain\". Without --share, the key is PolyWright's own, and PolyWright
 switches to reading its own key.";
 
 /// PolyWright's command line.
@@ -153,8 +154,9 @@ pub struct SetupArgs {
 /// Arguments to `polywright key`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Args)]
 pub struct KeyArgs {
-    /// Also store the key where Leviath reads it, so both share one key
-    /// (this changes your Leviath setup)
+    /// Also store the key in Leviath's keychain item, which Leviath reads
+    /// when its credential_store is "keychain" (this changes your Leviath
+    /// setup)
     #[arg(long)]
     pub share: bool,
 }

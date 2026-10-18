@@ -7,7 +7,10 @@
 //! piece of real I/O it needs comes in through [`Host`], so tests drive it
 //! with in-memory streams, a fake environment, a recording GUI launcher and
 //! a scripted service, and the binary passes the real ones. [`parts`]
-//! assembles the real service from the constructors `main.rs` passes in.
+//! assembles the real service from the constructors `main.rs` passes in, and
+//! [`services`] runs each service on a thread the process waits for before
+//! it exits, so the backend always shuts down (and Leviath's sidecar with
+//! it).
 
 pub mod audio_out;
 pub mod chat;
@@ -19,6 +22,7 @@ pub mod key;
 pub mod logging;
 pub mod parts;
 mod run;
+pub mod services;
 pub mod setup;
 
 #[cfg(test)]
@@ -28,3 +32,4 @@ mod fakes;
 pub use env::{Env, SystemEnv};
 pub use headless::{Doorbell, POLL_INTERVAL, ServiceRequest};
 pub use run::{EXIT_FAILURE, EXIT_OK, EXIT_USAGE, Host, UsageError, run_from};
+pub use services::{SHUTDOWN_TIMEOUT, ServiceThreads};
