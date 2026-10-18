@@ -17,8 +17,8 @@ What to look for:
 - the window appears promptly, and its theme follows the system light or dark setting;
 - every control animates on hover and press and plays a sound cue;
 - the sound toggle mutes, its popover sets the volume, and both survive a restart;
-- the top bar's Activity indicator shows the folder scan while it runs, then the Overview lists the folder's entries;
-- F12 opens the debug window, with frame stats and a button for each sound cue.
+- the top bar's Activity indicator reports the folder scan: a small folder scans in well under a frame, so you will mostly see "Done: Scanning todo-web" for a few seconds before it returns to "Idle", while a slow scan shows a spinner and a Cancel button in the Activity popover; the Overview then lists the folder's entries;
+- F12, or Cmd+Shift+D (Ctrl+Shift+D on Linux and Windows), opens the debug window, with frame stats and a button for each sound cue. On a Mac keyboard whose top row is media keys, F12 needs `fn`.
 
 ## Command line
 
@@ -33,7 +33,7 @@ One binary, `polywright`, is both the GUI and the CLI.
 
 Options:
 
-- `--log <FILTER>`: the log filter, in `tracing`'s env-filter syntax (`debug`, `polywright_ui=trace`). It is accepted anywhere on the command line and wins over `POLYWRIGHT_LOG`. Logs go to stderr.
+- `--log <FILTER>`: the log filter, in `tracing`'s env-filter syntax (`debug`, `polywright_ui=trace`). It is accepted anywhere on the command line and wins over `POLYWRIGHT_LOG`. Logs go to stderr from a background thread, so a stalled terminal can never freeze the window: if stderr stops draining, lines are dropped and the next one that gets through says how many.
 - `--debug-ui`: open the debug window from the first frame.
 - `--exit-after-frames <N>`: close the window by itself after `N` frames, for automation and the debugger.
 
@@ -49,8 +49,8 @@ RUST_BACKTRACE=1 cargo run -p polywright            # a backtrace on panic
 ```
 
 - `cargo xtask debug` builds the binary and starts it under `rust-lldb`. Everything after `--` is passed to `polywright`.
-- `--batch` is for scripts and agents: it runs the program with a breakpoint on panic, prints every thread's backtrace (`thread backtrace all`) if it panics or crashes, and quits. CI runs it on every change.
-- In the app, **F12** (or the Debug toggle, or `--debug-ui`) opens the debug window: frame timings (p50, p95, max and hitches over 16.7 ms), build profile and platform, "Debug on hover", egui's inspection panel, and a button to play each sound cue.
+- `--batch` is for scripts and agents: it runs the program with a breakpoint on panic, prints every thread's backtrace (`thread backtrace all`) if it panics or crashes, and quits. The program's own stdout comes out on stdout untouched, so `cargo xtask debug --batch -- info samples/todo-web --json | jq .` works; lldb's transcript and the program's stderr go to stderr. A failing program makes the command fail. CI runs it on every change.
+- In the app, **F12** or **Cmd/Ctrl+Shift+D** (or the Debug toggle, or `--debug-ui`) opens the debug window: frame timings (p50, p95, max and hitches over 16.7 ms), build profile and platform, "Debug on hover", egui's inspection panel, and a button to play each sound cue.
 - Dev builds keep full debug info for workspace crates and optimize dependencies, so the debug app stays smooth under the debugger.
 
 ## Testing
@@ -60,6 +60,7 @@ cargo test --workspace --all-features     # every test
 cargo xtask coverage                      # the 100% gate on every gated package
 cargo xtask coverage --package polywright-ui
 cargo xtask structure                     # file-length cap, lint inheritance, UI dependency ban
+cargo xtask hooks                         # (re)install the pre-commit hook
 ```
 
 `cargo xtask coverage` needs `cargo install cargo-llvm-cov`. The gate is 100% of lines, functions and regions for each gated package, on Linux, macOS and Windows. UI tests run headless through `egui_kittest`, with no GPU and no display. [CONTRIBUTING.md](CONTRIBUTING.md) has the full policy and the rest of the CI checks.

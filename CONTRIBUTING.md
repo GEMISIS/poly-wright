@@ -48,7 +48,9 @@ The hook installs itself the first time `xtask`'s tests build: `cargo test` pull
 - `ast-grep scan`, if `ast-grep` is installed (CI always runs it);
 - `cargo xtask structure` and `cargo xtask version --check`.
 
-It does not run the tests or the coverage gate, which are too slow for a commit hook. Run `cargo test --workspace --all-features` before you push; CI runs both. If the hook script changes, cargo-husky reinstalls it only on a fresh compile: `cargo clean -p cargo-husky && cargo test -p xtask`.
+It does not run the tests or the coverage gate, which are too slow for a commit hook. Run `cargo test --workspace --all-features` before you push; CI runs both.
+
+cargo-husky can miss: it looks for `.git` from the build directory, so it finds nothing with a `CARGO_TARGET_DIR` outside the repository or in a git worktree. `cargo xtask hooks` installs (or reinstalls, after the script changes) the hook wherever `git rev-parse --git-path hooks` says, and `cargo xtask hooks --check` reports whether the installed copy is current; `cargo xtask structure` warns when it is missing or stale.
 
 Install ast-grep with `brew install ast-grep`, `cargo install ast-grep --locked`, or `npm install -g @ast-grep/cli`.
 
@@ -108,7 +110,7 @@ PolyWright has to feel fast, and you always have to be able to see what it is do
 3. **Every interactive control comes from `polywright_ui::widgets`.** The rule `ui-controls-via-widgets` bans raw `ui.button`, `Button::new`, `ui.checkbox`, `selectable_label` and `toggle_value` outside `widgets/`.
 4. **Running work is always visible.** The top bar's Activity indicator shows a spinner and a count whenever anything is in flight, and its popover lists each item's label, kind, elapsed time, state and, where possible, a cancel button. Everything feeds it through the one `Activity` model in `polywright-core`. Finished items linger briefly with their outcome.
 5. **Measured, not assumed.** `FrameStats` records each frame's CPU time; the debug window shows p50, p95, max and the count of hitches (frames over 16.7 ms). A frame over 50 ms logs a warning, and the time to the first frame is logged.
-6. **Audio never stalls the UI.** The audio device opens on a background thread, and cues are pre-rendered `Arc<[f32]>` buffers, so a click does no synthesis and no allocation.
+6. **Audio never stalls the UI.** The audio device opens, and the cues are rendered, on a background thread; cues are pre-rendered `Arc<[f32]>` buffers, so a click never synthesizes or copies samples (rodio's mixer boxes one small source per cue, which is the only allocation).
 7. **Debug builds stay smooth.** Dependencies build at `opt-level = 2` with line tables; workspace crates keep full debug info for `rust-lldb`.
 8. **Repainting is reactive.** A frame is drawn only for input, a worker event (`ctx.request_repaint()`), or a running animation.
 
@@ -131,7 +133,7 @@ From there:
 1. **Alpha.** Merging the bump runs `alpha.yml`, which calls the whole CI workflow as its gate, builds the five targets (Linux x64 and arm64, macOS arm64 and x64, Windows x64) with hardened linker flags, and republishes the rolling `alpha` release with `SHA256SUMS` and `COMMIT_SHA`. A nightly run at 09:00 UTC is a backstop for a missed push; with no bump it skips in seconds. `gh workflow run alpha.yml -f force=true` republishes an unchanged version.
 2. **Beta.** Every Monday at 16:00 UTC (with a 20:00 backstop), `beta.yml` republishes alpha's exact archives as `beta`, after checking them with `sha256sum -c`.
 3. **Prod.** Every Thursday at 16:00 UTC (with a 20:00 backstop), `prod.yml` checks beta's archives and publishes a permanent `vX.Y.Z` release plus the rolling `latest`. **While the repository is private**, the `production` environment cannot require a reviewer, so a scheduled run only reports what it would deploy; deploy by running it yourself with `gh workflow run prod.yml`. Once the repository is public, give `production` a required reviewer and the schedule deploys after approval.
-4. **Revert.** `gh workflow run revert.yml -f reason="..."` points `latest` back at the previous versioned release, or at `-f version=vX.Y.Z`.
+4. **Revert.** `gh workflow run revert.yml -f reason="..."` points `latest` back at the previous versioned release, or at `-f version=vX.Y.Z`. It verifies the target's checksums before changing anything, stages the new `latest` before swapping, and restores the old one if a step fails. It also tags the reverted-away commit `reverted-vX.Y.Z` (with the reason) and attaches a `REVERTED` file to the new `latest`, so a later prod run refuses to redeploy that build. Redeploying it on purpose takes `gh workflow run prod.yml -f force_redeploy_reverted=true`, which removes the marker once it publishes; to lift a marker by hand, run `gh api -X DELETE repos/GEMISIS/poly-wright/git/refs/tags/reverted-vX.Y.Z`. Revert needs the `RELEASE_TOKEN` secret below and stops before changing anything without it.
 
 Beta and prod tag an older commit than `main`'s tip. When that commit's workflow files differ from `main`'s, `GITHUB_TOKEN` may not create the tag, so add a `RELEASE_TOKEN` secret: a fine-grained token with Contents and Workflows read and write on this repository. Provenance attestations are made only once the repository is public, since private repositories on personal accounts can't use them.
 
