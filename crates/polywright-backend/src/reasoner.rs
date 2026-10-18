@@ -3,6 +3,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use serde::{Deserialize, Serialize};
+
 use crate::BoxFuture;
 
 /// A named piece of context for a turn, such as the project manifest or the
@@ -27,8 +29,10 @@ pub struct ToolSpec {
     pub parameters: serde_json::Value,
 }
 
-/// One item of a conversation's model history.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One item of a conversation's model history. Serializable, so a transcript
+/// can store it verbatim and replay it unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "type")]
 pub enum TurnItem {
     /// The user said this.
     User {

@@ -11,6 +11,7 @@ fn config(exit_after_frames: Option<u64>) -> LaunchConfig {
         debug_ui: false,
         exit_after_frames,
         launched_at: Instant::now(),
+        creator: false,
     }
 }
 

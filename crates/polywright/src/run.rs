@@ -153,6 +153,7 @@ fn run_open(
         debug_ui: window.debug_ui,
         exit_after_frames: window.exit_after_frames,
         launched_at,
+        creator: false,
     })
     .context("could not open the window")
 }

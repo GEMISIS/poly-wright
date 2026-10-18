@@ -1,9 +1,12 @@
 //! Scripted implementations of every trait, for tests.
 
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::Mutex;
+
 use polywright_core::Secret;
 use polywright_core::TaskId;
 use polywright_core::settings::CredentialSource;
-use polywright_core::setup::{BackendStatus, CredentialStatus};
+use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin};
 
 use crate::{
     Backend, BackendError, BoxFuture, CredentialError, CredentialProvider, InteractionAnswer,
@@ -14,15 +17,11 @@ use crate::{
 /// What a [`FakeBackend`] does when a task starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FakeTaskScript {
-    /// Emit these events, in order, then nothing more.
+    /// Accept the task and emit these events, in order, before `start`
+    /// resolves. Later events can be sent with [`FakeBackend::emit`].
     Events(Vec<TaskEvent>),
     /// Refuse to start.
     Refuse(BackendError),
-}
-
-/// A [`Backend`] that plays scripted events and records every call.
-pub struct FakeBackend {
-    _private: (),
 }
 
 /// A call a [`FakeBackend`] received.
@@ -47,47 +46,124 @@ pub enum FakeBackendCall {
     Shutdown,
 }
 
+/// A [`Backend`] that plays scripted events and records every call.
+pub struct FakeBackend {
+    status: BackendStatus,
+    scripts: Mutex<VecDeque<FakeTaskScript>>,
+    calls: Mutex<Vec<FakeBackendCall>>,
+    sinks: Mutex<BTreeMap<TaskId, TaskSink>>,
+}
+
 impl FakeBackend {
-    /// A backend reporting `status` whose tasks follow `scripts`, one per start.
-    /// A start with no script left emits nothing.
+    /// A backend reporting `status` whose tasks follow `scripts`, one per
+    /// start. A start with no script left is accepted and emits nothing.
     pub fn new(status: BackendStatus, scripts: Vec<FakeTaskScript>) -> Self {
-        let _ = (status, scripts);
-        unimplemented!("work package A implements the fakes")
+        Self {
+            status,
+            scripts: Mutex::new(scripts.into()),
+            calls: Mutex::new(Vec::new()),
+            sinks: Mutex::new(BTreeMap::new()),
+        }
     }
 
     /// Every call so far.
     pub fn calls(&self) -> Vec<FakeBackendCall> {
-        unimplemented!("work package A implements the fakes")
+        self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Send `event` to the sink of a started `task`, as the real backend would
+    /// later. Returns `false` if that task never started.
+    pub fn emit(&self, task: &TaskId, event: TaskEvent) -> bool {
+        let sink = self
+            .sinks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(task)
+            .cloned();
+        match sink {
+            Some(sink) => {
+                sink(event);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn record(&self, call: FakeBackendCall) {
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(call);
     }
 }
 
 impl Backend for FakeBackend {
     fn probe(&self) -> BoxFuture<'_, BackendStatus> {
-        unimplemented!("work package A implements the fakes")
+        self.record(FakeBackendCall::Probe);
+        let status = self.status.clone();
+        Box::pin(async move { status })
     }
+
     fn start(
         &self,
         request: TaskRequest,
         sink: TaskSink,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
-        let _ = (request, sink);
-        unimplemented!("work package A implements the fakes")
+        self.record(FakeBackendCall::Start(request.clone()));
+        let script = self
+            .scripts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front();
+        Box::pin(async move {
+            match script {
+                Some(FakeTaskScript::Refuse(error)) => Err(error),
+                Some(FakeTaskScript::Events(events)) => {
+                    self.keep_sink(&request.task, &sink);
+                    for event in events {
+                        sink(event);
+                    }
+                    Ok(())
+                }
+                None => {
+                    self.keep_sink(&request.task, &sink);
+                    Ok(())
+                }
+            }
+        })
     }
+
     fn cancel(&self, task: TaskId) -> BoxFuture<'_, Result<(), BackendError>> {
-        let _ = task;
-        unimplemented!("work package A implements the fakes")
+        self.record(FakeBackendCall::Cancel(task));
+        Box::pin(async { Ok(()) })
     }
+
     fn answer(
         &self,
         task: TaskId,
         interaction: String,
         answer: InteractionAnswer,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
-        let _ = (task, interaction, answer);
-        unimplemented!("work package A implements the fakes")
+        self.record(FakeBackendCall::Answer {
+            task,
+            interaction,
+            answer,
+        });
+        Box::pin(async { Ok(()) })
     }
+
     fn shutdown(&self) -> BoxFuture<'_, ()> {
-        unimplemented!("work package A implements the fakes")
+        self.record(FakeBackendCall::Shutdown);
+        Box::pin(async {})
+    }
+}
+
+impl FakeBackend {
+    fn keep_sink(&self, task: &TaskId, sink: &TaskSink) {
+        self.sinks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(task.clone(), sink.clone());
     }
 }
 
@@ -102,20 +178,29 @@ pub struct ScriptedTurn {
 
 /// A [`Reasoner`] that plays scripted turns and records every request.
 pub struct ScriptedReasoner {
-    _private: (),
+    turns: Mutex<VecDeque<ScriptedTurn>>,
+    requests: Mutex<Vec<TurnRequest>>,
 }
+
+/// What a [`ScriptedReasoner`] answers when it runs out of turns.
+pub const OUT_OF_TURNS: &str = "the scripted reasoner has no turns left";
 
 impl ScriptedReasoner {
     /// A reasoner that answers with `turns`, one per call. A call with no turn
-    /// left fails with [`ReasonerError::Protocol`].
+    /// left fails with [`ReasonerError::Protocol`] and [`OUT_OF_TURNS`].
     pub fn new(turns: Vec<ScriptedTurn>) -> Self {
-        let _ = turns;
-        unimplemented!("work package A implements the fakes")
+        Self {
+            turns: Mutex::new(turns.into()),
+            requests: Mutex::new(Vec::new()),
+        }
     }
 
     /// Every request so far.
     pub fn requests(&self) -> Vec<TurnRequest> {
-        unimplemented!("work package A implements the fakes")
+        self.requests
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 }
 
@@ -125,40 +210,83 @@ impl Reasoner for ScriptedReasoner {
         request: TurnRequest,
         sink: TurnSink,
     ) -> BoxFuture<'_, Result<TurnOutcome, ReasonerError>> {
-        let _ = (request, sink);
-        unimplemented!("work package A implements the fakes")
+        self.requests
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(request);
+        let turn = self
+            .turns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front();
+        Box::pin(async move {
+            let Some(turn) = turn else {
+                return Err(ReasonerError::Protocol(OUT_OF_TURNS.to_string()));
+            };
+            for event in turn.events {
+                sink(event);
+            }
+            turn.outcome
+        })
     }
 }
 
 /// A [`CredentialProvider`] holding one key in memory.
 pub struct FakeCredentials {
-    _private: (),
+    key: Mutex<Option<Secret>>,
+    stored: Mutex<Vec<(Secret, bool)>>,
 }
 
 impl FakeCredentials {
     /// Credentials that find `key`, or none.
     pub fn new(key: Option<Secret>) -> Self {
-        let _ = key;
-        unimplemented!("work package A implements the fakes")
+        Self {
+            key: Mutex::new(key),
+            stored: Mutex::new(Vec::new()),
+        }
     }
 
     /// Every `store` call so far: the key and whether it was shared.
     pub fn stored(&self) -> Vec<(Secret, bool)> {
-        unimplemented!("work package A implements the fakes")
+        self.stored
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn current(&self) -> Option<Secret> {
+        self.key.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
 impl CredentialProvider for FakeCredentials {
     fn status(&self, source: CredentialSource) -> CredentialStatus {
-        let _ = source;
-        unimplemented!("work package A implements the fakes")
+        match self.current() {
+            Some(_) => CredentialStatus {
+                source,
+                found: Some(KeyOrigin::Environment("FAKE_KEY".to_string())),
+                detail: "a fake key".to_string(),
+            },
+            None => CredentialStatus {
+                source,
+                found: None,
+                detail: "no fake key".to_string(),
+            },
+        }
     }
+
     fn key(&self, source: CredentialSource) -> Result<Secret, CredentialError> {
         let _ = source;
-        unimplemented!("work package A implements the fakes")
+        self.current()
+            .ok_or_else(|| CredentialError::Missing("no fake key".to_string()))
     }
+
     fn store(&self, key: &Secret, share_with_leviath: bool) -> Result<(), CredentialError> {
-        let _ = (key, share_with_leviath);
-        unimplemented!("work package A implements the fakes")
+        self.stored
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((key.clone(), share_with_leviath));
+        *self.key.lock().unwrap_or_else(|e| e.into_inner()) = Some(key.clone());
+        Ok(())
     }
 }

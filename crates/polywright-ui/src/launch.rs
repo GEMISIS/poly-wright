@@ -45,6 +45,9 @@ pub struct LaunchConfig {
     pub exit_after_frames: Option<u64>,
     /// When the process started, for the time-to-first-frame log line.
     pub launched_at: Instant,
+    /// Start with the Project Creator's interview instead of the Project
+    /// Agent, for a new project (`polywright new`).
+    pub creator: bool,
 }
 
 /// The window title for `project`, such as `PolyWright - todo-web`.

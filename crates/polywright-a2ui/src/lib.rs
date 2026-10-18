@@ -265,5 +265,29 @@ pub fn set_value(data: &mut Value, path: &str, value: Value) -> Result<(), A2uiE
 /// A compact description of the subset, with one example, for an agent's
 /// instructions.
 pub fn authoring_guide() -> &'static str {
-    unimplemented!("work package G implements A2UI")
+    AUTHORING_GUIDE
 }
+
+const AUTHORING_GUIDE: &str = r#"Views are A2UI v0.9 documents limited to a small catalog:
+{"components": [...], "data": {...}}.
+- components is a flat list. Each item is {"id": "...", "component": "<Type>", ...properties}.
+  Exactly one component has the id "root". Containers name their children by id.
+- Types and properties:
+  Text      text, variant ("h1" | "h2" | "body" | "caption"; default "body")
+  Button    label, primary (bool), action {"event": {"name": "...", "context": {...}}}
+  Row, Column, List   children: ["id", ...] or {"path": "/array", "componentId": "template-id"}
+  Card      child: "id"
+  Divider   (no properties)
+  CheckBox  label, value (bool)
+  TextField label, value (string)
+- Any value may be a literal, or {"path": "/json/pointer"} into data. Inside a
+  template, a path without a leading slash is relative to the current item.
+- Limits: at most 500 components, nested at most 32 deep, no cycles.
+Example:
+{"components": [
+  {"id": "root", "component": "Column", "children": ["title", "items"]},
+  {"id": "title", "component": "Text", "text": "Open todos", "variant": "h2"},
+  {"id": "items", "component": "List", "children": {"path": "/todos", "componentId": "todo"}},
+  {"id": "todo", "component": "CheckBox", "label": {"path": "title"}, "value": {"path": "done"}}
+ ],
+ "data": {"todos": [{"title": "Write tests", "done": false}]}}"#;

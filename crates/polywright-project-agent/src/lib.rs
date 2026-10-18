@@ -35,7 +35,14 @@ pub struct ServiceParts {
     pub reasoner: Arc<dyn Reasoner>,
     /// The built-in agents.
     pub catalog: AgentCatalog,
+    /// Checks a proposed view's A2UI document, returning what is wrong with it.
+    /// The composition root passes polywright-a2ui's parser.
+    pub validate_view: ViewValidator,
 }
+
+/// Checks an A2UI view document: `Ok` when it can be drawn, otherwise a
+/// message the Project Agent can act on.
+pub type ViewValidator = Arc<dyn Fn(&serde_json::Value) -> Result<(), String> + Send + Sync>;
 
 /// Serve `endpoint` with `parts` on the current thread until the UI drops its
 /// link. Builds its own async runtime.
