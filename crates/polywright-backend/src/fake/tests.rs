@@ -181,6 +181,65 @@ async fn a_start_with_no_script_left_is_accepted_quietly() {
 }
 
 #[tokio::test]
+async fn a_followed_task_is_recorded_and_its_later_events_reach_the_new_sink() {
+    let backend = FakeBackend::new(
+        ready(),
+        vec![FakeTaskScript::Refuse(BackendError::Rejected(
+            "a follow never uses a start's script".to_string(),
+        ))],
+    );
+    let task = TaskId("task_1".to_string());
+    let (sink, seen) = task_sink();
+
+    backend
+        .follow(task.clone(), "run_1".to_string(), sink)
+        .await
+        .unwrap();
+    assert!(seen.is_empty(), "following emits nothing by itself");
+    assert_eq!(
+        backend.calls(),
+        vec![FakeBackendCall::Follow {
+            task: task.clone(),
+            run_id: "run_1".to_string(),
+        }]
+    );
+    assert!(backend.emit(&task, finished("task_1")));
+    assert_eq!(seen.take(), vec![finished("task_1")]);
+
+    // The script is still there for the next start.
+    let (other, _) = task_sink();
+    assert_eq!(
+        backend.start(request("task_2"), other).await,
+        Err(BackendError::Rejected(
+            "a follow never uses a start's script".to_string()
+        ))
+    );
+}
+
+#[tokio::test]
+async fn following_again_replaces_the_sink() {
+    let backend = FakeBackend::new(BackendStatus::Unknown, vec![]);
+    let task = TaskId("task_1".to_string());
+    let (first, first_seen) = task_sink();
+    let (second, second_seen) = task_sink();
+    backend
+        .follow(task.clone(), "run_1".to_string(), first)
+        .await
+        .unwrap();
+    backend
+        .follow(task.clone(), "run_1".to_string(), second)
+        .await
+        .unwrap();
+    assert!(backend.emit(&task, status("task_1", TaskStatus::Starting)));
+    assert!(first_seen.is_empty());
+    assert_eq!(
+        second_seen.take(),
+        vec![status("task_1", TaskStatus::Starting)]
+    );
+    assert_eq!(backend.calls().len(), 2);
+}
+
+#[tokio::test]
 async fn emit_to_a_task_that_never_started_reports_false() {
     let backend = FakeBackend::new(ready(), vec![]);
     assert!(!backend.emit(&TaskId("task_never".to_string()), finished("task_never")));
@@ -231,10 +290,19 @@ async fn the_fake_backend_survives_poisoned_locks() {
     let (sink, seen) = task_sink();
 
     assert_eq!(backend.probe().await, ready());
-    backend.start(request("task_1"), sink).await.unwrap();
+    backend
+        .start(request("task_1"), sink.clone())
+        .await
+        .unwrap();
     assert!(backend.emit(&TaskId("task_1".to_string()), finished("task_1")));
     assert_eq!(seen.take(), vec![finished("task_1"), finished("task_1")]);
-    assert_eq!(backend.calls().len(), 2);
+    backend
+        .follow(TaskId("task_2".to_string()), "run_2".to_string(), sink)
+        .await
+        .unwrap();
+    assert!(backend.emit(&TaskId("task_2".to_string()), finished("task_2")));
+    assert_eq!(seen.take(), vec![finished("task_2")]);
+    assert_eq!(backend.calls().len(), 3);
 }
 
 #[tokio::test]
