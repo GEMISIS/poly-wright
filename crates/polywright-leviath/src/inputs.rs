@@ -1,0 +1,149 @@
+//! Turning PolyWright's requests into Leviath's GraphQL variables.
+//!
+//! Optional fields are left out rather than sent as `null`: `@oneOf` inputs
+//! refuse an explicit null.
+
+use std::collections::BTreeSet;
+
+use polywright_backend::{InteractionAnswer, TaskRequest};
+use polywright_core::TaskId;
+use serde_json::{Map, Value, json};
+
+use crate::ops::EVENT_TYPES;
+
+/// The metadata key every run PolyWright starts carries its task id under.
+pub const TASK_KEY: &str = "polywright.task";
+/// The metadata key for the window that started a run.
+pub const WINDOW_KEY: &str = "polywright.window";
+
+/// The names of the inputs `graph` declares (`[[graph.inputs]]`).
+pub fn declared_inputs(graph: &Value) -> BTreeSet<String> {
+    graph
+        .get("inputs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|input| input.get("name").and_then(Value::as_str))
+        .map(str::to_string)
+        .collect()
+}
+
+/// A text input entry.
+fn text_input(name: &str, text: &str) -> Value {
+    json!({ "name": name, "value": { "text": text } })
+}
+
+/// The non-empty items, one per line.
+fn lines(items: &[String]) -> String {
+    items
+        .iter()
+        .map(|item| item.trim())
+        .filter(|item| !item.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The `inputs` of a spawn.
+///
+/// `task` holds the title and the instructions. `constraints` and
+/// `acceptance` hold one item per line, and each context block (`project`,
+/// `request`) goes to the input of its own name. PolyWright's specialist
+/// graphs declare exactly these, and Leviath refuses an input a graph does
+/// not declare, so a part whose input the graph lacks is folded into the
+/// task text under its own heading instead, and nothing assembled is lost.
+/// Empty values are left out.
+pub fn spawn_inputs(request: &TaskRequest) -> Vec<Value> {
+    let declared = declared_inputs(&request.graph);
+    let mut typed = Vec::new();
+    let mut task: Vec<String> = [&request.title, &request.instructions]
+        .iter()
+        .map(|part| part.trim().to_string())
+        .filter(|part| !part.is_empty())
+        .collect();
+    let mut parts = vec![
+        ("constraints".to_string(), lines(&request.constraints)),
+        ("acceptance".to_string(), lines(&request.acceptance)),
+    ];
+    parts.extend(
+        request
+            .context
+            .iter()
+            .map(|(name, text)| (name.clone(), text.trim().to_string())),
+    );
+    for (name, text) in parts {
+        match (text.is_empty(), name != "task" && declared.contains(&name)) {
+            (true, _) => {}
+            (false, true) => typed.push(text_input(&name, &text)),
+            (false, false) => task.push(format!("## {name}\n\n{text}")),
+        }
+    }
+    let mut inputs = vec![text_input("task", &task.join("\n\n"))];
+    inputs.extend(typed);
+    inputs
+}
+
+/// The `request` variable of `spawnRun`.
+pub fn spawn_request(request: &TaskRequest, window: &str) -> Value {
+    let mut metadata = request.metadata.clone();
+    metadata.insert(TASK_KEY.to_string(), request.task.0.clone());
+    metadata.insert(WINDOW_KEY.to_string(), window.to_string());
+    let metadata: Vec<Value> = metadata
+        .iter()
+        .map(|(key, value)| json!({ "key": key, "value": value }))
+        .collect();
+    let mut spawn = Map::new();
+    spawn.insert("source".into(), json!({ "graph": request.graph }));
+    spawn.insert("inputs".into(), Value::Array(spawn_inputs(request)));
+    spawn.insert(
+        "workdir".into(),
+        Value::String(request.workdir.to_string_lossy().into_owned()),
+    );
+    if request.unattended {
+        spawn.insert("launch".into(), json!({ "unattended": { "all": true } }));
+    }
+    spawn.insert("delivery".into(), json!({ "metadata": metadata }));
+    Value::Object(spawn)
+}
+
+/// The run filter that names `task`'s runs.
+///
+/// The `status` condition looks redundant and is not: Leviath re-checks a
+/// subscription's filter on a status frame only when the filter names a field
+/// a status frame can change. Naming `status` makes a run that is spawned
+/// after the subscription opened join it on its first status frame.
+pub fn task_filter(task: &TaskId) -> Value {
+    json!({
+        "metadata": { "some": { "key": { "eq": TASK_KEY }, "value": { "eq": task.0 } } },
+        "status": { "isNull": false },
+    })
+}
+
+/// The variables of the `runEvents` subscription for `task`.
+pub fn events_variables(task: &TaskId) -> Value {
+    json!({ "filter": task_filter(task), "types": EVENT_TYPES })
+}
+
+/// The `answer` of `answerInteraction`. A choice is sent as its zero-based
+/// place in `options`, the question's own list; one that is not in it is
+/// refused here.
+pub fn answer_write(answer: &InteractionAnswer, options: &[String]) -> Result<Value, String> {
+    match answer {
+        InteractionAnswer::Approve => Ok(json!({ "approve": { "scope": "ONCE" } })),
+        InteractionAnswer::Deny { feedback: None } => Ok(json!({ "deny": {} })),
+        InteractionAnswer::Deny {
+            feedback: Some(feedback),
+        } => Ok(json!({ "deny": { "feedback": feedback } })),
+        InteractionAnswer::Choice(label) => match options.iter().position(|o| o == label) {
+            Some(index) => Ok(json!({ "choice": index })),
+            None => Err(format!(
+                "\"{label}\" is not one of the options ({})",
+                options.join(", ")
+            )),
+        },
+        InteractionAnswer::Text(text) => Ok(json!({ "text": text })),
+    }
+}
+
+#[cfg(test)]
+#[path = "inputs_tests.rs"]
+mod tests;

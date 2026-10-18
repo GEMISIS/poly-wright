@@ -1,0 +1,526 @@
+//! Every GraphQL document PolyWright sends, and the shapes of their answers.
+//!
+//! Hand-written and kept to the fields PolyWright reads. A test validates each
+//! document against Leviath's committed SDL (`tests/fixtures/leviath.graphql`),
+//! so a renamed field fails the build here rather than a run in the field.
+//! Enums carry an `Unknown` fallback, so a newer Leviath's new value reads as
+//! "something PolyWright has no name for" rather than as a broken answer.
+
+use serde::Deserialize;
+use serde_json::Value;
+
+/// The readiness probe: the server's capabilities and the daemon behind it.
+pub const PROBE: &str = "query PolywrightProbe {
+  config { server { apiVersion capabilities } }
+  daemon { reachable version build restartAdvised }
+}";
+
+/// Start a run.
+pub const SPAWN: &str = "mutation PolywrightSpawn($request: SpawnRunRequest!) {
+  spawnRun(request: $request) {
+    __typename
+    ... on SpawnedOutput { runId warnings { path code message hint } run { status } }
+    ... on SpawnRejectedOutput { issues { path code message hint } }
+  }
+}";
+
+/// A run as it stands.
+pub const RUN: &str = "query PolywrightRun($id: ID!) {
+  run(id: $id) {
+    id status error title
+    currentStage { name }
+    waitReason { reason remedy needsAPerson }
+    openInteraction {
+      id kind prompt options toolName
+      toolCall { toolName rawArguments }
+    }
+  }
+}";
+
+/// A finished run's answer, artifacts and cost.
+pub const RESULT: &str = "query PolywrightResult($id: ID!) {
+  run(id: $id) {
+    id status error
+    finalOutput { content }
+    artifacts { results { name path } }
+    cost { costUsd }
+  }
+}";
+
+/// The runs PolyWright started for one task, found by their metadata.
+pub const FIND: &str = "query PolywrightFind($filter: RunInput!) {
+  runs(filter: $filter, first: 5) { results { id status } }
+}";
+
+/// Cancel a run.
+pub const CANCEL: &str = "mutation PolywrightCancel($id: ID!) {
+  cancelRun(request: { id: $id }) { run { id status } warnings }
+}";
+
+/// Answer a run's question.
+pub const ANSWER: &str = "mutation PolywrightAnswer($request: AnswerInteractionRequest!) {
+  answerInteraction(request: $request) { interactionId outcome }
+}";
+
+/// The frames of one task's runs.
+pub const EVENTS: &str =
+    "subscription PolywrightEvents($filter: RunInput, $types: [RunEventType!]) {
+  runEvents(filter: $filter, types: $types) {
+    __typename
+    ... on SubscriptionOpenedEvent { seq serverInstance }
+    ... on RunStatusChangedEvent {
+      runId status stage
+      waitReason { reason remedy needsAPerson }
+    }
+    ... on StageTransitionedEvent { runId from to }
+    ... on ToolCallStartedEvent { runId tool }
+    ... on ToolCallFinishedEvent { runId tool ok summary }
+    ... on InteractionOpenedEvent {
+      runId
+      interaction {
+        id kind prompt options toolName
+        toolCall { toolName rawArguments }
+      }
+    }
+    ... on RunCompletedEvent { runId status error }
+    ... on DaemonLinkChangedEvent { connected restarted restartAdvised }
+    ... on EventsDroppedEvent { count }
+  }
+}";
+
+/// The frame types [`EVENTS`] asks for. The link, lost-events and opening
+/// frames arrive whatever this says.
+pub const EVENT_TYPES: [&str; 6] = [
+    "RUN_STATUS_CHANGED",
+    "STAGE_TRANSITIONED",
+    "TOOL_CALL_STARTED",
+    "TOOL_CALL_FINISHED",
+    "INTERACTION_OPENED",
+    "RUN_COMPLETED",
+];
+
+/// The capability that says `POST /graphql` exists.
+pub const CAP_GRAPHQL: &str = "graphql";
+/// The capability that says `/ws/graphql` exists.
+pub const CAP_SUBSCRIPTIONS: &str = "graphql.subscriptions";
+
+/// Where a run stands, in Leviath's words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RunStatus {
+    /// Spawned, not yet running.
+    Starting,
+    /// Moving.
+    Running,
+    /// Parked on a person, or on its children.
+    WaitingInput,
+    /// Paused with `lev pause`.
+    Paused,
+    /// Finished.
+    Complete,
+    /// Finished, still taking messages.
+    CompleteInteractive,
+    /// Failed.
+    Error,
+    /// Stopped from outside.
+    Cancelled,
+    /// A state this build has no name for.
+    #[serde(other)]
+    Unknown,
+}
+
+impl RunStatus {
+    /// Whether the run can no longer change.
+    pub fn is_terminal(self) -> bool {
+        matches!(
+            self,
+            RunStatus::Complete
+                | RunStatus::CompleteInteractive
+                | RunStatus::Error
+                | RunStatus::Cancelled
+        )
+    }
+}
+
+/// Why a run is parked.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitReason {
+    /// The kind of wait, such as `TOOL_APPROVAL` or `CHILDREN`.
+    pub reason: String,
+    /// What to do about it, when Leviath knows.
+    pub remedy: Option<String>,
+    /// Whether a person has to act.
+    pub needs_a_person: bool,
+}
+
+/// What kind of answer a question takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum AskKind {
+    /// Words.
+    FreeText,
+    /// One of the options.
+    MultipleChoice,
+    /// Yes or no.
+    Confirm,
+    /// May a tool run?
+    ToolApproval,
+    /// An edited document.
+    EditText,
+    /// A kind this build has no name for.
+    #[serde(other)]
+    Unknown,
+}
+
+/// The call a tool approval is about.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolCallData {
+    /// The tool.
+    pub tool_name: String,
+    /// Its arguments, as the model wrote them.
+    #[serde(default)]
+    pub raw_arguments: Value,
+}
+
+/// A question a run put to a person.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Ask {
+    /// The id an answer is sent against.
+    pub id: String,
+    /// What kind of answer it takes.
+    pub kind: AskKind,
+    /// The question.
+    pub prompt: String,
+    /// The options, for a multiple-choice question.
+    #[serde(default)]
+    pub options: Vec<String>,
+    /// The tool, for an approval.
+    pub tool_name: Option<String>,
+    /// The call, for an approval that is still open.
+    pub tool_call: Option<ToolCallData>,
+}
+
+/// A stage, by name.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct StageName {
+    /// Its name.
+    pub name: String,
+}
+
+/// A run as [`RUN`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunState {
+    /// Its id.
+    pub id: String,
+    /// Where it stands.
+    pub status: RunStatus,
+    /// What went wrong, when it failed.
+    pub error: Option<String>,
+    /// Its title, once it has one.
+    pub title: Option<String>,
+    /// The stage it is in.
+    pub current_stage: Option<StageName>,
+    /// Why it is parked, when it is.
+    pub wait_reason: Option<WaitReason>,
+    /// The question it is waiting on, when it is.
+    pub open_interaction: Option<Ask>,
+}
+
+/// `{ run }` from [`RUN`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RunData {
+    /// The run, or `None` when there is no such run.
+    pub run: Option<RunState>,
+}
+
+/// A finished run's answer.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FinalOutput {
+    /// The answer itself.
+    pub content: String,
+}
+
+/// A file a run handed back.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Artifact {
+    /// What it called it.
+    pub name: String,
+    /// Where it wrote it, relative to its working directory.
+    pub path: String,
+}
+
+/// A page of artifacts.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Artifacts {
+    /// The artifacts.
+    pub results: Vec<Artifact>,
+}
+
+/// What a run cost.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Cost {
+    /// In dollars, as a decimal string; `None` when some call went unpriced.
+    pub cost_usd: Option<String>,
+}
+
+/// A run as [`RESULT`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunResult {
+    /// Its id.
+    pub id: String,
+    /// How it ended.
+    pub status: RunStatus,
+    /// What went wrong, when it failed.
+    pub error: Option<String>,
+    /// Its answer, when it gave one.
+    pub final_output: Option<FinalOutput>,
+    /// The files it handed back.
+    pub artifacts: Artifacts,
+    /// What it cost.
+    pub cost: Cost,
+}
+
+/// `{ run }` from [`RESULT`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ResultData {
+    /// The run, or `None` when there is no such run.
+    pub run: Option<RunResult>,
+}
+
+/// One problem with a spawn request.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Issue {
+    /// Where in the request.
+    pub path: String,
+    /// Its code, such as `UNKNOWN`.
+    pub code: String,
+    /// What is wrong.
+    pub message: String,
+    /// How to fix it, when Leviath knows.
+    pub hint: Option<String>,
+}
+
+impl Issue {
+    /// The issue in one line.
+    pub fn describe(&self) -> String {
+        let place = match self.path.is_empty() {
+            true => String::new(),
+            false => format!("{}: ", self.path),
+        };
+        match &self.hint {
+            Some(hint) => format!("{place}{} ({hint})", self.message),
+            None => format!("{place}{}", self.message),
+        }
+    }
+}
+
+/// A run's status, alone.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct StatusOnly {
+    /// Where it stands.
+    pub status: RunStatus,
+}
+
+/// What `spawnRun` answered.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "__typename", rename_all_fields = "camelCase")]
+pub enum SpawnOutcome {
+    /// It started.
+    SpawnedOutput {
+        /// The run's id.
+        run_id: String,
+        /// Stages it may never leave.
+        warnings: Vec<Issue>,
+        /// The run, once its record exists.
+        run: Option<StatusOnly>,
+    },
+    /// It was refused.
+    SpawnRejectedOutput {
+        /// Why.
+        issues: Vec<Issue>,
+    },
+}
+
+/// `{ spawnRun }`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpawnData {
+    /// The answer.
+    pub spawn_run: SpawnOutcome,
+}
+
+/// A run found by [`FIND`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Found {
+    /// Its id.
+    pub id: String,
+    /// Where it stands.
+    pub status: RunStatus,
+}
+
+/// A page of runs.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FoundPage {
+    /// The runs.
+    pub results: Vec<Found>,
+}
+
+/// `{ runs }` from [`FIND`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct FindData {
+    /// The runs.
+    pub runs: FoundPage,
+}
+
+/// What `answerInteraction` answered.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Answered {
+    /// `ACCEPTED`, or `ALREADY_SETTLED` when nothing open carries that id.
+    pub outcome: String,
+}
+
+/// `{ answerInteraction }`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnswerData {
+    /// The answer.
+    pub answer_interaction: Answered,
+}
+
+/// The server half of [`PROBE`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerInfo {
+    /// The API version it speaks.
+    pub api_version: String,
+    /// What it can do.
+    pub capabilities: Vec<String>,
+}
+
+/// `config` in [`PROBE`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ConfigInfo {
+    /// The server.
+    pub server: ServerInfo,
+}
+
+/// `daemon` in [`PROBE`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonInfo {
+    /// Whether the server hears the daemon right now.
+    pub reachable: bool,
+    /// The daemon's version.
+    pub version: Option<String>,
+    /// The daemon's build.
+    pub build: Option<String>,
+    /// Set when the daemon and the server run different code.
+    pub restart_advised: Option<String>,
+}
+
+/// What [`PROBE`] answered.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ProbeData {
+    /// The server's configuration.
+    pub config: ConfigInfo,
+    /// The daemon.
+    pub daemon: DaemonInfo,
+}
+
+/// One frame of [`EVENTS`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "__typename", rename_all_fields = "camelCase")]
+pub enum Frame {
+    /// The subscription is live.
+    SubscriptionOpenedEvent {},
+    /// A run's status changed.
+    RunStatusChangedEvent {
+        /// The run.
+        run_id: String,
+        /// Where it stands now.
+        status: RunStatus,
+        /// The stage it is in.
+        stage: String,
+        /// Why it is parked, when it is.
+        wait_reason: Option<WaitReason>,
+    },
+    /// A run moved to another stage.
+    StageTransitionedEvent {
+        /// The run.
+        run_id: String,
+        /// The stage it left.
+        from: String,
+        /// The stage it entered.
+        to: String,
+    },
+    /// A tool call started.
+    ToolCallStartedEvent {
+        /// The run.
+        run_id: String,
+        /// The tool.
+        tool: String,
+    },
+    /// A tool call finished.
+    ToolCallFinishedEvent {
+        /// The run.
+        run_id: String,
+        /// The tool.
+        tool: String,
+        /// Whether it took effect.
+        ok: bool,
+        /// Its result, on one line.
+        summary: String,
+    },
+    /// A run asked a person something.
+    InteractionOpenedEvent {
+        /// The run.
+        run_id: String,
+        /// The question, when this build can read it.
+        interaction: Option<Ask>,
+    },
+    /// A run finished.
+    RunCompletedEvent {
+        /// The run.
+        run_id: String,
+        /// How it ended.
+        status: RunStatus,
+        /// What went wrong, when it failed.
+        error: Option<String>,
+    },
+    /// The server's link to the daemon changed.
+    DaemonLinkChangedEvent {
+        /// Whether the server hears the daemon now.
+        connected: bool,
+        /// Whether the daemon is a new process.
+        restarted: bool,
+        /// Set when the daemon and the server run different code.
+        restart_advised: Option<String>,
+    },
+    /// Frames went past unread.
+    EventsDroppedEvent {
+        /// At most how many.
+        count: u64,
+    },
+    /// A frame this build has no name for.
+    #[serde(other)]
+    Other,
+}
+
+/// `{ runEvents }`: one frame's `data`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventData {
+    /// The frame.
+    pub run_events: Frame,
+}
+
+#[cfg(test)]
+#[path = "ops_tests.rs"]
+mod tests;

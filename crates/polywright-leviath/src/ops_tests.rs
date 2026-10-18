@@ -1,0 +1,200 @@
+//! Every document is validated against Leviath's committed SDL, and every
+//! answer shape is read from a realistic answer.
+
+use apollo_compiler::{ExecutableDocument, Schema};
+use serde_json::json;
+
+use super::*;
+use crate::mock_tests::VALIDATE_SPAWN;
+
+/// Leviath's SDL, copied from `../leviath/docs/schema/leviath.graphql`.
+const SDL: &str = include_str!("../tests/fixtures/leviath.graphql");
+
+#[test]
+fn every_document_is_valid_against_leviath_s_schema() {
+    let schema = Schema::parse_and_validate(SDL, "leviath.graphql").expect("the SDL is valid");
+    for (name, document) in [
+        ("probe", PROBE),
+        ("spawn", SPAWN),
+        ("run", RUN),
+        ("result", RESULT),
+        ("find", FIND),
+        ("cancel", CANCEL),
+        ("answer", ANSWER),
+        ("events", EVENTS),
+        ("validate", VALIDATE_SPAWN),
+    ] {
+        if let Err(errors) = ExecutableDocument::parse_and_validate(&schema, document, name) {
+            panic!("{name} does not match Leviath's schema:\n{errors}");
+        }
+    }
+}
+
+#[test]
+fn the_event_types_and_capabilities_are_the_schema_s_words() {
+    for word in EVENT_TYPES {
+        assert!(SDL.contains(&format!("\t{word}\n")), "{word}");
+    }
+    assert!(SDL.contains("enum RunEventType"));
+    assert_eq!(CAP_GRAPHQL, "graphql");
+    assert_eq!(CAP_SUBSCRIPTIONS, "graphql.subscriptions");
+}
+
+#[test]
+fn run_statuses_read_with_an_unknown_fallback() {
+    let read = |s: &str| serde_json::from_value::<RunStatus>(json!(s)).expect("status");
+    assert_eq!(read("WAITING_INPUT"), RunStatus::WaitingInput);
+    assert_eq!(read("COMPLETE_INTERACTIVE"), RunStatus::CompleteInteractive);
+    assert_eq!(read("UNKNOWN"), RunStatus::Unknown);
+    assert_eq!(read("SOMETHING_NEW"), RunStatus::Unknown);
+    for (status, terminal) in [
+        (RunStatus::Starting, false),
+        (RunStatus::Running, false),
+        (RunStatus::WaitingInput, false),
+        (RunStatus::Paused, false),
+        (RunStatus::Unknown, false),
+        (RunStatus::Complete, true),
+        (RunStatus::CompleteInteractive, true),
+        (RunStatus::Error, true),
+        (RunStatus::Cancelled, true),
+    ] {
+        assert_eq!(status.is_terminal(), terminal, "{status:?}");
+    }
+}
+
+#[test]
+fn a_run_record_reads() {
+    let run: RunData = serde_json::from_value(json!({ "run": {
+        "id": "r1", "status": "WAITING_INPUT", "error": null, "title": "Fix it",
+        "currentStage": { "name": "implement" },
+        "waitReason": { "reason": "TOOL_APPROVAL", "remedy": null, "needsAPerson": true },
+        "openInteraction": {
+            "id": "i1", "kind": "TOOL_APPROVAL", "prompt": "Run shell?", "options": [],
+            "toolName": "shell",
+            "toolCall": { "toolName": "shell", "rawArguments": { "command": "npm test" } },
+        },
+    } }))
+    .expect("run");
+    let run = run.run.expect("some");
+    assert_eq!(run.current_stage.expect("stage").name, "implement");
+    assert!(run.wait_reason.expect("wait").needs_a_person);
+    let ask = run.open_interaction.expect("ask");
+    assert_eq!(ask.kind, AskKind::ToolApproval);
+    assert_eq!(
+        ask.tool_call.expect("call").raw_arguments,
+        json!({ "command": "npm test" })
+    );
+    let kind = |s: &str| serde_json::from_value::<AskKind>(json!(s)).expect("kind");
+    assert_eq!(kind("EDIT_TEXT"), AskKind::EditText);
+    assert_eq!(kind("DRAWING"), AskKind::Unknown);
+}
+
+#[test]
+fn spawn_answers_read_both_ways() {
+    let ok: SpawnData = serde_json::from_value(json!({ "spawnRun": {
+        "__typename": "SpawnedOutput", "runId": "r1",
+        "warnings": [{ "path": "", "code": "MAY_NEVER_FINISH", "message": "m", "hint": null }],
+        "run": null,
+    } }))
+    .expect("spawned");
+    assert_eq!(
+        ok.spawn_run,
+        SpawnOutcome::SpawnedOutput {
+            run_id: "r1".into(),
+            warnings: vec![Issue {
+                path: String::new(),
+                code: "MAY_NEVER_FINISH".into(),
+                message: "m".into(),
+                hint: None,
+            }],
+            run: None,
+        }
+    );
+    let refused: SpawnData = serde_json::from_value(json!({ "spawnRun": {
+        "__typename": "SpawnRejectedOutput",
+        "issues": [{ "path": "inputs.extra", "code": "UNKNOWN", "message": "no such input", "hint": "known: task" }],
+    } }))
+    .expect("refused");
+    let SpawnOutcome::SpawnRejectedOutput { issues } = refused.spawn_run else {
+        unreachable!("a refusal")
+    };
+    assert_eq!(
+        issues[0].describe(),
+        "inputs.extra: no such input (known: task)"
+    );
+    let bare = Issue {
+        path: String::new(),
+        code: "X".into(),
+        message: "m".into(),
+        hint: None,
+    };
+    assert_eq!(bare.describe(), "m");
+}
+
+#[test]
+fn frames_read_by_their_typename() {
+    let read = |v: serde_json::Value| -> Frame {
+        serde_json::from_value::<EventData>(json!({ "runEvents": v }))
+            .expect("frame")
+            .run_events
+    };
+    assert_eq!(
+        read(json!({ "__typename": "SubscriptionOpenedEvent", "seq": 3, "serverInstance": "s" })),
+        Frame::SubscriptionOpenedEvent {}
+    );
+    assert_eq!(
+        read(
+            json!({ "__typename": "RunStatusChangedEvent", "runId": "r", "status": "RUNNING", "stage": "plan", "waitReason": null })
+        ),
+        Frame::RunStatusChangedEvent {
+            run_id: "r".into(),
+            status: RunStatus::Running,
+            stage: "plan".into(),
+            wait_reason: None
+        }
+    );
+    assert_eq!(
+        read(
+            json!({ "__typename": "DaemonLinkChangedEvent", "connected": false, "restarted": false, "restartAdvised": null })
+        ),
+        Frame::DaemonLinkChangedEvent {
+            connected: false,
+            restarted: false,
+            restart_advised: None
+        }
+    );
+    assert_eq!(
+        read(json!({ "__typename": "LogLineWrittenEvent", "runId": "r", "line": "x" })),
+        Frame::Other
+    );
+}
+
+#[test]
+fn probe_find_answer_and_result_shapes_read() {
+    let probe: ProbeData = serde_json::from_value(json!({
+        "config": { "server": { "apiVersion": "0.6.4", "capabilities": ["graphql"] } },
+        "daemon": { "reachable": true, "version": "0.6.4", "build": "abc", "restartAdvised": null },
+    }))
+    .expect("probe");
+    assert_eq!(probe.config.server.api_version, "0.6.4");
+    let found: FindData = serde_json::from_value(
+        json!({ "runs": { "results": [{ "id": "r", "status": "RUNNING" }] } }),
+    )
+    .expect("find");
+    assert_eq!(found.runs.results[0].status, RunStatus::Running);
+    let answered: AnswerData = serde_json::from_value(
+        json!({ "answerInteraction": { "interactionId": "i", "outcome": "ACCEPTED" } }),
+    )
+    .expect("answer");
+    assert_eq!(answered.answer_interaction.outcome, "ACCEPTED");
+    let result: ResultData = serde_json::from_value(json!({ "run": {
+        "id": "r", "status": "COMPLETE", "error": null,
+        "finalOutput": { "content": "done" },
+        "artifacts": { "results": [{ "name": "a", "path": "out/a.md" }] },
+        "cost": { "costUsd": null },
+    } }))
+    .expect("result");
+    let result = result.run.expect("run");
+    assert_eq!(result.final_output.expect("output").content, "done");
+    assert_eq!(result.cost.cost_usd, None);
+}
