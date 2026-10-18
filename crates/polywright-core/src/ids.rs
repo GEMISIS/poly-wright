@@ -76,3 +76,49 @@ impl TurnId {
         Self(new_id("turn"))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+
+    fn assert_prefixed(id: &str, prefix: &str) {
+        let hex = id.strip_prefix(prefix).unwrap_or_default();
+        assert_eq!(hex.len(), 32, "{id}");
+        assert!(hex.chars().all(|c| c.is_ascii_hexdigit()), "{id}");
+    }
+
+    #[test]
+    fn a_new_id_is_its_prefix_then_32_hex_digits() {
+        assert_prefixed(&new_id("thing"), "thing_");
+    }
+
+    #[test]
+    fn every_kind_of_id_has_its_own_prefix() {
+        assert_prefixed(&ConversationId::generate().0, "conv_");
+        assert_prefixed(&MessageId::generate().0, "msg_");
+        assert_prefixed(&TaskId::generate().0, "task_");
+        assert_prefixed(&QuestionId::generate().0, "q_");
+        assert_prefixed(&DecisionId::generate().0, "dec_");
+        assert_prefixed(&TurnId::generate().0, "turn_");
+    }
+
+    #[test]
+    fn ids_are_unique_and_sort_by_creation() {
+        let ids: Vec<TaskId> = (0..500).map(|_| TaskId::generate()).collect();
+        let unique: BTreeSet<&TaskId> = ids.iter().collect();
+        assert_eq!(unique.len(), ids.len());
+        let mut sorted = ids.clone();
+        sorted.sort();
+        assert_eq!(sorted, ids);
+    }
+
+    #[test]
+    fn ids_serialize_as_plain_strings() {
+        let id = ConversationId("conv_1".to_string());
+        assert_eq!(serde_json::to_string(&id).unwrap(), r#""conv_1""#);
+        let back: ConversationId = serde_json::from_str(r#""conv_1""#).unwrap();
+        assert_eq!(back, id);
+    }
+}

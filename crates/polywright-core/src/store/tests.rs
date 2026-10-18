@@ -1,0 +1,718 @@
+use std::fs::File;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+
+use super::*;
+use crate::conversation::{MessageContent, Role};
+use crate::decision::{
+    AutonomyLevel, CategoryRule, DecidedBy, DecisionCategory, DecisionStatus, Door, Impact,
+    Preferences,
+};
+use crate::task::{TaskDisposition, TaskStatus};
+use crate::workspace::ViewSpec;
+use crate::{DecisionId, MessageId};
+use polywright_testkit::{TempProject, tracing_guard, with_silenced_panics};
+
+fn at(seconds: i64) -> DateTime<Utc> {
+    DateTime::from_timestamp(1_700_000_000 + seconds, 0).unwrap()
+}
+
+fn manifest() -> ProjectManifest {
+    let mut manifest = ProjectManifest::named("todo-web");
+    manifest.description = "A small todo app".to_string();
+    manifest.kind = Some("static web app".to_string());
+    manifest.stack = vec!["html".to_string(), "javascript".to_string()];
+    manifest.preferences = Preferences {
+        autonomy: Some(AutonomyLevel::GuideMe),
+        categories: [
+            (DecisionCategory::Dependencies, CategoryRule::AlwaysAsk),
+            (DecisionCategory::Testing, CategoryRule::Proceed),
+        ]
+        .into(),
+    };
+    manifest
+}
+
+fn decision(id: &str, summary: &str) -> DecisionRecord {
+    DecisionRecord {
+        id: DecisionId(id.to_string()),
+        at: at(0),
+        conversation: Some(ConversationId("conv_1".to_string())),
+        task: None,
+        summary: summary.to_string(),
+        choice: "local storage".to_string(),
+        rationale: "no server needed".to_string(),
+        door: Door::TwoWay,
+        category: DecisionCategory::Data,
+        impact: Impact::Low,
+        decided_by: DecidedBy::Agent,
+        status: DecisionStatus::Accepted,
+        revert: Some("switch the store".to_string()),
+    }
+}
+
+fn message(text: &str) -> TranscriptRecord {
+    TranscriptRecord::Message {
+        message: Message {
+            id: MessageId(format!("msg_{}", text.len())),
+            role: Role::User,
+            author: None,
+            at: at(1),
+            content: MessageContent::Text {
+                text: text.to_string(),
+            },
+        },
+    }
+}
+
+fn items() -> TranscriptRecord {
+    TranscriptRecord::ModelItems {
+        items: vec![serde_json::json!({"type": "reasoning", "encrypted": "abc"})],
+    }
+}
+
+fn task(id: &str, created: i64) -> TaskRecord {
+    TaskRecord {
+        id: TaskId(id.to_string()),
+        conversation: None,
+        specialist: "coder".to_string(),
+        title: format!("Task {id}"),
+        instructions: "Add a button".to_string(),
+        constraints: vec![],
+        workdir: PathBuf::from("/work"),
+        branch: Some(format!("polywright/{id}")),
+        created_at: at(created),
+        status: TaskStatus::Running { stage: None },
+        run_id: None,
+        result: None,
+        disposition: TaskDisposition::Pending,
+    }
+}
+
+fn workspace() -> WorkspaceManifest {
+    WorkspaceManifest {
+        views: vec![ViewSpec {
+            id: "open-todos".to_string(),
+            title: "Open todos".to_string(),
+            description: "What is left".to_string(),
+            a2ui: serde_json::json!({
+                "components": [{"id": "root", "type": "Text", "text": "Hi", "size": 1.5}],
+                "data": {"count": 3, "done": false, "tags": []},
+            }),
+            accepted: true,
+        }],
+    }
+}
+
+fn initialized() -> (TempProject, FsStateStore) {
+    let temp = TempProject::new();
+    let store = FsStateStore::new(temp.path());
+    store.init(&manifest()).unwrap();
+    (temp, store)
+}
+
+fn variant(err: &StoreError) -> String {
+    let debug = format!("{err:?}");
+    debug
+        .split(|c: char| !c.is_alphanumeric())
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+fn replace_with_dir(path: &Path) {
+    if path.is_dir() {
+        std::fs::remove_dir_all(path).unwrap();
+    } else if path.exists() {
+        std::fs::remove_file(path).unwrap();
+    }
+    std::fs::create_dir_all(path).unwrap();
+}
+
+fn set_modified(path: &Path, time: SystemTime) {
+    File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+}
+
+fn poison<T>(mutex: &Mutex<T>) {
+    with_silenced_panics(|| {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            let _guard = mutex.lock().unwrap();
+            panic!("poison the lock");
+        }));
+    });
+    assert!(mutex.is_poisoned());
+}
+
+#[test]
+fn before_init_reads_are_empty_and_writes_are_refused() {
+    let temp = TempProject::new();
+    let store = FsStateStore::new(temp.path());
+    let conversation = ConversationId::generate();
+
+    assert!(!store.exists());
+    assert_eq!(store.load_manifest().unwrap(), None);
+    assert_eq!(
+        store.load_workspace().unwrap(),
+        WorkspaceManifest::default()
+    );
+    assert_eq!(store.load_decisions().unwrap(), vec![]);
+    assert_eq!(store.load_tasks().unwrap(), vec![]);
+    assert_eq!(store.latest_conversation().unwrap(), None);
+
+    let refused = [
+        store.save_manifest(&manifest()).unwrap_err(),
+        store.append_decision(&decision("dec_1", "x")).unwrap_err(),
+        store
+            .append_transcript(&conversation, &message("hi"))
+            .unwrap_err(),
+        store.load_transcript(&conversation).unwrap_err(),
+        store.save_task(&task("task_1", 0)).unwrap_err(),
+        store.save_workspace(&workspace()).unwrap_err(),
+    ];
+    for err in &refused {
+        assert_eq!(variant(err), "NotInitialized");
+        assert_eq!(
+            err.to_string(),
+            "this project has no .polywright directory yet"
+        );
+    }
+    assert!(!store.dir().exists(), "nothing was written");
+}
+
+#[test]
+fn worktrees_live_under_the_state_directory() {
+    let temp = TempProject::new();
+    let store = FsStateStore::new(temp.path());
+    let task = TaskId("task_7".to_string());
+    assert_eq!(
+        store.worktree_path(&task),
+        temp.path()
+            .join(".polywright")
+            .join("worktrees")
+            .join("task_7")
+    );
+    assert_eq!(store.dir(), temp.path().join(".polywright"));
+}
+
+#[test]
+fn init_lays_out_the_state_directory() {
+    let (_temp, store) = initialized();
+    assert!(store.exists());
+    for dir in [CONVERSATIONS_DIR, TASKS_DIR, WORKTREES_DIR] {
+        assert!(store.dir().join(dir).is_dir(), "{dir}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(store.dir().join(".gitignore")).unwrap(),
+        "conversations/\ntasks/\nworktrees/\n"
+    );
+    assert_eq!(store.load_manifest().unwrap(), Some(manifest()));
+    assert_eq!(store.load_decisions().unwrap(), vec![]);
+    assert_eq!(store.load_tasks().unwrap(), vec![]);
+    assert_eq!(store.latest_conversation().unwrap(), None);
+    assert_eq!(
+        store.load_workspace().unwrap(),
+        WorkspaceManifest::default()
+    );
+}
+
+#[test]
+fn init_again_keeps_the_existing_files() {
+    let (_temp, store) = initialized();
+    std::fs::write(store.dir().join(".gitignore"), "mine\n").unwrap();
+    store.init(&ProjectManifest::named("other")).unwrap();
+    assert_eq!(store.load_manifest().unwrap(), Some(manifest()));
+    assert_eq!(
+        std::fs::read_to_string(store.dir().join(".gitignore")).unwrap(),
+        "mine\n"
+    );
+}
+
+#[test]
+fn init_completes_a_bare_state_directory() {
+    let temp = TempProject::new().with_marker();
+    let store = FsStateStore::new(temp.path());
+    assert!(store.exists());
+    assert_eq!(store.load_manifest().unwrap(), None);
+    store.init(&manifest()).unwrap();
+    assert_eq!(store.load_manifest().unwrap(), Some(manifest()));
+}
+
+#[test]
+fn init_reports_a_directory_it_cannot_create() {
+    let temp = TempProject::new().with_file(".polywright", "not a directory");
+    let store = FsStateStore::new(temp.path());
+    let err = store.init(&manifest()).unwrap_err();
+    assert_eq!(variant(&err), "Io");
+    assert!(err.to_string().starts_with("could not access "), "{err}");
+    assert!(std::error::Error::source(&err).is_some());
+}
+
+#[test]
+fn init_reports_a_file_it_cannot_write() {
+    let temp = TempProject::new().with_dir(".polywright/.gitignore");
+    let err = FsStateStore::new(temp.path())
+        .init(&manifest())
+        .unwrap_err();
+    assert_eq!(variant(&err), "Io");
+}
+
+#[test]
+fn the_manifest_is_replaced_whole() {
+    let (_temp, store) = initialized();
+    let mut changed = manifest();
+    changed.name = "renamed".to_string();
+    changed.preferences = Preferences::default();
+    changed.kind = None;
+    store.save_manifest(&changed).unwrap();
+    assert_eq!(store.load_manifest().unwrap(), Some(changed));
+}
+
+#[test]
+fn the_manifest_is_readable_toml() {
+    let (_temp, store) = initialized();
+    let text = std::fs::read_to_string(store.dir().join("project.toml")).unwrap();
+    assert!(text.contains("name = \"todo-web\""), "{text}");
+    assert!(text.contains("dependencies = \"always_ask\""), "{text}");
+}
+
+#[test]
+fn a_manifest_that_does_not_parse_is_invalid() {
+    let (_temp, store) = initialized();
+    std::fs::write(store.dir().join("project.toml"), "name = 3").unwrap();
+    let err = store.load_manifest().unwrap_err();
+    assert_eq!(variant(&err), "Invalid");
+    assert!(
+        err.to_string().contains("project.toml is not valid: "),
+        "{err}"
+    );
+}
+
+#[test]
+fn an_unreadable_manifest_is_an_io_error() {
+    let (_temp, store) = initialized();
+    replace_with_dir(&store.dir().join("project.toml"));
+    assert_eq!(variant(&store.load_manifest().unwrap_err()), "Io");
+    assert_eq!(
+        variant(&store.save_manifest(&manifest()).unwrap_err()),
+        "Io"
+    );
+}
+
+#[test]
+fn decisions_append_in_order() {
+    let (_temp, store) = initialized();
+    store.append_decision(&decision("dec_1", "first")).unwrap();
+    store.append_decision(&decision("dec_2", "second")).unwrap();
+    store
+        .append_decision(&decision("dec_1", "first, again"))
+        .unwrap();
+    assert_eq!(
+        store.load_decisions().unwrap(),
+        vec![
+            decision("dec_1", "first"),
+            decision("dec_2", "second"),
+            decision("dec_1", "first, again"),
+        ]
+    );
+    let text = std::fs::read_to_string(store.dir().join("decisions.jsonl")).unwrap();
+    assert_eq!(text.lines().count(), 3);
+}
+
+#[test]
+fn a_ledger_line_that_does_not_parse_is_skipped() {
+    let _trace = tracing_guard();
+    let (_temp, store) = initialized();
+    store.append_decision(&decision("dec_1", "first")).unwrap();
+    files::append_line(&store.dir().join("decisions.jsonl"), "{\"truncated").unwrap();
+    store.append_decision(&decision("dec_2", "second")).unwrap();
+    assert_eq!(
+        store.load_decisions().unwrap(),
+        vec![decision("dec_1", "first"), decision("dec_2", "second")]
+    );
+}
+
+#[test]
+fn an_unusable_ledger_is_an_io_error() {
+    let (_temp, store) = initialized();
+    replace_with_dir(&store.dir().join("decisions.jsonl"));
+    assert_eq!(variant(&store.load_decisions().unwrap_err()), "Io");
+    assert_eq!(
+        variant(&store.append_decision(&decision("dec_1", "x")).unwrap_err()),
+        "Io"
+    );
+}
+
+#[test]
+fn transcripts_keep_each_conversation_apart() {
+    let (_temp, store) = initialized();
+    let first = ConversationId::generate();
+    let second = ConversationId::generate();
+    store.append_transcript(&first, &message("hello")).unwrap();
+    store.append_transcript(&second, &message("other")).unwrap();
+    store.append_transcript(&first, &items()).unwrap();
+    assert_eq!(
+        store.load_transcript(&first).unwrap(),
+        vec![message("hello"), items()]
+    );
+    assert_eq!(
+        store.load_transcript(&second).unwrap(),
+        vec![message("other")]
+    );
+    assert!(
+        store
+            .dir()
+            .join("conversations")
+            .join(format!("{}.jsonl", first.0))
+            .is_file()
+    );
+}
+
+#[test]
+fn a_conversation_with_no_transcript_yet_is_empty() {
+    let (_temp, store) = initialized();
+    assert_eq!(
+        store.load_transcript(&ConversationId::generate()).unwrap(),
+        vec![]
+    );
+}
+
+#[test]
+fn a_transcript_line_that_does_not_parse_is_skipped() {
+    let _trace = tracing_guard();
+    let (_temp, store) = initialized();
+    let conversation = ConversationId("conv_a".to_string());
+    store
+        .append_transcript(&conversation, &message("one"))
+        .unwrap();
+    let path = store.dir().join("conversations").join("conv_a.jsonl");
+    files::append_line(&path, "{\"record\":\"unknown\"}").unwrap();
+    store
+        .append_transcript(&conversation, &message("three"))
+        .unwrap();
+    assert_eq!(
+        store.load_transcript(&conversation).unwrap(),
+        vec![message("one"), message("three")]
+    );
+}
+
+#[test]
+fn a_conversation_id_that_could_escape_is_refused() {
+    let (_temp, store) = initialized();
+    let escape = ConversationId("../../outside".to_string());
+    let err = store.append_transcript(&escape, &message("x")).unwrap_err();
+    assert_eq!(variant(&err), "Invalid");
+    assert!(
+        err.to_string().contains("is not a valid record id"),
+        "{err}"
+    );
+    assert_eq!(
+        variant(&store.load_transcript(&escape).unwrap_err()),
+        "Invalid"
+    );
+}
+
+#[test]
+fn an_unusable_transcript_is_an_io_error() {
+    let (_temp, store) = initialized();
+    let conversation = ConversationId("conv_a".to_string());
+    replace_with_dir(&store.dir().join("conversations").join("conv_a.jsonl"));
+    assert_eq!(
+        variant(&store.load_transcript(&conversation).unwrap_err()),
+        "Io"
+    );
+    assert_eq!(
+        variant(
+            &store
+                .append_transcript(&conversation, &message("x"))
+                .unwrap_err()
+        ),
+        "Io"
+    );
+}
+
+#[test]
+fn the_latest_conversation_is_the_last_modified_transcript() {
+    let (_temp, store) = initialized();
+    let older_id = ConversationId("conv_b".to_string());
+    let newer_id = ConversationId("conv_a".to_string());
+    store.append_transcript(&older_id, &message("x")).unwrap();
+    store.append_transcript(&newer_id, &message("y")).unwrap();
+    let dir = store.dir().join("conversations");
+    let now = SystemTime::now();
+    set_modified(&dir.join("conv_b.jsonl"), now);
+    set_modified(&dir.join("conv_a.jsonl"), now + Duration::from_secs(60));
+    assert_eq!(store.latest_conversation().unwrap(), Some(newer_id));
+
+    set_modified(&dir.join("conv_b.jsonl"), now + Duration::from_secs(120));
+    assert_eq!(store.latest_conversation().unwrap(), Some(older_id));
+}
+
+#[test]
+fn equally_recent_transcripts_resolve_to_the_later_id() {
+    let (_temp, store) = initialized();
+    let dir = store.dir().join("conversations");
+    let now = SystemTime::now();
+    for id in ["conv_1", "conv_2"] {
+        store
+            .append_transcript(&ConversationId(id.to_string()), &message("x"))
+            .unwrap();
+        set_modified(&dir.join(format!("{id}.jsonl")), now);
+    }
+    assert_eq!(
+        store.latest_conversation().unwrap(),
+        Some(ConversationId("conv_2".to_string()))
+    );
+}
+
+#[test]
+fn only_transcripts_count_as_conversations() {
+    let (_temp, store) = initialized();
+    std::fs::write(store.dir().join("conversations").join("notes.txt"), "").unwrap();
+    assert_eq!(store.latest_conversation().unwrap(), None);
+}
+
+#[test]
+fn an_unreadable_conversations_directory_is_an_io_error() {
+    let (_temp, store) = initialized();
+    let dir = store.dir().join("conversations");
+    std::fs::remove_dir(&dir).unwrap();
+    std::fs::write(&dir, "").unwrap();
+    assert_eq!(variant(&store.latest_conversation().unwrap_err()), "Io");
+}
+
+#[test]
+fn tasks_are_saved_replaced_and_listed_oldest_first() {
+    let (_temp, store) = initialized();
+    store.save_task(&task("task_b", 10)).unwrap();
+    store.save_task(&task("task_a", 20)).unwrap();
+    store.save_task(&task("task_c", 10)).unwrap();
+    let mut finished = task("task_b", 10);
+    finished.status = TaskStatus::Succeeded;
+    store.save_task(&finished).unwrap();
+    assert_eq!(
+        store.load_tasks().unwrap(),
+        vec![finished, task("task_c", 10), task("task_a", 20)]
+    );
+    let text = std::fs::read_to_string(store.dir().join("tasks").join("task_a.json")).unwrap();
+    assert!(text.ends_with("}\n"), "{text}");
+}
+
+#[test]
+fn task_files_that_do_not_parse_are_skipped() {
+    let _trace = tracing_guard();
+    let (_temp, store) = initialized();
+    store.save_task(&task("task_a", 0)).unwrap();
+    let dir = store.dir().join("tasks");
+    std::fs::write(dir.join("task_broken.json"), "{").unwrap();
+    std::fs::write(dir.join("README.md"), "not a task").unwrap();
+    assert_eq!(store.load_tasks().unwrap(), vec![task("task_a", 0)]);
+}
+
+#[test]
+fn an_unreadable_task_file_is_an_io_error() {
+    let (_temp, store) = initialized();
+    replace_with_dir(&store.dir().join("tasks").join("task_a.json"));
+    assert_eq!(variant(&store.load_tasks().unwrap_err()), "Io");
+    assert_eq!(
+        variant(&store.save_task(&task("task_a", 0)).unwrap_err()),
+        "Io"
+    );
+}
+
+#[test]
+fn an_unreadable_tasks_directory_is_an_io_error() {
+    let (_temp, store) = initialized();
+    let dir = store.dir().join("tasks");
+    std::fs::remove_dir(&dir).unwrap();
+    std::fs::write(&dir, "").unwrap();
+    assert_eq!(variant(&store.load_tasks().unwrap_err()), "Io");
+}
+
+#[test]
+fn a_task_id_that_could_escape_is_refused() {
+    let (_temp, store) = initialized();
+    let err = store.save_task(&task("../task", 0)).unwrap_err();
+    assert_eq!(variant(&err), "Invalid");
+}
+
+#[cfg(unix)]
+fn not_unicode() -> PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    PathBuf::from(OsStr::from_bytes(b"/work/\xff"))
+}
+
+#[cfg(windows)]
+fn not_unicode() -> PathBuf {
+    use std::os::windows::ffi::OsStringExt;
+    PathBuf::from(std::ffi::OsString::from_wide(&[0x0077, 0xD800]))
+}
+
+#[test]
+fn a_task_whose_workdir_is_not_unicode_is_invalid() {
+    let (_temp, store) = initialized();
+    let mut record = task("task_a", 0);
+    record.workdir = not_unicode();
+    let err = store.save_task(&record).unwrap_err();
+    assert_eq!(variant(&err), "Invalid");
+    assert!(err.to_string().contains("UTF-8"), "{err}");
+}
+
+#[test]
+fn the_workspace_round_trips_through_toml() {
+    let (_temp, store) = initialized();
+    store.save_workspace(&workspace()).unwrap();
+    assert_eq!(store.load_workspace().unwrap(), workspace());
+    store.save_workspace(&WorkspaceManifest::default()).unwrap();
+    assert_eq!(
+        store.load_workspace().unwrap(),
+        WorkspaceManifest::default()
+    );
+}
+
+#[test]
+fn a_view_toml_cannot_hold_is_invalid() {
+    let (_temp, store) = initialized();
+    let mut workspace = workspace();
+    workspace.views[0].a2ui = serde_json::json!({"data": {"selected": null}});
+    let err = store.save_workspace(&workspace).unwrap_err();
+    assert_eq!(variant(&err), "Invalid");
+    assert!(!store.dir().join("workspace.toml").exists());
+}
+
+#[test]
+fn a_workspace_that_does_not_parse_is_invalid() {
+    let (_temp, store) = initialized();
+    std::fs::write(store.dir().join("workspace.toml"), "views = 1").unwrap();
+    assert_eq!(variant(&store.load_workspace().unwrap_err()), "Invalid");
+}
+
+#[test]
+fn an_unusable_workspace_file_is_an_io_error() {
+    let (_temp, store) = initialized();
+    replace_with_dir(&store.dir().join("workspace.toml"));
+    assert_eq!(variant(&store.load_workspace().unwrap_err()), "Io");
+    assert_eq!(
+        variant(&store.save_workspace(&workspace()).unwrap_err()),
+        "Io"
+    );
+}
+
+#[test]
+fn record_ids_are_plain_names() {
+    assert!(is_record_id("conv_0190f2abc"));
+    assert!(is_record_id("a-b"));
+    assert!(is_record_id("A_1"));
+    assert!(!is_record_id(""));
+    assert!(!is_record_id(".."));
+    assert!(!is_record_id("a/b"));
+    assert!(!is_record_id("a\\b"));
+}
+
+#[test]
+fn transcript_records_are_tagged() {
+    let json = serde_json::to_value(items()).unwrap();
+    assert_eq!(json["record"], "model_items");
+    let json = serde_json::to_value(message("hi")).unwrap();
+    assert_eq!(json["record"], "message");
+    assert_eq!(json["message"]["content"]["type"], "text");
+}
+
+#[test]
+fn memory_state_starts_uninitialized_and_keeps_the_first_manifest() {
+    let temp = TempProject::new();
+    let store = MemoryStateStore::new(temp.path());
+    assert!(!store.exists());
+    assert_eq!(store.load_manifest().unwrap(), None);
+    store.init(&manifest()).unwrap();
+    store.init(&ProjectManifest::named("other")).unwrap();
+    assert!(store.exists());
+    assert_eq!(store.load_manifest().unwrap(), Some(manifest()));
+    store
+        .save_manifest(&ProjectManifest::named("other"))
+        .unwrap();
+    assert_eq!(
+        store.load_manifest().unwrap(),
+        Some(ProjectManifest::named("other"))
+    );
+    assert!(!temp.path().join(".polywright").exists(), "memory only");
+}
+
+#[test]
+fn memory_state_holds_every_kind_of_record() {
+    let temp = TempProject::new();
+    let store = MemoryStateStore::new(temp.path());
+    let first = ConversationId("conv_1".to_string());
+    let second = ConversationId("conv_2".to_string());
+
+    store.append_decision(&decision("dec_1", "a")).unwrap();
+    store.append_decision(&decision("dec_2", "b")).unwrap();
+    assert_eq!(
+        store.load_decisions().unwrap(),
+        vec![decision("dec_1", "a"), decision("dec_2", "b")]
+    );
+
+    assert_eq!(store.latest_conversation().unwrap(), None);
+    store.append_transcript(&first, &message("one")).unwrap();
+    store.append_transcript(&second, &message("two")).unwrap();
+    store.append_transcript(&first, &items()).unwrap();
+    assert_eq!(
+        store.load_transcript(&first).unwrap(),
+        vec![message("one"), items()]
+    );
+    assert_eq!(
+        store.load_transcript(&ConversationId::generate()).unwrap(),
+        vec![]
+    );
+    assert_eq!(store.latest_conversation().unwrap(), Some(first));
+
+    store.save_task(&task("task_a", 0)).unwrap();
+    store.save_task(&task("task_b", 1)).unwrap();
+    let mut done = task("task_a", 0);
+    done.status = TaskStatus::Cancelled;
+    store.save_task(&done).unwrap();
+    assert_eq!(store.load_tasks().unwrap(), vec![done, task("task_b", 1)]);
+
+    assert_eq!(
+        store.load_workspace().unwrap(),
+        WorkspaceManifest::default()
+    );
+    store.save_workspace(&workspace()).unwrap();
+    assert_eq!(store.load_workspace().unwrap(), workspace());
+
+    assert_eq!(
+        store.worktree_path(&TaskId("task_a".to_string())),
+        temp.path()
+            .join(".polywright")
+            .join("worktrees")
+            .join("task_a")
+    );
+}
+
+#[test]
+fn memory_state_survives_a_poisoned_lock() {
+    let temp = TempProject::new();
+    let store = MemoryStateStore::new(temp.path());
+    poison(&store.state);
+    let conversation = ConversationId("conv_1".to_string());
+
+    assert!(!store.exists());
+    store.init(&manifest()).unwrap();
+    assert_eq!(store.load_manifest().unwrap(), Some(manifest()));
+    store.save_manifest(&manifest()).unwrap();
+    store.append_decision(&decision("dec_1", "a")).unwrap();
+    assert_eq!(store.load_decisions().unwrap().len(), 1);
+    store.append_transcript(&conversation, &items()).unwrap();
+    assert_eq!(store.load_transcript(&conversation).unwrap(), vec![items()]);
+    assert_eq!(store.latest_conversation().unwrap(), Some(conversation));
+    store.save_task(&task("task_a", 0)).unwrap();
+    assert_eq!(store.load_tasks().unwrap().len(), 1);
+    store.save_workspace(&workspace()).unwrap();
+    assert_eq!(store.load_workspace().unwrap(), workspace());
+}

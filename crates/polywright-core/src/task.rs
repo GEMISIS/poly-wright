@@ -134,3 +134,166 @@ pub struct TaskRecord {
     /// What happened to its changes.
     pub disposition: TaskDisposition,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn every_status() -> [(TaskStatus, bool); 7] {
+        [
+            (TaskStatus::Queued, false),
+            (TaskStatus::Starting, false),
+            (
+                TaskStatus::Running {
+                    stage: Some("implement".to_string()),
+                },
+                false,
+            ),
+            (
+                TaskStatus::NeedsAttention {
+                    reason: "approve npm install".to_string(),
+                },
+                false,
+            ),
+            (TaskStatus::Succeeded, true),
+            (
+                TaskStatus::Failed {
+                    message: "tests failed".to_string(),
+                },
+                true,
+            ),
+            (TaskStatus::Cancelled, true),
+        ]
+    }
+
+    fn record() -> TaskRecord {
+        TaskRecord {
+            id: TaskId("task_1".to_string()),
+            conversation: Some(ConversationId("conv_1".to_string())),
+            specialist: "coder".to_string(),
+            title: "Add a clear button".to_string(),
+            instructions: "Add a button that clears done todos".to_string(),
+            constraints: vec!["no new dependencies".to_string()],
+            workdir: PathBuf::from("/p/.polywright/worktrees/task_1"),
+            branch: Some("polywright/task_1".to_string()),
+            created_at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
+            status: TaskStatus::Succeeded,
+            run_id: Some("run_9".to_string()),
+            result: Some(TaskResult {
+                summary: "Added it".to_string(),
+                changed_files: vec![
+                    ChangedFile {
+                        path: "app.js".to_string(),
+                        change: FileChange::Modified,
+                    },
+                    ChangedFile {
+                        path: "new.css".to_string(),
+                        change: FileChange::Added,
+                    },
+                ],
+                artifacts: vec!["notes.md".to_string()],
+                cost_micros: Some(1200),
+            }),
+            disposition: TaskDisposition::Applied,
+        }
+    }
+
+    #[test]
+    fn only_succeeded_failed_and_cancelled_are_terminal() {
+        for (status, terminal) in every_status() {
+            assert_eq!(status.is_terminal(), terminal, "{status:?}");
+        }
+    }
+
+    #[test]
+    fn statuses_are_tagged_by_state() {
+        let json: Vec<String> = every_status()
+            .iter()
+            .map(|(status, _)| serde_json::to_string(status).unwrap())
+            .collect();
+        assert_eq!(
+            json,
+            [
+                r#"{"state":"queued"}"#,
+                r#"{"state":"starting"}"#,
+                r#"{"state":"running","stage":"implement"}"#,
+                r#"{"state":"needs_attention","reason":"approve npm install"}"#,
+                r#"{"state":"succeeded"}"#,
+                r#"{"state":"failed","message":"tests failed"}"#,
+                r#"{"state":"cancelled"}"#,
+            ]
+        );
+        let running: TaskStatus = serde_json::from_str(r#"{"state":"running"}"#).unwrap();
+        assert_eq!(running, TaskStatus::Running { stage: None });
+        assert_eq!(
+            serde_json::to_string(&running).unwrap(),
+            r#"{"state":"running"}"#
+        );
+    }
+
+    #[test]
+    fn task_records_round_trip() {
+        let record = record();
+        let json = serde_json::to_string_pretty(&record).unwrap();
+        let back: TaskRecord = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, record);
+    }
+
+    #[test]
+    fn a_minimal_record_takes_its_defaults() {
+        let json = serde_json::json!({
+            "id": "task_2",
+            "specialist": "investigator",
+            "title": "Look around",
+            "instructions": "Find the entry point",
+            "workdir": "/p",
+            "created_at": "2024-01-01T00:00:00Z",
+            "status": {"state": "queued"},
+            "disposition": "pending",
+        });
+        let record: TaskRecord = serde_json::from_value(json).unwrap();
+        assert_eq!(record.conversation, None);
+        assert_eq!(record.constraints, Vec::<String>::new());
+        assert_eq!(record.branch, None);
+        assert_eq!(record.run_id, None);
+        assert_eq!(record.result, None);
+        assert_eq!(record.disposition, TaskDisposition::Pending);
+    }
+
+    #[test]
+    fn an_empty_result_has_no_files_and_no_cost() {
+        let result: TaskResult = serde_json::from_str(r#"{"summary":"done"}"#).unwrap();
+        assert_eq!(
+            result,
+            TaskResult {
+                summary: "done".to_string(),
+                ..TaskResult::default()
+            }
+        );
+        assert_eq!(
+            serde_json::to_string(&result).unwrap(),
+            r#"{"summary":"done","changed_files":[],"artifacts":[]}"#
+        );
+    }
+
+    #[test]
+    fn changes_and_dispositions_serialize_in_snake_case() {
+        let changes: Vec<String> = [
+            FileChange::Added,
+            FileChange::Modified,
+            FileChange::Deleted,
+            FileChange::Other,
+        ]
+        .iter()
+        .map(|change| serde_json::to_string(change).unwrap())
+        .collect();
+        assert_eq!(
+            changes,
+            [r#""added""#, r#""modified""#, r#""deleted""#, r#""other""#]
+        );
+        assert_eq!(
+            serde_json::to_string(&TaskDisposition::Discarded).unwrap(),
+            r#""discarded""#
+        );
+    }
+}

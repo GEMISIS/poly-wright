@@ -180,3 +180,137 @@ pub struct DecisionRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revert: Option<String>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EVERY_CATEGORY: [(DecisionCategory, bool); 14] = [
+        (DecisionCategory::Product, false),
+        (DecisionCategory::Design, false),
+        (DecisionCategory::Code, false),
+        (DecisionCategory::Testing, false),
+        (DecisionCategory::Dependencies, false),
+        (DecisionCategory::Architecture, true),
+        (DecisionCategory::Data, true),
+        (DecisionCategory::Destructive, true),
+        (DecisionCategory::External, true),
+        (DecisionCategory::Spending, true),
+        (DecisionCategory::Security, true),
+        (DecisionCategory::Licensing, true),
+        (DecisionCategory::Environment, true),
+        (DecisionCategory::Other, false),
+    ];
+
+    fn record(revert: Option<&str>) -> DecisionRecord {
+        DecisionRecord {
+            id: DecisionId("dec_1".to_string()),
+            at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
+            conversation: Some(ConversationId("conv_1".to_string())),
+            task: Some(TaskId("task_1".to_string())),
+            summary: "Storage".to_string(),
+            choice: "localStorage".to_string(),
+            rationale: "No server".to_string(),
+            door: Door::TwoWay,
+            category: DecisionCategory::Code,
+            impact: Impact::High,
+            decided_by: DecidedBy::User,
+            status: DecisionStatus::Superseded,
+            revert: revert.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn the_one_way_floor_covers_exactly_the_irreversible_categories() {
+        for (category, one_way) in EVERY_CATEGORY {
+            assert_eq!(category.always_one_way(), one_way, "{category:?}");
+        }
+    }
+
+    #[test]
+    fn categories_serialize_in_snake_case() {
+        let names: Vec<String> = EVERY_CATEGORY
+            .iter()
+            .map(|(category, _)| serde_json::to_string(category).unwrap())
+            .collect();
+        assert_eq!(
+            names.join(","),
+            r#""product","design","code","testing","dependencies","architecture","data","destructive","external","spending","security","licensing","environment","other""#
+        );
+    }
+
+    #[test]
+    fn the_default_autonomy_is_balanced() {
+        assert_eq!(AutonomyLevel::default(), AutonomyLevel::Balanced);
+        assert_eq!(
+            serde_json::to_string(&AutonomyLevel::GuideMe).unwrap(),
+            r#""guide_me""#
+        );
+    }
+
+    #[test]
+    fn empty_preferences_serialize_to_nothing() {
+        let preferences = Preferences::default();
+        assert_eq!(serde_json::to_string(&preferences).unwrap(), "{}");
+        let back: Preferences = serde_json::from_str("{}").unwrap();
+        assert_eq!(back, preferences);
+    }
+
+    #[test]
+    fn preferences_round_trip_with_category_rules() {
+        let preferences = Preferences {
+            autonomy: Some(AutonomyLevel::Autonomous),
+            categories: [
+                (DecisionCategory::Dependencies, CategoryRule::AlwaysAsk),
+                (DecisionCategory::Design, CategoryRule::Proceed),
+            ]
+            .into(),
+        };
+        let json = serde_json::to_value(&preferences).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "autonomy": "autonomous",
+                "categories": {"design": "proceed", "dependencies": "always_ask"},
+            })
+        );
+        let back: Preferences = serde_json::from_value(json).unwrap();
+        assert_eq!(back, preferences);
+        let toml_back: Preferences =
+            toml::from_str(&toml::to_string(&preferences).unwrap()).unwrap();
+        assert_eq!(toml_back, preferences);
+    }
+
+    #[test]
+    fn decision_records_round_trip() {
+        for revert in [Some("git revert the merge"), None] {
+            let record = record(revert);
+            let line = serde_json::to_string(&record).unwrap();
+            let back: DecisionRecord = serde_json::from_str(&line).unwrap();
+            assert_eq!(back, record);
+            assert_eq!(line.contains("revert"), revert.is_some(), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_minimal_record_takes_its_defaults() {
+        let json = serde_json::json!({
+            "id": "dec_2",
+            "at": "2024-01-01T00:00:00Z",
+            "summary": "s",
+            "choice": "c",
+            "rationale": "r",
+            "door": "one_way",
+            "category": "external",
+            "impact": "low",
+            "decided_by": "agent",
+            "status": "pending",
+        });
+        let record: DecisionRecord = serde_json::from_value(json).unwrap();
+        assert_eq!(record.conversation, None);
+        assert_eq!(record.task, None);
+        assert_eq!(record.revert, None);
+        assert_eq!(record.door, Door::OneWay);
+        assert_eq!(record.status, DecisionStatus::Pending);
+    }
+}

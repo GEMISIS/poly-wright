@@ -128,3 +128,147 @@ pub enum Answer {
     /// An answer in the user's own words.
     Text(String),
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn question() -> Question {
+        Question {
+            id: QuestionId("q_1".to_string()),
+            prompt: "Where should todos be stored?".to_string(),
+            options: vec![
+                QuestionOption {
+                    label: "In the browser".to_string(),
+                    description: "localStorage; nothing to run".to_string(),
+                },
+                QuestionOption {
+                    label: "On a server".to_string(),
+                    description: String::new(),
+                },
+            ],
+            recommended: Some(0),
+            allow_free_text: true,
+            door: Door::OneWay,
+            category: DecisionCategory::Data,
+            impact: Impact::High,
+        }
+    }
+
+    fn every_content() -> Vec<MessageContent> {
+        vec![
+            MessageContent::Text {
+                text: "Hello".to_string(),
+            },
+            MessageContent::Question(question()),
+            MessageContent::Answer {
+                question: QuestionId("q_1".to_string()),
+                answer: Answer::Option(0),
+            },
+            MessageContent::Answer {
+                question: QuestionId("q_1".to_string()),
+                answer: Answer::Text("Somewhere else".to_string()),
+            },
+            MessageContent::Assumption {
+                decision: DecisionId("dec_1".to_string()),
+                text: "Assumed plain CSS".to_string(),
+            },
+            MessageContent::TaskStarted {
+                task: TaskId("task_1".to_string()),
+                specialist: "coder".to_string(),
+                title: "Add a button".to_string(),
+            },
+            MessageContent::TaskFinished {
+                task: TaskId("task_1".to_string()),
+                status: TaskStatus::Succeeded,
+                summary: "Added".to_string(),
+            },
+            MessageContent::Notice {
+                text: "No API key".to_string(),
+            },
+        ]
+    }
+
+    #[test]
+    fn every_kind_of_message_round_trips() {
+        let at = DateTime::from_timestamp(1_700_000_000, 5).unwrap();
+        for (index, content) in every_content().into_iter().enumerate() {
+            let message = Message {
+                id: MessageId(format!("msg_{index}")),
+                role: [Role::User, Role::Agent, Role::System][index % 3],
+                author: (index == 0).then(|| "ada".to_string()),
+                at,
+                content,
+            };
+            let json = serde_json::to_string(&message).unwrap();
+            let back: Message = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, message);
+        }
+    }
+
+    #[test]
+    fn contents_are_tagged_by_type() {
+        let types: Vec<String> = every_content()
+            .iter()
+            .map(|content| serde_json::to_value(content).unwrap()["type"].to_string())
+            .collect();
+        assert_eq!(
+            types,
+            [
+                r#""text""#,
+                r#""question""#,
+                r#""answer""#,
+                r#""answer""#,
+                r#""assumption""#,
+                r#""task_started""#,
+                r#""task_finished""#,
+                r#""notice""#,
+            ]
+        );
+    }
+
+    #[test]
+    fn answers_and_roles_serialize_in_snake_case() {
+        assert_eq!(
+            serde_json::to_string(&Answer::Option(2)).unwrap(),
+            r#"{"option":2}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Answer::Text("x".to_string())).unwrap(),
+            r#"{"text":"x"}"#
+        );
+        assert_eq!(serde_json::to_string(&Role::System).unwrap(), r#""system""#);
+    }
+
+    #[test]
+    fn a_minimal_question_takes_its_defaults() {
+        let json = serde_json::json!({
+            "id": "q_2",
+            "prompt": "Ready?",
+            "allow_free_text": false,
+            "door": "two_way",
+            "category": "product",
+            "impact": "low",
+        });
+        let question: Question = serde_json::from_value(json).unwrap();
+        assert_eq!(question.options, vec![]);
+        assert_eq!(question.recommended, None);
+        let option: QuestionOption = serde_json::from_str(r#"{"label":"Yes"}"#).unwrap();
+        assert_eq!(option.description, "");
+    }
+
+    #[test]
+    fn a_local_message_has_no_author() {
+        let message = Message {
+            id: MessageId("msg_1".to_string()),
+            role: Role::User,
+            author: None,
+            at: DateTime::from_timestamp(0, 0).unwrap(),
+            content: MessageContent::Text {
+                text: "hi".to_string(),
+            },
+        };
+        let json = serde_json::to_value(&message).unwrap();
+        assert_eq!(json.get("author"), None);
+    }
+}

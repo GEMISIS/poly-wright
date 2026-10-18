@@ -1,0 +1,174 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use super::*;
+use polywright_testkit::{TempProject, with_silenced_panics};
+
+fn poison<T>(mutex: &Mutex<T>) {
+    with_silenced_panics(|| {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            let _guard = mutex.lock().unwrap();
+            panic!("poison the lock");
+        }));
+    });
+    assert!(mutex.is_poisoned());
+}
+
+fn custom() -> UserSettings {
+    UserSettings {
+        autonomy: AutonomyLevel::Autonomous,
+        credentials: CredentialSource::PolyWright,
+        model: "muse-spark-1.3-contributor".to_string(),
+        effort: "high".to_string(),
+    }
+}
+
+#[test]
+fn the_defaults_are_balanced_leviath_and_the_default_model() {
+    let settings = UserSettings::default();
+    assert_eq!(
+        settings,
+        UserSettings {
+            autonomy: AutonomyLevel::Balanced,
+            credentials: CredentialSource::Leviath,
+            model: DEFAULT_MODEL.to_string(),
+            effort: "low".to_string(),
+        }
+    );
+}
+
+#[test]
+fn missing_fields_take_their_defaults() {
+    let settings: UserSettings = toml::from_str("").unwrap();
+    assert_eq!(settings, UserSettings::default());
+    let settings: UserSettings = toml::from_str("autonomy = \"guide_me\"").unwrap();
+    assert_eq!(settings.autonomy, AutonomyLevel::GuideMe);
+    assert_eq!(settings.model, DEFAULT_MODEL);
+}
+
+#[test]
+fn settings_serialize_in_snake_case() {
+    let text = toml::to_string(&custom()).unwrap();
+    assert!(text.contains("autonomy = \"autonomous\""), "{text}");
+    assert!(text.contains("credentials = \"poly_wright\""), "{text}");
+}
+
+#[test]
+fn the_default_path_is_in_the_os_config_directory() {
+    let path = FileSettingsStore::default_path().unwrap();
+    assert_eq!(
+        path,
+        dirs::config_dir()
+            .unwrap()
+            .join("dev.polywright.app")
+            .join("settings.toml")
+    );
+}
+
+#[test]
+fn a_store_reports_its_path() {
+    let store = FileSettingsStore::at(PathBuf::from("x/settings.toml"));
+    assert_eq!(store.path(), Path::new("x/settings.toml"));
+}
+
+#[test]
+fn a_missing_file_loads_the_defaults() {
+    let temp = TempProject::new();
+    let store = FileSettingsStore::at(temp.path().join("settings.toml"));
+    assert_eq!(store.load().unwrap(), UserSettings::default());
+    assert!(!store.path().exists(), "loading never creates the file");
+}
+
+#[test]
+fn saved_settings_load_back_and_create_the_directory() {
+    let temp = TempProject::new();
+    let path = temp.path().join(CONFIG_DIR_NAME).join(SETTINGS_FILE_NAME);
+    let store = FileSettingsStore::at(path.clone());
+    store.save(&custom()).unwrap();
+    assert_eq!(store.load().unwrap(), custom());
+
+    let mut changed = custom();
+    changed.model = "other".to_string();
+    store.save(&changed).unwrap();
+    assert_eq!(store.load().unwrap(), changed);
+    let names: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, [SETTINGS_FILE_NAME], "no temporary file is left");
+}
+
+#[test]
+fn a_file_that_is_not_toml_is_invalid() {
+    let temp = TempProject::new().with_file("settings.toml", "autonomy = [");
+    let path = temp.path().join("settings.toml");
+    let err = FileSettingsStore::at(path.clone()).load().unwrap_err();
+    let SettingsError::Invalid {
+        path: reported,
+        message,
+    } = &err
+    else {
+        unreachable!("{err:?}")
+    };
+    assert_eq!(reported, &path);
+    assert!(!message.is_empty());
+    let text = err.to_string();
+    assert!(text.contains("is not a valid settings file: "), "{text}");
+}
+
+#[test]
+fn a_value_of_the_wrong_kind_is_invalid() {
+    let temp = TempProject::new().with_file("settings.toml", "autonomy = \"reckless\"");
+    let err = FileSettingsStore::at(temp.path().join("settings.toml"))
+        .load()
+        .unwrap_err();
+    assert!(format!("{err:?}").starts_with("Invalid"), "{err:?}");
+    assert!(err.to_string().contains("reckless"), "{err}");
+}
+
+#[test]
+fn an_unreadable_file_is_an_io_error() {
+    let temp = TempProject::new().with_dir("settings.toml");
+    let err = FileSettingsStore::at(temp.path().join("settings.toml"))
+        .load()
+        .unwrap_err();
+    assert!(format!("{err:?}").starts_with("Io"), "{err:?}");
+    assert!(err.to_string().starts_with("could not access "), "{err}");
+    assert!(std::error::Error::source(&err).is_some());
+}
+
+#[test]
+fn an_unwritable_location_is_an_io_error() {
+    // The settings directory's place is taken by a file.
+    let temp = TempProject::new().with_file("taken", "");
+    let store = FileSettingsStore::at(temp.path().join("taken").join("settings.toml"));
+    let err = store.save(&custom()).unwrap_err();
+    assert!(format!("{err:?}").starts_with("Io"), "{err:?}");
+}
+
+#[test]
+fn memory_settings_start_at_the_defaults_or_the_given_settings() {
+    assert_eq!(
+        MemorySettingsStore::default().load().unwrap(),
+        UserSettings::default()
+    );
+    assert_eq!(
+        MemorySettingsStore::with(custom()).load().unwrap(),
+        custom()
+    );
+}
+
+#[test]
+fn memory_settings_keep_what_is_saved() {
+    let store = MemorySettingsStore::default();
+    store.save(&custom()).unwrap();
+    assert_eq!(store.load().unwrap(), custom());
+}
+
+#[test]
+fn memory_settings_survive_a_poisoned_lock() {
+    let store = MemorySettingsStore::with(custom());
+    poison(&store.settings);
+    assert_eq!(store.load().unwrap(), custom());
+    store.save(&UserSettings::default()).unwrap();
+    assert_eq!(store.load().unwrap(), UserSettings::default());
+}

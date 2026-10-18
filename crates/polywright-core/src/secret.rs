@@ -24,3 +24,23 @@ impl fmt::Debug for Secret {
         f.write_str("Secret(***)")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_never_shows_the_value() {
+        let secret = Secret::new("sk-very-secret".to_string());
+        assert_eq!(format!("{secret:?}"), "Secret(***)");
+        assert_eq!(format!("{:?}", Some(&secret)), "Some(Secret(***))");
+    }
+
+    #[test]
+    fn expose_returns_the_value() {
+        let secret = Secret::new("sk-1".to_string());
+        assert_eq!(secret.expose(), "sk-1");
+        assert_eq!(secret.clone(), secret);
+        assert_ne!(secret, Secret::new("sk-2".to_string()));
+    }
+}

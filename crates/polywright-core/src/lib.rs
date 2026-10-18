@@ -9,6 +9,7 @@
 pub mod activity;
 pub mod conversation;
 pub mod decision;
+mod files;
 pub mod ids;
 pub mod manifest;
 pub mod process;

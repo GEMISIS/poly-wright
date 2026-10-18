@@ -333,7 +333,9 @@ pub fn run_worker(project: &Project, endpoint: &WorkerEndpoint) {
     while let Some(command) = pending.pop_front().or_else(|| endpoint.recv()) {
         handle(project, endpoint, &mut ids, &mut pending, command);
     }
-    tracing::debug!(project = %project.name, "worker stopped: the UI closed its link");
+    // Tracing fields are plain identifiers (see `crate::store`'s `read_jsonl`).
+    let project = &project.name;
+    tracing::debug!(%project, "worker stopped: the UI closed its link");
 }
 
 /// Start the worker on its own named thread and return the UI's link.
@@ -380,8 +382,9 @@ fn handle(
             endpoint.emit(Event::SummaryLoaded(result));
             endpoint.emit(Event::ActivityFinished { id, outcome });
         }
-        Command::Cancel(id) => {
-            tracing::debug!(id = id.0, "cancel ignored: nothing cancellable is running");
+        Command::Cancel(activity) => {
+            let id = activity.0;
+            tracing::debug!(id, "cancel ignored: nothing cancellable is running");
         }
         other => {
             tracing::debug!(?other, "the basic worker only scans the project");
@@ -492,6 +495,26 @@ mod tests {
                 outcome: ActivityOutcome::Failed { message },
             }
         );
+    }
+
+    #[test]
+    fn commands_the_basic_worker_does_not_serve_are_logged_and_dropped() {
+        let _trace = tracing_guard();
+        let temp = TempProject::named("idle");
+        let project = Project::open(temp.path()).unwrap();
+        let (link, endpoint) = channel(noop());
+        let mut ids = ActivityIds::default();
+        let mut pending = VecDeque::new();
+        handle(
+            &project,
+            &endpoint,
+            &mut ids,
+            &mut pending,
+            Command::LoadSetup,
+        );
+        assert_eq!(link.drain(), vec![]);
+        assert_eq!(pending, VecDeque::new());
+        assert_eq!(ids.allocate(), ActivityId(1), "no activity was started");
     }
 
     #[test]

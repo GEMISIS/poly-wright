@@ -1,11 +1,12 @@
 //! Per-user settings, kept outside every project in the OS config directory.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
 use crate::decision::AutonomyLevel;
+use crate::files;
 
 /// Where the API key comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -20,6 +21,13 @@ pub enum CredentialSource {
 
 /// The model PolyWright's own agents use by default.
 pub const DEFAULT_MODEL: &str = "muse-spark-1.3";
+
+/// The directory under the OS config directory that holds PolyWright's
+/// per-user files.
+pub const CONFIG_DIR_NAME: &str = "dev.polywright.app";
+
+/// The settings file's name inside [`CONFIG_DIR_NAME`].
+pub const SETTINGS_FILE_NAME: &str = "settings.toml";
 
 /// The user's settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,24 +108,47 @@ impl FileSettingsStore {
 
     /// The default settings path for this user, if the OS has a config directory.
     pub fn default_path() -> Option<PathBuf> {
-        unimplemented!("work package A implements settings files")
+        dirs::config_dir().map(|dir| dir.join(CONFIG_DIR_NAME).join(SETTINGS_FILE_NAME))
     }
 
     /// The settings file this store reads and writes.
     pub fn path(&self) -> &std::path::Path {
         &self.path
     }
+
+    fn io_error(&self, source: std::io::Error) -> SettingsError {
+        SettingsError::Io {
+            path: self.path.clone(),
+            source,
+        }
+    }
 }
 
 impl SettingsStore for FileSettingsStore {
+    /// A missing file loads the defaults; a file that is not valid settings
+    /// TOML is [`SettingsError::Invalid`], and the caller decides whether to
+    /// fall back to the defaults.
     fn load(&self) -> Result<UserSettings, SettingsError> {
-        unimplemented!("work package A implements settings files")
+        let text = files::read_if_exists(&self.path).map_err(|e| self.io_error(e))?;
+        match text {
+            Some(text) => parse(&self.path, &text),
+            None => Ok(UserSettings::default()),
+        }
     }
 
+    /// Writes atomically, creating the settings directory if needed.
     fn save(&self, settings: &UserSettings) -> Result<(), SettingsError> {
-        let _ = settings;
-        unimplemented!("work package A implements settings files")
+        let text =
+            toml::to_string_pretty(settings).expect("user settings always serialize to TOML");
+        files::write_atomic(&self.path, text.as_bytes()).map_err(|e| self.io_error(e))
     }
+}
+
+fn parse(path: &Path, text: &str) -> Result<UserSettings, SettingsError> {
+    toml::from_str(text).map_err(|e| SettingsError::Invalid {
+        path: path.to_path_buf(),
+        message: e.to_string().trim().to_string(),
+    })
 }
 
 /// Settings held in memory, for tests and for a session that should not persist.
@@ -149,3 +180,6 @@ impl SettingsStore for MemorySettingsStore {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

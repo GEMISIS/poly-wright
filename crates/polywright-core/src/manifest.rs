@@ -41,3 +41,50 @@ impl ProjectManifest {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::decision::{AutonomyLevel, CategoryRule, DecisionCategory};
+
+    #[test]
+    fn a_named_manifest_knows_only_its_name() {
+        let manifest = ProjectManifest::named("todo-web");
+        assert_eq!(manifest.schema, MANIFEST_SCHEMA);
+        assert_eq!(manifest.name, "todo-web");
+        assert_eq!(manifest.description, "");
+        assert_eq!(manifest.kind, None);
+        assert_eq!(manifest.stack, Vec::<String>::new());
+        assert_eq!(manifest.preferences, Preferences::default());
+    }
+
+    #[test]
+    fn a_manifest_round_trips_through_toml() {
+        let manifest = ProjectManifest {
+            schema: MANIFEST_SCHEMA,
+            name: "todo-web".to_string(),
+            description: "A todo list".to_string(),
+            kind: Some("static web app".to_string()),
+            stack: vec!["html".to_string(), "css".to_string()],
+            preferences: Preferences {
+                autonomy: Some(AutonomyLevel::Balanced),
+                categories: [(DecisionCategory::Design, CategoryRule::AlwaysAsk)].into(),
+            },
+        };
+        let text = toml::to_string_pretty(&manifest).unwrap();
+        assert!(text.contains("kind = \"static web app\""), "{text}");
+        let back: ProjectManifest = toml::from_str(&text).unwrap();
+        assert_eq!(back, manifest);
+        let json: ProjectManifest =
+            serde_json::from_str(&serde_json::to_string(&manifest).unwrap()).unwrap();
+        assert_eq!(json, manifest);
+    }
+
+    #[test]
+    fn a_minimal_manifest_takes_its_defaults() {
+        let manifest: ProjectManifest = toml::from_str("schema = 1\nname = \"x\"\n").unwrap();
+        assert_eq!(manifest, ProjectManifest::named("x"));
+        let text = toml::to_string(&ProjectManifest::named("x")).unwrap();
+        assert!(!text.contains("kind"), "{text}");
+    }
+}

@@ -14,13 +14,16 @@
 //! Nothing writes here until the user agrees to [`StateStore::init`].
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
 use crate::conversation::Message;
 use crate::decision::DecisionRecord;
+use crate::files;
 use crate::manifest::ProjectManifest;
 use crate::task::TaskRecord;
 use crate::workspace::WorkspaceManifest;
@@ -108,7 +111,35 @@ pub trait StateStore: Send + Sync {
     fn worktree_path(&self, task: &TaskId) -> PathBuf;
 }
 
+/// The manifest's file name in `.polywright/`.
+pub const MANIFEST_FILE: &str = "project.toml";
+/// The generated workspace's file name in `.polywright/`.
+pub const WORKSPACE_FILE: &str = "workspace.toml";
+/// The decision ledger's file name in `.polywright/`.
+pub const DECISIONS_FILE: &str = "decisions.jsonl";
+/// The ignore file that keeps local state out of git.
+pub const GITIGNORE_FILE: &str = ".gitignore";
+/// The transcripts' directory in `.polywright/`.
+pub const CONVERSATIONS_DIR: &str = "conversations";
+/// The task records' directory in `.polywright/`.
+pub const TASKS_DIR: &str = "tasks";
+/// The task worktrees' directory in `.polywright/`.
+pub const WORKTREES_DIR: &str = "worktrees";
+/// What [`GITIGNORE_FILE`] holds: transcripts may carry sensitive text, and
+/// task records and worktrees are local to this machine.
+pub const GITIGNORE: &str = "conversations/\ntasks/\nworktrees/\n";
+
+/// A transcript's file extension.
+const TRANSCRIPT_EXTENSION: &str = "jsonl";
+/// A task record's file extension.
+const TASK_EXTENSION: &str = "json";
+
 /// State in a project's `.polywright/` directory.
+///
+/// Whole files are replaced atomically (a temporary file in the same
+/// directory, then a rename), and the ledger and transcripts are append-only
+/// JSONL written one line per write. A line or task file that does not parse
+/// is skipped with a warning rather than hiding everything else.
 pub struct FsStateStore {
     root: PathBuf,
 }
@@ -125,65 +156,245 @@ impl FsStateStore {
     pub fn dir(&self) -> PathBuf {
         self.root.join(MARKER_DIR)
     }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.dir().join(name)
+    }
+
+    /// [`StoreError::NotInitialized`] until the user agreed to keep state here.
+    fn require(&self) -> Result<(), StoreError> {
+        if self.exists() {
+            Ok(())
+        } else {
+            Err(StoreError::NotInitialized)
+        }
+    }
+
+    /// The file for record `id` in the directory `kind`, refusing an id that
+    /// could name a path outside it.
+    fn record_path(&self, kind: &str, id: &str, extension: &str) -> Result<PathBuf, StoreError> {
+        let path = self.dir().join(kind).join(format!("{id}.{extension}"));
+        if is_record_id(id) {
+            Ok(path)
+        } else {
+            Err(StoreError::Invalid {
+                path,
+                message: format!("{id:?} is not a valid record id"),
+            })
+        }
+    }
 }
 
 impl StateStore for FsStateStore {
     fn exists(&self) -> bool {
-        unimplemented!("work package A implements the file store")
+        self.dir().is_dir()
     }
+
     fn init(&self, manifest: &ProjectManifest) -> Result<(), StoreError> {
-        let _ = manifest;
-        unimplemented!("work package A implements the file store")
+        let dir = self.dir();
+        for name in [CONVERSATIONS_DIR, TASKS_DIR, WORKTREES_DIR] {
+            let path = dir.join(name);
+            std::fs::create_dir_all(&path).map_err(io(&path))?;
+        }
+        let manifest = manifest_toml(manifest);
+        for (name, contents) in [(GITIGNORE_FILE, GITIGNORE), (MANIFEST_FILE, &manifest)] {
+            let path = dir.join(name);
+            if !path.is_file() {
+                files::write_atomic(&path, contents.as_bytes()).map_err(io(&path))?;
+            }
+        }
+        Ok(())
     }
+
     fn load_manifest(&self) -> Result<Option<ProjectManifest>, StoreError> {
-        unimplemented!("work package A implements the file store")
+        let path = self.file(MANIFEST_FILE);
+        match files::read_if_exists(&path).map_err(io(&path))? {
+            Some(text) => toml::from_str(&text)
+                .map(Some)
+                .map_err(|e| invalid(&path, &e)),
+            None => Ok(None),
+        }
     }
+
     fn save_manifest(&self, manifest: &ProjectManifest) -> Result<(), StoreError> {
-        let _ = manifest;
-        unimplemented!("work package A implements the file store")
+        self.require()?;
+        let path = self.file(MANIFEST_FILE);
+        files::write_atomic(&path, manifest_toml(manifest).as_bytes()).map_err(io(&path))
     }
+
     fn append_decision(&self, record: &DecisionRecord) -> Result<(), StoreError> {
-        let _ = record;
-        unimplemented!("work package A implements the file store")
+        self.require()?;
+        let path = self.file(DECISIONS_FILE);
+        let line = serde_json::to_string(record).expect("a decision record always serializes");
+        files::append_line(&path, &line).map_err(io(&path))
     }
+
     fn load_decisions(&self) -> Result<Vec<DecisionRecord>, StoreError> {
-        unimplemented!("work package A implements the file store")
+        let mut records = Vec::new();
+        read_jsonl(&self.file(DECISIONS_FILE), &mut |line| {
+            serde_json::from_str(line).map(|record| records.push(record))
+        })?;
+        Ok(records)
     }
+
     fn append_transcript(
         &self,
         conversation: &ConversationId,
         record: &TranscriptRecord,
     ) -> Result<(), StoreError> {
-        let _ = (conversation, record);
-        unimplemented!("work package A implements the file store")
+        self.require()?;
+        let path = self.record_path(CONVERSATIONS_DIR, &conversation.0, TRANSCRIPT_EXTENSION)?;
+        let line = serde_json::to_string(record).expect("a transcript record always serializes");
+        files::append_line(&path, &line).map_err(io(&path))
     }
+
     fn load_transcript(
         &self,
         conversation: &ConversationId,
     ) -> Result<Vec<TranscriptRecord>, StoreError> {
-        let _ = conversation;
-        unimplemented!("work package A implements the file store")
+        self.require()?;
+        let path = self.record_path(CONVERSATIONS_DIR, &conversation.0, TRANSCRIPT_EXTENSION)?;
+        let mut records = Vec::new();
+        read_jsonl(&path, &mut |line| {
+            serde_json::from_str(line).map(|record| records.push(record))
+        })?;
+        Ok(records)
     }
+
+    /// The conversation whose transcript was modified last; on a tie, the
+    /// later id, which for generated ids is the later conversation.
     fn latest_conversation(&self) -> Result<Option<ConversationId>, StoreError> {
-        unimplemented!("work package A implements the file store")
+        let latest = list_files(&self.file(CONVERSATIONS_DIR), TRANSCRIPT_EXTENSION)?
+            .into_iter()
+            .map(|path| (modified(&path), path))
+            .max();
+        Ok(latest.map(|(_, path)| ConversationId(file_stem(&path))))
     }
+
     fn save_task(&self, record: &TaskRecord) -> Result<(), StoreError> {
-        let _ = record;
-        unimplemented!("work package A implements the file store")
+        self.require()?;
+        let path = self.record_path(TASKS_DIR, &record.id.0, TASK_EXTENSION)?;
+        let mut text = serde_json::to_string_pretty(record).map_err(|e| invalid(&path, &e))?;
+        text.push('\n');
+        files::write_atomic(&path, text.as_bytes()).map_err(io(&path))
     }
+
+    /// Every task record, oldest first by creation time (then by id). A file
+    /// that does not parse is skipped with a warning.
     fn load_tasks(&self) -> Result<Vec<TaskRecord>, StoreError> {
-        unimplemented!("work package A implements the file store")
+        let mut tasks = Vec::new();
+        for path in list_files(&self.file(TASKS_DIR), TASK_EXTENSION)? {
+            let text = std::fs::read_to_string(&path).map_err(io(&path))?;
+            match serde_json::from_str::<TaskRecord>(&text) {
+                Ok(task) => tasks.push(task),
+                Err(error) => {
+                    let file = path.display();
+                    tracing::warn!(%file, %error, "skipped a task record that does not parse");
+                }
+            }
+        }
+        tasks.sort_by_cached_key(|task| (task.created_at, task.id.clone()));
+        Ok(tasks)
     }
+
     fn load_workspace(&self) -> Result<WorkspaceManifest, StoreError> {
-        unimplemented!("work package A implements the file store")
+        let path = self.file(WORKSPACE_FILE);
+        match files::read_if_exists(&path).map_err(io(&path))? {
+            Some(text) => toml::from_str(&text).map_err(|e| invalid(&path, &e)),
+            None => Ok(WorkspaceManifest::default()),
+        }
     }
+
+    /// Fails with [`StoreError::Invalid`] when a view's A2UI document holds a
+    /// value TOML cannot represent, such as `null`.
     fn save_workspace(&self, workspace: &WorkspaceManifest) -> Result<(), StoreError> {
-        let _ = workspace;
-        unimplemented!("work package A implements the file store")
+        self.require()?;
+        let path = self.file(WORKSPACE_FILE);
+        let text = toml::to_string_pretty(workspace).map_err(|e| invalid(&path, &e))?;
+        files::write_atomic(&path, text.as_bytes()).map_err(io(&path))
     }
+
     fn worktree_path(&self, task: &TaskId) -> PathBuf {
-        self.dir().join("worktrees").join(&task.0)
+        self.dir().join(WORKTREES_DIR).join(&task.0)
     }
+}
+
+/// Whether `id` is safe as a file name: ASCII letters, digits, `-` and `_`,
+/// as every generated id is. Anything else (a separator, `..`) is refused.
+fn is_record_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Maps an I/O error on `path` to a [`StoreError::Io`].
+fn io(path: &Path) -> impl FnOnce(std::io::Error) -> StoreError + '_ {
+    move |source| StoreError::Io {
+        path: path.to_path_buf(),
+        source,
+    }
+}
+
+fn invalid(path: &Path, error: &dyn std::fmt::Display) -> StoreError {
+    StoreError::Invalid {
+        path: path.to_path_buf(),
+        message: error.to_string().trim().to_string(),
+    }
+}
+
+fn manifest_toml(manifest: &ProjectManifest) -> String {
+    toml::to_string_pretty(manifest).expect("a project manifest always serializes to TOML")
+}
+
+/// Hand every line of the JSONL file at `path` to `parse`, skipping (with a
+/// warning) the lines it rejects. A missing file has no lines.
+fn read_jsonl(
+    path: &Path,
+    parse: &mut dyn FnMut(&str) -> serde_json::Result<()>,
+) -> Result<(), StoreError> {
+    let text = files::read_if_exists(path).map_err(io(path))?;
+    for (index, record) in text.unwrap_or_default().lines().enumerate() {
+        if let Err(error) = parse(record) {
+            // Fields are plain identifiers: with tracing's `log` feature on, an
+            // expression in a field is also evaluated in a branch that never
+            // runs under a subscriber, and reads as uncovered.
+            let file = path.display();
+            let line = index + 1;
+            tracing::warn!(%file, line, %error, "skipped a line that is not a valid record");
+        }
+    }
+    Ok(())
+}
+
+/// The entries of `dir` with `extension`, sorted by name; none when `dir`
+/// does not exist.
+fn list_files(dir: &Path, extension: &str) -> Result<Vec<PathBuf>, StoreError> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(io(dir)(error)),
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension() == Some(OsStr::new(extension)))
+        .collect();
+    paths.sort();
+    Ok(paths)
+}
+
+fn modified(path: &Path) -> SystemTime {
+    std::fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .unwrap_or(SystemTime::UNIX_EPOCH)
+}
+
+fn file_stem(path: &Path) -> String {
+    path.file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 #[derive(Default)]
@@ -284,6 +495,9 @@ impl StateStore for MemoryStateStore {
         Ok(())
     }
     fn worktree_path(&self, task: &TaskId) -> PathBuf {
-        self.root.join(MARKER_DIR).join("worktrees").join(&task.0)
+        self.root.join(MARKER_DIR).join(WORKTREES_DIR).join(&task.0)
     }
 }
+
+#[cfg(test)]
+mod tests;
