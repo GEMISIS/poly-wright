@@ -7,7 +7,7 @@ use polywright_testkit::tracing_guard;
 
 use super::{Rig, startup_commands};
 use crate::tests::fixtures::decision;
-use crate::views::decisions::{EMPTY, INTRO, when};
+use crate::views::decisions::{EMPTY, INTRO, change_prompt, relative, when};
 
 #[test]
 fn an_empty_ledger_says_so() {
@@ -57,14 +57,14 @@ fn each_decision_shows_its_door_category_status_author_and_undo() {
     assert_eq!(rig.label_count("two-way door"), 2);
     assert!(rig.has_label("architecture"));
     assert!(rig.has_label("rejected"));
-    assert!(rig.has_label("accepted"));
+    assert!(!rig.has_label("accepted"), "the usual state goes unsaid");
     assert!(rig.has_label("pending"));
-    assert!(rig.has_label("Decided by you"));
+    assert!(rig.has_label_containing("Decided by you"));
     assert_eq!(rig.label_count("Choice: Keep it"), 3);
     assert_eq!(rig.label_count("Easy to change."), 2, "one has no reason");
     assert_eq!(rig.label_count("To undo: Ask for another"), 2);
-    assert_eq!(when(&asked), "1970-01-01 00:02 UTC");
-    assert!(rig.has_label("1970-01-01 00:01 UTC"));
+    assert_eq!(when(&asked, std::time::SystemTime::UNIX_EPOCH), "just now");
+    assert!(rig.has_label("Decided by you · Jan 1"));
     assert_eq!(rig.nav_value("Decisions"), "3", "the nav counts them");
 }
 
@@ -76,4 +76,31 @@ fn only_recent_decisions_skip_the_needs_you_group() {
     rig.show("Decisions");
     assert!(!rig.has_label("NEEDS YOU"));
     assert!(rig.has_label("RECENT"));
+}
+
+#[test]
+fn times_read_relative_for_a_week_then_as_dates() {
+    use crate::tests::fixtures::time;
+    let now = time(30 * 86_400);
+    let ago = |secs: u64| relative(time(30 * 86_400 - secs), now);
+    assert_eq!(ago(30).as_deref(), Some("just now"));
+    assert_eq!(ago(5 * 60).as_deref(), Some("5 min ago"));
+    assert_eq!(ago(3 * 3600).as_deref(), Some("today"));
+    assert_eq!(ago(30 * 3600).as_deref(), Some("yesterday"));
+    assert_eq!(ago(3 * 86_400).as_deref(), Some("3 days ago"));
+    assert_eq!(ago(8 * 86_400), None);
+    assert_eq!(relative(time(100), time(50)).as_deref(), Some("just now"));
+    assert_eq!(when(&decision("d", "Old", 0), now), "Jan 1");
+}
+
+#[test]
+fn change_asks_the_project_agent_to_revisit_a_decision() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new().loaded();
+    rig.emit(Event::Decisions(vec![decision("d1", "Accent color", 60)]));
+    rig.show("Decisions");
+    rig.click("Change");
+    let ui_state = &rig.project_screen().ui_state;
+    assert!(ui_state.drawer_open);
+    assert_eq!(ui_state.composer, change_prompt("Accent color"));
 }

@@ -21,6 +21,7 @@
 //! | [`indicator`] | [`tag`], [`status_dot`], [`status_pill`], [`spinner`], [`skeleton`], [`monogram`], [`progress_row`], [`step_list`] |
 //! | [`layout`] | [`card`], [`section_label`], [`page_header`], [`key_value`], [`empty_state`], [`breadcrumb`], [`disclosure`], [`divider`] |
 //! | [`nav`] | [`nav_row`] |
+//! | [`live`] | [`agent_pill`], [`sparkline`], [`add_tile`] |
 //! | [`menu`] | [`more_menu`], [`context_menu`], [`confirm_popover`] |
 
 pub mod button;
@@ -28,6 +29,7 @@ pub mod choice;
 pub mod field;
 pub mod indicator;
 pub mod layout;
+pub mod live;
 pub mod menu;
 pub mod nav;
 
@@ -46,6 +48,7 @@ pub use layout::{
     CardOpts, Header, breadcrumb, card, disclosure, divider, empty_state, key_value, page_header,
     section_label,
 };
+pub use live::{AgentPill, add_tile, agent_pill, sparkline};
 pub use menu::{Confirm, confirm_popover, context_menu, more_menu};
 pub use nav::{NavItem, NavState, nav_row};
 

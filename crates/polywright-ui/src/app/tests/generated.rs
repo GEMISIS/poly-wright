@@ -59,6 +59,9 @@ fn a_panel_s_menu_removes_it_or_asks_the_agent_to_change_it() {
     assert_eq!(ui_state.composer, "Change the Todos panel: ");
     rig.click("Todos actions");
     rig.click("Remove panel");
+    assert!(rig.commands().is_empty(), "it asks first");
+    assert!(rig.has_label("Remove “Todos”?"));
+    rig.click("Remove panel");
     assert_eq!(rig.commands(), [Command::RemoveView("todos".to_string())]);
     rig.emit(Event::Workspace(WorkspaceManifest::default()));
     rig.harness.run();
@@ -118,7 +121,11 @@ fn the_ask_bar_scopes_its_question_to_the_panel() {
     let _trace = tracing_guard();
     let mut rig = with_views(vec![view("todos", "Todos", TODO_VIEW, true)]);
     rig.show("Todos");
-    rig.type_into(Role::TextInput, "Ask about Todos", "What is left?");
+    rig.type_into(
+        Role::MultilineTextInput,
+        "Question about Todos",
+        "What is left?",
+    );
     rig.click("Ask about Todos");
     assert_eq!(
         rig.commands(),
@@ -131,5 +138,62 @@ fn the_ask_bar_scopes_its_question_to_the_panel() {
     assert!(
         rig.project_screen().ui_state.drawer_open,
         "the drawer opens on it"
+    );
+}
+
+#[test]
+fn an_empty_panel_invites_the_agent_to_fill_it() {
+    let _trace = tracing_guard();
+    let empty = r#"{"components": [
+      {"id": "root", "component": "List", "children": {"path": "/items", "componentId": "item"}},
+      {"id": "item", "component": "Text", "text": {"path": "title"}}
+     ], "data": {"items": []}}"#;
+    let mut rig = with_views(vec![view("feedback", "Feedback", empty, true)]);
+    rig.show("Feedback");
+    assert!(rig.has_label("Nothing here yet"));
+    assert!(rig.has_label(crate::views::generated::EMPTY));
+    rig.click("Ask the agent");
+    let ui_state = &rig.project_screen().ui_state;
+    assert!(ui_state.drawer_open);
+    assert_eq!(ui_state.composer, "Fill in the Feedback panel: ");
+}
+
+#[test]
+fn a_panel_that_cannot_be_shown_offers_to_have_it_fixed() {
+    let _trace = tracing_guard();
+    let mut rig = with_views(vec![view(
+        "broken",
+        "Broken",
+        r#"{"components": []}"#,
+        true,
+    )]);
+    rig.show("Broken");
+    rig.click("Ask the agent to fix it");
+    assert_eq!(
+        rig.project_screen().ui_state.composer,
+        "The Broken panel couldn’t be shown. Fix it: "
+    );
+}
+
+#[test]
+fn project_start_cards_say_how_each_panel_stands() {
+    use crate::theme::Tone;
+    use crate::views::generated::state_tone;
+    let mut workspace = crate::model::workspace::Workspace::default();
+    workspace.loaded(WorkspaceManifest {
+        views: vec![
+            view("a", "A", TODO_VIEW, true),
+            view("b", "B", TODO_VIEW, false),
+            view("c", "C", r#"{"components": []}"#, true),
+        ],
+    });
+    let states: Vec<(&str, Tone)> = workspace.views.iter().map(state_tone).collect();
+    assert_eq!(
+        states,
+        [
+            ("ready", Tone::Success),
+            ("proposed", Tone::Warning),
+            ("failed", Tone::Danger)
+        ]
     );
 }
