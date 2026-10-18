@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime};
 
 use eframe::egui::{self, ViewportCommand};
 use polywright_audio::Cue;
-use polywright_core::{Command, WorkerLink};
+use polywright_core::{Command, Project, WorkerLink};
 
 use crate::LaunchConfig;
 use crate::debug::{self, DebugState};
@@ -50,6 +50,8 @@ pub type CueSink = Box<dyn Fn(Cue, f32) + Send>;
 /// The PolyWright shell.
 pub struct PolyWrightApp {
     config: LaunchConfig,
+    /// The window's project; a placeholder until the start page replaces this.
+    project: Project,
     worker: WorkerLink,
     cues: CueSink,
     settings: Settings,
@@ -90,8 +92,13 @@ impl PolyWrightApp {
         };
         let budget = FrameBudget::new(config.exit_after_frames);
         let settings = Settings::load(storage);
+        let project = config.project.clone().unwrap_or(Project {
+            root: std::path::PathBuf::new(),
+            name: String::new(),
+        });
         Self {
             config,
+            project,
             worker,
             cues,
             settings,
@@ -113,7 +120,7 @@ impl PolyWrightApp {
     /// and ask for the project summary.
     fn first_frame(&mut self) {
         let ms = self.config.launched_at.elapsed().as_secs_f64() * 1000.0;
-        let project = &self.config.project.name;
+        let project = &self.project.name;
         tracing::info!(ms, %project, "time to first frame");
         self.outbox.push(Command::LoadSummary);
         self.outbox.extend(first_commands(self.config.creator));
@@ -160,7 +167,7 @@ impl PolyWrightApp {
             }
             ViewId::Overview => overview::show(
                 ui,
-                &self.config.project,
+                &self.project,
                 &self.model.summary,
                 out.feedback,
                 out.outbox,
@@ -272,7 +279,7 @@ impl eframe::App for PolyWrightApp {
         top_bar::show(
             ui,
             top_bar::TopBar {
-                project: &self.config.project,
+                project: &self.project,
                 activities: &self.model.activities,
                 now,
                 settings: &mut self.settings,

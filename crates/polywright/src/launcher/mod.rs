@@ -1,0 +1,388 @@
+//! The launcher service: everything a window does before it has a project.
+//!
+//! It runs on a background thread and answers the
+//! [`LauncherCommand`]s the start page, the
+//! menus and project windows send: it lists recent projects as cards, picks
+//! folders, creates and opens projects, starts new PolyWright windows and shows
+//! folders in the file manager. Every real effect goes through a seam passed in
+//! [`LauncherParts`]: the recents and settings files, the folder picker, and the
+//! program spawner. [`Launcher::handle`] is a plain function from a command to
+//! the events it produces, so the whole service is tested without a thread.
+//!
+//! Every refusal is one [`LauncherEvent::Refused`] in plain words. A folder
+//! appears in a message only as its name, as the subject of the sentence
+//! ("Couldn't open “todo-web” — the folder no longer exists."); the operating
+//! system's own error text goes to the log, never the UI.
+
+mod cards;
+mod names;
+mod system;
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use polywright_core::project::{Project, ProjectError};
+use polywright_core::recents::{
+    self, FileRecentsStore, MemoryRecentsStore, RecentEntry, RecentsStore,
+};
+use polywright_core::settings::{
+    FileSettingsStore, MemorySettingsStore, SettingsStore, UserSettings,
+};
+use polywright_core::{
+    LauncherCommand, LauncherEndpoint, LauncherEvent, LauncherSubject, PickPurpose, WindowRequest,
+};
+
+pub use cards::card_for;
+pub use names::{MAX_NAME_CHARS, NameProblem, check_name};
+pub use system::{
+    Invocation, NEW_PROJECT_FLAG, Spawner, SystemSpawner, reveal_invocation, window_args,
+};
+
+/// Shows the system's folder picker. A seam: the binary passes one backed by
+/// the operating system's dialog, and tests pass a fake that answers at once.
+/// It is called on the launcher's thread, never the UI's, and may block until
+/// the user closes the dialog.
+pub trait FolderPicker: Send + Sync {
+    /// Ask the user for a folder. `title` says why, and `start` is where the
+    /// dialog opens. `None` means the user cancelled.
+    fn pick_folder(&self, title: &str, start: &Path) -> Option<PathBuf>;
+}
+
+/// Everything the launcher needs from the outside world.
+pub struct LauncherParts {
+    /// The recent projects.
+    pub recents: Arc<dyn RecentsStore>,
+    /// The user's settings, which hold the projects folder.
+    pub settings: Arc<dyn SettingsStore>,
+    /// The folder picker.
+    pub picker: Arc<dyn FolderPicker>,
+    /// Starts new windows and the file manager.
+    pub spawner: Arc<dyn Spawner>,
+    /// The PolyWright program itself, which new windows run.
+    pub exe: PathBuf,
+    /// The operating system, as [`std::env::consts::OS`] names it.
+    pub os: &'static str,
+    /// The time, for stamping a project as opened.
+    pub now: fn() -> SystemTime,
+}
+
+/// The launcher: turns each command into the events it produces.
+pub struct Launcher {
+    parts: LauncherParts,
+}
+
+impl Launcher {
+    /// A launcher working with `parts`.
+    pub fn new(parts: LauncherParts) -> Self {
+        Self { parts }
+    }
+
+    /// Do what `command` asks and return the events to send, in order.
+    pub fn handle(&self, command: LauncherCommand) -> Vec<LauncherEvent> {
+        match command {
+            LauncherCommand::LoadRecents => {
+                let entries = self.parts.recents.load();
+                vec![recents_event(&entries), self.defaults_event()]
+            }
+            LauncherCommand::Touch(path) => {
+                self.touch_path(&path);
+                Vec::new()
+            }
+            LauncherCommand::Forget(path) => self.change_recents(|entries| without(entries, &path)),
+            LauncherCommand::ClearRecents => self.change_recents(|_| Vec::new()),
+            LauncherCommand::PickFolder(purpose) => vec![self.pick(purpose)],
+            LauncherCommand::OpenProject(path) => vec![self.open(&path, false)],
+            LauncherCommand::CreateProject { parent, name } => {
+                vec![self.create(&parent, &name)]
+            }
+            LauncherCommand::OpenWindow(request) => self.open_window(request),
+            LauncherCommand::Reveal(path) => self.reveal(&path),
+            LauncherCommand::SetProjectsFolder(path) => vec![self.set_projects_folder(path)],
+        }
+    }
+
+    /// The settings, or the defaults when the file cannot be read.
+    fn settings_or_default(&self) -> UserSettings {
+        self.parts.settings.load().unwrap_or_else(|error| {
+            tracing::warn!(%error, "the settings could not be read, so the defaults are used");
+            UserSettings::default()
+        })
+    }
+
+    fn defaults_event(&self) -> LauncherEvent {
+        LauncherEvent::Defaults {
+            projects_folder: self.settings_or_default().effective_projects_folder(),
+        }
+    }
+
+    /// Move `project` to the top of the recents. A failure is logged and
+    /// otherwise ignored: the project opens either way.
+    fn touch(&self, project: &Project) {
+        if let Err(error) = recents::touch(&*self.parts.recents, project, (self.parts.now)()) {
+            tracing::warn!(%error, "the recent projects could not be updated");
+        }
+    }
+
+    fn touch_path(&self, path: &Path) {
+        match Project::open(path) {
+            Ok(project) => self.touch(&project),
+            Err(error) => {
+                tracing::warn!(%error, "a window opened a folder the launcher cannot open");
+            }
+        }
+    }
+
+    /// Save the recents as `change` rewrites them, and answer with the new list
+    /// or with why it could not be saved.
+    fn change_recents(
+        &self,
+        change: impl FnOnce(Vec<RecentEntry>) -> Vec<RecentEntry>,
+    ) -> Vec<LauncherEvent> {
+        let entries = change(self.parts.recents.load());
+        match self.parts.recents.save(&entries) {
+            Ok(()) => vec![recents_event(&entries)],
+            Err(error) => {
+                tracing::warn!(%error, "the recent projects could not be saved");
+                vec![refused(
+                    LauncherSubject::Recents,
+                    "Couldn't update your recent projects.",
+                )]
+            }
+        }
+    }
+
+    fn pick(&self, purpose: PickPurpose) -> LauncherEvent {
+        let start = self.settings_or_default().effective_projects_folder();
+        let path = self.parts.picker.pick_folder(pick_title(purpose), &start);
+        LauncherEvent::FolderPicked { purpose, path }
+    }
+
+    /// Open `path` as a project, new or not, and put it in the recents.
+    fn open(&self, path: &Path, new: bool) -> LauncherEvent {
+        match Project::open(path) {
+            Ok(project) => {
+                self.touch(&project);
+                LauncherEvent::ProjectOpened { project, new }
+            }
+            Err(error) => open_refusal(path, &error),
+        }
+    }
+
+    /// Make the folder `<parent>/<name>` and open it as a new project.
+    fn create(&self, parent: &Path, name: &str) -> LauncherEvent {
+        let name = match check_name(name) {
+            Ok(name) => name,
+            Err(problem) => return refused(LauncherSubject::Create, problem.message()),
+        };
+        let target = parent.join(name);
+        match prepare_folder(&target, name) {
+            Ok(()) => self.open(&target, true),
+            Err(message) => refused(LauncherSubject::Create, message),
+        }
+    }
+
+    fn open_window(&self, request: WindowRequest) -> Vec<LauncherEvent> {
+        // A project window is started on the canonical folder, after checking
+        // that it can be opened: the new process has no way to say it cannot.
+        let request = match request {
+            WindowRequest::Project(path) => match Project::open(&path) {
+                Ok(project) => WindowRequest::Project(project.root),
+                Err(error) => return vec![open_refusal(&path, &error)],
+            },
+            other => other,
+        };
+        let args = window_args(&request);
+        match self.parts.spawner.spawn(self.parts.exe.as_os_str(), &args) {
+            Ok(()) => Vec::new(),
+            Err(error) => {
+                tracing::warn!(%error, "a new window could not be started");
+                vec![refused(
+                    LauncherSubject::Window,
+                    "Couldn't open a new window. Try again.",
+                )]
+            }
+        }
+    }
+
+    fn reveal(&self, path: &Path) -> Vec<LauncherEvent> {
+        let name = label(path);
+        if !path.exists() {
+            return vec![refused(
+                LauncherSubject::Reveal,
+                format!("Couldn't show “{name}” — the folder no longer exists."),
+            )];
+        }
+        let Invocation { program, args } = reveal_invocation(self.parts.os, path);
+        match self.parts.spawner.spawn(OsStr::new(program), &args) {
+            Ok(()) => Vec::new(),
+            Err(error) => {
+                tracing::warn!(%error, program, "the file manager could not be started");
+                vec![refused(
+                    LauncherSubject::Reveal,
+                    format!("Couldn't show “{name}” in the file manager."),
+                )]
+            }
+        }
+    }
+
+    fn set_projects_folder(&self, path: PathBuf) -> LauncherEvent {
+        let name = label(&path);
+        if path.to_str().is_none() {
+            return refused(
+                LauncherSubject::Settings,
+                format!("Couldn't use “{name}” — its name has characters PolyWright can't save."),
+            );
+        }
+        let mut settings = match self.parts.settings.load() {
+            Ok(settings) => settings,
+            Err(error) => {
+                tracing::warn!(%error, "the settings could not be read, so they were not changed");
+                return refused(
+                    LauncherSubject::Settings,
+                    "Couldn't save the projects folder — your saved settings couldn't be read.",
+                );
+            }
+        };
+        settings.projects_folder = Some(path.clone());
+        match self.parts.settings.save(&settings) {
+            Ok(()) => LauncherEvent::Defaults {
+                projects_folder: path,
+            },
+            Err(error) => {
+                tracing::warn!(%error, "the projects folder could not be saved");
+                refused(
+                    LauncherSubject::Settings,
+                    format!("Couldn't save “{name}” as the projects folder."),
+                )
+            }
+        }
+    }
+}
+
+/// Serve `endpoint` until the UI's link is dropped.
+pub fn run_launcher(parts: LauncherParts, endpoint: &LauncherEndpoint) {
+    let launcher = Launcher::new(parts);
+    while let Some(command) = endpoint.recv() {
+        for event in launcher.handle(command) {
+            endpoint.emit(event);
+        }
+    }
+    tracing::debug!("the launcher stopped: the UI closed its link");
+}
+
+/// What the log says when recents or settings cannot be saved.
+pub const NO_CONFIG_DIR: &str = "this system has no config directory, so recent projects and settings last only until PolyWright exits";
+
+/// The recents file at `path`, or recents kept in memory when the OS has no
+/// config directory.
+pub fn recents_store(path: Option<PathBuf>) -> Arc<dyn RecentsStore> {
+    match path {
+        Some(path) => Arc::new(FileRecentsStore::at(path)),
+        None => {
+            tracing::warn!("{NO_CONFIG_DIR}");
+            Arc::new(MemoryRecentsStore::default())
+        }
+    }
+}
+
+/// The settings file at `path`, or settings kept in memory when the OS has no
+/// config directory.
+pub fn settings_store(path: Option<PathBuf>) -> Arc<dyn SettingsStore> {
+    match path {
+        Some(path) => Arc::new(FileSettingsStore::at(path)),
+        None => {
+            tracing::warn!("{NO_CONFIG_DIR}");
+            Arc::new(MemorySettingsStore::default())
+        }
+    }
+}
+
+/// The program a new window runs: this executable, or `polywright` found on
+/// the `PATH` when the operating system will not say where this one is.
+pub fn program_path(current: std::io::Result<PathBuf>) -> PathBuf {
+    current.unwrap_or_else(|error| {
+        tracing::warn!(%error, "this program's own path is unknown, so new windows look for polywright on the PATH");
+        PathBuf::from("polywright")
+    })
+}
+
+/// The recents as a [`LauncherEvent::Recents`] of cards.
+fn recents_event(entries: &[RecentEntry]) -> LauncherEvent {
+    LauncherEvent::Recents(entries.iter().map(card_for).collect())
+}
+
+/// `entries` without the project at `path`.
+fn without(mut entries: Vec<RecentEntry>, path: &Path) -> Vec<RecentEntry> {
+    entries.retain(|entry| entry.path != path);
+    entries
+}
+
+fn refused(about: LauncherSubject, message: impl Into<String>) -> LauncherEvent {
+    LauncherEvent::Refused {
+        about,
+        message: message.into(),
+    }
+}
+
+/// The folder's own name, or the whole path for a folder with no name, such as
+/// a drive root.
+fn label(path: &Path) -> String {
+    match path.file_name() {
+        Some(name) => name.to_string_lossy().into_owned(),
+        None => path.display().to_string(),
+    }
+}
+
+/// Why opening `path` failed, as a refusal in plain words. The error itself is
+/// logged.
+fn open_refusal(path: &Path, error: &ProjectError) -> LauncherEvent {
+    tracing::warn!(%error, "a folder could not be opened as a project");
+    let reason = match error {
+        ProjectError::NotFound { .. } => "the folder no longer exists",
+        ProjectError::NotADirectory { .. } => "it isn't a folder",
+        ProjectError::Io { .. } => "PolyWright isn't allowed to open it",
+    };
+    refused(
+        LauncherSubject::Open(path.to_path_buf()),
+        format!("Couldn't open “{}” — {reason}.", label(path)),
+    )
+}
+
+/// The folder picker's title for `purpose`.
+fn pick_title(purpose: PickPurpose) -> &'static str {
+    match purpose {
+        PickPurpose::OpenProject => "Open a project folder",
+        PickPurpose::ProjectsFolder => "Choose where new projects are created",
+        PickPurpose::NewProjectLocation => "Choose where to create the project",
+    }
+}
+
+/// Make `target` ready to hold a new project: create it, or accept it if it is
+/// already an empty folder. Anything else is a refusal in plain words.
+fn prepare_folder(target: &Path, name: &str) -> Result<(), String> {
+    match std::fs::metadata(target) {
+        Ok(metadata) if metadata.is_dir() => {
+            let empty = std::fs::read_dir(target).is_ok_and(|mut entries| entries.next().is_none());
+            if empty {
+                Ok(())
+            } else {
+                Err(format!(
+                    "“{name}” already exists and isn't empty. Choose another name, or open that folder instead."
+                ))
+            }
+        }
+        Ok(_) => Err(format!(
+            "“{name}” already exists and isn't a folder. Choose another name."
+        )),
+        // Whatever stopped the lookup, creating the folder reports the real problem.
+        Err(_) => std::fs::create_dir_all(target).map_err(|error| {
+            tracing::warn!(%error, "a project folder could not be created");
+            format!("Couldn't create “{name}” — PolyWright can't write to that location.")
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests;

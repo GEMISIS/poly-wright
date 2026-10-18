@@ -51,7 +51,7 @@ fn project() -> Project {
 
 fn config() -> LaunchConfig {
     LaunchConfig {
-        project: project(),
+        project: Some(project()),
         debug_ui: false,
         exit_after_frames: None,
         launched_at: Instant::now(),
