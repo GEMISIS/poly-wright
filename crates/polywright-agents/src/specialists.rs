@@ -6,6 +6,17 @@
 //! code or a script tool. Check one with the real CLI by prepending a
 //! `[blueprint]` header (`name`, `version`) and running `lev validate <dir>`
 //! against a throwaway `LEVIATH_HOME`.
+//!
+//! Every stage runs on Meta's `muse-spark-1.3` alone, the model the user's
+//! one Meta key serves, with no fallback to another vendor's model. A stage
+//! names it without a provider, so Leviath routes it to whichever configured
+//! provider serves it. The compaction model names Meta's provider, because
+//! Leviath calls a compaction model only on the provider it names.
+//!
+//! An unattended task allows file writes and edits, never the shell, so every
+//! shell command a coder or scaffolder runs asks the user. Their stages say
+//! so: learn from files, batch the few commands they must run (one test
+//! command, reused), say why before each, and never work around a denial.
 
 use polywright_backend::SpecialistDefinition;
 use serde_json::Value;
@@ -25,7 +36,9 @@ pub(crate) fn all() -> Vec<SpecialistDefinition> {
             "Makes one bounded code change in its own git worktree, adds or updates the tests that \
              prove it, runs them, and reports what changed, the files touched, the tests run and \
              any caveats. Give it one change with concrete acceptance criteria. If the change \
-             needs a decision only the user can make, it stops and reports the decision instead.",
+             needs a decision only the user can make, it stops and reports the decision instead. \
+             Each shell command it runs, such as its test command, waits for the user to approve \
+             it.",
             false,
             CODER,
         ),
@@ -43,7 +56,9 @@ pub(crate) fn all() -> Vec<SpecialistDefinition> {
             "Scaffolder",
             "Creates a new project's initial structure from accepted scaffold instructions: the \
              smallest working skeleton, with a README and a test command that passes, then \
-             reports what it created. Only for setting up a project, not for features.",
+             reports what it created. Only for setting up a project, not for features. Each \
+             shell command it runs, such as an install or its test command, waits for the user \
+             to approve it.",
             false,
             SCAFFOLDER,
         ),

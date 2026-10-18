@@ -657,28 +657,70 @@ fn every_graph_is_a_well_formed_inline_graph() {
             assert!(text.is_ascii(), "{id}: ASCII only: {text}");
         }
 
-        // Models are named without a provider, Meta's Muse Spark first.
+        // One API key: every stage runs on Muse Spark alone, named without a
+        // provider so Leviath routes it, with no other vendor as a fallback.
         for stage in stages(graph) {
-            let models = stage["model"]["models"]
-                .as_array()
-                .expect("a stage names models");
             assert_eq!(
-                models[0],
-                json!({"model": "muse-spark-1.3"}),
-                "{id}: Muse first"
+                stage["model"],
+                json!({"models": [{"model": "muse-spark-1.3"}]}),
+                "{id}: {} runs on Muse Spark alone",
+                stage["name"]
             );
-            for m in models {
-                assert_eq!(
-                    m.as_object().map(Map::len),
-                    Some(1),
-                    "{id}: no provider in {m}"
-                );
-            }
             assert!(stage["max_iterations"].as_u64().is_some(), "{id}: capped");
         }
+        // Leviath calls a compaction model only on the provider it names.
         assert_eq!(
             graph["compaction"]["model"],
-            json!({"model": "muse-spark-1.3"})
+            json!({"provider": "meta", "model": "muse-spark-1.3"}),
+            "{id}: compaction on Meta's Muse Spark"
+        );
+        // Nothing anywhere names another model.
+        for object in objects(graph) {
+            if let Some(model) = object.get("model").and_then(Value::as_str) {
+                assert_eq!(model, "muse-spark-1.3", "{id}: names {model}");
+            }
+        }
+    }
+}
+
+#[test]
+fn every_shell_stage_keeps_approvals_few_and_respects_a_denial() {
+    let catalog = catalog();
+    for id in [CODER_ID, SCAFFOLDER_ID] {
+        let graph = &specialist(&catalog, id).graph;
+        // An unattended task allows writes and edits, never the shell.
+        assert_eq!(graph["tool_permissions"]["shell"], "ask", "{id}");
+        // Each shell stage's prompt, its line breaks read as spaces.
+        let prompts: Vec<(&str, String)> = stages(graph)
+            .iter()
+            .filter(|stage| tools_of(stage).contains(&"shell"))
+            .map(|stage| {
+                let name = stage["name"].as_str().expect("a stage has a name");
+                let prompt = stage["system_prompt"].as_str().expect("a prompt");
+                (
+                    name,
+                    prompt.split_whitespace().collect::<Vec<_>>().join(" "),
+                )
+            })
+            .collect();
+        assert!(prompts.len() >= 3, "{id}: has shell stages");
+        for (name, prompt) in &prompts {
+            let says = |text: &str| prompt.contains(text);
+            assert!(
+                says("waits for the user to approve it"),
+                "{id} {name}: asks"
+            );
+            assert!(says("denie"), "{id} {name}: covers a denial");
+            assert!(says("another way"), "{id} {name}: no workaround");
+            assert!(!says("Nobody is watching"), "{id} {name}: someone approves");
+        }
+        assert!(
+            prompts.iter().any(|(_, p)| p.contains("Batch")),
+            "{id}: batches its commands"
+        );
+        assert!(
+            prompts.iter().any(|(_, p)| p.contains("and why")),
+            "{id}: says why"
         );
     }
 }
