@@ -21,7 +21,7 @@ use egui::os::OperatingSystem;
 use egui::{Key, Modifiers, Role, ViewportId};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use polywright_core::conversation::Message;
+use polywright_core::conversation::{ConversationKind, Message};
 use polywright_core::setup::SetupReport;
 use polywright_core::worker::NoticeLevel;
 use polywright_core::workspace::WorkspaceManifest;
@@ -87,7 +87,7 @@ fn sample_entries() -> Vec<Entry> {
 /// What the first frame sends, for a project or for a new one.
 fn startup_commands(creator: bool) -> Vec<Command> {
     let conversation = if creator {
-        Command::StartCreator
+        Command::StartCreator(CreatorMode::NewProject)
     } else {
         Command::OpenConversation
     };
@@ -214,7 +214,7 @@ impl Rig {
         self.emit(Event::ConversationOpened {
             conversation: conv(),
             messages,
-            creator: false,
+            kind: ConversationKind::ProjectAgent,
         });
         self.emit(Event::Tasks(Vec::new()));
         self.emit(Event::Decisions(Vec::new()));
@@ -350,7 +350,10 @@ fn a_new_project_starts_the_project_creator() {
     }
     .build();
     assert_eq!(rig.commands(), startup_commands(true));
-    assert_eq!(first_commands(true)[1], Command::StartCreator);
+    assert_eq!(
+        first_commands(true)[1],
+        Command::StartCreator(CreatorMode::NewProject)
+    );
 }
 
 #[test]

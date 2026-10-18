@@ -69,9 +69,16 @@ pub fn catalog() -> AgentCatalog {
         instructions: instructions::project_creator(),
         tools: tools::project_creator(),
     };
+    let existing_project_creator = AgentDefinition {
+        id: PROJECT_CREATOR_ID.to_string(),
+        name: "Project Creator".to_string(),
+        instructions: instructions::existing_project_creator(),
+        tools: tools::existing_project_creator(),
+    };
     AgentCatalog {
         project_agent,
         project_creator,
+        existing_project_creator,
         specialists,
     }
 }

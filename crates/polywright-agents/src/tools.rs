@@ -67,6 +67,18 @@ pub(crate) fn project_creator() -> Vec<ToolSpec> {
     vec![ask_user(), propose_project(), read_file(), list_dir()]
 }
 
+/// The Project Creator's tools for a codebase that already exists: it reads
+/// the code first, so it can search it too.
+pub(crate) fn existing_project_creator() -> Vec<ToolSpec> {
+    vec![
+        read_file(),
+        list_dir(),
+        search_files(),
+        ask_user(),
+        propose_project(),
+    ]
+}
+
 fn spec(name: &str, description: &str, parameters: Value) -> ToolSpec {
     ToolSpec {
         name: name.to_string(),
@@ -343,9 +355,9 @@ fn propose_view() -> ToolSpec {
 fn propose_project() -> ToolSpec {
     spec(
         PROPOSE_PROJECT,
-        "Propose the new project. The user confirms first: accepting creates .polywright/, a git \
-         repository if there is none, and starts the scaffolding specialist with `scaffold`. If \
-         they want changes, ask what, then propose again.",
+        "Propose the project. The user confirms first: accepting creates .polywright/, a git \
+         repository if there is none, and starts the scaffolding specialist with `scaffold` \
+         unless it is empty. If they want changes, ask what, then propose again.",
         json!({
             "type": "object",
             "properties": {
@@ -377,10 +389,10 @@ fn propose_project() -> ToolSpec {
                 },
                 "scaffold": {
                     "type": "string",
-                    "description": "Precise instructions for the scaffolding specialist: the layout, the files and what each holds, the test runner and exact test command, a .gitignore, and a README covering what it is, how to run it and how to test it."
+                    "description": "Precise instructions for the scaffolding specialist: the layout, the files and what each holds, the test runner and exact test command, a .gitignore, and a README covering what it is, how to run it and how to test it. Leave it empty for a codebase that already exists: empty means nothing is scaffolded."
                 }
             },
-            "required": ["name", "description", "kind", "rationale", "scaffold"],
+            "required": ["name", "description", "kind", "rationale"],
             "additionalProperties": false
         }),
     )

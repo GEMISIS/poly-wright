@@ -18,6 +18,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use polywright_backend::{AgentCatalog, AgentDefinition, Backend, CredentialProvider, Reasoner};
+use polywright_core::conversation::{ConversationKind, CreatorMode};
 use polywright_core::decision::DecisionRecord;
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::{SettingsStore, UserSettings};
@@ -25,7 +26,10 @@ use polywright_core::setup::BackendStatus;
 use polywright_core::store::{StateStore, StoreError, TranscriptRecord};
 use polywright_core::task::TaskRecord;
 use polywright_core::vcs::Vcs;
-use polywright_core::worker::{Event, EventSender, NoticeLevel, SCAN_CANCELLED, Subject};
+use polywright_core::worker::{
+    CreationProgress, CreationStep, Event, EventSender, NoticeLevel, SCAN_CANCELLED, StepState,
+    Subject,
+};
 use polywright_core::workspace::WorkspaceManifest;
 use polywright_core::{
     ActivityId, ActivityIds, ActivityKind, ActivityOutcome, Command, ConversationId, MARKER_DIR,
@@ -231,7 +235,7 @@ impl Service {
                 self.open_conversation();
             }
             Command::NewConversation => {
-                self.new_conversation(false);
+                self.new_conversation(ConversationKind::ProjectAgent);
             }
             Command::SendMessage { conversation, text } => self.send_message(&conversation, text),
             Command::AnswerQuestion {
@@ -270,17 +274,28 @@ impl Service {
                 action,
                 context,
             } => self.view_action(&view, &action, &context),
-            Command::StartCreator => self.start_creator(),
+            Command::StartCreator(mode) => self.start_creator(mode),
         }
     }
 
-    /// The agent a conversation runs.
-    pub(crate) fn agent(&self, creator: bool) -> &AgentDefinition {
-        if creator {
-            &self.catalog.project_creator
-        } else {
-            &self.catalog.project_agent
+    /// The agent a conversation of `kind` runs.
+    pub(crate) fn agent(&self, kind: ConversationKind) -> &AgentDefinition {
+        match kind {
+            ConversationKind::ProjectAgent => &self.catalog.project_agent,
+            ConversationKind::Creator(CreatorMode::NewProject) => &self.catalog.project_creator,
+            ConversationKind::Creator(CreatorMode::ExistingProject) => {
+                &self.catalog.existing_project_creator
+            }
         }
+    }
+
+    /// Report a step of setting the project up.
+    pub(crate) fn progress(&self, step: CreationStep, state: StepState, detail: Option<String>) {
+        self.emit(Event::CreationProgress(CreationProgress {
+            step,
+            state,
+            detail,
+        }));
     }
 
     /// The user's settings, or the defaults (with one warning) when they

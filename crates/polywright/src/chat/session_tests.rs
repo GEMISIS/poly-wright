@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::io;
 use std::rc::Rc;
 
-use polywright_core::conversation::Role;
+use polywright_core::conversation::{ConversationKind, Role};
 use polywright_core::{ConversationId, TurnId};
 
 use super::*;
@@ -26,7 +26,7 @@ fn chatty() -> FakeService {
             Command::OpenConversation => vec![Event::ConversationOpened {
                 conversation: conversation(),
                 messages: Vec::new(),
-                creator: false,
+                kind: ConversationKind::ProjectAgent,
             }],
             Command::SendMessage { text: said, .. } => vec![
                 Event::MessageAdded {
@@ -162,7 +162,7 @@ fn a_message_after_the_service_stopped_fails_the_run() {
             Command::OpenConversation => vec![Event::ConversationOpened {
                 conversation: conversation(),
                 messages: Vec::new(),
-                creator: false,
+                kind: ConversationKind::ProjectAgent,
             }],
             _ => Vec::new(),
         },
@@ -233,7 +233,7 @@ fn slow() -> FakeService {
             Command::OpenConversation => vec![Event::ConversationOpened {
                 conversation: conversation(),
                 messages: Vec::new(),
-                creator: false,
+                kind: ConversationKind::ProjectAgent,
             }],
             Command::SendMessage { .. } => vec![
                 Event::TurnStarted {

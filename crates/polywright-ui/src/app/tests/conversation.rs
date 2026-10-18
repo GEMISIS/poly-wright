@@ -5,7 +5,9 @@ use eframe::egui::accesskit::Role;
 use eframe::egui::{Key, Modifiers};
 use egui_kittest::kittest::Queryable;
 use polywright_audio::Cue;
-use polywright_core::conversation::{Answer, MessageContent, Role as Who};
+use polywright_core::conversation::{
+    Answer, ConversationKind, CreatorMode, MessageContent, Role as Who,
+};
 use polywright_core::decision::{DecisionStatus, Door, Impact};
 use polywright_core::{Command, ConversationId, DecisionId, Event, QuestionId, TurnId};
 use polywright_testkit::tracing_guard;
@@ -205,7 +207,7 @@ fn a_new_conversation_can_be_started() {
     rig.emit(Event::ConversationOpened {
         conversation: ConversationId("conv_2".to_string()),
         messages: Vec::new(),
-        creator: false,
+        kind: ConversationKind::ProjectAgent,
     });
     rig.harness.run();
     assert!(!rig.has_label("old"));
@@ -218,7 +220,7 @@ fn the_project_creator_has_its_own_title_and_no_restart() {
     rig.emit(Event::ConversationOpened {
         conversation: conv(),
         messages: Vec::new(),
-        creator: true,
+        kind: ConversationKind::Creator(CreatorMode::NewProject),
     });
     rig.harness.run();
     assert!(rig.has_label("Project Creator"));

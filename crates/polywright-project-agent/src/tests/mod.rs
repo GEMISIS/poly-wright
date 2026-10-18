@@ -7,6 +7,7 @@ mod conversations;
 mod creator;
 mod decisions;
 mod errors;
+mod existing;
 mod flow;
 mod restart;
 mod setup;

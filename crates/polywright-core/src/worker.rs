@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use crate::activity::{ActivityIds, ActivityKind, ActivityOutcome};
-use crate::conversation::{Answer, Message};
+use crate::conversation::{Answer, ConversationKind, CreatorMode, Message};
 use crate::decision::{AutonomyLevel, DecisionRecord, Door};
 use crate::secret::Secret;
 use crate::settings::CredentialSource;
@@ -135,8 +135,50 @@ pub enum Command {
         /// The action's context, with bindings resolved.
         context: serde_json::Value,
     },
-    /// Start the Project Creator interview for this (empty or new) folder.
-    StartCreator,
+    /// Start the Project Creator interview for this folder: a new product,
+    /// or a codebase that already exists. Refused once the project is set up.
+    StartCreator(CreatorMode),
+}
+
+/// One step of setting a project up after the user accepts the Project
+/// Creator's proposal, in the order they run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CreationStep {
+    /// Saving the project's configuration with its code.
+    SaveConfig,
+    /// Making the folder a git repository, when it is not one.
+    VersionControl,
+    /// The scaffolder creating a new project's first files.
+    Scaffold,
+    /// The Project Agent choosing the workspace's first panels.
+    Panels,
+}
+
+/// Where a [`CreationStep`] stands.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum StepState {
+    /// Not started yet.
+    Pending,
+    /// Working now.
+    Running,
+    /// Finished.
+    Done,
+    /// It failed, for this reason in plain words.
+    Failed(String),
+    /// Not needed for this project.
+    Skipped,
+}
+
+/// News about one step of setting a project up.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CreationProgress {
+    /// The step.
+    pub step: CreationStep,
+    /// Where it stands.
+    pub state: StepState,
+    /// More about it: what a running step is doing now, what a finished one
+    /// came to (such as "3 panels"), or the technical detail behind a failure.
+    pub detail: Option<String>,
 }
 
 /// How prominent a notice is.
@@ -199,8 +241,16 @@ pub enum Event {
         conversation: ConversationId,
         /// Its messages, oldest first.
         messages: Vec<Message>,
-        /// Whether this is the Project Creator's interview.
-        creator: bool,
+        /// Which agent it is with.
+        kind: ConversationKind,
+    },
+    /// A step of setting the project up moved on.
+    CreationProgress(CreationProgress),
+    /// Setting the project up is over: the Project Agent's conversation is
+    /// open and the workspace is ready, even if a step failed.
+    CreationFinished {
+        /// The Project Agent's conversation.
+        conversation: ConversationId,
     },
     /// A message was added to a conversation.
     MessageAdded {
@@ -734,6 +784,72 @@ mod tests {
             format!("{:?}", refused[5]),
             r#"Refused { subject: Settings, message: "not now" }"#
         );
+    }
+
+    #[test]
+    fn creation_progress_reaches_the_ui_step_by_step() {
+        let steps = [
+            CreationStep::SaveConfig,
+            CreationStep::VersionControl,
+            CreationStep::Scaffold,
+            CreationStep::Panels,
+        ];
+        let states = [
+            StepState::Pending,
+            StepState::Running,
+            StepState::Done,
+            StepState::Failed("Couldn't save".to_string()),
+            StepState::Skipped,
+        ];
+        let progress: Vec<CreationProgress> = steps
+            .iter()
+            .zip(&states)
+            .map(|(step, state)| CreationProgress {
+                step: *step,
+                state: state.clone(),
+                detail: Some(format!("{step:?}")),
+            })
+            .collect();
+        let distinct: std::collections::HashSet<CreationProgress> =
+            progress.iter().cloned().collect();
+        assert_eq!(distinct.len(), steps.len());
+        assert_eq!(
+            states
+                .iter()
+                .cloned()
+                .collect::<std::collections::HashSet<StepState>>()
+                .len(),
+            states.len()
+        );
+
+        let (link, endpoint) = channel(noop());
+        let conversation = ConversationId("conv_1".to_string());
+        for update in &progress {
+            endpoint.emit(Event::CreationProgress(update.clone()));
+        }
+        endpoint.emit(Event::CreationFinished {
+            conversation: conversation.clone(),
+        });
+        let mut expected: Vec<Event> = progress
+            .iter()
+            .cloned()
+            .map(Event::CreationProgress)
+            .collect();
+        expected.push(Event::CreationFinished { conversation });
+        assert_eq!(link.drain(), expected);
+        assert_eq!(
+            format!("{:?}", expected[3]),
+            r#"CreationProgress(CreationProgress { step: Panels, state: Failed("Couldn't save"), detail: Some("Panels") })"#
+        );
+    }
+
+    #[test]
+    fn the_creator_starts_in_either_mode() {
+        let (link, endpoint) = channel(noop());
+        for mode in [CreatorMode::NewProject, CreatorMode::ExistingProject] {
+            assert!(link.send(Command::StartCreator(mode)));
+            assert_eq!(endpoint.try_recv(), Some(Command::StartCreator(mode)));
+        }
     }
 
     #[test]

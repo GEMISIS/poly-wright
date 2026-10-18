@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::tools::RECORD_ASSUMPTION;
+use polywright_core::conversation::ConversationKind;
 use polywright_core::decision::{
     AutonomyLevel, DecidedBy, DecisionCategory, DecisionStatus, Door, Impact,
 };
@@ -431,7 +432,10 @@ fn consenting_to_project_state_saves_what_was_kept_in_memory() {
     let manifest = h.rig.store.inner.load_manifest().unwrap().unwrap();
     assert_eq!(manifest.name, "demo");
     let saved = h.rig.store.inner.load_transcript(&conversation).unwrap();
-    assert_eq!(saved[0], TranscriptRecord::Opened { creator: false });
+    assert_eq!(
+        saved[0],
+        TranscriptRecord::opened(ConversationKind::ProjectAgent)
+    );
     let messages = saved
         .iter()
         .filter(|r| matches!(r, TranscriptRecord::Message { .. }))

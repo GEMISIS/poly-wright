@@ -15,7 +15,9 @@ use polywright_backend::tools::{
     SEARCH_FILES,
 };
 use polywright_backend::{AgentDefinition, TurnItem};
-use polywright_core::conversation::{MessageContent, Question, QuestionOption, Role};
+use polywright_core::conversation::{
+    ConversationKind, MessageContent, Question, QuestionOption, Role,
+};
 use polywright_core::decision::{
     DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
@@ -58,10 +60,10 @@ impl Service {
     pub(crate) fn call_tool(
         self: &Arc<Self>,
         id: &ConversationId,
-        creator: bool,
+        kind: ConversationKind,
         call: &Call,
     ) -> Option<TurnItem> {
-        let outcome = self.run_call(id, self.agent(creator), call);
+        let outcome = self.run_call(id, self.agent(kind), call);
         match outcome {
             Ok(Some(output)) => Some(tool_result(&call.id, output, false)),
             Ok(None) => None,
@@ -109,7 +111,7 @@ impl Service {
                 .and_then(|args| self.propose_view(id, args))
                 .map(Some),
             PROPOSE_PROJECT => tools::parse(name, args, schema)
-                .map(|args| self.propose_project(id, &call.id, args)),
+                .and_then(|args| self.propose_project(id, &call.id, args)),
             _ => Err(unknown_tool(name, agent)),
         }
     }
@@ -204,7 +206,9 @@ impl Service {
         self.record_decision(&mut state, record);
     }
 
-    /// propose_view: validate and save the view; Autonomous accepts it.
+    /// propose_view: validate and save the view. Autonomous accepts it, and
+    /// so does the workspace generation that follows the user's approval of
+    /// the project, which counts it as one of its panels.
     fn propose_view(&self, id: &ConversationId, args: ProposeViewArgs) -> Result<String, String> {
         if !self.store.exists() {
             return Err(NO_STATE.to_string());
@@ -217,8 +221,10 @@ impl Service {
                 "The view is not valid: {message}. Fix the document and call propose_view again."
             )
         })?;
-        let accepted = policy::accept_view(&self.preferences());
+        let generating = self.generating(id);
+        let accepted = generating || policy::accept_view(&self.preferences());
         let title = args.title.clone();
+        let view_id = args.id.clone();
         let view = ViewSpec {
             id: args.id,
             title: args.title,
@@ -237,7 +243,9 @@ impl Service {
         self.store
             .save_workspace(&workspace)
             .map_err(|error| format!("Could not save the view in {MARKER_DIR}/: {error}"))?;
-        if accepted {
+        if generating {
+            self.generated_panel(id, &view_id);
+        } else if accepted {
             self.note_assumption(
                 id,
                 agent_decision(
