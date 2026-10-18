@@ -472,10 +472,19 @@ mod tests {
 
     #[test]
     fn the_launch_command_redirects_both_streams() {
+        // Built with `Path::join`, so the expected paths use the OS's own
+        // separator, as the real ones do.
+        let target = Path::new("/w/my target");
+        let logs = BatchLogs::under(target);
+        assert_eq!(logs.stdout, target.join("xtask-debug").join("stdout.log"));
+        assert_eq!(logs.stderr, target.join("xtask-debug").join("stderr.log"));
         assert_eq!(
-            BatchLogs::under(Path::new("/w/my target")).launch_command(),
-            "process launch -o \"/w/my target/xtask-debug/stdout.log\" \
-             -e \"/w/my target/xtask-debug/stderr.log\""
+            logs.launch_command(),
+            format!(
+                "process launch -o {} -e {}",
+                lldb_quote(&logs.stdout),
+                lldb_quote(&logs.stderr)
+            )
         );
     }
 
@@ -522,7 +531,7 @@ mod tests {
                 "-o",
                 "breakpoint set --func-regex rust_panic$ --command \"thread backtrace all\" --auto-continue true",
                 "-o",
-                "process launch -o \"/w/target/xtask-debug/stdout.log\" -e \"/w/target/xtask-debug/stderr.log\"",
+                &logs.launch_command(),
                 "-o",
                 "script lldb.debugger.HandleCommand(\"quit %d\" % lldb.debugger.GetSelectedTarget().GetProcess().GetExitStatus())",
                 "-k",

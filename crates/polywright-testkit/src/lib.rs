@@ -49,20 +49,33 @@ impl tracing::Subscriber for AlwaysOnSubscriber {
 }
 
 /// Install [`AlwaysOnSubscriber`] as the *thread-local* default for the life
-/// of the returned guard. Prefer this: it is independent of test order.
+/// of the returned guard, and as the process-global default too.
+///
+/// The global install is what makes this reliable. `tracing` caches each
+/// callsite's interest the first time it is hit; with many test threads, a
+/// callsite first reached on a thread without a subscriber could stay
+/// disabled, so its field expressions read as uncovered on one OS and not
+/// another (seen on Linux CI). With an always-on global default every
+/// callsite is enabled on every thread. Test binaries that install a real
+/// global subscriber (such as `tests/logging.rs`) must not call this.
 pub fn tracing_guard() -> tracing::subscriber::DefaultGuard {
+    install_global();
     tracing::subscriber::set_default(AlwaysOnSubscriber)
 }
 
 /// Run `f` with [`AlwaysOnSubscriber`] installed as the process-global
 /// default, for code that logs from threads it spawns itself.
 pub fn with_tracing<T>(f: impl FnOnce() -> T) -> T {
+    install_global();
+    f()
+}
+
+fn install_global() {
     static INSTALLED: OnceLock<()> = OnceLock::new();
     INSTALLED.get_or_init(|| {
         let _ = tracing::subscriber::set_global_default(AlwaysOnSubscriber);
         tracing::callsite::rebuild_interest_cache();
     });
-    f()
 }
 
 /// Serializes tests that swap the process-global panic hook.
