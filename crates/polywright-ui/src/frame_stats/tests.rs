@@ -15,7 +15,7 @@ fn stats_after(samples: &[f32]) -> FrameStats {
 fn nothing_measured_means_no_summary() {
     let mut stats = FrameStats::default();
     stats.record(None);
-    assert_eq!(stats.summary(), None);
+    assert_eq!(stats.snapshot(), None);
     assert_eq!(stats.first_frame(), None);
 }
 
@@ -24,7 +24,7 @@ fn the_first_frame_is_start_up_time_not_a_hitch() {
     let _trace = tracing_guard();
     let stats = stats_after(&[]);
     assert_eq!(stats.first_frame(), Some(0.2));
-    assert_eq!(stats.summary(), None);
+    assert_eq!(stats.snapshot(), None);
 }
 
 #[test]
@@ -32,7 +32,7 @@ fn the_summary_reports_percentiles_max_and_hitches() {
     let _trace = tracing_guard();
     let mut samples: Vec<f32> = (1..=100).map(|ms| ms as f32 / 1000.0).collect();
     samples.reverse();
-    let summary = stats_after(&samples).summary().unwrap();
+    let summary = stats_after(&samples).snapshot().unwrap();
     assert_eq!(
         summary,
         StatsSummary {
@@ -48,7 +48,7 @@ fn the_summary_reports_percentiles_max_and_hitches() {
 #[test]
 fn a_single_frame_is_every_percentile() {
     let _trace = tracing_guard();
-    let summary = stats_after(&[0.004]).summary().unwrap();
+    let summary = stats_after(&[0.004]).snapshot().unwrap();
     assert_eq!(
         summary,
         StatsSummary {
@@ -66,7 +66,7 @@ fn only_the_most_recent_window_is_kept() {
     let _trace = tracing_guard();
     let mut samples = vec![0.030; 10];
     samples.extend(std::iter::repeat_n(0.002, WINDOW));
-    let summary = stats_after(&samples).summary().unwrap();
+    let summary = stats_after(&samples).snapshot().unwrap();
     assert_eq!(summary.frames, WINDOW);
     assert_eq!(summary.max, 0.002);
     assert_eq!(summary.hitches, 0);
@@ -75,7 +75,7 @@ fn only_the_most_recent_window_is_kept() {
 #[test]
 fn the_hitch_threshold_is_a_60_hz_deadline() {
     let _trace = tracing_guard();
-    let summary = stats_after(&[0.0166, 0.0168]).summary().unwrap();
+    let summary = stats_after(&[0.0166, 0.0168]).snapshot().unwrap();
     assert_eq!(summary.hitches, 1);
 }
 

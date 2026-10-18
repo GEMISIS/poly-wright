@@ -65,8 +65,23 @@ impl CoverageMode {
 }
 
 /// Run the gate with the real runner, from the workspace root.
+///
+/// Starts from a clean slate: instrumented test binaries left over from an
+/// earlier run (for example of another package, before an edit) are otherwise
+/// still read by the report, and their stale copies of a function read as
+/// uncovered. CI jobs start fresh; this makes local runs match them.
 pub fn run(mode: CoverageMode) -> Result<()> {
+    clean_stale_artifacts(&RealRunner)?;
     run_with(&RealRunner, mode, REPORT_JSON)
+}
+
+/// Remove every artifact earlier `cargo llvm-cov` runs left behind.
+pub fn clean_stale_artifacts(runner: &dyn Runner) -> Result<()> {
+    if runner.cargo(&["llvm-cov", "clean", "--workspace"])? {
+        Ok(())
+    } else {
+        anyhow::bail!("`cargo llvm-cov clean --workspace` failed; is cargo-llvm-cov installed?")
+    }
 }
 
 /// Run the gate on `runner`, writing the uncovered-region export to
@@ -282,6 +297,19 @@ mod tests {
              [\\\\/]main\\.rs$ --fail-under-lines 100 --fail-under-functions 100 \
              --fail-under-regions 100 --html --output-dir coverage/html/polywright-core"
         );
+    }
+
+    #[test]
+    fn stale_artifacts_are_cleaned_first() {
+        let mock = MockRunner::new();
+        clean_stale_artifacts(&mock).unwrap();
+        assert_eq!(
+            mock.arg_lists(),
+            vec![vec!["llvm-cov", "clean", "--workspace"]]
+        );
+        let failing = MockRunner::new().with_outcomes(vec![Ok(false)]);
+        let err = clean_stale_artifacts(&failing).unwrap_err();
+        assert!(err.to_string().contains("llvm-cov clean"), "{err}");
     }
 
     #[test]

@@ -73,7 +73,7 @@ impl FrameStats {
     }
 
     /// The summary of the recent frames, or `None` before any were measured.
-    pub(crate) fn summary(&self) -> Option<StatsSummary> {
+    pub(crate) fn snapshot(&self) -> Option<StatsSummary> {
         if self.samples.is_empty() {
             return None;
         }

@@ -63,7 +63,7 @@ pub(crate) fn window(
 fn contents(ui: &mut Ui, stats: &FrameStats, feedback: &mut Feedback) {
     section(ui, "Frame timing");
     ui.label(format!("First frame: {}", ms_or_dash(stats.first_frame())));
-    match stats.summary() {
+    match stats.snapshot() {
         Some(summary) => timing(ui, &summary),
         None => {
             ui.label(
