@@ -238,7 +238,12 @@ fn a_round_with_two_tasks_waits_for_both() {
     let second = h.task_started();
     let requests = h.rig.backend.wait_started(2);
     assert_eq!(requests.len(), 2);
-    assert!(!requests[1].unattended, "the investigator only reads");
+    // The two dispatches start concurrently, so the backend may see either first.
+    let investigator = requests
+        .iter()
+        .find(|r| r.specialist == "investigator")
+        .expect("the investigator was dispatched");
+    assert!(!investigator.unattended, "the investigator only reads");
     finish(&h, &first, TaskStatus::Succeeded);
     h.message("the first end", &|c| {
         matches!(c, MessageContent::TaskFinished { .. })
