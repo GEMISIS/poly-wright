@@ -162,6 +162,9 @@ pub(crate) struct UiState {
     pub(crate) asks: BTreeMap<String, String>,
     /// Edits made in generated views this frame.
     pub(crate) edits: Vec<ViewEdit>,
+    /// What the conversation and the drawer's Tasks tab keep between
+    /// frames: chosen options, the reasoning toggle, the task shown.
+    pub(crate) chat: conversation::ChatUi,
 }
 
 impl UiState {

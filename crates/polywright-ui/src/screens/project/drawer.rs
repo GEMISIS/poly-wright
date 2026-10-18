@@ -7,6 +7,8 @@
 //! it slides open and closed over [`motion::DRAWER`], and whether it is
 //! open and how wide it is are remembered per project.
 
+pub(crate) mod tasks;
+
 use eframe::egui::{
     self, Align, Id, Layout, Margin, Order, Rect, Shadow, Ui, UiBuilder, emath::easing, pos2, vec2,
 };
@@ -14,10 +16,11 @@ use polywright_core::Command;
 
 use super::Ctx;
 use crate::icons::Icon;
+use crate::model::tasks::Tasks;
 use crate::theme::{Text, colors, motion, shell, space};
-use crate::views::common::{status_text, status_tone};
+use crate::views::messages::agent_name;
 use crate::views::{DrawerTab, Out, conversation};
-use crate::widgets::{IconButton, NavItem, empty_state, menu_item, more_menu, nav_row, segmented};
+use crate::widgets::{IconButton, menu_item, more_menu, segmented};
 
 /// What the drawer's close button is called.
 pub(crate) const CLOSE: &str = "Close the Project Agent";
@@ -115,17 +118,55 @@ pub(crate) fn overlay(ui: &mut Ui, ctx: &mut Ctx<'_>) {
 
 /// The drawer's header, tabs and the open tab.
 fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
+    header(ui, ctx);
+    ui.add_space(space::S12);
+    let tasks_label = tasks_label(&ctx.model.tasks);
+    let mut tab = match ctx.ui_state.drawer_tab {
+        DrawerTab::Chat => 0,
+        DrawerTab::Tasks => 1,
+    };
+    ui.vertical_centered(|ui| {
+        segmented(ui, &mut tab, &["Chat", &tasks_label], "Drawer tab");
+    });
+    ctx.ui_state.drawer_tab = if tab == 0 {
+        DrawerTab::Chat
+    } else {
+        DrawerTab::Tasks
+    };
+    ui.add_space(space::S12);
+    full_bleed(ui);
+    ui.add_space(space::S4);
+    match ctx.ui_state.drawer_tab {
+        DrawerTab::Chat => {
+            let mut out = Out { outbox: ctx.outbox };
+            conversation::show(ui, ctx.model, ctx.ui_state, &mut out, ctx.wall);
+        }
+        DrawerTab::Tasks => tasks::show(ui, ctx),
+    }
+}
+
+/// A hairline across the whole drawer, out to its edges past the margins.
+fn full_bleed(ui: &mut Ui) {
+    let p = colors(ui);
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 1.0), egui::Sense::hover());
+    let x = egui::Rangef::new(rect.left() - space::S16, rect.right() + space::S16);
+    ui.ctx().layer_painter(ui.layer_id()).hline(
+        x,
+        rect.center().y,
+        egui::Stroke::new(1.0, p.hairline),
+    );
+}
+
+/// The title and the project, the conversation's menu, and close.
+fn header(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     let p = colors(ui);
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            let title = if ctx.model.conversation.kind.is_creator() {
-                "Project Creator"
-            } else {
-                "Project Agent"
-            };
+            let title = agent_name(ctx.model.conversation.kind);
             ui.label(Text::Headline.color(title, p.text));
-            ui.label(Text::Mono.color(&ctx.project.name, p.text_tertiary));
+            ui.label(Text::Caption.color(&ctx.project.name, p.text_tertiary));
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if IconButton::new(Icon::Close, CLOSE).show(ui).clicked() {
@@ -134,86 +175,33 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             more_menu(ui, "Conversation actions", |ui| {
                 let can_restart = ctx.model.conversation.id.is_some();
                 ui.add_enabled_ui(can_restart, |ui| {
-                    if menu_item(ui, None, "New conversation", false).clicked() {
+                    if menu_item(ui, Some(Icon::Plus), "New conversation", false).clicked() {
                         ctx.outbox.push(Command::NewConversation);
                     }
                 });
+                let showing = ctx.ui_state.chat.show_reasoning;
+                let mark = if showing { Icon::Check } else { Icon::Sparkle };
+                if menu_item(ui, Some(mark), SHOW_REASONING, false).clicked() {
+                    ctx.ui_state.chat.show_reasoning = !showing;
+                }
             });
         });
     });
-    ui.add_space(space::S12);
-    let tasks = ctx.model.tasks.records.len();
-    let tasks_label = if tasks > 0 {
-        format!("Tasks {tasks}")
-    } else {
-        "Tasks".to_string()
-    };
-    let mut tab = match ctx.ui_state.drawer_tab {
-        DrawerTab::Chat => 0,
-        DrawerTab::Tasks => 1,
-    };
-    let full = ui.available_width();
-    ui.allocate_ui_with_layout(
-        vec2(full, 30.0),
-        Layout::centered_and_justified(egui::Direction::LeftToRight),
-        |ui| {
-            segmented(ui, &mut tab, &["Chat", &tasks_label], "Drawer tab");
-        },
-    );
-    ctx.ui_state.drawer_tab = if tab == 0 {
-        DrawerTab::Chat
-    } else {
-        DrawerTab::Tasks
-    };
-    ui.add_space(space::S12);
-    match ctx.ui_state.drawer_tab {
-        DrawerTab::Chat => {
-            let mut out = Out { outbox: ctx.outbox };
-            conversation::show(ui, ctx.model, ctx.ui_state, &mut out, ctx.wall);
-        }
-        DrawerTab::Tasks => tasks_tab(ui, ctx),
-    }
 }
 
-/// The project's tasks, newest first; choosing one shows its changes.
-fn tasks_tab(ui: &mut Ui, ctx: &mut Ctx<'_>) {
-    if ctx.model.tasks.records.is_empty() {
-        empty_state(
-            ui,
-            Icon::Tasks,
-            "No tasks yet",
-            "When the Project Agent hands work to a specialist, it shows up here.",
-            None,
-        );
-        return;
-    }
-    let p = colors(ui);
-    let mut records: Vec<_> = ctx.model.tasks.records.iter().collect();
-    records.sort_by_key(|record| std::cmp::Reverse(record.created_at));
-    let mut chosen = None;
-    egui::ScrollArea::vertical()
-        .id_salt("polywright-drawer-tasks")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            for record in records {
-                let status = status_text(&record.status);
-                let item = NavItem {
-                    label: &record.title,
-                    badge: Some(&record.specialist),
-                    ..NavItem::default()
-                };
-                if nav_row(ui, item).clicked() {
-                    chosen = Some(record.id.clone());
-                }
-                let color = p.tone(status_tone(&record.status));
-                ui.horizontal(|ui| {
-                    ui.add_space(10.0);
-                    ui.label(Text::Caption.color(status, color));
-                });
-                ui.add_space(space::S4);
-            }
-        });
-    if let Some(task) = chosen {
-        ctx.ui_state.open_changes(&task, ctx.outbox);
+/// The menu item that keeps a turn's reasoning open.
+pub(crate) const SHOW_REASONING: &str = "Show reasoning";
+
+/// The Tasks tab's label: with the count of tasks still going, if any.
+pub(crate) fn tasks_label(tasks: &Tasks) -> String {
+    let active = tasks
+        .records
+        .iter()
+        .filter(|record| !record.status.is_terminal())
+        .count();
+    if active > 0 {
+        format!("Tasks {active}")
+    } else {
+        "Tasks".to_string()
     }
 }
