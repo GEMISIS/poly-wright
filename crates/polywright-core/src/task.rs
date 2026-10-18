@@ -97,6 +97,10 @@ pub struct TaskResult {
     /// What it cost, in millionths of a US dollar, when the backend reports it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_micros: Option<u64>,
+    /// Problems PolyWright hit while collecting the result, such as a failed
+    /// commit of the task's changes. A task with notes cannot be applied.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// Everything PolyWright records about a task, `.polywright/tasks/<id>.json`.
@@ -121,6 +125,10 @@ pub struct TaskRecord {
     /// The git branch holding its changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// The commit the branch started from, so its changes stay readable after
+    /// they are applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
     /// When it was created.
     pub created_at: DateTime<Utc>,
     /// Where it stands.

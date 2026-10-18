@@ -115,6 +115,7 @@ pub fn task_result(result: &RunResult) -> TaskResult {
     TaskResult {
         summary,
         changed_files: Vec::new(),
+        notes: Vec::new(),
         artifacts: result
             .artifacts
             .results

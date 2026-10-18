@@ -134,7 +134,8 @@ impl Service {
             instructions: args.task.clone(),
             constraints: args.constraints.clone(),
             workdir: workdir.clone(),
-            branch: Some(branch.clone()),
+            branch: Some(branch.name.clone()),
+            base: Some(branch.base.clone()),
             created_at: Utc::now(),
             status: TaskStatus::Queued,
             run_id: None,
@@ -187,7 +188,7 @@ impl Service {
                 activity,
                 conversation: id.clone(),
                 call: call.to_string(),
-                branch,
+                branch: branch.name,
                 interactions: BTreeMap::new(),
                 creator,
             },
@@ -342,7 +343,10 @@ impl Service {
                 "PolyWright could not commit the task's changes: {error}"
             ));
         }
-        let changed = match self.vcs.changed_files(&live.branch) {
+        let changed = match self
+            .vcs
+            .changed_files(live.record.base.as_deref(), &live.branch)
+        {
             Ok(files) => files,
             Err(error) => {
                 notes.push(format!(
@@ -451,9 +455,14 @@ impl Service {
     /// LoadDiff: the task branch's changes, on its own task.
     pub(crate) fn load_diff(self: &Arc<Self>, task: TaskId) {
         self.spawn(Box::new(move |service| {
-            let branch = service.task_record(&task).and_then(|record| record.branch);
+            let record = service.task_record(&task);
+            let base = record.as_ref().and_then(|record| record.base.clone());
+            let branch = record.and_then(|record| record.branch);
             let diff = match branch {
-                Some(branch) => service.vcs.diff(&branch).map_err(|error| error.to_string()),
+                Some(branch) => service
+                    .vcs
+                    .diff(base.as_deref(), &branch)
+                    .map_err(|error| error.to_string()),
                 None => Err(format!("There are no changes to show for task {}.", task.0)),
             };
             service.emit(Event::Diff { task, diff });

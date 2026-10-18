@@ -34,8 +34,10 @@ pub struct TaskRequest {
     pub context: Vec<(String, String)>,
     /// Tags for the backend's run, such as `polywright.project`.
     pub metadata: BTreeMap<String, String>,
-    /// Whether it may edit files and run commands inside `workdir` without
-    /// asking. Anything else still needs the user.
+    /// Whether it may create and edit files inside `workdir` without asking.
+    /// Commands (shell) and anything outside `workdir` always come back as a
+    /// [`TaskEvent::NeedsInput`] for the user: a command can reach beyond the
+    /// task's branch, so it is a one-way door.
     pub unattended: bool,
 }
 
@@ -156,6 +158,16 @@ pub trait Backend: Send + Sync {
     fn start(
         &self,
         request: TaskRequest,
+        sink: TaskSink,
+    ) -> BoxFuture<'_, Result<(), BackendError>>;
+    /// Follow a task that was already started under `run_id` (for example
+    /// before PolyWright last closed), sending its events to `sink` as
+    /// [`Backend::start`] would. A run that already ended sends its
+    /// [`TaskEvent::Finished`] at once.
+    fn follow(
+        &self,
+        task: TaskId,
+        run_id: String,
         sink: TaskSink,
     ) -> BoxFuture<'_, Result<(), BackendError>>;
     /// Cancel a running task.

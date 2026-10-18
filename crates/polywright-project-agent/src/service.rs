@@ -189,7 +189,11 @@ impl Service {
             Command::SetAutonomy(level) => {
                 self.change_settings(&mut |settings| settings.autonomy = level);
             }
-            Command::SetModel(model) => {
+            Command::SetProjectAutonomy(level) => {
+                // Placeholder until the fix pass stores it in the manifest.
+                let _ = level;
+            }
+            Command::SetModel { model, .. } => {
                 self.change_settings(&mut |settings| settings.model.clone_from(&model));
             }
             Command::OpenConversation => self.open_conversation(),
@@ -282,12 +286,25 @@ impl Service {
 
     fn report_setup(&self) {
         let settings = self.user_settings();
+        let project_level = self
+            .store
+            .load_manifest()
+            .ok()
+            .flatten()
+            .and_then(|manifest| manifest.preferences.autonomy);
+        let git_note = self
+            .vcs
+            .enclosing_repo()
+            .map(|top| format!("inside the repository at {}", top.display()));
         let report = SetupReport {
             credentials: self.credentials.status(settings.credentials),
             backend: self.runtime.block_on(self.backend.probe()),
             model: settings.model,
             project_state: self.store.exists(),
             git_repo: self.vcs.is_repo(),
+            git_note,
+            autonomy: project_level.unwrap_or(settings.autonomy),
+            autonomy_from_project: project_level.is_some(),
         };
         self.emit(Event::Setup(report));
     }

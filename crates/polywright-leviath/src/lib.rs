@@ -353,6 +353,20 @@ impl Backend for LeviathBackend {
         })
     }
 
+    fn follow(
+        &self,
+        task: TaskId,
+        run_id: String,
+        sink: TaskSink,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        let _ = (task, run_id, sink);
+        Box::pin(async {
+            Err(BackendError::Unavailable(
+                "following an existing run lands in the fix pass".to_string(),
+            ))
+        })
+    }
+
     fn cancel(&self, task: TaskId) -> BoxFuture<'_, Result<(), BackendError>> {
         Box::pin(async move {
             let run_id = self.run_id(&task)?;

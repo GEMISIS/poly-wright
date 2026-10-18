@@ -202,7 +202,10 @@ fn model(ui: &mut Ui, report: &SetupReport, ui_state: &mut UiState, out: &mut Ou
         .inner
         .clicked();
     if save {
-        out.outbox.push(Command::SetModel(name));
+        out.outbox.push(Command::SetModel {
+            model: name,
+            allow_data_sharing: false,
+        });
     }
     if draft != report.model {
         ui_state.model_draft = Some(draft);

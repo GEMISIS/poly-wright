@@ -33,6 +33,11 @@ use crate::{ConversationId, MARKER_DIR, TaskId};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "record")]
 pub enum TranscriptRecord {
+    /// The conversation started. Always the first record.
+    Opened {
+        /// Whether it is the Project Creator's interview.
+        creator: bool,
+    },
     /// A message shown in the conversation.
     Message {
         /// The message.

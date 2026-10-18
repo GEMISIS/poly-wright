@@ -207,6 +207,8 @@ impl ChatState {
     /// Fold `event` into the state and return what to print for it.
     pub fn apply(&mut self, event: Event) -> String {
         match event {
+            // Placeholder until the CLI fix pass prints refusals.
+            Event::Refused { .. } => String::new(),
             Event::Setup(report) => self.setup(report),
             Event::ProjectStateReady => {
                 self.take_reply(&Reply::StateReady);

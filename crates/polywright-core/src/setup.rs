@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::decision::AutonomyLevel;
 use crate::settings::CredentialSource;
 
 /// Where an API key was found.
@@ -65,6 +66,17 @@ pub struct SetupReport {
     pub model: String,
     /// Whether the project has a `.polywright/` directory yet.
     pub project_state: bool,
-    /// Whether the project is a git repository, which task branches need.
+    /// Whether the project folder is the root of a git repository, which
+    /// task branches need.
     pub git_repo: bool,
+    /// Why git is not usable as it is, such as "inside the repository at
+    /// /code/app": a folder nested in another repository is not its own
+    /// repository, and tasks would run on the parent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_note: Option<String>,
+    /// The autonomy level in effect for this project.
+    pub autonomy: AutonomyLevel,
+    /// Whether that level is the project's own (from its manifest) rather
+    /// than the user's default.
+    pub autonomy_from_project: bool,
 }

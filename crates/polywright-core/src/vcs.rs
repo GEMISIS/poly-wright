@@ -30,25 +30,43 @@ pub enum VcsError {
 
 /// The version-control operations PolyWright needs.
 pub trait Vcs: Send + Sync {
-    /// Whether the project is a git repository.
+    /// Whether the project folder is the root of a git repository. A folder
+    /// nested inside another repository is not: see [`Vcs::enclosing_repo`].
     fn is_repo(&self) -> bool;
+    /// The root of the repository the project folder sits inside, when that
+    /// is a parent folder rather than the project itself.
+    fn enclosing_repo(&self) -> Option<PathBuf>;
     /// Make the project a git repository with an initial commit of what is
     /// there. A one-way door: callers must have the user's confirmation.
     fn init(&self) -> Result<(), VcsError>;
     /// Create `worktree` on a new branch `polywright/<task>` from the current
-    /// commit, and return the branch name.
-    fn create_task_worktree(&self, task: &TaskId, worktree: &Path) -> Result<String, VcsError>;
+    /// commit, and return the branch and the commit it started from.
+    fn create_task_worktree(&self, task: &TaskId, worktree: &Path) -> Result<TaskBranch, VcsError>;
     /// Commit everything in `worktree` with `message`. Returns `false` when
     /// there was nothing to commit.
     fn commit_task(&self, worktree: &Path, message: &str) -> Result<bool, VcsError>;
-    /// The files the task's branch changed relative to where it started.
-    fn changed_files(&self, branch: &str) -> Result<Vec<ChangedFile>, VcsError>;
-    /// The task branch's changes as a unified diff.
-    fn diff(&self, branch: &str) -> Result<String, VcsError>;
+    /// The files the task's branch changed since `base`, the commit it
+    /// started from; `None` (an old record) compares with where it diverged.
+    fn changed_files(&self, base: Option<&str>, branch: &str)
+    -> Result<Vec<ChangedFile>, VcsError>;
+    /// The task branch's changes since `base` as a unified diff.
+    fn diff(&self, base: Option<&str>, branch: &str) -> Result<String, VcsError>;
     /// Merge the task branch into the project's current branch.
     fn apply(&self, branch: &str) -> Result<(), VcsError>;
     /// Remove the task's worktree and branch.
     fn discard(&self, branch: &str, worktree: &Path) -> Result<(), VcsError>;
+    /// Remove the task's worktree, keeping its branch (after it is applied,
+    /// the merge holds its history).
+    fn remove_worktree(&self, worktree: &Path) -> Result<(), VcsError>;
+}
+
+/// A task's branch and where it started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskBranch {
+    /// The branch name, `polywright/<task id>`.
+    pub name: String,
+    /// The commit it started from.
+    pub base: String,
 }
 
 /// Every task branch is `polywright/<task id>`.
@@ -154,16 +172,26 @@ impl GitVcs {
     /// Whether the project root is inside a git work tree: `Ok`, or
     /// [`VcsError::NotARepository`], or [`VcsError::Unavailable`] when git
     /// itself cannot run.
+    /// Ok when the project folder is a repository's root. A folder nested in
+    /// another repository is reported as not a repository, so a task never
+    /// runs on (or merges into) the parent.
     fn require_repo(&self) -> Result<(), VcsError> {
-        let inside = self.run(
-            "rev-parse",
-            self.git(&self.root)
-                .args(["rev-parse", "--is-inside-work-tree"]),
-        );
-        match inside {
-            Ok(answer) if answer.trim() == "true" => Ok(()),
+        match self.toplevel() {
+            Ok(Some(top)) if same_dir(&top, &self.root) => Ok(()),
             Err(VcsError::Unavailable(reason)) => Err(VcsError::Unavailable(reason)),
             _ => Err(VcsError::NotARepository),
+        }
+    }
+
+    /// The root of the repository the project folder is in, if any.
+    fn toplevel(&self) -> Result<Option<PathBuf>, VcsError> {
+        match self.run(
+            "rev-parse",
+            self.git(&self.root).args(["rev-parse", "--show-toplevel"]),
+        ) {
+            Ok(top) => Ok(Some(PathBuf::from(top.trim()))),
+            Err(VcsError::Unavailable(reason)) => Err(VcsError::Unavailable(reason)),
+            Err(_) => Ok(None),
         }
     }
 
@@ -217,6 +245,13 @@ impl Vcs for GitVcs {
         self.require_repo().is_ok()
     }
 
+    fn enclosing_repo(&self) -> Option<PathBuf> {
+        match self.toplevel() {
+            Ok(Some(top)) if !same_dir(&top, &self.root) => Some(top),
+            _ => None,
+        }
+    }
+
     /// `git init`, `git add -A`, and a first commit. Does nothing when the
     /// project is already inside a repository, so it can never sweep a
     /// user's uncommitted work into a commit.
@@ -230,19 +265,26 @@ impl Vcs for GitVcs {
             .map(drop)
     }
 
-    fn create_task_worktree(&self, task: &TaskId, worktree: &Path) -> Result<String, VcsError> {
+    fn create_task_worktree(&self, task: &TaskId, worktree: &Path) -> Result<TaskBranch, VcsError> {
         self.require_repo()?;
-        let branch = format!("{BRANCH_PREFIX}{}", task.0);
+        let name = format!("{BRANCH_PREFIX}{}", task.0);
+        let base = self
+            .run(
+                "rev-parse",
+                self.git(&self.root).args(["rev-parse", "HEAD"]),
+            )?
+            .trim()
+            .to_string();
         self.run(
             "worktree add",
             self.git(&self.root)
                 .args(["worktree", "add", "-b"])
-                .arg(&branch)
+                .arg(&name)
                 .arg("--end-of-options")
                 .arg(worktree)
-                .arg("HEAD"),
+                .arg(&base),
         )
-        .map(|_| branch)
+        .map(|_| TaskBranch { name, base })
     }
 
     fn commit_task(&self, worktree: &Path, message: &str) -> Result<bool, VcsError> {
@@ -265,24 +307,28 @@ impl Vcs for GitVcs {
     /// `git diff --name-status` from where the branch and the project's
     /// current HEAD diverged to the branch's tip. Renames and copies are
     /// reported under their new path as [`FileChange::Other`].
-    fn changed_files(&self, branch: &str) -> Result<Vec<ChangedFile>, VcsError> {
+    fn changed_files(
+        &self,
+        base: Option<&str>,
+        branch: &str,
+    ) -> Result<Vec<ChangedFile>, VcsError> {
         self.require_repo()?;
         self.run(
             "diff",
             self.git(&self.root)
                 .args(["diff", "--name-status", "-z", "--no-color"])
-                .arg(since_divergence(branch)),
+                .arg(range(base, branch)),
         )
         .map(|listing| parse_name_status(&listing))
     }
 
-    fn diff(&self, branch: &str) -> Result<String, VcsError> {
+    fn diff(&self, base: Option<&str>, branch: &str) -> Result<String, VcsError> {
         self.require_repo()?;
         self.run(
             "diff",
             self.git(&self.root)
                 .args(["diff", "--no-color", "--no-ext-diff"])
-                .arg(since_divergence(branch)),
+                .arg(range(base, branch)),
         )
     }
 
@@ -329,11 +375,39 @@ impl Vcs for GitVcs {
             })
             .map(drop)
     }
+
+    fn remove_worktree(&self, worktree: &Path) -> Result<(), VcsError> {
+        self.require_repo()?;
+        let mut remove = self.git(&self.root);
+        if worktree.exists() {
+            remove
+                .args(["worktree", "remove", "--force", "--end-of-options"])
+                .arg(worktree);
+        } else {
+            remove.args(["worktree", "prune"]);
+        }
+        self.run("worktree remove", &mut remove).map(drop)
+    }
 }
 
 /// The three-dot range from where `branch` and HEAD diverged to `branch`.
-fn since_divergence(branch: &str) -> String {
-    format!("HEAD...{branch}")
+/// The commits to compare: from the task's recorded `base` when there is one
+/// (still right after the branch is merged), otherwise from where the branch
+/// diverged from HEAD.
+fn range(base: Option<&str>, branch: &str) -> String {
+    match base {
+        Some(base) => format!("{base}..{branch}"),
+        None => format!("HEAD...{branch}"),
+    }
+}
+
+/// Whether `a` and `b` name the same directory, comparing canonical forms so
+/// symlinks (macOS's /tmp, /var) and Windows path spellings agree.
+fn same_dir(a: &Path, b: &Path) -> bool {
+    match (dunce::canonicalize(a), dunce::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
 }
 
 /// [`VcsError::Failed`] for the git subcommand `name`, with everything it

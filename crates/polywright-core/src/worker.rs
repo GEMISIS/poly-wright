@@ -53,8 +53,18 @@ pub enum Command {
     },
     /// Change the default autonomy level.
     SetAutonomy(AutonomyLevel),
-    /// Change the Project Agent's model.
-    SetModel(String),
+    /// Change the Project Agent's model. A `-contributor` model lets Meta
+    /// train on what is sent (a one-way door), so the service refuses one
+    /// unless `allow_data_sharing` records the user's explicit consent.
+    SetModel {
+        /// The model id.
+        model: String,
+        /// The user confirmed that the model's provider may train on their data.
+        allow_data_sharing: bool,
+    },
+    /// Set this project's own autonomy level, or `None` to follow the user's
+    /// default. Stored in the project manifest.
+    SetProjectAutonomy(Option<AutonomyLevel>),
     /// Open the latest conversation, or start one; answers with
     /// [`Event::ConversationOpened`].
     OpenConversation,
@@ -140,9 +150,38 @@ pub enum NoticeLevel {
     Error,
 }
 
+/// What a [`Event::Refused`] is about, so the UI can clear exactly the
+/// pending state it showed for the refused command.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Subject {
+    /// A task command: cancel, answer, apply, discard, diff.
+    Task(TaskId),
+    /// An answer to a question.
+    Question(QuestionId),
+    /// A change to a recorded decision.
+    Decision(DecisionId),
+    /// A view command: accept, remove, action.
+    View(String),
+    /// Cancelling an activity.
+    Activity(ActivityId),
+    /// A settings or setup command.
+    Settings,
+    /// A message, stop, or other conversation command.
+    Conversation(ConversationId),
+}
+
 /// Something the worker reports back to the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
+    /// A command was refused, or failed, and will not produce its usual
+    /// answer. Always sent for a command the UI shows as pending, so that
+    /// state never sticks.
+    Refused {
+        /// What the command was about.
+        subject: Subject,
+        /// Why, in words the user can act on.
+        message: String,
+    },
     /// A running activity has news, such as a task entering a new stage.
     ActivityUpdated {
         /// The activity.
@@ -301,6 +340,58 @@ impl WorkerEndpoint {
         let sent = self.events.send(event).is_ok();
         (self.repaint)();
         sent
+    }
+}
+
+/// The worker end's command half, after [`WorkerEndpoint::split`]: owned by
+/// the one thread that waits for commands.
+pub struct CommandReceiver {
+    commands: Receiver<Command>,
+}
+
+impl CommandReceiver {
+    /// Wait for the next command. Returns `None` once the UI's link is gone.
+    pub fn recv(&self) -> Option<Command> {
+        self.commands.recv().ok()
+    }
+
+    /// The next command if one is already queued, without waiting.
+    pub fn try_recv(&self) -> Option<Command> {
+        self.commands.try_recv().ok()
+    }
+}
+
+/// The worker end's event half, after [`WorkerEndpoint::split`]: cheap to
+/// clone, and usable from any thread.
+#[derive(Clone)]
+pub struct EventSender {
+    events: Sender<Event>,
+    repaint: Repaint,
+}
+
+impl EventSender {
+    /// Send `event` to the UI and wake it. Returns `false` if the UI has gone.
+    pub fn emit(&self, event: Event) -> bool {
+        let sent = self.events.send(event).is_ok();
+        (self.repaint)();
+        sent
+    }
+}
+
+impl WorkerEndpoint {
+    /// Split into a command receiver for one thread and an event sender any
+    /// number of threads can share, so a worker can wait on commands without
+    /// polling while other threads report events.
+    pub fn split(self) -> (CommandReceiver, EventSender) {
+        (
+            CommandReceiver {
+                commands: self.commands,
+            },
+            EventSender {
+                events: self.events,
+                repaint: self.repaint,
+            },
+        )
     }
 }
 

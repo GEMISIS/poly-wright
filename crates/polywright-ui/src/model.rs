@@ -80,6 +80,8 @@ impl Model {
     /// it deserves.
     pub(crate) fn apply(&mut self, event: Event, now: f64, feedback: &mut Feedback) {
         match event {
+            // Placeholder until the UI fix pass clears pending state per subject.
+            Event::Refused { .. } => {}
             Event::ActivityStarted {
                 id,
                 label,
@@ -157,7 +159,10 @@ impl Model {
             Command::LoadSetup => self.setup.loading = true,
             Command::InitProjectState => self.setup.initializing_state = true,
             Command::InitGit => self.setup.initializing_git = true,
-            Command::SetCredentialSource(_) | Command::SetAutonomy(_) | Command::SetModel(_) => {
+            Command::SetCredentialSource(_)
+            | Command::SetAutonomy(_)
+            | Command::SetProjectAutonomy(_)
+            | Command::SetModel { .. } => {
                 self.setup.saving = true;
             }
             Command::StoreApiKey { .. } => self.setup.saving_key = true,

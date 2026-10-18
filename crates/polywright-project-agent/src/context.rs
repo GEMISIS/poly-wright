@@ -179,7 +179,7 @@ pub(crate) fn history(records: &[TranscriptRecord]) -> Vec<TurnItem> {
         .iter()
         .flat_map(|record| match record {
             TranscriptRecord::ModelItems { items } => items.as_slice(),
-            TranscriptRecord::Message { .. } => &[],
+            TranscriptRecord::Message { .. } | TranscriptRecord::Opened { .. } => &[],
         })
         .filter_map(|item| serde_json::from_value(item.clone()).ok())
         .collect()
@@ -204,7 +204,7 @@ pub(crate) fn messages(records: &[TranscriptRecord]) -> Vec<Message> {
         .iter()
         .filter_map(|record| match record {
             TranscriptRecord::Message { message } => Some(message.clone()),
-            TranscriptRecord::ModelItems { .. } => None,
+            TranscriptRecord::ModelItems { .. } | TranscriptRecord::Opened { .. } => None,
         })
         .collect()
 }

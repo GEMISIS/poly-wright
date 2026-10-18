@@ -31,6 +31,13 @@ pub enum FakeBackendCall {
     Probe,
     /// `start`, with its request.
     Start(TaskRequest),
+    /// `follow`.
+    Follow {
+        /// The task.
+        task: TaskId,
+        /// The run it follows.
+        run_id: String,
+    },
     /// `cancel`.
     Cancel(TaskId),
     /// `answer`.
@@ -131,6 +138,17 @@ impl Backend for FakeBackend {
                 }
             }
         })
+    }
+
+    fn follow(
+        &self,
+        task: TaskId,
+        run_id: String,
+        sink: TaskSink,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.keep_sink(&task, &sink);
+        self.record(FakeBackendCall::Follow { task, run_id });
+        Box::pin(async { Ok(()) })
     }
 
     fn cancel(&self, task: TaskId) -> BoxFuture<'_, Result<(), BackendError>> {

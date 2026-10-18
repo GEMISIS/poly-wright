@@ -31,5 +31,6 @@ pub use project::{
 pub use secret::Secret;
 pub use task::TaskStatus;
 pub use worker::{
-    Command, Event, Repaint, WorkerEndpoint, WorkerLink, channel, run_worker, spawn_worker,
+    Command, CommandReceiver, Event, EventSender, Repaint, Subject, WorkerEndpoint, WorkerLink,
+    channel, run_worker, spawn_worker,
 };
