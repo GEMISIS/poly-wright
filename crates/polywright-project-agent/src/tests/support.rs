@@ -1,0 +1,973 @@
+//! Fakes for every seam, a hand-built catalog, and harnesses that drive the
+//! service: [`Harness`] end to end through the UI channel, [`Unit`] by calling
+//! the service directly.
+
+use std::collections::{BTreeSet, VecDeque};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use polywright_backend::fake::{
+    FakeBackend, FakeBackendCall, FakeCredentials, FakeTaskScript, OUT_OF_TURNS,
+};
+use polywright_backend::{
+    AgentCatalog, AgentDefinition, Backend, BackendError, BoxFuture, CredentialError,
+    CredentialProvider, InteractionAnswer, Reasoner, ReasonerError, SpecialistDefinition,
+    StopReason, TaskRequest, TaskSink, ToolSpec, TurnEvent, TurnItem, TurnOutcome, TurnRequest,
+    TurnSink, Usage,
+};
+use polywright_core::conversation::{Message, MessageContent, Question};
+use polywright_core::decision::DecisionRecord;
+use polywright_core::manifest::ProjectManifest;
+use polywright_core::settings::{
+    CredentialSource, MemorySettingsStore, SettingsError, SettingsStore, UserSettings,
+};
+use polywright_core::setup::{BackendStatus, CredentialStatus};
+use polywright_core::store::{MemoryStateStore, StateStore, StoreError, TranscriptRecord};
+use polywright_core::task::{ChangedFile, FileChange, TaskRecord};
+use polywright_core::vcs::{Vcs, VcsError};
+use polywright_core::workspace::WorkspaceManifest;
+use polywright_core::{
+    Command, ConversationId, Event, Project, Secret, TaskId, WorkerLink, channel,
+};
+use polywright_testkit::{TempProject, tracing_guard, wait_until};
+use serde_json::{Value, json};
+
+use crate::service::Service;
+use crate::{ServiceParts, ViewValidator, run_service};
+
+// ── Fakes ───────────────────────────────────────────────────────────────
+
+/// A set of operation names that should fail.
+#[derive(Default)]
+pub(crate) struct Failures(Mutex<BTreeSet<&'static str>>);
+
+impl Failures {
+    pub(crate) fn set(&self, op: &'static str) {
+        self.0.lock().unwrap().insert(op);
+    }
+    pub(crate) fn clear(&self, op: &'static str) {
+        self.0.lock().unwrap().remove(op);
+    }
+    pub(crate) fn has(&self, op: &str) -> bool {
+        self.0.lock().unwrap().contains(op)
+    }
+}
+
+/// A [`MemoryStateStore`] whose operations can be made to fail.
+pub(crate) struct TestStore {
+    pub(crate) inner: MemoryStateStore,
+    pub(crate) fail: Failures,
+}
+
+fn store_error(op: &str) -> StoreError {
+    StoreError::Invalid {
+        path: format!("{op}.test").into(),
+        message: "a test failure".to_string(),
+    }
+}
+
+impl TestStore {
+    fn check(&self, op: &'static str) -> Result<(), StoreError> {
+        if self.fail.has(op) {
+            Err(store_error(op))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Every transcript record of `conversation`.
+    pub(crate) fn transcript(&self, conversation: &ConversationId) -> Vec<TranscriptRecord> {
+        self.inner.load_transcript(conversation).unwrap()
+    }
+}
+
+impl StateStore for TestStore {
+    fn exists(&self) -> bool {
+        self.inner.exists()
+    }
+    fn init(&self, manifest: &ProjectManifest) -> Result<(), StoreError> {
+        self.check("init")?;
+        self.inner.init(manifest)
+    }
+    fn load_manifest(&self) -> Result<Option<ProjectManifest>, StoreError> {
+        self.check("load_manifest")?;
+        self.inner.load_manifest()
+    }
+    fn save_manifest(&self, manifest: &ProjectManifest) -> Result<(), StoreError> {
+        self.check("save_manifest")?;
+        self.inner.save_manifest(manifest)
+    }
+    fn append_decision(&self, record: &DecisionRecord) -> Result<(), StoreError> {
+        self.check("append_decision")?;
+        self.inner.append_decision(record)
+    }
+    fn load_decisions(&self) -> Result<Vec<DecisionRecord>, StoreError> {
+        self.check("load_decisions")?;
+        self.inner.load_decisions()
+    }
+    fn append_transcript(
+        &self,
+        conversation: &ConversationId,
+        record: &TranscriptRecord,
+    ) -> Result<(), StoreError> {
+        self.check("append_transcript")?;
+        self.inner.append_transcript(conversation, record)
+    }
+    fn load_transcript(
+        &self,
+        conversation: &ConversationId,
+    ) -> Result<Vec<TranscriptRecord>, StoreError> {
+        self.check("load_transcript")?;
+        self.inner.load_transcript(conversation)
+    }
+    fn latest_conversation(&self) -> Result<Option<ConversationId>, StoreError> {
+        self.inner.latest_conversation()
+    }
+    fn save_task(&self, record: &TaskRecord) -> Result<(), StoreError> {
+        self.check("save_task")?;
+        self.inner.save_task(record)
+    }
+    fn load_tasks(&self) -> Result<Vec<TaskRecord>, StoreError> {
+        self.check("load_tasks")?;
+        self.inner.load_tasks()
+    }
+    fn load_workspace(&self) -> Result<WorkspaceManifest, StoreError> {
+        self.check("load_workspace")?;
+        self.inner.load_workspace()
+    }
+    fn save_workspace(&self, workspace: &WorkspaceManifest) -> Result<(), StoreError> {
+        self.check("save_workspace")?;
+        self.inner.save_workspace(workspace)
+    }
+    fn worktree_path(&self, task: &TaskId) -> std::path::PathBuf {
+        self.inner.worktree_path(task)
+    }
+}
+
+/// A git stand-in that records its calls.
+pub(crate) struct FakeVcs {
+    pub(crate) repo: AtomicBool,
+    pub(crate) calls: Mutex<Vec<String>>,
+    pub(crate) fail: Failures,
+    pub(crate) changed: Vec<ChangedFile>,
+}
+
+impl FakeVcs {
+    fn new(repo: bool) -> Self {
+        Self {
+            repo: AtomicBool::new(repo),
+            calls: Mutex::new(Vec::new()),
+            fail: Failures::default(),
+            changed: vec![
+                ChangedFile {
+                    path: "index.html".to_string(),
+                    change: FileChange::Modified,
+                },
+                ChangedFile {
+                    path: "dark.css".to_string(),
+                    change: FileChange::Added,
+                },
+            ],
+        }
+    }
+
+    fn run(&self, call: String, op: &str) -> Result<(), VcsError> {
+        self.calls.lock().unwrap().push(call);
+        if self.fail.has(op) {
+            Err(VcsError::Failed {
+                command: op.to_string(),
+                stderr: "a test failure".to_string(),
+            })
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(crate) fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl Vcs for FakeVcs {
+    fn is_repo(&self) -> bool {
+        self.repo.load(Ordering::SeqCst)
+    }
+    fn init(&self) -> Result<(), VcsError> {
+        self.run("init".to_string(), "init")?;
+        self.repo.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+    fn create_task_worktree(&self, task: &TaskId, worktree: &Path) -> Result<String, VcsError> {
+        let _ = worktree;
+        self.run(format!("worktree {}", task.0), "worktree")?;
+        Ok(format!("polywright/{}", task.0))
+    }
+    fn commit_task(&self, worktree: &Path, message: &str) -> Result<bool, VcsError> {
+        let _ = worktree;
+        self.run(format!("commit {message}"), "commit")?;
+        Ok(true)
+    }
+    fn changed_files(&self, branch: &str) -> Result<Vec<ChangedFile>, VcsError> {
+        self.run(format!("changed {branch}"), "changed")?;
+        Ok(self.changed.clone())
+    }
+    fn diff(&self, branch: &str) -> Result<String, VcsError> {
+        self.run(format!("diff {branch}"), "diff")?;
+        Ok(format!("diff of {branch}"))
+    }
+    fn apply(&self, branch: &str) -> Result<(), VcsError> {
+        self.run(format!("apply {branch}"), "apply")
+    }
+    fn discard(&self, branch: &str, worktree: &Path) -> Result<(), VcsError> {
+        let _ = worktree;
+        self.run(format!("discard {branch}"), "discard")
+    }
+}
+
+/// Settings in memory whose load or save can fail.
+pub(crate) struct TestSettings {
+    pub(crate) inner: MemorySettingsStore,
+    pub(crate) fail: Failures,
+}
+
+impl SettingsStore for TestSettings {
+    fn load(&self) -> Result<UserSettings, SettingsError> {
+        if self.fail.has("load") {
+            return Err(SettingsError::Invalid {
+                path: "settings.toml".into(),
+                message: "a test failure".to_string(),
+            });
+        }
+        self.inner.load()
+    }
+    fn save(&self, settings: &UserSettings) -> Result<(), SettingsError> {
+        if self.fail.has("save") {
+            return Err(SettingsError::Invalid {
+                path: "settings.toml".into(),
+                message: "a test failure".to_string(),
+            });
+        }
+        self.inner.save(settings)
+    }
+}
+
+/// [`FakeCredentials`] whose `store` can fail.
+pub(crate) struct TestCredentials {
+    pub(crate) inner: FakeCredentials,
+    pub(crate) fail: Failures,
+}
+
+impl CredentialProvider for TestCredentials {
+    fn status(&self, source: CredentialSource) -> CredentialStatus {
+        self.inner.status(source)
+    }
+    fn key(&self, source: CredentialSource) -> Result<Secret, CredentialError> {
+        self.inner.key(source)
+    }
+    fn store(&self, key: &Secret, share_with_leviath: bool) -> Result<(), CredentialError> {
+        if self.fail.has("store") {
+            return Err(CredentialError::StoreUnavailable("locked".to_string()));
+        }
+        self.inner.store(key, share_with_leviath)
+    }
+}
+
+/// [`FakeBackend`] whose cancel and answer can fail, and which can lose a
+/// task (accept it and drop its sink).
+pub(crate) struct TestBackend {
+    pub(crate) inner: FakeBackend,
+    pub(crate) fail: Failures,
+    /// With "gate_probe" in `fail`, each probe waits for a permit.
+    pub(crate) probes: tokio::sync::Semaphore,
+}
+
+impl TestBackend {
+    pub(crate) fn calls(&self) -> Vec<FakeBackendCall> {
+        self.inner.calls()
+    }
+
+    /// Send `event` to a task, as the real backend would later, once its
+    /// watcher has started it.
+    pub(crate) fn emit(&self, task: &TaskId, event: polywright_backend::TaskEvent) {
+        wait_until("the task to start on the backend", &mut || {
+            self.inner.emit(task, event.clone())
+        });
+    }
+
+    /// The requests of the first `count` started tasks, once they started.
+    pub(crate) fn wait_started(&self, count: usize) -> Vec<TaskRequest> {
+        wait_until("tasks to start on the backend", &mut || {
+            self.started().len() >= count
+        });
+        self.started()
+    }
+
+    /// The requests of every started task.
+    pub(crate) fn started(&self) -> Vec<TaskRequest> {
+        self.calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                FakeBackendCall::Start(request) => Some(request),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+impl Backend for TestBackend {
+    fn probe(&self) -> BoxFuture<'_, BackendStatus> {
+        let gated = self.fail.has("gate_probe");
+        let probe = self.inner.probe();
+        Box::pin(async move {
+            if gated {
+                self.probes.acquire().await.unwrap().forget();
+            }
+            probe.await
+        })
+    }
+    fn start(
+        &self,
+        request: TaskRequest,
+        sink: TaskSink,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        if self.fail.has("lose") {
+            drop(sink);
+            return Box::pin(async { Ok(()) });
+        }
+        self.inner.start(request, sink)
+    }
+    fn cancel(&self, task: TaskId) -> BoxFuture<'_, Result<(), BackendError>> {
+        let refused = self.fail.has("cancel");
+        let call = self.inner.cancel(task);
+        Box::pin(async move {
+            call.await?;
+            if refused {
+                Err(BackendError::Transport("offline".to_string()))
+            } else {
+                Ok(())
+            }
+        })
+    }
+    fn answer(
+        &self,
+        task: TaskId,
+        interaction: String,
+        answer: InteractionAnswer,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        let refused = self.fail.has("answer");
+        let call = self.inner.answer(task, interaction, answer);
+        Box::pin(async move {
+            call.await?;
+            if refused {
+                Err(BackendError::NotFound("interaction".to_string()))
+            } else {
+                Ok(())
+            }
+        })
+    }
+    fn shutdown(&self) -> BoxFuture<'_, ()> {
+        self.inner.shutdown()
+    }
+}
+
+/// How a scripted turn waits before it answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Gate {
+    /// Answer at once.
+    Open,
+    /// Wait for [`TestReasoner::release`].
+    Permit,
+    /// Wait until the turn is cancelled.
+    Cancel,
+}
+
+/// One scripted turn.
+pub(crate) struct Step {
+    pub(crate) gate: Gate,
+    pub(crate) events: Vec<TurnEvent>,
+    pub(crate) outcome: Result<TurnOutcome, ReasonerError>,
+}
+
+/// A reasoner playing [`Step`]s and recording every request.
+pub(crate) struct TestReasoner {
+    steps: Mutex<VecDeque<Step>>,
+    requests: Mutex<Vec<TurnRequest>>,
+    permits: tokio::sync::Semaphore,
+}
+
+impl TestReasoner {
+    pub(crate) fn new(steps: Vec<Step>) -> Self {
+        Self {
+            steps: Mutex::new(steps.into()),
+            requests: Mutex::new(Vec::new()),
+            permits: tokio::sync::Semaphore::new(0),
+        }
+    }
+
+    pub(crate) fn push(&self, step: Step) {
+        self.steps.lock().unwrap().push_back(step);
+    }
+
+    pub(crate) fn release(&self) {
+        self.permits.add_permits(1);
+    }
+
+    pub(crate) fn requests(&self) -> Vec<TurnRequest> {
+        self.requests.lock().unwrap().clone()
+    }
+
+    pub(crate) fn request_count(&self) -> usize {
+        self.requests.lock().unwrap().len()
+    }
+}
+
+impl Reasoner for TestReasoner {
+    fn turn(
+        &self,
+        request: TurnRequest,
+        sink: TurnSink,
+    ) -> BoxFuture<'_, Result<TurnOutcome, ReasonerError>> {
+        let cancel = request.cancel.clone();
+        self.requests.lock().unwrap().push(request);
+        let step = self.steps.lock().unwrap().pop_front();
+        Box::pin(async move {
+            let Some(step) = step else {
+                return Err(ReasonerError::Protocol(OUT_OF_TURNS.to_string()));
+            };
+            match step.gate {
+                Gate::Open => {}
+                Gate::Permit => self.permits.acquire().await.unwrap().forget(),
+                Gate::Cancel => {
+                    while !cancel.is_cancelled() {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                }
+            }
+            for event in step.events {
+                sink(event);
+            }
+            step.outcome
+        })
+    }
+}
+
+// ── Scripts ─────────────────────────────────────────────────────────────
+
+pub(crate) fn outcome(
+    items: Vec<TurnItem>,
+    stop: StopReason,
+) -> Result<TurnOutcome, ReasonerError> {
+    Ok(TurnOutcome {
+        items,
+        stop,
+        usage: Usage::default(),
+    })
+}
+
+/// A turn that streams and then says `text`.
+pub(crate) fn reply(text: &str) -> Step {
+    Step {
+        gate: Gate::Open,
+        events: vec![
+            TurnEvent::ThinkingDelta("Thinking it over".to_string()),
+            TurnEvent::TextDelta(text.to_string()),
+        ],
+        outcome: outcome(
+            vec![TurnItem::Agent {
+                text: text.to_string(),
+            }],
+            StopReason::EndTurn,
+        ),
+    }
+}
+
+/// A tool call item.
+pub(crate) fn call(id: &str, name: &str, arguments: Value) -> TurnItem {
+    TurnItem::ToolCall {
+        id: id.to_string(),
+        name: name.to_string(),
+        arguments,
+    }
+}
+
+/// A turn that makes these tool calls.
+pub(crate) fn calls(items: Vec<TurnItem>) -> Step {
+    let events = items
+        .iter()
+        .filter_map(|item| match item {
+            TurnItem::ToolCall { id, name, .. } => Some(TurnEvent::ToolCallStarted {
+                id: id.clone(),
+                name: name.clone(),
+            }),
+            _ => None,
+        })
+        .collect();
+    Step {
+        gate: Gate::Open,
+        events,
+        outcome: outcome(items, StopReason::ToolUse),
+    }
+}
+
+/// A turn that fails with `error`.
+pub(crate) fn fails(error: ReasonerError) -> Step {
+    Step {
+        gate: Gate::Open,
+        events: Vec::new(),
+        outcome: Err(error),
+    }
+}
+
+/// Wait for a permit before `step` answers.
+pub(crate) fn gated(mut step: Step) -> Step {
+    step.gate = Gate::Permit;
+    step
+}
+
+pub(crate) fn ask_args(question: &str) -> Value {
+    json!({
+        "question": question,
+        "options": [
+            {"label": "Blue", "description": "Calm"},
+            {"label": "Red"}
+        ],
+        "recommended": 0,
+        "door": "two_way",
+        "category": "design",
+        "impact": "low"
+    })
+}
+
+pub(crate) fn dispatch_args(specialist: &str) -> Value {
+    json!({
+        "specialist": specialist,
+        "title": "Make it blue",
+        "task": "Change the accent colour to blue",
+        "constraints": ["no new dependencies"],
+        "acceptance": ["the tests pass"]
+    })
+}
+
+// ── Catalog ─────────────────────────────────────────────────────────────
+
+fn tool(name: &str) -> ToolSpec {
+    ToolSpec {
+        name: name.to_string(),
+        description: format!("The {name} tool"),
+        parameters: json!({"type": "object"}),
+    }
+}
+
+/// A tool the agent is given that the service does not know.
+pub(crate) const MYSTERY_TOOL: &str = "mystery_tool";
+
+pub(crate) fn catalog() -> AgentCatalog {
+    use polywright_backend::tools::*;
+    let specialist = |id: &str, read_only: bool| SpecialistDefinition {
+        id: id.to_string(),
+        name: id.to_string(),
+        description: format!("does {id} work"),
+        read_only,
+        graph: json!({"stages": [id]}),
+    };
+    AgentCatalog {
+        project_agent: AgentDefinition {
+            id: "project-agent".to_string(),
+            name: "Project Agent".to_string(),
+            instructions: "You are the Project Agent.".to_string(),
+            tools: [
+                READ_FILE,
+                LIST_DIR,
+                SEARCH_FILES,
+                ASK_USER,
+                RECORD_ASSUMPTION,
+                DISPATCH_SPECIALIST,
+                PROPOSE_VIEW,
+                MYSTERY_TOOL,
+            ]
+            .into_iter()
+            .map(tool)
+            .collect(),
+        },
+        project_creator: AgentDefinition {
+            id: "project-creator".to_string(),
+            name: "Project Creator".to_string(),
+            instructions: "You are the Project Creator.".to_string(),
+            tools: [ASK_USER, PROPOSE_PROJECT, READ_FILE, LIST_DIR]
+                .into_iter()
+                .map(tool)
+                .collect(),
+        },
+        specialists: vec![
+            specialist("coder", false),
+            specialist("investigator", true),
+            specialist("scaffolder", false),
+        ],
+    }
+}
+
+/// A validator that accepts documents with a `components` list.
+pub(crate) fn validator() -> ViewValidator {
+    Arc::new(|document: &Value| {
+        if document.get("components").is_some_and(Value::is_array) {
+            Ok(())
+        } else {
+            Err("a view needs a components list".to_string())
+        }
+    })
+}
+
+// ── Rigs ────────────────────────────────────────────────────────────────
+
+/// Every fake, ready to become [`ServiceParts`].
+pub(crate) struct Rig {
+    pub(crate) _temp: TempProject,
+    pub(crate) project: Project,
+    pub(crate) store: Arc<TestStore>,
+    pub(crate) vcs: Arc<FakeVcs>,
+    pub(crate) settings: Arc<TestSettings>,
+    pub(crate) credentials: Arc<TestCredentials>,
+    pub(crate) backend: Arc<TestBackend>,
+    pub(crate) reasoner: Arc<TestReasoner>,
+    pub(crate) catalog: AgentCatalog,
+}
+
+impl Rig {
+    /// A project with state, a git repository, a ready backend, a key and
+    /// default settings; the reasoner plays `steps`.
+    pub(crate) fn new(steps: Vec<Step>) -> Self {
+        Self::with(
+            steps,
+            Vec::new(),
+            BackendStatus::Ready {
+                version: "lev 1.0".to_string(),
+            },
+        )
+    }
+
+    /// [`Rig::new`] with task scripts and a backend status.
+    pub(crate) fn with(
+        steps: Vec<Step>,
+        scripts: Vec<FakeTaskScript>,
+        status: BackendStatus,
+    ) -> Self {
+        let temp = TempProject::named("demo")
+            .with_file("index.html", "<h1>Todo</h1>\n<p>accent: red</p>\n")
+            .with_file("src/app.js", "const accent = 'red';\n");
+        let project = Project::open(temp.path()).unwrap();
+        let store = Arc::new(TestStore {
+            inner: MemoryStateStore::new(&project.root),
+            fail: Failures::default(),
+        });
+        store.inner.init(&ProjectManifest::named("demo")).unwrap();
+        Self {
+            _temp: temp,
+            project,
+            store,
+            vcs: Arc::new(FakeVcs::new(true)),
+            settings: Arc::new(TestSettings {
+                inner: MemorySettingsStore::default(),
+                fail: Failures::default(),
+            }),
+            credentials: Arc::new(TestCredentials {
+                inner: FakeCredentials::new(Some(Secret::new("sk-test".to_string()))),
+                fail: Failures::default(),
+            }),
+            backend: Arc::new(TestBackend {
+                inner: FakeBackend::new(status, scripts),
+                fail: Failures::default(),
+                probes: tokio::sync::Semaphore::new(0),
+            }),
+            reasoner: Arc::new(TestReasoner::new(steps)),
+            catalog: catalog(),
+        }
+    }
+
+    /// Without `.polywright/`.
+    pub(crate) fn without_state(mut self) -> Self {
+        self.store = Arc::new(TestStore {
+            inner: MemoryStateStore::new(&self.project.root),
+            fail: Failures::default(),
+        });
+        self
+    }
+
+    /// Set the user's settings.
+    pub(crate) fn settings(self, settings: UserSettings) -> Self {
+        self.settings.inner.save(&settings).unwrap();
+        self
+    }
+
+    /// Set the project manifest.
+    pub(crate) fn manifest(self, manifest: ProjectManifest) -> Self {
+        self.store.inner.save_manifest(&manifest).unwrap();
+        self
+    }
+
+    pub(crate) fn parts(&self) -> ServiceParts {
+        ServiceParts {
+            project: self.project.clone(),
+            store: self.store.clone(),
+            vcs: self.vcs.clone(),
+            settings: self.settings.clone(),
+            credentials: self.credentials.clone(),
+            backend: self.backend.clone(),
+            reasoner: self.reasoner.clone(),
+            catalog: self.catalog.clone(),
+            validate_view: validator(),
+        }
+    }
+
+    /// Run the service end to end on its own thread.
+    pub(crate) fn start(self) -> Harness {
+        let trace = tracing_guard();
+        let (link, endpoint) = channel(Arc::new(|| {}));
+        let parts = self.parts();
+        let thread = std::thread::spawn(move || run_service(parts, endpoint));
+        Harness {
+            rig: self,
+            link: Some(link),
+            seen: Vec::new(),
+            cursor: 0,
+            thread: Some(thread),
+            _trace: trace,
+        }
+    }
+
+    /// The service itself, for calling it directly.
+    pub(crate) fn unit(self) -> Unit {
+        let trace = tracing_guard();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (events, inbox) = std::sync::mpsc::channel();
+        let service = Service::new(self.parts(), runtime.handle().clone(), events);
+        Unit {
+            _rig: self,
+            service,
+            inbox,
+            _runtime: runtime,
+            _trace: trace,
+        }
+    }
+}
+
+/// The service called directly, with its events.
+pub(crate) struct Unit {
+    pub(crate) _rig: Rig,
+    pub(crate) service: Arc<Service>,
+    inbox: Receiver<Event>,
+    _runtime: tokio::runtime::Runtime,
+    _trace: tracing::subscriber::DefaultGuard,
+}
+
+impl Unit {
+    /// Every event so far, once no work is in flight.
+    pub(crate) fn events(&self) -> Vec<Event> {
+        wait_until("the service to go idle", &mut || !self.service.is_busy());
+        self.inbox.try_iter().collect()
+    }
+}
+
+/// The service running end to end, driven through the UI's link.
+pub(crate) struct Harness {
+    pub(crate) rig: Rig,
+    link: Option<WorkerLink>,
+    pub(crate) seen: Vec<Event>,
+    cursor: usize,
+    thread: Option<JoinHandle<()>>,
+    _trace: tracing::subscriber::DefaultGuard,
+}
+
+impl Harness {
+    pub(crate) fn send(&self, command: Command) {
+        assert!(self.link.as_ref().unwrap().send(command));
+    }
+
+    /// The first event after the last one waited for that matches `want`.
+    pub(crate) fn next(&mut self, what: &str, want: &dyn Fn(&Event) -> bool) -> Event {
+        let link = self.link.as_ref().unwrap();
+        let seen = &mut self.seen;
+        let cursor = self.cursor;
+        let mut found = None;
+        wait_until(what, &mut || {
+            seen.extend(link.drain());
+            found = seen.iter().skip(cursor).position(want);
+            found.is_some()
+        });
+        let index = cursor + found.unwrap();
+        self.cursor = index + 1;
+        self.seen[index].clone()
+    }
+
+    /// Wait until `ready` holds for every event seen so far.
+    pub(crate) fn until(&mut self, what: &str, ready: &dyn Fn(&[Event]) -> bool) {
+        let link = self.link.as_ref().unwrap();
+        let seen = &mut self.seen;
+        wait_until(what, &mut || {
+            seen.extend(link.drain());
+            ready(seen)
+        });
+    }
+
+    /// Every event since the harness started.
+    pub(crate) fn all(&mut self) -> Vec<Event> {
+        let link = self.link.as_ref().unwrap();
+        self.seen.extend(link.drain());
+        self.seen.clone()
+    }
+
+    /// Open a conversation and return its id.
+    pub(crate) fn open(&mut self) -> ConversationId {
+        self.send(Command::OpenConversation);
+        match self.next("the conversation", &|e| {
+            matches!(e, Event::ConversationOpened { .. })
+        }) {
+            Event::ConversationOpened { conversation, .. } => conversation,
+            other => unreachable!("{other:?}"),
+        }
+    }
+
+    pub(crate) fn say(&self, conversation: &ConversationId, text: &str) {
+        self.send(Command::SendMessage {
+            conversation: conversation.clone(),
+            text: text.to_string(),
+        });
+    }
+
+    /// Wait for the next turn to finish.
+    pub(crate) fn turn_finished(&mut self) {
+        self.next("a turn to finish", &|e| {
+            matches!(e, Event::TurnFinished { .. })
+        });
+    }
+
+    /// Wait for the next question and return it.
+    pub(crate) fn question(&mut self) -> Question {
+        let event = self.next("a question", &|e| question_of(e).is_some());
+        question_of(&event).unwrap()
+    }
+
+    /// Wait for the next message whose content matches `want`.
+    pub(crate) fn message(
+        &mut self,
+        what: &str,
+        want: &dyn Fn(&MessageContent) -> bool,
+    ) -> Message {
+        let event = self.next(
+            what,
+            &|e| matches!(e, Event::MessageAdded { message, .. } if want(&message.content)),
+        );
+        match event {
+            Event::MessageAdded { message, .. } => message,
+            other => unreachable!("{other:?}"),
+        }
+    }
+
+    /// Wait for the next notice message and return its text.
+    pub(crate) fn notice_message(&mut self) -> String {
+        match self
+            .message("a notice", &|c| matches!(c, MessageContent::Notice { .. }))
+            .content
+        {
+            MessageContent::Notice { text } => text,
+            other => unreachable!("{other:?}"),
+        }
+    }
+
+    /// Wait for the next out-of-conversation notice and return its text.
+    pub(crate) fn notice(&mut self) -> String {
+        match self.next("a notice", &|e| matches!(e, Event::Notice { .. })) {
+            Event::Notice { text, .. } => text,
+            other => unreachable!("{other:?}"),
+        }
+    }
+
+    /// Wait for the next started task and return its id.
+    pub(crate) fn task_started(&mut self) -> TaskId {
+        match self
+            .message("a task to start", &|c| {
+                matches!(c, MessageContent::TaskStarted { .. })
+            })
+            .content
+        {
+            MessageContent::TaskStarted { task, .. } => task,
+            other => unreachable!("{other:?}"),
+        }
+    }
+
+    /// Wait until the reasoner has had `count` requests.
+    pub(crate) fn requests(&mut self, count: usize) -> Vec<TurnRequest> {
+        let reasoner = self.rig.reasoner.clone();
+        wait_until("the reasoner's requests", &mut || {
+            reasoner.request_count() >= count
+        });
+        reasoner.requests()
+    }
+
+    /// Drop the link and wait for the service to stop.
+    pub(crate) fn stop(mut self) -> Rig {
+        drop(self.link.take());
+        self.thread.take().unwrap().join().unwrap();
+        self.rig
+    }
+
+    /// Drop the link without waiting.
+    pub(crate) fn drop_link(&mut self) {
+        drop(self.link.take());
+    }
+
+    /// Wait for the service thread to stop.
+    pub(crate) fn join(mut self) -> Rig {
+        self.thread.take().unwrap().join().unwrap();
+        self.rig
+    }
+}
+
+/// The question an event carries, if it is one.
+pub(crate) fn question_of(event: &Event) -> Option<Question> {
+    match event {
+        Event::MessageAdded { message, .. } => match &message.content {
+            MessageContent::Question(question) => Some(question.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The last item of the request's history.
+pub(crate) fn last_item(request: &TurnRequest) -> TurnItem {
+    request.history.last().unwrap().clone()
+}
+
+/// The tool result in a request's history for `call`.
+pub(crate) fn result_of(request: &TurnRequest, call: &str) -> (String, bool) {
+    request
+        .history
+        .iter()
+        .find_map(|item| match item {
+            TurnItem::ToolResult {
+                id,
+                output,
+                is_error,
+            } if id == call => Some((output.clone(), *is_error)),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no result for {call} in {:#?}", request.history))
+}
+
+/// The text of a context block.
+pub(crate) fn block(request: &TurnRequest, label: &str) -> String {
+    request
+        .context
+        .iter()
+        .find(|block| block.label == label)
+        .unwrap()
+        .text
+        .clone()
+}

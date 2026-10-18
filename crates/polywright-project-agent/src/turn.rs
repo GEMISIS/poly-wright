@@ -1,0 +1,597 @@
+//! The Project Agent's loop: user input in, model calls and tool rounds, and
+//! back to the user.
+//!
+//! A conversation is in one of four places: idle; running a turn; paused on
+//! questions for the user; or waiting for a specialist task. Every change of
+//! place is decided by [`Service::decide`] under the state lock, so a task
+//! that finishes while its turn is still running, or a message that arrives
+//! mid-turn, is picked up exactly once. What the user sends while the
+//! conversation is busy is queued and handled when the current work yields;
+//! a message that arrives while questions wait answers them in the user's own
+//! words.
+
+use std::sync::Arc;
+
+use chrono::Utc;
+use polywright_backend::CancelToken;
+use polywright_backend::{ReasonerError, StopReason, TurnEvent, TurnItem, TurnSink};
+use polywright_core::conversation::{Answer, MessageContent, Question, Role};
+use polywright_core::decision::{DecidedBy, DecisionRecord, DecisionStatus, Door};
+use polywright_core::worker::Event;
+use polywright_core::{
+    ActivityKind, ActivityOutcome, ConversationId, DecisionId, QuestionId, TurnId,
+};
+use serde_json::Value;
+
+use crate::calls::Call;
+use crate::context;
+use crate::conversation::{Asked, Purpose, Turn, tool_result};
+use crate::service::{Service, State, Target};
+
+/// The most tool rounds the Project Agent may take for one message from the
+/// user before it has to stop and check in.
+pub const MAX_TOOL_ROUNDS: u32 = 24;
+
+/// The notice when a turn hits [`MAX_TOOL_ROUNDS`].
+pub(crate) const CAP_NOTICE: &str = "Stopped after 24 steps; say 'continue' to keep going";
+
+/// The result of a tool call stopped by the user before it ran.
+pub(crate) const STOPPED: &str = "Not run: cancelled by the user.";
+
+/// The result of a tool call PolyWright lost track of, such as a question
+/// asked before PolyWright restarted.
+pub(crate) const INTERRUPTED: &str =
+    "Interrupted: PolyWright restarted before this call finished, so it has no result.";
+
+/// How a revertible decision the user made can be undone.
+pub(crate) const REVERT_BY_ASKING: &str = "Tell the Project Agent you changed your mind.";
+
+/// Why a turn ended.
+#[derive(Debug)]
+enum End {
+    /// The model finished its reply.
+    Done(StopReason),
+    /// Tool calls wait for the user or a task.
+    Waiting,
+    /// The turn hit [`MAX_TOOL_ROUNDS`].
+    Capped,
+    /// The user stopped it.
+    Cancelled,
+    /// The model call failed.
+    Failed(ReasonerError),
+}
+
+impl Service {
+    /// SendMessage: show the user's message and queue it for the loop.
+    pub(crate) fn send_message(self: &Arc<Self>, id: &ConversationId, text: String) {
+        let next = {
+            let mut state = self.state();
+            let Some(conversation) = state.conversations.get_mut(id) else {
+                return self.not_open();
+            };
+            self.post(
+                id,
+                conversation,
+                Role::User,
+                MessageContent::Text { text: text.clone() },
+            );
+            conversation.queue.push_back(text);
+            self.decide(&mut state, id)
+        };
+        self.resume(id, next);
+    }
+
+    pub(crate) fn not_open(&self) {
+        self.warn("That conversation is not open.".to_string());
+    }
+
+    /// AnswerQuestion: show the answer and act on it.
+    pub(crate) fn answer_question(
+        self: &Arc<Self>,
+        id: &ConversationId,
+        question: &QuestionId,
+        answer: &Answer,
+    ) {
+        let mut state = self.state();
+        let Some(conversation) = state.conversations.get_mut(id) else {
+            return self.not_open();
+        };
+        let Some(asked) = conversation.question(question) else {
+            return self.warn("That question is not part of this conversation.".to_string());
+        };
+        let Some(choice) = choice_text(&asked, answer) else {
+            return self.warn(
+                "That option does not exist; pick one of the options shown, or answer in your \
+                 own words."
+                    .to_string(),
+            );
+        };
+        self.post(
+            id,
+            conversation,
+            Role::User,
+            MessageContent::Answer {
+                question: question.clone(),
+                answer: answer.clone(),
+            },
+        );
+        match conversation.take_question(question) {
+            Some((call, asked)) => {
+                conversation.rounds = 0;
+                drop(state);
+                self.answered(id, &call, asked, answer, choice);
+            }
+            None => {
+                let prompt = asked.prompt;
+                conversation.queue.push_back(format!(
+                    "About your earlier question \"{prompt}\": {choice}"
+                ));
+                let next = self.decide(&mut state, id);
+                drop(state);
+                self.resume(id, next);
+            }
+        }
+    }
+
+    /// Act on the answer to an outstanding question.
+    fn answered(
+        self: &Arc<Self>,
+        id: &ConversationId,
+        call: &str,
+        asked: Asked,
+        answer: &Answer,
+        choice: String,
+    ) {
+        let first = *answer == Answer::Option(0);
+        let question = asked.question;
+        match asked.purpose {
+            Purpose::Ask => {
+                self.decided(id, &question, &choice, DecisionStatus::Accepted);
+                self.complete(id, call, format!("The user answered: {choice}"), false);
+            }
+            Purpose::Dispatch(args) if first => {
+                self.decided(id, &question, &choice, DecisionStatus::Accepted);
+                if let Err(problem) = self.start_task(id, call, args, None) {
+                    self.complete(id, call, problem, true);
+                }
+            }
+            Purpose::Dispatch(_) => {
+                self.decided(id, &question, &choice, DecisionStatus::Rejected);
+                self.complete(
+                    id,
+                    call,
+                    format!("The user chose not to run it now: {choice}"),
+                    false,
+                );
+            }
+            Purpose::Create(args) if first => self.create_project(id, call, &question, args),
+            Purpose::Create(_) => {
+                self.decided(id, &question, &choice, DecisionStatus::Rejected);
+                self.complete(
+                    id,
+                    call,
+                    format!("The user wants to change something: {choice}"),
+                    false,
+                );
+            }
+        }
+    }
+
+    /// Record the user's answer to `question` in the ledger.
+    pub(crate) fn decided(
+        &self,
+        id: &ConversationId,
+        question: &Question,
+        choice: &str,
+        status: DecisionStatus,
+    ) {
+        let record = DecisionRecord {
+            id: DecisionId::generate(),
+            at: Utc::now(),
+            conversation: Some(id.clone()),
+            task: None,
+            summary: question
+                .prompt
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_string(),
+            choice: choice.to_string(),
+            rationale: "The user chose this.".to_string(),
+            door: question.door,
+            category: question.category,
+            impact: question.impact,
+            decided_by: DecidedBy::User,
+            status,
+            revert: (question.door == Door::TwoWay).then_some(REVERT_BY_ASKING.to_string()),
+        };
+        self.record_decision(&mut self.state(), record);
+    }
+
+    /// Record a tool call's result and continue the loop once nothing else is
+    /// outstanding.
+    pub(crate) fn complete(
+        self: &Arc<Self>,
+        id: &ConversationId,
+        call: &str,
+        output: String,
+        is_error: bool,
+    ) {
+        let next = {
+            let mut state = self.state();
+            self.complete_locked(&mut state, id, call, output, is_error);
+            self.decide(&mut state, id)
+        };
+        self.resume(id, next);
+    }
+
+    /// [`Service::complete`] with the lock held, without continuing.
+    pub(crate) fn complete_locked(
+        &self,
+        state: &mut State,
+        id: &ConversationId,
+        call: &str,
+        output: String,
+        is_error: bool,
+    ) {
+        let conversation = conversation(state, id);
+        conversation
+            .outstanding
+            .retain(|waiting| waiting.call != call);
+        self.record_items(id, conversation, &[tool_result(call, output, is_error)]);
+        if conversation.outstanding.is_empty() {
+            conversation.resume = true;
+        }
+    }
+
+    /// ChangeAssumption: supersede the assumption, then tell the agent.
+    pub(crate) fn change_assumption(
+        self: &Arc<Self>,
+        id: &ConversationId,
+        decision: &DecisionId,
+        correction: &str,
+    ) {
+        let Some(old) = self
+            .ledger()
+            .into_iter()
+            .find(|record| record.id == *decision)
+        else {
+            return self.warn("That assumption is not in the decision ledger.".to_string());
+        };
+        let superseded = DecisionRecord {
+            at: Utc::now(),
+            status: DecisionStatus::Superseded,
+            ..old.clone()
+        };
+        self.record_decision(&mut self.state(), superseded);
+        let assumption = old.choice;
+        self.send_message(
+            id,
+            format!("Change to the assumption \"{assumption}\": {correction}"),
+        );
+    }
+
+    /// ViewAction: tell the agent, in the open conversation.
+    pub(crate) fn view_action(self: &Arc<Self>, view: &str, action: &str, context: &Value) {
+        let title = self
+            .store
+            .load_workspace()
+            .ok()
+            .and_then(|workspace| workspace.views.into_iter().find(|spec| spec.id == view))
+            .map_or_else(|| view.to_string(), |spec| spec.title);
+        let context = serde_json::to_string(context).expect("JSON values serialize");
+        let current = self.state().current.clone();
+        match current {
+            Some(id) => self.send_message(&id, format!("[view \"{title}\"] {action} {context}")),
+            None => self.warn("Open a conversation before using a view.".to_string()),
+        }
+    }
+
+    /// StopTurn: ask the running turn to stop.
+    pub(crate) fn stop_turn(&self, id: &ConversationId) {
+        let state = self.state();
+        if let Some(turn) = state
+            .conversations
+            .get(id)
+            .and_then(|conversation| conversation.running.as_ref())
+        {
+            turn.cancel.cancel();
+        }
+    }
+
+    /// What `id` does next. Returns the turn to run, if one should start.
+    pub(crate) fn decide(&self, state: &mut State, id: &ConversationId) -> Option<Turn> {
+        let State {
+            ids,
+            targets,
+            conversations,
+            ..
+        } = state;
+        let conversation = conversations
+            .get_mut(id)
+            .expect("conversations stay in memory for the whole session");
+        if conversation.running.is_some() || conversation.has_work() {
+            return None;
+        }
+        if !conversation.outstanding.is_empty() {
+            let text = conversation.queue.pop_front()?;
+            let output = format!("The user did not pick an answer and wrote instead: {text}");
+            let items: Vec<TurnItem> = conversation
+                .outstanding
+                .drain(..)
+                .map(|waiting| tool_result(&waiting.call, output.clone(), false))
+                .collect();
+            self.record_items(id, conversation, &items);
+            conversation.rounds = 0;
+        } else if conversation.resume {
+            conversation.resume = false;
+        } else {
+            let text = conversation.queue.pop_front()?;
+            let history = context::history(&conversation.records);
+            let mut items: Vec<TurnItem> = context::dangling_calls(&history)
+                .iter()
+                .map(|call| tool_result(call, INTERRUPTED.to_string(), true))
+                .collect();
+            items.push(TurnItem::User { text });
+            self.record_items(id, conversation, &items);
+            conversation.rounds = 0;
+        }
+        let turn = Turn {
+            id: TurnId::generate(),
+            activity: ids.allocate(),
+            cancel: CancelToken::new(),
+        };
+        targets.insert(turn.activity, Target::Turn(id.clone()));
+        conversation.running = Some(turn.clone());
+        let name = &self.agent(conversation.creator).name;
+        self.emit(Event::ActivityStarted {
+            id: turn.activity,
+            label: format!("{name}: thinking"),
+            kind: ActivityKind::Agent,
+            cancellable: true,
+        });
+        self.emit(Event::TurnStarted {
+            conversation: id.clone(),
+            turn: turn.id.clone(),
+        });
+        Some(turn)
+    }
+
+    /// Run `next` on its own task, if there is one.
+    pub(crate) fn resume(self: &Arc<Self>, id: &ConversationId, next: Option<Turn>) {
+        if let Some(turn) = next {
+            let id = id.clone();
+            self.spawn(Box::new(move |service| service.run_loop(&id, turn)));
+        }
+    }
+
+    /// Run turns until the conversation yields.
+    fn run_loop(self: &Arc<Self>, id: &ConversationId, first: Turn) {
+        let mut next = Some(first);
+        while let Some(turn) = next {
+            let end = self.drive(id, &turn);
+            next = self.end_turn(id, &turn, end);
+        }
+    }
+
+    /// One turn: model calls and tool rounds until it ends.
+    fn drive(self: &Arc<Self>, id: &ConversationId, turn: &Turn) -> End {
+        loop {
+            if turn.cancel.is_cancelled() {
+                return End::Cancelled;
+            }
+            let (creator, records, rounds) = {
+                let mut state = self.state();
+                let conversation = conversation(&mut state, id);
+                (
+                    conversation.creator,
+                    conversation.records.clone(),
+                    conversation.rounds,
+                )
+            };
+            if rounds >= MAX_TOOL_ROUNDS {
+                return End::Capped;
+            }
+            let request =
+                context::request(self, self.agent(creator), &records, turn.cancel.clone());
+            let sink = self.turn_sink(id, turn);
+            let outcome = match self.runtime.block_on(self.reasoner.turn(request, sink)) {
+                Ok(outcome) => outcome,
+                Err(_) if turn.cancel.is_cancelled() => return End::Cancelled,
+                Err(error) => return End::Failed(error),
+            };
+            let calls = self.accept(id, &outcome.items);
+            if outcome.stop == StopReason::Cancelled || turn.cancel.is_cancelled() {
+                let items: Vec<TurnItem> = calls
+                    .iter()
+                    .map(|call| tool_result(&call.id, STOPPED.to_string(), true))
+                    .collect();
+                self.add_items(id, &items, 0);
+                return End::Cancelled;
+            }
+            if calls.is_empty() {
+                return End::Done(outcome.stop);
+            }
+            let mut results = Vec::new();
+            let mut waiting = false;
+            for call in &calls {
+                match self.call_tool(id, creator, call) {
+                    Some(result) => results.push(result),
+                    None => waiting = true,
+                }
+            }
+            self.add_items(id, &results, 1);
+            if waiting {
+                return End::Waiting;
+            }
+        }
+    }
+
+    /// Record what the model produced, show its text, and return its calls.
+    fn accept(&self, id: &ConversationId, items: &[TurnItem]) -> Vec<Call> {
+        let mut state = self.state();
+        let conversation = conversation(&mut state, id);
+        self.record_items(id, conversation, items);
+        let mut calls = Vec::new();
+        for item in items {
+            match item {
+                TurnItem::Agent { text } if !text.trim().is_empty() => self.post(
+                    id,
+                    conversation,
+                    Role::Agent,
+                    MessageContent::Text { text: text.clone() },
+                ),
+                TurnItem::ToolCall {
+                    id: call,
+                    name,
+                    arguments,
+                } => calls.push(Call {
+                    id: call.clone(),
+                    name: name.clone(),
+                    arguments: arguments.clone(),
+                }),
+                _ => {}
+            }
+        }
+        calls
+    }
+
+    /// Record tool results, counting `rounds` more tool rounds.
+    fn add_items(&self, id: &ConversationId, items: &[TurnItem], rounds: u32) {
+        let mut state = self.state();
+        let conversation = conversation(&mut state, id);
+        self.record_items(id, conversation, items);
+        conversation.rounds += rounds;
+    }
+
+    /// End a turn, then decide what the conversation does next.
+    fn end_turn(self: &Arc<Self>, id: &ConversationId, turn: &Turn, end: End) -> Option<Turn> {
+        let mut state = self.state();
+        state.targets.remove(&turn.activity);
+        let failed = matches!(end, End::Failed(_));
+        let (notice, outcome) = match end {
+            End::Done(stop) => (stop_notice(stop), ActivityOutcome::Succeeded),
+            End::Waiting => (None, ActivityOutcome::Succeeded),
+            End::Capped => (Some(CAP_NOTICE.to_string()), ActivityOutcome::Succeeded),
+            End::Cancelled => (None, ActivityOutcome::Cancelled),
+            End::Failed(error) => {
+                let message = error.to_string();
+                (Some(explain(&error)), ActivityOutcome::Failed { message })
+            }
+        };
+        let conversation = conversation(&mut state, id);
+        conversation.running = None;
+        if let Some(text) = notice {
+            self.post(
+                id,
+                conversation,
+                Role::System,
+                MessageContent::Notice { text },
+            );
+        }
+        self.emit(Event::TurnFinished {
+            conversation: id.clone(),
+            turn: turn.id.clone(),
+        });
+        self.emit(Event::ActivityFinished {
+            id: turn.activity,
+            outcome,
+        });
+        // After a model failure, check the setup again (a missing or rejected
+        // key shows there), once the user has been told what happened.
+        if failed {
+            self.refresh_setup();
+        }
+        self.decide(&mut state, id)
+    }
+
+    /// Stream a turn's text and reasoning to the UI.
+    fn turn_sink(&self, id: &ConversationId, turn: &Turn) -> TurnSink {
+        let events = self.events.clone();
+        let conversation = id.clone();
+        let turn_id: TurnId = turn.id.clone();
+        let activity = turn.activity;
+        Arc::new(move |event| {
+            let event = match event {
+                TurnEvent::TextDelta(text) => Event::ReplyDelta {
+                    conversation: conversation.clone(),
+                    turn: turn_id.clone(),
+                    text,
+                },
+                TurnEvent::ThinkingDelta(text) => Event::ThinkingDelta {
+                    conversation: conversation.clone(),
+                    turn: turn_id.clone(),
+                    text,
+                },
+                TurnEvent::ToolCallStarted { name, .. } => Event::ActivityUpdated {
+                    id: activity,
+                    detail: format!("Using {name}"),
+                },
+            };
+            let _ = events.send(event);
+        })
+    }
+}
+
+/// The conversation `id`, which stays in memory for the session.
+pub(crate) fn conversation<'a>(
+    state: &'a mut State,
+    id: &ConversationId,
+) -> &'a mut crate::conversation::Conversation {
+    state
+        .conversations
+        .get_mut(id)
+        .expect("conversations stay in memory for the whole session")
+}
+
+/// What the user chose, in words, or `None` for an option that does not exist.
+pub(crate) fn choice_text(question: &Question, answer: &Answer) -> Option<String> {
+    match answer {
+        Answer::Option(index) => question
+            .options
+            .get(*index)
+            .map(|option| option.label.clone()),
+        Answer::Text(text) => Some(text.clone()),
+    }
+}
+
+/// A notice for a reply that stopped early.
+pub(crate) fn stop_notice(stop: StopReason) -> Option<String> {
+    match stop {
+        StopReason::MaxTokens => Some(
+            "The reply hit the length limit and was cut short; say 'continue' to get the rest."
+                .to_string(),
+        ),
+        StopReason::Refusal => {
+            Some("The model declined this request. Try rephrasing it.".to_string())
+        }
+        StopReason::EndTurn | StopReason::ToolUse | StopReason::Cancelled => None,
+    }
+}
+
+/// A model failure in words the user can act on.
+pub(crate) fn explain(error: &ReasonerError) -> String {
+    match error {
+        ReasonerError::NoCredentials(detail) => format!(
+            "The Project Agent has no API key ({detail}). Add your Meta API key in Settings, or \
+             set META_AI_API_KEY, then send your message again."
+        ),
+        ReasonerError::Unauthorized(detail) => format!(
+            "The model API rejected the API key ({detail}). Check or replace it in Settings."
+        ),
+        ReasonerError::RateLimited(detail) => format!(
+            "The model API is rate-limiting requests ({detail}). Wait a moment, then send your \
+             message again."
+        ),
+        ReasonerError::Transport(detail) => format!(
+            "Could not reach the model API ({detail}). Check your connection, then try again."
+        ),
+        ReasonerError::Protocol(detail) => format!(
+            "The model API answered with something PolyWright did not understand ({detail}). \
+             Try again; if it keeps happening, check for a PolyWright update."
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests;

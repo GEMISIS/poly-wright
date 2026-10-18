@@ -1,0 +1,269 @@
+//! Following specialist tasks: their events, their answers, and the ways they
+//! end.
+
+use polywright_backend::fake::{FakeBackendCall, FakeTaskScript};
+use polywright_backend::tools::DISPATCH_SPECIALIST;
+use polywright_backend::{
+    BackendError, Interaction, InteractionAnswer, InteractionKind, TaskEvent,
+};
+use polywright_core::conversation::MessageContent;
+use polywright_core::setup::BackendStatus;
+use polywright_core::task::TaskStatus;
+use polywright_core::{ActivityOutcome, Command, Event, TaskId};
+use polywright_testkit::wait_until;
+
+use super::support::*;
+use crate::tasks::LOST_CONTACT;
+
+fn ready() -> BackendStatus {
+    BackendStatus::Ready {
+        version: "lev 1.0".to_string(),
+    }
+}
+
+fn dispatching(scripts: Vec<FakeTaskScript>) -> Rig {
+    Rig::with(
+        vec![
+            calls(vec![call("d", DISPATCH_SPECIALIST, dispatch_args("coder"))]),
+            reply("Reported."),
+        ],
+        scripts,
+        ready(),
+    )
+}
+
+/// Dispatch a task and return the harness and its id.
+fn started(rig: Rig) -> (Harness, TaskId) {
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Do it");
+    let task = h.task_started();
+    (h, task)
+}
+
+fn report(h: &mut Harness) -> (String, bool) {
+    h.message("the reply", &|c| {
+        *c == MessageContent::Text {
+            text: "Reported.".to_string(),
+        }
+    });
+    result_of(&h.requests(2)[1], "d")
+}
+
+fn finish(h: &Harness, task: &TaskId, status: TaskStatus) {
+    h.rig.backend.emit(
+        task,
+        TaskEvent::Finished {
+            task: task.clone(),
+            status,
+            result: None,
+        },
+    );
+}
+
+#[test]
+fn a_task_the_backend_refuses_fails_at_once() {
+    let rig = dispatching(vec![FakeTaskScript::Refuse(BackendError::Rejected(
+        "bad graph".to_string(),
+    ))]);
+    let (mut h, _task) = started(rig);
+    h.message("the end", &|c| {
+        matches!(c, MessageContent::TaskFinished { .. })
+    });
+    h.next("the failed activity", &|e| {
+        matches!(e, Event::ActivityFinished { outcome: ActivityOutcome::Failed { message }, .. } if message == "failed: the backend refused the request: bad graph")
+    });
+    let (text, is_error) = report(&mut h);
+    assert!(is_error);
+    assert!(
+        text.starts_with(
+            "The coder task \"Make it blue\" failed: the backend refused the request: bad graph."
+        ),
+        "{text}"
+    );
+    h.stop();
+}
+
+#[test]
+fn a_task_the_backend_loses_track_of_fails() {
+    let rig = dispatching(Vec::new());
+    rig.backend.fail.set("lose");
+    let (mut h, _task) = started(rig);
+    let (text, is_error) = report(&mut h);
+    assert!(is_error);
+    assert!(text.contains(LOST_CONTACT), "{text}");
+    h.stop();
+}
+
+#[test]
+fn git_problems_after_a_task_are_noted_in_its_report() {
+    let rig = dispatching(Vec::new());
+    rig.vcs.fail.set("commit");
+    rig.vcs.fail.set("changed");
+    let (mut h, task) = started(rig);
+    finish(&h, &task, TaskStatus::Succeeded);
+    let (text, is_error) = report(&mut h);
+    assert!(!is_error);
+    assert!(text.contains("Changed files: none\nNote: PolyWright could not commit the task's changes: git commit failed: a test failure\nNote: PolyWright could not list the changed files: git changed failed: a test failure\n"), "{text}");
+    h.stop();
+}
+
+#[test]
+fn progress_requests_and_answers_are_shown_and_passed_on() {
+    let (mut h, task) = started(dispatching(Vec::new()));
+    h.rig.backend.emit(
+        &task,
+        TaskEvent::Activity {
+            task: task.clone(),
+            detail: "editing app.js".to_string(),
+        },
+    );
+    h.next(
+        "the activity",
+        &|e| matches!(e, Event::ActivityUpdated { detail, .. } if detail == "editing app.js"),
+    );
+    let choice = Interaction {
+        id: "pick".to_string(),
+        kind: InteractionKind::Choice,
+        prompt: "Which file?".to_string(),
+        options: vec!["a.js".to_string(), "b.js".to_string()],
+        tool: None,
+    };
+    h.rig.backend.emit(
+        &task,
+        TaskEvent::NeedsInput {
+            task: task.clone(),
+            interaction: choice,
+        },
+    );
+    h.next(
+        "the request",
+        &|e| matches!(e, Event::TaskNeedsInput { prompt, .. } if prompt == "Which file?"),
+    );
+    h.send(Command::AnswerTask {
+        task: task.clone(),
+        interaction: "pick".to_string(),
+        approve: true,
+        note: None,
+    });
+    // Answered: the task is running again.
+    h.next(
+        "the running task",
+        &|e| matches!(e, Event::TaskUpdated(r) if r.status == TaskStatus::Running { stage: None }),
+    );
+    h.send(Command::AnswerTask {
+        task: task.clone(),
+        interaction: "other".to_string(),
+        approve: false,
+        note: Some("no".to_string()),
+    });
+    let backend = h.rig.backend.clone();
+    let (picked, denied) = (
+        FakeBackendCall::Answer {
+            task: task.clone(),
+            interaction: "pick".to_string(),
+            answer: InteractionAnswer::Choice("a.js".to_string()),
+        },
+        FakeBackendCall::Answer {
+            task: task.clone(),
+            interaction: "other".to_string(),
+            answer: InteractionAnswer::Deny {
+                feedback: Some("no".to_string()),
+            },
+        },
+    );
+    wait_until("both answers", &mut || {
+        let calls = backend.calls();
+        calls.contains(&picked) && calls.contains(&denied)
+    });
+    h.rig.backend.fail.set("answer");
+    h.send(Command::AnswerTask {
+        task: task.clone(),
+        interaction: "pick".to_string(),
+        approve: true,
+        note: None,
+    });
+    assert_eq!(
+        h.notice(),
+        "Could not pass your answer to the task: not found: interaction"
+    );
+    finish(
+        &h,
+        &task,
+        TaskStatus::Failed {
+            message: "tests fail".to_string(),
+        },
+    );
+    let (text, is_error) = report(&mut h);
+    assert!(is_error);
+    assert!(text.starts_with("The coder task \"Make it blue\" failed: tests fail."));
+    h.stop();
+}
+
+#[test]
+fn task_records_that_cannot_be_saved_are_reported() {
+    let (mut h, task) = started(dispatching(Vec::new()));
+    h.rig.store.fail.set("save_task");
+    h.rig.backend.emit(
+        &task,
+        TaskEvent::Accepted {
+            task: task.clone(),
+            run_id: "r".to_string(),
+        },
+    );
+    assert!(h.notice().starts_with("Could not save to .polywright/: "));
+    finish(&h, &task, TaskStatus::Succeeded);
+    assert!(h.notice().starts_with("Could not save to .polywright/: "));
+    report(&mut h);
+    h.stop();
+}
+
+#[test]
+fn a_round_with_two_tasks_waits_for_both() {
+    let rig = Rig::with(
+        vec![
+            calls(vec![
+                call("d1", DISPATCH_SPECIALIST, dispatch_args("coder")),
+                call("d2", DISPATCH_SPECIALIST, dispatch_args("investigator")),
+            ]),
+            reply("Both done."),
+        ],
+        Vec::new(),
+        ready(),
+    );
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Do both");
+    let first = h.task_started();
+    let second = h.task_started();
+    let requests = h.rig.backend.wait_started(2);
+    assert_eq!(requests.len(), 2);
+    assert!(!requests[1].unattended, "the investigator only reads");
+    finish(&h, &first, TaskStatus::Succeeded);
+    h.message("the first end", &|c| {
+        matches!(c, MessageContent::TaskFinished { .. })
+    });
+    assert_eq!(h.rig.reasoner.request_count(), 1);
+    finish(&h, &second, TaskStatus::Succeeded);
+    h.message("the reply", &|c| {
+        *c == MessageContent::Text {
+            text: "Both done.".to_string(),
+        }
+    });
+    let request = &h.requests(2)[1];
+    assert!(!result_of(request, "d1").1);
+    assert!(
+        result_of(request, "d2")
+            .0
+            .starts_with("The investigator task")
+    );
+    h.stop();
+}
+
+#[test]
+fn an_update_for_a_finished_task_changes_nothing() {
+    let unit = Rig::new(Vec::new()).unit();
+    unit.service
+        .update_task(&TaskId("task_done".to_string()), &mut |_| None);
+    assert_eq!(unit.events(), Vec::new());
+}

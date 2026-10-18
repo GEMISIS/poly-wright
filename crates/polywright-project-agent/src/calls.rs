@@ -1,0 +1,301 @@
+//! Executing the agents' tool calls.
+//!
+//! Each call either has its result now, or waits: for the user (ask_user,
+//! Guide me's dispatch confirmation, propose_project) or for a specialist
+//! (dispatch_specialist). A call the agent was not given, or whose arguments
+//! do not fit, gets an error result saying what was wrong, so the model can
+//! correct itself.
+
+use std::sync::Arc;
+
+use chrono::Utc;
+use polywright_backend::tools::{
+    ASK_USER, AskUserArgs, DISPATCH_SPECIALIST, DispatchArgs, LIST_DIR, PROPOSE_PROJECT,
+    PROPOSE_VIEW, ProposeViewArgs, READ_FILE, RECORD_ASSUMPTION, RecordAssumptionArgs,
+    SEARCH_FILES,
+};
+use polywright_backend::{AgentDefinition, TurnItem};
+use polywright_core::conversation::{MessageContent, Question, QuestionOption, Role};
+use polywright_core::decision::{
+    DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
+};
+use polywright_core::worker::Event;
+use polywright_core::workspace::ViewSpec;
+use polywright_core::{ConversationId, DecisionId, MARKER_DIR, QuestionId};
+use serde_json::Value;
+
+use crate::conversation::{Asked, Outstanding, Purpose, tool_result};
+use crate::policy::{self, Verdict};
+use crate::service::Service;
+use crate::tools::{self, LIMITS};
+use crate::turn::conversation;
+
+/// What the Project Agent is told when a task or view needs project state.
+pub(crate) const NO_STATE: &str = "PolyWright has no project state here yet. Ask the user to \
+    choose \"Keep state here\" in the banner above the conversation, which creates \
+    .polywright/, then try again.";
+
+/// How an assumption is undone when the agent does not say.
+pub(crate) const DEFAULT_REVERT: &str = "Tell the Project Agent to change it.";
+
+/// A tool call from the model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Call {
+    /// The provider's id for the call.
+    pub(crate) id: String,
+    /// The tool.
+    pub(crate) name: String,
+    /// Its arguments.
+    pub(crate) arguments: Value,
+}
+
+/// A call's outcome: its result text now, `None` when it waits, or an error.
+type Outcome = Result<Option<String>, String>;
+
+impl Service {
+    /// Run `call` for a conversation's agent. Returns its result item, or
+    /// `None` when the result comes later.
+    pub(crate) fn call_tool(
+        self: &Arc<Self>,
+        id: &ConversationId,
+        creator: bool,
+        call: &Call,
+    ) -> Option<TurnItem> {
+        let outcome = self.run_call(id, self.agent(creator), call);
+        match outcome {
+            Ok(Some(output)) => Some(tool_result(&call.id, output, false)),
+            Ok(None) => None,
+            Err(output) => Some(tool_result(&call.id, output, true)),
+        }
+    }
+
+    fn run_call(
+        self: &Arc<Self>,
+        id: &ConversationId,
+        agent: &AgentDefinition,
+        call: &Call,
+    ) -> Outcome {
+        let name = call.name.as_str();
+        let Some(spec) = agent.tools.iter().find(|tool| tool.name == name) else {
+            return Err(unknown_tool(name, agent));
+        };
+        if let Value::String(raw) = &call.arguments {
+            return Err(format!(
+                "The arguments for {name} are not a JSON object: {raw}. Call {name} again with \
+                 a JSON object that matches its schema: {}",
+                spec.parameters
+            ));
+        }
+        let args = &call.arguments;
+        let schema = &spec.parameters;
+        let root = &self.project.root;
+        match name {
+            READ_FILE => tools::parse(name, args, schema)
+                .and_then(|args| tools::read_file(root, &args, &LIMITS))
+                .map(Some),
+            LIST_DIR => tools::parse(name, args, schema)
+                .and_then(|args| tools::list_dir(root, &args, &LIMITS))
+                .map(Some),
+            SEARCH_FILES => tools::parse(name, args, schema)
+                .and_then(|args| tools::search_files(root, &args, &LIMITS))
+                .map(Some),
+            ASK_USER => tools::parse(name, args, schema).map(|args| self.ask(id, &call.id, args)),
+            RECORD_ASSUMPTION => tools::parse(name, args, schema)
+                .and_then(|args| self.assume(id, args))
+                .map(Some),
+            DISPATCH_SPECIALIST => tools::parse(name, args, schema)
+                .and_then(|args: DispatchArgs| self.dispatch(id, &call.id, args)),
+            PROPOSE_VIEW => tools::parse(name, args, schema)
+                .and_then(|args| self.propose_view(id, args))
+                .map(Some),
+            PROPOSE_PROJECT => tools::parse(name, args, schema)
+                .map(|args| self.propose_project(id, &call.id, args)),
+            _ => Err(unknown_tool(name, agent)),
+        }
+    }
+
+    /// ask_user: show the question; its result is the user's answer.
+    fn ask(&self, id: &ConversationId, call: &str, args: AskUserArgs) -> Option<String> {
+        let options: Vec<QuestionOption> = args
+            .options
+            .into_iter()
+            .map(|option| QuestionOption {
+                label: option.label,
+                description: option.description,
+            })
+            .collect();
+        let question = Question {
+            id: QuestionId::generate(),
+            prompt: args.question,
+            recommended: args.recommended.filter(|index| *index < options.len()),
+            allow_free_text: args.allow_free_text || options.is_empty(),
+            door: policy::door(args.category, args.door),
+            category: args.category,
+            impact: args.impact,
+            options,
+        };
+        self.pose(id, call, question, Purpose::Ask);
+        None
+    }
+
+    /// Show `question` and wait on it for `call`.
+    pub(crate) fn pose(
+        &self,
+        id: &ConversationId,
+        call: &str,
+        question: Question,
+        purpose: Purpose,
+    ) {
+        let mut state = self.state();
+        let conversation = conversation(&mut state, id);
+        self.post(
+            id,
+            conversation,
+            Role::Agent,
+            MessageContent::Question(question.clone()),
+        );
+        conversation.outstanding.push(Outstanding {
+            call: call.to_string(),
+            asked: Some(Box::new(Asked { question, purpose })),
+        });
+    }
+
+    /// record_assumption: proceed if the policy allows it, else refuse.
+    fn assume(&self, id: &ConversationId, args: RecordAssumptionArgs) -> Result<String, String> {
+        let verdict = policy::assumption(
+            &self.preferences(),
+            args.category,
+            Door::TwoWay,
+            args.impact,
+        );
+        if let Verdict::Ask(reason) = verdict {
+            return Err(format!(
+                "Not allowed to assume this: ask the user with ask_user instead ({})",
+                reason.explain()
+            ));
+        }
+        let revert = args.revert.unwrap_or_else(|| DEFAULT_REVERT.to_string());
+        self.note_assumption(
+            id,
+            agent_decision(
+                id,
+                args.summary,
+                args.assumption,
+                args.rationale,
+                (args.category, args.impact),
+                revert,
+            ),
+        );
+        Ok("recorded".to_string())
+    }
+
+    /// Show an assumption the agent made, and record it.
+    fn note_assumption(&self, id: &ConversationId, record: DecisionRecord) {
+        let mut state = self.state();
+        self.post(
+            id,
+            conversation(&mut state, id),
+            Role::Agent,
+            MessageContent::Assumption {
+                decision: record.id.clone(),
+                text: record.choice.clone(),
+            },
+        );
+        self.record_decision(&mut state, record);
+    }
+
+    /// propose_view: validate and save the view; Autonomous accepts it.
+    fn propose_view(&self, id: &ConversationId, args: ProposeViewArgs) -> Result<String, String> {
+        if !self.store.exists() {
+            return Err(NO_STATE.to_string());
+        }
+        if args.id.trim().is_empty() {
+            return Err("A view needs an id, such as \"open-todos\".".to_string());
+        }
+        (self.validate_view)(&args.a2ui).map_err(|message| {
+            format!(
+                "The view is not valid: {message}. Fix the document and call propose_view again."
+            )
+        })?;
+        let accepted = policy::accept_view(&self.preferences());
+        let title = args.title.clone();
+        let view = ViewSpec {
+            id: args.id,
+            title: args.title,
+            description: args.description,
+            a2ui: args.a2ui,
+            accepted,
+        };
+        let mut workspace = self
+            .store
+            .load_workspace()
+            .map_err(|error| format!("Could not read the workspace: {error}"))?;
+        match workspace.views.iter_mut().find(|known| known.id == view.id) {
+            Some(known) => *known = view,
+            None => workspace.views.push(view),
+        }
+        self.store
+            .save_workspace(&workspace)
+            .map_err(|error| format!("Could not save the view in {MARKER_DIR}/: {error}"))?;
+        if accepted {
+            self.note_assumption(
+                id,
+                agent_decision(
+                    id,
+                    format!("Added the view \"{title}\""),
+                    format!("Show the view \"{title}\" in the workspace"),
+                    "Autonomous mode accepts the views the Project Agent proposes.".to_string(),
+                    (DecisionCategory::Design, Impact::Low),
+                    "Remove the view from the Views list.".to_string(),
+                ),
+            );
+        }
+        self.emit(Event::Workspace(workspace));
+        Ok(if accepted {
+            format!("Added the view \"{title}\" to the workspace.")
+        } else {
+            format!(
+                "Proposed the view \"{title}\"; it shows as Proposed until the user accepts or \
+                 removes it."
+            )
+        })
+    }
+}
+
+/// A two-way decision the agent made, accepted under the user's preferences.
+fn agent_decision(
+    id: &ConversationId,
+    summary: String,
+    choice: String,
+    rationale: String,
+    (category, impact): (DecisionCategory, Impact),
+    revert: String,
+) -> DecisionRecord {
+    DecisionRecord {
+        id: DecisionId::generate(),
+        at: Utc::now(),
+        conversation: Some(id.clone()),
+        task: None,
+        summary,
+        choice,
+        rationale,
+        door: Door::TwoWay,
+        category,
+        impact,
+        decided_by: DecidedBy::Agent,
+        status: DecisionStatus::Accepted,
+        revert: Some(revert),
+    }
+}
+
+/// The error for a tool the agent was not given.
+pub(crate) fn unknown_tool(name: &str, agent: &AgentDefinition) -> String {
+    let known: Vec<&str> = agent.tools.iter().map(|tool| tool.name.as_str()).collect();
+    format!(
+        "There is no tool called \"{name}\". The tools you can call are: {}.",
+        known.join(", ")
+    )
+}
+
+#[cfg(test)]
+mod tests;

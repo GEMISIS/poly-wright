@@ -1,0 +1,272 @@
+//! Context assembly's pure parts.
+
+use std::path::PathBuf;
+
+use chrono::Utc;
+use polywright_core::conversation::{Message, MessageContent, Role};
+use polywright_core::decision::{
+    DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
+};
+use polywright_core::manifest::ProjectManifest;
+use polywright_core::task::{
+    ChangedFile, FileChange, TaskDisposition, TaskRecord, TaskResult, TaskStatus,
+};
+use polywright_core::{DecisionId, MessageId, TaskId};
+use serde_json::json;
+
+use super::*;
+use crate::tests::support::catalog;
+
+fn task(n: usize, status: TaskStatus, files: &[&str]) -> TaskRecord {
+    TaskRecord {
+        id: TaskId(format!("task_{n}")),
+        conversation: None,
+        specialist: "coder".to_string(),
+        title: format!("Task {n}"),
+        instructions: String::new(),
+        constraints: Vec::new(),
+        workdir: PathBuf::from("w"),
+        branch: None,
+        created_at: Utc::now(),
+        status,
+        run_id: None,
+        result: (!files.is_empty()).then(|| TaskResult {
+            changed_files: files
+                .iter()
+                .map(|path| ChangedFile {
+                    path: path.to_string(),
+                    change: FileChange::Modified,
+                })
+                .collect(),
+            ..TaskResult::default()
+        }),
+        disposition: TaskDisposition::Pending,
+    }
+}
+
+fn decision(n: usize, status: DecisionStatus) -> DecisionRecord {
+    DecisionRecord {
+        id: DecisionId(format!("dec_{n}")),
+        at: Utc::now(),
+        conversation: None,
+        task: None,
+        summary: format!("Decision {n}"),
+        choice: format!("choice {n}"),
+        rationale: String::new(),
+        door: Door::TwoWay,
+        category: DecisionCategory::Code,
+        impact: Impact::Low,
+        decided_by: DecidedBy::Agent,
+        status,
+        revert: None,
+    }
+}
+
+fn message(role: Role, content: MessageContent) -> TranscriptRecord {
+    TranscriptRecord::Message {
+        message: Message {
+            id: MessageId::generate(),
+            role,
+            author: None,
+            at: Utc::now(),
+            content,
+        },
+    }
+}
+
+fn text(role: Role, text: &str) -> TranscriptRecord {
+    message(
+        role,
+        MessageContent::Text {
+            text: text.to_string(),
+        },
+    )
+}
+
+#[test]
+fn instructions_list_specialists_then_preferences() {
+    let catalog = catalog();
+    let preferences = policy::effective_preferences(None, &Default::default());
+    let text = instructions(&catalog.project_agent, &catalog.specialists, &preferences);
+    assert_eq!(
+        text,
+        format!(
+            "You are the Project Agent.\n\n# Specialists you can dispatch\n- coder: does coder \
+             work\n- investigator: does investigator work (read-only)\n- scaffolder: does \
+             scaffolder work\n\n# The user's decision preferences\n{}",
+            policy::describe(&preferences)
+        )
+    );
+}
+
+#[test]
+fn the_project_block_is_the_manifest_or_the_folder() {
+    let mut manifest = ProjectManifest::named("todo");
+    manifest.stack = vec!["html".to_string()];
+    let text = project_block(Some(&manifest), "folder");
+    assert!(text.contains("name = \"todo\""), "{text}");
+    assert!(text.contains("stack = [\"html\"]"), "{text}");
+    assert_eq!(project_block(None, "folder"), "folder (no manifest yet)");
+}
+
+#[test]
+fn the_tasks_block_lists_the_latest_ten() {
+    assert_eq!(tasks_block(&[]), "No tasks yet.");
+    let mut tasks: Vec<TaskRecord> = (1..=11)
+        .map(|n| task(n, TaskStatus::Succeeded, &[]))
+        .collect();
+    tasks.push(task(
+        12,
+        TaskStatus::Running { stage: None },
+        &["a.js", "b.js"],
+    ));
+    let mut applied = task(13, TaskStatus::Cancelled, &[]);
+    applied.disposition = TaskDisposition::Applied;
+    tasks.push(applied);
+    let mut discarded = task(14, TaskStatus::Queued, &[]);
+    discarded.disposition = TaskDisposition::Discarded;
+    tasks.push(discarded);
+    let text = tasks_block(&tasks);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 10);
+    assert_eq!(
+        lines[0],
+        "- Task 5 (coder, succeeded; changes pending review): no files changed"
+    );
+    assert_eq!(
+        lines[7],
+        "- Task 12 (coder, running; changes pending review): changed a.js, b.js"
+    );
+    assert_eq!(
+        lines[8],
+        "- Task 13 (coder, cancelled; changes applied): no files changed"
+    );
+    assert_eq!(
+        lines[9],
+        "- Task 14 (coder, queued; changes discarded): no files changed"
+    );
+}
+
+#[test]
+fn statuses_read_as_words() {
+    let cases = [
+        (TaskStatus::Queued, "queued"),
+        (TaskStatus::Starting, "starting"),
+        (
+            TaskStatus::Running {
+                stage: Some("test".to_string()),
+            },
+            "running: test",
+        ),
+        (TaskStatus::Running { stage: None }, "running"),
+        (
+            TaskStatus::NeedsAttention {
+                reason: "approve".to_string(),
+            },
+            "needs attention: approve",
+        ),
+        (TaskStatus::Succeeded, "succeeded"),
+        (
+            TaskStatus::Failed {
+                message: "boom".to_string(),
+            },
+            "failed: boom",
+        ),
+        (TaskStatus::Cancelled, "cancelled"),
+    ];
+    for (status, label) in cases {
+        assert_eq!(status_label(&status), label);
+    }
+}
+
+#[test]
+fn the_decisions_block_lists_the_latest_thirty_accepted() {
+    assert_eq!(decisions_block(&[]), "No decisions recorded yet.");
+    assert_eq!(
+        decisions_block(&[decision(1, DecisionStatus::Superseded)]),
+        "No decisions recorded yet."
+    );
+    let mut ledger: Vec<DecisionRecord> = (1..=31)
+        .map(|n| decision(n, DecisionStatus::Accepted))
+        .collect();
+    ledger.push(decision(32, DecisionStatus::Rejected));
+    let text = decisions_block(&ledger);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 30);
+    assert_eq!(lines[0], "- Decision 2: choice 2");
+    assert_eq!(lines[29], "- Decision 31: choice 31");
+}
+
+#[test]
+fn history_replays_model_items_and_drops_what_no_longer_parses() {
+    let user = TurnItem::User {
+        text: "hi".to_string(),
+    };
+    let opaque = TurnItem::Opaque {
+        item: json!({"type": "reasoning", "id": "r1"}),
+    };
+    let records = vec![
+        text(Role::User, "hi"),
+        TranscriptRecord::ModelItems {
+            items: vec![
+                serde_json::to_value(&user).unwrap(),
+                json!({"type": "nonsense"}),
+            ],
+        },
+        TranscriptRecord::ModelItems {
+            items: vec![serde_json::to_value(&opaque).unwrap()],
+        },
+    ];
+    assert_eq!(history(&records), vec![user, opaque]);
+    assert_eq!(messages(&records).len(), 1);
+}
+
+#[test]
+fn dangling_calls_are_the_ones_without_a_result() {
+    let call = |id: &str| TurnItem::ToolCall {
+        id: id.to_string(),
+        name: "read_file".to_string(),
+        arguments: json!({}),
+    };
+    let result = |id: &str| TurnItem::ToolResult {
+        id: id.to_string(),
+        output: String::new(),
+        is_error: false,
+    };
+    let history = vec![
+        TurnItem::User {
+            text: "go".to_string(),
+        },
+        call("a"),
+        call("b"),
+        result("a"),
+        call("c"),
+    ];
+    assert_eq!(dangling_calls(&history), ["b", "c"]);
+}
+
+#[test]
+fn a_specialist_gets_the_users_last_three_messages() {
+    let records = vec![
+        text(Role::User, "one"),
+        text(Role::Agent, "reply"),
+        text(Role::User, "two"),
+        message(
+            Role::System,
+            MessageContent::Notice {
+                text: "note".to_string(),
+            },
+        ),
+        text(Role::User, "three"),
+        message(
+            Role::User,
+            MessageContent::Answer {
+                question: polywright_core::QuestionId("q".to_string()),
+                answer: polywright_core::conversation::Answer::Option(0),
+            },
+        ),
+        text(Role::User, "four"),
+    ];
+    assert_eq!(latest_requests(&records), "two\n\nthree\n\nfour");
+    assert_eq!(latest_requests(&[]), "");
+}

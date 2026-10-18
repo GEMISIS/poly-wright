@@ -1,0 +1,228 @@
+//! What the Project Agent sees on each turn: its instructions, context blocks
+//! (stable ones first, so providers can cache the prefix), and the
+//! conversation's history, rebuilt verbatim from the transcript.
+
+use polywright_backend::{
+    AgentDefinition, CancelToken, ContextBlock, SpecialistDefinition, TurnItem, TurnRequest,
+};
+use polywright_core::conversation::{Message, MessageContent, Role};
+use polywright_core::decision::{DecisionRecord, DecisionStatus};
+use polywright_core::manifest::ProjectManifest;
+use polywright_core::store::TranscriptRecord;
+use polywright_core::task::{TaskDisposition, TaskRecord, TaskStatus};
+
+use crate::policy::{self, EffectivePreferences};
+use crate::service::Service;
+use crate::tools::{self, LIMITS};
+
+/// The cap on each reply's length.
+pub(crate) const MAX_OUTPUT_TOKENS: u32 = 8192;
+/// How many recent tasks the `tasks` block lists.
+pub(crate) const RECENT_TASKS: usize = 10;
+/// How many accepted decisions the `decisions` block lists.
+pub(crate) const RECENT_DECISIONS: usize = 30;
+/// How many of the user's latest messages a specialist is given.
+pub(crate) const REQUEST_MESSAGES: usize = 3;
+
+/// The request for one model call of `agent`, over a conversation's records.
+pub(crate) fn request(
+    service: &Service,
+    agent: &AgentDefinition,
+    records: &[TranscriptRecord],
+    cancel: CancelToken,
+) -> TurnRequest {
+    let settings = service.user_settings();
+    let manifest = service.manifest();
+    let preferences = policy::effective_preferences(
+        manifest.as_ref().map(|manifest| &manifest.preferences),
+        &settings,
+    );
+    let ledger = service.ledger();
+    TurnRequest {
+        instructions: instructions(agent, &service.catalog.specialists, &preferences),
+        context: vec![
+            block(
+                "project",
+                project_block(manifest.as_ref(), &service.project.name),
+            ),
+            block("files", tools::tree(&service.project.root, &LIMITS)),
+            block(
+                "tasks",
+                tasks_block(&service.store.load_tasks().unwrap_or_default()),
+            ),
+            block("decisions", decisions_block(&ledger)),
+        ],
+        history: history(records),
+        tools: agent.tools.clone(),
+        model: settings.model,
+        effort: Some(settings.effort),
+        max_output_tokens: Some(MAX_OUTPUT_TOKENS),
+        cancel,
+    }
+}
+
+fn block(label: &str, text: String) -> ContextBlock {
+    ContextBlock {
+        label: label.to_string(),
+        text,
+    }
+}
+
+/// The agent's instructions, then the specialists it can dispatch, then the
+/// user's preferences in words.
+pub(crate) fn instructions(
+    agent: &AgentDefinition,
+    specialists: &[SpecialistDefinition],
+    preferences: &EffectivePreferences,
+) -> String {
+    let mut text = agent.instructions.clone();
+    text.push_str("\n\n# Specialists you can dispatch\n");
+    for specialist in specialists {
+        let read_only = if specialist.read_only {
+            " (read-only)"
+        } else {
+            ""
+        };
+        text.push_str(&format!(
+            "- {}: {}{read_only}\n",
+            specialist.id, specialist.description
+        ));
+    }
+    text.push_str("\n# The user's decision preferences\n");
+    text.push_str(&policy::describe(preferences));
+    text
+}
+
+/// The `project` block: the manifest as TOML, or the folder's name.
+pub(crate) fn project_block(manifest: Option<&ProjectManifest>, folder: &str) -> String {
+    match manifest {
+        Some(manifest) => toml::to_string(manifest).expect("a manifest always serializes to TOML"),
+        None => format!("{folder} (no manifest yet)"),
+    }
+}
+
+/// The `tasks` block: the latest tasks, oldest first.
+pub(crate) fn tasks_block(tasks: &[TaskRecord]) -> String {
+    if tasks.is_empty() {
+        return "No tasks yet.".to_string();
+    }
+    let skip = tasks.len().saturating_sub(RECENT_TASKS);
+    let lines: Vec<String> = tasks.iter().skip(skip).map(task_line).collect();
+    lines.join("\n")
+}
+
+fn task_line(task: &TaskRecord) -> String {
+    let changed: Vec<&str> = task
+        .result
+        .iter()
+        .flat_map(|result| &result.changed_files)
+        .map(|file| file.path.as_str())
+        .collect();
+    let files = if changed.is_empty() {
+        "no files changed".to_string()
+    } else {
+        format!("changed {}", changed.join(", "))
+    };
+    format!(
+        "- {} ({}, {}; changes {}): {files}",
+        task.title,
+        task.specialist,
+        status_label(&task.status),
+        disposition_label(task.disposition)
+    )
+}
+
+/// A task status in a few words.
+pub(crate) fn status_label(status: &TaskStatus) -> String {
+    match status {
+        TaskStatus::Queued => "queued".to_string(),
+        TaskStatus::Starting => "starting".to_string(),
+        TaskStatus::Running { stage: Some(stage) } => format!("running: {stage}"),
+        TaskStatus::Running { stage: None } => "running".to_string(),
+        TaskStatus::NeedsAttention { reason } => format!("needs attention: {reason}"),
+        TaskStatus::Succeeded => "succeeded".to_string(),
+        TaskStatus::Failed { message } => format!("failed: {message}"),
+        TaskStatus::Cancelled => "cancelled".to_string(),
+    }
+}
+
+fn disposition_label(disposition: TaskDisposition) -> &'static str {
+    match disposition {
+        TaskDisposition::Pending => "pending review",
+        TaskDisposition::Applied => "applied",
+        TaskDisposition::Discarded => "discarded",
+    }
+}
+
+/// The `decisions` block: the latest accepted decisions, oldest first.
+pub(crate) fn decisions_block(ledger: &[DecisionRecord]) -> String {
+    let accepted: Vec<&DecisionRecord> = ledger
+        .iter()
+        .filter(|record| record.status == DecisionStatus::Accepted)
+        .collect();
+    if accepted.is_empty() {
+        return "No decisions recorded yet.".to_string();
+    }
+    let skip = accepted.len().saturating_sub(RECENT_DECISIONS);
+    let lines: Vec<String> = accepted
+        .iter()
+        .skip(skip)
+        .map(|record| format!("- {}: {}", record.summary, record.choice))
+        .collect();
+    lines.join("\n")
+}
+
+/// The model history: every item of every `ModelItems` record, in order.
+/// An item that no longer parses is left out rather than sent malformed.
+pub(crate) fn history(records: &[TranscriptRecord]) -> Vec<TurnItem> {
+    records
+        .iter()
+        .flat_map(|record| match record {
+            TranscriptRecord::ModelItems { items } => items.as_slice(),
+            TranscriptRecord::Message { .. } => &[],
+        })
+        .filter_map(|item| serde_json::from_value(item.clone()).ok())
+        .collect()
+}
+
+/// The ids of tool calls in `history` that have no result yet, in order.
+pub(crate) fn dangling_calls(history: &[TurnItem]) -> Vec<String> {
+    let mut open: Vec<String> = Vec::new();
+    for item in history {
+        match item {
+            TurnItem::ToolCall { id, .. } => open.push(id.clone()),
+            TurnItem::ToolResult { id, .. } => open.retain(|call| call != id),
+            _ => {}
+        }
+    }
+    open
+}
+
+/// The messages among `records`, in order.
+pub(crate) fn messages(records: &[TranscriptRecord]) -> Vec<Message> {
+    records
+        .iter()
+        .filter_map(|record| match record {
+            TranscriptRecord::Message { message } => Some(message.clone()),
+            TranscriptRecord::ModelItems { .. } => None,
+        })
+        .collect()
+}
+
+/// The user's latest messages, oldest first: what a specialist is told the
+/// user asked for.
+pub(crate) fn latest_requests(records: &[TranscriptRecord]) -> String {
+    let texts: Vec<String> = messages(records)
+        .into_iter()
+        .filter(|message| message.role == Role::User)
+        .filter_map(|message| match message.content {
+            MessageContent::Text { text } => Some(text),
+            _ => None,
+        })
+        .collect();
+    let skip = texts.len().saturating_sub(REQUEST_MESSAGES);
+    texts[skip..].join("\n\n")
+}
+
+#[cfg(test)]
+mod tests;

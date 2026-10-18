@@ -1,0 +1,242 @@
+//! A conversation's state: its transcript, and where its turn loop stands.
+//!
+//! The transcript records are the source of truth. The messages shown to the
+//! user and the model history are both derived from them, and every record is
+//! appended to the store when the project has state, so a reopened
+//! conversation replays exactly what the model saw.
+
+use std::collections::VecDeque;
+
+use chrono::Utc;
+use polywright_backend::tools::{DispatchArgs, ProposeProjectArgs};
+use polywright_backend::{CancelToken, TurnItem};
+use polywright_core::conversation::{Message, MessageContent, Question, Role};
+use polywright_core::store::TranscriptRecord;
+use polywright_core::worker::Event;
+use polywright_core::{ActivityId, ConversationId, MessageId, QuestionId, TurnId};
+
+use crate::context;
+use crate::service::{Service, State};
+
+/// A running turn: one contiguous run of the loop, from TurnStarted to
+/// TurnFinished.
+#[derive(Debug, Clone)]
+pub(crate) struct Turn {
+    /// The turn's id.
+    pub(crate) id: TurnId,
+    /// Its "thinking" activity.
+    pub(crate) activity: ActivityId,
+    /// Stops it.
+    pub(crate) cancel: CancelToken,
+}
+
+/// What a question asked by a tool call is for.
+#[derive(Debug, Clone)]
+pub(crate) enum Purpose {
+    /// The agent's own question, from ask_user.
+    Ask,
+    /// Guide me's confirmation before a dispatch.
+    Dispatch(DispatchArgs),
+    /// The Project Creator's proposal.
+    Create(ProposeProjectArgs),
+}
+
+/// A question waiting for the user.
+#[derive(Debug, Clone)]
+pub(crate) struct Asked {
+    /// The question as shown.
+    pub(crate) question: Question,
+    /// What answering it does.
+    pub(crate) purpose: Purpose,
+}
+
+/// A tool call whose result is not in yet.
+#[derive(Debug, Clone)]
+pub(crate) struct Outstanding {
+    /// The call's id.
+    pub(crate) call: String,
+    /// The question it waits on, or `None` while a task works on it.
+    pub(crate) asked: Option<Box<Asked>>,
+}
+
+/// One conversation.
+#[derive(Debug, Default)]
+pub(crate) struct Conversation {
+    /// Whether this is the Project Creator's interview.
+    pub(crate) creator: bool,
+    /// The transcript, in order.
+    pub(crate) records: Vec<TranscriptRecord>,
+    /// The turn running now, if any.
+    pub(crate) running: Option<Turn>,
+    /// Tool calls waiting for the user or a task.
+    pub(crate) outstanding: Vec<Outstanding>,
+    /// What the user sent while the loop was busy, oldest first.
+    pub(crate) queue: VecDeque<String>,
+    /// Whether every outstanding call now has its result and the loop
+    /// should continue.
+    pub(crate) resume: bool,
+    /// Tool rounds since the user last wrote.
+    pub(crate) rounds: u32,
+}
+
+impl Conversation {
+    /// A conversation over `records`.
+    pub(crate) fn new(creator: bool, records: Vec<TranscriptRecord>) -> Self {
+        Self {
+            creator,
+            records,
+            ..Self::default()
+        }
+    }
+
+    /// Whether a task is working on one of its tool calls.
+    pub(crate) fn has_work(&self) -> bool {
+        self.outstanding.iter().any(|call| call.asked.is_none())
+    }
+
+    /// The question with `id`, if this conversation asked it.
+    pub(crate) fn question(&self, id: &QuestionId) -> Option<Question> {
+        context::messages(&self.records)
+            .into_iter()
+            .find_map(|message| match message.content {
+                MessageContent::Question(question) if question.id == *id => Some(question),
+                _ => None,
+            })
+    }
+
+    /// Take the outstanding question `id`: its call stays outstanding, as
+    /// work in progress, until its result is recorded.
+    pub(crate) fn take_question(&mut self, id: &QuestionId) -> Option<(String, Asked)> {
+        let slot = self.outstanding.iter_mut().find(|call| {
+            call.asked
+                .as_ref()
+                .is_some_and(|asked| asked.question.id == *id)
+        })?;
+        let call = slot.call.clone();
+        slot.asked.take().map(|asked| (call, *asked))
+    }
+}
+
+/// A new message from `role`.
+pub(crate) fn new_message(role: Role, content: MessageContent) -> Message {
+    Message {
+        id: MessageId::generate(),
+        role,
+        author: None,
+        at: Utc::now(),
+        content,
+    }
+}
+
+/// A tool result item.
+pub(crate) fn tool_result(call: &str, output: String, is_error: bool) -> TurnItem {
+    TurnItem::ToolResult {
+        id: call.to_string(),
+        output,
+        is_error,
+    }
+}
+
+impl Service {
+    /// Append `record` to a conversation, and to the store when the project
+    /// has state.
+    pub(crate) fn record(
+        &self,
+        id: &ConversationId,
+        conversation: &mut Conversation,
+        record: TranscriptRecord,
+    ) {
+        if self.store.exists() {
+            self.save_record(id, &record);
+        }
+        conversation.records.push(record);
+    }
+
+    /// Add a message to a conversation and show it.
+    pub(crate) fn post(
+        &self,
+        id: &ConversationId,
+        conversation: &mut Conversation,
+        role: Role,
+        content: MessageContent,
+    ) {
+        let message = new_message(role, content);
+        self.record(
+            id,
+            conversation,
+            TranscriptRecord::Message {
+                message: message.clone(),
+            },
+        );
+        self.emit(Event::MessageAdded {
+            conversation: id.clone(),
+            message,
+        });
+    }
+
+    /// Append model items to a conversation's history, verbatim.
+    pub(crate) fn record_items(
+        &self,
+        id: &ConversationId,
+        conversation: &mut Conversation,
+        items: &[TurnItem],
+    ) {
+        if items.is_empty() {
+            return;
+        }
+        let items = items
+            .iter()
+            .map(|item| serde_json::to_value(item).expect("turn items serialize to JSON"))
+            .collect();
+        self.record(id, conversation, TranscriptRecord::ModelItems { items });
+    }
+
+    /// Show the conversation `id` to the UI, with its history.
+    pub(crate) fn opened(&self, state: &State, id: &ConversationId) {
+        let conversation = &state.conversations[id];
+        self.emit(Event::ConversationOpened {
+            conversation: id.clone(),
+            messages: context::messages(&conversation.records),
+            creator: conversation.creator,
+        });
+    }
+
+    /// OpenConversation: the open conversation, else the latest saved one,
+    /// else a new one.
+    pub(crate) fn open_conversation(&self) {
+        let mut state = self.state();
+        let id = match state.current.clone() {
+            Some(id) => id,
+            None => {
+                let (id, conversation) = self.latest_conversation();
+                state.conversations.insert(id.clone(), conversation);
+                state.current = Some(id.clone());
+                id
+            }
+        };
+        self.opened(&state, &id);
+    }
+
+    fn latest_conversation(&self) -> (ConversationId, Conversation) {
+        if let Some(id) = self.store.latest_conversation().ok().flatten() {
+            match self.store.load_transcript(&id) {
+                Ok(records) => return (id, Conversation::new(false, records)),
+                Err(error) => self.warn(format!(
+                    "Could not read the last conversation ({error}); starting a new one."
+                )),
+            }
+        }
+        (ConversationId::generate(), Conversation::default())
+    }
+
+    /// NewConversation and StartCreator: a fresh conversation, now the open one.
+    pub(crate) fn new_conversation(&self, creator: bool) {
+        let mut state = self.state();
+        let id = ConversationId::generate();
+        state
+            .conversations
+            .insert(id.clone(), Conversation::new(creator, Vec::new()));
+        state.current = Some(id.clone());
+        self.opened(&state, &id);
+    }
+}

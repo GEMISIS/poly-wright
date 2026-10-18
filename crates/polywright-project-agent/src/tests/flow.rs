@@ -1,0 +1,352 @@
+//! The whole loop, end to end: clarify, answer, dispatch, follow the task
+//! (status, a request for input, the answer, the result), and report.
+
+use polywright_backend::fake::{FakeBackendCall, FakeTaskScript};
+use polywright_backend::tools::{ASK_USER, DISPATCH_SPECIALIST};
+use polywright_backend::{Interaction, InteractionAnswer, InteractionKind, TaskEvent, TurnItem};
+use polywright_core::conversation::{Answer, MessageContent, QuestionOption, Role};
+use polywright_core::decision::{DecidedBy, DecisionCategory, DecisionStatus, Door, Impact};
+use polywright_core::settings::DEFAULT_MODEL;
+use polywright_core::setup::BackendStatus;
+use polywright_core::store::{StateStore, TranscriptRecord};
+use polywright_core::task::{TaskResult, TaskStatus};
+use polywright_core::{ActivityKind, ActivityOutcome, Command, Event, TaskId};
+use polywright_testkit::wait_until;
+
+use super::support::*;
+
+fn accepted() -> FakeTaskScript {
+    FakeTaskScript::Events(vec![TaskEvent::Accepted {
+        task: TaskId("ignored".to_string()),
+        run_id: "run-7".to_string(),
+    }])
+}
+
+#[test]
+fn a_request_is_clarified_dispatched_followed_and_reported() {
+    let rig = Rig::with(
+        vec![
+            calls(vec![call("c1", ASK_USER, ask_args("Which accent colour?"))]),
+            calls(vec![call(
+                "c2",
+                DISPATCH_SPECIALIST,
+                dispatch_args("coder"),
+            )]),
+            reply("Done: the accent is blue. Review it in Changes."),
+        ],
+        vec![accepted()],
+        BackendStatus::Ready {
+            version: "lev 1.0".to_string(),
+        },
+    );
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Make the accent nicer");
+
+    // The message, the thinking activity and the turn, in that order.
+    let mine = h.message("my message", &|c| matches!(c, MessageContent::Text { .. }));
+    assert_eq!(mine.role, Role::User);
+    let started = h.next("the thinking activity", &|e| {
+        matches!(e, Event::ActivityStarted { .. })
+    });
+    let Event::ActivityStarted {
+        id: thinking,
+        label,
+        kind,
+        cancellable,
+    } = started
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        (label.as_str(), kind, cancellable),
+        ("Project Agent: thinking", ActivityKind::Agent, true)
+    );
+    h.next("the turn", &|e| matches!(e, Event::TurnStarted { .. }));
+    h.next("the tool call shown", &|e| {
+        matches!(e, Event::ActivityUpdated { id, detail } if *id == thinking && detail == "Using ask_user")
+    });
+
+    // The question pauses the loop: the turn finishes without a result.
+    let question = h.question();
+    assert_eq!(question.prompt, "Which accent colour?");
+    assert_eq!(
+        question.options,
+        vec![
+            QuestionOption {
+                label: "Blue".to_string(),
+                description: "Calm".to_string()
+            },
+            QuestionOption {
+                label: "Red".to_string(),
+                description: String::new()
+            },
+        ]
+    );
+    assert_eq!(
+        (question.recommended, question.allow_free_text),
+        (Some(0), true)
+    );
+    assert_eq!(
+        (question.door, question.category, question.impact),
+        (Door::TwoWay, DecisionCategory::Design, Impact::Low)
+    );
+    h.turn_finished();
+    h.next("the thinking activity to finish", &|e| {
+        *e == Event::ActivityFinished {
+            id: thinking,
+            outcome: ActivityOutcome::Succeeded,
+        }
+    });
+
+    // The answer is recorded and the loop continues with it.
+    h.send(Command::AnswerQuestion {
+        conversation: conversation.clone(),
+        question: question.id.clone(),
+        answer: Answer::Option(0),
+    });
+    h.message("the answer", &|c| {
+        matches!(c, MessageContent::Answer { .. })
+    });
+    let decision = match h.next("the decision", &|e| matches!(e, Event::DecisionRecorded(_))) {
+        Event::DecisionRecorded(record) => record,
+        other => unreachable!("{other:?}"),
+    };
+    assert_eq!(
+        (
+            decision.summary.as_str(),
+            decision.choice.as_str(),
+            decision.decided_by,
+            decision.status
+        ),
+        (
+            "Which accent colour?",
+            "Blue",
+            DecidedBy::User,
+            DecisionStatus::Accepted
+        )
+    );
+    assert_eq!(
+        decision.revert.as_deref(),
+        Some("Tell the Project Agent you changed your mind.")
+    );
+
+    // The dispatch starts a task in its own worktree and activity.
+    let task = h.task_started();
+    let second = h.requests(2)[1].clone();
+    assert_eq!(
+        result_of(&second, "c1"),
+        ("The user answered: Blue".to_string(), false)
+    );
+    let request = &h.rig.backend.wait_started(1)[0];
+    assert_eq!(request.task, task);
+    assert_eq!(request.specialist, "coder");
+    assert_eq!(request.title, "Make it blue");
+    assert_eq!(request.instructions, "Change the accent colour to blue");
+    assert_eq!(request.constraints, vec!["no new dependencies".to_string()]);
+    assert_eq!(request.acceptance, vec!["the tests pass".to_string()]);
+    assert_eq!(request.workdir, h.rig.store.worktree_path(&task));
+    assert!(request.unattended);
+    assert_eq!(request.graph, serde_json::json!({"stages": ["coder"]}));
+    assert_eq!(request.context[0].0, "project");
+    assert!(
+        request.context[0].1.contains("name = \"demo\""),
+        "{}",
+        request.context[0].1
+    );
+    assert_eq!(
+        request.context[1],
+        ("request".to_string(), "Make the accent nicer".to_string())
+    );
+    assert_eq!(request.metadata["polywright.project"], "demo");
+    assert_eq!(request.metadata["polywright.task"], task.0);
+    assert_eq!(request.metadata["polywright.conversation"], conversation.0);
+    h.until("the task's activity and run id", &|seen| {
+        seen.iter().any(
+            |e| matches!(e, Event::ActivityStarted { label, .. } if label == "coder: Make it blue"),
+        ) && seen
+            .iter()
+            .any(|e| matches!(e, Event::TaskUpdated(r) if r.run_id.as_deref() == Some("run-7")))
+            && seen
+                .iter()
+                .filter(|e| matches!(e, Event::TurnFinished { .. }))
+                .count()
+                == 2
+    });
+
+    // Status, a request for input, and the user's answer.
+    h.rig.backend.emit(
+        &task,
+        TaskEvent::Status {
+            task: task.clone(),
+            status: TaskStatus::Running {
+                stage: Some("implement".to_string()),
+            },
+        },
+    );
+    h.next(
+        "the stage",
+        &|e| matches!(e, Event::ActivityUpdated { detail, .. } if detail == "running: implement"),
+    );
+    h.rig.backend.emit(
+        &task,
+        TaskEvent::NeedsInput {
+            task: task.clone(),
+            interaction: Interaction {
+                id: "i1".to_string(),
+                kind: InteractionKind::ToolApproval,
+                prompt: "Run the tests?".to_string(),
+                options: Vec::new(),
+                tool: Some("shell: npm test".to_string()),
+            },
+        },
+    );
+    let needs = h.next("the request for input", &|e| {
+        matches!(e, Event::TaskNeedsInput { .. })
+    });
+    assert_eq!(
+        needs,
+        Event::TaskNeedsInput {
+            task: task.clone(),
+            interaction: "i1".to_string(),
+            prompt: "Run the tests?\nshell: npm test".to_string(),
+            door: Door::OneWay,
+        }
+    );
+    h.next("the waiting status", &|e| {
+        matches!(e, Event::TaskUpdated(r) if r.status == TaskStatus::NeedsAttention { reason: "Run the tests?\nshell: npm test".to_string() })
+    });
+    h.send(Command::AnswerTask {
+        task: task.clone(),
+        interaction: "i1".to_string(),
+        approve: true,
+        note: None,
+    });
+    let backend = h.rig.backend.clone();
+    let answered = FakeBackendCall::Answer {
+        task: task.clone(),
+        interaction: "i1".to_string(),
+        answer: InteractionAnswer::Approve,
+    };
+    wait_until("the answer to reach the backend", &mut || {
+        backend.calls().contains(&answered)
+    });
+    h.next(
+        "the task running again",
+        &|e| matches!(e, Event::TaskUpdated(r) if r.status == TaskStatus::Running { stage: None }),
+    );
+
+    // The result: committed, with git's changed files, back to the loop.
+    h.rig.backend.emit(
+        &task,
+        TaskEvent::Finished {
+            task: task.clone(),
+            status: TaskStatus::Succeeded,
+            result: Some(TaskResult {
+                summary: "The accent is blue.".to_string(),
+                ..TaskResult::default()
+            }),
+        },
+    );
+    let finished = match h.next(
+        "the finished record",
+        &|e| matches!(e, Event::TaskUpdated(r) if r.status == TaskStatus::Succeeded),
+    ) {
+        Event::TaskUpdated(record) => record,
+        other => unreachable!("{other:?}"),
+    };
+    let result = finished.result.clone().unwrap();
+    assert_eq!(result.summary, "The accent is blue.");
+    assert_eq!(result.changed_files, h.rig.vcs.changed);
+    h.message("the task's end", &|c| {
+        matches!(c, MessageContent::TaskFinished { status: TaskStatus::Succeeded, summary, .. } if summary == "The accent is blue.")
+    });
+    h.next("the task's activity to finish", &|e| {
+        matches!(
+            e,
+            Event::ActivityFinished {
+                outcome: ActivityOutcome::Succeeded,
+                ..
+            }
+        )
+    });
+    h.next("the reply streaming", &|e| {
+        matches!(e, Event::ReplyDelta { .. })
+    });
+    let reply = h.message("the reply", &|c| matches!(c, MessageContent::Text { .. }));
+    assert_eq!(reply.role, Role::Agent);
+    assert_eq!(
+        reply.content,
+        MessageContent::Text {
+            text: "Done: the accent is blue. Review it in Changes.".to_string()
+        }
+    );
+    h.turn_finished();
+
+    let requests = h.requests(3);
+    let third = &requests[2];
+    let (report, is_error) = result_of(third, "c2");
+    assert!(!is_error);
+    assert_eq!(
+        report,
+        "The coder task \"Make it blue\" succeeded.\nSummary: The accent is blue.\nChanged files:\n\
+         - modified index.html\n- added dark.css\nThe changes are on the task's branch; the user \
+         reviews them in Changes."
+    );
+    assert!(block(third, "tasks").contains(
+        "Make it blue (coder, succeeded; changes pending review): changed index.html, dark.css"
+    ));
+    assert_eq!(block(third, "decisions"), "- Which accent colour?: Blue");
+    let branch = format!("polywright/{}", task.0);
+    assert_eq!(
+        h.rig.vcs.calls(),
+        vec![
+            format!("worktree {}", task.0),
+            "commit polywright: Make it blue".to_string(),
+            format!("changed {branch}"),
+        ]
+    );
+
+    // What the first request carried.
+    let first = &requests[0];
+    assert!(first.instructions.starts_with("You are the Project Agent."));
+    assert!(first.instructions.contains("- coder: does coder work\n"));
+    assert!(
+        first
+            .instructions
+            .contains("- investigator: does investigator work (read-only)\n")
+    );
+    assert!(first.instructions.contains("Autonomy: Balanced."));
+    let labels: Vec<&str> = first.context.iter().map(|b| b.label.as_str()).collect();
+    assert_eq!(labels, ["project", "files", "tasks", "decisions"]);
+    assert_eq!(block(first, "files"), "src/\n  app.js\nindex.html");
+    assert_eq!(block(first, "tasks"), "No tasks yet.");
+    assert_eq!(block(first, "decisions"), "No decisions recorded yet.");
+    assert_eq!(
+        first.history,
+        vec![TurnItem::User {
+            text: "Make the accent nicer".to_string()
+        }]
+    );
+    assert_eq!(first.model, DEFAULT_MODEL);
+    assert_eq!(first.effort.as_deref(), Some("low"));
+    assert_eq!(first.max_output_tokens, Some(8192));
+    assert_eq!(first.tools, h.rig.catalog.project_agent.tools);
+
+    // Everything was persisted, and the history replays verbatim.
+    let transcript = h.rig.store.transcript(&conversation);
+    let replayed = crate::context::history(&transcript);
+    let mut expected = third.history.clone();
+    expected.push(TurnItem::Agent {
+        text: "Done: the accent is blue. Review it in Changes.".to_string(),
+    });
+    assert_eq!(replayed, expected);
+    let shown = transcript
+        .iter()
+        .filter(|r| matches!(r, TranscriptRecord::Message { .. }))
+        .count();
+    assert_eq!(shown, 6, "{transcript:#?}");
+
+    let rig = h.stop();
+    assert_eq!(rig.backend.calls().last(), Some(&FakeBackendCall::Shutdown));
+}

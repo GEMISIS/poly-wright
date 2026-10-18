@@ -3771,6 +3771,7 @@ name = "polywright-project-agent"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "dunce",
  "polywright-backend",
  "polywright-core",
  "polywright-testkit",
@@ -3779,6 +3780,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "toml",
  "tracing",
 ]
 
