@@ -131,7 +131,7 @@ impl Model {
             Event::TurnFinished { conversation, turn } => {
                 self.conversation.turn_finished(&conversation, &turn);
             }
-            Event::TaskUpdated(record) => self.tasks.updated(record, feedback),
+            Event::TaskUpdated(record) => self.tasks.updated(*record, feedback),
             Event::Tasks(records) => self.tasks.loaded(records),
             Event::TaskNeedsInput {
                 task,

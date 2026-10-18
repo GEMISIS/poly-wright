@@ -241,8 +241,9 @@ pub enum Event {
         /// The turn.
         turn: TurnId,
     },
-    /// A task's record changed.
-    TaskUpdated(TaskRecord),
+    /// A task's record changed. Boxed, because a record is far larger than
+    /// any other event.
+    TaskUpdated(Box<TaskRecord>),
     /// Every task record.
     Tasks(Vec<TaskRecord>),
     /// A specialist needs the user: a tool approval or a question.

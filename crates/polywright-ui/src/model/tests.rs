@@ -160,7 +160,7 @@ fn every_event_reaches_its_part_of_the_model() {
                 prompt: "Run it?".to_string(),
                 door: Door::OneWay,
             },
-            Event::TaskUpdated(task("t2", "Other", TaskStatus::Queued)),
+            Event::TaskUpdated(Box::new(task("t2", "Other", TaskStatus::Queued))),
             Event::Diff {
                 task: running.id.clone(),
                 diff: Ok("@@ -1 +1 @@\n+x".to_string()),
@@ -465,10 +465,10 @@ fn a_stopped_worker_keeps_a_summary_it_already_read() {
 fn task_cues_follow_the_record() {
     let mut model = Model::default();
     let mut done = task("t1", "Toggle", TaskStatus::Succeeded);
-    let cues = apply_all(&mut model, vec![Event::TaskUpdated(done.clone())]);
+    let cues = apply_all(&mut model, vec![Event::TaskUpdated(Box::new(done.clone()))]);
     assert_eq!(cues, [Cue::Done]);
     done.disposition = TaskDisposition::Applied;
-    let cues = apply_all(&mut model, vec![Event::TaskUpdated(done)]);
+    let cues = apply_all(&mut model, vec![Event::TaskUpdated(Box::new(done))]);
     assert_eq!(cues, [Cue::Confirm]);
     let failed = Event::Diff {
         task: TaskId("t1".to_string()),

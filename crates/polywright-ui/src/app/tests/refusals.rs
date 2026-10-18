@@ -64,7 +64,7 @@ fn running() -> TaskRecord {
 fn a_refused_cancel_of_a_task_shows_on_its_card_until_tried_again() {
     let _trace = tracing_guard();
     let mut rig = rig_with(ready_report(), vec![task_started()]);
-    rig.emit(Event::TaskUpdated(running()));
+    rig.emit(Event::TaskUpdated(Box::new(running())));
     rig.harness.step();
     rig.harness.step();
     rig.click("Cancel task");
@@ -91,13 +91,13 @@ fn a_refused_cancel_of_a_task_shows_on_its_card_until_tried_again() {
 fn a_refused_answer_to_a_specialist_opens_the_request_again() {
     let _trace = tracing_guard();
     let mut rig = rig_with(ready_report(), vec![task_started()]);
-    rig.emit(Event::TaskUpdated(task(
+    rig.emit(Event::TaskUpdated(Box::new(task(
         "t1",
         "Add a footer",
         TaskStatus::NeedsAttention {
             reason: "an approval".to_string(),
         },
-    )));
+    ))));
     rig.emit(Event::TaskNeedsInput {
         task: t1(),
         interaction: "i1".to_string(),

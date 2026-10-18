@@ -253,7 +253,7 @@ impl ChatState {
                 self.awaiting_turn = false;
                 self.end_line()
             }
-            Event::TaskUpdated(record) => self.task_updated(record),
+            Event::TaskUpdated(record) => self.task_updated(*record),
             Event::Tasks(records) => self.tasks_listed(records),
             Event::TaskNeedsInput {
                 task,

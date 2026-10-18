@@ -253,7 +253,7 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
         "the finished record",
         &|e| matches!(e, Event::TaskUpdated(r) if r.status == TaskStatus::Succeeded),
     ) {
-        Event::TaskUpdated(record) => record,
+        Event::TaskUpdated(record) => *record,
         other => unreachable!("{other:?}"),
     };
     let result = finished.result.clone().unwrap();

@@ -461,11 +461,11 @@ fn a_task_streams_its_status_until_the_agent_has_its_results() {
                     title: "Add due dates".to_string(),
                 },
             )),
-            Event::TaskUpdated(record(
+            Event::TaskUpdated(Box::new(record(
                 "task_abc123",
                 TaskStatus::Queued,
                 TaskDisposition::Pending,
-            )),
+            ))),
             finished(),
         ],
     );
@@ -476,18 +476,18 @@ fn a_task_streams_its_status_until_the_agent_has_its_results() {
     assert!(!state.done(), "the task is still queued");
 
     assert_eq!(
-        state.apply(Event::TaskUpdated(running("task_abc123"))),
+        state.apply(Event::TaskUpdated(Box::new(running("task_abc123")))),
         "task #abc123 (coder: Add due dates): running (implement)\n"
     );
     assert_eq!(
-        state.apply(Event::TaskUpdated(running("task_abc123"))),
+        state.apply(Event::TaskUpdated(Box::new(running("task_abc123")))),
         "",
         "an update that changes nothing is not repeated"
     );
     let finished_text = feed(
         &mut state,
         vec![
-            Event::TaskUpdated(done_record),
+            Event::TaskUpdated(Box::new(done_record)),
             added(message(
                 Role::System,
                 MessageContent::TaskFinished {
@@ -514,7 +514,7 @@ fn a_task_streams_its_status_until_the_agent_has_its_results() {
 fn a_task_asking_for_input_needs_the_user() {
     let mut state = open();
     state.expect(Wait::Settle);
-    state.apply(Event::TaskUpdated(running("task_abc123")));
+    state.apply(Event::TaskUpdated(Box::new(running("task_abc123"))));
     assert!(!state.done());
     let printed = state.apply(needs_input("task_abc123"));
     assert_eq!(
@@ -539,7 +539,7 @@ fn a_task_asking_for_input_needs_the_user() {
     );
     state.expect(request.wait);
     assert!(!state.done(), "waiting for the task's next update");
-    state.apply(Event::TaskUpdated(running("task_abc123")));
+    state.apply(Event::TaskUpdated(Box::new(running("task_abc123"))));
     assert!(!state.done(), "it is running again");
     assert_eq!(
         state.plan(Input::Deny(None)),
@@ -561,11 +561,11 @@ fn a_two_way_request_says_no_door_and_a_finished_task_drops_its_requests() {
         "{text}"
     );
     state.apply(needs_input("task_other1"));
-    let cancelled = state.apply(Event::TaskUpdated(record(
+    let cancelled = state.apply(Event::TaskUpdated(Box::new(record(
         "task_abc123",
         TaskStatus::Cancelled,
         TaskDisposition::Pending,
-    )));
+    ))));
     assert!(cancelled.contains("cancelled"), "{cancelled}");
     let request = sent(state.plan(Input::Deny(None)));
     assert_eq!(
@@ -648,13 +648,13 @@ fn apply_and_discard_pick_a_finished_pending_task() {
 
     // The reply to an apply is the task's update.
     state.expect(Wait::Reply(Reply::Task(TaskId("task_bbbbbb".to_string()))));
-    let applied = state.apply(Event::TaskUpdated(record(
+    let applied = state.apply(Event::TaskUpdated(Box::new(record(
         "task_bbbbbb",
         TaskStatus::Failed {
             message: "x".to_string(),
         },
         TaskDisposition::Applied,
-    )));
+    ))));
     assert_eq!(
         applied,
         "task #bbbbbb (coder: Add due dates): failed: x, applied\n"

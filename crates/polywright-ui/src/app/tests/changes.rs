@@ -172,10 +172,10 @@ fn apply_takes_a_confirmation_and_shows_its_progress() {
     assert!(rig.has_label("Applying the changes..."));
     rig.cues.take();
 
-    rig.emit(Event::TaskUpdated(applied(finished_task(
+    rig.emit(Event::TaskUpdated(Box::new(applied(finished_task(
         "t1",
         "Add a footer",
-    ))));
+    )))));
     rig.harness.run();
     assert_eq!(rig.played(), [Cue::Confirm]);
     assert!(!rig.has_label("Applying the changes..."));

@@ -120,7 +120,7 @@ fn git_problems_after_a_task_are_noted_in_its_result_and_report() {
         "the finished record",
         &|e| matches!(e, Event::TaskUpdated(r) if r.status.is_terminal()),
     ) {
-        Event::TaskUpdated(record) => record,
+        Event::TaskUpdated(record) => *record,
         other => unreachable!("{other:?}"),
     };
     assert_eq!(

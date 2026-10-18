@@ -240,7 +240,7 @@ impl Service {
             call: call.to_string(),
             asked: None,
         });
-        self.emit(Event::TaskUpdated(record.clone()));
+        self.emit(Event::TaskUpdated(Box::new(record.clone())));
         self.post(
             id,
             conversation,
@@ -395,7 +395,7 @@ impl Service {
             return;
         };
         self.save_task(&record);
-        self.emit(Event::TaskUpdated(record));
+        self.emit(Event::TaskUpdated(Box::new(record)));
         if let Some(detail) = detail {
             self.emit(Event::ActivityUpdated {
                 id: activity,
@@ -558,7 +558,7 @@ impl Service {
         record.status = status;
         record.result = Some(result.clone());
         self.save_task(&record);
-        self.emit(Event::TaskUpdated(record.clone()));
+        self.emit(Event::TaskUpdated(Box::new(record.clone())));
         (record, result)
     }
 
@@ -688,7 +688,7 @@ impl Service {
             }
             self.record_decision(&mut self.state(), applied(&record, &branch));
         }
-        self.emit(Event::TaskUpdated(record));
+        self.emit(Event::TaskUpdated(Box::new(record)));
     }
 }
 

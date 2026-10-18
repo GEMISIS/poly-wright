@@ -60,7 +60,11 @@ fn a_running_task_shows_its_stage_and_time_and_can_be_cancelled() {
     let running = TaskStatus::Running {
         stage: Some("implement".to_string()),
     };
-    rig.emit(Event::TaskUpdated(task("t1", "Add a footer", running)));
+    rig.emit(Event::TaskUpdated(Box::new(task(
+        "t1",
+        "Add a footer",
+        running,
+    ))));
     settle(&mut rig);
     assert!(rig.has_label("Running: implement"));
     assert!(rig.has_label_containing(" min "), "elapsed since 1970");
@@ -70,11 +74,11 @@ fn a_running_task_shows_its_stage_and_time_and_can_be_cancelled() {
     assert_eq!(rig.commands(), [Command::CancelTask(id())]);
     assert!(rig.has_label("Cancelling..."));
 
-    rig.emit(Event::TaskUpdated(task(
+    rig.emit(Event::TaskUpdated(Box::new(task(
         "t1",
         "Add a footer",
         TaskStatus::Cancelled,
-    )));
+    ))));
     rig.harness.run();
     assert!(rig.has_label("Cancelled"));
     assert!(!rig.has_label("Cancelling..."));
@@ -87,7 +91,11 @@ fn a_specialist_s_request_is_approved_with_a_note() {
     let waiting = TaskStatus::NeedsAttention {
         reason: "an approval".to_string(),
     };
-    rig.emit(Event::TaskUpdated(task("t1", "Add a footer", waiting)));
+    rig.emit(Event::TaskUpdated(Box::new(task(
+        "t1",
+        "Add a footer",
+        waiting,
+    ))));
     rig.emit(Event::TaskNeedsInput {
         task: id(),
         interaction: "i1".to_string(),
@@ -117,13 +125,13 @@ fn a_specialist_s_request_is_approved_with_a_note() {
 fn a_specialist_s_request_is_denied_without_a_note() {
     let _trace = tracing_guard();
     let mut rig = rig_with(vec![started()]);
-    rig.emit(Event::TaskUpdated(task(
+    rig.emit(Event::TaskUpdated(Box::new(task(
         "t1",
         "Add a footer",
         TaskStatus::NeedsAttention {
             reason: "a question".to_string(),
         },
-    )));
+    ))));
     rig.emit(Event::TaskNeedsInput {
         task: id(),
         interaction: "i2".to_string(),
@@ -193,20 +201,20 @@ fn a_finish_without_a_known_time_shows_no_duration() {
 fn a_task_succeeding_chimes_and_failing_sounds_an_error() {
     let _trace = tracing_guard();
     let mut rig = rig_with(vec![started()]);
-    rig.emit(Event::TaskUpdated(task(
+    rig.emit(Event::TaskUpdated(Box::new(task(
         "t1",
         "Add a footer",
         TaskStatus::Succeeded,
-    )));
+    ))));
     rig.harness.run();
     assert_eq!(rig.played(), [Cue::Done]);
-    rig.emit(Event::TaskUpdated(task(
+    rig.emit(Event::TaskUpdated(Box::new(task(
         "t2",
         "Other",
         TaskStatus::Failed {
             message: "tests fail".to_string(),
         },
-    )));
+    ))));
     rig.harness.run();
     assert_eq!(rig.played(), [Cue::Error]);
 }
@@ -214,13 +222,13 @@ fn a_task_succeeding_chimes_and_failing_sounds_an_error() {
 /// A rig whose task `t1` waits for an answer to `prompt`.
 fn asking(prompt: &str) -> Rig {
     let mut rig = rig_with(vec![started()]);
-    rig.emit(Event::TaskUpdated(task(
+    rig.emit(Event::TaskUpdated(Box::new(task(
         "t1",
         "Add a footer",
         TaskStatus::NeedsAttention {
             reason: prompt.to_string(),
         },
-    )));
+    ))));
     rig.emit(Event::TaskNeedsInput {
         task: id(),
         interaction: "i3".to_string(),

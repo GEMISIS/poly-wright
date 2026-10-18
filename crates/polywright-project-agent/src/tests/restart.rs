@@ -76,7 +76,7 @@ fn rig(records: &[TaskRecord]) -> (Rig, ConversationId) {
 
 fn updated(h: &mut Harness, what: &str, want: &dyn Fn(&TaskRecord) -> bool) -> TaskRecord {
     match h.next(what, &|e| matches!(e, Event::TaskUpdated(r) if want(r))) {
-        Event::TaskUpdated(record) => record,
+        Event::TaskUpdated(record) => *record,
         other => unreachable!("{other:?}"),
     }
 }
