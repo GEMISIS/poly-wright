@@ -1,60 +1,156 @@
 //! The Project Creator's flows: a new project, and setting up an existing
 //! folder.
 
-use polywright_core::Event;
-use polywright_core::conversation::{ConversationKind, CreatorMode, Role};
+use polywright_core::conversation::{
+    ConversationKind, CreatorMode, MessageContent, Question, QuestionOption, Role,
+};
+use polywright_core::decision::{DecisionCategory, Door, Impact};
 use polywright_core::worker::{CreationProgress, CreationStep, StepState};
+use polywright_core::{Event, QuestionId, TurnId};
 
 use super::common::{self, Startup};
 use super::{Launch, Scene};
-use crate::fixtures::{self, text};
+use crate::fixtures::{self, message, text};
 use crate::stage::Stage;
 
 /// The creator's scenes.
 pub fn scenes() -> Vec<Scene> {
     vec![
-        Scene::app("creator", Launch::Creator, creator),
+        Scene::app("creator-question", Launch::Creator, question),
+        Scene::app("creator-proposal", Launch::Creator, proposal),
+        Scene::app("creator-change", Launch::Creator, change),
         Scene::app("creator-generating", Launch::Creator, generating),
-        Scene::app("creator-finished", Launch::Creator, generated),
-        Scene::app("setting-up", Launch::Project, setting_up),
+        Scene::app("creator-failed", Launch::Creator, failed),
+        Scene::app("creator-finished", Launch::Creator, finished),
+        Scene::app("setting-up-reading", Launch::Project, reading),
+        Scene::app("setting-up-proposal", Launch::Project, setup_proposal),
+        Scene::app("setting-up-no-key", Launch::Project, no_key),
     ]
 }
 
-fn creator(stage: &mut Stage) {
+/// The brief, as the user wrote it on the start page.
+const BRIEF: &str = "A local-first planning app for small product teams. Roadmaps everyone can \
+    edit offline, shared with a link.";
+
+/// The interview so far: the brief and the Project Creator's first reply.
+fn interview(stage: &mut Stage, kind: CreatorMode) {
     stage.drain_commands();
     stage.emit(Event::Setup(fixtures::fresh_report()));
-    stage.emit(Event::ConversationOpened {
-        conversation: fixtures::conv(),
-        messages: vec![
-            text(
-                Role::User,
-                "A local-first planning app for small product teams.",
-                3,
-            ),
+    let messages = match kind {
+        CreatorMode::NewProject => vec![
+            text(Role::User, BRIEF, 4),
             text(
                 Role::Agent,
-                "Great — a few questions so the workspace fits. Who plans in it: one team, or \
-                 several teams sharing a roadmap?",
-                2,
+                "Great — a planning app that works offline is a clear start. A couple of \
+                 questions so the workspace fits how your teams plan.",
+                3,
             ),
         ],
-        kind: ConversationKind::Creator(CreatorMode::NewProject),
+        CreatorMode::ExistingProject => vec![text(
+            Role::Agent,
+            "I read through **Northstar**. It’s a Tauri desktop app with a TypeScript front \
+             end: plans live in `src/plans`, sync is stubbed out in `src-tauri/src/sync.rs`, \
+             and there are a few Vitest suites. It has no CI yet.",
+            2,
+        )],
+    };
+    stage.emit(Event::ConversationOpened {
+        conversation: fixtures::conv(),
+        messages,
+        kind: ConversationKind::Creator(kind),
     });
     stage.settle();
 }
 
-fn generating(stage: &mut Stage) {
-    creator(stage);
-    for (step, state, detail) in [
-        (CreationStep::SaveConfig, StepState::Done, None),
-        (CreationStep::VersionControl, StepState::Done, None),
-        (
-            CreationStep::Scaffold,
-            StepState::Running,
-            Some("Installing packages"),
+fn question(stage: &mut Stage) {
+    interview(stage, CreatorMode::NewProject);
+    stage.emit(Event::MessageAdded {
+        conversation: fixtures::conv(),
+        message: message(
+            Role::Agent,
+            MessageContent::Question(fixtures::stack_question()),
+            1,
         ),
-        (CreationStep::Panels, StepState::Pending, None),
-    ] {
+    });
+    stage.settle();
+}
+
+/// The proposal the Project Creator ends the interview with.
+fn proposal_question(new: bool) -> Question {
+    let (title, effect, accept) = if new {
+        (
+            "Create",
+            "This saves the project's configuration with the code, makes this folder a git \
+             repository if it isn't one, and starts setting it up.",
+            "Create it",
+        )
+    } else {
+        (
+            "Set up",
+            "This saves PolyWright's configuration with your code, so its panels and \
+             preferences travel with it. Nothing else in your project changes.",
+            "Set it up",
+        )
+    };
+    Question {
+        id: QuestionId("q_proposal".to_string()),
+        prompt: format!(
+            "{title} \"Northstar\"?\n\nA local-first planning app for small product teams, \
+             with roadmaps everyone can edit offline and share with a link.\n\nKind: desktop \
+             app\nStack: Tauri, TypeScript, SQLite\nWhy: Offline editing is the heart of it, \
+             so plans live in a local database and sync when a connection is there.\n\n{effect}"
+        ),
+        options: vec![
+            QuestionOption {
+                label: accept.to_string(),
+                description: "Set the project up as proposed.".to_string(),
+            },
+            QuestionOption {
+                label: "Change something".to_string(),
+                description: "Tell the Project Creator what to change first.".to_string(),
+            },
+        ],
+        recommended: None,
+        allow_free_text: true,
+        door: Door::OneWay,
+        category: DecisionCategory::Architecture,
+        impact: Impact::High,
+    }
+}
+
+fn propose(stage: &mut Stage, new: bool) {
+    stage.emit(Event::MessageAdded {
+        conversation: fixtures::conv(),
+        message: text(
+            Role::Agent,
+            "Here’s what I’d set up. It keeps everything on the device first, so the app is \
+             fast and works on a plane.",
+            1,
+        ),
+    });
+    stage.emit(Event::MessageAdded {
+        conversation: fixtures::conv(),
+        message: message(
+            Role::Agent,
+            MessageContent::Question(proposal_question(new)),
+            1,
+        ),
+    });
+    stage.settle();
+}
+
+fn proposal(stage: &mut Stage) {
+    interview(stage, CreatorMode::NewProject);
+    propose(stage, true);
+}
+
+fn change(stage: &mut Stage) {
+    proposal(stage);
+    stage.click("Change something");
+}
+
+fn progress(stage: &mut Stage, steps: Vec<(CreationStep, StepState, Option<&str>)>) {
+    for (step, state, detail) in steps {
         stage.emit(Event::CreationProgress(CreationProgress {
             step,
             state,
@@ -64,34 +160,116 @@ fn generating(stage: &mut Stage) {
     stage.settle();
 }
 
-fn generated(stage: &mut Stage) {
+fn generating(stage: &mut Stage) {
+    proposal(stage);
+    progress(
+        stage,
+        vec![
+            (CreationStep::SaveConfig, StepState::Done, None),
+            (CreationStep::VersionControl, StepState::Done, None),
+            (
+                CreationStep::Scaffold,
+                StepState::Running,
+                Some("Installing packages"),
+            ),
+            (CreationStep::Panels, StepState::Pending, None),
+        ],
+    );
+}
+
+fn failed(stage: &mut Stage) {
     generating(stage);
-    for (step, state, detail) in [
-        (CreationStep::Scaffold, StepState::Done, None),
-        (
-            CreationStep::Panels,
-            StepState::Failed("The Project Agent timed out.".to_string()),
-            None,
-        ),
-    ] {
-        stage.emit(Event::CreationProgress(CreationProgress {
-            step,
-            state,
-            detail,
-        }));
-    }
+    progress(
+        stage,
+        vec![
+            (
+                CreationStep::Scaffold,
+                StepState::Failed(
+                    "The scaffolder stopped before the first files were made.".to_string(),
+                ),
+                Some("npm ERR! code ERESOLVE: unable to resolve dependency tree"),
+            ),
+            (
+                CreationStep::Panels,
+                StepState::Failed(
+                    "The Project Agent couldn't make the starting panels. You can ask it for \
+                     some any time."
+                        .to_string(),
+                ),
+                Some("model call timed out after 120 s"),
+            ),
+        ],
+    );
     stage.emit(Event::CreationFinished {
         conversation: fixtures::conv(),
     });
     stage.settle();
 }
 
-fn setting_up(stage: &mut Stage) {
+fn finished(stage: &mut Stage) {
+    generating(stage);
+    progress(
+        stage,
+        vec![
+            (CreationStep::Scaffold, StepState::Done, None),
+            (CreationStep::Panels, StepState::Done, Some("4 panels")),
+        ],
+    );
+    stage.emit(Event::CreationFinished {
+        conversation: fixtures::conv(),
+    });
+    stage.settle();
+}
+
+/// A folder without a configuration, the Project Creator reading it.
+fn setting_up(stage: &mut Stage, report: polywright_core::setup::SetupReport) {
     common::answer(
         stage,
         Startup {
-            report: fixtures::fresh_report(),
+            report,
+            config: None,
             ..Startup::default()
         },
     );
+}
+
+fn reading(stage: &mut Stage) {
+    setting_up(stage, fixtures::fresh_report());
+    stage.emit(Event::ConversationOpened {
+        conversation: fixtures::conv(),
+        messages: Vec::new(),
+        kind: ConversationKind::Creator(CreatorMode::ExistingProject),
+    });
+    let turn = TurnId("turn_reading".to_string());
+    stage.emit(Event::TurnStarted {
+        conversation: fixtures::conv(),
+        turn: turn.clone(),
+    });
+    stage.emit(Event::ThinkingDelta {
+        conversation: fixtures::conv(),
+        turn: turn.clone(),
+        text: "Reading package.json and the Tauri configuration".to_string(),
+    });
+    stage.emit(Event::ReplyDelta {
+        conversation: fixtures::conv(),
+        turn,
+        text: "Northstar is a Tauri desktop app with a TypeScript front end. Plans live in \
+               `src/plans`, and sync is stubbed out so far."
+            .to_string(),
+    });
+    stage.settle();
+}
+
+fn setup_proposal(stage: &mut Stage) {
+    setting_up(stage, fixtures::fresh_report());
+    interview(stage, CreatorMode::ExistingProject);
+    propose(stage, false);
+}
+
+fn no_key(stage: &mut Stage) {
+    let report = polywright_core::setup::SetupReport {
+        project_state: false,
+        ..fixtures::missing_report()
+    };
+    setting_up(stage, report);
 }

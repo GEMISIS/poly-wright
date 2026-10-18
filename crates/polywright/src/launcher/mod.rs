@@ -179,7 +179,7 @@ impl Launcher {
         let target = parent.join(name);
         match prepare_folder(&target, name) {
             Ok(()) => self.open(&target, true),
-            Err(message) => refused(LauncherSubject::Create, message),
+            Err((about, message)) => refused(about, message),
         }
     }
 
@@ -360,26 +360,35 @@ fn pick_title(purpose: PickPurpose) -> &'static str {
 }
 
 /// Make `target` ready to hold a new project: create it, or accept it if it is
-/// already an empty folder. Anything else is a refusal in plain words.
-fn prepare_folder(target: &Path, name: &str) -> Result<(), String> {
+/// already an empty folder. Anything else is a refusal in plain words, with
+/// what it is about: a folder that holds files is one the user can open
+/// instead.
+fn prepare_folder(target: &Path, name: &str) -> Result<(), (LauncherSubject, String)> {
     match std::fs::metadata(target) {
         Ok(metadata) if metadata.is_dir() => {
             let empty = std::fs::read_dir(target).is_ok_and(|mut entries| entries.next().is_none());
             if empty {
                 Ok(())
             } else {
-                Err(format!(
-                    "“{name}” already exists and isn't empty. Choose another name, or open that folder instead."
+                Err((
+                    LauncherSubject::NotEmpty(target.to_path_buf()),
+                    format!(
+                        "“{name}” already exists and isn't empty. Choose another name, or open that folder instead."
+                    ),
                 ))
             }
         }
-        Ok(_) => Err(format!(
-            "“{name}” already exists and isn't a folder. Choose another name."
+        Ok(_) => Err((
+            LauncherSubject::Create,
+            format!("“{name}” already exists and isn't a folder. Choose another name."),
         )),
         // Whatever stopped the lookup, creating the folder reports the real problem.
         Err(_) => std::fs::create_dir_all(target).map_err(|error| {
             tracing::warn!(%error, "a project folder could not be created");
-            format!("Couldn't create “{name}” — PolyWright can't write to that location.")
+            (
+                LauncherSubject::Create,
+                format!("Couldn't create “{name}” — PolyWright can't write to that location."),
+            )
         }),
     }
 }
