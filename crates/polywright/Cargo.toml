@@ -33,6 +33,7 @@ polywright-project-agent = { workspace = true }
 polywright-a2ui = { workspace = true }
 eframe = { workspace = true }
 rodio = { workspace = true }
+rfd = { workspace = true }
 clap = { workspace = true }
 anyhow = { workspace = true }
 serde = { workspace = true }

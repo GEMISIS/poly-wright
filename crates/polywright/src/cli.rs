@@ -2,8 +2,8 @@
 //!
 //! | Command | Behaviour |
 //! |---|---|
-//! | `polywright` | Open the current directory |
-//! | `polywright open [DIR] [--debug-ui] [--exit-after-frames N]` | Open `DIR` |
+//! | `polywright [--debug-ui] [--exit-after-frames N]` | Open the start page, where you create a project or open a folder |
+//! | `polywright open [DIR] [--debug-ui] [--exit-after-frames N]` | Open `DIR` (the current directory by default) |
 //! | `polywright new <DIR> [--debug-ui] [--exit-after-frames N]` | Create `DIR` if needed and open it on the Project Creator |
 //! | `polywright chat [DIR]` | Talk to the Project Agent in the terminal ([`crate::chat`]) |
 //! | `polywright info [DIR] [--json]` | Print a project summary without a window |
@@ -12,7 +12,9 @@
 //!
 //! `--log <FILTER>` is accepted anywhere. The window flags may also be given
 //! with no command at all (`polywright --debug-ui`), but never alongside
-//! another command.
+//! another command. A hidden `--new-project` flag, given with no command, opens
+//! the start page with its New project form showing; a running window uses it
+//! to start a window for File > New Project.
 
 use std::path::PathBuf;
 
@@ -20,7 +22,8 @@ use clap::{Args, Parser, Subcommand};
 
 /// Shown after the options in `--help`.
 const AFTER_HELP: &str = "\
-With no command, PolyWright opens the current directory in a window.
+With no command, PolyWright opens its start page, where you create a project or
+open a folder. To open the current directory directly, run `polywright open`.
 
 The log filter is taken from --log, then the POLYWRIGHT_LOG environment
 variable, then a default that shows warnings and PolyWright's own info lines.";
@@ -44,12 +47,16 @@ pub struct Cli {
     #[arg(long, global = true, value_name = "FILTER", display_order = 100)]
     pub log: Option<String>,
 
-    /// Window options for opening the current directory when no command is
-    /// given.
+    /// Window options for opening the start page when no command is given.
     #[command(flatten)]
     pub window: WindowArgs,
 
-    /// What to do. With none, PolyWright opens the current directory.
+    /// Open the start page with the New project form showing. Only without a
+    /// command; PolyWright passes it to the windows it starts itself.
+    #[arg(long, hide = true)]
+    pub new_project: bool,
+
+    /// What to do. With none, PolyWright opens the start page.
     #[command(subcommand)]
     pub command: Option<CliCommand>,
 }
@@ -75,7 +82,8 @@ pub enum CliCommand {
     Key(KeyArgs),
 }
 
-/// Options for the window, shared by `open`, `new` and the bare command.
+/// Options for the window, shared by `open`, `new` and the bare command
+/// (which opens the start page).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Args)]
 pub struct WindowArgs {
     /// Show the debug window from the first frame

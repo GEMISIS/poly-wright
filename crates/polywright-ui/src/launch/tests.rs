@@ -4,10 +4,10 @@ use super::*;
 
 fn config(exit_after_frames: Option<u64>) -> LaunchConfig {
     LaunchConfig {
-        project: Project {
+        project: Some(Project {
             root: PathBuf::from("/work/todo-web"),
             name: "todo-web".to_string(),
-        },
+        }),
         debug_ui: false,
         exit_after_frames,
         launched_at: Instant::now(),
@@ -17,7 +17,9 @@ fn config(exit_after_frames: Option<u64>) -> LaunchConfig {
 
 #[test]
 fn the_title_names_the_project_with_an_ascii_hyphen() {
-    assert_eq!(window_title(&config(None).project), "PolyWright - todo-web");
+    let config = config(None);
+    let project = config.project.as_ref().unwrap();
+    assert_eq!(window_title(project), "PolyWright - todo-web");
 }
 
 #[test]
@@ -31,6 +33,15 @@ fn native_options_open_a_centered_wgpu_window_that_remembers_its_place() {
     assert_eq!(options.renderer, eframe::Renderer::Wgpu);
     assert!(options.centered);
     assert!(options.persist_window);
+}
+
+#[test]
+fn the_start_page_window_is_titled_with_the_app_name() {
+    let options = native_options(&LaunchConfig {
+        project: None,
+        ..config(None)
+    });
+    assert_eq!(options.viewport.title.as_deref(), Some("PolyWright"));
 }
 
 #[test]

@@ -36,8 +36,8 @@ const MIN_INNER_SIZE: [f32; 2] = [720.0, 480.0];
 /// Everything the shell needs to know to open a window on a project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchConfig {
-    /// The project the window is opened on.
-    pub project: Project,
+    /// The project the window is opened on, or `None` for the start page.
+    pub project: Option<Project>,
     /// Open the debug window from the first frame.
     pub debug_ui: bool,
     /// Close the window by itself after this many frames, so automation and
@@ -46,7 +46,8 @@ pub struct LaunchConfig {
     /// When the process started, for the time-to-first-frame log line.
     pub launched_at: Instant,
     /// Start with the Project Creator's interview instead of the Project
-    /// Agent, for a new project (`polywright new`).
+    /// Agent, for a new project (`polywright new`). On the start page (no
+    /// project), open the New project form (`polywright --new-project`).
     pub creator: bool,
 }
 
@@ -59,7 +60,12 @@ pub fn window_title(project: &Project) -> String {
 pub fn native_options(config: &LaunchConfig) -> eframe::NativeOptions {
     eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title(window_title(&config.project))
+            .with_title(
+                config
+                    .project
+                    .as_ref()
+                    .map_or(APP_NAME.to_string(), window_title),
+            )
             .with_app_id(APP_ID)
             .with_inner_size(INNER_SIZE)
             .with_min_inner_size(MIN_INNER_SIZE),

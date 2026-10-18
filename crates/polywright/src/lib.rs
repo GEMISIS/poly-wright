@@ -19,6 +19,7 @@ pub mod env;
 pub mod headless;
 pub mod info;
 pub mod key;
+pub mod launcher;
 pub mod logging;
 pub mod parts;
 mod run;
