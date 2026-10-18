@@ -115,6 +115,17 @@ PolyWright has to feel fast, and you always have to be able to see what it is do
 7. **Debug builds stay smooth.** Dependencies build at `opt-level = 2` with line tables; workspace crates keep full debug info for `rust-lldb`.
 8. **Repainting is reactive.** A frame is drawn only for input, a worker event (`ctx.request_repaint()`), or a running animation.
 
+## Agents, tools and the decision policy
+
+- **Interfaces belong to PolyWright.** `polywright-backend` owns `Backend`, `Reasoner` and `CredentialProvider`. Leviath and Meta are their first implementations, behind `polywright-leviath` and `polywright-llm`. Nothing outside those two crates talks to either service, and nothing in `polywright-ui` talks to any service at all: the UI sends a `Command` and draws `Event`s.
+- **The one-way floor never moves down.**
+  - `DecisionCategory::always_one_way` and `polywright_project_agent::policy` decide what must reach the user.
+  - A change that lets a one-way door proceed without the user needs a decision from the maintainer and a test.
+  - Anything a specialist asks the backend for comes back as a one-way `TaskNeedsInput`.
+- **A tool is a pair.** Each Project Agent tool has a serde argument type in `polywright_backend::tools` and a JSON Schema in `polywright-agents`, and a test keeps the two in step. Change both together.
+- **Specialist graphs are checked by Leviath itself.** Re-validate a changed graph with `lev validate` in a throwaway Leviath home (`LEVIATH_HOME=$(mktemp -d /tmp/pw.XXXX)`). Never point tests or experiments at your real Leviath home: starting `lev serve` there can replace your daemon.
+- **Live tests are opt-in.** They are `#[ignore]`d; README's Testing section says how to run them. The coverage gate never relies on them.
+
 ## Dependencies
 
 Declare a dependency once, in the root `[workspace.dependencies]`, and reference it from a crate as `{ workspace = true }`. A version written inline in a member manifest is invisible to anyone reading the root. `cargo deny` checks advisories, licenses and sources on every PR, and `Cargo.lock` is committed so there is a graph to audit.
