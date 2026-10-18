@@ -385,6 +385,7 @@ fn a_plain_message_starts_a_turn() {
             command: Command::SendMessage {
                 conversation: conversation(),
                 text: "add due dates".to_string(),
+                panel: None,
             },
             wait: Wait::Turn,
         }

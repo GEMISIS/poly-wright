@@ -26,7 +26,7 @@ use polywright_core::store::{StateStore, StoreError, TranscriptRecord};
 use polywright_core::task::TaskRecord;
 use polywright_core::vcs::Vcs;
 use polywright_core::worker::{Event, EventSender, NoticeLevel, SCAN_CANCELLED, Subject};
-use polywright_core::workspace::WorkspaceManifest;
+use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
 use polywright_core::{
     ActivityId, ActivityIds, ActivityKind, ActivityOutcome, Command, ConversationId, MARKER_DIR,
     Project, TaskId,
@@ -233,7 +233,11 @@ impl Service {
             Command::NewConversation => {
                 self.new_conversation(false);
             }
-            Command::SendMessage { conversation, text } => self.send_message(&conversation, text),
+            Command::SendMessage {
+                conversation,
+                text,
+                panel,
+            } => self.send_message(&conversation, text, panel),
             Command::AnswerQuestion {
                 conversation,
                 question,
@@ -265,6 +269,10 @@ impl Service {
             Command::LoadWorkspace => self.load_workspace(),
             Command::AcceptView(id) => self.edit_view(&id, true),
             Command::RemoveView(id) => self.edit_view(&id, false),
+            Command::RenameView { view, title } => self.rename_view(&view, &title),
+            Command::MoveView { view, index } => self.move_view(&view, index),
+            Command::LoadProjectConfig => self.load_project_config(),
+            Command::SaveProjectConfig(manifest) => self.save_project_config(manifest),
             Command::ViewAction {
                 view,
                 action,
@@ -400,6 +408,56 @@ impl Service {
 
     /// AcceptView (`accept`) or RemoveView.
     fn edit_view(&self, id: &str, accept: bool) {
+        self.change_view(id, &mut |workspace| {
+            let found = if accept {
+                accept_view(workspace, id)
+            } else {
+                remove_view(workspace, id)
+            };
+            found.then_some(()).ok_or_else(|| no_such_view(id))
+        });
+    }
+
+    /// RenameView: a title of one to [`MAX_TITLE_CHARS`] characters once
+    /// trimmed.
+    fn rename_view(&self, id: &str, title: &str) {
+        let title = title.trim();
+        self.change_view(id, &mut |workspace| {
+            if title.is_empty() {
+                return Err(TITLE_BLANK.to_string());
+            }
+            if title.chars().count() > MAX_TITLE_CHARS {
+                return Err(TITLE_TOO_LONG.to_string());
+            }
+            let view = find_view(workspace, id)?;
+            view.title = title.to_string();
+            Ok(())
+        });
+    }
+
+    /// MoveView: to `index`, or the end of the list when that is past it.
+    fn move_view(&self, id: &str, index: usize) {
+        self.change_view(id, &mut |workspace| {
+            let at = workspace
+                .views
+                .iter()
+                .position(|view| view.id == id)
+                .ok_or_else(|| no_such_view(id))?;
+            let view = workspace.views.remove(at);
+            let to = index.min(workspace.views.len());
+            workspace.views.insert(to, view);
+            Ok(())
+        });
+    }
+
+    /// Change the workspace with `change`, save it and show it. A change that
+    /// returns `Err` refuses the command with that message, and nothing is
+    /// saved.
+    fn change_view(
+        &self,
+        id: &str,
+        change: &mut dyn FnMut(&mut WorkspaceManifest) -> Result<(), String>,
+    ) {
         let subject = Subject::View(id.to_string());
         let mut workspace = match self.store.load_workspace() {
             Ok(workspace) => workspace,
@@ -408,13 +466,7 @@ impl Service {
                 return self.refuse_with(NoticeLevel::Warning, subject, message);
             }
         };
-        let found = if accept {
-            accept_view(&mut workspace, id)
-        } else {
-            remove_view(&mut workspace, id)
-        };
-        if !found {
-            let message = format!("There is no view called \"{id}\".");
+        if let Err(message) = change(&mut workspace) {
             return self.refuse_with(NoticeLevel::Warning, subject, message);
         }
         if let Err(error) = self.store.save_workspace(&workspace) {
@@ -491,6 +543,30 @@ pub(crate) fn fold(records: Vec<DecisionRecord>) -> Vec<DecisionRecord> {
         }
     }
     folded
+}
+
+/// The most characters a view's title may have.
+pub(crate) const MAX_TITLE_CHARS: usize = 60;
+
+/// Why a blank title is refused.
+pub(crate) const TITLE_BLANK: &str = "A panel needs a name.";
+
+/// Why a title over [`MAX_TITLE_CHARS`] is refused.
+pub(crate) const TITLE_TOO_LONG: &str = "Panel names can be at most 60 characters long.";
+
+fn no_such_view(id: &str) -> String {
+    format!("There is no view called \"{id}\".")
+}
+
+fn find_view<'a>(
+    workspace: &'a mut WorkspaceManifest,
+    id: &str,
+) -> Result<&'a mut ViewSpec, String> {
+    workspace
+        .views
+        .iter_mut()
+        .find(|view| view.id == id)
+        .ok_or_else(|| no_such_view(id))
 }
 
 fn accept_view(workspace: &mut WorkspaceManifest, id: &str) -> bool {

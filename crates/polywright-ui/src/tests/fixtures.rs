@@ -30,6 +30,7 @@ pub(crate) fn message_at(role: Role, content: MessageContent, secs: u64) -> Mess
         id: MessageId::generate(),
         role,
         author: None,
+        panel: None,
         at: time(secs).into(),
         content,
     }

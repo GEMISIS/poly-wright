@@ -15,7 +15,7 @@ use std::sync::Arc;
 use chrono::Utc;
 use polywright_backend::CancelToken;
 use polywright_backend::{ReasonerError, StopReason, TurnEvent, TurnItem, TurnSink};
-use polywright_core::conversation::{Answer, MessageContent, Question, Role};
+use polywright_core::conversation::{Answer, Message, MessageContent, Question, Role};
 use polywright_core::decision::{DecidedBy, DecisionRecord, DecisionStatus, Door};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{
@@ -25,7 +25,7 @@ use serde_json::Value;
 
 use crate::calls::Call;
 use crate::context;
-use crate::conversation::{Asked, Purpose, Turn, tool_result};
+use crate::conversation::{Asked, Purpose, Turn, new_message, tool_result};
 use crate::service::{Service, State, Target};
 
 /// The most tool rounds the Project Agent may take for one message from the
@@ -90,20 +90,25 @@ enum End {
 }
 
 impl Service {
-    /// SendMessage: show the user's message and queue it for the loop.
-    pub(crate) fn send_message(self: &Arc<Self>, id: &ConversationId, text: String) {
+    /// SendMessage: show the user's message, marked with the panel they wrote
+    /// it from if any, and queue it for the loop.
+    pub(crate) fn send_message(
+        self: &Arc<Self>,
+        id: &ConversationId,
+        text: String,
+        panel: Option<String>,
+    ) {
         let next = {
             let mut state = self.state();
             let Some(conversation) = state.conversations.get_mut(id) else {
                 let subject = Subject::Conversation(id.clone());
                 return self.refuse_with(NoticeLevel::Warning, subject, NOT_OPEN.to_string());
             };
-            self.post(
-                id,
-                conversation,
-                Role::User,
-                MessageContent::Text { text: text.clone() },
-            );
+            let message = Message {
+                panel,
+                ..new_message(Role::User, MessageContent::Text { text: text.clone() })
+            };
+            self.post_message(id, conversation, message);
             conversation.queue.push_back(text);
             self.decide(&mut state, id)
         };
@@ -303,6 +308,7 @@ impl Service {
         self.send_message(
             id,
             format!("Change to the assumption \"{assumption}\": {correction}"),
+            None,
         );
     }
 
@@ -317,7 +323,9 @@ impl Service {
         let context = serde_json::to_string(context).expect("JSON values serialize");
         let current = self.state().current.clone();
         match current {
-            Some(id) => self.send_message(&id, format!("[view \"{title}\"] {action} {context}")),
+            Some(id) => {
+                self.send_message(&id, format!("[view \"{title}\"] {action} {context}"), None);
+            }
             None => self.refuse_with(
                 NoticeLevel::Warning,
                 Subject::View(view.to_string()),

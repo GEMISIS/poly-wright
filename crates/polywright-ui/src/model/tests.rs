@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use polywright_audio::Cue;
 use polywright_core::conversation::{Answer, Role};
 use polywright_core::decision::{AutonomyLevel, Door};
+use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::CredentialSource;
 use polywright_core::task::TaskDisposition;
 use polywright_core::worker::NoticeLevel;
@@ -260,6 +261,7 @@ fn every_command() -> Vec<Command> {
         Command::SendMessage {
             conversation: conv(),
             text: "hi".to_string(),
+            panel: None,
         },
         Command::AnswerQuestion {
             conversation: conv(),
@@ -287,6 +289,16 @@ fn every_command() -> Vec<Command> {
         Command::LoadWorkspace,
         Command::AcceptView("a".to_string()),
         Command::RemoveView("r".to_string()),
+        Command::RenameView {
+            view: "n".to_string(),
+            title: "New".to_string(),
+        },
+        Command::MoveView {
+            view: "m".to_string(),
+            index: 0,
+        },
+        Command::LoadProjectConfig,
+        Command::SaveProjectConfig(ProjectManifest::named("demo")),
         Command::ViewAction {
             view: "a".to_string(),
             action: "plan".to_string(),
@@ -336,7 +348,7 @@ fn sending_shows_every_pending_state_at_once() {
     );
     assert!(model.ledger.loading && model.workspace.loading);
     let pending: Vec<&str> = model.workspace.pending.iter().map(String::as_str).collect();
-    assert_eq!(pending, ["a", "r"]);
+    assert_eq!(pending, ["a", "m", "n", "r"]);
     assert_eq!(
         model.workspace.sent_actions.get("a").map(String::as_str),
         Some("plan")
@@ -394,6 +406,8 @@ fn refusals_settle_every_pending_state_with_an_error_each() {
         Subject::Decision(DecisionId("d1".to_string())),
         Subject::View("a".to_string()),
         Subject::View("r".to_string()),
+        Subject::View("n".to_string()),
+        Subject::View("m".to_string()),
         Subject::Activity(ActivityId(7)),
         Subject::Settings,
         Subject::Conversation(conv()),
@@ -443,6 +457,20 @@ fn refusals_settle_every_pending_state_with_an_error_each() {
     assert!(model.tasks.refusals.is_empty());
     assert!(model.workspace.refusals.is_empty());
     assert_eq!(model.activities.items()[0].cancel_refusal, None);
+}
+
+#[test]
+fn the_project_config_is_kept_as_the_worker_sends_it() {
+    let mut model = Model::default();
+    assert_eq!(model.project_config, None);
+    let manifest = ProjectManifest::named("demo");
+    apply_all(
+        &mut model,
+        vec![Event::ProjectConfig(Some(manifest.clone()))],
+    );
+    assert_eq!(model.project_config, Some(manifest));
+    apply_all(&mut model, vec![Event::ProjectConfig(None)]);
+    assert_eq!(model.project_config, None);
 }
 
 #[test]

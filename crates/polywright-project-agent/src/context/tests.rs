@@ -11,6 +11,7 @@ use polywright_core::manifest::ProjectManifest;
 use polywright_core::task::{
     ChangedFile, FileChange, TaskDisposition, TaskRecord, TaskResult, TaskStatus,
 };
+use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
 use polywright_core::{DecisionId, MessageId, TaskId};
 use serde_json::json;
 
@@ -69,6 +70,7 @@ fn message(role: Role, content: MessageContent) -> TranscriptRecord {
             id: MessageId::generate(),
             role,
             author: None,
+            panel: None,
             at: Utc::now(),
             content,
         },
@@ -329,4 +331,108 @@ fn trimming_cuts_at_a_character_boundary() {
     assert_eq!(kept, format!("x{}", "é".repeat(OLD_RESULT_BYTES / 2 - 1)));
     assert!(kept.len() <= OLD_RESULT_BYTES);
     assert_eq!(trim(""), format!("\n{TRIMMED}"));
+}
+
+fn scoped(role: Role, content: MessageContent, panel: Option<&str>) -> TranscriptRecord {
+    match message(role, content) {
+        TranscriptRecord::Message { mut message } => {
+            message.panel = panel.map(str::to_string);
+            TranscriptRecord::Message { message }
+        }
+        other => other,
+    }
+}
+
+fn scoped_text(role: Role, text: &str, panel: Option<&str>) -> TranscriptRecord {
+    scoped(
+        role,
+        MessageContent::Text {
+            text: text.to_string(),
+        },
+        panel,
+    )
+}
+
+fn workspace(a2ui: serde_json::Value, description: &str) -> WorkspaceManifest {
+    WorkspaceManifest {
+        views: vec![ViewSpec {
+            id: "roadmap".to_string(),
+            title: "Roadmap".to_string(),
+            description: description.to_string(),
+            a2ui,
+            accepted: true,
+        }],
+    }
+}
+
+#[test]
+fn the_panel_a_message_was_asked_from_is_the_latest_user_texts() {
+    assert_eq!(asked_from(&[]), None);
+    let records = [
+        scoped_text(Role::User, "from a panel", Some("roadmap")),
+        scoped_text(Role::Agent, "reply", None),
+    ];
+    assert_eq!(asked_from(&records), Some("roadmap".to_string()));
+    // An answer to a question is not a message written from the panel, and
+    // only the user's words count.
+    let answered = [
+        scoped_text(Role::User, "from a panel", Some("roadmap")),
+        scoped(
+            Role::User,
+            MessageContent::Answer {
+                question: polywright_core::QuestionId("q_1".to_string()),
+                answer: polywright_core::conversation::Answer::Option(0),
+            },
+            None,
+        ),
+        scoped_text(Role::System, "notice", Some("other")),
+    ];
+    assert_eq!(asked_from(&answered), Some("roadmap".to_string()));
+    // A newer message from nowhere in particular ends the scope.
+    let moved_on = [
+        scoped_text(Role::User, "from a panel", Some("roadmap")),
+        scoped_text(Role::User, "from the drawer", None),
+    ];
+    assert_eq!(asked_from(&moved_on), None);
+}
+
+#[test]
+fn the_panel_block_names_the_panel_and_its_data() {
+    let full = workspace(
+        json!({"components": [], "data": {"items": [1, 2], "title": "Plan"}}),
+        "What ships next",
+    );
+    assert_eq!(
+        panel_block("roadmap", &full),
+        "The user is asking from the panel \"roadmap\".\nTitle: Roadmap\nDescription: What ships \
+         next\nData: {\"items\":[1,2],\"title\":\"Plan\"}"
+    );
+    let bare = workspace(json!({"components": []}), "");
+    assert!(panel_block("roadmap", &bare).ends_with("Data: none"));
+}
+
+#[test]
+fn a_panels_data_and_description_are_cut_to_a_small_size() {
+    let big = json!({"data": {"rows": "x".repeat(PANEL_DATA_BYTES * 2)}});
+    let text = panel_block("roadmap", &workspace(big, &"€".repeat(200)));
+    let (head, data) = text.split_once("Data: ").unwrap();
+    assert_eq!(data.len(), PANEL_DATA_BYTES + CUT.len());
+    assert!(data.ends_with(CUT));
+    // 400 bytes falls inside a 3-byte character, so the cut backs up to 399.
+    let description = head
+        .split_once("Description: ")
+        .unwrap()
+        .1
+        .trim_end_matches('\n');
+    assert_eq!(description, format!("{}{CUT}", "€".repeat(133)));
+}
+
+#[test]
+fn a_panel_that_is_gone_is_named_by_its_id() {
+    let text = panel_block("removed-panel", &WorkspaceManifest::default());
+    assert_eq!(
+        text,
+        "The user is asking from the panel \"removed-panel\", which is not in the workspace (it \
+         may have been removed)."
+    );
 }

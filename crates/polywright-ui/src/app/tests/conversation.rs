@@ -33,6 +33,7 @@ fn send(text: &str) -> Command {
     Command::SendMessage {
         conversation: conv(),
         text: text.to_string(),
+        panel: None,
     }
 }
 

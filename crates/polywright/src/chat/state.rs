@@ -268,6 +268,7 @@ impl ChatState {
             | Event::Diff { .. }
             | Event::DecisionRecorded(_)
             | Event::Workspace(_)
+            | Event::ProjectConfig(_)
             | Event::ActivityStarted { .. }
             | Event::ActivityFinished { .. }
             | Event::SummaryLoaded(_) => String::new(),
@@ -596,7 +597,14 @@ impl ChatState {
             return Plan::Say(NO_CONVERSATION.to_string());
         };
         match self.questions.last() {
-            None => Plan::send(Command::SendMessage { conversation, text }, Wait::Turn),
+            None => Plan::send(
+                Command::SendMessage {
+                    conversation,
+                    text,
+                    panel: None,
+                },
+                Wait::Turn,
+            ),
             Some(question) if question.allow_free_text => {
                 let question = question.id.clone();
                 self.answer(conversation, question, Answer::Text(text))

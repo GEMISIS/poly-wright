@@ -274,6 +274,7 @@ fn submit(model: &Model, ui_state: &mut UiState, out: &mut Out<'_>) {
         Some(id) => out.outbox.push(Command::SendMessage {
             conversation: id.clone(),
             text,
+            panel: None,
         }),
         None => ui_state.unsent.push(text),
     }
@@ -300,6 +301,7 @@ pub(crate) fn flush_unsent(model: &Model, ui_state: &mut UiState, outbox: &mut V
             outbox.push(Command::SendMessage {
                 conversation: id.clone(),
                 text,
+                panel: None,
             });
         }
     }

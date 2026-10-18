@@ -26,6 +26,12 @@ pub(crate) const CONTRIBUTOR_SUFFIX: &str = "-contributor";
 pub(crate) const CONTRIBUTOR_REFUSED: &str =
     "That model lets Meta train on what you send. Confirm data sharing to use it.";
 
+/// Why a project's name cannot be blank.
+pub(crate) const NAME_REQUIRED: &str = "Give the project a name before saving.";
+
+/// Why project settings cannot be saved before the project has state.
+pub(crate) const SET_UP_FIRST: &str = "Set this project up first, then its settings can be saved.";
+
 /// Why a project's own autonomy level cannot be set before it has state.
 pub(crate) const NO_PROJECT_STATE: &str = "This project's own autonomy level is kept in \
     .polywright/project.toml. Choose \"Keep state here\" first, or change your default instead.";
@@ -149,6 +155,37 @@ impl Service {
         self.refresh_setup();
     }
 
+    /// LoadProjectConfig: the project's manifest, or `None` when it has no
+    /// state yet.
+    pub(crate) fn load_project_config(&self) {
+        match self.store.load_manifest() {
+            Ok(manifest) => self.emit(Event::ProjectConfig(manifest)),
+            Err(error) => self.warn(format!("Could not read this project's settings: {error}")),
+        }
+    }
+
+    /// SaveProjectConfig: trim `manifest`, keep it in `project.toml`, show it
+    /// as saved, and report the setup again, since its autonomy level may
+    /// have changed.
+    pub(crate) fn save_project_config(self: &Arc<Self>, manifest: ProjectManifest) {
+        let saved = tidy(manifest);
+        if saved.name.is_empty() {
+            return self.refuse(Subject::Settings, NAME_REQUIRED.to_string());
+        }
+        if !self.store.exists() {
+            return self.refuse(Subject::Settings, SET_UP_FIRST.to_string());
+        }
+        if let Err(error) = self.store.save_manifest(&saved) {
+            tracing::warn!(%error, "could not save the project's settings");
+            let message = "Could not save this project's settings. Check that the project folder \
+                           can be written to, then try again."
+                .to_string();
+            return self.refuse_with(NoticeLevel::Error, Subject::Settings, message);
+        }
+        self.emit(Event::ProjectConfig(Some(saved)));
+        self.refresh_setup();
+    }
+
     /// StoreApiKey: store it, have the next turn read it instead of a key
     /// kept from before, then report the setup once.
     pub(crate) fn store_key(self: &Arc<Self>, key: Secret, share: bool) {
@@ -196,8 +233,32 @@ impl Service {
         if let Err(error) = self.init_state(&manifest) {
             let message = format!("Could not create {MARKER_DIR}/: {error}");
             self.refuse_with(NoticeLevel::Error, Subject::Settings, message);
+        } else {
+            self.load_project_config();
         }
         self.refresh_setup();
+    }
+}
+
+/// `manifest` with its text fields trimmed: no blank kind, no blank stack
+/// entries. The schema version and preferences are kept as they are.
+fn tidy(manifest: ProjectManifest) -> ProjectManifest {
+    let kind = manifest
+        .kind
+        .map(|kind| kind.trim().to_string())
+        .filter(|kind| !kind.is_empty());
+    let stack = manifest
+        .stack
+        .iter()
+        .map(|entry| entry.trim().to_string())
+        .filter(|entry| !entry.is_empty())
+        .collect();
+    ProjectManifest {
+        name: manifest.name.trim().to_string(),
+        description: manifest.description.trim().to_string(),
+        kind,
+        stack,
+        ..manifest
     }
 }
 
