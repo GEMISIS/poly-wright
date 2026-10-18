@@ -745,6 +745,7 @@ fn events_the_terminal_does_not_show_print_nothing() {
         },
         Event::Workspace(polywright_core::workspace::WorkspaceManifest::default()),
         Event::SummaryLoaded(Err("x".to_string())),
+        Event::Actions(3),
         Event::ActivityFinished {
             id: ActivityId(1),
             outcome: polywright_core::ActivityOutcome::Succeeded,

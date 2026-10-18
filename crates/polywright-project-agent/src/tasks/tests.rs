@@ -135,6 +135,7 @@ fn reports_say_what_happened() {
         run_id: None,
         result: None,
         disposition: TaskDisposition::Pending,
+        sub_agents: 0,
     };
     let empty = TaskResult {
         notes: vec!["git was busy".to_string()],
@@ -176,6 +177,7 @@ fn only_notes_keep_a_task_from_being_applied() {
         run_id: None,
         result: None,
         disposition: TaskDisposition::Pending,
+        sub_agents: 0,
     };
     assert_eq!(uncommitted(&record), None);
     record.result = Some(TaskResult::default());

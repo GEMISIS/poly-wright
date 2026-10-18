@@ -473,6 +473,7 @@ impl Service {
                     results.push(tool_result(&call.id, STOPPED.to_string(), true));
                     continue;
                 }
+                self.actions.add(1);
                 match self.call_tool(id, kind, call) {
                     Some(result) => results.push(result),
                     None => waiting = true,

@@ -65,6 +65,22 @@ pub enum TaskEvent {
         /// What, in a few words.
         detail: String,
     },
+    /// How many of its sub-agents are running now: the runs below its own,
+    /// at any depth. Sent when that number changes.
+    SubAgents {
+        /// The task.
+        task: TaskId,
+        /// How many are running.
+        running: u32,
+    },
+    /// It did `count` things since its last report: tool calls, stage
+    /// changes and sub-agent spawns, its sub-agents' included.
+    Actions {
+        /// The task.
+        task: TaskId,
+        /// How many; never 0.
+        count: u32,
+    },
     /// It needs the user.
     NeedsInput {
         /// The task.
