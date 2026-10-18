@@ -171,3 +171,33 @@ pub trait Backend: Send + Sync {
     /// tasks keep running in the backend itself.
     fn shutdown(&self) -> BoxFuture<'_, ()>;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_say_what_went_wrong() {
+        let cases = [
+            (
+                BackendError::Unavailable("lev not found".to_string()),
+                "the backend is unavailable: lev not found",
+            ),
+            (
+                BackendError::Rejected("bad graph".to_string()),
+                "the backend refused the request: bad graph",
+            ),
+            (
+                BackendError::NotFound("run_1".to_string()),
+                "not found: run_1",
+            ),
+            (
+                BackendError::Transport("reset".to_string()),
+                "could not reach the backend: reset",
+            ),
+        ];
+        for (error, text) in cases {
+            assert_eq!(error.to_string(), text);
+        }
+    }
+}

@@ -205,3 +205,104 @@ pub trait Reasoner: Send + Sync {
         sink: TurnSink,
     ) -> BoxFuture<'_, Result<TurnOutcome, ReasonerError>>;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_token_is_not_cancelled() {
+        assert!(!CancelToken::new().is_cancelled());
+        assert!(!CancelToken::default().is_cancelled());
+    }
+
+    #[test]
+    fn cancelling_a_token_is_seen_by_every_clone() {
+        let token = CancelToken::new();
+        let held_by_the_reasoner = token.clone();
+        token.cancel();
+        assert!(token.is_cancelled());
+        assert!(held_by_the_reasoner.is_cancelled());
+        token.cancel();
+        assert!(token.is_cancelled(), "cancelling twice is harmless");
+    }
+
+    #[test]
+    fn tokens_are_equal_only_to_their_clones() {
+        let token = CancelToken::new();
+        assert_eq!(token, token.clone());
+        assert_ne!(token, CancelToken::new());
+    }
+
+    #[test]
+    fn turn_items_round_trip_with_a_type_tag() {
+        let items = [
+            TurnItem::User {
+                text: "Add a button".to_string(),
+            },
+            TurnItem::Agent {
+                text: "On it".to_string(),
+            },
+            TurnItem::ToolCall {
+                id: "call_1".to_string(),
+                name: "read_file".to_string(),
+                arguments: serde_json::json!({"path": "index.html"}),
+            },
+            TurnItem::ToolResult {
+                id: "call_1".to_string(),
+                output: "1: <html>".to_string(),
+                is_error: false,
+            },
+            TurnItem::Opaque {
+                item: serde_json::json!({"type": "reasoning", "encrypted_content": "x"}),
+            },
+        ];
+        let tags = ["user", "agent", "tool_call", "tool_result", "opaque"];
+        for (item, tag) in items.into_iter().zip(tags) {
+            let json = serde_json::to_value(&item).unwrap();
+            assert_eq!(json["type"], tag);
+            let back: TurnItem = serde_json::from_value(json).unwrap();
+            assert_eq!(back, item);
+        }
+    }
+
+    #[test]
+    fn errors_say_what_went_wrong() {
+        let cases = [
+            (
+                ReasonerError::NoCredentials("set one in Settings".to_string()),
+                "no API key: set one in Settings",
+            ),
+            (
+                ReasonerError::Unauthorized("401".to_string()),
+                "the API key was rejected: 401",
+            ),
+            (
+                ReasonerError::RateLimited("slow down".to_string()),
+                "rate limited: slow down",
+            ),
+            (
+                ReasonerError::Transport("refused".to_string()),
+                "could not reach the model: refused",
+            ),
+            (
+                ReasonerError::Protocol("bad json".to_string()),
+                "unexpected response from the model: bad json",
+            ),
+        ];
+        for (error, text) in cases {
+            assert_eq!(error.to_string(), text);
+        }
+    }
+
+    #[test]
+    fn usage_starts_at_zero() {
+        assert_eq!(
+            Usage::default(),
+            Usage {
+                input_tokens: 0,
+                output_tokens: 0,
+            }
+        );
+    }
+}

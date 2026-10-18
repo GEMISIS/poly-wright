@@ -163,3 +163,204 @@ pub struct ProposeProjectArgs {
     /// What the scaffolding specialist should create.
     pub scaffold: String,
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn tool_names_are_snake_case() {
+        assert_eq!(
+            [
+                READ_FILE,
+                LIST_DIR,
+                SEARCH_FILES,
+                ASK_USER,
+                RECORD_ASSUMPTION,
+                DISPATCH_SPECIALIST,
+                PROPOSE_VIEW,
+                PROPOSE_PROJECT,
+            ],
+            [
+                "read_file",
+                "list_dir",
+                "search_files",
+                "ask_user",
+                "record_assumption",
+                "dispatch_specialist",
+                "propose_view",
+                "propose_project",
+            ]
+        );
+    }
+
+    #[test]
+    fn read_file_needs_only_a_path() {
+        let args: ReadFileArgs = serde_json::from_value(json!({"path": "app.js"})).unwrap();
+        assert_eq!(
+            args,
+            ReadFileArgs {
+                path: "app.js".to_string(),
+                start_line: None,
+                max_lines: None,
+            }
+        );
+        let args: ReadFileArgs =
+            serde_json::from_value(json!({"path": "a", "start_line": 3, "max_lines": 10})).unwrap();
+        assert_eq!((args.start_line, args.max_lines), (Some(3), Some(10)));
+    }
+
+    #[test]
+    fn list_dir_defaults_to_the_root() {
+        let args: ListDirArgs = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(args.path, "");
+    }
+
+    #[test]
+    fn search_files_needs_only_a_query() {
+        let args: SearchFilesArgs = serde_json::from_value(json!({"query": "todo"})).unwrap();
+        assert_eq!(
+            args,
+            SearchFilesArgs {
+                query: "todo".to_string(),
+                path: None,
+                max_results: None,
+            }
+        );
+    }
+
+    #[test]
+    fn ask_user_allows_free_text_unless_told_otherwise() {
+        let minimal = json!({
+            "question": "Which storage?",
+            "door": "one_way",
+            "category": "data",
+            "impact": "high",
+        });
+        let args: AskUserArgs = serde_json::from_value(minimal.clone()).unwrap();
+        assert_eq!(
+            args,
+            AskUserArgs {
+                question: "Which storage?".to_string(),
+                options: vec![],
+                recommended: None,
+                allow_free_text: true,
+                door: Door::OneWay,
+                category: DecisionCategory::Data,
+                impact: Impact::High,
+            }
+        );
+
+        let mut strict = minimal;
+        strict["allow_free_text"] = json!(false);
+        strict["options"] =
+            json!([{"label": "Local"}, {"label": "Server", "description": "A backend"}]);
+        strict["recommended"] = json!(0);
+        let args: AskUserArgs = serde_json::from_value(strict).unwrap();
+        assert!(!args.allow_free_text);
+        assert_eq!(args.recommended, Some(0));
+        assert_eq!(
+            args.options,
+            [
+                AskOption {
+                    label: "Local".to_string(),
+                    description: String::new(),
+                },
+                AskOption {
+                    label: "Server".to_string(),
+                    description: "A backend".to_string(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn record_assumption_has_no_revert_by_default() {
+        let args: RecordAssumptionArgs = serde_json::from_value(json!({
+            "summary": "Styling",
+            "assumption": "Plain CSS",
+            "rationale": "Nothing to install",
+            "category": "design",
+            "impact": "low",
+        }))
+        .unwrap();
+        assert_eq!(args.revert, None);
+        assert_eq!(args.category, DecisionCategory::Design);
+        assert_eq!(args.impact, Impact::Low);
+    }
+
+    #[test]
+    fn dispatch_has_no_constraints_or_acceptance_by_default() {
+        let args: DispatchArgs = serde_json::from_value(json!({
+            "specialist": "coder",
+            "title": "Add a button",
+            "task": "Add a clear-done button",
+        }))
+        .unwrap();
+        assert_eq!(
+            args,
+            DispatchArgs {
+                specialist: "coder".to_string(),
+                title: "Add a button".to_string(),
+                task: "Add a clear-done button".to_string(),
+                constraints: vec![],
+                acceptance: vec![],
+            }
+        );
+    }
+
+    #[test]
+    fn propose_view_has_an_empty_description_by_default() {
+        let args: ProposeViewArgs = serde_json::from_value(json!({
+            "id": "open-todos",
+            "title": "Open todos",
+            "a2ui": {"components": []},
+        }))
+        .unwrap();
+        assert_eq!(args.description, "");
+        assert_eq!(args.a2ui, json!({"components": []}));
+    }
+
+    #[test]
+    fn propose_project_has_no_stack_or_autonomy_by_default() {
+        let args: ProposeProjectArgs = serde_json::from_value(json!({
+            "name": "todo-web",
+            "description": "A todo list",
+            "kind": "static web app",
+            "rationale": "Nothing to install",
+            "scaffold": "index.html, app.js and styles.css",
+        }))
+        .unwrap();
+        assert_eq!(args.stack, Vec::<String>::new());
+        assert_eq!(args.autonomy, None);
+
+        let args: ProposeProjectArgs = serde_json::from_value(json!({
+            "name": "n",
+            "description": "d",
+            "kind": "k",
+            "stack": ["html"],
+            "rationale": "r",
+            "autonomy": "guide_me",
+            "scaffold": "s",
+        }))
+        .unwrap();
+        assert_eq!(args.stack, ["html"]);
+        assert_eq!(args.autonomy, Some(AutonomyLevel::GuideMe));
+    }
+
+    #[test]
+    fn arguments_serialize_back_to_what_the_model_sent() {
+        let args = DispatchArgs {
+            specialist: "coder".to_string(),
+            title: "t".to_string(),
+            task: "do it".to_string(),
+            constraints: vec!["no deps".to_string()],
+            acceptance: vec!["tests pass".to_string()],
+        };
+        let back: DispatchArgs =
+            serde_json::from_value(serde_json::to_value(&args).unwrap()).unwrap();
+        assert_eq!(back, args);
+    }
+}

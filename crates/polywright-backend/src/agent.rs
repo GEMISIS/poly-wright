@@ -48,3 +48,54 @@ impl AgentCatalog {
         self.specialists.iter().find(|s| s.id == id)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn agent(id: &str) -> AgentDefinition {
+        AgentDefinition {
+            id: id.to_string(),
+            name: id.to_string(),
+            instructions: "Be helpful".to_string(),
+            tools: vec![],
+        }
+    }
+
+    fn specialist(id: &str, read_only: bool) -> SpecialistDefinition {
+        SpecialistDefinition {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: format!("The {id}"),
+            read_only,
+            graph: serde_json::json!({"nodes": []}),
+        }
+    }
+
+    fn catalog() -> AgentCatalog {
+        AgentCatalog {
+            project_agent: agent("project-agent"),
+            project_creator: agent("project-creator"),
+            specialists: vec![specialist("coder", false), specialist("investigator", true)],
+        }
+    }
+
+    #[test]
+    fn a_specialist_is_found_by_id() {
+        let catalog = catalog();
+        assert_eq!(
+            catalog.specialist("investigator"),
+            Some(&specialist("investigator", true))
+        );
+        assert_eq!(
+            catalog.specialist("coder"),
+            Some(&specialist("coder", false))
+        );
+    }
+
+    #[test]
+    fn an_unknown_specialist_is_none() {
+        assert_eq!(catalog().specialist("poet"), None);
+        assert_eq!(catalog().specialist(""), None);
+    }
+}

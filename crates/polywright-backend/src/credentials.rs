@@ -27,3 +27,20 @@ pub trait CredentialProvider: Send + Sync {
     /// `share_with_leviath` is set.
     fn store(&self, key: &Secret, share_with_leviath: bool) -> Result<(), CredentialError>;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_say_what_went_wrong() {
+        assert_eq!(
+            CredentialError::Missing("add one in Settings".to_string()).to_string(),
+            "no API key is configured: add one in Settings"
+        );
+        assert_eq!(
+            CredentialError::StoreUnavailable("locked".to_string()).to_string(),
+            "the OS credential store is unavailable: locked"
+        );
+    }
+}

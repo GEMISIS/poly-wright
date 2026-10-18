@@ -290,3 +290,6 @@ impl CredentialProvider for FakeCredentials {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;
