@@ -27,9 +27,9 @@ use crate::frame_stats::FrameStats;
 use crate::launch::{BudgetStep, FrameBudget};
 use crate::menu::{MenuAction, NativeMenu};
 use crate::prefs::Prefs;
-use crate::screens::project::ProjectScreen;
+use crate::screens::project::{ProjectMode, ProjectScreen};
 use crate::screens::settings::SettingsSection;
-use crate::screens::start::{self, StartScreen};
+use crate::screens::start::{self, Created, StartScreen};
 use crate::screens::{Screen, ShellCtx, ShellRequest};
 use crate::theme;
 use crate::views::Page;
@@ -155,6 +155,24 @@ impl PolyWrightApp {
         self.screen = Screen::Project(Box::new(screen));
     }
 
+    /// Open `project`, which the start page's New project page may have
+    /// just `created`: under the name the user gave it, with their brief
+    /// waiting to start the interview.
+    fn open_created(&mut self, mut project: Project, new: bool, created: Option<Created>) {
+        let brief = created.and_then(|created| {
+            if !created.name.is_empty() {
+                project.name = created.name;
+            }
+            created.brief
+        });
+        self.open_project(project, new);
+        if let Screen::Project(screen) = &mut self.screen
+            && let ProjectMode::Creating(flow) = &mut screen.mode
+        {
+            flow.brief = brief;
+        }
+    }
+
     /// Close the project, which stops its service, and show the start page.
     pub fn close_project(&mut self) {
         self.screen = Screen::Start(StartScreen::new(false));
@@ -175,7 +193,7 @@ impl PolyWrightApp {
     /// or `PolyWright` on the start page.
     pub fn title(&self) -> String {
         match &self.screen {
-            Screen::Start(_) => crate::APP_NAME.to_string(),
+            Screen::Start(start) => start.title(),
             Screen::Project(project) => project.title(),
         }
     }
@@ -237,6 +255,8 @@ impl PolyWrightApp {
                 project.ui_state.page = Page::Decisions;
             }
             (MenuAction::Settings, _) => self.open_settings(None),
+            (MenuAction::NewProject, Screen::Start(start)) => start.new_project(),
+            (MenuAction::OpenFolder, Screen::Start(start)) => start.pick_folder(),
             (other, _) => tracing::debug!(?other, "a menu command with nothing to do here"),
         }
     }
@@ -246,8 +266,12 @@ impl PolyWrightApp {
     fn launcher_events(&mut self) {
         for event in self.services.launcher.drain() {
             match (event, &mut self.screen) {
-                (LauncherEvent::ProjectOpened { project, new }, _) => {
-                    self.open_project(project, new);
+                (LauncherEvent::ProjectOpened { project, new }, screen) => {
+                    let created = match screen {
+                        Screen::Start(start) if new => start.take_created(),
+                        _ => None,
+                    };
+                    self.open_created(project, new, created);
                 }
                 (event, Screen::Start(start)) => start.apply(event),
                 (event, Screen::Project(_)) => {

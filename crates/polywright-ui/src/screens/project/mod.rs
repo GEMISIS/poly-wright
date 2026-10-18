@@ -195,7 +195,6 @@ impl ProjectScreen {
 
     /// Draw the window.
     pub(crate) fn show(&mut self, ui: &mut Ui, shell: &mut ShellCtx<'_>) {
-        let mode = self.mode.clone();
         let mut ctx = Ctx {
             project: &self.project,
             model: &mut self.model,
@@ -206,7 +205,7 @@ impl ProjectScreen {
             now: shell.now,
             wall: shell.wall,
         };
-        let outcome = match &mode {
+        let outcome = match &mut self.mode {
             ProjectMode::Creating(flow) | ProjectMode::SettingUp(flow) => {
                 creator::show(ui, flow, &mut ctx)
             }

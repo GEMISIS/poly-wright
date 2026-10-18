@@ -601,7 +601,10 @@ fn a_folder_with_files_in_it_is_refused_and_left_alone() {
     let rig = Rig::new();
     let events = create(&rig, parent.path(), "Northstar");
     let (about, message) = refusal(&events);
-    assert_eq!(about, &LauncherSubject::Create);
+    assert_eq!(
+        about,
+        &LauncherSubject::NotEmpty(parent.path().join("Northstar"))
+    );
     assert_eq!(
         message,
         "“Northstar” already exists and isn't empty. Choose another name, or open that folder instead."
@@ -618,7 +621,8 @@ fn a_file_with_that_name_is_refused() {
     let parent = TempProject::new().with_file("Northstar", "a file");
     let rig = Rig::new();
     let events = create(&rig, parent.path(), "Northstar");
-    let (_, message) = refusal(&events);
+    let (about, message) = refusal(&events);
+    assert_eq!(about, &LauncherSubject::Create);
     assert_eq!(
         message,
         "“Northstar” already exists and isn't a folder. Choose another name."
