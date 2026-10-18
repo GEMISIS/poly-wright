@@ -6,6 +6,7 @@
 //! wakes the UI through a [`Repaint`] callback after every event so results
 //! appear on the next frame instead of waiting for the next input.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -120,8 +121,11 @@ pub fn channel(repaint: Repaint) -> (WorkerLink, WorkerEndpoint) {
 /// is dropped.
 pub fn run_worker(project: &Project, endpoint: &WorkerEndpoint) {
     let mut ids = ActivityIds::default();
-    while let Some(command) = endpoint.recv() {
-        handle(project, endpoint, &mut ids, command);
+    // Commands that arrived while a long activity was checking for its own
+    // cancellation, kept in arrival order.
+    let mut pending = VecDeque::new();
+    while let Some(command) = pending.pop_front().or_else(|| endpoint.recv()) {
+        handle(project, endpoint, &mut ids, &mut pending, command);
     }
     tracing::debug!(project = %project.name, "worker stopped: the UI closed its link");
 }
@@ -139,7 +143,16 @@ pub fn spawn_worker(project: Project, repaint: Repaint) -> WorkerLink {
     link
 }
 
-fn handle(project: &Project, endpoint: &WorkerEndpoint, ids: &mut ActivityIds, command: Command) {
+/// What the UI is told when the user cancels a scan.
+pub const SCAN_CANCELLED: &str = "Scan cancelled";
+
+fn handle(
+    project: &Project,
+    endpoint: &WorkerEndpoint,
+    ids: &mut ActivityIds,
+    pending: &mut VecDeque<Command>,
+    command: Command,
+) {
     match command {
         Command::LoadSummary => {
             let id = ids.allocate();
@@ -147,14 +160,16 @@ fn handle(project: &Project, endpoint: &WorkerEndpoint, ids: &mut ActivityIds, c
                 id,
                 label: format!("Scanning {}", project.name),
                 kind: ActivityKind::Background,
-                cancellable: false,
+                cancellable: true,
             });
-            let result = project.summary().map_err(|e| e.to_string());
-            let outcome = match &result {
-                Ok(_) => ActivityOutcome::Succeeded,
-                Err(message) => ActivityOutcome::Failed {
-                    message: message.clone(),
-                },
+            let mut cancelled = || cancel_requested(endpoint, id, pending);
+            let (result, outcome) = match project.summary_unless(&mut cancelled) {
+                Ok(Some(summary)) => (Ok(summary), ActivityOutcome::Succeeded),
+                Ok(None) => (Err(SCAN_CANCELLED.to_string()), ActivityOutcome::Cancelled),
+                Err(e) => {
+                    let message = e.to_string();
+                    (Err(message.clone()), ActivityOutcome::Failed { message })
+                }
             };
             endpoint.emit(Event::SummaryLoaded(result));
             endpoint.emit(Event::ActivityFinished { id, outcome });
@@ -163,6 +178,24 @@ fn handle(project: &Project, endpoint: &WorkerEndpoint, ids: &mut ActivityIds, c
             tracing::debug!(id = id.0, "cancel ignored: nothing cancellable is running");
         }
     }
+}
+
+/// Take every command that arrived while `running` works: report whether one
+/// cancels it, and keep the rest, in order, to handle once it finishes.
+fn cancel_requested(
+    endpoint: &WorkerEndpoint,
+    running: ActivityId,
+    pending: &mut VecDeque<Command>,
+) -> bool {
+    let mut cancel = false;
+    while let Some(command) = endpoint.try_recv() {
+        if command == Command::Cancel(running) {
+            cancel = true;
+        } else {
+            pending.push_back(command);
+        }
+    }
+    cancel
 }
 
 #[cfg(test)]
@@ -207,7 +240,7 @@ mod tests {
                 id: ActivityId(1),
                 label: "Scanning demo".to_string(),
                 kind: ActivityKind::Background,
-                cancellable: false,
+                cancellable: true,
             }
         );
         assert_eq!(got[1], Event::SummaryLoaded(Ok(project.summary().unwrap())));
@@ -230,7 +263,14 @@ mod tests {
         };
         let (link, endpoint) = channel(noop());
         let mut ids = ActivityIds::default();
-        handle(&project, &endpoint, &mut ids, Command::LoadSummary);
+        let mut pending = VecDeque::new();
+        handle(
+            &project,
+            &endpoint,
+            &mut ids,
+            &mut pending,
+            Command::LoadSummary,
+        );
 
         let got = link.drain();
         let message = project.summary().unwrap_err().to_string();
@@ -267,6 +307,54 @@ mod tests {
     fn drain_returns_nothing_when_idle() {
         let (link, _endpoint) = channel(noop());
         assert!(link.drain().is_empty());
+    }
+
+    #[test]
+    fn a_cancel_for_the_running_scan_stops_it() {
+        let temp = TempProject::named("big").with_file("a", "");
+        let project = Project::open(temp.path()).unwrap();
+        let (link, endpoint) = channel(noop());
+        let WorkerLink { commands, events } = link;
+
+        commands.send(Command::LoadSummary).unwrap();
+        commands.send(Command::Cancel(ActivityId(1))).unwrap();
+        drop(commands);
+        run_worker(&project, &endpoint);
+
+        let got: Vec<Event> = events.try_iter().collect();
+        assert_eq!(
+            got[1..],
+            [
+                Event::SummaryLoaded(Err(SCAN_CANCELLED.to_string())),
+                Event::ActivityFinished {
+                    id: ActivityId(1),
+                    outcome: ActivityOutcome::Cancelled,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn commands_that_arrive_mid_scan_run_afterwards_in_order() {
+        let temp = TempProject::named("queued").with_file("a", "");
+        let project = Project::open(temp.path()).unwrap();
+        let (link, endpoint) = channel(noop());
+        let WorkerLink { commands, events } = link;
+
+        commands.send(Command::LoadSummary).unwrap();
+        commands.send(Command::LoadSummary).unwrap();
+        drop(commands);
+        run_worker(&project, &endpoint);
+
+        let got: Vec<Event> = events.try_iter().collect();
+        assert_eq!(got.len(), 6, "{got:?}");
+        assert_eq!(
+            got[5],
+            Event::ActivityFinished {
+                id: ActivityId(2),
+                outcome: ActivityOutcome::Succeeded,
+            }
+        );
     }
 
     #[test]

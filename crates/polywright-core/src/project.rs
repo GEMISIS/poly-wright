@@ -4,7 +4,6 @@
 //! module writes: PolyWright never creates `.polywright/` just because a folder
 //! was opened.
 
-use std::cmp::Ordering;
 use std::fs::DirEntry;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -17,6 +16,11 @@ pub const MARKER_DIR: &str = ".polywright";
 /// The most top-level entries a summary lists. A folder with more is reported
 /// as truncated rather than making the shell lay out an unbounded list.
 pub const MAX_ENTRIES: usize = 1000;
+
+/// How many entries a scan reads between checks for cancellation. Reading an
+/// entry's type can mean a round trip on a network share, so a large folder
+/// must stay stoppable mid-scan.
+pub const CANCEL_CHECK_EVERY: usize = 256;
 
 /// A project folder, resolved to its canonical location.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,14 +54,27 @@ impl Project {
     /// Read the project's summary: its top-level entries, and whether
     /// PolyWright has stored state for it yet.
     pub fn summary(&self) -> Result<ProjectSummary, ProjectError> {
-        let (entries, truncated) = read_entries(&self.root, MAX_ENTRIES)?;
-        Ok(ProjectSummary {
+        let summary = self.summary_unless(&mut never)?;
+        Ok(summary.expect("a scan that is never cancelled always finishes"))
+    }
+
+    /// Read the project's summary, asking `cancelled` before the first entry
+    /// and every [`CANCEL_CHECK_EVERY`] entries after it. Returns `Ok(None)` as
+    /// soon as `cancelled` answers `true`.
+    pub fn summary_unless(
+        &self,
+        cancelled: &mut dyn FnMut() -> bool,
+    ) -> Result<Option<ProjectSummary>, ProjectError> {
+        let Some((entries, truncated)) = read_entries(&self.root, MAX_ENTRIES, cancelled)? else {
+            return Ok(None);
+        };
+        Ok(Some(ProjectSummary {
             name: self.name.clone(),
             root: self.root.clone(),
             polywright_dir: self.has_marker(),
             entries,
             truncated,
-        })
+        }))
     }
 }
 
@@ -155,13 +172,30 @@ fn display_name(root: &Path) -> String {
     }
 }
 
-fn read_entries(root: &Path, cap: usize) -> Result<(Vec<Entry>, bool), ProjectError> {
+fn never() -> bool {
+    false
+}
+
+type Scanned = (Vec<Entry>, bool);
+
+fn read_entries(
+    root: &Path,
+    cap: usize,
+    cancelled: &mut dyn FnMut() -> bool,
+) -> Result<Option<Scanned>, ProjectError> {
     let dir = std::fs::read_dir(root).map_err(|source| ProjectError::from_io(root, source))?;
-    let mut entries: Vec<Entry> = dir.filter_map(Result::ok).map(entry_of).collect();
-    entries.sort_by(compare_entries);
+    let mut entries = Vec::new();
+    for (index, entry) in dir.filter_map(Result::ok).enumerate() {
+        if index % CANCEL_CHECK_EVERY == 0 && cancelled() {
+            return Ok(None);
+        }
+        entries.push(entry_of(entry));
+    }
+    // Each key is built once per entry rather than once per comparison.
+    entries.sort_by_cached_key(sort_key);
     let truncated = entries.len() > cap;
     entries.truncate(cap);
-    Ok((entries, truncated))
+    Ok(Some((entries, truncated)))
 }
 
 fn entry_of(entry: DirEntry) -> Entry {
@@ -174,11 +208,9 @@ fn entry_of(entry: DirEntry) -> Entry {
     }
 }
 
-fn compare_entries(a: &Entry, b: &Entry) -> Ordering {
-    let rank = |e: &Entry| u8::from(e.kind != EntryKind::Dir);
-    rank(a)
-        .cmp(&rank(b))
-        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+/// Directories first, then everything else, each group case-insensitively by name.
+fn sort_key(entry: &Entry) -> (bool, String) {
+    (entry.kind != EntryKind::Dir, entry.name.to_lowercase())
 }
 
 #[cfg(test)]
@@ -266,9 +298,35 @@ mod tests {
     #[test]
     fn entries_past_the_cap_are_cut_and_flagged() {
         let temp = TempProject::new().with_file("a", "").with_file("b", "");
-        let (entries, truncated) = read_entries(temp.path(), 1).unwrap();
+        let (entries, truncated) = read_entries(temp.path(), 1, &mut never).unwrap().unwrap();
         assert_eq!(entries.len(), 1);
         assert!(truncated);
+    }
+
+    #[test]
+    fn a_scan_asks_about_cancelling_before_the_first_entry_and_then_periodically() {
+        let mut temp = TempProject::new();
+        for i in 0..=CANCEL_CHECK_EVERY {
+            temp = temp.with_file(&format!("f{i}"), "");
+        }
+        let mut asked = 0;
+        let summary = Project::open(temp.path())
+            .unwrap()
+            .summary_unless(&mut || {
+                asked += 1;
+                false
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(summary.entries.len(), CANCEL_CHECK_EVERY + 1);
+        assert_eq!(asked, 2);
+    }
+
+    #[test]
+    fn a_cancelled_scan_stops_without_a_summary() {
+        let temp = TempProject::new().with_file("a", "");
+        let project = Project::open(temp.path()).unwrap();
+        assert_eq!(project.summary_unless(&mut || true).unwrap(), None);
     }
 
     #[test]
