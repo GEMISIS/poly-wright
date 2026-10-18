@@ -5,11 +5,25 @@ use std::time::Instant;
 use eframe::egui;
 use polywright_core::Project;
 
-/// The application name: the window's app name and eframe's storage key.
+/// The application name: the name the binary passes to `eframe::run_native`,
+/// and the start of the window title.
+///
+/// It is not where settings are stored. eframe names its storage directory
+/// after the viewport's app id whenever one is set, falling back to this name
+/// only when none is, and [`native_options`] always sets [`APP_ID`]. Renaming
+/// the app keeps its settings.
 pub const APP_NAME: &str = "PolyWright";
 
-/// The application id, used as the Wayland app id and the keychain service for
-/// a PolyWright-only key.
+/// The application id: the Wayland app id, the keychain service for a
+/// PolyWright-only key, and the name of the directory eframe stores settings
+/// and window geometry in, since [`native_options`] sets it as the viewport's
+/// app id. On macOS that is
+/// `~/Library/Application Support/dev.polywright.app/app.ron`; on Linux,
+/// `~/.local/share/dev.polywright.app/`; on Windows,
+/// `%APPDATA%\dev.polywright.app\data\`.
+///
+/// Changing it orphans every saved setting: the next launch looks in a new,
+/// empty directory and starts from the defaults.
 pub const APP_ID: &str = "dev.polywright.app";
 
 /// The window's size on first launch, in points. Later launches restore the

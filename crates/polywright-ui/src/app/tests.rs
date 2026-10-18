@@ -5,9 +5,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::App as _;
-use egui::{Role, ViewportId};
+use egui::os::OperatingSystem;
+use egui::{Key, Modifiers, Role, ViewportId};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use polywright_core::{
     ActivityId, ActivityKind, ActivityOutcome, Entry, EntryKind, Event, Project, ProjectSummary,
     WorkerEndpoint, channel,
@@ -15,9 +16,11 @@ use polywright_core::{
 use polywright_testkit::{FakeStorage, Recorder, tracing_guard};
 
 use super::*;
+use crate::activity::LINGER_SECS;
 use crate::model::WORKER_STOPPED;
 use crate::settings::DEFAULT_VOLUME;
 use crate::views::top_bar::{PATH_CHARS, truncate_start};
+use crate::widgets::tests::pulse_around;
 
 const ROOT: &str = "/Users/someone/Documents/projects/ai/personal/poly-wright/samples/todo-web";
 const SCAN: ActivityId = ActivityId(1);
@@ -80,6 +83,9 @@ struct Setup {
     /// inspection ui uses emoji the bundled fonts lack. The real app falls
     /// back to the system's fonts.
     tofu: bool,
+    /// The platform egui is told it runs on, which decides how shortcuts are
+    /// spelled.
+    os: OperatingSystem,
 }
 
 impl Default for Setup {
@@ -91,6 +97,7 @@ impl Default for Setup {
             max_steps: 4,
             worker_alive: true,
             tofu: false,
+            os: OperatingSystem::Nix,
         }
     }
 }
@@ -113,6 +120,7 @@ impl Setup {
             .with_size(egui::vec2(1280.0, 800.0))
             .with_theme(self.theme)
             .with_max_steps(self.max_steps)
+            .with_os(self.os)
             .build_eframe(move |cc| {
                 let storage = storage.as_ref().map(|s| s as &dyn eframe::Storage);
                 PolyWrightApp::new(&cc.egui_ctx, storage, config, link, sink)
@@ -250,13 +258,37 @@ fn the_scan_shows_in_activity_then_the_entries_fill_in_quietly() {
     rig.emit(Event::SummaryLoaded(Ok(summary(sample_entries(), false))));
     rig.finish(SCAN.0, ActivityOutcome::Succeeded);
     rig.harness.run();
-    assert_eq!(rig.value_of("Activity"), "Idle");
+    assert_eq!(rig.value_of("Activity"), "Done: Scanning todo-web");
     assert!(rig.has_label("assets/"));
     assert!(rig.has_label("index.html"));
     assert!(rig.has_label("latest (other)"));
     assert!(rig.has_label("3 entries"));
     assert!(!rig.has_label("Reading the project folder..."));
     assert!(rig.has_label("Not created yet. Opening a folder never creates it."));
+    assert!(rig.cues.is_empty(), "a background scan finishing is quiet");
+}
+
+#[test]
+fn a_scan_that_starts_and_ends_within_a_frame_still_shows_in_activity() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new();
+    assert_eq!(rig.commands(), [Command::LoadSummary]);
+    // The real worker reports the start, the result and the finish within
+    // microseconds, so the shell sees all three in one frame.
+    rig.load(Ok(summary(sample_entries(), false)));
+    let finished_at = rig.harness.ctx.input(|input| input.time);
+    assert_eq!(rig.value_of("Activity"), "Done: Scanning todo-web");
+    assert!(
+        rig.repaint_delay() > Duration::ZERO,
+        "no spinning while it lingers"
+    );
+
+    while rig.harness.ctx.input(|input| input.time) - finished_at < LINGER_SECS - 1.0 {
+        rig.harness.step();
+    }
+    assert_eq!(rig.value_of("Activity"), "Done: Scanning todo-web");
+    rig.harness.run_steps(6);
+    assert_eq!(rig.value_of("Activity"), "Idle");
     assert!(rig.cues.is_empty(), "a background scan finishing is quiet");
 }
 
@@ -293,6 +325,7 @@ fn the_activity_popover_lists_work_and_finished_work_lingers() {
     rig.harness.run_steps(20);
     assert!(!rig.has_label("Scanning todo-web"));
     assert!(rig.has_label("Nothing is running."));
+    assert_eq!(rig.value_of("Activity"), "Idle");
 }
 
 #[test]
@@ -325,6 +358,7 @@ fn cancelling_shows_at_once_and_sends_cancel() {
     rig.finish(7, ActivityOutcome::Cancelled);
     rig.harness.run();
     assert!(rig.has_label("Cancelled"));
+    assert_eq!(rig.value_of("Activity"), "Cancelled: Coder: add a button");
     assert!(rig.cues.is_empty(), "a cancel the user asked for is quiet");
 }
 
@@ -348,6 +382,7 @@ fn failures_sound_an_error_and_finished_agents_chime() {
         rig.cues.take(),
         [(Cue::Done, DEFAULT_VOLUME), (Cue::Error, DEFAULT_VOLUME)]
     );
+    assert_eq!(rig.value_of("Activity"), "Failed: Indexing");
     rig.click("Activity");
     rig.harness.run();
     assert!(rig.has_label("Failed: disk full"));
@@ -361,6 +396,7 @@ fn a_failed_scan_explains_itself_and_can_be_retried() {
     rig.load(Err("permission denied".to_string()));
     assert!(rig.has_label("Could not read the project: permission denied"));
     assert!(rig.has_label("Unknown"));
+    assert_eq!(rig.value_of("Activity"), "Failed: Scanning todo-web");
     assert_eq!(rig.cues.take(), [(Cue::Error, DEFAULT_VOLUME)]);
 
     rig.click("Retry");
@@ -463,6 +499,37 @@ fn the_volume_popover_sets_the_level_cues_play_at() {
 }
 
 #[test]
+fn the_keyboard_sets_the_volume_and_each_step_is_heard() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new().loaded();
+    rig.click("Volume");
+    rig.harness.run();
+    assert_eq!(rig.cues.take(), [(Cue::Click, DEFAULT_VOLUME)]);
+    rig.harness
+        .get_by_role_and_label(Role::Slider, "Cue volume")
+        .focus();
+    rig.harness.run();
+    assert!(rig.cues.is_empty(), "focus is quiet");
+
+    rig.harness.key_press(Key::ArrowRight);
+    rig.harness.run();
+    let louder = rig.app().settings.volume;
+    assert!(louder > DEFAULT_VOLUME, "{louder}");
+    rig.harness.key_press(Key::ArrowLeft);
+    rig.harness.key_press(Key::ArrowLeft);
+    rig.harness.run();
+    let quieter = rig.app().settings.volume;
+    assert!(quieter < DEFAULT_VOLUME, "{quieter}");
+    let heard: Vec<Cue> = rig.cues.take().into_iter().map(|(cue, _)| cue).collect();
+    assert_eq!(heard, [Cue::Click; 3]);
+    assert_eq!(rig.value_of("Volume"), volume_label(quieter));
+}
+
+fn volume_label(volume: f32) -> String {
+    crate::views::top_bar::volume_text(volume)
+}
+
+#[test]
 fn the_volume_hint_explains_a_muted_slider() {
     let _trace = tracing_guard();
     let mut rig = Rig::new().loaded();
@@ -475,31 +542,141 @@ fn the_volume_hint_explains_a_muted_slider() {
     assert!(rig.has_label("Sound is off. Turn on Sound to hear cues."));
 }
 
+impl Rig {
+    /// Whether the top bar's Debug switch shows on.
+    fn debug_switch_on(&self) -> bool {
+        self.harness
+            .get_by_role_and_label(Role::Switch, "Debug")
+            .accesskit_node()
+            .toggled()
+            == Some(egui::accesskit::Toggled::True)
+    }
+}
+
 #[test]
-fn f12_and_the_debug_switch_open_and_close_the_debug_window() {
+fn f12_flips_the_debug_switch_exactly_like_a_click() {
     let _trace = tracing_guard();
     let mut rig = Rig::new().loaded();
     assert!(!rig.has_label("Debug tools"));
-    rig.harness.key_press(egui::Key::F12);
+    let switch = rig
+        .harness
+        .get_by_role_and_label(Role::Switch, "Debug")
+        .rect();
+
+    // The frame F12 goes down, the switch flips, sounds and pulses.
+    rig.harness.key_down(Key::F12);
+    rig.harness.step();
+    assert!(rig.app().debug.open);
+    assert_eq!(rig.cues.take(), [(Cue::ToggleOn, DEFAULT_VOLUME)]);
+    assert!(
+        pulse_around(rig.harness.output(), switch).is_some(),
+        "the Debug switch pulses"
+    );
+    rig.harness.key_up(Key::F12);
     rig.harness.run();
+    assert!(rig.debug_switch_on());
     assert!(rig.has_label("Debug tools"));
     assert!(rig.has_label("First frame: -"));
     assert!(
         rig.has_label("No frame times yet. The renderer reports them from the second frame on.")
     );
-    rig.harness.key_press(egui::Key::F12);
+
+    rig.harness.key_press(Key::F12);
     rig.harness.run();
     assert!(!rig.has_label("Debug tools"));
+    assert!(!rig.debug_switch_on());
+    assert_eq!(rig.cues.take(), [(Cue::ToggleOff, DEFAULT_VOLUME)]);
+}
 
+#[test]
+fn cmd_or_ctrl_shift_d_flips_the_debug_switch_too() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new().loaded();
+    // Cmd+Shift+D, as a Mac reports it.
+    let mac = Modifiers::MAC_CMD | Modifiers::COMMAND | Modifiers::SHIFT;
+    rig.harness.key_press_modifiers(mac, Key::D);
+    rig.harness.run();
+    assert!(rig.has_label("Debug tools"));
+    assert!(rig.debug_switch_on());
+    // Ctrl+Shift+D, as Windows and Linux report it.
+    let others = Modifiers::CTRL | Modifiers::COMMAND | Modifiers::SHIFT;
+    rig.harness.key_press_modifiers(others, Key::D);
+    rig.harness.run();
+    assert!(!rig.has_label("Debug tools"));
+    assert_eq!(
+        rig.cues.take(),
+        [
+            (Cue::ToggleOn, DEFAULT_VOLUME),
+            (Cue::ToggleOff, DEFAULT_VOLUME)
+        ]
+    );
+
+    // D alone, or without Shift, is not the shortcut.
+    rig.harness.key_press(Key::D);
+    rig.harness.key_press_modifiers(Modifiers::COMMAND, Key::D);
+    rig.harness.run();
+    assert!(!rig.app().debug.open);
+    assert!(rig.cues.is_empty());
+}
+
+#[test]
+fn the_debug_switch_names_its_shortcuts_on_hover() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new().loaded();
+    rig.harness
+        .get_by_role_and_label(Role::Switch, "Debug")
+        .hover();
+    rig.harness.run_steps(4);
+    assert!(rig.has_label("Shortcut: F12 or Ctrl+Shift+D"));
+
+    let mut mac = Setup {
+        os: OperatingSystem::Mac,
+        ..Setup::default()
+    }
+    .build()
+    .loaded();
+    mac.harness
+        .get_by_role_and_label(Role::Switch, "Debug")
+        .hover();
+    mac.harness.run_steps(4);
+    assert!(mac.has_label("Shortcut: F12 or Shift+Cmd+D"));
+}
+
+#[test]
+fn closing_the_debug_window_sounds_like_turning_the_switch_off() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new().loaded();
     rig.harness
         .get_by_role_and_label(Role::Switch, "Debug")
         .click();
     rig.harness.run();
     assert!(rig.app().debug.open);
     assert!(rig.has_label("Debug tools"));
+    assert_eq!(rig.cues.take(), [(Cue::ToggleOn, DEFAULT_VOLUME)]);
+
+    // The title bar's close button.
     rig.click("Close window");
     rig.harness.run();
     assert!(!rig.app().debug.open);
+    assert!(!rig.has_label("Debug tools"));
+    assert!(!rig.debug_switch_on());
+    assert_eq!(rig.cues.take(), [(Cue::ToggleOff, DEFAULT_VOLUME)]);
+
+    // Turning it off with the switch sounds once, not twice.
+    for _ in 0..2 {
+        rig.harness
+            .get_by_role_and_label(Role::Switch, "Debug")
+            .click();
+        rig.harness.run();
+    }
+    assert!(!rig.app().debug.open);
+    assert_eq!(
+        rig.cues.take(),
+        [
+            (Cue::ToggleOn, DEFAULT_VOLUME),
+            (Cue::ToggleOff, DEFAULT_VOLUME)
+        ]
+    );
 }
 
 #[test]
@@ -528,10 +705,9 @@ fn the_debug_window_reports_measured_frames() {
     assert!(rig.has_label(debug::OS));
 }
 
-#[test]
-fn debug_on_hover_and_the_egui_inspection_section() {
-    let _trace = tracing_guard();
-    let mut rig = Setup {
+/// The shell with the debug window open from the first frame.
+fn debug_rig() -> Rig {
+    Setup {
         config: LaunchConfig {
             debug_ui: true,
             ..config()
@@ -540,7 +716,14 @@ fn debug_on_hover_and_the_egui_inspection_section() {
         ..Setup::default()
     }
     .build()
-    .loaded();
+    .loaded()
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn debug_on_hover_switches_egui_s_outlines() {
+    let _trace = tracing_guard();
+    let mut rig = debug_rig();
     let ctx = rig.harness.ctx.clone();
     rig.harness
         .get_by_role_and_label(Role::Switch, "Debug on hover")
@@ -552,10 +735,41 @@ fn debug_on_hover_and_the_egui_inspection_section() {
         .click();
     rig.harness.run();
     assert!(!ctx.debug_on_hover());
+    assert_eq!(
+        rig.cues.take(),
+        [
+            (Cue::ToggleOn, DEFAULT_VOLUME),
+            (Cue::ToggleOff, DEFAULT_VOLUME)
+        ]
+    );
+}
 
+#[cfg(not(debug_assertions))]
+#[test]
+fn a_release_build_says_debug_on_hover_needs_a_debug_build() {
+    let _trace = tracing_guard();
+    let rig = debug_rig();
+    assert!(rig.has_label(debug::DEBUG_ON_HOVER_RELEASE));
+    assert!(
+        !rig.has_label("Debug on hover"),
+        "no switch that does nothing"
+    );
+}
+
+#[test]
+fn the_egui_inspection_section_opens_and_closes_with_toggle_cues() {
+    let _trace = tracing_guard();
+    let mut rig = debug_rig();
+    assert!(!rig.has_label("Total ui frames:"));
     rig.click("egui inspection");
     rig.harness.run();
     assert!(rig.has_label("Total ui frames:"));
+    assert_eq!(rig.cues.take(), [(Cue::ToggleOn, DEFAULT_VOLUME)]);
+
+    rig.click("egui inspection");
+    rig.harness.run();
+    assert!(!rig.has_label("Total ui frames:"));
+    assert_eq!(rig.cues.take(), [(Cue::ToggleOff, DEFAULT_VOLUME)]);
 }
 
 #[test]
@@ -648,6 +862,57 @@ fn settings_load_from_storage_and_save_back() {
 }
 
 #[test]
+fn settings_are_saved_every_two_seconds_not_every_thirty() {
+    let _trace = tracing_guard();
+    let rig = Rig::new();
+    assert_eq!(rig.app().auto_save_interval(), Duration::from_secs(2));
+    assert_eq!(AUTO_SAVE_INTERVAL, Duration::from_secs(2));
+}
+
+#[test]
+fn a_changed_setting_asks_for_a_frame_to_save_it_in() {
+    let _trace = tracing_guard();
+    let mut rig = Setup {
+        storage: Some(FakeStorage::default()),
+        ..Setup::default()
+    }
+    .build();
+    // No scan, so nothing lingers and asks for frames of its own.
+    rig.load_quietly();
+    rig.harness.run();
+    assert!(rig.repaint_delay() > AUTO_SAVE_INTERVAL, "nothing to save");
+
+    rig.harness
+        .get_by_role_and_label(Role::Switch, "Sound")
+        .click();
+    rig.harness.run();
+    // Idle, but eframe saves only from a frame, so one is due when the save
+    // interval is up.
+    assert_eq!(rig.repaint_delay(), AUTO_SAVE_INTERVAL);
+
+    let mut storage = FakeStorage::default();
+    rig.harness.state_mut().save(&mut storage);
+    rig.harness.step();
+    assert!(
+        rig.repaint_delay() > AUTO_SAVE_INTERVAL,
+        "saved: nothing due"
+    );
+}
+
+#[test]
+fn without_storage_nothing_waits_to_be_saved() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new();
+    rig.load_quietly();
+    rig.harness.run();
+    rig.harness
+        .get_by_role_and_label(Role::Switch, "Sound")
+        .click();
+    rig.harness.run();
+    assert!(rig.repaint_delay() > AUTO_SAVE_INTERVAL);
+}
+
+#[test]
 fn a_stopped_worker_is_reported_instead_of_waiting_forever() {
     let _trace = tracing_guard();
     let mut rig = Setup {
@@ -694,5 +959,17 @@ fn the_shell_works_in_the_light_theme() {
         2,
         "the scan's state and the cue button"
     );
-    assert!(!rig.app().debug.debug_on_hover);
+    assert_eq!(rig.value_of("Activity"), "Done: Scanning todo-web");
+}
+
+#[test]
+fn a_failed_scan_lingers_in_the_indicator_in_the_light_theme_too() {
+    let _trace = tracing_guard();
+    let mut rig = Setup {
+        theme: egui::Theme::Light,
+        ..Setup::default()
+    }
+    .build();
+    rig.load(Err("permission denied".to_string()));
+    assert_eq!(rig.value_of("Activity"), "Failed: Scanning todo-web");
 }

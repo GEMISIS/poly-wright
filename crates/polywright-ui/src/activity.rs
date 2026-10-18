@@ -67,17 +67,10 @@ impl Tracked {
             None if self.cancel_requested => "Cancelling".to_string(),
             None => "Running".to_string(),
             Some(Finished {
-                outcome: ActivityOutcome::Succeeded,
-                ..
-            }) => "Done".to_string(),
-            Some(Finished {
                 outcome: ActivityOutcome::Failed { message },
                 ..
             }) => format!("Failed: {message}"),
-            Some(Finished {
-                outcome: ActivityOutcome::Cancelled,
-                ..
-            }) => "Cancelled".to_string(),
+            Some(finished) => outcome_word(&finished.outcome).to_string(),
         }
     }
 
@@ -103,6 +96,15 @@ pub(crate) fn outcome_cue(kind: ActivityKind, outcome: &ActivityOutcome) -> Opti
         (ActivityOutcome::Succeeded, ActivityKind::Agent) => Some(Cue::Done),
         (ActivityOutcome::Succeeded, ActivityKind::Background)
         | (ActivityOutcome::Cancelled, _) => None,
+    }
+}
+
+/// How an activity ended, in one word: `Done`, `Failed` or `Cancelled`.
+pub(crate) fn outcome_word(outcome: &ActivityOutcome) -> &'static str {
+    match outcome {
+        ActivityOutcome::Succeeded => "Done",
+        ActivityOutcome::Failed { .. } => "Failed",
+        ActivityOutcome::Cancelled => "Cancelled",
     }
 }
 
@@ -142,6 +144,16 @@ impl Activities {
             .iter()
             .filter(|item| item.finished.is_none())
             .count()
+    }
+
+    /// The activity that finished last, with how it ended, while it is still
+    /// listed. Of activities that finished at the same moment, the one that
+    /// started last.
+    pub(crate) fn latest_finished(&self) -> Option<(&Tracked, &Finished)> {
+        self.items
+            .iter()
+            .filter_map(|item| item.finished.as_ref().map(|finished| (item, finished)))
+            .max_by(|(_, a), (_, b)| a.at.total_cmp(&b.at))
     }
 
     /// Record that an activity started at `now`. A repeated id replaces the

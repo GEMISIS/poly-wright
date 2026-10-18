@@ -1,7 +1,10 @@
 //! The top bar: what is open, what is running, and the sound and debug
 //! switches.
 
-use eframe::egui::{self, Align, Color32, Layout, PopupCloseBehavior, RichText, Ui};
+use eframe::egui::{
+    self, Align, Color32, Key, KeyboardShortcut, Layout, Modifiers, PopupCloseBehavior, RichText,
+    Ui,
+};
 use polywright_core::{Command, Project};
 
 use crate::APP_NAME;
@@ -13,6 +16,18 @@ use crate::widgets::{self, Feedback};
 /// The most characters of the project path the bar shows; the full path is
 /// in the tooltip.
 pub(crate) const PATH_CHARS: usize = 48;
+
+/// The most characters of an activity's label the indicator shows; the full
+/// label is in its popover.
+pub(crate) const ACTIVITY_CHARS: usize = 32;
+
+/// The keys that flip the Debug switch, from anywhere in the window: F12, and
+/// Cmd+Shift+D on macOS or Ctrl+Shift+D elsewhere, since F12 is a media key
+/// on a Mac keyboard.
+pub(crate) const DEBUG_SHORTCUTS: [KeyboardShortcut; 2] = [
+    KeyboardShortcut::new(Modifiers::NONE, Key::F12),
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::D),
+];
 
 /// Everything the top bar reads and changes.
 pub(crate) struct TopBar<'a> {
@@ -60,7 +75,7 @@ fn contents(ui: &mut Ui, bar: TopBar<'_>) {
     ui.label(RichText::new(truncate_start(&full_path, PATH_CHARS)).weak())
         .on_hover_text(full_path);
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        widgets::toggle(ui, feedback, debug_open, "Debug");
+        widgets::shortcut_toggle(ui, feedback, debug_open, "Debug", &DEBUG_SHORTCUTS);
         ui.separator();
         sound(ui, settings, feedback);
         ui.separator();
@@ -80,11 +95,21 @@ pub(crate) fn truncate_start(text: &str, max_chars: usize) -> String {
     format!("...{tail}")
 }
 
+/// `text` cut to at most `max_chars` characters by dropping its end, which
+/// for a label keeps the words it starts with.
+pub(crate) fn truncate_end(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let head: String = text.chars().take(max_chars.saturating_sub(3)).collect();
+    format!("{head}...")
+}
+
 /// The Sound switch and the volume popover. In a right-to-left layout, so
 /// the volume button lands to the right of the switch.
 fn sound(ui: &mut Ui, settings: &mut Settings, feedback: &mut Feedback) {
     let level = volume_text(settings.volume);
-    let button = widgets::icon_button(ui, feedback, &level, "Volume");
+    let button = widgets::icon_button(ui, feedback, RichText::new(level), "Volume");
     widgets::toggle(ui, feedback, &mut settings.sound_enabled, "Sound");
     egui::Popup::from_toggle_button_response(&button)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
@@ -113,9 +138,10 @@ pub(crate) fn volume_hint(sound_enabled: bool) -> &'static str {
     }
 }
 
-/// The Activity indicator: a spinner and count while anything runs, and a
-/// popover listing every activity. In a right-to-left layout, so the spinner
-/// lands to the left of the count.
+/// The Activity indicator: a spinner and count while anything runs, how the
+/// latest activity ended while it lingers, and a popover listing every
+/// activity. In a right-to-left layout, so the spinner lands to the left of
+/// the count.
 fn activity_indicator(
     ui: &mut Ui,
     activities: &Activities,
@@ -124,7 +150,12 @@ fn activity_indicator(
     outbox: &mut Vec<Command>,
 ) {
     let running = activities.running();
-    let button = widgets::icon_button(ui, feedback, &running_text(running), "Activity");
+    let (text, tone) = indicator(activities);
+    let mut text = RichText::new(text);
+    if tone != Tone::Neutral {
+        text = text.color(tone_color(ui, tone));
+    }
+    let button = widgets::icon_button(ui, feedback, text, "Activity");
     if running > 0 {
         ui.add(egui::Spinner::new());
     }
@@ -133,11 +164,24 @@ fn activity_indicator(
         .show(|ui| activity_list(ui, activities, now, feedback, outbox));
 }
 
-/// What the indicator says: `Idle`, or how many activities are running.
-pub(crate) fn running_text(running: usize) -> String {
-    match running {
-        0 => "Idle".to_string(),
-        n => format!("{n} running"),
+/// What the indicator says, and in what tone.
+///
+/// While anything runs it says how many. Otherwise, while a finished
+/// activity lingers, it says how the latest one ended, such as
+/// `Done: Scanning todo-web`, so even work that finishes within a frame is
+/// seen to have happened. Otherwise it says `Idle`.
+pub(crate) fn indicator(activities: &Activities) -> (String, Tone) {
+    let running = activities.running();
+    if running > 0 {
+        return (format!("{running} running"), Tone::Neutral);
+    }
+    match activities.latest_finished() {
+        Some((item, finished)) => {
+            let label = truncate_end(&item.label, ACTIVITY_CHARS);
+            let word = activity::outcome_word(&finished.outcome);
+            (format!("{word}: {label}"), item.tone())
+        }
+        None => ("Idle".to_string(), Tone::Neutral),
     }
 }
 

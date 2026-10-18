@@ -9,18 +9,17 @@ fn times_read_in_milliseconds() {
 
 #[test]
 fn build_facts_are_constants() {
-    assert_eq!(BUILD_PROFILE, "debug");
+    let profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
+    assert_eq!(BUILD_PROFILE, profile);
     assert_eq!(OS, std::env::consts::OS);
     assert_eq!(ARCH, std::env::consts::ARCH);
 }
 
 #[test]
-fn the_window_starts_closed_without_hover_debugging() {
-    assert_eq!(
-        DebugState::default(),
-        DebugState {
-            open: false,
-            debug_on_hover: false,
-        }
-    );
+fn the_window_starts_closed() {
+    assert_eq!(DebugState::default(), DebugState { open: false });
 }

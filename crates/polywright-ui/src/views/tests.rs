@@ -1,10 +1,15 @@
 use std::path::PathBuf;
 
-use polywright_core::{Entry, EntryKind, ProjectSummary};
+use polywright_core::{
+    ActivityId, ActivityKind, ActivityOutcome, Entry, EntryKind, ProjectSummary,
+};
 
 use super::overview::{entry_count, entry_text, marker_text};
-use super::top_bar::{running_text, truncate_start, volume_hint, volume_text};
+use super::top_bar::{
+    ACTIVITY_CHARS, indicator, truncate_end, truncate_start, volume_hint, volume_text,
+};
 use super::*;
+use crate::activity::{Activities, Tone};
 use crate::model::SummaryState;
 
 fn summary(polywright_dir: bool) -> ProjectSummary {
@@ -55,10 +60,112 @@ fn truncation_counts_characters_not_bytes() {
 }
 
 #[test]
-fn the_indicator_says_idle_or_how_many_run() {
-    assert_eq!(running_text(0), "Idle");
-    assert_eq!(running_text(1), "1 running");
-    assert_eq!(running_text(12), "12 running");
+fn long_labels_keep_their_start() {
+    assert_eq!(truncate_end("Scanning todo-web", 32), "Scanning todo-web");
+    assert_eq!(truncate_end("abcdef", 6), "abcdef");
+    assert_eq!(truncate_end("abcdefgh", 6), "abc...");
+    assert_eq!(truncate_end("abcdefgh", 2), "...");
+    assert_eq!(
+        truncate_end("\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}", 4),
+        "\u{e9}..."
+    );
+}
+
+const SCAN: ActivityId = ActivityId(1);
+const CODER: ActivityId = ActivityId(2);
+
+fn start(activities: &mut Activities, id: ActivityId, label: &str, now: f64) {
+    activities.start(id, label.to_string(), ActivityKind::Background, false, now);
+}
+
+fn failed(message: &str) -> ActivityOutcome {
+    ActivityOutcome::Failed {
+        message: message.to_string(),
+    }
+}
+
+#[test]
+fn the_indicator_says_idle_with_nothing_to_show() {
+    assert_eq!(
+        indicator(&Activities::default()),
+        ("Idle".to_string(), Tone::Neutral)
+    );
+}
+
+#[test]
+fn the_indicator_counts_running_work_ahead_of_finished_work() {
+    let mut activities = Activities::default();
+    start(&mut activities, SCAN, "Scanning todo-web", 1.0);
+    assert_eq!(
+        indicator(&activities),
+        ("1 running".to_string(), Tone::Neutral)
+    );
+    start(&mut activities, CODER, "Coder", 1.0);
+    activities.finish(SCAN, ActivityOutcome::Succeeded, 2.0);
+    assert_eq!(
+        indicator(&activities),
+        ("1 running".to_string(), Tone::Neutral)
+    );
+    start(&mut activities, ActivityId(3), "Indexing", 2.0);
+    assert_eq!(
+        indicator(&activities),
+        ("2 running".to_string(), Tone::Neutral)
+    );
+}
+
+#[test]
+fn a_finished_activity_shows_its_outcome_while_it_lingers() {
+    let mut activities = Activities::default();
+    start(&mut activities, SCAN, "Scanning todo-web", 1.0);
+    activities.finish(SCAN, ActivityOutcome::Succeeded, 1.0);
+    assert_eq!(
+        indicator(&activities),
+        ("Done: Scanning todo-web".to_string(), Tone::Good)
+    );
+
+    start(&mut activities, SCAN, "Scanning todo-web", 2.0);
+    activities.finish(SCAN, failed("permission denied"), 2.5);
+    assert_eq!(
+        indicator(&activities),
+        ("Failed: Scanning todo-web".to_string(), Tone::Bad)
+    );
+
+    start(&mut activities, CODER, "Coder", 3.0);
+    activities.finish(CODER, ActivityOutcome::Cancelled, 3.5);
+    assert_eq!(
+        indicator(&activities),
+        ("Cancelled: Coder".to_string(), Tone::Neutral)
+    );
+
+    activities.prune(3.5 + crate::activity::LINGER_SECS);
+    assert_eq!(indicator(&activities).0, "Idle");
+}
+
+#[test]
+fn the_indicator_shows_the_latest_finish_with_its_label_cut_short() {
+    let mut activities = Activities::default();
+    let long = "Coder: add a button to the header that opens settings";
+    start(&mut activities, SCAN, "Scanning todo-web", 1.0);
+    start(&mut activities, CODER, long, 1.0);
+    activities.finish(CODER, ActivityOutcome::Succeeded, 3.0);
+    activities.finish(SCAN, failed("x"), 2.0);
+    let (text, tone) = indicator(&activities);
+    assert_eq!(text, "Done: Coder: add a button to the he...");
+    assert_eq!(text.chars().count(), "Done: ".len() + ACTIVITY_CHARS);
+    assert_eq!(tone, Tone::Good);
+
+    // Of two that finish together, the one that started last.
+    activities.finish(SCAN, failed("x"), 3.0);
+    assert_eq!(
+        indicator(&activities).0,
+        "Done: Coder: add a button to the he..."
+    );
+    let mut together = Activities::default();
+    start(&mut together, SCAN, "First", 1.0);
+    start(&mut together, CODER, "Second", 1.0);
+    together.finish(CODER, ActivityOutcome::Succeeded, 2.0);
+    together.finish(SCAN, ActivityOutcome::Succeeded, 2.0);
+    assert_eq!(indicator(&together).0, "Done: Second");
 }
 
 #[test]

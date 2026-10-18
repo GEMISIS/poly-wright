@@ -21,16 +21,22 @@ pub(crate) const OS: &str = std::env::consts::OS;
 /// The CPU architecture this binary was built for.
 pub(crate) const ARCH: &str = std::env::consts::ARCH;
 
+/// What a release build says in place of the Debug on hover switch.
+#[cfg(not(debug_assertions))]
+pub(crate) const DEBUG_ON_HOVER_RELEASE: &str = "Debug on hover: debug builds only";
+
 /// The debug window's state.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DebugState {
     /// Whether the window is open.
     pub(crate) open: bool,
-    /// Whether egui outlines and describes the widget under the pointer.
-    pub(crate) debug_on_hover: bool,
 }
 
 /// Show the debug window while `state.open` is set.
+///
+/// Closing it with its title bar's close button sounds the same as turning
+/// the Debug switch off. The window does not collapse: its title bar's only
+/// control is the close button.
 pub(crate) fn window(
     ctx: &egui::Context,
     state: &mut DebugState,
@@ -43,14 +49,18 @@ pub(crate) fn window(
     let corner = ctx.content_rect().right_top() + egui::vec2(-16.0, 64.0);
     egui::Window::new("Debug tools")
         .open(&mut open)
+        .collapsible(false)
         .pivot(egui::Align2::RIGHT_TOP)
         .default_pos(corner)
         .default_width(380.0)
-        .show(ctx, |ui| contents(ui, state, stats, feedback));
+        .show(ctx, |ui| contents(ui, stats, feedback));
+    if state.open && !open {
+        feedback.push(Cue::ToggleOff);
+    }
     state.open = open;
 }
 
-fn contents(ui: &mut Ui, state: &mut DebugState, stats: &FrameStats, feedback: &mut Feedback) {
+fn contents(ui: &mut Ui, stats: &FrameStats, feedback: &mut Feedback) {
     section(ui, "Frame timing");
     ui.label(format!("First frame: {}", ms_or_dash(stats.first_frame())));
     match stats.summary() {
@@ -76,10 +86,8 @@ fn contents(ui: &mut Ui, state: &mut DebugState, stats: &FrameStats, feedback: &
         });
 
     section(ui, "Layout");
-    if widgets::toggle(ui, feedback, &mut state.debug_on_hover, "Debug on hover").changed() {
-        set_debug_on_hover(ui.ctx(), state.debug_on_hover);
-    }
-    egui::CollapsingHeader::new("egui inspection").show(ui, |ui| {
+    debug_on_hover(ui, feedback);
+    widgets::collapsing(ui, feedback, "egui inspection", &mut |ui| {
         let ctx = ui.ctx().clone();
         ctx.inspection_ui(ui);
     });
@@ -129,16 +137,23 @@ pub(crate) fn ms_or_dash(secs: Option<f32>) -> String {
     }
 }
 
-/// Turn egui's debug-on-hover outlines on or off.
+/// The Debug on hover switch, which turns egui's outlines and descriptions
+/// of the widget under the pointer on and off. egui keeps the setting.
 #[cfg(debug_assertions)]
-fn set_debug_on_hover(ctx: &egui::Context, on: bool) {
-    ctx.set_debug_on_hover(on);
+fn debug_on_hover(ui: &mut Ui, feedback: &mut Feedback) {
+    let ctx = ui.ctx().clone();
+    let mut on = ctx.debug_on_hover();
+    if widgets::toggle(ui, feedback, &mut on, "Debug on hover").changed() {
+        ctx.set_debug_on_hover(on);
+    }
 }
 
-/// egui only has debug-on-hover in debug builds; release builds ignore the
-/// switch.
+/// egui has debug-on-hover only in debug builds, so a release build says so
+/// instead of offering a switch that would do nothing.
 #[cfg(not(debug_assertions))]
-fn set_debug_on_hover(_ctx: &egui::Context, _on: bool) {}
+fn debug_on_hover(ui: &mut Ui, _feedback: &mut Feedback) {
+    ui.label(RichText::new(DEBUG_ON_HOVER_RELEASE).weak());
+}
 
 #[cfg(test)]
 mod tests;

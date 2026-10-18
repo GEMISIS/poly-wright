@@ -7,10 +7,13 @@
 //! 2. draws the top bar, the views list, the current view and the debug
 //!    window, collecting commands and sound cues as controls fire;
 //! 3. sends the commands, showing their pending state at once;
-//! 4. schedules the next repaint only if something is animating, running or
-//!    about to expire, and plays the frame's cues unless sound is muted.
+//! 4. schedules the next repaint only if something is animating, running,
+//!    about to expire or waiting to be saved, and plays the frame's cues
+//!    unless sound is muted.
 
-use eframe::egui::{self, Key, Modifiers, ViewportCommand};
+use std::time::Duration;
+
+use eframe::egui::{self, ViewportCommand};
 use polywright_audio::Cue;
 use polywright_core::{Command, WorkerLink};
 
@@ -24,6 +27,14 @@ use crate::theme;
 use crate::views::{ViewId, nav, overview, top_bar};
 use crate::widgets::Feedback;
 
+/// How often eframe saves the settings while the window is open.
+///
+/// eframe's default is 30 seconds, and a process stopped with Ctrl-C never
+/// gets the save eframe makes on a clean close, so a change could be lost.
+/// Saving writes a small file on eframe's own background thread, and only
+/// when something changed.
+pub(crate) const AUTO_SAVE_INTERVAL: Duration = Duration::from_secs(2);
+
 /// Where the shell sends sound cues, with the volume to play them at.
 ///
 /// The shell never calls it while sound is muted. The binary wires it to the
@@ -36,6 +47,10 @@ pub struct PolyWrightApp {
     worker: WorkerLink,
     cues: CueSink,
     settings: Settings,
+    /// The settings as last saved, or as loaded.
+    saved: Settings,
+    /// Whether eframe has storage to save settings in.
+    persistent: bool,
     model: Model,
     view: ViewId,
     debug: DebugState,
@@ -64,14 +79,16 @@ impl PolyWrightApp {
         theme::install(ctx);
         let debug = DebugState {
             open: config.debug_ui,
-            debug_on_hover: false,
         };
         let budget = FrameBudget::new(config.exit_after_frames);
+        let settings = Settings::load(storage);
         Self {
             config,
             worker,
             cues,
-            settings: Settings::load(storage),
+            settings,
+            saved: settings,
+            persistent: storage.is_some(),
             model: Model::default(),
             view: ViewId::Overview,
             debug,
@@ -122,6 +139,11 @@ impl PolyWrightApp {
         if let Some(secs) = self.model.activities.next_expiry(now) {
             ctx.request_repaint_after_secs(secs as f32);
         }
+        // eframe saves only from a frame, so a changed setting asks for one
+        // after the save interval, in case nothing else draws one.
+        if self.persistent && self.settings != self.saved {
+            ctx.request_repaint_after(AUTO_SAVE_INTERVAL);
+        }
         match self.budget.step(frame) {
             BudgetStep::KeepGoing => ctx.request_repaint(),
             BudgetStep::Close => {
@@ -158,9 +180,6 @@ impl eframe::App for PolyWrightApp {
         }
         self.measure(frame_number, frame.info().cpu_usage);
         self.model.activities.prune(now);
-        if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::F12)) {
-            self.debug.open = !self.debug.open;
-        }
 
         top_bar::show(
             ui,
@@ -197,6 +216,11 @@ impl eframe::App for PolyWrightApp {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.settings.save(storage);
+        self.saved = self.settings;
+    }
+
+    fn auto_save_interval(&self) -> Duration {
+        AUTO_SAVE_INTERVAL
     }
 }
 

@@ -165,3 +165,17 @@ fn kinds_and_durations_read_naturally() {
     assert_eq!(format_elapsed(59.9), "59.9 s");
     assert_eq!(format_elapsed(125.0), "2 min 05 s");
 }
+
+#[test]
+fn the_latest_finished_activity_is_the_one_that_ended_last() {
+    let mut activities = with_scan_and_agent();
+    assert_eq!(activities.latest_finished(), None);
+    activities.finish(AGENT, failed("no key"), 5.0);
+    activities.finish(SCAN, ActivityOutcome::Succeeded, 3.0);
+    let (item, finished) = activities.latest_finished().expect("two finished");
+    assert_eq!(item.id, AGENT);
+    assert_eq!(finished.at, 5.0);
+    assert_eq!(outcome_word(&finished.outcome), "Failed");
+    assert_eq!(outcome_word(&ActivityOutcome::Succeeded), "Done");
+    assert_eq!(outcome_word(&ActivityOutcome::Cancelled), "Cancelled");
+}
