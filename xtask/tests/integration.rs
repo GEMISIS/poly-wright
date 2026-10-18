@@ -38,7 +38,7 @@ fn help_lists_every_command() {
         let (ok, stdout, _) = run_xtask_in(workspace_root(), spelling);
         assert!(ok, "{spelling:?} should exit 0");
         assert!(stdout.contains("Usage: cargo xtask"), "{stdout}");
-        for command in ["coverage", "structure", "version", "debug", "hooks"] {
+        for command in ["coverage", "structure", "version", "debug", "hooks", "demo"] {
             assert!(stdout.contains(command), "{command} missing from {stdout}");
         }
     }
@@ -211,6 +211,77 @@ fn hooks_outside_a_git_checkout_fails_clearly() {
     let (ok, _, stderr) = run_xtask_with(&git.root, &["hooks"], &git.env());
     assert!(!ok, "hooks should fail where there is no git checkout");
     assert!(stderr.contains("git hooks directory"), "{stderr}");
+}
+
+/// `git <args>` in `dir` under the isolated config, returning its stdout.
+fn git_output(git: &Git, dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .args(args)
+        .envs(git.env())
+        .current_dir(dir)
+        .output()
+        .expect("spawning git");
+    assert!(output.status.success(), "git {args:?} failed");
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// The demo copy, committed by real git with no identity configured: the
+/// fallback author goes in through `-c`, and the copy is a clean repository.
+#[test]
+fn demo_copies_the_sample_into_a_committed_repository() {
+    let git = Git::new();
+    let dir = git.root.join("demo").join("todo-web");
+    let dir_arg = dir.to_str().expect("a UTF-8 temp path");
+    let identity = [
+        "GIT_AUTHOR_NAME",
+        "GIT_AUTHOR_EMAIL",
+        "GIT_COMMITTER_NAME",
+        "GIT_COMMITTER_EMAIL",
+        "EMAIL",
+    ];
+    let mut command = Command::new(env!("CARGO_BIN_EXE_xtask"));
+    command
+        .args(["demo", "--dir", dir_arg])
+        .envs(git.env())
+        .current_dir(workspace_root());
+    for var in identity {
+        command.env_remove(var);
+    }
+    let output = command.output().expect("spawning the xtask binary");
+    let (stdout, stderr) = (
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    assert!(output.status.success(), "{stdout}\n{stderr}");
+
+    for file in [
+        "index.html",
+        "app.js",
+        "todo.js",
+        "todo.test.js",
+        "package.json",
+        "README.md",
+    ] {
+        assert!(dir.join(file).is_file(), "{file} was not copied");
+    }
+    assert_eq!(
+        git_output(&git, &dir, &["log", "--format=%an <%ae>|%s"]).trim(),
+        "PolyWright <polywright@localhost>|Initial commit: the todo-web sample"
+    );
+    assert_eq!(git_output(&git, &dir, &["status", "--porcelain"]), "");
+    assert!(
+        stdout.contains(&format!("cargo run -p polywright -- open {dir_arg}")),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!("cargo run -p polywright -- chat {dir_arg}")),
+        "{stdout}"
+    );
+
+    // A second run into the same folder is refused.
+    let (ok, _, stderr) = run_xtask_with(workspace_root(), &["demo", "--dir", dir_arg], &git.env());
+    assert!(!ok);
+    assert!(stderr.contains("is not empty"), "{stderr}");
 }
 
 #[test]

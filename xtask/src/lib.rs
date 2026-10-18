@@ -8,6 +8,7 @@
 //! | `version <X.Y.Z>` / `version --check` | Move the workspace version, or check what must agree with it ([`version`]) |
 //! | `debug [--batch] [--deps-debuginfo] [-- <args>]` | Build `polywright` and run it under `rust-lldb` ([`debug`]) |
 //! | `hooks [--check]` | Install, or check, the pre-commit hook where git runs it ([`hooks`]) |
+//! | `demo [--dir PATH]` | Copy `samples/todo-web` into a fresh git repository to try PolyWright on ([`demo`]) |
 //!
 //! Every command parses its own arguments (`<Mode>::parse`), and
 //! [`dispatch_with`] takes the handlers as parameters, so routing is testable
@@ -17,6 +18,7 @@
 
 pub mod coverage;
 pub mod debug;
+pub mod demo;
 pub mod hooks;
 pub mod runner;
 pub mod structure;
@@ -27,6 +29,7 @@ use anyhow::Result;
 
 use coverage::CoverageMode;
 use debug::DebugMode;
+use demo::DemoMode;
 use hooks::HooksMode;
 use structure::StructureMode;
 use version::VersionMode;
@@ -48,6 +51,8 @@ Commands:
                             program's own output, and exits with the program's status
   hooks                     Install the pre-commit hook where git runs it (worktrees too)
   hooks --check             Check the installed pre-commit hook is current
+  demo [--dir PATH]         Copy samples/todo-web into a fresh git repository (default: a
+                            new folder under the OS temp dir) and print how to open it
   help                      Show this message
 ";
 
@@ -60,6 +65,7 @@ pub fn dispatch(args: &[String]) -> Result<()> {
         version::run,
         debug::run,
         hooks::run,
+        demo::run,
     )
 }
 
@@ -74,6 +80,7 @@ pub fn dispatch_with(
     run_version: impl FnOnce(VersionMode) -> Result<()>,
     run_debug: impl FnOnce(DebugMode) -> Result<()>,
     run_hooks: impl FnOnce(HooksMode) -> Result<()>,
+    run_demo: impl FnOnce(DemoMode) -> Result<()>,
 ) -> Result<()> {
     let Some((command, rest)) = args.split_first() else {
         print!("{HELP}");
@@ -85,6 +92,7 @@ pub fn dispatch_with(
         "version" => run_version(VersionMode::parse(rest)?),
         "debug" => run_debug(DebugMode::parse(rest)?),
         "hooks" => run_hooks(HooksMode::parse(rest)?),
+        "demo" => run_demo(DemoMode::parse(rest)?),
         "help" | "--help" | "-h" => {
             print!("{HELP}");
             Ok(())
@@ -114,6 +122,9 @@ mod tests {
     fn hooks_ok(_: HooksMode) -> Result<()> {
         Ok(())
     }
+    fn demo_ok(_: DemoMode) -> Result<()> {
+        Ok(())
+    }
 
     fn args(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_owned()).collect()
@@ -126,6 +137,7 @@ mod tests {
         assert!(ver_ok(VersionMode::Check).is_ok());
         assert!(debug_ok(DebugMode::default()).is_ok());
         assert!(hooks_ok(HooksMode::Install).is_ok());
+        assert!(demo_ok(DemoMode::default()).is_ok());
     }
 
     #[test]
@@ -134,7 +146,7 @@ mod tests {
             assert!(dispatch(&args(spelling)).is_ok(), "{spelling:?}");
         }
         assert!(HELP.contains("cargo xtask"));
-        for command in ["coverage", "structure", "version", "debug", "hooks"] {
+        for command in ["coverage", "structure", "version", "debug", "hooks", "demo"] {
             assert!(HELP.contains(command), "{command}");
         }
     }
@@ -159,6 +171,7 @@ mod tests {
             ver_ok,
             debug_ok,
             hooks_ok,
+            demo_ok,
         )
         .unwrap();
         assert_eq!(
@@ -180,6 +193,7 @@ mod tests {
             ver_ok,
             debug_ok,
             hooks_ok,
+            demo_ok,
         )
         .unwrap();
         assert_eq!(got, Some(StructureMode::List));
@@ -198,6 +212,7 @@ mod tests {
             },
             debug_ok,
             hooks_ok,
+            demo_ok,
         )
         .unwrap();
         assert_eq!(got, Some(VersionMode::Set("1.2.3".to_owned())));
@@ -216,6 +231,7 @@ mod tests {
                 Ok(())
             },
             hooks_ok,
+            demo_ok,
         )
         .unwrap();
         assert_eq!(
@@ -241,9 +257,34 @@ mod tests {
                 got = Some(mode);
                 Ok(())
             },
+            demo_ok,
         )
         .unwrap();
         assert_eq!(got, Some(HooksMode::Check));
+    }
+
+    #[test]
+    fn demo_gets_its_parsed_mode() {
+        let mut got = None;
+        dispatch_with(
+            &args(&["demo", "--dir", "/tmp/todo-demo"]),
+            cov_ok,
+            struct_ok,
+            ver_ok,
+            debug_ok,
+            hooks_ok,
+            |mode| {
+                got = Some(mode);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            got,
+            Some(DemoMode {
+                dir: Some(std::path::PathBuf::from("/tmp/todo-demo")),
+            })
+        );
     }
 
     #[test]
@@ -254,8 +295,17 @@ mod tests {
             &["version", "not-a-version"],
             &["debug", "--bogus"],
             &["hooks", "--bogus"],
+            &["demo", "--bogus"],
         ] {
-            let result = dispatch_with(&args(bad), cov_ok, struct_ok, ver_ok, debug_ok, hooks_ok);
+            let result = dispatch_with(
+                &args(bad),
+                cov_ok,
+                struct_ok,
+                ver_ok,
+                debug_ok,
+                hooks_ok,
+                demo_ok,
+            );
             assert!(result.is_err(), "{bad:?}");
         }
     }
@@ -269,6 +319,7 @@ mod tests {
             |_| anyhow::bail!("simulated version failure"),
             debug_ok,
             hooks_ok,
+            demo_ok,
         )
         .unwrap_err();
         assert_eq!(err.to_string(), "simulated version failure");
