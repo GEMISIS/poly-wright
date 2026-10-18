@@ -3,10 +3,76 @@
 //! The Project Agent and the Project Creator run on PolyWright's own
 //! reasoner; the specialists (coder, investigator, scaffolder) are Leviath run
 //! graphs sent inline, so nothing is installed into the user's Leviath.
+//!
+//! # The conversational agents
+//!
+//! Each [`AgentDefinition`] carries its instructions and its tools. A tool's
+//! `parameters` is a JSON Schema written to match its argument type in
+//! [`polywright_backend::tools`] exactly: the same field names, the same
+//! required fields, and the same snake_case enum values. The Project Agent's
+//! instructions already end with [`polywright_a2ui::authoring_guide`]; the
+//! service appends the specialist list and the user's preferences after it.
+//!
+//! # The specialists
+//!
+//! Each [`polywright_backend::SpecialistDefinition`]'s `graph` is the JSON
+//! form of a Leviath
+//! blueprint's `[graph]` table, embedded from `src/graphs/*.toml`. Every
+//! graph declares the same text inputs, [`SPECIALIST_INPUTS`], and ends in an
+//! output stage that submits a Markdown summary. Stages name their models
+//! without a provider, Meta's `muse-spark-1.3` first, so Leviath's routing
+//! runs them on whichever configured provider serves a listed model.
 
-use polywright_backend::AgentCatalog;
+use polywright_backend::{AgentCatalog, AgentDefinition};
+
+mod instructions;
+mod specialists;
+#[cfg(test)]
+mod tests;
+mod tools;
+
+/// The Project Agent's id.
+pub const PROJECT_AGENT_ID: &str = "project-agent";
+/// The Project Creator's id.
+pub const PROJECT_CREATOR_ID: &str = "project-creator";
+/// The coder specialist's id: one bounded code change, with tests.
+pub const CODER_ID: &str = "coder";
+/// The investigator specialist's id: read-only answers about the codebase.
+pub const INVESTIGATOR_ID: &str = "investigator";
+/// The scaffolder specialist's id: a new project's initial structure.
+pub const SCAFFOLDER_ID: &str = "scaffolder";
+
+/// The inputs every specialist graph declares, all Leviath `text` inputs. A
+/// spawn may send any of them and no others:
+///
+/// - `task` (required): the task's instructions; for the scaffolder, the
+///   accepted proposal's `scaffold`.
+/// - `constraints`: the task's constraints, one per line.
+/// - `acceptance`: the task's acceptance criteria, one per line.
+/// - `project`: the `project` context block (the manifest TOML).
+/// - `request`: the `request` context block (the user's latest messages).
+pub const SPECIALIST_INPUTS: [&str; 5] =
+    ["task", "constraints", "acceptance", "project", "request"];
 
 /// Every built-in agent.
 pub fn catalog() -> AgentCatalog {
-    unimplemented!("work package D implements the catalog")
+    let specialists = specialists::all();
+    let ids: Vec<&str> = specialists.iter().map(|s| s.id.as_str()).collect();
+    let project_agent = AgentDefinition {
+        id: PROJECT_AGENT_ID.to_string(),
+        name: "Project Agent".to_string(),
+        instructions: instructions::project_agent(),
+        tools: tools::project_agent(&ids),
+    };
+    let project_creator = AgentDefinition {
+        id: PROJECT_CREATOR_ID.to_string(),
+        name: "Project Creator".to_string(),
+        instructions: instructions::project_creator(),
+        tools: tools::project_creator(),
+    };
+    AgentCatalog {
+        project_agent,
+        project_creator,
+        specialists,
+    }
 }

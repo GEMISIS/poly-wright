@@ -12,6 +12,7 @@ description = "PolyWright's built-in agents: the Project Agent, the Project Crea
 [dependencies]
 polywright-core = { workspace = true }
 polywright-backend = { workspace = true }
+polywright-a2ui = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }

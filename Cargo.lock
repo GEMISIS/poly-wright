@@ -3685,6 +3685,7 @@ dependencies = [
 name = "polywright-agents"
 version = "0.1.0"
 dependencies = [
+ "polywright-a2ui",
  "polywright-backend",
  "polywright-core",
  "serde",
