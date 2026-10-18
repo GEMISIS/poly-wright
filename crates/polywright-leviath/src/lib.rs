@@ -289,13 +289,14 @@ impl LeviathBackend {
         Ok(running.run_id.clone())
     }
 
-    /// A subscription to `task`'s runs, opened before its spawn so no frame
-    /// is missed; `None` when the sidecar has none or it will not open (the
-    /// watcher then tries again, reading the run meanwhile).
-    async fn subscribe(&self, live: &Live, task: &TaskId) -> Option<Socket> {
+    /// A subscription to `task`'s runs and the runs below them, opened before
+    /// its spawn so no frame is missed, or before following `run`; `None`
+    /// when the sidecar has none or it will not open (the watcher then tries
+    /// again, reading the run meanwhile).
+    async fn subscribe(&self, live: &Live, task: &TaskId, run: Option<&str>) -> Option<Socket> {
         let endpoint = live.client.endpoint();
         match endpoint.subscriptions {
-            true => open(endpoint, task, self.sidecar.timings().ws)
+            true => open(endpoint, task, run, self.sidecar.timings().ws)
                 .await
                 .inspect_err(|error| {
                     tracing::warn!(%error, "could not subscribe before the spawn");
@@ -314,7 +315,7 @@ impl LeviathBackend {
     ) -> Result<(), BackendError> {
         let task = &request.task;
         let live = self.live().await?;
-        let socket = self.subscribe(&live, task).await;
+        let socket = self.subscribe(&live, task, None).await;
         if self.cancelled(task, serial) {
             // Cancelled before anything was sent: nothing runs in Leviath.
             self.withdraw(task, serial);
@@ -455,7 +456,8 @@ async fn open_options(
     let run = read_run(client, run_id, timeout)
         .await
         .map_err(backend_error)?;
-    run.and_then(|run| run.open_interaction)
+    run.run
+        .and_then(|run| run.open_interaction)
         .filter(|ask| ask.id == interaction)
         .map(|ask| ask.options)
         .ok_or_else(|| BackendError::NotFound("that question is no longer open".to_string()))
@@ -508,7 +510,7 @@ impl Backend for LeviathBackend {
                     return Err(error);
                 }
             };
-            let socket = self.subscribe(&live, &task).await;
+            let socket = self.subscribe(&live, &task, Some(&run_id)).await;
             self.watch(&task, serial, run_id, sink, socket);
             Ok(())
         })

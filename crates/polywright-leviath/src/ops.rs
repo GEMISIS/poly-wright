@@ -24,8 +24,9 @@ pub const SPAWN: &str = "mutation PolywrightSpawn($request: SpawnRunRequest!) {
   }
 }";
 
-/// A run as it stands.
-pub const RUN: &str = "query PolywrightRun($id: ID!) {
+/// A run as it stands, and the runs below it that are still going
+/// (`$below`, [`crate::inputs::running_below`]).
+pub const RUN: &str = "query PolywrightRun($id: ID!, $below: RunInput!) {
   run(id: $id) {
     id status error title
     currentStage { name }
@@ -35,6 +36,7 @@ pub const RUN: &str = "query PolywrightRun($id: ID!) {
       toolCall { toolName rawArguments }
     }
   }
+  below: runs(filter: $below, first: 200) { total results { id } }
 }";
 
 /// A finished run's answer, artifacts and cost.
@@ -62,12 +64,14 @@ pub const ANSWER: &str = "mutation PolywrightAnswer($request: AnswerInteractionR
   answerInteraction(request: $request) { interactionId outcome }
 }";
 
-/// The frames of one task's runs.
+/// The frames of one task's runs and of every run below them, its
+/// specialist's sub-agents, as they spawn.
 pub const EVENTS: &str =
     "subscription PolywrightEvents($filter: RunInput, $types: [RunEventType!]) {
-  runEvents(filter: $filter, types: $types) {
+  runEvents(filter: $filter, types: $types, includeDescendants: true) {
     __typename
     ... on SubscriptionOpenedEvent { seq serverInstance }
+    ... on RunSpawnedEvent { runId parentId }
     ... on RunStatusChangedEvent {
       runId status stage
       waitReason { reason remedy needsAPerson }
@@ -90,7 +94,8 @@ pub const EVENTS: &str =
 
 /// The frame types [`EVENTS`] asks for. The link, lost-events and opening
 /// frames arrive whatever this says.
-pub const EVENT_TYPES: [&str; 6] = [
+pub const EVENT_TYPES: [&str; 7] = [
+    "RUN_SPAWNED",
     "RUN_STATUS_CHANGED",
     "STAGE_TRANSITIONED",
     "TOOL_CALL_STARTED",
@@ -230,11 +235,30 @@ pub struct RunState {
     pub open_interaction: Option<Ask>,
 }
 
-/// `{ run }` from [`RUN`].
+/// A run, by id alone.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RunId {
+    /// Its id.
+    pub id: String,
+}
+
+/// The runs below a run that are still going, as [`RUN`] reads them.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Below {
+    /// How many there are, on every page.
+    pub total: u32,
+    /// The first page of them.
+    pub results: Vec<RunId>,
+}
+
+/// `{ run, below }` from [`RUN`].
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct RunData {
     /// The run, or `None` when there is no such run.
     pub run: Option<RunState>,
+    /// The runs below it still going; `None` from an answer without them.
+    #[serde(default)]
+    pub below: Option<Below>,
 }
 
 /// A finished run's answer.
@@ -440,6 +464,13 @@ pub struct ProbeData {
 pub enum Frame {
     /// The subscription is live.
     SubscriptionOpenedEvent {},
+    /// A run started: the task's own, or one spawned below it.
+    RunSpawnedEvent {
+        /// The run.
+        run_id: String,
+        /// The run that spawned it; `None` at the root.
+        parent_id: Option<String>,
+    },
     /// A run's status changed.
     RunStatusChangedEvent {
         /// The run.

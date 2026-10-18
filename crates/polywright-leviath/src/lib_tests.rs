@@ -601,10 +601,13 @@ async fn follow_subscribes_to_a_run_and_follows_it_to_the_end() {
     // Answers and cancels reach the run straight away.
     assert_eq!(backend.run_id(&t1()), Ok("r1".into()));
     let subscribe = subscribed_rx.await.expect("subscribed");
+    // The task's runs, and the runs already below the one it follows.
+    let filter = &subscribe["variables"]["filter"]["or"];
     assert_eq!(
-        subscribe["variables"]["filter"]["metadata"]["some"]["value"],
+        filter[0]["metadata"]["some"]["value"],
         json!({ "eq": "t1" })
     );
+    assert_eq!(filter[1], json!({ "ancestorIds": { "has": "r1" } }));
     let all = wait_finished(&events).await;
     // No `Accepted`: the run was accepted before.
     assert_eq!(
