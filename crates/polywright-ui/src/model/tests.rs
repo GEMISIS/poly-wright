@@ -1,9 +1,21 @@
 use std::path::PathBuf;
 
 use polywright_audio::Cue;
-use polywright_core::{ActivityId, ActivityKind, ActivityOutcome, Entry, EntryKind};
+use polywright_core::conversation::{Answer, Role};
+use polywright_core::decision::{AutonomyLevel, Door};
+use polywright_core::settings::CredentialSource;
+use polywright_core::task::TaskDisposition;
+use polywright_core::worker::NoticeLevel;
+use polywright_core::workspace::WorkspaceManifest;
+use polywright_core::{
+    ActivityId, ActivityKind, ActivityOutcome, DecisionId, Entry, EntryKind, QuestionId, Secret,
+    TaskId, TaskStatus, TurnId,
+};
+use polywright_testkit::tracing_guard;
 
 use super::*;
+use crate::diff::{DiffLine, LineKind};
+use crate::tests::fixtures::{conv, decision, ready_report, task, text};
 
 fn summary() -> ProjectSummary {
     ProjectSummary {
@@ -34,31 +46,36 @@ fn finished(id: u64, outcome: ActivityOutcome) -> Event {
     }
 }
 
+/// Apply `events` to `model`, returning the cues they queued.
+fn apply_all(model: &mut Model, events: Vec<Event>) -> Vec<Cue> {
+    let mut feedback = Feedback::default();
+    for event in events {
+        model.apply(event, 1.0, &mut feedback);
+    }
+    feedback.take()
+}
+
 #[test]
 fn the_summary_starts_loading() {
     let model = Model::default();
     assert_eq!(model.summary, SummaryState::Loading);
     assert!(model.activities.items().is_empty());
+    assert!(!model.worker_stopped);
 }
 
 #[test]
 fn a_loaded_summary_replaces_the_spinner() {
     let mut model = Model::default();
-    let mut feedback = Feedback::default();
-    model.apply(Event::SummaryLoaded(Ok(summary())), 1.0, &mut feedback);
+    let cues = apply_all(&mut model, vec![Event::SummaryLoaded(Ok(summary()))]);
     assert_eq!(model.summary, SummaryState::Loaded(summary()));
-    assert!(feedback.cues().is_empty());
+    assert!(cues.is_empty());
 }
 
 #[test]
 fn a_failed_summary_keeps_the_reason() {
     let mut model = Model::default();
-    let mut feedback = Feedback::default();
-    model.apply(
-        Event::SummaryLoaded(Err("permission denied".to_string())),
-        1.0,
-        &mut feedback,
-    );
+    let failed = Event::SummaryLoaded(Err("permission denied".to_string()));
+    apply_all(&mut model, vec![failed]);
     assert_eq!(
         model.summary,
         SummaryState::Failed("permission denied".to_string())
@@ -66,51 +83,396 @@ fn a_failed_summary_keeps_the_reason() {
 }
 
 #[test]
-fn activities_start_and_finish_with_the_cue_policy() {
+fn activities_start_update_and_finish_with_the_cue_policy() {
     let mut model = Model::default();
-    let mut feedback = Feedback::default();
-    model.apply(started(1, ActivityKind::Background), 1.0, &mut feedback);
-    model.apply(started(2, ActivityKind::Agent), 1.0, &mut feedback);
-    model.apply(started(3, ActivityKind::Background), 1.0, &mut feedback);
-    assert_eq!(model.activities.running(), 3);
-    assert_eq!(model.activities.items()[0].started_at, 1.0);
-
-    model.apply(finished(1, ActivityOutcome::Succeeded), 2.0, &mut feedback);
-    assert!(feedback.cues().is_empty(), "background success is quiet");
-    model.apply(finished(2, ActivityOutcome::Succeeded), 2.0, &mut feedback);
     let failure = ActivityOutcome::Failed {
         message: "boom".to_string(),
     };
-    model.apply(finished(3, failure), 2.0, &mut feedback);
-    assert_eq!(feedback.take(), [Cue::Done, Cue::Error]);
+    let cues = apply_all(
+        &mut model,
+        vec![
+            started(1, ActivityKind::Background),
+            started(2, ActivityKind::Agent),
+            started(3, ActivityKind::Background),
+            Event::ActivityUpdated {
+                id: ActivityId(2),
+                detail: "implement".to_string(),
+            },
+        ],
+    );
+    assert!(cues.is_empty());
+    assert_eq!(model.activities.running(), 3);
+    assert_eq!(
+        model.activities.items()[1].detail.as_deref(),
+        Some("implement")
+    );
+
+    let cues = apply_all(
+        &mut model,
+        vec![
+            finished(1, ActivityOutcome::Succeeded),
+            finished(2, ActivityOutcome::Succeeded),
+            finished(3, failure),
+        ],
+    );
+    assert_eq!(cues, [Cue::Done, Cue::Error], "background success is quiet");
     assert_eq!(model.activities.running(), 0);
 }
 
 #[test]
-fn sending_shows_the_pending_state_at_once() {
+fn every_event_reaches_its_part_of_the_model() {
+    let _trace = tracing_guard();
     let mut model = Model::default();
-    let mut feedback = Feedback::default();
-    model.apply(Event::SummaryLoaded(Ok(summary())), 1.0, &mut feedback);
-    model.apply(started(7, ActivityKind::Agent), 1.0, &mut feedback);
+    let turn = TurnId("turn_1".to_string());
+    let running = task("t1", "Toggle", TaskStatus::Running { stage: None });
+    let cues = apply_all(
+        &mut model,
+        vec![
+            Event::Setup(ready_report()),
+            Event::ProjectStateReady,
+            Event::ConversationOpened {
+                conversation: conv(),
+                messages: vec![text(Role::User, "hi")],
+                creator: true,
+            },
+            Event::MessageAdded {
+                conversation: conv(),
+                message: text(Role::Agent, "hello"),
+            },
+            Event::TurnStarted {
+                conversation: conv(),
+                turn: turn.clone(),
+            },
+            Event::ReplyDelta {
+                conversation: conv(),
+                turn: turn.clone(),
+                text: "So".to_string(),
+            },
+            Event::ThinkingDelta {
+                conversation: conv(),
+                turn: turn.clone(),
+                text: "Hm".to_string(),
+            },
+            Event::Tasks(vec![running.clone()]),
+            Event::TaskNeedsInput {
+                task: running.id.clone(),
+                interaction: "i1".to_string(),
+                prompt: "Run it?".to_string(),
+                door: Door::OneWay,
+            },
+            Event::TaskUpdated(Box::new(task("t2", "Other", TaskStatus::Queued))),
+            Event::Diff {
+                task: running.id.clone(),
+                diff: Ok("@@ -1 +1 @@\n+x".to_string()),
+            },
+            Event::Decisions(vec![decision("d1", "First", 1)]),
+            Event::DecisionRecorded(decision("d2", "Second", 2)),
+            Event::Workspace(WorkspaceManifest::default()),
+            Event::Notice {
+                level: NoticeLevel::Info,
+                text: "FYI".to_string(),
+            },
+        ],
+    );
+    assert!(cues.is_empty());
+    assert_eq!(model.setup.report, Some(ready_report()));
+    assert!(model.conversation.creator);
+    assert_eq!(model.conversation.messages.len(), 2);
+    let streamed = model.conversation.turn.as_ref().expect("a turn");
+    assert_eq!(
+        (streamed.reply.as_str(), streamed.thinking.as_str()),
+        ("So", "Hm")
+    );
+    assert_eq!(model.tasks.records.len(), 2);
+    assert_eq!(model.tasks.needs_input.len(), 1);
+    assert_eq!(
+        model.tasks.diffs.get(&running.id),
+        Some(&DiffState::Loaded(vec![
+            DiffLine {
+                kind: LineKind::Hunk,
+                text: "@@ -1 +1 @@".to_string(),
+            },
+            DiffLine {
+                kind: LineKind::Added,
+                text: "+x".to_string(),
+            },
+        ]))
+    );
+    let summaries: Vec<&str> = model
+        .ledger
+        .records
+        .iter()
+        .map(|record| record.summary.as_str())
+        .collect();
+    assert_eq!(summaries, ["Second", "First"]);
+    assert_eq!(model.notices.items().len(), 1);
 
-    model.sent(&Command::LoadSummary);
-    assert_eq!(model.summary, SummaryState::Loading);
-    model.sent(&Command::Cancel(ActivityId(7)));
-    assert!(model.activities.items()[0].cancel_requested);
+    apply_all(
+        &mut model,
+        vec![Event::TurnFinished {
+            conversation: conv(),
+            turn,
+        }],
+    );
+    assert_eq!(model.conversation.turn, None);
 }
 
 #[test]
-fn a_stopped_worker_undoes_the_pending_state() {
+fn a_notice_ends_a_pending_apply() {
     let mut model = Model::default();
-    let mut feedback = Feedback::default();
-    model.apply(started(7, ActivityKind::Agent), 1.0, &mut feedback);
-    model.sent(&Command::Cancel(ActivityId(7)));
+    let id = TaskId("t1".to_string());
+    model.sent(&Command::ApplyTask(id.clone()));
+    assert_eq!(model.tasks.acting.get(&id), Some(&TaskAction::Apply));
+    let cues = apply_all(
+        &mut model,
+        vec![Event::Notice {
+            level: NoticeLevel::Error,
+            text: "Conflicts".to_string(),
+        }],
+    );
+    assert_eq!(cues, [Cue::Error]);
+    assert!(model.tasks.acting.is_empty());
+}
 
-    model.send_failed(&Command::Cancel(ActivityId(7)));
-    assert!(!model.activities.items()[0].cancel_requested);
-    model.send_failed(&Command::LoadSummary);
+/// Every command, in the order `sent` handles them.
+fn every_command() -> Vec<Command> {
+    let task = TaskId("t1".to_string());
+    vec![
+        Command::LoadSummary,
+        Command::Cancel(ActivityId(7)),
+        Command::LoadSetup,
+        Command::InitProjectState,
+        Command::InitGit,
+        Command::SetCredentialSource(CredentialSource::PolyWright),
+        Command::StoreApiKey {
+            key: Secret::new("k".to_string()),
+            share_with_leviath: true,
+        },
+        Command::SetAutonomy(AutonomyLevel::GuideMe),
+        Command::SetModel {
+            model: "m".to_string(),
+            allow_data_sharing: false,
+        },
+        Command::SetProjectAutonomy(None),
+        Command::OpenConversation,
+        Command::NewConversation,
+        Command::StartCreator,
+        Command::SendMessage {
+            conversation: conv(),
+            text: "hi".to_string(),
+        },
+        Command::AnswerQuestion {
+            conversation: conv(),
+            question: QuestionId("q1".to_string()),
+            answer: Answer::Option(1),
+        },
+        Command::ChangeAssumption {
+            conversation: conv(),
+            decision: DecisionId("d1".to_string()),
+            correction: "no".to_string(),
+        },
+        Command::StopTurn(conv()),
+        Command::AnswerTask {
+            task: task.clone(),
+            interaction: "i".to_string(),
+            approve: true,
+            note: None,
+        },
+        Command::CancelTask(task.clone()),
+        Command::LoadTasks,
+        Command::LoadDiff(task.clone()),
+        Command::ApplyTask(task.clone()),
+        Command::DiscardTask(TaskId("t2".to_string())),
+        Command::LoadDecisions,
+        Command::LoadWorkspace,
+        Command::AcceptView("a".to_string()),
+        Command::RemoveView("r".to_string()),
+        Command::ViewAction {
+            view: "a".to_string(),
+            action: "plan".to_string(),
+            context: "{}".parse().expect("json"),
+        },
+    ]
+}
+
+#[test]
+fn sending_shows_every_pending_state_at_once() {
+    let mut model = Model::default();
+    apply_all(
+        &mut model,
+        vec![
+            Event::SummaryLoaded(Ok(summary())),
+            started(7, ActivityKind::Agent),
+        ],
+    );
+    for command in every_command() {
+        model.sent(&command);
+    }
+    let t1 = TaskId("t1".to_string());
+    assert_eq!(model.summary, SummaryState::Loading);
+    assert!(model.activities.items()[0].cancel_requested);
+    let setup = &model.setup;
+    assert!(setup.loading && setup.initializing_state && setup.initializing_git);
+    assert!(setup.saving && setup.saving_key);
+    let conversation = &model.conversation;
+    assert!(conversation.opening && conversation.stopping);
+    assert_eq!(conversation.outgoing, ["hi"]);
+    assert_eq!(
+        conversation.answering.get(&QuestionId("q1".to_string())),
+        Some(&Answer::Option(1))
+    );
+    assert!(
+        conversation
+            .changing
+            .contains(&DecisionId("d1".to_string()))
+    );
+    let tasks = &model.tasks;
+    assert!(tasks.loading && tasks.answering.contains(&t1) && tasks.cancelling.contains(&t1));
+    assert_eq!(tasks.diffs.get(&t1), Some(&DiffState::Loading));
+    assert_eq!(tasks.acting.get(&t1), Some(&TaskAction::Apply));
+    assert_eq!(
+        tasks.acting.get(&TaskId("t2".to_string())),
+        Some(&TaskAction::Discard)
+    );
+    assert!(model.ledger.loading && model.workspace.loading);
+    let pending: Vec<&str> = model.workspace.pending.iter().map(String::as_str).collect();
+    assert_eq!(pending, ["a", "r"]);
+    assert_eq!(
+        model.workspace.sent_actions.get("a").map(String::as_str),
+        Some("plan")
+    );
+}
+
+#[test]
+fn a_stopped_worker_undoes_every_pending_state_and_says_so() {
+    let mut model = Model::default();
+    apply_all(&mut model, vec![started(7, ActivityKind::Agent)]);
+    for command in every_command() {
+        model.sent(&command);
+    }
+    model.send_failed();
+    assert!(model.worker_stopped);
     assert_eq!(
         model.summary,
         SummaryState::Failed(WORKER_STOPPED.to_string())
     );
+    assert!(!model.activities.items()[0].cancel_requested);
+    assert!(!model.setup.loading && !model.setup.saving);
+    assert!(!model.conversation.opening && model.conversation.answering.is_empty());
+    assert_eq!(
+        model.conversation.outgoing,
+        ["hi"],
+        "kept, shown as not sent"
+    );
+    assert!(model.tasks.acting.is_empty() && model.tasks.diffs.is_empty());
+    assert!(!model.ledger.loading && !model.workspace.loading);
+    assert!(model.workspace.pending.is_empty());
+}
+
+#[test]
+fn refusals_settle_every_pending_state_with_an_error_each() {
+    let mut model = Model::default();
+    apply_all(
+        &mut model,
+        vec![
+            started(7, ActivityKind::Agent),
+            Event::ConversationOpened {
+                conversation: conv(),
+                messages: Vec::new(),
+                creator: false,
+            },
+        ],
+    );
+    for command in every_command() {
+        model.sent(&command);
+    }
+    let t1 = TaskId("t1".to_string());
+    let refusals = vec![
+        Subject::Task(t1.clone()),
+        Subject::Task(TaskId("t2".to_string())),
+        Subject::Question(QuestionId("q1".to_string())),
+        Subject::Decision(DecisionId("d1".to_string())),
+        Subject::View("a".to_string()),
+        Subject::View("r".to_string()),
+        Subject::Activity(ActivityId(7)),
+        Subject::Settings,
+        Subject::Conversation(conv()),
+        Subject::Conversation(conv()),
+    ];
+    let count = refusals.len();
+    let events = refusals
+        .into_iter()
+        .map(|subject| Event::Refused {
+            subject,
+            message: "No.".to_string(),
+        })
+        .collect();
+    assert_eq!(apply_all(&mut model, events), vec![Cue::Error; count]);
+
+    assert!(!model.activities.items()[0].cancel_requested);
+    let setup = &model.setup;
+    assert!(!setup.loading && !setup.saving && !setup.saving_key);
+    assert!(!setup.initializing_state && !setup.initializing_git);
+    assert!(setup.state_refused);
+    let conversation = &model.conversation;
+    assert!(!conversation.opening && !conversation.stopping);
+    assert!(conversation.answering.is_empty() && conversation.changing.is_empty());
+    assert!(conversation.outgoing.is_empty());
+    assert_eq!(
+        conversation.returned,
+        ["hi"],
+        "the second refusal returns it"
+    );
+    let tasks = &model.tasks;
+    assert!(tasks.answering.is_empty() && tasks.cancelling.is_empty());
+    assert!(tasks.acting.is_empty());
+    assert_eq!(
+        tasks.diffs.get(&t1),
+        Some(&DiffState::Failed("No.".to_string()))
+    );
+    assert!(model.workspace.pending.is_empty() && model.workspace.sent_actions.is_empty());
+
+    // Trying again drops each refusal.
+    for command in every_command() {
+        model.sent(&command);
+    }
+    assert_eq!(model.setup.refusal, None);
+    assert_eq!(model.conversation.refusal, None);
+    assert!(model.conversation.answer_refusals.is_empty());
+    assert!(model.conversation.change_refusals.is_empty());
+    assert!(model.tasks.refusals.is_empty());
+    assert!(model.workspace.refusals.is_empty());
+    assert_eq!(model.activities.items()[0].cancel_refusal, None);
+}
+
+#[test]
+fn project_state_ready_asks_for_a_fresh_summary() {
+    let mut model = Model::default();
+    apply_all(&mut model, vec![Event::ProjectStateReady]);
+    assert_eq!(model.take_follow_ups(), [Command::LoadSummary]);
+    assert!(model.take_follow_ups().is_empty());
+}
+
+#[test]
+fn a_stopped_worker_keeps_a_summary_it_already_read() {
+    let mut model = Model::default();
+    apply_all(&mut model, vec![Event::SummaryLoaded(Ok(summary()))]);
+    model.send_failed();
+    assert_eq!(model.summary, SummaryState::Loaded(summary()));
+}
+
+#[test]
+fn task_cues_follow_the_record() {
+    let mut model = Model::default();
+    let mut done = task("t1", "Toggle", TaskStatus::Succeeded);
+    let cues = apply_all(&mut model, vec![Event::TaskUpdated(Box::new(done.clone()))]);
+    assert_eq!(cues, [Cue::Done]);
+    done.disposition = TaskDisposition::Applied;
+    let cues = apply_all(&mut model, vec![Event::TaskUpdated(Box::new(done))]);
+    assert_eq!(cues, [Cue::Confirm]);
+    let failed = Event::Diff {
+        task: TaskId("t1".to_string()),
+        diff: Err("no branch".to_string()),
+    };
+    assert_eq!(apply_all(&mut model, vec![failed]), [Cue::Error]);
 }

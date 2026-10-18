@@ -1,0 +1,318 @@
+# PolyWright's scaffolder: creates a new project's initial structure from the
+# Project Creator's scaffold instructions, sent to Leviath as an inline run
+# graph.
+#
+# plan -> build -> verify -> summary
+#
+# The user accepted the project's name, stack and scaffold before this runs
+# (a one-way door in PolyWright), so the run carries those out and nothing
+# more: the smallest working skeleton, with a README and a test command that
+# passes. It runs in a task worktree the user applies or discards, with nobody
+# to answer questions. Shell commands still ask the user, through PolyWright,
+# so the stages batch the few they must run and never work around a denial.
+#
+# Stages name models and never a provider, so Leviath starts each one on the
+# user's own provider preference. There is no compaction model: Leviath runs
+# one only on the provider it names, which would bypass that preference, so
+# `compact` edges carry their regions as written.
+
+[graph]
+title = "PolyWright scaffolder"
+description = "Creates a new project's smallest working skeleton, with a README and a passing test command"
+entry = "plan"
+
+# An unattended task's launch allows write_file and edit_file and nothing
+# else. Every shell command outside Leviath's read-only safe list asks the
+# user each time.
+tool_permissions = { read_file = "allow", read_files = "allow", list_dir = "allow", write_file = "ask", edit_file = "ask", shell = "ask" }
+
+[[graph.inputs]]
+name = "task"
+type = { kind = "text", multiline = true }
+required = true
+description = "The scaffold instructions from the accepted project proposal."
+binds = [{ region = "task" }]
+
+[[graph.inputs]]
+name = "constraints"
+type = { kind = "text", multiline = true }
+description = "What the scaffold must not do, one per line."
+binds = [{ region = "constraints" }]
+
+[[graph.inputs]]
+name = "acceptance"
+type = { kind = "text", multiline = true }
+description = "How to tell the scaffold is done, one criterion per line."
+binds = [{ region = "acceptance" }]
+
+[[graph.inputs]]
+name = "project"
+type = { kind = "text", multiline = true }
+description = "The PolyWright project manifest (TOML): the product's name, description, kind and stack."
+binds = [{ region = "project" }]
+
+[[graph.inputs]]
+name = "request"
+type = { kind = "text", multiline = true }
+description = "The user's latest messages, for intent. The task says what to create."
+binds = [{ region = "request" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    { name = "task", kind = "pinned", budget = "3%", required = true, required_message = "This scaffolder needs a task: the scaffold instructions.", volatility = "stable" },
+    { name = "constraints", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "acceptance", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "project", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "request", kind = "pinned", budget = "2%", volatility = "stable" },
+    # Whatever is already here: usually nothing, sometimes a few files.
+    { name = "repo_files", kind = "pinned", budget = "2%", volatility = "stable", seed = { command = "git ls-files" } },
+    { name = "tree", kind = "pinned", budget = "1%", volatility = "stable", seed = { tools = { calls = [{ tool = "list_dir", args = { path = "." } }] } } },
+    # The machine's toolchains, so the plan builds on what is installed.
+    { name = "machine", kind = "pinned", budget = "1%", volatility = "stable", seed = { tools = { calls = [{ tool = "system_info", args = {} }] } } },
+    { name = "plan", kind = "pinned", budget = "4%" },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    { name = "stuck_report", kind = "pinned", budget = "1%" },
+    { name = "decisions", kind = { kind = "sliding_window", max_items = 10 }, budget = "2%" },
+    { name = "changelog", kind = { kind = "sliding_window", max_items = 40 }, budget = "3%" },
+    { name = "implementation", kind = "compacting", budget = "25%", compact_at = 0.8 },
+    { name = "impl_history", kind = { kind = "compact_history", source = "implementation" }, budget = "2%", volatility = "grows" },
+    { name = "test_results", kind = "clearable", budget = "6%" },
+    { name = "errors", kind = { kind = "sliding_window", max_items = 5 }, budget = "2%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "20%" },
+    { name = "scratch", kind = "clearable", budget = "6%" },
+]
+
+# ─── Stage 1: Plan ───────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "plan"
+description = "Check what exists and what is installed, then plan the skeleton"
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+tools = ["read_file", "read_files", "list_dir", "which_command", "shell", "context_write", "context_read"]
+max_iterations = 12
+max_revisits = 2
+tool_routing = { default_region = "conversation", tool_regions = { shell = "scratch" }, keep_results = true }
+system_prompt = """
+You are the scaffolding specialist working for PolyWright. The user accepted a
+new project: `project` holds its name, description, kind and stack, and
+`task` the scaffold instructions. Nobody will answer questions in this run:
+decide, and say what you decided.
+
+Shell commands ask the user. Each command outside Leviath's read-only list
+(ls, cat, grep, git status and the like) waits for the user to approve it,
+every time. So keep the prompts few:
+- Learn from files and the free tools (which_command, `machine`), not from
+  commands.
+- Batch: put what you must run into one command line (`a && b`).
+- Just before each shell call, say in one sentence what it runs and why.
+- If the user denies a command, do not run it again or get its effect another
+  way (another spelling, a script, a redirect). Follow their feedback if they
+  gave any; otherwise go on without it and record in `decisions` what is left
+  unverified.
+
+Plan before you create anything:
+1. See what is already here (`repo_files`, `tree`). Keep existing files; build
+   around them unless the instructions say otherwise.
+2. Check the toolchains the stack needs with which_command (it asks nothing).
+   If their versions matter, get them all in ONE shell line
+   (`node --version && npm --version`). Change nothing here.
+3. Write the plan to `plan` (context_write, key "plan"):
+   - every file to create, one line each on what it holds
+   - the README's sections: what the product is, how to run it, how to test it
+   - the test command, and the one smoke test it runs at first
+   - a .gitignore for the stack
+   - any dependency to install, with why; prefer the standard library and the
+     stack's built-in test runner
+   - what you chose where the instructions were open, and why
+
+Keep it the smallest skeleton that runs and passes its test: no features
+beyond what the instructions name. If a required toolchain is missing, plan
+the files anyway, and record in `decisions` that the test command could not
+be run here and why."""
+
+[[graph.edges]]
+name = "error_recovery"
+from = "plan"
+to = "error_recovery"
+when = "error"
+
+[[graph.edges]]
+name = "build"
+from = "plan"
+to = "build"
+hint = "The plan is written to `plan`"
+gate = { require_regions = ["plan"], message = "Write the plan to the `plan` region (context_write, key \"plan\") before building." }
+
+[[graph.edges]]
+name = "summary"
+from = "plan"
+to = "summary"
+when = "dead_end"
+
+# ─── Stage 2: Build ──────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "build"
+description = "Create the skeleton, its README and its test"
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-opus-5-5" }, { model = "gpt-5.5" }, { model = "gemini-3.1-pro-preview" }] }
+tools = ["write_file", "edit_file", "read_file", "read_files", "list_dir", "shell", "context_append", "context_read"]
+max_iterations = 50
+max_revisits = 4
+tool_routing = { default_region = "conversation", tool_regions = { shell = "test_results", write_file = "implementation", edit_file = "implementation" }, keep_results = true }
+system_prompt = """
+Create the skeleton in `plan`.
+
+- Write every file with write_file and change files with edit_file, never
+  through shell redirection: only those two are recorded.
+- Use shell for the stack's own offline tooling and to run the test command.
+  Install only the dependencies the plan names, pinned in the project's own
+  manifest. No global installs.
+- Stay inside this working copy. Never touch `.polywright/`: it is
+  PolyWright's own state.
+- Do not commit, push, or create branches. PolyWright commits this working
+  copy itself, and the user applies or discards it.
+
+Shell commands ask the user. Each command outside Leviath's read-only list
+waits for the user to approve it, every time, so run few:
+- Write every file first, then run the commands: one line for the install the
+  plan names, if any, and the test command, as the README writes it. Re-run
+  that same test command after a fix, not a new variant of it.
+- Just before each shell call, say in one sentence what it runs and why.
+- If the user denies a command, do not run it again or get its effect another
+  way (another spelling, a script, a redirect, a file the build runs for you).
+  Follow their feedback if they gave any; otherwise go on without it, and
+  record in `decisions` what was not run.
+
+The README must say what the product is (from `project`), how to run it, and
+the exact test command. Then run that test command and make it pass. Log each
+file you create in `changelog` (context_append), and each choice the plan left
+open in `decisions`."""
+
+[[graph.edges]]
+name = "error_recovery"
+from = "build"
+to = "error_recovery"
+when = "error"
+
+[[graph.edges]]
+name = "verify"
+from = "build"
+to = "verify"
+hint = "The skeleton is created and its test command was run"
+gate = { require_modifications = true, region = "implementation" }
+
+# A build that stops making progress goes to verify, which reports what is
+# there rather than letting the loop run on.
+[[graph.edges]]
+name = "verify_stuck"
+from = "build"
+to = "verify"
+when = "stuck"
+stuck = { after_iterations = 40, after_same_file_edits = 5 }
+
+[[graph.edges]]
+name = "summary"
+from = "build"
+to = "summary"
+when = "dead_end"
+
+# ─── Stage 3: Verify ─────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "verify"
+description = "Check the skeleton against the plan and run its test from scratch"
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-opus-5-5" }, { model = "gpt-5.5" }, { model = "gemini-3.1-pro-preview" }] }
+tools = ["read_file", "read_files", "list_dir", "shell", "context_read"]
+max_iterations = 15
+max_revisits = 3
+tool_permissions = { shell = "ask" }
+tool_routing = { default_region = "conversation", tool_regions = { shell = "test_results" }, keep_results = true }
+transition_prompt = """
+- If anything must be fixed, take 'build'.
+- If the skeleton matches the plan and its test passes (or cannot run here,
+  as `decisions` records), take 'summary'."""
+system_prompt = """
+You check; you do not repair. There is no write or edit tool here.
+
+- Every file in `plan` exists and holds what the plan says.
+- The README says what the product is, how to run it, and the exact test
+  command, and that command is the one that works.
+- Run the test command yourself, once, exactly as the README writes it, and
+  read the result. Don't trust an earlier claim that it passed. A shell
+  command outside Leviath's read-only list waits for the user to approve it,
+  so say in one sentence what it runs and why just before the call, and run
+  nothing else you do not need. If the user denies it, do not run it again or
+  get its effect another way: say in your verdict that it was not run.
+- Nothing under `.polywright/` changed, and nothing beyond the instructions
+  was added.
+
+End with one of:
+  VERIFIED - <the test command and its result>
+  NEEDS CHANGES - <the specific fixes>"""
+
+[[graph.edges]]
+name = "error_recovery"
+from = "verify"
+to = "error_recovery"
+when = "error"
+
+[[graph.edges]]
+name = "build"
+from = "verify"
+to = "build"
+hint = "Something must be fixed"
+carry = { compact = { prompt = "Summarize the required fixes as a numbered list." } }
+
+[[graph.edges]]
+name = "summary"
+from = "verify"
+to = "summary"
+hint = "The skeleton matches the plan and its test was run"
+
+# ─── Error recovery ──────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "error_recovery"
+description = "Diagnose an error that stopped a stage"
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+tools = ["read_file", "list_dir", "context_append", "context_read"]
+max_iterations = 8
+max_revisits = 2
+system_prompt = """
+A stage stopped with an error. Read `error_report`, diagnose the root cause,
+and append a one-line summary to `errors` (context_append). If the SAME error
+is already there, say what to do differently. Then go back to build."""
+
+[[graph.edges]]
+name = "build"
+from = "error_recovery"
+to = "build"
+hint = "Error diagnosed - retry the build"
+carry = { compact = {} }
+
+[[graph.edges]]
+name = "summary"
+from = "error_recovery"
+to = "summary"
+when = "dead_end"
+
+# ─── Final output ────────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "summary"
+description = "Report what was created"
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+mode = "output"
+tools = ["submit_output"]
+max_iterations = 8
+allow_complete = true
+require_output = true
+output = { format = "markdown", instructions = "At most about 250 words. Sections, in this order: one sentence on the outcome; Files (the layout, one line per file or directory); Run and test (the exact commands, and the test result); Caveats." }
+system_prompt = """
+Report what you created, for the Project Agent and the user.
+
+1. One sentence: the skeleton is ready, or what is missing and why.
+2. Files: the layout, one line per file or directory on what it holds.
+   `changelog` and `implementation` are the record.
+3. Run and test: the exact commands, and the test result you saw. Say plainly
+   if the test was not run or failed, and name any command the user denied.
+4. Caveats: choices you made (`decisions`), missing toolchains, anything not
+   verified.
+
+Never claim a test passed that you did not see pass. Do not paste the files."""

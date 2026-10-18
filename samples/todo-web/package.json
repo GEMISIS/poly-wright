@@ -1,0 +1,10 @@
+{
+  "name": "todo-web",
+  "private": true,
+  "description": "PolyWright's vertical-slice sample: a small, static todo list",
+  "type": "module",
+  "main": "todo.test.js",
+  "scripts": {
+    "test": "node --test"
+  }
+}

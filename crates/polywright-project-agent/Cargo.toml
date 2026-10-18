@@ -1,0 +1,29 @@
+[package]
+name = "polywright-project-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "The Project Agent: PolyWright's judgment loop, decision policy, and Project Creator"
+
+[dependencies]
+polywright-core = { workspace = true }
+polywright-backend = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+chrono = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+toml = { workspace = true }
+dunce = { workspace = true }
+
+[dev-dependencies]
+polywright-testkit = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

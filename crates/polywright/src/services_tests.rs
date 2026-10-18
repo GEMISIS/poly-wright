@@ -1,0 +1,131 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use polywright_backend::fake::{FakeBackend, FakeBackendCall, FakeCredentials, ScriptedReasoner};
+use polywright_backend::{AgentCatalog, AgentDefinition, BackendStatus};
+use polywright_core::settings::MemorySettingsStore;
+use polywright_core::store::MemoryStateStore;
+use polywright_core::vcs::GitVcs;
+use polywright_core::{Command, Project};
+use polywright_testkit::{TempProject, tracing_guard, wait_until, with_silenced_panics};
+
+use super::*;
+
+fn no_repaint() -> Repaint {
+    Arc::new(|| {})
+}
+
+/// Long enough never to be reached by a service that does finish.
+const PATIENT: Duration = Duration::from_secs(30);
+
+#[test]
+fn a_service_finishes_once_its_link_is_gone() {
+    let threads = ServiceThreads::default();
+    let finished = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&finished);
+    let link = threads.spawn_with(
+        Box::new(move |endpoint| {
+            while endpoint.recv().is_some() {}
+            flag.store(true, Ordering::SeqCst);
+        }),
+        no_repaint(),
+    );
+    assert!(link.send(Command::LoadSetup));
+    drop(link);
+    assert_eq!(threads.join(PATIENT), 0);
+    assert!(
+        finished.load(Ordering::SeqCst),
+        "join waited for the thread"
+    );
+}
+
+#[test]
+fn a_service_that_hangs_is_given_up_on_after_the_timeout() {
+    let _trace = tracing_guard();
+    let threads = ServiceThreads::default();
+    let (release, hold) = mpsc::channel::<()>();
+    let link = threads.spawn_with(
+        Box::new(move |_endpoint| {
+            let _ = hold.recv();
+        }),
+        no_repaint(),
+    );
+    drop(link);
+    let started = Instant::now();
+    assert_eq!(threads.join(Duration::from_millis(20)), 1);
+    assert!(started.elapsed() >= Duration::from_millis(20));
+    // The threads joined are forgotten, so a second join has none to wait on.
+    assert_eq!(threads.join(PATIENT), 0);
+    drop(release);
+}
+
+#[test]
+fn a_service_that_panics_counts_as_finished() {
+    let threads = ServiceThreads::default();
+    with_silenced_panics(|| {
+        let _link = threads.spawn_with(
+            Box::new(|_endpoint| panic!("the service failed")),
+            no_repaint(),
+        );
+        assert_eq!(threads.join(PATIENT), 0);
+    });
+}
+
+#[test]
+fn every_service_shares_one_deadline() {
+    let threads = ServiceThreads::default();
+    let first = threads.spawn_with(Box::new(|_endpoint| {}), no_repaint());
+    let second = threads.spawn_with(Box::new(|_endpoint| {}), no_repaint());
+    drop((first, second));
+    assert_eq!(threads.join(PATIENT), 0);
+}
+
+fn agent(id: &str) -> AgentDefinition {
+    AgentDefinition {
+        id: id.to_string(),
+        name: id.to_string(),
+        instructions: String::new(),
+        tools: Vec::new(),
+    }
+}
+
+#[test]
+fn the_project_agent_shuts_its_backend_down_before_join_returns() {
+    let temp = TempProject::named("demo");
+    let project = Project::open(temp.path()).unwrap();
+    let backend = Arc::new(FakeBackend::new(
+        BackendStatus::Ready {
+            version: "lev 0.6.4".to_string(),
+        },
+        Vec::new(),
+    ));
+    let parts = ServiceParts {
+        store: Arc::new(MemoryStateStore::new(&project.root)),
+        vcs: Arc::new(GitVcs::new(&project.root)),
+        settings: Arc::new(MemorySettingsStore::default()),
+        credentials: Arc::new(FakeCredentials::new(None)),
+        backend: Arc::clone(&backend) as Arc<dyn polywright_backend::Backend>,
+        reasoner: Arc::new(ScriptedReasoner::new(Vec::new())),
+        catalog: AgentCatalog {
+            project_agent: agent("project-agent"),
+            project_creator: agent("project-creator"),
+            specialists: Vec::new(),
+        },
+        validate_view: Arc::new(|_| Ok(())),
+        project,
+    };
+    let threads = ServiceThreads::default();
+    let link = threads.spawn(parts, no_repaint());
+    assert!(link.send(Command::LoadSetup));
+    let mut reported = false;
+    wait_until("the setup report", &mut || {
+        reported |= link
+            .drain()
+            .iter()
+            .any(|event| format!("{event:?}").starts_with("Setup("));
+        reported
+    });
+    drop(link);
+    assert_eq!(threads.join(PATIENT), 0);
+    assert_eq!(backend.calls().last(), Some(&FakeBackendCall::Shutdown));
+}

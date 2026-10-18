@@ -8,6 +8,30 @@ Release binaries ship through the alpha, beta and stable channels described in [
 
 ### Added
 
+- **The Project Agent.**
+  - A conversation that understands the project and streams its replies from Meta's Model API.
+  - It reads, lists and searches the project itself: confined to the folder, never `.git/` or `.polywright/`.
+  - It asks focused questions with options and a recommendation, and dispatches bounded tasks to specialists.
+- **A decision policy.**
+  - One-way doors (architecture, data, destructive work, anything external, spending or data sharing, credentials, licensing, your tools' setup) always come to you.
+  - Two-way doors follow your autonomy level: Guide me, Balanced (the default) or Autonomous. It can be set for you and overridden per project.
+  - Every assumption is shown in the conversation and recorded in a decision ledger you can review.
+- **Specialists on Leviath.**
+  - `coder`, `investigator` and `scaffolder` run as inline graphs on a `lev serve` sidecar that PolyWright starts per window. The sidecar listens on loopback only and gets a random token through the environment.
+  - It never replaces or stops your Leviath daemon.
+  - They run on whichever provider you prefer in Leviath. Each stage names models, Meta's `muse-spark-1.3` first, and never a provider.
+  - Each task works on its own git branch and worktree. It may edit files there; every shell command comes back to you as an approval.
+  - Tasks keep running when the window closes and are followed again on the next open.
+- **Changes.** Each task's diff from where it started, with Apply (`git merge --no-ff` into your branch) and Discard. Apply refuses mid-merge, mid-rebase or on a detached HEAD.
+- **Generated views.** The Project Agent can propose project-specific views in a validated subset of A2UI v0.9, drawn natively, which you accept or remove.
+- **The Project Creator.** `polywright new <dir>` interviews you about the product, pushes back on technology that is hard for agents to work with, then sets up the project and scaffolds it.
+- **One API key.**
+  - PolyWright shares Leviath's Meta key through the OS credential store by default, or keeps its own.
+  - Keys are read off the UI thread and never logged or written to project files.
+  - `-contributor` models need explicit consent to data sharing.
+- **Project state.** It lives in `.polywright/`, created only after you agree: the manifest, views and decision ledger are meant to be committed; transcripts, task records and worktrees are git-ignored.
+- **New commands.** `polywright chat` (the Project Agent in a terminal), `polywright setup [--json]`, `polywright key [--share]` and `polywright new`, plus `cargo xtask demo` (a committed copy of the todo-web sample to try it on).
+- **The window.** The window gains the Conversation, Changes, Decisions and Settings views, consent and setup banners, and live agent activity in the Activity indicator.
 - A native shell built on egui that opens a project folder read-only. The top bar shows the project's name and path, and the Overview lists the folder's entries, loaded by a background worker so the window never waits on the disk. The scan can be cancelled mid-way, which matters for huge folders and slow network shares.
 - An Activity indicator in the top bar, always visible: a spinner and a count while anything runs, a popover listing each operation with its kind, elapsed time, state and a Cancel button, and the latest finished operation's outcome ("Done: ...", "Failed: ...") for a few seconds after it ends.
 - Sound and visual feedback: every control, including the debug shortcuts and the debug window's close button, animates and plays a cue synthesized in code. Cues are pre-rendered once on the audio thread, so a click never synthesizes or copies samples. A sound toggle mutes them and its popover sets the volume; both are saved within about two seconds and persist across restarts.

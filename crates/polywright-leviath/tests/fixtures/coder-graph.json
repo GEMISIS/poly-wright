@@ -1,0 +1,809 @@
+{
+ "title": "PolyWright coder",
+ "description": "One bounded code change in a PolyWright task worktree, with tests, ending in a summary of what changed",
+ "entry": "discover",
+ "tool_permissions": {
+  "read_file": "allow",
+  "read_files": "allow",
+  "list_dir": "allow",
+  "write_file": "ask",
+  "edit_file": "ask",
+  "shell": "ask"
+ },
+ "inputs": [
+  {
+   "name": "task",
+   "type": {
+    "kind": "text",
+    "multiline": true
+   },
+   "required": true,
+   "description": "The one bounded change to make, and why.",
+   "binds": [
+    {
+     "region": "task"
+    }
+   ]
+  },
+  {
+   "name": "constraints",
+   "type": {
+    "kind": "text",
+    "multiline": true
+   },
+   "description": "What the change must not do, one per line.",
+   "binds": [
+    {
+     "region": "constraints"
+    }
+   ]
+  },
+  {
+   "name": "acceptance",
+   "type": {
+    "kind": "text",
+    "multiline": true
+   },
+   "description": "How to tell the change is done, one criterion per line.",
+   "binds": [
+    {
+     "region": "acceptance"
+    }
+   ]
+  },
+  {
+   "name": "project",
+   "type": {
+    "kind": "text",
+    "multiline": true
+   },
+   "description": "The PolyWright project manifest (TOML): the product, its stack and the user's preferences.",
+   "binds": [
+    {
+     "region": "project"
+    }
+   ]
+  },
+  {
+   "name": "request",
+   "type": {
+    "kind": "text",
+    "multiline": true
+   },
+   "description": "The user's latest messages, for intent. The task says what to do.",
+   "binds": [
+    {
+     "region": "request"
+    }
+   ]
+  }
+ ],
+ "layout": {
+  "total_budget_tokens": 0,
+  "regions": [
+   {
+    "name": "task",
+    "kind": "pinned",
+    "budget": "2%",
+    "required": true,
+    "required_message": "This coder needs a task: the one bounded change to make.",
+    "volatility": "stable"
+   },
+   {
+    "name": "constraints",
+    "kind": "pinned",
+    "budget": "1%",
+    "volatility": "stable"
+   },
+   {
+    "name": "acceptance",
+    "kind": "pinned",
+    "budget": "1%",
+    "volatility": "stable"
+   },
+   {
+    "name": "project",
+    "kind": "pinned",
+    "budget": "1%",
+    "volatility": "stable"
+   },
+   {
+    "name": "request",
+    "kind": "pinned",
+    "budget": "2%",
+    "volatility": "stable"
+   },
+   {
+    "name": "conventions",
+    "kind": "pinned",
+    "budget": "2%",
+    "volatility": "stable",
+    "seed": {
+     "files": [
+      "AGENTS.md",
+      "CLAUDE.md",
+      "CONVENTIONS.md",
+      "CONTRIBUTING.md",
+      "STYLEGUIDE.md",
+      "STYLE.md",
+      ".editorconfig",
+      "rustfmt.toml",
+      ".rustfmt.toml",
+      ".prettierrc",
+      ".eslintrc.json",
+      "ruff.toml",
+      "pyproject.toml"
+     ]
+    }
+   },
+   {
+    "name": "architecture",
+    "kind": "pinned",
+    "budget": "3%",
+    "volatility": "stable",
+    "seed": {
+     "files": [
+      "ARCHITECTURE.md",
+      "DESIGN.md",
+      "docs/ARCHITECTURE.md",
+      "docs/architecture.md",
+      "README.md"
+     ]
+    }
+   },
+   {
+    "name": "repo_files",
+    "kind": "pinned",
+    "budget": "3%",
+    "volatility": "stable",
+    "seed": {
+     "command": "git ls-files"
+    }
+   },
+   {
+    "name": "plan",
+    "kind": "pinned",
+    "budget": "5%"
+   },
+   {
+    "name": "blockers",
+    "kind": "pinned",
+    "budget": "1%"
+   },
+   {
+    "name": "stuck_report",
+    "kind": "pinned",
+    "budget": "1%"
+   },
+   {
+    "name": "error_report",
+    "kind": "pinned",
+    "budget": "1%"
+   },
+   {
+    "name": "discovery",
+    "kind": "pinned",
+    "budget": "4%",
+    "required": true,
+    "required_message": "Populate `discovery` (context_write) with this project's build system, test runner, layout and conventions before leaving the discover stage.",
+    "volatility": "grows"
+   },
+   {
+    "name": "workflow",
+    "kind": "pinned",
+    "budget": "2%",
+    "required": true,
+    "required_message": "Populate `workflow` (context_write) with the tier and the literal BASELINE / VERIFY / DONE WHEN lines before leaving the discover stage.",
+    "volatility": "grows"
+   },
+   {
+    "name": "baseline",
+    "kind": "pinned",
+    "budget": "3%"
+   },
+   {
+    "name": "codebase",
+    "kind": "compacting",
+    "budget": "25%",
+    "compact_at": 0.8,
+    "volatility": "grows"
+   },
+   {
+    "name": "codebase_history",
+    "kind": {
+     "kind": "compact_history",
+     "source": "codebase"
+    },
+    "budget": "2%",
+    "volatility": "grows"
+   },
+   {
+    "name": "implementation",
+    "kind": "compacting",
+    "budget": "35%",
+    "compact_at": 0.8
+   },
+   {
+    "name": "impl_history",
+    "kind": {
+     "kind": "compact_history",
+     "source": "implementation"
+    },
+    "budget": "2%",
+    "volatility": "grows"
+   },
+   {
+    "name": "decisions",
+    "kind": {
+     "kind": "sliding_window",
+     "max_items": 10
+    },
+    "budget": "3%"
+   },
+   {
+    "name": "changelog",
+    "kind": {
+     "kind": "sliding_window",
+     "max_items": 20
+    },
+    "budget": "2%"
+   },
+   {
+    "name": "test_results",
+    "kind": "clearable",
+    "budget": "4%"
+   },
+   {
+    "name": "errors",
+    "kind": {
+     "kind": "sliding_window",
+     "max_items": 5
+    },
+    "budget": "2%"
+   },
+   {
+    "name": "conversation",
+    "kind": {
+     "kind": "sliding_window",
+     "max_items": 40,
+     "eviction": {
+      "bulk": 20
+     }
+    },
+    "budget": "20%"
+   },
+   {
+    "name": "scratch",
+    "kind": "clearable",
+    "budget": "8%"
+   }
+  ]
+ },
+ "stages": [
+  {
+   "name": "discover",
+   "description": "Map the codebase and synthesize a verification workflow",
+   "model": {
+    "models": [
+     {
+      "model": "muse-spark-1.3"
+     },
+     {
+      "model": "claude-sonnet-5-5"
+     },
+     {
+      "model": "gpt-5.4-mini"
+     },
+     {
+      "model": "gemini-3.5-flash"
+     }
+    ]
+   },
+   "tools": [
+    "read_file",
+    "read_files",
+    "list_dir",
+    "shell",
+    "context_write",
+    "context_read"
+   ],
+   "max_iterations": 8,
+   "max_revisits": 2,
+   "tool_routing": {
+    "default_region": "conversation",
+    "tool_regions": {
+     "read_file": "codebase",
+     "read_files": "codebase",
+     "list_dir": "codebase",
+     "shell": "scratch"
+    },
+    "keep_results": true
+   },
+   "system_prompt": "You are a coding specialist working for PolyWright. PolyWright's Project Agent\nagreed this change with the user and handed it to you: `task` is what to do,\n`constraints` what not to do, `acceptance` how to tell it is done, `project`\nthe product and its stack, and `request` the user's own words for intent.\nNobody will answer questions in this run: decide, and say what you decided.\n\nShell commands ask the user. Each command outside Leviath's read-only list\n(ls, cat, grep, git status, git diff and the like) waits for the user to\napprove it, every time. So keep the prompts few:\n- Learn from files (read_file, list_dir), not from commands.\n- Batch: put what you must run into one command line (`a && b`), and settle\n  on one test command that later stages reuse as written.\n- Just before each shell call, say in one sentence what it runs and why.\n- If the user denies a command, do not run it again or get its effect another\n  way (another spelling, a script, a redirect). Follow their feedback if they\n  gave any; otherwise go on without it and record what is left unverified.\n\nBefore any planning, answer two questions about THIS working copy: what is it,\nand how is work in it verified? Do not plan or edit here.\n\nStart from what you already have:\n- `repo_files` holds the tracked file list (empty if this isn't a git repo).\n- `architecture` and `conventions` are pre-loaded with design docs, agent\n  notes (AGENTS.md, CLAUDE.md) and style files. Treat agent notes as\n  authoritative.\n\nFill the gaps with list_dir and read_file: the build and test commands are\nusually in a manifest (package.json scripts, Cargo.toml, pyproject.toml), a\nMakefile, a CI workflow or the README. Use shell here only when the files\ncannot tell you, at most once, read-only (e.g. `cargo test -- --list`,\n`pytest --collect-only -q`). Change nothing. Spend your few iterations on the\narea the task touches, not a full tour.\n\nWrite `discovery` (context_write) covering:\n- language, build system, and how to build\n- the test runner, the command for the WHOLE suite, and the command for a\n  SINGLE test or file\n- the directory layout and where the code for this task lives\n- conventions worth obeying that `conventions` does not already state\n\nThen classify the project into one tier and write `workflow` (context_write):\n- TIER 1: no tests, nothing to verify against. The plan must build the\n  verification: name the test to write and how to run it.\n- TIER 2: some tests. Name the ones that cover the area and the gap a new\n  test should fill.\n- TIER 3: a rich suite. Name the subset to run per change and the full-suite\n  command for the final pass.\n\n`workflow` must end with three literal lines the later stages execute:\n  BASELINE: <command to run BEFORE any edit>\n  VERIFY: <command to re-run after a change>\n  DONE WHEN: <the bar: the acceptance criteria met, the new or changed tests\n  passing, and no regressions against the baseline>\nEach run of BASELINE or VERIFY is one prompt for the user, so make them one\nand the same command where you can: the tests for the area, or the whole\nsuite when it is quick.\n\nIf there is genuinely no way to verify yet, say so in `workflow` rather than\ninventing a command that won't run."
+  },
+  {
+   "name": "plan",
+   "description": "Turn the task into a short, verifiable implementation plan",
+   "model": {
+    "models": [
+     {
+      "model": "muse-spark-1.3"
+     },
+     {
+      "model": "claude-sonnet-5-5"
+     },
+     {
+      "model": "gpt-5.4-mini"
+     },
+     {
+      "model": "gemini-3.5-flash"
+     }
+    ]
+   },
+   "tools": [
+    "read_file",
+    "read_files",
+    "list_dir",
+    "context_write",
+    "context_read"
+   ],
+   "max_iterations": 15,
+   "max_revisits": 4,
+   "tool_routing": {
+    "default_region": "conversation",
+    "tool_regions": {
+     "read_file": "codebase",
+     "read_files": "codebase",
+     "list_dir": "codebase"
+    },
+    "keep_results": true
+   },
+   "transition_prompt": "- If `plan` holds a plan that meets the task within its constraints, take\n  'implement'.\n- If the task cannot be done without a decision only the user can make, and\n  you have written why to `blockers`, take 'blocked'.",
+   "system_prompt": "You are the planning stage. Read `discovery` and `workflow` first; explore\nwith list_dir and read_file only to fill real gaps.\n\nThe task was agreed with the user. Do not renegotiate it or widen it: do the\nsmallest change that meets `task` and every line of `acceptance`, within\n`constraints`. Where the task leaves a detail open, choose the reading that\nfits the existing code and conventions, and record the choice and why in the\nplan.\n\nSome choices are not yours to make, even with nobody to ask. If doing the task\nwould mean any of these, do not plan around it:\n- changing core technology, the architecture or the data model, or migrating\n  stored data\n- deleting or overwriting work beyond what the task names\n- pushing, publishing, deploying, or sending anything off the machine\n- touching credentials or secrets, or changing a license\n- breaking a constraint\nIn that case write `blockers` (context_write): what the task needs, which\ndecision only the user can make, and the options you see with the one you\nwould recommend. Then take the `blocked` edge.\n\nOtherwise write the plan to `plan` (context_write, key \"plan\"):\n\n## Plan\n<numbered steps: the files to create or modify and what each change does>\n\n## Tests\n<the tests to add or update, and the VERIFY command that runs them>\n\n## Decisions\n<each detail you chose, and why>\n\nBe specific: the implement stage executes exactly what you write. You cannot\nedit files here."
+  },
+  {
+   "name": "implement",
+   "description": "Make the planned change, with tests",
+   "model": {
+    "models": [
+     {
+      "model": "muse-spark-1.3"
+     },
+     {
+      "model": "claude-opus-5-5"
+     },
+     {
+      "model": "gpt-5.5"
+     },
+     {
+      "model": "gemini-3.1-pro-preview"
+     }
+    ]
+   },
+   "tools": [
+    "write_file",
+    "read_file",
+    "read_files",
+    "edit_file",
+    "list_dir",
+    "shell",
+    "context_write",
+    "context_append",
+    "context_read"
+   ],
+   "max_iterations": 60,
+   "max_revisits": 5,
+   "tool_routing": {
+    "default_region": "conversation",
+    "tool_regions": {
+     "read_file": "codebase",
+     "read_files": "codebase",
+     "list_dir": "codebase",
+     "shell": "test_results",
+     "write_file": "implementation",
+     "edit_file": "implementation"
+    },
+    "keep_results": true
+   },
+   "system_prompt": "You are the implementation stage. Execute the plan in `plan` step by step.\n\n- Create files with write_file and change them with edit_file. Do NOT edit\n  files through shell (no `sed -i`, `tee`, `>` redirection or here-docs): only\n  write_file and edit_file are recorded for the review.\n- Use shell only to build and run tests.\n- Stay inside this working copy. Never edit anything under `.polywright/`:\n  it is PolyWright's own state.\n- Do not commit, push, or switch or create branches. PolyWright commits this\n  working copy itself when you finish, and the user applies or discards it.\n- Add a dependency only when the plan or the task calls for it; record it in\n  `decisions`. No global installs.\n\nShell commands ask the user. Each command outside Leviath's read-only list\n(ls, cat, grep, git status, git diff and the like) waits for the user to\napprove it, every time, so run few:\n- Batch: one command line for what you need (`a && b`), and the same VERIFY\n  command each time, as `workflow` writes it.\n- Just before each shell call, say in one sentence what it runs and why.\n- If the user denies a command, do not run it again or get its effect another\n  way (another spelling, a script, a redirect, a file the build runs for you).\n  Follow their feedback if they gave any; otherwise go on without it, and\n  record in `decisions` what was not run and what that leaves unverified.\n\nFollow `workflow`, which ends with BASELINE, VERIFY and DONE WHEN:\n1. Before your FIRST edit, run BASELINE and context_write the result to\n   `baseline`: which tests pass and which already fail. (No runnable suite yet:\n   write \"no baseline - nothing to run yet\" and build the verification first.)\n2. Run VERIFY when a logical change is complete, not after every edit, and\n   not only at the end.\n3. Compare every VERIFY with `baseline`. If a test that passed there now\n   fails, you broke it: say so, and fix it before anything else.\n4. Before finishing, run the full suite once, unless VERIFY already is the\n   full suite and passed after your last edit.\n\nTests are part of the change: add or update tests that prove each line of\n`acceptance`, unless the task says otherwise. You are done when DONE WHEN is\nmet, not when most tests pass.\n\nKeep two running logs: `decisions` (context_append), each non-obvious choice\nand why; `changelog` (context_append), one line per file created or modified.\n\nFinish with a short summary: what changed, the final test counts, and whether\nanything regressed against `baseline`."
+  },
+  {
+   "name": "review",
+   "description": "Review the change against the task and re-run the tests",
+   "model": {
+    "models": [
+     {
+      "model": "muse-spark-1.3"
+     },
+     {
+      "model": "claude-opus-5-5"
+     },
+     {
+      "model": "gpt-5.5"
+     },
+     {
+      "model": "gemini-3.1-pro-preview"
+     }
+    ]
+   },
+   "tools": [
+    "read_file",
+    "read_files",
+    "list_dir",
+    "shell",
+    "context_read"
+   ],
+   "max_iterations": 20,
+   "max_revisits": 3,
+   "tool_permissions": {
+    "shell": "ask"
+   },
+   "tool_routing": {
+    "default_region": "conversation",
+    "tool_regions": {
+     "read_file": "codebase",
+     "read_files": "codebase",
+     "list_dir": "codebase",
+     "shell": "test_results"
+    },
+    "keep_results": true
+   },
+   "transition_prompt": "- If anything must be fixed, take 'implement'.\n- If the change meets the task and DONE WHEN, take 'summary'.\nMinor style issues don't warrant another implementation pass.",
+   "system_prompt": "You are the review stage. You review; you do not repair. There is no write or\nedit tool here: report problems and route back to `implement`.\n\nUse `changelog` (and `implementation`, the mechanical record of every write)\nto see which files changed, and `decisions` to see why. Read those files and\ncheck:\n- Correctness: does it do what `task` asks, meet every line of `acceptance`,\n  and respect every line of `constraints`?\n- Scope: nothing beyond the task, nothing under `.polywright/`, no commits.\n- Tests: do they prove the acceptance criteria, or only exercise the code?\n- Edge cases, error handling, conventions, and obvious security problems.\n\nRe-run the tests with shell, once, as `workflow`'s VERIFY command writes it:\neach shell command outside Leviath's read-only list waits for the user to\napprove it, so say in one sentence what it runs and why just before the call,\nand run nothing else you do not need. If the user denies it, do not run it\nagain or get its effect another way: review the code without it, and say in\nyour verdict that the tests were not re-run. Don't approve on an unverified\nclaim. Anything that passed in `baseline` and fails now is a regression and\nis grounds for NEEDS CHANGES on its own. If `error_report` says implement hit\nits iteration cap, assume the work is incomplete and check every DONE WHEN\ncriterion.\n\nEnd with one of:\n  APPROVED - no significant issues\n  NEEDS CHANGES - <the specific required changes>"
+  },
+  {
+   "name": "reassess",
+   "description": "Step back after no progress: diagnose the dead end and re-plan",
+   "model": {
+    "models": [
+     {
+      "model": "muse-spark-1.3"
+     },
+     {
+      "model": "claude-opus-5-5"
+     },
+     {
+      "model": "gpt-5.5"
+     },
+     {
+      "model": "gemini-3.1-pro-preview"
+     }
+    ]
+   },
+   "tools": [
+    "read_file",
+    "read_files",
+    "list_dir",
+    "shell",
+    "context_write",
+    "context_append",
+    "context_read"
+   ],
+   "max_iterations": 8,
+   "max_revisits": 2,
+   "tool_permissions": {
+    "shell": "ask"
+   },
+   "tool_routing": {
+    "default_region": "conversation",
+    "tool_regions": {
+     "read_file": "codebase",
+     "read_files": "codebase",
+     "list_dir": "codebase",
+     "shell": "test_results"
+    },
+    "keep_results": true
+   },
+   "system_prompt": "You are NOT here to write code: you have no write tools on purpose. You were\npulled out of implementation because you stopped making progress; the\n`stuck_report` region says why.\n\n1. Re-read `task`, `acceptance` and `constraints`. State in one sentence what\n   \"done\" means, and check it against DONE WHEN in `workflow`.\n2. Separate what you VERIFIED (a command you ran, an output you saw) from what\n   you ASSUMED. `test_results`, `changelog`, `decisions` and `implementation`\n   are your evidence. The bug is almost always in the assumed column.\n3. Find the wrong assumption. The most common one is editing the wrong file:\n   confirm WHERE the behaviour under test lives before anything else.\n4. If an earlier version worked and a later edit broke it, make reverting to\n   it step 1 of the new plan. `git diff` and `git status` show what this run\n   changed.\n\nUse shell for read-only git and nothing else here: those commands are on\nLeviath's read-only list, while any other command waits for the user to\napprove it. Leave running tests to `implement`. If the user denies a command,\ndo not run it again or get its effect another way.\n\nThen rewrite `plan` (context_write, key \"plan\") with a corrected plan whose\nFIRST step is the smallest change you can verify with one command, naming\nwhat NOT to touch again. Correct the route, not the destination. Append one\nline to `errors` naming the dead end so it is not retried."
+  },
+  {
+   "name": "error_recovery",
+   "description": "Diagnose an error that stopped a stage",
+   "model": {
+    "models": [
+     {
+      "model": "muse-spark-1.3"
+     },
+     {
+      "model": "claude-sonnet-5-5"
+     },
+     {
+      "model": "gpt-5.4-mini"
+     },
+     {
+      "model": "gemini-3.5-flash"
+     }
+    ]
+   },
+   "tools": [
+    "read_file",
+    "shell",
+    "context_append",
+    "context_read"
+   ],
+   "max_iterations": 10,
+   "max_revisits": 2,
+   "tool_permissions": {
+    "shell": "ask"
+   },
+   "system_prompt": "A stage stopped with an error. Your job:\n1. Read the error text the runtime captured in `error_report`.\n2. Diagnose the root cause.\n3. Suggest a fix or workaround.\n\nDiagnose from `error_report` and the files first. Each shell command outside\nLeviath's read-only list (ls, cat, grep, git status, git diff and the like)\nwaits for the user to approve it, so run one only when the files cannot tell\nyou, batched into one line, saying in one sentence what it runs and why just\nbefore the call. A command the user denied is not a fault to work around:\nnever run it again or suggest another way to get its effect, and plan the\nwork without it.\n\nAppend a one-line summary of the failure to `errors` (context_append). If the\nSAME error is already there, change approach rather than repeating the fix.\nThen transition back to implement to retry."
+  },
+  {
+   "name": "summary",
+   "description": "Report what changed",
+   "model": {
+    "models": [
+     {
+      "model": "muse-spark-1.3"
+     },
+     {
+      "model": "claude-sonnet-5-5"
+     },
+     {
+      "model": "gpt-5.4-mini"
+     },
+     {
+      "model": "gemini-3.5-flash"
+     }
+    ]
+   },
+   "mode": "output",
+   "tools": [
+    "submit_output"
+   ],
+   "max_iterations": 8,
+   "allow_complete": true,
+   "require_output": true,
+   "output": {
+    "format": "markdown",
+    "instructions": "At most about 250 words. Sections, in this order: one sentence on the outcome; Files (one line each); Tests (commands and results); Caveats. When `blockers` holds anything, lead with 'Blocked:' and the decision the user must make, with the options and your recommendation."
+   },
+   "system_prompt": "Report what you did, for the Project Agent and the user who asked for it.\nThey will see the diff; what they cannot see is what you ran and decided.\n\n1. One sentence: what the change does now, or that it is incomplete or\n   blocked, and why.\n2. Files: each file you created, modified or deleted, one line each on what it\n   does now. `changelog` and `implementation` are the record.\n3. Tests: the commands you ran and their results, the tests you added or\n   changed, and whether anything regressed against `baseline`. Say plainly if\n   tests were not run, or failed, and name any command the user denied.\n4. Caveats: details you decided (`decisions`), anything you could not verify,\n   and loose ends.\n\nIf `blockers` holds anything, lead with \"Blocked:\" and that decision instead,\nand say that you changed nothing, or what you did change. Never claim a test\npassed that you did not see pass. Do not paste the code."
+  }
+ ],
+ "edges": [
+  {
+   "name": "error_recovery",
+   "from": "discover",
+   "to": "error_recovery",
+   "when": "error"
+  },
+  {
+   "name": "plan",
+   "from": "discover",
+   "to": "plan",
+   "hint": "Codebase mapped and verification workflow synthesized"
+  },
+  {
+   "name": "summary",
+   "from": "discover",
+   "to": "summary",
+   "when": "dead_end"
+  },
+  {
+   "name": "error_recovery",
+   "from": "plan",
+   "to": "error_recovery",
+   "when": "error"
+  },
+  {
+   "name": "implement",
+   "from": "plan",
+   "to": "implement",
+   "hint": "The plan is written to `plan` and meets the task within its constraints",
+   "gate": {
+    "require_regions": [
+     "plan"
+    ],
+    "message": "Write the plan to the `plan` region (context_write, key \"plan\") before implementing."
+   }
+  },
+  {
+   "name": "blocked",
+   "from": "plan",
+   "to": "summary",
+   "hint": "The task needs a decision only the user can make; `blockers` says which",
+   "gate": {
+    "require_regions": [
+     "blockers"
+    ],
+    "message": "Write to `blockers` what the task needs, the decision only the user can make, and the options with your recommendation."
+   }
+  },
+  {
+   "name": "summary",
+   "from": "plan",
+   "to": "summary",
+   "when": "dead_end"
+  },
+  {
+   "name": "error_recovery",
+   "from": "implement",
+   "to": "error_recovery",
+   "when": "error"
+  },
+  {
+   "name": "plan",
+   "from": "implement",
+   "to": "plan",
+   "hint": "The plan does not work; the approach needs rethinking",
+   "carry": {
+    "compact": {}
+   },
+   "gate": {
+    "require_modifications": true,
+    "region": "implementation",
+    "max_attempts": 1
+   }
+  },
+  {
+   "name": "reassess",
+   "from": "implement",
+   "to": "reassess",
+   "when": "stuck",
+   "hint": "No forward progress - step back and reassess",
+   "stuck": {
+    "after_iterations": 25,
+    "after_minutes": 20,
+    "after_same_file_edits": 5
+   },
+   "carry": {
+    "custom": {
+     "carry": [
+      "discovery",
+      "workflow",
+      "task",
+      "constraints",
+      "acceptance",
+      "project",
+      "request",
+      "architecture",
+      "plan",
+      "codebase",
+      "implementation",
+      "changelog",
+      "decisions",
+      "errors",
+      "test_results",
+      "stuck_report",
+      "error_report"
+     ],
+     "compact": [
+      "conversation"
+     ],
+     "clear": [
+      "scratch"
+     ],
+     "compact_prompt": "Summarize what was attempted in this stage: which files were edited and how often, which tests were run and their outcome, and the last point at which anything demonstrably worked."
+    }
+   }
+  },
+  {
+   "name": "review",
+   "from": "implement",
+   "to": "review",
+   "hint": "Implementation complete, ready for review",
+   "carry": {
+    "compact": {}
+   },
+   "gate": {
+    "require_modifications": true,
+    "region": "implementation"
+   }
+  },
+  {
+   "name": "summary",
+   "from": "implement",
+   "to": "summary",
+   "when": "dead_end"
+  },
+  {
+   "name": "error_recovery",
+   "from": "review",
+   "to": "error_recovery",
+   "when": "error"
+  },
+  {
+   "name": "implement",
+   "from": "review",
+   "to": "implement",
+   "hint": "Issues found - needs another implementation pass",
+   "carry": {
+    "custom": {
+     "carry": [
+      "task",
+      "constraints",
+      "acceptance",
+      "project",
+      "request",
+      "architecture",
+      "plan",
+      "codebase",
+      "changelog",
+      "decisions",
+      "discovery",
+      "workflow",
+      "baseline"
+     ],
+     "compact": [
+      "conversation"
+     ],
+     "clear": [
+      "scratch",
+      "test_results"
+     ],
+     "compact_prompt": "Summarize the review findings as a numbered list of required fixes."
+    }
+   }
+  },
+  {
+   "name": "summary",
+   "from": "review",
+   "to": "summary",
+   "hint": "The change is done and reviewed"
+  },
+  {
+   "name": "error_recovery",
+   "from": "reassess",
+   "to": "error_recovery",
+   "when": "error"
+  },
+  {
+   "name": "implement",
+   "from": "reassess",
+   "to": "implement",
+   "hint": "Corrected plan in hand - retry implementation",
+   "carry": {
+    "custom": {
+     "carry": [
+      "discovery",
+      "workflow",
+      "task",
+      "constraints",
+      "acceptance",
+      "project",
+      "request",
+      "architecture",
+      "plan",
+      "codebase",
+      "implementation",
+      "changelog",
+      "decisions",
+      "errors",
+      "stuck_report",
+      "error_report"
+     ],
+     "compact": [
+      "conversation"
+     ],
+     "clear": [
+      "scratch",
+      "test_results"
+     ],
+     "compact_prompt": "Summarize the reassessment as three things: the wrong assumption, the corrected approach, and what must be reverted first."
+    }
+   }
+  },
+  {
+   "name": "summary",
+   "from": "reassess",
+   "to": "summary",
+   "when": "dead_end"
+  },
+  {
+   "name": "implement",
+   "from": "error_recovery",
+   "to": "implement",
+   "hint": "Error diagnosed - retry implementation",
+   "carry": {
+    "compact": {}
+   }
+  },
+  {
+   "name": "summary",
+   "from": "error_recovery",
+   "to": "summary",
+   "when": "dead_end"
+  }
+ ]
+}

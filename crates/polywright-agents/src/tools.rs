@@ -1,0 +1,387 @@
+//! The conversational agents' tools, described to the model.
+//!
+//! Each schema mirrors its argument type in [`polywright_backend::tools`]:
+//! a field with a serde default is optional here, every other field is
+//! required, and enums use the types' snake_case names. The tests hold both
+//! sides together.
+
+use polywright_backend::ToolSpec;
+use polywright_backend::tools::{
+    ASK_USER, DISPATCH_SPECIALIST, LIST_DIR, PROPOSE_PROJECT, PROPOSE_VIEW, READ_FILE,
+    RECORD_ASSUMPTION, SEARCH_FILES,
+};
+use serde_json::{Value, json};
+
+/// `Door`, as serde writes it.
+pub(crate) const DOORS: [&str; 2] = ["one_way", "two_way"];
+/// `Impact`, as serde writes it.
+pub(crate) const IMPACTS: [&str; 2] = ["low", "high"];
+/// `DecisionCategory`, as serde writes it.
+pub(crate) const CATEGORIES: [&str; 14] = [
+    "product",
+    "design",
+    "code",
+    "testing",
+    "dependencies",
+    "architecture",
+    "data",
+    "destructive",
+    "external",
+    "spending",
+    "security",
+    "licensing",
+    "environment",
+    "other",
+];
+/// `AutonomyLevel`, as serde writes it.
+pub(crate) const AUTONOMY_LEVELS: [&str; 3] = ["guide_me", "balanced", "autonomous"];
+
+const CATEGORY_HELP: &str = "What the decision is about. product: behaviour and scope. design: \
+    user-facing design and copy. code: structure inside the existing architecture. testing: tests \
+    and verification. dependencies: adding, removing or upgrading them. architecture: core \
+    technology and frameworks. data: the data model and stored data, including migrations. \
+    destructive: deleting or overwriting work outside a task branch. external: pushing, \
+    publishing, deploying, or sending anything off the machine. spending: money, or opting into \
+    data sharing. security: credentials, secrets and access. licensing: licenses. environment: \
+    the user's tools and setup, such as their Leviath installation. other: anything else. \
+    architecture, data, destructive, external, spending, security, licensing and environment are \
+    always one-way doors.";
+
+const IMPACT_HELP: &str = "How much it matters. high: the user would want a say. low: a detail they are unlikely to care about.";
+
+/// The Project Agent's tools. `specialists` are the ids it may dispatch.
+pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
+    vec![
+        read_file(),
+        list_dir(),
+        search_files(),
+        ask_user(),
+        record_assumption(),
+        dispatch_specialist(specialists),
+        propose_view(),
+    ]
+}
+
+/// The Project Creator's tools.
+pub(crate) fn project_creator() -> Vec<ToolSpec> {
+    vec![ask_user(), propose_project(), read_file(), list_dir()]
+}
+
+fn spec(name: &str, description: &str, parameters: Value) -> ToolSpec {
+    ToolSpec {
+        name: name.to_string(),
+        description: description.to_string(),
+        parameters,
+    }
+}
+
+fn read_file() -> ToolSpec {
+    spec(
+        READ_FILE,
+        "Read a UTF-8 text file in the project. Each line comes back prefixed with its line \
+         number: 400 lines by default, at most 2000 per call. Binary files are refused.",
+        json!({
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "The file, relative to the project root, such as src/main.js."
+                },
+                "start_line": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The first line to return, starting at 1. Defaults to 1."
+                },
+                "max_lines": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2000,
+                    "description": "How many lines to return. Defaults to 400."
+                }
+            },
+            "required": ["path"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+fn list_dir() -> ToolSpec {
+    spec(
+        LIST_DIR,
+        "List a directory in the project, directories first and marked with a trailing /. \
+         Version control, dependency and build output folders (.git, node_modules, target, dist \
+         and the like) are skipped.",
+        json!({
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "The directory, relative to the project root. Empty or . for the root."
+                }
+            },
+            "required": [],
+            "additionalProperties": false
+        }),
+    )
+}
+
+fn search_files() -> ToolSpec {
+    spec(
+        SEARCH_FILES,
+        "Search the project's text files for a plain, case-insensitive substring. Each match \
+         comes back as path:line: text. Large and binary files are skipped.",
+        json!({
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "The text to find. Not a regular expression."
+                },
+                "path": {
+                    "type": "string",
+                    "description": "Search only this directory, relative to the project root."
+                },
+                "max_results": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 200,
+                    "description": "The most matches to return. Defaults to 50."
+                }
+            },
+            "required": ["query"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+fn ask_user() -> ToolSpec {
+    spec(
+        ASK_USER,
+        "Ask the user one question and wait for the answer, which comes back as this tool's \
+         result. Every one-way door goes through here. Offer 2-4 options with a recommendation \
+         unless the answer is open, such as a name. Call it on its own, as the last call of your \
+         turn, and don't repeat the question in your reply.",
+        json!({
+            "type": "object",
+            "properties": {
+                "question": {
+                    "type": "string",
+                    "description": "The question, in one or two sentences, saying why you recommend what you recommend."
+                },
+                "options": {
+                    "type": "array",
+                    "maxItems": 4,
+                    "description": "The choices, best first or in a natural order.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "label": {
+                                "type": "string",
+                                "description": "The option, in a few words."
+                            },
+                            "description": {
+                                "type": "string",
+                                "description": "What choosing it means, in one line."
+                            }
+                        },
+                        "required": ["label"],
+                        "additionalProperties": false
+                    }
+                },
+                "recommended": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "The index in options of the one you recommend, starting at 0."
+                },
+                "allow_free_text": {
+                    "type": "boolean",
+                    "description": "Whether the user may answer in their own words. Defaults to true."
+                },
+                "door": {
+                    "type": "string",
+                    "enum": DOORS,
+                    "description": "How reversible the decision is. one_way: hard or expensive to undo. two_way: cheap to undo."
+                },
+                "category": {
+                    "type": "string",
+                    "enum": CATEGORIES,
+                    "description": CATEGORY_HELP
+                },
+                "impact": {
+                    "type": "string",
+                    "enum": IMPACTS,
+                    "description": IMPACT_HELP
+                }
+            },
+            "required": ["question", "door", "category", "impact"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+fn record_assumption() -> ToolSpec {
+    spec(
+        RECORD_ASSUMPTION,
+        "Record a decision you made on a two-way door, so the user sees it and can change it. \
+         The service applies the user's preferences: if it answers that you may not assume this, \
+         ask the user with ask_user instead. Never for a one-way door.",
+        json!({
+            "type": "object",
+            "properties": {
+                "summary": {
+                    "type": "string",
+                    "description": "What was decided, in one line, such as \"Todo storage\"."
+                },
+                "assumption": {
+                    "type": "string",
+                    "description": "The choice you made, such as \"Keep todos in localStorage\"."
+                },
+                "rationale": {
+                    "type": "string",
+                    "description": "Why it is a reasonable default for this project."
+                },
+                "category": {
+                    "type": "string",
+                    "enum": CATEGORIES,
+                    "description": CATEGORY_HELP
+                },
+                "impact": {
+                    "type": "string",
+                    "enum": IMPACTS,
+                    "description": IMPACT_HELP
+                },
+                "revert": {
+                    "type": "string",
+                    "description": "How to undo it, such as \"Discard the task's changes\"."
+                }
+            },
+            "required": ["summary", "assumption", "rationale", "category", "impact"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
+    spec(
+        DISPATCH_SPECIALIST,
+        "Hand one bounded, testable task to a specialist. It works in its own git worktree and \
+         branch. Its result (status, the specialist's summary and the changed files) comes back \
+         as this tool's result when it finishes.",
+        json!({
+            "type": "object",
+            "properties": {
+                "specialist": {
+                    "type": "string",
+                    "enum": specialists,
+                    "description": "The specialist's id, from the list in your instructions."
+                },
+                "title": {
+                    "type": "string",
+                    "description": "A short title for the task list, such as \"Add a due date to todos\"."
+                },
+                "task": {
+                    "type": "string",
+                    "description": "What to do and why: the files, the behaviour, and the decisions already made. The specialist knows nothing else about the conversation."
+                },
+                "constraints": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "What it must not do, one item each, such as \"No new dependencies\"."
+                },
+                "acceptance": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "How to tell it is done, one concrete, checkable criterion each, including the tests that must pass."
+                }
+            },
+            "required": ["specialist", "title", "task"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+fn propose_view() -> ToolSpec {
+    spec(
+        PROPOSE_VIEW,
+        "Propose a view for this project's workspace: an A2UI document in the subset your \
+         instructions describe. It is validated first, and an error says what to fix. Unless the \
+         user chose Autonomous, it waits for them to accept it.",
+        json!({
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "A stable id in kebab-case, such as open-todos. Reusing an id replaces that view."
+                },
+                "title": {
+                    "type": "string",
+                    "description": "The view's title, shown in the views list."
+                },
+                "description": {
+                    "type": "string",
+                    "description": "What the view is for, in one line."
+                },
+                "a2ui": {
+                    "type": "object",
+                    "description": "The view: {\"components\": [...], \"data\": {...}}.",
+                    "properties": {
+                        "components": {
+                            "type": "array",
+                            "items": { "type": "object" }
+                        },
+                        "data": { "type": "object" }
+                    },
+                    "required": ["components"]
+                }
+            },
+            "required": ["id", "title", "a2ui"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+fn propose_project() -> ToolSpec {
+    spec(
+        PROPOSE_PROJECT,
+        "Propose the new project. The user confirms first: accepting creates .polywright/, a git \
+         repository if there is none, and starts the scaffolding specialist with `scaffold`. If \
+         they want changes, ask what, then propose again.",
+        json!({
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "The product's name."
+                },
+                "description": {
+                    "type": "string",
+                    "description": "What it is, in one or two sentences."
+                },
+                "kind": {
+                    "type": "string",
+                    "description": "What kind of product, such as \"static web app\" or \"command-line tool\"."
+                },
+                "stack": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "The main languages, frameworks and tools, such as [\"html\", \"javascript\", \"node:test\"]."
+                },
+                "rationale": {
+                    "type": "string",
+                    "description": "Why this stack suits the product and the agents building it."
+                },
+                "autonomy": {
+                    "type": "string",
+                    "enum": AUTONOMY_LEVELS,
+                    "description": "How much the user wants to be consulted on decisions that are easy to undo: guide_me, balanced or autonomous."
+                },
+                "scaffold": {
+                    "type": "string",
+                    "description": "Precise instructions for the scaffolding specialist: the layout, the files and what each holds, the test runner and exact test command, a .gitignore, and a README covering what it is, how to run it and how to test it."
+                }
+            },
+            "required": ["name", "description", "kind", "rationale", "scaffold"],
+            "additionalProperties": false
+        }),
+    )
+}

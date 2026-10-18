@@ -1,10 +1,15 @@
 use std::cell::RefCell;
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 
+use polywright_core::conversation::Role;
+use polywright_core::setup::KeyOrigin;
+use polywright_core::{Command, ConversationId, Event, Secret};
 use polywright_testkit::{TempProject, tracing_guard};
 
 use super::*;
+use crate::fakes::{ClosedPipe, FakeService, Step, ready_report};
 use crate::logging::{DEFAULT_FILTER, LogSource};
 
 /// An environment with a chosen working directory (or none: it was deleted)
@@ -37,24 +42,29 @@ impl Env for FakeEnv {
     }
 }
 
-/// A writer that refuses every write, like a closed pipe.
-struct ClosedPipe;
-
-impl Write for ClosedPipe {
-    fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
-        Err(io::Error::from(io::ErrorKind::BrokenPipe))
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
 /// How the seams behave in one run.
-#[derive(Default)]
 struct Seams {
     install_fails: bool,
     launch_fails: bool,
+    /// What stdin holds.
+    stdin: &'static [u8],
+    /// Whether stdin is a terminal.
+    terminal: bool,
+    /// The service headless commands talk to. The default one says nothing,
+    /// and panics if anything waits on it.
+    service: FakeService,
+}
+
+impl Default for Seams {
+    fn default() -> Self {
+        Self {
+            install_fails: false,
+            launch_fails: false,
+            stdin: b"",
+            terminal: false,
+            service: FakeService::silent(Vec::new()),
+        }
+    }
 }
 
 /// What one run did.
@@ -64,6 +74,10 @@ struct Outcome {
     err: String,
     installs: Vec<LogSpec>,
     launches: Vec<LaunchConfig>,
+    /// The projects the service was started on.
+    started: Vec<Project>,
+    /// The commands the service received.
+    commands: Vec<Command>,
 }
 
 fn args(list: &[&str]) -> Vec<OsString> {
@@ -97,14 +111,21 @@ fn run_seams(list: &[&str], env: &FakeEnv, seams: &Seams, out: &mut dyn Write) -
         inner: out,
         copy: &mut captured,
     };
+    let start = |request: ServiceRequest| seams.service.start(request);
+    let wait = || seams.service.wait();
     let code = run_from(
         args(list),
         Host {
             out: &mut tee,
             err: &mut err,
+            stdin: Box::new(seams.stdin),
+            stdin_is_terminal: seams.terminal,
             env,
             install_logging: &install,
             launch_gui: &launch,
+            run_service: &start,
+            wait: &wait,
+            wake: Arc::new(|| {}),
         },
     );
     Outcome {
@@ -113,6 +134,14 @@ fn run_seams(list: &[&str], env: &FakeEnv, seams: &Seams, out: &mut dyn Write) -
         err: String::from_utf8(err).unwrap(),
         installs: installs.into_inner(),
         launches: launches.into_inner(),
+        started: seams
+            .service
+            .requests
+            .borrow()
+            .iter()
+            .map(|request| request.project.clone())
+            .collect(),
+        commands: seams.service.commands.borrow().clone(),
     }
 }
 
@@ -453,4 +482,361 @@ fn a_window_that_cannot_open_is_a_failure() {
         "error: could not open the window: no display\n"
     );
     assert_eq!(outcome.launches.len(), 1);
+}
+
+fn run_with(list: &[&str], env: &FakeEnv, seams: Seams) -> Outcome {
+    run_seams(list, env, &seams, &mut io::sink())
+}
+
+/// A service for `chat`: it sets up and opens a conversation.
+fn conversing() -> FakeService {
+    FakeService::new(
+        |command| match command {
+            Command::LoadSetup => vec![Event::Setup(ready_report())],
+            Command::OpenConversation => vec![Event::ConversationOpened {
+                conversation: ConversationId("conv_1".to_string()),
+                messages: vec![crate::fakes::text(Role::Agent, "Welcome back.")],
+                creator: false,
+            }],
+            _ => Vec::new(),
+        },
+        Vec::new(),
+    )
+}
+
+/// A service for `setup` and `key`: every request gets the ready report.
+fn reporting() -> FakeService {
+    FakeService::new(
+        |command| match command {
+            Command::LoadSetup | Command::StoreApiKey { .. } | Command::SetCredentialSource(_) => {
+                vec![Event::Setup(ready_report())]
+            }
+            _ => Vec::new(),
+        },
+        Vec::new(),
+    )
+}
+
+#[test]
+fn chat_talks_to_the_service_on_the_given_folder() {
+    let temp = TempProject::named("demo");
+    let seams = Seams {
+        stdin: b"/quit\n",
+        service: conversing(),
+        ..Seams::default()
+    };
+    let outcome = run_with(&["chat", path_arg(temp.path())], &FakeEnv::default(), seams);
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    let project = Project::open(temp.path()).unwrap();
+    assert_eq!(outcome.started, std::slice::from_ref(&project));
+    assert!(
+        outcome.out.starts_with(&format!(
+            "PolyWright chat: demo ({})\nSetup:\n",
+            project.root.display()
+        )),
+        "{}",
+        outcome.out
+    );
+    assert!(
+        outcome.out.contains("agent: Welcome back.\n"),
+        "{}",
+        outcome.out
+    );
+    assert!(
+        outcome.out.ends_with(crate::chat::PROMPT),
+        "{}",
+        outcome.out
+    );
+    assert_eq!(
+        outcome.commands,
+        [Command::LoadSetup, Command::OpenConversation]
+    );
+    assert!(outcome.launches.is_empty(), "chat never opens a window");
+}
+
+#[test]
+fn chat_defaults_to_the_working_directory() {
+    let temp = TempProject::named("here");
+    let seams = Seams {
+        service: conversing(),
+        ..Seams::default()
+    };
+    let outcome = run_with(&["chat"], &FakeEnv::at(temp.path()), seams);
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    assert_eq!(outcome.started[0].name, "here");
+}
+
+#[test]
+fn chat_on_a_missing_folder_starts_nothing() {
+    let temp = TempProject::new();
+    let missing = temp.path().join("missing");
+    let outcome = run(&["chat", path_arg(&missing)]);
+    assert_eq!(outcome.code, EXIT_FAILURE);
+    assert!(outcome.err.ends_with("does not exist\n"), "{}", outcome.err);
+    assert!(outcome.started.is_empty());
+}
+
+#[test]
+fn chat_fails_when_stdout_is_closed() {
+    let temp = TempProject::named("demo");
+    let outcome = run_seams(
+        &["chat", path_arg(temp.path())],
+        &FakeEnv::default(),
+        &Seams::default(),
+        &mut ClosedPipe,
+    );
+    assert_eq!(outcome.code, EXIT_FAILURE);
+    assert_eq!(
+        outcome.err,
+        "error: could not write the output: broken pipe\n"
+    );
+}
+
+#[test]
+fn chat_fails_when_the_service_stops() {
+    let temp = TempProject::named("demo");
+    let seams = Seams {
+        service: FakeService::silent(vec![Step::Stop]),
+        ..Seams::default()
+    };
+    let outcome = run_with(&["chat", path_arg(temp.path())], &FakeEnv::default(), seams);
+    assert_eq!(outcome.code, EXIT_FAILURE);
+    assert_eq!(
+        outcome.err,
+        format!("error: {}\n", crate::headless::SERVICE_STOPPED)
+    );
+}
+
+#[test]
+fn setup_json_prints_the_service_report() {
+    let temp = TempProject::named("demo");
+    let seams = Seams {
+        service: reporting(),
+        ..Seams::default()
+    };
+    let outcome = run_with(
+        &["setup", path_arg(temp.path()), "--json"],
+        &FakeEnv::default(),
+        seams,
+    );
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    let value: serde_json::Value = serde_json::from_str(&outcome.out).unwrap();
+    assert_eq!(value["name"], "demo");
+    assert_eq!(value["model"], "muse-spark-1.3");
+    assert_eq!(value["backend"]["state"], "ready");
+    assert_eq!(value["credentials"]["found"], "leviath_keychain");
+    assert_eq!(outcome.commands, [Command::LoadSetup]);
+    assert_eq!(outcome.err, "");
+}
+
+#[test]
+fn setup_prints_a_human_report_for_the_working_directory() {
+    let temp = TempProject::named("here");
+    let seams = Seams {
+        service: reporting(),
+        ..Seams::default()
+    };
+    let outcome = run_with(&["setup"], &FakeEnv::at(temp.path()), seams);
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    assert!(
+        outcome.out.starts_with("here\n  path:     "),
+        "{}",
+        outcome.out
+    );
+    assert!(
+        outcome.out.contains("  Leviath:  ready (lev 0.6.4)\n"),
+        "{}",
+        outcome.out
+    );
+}
+
+#[test]
+fn setup_fails_without_a_working_directory() {
+    let outcome = run(&["setup"]);
+    assert_eq!(outcome.code, EXIT_FAILURE);
+    assert!(
+        outcome
+            .err
+            .starts_with("error: could not read the current directory"),
+        "{}",
+        outcome.err
+    );
+    assert!(outcome.started.is_empty());
+}
+
+#[test]
+fn key_stores_the_key_from_stdin_through_the_service() {
+    let temp = TempProject::named("here");
+    let seams = Seams {
+        stdin: b"sk-test\n",
+        service: reporting(),
+        ..Seams::default()
+    };
+    let outcome = run_with(&["key", "--share"], &FakeEnv::at(temp.path()), seams);
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    assert_eq!(
+        outcome.commands,
+        [Command::StoreApiKey {
+            key: Secret::new("sk-test".to_string()),
+            share_with_leviath: true,
+        }]
+    );
+    assert_eq!(outcome.started[0].name, "here");
+    assert!(
+        outcome.out.ends_with(&format!(
+            "PolyWright finds a key in {}.\n",
+            crate::setup::origin_text(&KeyOrigin::LeviathKeychain)
+        )),
+        "{}",
+        outcome.out
+    );
+    assert!(!outcome.out.contains("sk-test"), "the key is never printed");
+}
+
+#[test]
+fn key_without_a_key_on_stdin_is_a_usage_error() {
+    let outcome = run(&["key"]);
+    assert_eq!(outcome.code, EXIT_USAGE);
+    assert_eq!(outcome.err, format!("error: {}\n", key::KEY_USAGE));
+    assert!(outcome.started.is_empty(), "nothing starts without a key");
+}
+
+#[test]
+fn key_refuses_a_terminal() {
+    let seams = Seams {
+        stdin: b"sk-test\n",
+        terminal: true,
+        ..Seams::default()
+    };
+    let outcome = run_with(&["key"], &FakeEnv::default(), seams);
+    assert_eq!(outcome.code, EXIT_USAGE);
+    assert_eq!(
+        outcome.err,
+        format!("error: {}\n", key::NOT_FROM_A_TERMINAL)
+    );
+}
+
+#[test]
+fn key_fails_without_a_working_directory() {
+    let seams = Seams {
+        stdin: b"sk-test\n",
+        ..Seams::default()
+    };
+    let outcome = run_with(&["key"], &FakeEnv::default(), seams);
+    assert_eq!(outcome.code, EXIT_FAILURE);
+    assert!(outcome.started.is_empty());
+}
+
+#[test]
+fn new_creates_the_folder_and_opens_the_project_creator() {
+    let temp = TempProject::new();
+    let dir = temp.path().join("fresh").join("app");
+    let outcome = run(&["new", path_arg(&dir), "--exit-after-frames", "2"]);
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    assert!(dir.is_dir());
+    let config = &outcome.launches[0];
+    assert_eq!(config.project, Project::open(&dir).unwrap());
+    assert!(config.creator);
+    assert_eq!(config.exit_after_frames, Some(2));
+    assert!(!config.debug_ui);
+}
+
+#[test]
+fn new_accepts_an_existing_folder() {
+    let temp = TempProject::named("existing").with_file("README.md", "");
+    let outcome = run(&["new", path_arg(temp.path()), "--debug-ui"]);
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    assert!(outcome.launches[0].creator);
+    assert!(outcome.launches[0].debug_ui);
+}
+
+#[test]
+fn new_fails_when_the_folder_cannot_be_created() {
+    let temp = TempProject::new().with_file("file", "");
+    let dir = temp.path().join("file").join("app");
+    let outcome = run(&["new", path_arg(&dir)]);
+    assert_eq!(outcome.code, EXIT_FAILURE);
+    assert!(
+        outcome
+            .err
+            .starts_with(&format!("error: could not create {}: ", dir.display())),
+        "{}",
+        outcome.err
+    );
+    assert!(outcome.launches.is_empty());
+}
+
+#[test]
+fn new_needs_a_folder() {
+    let outcome = run(&["new"]);
+    assert_eq!(outcome.code, EXIT_USAGE);
+    assert!(outcome.err.contains("<DIR>"), "{}", outcome.err);
+}
+
+#[test]
+fn open_never_starts_the_creator() {
+    let temp = TempProject::named("demo");
+    let outcome = run(&["open", path_arg(temp.path())]);
+    assert!(!outcome.launches[0].creator);
+}
+
+#[test]
+fn the_new_commands_have_help() {
+    for (command, needle) in [
+        ("chat", "/answer N|TEXT"),
+        ("setup", "--json"),
+        ("key", "--share"),
+        ("new", "<DIR>"),
+    ] {
+        let outcome = run(&[command, "--help"]);
+        assert_eq!(outcome.code, EXIT_OK, "{command}");
+        assert!(outcome.out.contains(needle), "{command}: {}", outcome.out);
+    }
+}
+
+#[test]
+fn a_usage_error_names_itself() {
+    let error = UsageError("pipe a key in".to_string());
+    assert_eq!(error.to_string(), "pipe a key in");
+    let source: &dyn std::error::Error = &error;
+    assert!(source.source().is_none());
+}
+
+#[test]
+fn chat_in_a_terminal_reads_stdin_on_its_own_thread() {
+    // When the reader hands `/quit` over is up to its thread: during the
+    // opening's waits, or at the first prompt. Either way the session ends
+    // cleanly, having sent no more than the opening.
+    let temp = TempProject::named("demo");
+    let seams = Seams {
+        stdin: b"/quit\nnever read\n",
+        terminal: true,
+        service: conversing(),
+        ..Seams::default()
+    };
+    let outcome = run_with(&["chat", path_arg(temp.path())], &FakeEnv::default(), seams);
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    let opening = [Command::LoadSetup, Command::OpenConversation];
+    assert!(
+        opening.starts_with(&outcome.commands),
+        "{:?}",
+        outcome.commands
+    );
+}
+
+#[test]
+fn key_never_asks_the_service_to_check_leviath() {
+    let temp = TempProject::named("here");
+    let seams = Seams {
+        stdin: b"sk-test\n",
+        service: reporting(),
+        ..Seams::default()
+    };
+    let outcome = run_with(&["key"], &FakeEnv::at(temp.path()), seams);
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    assert!(
+        !outcome.commands.contains(&Command::LoadSetup),
+        "{:?}",
+        outcome.commands
+    );
 }

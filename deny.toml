@@ -71,6 +71,9 @@ allow = [
     "ISC",
     # clipboard-win and error-code (arboard's clipboard, Windows only).
     "BSL-1.0",
+    # option-ext (dirs -> dirs-sys, which finds the per-user settings
+    # directory). File-level copyleft only; Leviath allows it too.
+    "MPL-2.0",
 ]
 confidence-threshold = 0.9
 

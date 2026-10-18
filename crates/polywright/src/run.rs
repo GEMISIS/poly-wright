@@ -1,41 +1,68 @@
 //! [`run_from`]: the whole program, with its I/O passed in through [`Host`].
 
 use std::ffi::OsString;
-use std::io::Write;
+use std::fmt;
+use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::time::Instant;
 
 use anyhow::Context;
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
-use polywright_core::Project;
+use polywright_core::{Project, Repaint, WorkerLink};
 use polywright_ui::LaunchConfig;
 
-use crate::cli::{Cli, CliCommand, InfoArgs, WindowArgs};
+use crate::chat::{Session, StdinKeyboard};
+use crate::cli::{ChatArgs, Cli, CliCommand, InfoArgs, KeyArgs, NewArgs, SetupArgs, WindowArgs};
+use crate::headless::ServiceRequest;
 use crate::logging::{self, LogSpec};
-use crate::{Env, info};
+use crate::{Env, headless, info, key, setup};
 
 /// The exit code for success.
 pub const EXIT_OK: u8 = 0;
 
-/// The exit code for a command that failed: a missing folder, or a window
-/// that could not open.
+/// The exit code for a command that failed: a missing folder, a window that
+/// could not open, or a service that stopped.
 pub const EXIT_FAILURE: u8 = 1;
 
-/// The exit code for a command line that was refused: a usage error or an
-/// invalid log filter.
+/// The exit code for a command line that was refused: a usage error, an
+/// invalid log filter, or input a command cannot take (see [`UsageError`]).
 pub const EXIT_USAGE: u8 = 2;
+
+/// A command that was used wrongly, beyond what clap checks, such as `key`
+/// without a key on stdin. [`run_from`] exits with [`EXIT_USAGE`] for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsageError(pub String);
+
+impl fmt::Display for UsageError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for UsageError {}
 
 /// Everything [`run_from`] needs from the outside world.
 ///
 /// The binary passes the real process streams, [`SystemEnv`](crate::SystemEnv),
-/// [`logging::install`] and a launcher that opens the audio device and runs
-/// eframe. Tests pass in-memory writers and fakes.
+/// [`logging::install`], a launcher that opens the audio device and runs
+/// eframe, and a service starter backed by the real store, git, credentials,
+/// Leviath and Meta's API, each service on a thread of
+/// [`ServiceThreads`](crate::services::ServiceThreads) so the process can
+/// wait for it to shut down once `run_from` returns. Tests pass in-memory
+/// streams and fakes.
 pub struct Host<'a> {
     /// Where normal output goes: stdout.
     pub out: &'a mut dyn Write,
     /// Where errors and warnings go: stderr.
     pub err: &'a mut dyn Write,
+    /// Where `chat` reads lines and `key` reads the key: stdin. Owned, so
+    /// `chat` can read it on a thread of its own while it waits on the
+    /// service.
+    pub stdin: Box<dyn BufRead + Send>,
+    /// Whether stdin is a terminal: a typed key would be echoed there, and
+    /// `chat` lets `/stop` and `/quit` act during a wait.
+    pub stdin_is_terminal: bool,
     /// The working directory and environment variables.
     pub env: &'a dyn Env,
     /// Installs the process-wide log subscriber. Called once, before any
@@ -43,6 +70,34 @@ pub struct Host<'a> {
     pub install_logging: &'a dyn Fn(&LogSpec) -> anyhow::Result<()>,
     /// Opens the window and returns when it closes.
     pub launch_gui: &'a dyn Fn(LaunchConfig) -> anyhow::Result<()>,
+    /// Starts the service for a headless command and returns its link.
+    pub run_service: &'a dyn Fn(ServiceRequest) -> WorkerLink,
+    /// Waits a little for the service to have news; see
+    /// [`crate::headless`].
+    pub wait: &'a dyn Fn(),
+    /// Ends a `wait` in progress early, from another thread: `chat` calls it
+    /// after each line typed. The binary rings the doorbell `wait` waits on.
+    pub wake: Repaint,
+}
+
+/// What a headless command needs to reach the service.
+struct Services<'a> {
+    run: &'a dyn Fn(ServiceRequest) -> WorkerLink,
+    wait: &'a dyn Fn(),
+}
+
+impl Services<'_> {
+    /// Open `dir` (or the working directory) as a project and start the
+    /// service on it.
+    fn start(&self, dir: Option<PathBuf>, env: &dyn Env) -> anyhow::Result<(Project, WorkerLink)> {
+        let project = Project::open(&project_dir(dir, env)?)?;
+        let name = &project.name;
+        tracing::debug!(%name, "starting the service");
+        let link = (self.run)(ServiceRequest {
+            project: project.clone(),
+        });
+        Ok((project, link))
+    }
 }
 
 /// Run PolyWright on `args` (the program name first, as from
@@ -57,10 +112,19 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
     let Host {
         out,
         err,
+        stdin,
+        stdin_is_terminal,
         env,
         install_logging,
         launch_gui,
+        run_service,
+        wait,
+        wake,
     } = host;
+    let services = Services {
+        run: run_service,
+        wait,
+    };
 
     let cli = match parse(args) {
         Ok(cli) => cli,
@@ -78,20 +142,38 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
     }
     // Field values are computed first: see CONTRIBUTING's note on tracing fields.
     let source = spec.source.label();
-    tracing::debug!(filter = %spec.filter, source, "logging configured");
+    let filter = &spec.filter;
+    tracing::debug!(%filter, source, "logging configured");
 
     let result = match cli.command {
         Some(CliCommand::Info(args)) => run_info(args, env, out),
         Some(CliCommand::Open(args)) => {
-            run_open(args.dir, args.window, launched_at, env, launch_gui)
+            run_open(args.dir, args.window, false, launched_at, env, launch_gui)
         }
-        None => run_open(None, cli.window, launched_at, env, launch_gui),
+        Some(CliCommand::New(args)) => run_new(args, launched_at, env, launch_gui),
+        Some(CliCommand::Chat(args)) => {
+            let typing = Typing {
+                stdin,
+                terminal: stdin_is_terminal,
+                wake,
+            };
+            run_chat(args, env, &services, typing, out)
+        }
+        Some(CliCommand::Setup(args)) => run_setup(args, env, &services, out, err),
+        Some(CliCommand::Key(args)) => {
+            run_key(args, env, &services, stdin, stdin_is_terminal, out, err)
+        }
+        None => run_open(None, cli.window, false, launched_at, env, launch_gui),
     };
     match result {
         Ok(()) => EXIT_OK,
         Err(e) => {
             let _ = writeln!(err, "error: {e:#}");
-            EXIT_FAILURE
+            if e.is::<UsageError>() {
+                EXIT_USAGE
+            } else {
+                EXIT_FAILURE
+            }
         }
     }
 }
@@ -108,7 +190,7 @@ fn parse(args: Vec<OsString>) -> Result<Cli, clap::Error> {
         return Err(Cli::command().error(
             ErrorKind::ArgumentConflict,
             "--debug-ui and --exit-after-frames apply only to opening a window; \
-             put them after `open`",
+             put them after `open` or `new`",
         ));
     }
     Ok(cli)
@@ -137,9 +219,82 @@ fn run_info(args: InfoArgs, env: &dyn Env, out: &mut dyn Write) -> anyhow::Resul
     info::run(&dir, args.json, out)
 }
 
+/// What `chat` reads from.
+struct Typing {
+    stdin: Box<dyn BufRead + Send>,
+    terminal: bool,
+    wake: Repaint,
+}
+
+fn run_chat(
+    args: ChatArgs,
+    env: &dyn Env,
+    services: &Services<'_>,
+    typing: Typing,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
+    let (project, link) = services.start(args.dir, env)?;
+    let title = format!(
+        "PolyWright chat: {} ({})\n",
+        project.name,
+        project.root.display()
+    );
+    headless::write_text(out, &title)?;
+    let mut keyboard = StdinKeyboard::spawn(typing.stdin, typing.wake);
+    Session::new(&link, &mut keyboard, typing.terminal, out, services.wait).run()
+}
+
+fn run_setup(
+    args: SetupArgs,
+    env: &dyn Env,
+    services: &Services<'_>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> anyhow::Result<()> {
+    let (project, link) = services.start(args.dir, env)?;
+    setup::run(&project, args.json, &link, services.wait, out, err)
+}
+
+/// Read the key before anything else, so a missing one is refused without
+/// starting the service.
+fn run_key(
+    args: KeyArgs,
+    env: &dyn Env,
+    services: &Services<'_>,
+    mut stdin: Box<dyn BufRead + Send>,
+    stdin_is_terminal: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> anyhow::Result<()> {
+    let secret = key::read_key(&mut *stdin, stdin_is_terminal)?;
+    let (_, link) = services.start(None, env)?;
+    key::run(secret, args.share, &link, services.wait, out, err)
+}
+
+/// `new`: create the folder if it is missing, then open it on the Project
+/// Creator.
+fn run_new(
+    args: NewArgs,
+    launched_at: Instant,
+    env: &dyn Env,
+    launch_gui: &dyn Fn(LaunchConfig) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    std::fs::create_dir_all(&args.dir)
+        .with_context(|| format!("could not create {}", args.dir.display()))?;
+    run_open(
+        Some(args.dir),
+        args.window,
+        true,
+        launched_at,
+        env,
+        launch_gui,
+    )
+}
+
 fn run_open(
     dir: Option<PathBuf>,
     window: WindowArgs,
+    creator: bool,
     launched_at: Instant,
     env: &dyn Env,
     launch_gui: &dyn Fn(LaunchConfig) -> anyhow::Result<()>,
@@ -147,12 +302,14 @@ fn run_open(
     let dir = project_dir(dir, env)?;
     let project = Project::open(&dir)?;
     let root = project.root.display();
-    tracing::info!(project = %project.name, %root, "opening the window");
+    let name = &project.name;
+    tracing::info!(project = %name, %root, "opening the window");
     launch_gui(LaunchConfig {
         project,
         debug_ui: window.debug_ui,
         exit_after_frames: window.exit_after_frames,
         launched_at,
+        creator,
     })
     .context("could not open the window")
 }

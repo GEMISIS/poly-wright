@@ -1,0 +1,582 @@
+//! PolyWright's Leviath backend.
+//!
+//! Leviath runs specialist tasks. PolyWright starts its own `lev serve`
+//! sidecar for each window (loopback only, a random bearer token passed in the
+//! environment, never on argv), talks GraphQL to it, and follows each run over
+//! a graphql-transport-ws subscription, reading the run instead while the
+//! subscription cannot be had. It never replaces or stops the user's Leviath
+//! daemon: a daemon of a different build is reported for the user to resolve.
+//!
+//! The process and machine seams ([`spawn::Spawner`], [`host::Host`]) and the
+//! [`Timings`] are public so a composition root or a test can supply its own
+//! through [`LeviathBackend::with_parts`]; [`LeviathBackend::new`] uses the
+//! real ones.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use polywright_backend::{
+    Backend, BackendError, BackendStatus, BoxFuture, InteractionAnswer, TaskEvent, TaskRequest,
+    TaskSink,
+};
+use polywright_core::TaskId;
+use polywright_core::task::TaskStatus;
+use serde_json::json;
+use tokio::task::JoinHandle;
+
+pub mod host;
+pub mod spawn;
+
+mod events;
+mod gql;
+mod inputs;
+mod ops;
+mod preflight;
+mod registry;
+mod resolve;
+mod sidecar;
+mod watch;
+mod ws;
+
+use crate::gql::{Client, backend_error, decode};
+use crate::inputs::{answer_write, spawn_request, task_filter};
+use crate::ops::{ANSWER, AnswerData, CANCEL, FIND, FindData, SPAWN, SpawnData, SpawnOutcome};
+use crate::sidecar::{Ctx, Live, Phase, Sidecar};
+use crate::watch::{Watcher, open, read_run};
+use crate::ws::Socket;
+
+/// How to reach Leviath for one project window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeviathConfig {
+    /// The project root; the sidecar's `--workdir-root`.
+    pub project_root: PathBuf,
+    /// The `lev` binary to use. `None` resolves it from the login shell's PATH,
+    /// preferring the running daemon's own executable.
+    pub lev: Option<PathBuf>,
+    /// A short, stable tag for this window, used in the sidecar's `--name` and
+    /// in run metadata.
+    pub window: String,
+}
+
+/// How long the adapter waits for things.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Timings {
+    /// Asking the login shell where `lev` is.
+    pub shell: Duration,
+    /// Each preflight command (`lev --version`, `daemon status`, `doctor`),
+    /// and each process lookup of the sidecar sweep.
+    pub command: Duration,
+    /// `lev serve` printing its ready line, and `lev daemon start`.
+    pub ready: Duration,
+    /// Reading the last stderr of a sidecar that exited early, and a sidecar
+    /// that failed to start exiting once killed.
+    pub grace: Duration,
+    /// One GraphQL query or mutation, other than a spawn.
+    pub request: Duration,
+    /// A spawn: past the sidecar's own 330 s request deadline.
+    pub spawn: Duration,
+    /// Opening a subscription.
+    pub ws: Duration,
+    /// Between pings on a subscription.
+    pub ping: Duration,
+    /// Between safety re-reads of a run being followed.
+    pub reread: Duration,
+    /// Between reads of a run, without subscriptions or while one is lost.
+    pub poll: Duration,
+    /// Before reconnecting to a sidecar that went away.
+    pub reconnect: Duration,
+    /// Before the first restart of a sidecar that exited, and before the first
+    /// try at a lost subscription; doubled per failure.
+    pub restart_base: Duration,
+    /// The longest wait between restarts, or between tries at a subscription.
+    pub restart_max: Duration,
+    /// How long a sidecar must have run for its restarts to start over from
+    /// [`Timings::restart_base`].
+    pub stable_after: Duration,
+    /// The longest [`Backend::shutdown`] waits for the sidecar to exit.
+    pub shutdown: Duration,
+}
+
+impl Default for Timings {
+    fn default() -> Self {
+        Self {
+            shell: Duration::from_secs(10),
+            command: Duration::from_secs(60),
+            ready: Duration::from_secs(120),
+            grace: Duration::from_secs(2),
+            request: Duration::from_secs(30),
+            spawn: Duration::from_secs(340),
+            ws: Duration::from_secs(10),
+            ping: Duration::from_secs(20),
+            reread: Duration::from_secs(30),
+            poll: Duration::from_secs(1),
+            reconnect: Duration::from_secs(1),
+            restart_base: Duration::from_secs(1),
+            restart_max: Duration::from_secs(30),
+            stable_after: Duration::from_secs(60),
+            shutdown: Duration::from_secs(3),
+        }
+    }
+}
+
+/// What the backend runs on: the machine, the process starter and the
+/// timings.
+pub struct LeviathParts {
+    /// The machine.
+    pub host: Arc<dyn host::Host>,
+    /// Starts every child process.
+    pub spawner: Arc<dyn spawn::Spawner>,
+    /// How long things may take.
+    pub timings: Timings,
+}
+
+impl LeviathParts {
+    /// The real machine and processes, with the default timings.
+    pub fn system() -> Self {
+        Self {
+            host: Arc::new(host::SystemHost),
+            spawner: Arc::new(spawn::ProcessSpawner::default()),
+            timings: Timings::default(),
+        }
+    }
+}
+
+/// A task handed to Leviath, entered before anything is sent for it.
+struct Running {
+    /// Which start or follow entered it; a later one replaces it.
+    serial: u64,
+    /// Its run, once Leviath has named it.
+    run_id: Option<String>,
+    /// Set by a cancel, which waits for the run id when it came first.
+    cancel: bool,
+    /// Follows its run.
+    watcher: Option<JoinHandle<()>>,
+}
+
+/// The [`Backend`] that runs specialists on Leviath.
+pub struct LeviathBackend {
+    sidecar: Arc<Sidecar>,
+    window: String,
+    tasks: Mutex<HashMap<TaskId, Running>>,
+    serials: AtomicU64,
+}
+
+impl LeviathBackend {
+    /// A backend for `config`. Nothing starts until the first probe or task.
+    pub fn new(config: LeviathConfig) -> Self {
+        Self::with_parts(config, LeviathParts::system())
+    }
+
+    /// A backend for `config` running on `parts`.
+    pub fn with_parts(config: LeviathConfig, parts: LeviathParts) -> Self {
+        let window = config.window.clone();
+        let sidecar = Sidecar::new(Ctx {
+            project_root: config.project_root,
+            lev: config.lev,
+            window: config.window,
+            host: parts.host,
+            spawner: parts.spawner,
+            timings: parts.timings,
+        });
+        Self {
+            sidecar,
+            window,
+            tasks: Mutex::new(HashMap::new()),
+            serials: AtomicU64::new(0),
+        }
+    }
+
+    /// The sidecar, started if it is not up.
+    async fn live(&self) -> Result<Arc<Live>, BackendError> {
+        self.sidecar.ensure().await.map_err(unavailable)
+    }
+
+    /// The task map.
+    fn tasks(&self) -> MutexGuard<'_, HashMap<TaskId, Running>> {
+        self.tasks.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Enter `task`, replacing (and stopping) an earlier entry for it, and
+    /// return the entry's serial.
+    fn enroll(&self, task: &TaskId, run_id: Option<String>) -> u64 {
+        let serial = self.serials.fetch_add(1, Ordering::Relaxed);
+        let running = Running {
+            serial,
+            run_id,
+            cancel: false,
+            watcher: None,
+        };
+        let replaced = self.tasks().insert(task.clone(), running);
+        if let Some(watcher) = replaced.and_then(|replaced| replaced.watcher) {
+            watcher.abort();
+        }
+        serial
+    }
+
+    /// Take `task` out, while its entry is still the one `serial` made.
+    fn withdraw(&self, task: &TaskId, serial: u64) {
+        let mut tasks = self.tasks();
+        if tasks
+            .get(task)
+            .is_some_and(|running| running.serial == serial)
+        {
+            tasks.remove(task);
+        }
+    }
+
+    /// Whether `task` was cancelled while it was being started.
+    fn cancelled(&self, task: &TaskId, serial: u64) -> bool {
+        self.tasks()
+            .get(task)
+            .filter(|running| running.serial == serial)
+            .is_some_and(|running| running.cancel)
+    }
+
+    /// Record `task`'s run id; whether a cancel waits for it.
+    fn named(&self, task: &TaskId, serial: u64, run_id: &str) -> bool {
+        let mut tasks = self.tasks();
+        match tasks
+            .get_mut(task)
+            .filter(|running| running.serial == serial)
+        {
+            Some(running) => {
+                running.run_id = Some(run_id.to_string());
+                running.cancel
+            }
+            None => false,
+        }
+    }
+
+    /// Follow `run_id` for `task` with a watcher kept in its entry; one whose
+    /// entry is gone or replaced meanwhile stops at once.
+    fn watch(
+        &self,
+        task: &TaskId,
+        serial: u64,
+        run_id: String,
+        sink: TaskSink,
+        socket: Option<Socket>,
+    ) {
+        let watcher = Watcher::new(Arc::clone(&self.sidecar), sink, task.clone(), run_id);
+        let watcher = tokio::spawn(watcher.run(socket));
+        let mut tasks = self.tasks();
+        match tasks
+            .get_mut(task)
+            .filter(|running| running.serial == serial)
+        {
+            Some(running) => running.watcher = Some(watcher),
+            None => watcher.abort(),
+        }
+    }
+
+    /// The run a started task runs as.
+    fn run_id(&self, task: &TaskId) -> Result<String, BackendError> {
+        self.tasks()
+            .get(task)
+            .and_then(|running| running.run_id.clone())
+            .ok_or_else(|| no_run(task))
+    }
+
+    /// Mark `task` cancelled, and return its run, or `None` while it is still
+    /// being spawned.
+    fn mark_cancelled(&self, task: &TaskId) -> Result<Option<String>, BackendError> {
+        let mut tasks = self.tasks();
+        let running = tasks.get_mut(task).ok_or_else(|| no_run(task))?;
+        running.cancel = true;
+        Ok(running.run_id.clone())
+    }
+
+    /// A subscription to `task`'s runs, opened before its spawn so no frame
+    /// is missed; `None` when the sidecar has none or it will not open (the
+    /// watcher then tries again, reading the run meanwhile).
+    async fn subscribe(&self, live: &Live, task: &TaskId) -> Option<Socket> {
+        let endpoint = live.client.endpoint();
+        match endpoint.subscriptions {
+            true => open(endpoint, task, self.sidecar.timings().ws)
+                .await
+                .inspect_err(|error| {
+                    tracing::warn!(%error, "could not subscribe before the spawn");
+                })
+                .ok(),
+            false => None,
+        }
+    }
+
+    /// [`Backend::start`], once `request.task` is entered under `serial`.
+    async fn begin(
+        &self,
+        request: &TaskRequest,
+        sink: &TaskSink,
+        serial: u64,
+    ) -> Result<(), BackendError> {
+        let task = &request.task;
+        let live = self.live().await?;
+        let socket = self.subscribe(&live, task).await;
+        if self.cancelled(task, serial) {
+            // Cancelled before anything was sent: nothing runs in Leviath.
+            self.withdraw(task, serial);
+            sink(TaskEvent::Finished {
+                task: task.clone(),
+                status: TaskStatus::Cancelled,
+                result: None,
+            });
+            return Ok(());
+        }
+        let Spawned { run_id, warnings } = self.spawn(&live, request).await?;
+        sink(TaskEvent::Accepted {
+            task: task.clone(),
+            run_id: run_id.clone(),
+        });
+        for warning in warnings {
+            sink(TaskEvent::Activity {
+                task: task.clone(),
+                detail: format!("Leviath warns: {warning}"),
+            });
+        }
+        if self.named(task, serial, &run_id) {
+            self.cancel_spawned(&live, task, &run_id, sink).await;
+        }
+        self.watch(task, serial, run_id, Arc::clone(sink), socket);
+        Ok(())
+    }
+
+    /// Cancel a run whose cancel came while it was being spawned. The watcher
+    /// then follows it to its end.
+    async fn cancel_spawned(&self, live: &Live, task: &TaskId, run_id: &str, sink: &TaskSink) {
+        let timeout = self.sidecar.timings().request;
+        let cancelled = live
+            .client
+            .request(CANCEL, json!({ "id": run_id }), timeout)
+            .await;
+        if let Err(error) = cancelled {
+            sink(TaskEvent::Activity {
+                task: task.clone(),
+                detail: format!("Leviath could not cancel the run: {error}"),
+            });
+        }
+    }
+
+    /// Start `request` and return its run id, reconciling a spawn whose
+    /// answer was lost.
+    async fn spawn(&self, live: &Live, request: &TaskRequest) -> Result<Spawned, BackendError> {
+        let timings = self.sidecar.timings();
+        let variables = json!({ "request": spawn_request(request, &self.window) });
+        let error = match live.client.request(SPAWN, variables, timings.spawn).await {
+            Ok(data) => return accepted(data),
+            Err(error) if error.is_uncertain() => error,
+            Err(error) => return Err(backend_error(error)),
+        };
+        // A 408 or a dropped connection may still have started the run
+        // (Leviath gap G8): look for it before saying it failed.
+        match find(&live.client, &request.task, timings.request).await {
+            Some(run_id) => Ok(Spawned {
+                run_id,
+                warnings: Vec::new(),
+            }),
+            None => Err(BackendError::Transport(format!(
+                "Leviath did not confirm the run ({error}), and none was found for this task"
+            ))),
+        }
+    }
+
+    /// Stop every watcher. Runs keep going in Leviath.
+    fn forget_tasks(&self) {
+        let tasks: Vec<Running> = self.tasks().drain().map(|(_, running)| running).collect();
+        for watcher in tasks.into_iter().filter_map(|running| running.watcher) {
+            watcher.abort();
+        }
+    }
+}
+
+impl Drop for LeviathBackend {
+    fn drop(&mut self) {
+        self.forget_tasks();
+        self.sidecar.stop();
+    }
+}
+
+/// The error for a sidecar that is not up.
+fn unavailable(status: BackendStatus) -> BackendError {
+    BackendError::Unavailable(preflight::describe(&status))
+}
+
+/// The error for a task with no run.
+fn no_run(task: &TaskId) -> BackendError {
+    BackendError::NotFound(format!("no Leviath run for task {}", task.0))
+}
+
+/// A spawned run: its id, and what Leviath warned about it.
+struct Spawned {
+    run_id: String,
+    warnings: Vec<String>,
+}
+
+/// The run in a spawn's answer, or why it was refused.
+fn accepted(data: serde_json::Value) -> Result<Spawned, BackendError> {
+    let spawned: SpawnData = decode(data).map_err(backend_error)?;
+    match spawned.spawn_run {
+        SpawnOutcome::SpawnedOutput {
+            run_id, warnings, ..
+        } => Ok(Spawned {
+            run_id,
+            warnings: warnings.iter().map(ops::Issue::describe).collect(),
+        }),
+        SpawnOutcome::SpawnRejectedOutput { issues } => Err(BackendError::Rejected(
+            issues
+                .iter()
+                .map(ops::Issue::describe)
+                .collect::<Vec<_>>()
+                .join("; "),
+        )),
+    }
+}
+
+/// The newest run Leviath has for `task`, found by its metadata.
+async fn find(client: &Client, task: &TaskId, timeout: Duration) -> Option<String> {
+    let data = client
+        .request(FIND, json!({ "filter": task_filter(task) }), timeout)
+        .await
+        .ok()?;
+    let found: FindData = decode(data).ok()?;
+    found.runs.results.into_iter().next().map(|run| run.id)
+}
+
+/// The options of `interaction`, while it is the question `run_id` is
+/// waiting on.
+async fn open_options(
+    client: &Client,
+    run_id: &str,
+    interaction: &str,
+    timeout: Duration,
+) -> Result<Vec<String>, BackendError> {
+    let run = read_run(client, run_id, timeout)
+        .await
+        .map_err(backend_error)?;
+    run.and_then(|run| run.open_interaction)
+        .filter(|ask| ask.id == interaction)
+        .map(|ask| ask.options)
+        .ok_or_else(|| BackendError::NotFound("that question is no longer open".to_string()))
+}
+
+impl Backend for LeviathBackend {
+    fn probe(&self) -> BoxFuture<'_, BackendStatus> {
+        Box::pin(async move {
+            let live = match self.sidecar.phase() {
+                Phase::Up(live) => self.sidecar.recheck(&live).await.map(|()| live),
+                _ => self.sidecar.ensure().await,
+            };
+            match live {
+                Ok(live) => BackendStatus::Ready {
+                    version: live.version.clone(),
+                },
+                Err(status) => status,
+            }
+        })
+    }
+
+    fn start(
+        &self,
+        request: TaskRequest,
+        sink: TaskSink,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        Box::pin(async move {
+            // Entered first, so a cancel that comes during the start is kept.
+            let serial = self.enroll(&request.task, None);
+            let started = self.begin(&request, &sink, serial).await;
+            if started.is_err() {
+                self.withdraw(&request.task, serial);
+            }
+            started
+        })
+    }
+
+    fn follow(
+        &self,
+        task: TaskId,
+        run_id: String,
+        sink: TaskSink,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        Box::pin(async move {
+            let serial = self.enroll(&task, Some(run_id.clone()));
+            let live = match self.live().await {
+                Ok(live) => live,
+                Err(error) => {
+                    self.withdraw(&task, serial);
+                    return Err(error);
+                }
+            };
+            let socket = self.subscribe(&live, &task).await;
+            self.watch(&task, serial, run_id, sink, socket);
+            Ok(())
+        })
+    }
+
+    fn cancel(&self, task: TaskId) -> BoxFuture<'_, Result<(), BackendError>> {
+        Box::pin(async move {
+            let Some(run_id) = self.mark_cancelled(&task)? else {
+                // Still being spawned: its run is cancelled once Leviath
+                // names it.
+                return Ok(());
+            };
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            live.client
+                .request(CANCEL, json!({ "id": run_id }), timeout)
+                .await
+                .map(drop)
+                .map_err(backend_error)
+        })
+    }
+
+    fn answer(
+        &self,
+        task: TaskId,
+        interaction: String,
+        answer: InteractionAnswer,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        Box::pin(async move {
+            let run_id = self.run_id(&task)?;
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            let options = match &answer {
+                InteractionAnswer::Choice(_) => {
+                    open_options(&live.client, &run_id, &interaction, timeout).await?
+                }
+                _ => Vec::new(),
+            };
+            let write = answer_write(&answer, &options).map_err(BackendError::Rejected)?;
+            let variables = json!({
+                "request": { "interactionId": interaction, "answer": write },
+            });
+            let data = live
+                .client
+                .request(ANSWER, variables, timeout)
+                .await
+                .map_err(backend_error)?;
+            let answered: AnswerData = decode(data).map_err(backend_error)?;
+            match answered.answer_interaction.outcome.as_str() {
+                "ACCEPTED" => Ok(()),
+                _ => Err(BackendError::NotFound(
+                    "that question was already answered, or it expired".to_string(),
+                )),
+            }
+        })
+    }
+
+    fn shutdown(&self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            self.forget_tasks();
+            self.sidecar.shutdown().await;
+        })
+    }
+}
+
+#[cfg(test)]
+mod mock_tests;
+
+#[cfg(test)]
+#[path = "lib_tests.rs"]
+mod tests;

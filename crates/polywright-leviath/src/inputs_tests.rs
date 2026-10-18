@@ -1,0 +1,259 @@
+//! Tests for building GraphQL variables, held to Leviath's schema.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use apollo_compiler::response::JsonMap;
+use apollo_compiler::schema::{ExtendedType, Type};
+use apollo_compiler::{ExecutableDocument, Schema};
+
+use super::*;
+use crate::ops::SPAWN;
+
+/// Leviath's SDL, copied from `../leviath/docs/schema/leviath.graphql`.
+const SDL: &str = include_str!("../tests/fixtures/leviath.graphql");
+
+/// Package D's coder graph, as JSON (generated from
+/// `crates/polywright-agents/src/graphs/coder.toml`).
+const CODER: &str = include_str!("../tests/fixtures/coder-graph.json");
+
+pub fn coder() -> Value {
+    serde_json::from_str(CODER).expect("graph")
+}
+
+pub fn request(graph: Value) -> TaskRequest {
+    TaskRequest {
+        task: TaskId("task_1".into()),
+        specialist: "coder".into(),
+        title: "Add a clear-done button".into(),
+        instructions: "Add a button that removes finished todos.".into(),
+        constraints: vec![
+            "No new dependencies".into(),
+            "  ".into(),
+            "Keep app.js small".into(),
+        ],
+        acceptance: vec!["The button removes done items".into()],
+        workdir: PathBuf::from("/p/.polywright/worktrees/task_1"),
+        graph,
+        context: vec![
+            ("project".into(), "name = \"todo\"\n".into()),
+            ("request".into(), "  Please add it  ".into()),
+        ],
+        metadata: BTreeMap::from([("polywright.project".to_string(), "todo".to_string())]),
+        unattended: true,
+    }
+}
+
+#[test]
+fn the_coder_graph_declares_polywright_s_five_inputs() {
+    let names: Vec<String> = declared_inputs(&coder()).into_iter().collect();
+    assert_eq!(
+        names,
+        ["acceptance", "constraints", "project", "request", "task"]
+    );
+    assert!(declared_inputs(&json!({})).is_empty());
+    assert!(declared_inputs(&json!({ "inputs": [{ "type": "x" }] })).is_empty());
+}
+
+#[test]
+fn each_part_goes_to_its_own_input() {
+    let inputs = spawn_inputs(&request(coder()));
+    assert_eq!(
+        inputs,
+        vec![
+            json!({ "name": "task", "value": { "text": "Add a clear-done button\n\nAdd a button that removes finished todos." } }),
+            json!({ "name": "constraints", "value": { "text": "No new dependencies\nKeep app.js small" } }),
+            json!({ "name": "acceptance", "value": { "text": "The button removes done items" } }),
+            json!({ "name": "project", "value": { "text": "name = \"todo\"" } }),
+            json!({ "name": "request", "value": { "text": "Please add it" } }),
+        ]
+    );
+}
+
+#[test]
+fn empty_parts_are_left_out() {
+    let mut req = request(coder());
+    req.constraints.clear();
+    req.acceptance = vec![" ".into()];
+    req.context = vec![("project".into(), "  ".into())];
+    req.instructions = String::new();
+    assert_eq!(
+        spawn_inputs(&req),
+        vec![json!({ "name": "task", "value": { "text": "Add a clear-done button" } })]
+    );
+}
+
+#[test]
+fn parts_a_graph_does_not_declare_are_folded_into_the_task() {
+    let mut req = request(json!({ "inputs": [{ "name": "task" }, { "name": "constraints" }] }));
+    req.context.push(("task".into(), "not an input".into()));
+    let inputs = spawn_inputs(&req);
+    assert_eq!(inputs.len(), 2);
+    let task = inputs[0]["value"]["text"].as_str().expect("text");
+    assert!(
+        task.contains("## acceptance\n\nThe button removes done items"),
+        "{task}"
+    );
+    assert!(task.contains("## project\n\nname = \"todo\""), "{task}");
+    assert!(task.contains("## task\n\nnot an input"), "{task}");
+    assert_eq!(inputs[1]["name"], "constraints");
+}
+
+#[test]
+fn a_spawn_request_carries_graph_workdir_launch_and_metadata() {
+    let req = request(json!({ "entry": "a", "inputs": [{ "name": "task" }] }));
+    let spawn = spawn_request(&req, "w1");
+    assert_eq!(spawn["source"], json!({ "graph": req.graph }));
+    assert_eq!(spawn["workdir"], "/p/.polywright/worktrees/task_1");
+    // Only the file writers go ahead; never `unattended`, which would waive
+    // the shell's prompts too.
+    assert_eq!(
+        spawn["launch"],
+        json!({ "allow": ["write_file", "edit_file"] })
+    );
+    assert!(!spawn.to_string().contains("unattended"), "{spawn}");
+    assert_eq!(
+        spawn["delivery"],
+        json!({ "metadata": [
+            { "key": "polywright.project", "value": "todo" },
+            { "key": "polywright.task", "value": "task_1" },
+            { "key": "polywright.window", "value": "w1" },
+        ] })
+    );
+    let mut attended = req.clone();
+    attended.unattended = false;
+    let spawn = spawn_request(&attended, "w1");
+    // Left out, never null: `@oneOf` refuses a null.
+    assert_eq!(spawn.get("launch"), None);
+    assert!(!spawn.to_string().contains("null"));
+}
+
+#[test]
+fn the_task_filter_names_the_task_and_widens_on_status() {
+    let task = TaskId("task_9".into());
+    assert_eq!(
+        events_variables(&task),
+        json!({
+            "filter": {
+                "metadata": { "some": { "key": { "eq": "polywright.task" }, "value": { "eq": "task_9" } } },
+                "status": { "isNull": false },
+            },
+            "types": ["RUN_STATUS_CHANGED", "STAGE_TRANSITIONED", "TOOL_CALL_STARTED", "TOOL_CALL_FINISHED", "INTERACTION_OPENED", "RUN_COMPLETED"],
+        })
+    );
+}
+
+#[test]
+fn answers_are_one_of_member() {
+    let options = vec!["Yes".to_string(), "No".to_string()];
+    assert_eq!(
+        answer_write(&InteractionAnswer::Approve, &[]),
+        Ok(json!({ "approve": { "scope": "ONCE" } }))
+    );
+    assert_eq!(
+        answer_write(&InteractionAnswer::Deny { feedback: None }, &[]),
+        Ok(json!({ "deny": {} }))
+    );
+    assert_eq!(
+        answer_write(
+            &InteractionAnswer::Deny {
+                feedback: Some("use yarn".into())
+            },
+            &[]
+        ),
+        Ok(json!({ "deny": { "feedback": "use yarn" } }))
+    );
+    assert_eq!(
+        answer_write(&InteractionAnswer::Choice("No".into()), &options),
+        Ok(json!({ "choice": 1 }))
+    );
+    assert_eq!(
+        answer_write(&InteractionAnswer::Choice("Maybe".into()), &options),
+        Err("\"Maybe\" is not one of the options (Yes, No)".into())
+    );
+    assert_eq!(
+        answer_write(&InteractionAnswer::Text("blue".into()), &[]),
+        Ok(json!({ "text": "blue" }))
+    );
+}
+
+/// Every `@oneOf` input object in `value`, read as `ty`, sets exactly one
+/// member. apollo-compiler's coercion does not check `@oneOf`; Leviath does.
+fn one_of_holds(schema: &Schema, ty: &Type, value: &Value, at: &str) -> Result<(), String> {
+    if let (true, Value::Array(items)) = (ty.is_list(), value) {
+        for (i, item) in items.iter().enumerate() {
+            one_of_holds(schema, ty.item_type(), item, &format!("{at}[{i}]"))?;
+        }
+        return Ok(());
+    }
+    let (Some(ExtendedType::InputObject(def)), Value::Object(fields)) =
+        (schema.types.get(ty.inner_named_type()), value)
+    else {
+        return Ok(());
+    };
+    let set = fields.values().filter(|v| !v.is_null()).count();
+    if def.directives.get("oneOf").is_some() && (set != 1 || fields.len() != 1) {
+        return Err(format!(
+            "{at}: @oneOf {} must set exactly one member, not {}",
+            def.name,
+            fields.len()
+        ));
+    }
+    for (name, field) in fields {
+        if let Some(member) = def.fields.get(name.as_str()) {
+            one_of_holds(schema, &member.ty, field, &format!("{at}.{name}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Hold the variables of [`SPAWN`] to Leviath's schema: every key and type
+/// (the input coercion a GraphQL server runs on variables), and every
+/// `@oneOf`.
+fn check_spawn_variables(variables: &Value) -> Result<(), String> {
+    let schema = Schema::parse_and_validate(SDL, "leviath.graphql").expect("the SDL is valid");
+    let document = ExecutableDocument::parse_and_validate(&schema, SPAWN, "spawn")
+        .expect("the spawn document is valid");
+    let operation = document.operations.get(None).expect("one operation");
+    let map: JsonMap = serde_json::from_value(variables.clone()).expect("an object");
+    apollo_compiler::request::coerce_variable_values(&schema, operation, &map)
+        .map_err(|error| error.message().to_string())?;
+    for variable in &operation.variables {
+        let name = variable.name.as_str();
+        one_of_holds(&schema, &variable.ty, &variables[name], name)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn spawn_requests_match_leviath_s_schema() {
+    let schema = Schema::parse_and_validate(SDL, "leviath.graphql").expect("the SDL is valid");
+    // `LaunchWrite.allow` is a list of tool names.
+    let launch = schema.get_input_object("LaunchWrite").expect("LaunchWrite");
+    assert_eq!(launch.fields["allow"].ty.to_string(), "[String!]");
+    for unattended in [true, false] {
+        let mut req = request(coder());
+        req.unattended = unattended;
+        let variables = json!({ "request": spawn_request(&req, "w1") });
+        assert_eq!(check_spawn_variables(&variables), Ok(()), "{variables}");
+    }
+    // The check bites: an unknown key, a wrong type, and a `@oneOf` with two
+    // members are each refused.
+    let good = json!({ "request": spawn_request(&request(coder()), "w1") });
+    for (launch, expected) in [
+        (
+            json!({ "allowed": ["write_file"] }),
+            "not in type LaunchWrite",
+        ),
+        (json!({ "allow": [1] }), "could not coerce"),
+        (
+            json!({ "unattended": { "all": true, "profile": "x" } }),
+            "@oneOf UnattendedWrite",
+        ),
+    ] {
+        let mut bad = good.clone();
+        bad["request"]["launch"] = launch;
+        let error = check_spawn_variables(&bad).expect_err("refused");
+        assert!(error.contains(expected), "{error}");
+    }
+}

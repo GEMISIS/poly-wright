@@ -1,0 +1,500 @@
+use std::cell::RefCell;
+use std::io;
+use std::rc::Rc;
+
+use polywright_core::conversation::Role;
+use polywright_core::{ConversationId, TurnId};
+
+use super::*;
+use crate::fakes::{ClosedPipe, FailOn, FakeService, Keys, Step, line, ready_report, text};
+use crate::headless::SERVICE_STOPPED;
+
+fn conversation() -> ConversationId {
+    ConversationId("conv_1".to_string())
+}
+
+fn turn() -> TurnId {
+    TurnId("turn_1".to_string())
+}
+
+/// A service that sets up, opens an empty conversation, replies "Hi there"
+/// in two deltas, and lists no tasks.
+fn chatty() -> FakeService {
+    FakeService::new(
+        |command| match command {
+            Command::LoadSetup => vec![Event::Setup(ready_report())],
+            Command::OpenConversation => vec![Event::ConversationOpened {
+                conversation: conversation(),
+                messages: Vec::new(),
+                creator: false,
+            }],
+            Command::SendMessage { text: said, .. } => vec![
+                Event::MessageAdded {
+                    conversation: conversation(),
+                    message: text(Role::User, said),
+                },
+                Event::TurnStarted {
+                    conversation: conversation(),
+                    turn: turn(),
+                },
+                Event::ReplyDelta {
+                    conversation: conversation(),
+                    turn: turn(),
+                    text: "Hi".to_string(),
+                },
+                Event::ReplyDelta {
+                    conversation: conversation(),
+                    turn: turn(),
+                    text: " there".to_string(),
+                },
+                Event::MessageAdded {
+                    conversation: conversation(),
+                    message: text(Role::Agent, "Hi there"),
+                },
+                Event::TurnFinished {
+                    conversation: conversation(),
+                    turn: turn(),
+                },
+            ],
+            Command::LoadTasks => vec![Event::Tasks(Vec::new())],
+            _ => Vec::new(),
+        },
+        Vec::new(),
+    )
+}
+
+/// What a session printed, and how it ended.
+struct Outcome {
+    result: anyhow::Result<()>,
+    out: String,
+}
+
+fn chat(service: &FakeService, typed: &'static [u8]) -> Outcome {
+    let link = service.link();
+    let mut keys = Keys::typing(typed);
+    let mut out = Vec::new();
+    let wait = || service.wait();
+    let result = Session::new(&link, &mut keys, false, &mut out, &wait).run();
+    Outcome {
+        result,
+        out: String::from_utf8(out).unwrap(),
+    }
+}
+
+/// What the session prints before the first prompt.
+fn opening() -> String {
+    format!(
+        "Setup:\n{}Conversation with the Project Agent\n{}",
+        crate::setup::lines(&ready_report()),
+        state::READY
+    )
+}
+
+#[test]
+fn a_conversation_streams_replies_and_answers_commands() {
+    let service = chatty();
+    let outcome = chat(&service, b"hello\n/tasks\n\n/help\n/quit\nnever read\n");
+    outcome.result.unwrap();
+    assert_eq!(
+        outcome.out,
+        format!(
+            "{}{PROMPT}agent: Hi there\n{PROMPT}No tasks yet.\n{PROMPT}{PROMPT}{HELP}{PROMPT}",
+            opening()
+        )
+    );
+    assert_eq!(
+        *service.commands.borrow(),
+        [
+            Command::LoadSetup,
+            Command::OpenConversation,
+            Command::SendMessage {
+                conversation: conversation(),
+                text: "hello".to_string(),
+            },
+            Command::LoadTasks,
+        ]
+    );
+}
+
+#[test]
+fn the_end_of_the_input_ends_the_session() {
+    let outcome = chat(&chatty(), b"");
+    outcome.result.unwrap();
+    assert_eq!(outcome.out, format!("{}{PROMPT}", opening()));
+}
+
+#[test]
+fn what_arrives_while_the_user_types_is_shown_before_the_prompt() {
+    let service = chatty();
+    let link = service.link();
+    let (mut input, mut out) = (Keys::typing(b""), Vec::new());
+    let wait = || service.wait();
+    let mut session = Session::new(&link, &mut input, false, &mut out, &wait);
+    service.emit(Event::ProjectStateReady);
+    session.prompt().unwrap();
+    assert!(String::from_utf8(out).unwrap().ends_with(&format!(
+        "(conversations and task records are git-ignored).\n{PROMPT}"
+    )),);
+}
+
+#[test]
+fn a_service_that_stops_ends_the_session_with_an_error() {
+    let outcome = chat(&FakeService::silent(vec![Step::Stop]), b"hello\n");
+    assert_eq!(outcome.result.unwrap_err().to_string(), SERVICE_STOPPED);
+
+    // Stopping after the opening fails the next message.
+    let service = chatty();
+    let link = service.link();
+    let (mut input, mut out) = (Keys::typing(b"hello\n"), Vec::new());
+    let wait = || service.wait();
+    let mut session = Session::new(&link, &mut input, false, &mut out, &wait);
+    session.state.conversation = Some(conversation());
+    service.stop();
+    let err = session.handle("hello\n").unwrap_err();
+    assert_eq!(err.to_string(), SERVICE_STOPPED);
+}
+
+#[test]
+fn a_message_after_the_service_stopped_fails_the_run() {
+    let service = FakeService::new(
+        |command| match command {
+            Command::LoadSetup => vec![Event::Setup(ready_report())],
+            Command::OpenConversation => vec![Event::ConversationOpened {
+                conversation: conversation(),
+                messages: Vec::new(),
+                creator: false,
+            }],
+            _ => Vec::new(),
+        },
+        Vec::new(),
+    );
+    let link = service.link();
+    let (mut input, mut out) = (Keys::typing(b"hello\n"), Vec::new());
+    // The service answers the opening, then stops before the message.
+    let wait = || {
+        service.wait();
+        if service.commands.borrow().len() == 2 {
+            service.stop();
+        }
+    };
+    let result = Session::new(&link, &mut input, false, &mut out, &wait).run();
+    assert_eq!(result.unwrap_err().to_string(), SERVICE_STOPPED);
+}
+
+#[test]
+fn unreadable_input_fails_the_session() {
+    let outcome = chat(&chatty(), b"\xff\xfe\n");
+    assert_eq!(
+        format!("{:#}", outcome.result.unwrap_err()),
+        "could not read the input: stream did not contain valid UTF-8"
+    );
+}
+
+#[test]
+fn output_that_cannot_be_written_fails_the_session() {
+    let service = chatty();
+    let link = service.link();
+    let wait = || service.wait();
+
+    // Closed from the start: the opening cannot be shown.
+    let mut input = Keys::typing(b"");
+    let result = Session::new(&link, &mut input, false, &mut ClosedPipe, &wait).run();
+    assert_eq!(
+        format!("{:#}", result.unwrap_err()),
+        "could not write the output: broken pipe"
+    );
+
+    // Closed at the prompt.
+    let link = service.link();
+    let mut input = Keys::typing(b"");
+    let mut out = FailOn {
+        needle: PROMPT,
+        written: Vec::new(),
+    };
+    let result = Session::new(&link, &mut input, false, &mut out, &wait).run();
+    assert!(result.is_err());
+    assert_eq!(String::from_utf8(out.written).unwrap(), opening());
+
+    // Closed when there is something to say about a line.
+    let link = service.link();
+    let mut input = Keys::typing(b"");
+    let wait = || service.wait();
+    let mut closed = ClosedPipe;
+    let mut session = Session::new(&link, &mut input, false, &mut closed, &wait);
+    assert!(session.handle("/help\n").is_err());
+}
+
+/// A service whose turn runs until it is stopped: it starts and says
+/// "Thinking", and finishes only on StopTurn.
+fn slow() -> FakeService {
+    FakeService::new(
+        |command| match command {
+            Command::LoadSetup => vec![Event::Setup(ready_report())],
+            Command::OpenConversation => vec![Event::ConversationOpened {
+                conversation: conversation(),
+                messages: Vec::new(),
+                creator: false,
+            }],
+            Command::SendMessage { .. } => vec![
+                Event::TurnStarted {
+                    conversation: conversation(),
+                    turn: turn(),
+                },
+                Event::ReplyDelta {
+                    conversation: conversation(),
+                    turn: turn(),
+                    text: "Thinking".to_string(),
+                },
+            ],
+            Command::StopTurn(_) => vec![Event::TurnFinished {
+                conversation: conversation(),
+                turn: turn(),
+            }],
+            _ => Vec::new(),
+        },
+        Vec::new(),
+    )
+}
+
+/// What a session in a terminal (or, without `interrupts`, on a pipe) did.
+struct Interrupted {
+    outcome: Outcome,
+    /// What was typed during the wait and never taken.
+    left: usize,
+}
+
+/// Run a session on `service` that types `typed` at the prompt, and types
+/// `during` while it waits, once the service has taken the message.
+fn interrupted(
+    service: &FakeService,
+    typed: &'static [u8],
+    during: Vec<Typed>,
+    interrupts: bool,
+    out: &mut dyn Write,
+) -> Interrupted {
+    let link = service.link();
+    let mut keys = Keys::typing(typed);
+    let typing = Rc::clone(&keys.during);
+    let pending = RefCell::new(Some(during));
+    let wait = || {
+        service.wait();
+        let messaged = service
+            .commands
+            .borrow()
+            .iter()
+            .any(|command| format!("{command:?}").starts_with("SendMessage"));
+        if messaged && let Some(during) = pending.borrow_mut().take() {
+            typing.borrow_mut().extend(during);
+        }
+    };
+    let mut captured = Vec::new();
+    let mut tee = Tee {
+        out,
+        copy: &mut captured,
+    };
+    let result = Session::new(&link, &mut keys, interrupts, &mut tee, &wait).run();
+    let left = keys.during.borrow().len();
+    Interrupted {
+        outcome: Outcome {
+            result,
+            out: String::from_utf8(captured).unwrap(),
+        },
+        left,
+    }
+}
+
+/// Forwards to `out` and keeps a copy of whatever it accepted.
+struct Tee<'a, 'b> {
+    out: &'a mut dyn Write,
+    copy: &'b mut Vec<u8>,
+}
+
+impl Write for Tee<'_, '_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let written = self.out.write(buf)?;
+        self.copy.extend_from_slice(&buf[..written]);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.out.flush()
+    }
+}
+
+#[test]
+fn stop_typed_during_a_turn_stops_it_at_once() {
+    let service = slow();
+    let run = interrupted(
+        &service,
+        b"hello\n",
+        vec![line("/stop")],
+        true,
+        &mut io::sink(),
+    );
+    run.outcome.result.unwrap();
+    assert_eq!(
+        run.outcome.out,
+        format!(
+            "{}{PROMPT}{}agent: Thinking\n{PROMPT}",
+            opening(),
+            state::STOPPING
+        )
+    );
+    assert_eq!(
+        *service.commands.borrow(),
+        [
+            Command::LoadSetup,
+            Command::OpenConversation,
+            Command::SendMessage {
+                conversation: conversation(),
+                text: "hello".to_string(),
+            },
+            Command::StopTurn(conversation()),
+        ]
+    );
+}
+
+#[test]
+fn quit_typed_during_a_turn_ends_the_session_at_once() {
+    let service = slow();
+    let run = interrupted(
+        &service,
+        b"hello\n",
+        vec![line("/quit"), line("never taken")],
+        true,
+        &mut io::sink(),
+    );
+    run.outcome.result.unwrap();
+    assert_eq!(run.outcome.out, format!("{}{PROMPT}", opening()));
+    assert_eq!(run.left, 1, "nothing is read after /quit");
+    assert_eq!(service.commands.borrow().len(), 3, "no StopTurn");
+}
+
+#[test]
+fn other_lines_typed_during_a_wait_are_taken_after_it() {
+    let service = chatty();
+    let run = interrupted(
+        &service,
+        b"hello\n",
+        vec![line("/tasks"), Typed::End],
+        true,
+        &mut io::sink(),
+    );
+    run.outcome.result.unwrap();
+    assert_eq!(
+        run.outcome.out,
+        format!(
+            "{}{PROMPT}agent: Hi there\n{PROMPT}No tasks yet.\n{PROMPT}",
+            opening()
+        )
+    );
+    assert_eq!(service.commands.borrow().last(), Some(&Command::LoadTasks));
+}
+
+#[test]
+fn piped_input_is_taken_a_line_at_a_time() {
+    let service = chatty();
+    let run = interrupted(
+        &service,
+        b"hello\n",
+        vec![line("/quit")],
+        false,
+        &mut io::sink(),
+    );
+    run.outcome.result.unwrap();
+    assert_eq!(
+        run.outcome.out,
+        format!("{}{PROMPT}agent: Hi there\n{PROMPT}", opening())
+    );
+    assert_eq!(run.left, 1, "nothing is looked at during a wait");
+}
+
+#[test]
+fn quit_typed_during_the_opening_leaves_before_it_is_over() {
+    let service = chatty();
+    let link = service.link();
+    let mut keys = Keys::typing(b"never read\n");
+    keys.during.borrow_mut().push_back(line("/quit"));
+    let mut out = Vec::new();
+    let wait = || service.wait();
+    Session::new(&link, &mut keys, true, &mut out, &wait)
+        .run()
+        .unwrap();
+    assert_eq!(String::from_utf8(out).unwrap(), "");
+    assert_eq!(service.waits.get(), 0);
+    assert_eq!(keys.lines.len(), 2, "the prompt never came");
+}
+
+#[test]
+fn stop_typed_before_a_conversation_is_open_says_so() {
+    let service = chatty();
+    let link = service.link();
+    let mut keys = Keys::typing(b"");
+    keys.during.borrow_mut().push_back(line("/stop"));
+    let mut out = Vec::new();
+    let wait = || service.wait();
+    Session::new(&link, &mut keys, true, &mut out, &wait)
+        .run()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        format!("{}{}{PROMPT}", state::NO_CONVERSATION, opening())
+    );
+    assert_eq!(service.commands.borrow().len(), 2, "no StopTurn");
+}
+
+#[test]
+fn a_read_that_failed_during_a_wait_fails_the_session_after_it() {
+    let service = chatty();
+    let run = interrupted(
+        &service,
+        b"hello\n",
+        vec![Typed::Failed(io::Error::other("the terminal went away"))],
+        true,
+        &mut io::sink(),
+    );
+    assert_eq!(
+        format!("{:#}", run.outcome.result.unwrap_err()),
+        "could not read the input: the terminal went away"
+    );
+    assert!(
+        run.outcome
+            .out
+            .ends_with(&format!("agent: Hi there\n{PROMPT}")),
+        "{}",
+        run.outcome.out
+    );
+}
+
+#[test]
+fn a_stop_that_cannot_be_sent_or_shown_fails_the_session() {
+    // The service stopped: the StopTurn cannot be sent.
+    let service = slow();
+    let link = service.link();
+    let mut keys = Keys::typing(b"hello\n");
+    let typing = Rc::clone(&keys.during);
+    let wait = || {
+        service.wait();
+        if service.commands.borrow().len() == 3 {
+            typing.borrow_mut().push_back(line("/stop"));
+            service.stop();
+        }
+    };
+    let mut out = Vec::new();
+    let err = Session::new(&link, &mut keys, true, &mut out, &wait)
+        .run()
+        .unwrap_err();
+    assert_eq!(err.to_string(), SERVICE_STOPPED);
+
+    // The output is closed: the stop cannot be shown.
+    let service = slow();
+    let mut out = FailOn {
+        needle: state::STOPPING,
+        written: Vec::new(),
+    };
+    let run = interrupted(&service, b"hello\n", vec![line("/stop")], true, &mut out);
+    assert_eq!(
+        format!("{:#}", run.outcome.result.unwrap_err()),
+        "could not write the output: broken pipe"
+    );
+}

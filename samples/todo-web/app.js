@@ -1,5 +1,6 @@
-// A minimal todo list: add, toggle and delete, saved in localStorage.
-"use strict";
+// The page: draws the list and saves it in localStorage. The list's logic
+// lives in todo.js, which has its own tests.
+import { add, deserialize, newId, remove, serialize, summary, toggle } from "./todo.js";
 
 const STORAGE_KEY = "polywright.todo-web.todos";
 
@@ -10,33 +11,25 @@ const count = document.getElementById("todo-count");
 
 let todos = load();
 
-function isTodo(value) {
-  return value && typeof value.id === "string" && typeof value.text === "string" &&
-    typeof value.done === "boolean";
-}
-
 function load() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    return Array.isArray(saved) ? saved.filter(isTodo) : [];
+    return deserialize(localStorage.getItem(STORAGE_KEY));
   } catch {
+    // Storage can be blocked; start empty for this visit.
     return [];
   }
 }
 
 function save() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(todos));
+    localStorage.setItem(STORAGE_KEY, serialize(todos));
   } catch {
     // Storage can be full or blocked; the list still works for this visit.
   }
 }
 
-function newId() {
-  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-}
-
-function commit() {
+function commit(next) {
+  todos = next;
   save();
   render();
 }
@@ -50,8 +43,7 @@ function renderItem(todo) {
   checkbox.id = `todo-${todo.id}`;
   checkbox.checked = todo.done;
   checkbox.addEventListener("change", () => {
-    todo.done = checkbox.checked;
-    commit();
+    commit(toggle(todos, todo.id));
     document.getElementById(checkbox.id)?.focus();
   });
 
@@ -59,36 +51,31 @@ function renderItem(todo) {
   label.htmlFor = checkbox.id;
   label.textContent = todo.text;
 
-  const remove = document.createElement("button");
-  remove.type = "button";
-  remove.className = "delete";
-  remove.textContent = "Delete";
-  remove.setAttribute("aria-label", `Delete "${todo.text}"`);
-  remove.addEventListener("click", () => {
-    todos = todos.filter((other) => other.id !== todo.id);
-    commit();
+  const removeButton = document.createElement("button");
+  removeButton.type = "button";
+  removeButton.className = "delete";
+  removeButton.textContent = "Delete";
+  removeButton.setAttribute("aria-label", `Delete "${todo.text}"`);
+  removeButton.addEventListener("click", () => {
+    commit(remove(todos, todo.id));
     input.focus();
   });
 
-  item.append(checkbox, label, remove);
+  item.append(checkbox, label, removeButton);
   return item;
 }
 
 function render() {
   list.replaceChildren(...todos.map(renderItem));
-  const left = todos.filter((todo) => !todo.done).length;
-  count.textContent = todos.length === 0
-    ? "Nothing to do yet."
-    : `${left} of ${todos.length} left`;
+  count.textContent = summary(todos);
 }
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  const text = input.value.trim();
-  if (!text) return;
-  todos.push({ id: newId(), text, done: false });
+  const next = add(todos, input.value, newId());
+  if (next === todos) return;
   input.value = "";
-  commit();
+  commit(next);
 });
 
 render();

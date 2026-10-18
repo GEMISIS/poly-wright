@@ -11,7 +11,16 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use crate::activity::{ActivityIds, ActivityKind, ActivityOutcome};
-use crate::{ActivityId, Project, ProjectSummary};
+use crate::conversation::{Answer, Message};
+use crate::decision::{AutonomyLevel, DecisionRecord, Door};
+use crate::secret::Secret;
+use crate::settings::CredentialSource;
+use crate::setup::SetupReport;
+use crate::task::TaskRecord;
+use crate::workspace::WorkspaceManifest;
+use crate::{
+    ActivityId, ConversationId, DecisionId, Project, ProjectSummary, QuestionId, TaskId, TurnId,
+};
 
 /// Wakes the UI so it repaints and drains new events.
 ///
@@ -26,11 +35,248 @@ pub enum Command {
     LoadSummary,
     /// Cancel an activity, if it is still running and can be cancelled.
     Cancel(ActivityId),
+    /// Check what PolyWright needs (API key, Leviath, git, project state) and
+    /// answer with [`Event::Setup`].
+    LoadSetup,
+    /// The user agreed to let PolyWright keep state in `.polywright/`.
+    InitProjectState,
+    /// The user agreed to make the project a git repository (a one-way door).
+    InitGit,
+    /// Choose where the API key comes from.
+    SetCredentialSource(CredentialSource),
+    /// Store an API key, for PolyWright only or shared with Leviath.
+    StoreApiKey {
+        /// The key.
+        key: Secret,
+        /// Store it where Leviath reads it too.
+        share_with_leviath: bool,
+    },
+    /// Change the default autonomy level.
+    SetAutonomy(AutonomyLevel),
+    /// Change the Project Agent's model. A `-contributor` model lets Meta
+    /// train on what is sent (a one-way door), so the service refuses one
+    /// unless `allow_data_sharing` records the user's explicit consent.
+    SetModel {
+        /// The model id.
+        model: String,
+        /// The user confirmed that the model's provider may train on their data.
+        allow_data_sharing: bool,
+    },
+    /// Set this project's own autonomy level, or `None` to follow the user's
+    /// default. Stored in the project manifest.
+    SetProjectAutonomy(Option<AutonomyLevel>),
+    /// Open the latest conversation, or start one; answers with
+    /// [`Event::ConversationOpened`].
+    OpenConversation,
+    /// Start a fresh conversation.
+    NewConversation,
+    /// The user wrote to the Project Agent.
+    SendMessage {
+        /// The conversation.
+        conversation: ConversationId,
+        /// What they wrote.
+        text: String,
+    },
+    /// The user answered a question.
+    AnswerQuestion {
+        /// The conversation.
+        conversation: ConversationId,
+        /// The question.
+        question: QuestionId,
+        /// The answer.
+        answer: Answer,
+    },
+    /// The user changed an assumption the Project Agent made.
+    ChangeAssumption {
+        /// The conversation.
+        conversation: ConversationId,
+        /// The assumption's ledger entry.
+        decision: DecisionId,
+        /// What they want instead.
+        correction: String,
+    },
+    /// Stop the Project Agent's current turn.
+    StopTurn(ConversationId),
+    /// Answer a specialist's request for input, such as a tool approval.
+    AnswerTask {
+        /// The task.
+        task: TaskId,
+        /// The backend's id for the request.
+        interaction: String,
+        /// Approve (or choose the first option) when `true`; deny when `false`.
+        approve: bool,
+        /// Optional words to pass along, such as why it was denied.
+        note: Option<String>,
+    },
+    /// Cancel a specialist task.
+    CancelTask(TaskId),
+    /// Read every task record; answers with [`Event::Tasks`].
+    LoadTasks,
+    /// Read a task's changes; answers with [`Event::Diff`].
+    LoadDiff(TaskId),
+    /// Merge a finished task's changes into the project.
+    ApplyTask(TaskId),
+    /// Throw a finished task's changes away.
+    DiscardTask(TaskId),
+    /// Read the decision ledger; answers with [`Event::Decisions`].
+    LoadDecisions,
+    /// Read the generated workspace; answers with [`Event::Workspace`].
+    LoadWorkspace,
+    /// Accept a proposed view.
+    AcceptView(String),
+    /// Remove a view.
+    RemoveView(String),
+    /// A control in a generated view fired an action.
+    ViewAction {
+        /// The view.
+        view: String,
+        /// The action's name.
+        action: String,
+        /// The action's context, with bindings resolved.
+        context: serde_json::Value,
+    },
+    /// Start the Project Creator interview for this (empty or new) folder.
+    StartCreator,
+}
+
+/// How prominent a notice is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NoticeLevel {
+    /// For information.
+    Info,
+    /// Something the user should know about.
+    Warning,
+    /// Something failed.
+    Error,
+}
+
+/// What a [`Event::Refused`] is about, so the UI can clear exactly the
+/// pending state it showed for the refused command.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Subject {
+    /// A task command: cancel, answer, apply, discard, diff.
+    Task(TaskId),
+    /// An answer to a question.
+    Question(QuestionId),
+    /// A change to a recorded decision.
+    Decision(DecisionId),
+    /// A view command: accept, remove, action.
+    View(String),
+    /// Cancelling an activity.
+    Activity(ActivityId),
+    /// A settings or setup command.
+    Settings,
+    /// A message, stop, or other conversation command.
+    Conversation(ConversationId),
 }
 
 /// Something the worker reports back to the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
+    /// A command was refused, or failed, and will not produce its usual
+    /// answer. Always sent for a command the UI shows as pending, so that
+    /// state never sticks.
+    Refused {
+        /// What the command was about.
+        subject: Subject,
+        /// Why, in words the user can act on.
+        message: String,
+    },
+    /// A running activity has news, such as a task entering a new stage.
+    ActivityUpdated {
+        /// The activity.
+        id: ActivityId,
+        /// What it is doing now, in a few words.
+        detail: String,
+    },
+    /// What PolyWright needs, and what is missing.
+    Setup(SetupReport),
+    /// `.polywright/` now exists.
+    ProjectStateReady,
+    /// A conversation is open, with its history so far.
+    ConversationOpened {
+        /// The conversation.
+        conversation: ConversationId,
+        /// Its messages, oldest first.
+        messages: Vec<Message>,
+        /// Whether this is the Project Creator's interview.
+        creator: bool,
+    },
+    /// A message was added to a conversation.
+    MessageAdded {
+        /// The conversation.
+        conversation: ConversationId,
+        /// The message.
+        message: Message,
+    },
+    /// The Project Agent started a turn; the UI shows it as thinking.
+    TurnStarted {
+        /// The conversation.
+        conversation: ConversationId,
+        /// The turn.
+        turn: TurnId,
+    },
+    /// More of the Project Agent's reply, streamed as it is written.
+    ReplyDelta {
+        /// The conversation.
+        conversation: ConversationId,
+        /// The turn.
+        turn: TurnId,
+        /// The new text.
+        text: String,
+    },
+    /// More of the Project Agent's reasoning summary, streamed.
+    ThinkingDelta {
+        /// The conversation.
+        conversation: ConversationId,
+        /// The turn.
+        turn: TurnId,
+        /// The new text.
+        text: String,
+    },
+    /// The turn ended. Its final reply arrives as a [`Event::MessageAdded`].
+    TurnFinished {
+        /// The conversation.
+        conversation: ConversationId,
+        /// The turn.
+        turn: TurnId,
+    },
+    /// A task's record changed. Boxed, because a record is far larger than
+    /// any other event.
+    TaskUpdated(Box<TaskRecord>),
+    /// Every task record.
+    Tasks(Vec<TaskRecord>),
+    /// A specialist needs the user: a tool approval or a question.
+    TaskNeedsInput {
+        /// The task.
+        task: TaskId,
+        /// The backend's id for the request.
+        interaction: String,
+        /// What it is asking.
+        prompt: String,
+        /// The decision class behind it, from the decision policy.
+        door: Door,
+    },
+    /// A task's changes as a unified diff, or why they could not be read.
+    Diff {
+        /// The task.
+        task: TaskId,
+        /// The diff.
+        diff: Result<String, String>,
+    },
+    /// The decision ledger, current state of each decision.
+    Decisions(Vec<DecisionRecord>),
+    /// A decision was recorded or changed.
+    DecisionRecorded(DecisionRecord),
+    /// The generated workspace.
+    Workspace(WorkspaceManifest),
+    /// Something the user should see, outside any conversation.
+    Notice {
+        /// How prominent it is.
+        level: NoticeLevel,
+        /// What to say.
+        text: String,
+    },
     /// An activity started.
     ActivityStarted {
         /// The new activity's id.
@@ -98,6 +344,58 @@ impl WorkerEndpoint {
     }
 }
 
+/// The worker end's command half, after [`WorkerEndpoint::split`]: owned by
+/// the one thread that waits for commands.
+pub struct CommandReceiver {
+    commands: Receiver<Command>,
+}
+
+impl CommandReceiver {
+    /// Wait for the next command. Returns `None` once the UI's link is gone.
+    pub fn recv(&self) -> Option<Command> {
+        self.commands.recv().ok()
+    }
+
+    /// The next command if one is already queued, without waiting.
+    pub fn try_recv(&self) -> Option<Command> {
+        self.commands.try_recv().ok()
+    }
+}
+
+/// The worker end's event half, after [`WorkerEndpoint::split`]: cheap to
+/// clone, and usable from any thread.
+#[derive(Clone)]
+pub struct EventSender {
+    events: Sender<Event>,
+    repaint: Repaint,
+}
+
+impl EventSender {
+    /// Send `event` to the UI and wake it. Returns `false` if the UI has gone.
+    pub fn emit(&self, event: Event) -> bool {
+        let sent = self.events.send(event).is_ok();
+        (self.repaint)();
+        sent
+    }
+}
+
+impl WorkerEndpoint {
+    /// Split into a command receiver for one thread and an event sender any
+    /// number of threads can share, so a worker can wait on commands without
+    /// polling while other threads report events.
+    pub fn split(self) -> (CommandReceiver, EventSender) {
+        (
+            CommandReceiver {
+                commands: self.commands,
+            },
+            EventSender {
+                events: self.events,
+                repaint: self.repaint,
+            },
+        )
+    }
+}
+
 /// Create a connected link and endpoint.
 ///
 /// [`spawn_worker`] uses this for the real worker; UI tests use it to stand in
@@ -127,7 +425,9 @@ pub fn run_worker(project: &Project, endpoint: &WorkerEndpoint) {
     while let Some(command) = pending.pop_front().or_else(|| endpoint.recv()) {
         handle(project, endpoint, &mut ids, &mut pending, command);
     }
-    tracing::debug!(project = %project.name, "worker stopped: the UI closed its link");
+    // Tracing fields are plain identifiers (see `crate::store`'s `read_jsonl`).
+    let project = &project.name;
+    tracing::debug!(%project, "worker stopped: the UI closed its link");
 }
 
 /// Start the worker on its own named thread and return the UI's link.
@@ -174,8 +474,12 @@ fn handle(
             endpoint.emit(Event::SummaryLoaded(result));
             endpoint.emit(Event::ActivityFinished { id, outcome });
         }
-        Command::Cancel(id) => {
-            tracing::debug!(id = id.0, "cancel ignored: nothing cancellable is running");
+        Command::Cancel(activity) => {
+            let id = activity.0;
+            tracing::debug!(id, "cancel ignored: nothing cancellable is running");
+        }
+        other => {
+            tracing::debug!(?other, "the basic worker only scans the project");
         }
     }
 }
@@ -286,6 +590,26 @@ mod tests {
     }
 
     #[test]
+    fn commands_the_basic_worker_does_not_serve_are_logged_and_dropped() {
+        let _trace = tracing_guard();
+        let temp = TempProject::named("idle");
+        let project = Project::open(temp.path()).unwrap();
+        let (link, endpoint) = channel(noop());
+        let mut ids = ActivityIds::default();
+        let mut pending = VecDeque::new();
+        handle(
+            &project,
+            &endpoint,
+            &mut ids,
+            &mut pending,
+            Command::LoadSetup,
+        );
+        assert_eq!(link.drain(), vec![]);
+        assert_eq!(pending, VecDeque::new());
+        assert_eq!(ids.allocate(), ActivityId(1), "no activity was started");
+    }
+
+    #[test]
     fn the_link_reports_a_stopped_worker() {
         let (link, endpoint) = channel(noop());
         assert!(link.send(Command::LoadSummary));
@@ -301,6 +625,115 @@ mod tests {
         drop(link);
         assert!(!endpoint.emit(Event::SummaryLoaded(Err("x".to_string()))));
         assert_eq!(endpoint.recv(), None);
+    }
+
+    #[test]
+    fn a_split_endpoint_receives_commands_in_order() {
+        let (link, endpoint) = channel(noop());
+        let (commands, _events) = endpoint.split();
+        assert_eq!(commands.try_recv(), None, "nothing queued yet");
+        assert!(link.send(Command::LoadSummary));
+        assert!(link.send(Command::LoadSetup));
+        assert_eq!(commands.recv(), Some(Command::LoadSummary));
+        assert_eq!(commands.try_recv(), Some(Command::LoadSetup));
+        assert_eq!(commands.try_recv(), None);
+    }
+
+    #[test]
+    fn a_split_receiver_waits_for_a_command_from_another_thread() {
+        let (link, endpoint) = channel(noop());
+        let (commands, _events) = endpoint.split();
+        let sender = std::thread::spawn(move || {
+            assert!(link.send(Command::LoadTasks));
+            link
+        });
+        assert_eq!(commands.recv(), Some(Command::LoadTasks));
+        drop(sender.join().unwrap());
+        assert_eq!(commands.recv(), None, "the link is gone");
+    }
+
+    #[test]
+    fn a_split_receiver_reports_a_closed_link() {
+        let (link, endpoint) = channel(noop());
+        let (commands, _events) = endpoint.split();
+        assert!(link.send(Command::LoadDecisions));
+        drop(link);
+        assert_eq!(
+            commands.recv(),
+            Some(Command::LoadDecisions),
+            "what was queued is still delivered"
+        );
+        assert_eq!(commands.recv(), None);
+        assert_eq!(commands.try_recv(), None);
+    }
+
+    #[test]
+    fn split_event_senders_share_one_ui_and_wake_it_every_time() {
+        let (repaint, repaints) = counting_repaint();
+        let (link, endpoint) = channel(repaint);
+        let (_commands, events) = endpoint.split();
+        let other = events.clone();
+        let from_thread = events.clone();
+        assert!(events.emit(Event::ProjectStateReady));
+        assert!(other.emit(Event::Decisions(vec![])));
+        let sent = std::thread::spawn(move || from_thread.emit(Event::Tasks(vec![])));
+        assert!(sent.join().unwrap());
+        assert_eq!(
+            link.drain(),
+            vec![
+                Event::ProjectStateReady,
+                Event::Decisions(vec![]),
+                Event::Tasks(vec![]),
+            ]
+        );
+        assert_eq!(repaints.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn a_split_event_sender_reports_a_closed_ui_and_still_repaints() {
+        let (repaint, repaints) = counting_repaint();
+        let (link, endpoint) = channel(repaint);
+        let (_commands, events) = endpoint.split();
+        drop(link);
+        assert!(!events.emit(Event::ProjectStateReady));
+        assert!(!events.clone().emit(Event::ProjectStateReady));
+        assert_eq!(repaints.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_refusal_names_what_it_is_about() {
+        let subjects = [
+            Subject::Task(TaskId("task_1".to_string())),
+            Subject::Question(QuestionId("q_1".to_string())),
+            Subject::Decision(DecisionId("dec_1".to_string())),
+            Subject::View("open-todos".to_string()),
+            Subject::Activity(ActivityId(7)),
+            Subject::Settings,
+            Subject::Conversation(ConversationId("conv_1".to_string())),
+        ];
+        let distinct: std::collections::HashSet<Subject> = subjects.iter().cloned().collect();
+        assert_eq!(distinct.len(), subjects.len());
+
+        let (link, endpoint) = channel(noop());
+        let (_commands, events) = endpoint.split();
+        for subject in &subjects {
+            events.emit(Event::Refused {
+                subject: subject.clone(),
+                message: "not now".to_string(),
+            });
+        }
+        let refused: Vec<Event> = subjects
+            .iter()
+            .map(|subject| Event::Refused {
+                subject: subject.clone(),
+                message: "not now".to_string(),
+            })
+            .collect();
+        assert_eq!(link.drain(), refused);
+        assert_eq!(
+            format!("{:?}", refused[5]),
+            r#"Refused { subject: Settings, message: "not now" }"#
+        );
     }
 
     #[test]

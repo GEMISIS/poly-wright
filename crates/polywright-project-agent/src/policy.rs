@@ -1,0 +1,210 @@
+//! The decision policy: when the Project Agent may act on its own and when it
+//! must ask the user.
+//!
+//! Pure functions, no I/O. One-way doors are a floor nothing lowers:
+//! [`DecisionCategory::always_one_way`] decides it for whole categories, and
+//! the model's own judgment can only escalate a decision to one-way, never
+//! bring one down to two-way. Above the floor, the user's preferences decide:
+//! a project's preferences override the user's defaults, a category rule
+//! overrides the autonomy level, and the autonomy level decides the rest.
+
+use std::collections::BTreeMap;
+
+use polywright_core::decision::{
+    AutonomyLevel, CategoryRule, DecisionCategory, Door, Impact, Preferences,
+};
+use polywright_core::settings::UserSettings;
+
+/// The preferences in effect for one project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EffectivePreferences {
+    /// The autonomy level: the project's, or the user's default.
+    pub autonomy: AutonomyLevel,
+    /// Per-category rules, from the project.
+    pub categories: BTreeMap<DecisionCategory, CategoryRule>,
+}
+
+/// Combine a project's preferences (from its manifest, if it has one) with the
+/// user's settings. The project's autonomy level wins when it sets one; its
+/// category rules always apply.
+pub fn effective_preferences(
+    project: Option<&Preferences>,
+    user: &UserSettings,
+) -> EffectivePreferences {
+    let project = project.cloned().unwrap_or_default();
+    EffectivePreferences {
+        autonomy: project.autonomy.unwrap_or(user.autonomy),
+        categories: project.categories,
+    }
+}
+
+/// The door a decision really is: one-way whenever its category is, whatever
+/// the model claimed; otherwise what the model claimed.
+pub fn door(category: DecisionCategory, claimed: Door) -> Door {
+    if category.always_one_way() {
+        Door::OneWay
+    } else {
+        claimed
+    }
+}
+
+/// What the policy says about a decision the Project Agent wants to make.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Verdict {
+    /// Make it, show it, and record it in the ledger.
+    Proceed,
+    /// Ask the user instead.
+    Ask(AskReason),
+}
+
+/// Why the user must be asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AskReason {
+    /// Decisions in this category are always one-way doors.
+    OneWayCategory(DecisionCategory),
+    /// The Project Agent judged the decision a one-way door.
+    ClaimedOneWay,
+    /// The preferences always ask about this category.
+    CategoryRule(DecisionCategory),
+    /// Guide me asks about every decision.
+    GuideMe,
+    /// Balanced asks about high-impact decisions.
+    HighImpact,
+}
+
+impl AskReason {
+    /// The reason in words, for the Project Agent.
+    pub fn explain(self) -> String {
+        match self {
+            Self::OneWayCategory(category) => format!(
+                "{} decisions are one-way doors, which always go to the user",
+                category_name(category)
+            ),
+            Self::ClaimedOneWay => {
+                "you judged this a one-way door, and those always go to the user".to_string()
+            }
+            Self::CategoryRule(category) => format!(
+                "the user's preferences always ask about {} decisions",
+                category_name(category)
+            ),
+            Self::GuideMe => {
+                "the user chose Guide me, which asks before every decision".to_string()
+            }
+            Self::HighImpact => {
+                "the user chose Balanced, which asks before high-impact decisions".to_string()
+            }
+        }
+    }
+}
+
+/// Whether the Project Agent may assume an answer to a decision in
+/// `category` that it judged `claimed` with `impact`, under `preferences`.
+///
+/// In order: the one-way floor (the category, or the model's own claim) always
+/// asks; then a category rule decides; then the autonomy level: Guide me asks,
+/// Balanced asks only about high-impact decisions, and Autonomous proceeds.
+pub fn assumption(
+    preferences: &EffectivePreferences,
+    category: DecisionCategory,
+    claimed: Door,
+    impact: Impact,
+) -> Verdict {
+    if category.always_one_way() {
+        return Verdict::Ask(AskReason::OneWayCategory(category));
+    }
+    if claimed == Door::OneWay {
+        return Verdict::Ask(AskReason::ClaimedOneWay);
+    }
+    match preferences.categories.get(&category) {
+        Some(CategoryRule::AlwaysAsk) => return Verdict::Ask(AskReason::CategoryRule(category)),
+        Some(CategoryRule::Proceed) => return Verdict::Proceed,
+        None => {}
+    }
+    match (preferences.autonomy, impact) {
+        (AutonomyLevel::GuideMe, _) => Verdict::Ask(AskReason::GuideMe),
+        (AutonomyLevel::Balanced, Impact::High) => Verdict::Ask(AskReason::HighImpact),
+        (AutonomyLevel::Balanced, Impact::Low) | (AutonomyLevel::Autonomous, _) => Verdict::Proceed,
+    }
+}
+
+/// Whether to ask the user before dispatching a specialist: Guide me asks
+/// first; Balanced and Autonomous proceed (the work lands on its own branch).
+pub fn ask_before_dispatch(preferences: &EffectivePreferences) -> bool {
+    preferences.autonomy == AutonomyLevel::GuideMe
+}
+
+/// Whether a proposed view is accepted without asking: only under Autonomous.
+pub fn accept_view(preferences: &EffectivePreferences) -> bool {
+    preferences.autonomy == AutonomyLevel::Autonomous
+}
+
+/// The door of anything a specialist still asks the user about, such as a tool
+/// approval: always one-way, since it is outside the task's unattended
+/// envelope, so the user decides.
+pub fn interaction_door() -> Door {
+    Door::OneWay
+}
+
+/// A category's name in words, such as `dependencies`.
+pub fn category_name(category: DecisionCategory) -> &'static str {
+    match category {
+        DecisionCategory::Product => "product",
+        DecisionCategory::Design => "design",
+        DecisionCategory::Code => "code",
+        DecisionCategory::Testing => "testing",
+        DecisionCategory::Dependencies => "dependencies",
+        DecisionCategory::Architecture => "architecture",
+        DecisionCategory::Data => "data",
+        DecisionCategory::Destructive => "destructive",
+        DecisionCategory::External => "external",
+        DecisionCategory::Spending => "spending",
+        DecisionCategory::Security => "security",
+        DecisionCategory::Licensing => "licensing",
+        DecisionCategory::Environment => "environment",
+        DecisionCategory::Other => "other",
+    }
+}
+
+/// The preferences in words, for the Project Agent's instructions.
+pub fn describe(preferences: &EffectivePreferences) -> String {
+    let autonomy = match preferences.autonomy {
+        AutonomyLevel::GuideMe => {
+            "Autonomy: Guide me. Ask the user before every decision, explaining the options, \
+             and before dispatching a specialist."
+        }
+        AutonomyLevel::Balanced => {
+            "Autonomy: Balanced. Ask the user about high-impact two-way doors; on low-impact \
+             ones, decide and record the assumption with record_assumption."
+        }
+        AutonomyLevel::Autonomous => {
+            "Autonomy: Autonomous. Decide every two-way door yourself and record each \
+             assumption with record_assumption."
+        }
+    };
+    let mut text = format!(
+        "{autonomy}\nOne-way doors always go to the user: architecture, data, destructive, \
+         external, spending, security, licensing and environment decisions, and anything else \
+         that would be hard to undo."
+    );
+    let rules: Vec<String> = preferences
+        .categories
+        .iter()
+        .map(|(category, rule)| {
+            let name = category_name(*category);
+            match rule {
+                CategoryRule::AlwaysAsk => format!("always ask about {name}"),
+                CategoryRule::Proceed => format!("proceed without asking on {name}"),
+            }
+        })
+        .collect();
+    if !rules.is_empty() {
+        text.push_str(&format!(
+            "\nCategory rules (they override the autonomy level on two-way doors): {}.",
+            rules.join("; ")
+        ));
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests;

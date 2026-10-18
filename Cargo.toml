@@ -5,6 +5,12 @@ members = [
     "crates/polywright-core",
     "crates/polywright-audio",
     "crates/polywright-ui",
+    "crates/polywright-backend",
+    "crates/polywright-leviath",
+    "crates/polywright-llm",
+    "crates/polywright-agents",
+    "crates/polywright-project-agent",
+    "crates/polywright-a2ui",
     "crates/polywright-testkit",
     "xtask",
 ]
@@ -51,6 +57,12 @@ allow_attributes_without_reason = "deny"
 polywright-core = { path = "crates/polywright-core" }
 polywright-audio = { path = "crates/polywright-audio" }
 polywright-ui = { path = "crates/polywright-ui" }
+polywright-backend = { path = "crates/polywright-backend" }
+polywright-leviath = { path = "crates/polywright-leviath" }
+polywright-llm = { path = "crates/polywright-llm" }
+polywright-agents = { path = "crates/polywright-agents" }
+polywright-project-agent = { path = "crates/polywright-project-agent" }
+polywright-a2ui = { path = "crates/polywright-a2ui" }
 polywright-testkit = { path = "crates/polywright-testkit" }
 
 # The native shell. Default features (wgpu renderer, winit with X11 and Wayland
@@ -71,7 +83,7 @@ thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1"
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 # The `log` feature is on for every target. On Linux, eframe's calloop turns it
 # on anyway, and it makes each tracing macro expand a second branch that hands
 # the event to the `log` crate; computed field values in that branch are
@@ -79,6 +91,32 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # makes local coverage on macOS and Windows see what Linux CI sees.
 tracing = { version = "0.1", features = ["log"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# Time-ordered ids for conversations, messages, tasks and decisions.
+uuid = { version = "1", features = ["v7", "serde"] }
+# The per-user settings file's location.
+dirs = "7"
+# Random bytes for the `lev serve` sidecar's bearer token.
+getrandom = "0.3"
+
+# The async runtime behind every network client. It lives on the worker side
+# only: `cargo xtask structure` keeps it out of polywright-ui.
+tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util", "net"] }
+futures-util = "0.3"
+# HTTPS to Meta's Model API and HTTP to the local `lev serve` sidecar. rustls,
+# as in Leviath, so no system OpenSSL is needed on any OS.
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "rustls", "charset", "http2", "system-proxy"] }
+# GraphQL subscriptions (graphql-transport-ws) over the sidecar's loopback
+# WebSocket. Plain ws: the sidecar only ever listens on 127.0.0.1.
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
+# The OS credential store (Keychain, Credential Manager, Secret Service), the
+# same crate and default stores Leviath uses, so a shared key is one item.
+keyring = "4"
+# The `Entry` API under keyring, used directly (as Leviath does) so tests can
+# install its in-memory mock store instead of reaching the OS store.
+keyring-core = "1"
+# Validates every GraphQL document PolyWright sends against Leviath's schema.
+apollo-compiler = "1"
+
 # `std::fs::canonicalize` returns `\\?\C:\...` paths on Windows; dunce returns
 # the ordinary form wherever that is lossless.
 dunce = "1"

@@ -1,0 +1,88 @@
+id: no-raw-command-new
+snapshots:
+  ? |
+    async fn lev() {
+        let _ = tokio::process::Command::new("lev").output().await;
+    }
+  : labels:
+    - source: tokio::process::Command::new
+      style: primary
+      start: 29
+      end: 57
+  ? |
+    fn git() {
+        let _ = ::std::process::Command::new("git");
+    }
+  : labels:
+    - source: ::std::process::Command::new
+      style: primary
+      start: 23
+      end: 51
+  ? |
+    fn git() {
+        let _ = Command::new("git");
+    }
+  : labels:
+    - source: Command::new
+      style: primary
+      start: 23
+      end: 35
+  ? |
+    fn git() {
+        let _ = std::process::Command::new("git");
+    }
+  : labels:
+    - source: std::process::Command::new
+      style: primary
+      start: 23
+      end: 49
+  ? |
+    fn many(programs: &[&str]) -> Vec<Command> {
+        programs.iter().map(Command::new).collect()
+    }
+  : labels:
+    - source: Command::new
+      style: primary
+      start: 69
+      end: 81
+  ? |
+    fn turbofish() {
+        let _ = Command::new::<&str>("git");
+    }
+  : labels:
+    - source: Command::new
+      style: primary
+      start: 29
+      end: 41
+  ? |
+    mod helpers {
+        fn not_a_test_module() {
+            let _ = Command::new("git");
+        }
+    }
+  : labels:
+    - source: Command::new
+      style: primary
+      start: 59
+      end: 71
+  ? |
+    mod testsuite {
+        fn not_exempt() {
+            let _ = Command::new("git");
+        }
+    }
+  : labels:
+    - source: Command::new
+      style: primary
+      start: 54
+      end: 66
+  ? |
+    use std::process;
+    fn git() {
+        let _ = process::Command::new("git");
+    }
+  : labels:
+    - source: process::Command::new
+      style: primary
+      start: 41
+      end: 62

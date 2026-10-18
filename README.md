@@ -2,23 +2,80 @@
 
 An agentic environment that builds the workspace around your product.
 
-**Status: pre-alpha.** This is the foundation: a native shell that opens a project folder, stays responsive, and shows everything it is doing. No agents or model calls are wired up yet.
+**Status: pre-alpha.** The v1 loop works end to end:
+1. You describe a change to the Project Agent.
+2. It reads the project and asks focused questions when something is unclear.
+3. It hands one bounded task to a specialist agent running on [Leviath](https://leviath.dev).
+4. It shows the task live, then reports the result and the exact diff. You apply or discard it.
+
+## What it does
+
+- **Project Agent.**
+  - The judgment layer of every project. It runs on Meta's Model API and streams its replies.
+  - Before asking you anything, it reads and searches the project itself: confined to the project folder, never `.git/` or `.polywright/`.
+  - It dispatches specialists for the work.
+- **Decisions you control.**
+  - **One-way doors always come to you.** These are decisions that are hard to reverse: architecture, data, deleting work, anything that leaves your machine, spending or data sharing, credentials, licensing, and your tools' setup.
+  - **Two-way doors follow your autonomy level:**
+    - *Guide me* asks about them too, and asks before starting any task.
+    - *Balanced* (the default) asks about high-impact ones.
+    - *Autonomous* proceeds and shows its assumptions.
+  - **Every decision and assumption is recorded** in the Decisions view. You can change an assumption from the conversation.
+- **Specialists on Leviath.**
+  - There are three: `coder` (one bounded change, with tests), `investigator` (read-only questions about the code) and `scaffolder` (a new project's first structure).
+  - They are sent to Leviath as inline graphs, so nothing is installed into your Leviath.
+  - Each task works on its own git branch in its own worktree. It may edit files there without asking. **Every shell command it wants to run comes back to you** as an approval.
+- **Changes.**
+  - Each finished task's diff is shown against the commit it started from.
+  - **Apply** merges the branch into your current branch (`git merge --no-ff`; undo with `git revert -m 1 <merge>`). **Discard** throws the branch away.
+  - Apply refuses to run mid-merge, mid-rebase or on a detached HEAD.
+- **Activity is always visible.** The top bar's Activity indicator shows every Project Agent turn, task and background operation while it runs, with Cancel where possible.
+- **Generated views.**
+  - The Project Agent can propose project-specific views, written in a small subset of [A2UI](https://a2ui.org) and drawn natively.
+  - You accept or remove them. Under Autonomous they are accepted, and the assumption is recorded.
+- **Project Creator.** `polywright new <dir>` interviews you about the product and the technology, and pushes back on choices that are hard for agents to build, run or debug. It then sets up the project and has the scaffolder create it.
+- **A responsive, pleasant native shell.** It is egui on wgpu. The UI thread never blocks: all I/O runs on a background worker. Every control animates and plays a short sound synthesized in code, and the theme follows the system.
+
+## Requirements
+
+- [rustup](https://rustup.rs). `rust-toolchain.toml` pins the compiler. On Linux, see [Linux](#linux).
+- **git.** Tasks run on branches, so a project folder must be the root of its own repository. PolyWright offers to run `git init` when it isn't; it asks first, since that is a one-way door.
+- **[Leviath](https://leviath.dev)** (`lev`) on your PATH, with a model provider configured (`lev setup`). It runs the specialists.
+  - PolyWright starts its own `lev serve` for each window: loopback only, with a random token passed in the environment.
+  - It never replaces or stops your Leviath daemon. If your daemon is a different build from `lev`, Setup tells you to restart it yourself.
+  - A task keeps running in Leviath if you close the window, and is followed again the next time you open the project.
+- **A Meta API key** for the Project Agent, which calls Meta's API directly. See [The API key](#the-api-key).
+  - The specialists run on whichever provider you prefer in Leviath (`default_provider`, `provider_order`). Their graphs name Meta's `muse-spark-1.3` first and a Claude, GPT and Gemini model after it, so the same Meta key covers both when Leviath has it.
+- Node.js, only to run the sample's tests (`node --test`).
 
 ## Quick start
 
-You need [rustup](https://rustup.rs). `rust-toolchain.toml` pins the compiler, and rustup installs it on the first build. On Linux, install the ALSA headers first (see [Linux](#linux)).
-
 ```bash
-cargo run -p polywright -- open samples/todo-web
+cargo xtask demo                                  # a fresh, committed copy of samples/todo-web
+cargo run -p polywright -- open /path/it/printed  # or: chat /path/it/printed
 ```
 
-What to look for:
+Then:
+1. Open Settings and check the API key and Leviath.
+2. Agree to keep the project's state in `.polywright/`.
+3. Ask for something vague on purpose, such as "Let people clean up their list". Watch it ask, dispatch the `coder`, show the task in Activity, and report the diff in Changes.
 
-- the window appears promptly, and its theme follows the system light or dark setting;
-- every control animates on hover and press and plays a sound cue;
-- the sound toggle mutes, its popover sets the volume, and both survive a restart;
-- the top bar's Activity indicator reports the folder scan: a small folder scans in well under a frame, so you will mostly see "Done: Scanning todo-web" for a few seconds before it returns to "Idle", while a slow scan shows a spinner and a Cancel button in the Activity popover; the Overview then lists the folder's entries;
-- F12, or Cmd+Shift+D (Ctrl+Shift+D on Linux and Windows), opens the debug window, with frame stats and a button for each sound cue. On a Mac keyboard whose top row is media keys, F12 needs `fn`.
+## The API key
+
+By default PolyWright **shares Leviath's key** through the OS credential store (Keychain, Credential Manager or Secret Service). It looks for:
+- the item `dev.leviath.lev` / `provider/meta`;
+- otherwise, the `META_AI_API_KEY` environment variable.
+
+Leviath keeps its keys in its own config file unless `[security] credential_store = "keychain"` is set. `lev auth migrate` moves them into the OS store, where both can read them.
+
+| To | Do |
+|---|---|
+| Share a new key with Leviath | `polywright key --share < keyfile`, or tick "Also share with Leviath" in Settings. This writes Leviath's keychain item, which Leviath reads only in keychain mode. |
+| Keep a separate key for PolyWright | `polywright key < keyfile`, or choose "Separate" in Settings. This stores `dev.polywright.app` / `provider/meta` and switches the source. `POLYWRIGHT_META_AI_API_KEY` also works. |
+
+Keys are read only off the UI thread, never logged, and never written to project files. On macOS, the first read of Leviath's item may ask you to "Always Allow" PolyWright.
+
+`-contributor` models (Meta trains on what you send) are refused unless you confirm data sharing in Settings, because that is a one-way door.
 
 ## Command line
 
@@ -26,18 +83,39 @@ One binary, `polywright`, is both the GUI and the CLI.
 
 | Command | What it does |
 |---|---|
-| `polywright` | Open the current directory in a window |
-| `polywright open [DIR]` | Open `DIR` in a window |
-| `polywright info [DIR] [--json]` | Print a project summary without a window |
+| `polywright`, `polywright open [DIR]` | Open a project in a window |
+| `polywright new <DIR>` | Create `DIR` if needed and open the Project Creator's interview |
+| `polywright chat [DIR]` | Talk to the Project Agent in the terminal. Commands include `/answer N`, `/approve`, `/deny`, `/apply`, `/discard`, `/tasks`, `/stop`, `/keep` (consent to `.polywright/`) and `/quit`; `/help` lists them all. |
+| `polywright setup [DIR] [--json]` | What is ready and what is missing: key, Leviath, git, project state, autonomy |
+| `polywright key [--share]` | Store a key read from stdin |
+| `polywright info [DIR] [--json]` | A project summary, with no window and no services |
 | `polywright -V`, `polywright -h` | Version and help |
 
 Options:
+- `--log <FILTER>` (or `POLYWRIGHT_LOG`): sets the log filter. Logs go to stderr from a background thread, so a stalled terminal never freezes the window.
+- `--debug-ui`: opens the debug window from the first frame.
+- `--exit-after-frames <N>`: closes the window by itself, for automation and the debugger.
 
-- `--log <FILTER>`: the log filter, in `tracing`'s env-filter syntax (`debug`, `polywright_ui=trace`). It is accepted anywhere on the command line and wins over `POLYWRIGHT_LOG`. Logs go to stderr from a background thread, so a stalled terminal can never freeze the window: if stderr stops draining, lines are dropped and the next one that gets through says how many.
-- `--debug-ui`: open the debug window from the first frame.
-- `--exit-after-frames <N>`: close the window by itself after `N` frames, for automation and the debugger.
+Exit codes: `0` success, `1` failure, `2` usage error.
 
-Exit codes: `0` success, `1` failure, `2` usage error. Opening a project is read-only: PolyWright never writes to the folder.
+## What PolyWright writes
+
+PolyWright writes nothing to a project until you agree in the consent banner (or `/keep` in chat). After that:
+
+```text
+.polywright/
+  project.toml        the product, its stack and the project's preferences (commit it)
+  workspace.toml      generated views (commit it)
+  decisions.jsonl     the decision ledger (commit it)
+  .gitignore          ignores the three below
+  conversations/      transcripts, which may hold sensitive text
+  tasks/              one record per task
+  worktrees/          the tasks' git worktrees, removed after Apply or Discard
+```
+
+Tasks also create `polywright/<task>` branches. PolyWright's own commits on those branches skip your hooks and signing, so no prompt can stall a task. Apply's merge uses your normal git configuration.
+
+Per-user settings (autonomy default, credential source, model) live in your OS config directory, under `dev.polywright.app/settings.toml`.
 
 ## Debugging
 
@@ -45,36 +123,45 @@ Exit codes: `0` success, `1` failure, `2` usage error. Opening a project is read
 cargo xtask debug -- open samples/todo-web          # interactive rust-lldb session
 cargo xtask debug --batch -- info samples/todo-web  # run, print every thread's backtrace on a panic, quit
 POLYWRIGHT_LOG=debug cargo run -p polywright        # more log lines (or --log debug)
-RUST_BACKTRACE=1 cargo run -p polywright            # a backtrace on panic
 ```
 
-- `cargo xtask debug` builds the binary and starts it under `rust-lldb`. Everything after `--` is passed to `polywright`.
-- `--batch` is for scripts and agents: it runs the program with a breakpoint on panic, prints every thread's backtrace (`thread backtrace all`) if it panics or crashes, and quits. The program's own stdout comes out on stdout untouched, so `cargo xtask debug --batch -- info samples/todo-web --json | jq .` works; lldb's transcript and the program's stderr go to stderr. A failing program makes the command fail. CI runs it on every change.
-- In the app, **F12** or **Cmd/Ctrl+Shift+D** (or the Debug toggle, or `--debug-ui`) opens the debug window: frame timings (p50, p95, max and hitches over 16.7 ms), build profile and platform, "Debug on hover", egui's inspection panel, and a button to play each sound cue.
-- Dev builds keep full debug info for workspace crates and optimize dependencies, so the debug app stays smooth under the debugger.
+- **`--batch`** is for scripts and agents. The program's stdout comes out untouched; lldb's transcript and the program's stderr go to stderr. A failing program makes the command fail.
+- **The debug window** opens with **F12** or **Cmd/Ctrl+Shift+D** (on a Mac with media keys, F12 needs `fn`). It shows frame timings and hitches, egui's inspector, and a button for each sound.
 
 ## Testing
 
 ```bash
 cargo test --workspace --all-features     # every test
 cargo xtask coverage                      # the 100% gate on every gated package
-cargo xtask coverage --package polywright-ui
 cargo xtask structure                     # file-length cap, lint inheritance, UI dependency ban
 cargo xtask hooks                         # (re)install the pre-commit hook
 ```
 
-`cargo xtask coverage` needs `cargo install cargo-llvm-cov`. The gate is 100% of lines, functions and regions for each gated package, on Linux, macOS and Windows. UI tests run headless through `egui_kittest`, with no GPU and no display. [CONTRIBUTING.md](CONTRIBUTING.md) has the full policy and the rest of the CI checks.
+The gate requires 100% of lines, functions and regions for every gated package, on Linux, macOS and Windows. UI tests run headless through `egui_kittest`.
+
+Two live tests are opt-in and spend real tokens or start a real Leviath:
+- `POLYWRIGHT_LIVE_META=1 cargo test -p polywright-llm -- --ignored`, with `META_AI_API_KEY` set;
+- `cargo test -p polywright-leviath -- --ignored`, which refuses to run unless `LEVIATH_HOME` points at a throwaway directory.
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the full policy.
 
 ## Crates
 
-| Crate | What it holds | Coverage |
-|---|---|---|
-| `polywright-core` | `Project`, `Command` and `Event`, `Activity`, and the background `Worker` | gated |
-| `polywright-audio` | Sound cues synthesized in code, pre-rendered into a `CueBank` | gated |
-| `polywright-ui` | The egui shell: widgets, theme, Activity indicator, Overview, debug window | gated |
-| `polywright` | The CLI and the binary; `main.rs` wires in the real window, audio device and I/O | gated, except `main.rs` |
-| `polywright-testkit` | Test helpers shared by the suites | ungated |
-| `xtask` | `cargo xtask` automation: coverage, structure, version, debug | ungated |
+| Crate | What it holds |
+|---|---|
+| `polywright-core` | The domain: projects, conversations, tasks, decisions and preferences, settings, the `.polywright/` store, git, and the UI-to-worker protocol |
+| `polywright-backend` | The interfaces agents run behind (`Backend`, `Reasoner`, `CredentialProvider`, the agent catalog), plus scripted fakes |
+| `polywright-project-agent` | The Project Agent: the turn loop, the decision policy, local tools, tasks, and the Project Creator |
+| `polywright-agents` | The built-in agents' instructions, tools and Leviath graphs |
+| `polywright-llm` | Meta's Responses API with streaming, and the credential store |
+| `polywright-leviath` | The `lev serve` sidecar and its GraphQL client |
+| `polywright-a2ui` | The validated A2UI subset for generated views |
+| `polywright-ui` | The egui shell |
+| `polywright-audio` | Sound cues synthesized in code |
+| `polywright` | The CLI and the binary; `main.rs` wires in the real implementations |
+| `polywright-testkit`, `xtask` | Test helpers, and `cargo xtask` automation (both ungated) |
+
+Every package except the last row is gated at 100%. The `polywright` package excludes its `main.rs`.
 
 ## Linux
 
@@ -85,13 +172,11 @@ sudo apt-get install libasound2-dev pkg-config   # Debian and Ubuntu
 ```
 
 To run, PolyWright needs:
-
 - libxkbcommon;
 - a Wayland compositor or X11 (libX11, libXcursor, libXrandr, libXi);
 - Vulkan or OpenGL drivers (Mesa on most systems);
-- libasound2 (ALSA) for sound.
-
-The window libraries are loaded at run time, so a missing one is reported when the window opens rather than at build time.
+- libasound2 (ALSA) for sound;
+- a Secret Service (GNOME Keyring or KWallet) for keys, or `META_AI_API_KEY`.
 
 ## License
 

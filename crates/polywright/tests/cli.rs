@@ -3,10 +3,15 @@
 //! Each test spawns the built executable with every per-user directory
 //! pointed into a temp dir and the log variables removed, so nothing reads or
 //! writes the developer's real settings. Only headless commands run here:
-//! `open`, or the bare binary, would open a window and hang CI.
+//! `open`, `new`, or the bare binary, would open a window and hang CI.
+//!
+//! `chat`, `setup` and `key` reach the real service (the OS keychain,
+//! Leviath, Meta's API), so only what they do before starting it runs here:
+//! their help, and the refusals. Their behaviour against a scripted service
+//! is tested through `Host`'s seams in the library's unit tests.
 
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use polywright_testkit::TempProject;
 
@@ -24,6 +29,7 @@ fn polywright(home: &Path, args: &[&str]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_polywright"));
     command
         .args(args)
+        .stdin(Stdio::null())
         .env_remove("POLYWRIGHT_LOG")
         .env_remove("RUST_LOG");
     for var in HOME_VARS {
@@ -74,11 +80,91 @@ fn help_lists_the_commands() {
     for needle in [
         "Usage: polywright",
         "open",
+        "new",
+        "chat",
         "info",
+        "setup",
+        "key",
         "--log <FILTER>",
         "--debug-ui",
     ] {
         assert!(text.contains(needle), "missing {needle:?} in:\n{text}");
+    }
+}
+
+#[test]
+fn every_new_command_has_help() {
+    for (command, needles) in [
+        (
+            "chat",
+            &[
+                "Usage: polywright chat [OPTIONS] [DIR]",
+                "/answer N|TEXT",
+                "/approve",
+                "/apply",
+                "/quit",
+            ][..],
+        ),
+        (
+            "setup",
+            &["Usage: polywright setup [OPTIONS] [DIR]", "--json"],
+        ),
+        (
+            "key",
+            &["Usage: polywright key [OPTIONS]", "--share", "stdin"],
+        ),
+        (
+            "new",
+            &[
+                "Usage: polywright new [OPTIONS] <DIR>",
+                "--exit-after-frames <N>",
+                "--debug-ui",
+            ],
+        ),
+    ] {
+        let output = run(&[command, "--help"]);
+        assert_eq!(output.status.code(), Some(0), "{command}");
+        let text = stdout(&output);
+        for needle in needles {
+            assert!(
+                text.contains(needle),
+                "{command}: missing {needle:?} in:\n{text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn key_without_a_key_on_stdin_is_a_usage_error() {
+    // stdin is null: empty, and not a terminal.
+    let output = run(&["key"]);
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert_eq!(
+        stderr(&output),
+        "error: pipe exactly one API key into stdin, for example `polywright key < key.txt`\n"
+    );
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn new_needs_a_folder() {
+    let output = run(&["new"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("<DIR>"), "{}", stderr(&output));
+}
+
+#[test]
+fn chat_and_setup_refuse_a_missing_folder_before_starting_anything() {
+    let project = TempProject::new();
+    let missing = project.path().join("missing");
+    for command in ["chat", "setup"] {
+        let output = run(&[command, path_arg(&missing)]);
+        assert_eq!(output.status.code(), Some(1), "{command}");
+        assert!(
+            stderr(&output).trim_end().ends_with("does not exist"),
+            "{command}: {}",
+            stderr(&output)
+        );
     }
 }
 

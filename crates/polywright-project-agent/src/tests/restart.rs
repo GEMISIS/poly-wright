@@ -1,0 +1,358 @@
+//! Tasks across a restart: picked up again when the project opens, and left
+//! to the backend when PolyWright closes.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+
+use chrono::Utc;
+use polywright_backend::fake::FakeBackendCall;
+use polywright_backend::{Interaction, InteractionAnswer, InteractionKind, TaskEvent};
+use polywright_core::conversation::{MessageContent, Role};
+use polywright_core::store::{StateStore, TranscriptRecord};
+use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult, TaskStatus};
+use polywright_core::worker::NoticeLevel;
+use polywright_core::{ActivityId, ActivityOutcome, Command, ConversationId, Event, TaskId};
+use polywright_testkit::wait_until;
+
+use super::support::*;
+use crate::conversation::new_message;
+use crate::tasks::{LiveTask, ORPHANED};
+
+fn record(
+    id: &str,
+    status: TaskStatus,
+    run_id: Option<&str>,
+    conversation: Option<&ConversationId>,
+) -> TaskRecord {
+    TaskRecord {
+        id: TaskId(id.to_string()),
+        conversation: conversation.cloned(),
+        specialist: "coder".to_string(),
+        title: format!("Task {id}"),
+        instructions: "Do it".to_string(),
+        constraints: Vec::new(),
+        workdir: PathBuf::from(format!("/work/{id}")),
+        branch: Some(format!("polywright/{id}")),
+        base: Some(BASE.to_string()),
+        created_at: Utc::now(),
+        status,
+        run_id: run_id.map(str::to_string),
+        result: None,
+        disposition: TaskDisposition::Pending,
+    }
+}
+
+fn running() -> TaskStatus {
+    TaskStatus::Running { stage: None }
+}
+
+fn id(name: &str) -> TaskId {
+    TaskId(name.to_string())
+}
+
+/// A rig whose store holds `records`, and a saved conversation `conv_main`.
+fn rig(records: &[TaskRecord]) -> (Rig, ConversationId) {
+    let rig = Rig::new(Vec::new());
+    let main = ConversationId("conv_main".to_string());
+    for saved in [
+        TranscriptRecord::Opened { creator: false },
+        TranscriptRecord::Message {
+            message: new_message(
+                Role::User,
+                MessageContent::Text {
+                    text: "Make it blue".to_string(),
+                },
+            ),
+        },
+    ] {
+        rig.store.inner.append_transcript(&main, &saved).unwrap();
+    }
+    for task in records {
+        rig.store.inner.save_task(task).unwrap();
+    }
+    (rig, main)
+}
+
+fn updated(h: &mut Harness, what: &str, want: &dyn Fn(&TaskRecord) -> bool) -> TaskRecord {
+    match h.next(what, &|e| matches!(e, Event::TaskUpdated(r) if want(r))) {
+        Event::TaskUpdated(record) => *record,
+        other => unreachable!("{other:?}"),
+    }
+}
+
+fn activity(h: &mut Harness, label: &str) -> ActivityId {
+    match h.next(
+        "the task's activity",
+        &|e| matches!(e, Event::ActivityStarted { label: shown, .. } if shown == label),
+    ) {
+        Event::ActivityStarted { id, .. } => id,
+        other => unreachable!("{other:?}"),
+    }
+}
+
+/// Open the conversation: the tasks left running are picked up first, so
+/// task `a`'s activity starts before the conversation opens. Returns both.
+fn open(h: &mut Harness) -> (ActivityId, ConversationId) {
+    h.send(Command::OpenConversation);
+    let a = activity(h, "coder: Task a");
+    match h.next("the conversation", &|e| {
+        matches!(e, Event::ConversationOpened { .. })
+    }) {
+        Event::ConversationOpened { conversation, .. } => (a, conversation),
+        other => unreachable!("{other:?}"),
+    }
+}
+
+#[test]
+fn tasks_left_running_are_followed_again_when_the_project_opens() {
+    let main = ConversationId("conv_main".to_string());
+    let (rig, _) = rig(&[
+        record("a", running(), Some("run-1"), Some(&main)),
+        record("b", TaskStatus::Queued, None, None),
+        record("c", TaskStatus::Succeeded, Some("run-0"), Some(&main)),
+    ]);
+    let mut h = rig.start();
+    let (a, conversation) = open(&mut h);
+    assert_eq!(conversation, main);
+    let backend = h.rig.backend.clone();
+    wait_until("the run to be followed", &mut || {
+        backend.followed() == vec![(id("a"), "run-1".to_string())]
+    });
+
+    // The one that never got a run fails, with its work committed.
+    h.until("the orphan to fail", &|seen| {
+        seen.iter().any(|e| {
+            matches!(e, Event::TaskUpdated(r) if r.id == id("b") && r.status == TaskStatus::Failed { message: ORPHANED.to_string() })
+        })
+    });
+    let calls = h.rig.vcs.calls();
+    assert!(
+        calls.contains(&"commit polywright: Task b".to_string()),
+        "{calls:?}"
+    );
+    assert!(
+        calls.contains(&format!("changed {BASE} polywright/b")),
+        "{calls:?}"
+    );
+
+    // The followed one's events are handled as for a new task.
+    h.rig.backend.emit(
+        &id("a"),
+        TaskEvent::Status {
+            task: id("a"),
+            status: TaskStatus::Running {
+                stage: Some("test".to_string()),
+            },
+        },
+    );
+    h.next(
+        "the stage",
+        &|e| matches!(e, Event::ActivityUpdated { id, detail } if *id == a && detail == "running: test"),
+    );
+    h.rig.backend.emit(
+        &id("a"),
+        TaskEvent::NeedsInput {
+            task: id("a"),
+            interaction: Interaction {
+                id: "i1".to_string(),
+                kind: InteractionKind::Confirm,
+                prompt: "Keep going?".to_string(),
+                options: Vec::new(),
+                tool: None,
+            },
+        },
+    );
+    h.next(
+        "the request",
+        &|e| matches!(e, Event::TaskNeedsInput { prompt, .. } if prompt == "Keep going?\nApprove answers \"yes\""),
+    );
+    h.send(Command::AnswerTask {
+        task: id("a"),
+        interaction: "i1".to_string(),
+        approve: true,
+        note: None,
+    });
+    updated(&mut h, "the task running again", &|r| {
+        r.id == id("a") && r.status == running()
+    });
+    assert!(h.rig.backend.calls().contains(&FakeBackendCall::Answer {
+        task: id("a"),
+        interaction: "i1".to_string(),
+        answer: InteractionAnswer::Approve,
+    }));
+    h.rig.backend.emit(
+        &id("a"),
+        TaskEvent::Finished {
+            task: id("a"),
+            status: TaskStatus::Succeeded,
+            result: Some(TaskResult {
+                summary: "Blue.".to_string(),
+                ..TaskResult::default()
+            }),
+        },
+    );
+    let finished = updated(&mut h, "the finished task", &|r| {
+        r.id == id("a") && r.status == TaskStatus::Succeeded
+    });
+    assert_eq!(finished.result.unwrap().changed_files, h.rig.vcs.changed);
+    h.message("the result in its conversation", &|c| {
+        matches!(c, MessageContent::TaskFinished { task, summary, .. } if *task == id("a") && summary == "Blue.")
+    });
+    h.next("its activity's end", &|e| {
+        *e == Event::ActivityFinished {
+            id: a,
+            outcome: ActivityOutcome::Succeeded,
+        }
+    });
+    // Nothing waited for it in the conversation, so no turn runs.
+    h.sync();
+    assert_eq!(h.rig.reasoner.request_count(), 0);
+    // Picked up once only.
+    h.send(Command::LoadTasks);
+    h.next("the tasks", &|e| matches!(e, Event::Tasks(_)));
+    assert_eq!(h.rig.backend.followed().len(), 1);
+    h.stop();
+}
+
+#[test]
+fn the_task_list_picks_them_up_too() {
+    let (rig, _) = rig(&[record("a", running(), Some("run-1"), None)]);
+    let mut h = rig.start();
+    h.send(Command::LoadTasks);
+    h.next("the tasks", &|e| matches!(e, Event::Tasks(_)));
+    let backend = h.rig.backend.clone();
+    wait_until("the run to be followed", &mut || {
+        backend.followed().len() == 1
+    });
+    h.send(Command::OpenConversation);
+    h.next("the conversation", &|e| {
+        matches!(e, Event::ConversationOpened { .. })
+    });
+    h.sync();
+    assert_eq!(h.rig.backend.followed().len(), 1);
+    h.stop();
+}
+
+/// Wait until Leviath could not be reached to follow task `a`, as activity
+/// `activity`, and return the warning.
+fn not_reached(h: &mut Harness, activity: ActivityId) -> String {
+    h.next("its activity's end", &|e| {
+        *e == Event::ActivityFinished {
+            id: activity,
+            outcome: ActivityOutcome::Failed {
+                message: "Could not reconnect to Leviath: the backend is unavailable: lev is not \
+                          running"
+                    .to_string(),
+            },
+        }
+    });
+    match h.next("the warning", &|e| matches!(e, Event::Notice { .. })) {
+        Event::Notice {
+            level: NoticeLevel::Warning,
+            text,
+        } => text,
+        other => unreachable!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_run_leviath_cannot_be_reached_for_is_left_as_it_is_and_tried_again() {
+    let elsewhere = ConversationId("conv_elsewhere".to_string());
+    let left = record("a", running(), Some("run-1"), Some(&elsewhere));
+    let (rig, main) = rig(std::slice::from_ref(&left));
+    rig.backend.fail.set("follow");
+    let mut h = rig.start();
+    let (a, conversation) = open(&mut h);
+    assert_eq!(conversation, main);
+    assert_eq!(
+        not_reached(&mut h, a),
+        "Could not reconnect to Leviath to follow task \"Task a\"; it will be followed when \
+         Leviath is reachable."
+    );
+    // Its record is left as it is: the run goes on in Leviath.
+    h.sync();
+    assert_eq!(h.count(&|e| matches!(e, Event::TaskUpdated(_))), 0);
+    assert_eq!(h.rig.store.inner.load_tasks().unwrap(), vec![left.clone()]);
+
+    // LoadTasks tries again; Leviath is still out of reach.
+    h.send(Command::LoadTasks);
+    let again = activity(&mut h, "coder: Task a");
+    not_reached(&mut h, again);
+    // LoadSetup tries again, and now it is reached.
+    h.rig.backend.fail.clear("follow");
+    h.send(Command::LoadSetup);
+    let third = activity(&mut h, "coder: Task a");
+    let backend = h.rig.backend.clone();
+    wait_until("the third follow", &mut || backend.followed().len() == 3);
+    h.rig.backend.emit(
+        &id("a"),
+        TaskEvent::Finished {
+            task: id("a"),
+            status: TaskStatus::Succeeded,
+            result: None,
+        },
+    );
+    updated(&mut h, "the finished task", &|r| {
+        r.status == TaskStatus::Succeeded
+    });
+    h.next("its activity's end", &|e| {
+        *e == Event::ActivityFinished {
+            id: third,
+            outcome: ActivityOutcome::Succeeded,
+        }
+    });
+    // Its conversation is not open, so the result is only in its record.
+    assert_eq!(h.count(&|e| matches!(e, Event::MessageAdded { .. })), 0);
+    assert_eq!(h.rig.store.transcript(&elsewhere), Vec::new());
+    // Nothing is left to try again.
+    h.send(Command::LoadSetup);
+    h.sync();
+    assert_eq!(h.rig.backend.followed().len(), 3);
+    h.stop();
+}
+
+#[test]
+fn a_task_already_followed_is_not_picked_up_again() {
+    let unit = Rig::new(Vec::new()).unit();
+    let live = record("a", running(), Some("run-1"), None);
+    unit.rig.store.inner.save_task(&live).unwrap();
+    unit.service.state().tasks.insert(
+        id("a"),
+        LiveTask {
+            record: live,
+            activity: ActivityId(7),
+            caller: None,
+            interactions: BTreeMap::new(),
+        },
+    );
+    unit.service.resume_tasks();
+    assert_eq!(unit.events(), Vec::new());
+    assert!(unit.rig.backend.followed().is_empty());
+}
+
+#[test]
+fn closing_leaves_a_task_whose_backend_lets_go_as_it_is() {
+    let unit = Rig::new(Vec::new()).unit();
+    let elsewhere = ConversationId("conv_elsewhere".to_string());
+    let live = record("a", running(), Some("run-1"), Some(&elsewhere));
+    unit.rig.store.inner.save_task(&live).unwrap();
+    unit.service.state().tasks.insert(
+        id("a"),
+        LiveTask {
+            record: live.clone(),
+            activity: ActivityId(7),
+            caller: None,
+            interactions: BTreeMap::new(),
+        },
+    );
+    // Its conversation is not open: nothing to say there.
+    unit.service.close();
+    assert!(unit.service.closing.load(Ordering::SeqCst));
+    let (sender, events) = std::sync::mpsc::channel();
+    drop(sender);
+    unit.service.follow_events(&id("a"), &events);
+    assert_eq!(unit.events(), Vec::new());
+    assert_eq!(unit.rig.store.inner.load_tasks().unwrap(), vec![live]);
+    assert!(unit.service.state().tasks.contains_key(&id("a")));
+}

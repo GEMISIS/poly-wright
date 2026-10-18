@@ -1,0 +1,469 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use polywright_core::task::{TaskResult, TaskStatus};
+use polywright_testkit::{Recorder, with_silenced_panics};
+
+use super::*;
+use crate::reasoner::{CancelToken, StopReason, TurnItem, Usage};
+
+/// Panic while holding `mutex`, so every later lock sees it poisoned: the
+/// fakes are shared across test threads and must keep working after one of
+/// those threads panicked.
+fn poison<T>(mutex: &Mutex<T>) {
+    with_silenced_panics(|| {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            let _guard = mutex.lock().unwrap();
+            panic!("poison the lock");
+        }));
+    });
+    assert!(mutex.is_poisoned());
+}
+
+fn ready() -> BackendStatus {
+    BackendStatus::Ready {
+        version: "lev 0.6.4".to_string(),
+    }
+}
+
+fn request(task: &str) -> TaskRequest {
+    TaskRequest {
+        task: TaskId(task.to_string()),
+        specialist: "coder".to_string(),
+        title: "Add a button".to_string(),
+        instructions: "Add a clear-done button".to_string(),
+        constraints: vec![],
+        acceptance: vec!["it clears done todos".to_string()],
+        workdir: PathBuf::from("/p/.polywright/worktrees").join(task),
+        graph: serde_json::json!({"nodes": []}),
+        context: vec![("project".to_string(), "name = \"p\"".to_string())],
+        metadata: [("polywright.task".to_string(), task.to_string())].into(),
+        unattended: true,
+    }
+}
+
+fn task_sink() -> (TaskSink, Recorder<TaskEvent>) {
+    let events = Recorder::new();
+    let seen = events.clone();
+    let sink: TaskSink = Arc::new(move |event| seen.push(event));
+    (sink, events)
+}
+
+fn turn_sink() -> (TurnSink, Recorder<TurnEvent>) {
+    let events = Recorder::new();
+    let seen = events.clone();
+    let sink: TurnSink = Arc::new(move |event| seen.push(event));
+    (sink, events)
+}
+
+fn status(task: &str, status: TaskStatus) -> TaskEvent {
+    TaskEvent::Status {
+        task: TaskId(task.to_string()),
+        status,
+    }
+}
+
+fn finished(task: &str) -> TaskEvent {
+    TaskEvent::Finished {
+        task: TaskId(task.to_string()),
+        status: TaskStatus::Succeeded,
+        result: Some(TaskResult {
+            summary: "Done".to_string(),
+            ..TaskResult::default()
+        }),
+    }
+}
+
+fn turn_request(text: &str) -> TurnRequest {
+    TurnRequest {
+        instructions: "Be the Project Agent".to_string(),
+        context: vec![],
+        history: vec![TurnItem::User {
+            text: text.to_string(),
+        }],
+        tools: vec![],
+        model: "muse-spark-1.3".to_string(),
+        effort: Some("low".to_string()),
+        max_output_tokens: Some(8192),
+        cancel: CancelToken::new(),
+    }
+}
+
+fn outcome(text: &str) -> TurnOutcome {
+    TurnOutcome {
+        items: vec![TurnItem::Agent {
+            text: text.to_string(),
+        }],
+        stop: StopReason::EndTurn,
+        usage: Usage {
+            input_tokens: 10,
+            output_tokens: 2,
+        },
+    }
+}
+
+#[tokio::test]
+async fn probe_reports_the_given_status() {
+    let backend = FakeBackend::new(ready(), vec![]);
+    assert_eq!(backend.probe().await, ready());
+    assert_eq!(backend.calls(), vec![FakeBackendCall::Probe]);
+}
+
+#[tokio::test]
+async fn a_scripted_task_plays_its_events_before_start_resolves() {
+    let events = vec![
+        TaskEvent::Accepted {
+            task: TaskId("task_1".to_string()),
+            run_id: "run_1".to_string(),
+        },
+        status("task_1", TaskStatus::Running { stage: None }),
+    ];
+    let backend = FakeBackend::new(ready(), vec![FakeTaskScript::Events(events.clone())]);
+    let (sink, seen) = task_sink();
+
+    backend.start(request("task_1"), sink).await.unwrap();
+    assert_eq!(seen.take(), events);
+    assert_eq!(
+        backend.calls(),
+        vec![FakeBackendCall::Start(request("task_1"))]
+    );
+
+    // Later events go to the sink the task started with.
+    assert!(backend.emit(&TaskId("task_1".to_string()), finished("task_1")));
+    assert_eq!(seen.take(), vec![finished("task_1")]);
+}
+
+#[tokio::test]
+async fn scripts_are_used_one_per_start_in_order() {
+    let backend = FakeBackend::new(
+        ready(),
+        vec![
+            FakeTaskScript::Events(vec![finished("task_1")]),
+            FakeTaskScript::Events(vec![finished("task_2")]),
+        ],
+    );
+    let (sink, seen) = task_sink();
+    backend
+        .start(request("task_1"), sink.clone())
+        .await
+        .unwrap();
+    backend.start(request("task_2"), sink).await.unwrap();
+    assert_eq!(seen.take(), vec![finished("task_1"), finished("task_2")]);
+}
+
+#[tokio::test]
+async fn a_refusing_script_fails_the_start_and_keeps_no_sink() {
+    let refusal = BackendError::Rejected("invalid graph".to_string());
+    let backend = FakeBackend::new(ready(), vec![FakeTaskScript::Refuse(refusal.clone())]);
+    let (sink, seen) = task_sink();
+
+    assert_eq!(backend.start(request("task_1"), sink).await, Err(refusal));
+    assert!(!backend.emit(&TaskId("task_1".to_string()), finished("task_1")));
+    assert!(seen.is_empty());
+    assert_eq!(
+        backend.calls(),
+        vec![FakeBackendCall::Start(request("task_1"))]
+    );
+}
+
+#[tokio::test]
+async fn a_start_with_no_script_left_is_accepted_quietly() {
+    let backend = FakeBackend::new(ready(), vec![]);
+    let (sink, seen) = task_sink();
+    backend.start(request("task_1"), sink).await.unwrap();
+    assert!(seen.is_empty());
+    assert!(backend.emit(
+        &TaskId("task_1".to_string()),
+        status("task_1", TaskStatus::Starting)
+    ));
+    assert_eq!(seen.take(), vec![status("task_1", TaskStatus::Starting)]);
+}
+
+#[tokio::test]
+async fn a_followed_task_is_recorded_and_its_later_events_reach_the_new_sink() {
+    let backend = FakeBackend::new(
+        ready(),
+        vec![FakeTaskScript::Refuse(BackendError::Rejected(
+            "a follow never uses a start's script".to_string(),
+        ))],
+    );
+    let task = TaskId("task_1".to_string());
+    let (sink, seen) = task_sink();
+
+    backend
+        .follow(task.clone(), "run_1".to_string(), sink)
+        .await
+        .unwrap();
+    assert!(seen.is_empty(), "following emits nothing by itself");
+    assert_eq!(
+        backend.calls(),
+        vec![FakeBackendCall::Follow {
+            task: task.clone(),
+            run_id: "run_1".to_string(),
+        }]
+    );
+    assert!(backend.emit(&task, finished("task_1")));
+    assert_eq!(seen.take(), vec![finished("task_1")]);
+
+    // The script is still there for the next start.
+    let (other, _) = task_sink();
+    assert_eq!(
+        backend.start(request("task_2"), other).await,
+        Err(BackendError::Rejected(
+            "a follow never uses a start's script".to_string()
+        ))
+    );
+}
+
+#[tokio::test]
+async fn following_again_replaces_the_sink() {
+    let backend = FakeBackend::new(BackendStatus::Unknown, vec![]);
+    let task = TaskId("task_1".to_string());
+    let (first, first_seen) = task_sink();
+    let (second, second_seen) = task_sink();
+    backend
+        .follow(task.clone(), "run_1".to_string(), first)
+        .await
+        .unwrap();
+    backend
+        .follow(task.clone(), "run_1".to_string(), second)
+        .await
+        .unwrap();
+    assert!(backend.emit(&task, status("task_1", TaskStatus::Starting)));
+    assert!(first_seen.is_empty());
+    assert_eq!(
+        second_seen.take(),
+        vec![status("task_1", TaskStatus::Starting)]
+    );
+    assert_eq!(backend.calls().len(), 2);
+}
+
+#[tokio::test]
+async fn emit_to_a_task_that_never_started_reports_false() {
+    let backend = FakeBackend::new(ready(), vec![]);
+    assert!(!backend.emit(&TaskId("task_never".to_string()), finished("task_never")));
+    assert_eq!(backend.calls(), vec![]);
+}
+
+#[tokio::test]
+async fn cancel_answer_and_shutdown_are_recorded_in_order() {
+    let backend = FakeBackend::new(BackendStatus::Unknown, vec![]);
+    let task = TaskId("task_1".to_string());
+    backend.cancel(task.clone()).await.unwrap();
+    backend
+        .answer(
+            task.clone(),
+            "int_1".to_string(),
+            InteractionAnswer::Deny {
+                feedback: Some("not now".to_string()),
+            },
+        )
+        .await
+        .unwrap();
+    backend.shutdown().await;
+    assert_eq!(
+        backend.calls(),
+        vec![
+            FakeBackendCall::Cancel(task.clone()),
+            FakeBackendCall::Answer {
+                task,
+                interaction: "int_1".to_string(),
+                answer: InteractionAnswer::Deny {
+                    feedback: Some("not now".to_string()),
+                },
+            },
+            FakeBackendCall::Shutdown,
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_fake_backend_survives_poisoned_locks() {
+    let backend = FakeBackend::new(
+        ready(),
+        vec![FakeTaskScript::Events(vec![finished("task_1")])],
+    );
+    poison(&backend.scripts);
+    poison(&backend.calls);
+    poison(&backend.sinks);
+    let (sink, seen) = task_sink();
+
+    assert_eq!(backend.probe().await, ready());
+    backend
+        .start(request("task_1"), sink.clone())
+        .await
+        .unwrap();
+    assert!(backend.emit(&TaskId("task_1".to_string()), finished("task_1")));
+    assert_eq!(seen.take(), vec![finished("task_1"), finished("task_1")]);
+    backend
+        .follow(TaskId("task_2".to_string()), "run_2".to_string(), sink)
+        .await
+        .unwrap();
+    assert!(backend.emit(&TaskId("task_2".to_string()), finished("task_2")));
+    assert_eq!(seen.take(), vec![finished("task_2")]);
+    assert_eq!(backend.calls().len(), 3);
+}
+
+#[tokio::test]
+async fn scripted_turns_stream_their_events_and_record_the_request() {
+    let reasoner = ScriptedReasoner::new(vec![
+        ScriptedTurn {
+            events: vec![
+                TurnEvent::ThinkingDelta("Reading".to_string()),
+                TurnEvent::ToolCallStarted {
+                    id: "call_1".to_string(),
+                    name: "read_file".to_string(),
+                },
+                TurnEvent::TextDelta("Hello".to_string()),
+            ],
+            outcome: Ok(outcome("Hello")),
+        },
+        ScriptedTurn {
+            events: vec![],
+            outcome: Err(ReasonerError::RateLimited("slow down".to_string())),
+        },
+    ]);
+    let (sink, seen) = turn_sink();
+
+    assert_eq!(
+        reasoner.turn(turn_request("hi"), sink.clone()).await,
+        Ok(outcome("Hello"))
+    );
+    assert_eq!(
+        seen.take(),
+        vec![
+            TurnEvent::ThinkingDelta("Reading".to_string()),
+            TurnEvent::ToolCallStarted {
+                id: "call_1".to_string(),
+                name: "read_file".to_string(),
+            },
+            TurnEvent::TextDelta("Hello".to_string()),
+        ]
+    );
+    assert_eq!(
+        reasoner.turn(turn_request("again"), sink).await,
+        Err(ReasonerError::RateLimited("slow down".to_string()))
+    );
+    let requests = reasoner.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].history, turn_request("again").history);
+}
+
+#[tokio::test]
+async fn a_reasoner_out_of_turns_fails_with_a_protocol_error() {
+    let reasoner = ScriptedReasoner::new(vec![]);
+    let (sink, seen) = turn_sink();
+    assert_eq!(
+        reasoner.turn(turn_request("hi"), sink).await,
+        Err(ReasonerError::Protocol(OUT_OF_TURNS.to_string()))
+    );
+    assert!(seen.is_empty());
+    assert_eq!(
+        reasoner.requests().len(),
+        1,
+        "the request is still recorded"
+    );
+}
+
+#[tokio::test]
+async fn the_scripted_reasoner_survives_poisoned_locks() {
+    let reasoner = ScriptedReasoner::new(vec![ScriptedTurn {
+        events: vec![],
+        outcome: Ok(outcome("ok")),
+    }]);
+    poison(&reasoner.turns);
+    poison(&reasoner.requests);
+    let (sink, _seen) = turn_sink();
+    assert_eq!(
+        reasoner.turn(turn_request("hi"), sink).await,
+        Ok(outcome("ok"))
+    );
+    let requests = reasoner.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].history, turn_request("hi").history);
+    poison(&reasoner.forgotten);
+    reasoner.forget_credentials();
+    assert_eq!(reasoner.forgotten(), 1);
+}
+
+#[test]
+fn the_scripted_reasoner_counts_forgotten_credentials() {
+    let reasoner = ScriptedReasoner::new(vec![]);
+    assert_eq!(reasoner.forgotten(), 0);
+    reasoner.forget_credentials();
+    reasoner.forget_credentials();
+    assert_eq!(reasoner.forgotten(), 2);
+}
+
+#[test]
+fn credentials_with_a_key_report_and_return_it() {
+    let key = Secret::new("sk-fake".to_string());
+    let credentials = FakeCredentials::new(Some(key.clone()));
+    assert_eq!(
+        credentials.status(CredentialSource::PolyWright),
+        CredentialStatus {
+            source: CredentialSource::PolyWright,
+            found: Some(KeyOrigin::Environment("FAKE_KEY".to_string())),
+            detail: "a fake key".to_string(),
+        }
+    );
+    assert_eq!(credentials.key(CredentialSource::Leviath), Ok(key));
+    assert_eq!(credentials.stored(), vec![]);
+}
+
+#[test]
+fn credentials_without_a_key_say_it_is_missing() {
+    let credentials = FakeCredentials::new(None);
+    assert_eq!(
+        credentials.status(CredentialSource::Leviath),
+        CredentialStatus {
+            source: CredentialSource::Leviath,
+            found: None,
+            detail: "no fake key".to_string(),
+        }
+    );
+    assert_eq!(
+        credentials.key(CredentialSource::Leviath),
+        Err(CredentialError::Missing("no fake key".to_string()))
+    );
+}
+
+#[test]
+fn a_stored_key_is_recorded_and_found_afterwards() {
+    let credentials = FakeCredentials::new(None);
+    let first = Secret::new("sk-1".to_string());
+    let second = Secret::new("sk-2".to_string());
+    credentials.store(&first, true).unwrap();
+    credentials.store(&second, false).unwrap();
+    assert_eq!(
+        credentials.stored(),
+        vec![(first, true), (second.clone(), false)]
+    );
+    assert_eq!(credentials.key(CredentialSource::PolyWright), Ok(second));
+    assert_eq!(
+        credentials.status(CredentialSource::PolyWright).found,
+        Some(KeyOrigin::Environment("FAKE_KEY".to_string()))
+    );
+}
+
+#[test]
+fn the_fake_credentials_survive_poisoned_locks() {
+    let credentials = FakeCredentials::new(None);
+    poison(&credentials.key);
+    poison(&credentials.stored);
+    let key = Secret::new("sk-1".to_string());
+    credentials.store(&key, true).unwrap();
+    assert_eq!(credentials.key(CredentialSource::Leviath), Ok(key.clone()));
+    assert_eq!(credentials.stored(), vec![(key, true)]);
+}
+
+#[test]
+fn recorded_calls_never_show_a_key() {
+    let credentials = FakeCredentials::new(None);
+    credentials
+        .store(&Secret::new("sk-secret".to_string()), false)
+        .unwrap();
+    let shown = format!("{:?}", credentials.stored());
+    assert!(!shown.contains("sk-secret"), "{shown}");
+}

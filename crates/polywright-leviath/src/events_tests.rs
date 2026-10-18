@@ -1,0 +1,483 @@
+//! Tests for mapping Leviath's frames and records to task events.
+
+use serde_json::json;
+
+use super::*;
+use crate::ops::{Artifact, Artifacts, Cost, FinalOutput, StageName, ToolCallData};
+
+fn task() -> TaskId {
+    TaskId("task_1".into())
+}
+
+fn wait(reason: &str, remedy: Option<&str>, person: bool) -> WaitReason {
+    WaitReason {
+        reason: reason.into(),
+        remedy: remedy.map(str::to_string),
+        needs_a_person: person,
+    }
+}
+
+fn ask(kind: AskKind) -> Ask {
+    Ask {
+        id: "i1".into(),
+        kind,
+        prompt: "May I?".into(),
+        options: vec!["Yes".into(), "No".into()],
+        tool_name: Some("shell".into()),
+        tool_call: Some(ToolCallData {
+            tool_name: "shell".into(),
+            raw_arguments: json!({ "command": "npm   install\nleft-pad" }),
+        }),
+    }
+}
+
+#[test]
+fn run_statuses_become_task_statuses() {
+    let stage = Some("implement");
+    assert_eq!(
+        task_status(RunStatus::Starting, stage, None, None),
+        TaskStatus::Starting
+    );
+    assert_eq!(
+        task_status(RunStatus::Running, stage, None, None),
+        TaskStatus::Running {
+            stage: Some("implement".into())
+        }
+    );
+    assert_eq!(
+        task_status(RunStatus::Unknown, Some(""), None, None),
+        TaskStatus::Running { stage: None }
+    );
+    assert_eq!(
+        task_status(
+            RunStatus::WaitingInput,
+            stage,
+            Some(&wait("CHILDREN", None, false)),
+            None
+        ),
+        TaskStatus::Running {
+            stage: Some("implement".into())
+        }
+    );
+    assert_eq!(
+        task_status(RunStatus::WaitingInput, None, None, None),
+        TaskStatus::Running { stage: None }
+    );
+    assert_eq!(
+        task_status(
+            RunStatus::WaitingInput,
+            stage,
+            Some(&wait("TOOL_APPROVAL", None, true)),
+            None
+        ),
+        TaskStatus::NeedsAttention {
+            reason: "Waiting for approval to run a tool".into()
+        }
+    );
+    assert!(
+        format!("{:?}", task_status(RunStatus::Paused, None, None, None)).contains("lev resume")
+    );
+    assert_eq!(
+        task_status(RunStatus::Complete, None, None, None),
+        TaskStatus::Succeeded
+    );
+    assert_eq!(
+        task_status(RunStatus::CompleteInteractive, None, None, None),
+        TaskStatus::Succeeded
+    );
+    assert_eq!(
+        task_status(RunStatus::Error, None, None, Some("boom")),
+        TaskStatus::Failed {
+            message: "boom".into()
+        }
+    );
+    assert_eq!(
+        task_status(RunStatus::Error, None, None, None),
+        TaskStatus::Failed {
+            message: "Leviath reported an error".into()
+        }
+    );
+    assert_eq!(
+        task_status(RunStatus::Cancelled, None, None, None),
+        TaskStatus::Cancelled
+    );
+}
+
+#[test]
+fn waits_are_described() {
+    assert_eq!(wait_text(&wait("X", Some("Add a key"), true)), "Add a key");
+    assert_eq!(
+        wait_text(&wait("USER_PROMPT", None, true)),
+        "Waiting for an answer"
+    );
+    assert!(wait_text(&wait("NEEDS_SETUP", None, true)).contains("setting up"));
+    assert_eq!(
+        wait_text(&wait("TAINT_GATE", None, true)),
+        "Waiting for a person"
+    );
+}
+
+#[test]
+fn questions_become_interactions() {
+    assert_eq!(
+        interaction(&ask(AskKind::ToolApproval)),
+        Interaction {
+            id: "i1".into(),
+            kind: InteractionKind::ToolApproval,
+            prompt: "May I?".into(),
+            options: vec!["Yes".into(), "No".into()],
+            tool: Some("shell: npm install left-pad".into()),
+        }
+    );
+    for (kind, expected) in [
+        (AskKind::MultipleChoice, InteractionKind::Choice),
+        (AskKind::Confirm, InteractionKind::Confirm),
+        (AskKind::FreeText, InteractionKind::FreeText),
+        (AskKind::EditText, InteractionKind::FreeText),
+        (AskKind::Unknown, InteractionKind::FreeText),
+    ] {
+        let mut question = ask(kind);
+        question.tool_call = None;
+        let mapped = interaction(&question);
+        assert_eq!(mapped.kind, expected);
+        assert_eq!(mapped.tool, Some("shell".into()));
+    }
+    let mut plain = ask(AskKind::FreeText);
+    plain.tool_call = None;
+    plain.tool_name = None;
+    assert_eq!(interaction(&plain).tool, None);
+}
+
+#[test]
+fn tool_calls_summarise_in_one_line() {
+    assert_eq!(
+        tool_summary("read_file", &json!({ "path": "a.rs" })),
+        "read_file: a.rs"
+    );
+    assert_eq!(tool_summary("x", &json!({ "cmd": 1, "url": "u" })), "x: u");
+    assert_eq!(tool_summary("x", &json!({ "n": 1 })), "x: {\"n\":1}");
+    assert_eq!(tool_summary("x", &json!(null)), "x");
+    assert_eq!(tool_summary("x", &json!("go")), "x: go");
+    assert_eq!(tool_summary("x", &json!([1])), "x: [1]");
+    let long = tool_summary("x", &json!("a".repeat(300)));
+    assert_eq!(long.chars().count(), 203);
+    assert!(long.ends_with("..."));
+}
+
+#[test]
+fn text_is_capped_by_characters() {
+    assert_eq!(cap("héllo", 2), "hé...");
+    assert_eq!(cap("hi", 2), "hi");
+}
+
+fn result(status: RunStatus, output: Option<&str>, error: Option<&str>) -> RunResult {
+    RunResult {
+        id: "r1".into(),
+        status,
+        error: error.map(str::to_string),
+        final_output: output.map(|content| FinalOutput {
+            content: content.into(),
+        }),
+        artifacts: Artifacts {
+            results: vec![Artifact {
+                name: "notes".into(),
+                path: "out/notes.md".into(),
+            }],
+        },
+        cost: Cost {
+            cost_usd: Some("0.25".into()),
+        },
+    }
+}
+
+#[test]
+fn results_carry_summary_artifacts_and_cost() {
+    assert_eq!(
+        task_result(&result(RunStatus::Complete, Some("Did it"), None)),
+        TaskResult {
+            summary: "Did it".into(),
+            changed_files: Vec::new(),
+            notes: Vec::new(),
+            artifacts: vec!["out/notes.md".into()],
+            cost_micros: Some(250_000),
+        }
+    );
+    assert_eq!(
+        task_result(&result(RunStatus::Error, None, Some("boom"))).summary,
+        "boom"
+    );
+    assert_eq!(
+        task_result(&result(RunStatus::Error, None, None)).summary,
+        ""
+    );
+}
+
+#[test]
+fn costs_parse_to_micros() {
+    assert_eq!(cost_micros("1.5"), Some(1_500_000));
+    assert_eq!(cost_micros(" 0 "), Some(0));
+    assert_eq!(cost_micros("free"), None);
+    assert_eq!(cost_micros("-1"), None);
+    assert_eq!(cost_micros("inf"), None);
+}
+
+fn status_frame(run: &str, status: RunStatus, stage: &str) -> Frame {
+    Frame::RunStatusChangedEvent {
+        run_id: run.into(),
+        status,
+        stage: stage.into(),
+        wait_reason: None,
+    }
+}
+
+#[test]
+fn a_tracker_reports_each_change_once() {
+    let mut tracker = Tracker::new(task(), "r1".into());
+    assert_eq!(tracker.task(), &task());
+    assert_eq!(tracker.run_id(), "r1");
+    let mut out = Vec::new();
+    let running = status_frame("r1", RunStatus::Running, "plan");
+    assert_eq!(tracker.frame(&running, &mut out), Next::Continue);
+    assert_eq!(tracker.frame(&running, &mut out), Next::Continue);
+    let moved = Frame::StageTransitionedEvent {
+        run_id: "r1".into(),
+        from: "plan".into(),
+        to: "implement".into(),
+    };
+    assert_eq!(tracker.frame(&moved, &mut out), Next::Continue);
+    assert_eq!(
+        out,
+        vec![
+            TaskEvent::Status {
+                task: task(),
+                status: TaskStatus::Running {
+                    stage: Some("plan".into())
+                }
+            },
+            TaskEvent::Status {
+                task: task(),
+                status: TaskStatus::Running {
+                    stage: Some("implement".into())
+                }
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_tracker_ignores_other_runs_and_transport_frames() {
+    let mut tracker = Tracker::new(task(), "r1".into());
+    let mut out = Vec::new();
+    for frame in [
+        status_frame("r2", RunStatus::Running, "plan"),
+        Frame::SubscriptionOpenedEvent {},
+        Frame::Other,
+        Frame::ToolCallFinishedEvent {
+            run_id: "r1".into(),
+            tool: "shell".into(),
+            ok: true,
+            summary: "fine".into(),
+        },
+    ] {
+        assert_eq!(tracker.frame(&frame, &mut out), Next::Continue);
+    }
+    assert!(out.is_empty());
+}
+
+#[test]
+fn a_tracker_reports_tools_and_questions() {
+    let mut tracker = Tracker::new(task(), "r1".into());
+    let mut out = Vec::new();
+    let started = Frame::ToolCallStartedEvent {
+        run_id: "r1".into(),
+        tool: "shell".into(),
+    };
+    let failed = Frame::ToolCallFinishedEvent {
+        run_id: "r1".into(),
+        tool: "shell".into(),
+        ok: false,
+        summary: "exit 1".into(),
+    };
+    let asked = Frame::InteractionOpenedEvent {
+        run_id: "r1".into(),
+        interaction: Some(ask(AskKind::ToolApproval)),
+    };
+    let moved = Frame::StageTransitionedEvent {
+        run_id: "r1".into(),
+        from: "a".into(),
+        to: String::new(),
+    };
+    for frame in [&started, &failed, &asked, &asked, &moved] {
+        assert_eq!(tracker.frame(frame, &mut out), Next::Continue);
+    }
+    assert_eq!(
+        out,
+        vec![
+            TaskEvent::Activity {
+                task: task(),
+                detail: "running shell".into()
+            },
+            TaskEvent::Activity {
+                task: task(),
+                detail: "shell failed: exit 1".into()
+            },
+            TaskEvent::NeedsInput {
+                task: task(),
+                interaction: interaction(&ask(AskKind::ToolApproval))
+            },
+            TaskEvent::Status {
+                task: task(),
+                status: TaskStatus::Running { stage: None }
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_tracker_says_when_to_reread_and_when_it_ended() {
+    let mut tracker = Tracker::new(task(), "r1".into());
+    let mut out = Vec::new();
+    let unreadable = Frame::InteractionOpenedEvent {
+        run_id: "r1".into(),
+        interaction: None,
+    };
+    let link = Frame::DaemonLinkChangedEvent {
+        connected: true,
+        restarted: true,
+        restart_advised: None,
+    };
+    let dropped = Frame::EventsDroppedEvent { count: 3 };
+    for frame in [&unreadable, &link, &dropped] {
+        assert_eq!(tracker.frame(frame, &mut out), Next::Reread);
+    }
+    let done = Frame::RunCompletedEvent {
+        run_id: "r1".into(),
+        status: RunStatus::Complete,
+        error: None,
+    };
+    assert_eq!(tracker.frame(&done, &mut out), Next::Complete);
+    let terminal = status_frame("r1", RunStatus::Cancelled, "plan");
+    assert_eq!(tracker.frame(&terminal, &mut out), Next::Complete);
+    assert!(out.is_empty());
+}
+
+fn record(status: RunStatus) -> RunState {
+    RunState {
+        id: "r1".into(),
+        status,
+        error: None,
+        title: Some("t".into()),
+        current_stage: Some(StageName {
+            name: "review".into(),
+        }),
+        wait_reason: Some(wait("TOOL_APPROVAL", Some("Approve the shell call"), true)),
+        open_interaction: Some(ask(AskKind::ToolApproval)),
+    }
+}
+
+#[test]
+fn a_snapshot_reports_status_and_the_open_question() {
+    let mut tracker = Tracker::new(task(), "r1".into());
+    let mut out = Vec::new();
+    assert_eq!(
+        tracker.snapshot(&record(RunStatus::WaitingInput), &mut out),
+        Next::Continue
+    );
+    assert_eq!(
+        tracker.snapshot(&record(RunStatus::WaitingInput), &mut out),
+        Next::Continue
+    );
+    assert_eq!(out.len(), 2);
+    assert_eq!(
+        out[0],
+        TaskEvent::Status {
+            task: task(),
+            status: TaskStatus::NeedsAttention {
+                reason: "Approve the shell call".into()
+            }
+        }
+    );
+    let mut quiet = record(RunStatus::Running);
+    quiet.open_interaction = None;
+    quiet.current_stage = None;
+    out.clear();
+    assert_eq!(tracker.snapshot(&quiet, &mut out), Next::Continue);
+    assert_eq!(
+        out,
+        vec![TaskEvent::Status {
+            task: task(),
+            status: TaskStatus::Running { stage: None }
+        }]
+    );
+    assert_eq!(
+        tracker.snapshot(&record(RunStatus::Complete), &mut out),
+        Next::Complete
+    );
+}
+
+#[test]
+fn a_lost_event_stream_shows_on_a_moving_run_only() {
+    let lost = TaskStatus::NeedsAttention {
+        reason: STREAM_LOST.into(),
+    };
+    let status_of = |tracker: &mut Tracker, status: RunStatus| {
+        let mut run = record(status);
+        run.open_interaction = None;
+        let mut out = Vec::new();
+        tracker.snapshot(&run, &mut out);
+        out
+    };
+    let mut tracker = Tracker::new(task(), "r1".into());
+    tracker.set_stream_lost(true);
+    let reported = |status: TaskStatus| {
+        vec![TaskEvent::Status {
+            task: task(),
+            status,
+        }]
+    };
+    assert_eq!(
+        status_of(&mut tracker, RunStatus::Starting),
+        reported(lost.clone())
+    );
+    // Running reads the same, so it is not reported again.
+    assert!(status_of(&mut tracker, RunStatus::Running).is_empty());
+    // A run parked on a person keeps its own reason.
+    assert_eq!(
+        status_of(&mut tracker, RunStatus::WaitingInput),
+        reported(TaskStatus::NeedsAttention {
+            reason: "Approve the shell call".into()
+        })
+    );
+    assert_eq!(status_of(&mut tracker, RunStatus::Running), reported(lost));
+    // Back with a stream, it reads as it is.
+    tracker.set_stream_lost(false);
+    assert_eq!(
+        status_of(&mut tracker, RunStatus::Running),
+        reported(TaskStatus::Running {
+            stage: Some("review".into())
+        })
+    );
+}
+
+#[test]
+fn the_last_event_is_terminal() {
+    let tracker = Tracker::new(task(), "r1".into());
+    assert_eq!(
+        tracker.finished(&result(RunStatus::Complete, Some("ok"), None)),
+        TaskEvent::Finished {
+            task: task(),
+            status: TaskStatus::Succeeded,
+            result: Some(task_result(&result(RunStatus::Complete, Some("ok"), None))),
+        }
+    );
+    assert_eq!(
+        tracker.vanished(),
+        TaskEvent::Finished {
+            task: task(),
+            status: TaskStatus::Failed {
+                message: "Leviath no longer has run r1".into()
+            },
+            result: None,
+        }
+    );
+}

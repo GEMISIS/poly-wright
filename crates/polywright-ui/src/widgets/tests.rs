@@ -20,7 +20,13 @@ struct Bench {
     lamp: bool,
     volume: f32,
     selected: bool,
+    flavour: &'static str,
     clicks: u32,
+    ticked: bool,
+    name: String,
+    secret: String,
+    message: String,
+    submitted: Vec<String>,
 }
 
 impl Default for Bench {
@@ -31,7 +37,13 @@ impl Default for Bench {
             lamp: false,
             volume: 0.5,
             selected: false,
+            flavour: "Plain",
             clicks: 0,
+            ticked: false,
+            name: String::new(),
+            secret: String::new(),
+            message: String::new(),
+            submitted: Vec::new(),
         }
     }
 }
@@ -40,9 +52,29 @@ fn bench_ui(ui: &mut Ui, bench: &mut Bench) {
     if button(ui, &mut bench.feedback, "Press").clicked() {
         bench.clicks += 1;
     }
+    if primary_button(ui, &mut bench.feedback, "Go", Cue::Confirm).clicked() {
+        bench.clicks += 10;
+    }
+    checkbox(ui, &mut bench.feedback, &mut bench.ticked, "Tick");
+    text_input(ui, &mut bench.name, "Name", "Your name");
+    secret_input(ui, &mut bench.secret, "Key", "Paste a key");
+    let (_, entered) = submit_area(ui, &mut bench.message, "Compose", "Write here", 2);
+    if entered {
+        bench.submitted.push(std::mem::take(&mut bench.message));
+    }
     cue_button(ui, &mut bench.feedback, "Chime", Cue::Done);
     if selectable(ui, &mut bench.feedback, bench.selected, "Pick me").clicked() {
         bench.selected = true;
+    }
+    for group in ["Tea", "Coffee"] {
+        ui.horizontal(|ui| {
+            for flavour in ["Plain", "Sweet"] {
+                let selected = group == "Tea" && bench.flavour == flavour;
+                if choice(ui, &mut bench.feedback, selected, flavour, group).clicked() {
+                    bench.flavour = flavour;
+                }
+            }
+        });
     }
     icon_button(ui, &mut bench.feedback, RichText::new("42%"), "Level");
     toggle(ui, &mut bench.feedback, &mut bench.on, "Power");
@@ -186,6 +218,37 @@ fn a_selectable_shows_its_state_and_clicks() {
     assert!(harness.state().selected);
     assert_eq!(
         harness.get_by_label("Pick me").accesskit_node().toggled(),
+        Some(Toggled::True)
+    );
+    assert_eq!(harness.state().feedback.cues(), [Cue::Click]);
+}
+
+#[test]
+fn a_choice_is_named_by_its_group_and_shows_its_state() {
+    let mut harness = harness();
+    assert!(harness.query_by_label("Sweet").is_none(), "named by group");
+    assert_eq!(
+        harness
+            .get_by_label("Tea: Plain")
+            .accesskit_node()
+            .toggled(),
+        Some(Toggled::True)
+    );
+    assert_eq!(
+        harness
+            .get_by_label("Coffee: Plain")
+            .accesskit_node()
+            .toggled(),
+        Some(Toggled::False)
+    );
+    harness.get_by_label("Tea: Sweet").click();
+    harness.run();
+    assert_eq!(harness.state().flavour, "Sweet");
+    assert_eq!(
+        harness
+            .get_by_label("Tea: Sweet")
+            .accesskit_node()
+            .toggled(),
         Some(Toggled::True)
     );
     assert_eq!(harness.state().feedback.cues(), [Cue::Click]);
@@ -391,6 +454,98 @@ fn a_collapsing_section_opens_and_closes_with_toggle_cues_and_a_pulse() {
         harness.state().feedback.cues(),
         [Cue::ToggleOn, Cue::ToggleOff]
     );
+}
+
+#[test]
+fn a_primary_button_plays_its_cue_in_the_accent_tint() {
+    let mut harness = harness();
+    harness.get_by_label("Go").click();
+    harness.run();
+    assert_eq!(harness.state().clicks, 10);
+    assert_eq!(harness.state().feedback.cues(), [Cue::Confirm]);
+}
+
+#[test]
+fn a_checkbox_ticks_with_toggle_cues() {
+    let mut harness = harness();
+    harness.get_by_label("Tick").click();
+    harness.run();
+    assert!(harness.state().ticked);
+    harness.get_by_label("Tick").click();
+    harness.run();
+    assert!(!harness.state().ticked);
+    assert_eq!(
+        harness.state().feedback.cues(),
+        [Cue::ToggleOn, Cue::ToggleOff]
+    );
+}
+
+#[test]
+fn text_fields_are_named_and_take_typing_quietly() {
+    let mut harness = harness();
+    let name = harness.get_by_role_and_label(Role::TextInput, "Name");
+    name.focus();
+    name.type_text("Sam");
+    harness.run();
+    assert_eq!(harness.state().name, "Sam");
+    let key = harness.get_by_role_and_label(Role::PasswordInput, "Key");
+    key.focus();
+    key.type_text("secret");
+    harness.run();
+    assert_eq!(harness.state().secret, "secret");
+    assert!(harness.query_by_label("secret").is_none(), "masked");
+    assert!(harness.state().feedback.cues().is_empty());
+}
+
+#[test]
+fn enter_submits_a_submit_area_and_shift_enter_starts_a_line() {
+    let mut harness = harness();
+    let field = harness.get_by_role_and_label(Role::MultilineTextInput, "Compose");
+    field.focus();
+    field.type_text("one");
+    harness.run();
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::Enter);
+    harness
+        .get_by_role_and_label(Role::MultilineTextInput, "Compose")
+        .type_text("two");
+    harness.run();
+    assert_eq!(harness.state().message, "one\ntwo");
+    assert!(harness.state().submitted.is_empty());
+
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert_eq!(harness.state().submitted, ["one\ntwo"]);
+    assert_eq!(harness.state().message, "");
+}
+
+#[test]
+fn enter_elsewhere_does_not_submit() {
+    let mut harness = harness();
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert!(harness.state().submitted.is_empty());
+}
+
+#[test]
+fn only_a_plain_enter_press_is_taken() {
+    let key = |key, pressed, modifiers| egui::Event::Key {
+        key,
+        pressed,
+        modifiers,
+        repeat: false,
+        physical_key: None,
+    };
+    let mut input = egui::InputState::default();
+    input.events = vec![
+        key(Key::A, true, Modifiers::NONE),
+        key(Key::Enter, true, Modifiers::SHIFT),
+        key(Key::Enter, false, Modifiers::NONE),
+    ];
+    assert!(!take_plain_enter(&mut input));
+    assert_eq!(input.events.len(), 3);
+    input.events.push(key(Key::Enter, true, Modifiers::NONE));
+    assert!(take_plain_enter(&mut input));
+    assert_eq!(input.events.len(), 3);
 }
 
 #[test]

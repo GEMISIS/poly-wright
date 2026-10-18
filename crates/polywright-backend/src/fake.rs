@@ -1,0 +1,324 @@
+//! Scripted implementations of every trait, for tests.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::Mutex;
+
+use polywright_core::Secret;
+use polywright_core::TaskId;
+use polywright_core::settings::CredentialSource;
+use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin};
+
+use crate::{
+    Backend, BackendError, BoxFuture, CredentialError, CredentialProvider, InteractionAnswer,
+    Reasoner, ReasonerError, TaskEvent, TaskRequest, TaskSink, TurnEvent, TurnOutcome, TurnRequest,
+    TurnSink,
+};
+
+/// What a [`FakeBackend`] does when a task starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FakeTaskScript {
+    /// Accept the task and emit these events, in order, before `start`
+    /// resolves. Later events can be sent with [`FakeBackend::emit`].
+    Events(Vec<TaskEvent>),
+    /// Refuse to start.
+    Refuse(BackendError),
+}
+
+/// A call a [`FakeBackend`] received.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FakeBackendCall {
+    /// `probe`.
+    Probe,
+    /// `start`, with its request.
+    Start(TaskRequest),
+    /// `follow`.
+    Follow {
+        /// The task.
+        task: TaskId,
+        /// The run it follows.
+        run_id: String,
+    },
+    /// `cancel`.
+    Cancel(TaskId),
+    /// `answer`.
+    Answer {
+        /// The task.
+        task: TaskId,
+        /// The interaction.
+        interaction: String,
+        /// The answer.
+        answer: InteractionAnswer,
+    },
+    /// `shutdown`.
+    Shutdown,
+}
+
+/// A [`Backend`] that plays scripted events and records every call.
+pub struct FakeBackend {
+    status: BackendStatus,
+    scripts: Mutex<VecDeque<FakeTaskScript>>,
+    calls: Mutex<Vec<FakeBackendCall>>,
+    sinks: Mutex<BTreeMap<TaskId, TaskSink>>,
+}
+
+impl FakeBackend {
+    /// A backend reporting `status` whose tasks follow `scripts`, one per
+    /// start. A start with no script left is accepted and emits nothing.
+    pub fn new(status: BackendStatus, scripts: Vec<FakeTaskScript>) -> Self {
+        Self {
+            status,
+            scripts: Mutex::new(scripts.into()),
+            calls: Mutex::new(Vec::new()),
+            sinks: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    /// Every call so far.
+    pub fn calls(&self) -> Vec<FakeBackendCall> {
+        self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Send `event` to the sink of a started `task`, as the real backend would
+    /// later. Returns `false` if that task never started.
+    pub fn emit(&self, task: &TaskId, event: TaskEvent) -> bool {
+        let sink = self
+            .sinks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(task)
+            .cloned();
+        match sink {
+            Some(sink) => {
+                sink(event);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn record(&self, call: FakeBackendCall) {
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(call);
+    }
+}
+
+impl Backend for FakeBackend {
+    fn probe(&self) -> BoxFuture<'_, BackendStatus> {
+        self.record(FakeBackendCall::Probe);
+        let status = self.status.clone();
+        Box::pin(async move { status })
+    }
+
+    fn start(
+        &self,
+        request: TaskRequest,
+        sink: TaskSink,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.record(FakeBackendCall::Start(request.clone()));
+        let script = self
+            .scripts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front();
+        Box::pin(async move {
+            match script {
+                Some(FakeTaskScript::Refuse(error)) => Err(error),
+                Some(FakeTaskScript::Events(events)) => {
+                    self.keep_sink(&request.task, &sink);
+                    for event in events {
+                        sink(event);
+                    }
+                    Ok(())
+                }
+                None => {
+                    self.keep_sink(&request.task, &sink);
+                    Ok(())
+                }
+            }
+        })
+    }
+
+    fn follow(
+        &self,
+        task: TaskId,
+        run_id: String,
+        sink: TaskSink,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.keep_sink(&task, &sink);
+        self.record(FakeBackendCall::Follow { task, run_id });
+        Box::pin(async { Ok(()) })
+    }
+
+    fn cancel(&self, task: TaskId) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.record(FakeBackendCall::Cancel(task));
+        Box::pin(async { Ok(()) })
+    }
+
+    fn answer(
+        &self,
+        task: TaskId,
+        interaction: String,
+        answer: InteractionAnswer,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.record(FakeBackendCall::Answer {
+            task,
+            interaction,
+            answer,
+        });
+        Box::pin(async { Ok(()) })
+    }
+
+    fn shutdown(&self) -> BoxFuture<'_, ()> {
+        self.record(FakeBackendCall::Shutdown);
+        Box::pin(async {})
+    }
+}
+
+impl FakeBackend {
+    fn keep_sink(&self, task: &TaskId, sink: &TaskSink) {
+        self.sinks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(task.clone(), sink.clone());
+    }
+}
+
+/// One scripted turn of a [`ScriptedReasoner`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptedTurn {
+    /// Events to stream, in order.
+    pub events: Vec<TurnEvent>,
+    /// How the turn ends.
+    pub outcome: Result<TurnOutcome, ReasonerError>,
+}
+
+/// A [`Reasoner`] that plays scripted turns and records every request.
+pub struct ScriptedReasoner {
+    turns: Mutex<VecDeque<ScriptedTurn>>,
+    requests: Mutex<Vec<TurnRequest>>,
+    forgotten: Mutex<usize>,
+}
+
+/// What a [`ScriptedReasoner`] answers when it runs out of turns.
+pub const OUT_OF_TURNS: &str = "the scripted reasoner has no turns left";
+
+impl ScriptedReasoner {
+    /// A reasoner that answers with `turns`, one per call. A call with no turn
+    /// left fails with [`ReasonerError::Protocol`] and [`OUT_OF_TURNS`].
+    pub fn new(turns: Vec<ScriptedTurn>) -> Self {
+        Self {
+            turns: Mutex::new(turns.into()),
+            requests: Mutex::new(Vec::new()),
+            forgotten: Mutex::new(0),
+        }
+    }
+
+    /// How many times [`Reasoner::forget_credentials`] was called.
+    pub fn forgotten(&self) -> usize {
+        *self.forgotten.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Every request so far.
+    pub fn requests(&self) -> Vec<TurnRequest> {
+        self.requests
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+}
+
+impl Reasoner for ScriptedReasoner {
+    fn turn(
+        &self,
+        request: TurnRequest,
+        sink: TurnSink,
+    ) -> BoxFuture<'_, Result<TurnOutcome, ReasonerError>> {
+        self.requests
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(request);
+        let turn = self
+            .turns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front();
+        Box::pin(async move {
+            let Some(turn) = turn else {
+                return Err(ReasonerError::Protocol(OUT_OF_TURNS.to_string()));
+            };
+            for event in turn.events {
+                sink(event);
+            }
+            turn.outcome
+        })
+    }
+
+    fn forget_credentials(&self) {
+        *self.forgotten.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+    }
+}
+
+/// A [`CredentialProvider`] holding one key in memory.
+pub struct FakeCredentials {
+    key: Mutex<Option<Secret>>,
+    stored: Mutex<Vec<(Secret, bool)>>,
+}
+
+impl FakeCredentials {
+    /// Credentials that find `key`, or none.
+    pub fn new(key: Option<Secret>) -> Self {
+        Self {
+            key: Mutex::new(key),
+            stored: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Every `store` call so far: the key and whether it was shared.
+    pub fn stored(&self) -> Vec<(Secret, bool)> {
+        self.stored
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn current(&self) -> Option<Secret> {
+        self.key.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+impl CredentialProvider for FakeCredentials {
+    fn status(&self, source: CredentialSource) -> CredentialStatus {
+        match self.current() {
+            Some(_) => CredentialStatus {
+                source,
+                found: Some(KeyOrigin::Environment("FAKE_KEY".to_string())),
+                detail: "a fake key".to_string(),
+            },
+            None => CredentialStatus {
+                source,
+                found: None,
+                detail: "no fake key".to_string(),
+            },
+        }
+    }
+
+    fn key(&self, source: CredentialSource) -> Result<Secret, CredentialError> {
+        let _ = source;
+        self.current()
+            .ok_or_else(|| CredentialError::Missing("no fake key".to_string()))
+    }
+
+    fn store(&self, key: &Secret, share_with_leviath: bool) -> Result<(), CredentialError> {
+        self.stored
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((key.clone(), share_with_leviath));
+        *self.key.lock().unwrap_or_else(|e| e.into_inner()) = Some(key.clone());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

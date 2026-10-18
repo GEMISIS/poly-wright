@@ -1,0 +1,819 @@
+//! The catalog's tests: every tool schema against its argument type, the
+//! specialist graphs' shape, and the instructions' coverage of the rules.
+
+use std::collections::BTreeSet;
+
+use polywright_backend::tools::{
+    ASK_USER, AskUserArgs, DISPATCH_SPECIALIST, DispatchArgs, LIST_DIR, ListDirArgs,
+    PROPOSE_PROJECT, PROPOSE_VIEW, ProposeProjectArgs, ProposeViewArgs, READ_FILE,
+    RECORD_ASSUMPTION, ReadFileArgs, RecordAssumptionArgs, SEARCH_FILES, SearchFilesArgs,
+};
+use polywright_backend::{AgentCatalog, SpecialistDefinition, ToolSpec};
+use polywright_core::decision::{AutonomyLevel, DecisionCategory, Door, Impact};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value, json};
+
+use super::*;
+
+// ── A tiny JSON Schema checker ───────────────────────────────────────────────
+// Just the keywords these schemas use: type, enum, properties, required,
+// additionalProperties: false, items, minimum, maximum and maxItems.
+
+fn check(schema: &Value, value: &Value, at: &str) -> Result<(), String> {
+    if let Some(kind) = schema.get("type").and_then(Value::as_str) {
+        let fits = match kind {
+            "object" => value.is_object(),
+            "array" => value.is_array(),
+            "string" => value.is_string(),
+            "integer" => value.is_u64() || value.is_i64(),
+            "number" => value.is_number(),
+            "boolean" => value.is_boolean(),
+            other => return Err(format!("{at}: the checker does not know type {other}")),
+        };
+        if !fits {
+            return Err(format!("{at}: expected {kind}, got {value}"));
+        }
+    }
+    if let Some(options) = schema.get("enum").and_then(Value::as_array)
+        && !options.contains(value)
+    {
+        return Err(format!("{at}: {value} is not one of {options:?}"));
+    }
+    if let Some(n) = value.as_f64() {
+        if let Some(min) = schema.get("minimum").and_then(Value::as_f64)
+            && n < min
+        {
+            return Err(format!("{at}: {n} is below {min}"));
+        }
+        if let Some(max) = schema.get("maximum").and_then(Value::as_f64)
+            && n > max
+        {
+            return Err(format!("{at}: {n} is above {max}"));
+        }
+    }
+    if let Some(items) = value.as_array() {
+        if let Some(max) = schema.get("maxItems").and_then(Value::as_u64)
+            && items.len() as u64 > max
+        {
+            return Err(format!("{at}: more than {max} items"));
+        }
+        if let Some(item) = schema.get("items") {
+            for (i, v) in items.iter().enumerate() {
+                check(item, v, &format!("{at}[{i}]"))?;
+            }
+        }
+    }
+    if let Some(object) = value.as_object() {
+        let properties = schema.get("properties").and_then(Value::as_object);
+        for name in required(schema) {
+            if !object.contains_key(&name) {
+                return Err(format!("{at}: missing required {name}"));
+            }
+        }
+        for (name, v) in object {
+            match properties.and_then(|p| p.get(name)) {
+                Some(sub) => check(sub, v, &format!("{at}.{name}"))?,
+                None if schema.get("additionalProperties") == Some(&json!(false)) => {
+                    return Err(format!("{at}: unknown property {name}"));
+                }
+                None => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+fn required(schema: &Value) -> BTreeSet<String> {
+    schema
+        .get("required")
+        .and_then(Value::as_array)
+        .map(|r| {
+            r.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn properties(schema: &Value) -> BTreeSet<String> {
+    schema["properties"]
+        .as_object()
+        .expect("an object schema has properties")
+        .keys()
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn the_checker_catches_what_it_claims_to() {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "n": { "type": "integer", "minimum": 1, "maximum": 3 },
+            "e": { "type": "string", "enum": ["a", "b"] },
+            "l": { "type": "array", "maxItems": 1, "items": { "type": "boolean" } }
+        },
+        "required": ["n"],
+        "additionalProperties": false
+    });
+    assert_eq!(
+        check(&schema, &json!({"n": 2, "e": "a", "l": [true]}), "$"),
+        Ok(())
+    );
+    for bad in [
+        json!([]),
+        json!({}),
+        json!({"n": 0}),
+        json!({"n": 4}),
+        json!({"n": "2"}),
+        json!({"n": 1, "e": "c"}),
+        json!({"n": 1, "l": [true, false]}),
+        json!({"n": 1, "l": ["x"]}),
+        json!({"n": 1, "x": 1}),
+    ] {
+        assert!(check(&schema, &bad, "$").is_err(), "accepted {bad}");
+    }
+}
+
+// ── Tool schemas against the serde types ─────────────────────────────────────
+
+fn tool<'a>(tools: &'a [ToolSpec], name: &str) -> &'a ToolSpec {
+    tools
+        .iter()
+        .find(|t| t.name == name)
+        .unwrap_or_else(|| panic!("no tool {name}"))
+}
+
+/// Holds `full`, a value with every field set, against `name`'s schema and
+/// its argument type `T`:
+///
+/// - the schema's properties are exactly `T`'s fields;
+/// - `full` passes the schema and deserializes into `T`;
+/// - dropping a field the schema requires fails both the schema and serde,
+///   and dropping any other field passes both;
+/// - an unknown field fails the schema.
+fn holds<T: DeserializeOwned + Serialize>(tools: &[ToolSpec], name: &str, full: Value) {
+    let schema = &tool(tools, name).parameters;
+    let parsed: T = serde_json::from_value(full.clone()).expect("full arguments deserialize");
+    let fields: BTreeSet<String> = serde_json::to_value(&parsed)
+        .expect("serializes")
+        .as_object()
+        .expect("an object")
+        .keys()
+        .cloned()
+        .collect();
+    assert_eq!(properties(schema), fields, "{name}: properties");
+    assert_eq!(check(schema, &full, name), Ok(()), "{name}: full");
+
+    let wanted = required(schema);
+    for field in &fields {
+        let mut partial = full.clone();
+        partial.as_object_mut().expect("an object").remove(field);
+        let by_schema = check(schema, &partial, name).is_ok();
+        let by_serde = serde_json::from_value::<T>(partial).is_ok();
+        assert_eq!(by_schema, by_serde, "{name}: without {field}");
+        assert_eq!(
+            by_schema,
+            !wanted.contains(field),
+            "{name}: without {field}"
+        );
+    }
+
+    let mut extra = full;
+    extra
+        .as_object_mut()
+        .expect("an object")
+        .insert("unexpected".to_string(), json!(1));
+    assert!(
+        check(schema, &extra, name).is_err(),
+        "{name}: unknown field"
+    );
+}
+
+fn ask_user_args() -> Value {
+    json!({
+        "question": "Where should todos be stored? I recommend localStorage: no server to run.",
+        "options": [
+            {"label": "localStorage", "description": "In the browser; no server."},
+            {"label": "A JSON file", "description": "Needs a small server."}
+        ],
+        "recommended": 0,
+        "allow_free_text": false,
+        "door": "one_way",
+        "category": "data",
+        "impact": "high"
+    })
+}
+
+#[test]
+fn every_project_agent_tool_matches_its_argument_type() {
+    let tools = catalog().project_agent.tools;
+    holds::<ReadFileArgs>(
+        &tools,
+        READ_FILE,
+        json!({"path": "src/app.js", "start_line": 10, "max_lines": 40}),
+    );
+    holds::<ListDirArgs>(&tools, LIST_DIR, json!({"path": "src"}));
+    holds::<SearchFilesArgs>(
+        &tools,
+        SEARCH_FILES,
+        json!({"query": "localStorage", "path": "src", "max_results": 20}),
+    );
+    holds::<AskUserArgs>(&tools, ASK_USER, ask_user_args());
+    holds::<RecordAssumptionArgs>(
+        &tools,
+        RECORD_ASSUMPTION,
+        json!({
+            "summary": "Button copy",
+            "assumption": "Label the button Add",
+            "rationale": "Matches the rest of the app",
+            "category": "design",
+            "impact": "low",
+            "revert": "Discard the task's changes"
+        }),
+    );
+    holds::<DispatchArgs>(
+        &tools,
+        DISPATCH_SPECIALIST,
+        json!({
+            "specialist": "coder",
+            "title": "Add due dates",
+            "task": "Add an optional due date to each todo in src/app.js.",
+            "constraints": ["No new dependencies"],
+            "acceptance": ["npm test passes", "A todo without a date still renders"]
+        }),
+    );
+    holds::<ProposeViewArgs>(
+        &tools,
+        PROPOSE_VIEW,
+        json!({
+            "id": "open-todos",
+            "title": "Open todos",
+            "description": "What is left to do",
+            "a2ui": {
+                "components": [{"id": "root", "component": "Text", "text": "Nothing yet"}],
+                "data": {}
+            }
+        }),
+    );
+}
+
+#[test]
+fn every_project_creator_tool_matches_its_argument_type() {
+    let tools = catalog().project_creator.tools;
+    holds::<AskUserArgs>(&tools, ASK_USER, ask_user_args());
+    holds::<ReadFileArgs>(
+        &tools,
+        READ_FILE,
+        json!({"path": "README.md", "start_line": 1, "max_lines": 5}),
+    );
+    holds::<ListDirArgs>(&tools, LIST_DIR, json!({"path": ""}));
+    holds::<ProposeProjectArgs>(
+        &tools,
+        PROPOSE_PROJECT,
+        json!({
+            "name": "Tally",
+            "description": "A habit tracker for the browser.",
+            "kind": "static web app",
+            "stack": ["html", "javascript", "node:test"],
+            "rationale": "Plain files, a headless test runner, nothing to install.",
+            "autonomy": "balanced",
+            "scaffold": "index.html, app.js, test/app.test.js, README.md; test with node --test."
+        }),
+    );
+}
+
+/// Every value of an enum, as serde writes them.
+fn names<T: Serialize>(values: &[T]) -> Vec<Value> {
+    values
+        .iter()
+        .map(|v| serde_json::to_value(v).expect("serializes"))
+        .collect()
+}
+
+fn category_index(c: DecisionCategory) -> usize {
+    // Exhaustive on purpose: a new category fails to compile here until
+    // `all_categories` and the schemas list it.
+    match c {
+        DecisionCategory::Product => 0,
+        DecisionCategory::Design => 1,
+        DecisionCategory::Code => 2,
+        DecisionCategory::Testing => 3,
+        DecisionCategory::Dependencies => 4,
+        DecisionCategory::Architecture => 5,
+        DecisionCategory::Data => 6,
+        DecisionCategory::Destructive => 7,
+        DecisionCategory::External => 8,
+        DecisionCategory::Spending => 9,
+        DecisionCategory::Security => 10,
+        DecisionCategory::Licensing => 11,
+        DecisionCategory::Environment => 12,
+        DecisionCategory::Other => 13,
+    }
+}
+
+fn all_categories() -> Vec<DecisionCategory> {
+    use DecisionCategory::*;
+    let all = vec![
+        Product,
+        Design,
+        Code,
+        Testing,
+        Dependencies,
+        Architecture,
+        Data,
+        Destructive,
+        External,
+        Spending,
+        Security,
+        Licensing,
+        Environment,
+        Other,
+    ];
+    for (i, c) in all.iter().enumerate() {
+        assert_eq!(category_index(*c), i);
+    }
+    all
+}
+
+fn enum_of(tools: &[ToolSpec], name: &str, property: &str) -> Vec<Value> {
+    tool(tools, name).parameters["properties"][property]["enum"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{name}.{property} has an enum"))
+        .clone()
+}
+
+#[test]
+fn enums_list_exactly_the_serde_names() {
+    let catalog = catalog();
+    let agent = &catalog.project_agent.tools;
+    let categories = names(&all_categories());
+    let doors = names(&[Door::OneWay, Door::TwoWay]);
+    let impacts = names(&[Impact::Low, Impact::High]);
+    assert_eq!(enum_of(agent, ASK_USER, "door"), doors);
+    assert_eq!(enum_of(agent, ASK_USER, "category"), categories);
+    assert_eq!(enum_of(agent, ASK_USER, "impact"), impacts);
+    assert_eq!(enum_of(agent, RECORD_ASSUMPTION, "category"), categories);
+    assert_eq!(enum_of(agent, RECORD_ASSUMPTION, "impact"), impacts);
+    let creator = &catalog.project_creator.tools;
+    assert_eq!(enum_of(creator, ASK_USER, "category"), categories);
+    assert_eq!(
+        enum_of(creator, PROPOSE_PROJECT, "autonomy"),
+        names(&[
+            AutonomyLevel::GuideMe,
+            AutonomyLevel::Balanced,
+            AutonomyLevel::Autonomous
+        ])
+    );
+}
+
+#[test]
+fn dispatch_offers_exactly_the_catalogs_specialists() {
+    let catalog = catalog();
+    let ids: Vec<Value> = catalog.specialists.iter().map(|s| json!(s.id)).collect();
+    assert_eq!(
+        enum_of(
+            &catalog.project_agent.tools,
+            DISPATCH_SPECIALIST,
+            "specialist"
+        ),
+        ids
+    );
+}
+
+#[test]
+fn the_agents_have_the_contracted_tools_in_order() {
+    let catalog = catalog();
+    let tool_names = |tools: &[ToolSpec]| tools.iter().map(|t| t.name.clone()).collect::<Vec<_>>();
+    assert_eq!(
+        tool_names(&catalog.project_agent.tools),
+        [
+            READ_FILE,
+            LIST_DIR,
+            SEARCH_FILES,
+            ASK_USER,
+            RECORD_ASSUMPTION,
+            DISPATCH_SPECIALIST,
+            PROPOSE_VIEW
+        ]
+    );
+    assert_eq!(
+        tool_names(&catalog.project_creator.tools),
+        [ASK_USER, PROPOSE_PROJECT, READ_FILE, LIST_DIR]
+    );
+    for t in catalog
+        .project_agent
+        .tools
+        .iter()
+        .chain(&catalog.project_creator.tools)
+    {
+        assert!(!t.description.is_empty(), "{} has a description", t.name);
+        assert_eq!(t.parameters["type"], "object", "{}", t.name);
+    }
+}
+
+#[test]
+fn tool_names_and_ids_are_unique() {
+    let catalog = catalog();
+    for tools in [&catalog.project_agent.tools, &catalog.project_creator.tools] {
+        let unique: BTreeSet<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(unique.len(), tools.len());
+    }
+    let mut ids = vec![
+        catalog.project_agent.id.as_str(),
+        catalog.project_creator.id.as_str(),
+    ];
+    ids.extend(catalog.specialists.iter().map(|s| s.id.as_str()));
+    let unique: BTreeSet<&str> = ids.iter().copied().collect();
+    assert_eq!(unique.len(), ids.len());
+    assert_eq!(catalog.project_agent.id, PROJECT_AGENT_ID);
+    assert_eq!(catalog.project_agent.name, "Project Agent");
+    assert_eq!(catalog.project_creator.id, PROJECT_CREATOR_ID);
+    assert_eq!(catalog.project_creator.name, "Project Creator");
+}
+
+// ── Instructions ─────────────────────────────────────────────────────────────
+
+#[test]
+fn the_project_agent_names_every_one_way_category_and_tool() {
+    let catalog = catalog();
+    let text = &catalog.project_agent.instructions;
+    for category in all_categories().into_iter().filter(|c| c.always_one_way()) {
+        let name = serde_json::to_value(category).expect("serializes");
+        let name = name.as_str().expect("a string");
+        assert!(text.contains(&format!("- {name}: ")), "lists {name}");
+    }
+    for t in &catalog.project_agent.tools {
+        assert!(text.contains(&t.name), "names {}", t.name);
+    }
+    for phrase in [
+        "investigator",
+        "Changes view",
+        "Apply or Discard",
+        "Never claim work was done that wasn't",
+        "not allowed to assume",
+        "2-4 options",
+        "acceptance",
+    ] {
+        assert!(text.contains(phrase), "says {phrase:?}");
+    }
+    assert!(text.ends_with(polywright_a2ui::authoring_guide()));
+}
+
+#[test]
+fn the_project_creator_covers_the_interview_and_names_its_tools() {
+    let catalog = catalog();
+    let text = &catalog.project_creator.instructions;
+    for t in &catalog.project_creator.tools {
+        assert!(text.contains(&t.name), "names {}", t.name);
+    }
+    for phrase in [
+        "Guide me",
+        "Balanced",
+        "Autonomous",
+        "users",
+        "platform",
+        "Integrations",
+        "Concerns",
+        "closed binary formats",
+        "GUI-only toolchains",
+        "no test runner",
+        "heavy native SDKs without a command-line build",
+        "scaffold",
+    ] {
+        assert!(text.contains(phrase), "says {phrase:?}");
+    }
+}
+
+// ── Specialists ──────────────────────────────────────────────────────────────
+
+fn specialist<'a>(catalog: &'a AgentCatalog, id: &str) -> &'a SpecialistDefinition {
+    catalog
+        .specialist(id)
+        .unwrap_or_else(|| panic!("no specialist {id}"))
+}
+
+fn stages(graph: &Value) -> &Vec<Value> {
+    graph["stages"].as_array().expect("a graph has stages")
+}
+
+fn stage_names(graph: &Value) -> BTreeSet<String> {
+    stages(graph)
+        .iter()
+        .map(|s| s["name"].as_str().expect("a stage has a name").to_string())
+        .collect()
+}
+
+fn tools_of(stage: &Value) -> Vec<&str> {
+    stage["tools"]
+        .as_array()
+        .map(|t| t.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
+}
+
+/// Every object anywhere in `value`, depth first.
+fn objects(value: &Value) -> Vec<&Map<String, Value>> {
+    let mut found = Vec::new();
+    match value {
+        Value::Object(map) => {
+            found.push(map);
+            for v in map.values() {
+                found.extend(objects(v));
+            }
+        }
+        Value::Array(items) => {
+            for v in items {
+                found.extend(objects(v));
+            }
+        }
+        _ => {}
+    }
+    found
+}
+
+/// Every string anywhere in `value`.
+fn strings(value: &Value) -> Vec<&str> {
+    match value {
+        Value::String(s) => vec![s.as_str()],
+        Value::Array(items) => items.iter().flat_map(strings).collect(),
+        Value::Object(map) => map
+            .iter()
+            .flat_map(|(k, v)| std::iter::once(k.as_str()).chain(strings(v)))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn the_specialists_are_the_contracted_three() {
+    let catalog = catalog();
+    let found: Vec<(&str, &str, bool)> = catalog
+        .specialists
+        .iter()
+        .map(|s| (s.id.as_str(), s.name.as_str(), s.read_only))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (CODER_ID, "Coder", false),
+            (INVESTIGATOR_ID, "Investigator", true),
+            (SCAFFOLDER_ID, "Scaffolder", false),
+        ]
+    );
+    assert_eq!(catalog.specialist("nobody"), None);
+    for s in &catalog.specialists {
+        assert!(s.description.len() > 40, "{} describes itself", s.id);
+    }
+}
+
+#[test]
+fn every_graph_is_a_well_formed_inline_graph() {
+    let catalog = catalog();
+    for s in &catalog.specialists {
+        let graph = &s.graph;
+        let id = &s.id;
+        assert!(graph.is_object(), "{id}: an object");
+        assert!(!stages(graph).is_empty(), "{id}: has stages");
+        assert!(graph["layout"]["regions"].is_array(), "{id}: has a layout");
+        assert!(
+            graph["title"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("PolyWright ")),
+            "{id}: titled"
+        );
+
+        let names = stage_names(graph);
+        assert_eq!(names.len(), stages(graph).len(), "{id}: unique stage names");
+        assert!(
+            names.contains(graph["entry"].as_str().expect("an entry")),
+            "{id}: entry"
+        );
+        let edges = graph["edges"].as_array().expect("edges");
+        for edge in edges {
+            for end in ["from", "to"] {
+                let stage = edge[end].as_str().expect("an edge end");
+                assert!(names.contains(stage), "{id}: edge {end} {stage}");
+            }
+        }
+
+        // Exactly one stage ends the run, and it is an output stage that
+        // can submit and nothing else.
+        let terminal: Vec<&Value> = stages(graph)
+            .iter()
+            .filter(|st| !edges.iter().any(|e| e["from"] == st["name"]))
+            .collect();
+        assert_eq!(terminal.len(), 1, "{id}: one terminal stage");
+        assert_eq!(
+            terminal[0]["mode"], "output",
+            "{id}: ends in an output stage"
+        );
+        assert_eq!(
+            tools_of(terminal[0]),
+            ["submit_output"],
+            "{id}: output stage tools"
+        );
+        assert_eq!(
+            terminal[0]["output"]["format"], "markdown",
+            "{id}: markdown summary"
+        );
+
+        // The same five inputs, `task` required and bound to its region.
+        let inputs = graph["inputs"].as_array().expect("inputs");
+        let input_names: Vec<&str> = inputs
+            .iter()
+            .map(|i| i["name"].as_str().expect("a name"))
+            .collect();
+        assert_eq!(input_names, SPECIALIST_INPUTS, "{id}: inputs");
+        assert_eq!(inputs[0]["required"], true, "{id}: task is required");
+        let regions: BTreeSet<&str> = graph["layout"]["regions"]
+            .as_array()
+            .expect("regions")
+            .iter()
+            .map(|r| r["name"].as_str().expect("a region name"))
+            .collect();
+        for input in inputs {
+            let region = input["binds"][0]["region"]
+                .as_str()
+                .expect("bound to a region");
+            assert!(regions.contains(region), "{id}: {region} exists");
+        }
+        assert!(
+            regions.contains("conversation"),
+            "{id}: has a conversation region"
+        );
+
+        // Nothing an inline graph cannot carry: no code or script by file,
+        // no seed from the blueprint's own directory.
+        for object in objects(graph) {
+            assert!(
+                !object.contains_key("file"),
+                "{id}: names a file: {object:?}"
+            );
+        }
+        for text in strings(graph) {
+            assert!(!text.starts_with("blueprint:"), "{id}: {text}");
+            assert!(text.is_ascii(), "{id}: ASCII only: {text}");
+        }
+
+        // The user's Leviath provider preference picks every route: a stage
+        // names models, Meta's Muse Spark first and one from each other
+        // vendor after it, and leaves the user's default allowed.
+        let tiers = [
+            ["claude-sonnet-5-5", "gpt-5.4-mini", "gemini-3.5-flash"],
+            ["claude-opus-5-5", "gpt-5.5", "gemini-3.1-pro-preview"],
+        ]
+        .map(|rest| {
+            let names = std::iter::once("muse-spark-1.3").chain(rest);
+            json!({"models": names.map(|model| json!({"model": model})).collect::<Vec<_>>()})
+        });
+        for stage in stages(graph) {
+            assert!(
+                tiers.contains(&stage["model"]),
+                "{id}: {} names {}",
+                stage["name"],
+                stage["model"]
+            );
+            assert!(stage["max_iterations"].as_u64().is_some(), "{id}: capped");
+        }
+        // Leviath runs a compaction model only on the provider it names, so
+        // there is none, and nothing anywhere names a provider.
+        assert!(graph.get("compaction").is_none(), "{id}: no compaction");
+        for object in objects(graph) {
+            assert!(
+                !object.contains_key("provider"),
+                "{id}: names a provider: {object:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_shell_stage_keeps_approvals_few_and_respects_a_denial() {
+    let catalog = catalog();
+    for id in [CODER_ID, SCAFFOLDER_ID] {
+        let graph = &specialist(&catalog, id).graph;
+        // An unattended task allows writes and edits, never the shell.
+        assert_eq!(graph["tool_permissions"]["shell"], "ask", "{id}");
+        // Each shell stage's prompt, its line breaks read as spaces.
+        let prompts: Vec<(&str, String)> = stages(graph)
+            .iter()
+            .filter(|stage| tools_of(stage).contains(&"shell"))
+            .map(|stage| {
+                let name = stage["name"].as_str().expect("a stage has a name");
+                let prompt = stage["system_prompt"].as_str().expect("a prompt");
+                (
+                    name,
+                    prompt.split_whitespace().collect::<Vec<_>>().join(" "),
+                )
+            })
+            .collect();
+        assert!(prompts.len() >= 3, "{id}: has shell stages");
+        for (name, prompt) in &prompts {
+            let says = |text: &str| prompt.contains(text);
+            assert!(
+                says("waits for the user to approve it"),
+                "{id} {name}: asks"
+            );
+            assert!(says("denie"), "{id} {name}: covers a denial");
+            assert!(says("another way"), "{id} {name}: no workaround");
+            assert!(!says("Nobody is watching"), "{id} {name}: someone approves");
+        }
+        assert!(
+            prompts.iter().any(|(_, p)| p.contains("Batch")),
+            "{id}: batches its commands"
+        );
+        assert!(
+            prompts.iter().any(|(_, p)| p.contains("and why")),
+            "{id}: says why"
+        );
+    }
+}
+
+#[test]
+fn the_investigator_can_only_read() {
+    let catalog = catalog();
+    let graph = &specialist(&catalog, INVESTIGATOR_ID).graph;
+    let denied = ["write_file", "edit_file", "shell", "bash", "context_export"];
+    for tool in denied {
+        assert_eq!(graph["tool_permissions"][tool], "deny", "{tool} is denied");
+    }
+    for stage in stages(graph) {
+        for tool in tools_of(stage) {
+            assert!(!denied.contains(&tool), "{} offers {tool}", stage["name"]);
+            assert!(
+                !tool.starts_with('@'),
+                "{} offers a tool group",
+                stage["name"]
+            );
+        }
+        assert!(
+            stage.get("tool_permissions").is_none(),
+            "no stage loosens the graph's"
+        );
+    }
+}
+
+#[test]
+fn the_coder_and_scaffolder_can_change_files_and_report() {
+    let catalog = catalog();
+    for id in [CODER_ID, SCAFFOLDER_ID] {
+        let graph = &specialist(&catalog, id).graph;
+        let writes = stages(graph).iter().any(|stage| {
+            let tools = tools_of(stage);
+            tools.contains(&"write_file") && tools.contains(&"edit_file")
+        });
+        assert!(writes, "{id} has a stage that writes");
+        for stage in stages(graph) {
+            for tool in tools_of(stage) {
+                assert!(
+                    !tool.starts_with("ask_user"),
+                    "{id} never waits on a person"
+                );
+            }
+        }
+    }
+    let coder = &specialist(&catalog, CODER_ID).graph;
+    assert_eq!(
+        stage_names(coder),
+        [
+            "discover",
+            "plan",
+            "implement",
+            "review",
+            "reassess",
+            "error_recovery",
+            "summary"
+        ]
+        .map(str::to_string)
+        .into(),
+    );
+}
+
+#[test]
+fn every_name_shown_to_people_is_ascii() {
+    let catalog = catalog();
+    let mut texts = vec![
+        catalog.project_agent.name.as_str(),
+        catalog.project_agent.instructions.as_str(),
+        catalog.project_creator.name.as_str(),
+        catalog.project_creator.instructions.as_str(),
+    ];
+    for t in catalog
+        .project_agent
+        .tools
+        .iter()
+        .chain(&catalog.project_creator.tools)
+    {
+        texts.push(t.description.as_str());
+        texts.extend(strings(&t.parameters));
+    }
+    for s in &catalog.specialists {
+        texts.push(s.name.as_str());
+        texts.push(s.description.as_str());
+    }
+    for text in texts {
+        assert!(text.is_ascii(), "ASCII only: {text}");
+    }
+}

@@ -1,0 +1,222 @@
+//! Setup and settings: the setup report, the user's settings and API key,
+//! git, project state, and the project's own autonomy level.
+//!
+//! Only LoadSetup probes the backend, which can mean starting Leviath's
+//! sidecar. Every other refresh reports the status from the last probe, so a
+//! settings change answers with exactly one report and starts nothing.
+
+use std::sync::Arc;
+
+use chrono::Utc;
+use polywright_core::decision::{
+    AutonomyLevel, DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
+};
+use polywright_core::manifest::ProjectManifest;
+use polywright_core::settings::{CredentialSource, UserSettings};
+use polywright_core::setup::{BackendStatus, SetupReport};
+use polywright_core::worker::{Event, NoticeLevel, Subject};
+use polywright_core::{DecisionId, MARKER_DIR, Secret};
+
+use crate::service::Service;
+
+/// How a model id ends when its provider trains on what is sent to it.
+pub(crate) const CONTRIBUTOR_SUFFIX: &str = "-contributor";
+
+/// Why a data-sharing model is refused without the user's consent.
+pub(crate) const CONTRIBUTOR_REFUSED: &str =
+    "That model lets Meta train on what you send. Confirm data sharing to use it.";
+
+/// Why a project's own autonomy level cannot be set before it has state.
+pub(crate) const NO_PROJECT_STATE: &str = "This project's own autonomy level is kept in \
+    .polywright/project.toml. Choose \"Keep state here\" first, or change your default instead.";
+
+impl Service {
+    /// LoadSetup: report at once with what is cheap to check, the backend as
+    /// not checked yet, then probe the backend and report again.
+    pub(crate) fn load_setup(self: &Arc<Self>) {
+        self.spawn(Box::new(|service| {
+            let report = service.setup_report(BackendStatus::Unknown);
+            service.emit(Event::Setup(report.clone()));
+            let backend = service.probe_backend();
+            service.emit(Event::Setup(SetupReport { backend, ..report }));
+        }));
+    }
+
+    /// Report the setup again, on its own task, without probing the backend.
+    pub(crate) fn refresh_setup(self: &Arc<Self>) {
+        self.spawn(Box::new(|service| service.report_setup()));
+    }
+
+    /// Send the setup report, with the backend's status from its last probe.
+    pub(crate) fn report_setup(&self) {
+        let backend = self.last_backend();
+        self.emit(Event::Setup(self.setup_report(backend)));
+    }
+
+    /// Probe the backend and remember what it said.
+    pub(crate) fn probe_backend(&self) -> BackendStatus {
+        let status = self.runtime.block_on(self.backend.probe());
+        *self
+            .backend_status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = status.clone();
+        status
+    }
+
+    /// The backend's status at its last probe.
+    fn last_backend(&self) -> BackendStatus {
+        self.backend_status
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn setup_report(&self, backend: BackendStatus) -> SetupReport {
+        let settings = self.user_settings();
+        let project_level = self
+            .manifest()
+            .and_then(|manifest| manifest.preferences.autonomy);
+        let git_note = self
+            .vcs
+            .enclosing_repo()
+            .map(|top| format!("inside the repository at {}", top.display()));
+        SetupReport {
+            credentials: self.credentials.status(settings.credentials),
+            backend,
+            model: settings.model,
+            project_state: self.store.exists(),
+            git_repo: self.vcs.is_repo(),
+            git_note,
+            autonomy: project_level.unwrap_or(settings.autonomy),
+            autonomy_from_project: project_level.is_some(),
+        }
+    }
+
+    /// Save `settings`; on failure, say so and refuse the settings command.
+    fn save_settings(&self, settings: &UserSettings) -> bool {
+        match self.settings.save(settings) {
+            Ok(()) => true,
+            Err(error) => {
+                let message = format!("Could not save your settings: {error}");
+                self.refuse_with(NoticeLevel::Error, Subject::Settings, message);
+                false
+            }
+        }
+    }
+
+    /// Change the user's settings, save them and refresh setup. Returns
+    /// whether they were saved.
+    pub(crate) fn change_settings(
+        self: &Arc<Self>,
+        change: &mut dyn FnMut(&mut UserSettings),
+    ) -> bool {
+        let mut settings = self.user_settings();
+        change(&mut settings);
+        let saved = self.save_settings(&settings);
+        self.refresh_setup();
+        saved
+    }
+
+    /// SetModel: a model whose provider trains on what is sent to it is a
+    /// one-way door, used only with the user's consent, which the ledger
+    /// records.
+    pub(crate) fn set_model(self: &Arc<Self>, model: &str, allow_data_sharing: bool) {
+        let shares = model.trim().ends_with(CONTRIBUTOR_SUFFIX);
+        if shares && !allow_data_sharing {
+            return self.refuse(Subject::Settings, CONTRIBUTOR_REFUSED.to_string());
+        }
+        let saved = self.change_settings(&mut |settings| settings.model = model.to_string());
+        if saved && shares {
+            self.record_decision(&mut self.state(), data_sharing(model));
+        }
+    }
+
+    /// SetProjectAutonomy: the project's own level, in its manifest.
+    pub(crate) fn set_project_autonomy(self: &Arc<Self>, level: Option<AutonomyLevel>) {
+        let mut manifest = match self.store.load_manifest() {
+            Ok(Some(manifest)) => manifest,
+            Ok(None) => return self.refuse(Subject::Settings, NO_PROJECT_STATE.to_string()),
+            Err(error) => {
+                let message = format!("Could not read this project's manifest: {error}");
+                return self.refuse_with(NoticeLevel::Error, Subject::Settings, message);
+            }
+        };
+        manifest.preferences.autonomy = level;
+        if let Err(error) = self.store.save_manifest(&manifest) {
+            let message = format!("Could not save this project's autonomy level: {error}");
+            self.refuse_with(NoticeLevel::Error, Subject::Settings, message);
+        }
+        self.refresh_setup();
+    }
+
+    /// StoreApiKey: store it, have the next turn read it instead of a key
+    /// kept from before, then report the setup once.
+    pub(crate) fn store_key(self: &Arc<Self>, key: Secret, share: bool) {
+        self.spawn(Box::new(move |service| {
+            match service.credentials.store(&key, share) {
+                Err(error) => {
+                    let message = format!("Could not store the API key: {error}");
+                    service.refuse_with(NoticeLevel::Error, Subject::Settings, message);
+                }
+                Ok(()) => {
+                    service.reasoner.forget_credentials();
+                    if !share {
+                        service.use_own_key();
+                    }
+                }
+            }
+            service.report_setup();
+        }));
+    }
+
+    /// A key stored for PolyWright only is never read from Leviath's item, so
+    /// switch to PolyWright's own item, where the key just went.
+    fn use_own_key(&self) {
+        let mut settings = self.user_settings();
+        if settings.credentials == CredentialSource::Leviath {
+            settings.credentials = CredentialSource::PolyWright;
+            self.save_settings(&settings);
+        }
+    }
+
+    /// InitGit: the user confirmed it; report the setup afterwards.
+    pub(crate) fn init_git(self: &Arc<Self>) {
+        self.spawn(Box::new(|service| {
+            if let Err(error) = service.vcs.init() {
+                let message = format!("Could not make this folder a git repository: {error}");
+                service.refuse_with(NoticeLevel::Error, Subject::Settings, message);
+            }
+            service.report_setup();
+        }));
+    }
+
+    /// InitProjectState: the user agreed to `.polywright/`.
+    pub(crate) fn init_project_state(self: &Arc<Self>) {
+        let manifest = ProjectManifest::named(&self.project.name);
+        if let Err(error) = self.init_state(&manifest) {
+            let message = format!("Could not create {MARKER_DIR}/: {error}");
+            self.refuse_with(NoticeLevel::Error, Subject::Settings, message);
+        }
+        self.refresh_setup();
+    }
+}
+
+/// The ledger entry for the user's consent to a data-sharing model.
+pub(crate) fn data_sharing(model: &str) -> DecisionRecord {
+    DecisionRecord {
+        id: DecisionId::generate(),
+        at: Utc::now(),
+        conversation: None,
+        task: None,
+        summary: format!("Use the data-sharing model {model}"),
+        choice: format!("Use {model}, which lets Meta train on what PolyWright sends it"),
+        rationale: "The user confirmed that Meta may train on what is sent to this model."
+            .to_string(),
+        door: Door::OneWay,
+        category: DecisionCategory::Spending,
+        impact: Impact::High,
+        decided_by: DecidedBy::User,
+        status: DecisionStatus::Accepted,
+        revert: None,
+    }
+}

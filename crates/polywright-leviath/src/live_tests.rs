@@ -1,0 +1,222 @@
+//! An opt-in check against the real `lev`, in an isolated Leviath home.
+//!
+//! Ignored by default. It starts a daemon and a `lev serve`, so it refuses to
+//! run unless `LEVIATH_HOME` names a throwaway directory (`/tmp/pwl.*`):
+//! with the user's own home it would replace their daemon. Run it as
+//!
+//! ```text
+//! export LEVIATH_HOME=$(mktemp -d /tmp/pwl.XXXX)   # short: the socket path is capped
+//! PWL_LEV=$(command -v lev) cargo test -p polywright-leviath live -- --ignored --nocapture
+//! LEVIATH_HOME=$LEVIATH_HOME lev daemon stop       # afterwards, always
+//! ```
+//!
+//! An isolated home has no provider, so `lev doctor --offline` fails there
+//! and the full preflight would stop. The test runs each step itself instead,
+//! and never configures a key (a dummy key makes `lev` call the provider).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use polywright_core::{Secret, TaskId};
+use serde_json::{Value, json};
+
+use super::*;
+use crate::host::SystemHost;
+use crate::inputs::{spawn_request, task_filter};
+use crate::mock_tests::VALIDATE_SPAWN;
+use crate::ops::{FIND, RUN};
+use crate::spawn::ProcessSpawner;
+
+/// The isolated home, or a refusal.
+fn isolated_home() -> PathBuf {
+    let home = std::env::var_os("LEVIATH_HOME").map(PathBuf::from);
+    let home = home.expect("set LEVIATH_HOME to a throwaway directory (mktemp -d /tmp/pwl.XXXX)");
+    let name = home.to_string_lossy().into_owned();
+    assert!(
+        name.starts_with("/tmp/pwl.") || name.starts_with("/private/tmp/pwl."),
+        "refusing to touch a Leviath home that is not a throwaway /tmp/pwl.* directory: {name}"
+    );
+    home
+}
+
+#[tokio::test]
+#[ignore = "runs the real lev against an isolated LEVIATH_HOME; see the module docs"]
+async fn live_sidecar_probe_validate_and_subscribe() {
+    let home = isolated_home();
+    let lev = PathBuf::from(std::env::var_os("PWL_LEV").expect("set PWL_LEV to the lev to test"));
+    let host: Arc<dyn Host> = Arc::new(SystemHost);
+    let spawner: Arc<dyn Spawner> = Arc::new(ProcessSpawner::default());
+    let t = Duration::from_secs(60);
+
+    // Preflight, step by step.
+    let version = preflight::parse_version(
+        &spawner
+            .output(&lev_command(&lev, host.as_ref(), &["--version"]), t)
+            .await
+            .expect("lev --version")
+            .stdout,
+    );
+    println!("version: {version:?}");
+    assert!(version.is_some());
+    let status = spawner
+        .output(&lev_command(&lev, host.as_ref(), &["daemon", "status"]), t)
+        .await
+        .expect("daemon status");
+    println!("daemon status: {}", status.stdout.trim());
+    let daemon = preflight::parse_daemon_status(&status.stdout);
+    assert!(
+        !format!("{daemon:?}").starts_with("Mismatch"),
+        "the isolated home's daemon is another build"
+    );
+    let doctor = preflight::run(&lev, host.as_ref(), spawner.as_ref(), t).await;
+    println!("preflight: {doctor:?}");
+    if daemon == preflight::DaemonStatus::Stopped {
+        preflight::start_daemon(
+            &lev,
+            host.as_ref(),
+            spawner.as_ref(),
+            Duration::from_secs(120),
+        )
+        .await
+        .expect("the isolated daemon starts");
+    }
+
+    // The sidecar, exactly as a window starts it.
+    let ctx = Ctx {
+        project_root: std::env::temp_dir(),
+        lev: Some(lev.clone()),
+        window: "live".into(),
+        host: Arc::clone(&host),
+        spawner: Arc::clone(&spawner),
+        timings: crate::Timings::default(),
+    };
+    let token = crate::host::new_token(host.as_ref()).expect("token");
+    let spec = serve_spec(&lev, &ctx, &token);
+    println!("serve: {}", spec.display());
+    let spawned = spawner.spawn(&spec).expect("lev serve starts");
+    let tail = Tail::default();
+    tokio::spawn(drain_stderr(spawned.stderr, tail.clone()));
+    let ready = tokio::time::timeout(Duration::from_secs(120), ready(spawned.stdout)).await;
+    let (url, rest) = ready
+        .expect("ready in time")
+        .unwrap_or_else(|()| panic!("serve exited: {}", tail.text()));
+    tokio::spawn(drain_stdout(rest));
+    println!("listening on {url}");
+    let endpoint = Endpoint {
+        url,
+        token: Secret::new(token),
+        subscriptions: false,
+    };
+    let client = Client::new(endpoint.clone());
+    let subscriptions = check(&client, t).await;
+    println!("probe: subscriptions = {subscriptions:?}");
+    assert_eq!(subscriptions, Ok(true));
+
+    // validateSpawn with package D's coder graph and every input.
+    let graph: Value =
+        serde_json::from_str(include_str!("../tests/fixtures/coder-graph.json")).expect("graph");
+    let task = TaskId("task_live".into());
+    let request = polywright_backend::TaskRequest {
+        task: task.clone(),
+        specialist: "coder".into(),
+        title: "Add a clear-done button".into(),
+        instructions: "Add a button that removes finished todos.".into(),
+        constraints: vec!["No new dependencies".into()],
+        acceptance: vec!["The button removes done items".into()],
+        workdir: std::env::temp_dir(),
+        graph,
+        context: vec![
+            ("project".into(), "name = \"todo\"".into()),
+            ("request".into(), "Please add it".into()),
+        ],
+        metadata: Default::default(),
+        unattended: true,
+    };
+    let variables = json!({ "request": spawn_request(&request, "live") });
+    // An unattended task may write files and nothing more: no `unattended`.
+    assert_eq!(
+        variables["request"]["launch"],
+        json!({ "allow": ["write_file", "edit_file"] })
+    );
+    let answer = client
+        .request(VALIDATE_SPAWN, variables, t)
+        .await
+        .expect("validateSpawn answers");
+    println!("validateSpawn: {answer:#}");
+    let verdict = &answer["validateSpawn"];
+    let typename = verdict["__typename"].as_str().unwrap_or_default();
+    assert!(
+        typename == "SpawnSummaryOutput" || typename == "SpawnRejectedOutput",
+        "{verdict}"
+    );
+    // Whatever this home cannot serve (it has no provider), the request's own
+    // shape is accepted: no unknown key, and no input or launch setting
+    // refused.
+    for issue in verdict["issues"].as_array().into_iter().flatten() {
+        assert_ne!(issue["code"], "UNKNOWN", "{issue}");
+        let path = issue["path"].as_str().unwrap_or_default();
+        assert!(!path.starts_with("inputs"), "{issue}");
+        assert!(!path.starts_with("launch"), "{issue}");
+    }
+
+    // The reads PolyWright makes, against the live schema.
+    let run = client
+        .request(RUN, json!({ "id": "run_does_not_exist" }), t)
+        .await;
+    println!("run: {run:?}");
+    let found = client
+        .request(FIND, json!({ "filter": task_filter(&task) }), t)
+        .await
+        .expect("runs by metadata");
+    println!("find: {found}");
+    assert_eq!(found["runs"]["results"], json!([]));
+
+    // The subscription opens with the task filter.
+    let endpoint = Endpoint {
+        subscriptions: true,
+        ..endpoint
+    };
+    let opened = crate::watch::open(&endpoint, &task, Duration::from_secs(10)).await;
+    println!("subscription: {:?}", opened.as_ref().map(drop));
+    assert!(opened.is_ok());
+
+    // Following a run, as `Backend::follow` does after a restart: over the
+    // subscription, reading the run first. This home has no runs (it has no
+    // provider to run one), so the run is one Leviath does not have, and the
+    // task ends at once.
+    let sidecar = Sidecar::new(ctx);
+    sidecar.phase.send_replace(Phase::Up(Arc::new(Live {
+        client: Client::new(endpoint.clone()),
+        version: version.clone().unwrap_or_default(),
+    })));
+    let (sink, events) = crate::mock_tests::sink();
+    let watcher = crate::watch::Watcher::new(
+        Arc::clone(&sidecar),
+        sink,
+        task.clone(),
+        "run_does_not_exist".into(),
+    );
+    tokio::time::timeout(Duration::from_secs(30), watcher.run(opened.ok()))
+        .await
+        .expect("the follow ends");
+    let followed = crate::mock_tests::recorded(&events);
+    println!("follow: {followed:?}");
+    assert_eq!(
+        followed,
+        vec![crate::events::Tracker::new(task.clone(), "run_does_not_exist".into()).vanished()]
+    );
+
+    spawned.child.kill();
+    let exit = spawned.child.wait().await;
+    println!("serve stopped: {exit}");
+    let stopped = spawner
+        .output(&lev_command(&lev, host.as_ref(), &["daemon", "stop"]), t)
+        .await
+        .expect("daemon stop");
+    println!(
+        "daemon stop ({}): {}",
+        home.display(),
+        stopped.stdout.trim()
+    );
+}

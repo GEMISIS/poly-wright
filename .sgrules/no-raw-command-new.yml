@@ -1,0 +1,39 @@
+id: no-raw-command-new
+language: rust
+severity: error
+message: >-
+  Raw `Command::new`. Start every child process with
+  `polywright_core::process::command`, which hides console windows on Windows
+  (`CREATE_NO_WINDOW`) and closes the child's stdin.
+note: >-
+  A child built with `Command::new` flashes a console window over the app on
+  Windows every time it runs (git, lev), and inherits PolyWright's stdin.
+  Banned in `crates/`: `Command::new`, bare or qualified (`process::Command`,
+  `std::process::Command`, `tokio::process::Command`), called, passed as a
+  function (`.map(Command::new)`), or with a turbofish. For tokio, build the
+  command with `polywright_core::process::command` and convert it with
+  `tokio::process::Command::from(..)`. Exempt: `process.rs` in polywright-core
+  (where the helper is), test modules, `tests.rs` and `*_tests.rs` files,
+  `tests/` directories, `build.rs`, and test helper binaries
+  (`crates/*/src/bin/**/main.rs`), none of which run inside the app.
+files:
+  - "crates/**/*.rs"
+ignores:
+  - "crates/polywright-core/src/process.rs"
+  - "**/tests.rs"
+  - "**/*_tests.rs"
+  - "crates/**/tests/**"
+  - "crates/**/build.rs"
+  - "crates/*/src/bin/**/main.rs"
+rule:
+  # The innermost path that names the constructor, so a call, a function
+  # reference and a turbofish (`Command::new::<&str>`) are each reported once.
+  kind: scoped_identifier
+  regex: '^(::)?((std|tokio)::)?(process::)?Command::new$'
+  not:
+    inside:
+      kind: mod_item
+      has:
+        kind: identifier
+        regex: '^tests$|_tests$'
+      stopBy: end

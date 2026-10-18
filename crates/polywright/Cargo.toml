@@ -24,6 +24,13 @@ doc = false
 polywright-core = { workspace = true }
 polywright-audio = { workspace = true }
 polywright-ui = { workspace = true }
+polywright-backend = { workspace = true }
+polywright-leviath = { workspace = true }
+polywright-llm = { workspace = true }
+polywright-agents = { workspace = true }
+polywright-project-agent = { workspace = true }
+# The view validator the composition root hands the service.
+polywright-a2ui = { workspace = true }
 eframe = { workspace = true }
 rodio = { workspace = true }
 clap = { workspace = true }

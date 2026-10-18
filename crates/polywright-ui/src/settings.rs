@@ -1,4 +1,7 @@
 //! The user's shell settings, persisted through eframe's storage.
+//!
+//! Only what the shell itself owns lives here. Settings the worker keeps,
+//! such as the autonomy level, are shown from its setup report.
 
 use serde::{Deserialize, Serialize};
 

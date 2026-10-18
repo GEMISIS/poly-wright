@@ -1,4 +1,16 @@
 //! The shell, driven headlessly through egui_kittest against a fake worker.
+//!
+//! This file holds the rig and the tests of the shell itself; each view's
+//! tests are in `tests/`.
+
+mod banners;
+mod changes;
+mod conversation;
+mod decisions;
+mod generated;
+mod refusals;
+mod settings;
+mod tasks;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -9,6 +21,10 @@ use egui::os::OperatingSystem;
 use egui::{Key, Modifiers, Role, ViewportId};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use polywright_core::conversation::Message;
+use polywright_core::setup::SetupReport;
+use polywright_core::worker::NoticeLevel;
+use polywright_core::workspace::WorkspaceManifest;
 use polywright_core::{
     ActivityId, ActivityKind, ActivityOutcome, Entry, EntryKind, Event, Project, ProjectSummary,
     WorkerEndpoint, channel,
@@ -19,6 +35,7 @@ use super::*;
 use crate::activity::LINGER_SECS;
 use crate::model::WORKER_STOPPED;
 use crate::settings::DEFAULT_VOLUME;
+use crate::tests::fixtures::{conv, ready_report};
 use crate::views::top_bar::{PATH_CHARS, truncate_start};
 use crate::widgets::tests::pulse_around;
 
@@ -38,6 +55,7 @@ fn config() -> LaunchConfig {
         debug_ui: false,
         exit_after_frames: None,
         launched_at: Instant::now(),
+        creator: false,
     }
 }
 
@@ -66,26 +84,43 @@ fn sample_entries() -> Vec<Entry> {
     ]
 }
 
-/// The shell under test, its fake worker, and what it played.
-struct Rig {
-    harness: Harness<'static, PolyWrightApp>,
-    endpoint: Option<WorkerEndpoint>,
-    cues: Recorder<(Cue, f32)>,
+/// What the first frame sends, for a project or for a new one.
+fn startup_commands(creator: bool) -> Vec<Command> {
+    let conversation = if creator {
+        Command::StartCreator
+    } else {
+        Command::OpenConversation
+    };
+    vec![
+        Command::LoadSummary,
+        Command::LoadSetup,
+        conversation,
+        Command::LoadTasks,
+        Command::LoadDecisions,
+        Command::LoadWorkspace,
+    ]
 }
 
-struct Setup {
-    config: LaunchConfig,
-    storage: Option<FakeStorage>,
-    theme: egui::Theme,
-    max_steps: u64,
-    worker_alive: bool,
+/// The shell under test, its fake worker, and what it played.
+pub(crate) struct Rig {
+    pub(crate) harness: Harness<'static, PolyWrightApp>,
+    pub(crate) endpoint: Option<WorkerEndpoint>,
+    pub(crate) cues: Recorder<(Cue, f32)>,
+}
+
+pub(crate) struct Setup {
+    pub(crate) config: LaunchConfig,
+    pub(crate) storage: Option<FakeStorage>,
+    pub(crate) theme: egui::Theme,
+    pub(crate) max_steps: u64,
+    pub(crate) worker_alive: bool,
     /// Draw missing glyphs as boxes instead of panicking: egui's own
     /// inspection ui uses emoji the bundled fonts lack. The real app falls
     /// back to the system's fonts.
-    tofu: bool,
+    pub(crate) tofu: bool,
     /// The platform egui is told it runs on, which decides how shortcuts are
     /// spelled.
-    os: OperatingSystem,
+    pub(crate) os: OperatingSystem,
 }
 
 impl Default for Setup {
@@ -103,7 +138,7 @@ impl Default for Setup {
 }
 
 impl Setup {
-    fn build(self) -> Rig {
+    pub(crate) fn build(self) -> Rig {
         let (link, endpoint) = channel(Arc::new(|| {}));
         let endpoint = self.worker_alive.then_some(endpoint);
         let cues = Recorder::new();
@@ -134,7 +169,7 @@ impl Setup {
 }
 
 impl Rig {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Setup::default().build()
     }
 
@@ -142,12 +177,12 @@ impl Rig {
         self.endpoint.as_ref().expect("the fake worker is running")
     }
 
-    fn emit(&self, event: Event) {
+    pub(crate) fn emit(&self, event: Event) {
         assert!(self.endpoint().emit(event), "the shell dropped its link");
     }
 
     /// Every command the shell has sent since the last call.
-    fn commands(&self) -> Vec<Command> {
+    pub(crate) fn commands(&self) -> Vec<Command> {
         let mut commands = Vec::new();
         while let Some(command) = self.endpoint().try_recv() {
             commands.push(command);
@@ -155,7 +190,7 @@ impl Rig {
         commands
     }
 
-    fn start(&self, id: u64, label: &str, kind: ActivityKind, cancellable: bool) {
+    pub(crate) fn start(&self, id: u64, label: &str, kind: ActivityKind, cancellable: bool) {
         self.emit(Event::ActivityStarted {
             id: ActivityId(id),
             label: label.to_string(),
@@ -164,16 +199,37 @@ impl Rig {
         });
     }
 
-    fn finish(&self, id: u64, outcome: ActivityOutcome) {
+    pub(crate) fn finish(&self, id: u64, outcome: ActivityOutcome) {
         self.emit(Event::ActivityFinished {
             id: ActivityId(id),
             outcome,
         });
     }
 
+    /// Answer the first frame's requests (all but the summary) the way the
+    /// real worker does: setup ready, an empty conversation, and nothing
+    /// else yet.
+    pub(crate) fn answer_startup(&self, report: SetupReport, messages: Vec<Message>) {
+        self.emit(Event::Setup(report));
+        self.emit(Event::ConversationOpened {
+            conversation: conv(),
+            messages,
+            creator: false,
+        });
+        self.emit(Event::Tasks(Vec::new()));
+        self.emit(Event::Decisions(Vec::new()));
+        self.emit(Event::Workspace(WorkspaceManifest::default()));
+    }
+
+    /// Check the first frame's commands and answer them, but not the summary.
+    pub(crate) fn startup(&self) {
+        assert_eq!(self.commands(), startup_commands(false));
+        self.answer_startup(ready_report(), Vec::new());
+    }
+
     /// Answer the first frame's LoadSummary the way the real worker does, and
     /// let the shell settle.
-    fn load(&mut self, summary: Result<ProjectSummary, String>) {
+    pub(crate) fn load(&mut self, summary: Result<ProjectSummary, String>) {
         let outcome = match &summary {
             Ok(_) => ActivityOutcome::Succeeded,
             Err(message) => ActivityOutcome::Failed {
@@ -186,37 +242,70 @@ impl Rig {
         self.harness.run();
     }
 
-    fn loaded(mut self) -> Self {
-        assert_eq!(self.commands(), [Command::LoadSummary]);
+    /// The shell after its first frame was answered in full.
+    pub(crate) fn loaded(mut self) -> Self {
+        self.startup();
         self.load(Ok(summary(sample_entries(), false)));
         self
     }
 
-    fn has_label(&self, label: &str) -> bool {
+    pub(crate) fn has_label(&self, label: &str) -> bool {
         self.harness.query_by_label(label).is_some()
     }
 
-    fn label_count(&self, label: &str) -> usize {
+    pub(crate) fn has_label_containing(&self, label: &str) -> bool {
+        self.harness.query_by_label_contains(label).is_some()
+    }
+
+    pub(crate) fn label_count(&self, label: &str) -> usize {
         self.harness.query_all_by_label(label).count()
     }
 
     /// Click `label`, then draw one more frame so its effect is on screen.
-    fn click(&mut self, label: &str) {
+    pub(crate) fn click(&mut self, label: &str) {
         self.harness.get_by_label(label).click();
         self.harness.step();
         self.harness.step();
     }
 
+    /// Activate the control `label` the way a screen reader does, which
+    /// works wherever it is scrolled to.
+    pub(crate) fn reveal_and_click(&mut self, label: &str) {
+        self.harness.get_by_label(label).click_accesskit();
+        self.harness.step();
+        self.harness.step();
+    }
+
+    /// Show the view `label` and let the shell settle.
+    pub(crate) fn show(&mut self, label: &str) {
+        self.click(label);
+        self.harness.run();
+    }
+
+    /// Type `text` into the text field named `name`.
+    pub(crate) fn type_into(&mut self, role: Role, name: &str, text: &str) {
+        let field = self.harness.get_by_role_and_label(role, name);
+        field.focus();
+        field.type_text(text);
+        self.harness.step();
+        self.harness.step();
+    }
+
     /// The text a toolbar button shows, which is its accessible value.
-    fn value_of(&self, label: &str) -> String {
+    pub(crate) fn value_of(&self, label: &str) -> String {
         self.harness
             .get_by_role_and_label(Role::Button, label)
             .value()
             .unwrap_or_default()
     }
 
-    fn app(&self) -> &PolyWrightApp {
+    pub(crate) fn app(&self) -> &PolyWrightApp {
         self.harness.state()
+    }
+
+    /// The cues played since the last call, without their volume.
+    pub(crate) fn played(&self) -> Vec<Cue> {
+        self.cues.take().into_iter().map(|(cue, _)| cue).collect()
     }
 
     /// Whether the last frame asked the window to close.
@@ -232,25 +321,43 @@ impl Rig {
 }
 
 #[test]
-fn the_first_frame_asks_for_the_summary_once_and_shows_it_loading() {
+fn the_first_frame_asks_for_everything_once_and_shows_it_loading() {
     let _trace = tracing_guard();
     let mut rig = Rig::new();
-    assert_eq!(rig.commands(), [Command::LoadSummary]);
+    assert_eq!(rig.commands(), startup_commands(false));
     assert!(rig.has_label("PolyWright"));
+    assert!(rig.has_label("Opening the conversation..."));
+    assert!(rig.has_label("Checking setup..."));
+    assert_eq!(rig.value_of("Activity"), "Idle");
+    rig.click("Overview");
     assert!(rig.has_label("Reading the project folder..."));
     assert!(rig.has_label("Checking..."));
-    assert_eq!(rig.value_of("Activity"), "Idle");
     assert!(rig.has_label(overview::AGENTS_NOTE));
     assert!(rig.has_label(overview::VERSION));
     rig.harness.run_steps(3);
-    assert!(rig.commands().is_empty(), "LoadSummary is sent only once");
+    assert!(rig.commands().is_empty(), "each is sent only once");
+}
+
+#[test]
+fn a_new_project_starts_the_project_creator() {
+    let _trace = tracing_guard();
+    let rig = Setup {
+        config: LaunchConfig {
+            creator: true,
+            ..config()
+        },
+        ..Setup::default()
+    }
+    .build();
+    assert_eq!(rig.commands(), startup_commands(true));
+    assert_eq!(first_commands(true)[1], Command::StartCreator);
 }
 
 #[test]
 fn the_scan_shows_in_activity_then_the_entries_fill_in_quietly() {
     let _trace = tracing_guard();
     let mut rig = Rig::new();
-    assert_eq!(rig.commands(), [Command::LoadSummary]);
+    rig.startup();
     rig.start(SCAN.0, "Scanning todo-web", ActivityKind::Background, false);
     rig.harness.step();
     assert_eq!(rig.value_of("Activity"), "1 running");
@@ -258,6 +365,7 @@ fn the_scan_shows_in_activity_then_the_entries_fill_in_quietly() {
     rig.emit(Event::SummaryLoaded(Ok(summary(sample_entries(), false))));
     rig.finish(SCAN.0, ActivityOutcome::Succeeded);
     rig.harness.run();
+    rig.show("Overview");
     assert_eq!(rig.value_of("Activity"), "Done: Scanning todo-web");
     assert!(rig.has_label("assets/"));
     assert!(rig.has_label("index.html"));
@@ -265,14 +373,14 @@ fn the_scan_shows_in_activity_then_the_entries_fill_in_quietly() {
     assert!(rig.has_label("3 entries"));
     assert!(!rig.has_label("Reading the project folder..."));
     assert!(rig.has_label("Not created yet. Opening a folder never creates it."));
-    assert!(rig.cues.is_empty(), "a background scan finishing is quiet");
+    assert_eq!(rig.played(), [Cue::Click], "only the view switch sounds");
 }
 
 #[test]
 fn a_scan_that_starts_and_ends_within_a_frame_still_shows_in_activity() {
     let _trace = tracing_guard();
     let mut rig = Rig::new();
-    assert_eq!(rig.commands(), [Command::LoadSummary]);
+    rig.startup();
     // The real worker reports the start, the result and the finish within
     // microseconds, so the shell sees all three in one frame.
     rig.load(Ok(summary(sample_entries(), false)));
@@ -296,9 +404,11 @@ fn a_scan_that_starts_and_ends_within_a_frame_still_shows_in_activity() {
 fn a_project_with_a_marker_says_so() {
     let _trace = tracing_guard();
     let mut rig = Rig::new();
+    rig.startup();
     let mut marked = summary(sample_entries(), false);
     marked.polywright_dir = true;
     rig.load(Ok(marked));
+    rig.show("Overview");
     assert!(rig.has_label("Present"));
 }
 
@@ -311,11 +421,7 @@ fn the_activity_popover_lists_work_and_finished_work_lingers() {
     assert!(rig.has_label("Running and recent work"));
     assert!(rig.has_label("Scanning todo-web"));
     assert!(rig.has_label("Done"));
-    assert!(
-        rig.harness
-            .query_by_label_contains("Background - ")
-            .is_some()
-    );
+    assert!(rig.has_label_containing("Background - "));
     assert!(
         rig.repaint_delay() > Duration::ZERO,
         "no spinning while idle"
@@ -343,11 +449,11 @@ fn cancelling_shows_at_once_and_sends_cancel() {
     let mut rig = Rig::new().loaded();
     rig.start(7, "Coder: add a button", ActivityKind::Agent, true);
     rig.harness.step();
-    assert_eq!(rig.value_of("Activity"), "1 running");
+    assert_eq!(rig.value_of("Activity"), "1 agent running");
     rig.click("Activity");
     rig.harness.step();
     assert!(rig.has_label("Running"));
-    assert!(rig.harness.query_by_label_contains("Agent - ").is_some());
+    assert!(rig.has_label_containing("Agent - "));
 
     rig.click("Cancel");
     assert_eq!(rig.commands(), [Command::Cancel(ActivityId(7))]);
@@ -363,13 +469,28 @@ fn cancelling_shows_at_once_and_sends_cancel() {
 }
 
 #[test]
+fn an_agent_s_progress_shows_in_the_popover() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new().loaded();
+    rig.start(8, "coder: Add dark mode", ActivityKind::Agent, false);
+    rig.emit(Event::ActivityUpdated {
+        id: ActivityId(8),
+        detail: "implement".to_string(),
+    });
+    rig.harness.step();
+    rig.click("Activity");
+    rig.harness.step();
+    assert!(rig.has_label("implement"));
+}
+
+#[test]
 fn failures_sound_an_error_and_finished_agents_chime() {
     let _trace = tracing_guard();
     let mut rig = Rig::new().loaded();
     rig.start(2, "Coder", ActivityKind::Agent, false);
     rig.start(3, "Indexing", ActivityKind::Background, false);
     rig.harness.step();
-    assert_eq!(rig.value_of("Activity"), "2 running");
+    assert_eq!(rig.value_of("Activity"), "1 agent + 1 more running");
     rig.finish(2, ActivityOutcome::Succeeded);
     rig.finish(
         3,
@@ -389,15 +510,63 @@ fn failures_sound_an_error_and_finished_agents_chime() {
 }
 
 #[test]
+fn a_cue_queued_twice_in_a_frame_plays_once() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new().loaded();
+    rig.start(2, "A", ActivityKind::Agent, false);
+    rig.start(3, "B", ActivityKind::Agent, false);
+    rig.harness.step();
+    rig.finish(2, ActivityOutcome::Succeeded);
+    rig.finish(3, ActivityOutcome::Succeeded);
+    rig.harness.run();
+    assert_eq!(rig.played(), [Cue::Done]);
+    assert_eq!(
+        distinct(vec![Cue::Error, Cue::Done, Cue::Error]),
+        [Cue::Error, Cue::Done]
+    );
+}
+
+#[test]
+fn notices_show_on_every_view_styled_by_level() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new().loaded();
+    for (level, text) in [
+        (NoticeLevel::Info, "For your information."),
+        (NoticeLevel::Warning, "Check this."),
+        (NoticeLevel::Error, "That failed."),
+    ] {
+        rig.emit(Event::Notice {
+            level,
+            text: text.to_string(),
+        });
+    }
+    rig.harness.run();
+    assert_eq!(rig.played(), [Cue::Error], "only an error sounds");
+    rig.show("Decisions");
+    for label in [
+        "Note",
+        "Warning",
+        "Error",
+        "For your information.",
+        "That failed.",
+    ] {
+        assert!(rig.has_label(label), "{label}");
+    }
+    assert_eq!(rig.label_count("Dismiss"), 3);
+}
+
+#[test]
 fn a_failed_scan_explains_itself_and_can_be_retried() {
     let _trace = tracing_guard();
     let mut rig = Rig::new();
-    assert_eq!(rig.commands(), [Command::LoadSummary]);
+    rig.startup();
     rig.load(Err("permission denied".to_string()));
+    assert_eq!(rig.cues.take(), [(Cue::Error, DEFAULT_VOLUME)]);
+    rig.show("Overview");
     assert!(rig.has_label("Could not read the project: permission denied"));
     assert!(rig.has_label("Unknown"));
     assert_eq!(rig.value_of("Activity"), "Failed: Scanning todo-web");
-    assert_eq!(rig.cues.take(), [(Cue::Error, DEFAULT_VOLUME)]);
+    rig.cues.take();
 
     rig.click("Retry");
     assert_eq!(rig.commands(), [Command::LoadSummary]);
@@ -409,10 +578,12 @@ fn a_failed_scan_explains_itself_and_can_be_retried() {
 fn a_truncated_folder_says_it_has_more() {
     let _trace = tracing_guard();
     let mut rig = Rig::new();
+    rig.startup();
     let many: Vec<Entry> = (0..1000)
         .map(|i| entry(&format!("file-{i:04}.txt"), EntryKind::File))
         .collect();
     rig.load(Ok(summary(many, true)));
+    rig.show("Overview");
     assert!(rig.has_label("Showing the first 1000 entries. The folder has more."));
     assert!(rig.has_label("file-0000.txt"));
     assert!(
@@ -425,7 +596,9 @@ fn a_truncated_folder_says_it_has_more() {
 fn an_empty_folder_says_so() {
     let _trace = tracing_guard();
     let mut rig = Rig::new();
+    rig.startup();
     rig.load(Ok(summary(Vec::new(), false)));
+    rig.show("Overview");
     assert!(rig.has_label("This folder is empty."));
 }
 
@@ -433,6 +606,7 @@ fn an_empty_folder_says_so() {
 fn the_top_bar_truncates_the_path_and_shows_it_whole_on_hover() {
     let _trace = tracing_guard();
     let mut rig = Rig::new().loaded();
+    rig.show("Overview");
     let short = truncate_start(ROOT, PATH_CHARS);
     assert!(short.starts_with("..."));
     assert_eq!(rig.label_count(ROOT), 1, "the Overview shows it whole");
@@ -442,13 +616,15 @@ fn the_top_bar_truncates_the_path_and_shows_it_whole_on_hover() {
 }
 
 #[test]
-fn the_views_list_selects_overview() {
+fn the_views_list_switches_between_every_built_in_view() {
     let _trace = tracing_guard();
     let mut rig = Rig::new().loaded();
-    rig.click("Overview");
-    rig.harness.run();
-    assert_eq!(rig.app().view, ViewId::Overview);
-    assert_eq!(rig.cues.take(), [(Cue::Click, DEFAULT_VOLUME)]);
+    assert_eq!(rig.app().ui_state.view, ViewId::Conversation);
+    for view in ViewId::BUILT_IN {
+        rig.show(view.label());
+        assert_eq!(rig.app().ui_state.view, view);
+    }
+    assert_eq!(rig.played(), [Cue::Click; 5]);
 }
 
 #[test]
@@ -461,6 +637,15 @@ fn muting_silences_every_cue_until_sound_is_back() {
     rig.harness.run();
     assert!(!rig.app().settings.sound_enabled);
     rig.click("Overview");
+    rig.harness.run();
+    rig.finish(
+        SCAN.0,
+        ActivityOutcome::Failed {
+            message: "late".to_string(),
+        },
+    );
+    rig.start(5, "Coder", ActivityKind::Agent, false);
+    rig.finish(5, ActivityOutcome::Succeeded);
     rig.harness.run();
     assert!(rig.cues.is_empty(), "muted: not even the mute's own cue");
 
@@ -520,8 +705,7 @@ fn the_keyboard_sets_the_volume_and_each_step_is_heard() {
     rig.harness.run();
     let quieter = rig.app().settings.volume;
     assert!(quieter < DEFAULT_VOLUME, "{quieter}");
-    let heard: Vec<Cue> = rig.cues.take().into_iter().map(|(cue, _)| cue).collect();
-    assert_eq!(heard, [Cue::Click; 3]);
+    assert_eq!(rig.played(), [Cue::Click; 3]);
     assert_eq!(rig.value_of("Volume"), volume_label(quieter));
 }
 
@@ -790,8 +974,7 @@ fn each_cue_button_plays_its_cue() {
             .click();
         rig.harness.run();
     }
-    let played: Vec<Cue> = rig.cues.take().into_iter().map(|(cue, _)| cue).collect();
-    assert_eq!(played, Cue::ALL);
+    assert_eq!(rig.played(), Cue::ALL);
 }
 
 #[test]
@@ -824,8 +1007,9 @@ fn the_frame_budget_closes_the_window_once_then_goes_quiet() {
 }
 
 impl Rig {
-    /// Deliver a summary without running the harness to rest.
+    /// Answer the first frame without running the harness to rest.
     fn load_quietly(&self) {
+        self.answer_startup(ready_report(), Vec::new());
         self.emit(Event::SummaryLoaded(Ok(summary(Vec::new(), false))));
     }
 }
@@ -921,6 +1105,10 @@ fn a_stopped_worker_is_reported_instead_of_waiting_forever() {
     }
     .build();
     rig.harness.run();
+    assert!(rig.has_label(crate::views::notices::WORKER_GONE));
+    assert!(rig.has_label("No conversation is open."));
+    assert!(!rig.has_label("Checking setup..."));
+    rig.show("Overview");
     let message = format!("Could not read the project: {WORKER_STOPPED}");
     assert!(rig.has_label(&message));
 }
@@ -970,6 +1158,7 @@ fn a_failed_scan_lingers_in_the_indicator_in_the_light_theme_too() {
         ..Setup::default()
     }
     .build();
+    rig.startup();
     rig.load(Err("permission denied".to_string()));
     assert_eq!(rig.value_of("Activity"), "Failed: Scanning todo-web");
 }
