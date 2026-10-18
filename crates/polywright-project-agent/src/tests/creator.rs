@@ -9,9 +9,9 @@ use polywright_core::decision::{
     AutonomyLevel, DecidedBy, DecisionCategory, DecisionStatus, Door, Impact,
 };
 use polywright_core::setup::BackendStatus;
-use polywright_core::store::StateStore;
+use polywright_core::store::{StateStore, TranscriptRecord};
 use polywright_core::task::{TaskResult, TaskStatus};
-use polywright_core::{Command, ConversationId, Event};
+use polywright_core::{ActivityKind, ActivityOutcome, Command, ConversationId, Event};
 use serde_json::{Value, json};
 
 use super::support::*;
@@ -120,6 +120,21 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
         question: question.id,
         answer: Answer::Option(0),
     });
+    let setting_up = match h.next(
+        "the setup activity",
+        &|e| matches!(e, Event::ActivityStarted { label, .. } if label == "Setting up Todo"),
+    ) {
+        Event::ActivityStarted {
+            id,
+            kind,
+            cancellable,
+            ..
+        } => {
+            assert_eq!((kind, cancellable), (ActivityKind::Background, false));
+            id
+        }
+        other => unreachable!("{other:?}"),
+    };
     h.next("the state", &|e| *e == Event::ProjectStateReady);
     let decision = loop {
         match h.next("the decision", &|e| matches!(e, Event::DecisionRecorded(_))) {
@@ -135,6 +150,12 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     assert_eq!(decision.summary, "Create \"Todo\"?");
     assert_eq!(decision.revert, None);
     let task = h.task_started();
+    h.until("the setup to finish", &|seen| {
+        seen.contains(&Event::ActivityFinished {
+            id: setting_up,
+            outcome: ActivityOutcome::Succeeded,
+        })
+    });
     let manifest = h.rig.store.inner.load_manifest().unwrap().unwrap();
     assert_eq!(manifest.name, "Todo");
     assert_eq!(manifest.description, "A tiny todo list.");
@@ -191,6 +212,14 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     };
     assert_ne!(fresh, creator);
     assert_eq!(messages.len(), 2);
+    assert_eq!(
+        h.rig.store.transcript(&fresh)[0],
+        TranscriptRecord::Opened { creator: false }
+    );
+    assert_eq!(
+        h.rig.store.transcript(&creator)[0],
+        TranscriptRecord::Opened { creator: true }
+    );
     assert_eq!(
         messages[0].content,
         MessageContent::Notice {
@@ -267,8 +296,38 @@ fn changing_the_proposal_continues_the_interview() {
     h.stop();
 }
 
+/// What the rig's last run saw, kept by [`accept`].
+struct Accepted {
+    rig: Rig,
+    events: Vec<Event>,
+}
+
+impl std::ops::Deref for Accepted {
+    type Target = Rig;
+    fn deref(&self) -> &Rig {
+        &self.rig
+    }
+}
+
+/// How the "Setting up Todo" activity ended, once it has.
+fn setup_end(events: &[Event]) -> Option<ActivityOutcome> {
+    let id = events.iter().find_map(|e| match e {
+        Event::ActivityStarted { id, label, .. } if label == "Setting up Todo" => Some(*id),
+        _ => None,
+    })?;
+    events.iter().find_map(|e| match e {
+        Event::ActivityFinished { id: done, outcome } if *done == id => Some(outcome.clone()),
+        _ => None,
+    })
+}
+
+/// How the "Setting up Todo" activity ended.
+fn setup_outcome(accepted: &Accepted) -> ActivityOutcome {
+    setup_end(&accepted.events).unwrap()
+}
+
 /// Accept a proposal under `rig` and return the proposal call's result.
-fn accept(rig: Rig) -> (String, bool, Rig) {
+fn accept(rig: Rig) -> (String, bool, Accepted) {
     let mut h = rig.start();
     let creator = start_creator(&mut h);
     h.say(&creator, "A todo app");
@@ -281,7 +340,10 @@ fn accept(rig: Rig) -> (String, bool, Rig) {
     h.turn_finished();
     h.turn_finished();
     let (text, is_error) = result_of(&h.requests(2)[1], "p");
-    (text, is_error, h.stop())
+    h.until("the setup to end", &|seen| setup_end(seen).is_some());
+    let events = h.all();
+    let rig = h.stop();
+    (text, is_error, Accepted { rig, events })
 }
 
 fn proposing() -> Vec<Step> {
@@ -302,6 +364,12 @@ fn a_project_that_cannot_be_created_says_why() {
         "{text}"
     );
     assert!(rig.vcs.calls().is_empty());
+    assert_eq!(
+        setup_outcome(&rig),
+        ActivityOutcome::Failed {
+            message: text.clone()
+        }
+    );
 
     let rig = creator_rig(proposing());
     rig.store.fail.set("save_manifest");

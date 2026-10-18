@@ -1,32 +1,35 @@
-//! The service's shared state and its command handlers, apart from the
-//! conversation loop ([`crate::turn`]), specialist tasks ([`crate::tasks`])
-//! and the Project Creator ([`crate::creator`]).
+//! The service's shared state and its command handlers, apart from setup and
+//! settings ([`crate::setup`]), the conversation loop ([`crate::turn`]),
+//! specialist tasks ([`crate::tasks`], [`crate::restart`]) and the Project
+//! Creator ([`crate::creator`]).
 //!
-//! Everything here runs on tokio's blocking pool: the command dispatcher is
-//! one long-lived blocking task that handles commands in arrival order, and
-//! anything slow (a turn loop, a task, a setup probe, a keychain write) is a
-//! [`Job`] on its own blocking task, so it never stalls the next command.
-//! Async trait methods are driven from those threads with
-//! [`Handle::block_on`]. Events go to the pump in `lib.rs`, the only owner of
-//! the UI's endpoint.
+//! Everything here runs on tokio's blocking pool or on the thread that waits
+//! for the UI's commands: the command dispatcher is one long-lived blocking
+//! task that handles commands in arrival order, and anything slow (a turn
+//! loop, a task, a setup probe, a keychain write) is a [`Job`] on its own
+//! blocking task, so it never stalls the next command. Async trait methods are
+//! driven from those threads with [`Handle::block_on`]. Events go straight to
+//! the UI through the service's [`EventSender`], from whichever thread has
+//! them.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use polywright_backend::{AgentCatalog, AgentDefinition, Backend, CredentialProvider, Reasoner};
 use polywright_core::decision::DecisionRecord;
 use polywright_core::manifest::ProjectManifest;
-use polywright_core::settings::{CredentialSource, SettingsStore, UserSettings};
-use polywright_core::setup::SetupReport;
+use polywright_core::settings::{SettingsStore, UserSettings};
+use polywright_core::setup::BackendStatus;
 use polywright_core::store::{StateStore, StoreError, TranscriptRecord};
+use polywright_core::task::TaskRecord;
 use polywright_core::vcs::Vcs;
-use polywright_core::worker::{Event, NoticeLevel, SCAN_CANCELLED};
+use polywright_core::worker::{Event, EventSender, NoticeLevel, SCAN_CANCELLED, Subject};
 use polywright_core::workspace::WorkspaceManifest;
 use polywright_core::{
     ActivityId, ActivityIds, ActivityKind, ActivityOutcome, Command, ConversationId, MARKER_DIR,
-    Project, Secret, TaskId,
+    Project, TaskId,
 };
 use tokio::runtime::Handle;
 
@@ -62,6 +65,9 @@ pub(crate) struct State {
     pub(crate) current: Option<ConversationId>,
     /// Tasks still running.
     pub(crate) tasks: BTreeMap<TaskId, LiveTask>,
+    /// Tasks left running last time whose runs Leviath could not be reached
+    /// to follow yet.
+    pub(crate) unfollowed: BTreeMap<TaskId, TaskRecord>,
     /// Decisions made before `.polywright/` existed, saved once it does.
     pub(crate) unsaved: Vec<DecisionRecord>,
 }
@@ -87,8 +93,16 @@ pub(crate) struct Service {
     pub(crate) catalog: AgentCatalog,
     pub(crate) validate_view: ViewValidator,
     pub(crate) runtime: Handle,
-    pub(crate) events: Sender<Event>,
-    busy: Arc<AtomicUsize>,
+    pub(crate) events: EventSender,
+    /// Jobs in flight.
+    pub(crate) busy: Arc<AtomicUsize>,
+    /// Raised once the UI has gone: tasks still running are left to the
+    /// backend, and their records as they are.
+    pub(crate) closing: AtomicBool,
+    /// Whether the tasks left running last time have been picked up again.
+    pub(crate) resumed: AtomicBool,
+    /// The backend's status at its last probe.
+    pub(crate) backend_status: Mutex<BackendStatus>,
     settings_warned: AtomicBool,
     state: Mutex<State>,
 }
@@ -96,7 +110,7 @@ pub(crate) struct Service {
 impl Service {
     /// A service over `parts`, running its async work on `runtime` and
     /// sending its events to `events`.
-    pub(crate) fn new(parts: ServiceParts, runtime: Handle, events: Sender<Event>) -> Arc<Self> {
+    pub(crate) fn new(parts: ServiceParts, runtime: Handle, events: EventSender) -> Arc<Self> {
         Arc::new(Self {
             project: parts.project,
             store: parts.store,
@@ -110,6 +124,9 @@ impl Service {
             runtime,
             events,
             busy: Arc::new(AtomicUsize::new(0)),
+            closing: AtomicBool::new(false),
+            resumed: AtomicBool::new(false),
+            backend_status: Mutex::new(BackendStatus::Unknown),
             settings_warned: AtomicBool::new(false),
             state: Mutex::new(State::default()),
         })
@@ -122,20 +139,10 @@ impl Service {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Mark work in flight until the guard drops.
-    pub(crate) fn busy_guard(&self) -> BusyGuard {
-        self.busy.fetch_add(1, Ordering::SeqCst);
-        BusyGuard(Arc::clone(&self.busy))
-    }
-
-    /// Whether any work is in flight.
-    pub(crate) fn is_busy(&self) -> bool {
-        self.busy.load(Ordering::SeqCst) > 0
-    }
-
     /// Run `job` on its own blocking task, counted as work in flight.
     pub(crate) fn spawn(self: &Arc<Self>, job: Job) {
-        let guard = self.busy_guard();
+        self.busy.fetch_add(1, Ordering::SeqCst);
+        let guard = BusyGuard(Arc::clone(&self.busy));
         let service = Arc::clone(self);
         self.runtime.spawn_blocking(move || {
             let _guard = guard;
@@ -145,7 +152,7 @@ impl Service {
 
     /// Send `event` to the UI.
     pub(crate) fn emit(&self, event: Event) {
-        let _ = self.events.send(event);
+        self.events.emit(event);
     }
 
     /// Tell the user something went wrong that they should know about.
@@ -156,17 +163,40 @@ impl Service {
         });
     }
 
-    /// Tell the user something failed.
-    pub(crate) fn failure(&self, text: String) {
-        self.emit(Event::Notice {
-            level: NoticeLevel::Error,
-            text,
-        });
+    /// Refuse a command the UI shows as pending, so its pending state clears.
+    pub(crate) fn refuse(&self, subject: Subject, message: String) {
+        self.emit(Event::Refused { subject, message });
     }
 
-    /// Handle commands in arrival order until the pump stops.
-    pub(crate) fn serve(self: &Arc<Self>, inbox: &Receiver<(Command, BusyGuard)>) {
-        for (command, _guard) in inbox {
+    /// [`Service::refuse`], and say why in a notice at `level` too.
+    pub(crate) fn refuse_with(&self, level: NoticeLevel, subject: Subject, message: String) {
+        self.emit(Event::Notice {
+            level,
+            text: message.clone(),
+        });
+        self.refuse(subject, message);
+    }
+
+    /// Start an activity and show it.
+    pub(crate) fn announce(
+        &self,
+        label: String,
+        kind: ActivityKind,
+        cancellable: bool,
+    ) -> ActivityId {
+        let id = self.state().ids.allocate();
+        self.emit(Event::ActivityStarted {
+            id,
+            label,
+            kind,
+            cancellable,
+        });
+        id
+    }
+
+    /// Handle commands in arrival order until the receiving thread stops.
+    pub(crate) fn serve(self: &Arc<Self>, inbox: &Receiver<Command>) {
+        for command in inbox {
             self.handle(command);
         }
     }
@@ -176,7 +206,10 @@ impl Service {
         match command {
             Command::LoadSummary => self.load_summary(),
             Command::Cancel(id) => self.cancel(id),
-            Command::LoadSetup => self.refresh_setup(),
+            Command::LoadSetup => {
+                self.retry_follows();
+                self.load_setup();
+            }
             Command::InitProjectState => self.init_project_state(),
             Command::InitGit => self.init_git(),
             Command::SetCredentialSource(source) => {
@@ -189,15 +222,17 @@ impl Service {
             Command::SetAutonomy(level) => {
                 self.change_settings(&mut |settings| settings.autonomy = level);
             }
-            Command::SetProjectAutonomy(level) => {
-                // Placeholder until the fix pass stores it in the manifest.
-                let _ = level;
+            Command::SetProjectAutonomy(level) => self.set_project_autonomy(level),
+            Command::SetModel {
+                model,
+                allow_data_sharing,
+            } => self.set_model(&model, allow_data_sharing),
+            Command::OpenConversation => {
+                self.open_conversation();
             }
-            Command::SetModel { model, .. } => {
-                self.change_settings(&mut |settings| settings.model.clone_from(&model));
+            Command::NewConversation => {
+                self.new_conversation(false);
             }
-            Command::OpenConversation => self.open_conversation(),
-            Command::NewConversation => self.new_conversation(false),
             Command::SendMessage { conversation, text } => self.send_message(&conversation, text),
             Command::AnswerQuestion {
                 conversation,
@@ -209,14 +244,16 @@ impl Service {
                 decision,
                 correction,
             } => self.change_assumption(&conversation, &decision, &correction),
-            Command::StopTurn(conversation) => self.stop_turn(&conversation),
+            Command::StopTurn(conversation) => {
+                self.stop_turn(&conversation, Subject::Conversation(conversation.clone()));
+            }
             Command::AnswerTask {
                 task,
                 interaction,
                 approve,
                 note,
             } => self.answer_task(task, interaction, approve, note),
-            Command::CancelTask(task) => self.cancel_task(&task),
+            Command::CancelTask(task) => self.cancel_task(&task, Subject::Task(task.clone())),
             Command::LoadTasks => self.load_tasks(),
             Command::LoadDiff(task) => self.load_diff(task),
             Command::ApplyTask(task) => self.settle_task(&task, true),
@@ -233,7 +270,7 @@ impl Service {
                 action,
                 context,
             } => self.view_action(&view, &action, &context),
-            Command::StartCreator => self.new_conversation(true),
+            Command::StartCreator => self.start_creator(),
         }
     }
 
@@ -275,91 +312,6 @@ impl Service {
             manifest.as_ref().map(|manifest| &manifest.preferences),
             &self.user_settings(),
         )
-    }
-
-    // ── Setup and settings ──────────────────────────────────────────────
-
-    /// Check what PolyWright needs, on its own task, and send the report.
-    pub(crate) fn refresh_setup(self: &Arc<Self>) {
-        self.spawn(Box::new(|service| service.report_setup()));
-    }
-
-    fn report_setup(&self) {
-        let settings = self.user_settings();
-        let project_level = self
-            .store
-            .load_manifest()
-            .ok()
-            .flatten()
-            .and_then(|manifest| manifest.preferences.autonomy);
-        let git_note = self
-            .vcs
-            .enclosing_repo()
-            .map(|top| format!("inside the repository at {}", top.display()));
-        let report = SetupReport {
-            credentials: self.credentials.status(settings.credentials),
-            backend: self.runtime.block_on(self.backend.probe()),
-            model: settings.model,
-            project_state: self.store.exists(),
-            git_repo: self.vcs.is_repo(),
-            git_note,
-            autonomy: project_level.unwrap_or(settings.autonomy),
-            autonomy_from_project: project_level.is_some(),
-        };
-        self.emit(Event::Setup(report));
-    }
-
-    fn save_settings(&self, settings: &UserSettings) {
-        if let Err(error) = self.settings.save(settings) {
-            self.failure(format!("Could not save your settings: {error}"));
-        }
-    }
-
-    fn change_settings(self: &Arc<Self>, change: &mut dyn FnMut(&mut UserSettings)) {
-        let mut settings = self.user_settings();
-        change(&mut settings);
-        self.save_settings(&settings);
-        self.refresh_setup();
-    }
-
-    fn store_key(self: &Arc<Self>, key: Secret, share: bool) {
-        self.spawn(Box::new(move |service| {
-            match service.credentials.store(&key, share) {
-                Err(error) => service.failure(format!("Could not store the API key: {error}")),
-                Ok(()) if !share => service.use_own_key(),
-                Ok(()) => {}
-            }
-            service.report_setup();
-        }));
-    }
-
-    /// A key stored for PolyWright only is never read from Leviath's item, so
-    /// switch to PolyWright's own item, where the key just went.
-    fn use_own_key(&self) {
-        let mut settings = self.user_settings();
-        if settings.credentials == CredentialSource::Leviath {
-            settings.credentials = CredentialSource::PolyWright;
-            self.save_settings(&settings);
-        }
-    }
-
-    fn init_git(self: &Arc<Self>) {
-        self.spawn(Box::new(|service| {
-            if let Err(error) = service.vcs.init() {
-                service.failure(format!(
-                    "Could not make this folder a git repository: {error}"
-                ));
-            }
-            service.report_setup();
-        }));
-    }
-
-    fn init_project_state(self: &Arc<Self>) {
-        let manifest = ProjectManifest::named(&self.project.name);
-        if let Err(error) = self.init_state(&manifest) {
-            self.failure(format!("Could not create {MARKER_DIR}/: {error}"));
-        }
-        self.refresh_setup();
     }
 
     /// Create `.polywright/` with `manifest`, then save what this session
@@ -427,7 +379,12 @@ impl Service {
         fold(records)
     }
 
-    fn load_tasks(&self) {
+    /// LoadTasks: every task record, after picking up the ones left running
+    /// last time, and trying again to follow those Leviath could not be
+    /// reached for.
+    fn load_tasks(self: &Arc<Self>) {
+        self.resume_tasks();
+        self.retry_follows();
         match self.store.load_tasks() {
             Ok(tasks) => self.emit(Event::Tasks(tasks)),
             Err(error) => self.warn(format!("Could not read the task records: {error}")),
@@ -443,9 +400,13 @@ impl Service {
 
     /// AcceptView (`accept`) or RemoveView.
     fn edit_view(&self, id: &str, accept: bool) {
+        let subject = Subject::View(id.to_string());
         let mut workspace = match self.store.load_workspace() {
             Ok(workspace) => workspace,
-            Err(error) => return self.warn(format!("Could not read the workspace: {error}")),
+            Err(error) => {
+                let message = format!("Could not read the workspace: {error}");
+                return self.refuse_with(NoticeLevel::Warning, subject, message);
+            }
         };
         let found = if accept {
             accept_view(&mut workspace, id)
@@ -453,10 +414,12 @@ impl Service {
             remove_view(&mut workspace, id)
         };
         if !found {
-            return self.warn(format!("There is no view called \"{id}\"."));
+            let message = format!("There is no view called \"{id}\".");
+            return self.refuse_with(NoticeLevel::Warning, subject, message);
         }
         if let Err(error) = self.store.save_workspace(&workspace) {
-            return self.failure(format!("Could not save the workspace: {error}"));
+            let message = format!("Could not save the workspace: {error}");
+            return self.refuse_with(NoticeLevel::Error, subject, message);
         }
         self.emit(Event::Workspace(workspace));
     }
@@ -503,8 +466,10 @@ impl Service {
         let target = self.state().targets.get(&id).cloned();
         match target {
             Some(Target::Scan(flag)) => flag.store(true, Ordering::SeqCst),
-            Some(Target::Turn(conversation)) => self.stop_turn(&conversation),
-            Some(Target::Task(task)) => self.cancel_task(&task),
+            Some(Target::Turn(conversation)) => {
+                self.stop_turn(&conversation, Subject::Activity(id))
+            }
+            Some(Target::Task(task)) => self.cancel_task(&task, Subject::Activity(id)),
             // Unknown and finished ids are ignored quietly: headless clients
             // send Cancel(ActivityId(0)) as a liveness probe.
             None => {

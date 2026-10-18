@@ -2,11 +2,10 @@
 //! service: [`Harness`] end to end through the UI channel, [`Unit`] by calling
 //! the service directly.
 
-use std::collections::{BTreeSet, VecDeque};
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -25,13 +24,13 @@ use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::{
     CredentialSource, MemorySettingsStore, SettingsError, SettingsStore, UserSettings,
 };
-use polywright_core::setup::{BackendStatus, CredentialStatus};
+use polywright_core::setup::{BackendStatus, CredentialStatus, SetupReport};
 use polywright_core::store::{MemoryStateStore, StateStore, StoreError, TranscriptRecord};
 use polywright_core::task::{ChangedFile, FileChange, TaskRecord};
-use polywright_core::vcs::{Vcs, VcsError};
+use polywright_core::vcs::{TaskBranch, Vcs, VcsError};
 use polywright_core::workspace::WorkspaceManifest;
 use polywright_core::{
-    Command, ConversationId, Event, Project, Secret, TaskId, WorkerLink, channel,
+    Command, ConversationId, Event, Project, Secret, Subject, TaskId, WorkerLink, channel,
 };
 use polywright_testkit::{TempProject, tracing_guard, wait_until};
 use serde_json::{Value, json};
@@ -148,12 +147,50 @@ impl StateStore for TestStore {
     }
 }
 
+/// The commit every fake task branch starts from.
+pub(crate) const BASE: &str = "abc123";
+
+/// A gate a fake operation waits at until it is opened.
+#[derive(Default)]
+pub(crate) struct Latch {
+    open: Mutex<bool>,
+    opened: Condvar,
+    waiting: AtomicBool,
+}
+
+impl Latch {
+    /// Wait until [`Latch::open`].
+    fn wait(&self) {
+        self.waiting.store(true, Ordering::SeqCst);
+        let mut open = self.open.lock().unwrap();
+        while !*open {
+            open = self.opened.wait(open).unwrap();
+        }
+    }
+
+    /// Let every waiter through, now and later.
+    pub(crate) fn open(&self) {
+        *self.open.lock().unwrap() = true;
+        self.opened.notify_all();
+    }
+
+    /// Wait until something waits at the latch.
+    pub(crate) fn wait_for_waiter(&self) {
+        wait_until("an operation to wait at the latch", &mut || {
+            self.waiting.load(Ordering::SeqCst)
+        });
+    }
+}
+
 /// A git stand-in that records its calls.
 pub(crate) struct FakeVcs {
     pub(crate) repo: AtomicBool,
     pub(crate) calls: Mutex<Vec<String>>,
     pub(crate) fail: Failures,
     pub(crate) changed: Vec<ChangedFile>,
+    pub(crate) enclosing: Mutex<Option<PathBuf>>,
+    /// With "gate_apply" in `fail`, apply waits here.
+    pub(crate) apply_gate: Latch,
 }
 
 impl FakeVcs {
@@ -162,6 +199,8 @@ impl FakeVcs {
             repo: AtomicBool::new(repo),
             calls: Mutex::new(Vec::new()),
             fail: Failures::default(),
+            enclosing: Mutex::new(None),
+            apply_gate: Latch::default(),
             changed: vec![
                 ChangedFile {
                     path: "index.html".to_string(),
@@ -196,35 +235,53 @@ impl Vcs for FakeVcs {
     fn is_repo(&self) -> bool {
         self.repo.load(Ordering::SeqCst)
     }
+    fn enclosing_repo(&self) -> Option<PathBuf> {
+        self.enclosing.lock().unwrap().clone()
+    }
     fn init(&self) -> Result<(), VcsError> {
         self.run("init".to_string(), "init")?;
         self.repo.store(true, Ordering::SeqCst);
         Ok(())
     }
-    fn create_task_worktree(&self, task: &TaskId, worktree: &Path) -> Result<String, VcsError> {
+    fn create_task_worktree(&self, task: &TaskId, worktree: &Path) -> Result<TaskBranch, VcsError> {
         let _ = worktree;
         self.run(format!("worktree {}", task.0), "worktree")?;
-        Ok(format!("polywright/{}", task.0))
+        Ok(TaskBranch {
+            name: format!("polywright/{}", task.0),
+            base: BASE.to_string(),
+        })
     }
     fn commit_task(&self, worktree: &Path, message: &str) -> Result<bool, VcsError> {
         let _ = worktree;
         self.run(format!("commit {message}"), "commit")?;
         Ok(true)
     }
-    fn changed_files(&self, branch: &str) -> Result<Vec<ChangedFile>, VcsError> {
-        self.run(format!("changed {branch}"), "changed")?;
+    fn changed_files(
+        &self,
+        base: Option<&str>,
+        branch: &str,
+    ) -> Result<Vec<ChangedFile>, VcsError> {
+        let base = base.unwrap_or("-");
+        self.run(format!("changed {base} {branch}"), "changed")?;
         Ok(self.changed.clone())
     }
-    fn diff(&self, branch: &str) -> Result<String, VcsError> {
-        self.run(format!("diff {branch}"), "diff")?;
-        Ok(format!("diff of {branch}"))
+    fn diff(&self, base: Option<&str>, branch: &str) -> Result<String, VcsError> {
+        let base = base.unwrap_or("-");
+        self.run(format!("diff {base} {branch}"), "diff")?;
+        Ok(format!("diff of {branch} since {base}"))
     }
     fn apply(&self, branch: &str) -> Result<(), VcsError> {
+        if self.fail.has("gate_apply") {
+            self.apply_gate.wait();
+        }
         self.run(format!("apply {branch}"), "apply")
     }
     fn discard(&self, branch: &str, worktree: &Path) -> Result<(), VcsError> {
         let _ = worktree;
         self.run(format!("discard {branch}"), "discard")
+    }
+    fn remove_worktree(&self, worktree: &Path) -> Result<(), VcsError> {
+        self.run(format!("remove {}", worktree.display()), "remove")
     }
 }
 
@@ -276,18 +333,44 @@ impl CredentialProvider for TestCredentials {
     }
 }
 
-/// [`FakeBackend`] whose cancel and answer can fail, and which can lose a
-/// task (accept it and drop its sink).
+/// [`FakeBackend`] whose cancel, answer and follow can fail, and which can
+/// lose a task (accept it and drop its sink). It holds the only strong
+/// reference to each task's sink and lets go of them all at shutdown, as a
+/// real backend does when its sidecar stops.
 pub(crate) struct TestBackend {
     pub(crate) inner: FakeBackend,
     pub(crate) fail: Failures,
     /// With "gate_probe" in `fail`, each probe waits for a permit.
     pub(crate) probes: tokio::sync::Semaphore,
+    held: Mutex<BTreeMap<TaskId, TaskSink>>,
 }
 
 impl TestBackend {
     pub(crate) fn calls(&self) -> Vec<FakeBackendCall> {
         self.inner.calls()
+    }
+
+    /// Keep `sink` for `task`, and give the fake one that reaches it while
+    /// it is held.
+    fn hold(&self, task: &TaskId, sink: TaskSink) -> TaskSink {
+        let weak = Arc::downgrade(&sink);
+        self.held.lock().unwrap().insert(task.clone(), sink);
+        Arc::new(move |event| {
+            if let Some(sink) = weak.upgrade() {
+                sink(event);
+            }
+        })
+    }
+
+    /// The runs followed so far.
+    pub(crate) fn followed(&self) -> Vec<(TaskId, String)> {
+        self.calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                FakeBackendCall::Follow { task, run_id } => Some((task, run_id)),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Send `event` to a task, as the real backend would later, once its
@@ -338,7 +421,26 @@ impl Backend for TestBackend {
             drop(sink);
             return Box::pin(async { Ok(()) });
         }
+        let sink = self.hold(&request.task, sink);
         self.inner.start(request, sink)
+    }
+    fn follow(
+        &self,
+        task: TaskId,
+        run_id: String,
+        sink: TaskSink,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        let down = self.fail.has("follow");
+        let sink = self.hold(&task, sink);
+        let call = self.inner.follow(task, run_id, sink);
+        Box::pin(async move {
+            call.await?;
+            if down {
+                Err(BackendError::Unavailable("lev is not running".to_string()))
+            } else {
+                Ok(())
+            }
+        })
     }
     fn cancel(&self, task: TaskId) -> BoxFuture<'_, Result<(), BackendError>> {
         let refused = self.fail.has("cancel");
@@ -370,6 +472,7 @@ impl Backend for TestBackend {
         })
     }
     fn shutdown(&self) -> BoxFuture<'_, ()> {
+        self.held.lock().unwrap().clear();
         self.inner.shutdown()
     }
 }
@@ -681,6 +784,7 @@ impl Rig {
                 inner: FakeBackend::new(status, scripts),
                 fail: Failures::default(),
                 probes: tokio::sync::Semaphore::new(0),
+                held: Mutex::new(BTreeMap::new()),
             }),
             reasoner: Arc::new(TestReasoner::new(steps)),
             catalog: catalog(),
@@ -745,12 +849,13 @@ impl Rig {
             .enable_all()
             .build()
             .unwrap();
-        let (events, inbox) = std::sync::mpsc::channel();
+        let (link, endpoint) = channel(Arc::new(|| {}));
+        let (_commands, events) = endpoint.split();
         let service = Service::new(self.parts(), runtime.handle().clone(), events);
         Unit {
-            _rig: self,
+            rig: self,
             service,
-            inbox,
+            link,
             _runtime: runtime,
             _trace: trace,
         }
@@ -759,18 +864,21 @@ impl Rig {
 
 /// The service called directly, with its events.
 pub(crate) struct Unit {
-    pub(crate) _rig: Rig,
+    pub(crate) rig: Rig,
     pub(crate) service: Arc<Service>,
-    inbox: Receiver<Event>,
+    link: WorkerLink,
     _runtime: tokio::runtime::Runtime,
     _trace: tracing::subscriber::DefaultGuard,
 }
 
 impl Unit {
-    /// Every event so far, once no work is in flight.
+    /// Every event since the last call, once no work is in flight.
     pub(crate) fn events(&self) -> Vec<Event> {
-        wait_until("the service to go idle", &mut || !self.service.is_busy());
-        self.inbox.try_iter().collect()
+        let busy = Arc::clone(&self.service.busy);
+        wait_until("the service to go idle", &mut || {
+            busy.load(Ordering::SeqCst) == 0
+        });
+        self.link.drain()
     }
 }
 
@@ -886,6 +994,39 @@ impl Harness {
             Event::Notice { text, .. } => text,
             other => unreachable!("{other:?}"),
         }
+    }
+
+    /// Wait for the next refusal about `subject` and return its message.
+    pub(crate) fn refused(&mut self, subject: &Subject) -> String {
+        let event = self.next(
+            "a refusal",
+            &|e| matches!(e, Event::Refused { subject: about, .. } if about == subject),
+        );
+        match event {
+            Event::Refused { message, .. } => message,
+            other => unreachable!("{other:?}"),
+        }
+    }
+
+    /// Wait for the next setup report.
+    pub(crate) fn setup(&mut self) -> SetupReport {
+        match self.next("the setup report", &|e| matches!(e, Event::Setup(_))) {
+            Event::Setup(report) => report,
+            other => unreachable!("{other:?}"),
+        }
+    }
+
+    /// How many events so far match `want`.
+    pub(crate) fn count(&mut self, want: &dyn Fn(&Event) -> bool) -> usize {
+        self.all().iter().filter(|e| want(e)).count()
+    }
+
+    /// Wait until every command sent so far has been through the dispatcher.
+    pub(crate) fn sync(&mut self) {
+        self.send(Command::LoadWorkspace);
+        self.next("the dispatcher to catch up", &|e| {
+            matches!(e, Event::Workspace(_))
+        });
     }
 
     /// Wait for the next started task and return its id.

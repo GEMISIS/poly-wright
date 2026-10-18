@@ -3,25 +3,24 @@
 
 use std::sync::Arc;
 
-use polywright_backend::fake::FakeBackendCall;
+use chrono::Utc;
+use polywright_backend::fake::{FakeBackendCall, FakeTaskScript};
 use polywright_backend::tools::{ASK_USER, DISPATCH_SPECIALIST, LIST_DIR, READ_FILE};
 use polywright_backend::{ReasonerError, StopReason, TaskEvent, TurnItem};
 use polywright_core::conversation::{Answer, MessageContent};
 use polywright_core::setup::BackendStatus;
-use polywright_core::task::TaskStatus;
+use polywright_core::store::{StateStore, TranscriptRecord};
+use polywright_core::task::{TaskDisposition, TaskRecord, TaskStatus};
 use polywright_core::{
-    ActivityId, ActivityOutcome, Command, ConversationId, Event, TaskId, channel,
+    ActivityId, ActivityOutcome, Command, ConversationId, Event, Subject, TaskId, channel,
 };
 use polywright_testkit::wait_until;
 use serde_json::json;
 
 use super::support::*;
-use crate::turn::{CAP_NOTICE, MAX_TOOL_ROUNDS, STOPPED};
+use crate::tasks::NOT_RUNNING;
+use crate::turn::{CAP_NOTICE, MAX_TOOL_ROUNDS, NOTHING_TO_STOP, STOPPED};
 use crate::{run_service, spawn_service};
-
-fn count(h: &mut Harness, want: &dyn Fn(&Event) -> bool) -> usize {
-    h.all().iter().filter(|e| want(e)).count()
-}
 
 fn thinking(h: &mut Harness) -> ActivityId {
     match h.next(
@@ -31,14 +30,6 @@ fn thinking(h: &mut Harness) -> ActivityId {
         Event::ActivityStarted { id, .. } => id,
         other => unreachable!("{other:?}"),
     }
-}
-
-/// Wait until every command sent so far has been handled.
-fn sync(h: &mut Harness) {
-    h.send(Command::LoadWorkspace);
-    h.next("the dispatcher to catch up", &|e| {
-        matches!(e, Event::Workspace(_))
-    });
 }
 
 #[test]
@@ -82,10 +73,10 @@ fn a_message_sent_during_a_turn_waits_for_it() {
         ]
     );
     // Every turn that started finished.
-    let started = count(&mut h, &|e| matches!(e, Event::TurnStarted { .. }));
+    let started = h.count(&|e| matches!(e, Event::TurnStarted { .. }));
     assert_eq!(started, 2);
     assert_eq!(
-        count(&mut h, &|e| matches!(e, Event::TurnFinished { .. })),
+        h.count(&|e| matches!(e, Event::TurnFinished { .. })),
         started
     );
     h.stop();
@@ -109,7 +100,7 @@ fn a_message_sent_while_a_task_runs_waits_for_it() {
             text: "Also this".to_string(),
         }
     });
-    sync(&mut h);
+    h.sync();
     assert_eq!(h.rig.reasoner.request_count(), 1);
     h.rig.backend.emit(
         &task,
@@ -210,7 +201,7 @@ fn two_questions_in_one_round_both_need_answers() {
     h.message("the first answer", &|c| {
         matches!(c, MessageContent::Answer { .. })
     });
-    sync(&mut h);
+    h.sync();
     assert_eq!(h.rig.reasoner.request_count(), 1);
     h.send(Command::AnswerQuestion {
         conversation: conversation.clone(),
@@ -313,7 +304,7 @@ fn cancelling_the_thinking_activity_stops_the_turn() {
     h.say(&conversation, "Look");
     let activity = thinking(&mut h);
     h.send(Command::Cancel(activity));
-    sync(&mut h);
+    h.sync();
     h.rig.reasoner.release();
     h.next("the cancelled activity", &|e| {
         *e == Event::ActivityFinished {
@@ -332,8 +323,7 @@ fn cancelling_the_thinking_activity_stops_the_turn() {
         }
     });
     assert_eq!(
-        count(
-            &mut h,
+        h.count(
             &|e| matches!(e, Event::MessageAdded { message, .. } if matches!(message.content, MessageContent::Notice { .. }))
         ),
         0
@@ -342,17 +332,89 @@ fn cancelling_the_thinking_activity_stops_the_turn() {
         result_of(&h.requests(2)[1], "c1"),
         (STOPPED.to_string(), true)
     );
+    // The turn is over: a late cancel of its activity is ignored, quietly.
+    h.send(Command::Cancel(second));
+    h.sync();
+    assert_eq!(h.count(&|e| matches!(e, Event::Refused { .. })), 0);
     h.stop();
 }
 
 #[test]
-fn a_stop_during_a_tool_round_ends_the_turn_before_the_next_call() {
+fn a_stop_during_a_tool_round_closes_the_calls_not_yet_run() {
     let rig = Rig::with(
-        vec![calls(vec![call(
-            "d",
-            DISPATCH_SPECIALIST,
-            dispatch_args("coder"),
-        )])],
+        vec![
+            calls(vec![
+                call("d1", DISPATCH_SPECIALIST, dispatch_args("coder")),
+                call("d2", DISPATCH_SPECIALIST, dispatch_args("coder")),
+                call("q", ASK_USER, ask_args("Which?")),
+            ]),
+            reply("Stopped, then."),
+        ],
+        Vec::new(),
+        BackendStatus::Ready {
+            version: "lev 1.0".to_string(),
+        },
+    );
+    rig.backend.fail.set("gate_probe");
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Do it");
+    let activity = thinking(&mut h);
+    // The first dispatch's check is probing the backend: the round is under way.
+    let backend = h.rig.backend.clone();
+    wait_until("the probe", &mut || {
+        backend.calls().contains(&FakeBackendCall::Probe)
+    });
+    h.send(Command::StopTurn(conversation.clone()));
+    h.sync();
+    h.rig.backend.probes.add_permits(1);
+    h.next("the cancelled activity", &|e| {
+        *e == Event::ActivityFinished {
+            id: activity,
+            outcome: ActivityOutcome::Cancelled,
+        }
+    });
+    // Nothing started: not the dispatch being checked when the stop came,
+    // nor anything after it.
+    h.sync();
+    assert!(h.rig.backend.started().is_empty());
+    assert_eq!(h.rig.reasoner.request_count(), 1);
+    assert_eq!(
+        h.count(&|e| question_of(e).is_some()),
+        0,
+        "the question was never asked"
+    );
+    h.say(&conversation, "Never mind");
+    h.message("the reply", &|c| {
+        *c == MessageContent::Text {
+            text: "Stopped, then.".to_string(),
+        }
+    });
+    let request = &h.requests(2)[1];
+    for call in ["d1", "d2", "q"] {
+        assert_eq!(result_of(request, call), (STOPPED.to_string(), true));
+    }
+    let probes = h
+        .rig
+        .backend
+        .calls()
+        .iter()
+        .filter(|c| **c == FakeBackendCall::Probe)
+        .count();
+    assert_eq!(probes, 1);
+    h.stop();
+}
+
+#[test]
+fn a_stop_after_a_question_in_the_round_cancels_the_turn_and_keeps_the_question() {
+    let rig = Rig::with(
+        vec![
+            calls(vec![
+                call("q", ASK_USER, ask_args("Which?")),
+                call("d", DISPATCH_SPECIALIST, dispatch_args("coder")),
+            ]),
+            reply("Blue, then."),
+        ],
         Vec::new(),
         BackendStatus::NotInstalled {
             hint: "install it".to_string(),
@@ -363,13 +425,13 @@ fn a_stop_during_a_tool_round_ends_the_turn_before_the_next_call() {
     let conversation = h.open();
     h.say(&conversation, "Do it");
     let activity = thinking(&mut h);
-    // The dispatch check is probing the backend: the tool round is under way.
+    let question = h.question();
     let backend = h.rig.backend.clone();
     wait_until("the probe", &mut || {
         backend.calls().contains(&FakeBackendCall::Probe)
     });
     h.send(Command::StopTurn(conversation.clone()));
-    sync(&mut h);
+    h.sync();
     h.rig.backend.probes.add_permits(1);
     h.next("the cancelled activity", &|e| {
         *e == Event::ActivityFinished {
@@ -377,35 +439,107 @@ fn a_stop_during_a_tool_round_ends_the_turn_before_the_next_call() {
             outcome: ActivityOutcome::Cancelled,
         }
     });
-    assert_eq!(h.rig.reasoner.request_count(), 1);
+    // The question still waits for its answer, which resumes the loop.
+    h.send(Command::AnswerQuestion {
+        conversation,
+        question: question.id,
+        answer: Answer::Option(0),
+    });
+    h.message("the reply", &|c| {
+        *c == MessageContent::Text {
+            text: "Blue, then.".to_string(),
+        }
+    });
+    let request = &h.requests(2)[1];
+    assert_eq!(result_of(request, "q").0, "The user answered: Blue");
+    assert!(result_of(request, "d").1);
     h.stop();
 }
 
 #[test]
-fn stop_and_cancel_ignore_what_is_not_running() {
+fn a_stop_reaches_the_turn_while_the_dispatcher_is_busy() {
+    let rig = Rig::new(vec![Step {
+        gate: Gate::Cancel,
+        events: Vec::new(),
+        outcome: outcome(Vec::new(), StopReason::Cancelled),
+    }]);
+    rig.store
+        .inner
+        .save_task(&TaskRecord {
+            id: TaskId("done".to_string()),
+            conversation: None,
+            specialist: "coder".to_string(),
+            title: "Done".to_string(),
+            instructions: String::new(),
+            constraints: Vec::new(),
+            workdir: "/work/done".into(),
+            branch: Some("polywright/done".to_string()),
+            base: None,
+            created_at: Utc::now(),
+            status: TaskStatus::Succeeded,
+            run_id: None,
+            result: None,
+            disposition: TaskDisposition::Pending,
+        })
+        .unwrap();
+    rig.vcs.fail.set("gate_apply");
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Think");
+    let activity = thinking(&mut h);
+    // The merge holds the dispatcher.
+    h.send(Command::ApplyTask(TaskId("done".to_string())));
+    h.rig.vcs.apply_gate.wait_for_waiter();
+    h.send(Command::StopTurn(conversation.clone()));
+    h.next("the cancelled turn", &|e| {
+        *e == Event::ActivityFinished {
+            id: activity,
+            outcome: ActivityOutcome::Cancelled,
+        }
+    });
+    h.rig.vcs.apply_gate.open();
+    h.next("the applied task", &|e| matches!(e, Event::TaskUpdated(_)));
+    h.stop();
+}
+
+#[test]
+fn stopping_or_cancelling_what_is_not_running_is_refused_but_an_unknown_activity_is_not() {
     let mut h = Rig::new(Vec::new()).start();
     let conversation = h.open();
     h.send(Command::StopTurn(conversation.clone()));
-    h.send(Command::StopTurn(ConversationId("conv_gone".to_string())));
+    assert_eq!(
+        h.refused(&Subject::Conversation(conversation.clone())),
+        NOTHING_TO_STOP
+    );
+    let gone = ConversationId("conv_gone".to_string());
+    h.send(Command::StopTurn(gone.clone()));
+    assert_eq!(h.refused(&Subject::Conversation(gone)), NOTHING_TO_STOP);
     // Headless clients probe liveness with Cancel(ActivityId(0)).
     for _ in 0..3 {
         h.send(Command::Cancel(ActivityId(0)));
     }
-    h.send(Command::CancelTask(TaskId("task_gone".to_string())));
-    assert_eq!(h.notice(), "That task is not running any more.");
+    let task = TaskId("task_gone".to_string());
+    h.send(Command::CancelTask(task.clone()));
+    assert_eq!(h.notice(), NOT_RUNNING);
+    assert_eq!(h.refused(&Subject::Task(task.clone())), NOT_RUNNING);
     h.send(Command::AnswerTask {
-        task: TaskId("task_gone".to_string()),
+        task: task.clone(),
         interaction: "i".to_string(),
         approve: true,
         note: None,
     });
-    assert_eq!(h.notice(), "That task is not running any more.");
-    sync(&mut h);
-    assert_eq!(count(&mut h, &|e| matches!(e, Event::Notice { .. })), 2);
+    assert_eq!(h.notice(), NOT_RUNNING);
+    assert_eq!(h.refused(&Subject::Task(task)), NOT_RUNNING);
+    h.sync();
+    assert_eq!(h.count(&|e| matches!(e, Event::Notice { .. })), 2);
+    assert_eq!(h.count(&|e| matches!(e, Event::Refused { .. })), 4);
     assert_eq!(
-        count(&mut h, &|e| !matches!(
+        h.count(&|e| !matches!(
             e,
-            Event::Notice { .. } | Event::Workspace(_) | Event::ConversationOpened { .. }
+            Event::Notice { .. }
+                | Event::Refused { .. }
+                | Event::Workspace(_)
+                | Event::ConversationOpened { .. }
         )),
         0
     );
@@ -421,7 +555,6 @@ fn a_task_is_cancelled_through_its_activity_or_directly() {
     .start();
     let conversation = h.open();
     h.say(&conversation, "Do it");
-    let task = h.task_started();
     let activity = match h.next(
         "the task's activity",
         &|e| matches!(e, Event::ActivityStarted { label, .. } if label.starts_with("coder:")),
@@ -429,6 +562,7 @@ fn a_task_is_cancelled_through_its_activity_or_directly() {
         Event::ActivityStarted { id, .. } => id,
         other => unreachable!("{other:?}"),
     };
+    let task = h.task_started();
     h.send(Command::Cancel(activity));
     let backend = h.rig.backend.clone();
     let cancelled = FakeBackendCall::Cancel(task.clone());
@@ -439,6 +573,15 @@ fn a_task_is_cancelled_through_its_activity_or_directly() {
     h.send(Command::CancelTask(task.clone()));
     assert_eq!(
         h.notice(),
+        "Could not cancel the task: could not reach the backend: offline"
+    );
+    assert_eq!(
+        h.refused(&Subject::Task(task.clone())),
+        "Could not cancel the task: could not reach the backend: offline"
+    );
+    h.send(Command::Cancel(activity));
+    assert_eq!(
+        h.refused(&Subject::Activity(activity)),
         "Could not cancel the task: could not reach the backend: offline"
     );
     h.rig.backend.emit(
@@ -466,32 +609,71 @@ fn a_task_is_cancelled_through_its_activity_or_directly() {
         report.starts_with("The coder task \"Make it blue\" cancelled."),
         "{report}"
     );
+    // Its activity is over: a late cancel of it is ignored, quietly.
+    h.send(Command::Cancel(activity));
+    h.sync();
+    assert_eq!(h.count(&|e| matches!(e, Event::Refused { .. })), 2);
     h.stop();
 }
 
 #[test]
-fn the_service_shuts_the_backend_down_when_the_ui_leaves_mid_task() {
-    let mut h = Rig::new(vec![calls(vec![call(
-        "d",
-        DISPATCH_SPECIALIST,
-        dispatch_args("coder"),
-    )])])
-    .start();
-    let conversation = h.open();
-    h.say(&conversation, "Do it");
-    let task = h.task_started();
-    h.turn_finished();
-    h.drop_link();
-    // The next event finds the UI gone.
-    h.rig.backend.emit(
-        &task,
-        TaskEvent::Activity {
-            task: task.clone(),
-            detail: "editing".to_string(),
+fn the_service_leaves_running_tasks_to_the_backend_when_the_ui_leaves() {
+    let rig = Rig::with(
+        vec![calls(vec![
+            call("d1", DISPATCH_SPECIALIST, dispatch_args("coder")),
+            call("d2", DISPATCH_SPECIALIST, dispatch_args("investigator")),
+        ])],
+        vec![FakeTaskScript::Events(vec![TaskEvent::Accepted {
+            task: TaskId("ignored".to_string()),
+            run_id: "run-7".to_string(),
+        }])],
+        BackendStatus::Ready {
+            version: "lev 1.0".to_string(),
         },
     );
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Do it");
+    h.task_started();
+    h.task_started();
+    h.turn_finished();
+    h.until("the run id", &|seen| {
+        seen.iter()
+            .any(|e| matches!(e, Event::TaskUpdated(r) if r.run_id.is_some()))
+    });
+    h.rig.backend.wait_started(2);
+    h.drop_link();
     let rig = h.join();
     assert_eq!(rig.backend.calls().last(), Some(&FakeBackendCall::Shutdown));
+    let notes: Vec<String> = rig
+        .store
+        .transcript(&conversation)
+        .into_iter()
+        .filter_map(|record| match record {
+            TranscriptRecord::Message { message } => match message.content {
+                MessageContent::Notice { text } => Some(text),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(
+        notes.iter().any(|text| text
+            == "PolyWright closed while \"Make it blue\" was running. It continues in Leviath \
+                as run run-7, and PolyWright follows it again when this project is reopened."),
+        "{notes:?}"
+    );
+    assert!(
+        notes.iter().any(|text| text
+            == "PolyWright closed before Leviath confirmed that \"Make it blue\" had started; it \
+                is checked when this project is reopened."),
+        "{notes:?}"
+    );
+    // Neither record was marked as failed.
+    for record in rig.store.inner.load_tasks().unwrap() {
+        assert!(!record.status.is_terminal(), "{record:?}");
+    }
 }
 
 #[test]

@@ -16,10 +16,11 @@ use polywright_core::settings::UserSettings;
 use polywright_core::store::StateStore;
 use polywright_core::task::TaskStatus;
 use polywright_core::workspace::WorkspaceManifest;
-use polywright_core::{Command, Event};
+use polywright_core::{Command, Event, Subject};
 use serde_json::{Value, json};
 
 use super::support::*;
+use crate::turn::OPTIONS_ONLY;
 
 fn assumption(category: &str, impact: &str, revert: Option<&str>) -> Value {
     let mut args = json!({
@@ -256,6 +257,11 @@ fn guide_me_asks_before_dispatching_and_runs_it_on_yes() {
         (record.door, record.category),
         (Door::TwoWay, DecisionCategory::Code)
     );
+    // The task is set up on its own task, shown as its activity from the start.
+    h.next(
+        "the task's activity",
+        &|e| matches!(e, Event::ActivityStarted { label, .. } if label == "coder: Make it blue"),
+    );
     let task = h.task_started();
     h.rig.backend.emit(
         &task,
@@ -306,13 +312,23 @@ fn guide_me_does_not_dispatch_on_no() {
         (record.choice.as_str(), record.status),
         ("Not now", DecisionStatus::Rejected)
     );
+    // It takes only its options: words are not taken as a "no".
+    assert!(!second.allow_free_text);
     h.send(Command::AnswerQuestion {
         conversation: conversation.clone(),
         question: second.id.clone(),
         answer: Answer::Text("only after lunch".to_string()),
     });
-    let record = decision(&mut h);
-    assert_eq!(record.choice, "only after lunch");
+    assert_eq!(
+        h.refused(&Subject::Question(second.id.clone())),
+        OPTIONS_ONLY
+    );
+    h.send(Command::AnswerQuestion {
+        conversation: conversation.clone(),
+        question: second.id.clone(),
+        answer: Answer::Option(1),
+    });
+    decision(&mut h);
     h.message("the reply", &|c| {
         *c == MessageContent::Text {
             text: "Fine.".to_string(),
@@ -328,7 +344,13 @@ fn guide_me_does_not_dispatch_on_no() {
     );
     assert_eq!(
         result_of(request, "d2").0,
-        "The user chose not to run it now: only after lunch"
+        "The user chose not to run it now: Not now"
+    );
+    assert_eq!(
+        h.count(
+            &|e| matches!(e, Event::DecisionRecorded(r) if r.status == DecisionStatus::Rejected)
+        ),
+        2
     );
     assert!(
         !h.rig

@@ -3,16 +3,19 @@
 //! The transcript records are the source of truth. The messages shown to the
 //! user and the model history are both derived from them, and every record is
 //! appended to the store when the project has state, so a reopened
-//! conversation replays exactly what the model saw.
+//! conversation replays exactly what the model saw. The first record says
+//! whether it is the Project Creator's interview, so reopening one restores
+//! it.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use chrono::Utc;
 use polywright_backend::tools::{DispatchArgs, ProposeProjectArgs};
 use polywright_backend::{CancelToken, TurnItem};
 use polywright_core::conversation::{Message, MessageContent, Question, Role};
 use polywright_core::store::TranscriptRecord;
-use polywright_core::worker::Event;
+use polywright_core::worker::{Event, Subject};
 use polywright_core::{ActivityId, ConversationId, MessageId, QuestionId, TurnId};
 
 use crate::context;
@@ -79,11 +82,16 @@ pub(crate) struct Conversation {
     pub(crate) rounds: u32,
 }
 
+/// Why StartCreator is refused once the project has state.
+pub(crate) const ALREADY_SET_UP: &str =
+    "This project is already set up; use the Project Agent instead";
+
 impl Conversation {
-    /// A conversation over `records`.
-    pub(crate) fn new(creator: bool, records: Vec<TranscriptRecord>) -> Self {
+    /// A saved conversation, reopened from its `records`: the Project
+    /// Creator's when its first record says so.
+    pub(crate) fn reopened(records: Vec<TranscriptRecord>) -> Self {
         Self {
-            creator,
+            creator: records.first() == Some(&TranscriptRecord::Opened { creator: true }),
             records,
             ..Self::default()
         }
@@ -191,6 +199,16 @@ impl Service {
         self.record(id, conversation, TranscriptRecord::ModelItems { items });
     }
 
+    /// A new conversation `id`, starting with its [`TranscriptRecord::Opened`].
+    pub(crate) fn fresh(&self, id: &ConversationId, creator: bool) -> Conversation {
+        let mut conversation = Conversation {
+            creator,
+            ..Conversation::default()
+        };
+        self.record(id, &mut conversation, TranscriptRecord::Opened { creator });
+        conversation
+    }
+
     /// Show the conversation `id` to the UI, with its history.
     pub(crate) fn opened(&self, state: &State, id: &ConversationId) {
         let conversation = &state.conversations[id];
@@ -202,8 +220,10 @@ impl Service {
     }
 
     /// OpenConversation: the open conversation, else the latest saved one,
-    /// else a new one.
-    pub(crate) fn open_conversation(&self) {
+    /// else a new one. The first time, it also picks up the tasks left
+    /// running when PolyWright last closed. Returns its id.
+    pub(crate) fn open_conversation(self: &Arc<Self>) -> ConversationId {
+        self.resume_tasks();
         let mut state = self.state();
         let id = match state.current.clone() {
             Some(id) => id,
@@ -215,28 +235,43 @@ impl Service {
             }
         };
         self.opened(&state, &id);
+        id
     }
 
     fn latest_conversation(&self) -> (ConversationId, Conversation) {
         if let Some(id) = self.store.latest_conversation().ok().flatten() {
             match self.store.load_transcript(&id) {
-                Ok(records) => return (id, Conversation::new(false, records)),
+                Ok(records) => return (id, Conversation::reopened(records)),
                 Err(error) => self.warn(format!(
                     "Could not read the last conversation ({error}); starting a new one."
                 )),
             }
         }
-        (ConversationId::generate(), Conversation::default())
+        let id = ConversationId::generate();
+        let conversation = self.fresh(&id, false);
+        (id, conversation)
     }
 
-    /// NewConversation and StartCreator: a fresh conversation, now the open one.
-    pub(crate) fn new_conversation(&self, creator: bool) {
+    /// NewConversation, and StartCreator's interview: a fresh conversation,
+    /// now the open one. Returns its id.
+    pub(crate) fn new_conversation(&self, creator: bool) -> ConversationId {
         let mut state = self.state();
         let id = ConversationId::generate();
-        state
-            .conversations
-            .insert(id.clone(), Conversation::new(creator, Vec::new()));
+        let conversation = self.fresh(&id, creator);
+        state.conversations.insert(id.clone(), conversation);
         state.current = Some(id.clone());
         self.opened(&state, &id);
+        id
+    }
+
+    /// StartCreator: the interview for a folder without project state. Once
+    /// the project is set up it is refused, and the Project Agent's
+    /// conversation opens instead.
+    pub(crate) fn start_creator(self: &Arc<Self>) {
+        if self.store.exists() {
+            let id = self.open_conversation();
+            return self.refuse(Subject::Conversation(id), ALREADY_SET_UP.to_string());
+        }
+        self.new_conversation(true);
     }
 }

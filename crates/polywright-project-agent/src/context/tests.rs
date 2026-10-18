@@ -27,6 +27,7 @@ fn task(n: usize, status: TaskStatus, files: &[&str]) -> TaskRecord {
         constraints: Vec::new(),
         workdir: PathBuf::from("w"),
         branch: None,
+        base: None,
         created_at: Utc::now(),
         status,
         run_id: None,
@@ -269,4 +270,63 @@ fn a_specialist_gets_the_users_last_three_messages() {
     ];
     assert_eq!(latest_requests(&records), "two\n\nthree\n\nfour");
     assert_eq!(latest_requests(&[]), "");
+}
+
+fn result(id: &str, output: String) -> TurnItem {
+    TurnItem::ToolResult {
+        id: id.to_string(),
+        output,
+        is_error: false,
+    }
+}
+
+fn output_of(items: &[TurnItem], id: &str) -> String {
+    items
+        .iter()
+        .find_map(|item| match item {
+            TurnItem::ToolResult { id: at, output, .. } if at == id => Some(output.clone()),
+            _ => None,
+        })
+        .unwrap()
+}
+
+#[test]
+fn tool_results_older_than_six_rounds_are_trimmed_in_the_request() {
+    let long = "a".repeat(OLD_RESULT_BYTES + 10);
+    let mut history = vec![TurnItem::User {
+        text: "go".to_string(),
+    }];
+    // The oldest round has a long and a short result; then seven rounds of
+    // one long result each.
+    history.push(result("old-long", long.clone()));
+    history.push(result("old-short", "short".to_string()));
+    for round in 0..7 {
+        history.push(TurnItem::ToolCall {
+            id: format!("c{round}"),
+            name: "read_file".to_string(),
+            arguments: json!({}),
+        });
+        history.push(result(&format!("r{round}"), long.clone()));
+    }
+    let sent = trimmed(history.clone());
+    let cut = format!("{}\n{TRIMMED}", "a".repeat(OLD_RESULT_BYTES));
+    assert_eq!(output_of(&sent, "old-long"), cut);
+    assert_eq!(output_of(&sent, "old-short"), "short");
+    // r0 is the seventh round from the end; r1 to r6 are the last six.
+    assert_eq!(output_of(&sent, "r0"), cut);
+    for round in 1..7 {
+        assert_eq!(output_of(&sent, &format!("r{round}")), long);
+    }
+    assert_eq!(sent.len(), history.len());
+}
+
+#[test]
+fn trimming_cuts_at_a_character_boundary() {
+    // Two-byte characters: byte OLD_RESULT_BYTES falls inside one of them.
+    let text = format!("x{}", "é".repeat(OLD_RESULT_BYTES));
+    let cut = trim(&text);
+    let kept = cut.strip_suffix(&format!("\n{TRIMMED}")).unwrap();
+    assert_eq!(kept, format!("x{}", "é".repeat(OLD_RESULT_BYTES / 2 - 1)));
+    assert!(kept.len() <= OLD_RESULT_BYTES);
+    assert_eq!(trim(""), format!("\n{TRIMMED}"));
 }

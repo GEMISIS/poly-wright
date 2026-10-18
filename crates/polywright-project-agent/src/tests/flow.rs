@@ -209,7 +209,8 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
         Event::TaskNeedsInput {
             task: task.clone(),
             interaction: "i1".to_string(),
-            prompt: "Run the tests?\nshell: npm test".to_string(),
+            prompt: "Run the tests?\nshell: npm test\nApprove runs \"shell: npm test\" once"
+                .to_string(),
             door: Door::OneWay,
         }
     );
@@ -303,9 +304,11 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
         vec![
             format!("worktree {}", task.0),
             "commit polywright: Make it blue".to_string(),
-            format!("changed {branch}"),
+            format!("changed {BASE} {branch}"),
         ]
     );
+    assert_eq!(finished.base.as_deref(), Some(BASE));
+    assert!(result.notes.is_empty());
 
     // What the first request carried.
     let first = &requests[0];
@@ -346,6 +349,7 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
         .filter(|r| matches!(r, TranscriptRecord::Message { .. }))
         .count();
     assert_eq!(shown, 6, "{transcript:#?}");
+    assert_eq!(transcript[0], TranscriptRecord::Opened { creator: false });
 
     let rig = h.stop();
     assert_eq!(rig.backend.calls().last(), Some(&FakeBackendCall::Shutdown));

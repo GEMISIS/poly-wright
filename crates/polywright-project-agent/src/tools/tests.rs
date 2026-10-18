@@ -187,12 +187,8 @@ fn list_dir_shows_directories_first_without_skipped_ones() {
     };
     assert_eq!(
         list_dir(&root, &all, &LIMITS).unwrap(),
-        ".polywright/\ndocs/\nsrc/\nREADME.md\nZeta.txt"
+        "docs/\nsrc/\nREADME.md\nZeta.txt"
     );
-    let hidden = ListDirArgs {
-        path: ".polywright".to_string(),
-    };
-    assert_eq!(list_dir(&root, &hidden, &LIMITS).unwrap(), "project.toml");
     let docs = ListDirArgs {
         path: "docs".to_string(),
     };
@@ -203,8 +199,59 @@ fn list_dir_shows_directories_first_without_skipped_ones() {
     };
     assert_eq!(
         list_dir(&root, &all, &limits).unwrap(),
-        ".polywright/\ndocs/\n[3 more entries not shown]"
+        "docs/\nsrc/\n[2 more entries not shown]"
     );
+}
+
+#[test]
+fn git_and_polywright_state_are_never_read_or_walked() {
+    let (_temp, root) = project();
+    for path in [
+        ".polywright",
+        ".polywright/project.toml",
+        "./.polywright/worktrees",
+    ] {
+        let shown = path.trim_start_matches("./");
+        let refused =
+            format!("{shown} is inside .polywright/, which the Project Agent does not read");
+        let list = ListDirArgs {
+            path: path.to_string(),
+        };
+        assert_eq!(list_dir(&root, &list, &LIMITS).unwrap_err(), refused);
+        assert_eq!(read_file(&root, &read(path), &LIMITS).unwrap_err(), refused);
+    }
+    let inside = SearchFilesArgs {
+        query: "name".to_string(),
+        path: Some(".polywright".to_string()),
+        max_results: None,
+    };
+    assert_eq!(
+        search_files(&root, &inside, &LIMITS).unwrap_err(),
+        ".polywright is inside .polywright/, which the Project Agent does not read"
+    );
+    // In any letter case, and at any depth.
+    let temp = TempProject::new()
+        .with_file(".GIT/config", "[core]\n")
+        .with_file("vendor/lib/.git", "gitdir: ../../.GIT/modules/lib\n")
+        .with_file("vendor/lib/a.js", "gitdir\n");
+    let root = dunce::canonicalize(temp.path()).unwrap();
+    assert_eq!(
+        read_file(&root, &read(".GIT/config"), &LIMITS).unwrap_err(),
+        ".GIT/config is inside .git/, which the Project Agent does not read"
+    );
+    assert_eq!(
+        read_file(&root, &read("vendor/lib/.git"), &LIMITS).unwrap_err(),
+        "vendor/lib/.git is inside .git/, which the Project Agent does not read"
+    );
+    let all = ListDirArgs {
+        path: String::new(),
+    };
+    assert_eq!(list_dir(&root, &all, &LIMITS).unwrap(), "vendor/");
+    assert_eq!(
+        search_files(&root, &search("gitdir"), &LIMITS).unwrap(),
+        "vendor/lib/a.js:1: gitdir"
+    );
+    assert_eq!(tree(&root, &LIMITS), "vendor/\n  lib/");
 }
 
 #[test]
@@ -317,7 +364,7 @@ fn the_tree_is_two_levels_deep_and_capped() {
     let (_temp, root) = project();
     assert_eq!(
         tree(&root, &LIMITS),
-        ".polywright/\n  project.toml\ndocs/\n  build\nsrc/\n  lib/\n  main.js\nREADME.md\nZeta.txt"
+        "docs/\n  build\nsrc/\n  lib/\n  main.js\nREADME.md\nZeta.txt"
     );
     let limits = Limits {
         tree_entries: 3,
@@ -325,7 +372,7 @@ fn the_tree_is_two_levels_deep_and_capped() {
     };
     assert_eq!(
         tree(&root, &limits),
-        ".polywright/\n  project.toml\ndocs/\n[more entries not shown]"
+        "docs/\n  build\nsrc/\n[more entries not shown]"
     );
     let empty = TempProject::new();
     assert_eq!(tree(empty.path(), &LIMITS), "(the folder is empty)");

@@ -16,10 +16,11 @@ use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact, 
 use polywright_core::manifest::{MANIFEST_SCHEMA, ProjectManifest};
 use polywright_core::store::TranscriptRecord;
 use polywright_core::task::TaskStatus;
-use polywright_core::{ConversationId, MARKER_DIR, QuestionId};
+use polywright_core::worker::Event;
+use polywright_core::{ActivityKind, ActivityOutcome, ConversationId, MARKER_DIR, QuestionId};
 
 use crate::context;
-use crate::conversation::{Conversation, Purpose, new_message};
+use crate::conversation::{Purpose, new_message};
 use crate::service::{Service, State};
 use crate::turn::conversation;
 
@@ -38,14 +39,42 @@ impl Service {
         None
     }
 
-    /// The user accepted the proposal: set the project up and scaffold it.
+    /// The user accepted the proposal: set the project up and scaffold it, on
+    /// its own task, shown as the activity "Setting up <name>".
     pub(crate) fn create_project(
+        self: &Arc<Self>,
+        id: &ConversationId,
+        call: &str,
+        question: Question,
+        args: ProposeProjectArgs,
+    ) {
+        let label = format!("Setting up {}", args.name);
+        let activity = self.announce(label, ActivityKind::Background, false);
+        let (id, call) = (id.clone(), call.to_string());
+        self.spawn(Box::new(move |service| {
+            let outcome = match service.set_up_project(&id, &call, &question, args) {
+                Ok(()) => ActivityOutcome::Succeeded,
+                Err(problem) => {
+                    service.complete(&id, &call, problem.clone(), true);
+                    ActivityOutcome::Failed { message: problem }
+                }
+            };
+            service.emit(Event::ActivityFinished {
+                id: activity,
+                outcome,
+            });
+        }));
+    }
+
+    /// Create `.polywright/` and git if needed, record the decision, and
+    /// start the scaffolder; or say what went wrong.
+    fn set_up_project(
         self: &Arc<Self>,
         id: &ConversationId,
         call: &str,
         question: &Question,
         args: ProposeProjectArgs,
-    ) {
+    ) -> Result<(), String> {
         let manifest = ProjectManifest {
             schema: MANIFEST_SCHEMA,
             name: args.name.clone(),
@@ -57,36 +86,23 @@ impl Service {
                 categories: BTreeMap::new(),
             },
         };
-        let created = self
-            .init_state(&manifest)
-            .and_then(|()| self.store.save_manifest(&manifest));
-        if let Err(error) = created {
-            return self.complete(
-                id,
-                call,
-                format!("Could not create {MARKER_DIR}/: {error}"),
-                true,
-            );
-        }
-        if !self.vcs.is_repo()
-            && let Err(error) = self.vcs.init()
-        {
-            return self.complete(
-                id,
-                call,
+        self.init_state(&manifest)
+            .and_then(|()| self.store.save_manifest(&manifest))
+            .map_err(|error| format!("Could not create {MARKER_DIR}/: {error}"))?;
+        if !self.vcs.is_repo() {
+            self.vcs.init().map_err(|error| {
                 format!(
                     "Created {MARKER_DIR}/, but could not make the folder a git repository: \
                      {error}"
-                ),
-                true,
-            );
+                )
+            })?;
         }
         self.refresh_setup();
         let stack = args.stack.join(", ");
         let choice = format!("{}: {} ({stack})", args.name, args.kind);
         self.decided(id, question, &choice, DecisionStatus::Accepted);
-        let started = match self.dispatch_problem(SCAFFOLDER) {
-            Some(problem) => Err(problem),
+        let problem = match self.dispatch_problem(SCAFFOLDER) {
+            Some(problem) => problem,
             None => {
                 let scaffold = DispatchArgs {
                     specialist: SCAFFOLDER.to_string(),
@@ -95,20 +111,16 @@ impl Service {
                     constraints: Vec::new(),
                     acceptance: Vec::new(),
                 };
-                self.start_task(id, call, scaffold, Some(args.name))
+                match self.begin_task(id, call, scaffold, Some(args.name)) {
+                    Ok(()) => return Ok(()),
+                    Err(problem) => problem,
+                }
             }
         };
-        if let Err(problem) = started {
-            self.complete(
-                id,
-                call,
-                format!(
-                    "The project is set up ({MARKER_DIR}/ and git), but the scaffolder could not \
-                     start: {problem}"
-                ),
-                true,
-            );
-        }
+        Err(format!(
+            "The project is set up ({MARKER_DIR}/ and git), but the scaffolder could not start: \
+             {problem}"
+        ))
     }
 
     /// The scaffolder finished: end the interview, carry over anything the
@@ -125,7 +137,7 @@ impl Service {
         interview.resume = false;
         let carried = std::mem::take(&mut interview.queue);
         let id = ConversationId::generate();
-        let mut fresh = Conversation::default();
+        let mut fresh = self.fresh(&id, false);
         let status = context::status_label(status);
         let text = format!(
             "{name} is set up; the scaffolder {status}. Tell the Project Agent what to work on \

@@ -8,8 +8,9 @@ use polywright_backend::{
 };
 use polywright_core::conversation::MessageContent;
 use polywright_core::setup::BackendStatus;
-use polywright_core::task::TaskStatus;
-use polywright_core::{ActivityOutcome, Command, Event, TaskId};
+use polywright_core::task::{TaskResult, TaskStatus};
+use polywright_core::worker::NoticeLevel;
+use polywright_core::{ActivityOutcome, Command, Event, Subject, TaskId};
 use polywright_testkit::wait_until;
 
 use super::support::*;
@@ -96,15 +97,66 @@ fn a_task_the_backend_loses_track_of_fails() {
 }
 
 #[test]
-fn git_problems_after_a_task_are_noted_in_its_report() {
+fn git_problems_after_a_task_are_noted_in_its_result_and_report() {
     let rig = dispatching(Vec::new());
     rig.vcs.fail.set("commit");
     rig.vcs.fail.set("changed");
     let (mut h, task) = started(rig);
     finish(&h, &task, TaskStatus::Succeeded);
+    let commit =
+        "PolyWright could not commit the task's changes: git commit failed: a test failure";
+    let changed = "PolyWright could not list the changed files: git changed failed: a test failure";
+    assert_eq!(
+        h.next("the warning", &|e| matches!(e, Event::Notice { .. })),
+        Event::Notice {
+            level: NoticeLevel::Warning,
+            text: format!(
+                "\"Make it blue\" finished, but {commit}; {changed}. Its changes cannot be \
+                 applied."
+            ),
+        }
+    );
+    let record = match h.next(
+        "the finished record",
+        &|e| matches!(e, Event::TaskUpdated(r) if r.status.is_terminal()),
+    ) {
+        Event::TaskUpdated(record) => record,
+        other => unreachable!("{other:?}"),
+    };
+    assert_eq!(
+        record.result.unwrap().notes,
+        vec![commit.to_string(), changed.to_string()]
+    );
     let (text, is_error) = report(&mut h);
     assert!(!is_error);
-    assert!(text.contains("Changed files: none\nNote: PolyWright could not commit the task's changes: git commit failed: a test failure\nNote: PolyWright could not list the changed files: git changed failed: a test failure\n"), "{text}");
+    assert!(
+        text.contains(&format!(
+            "Changed files: none\nNote: {commit}\nNote: {changed}\n"
+        )),
+        "{text}"
+    );
+    h.stop();
+}
+
+#[test]
+fn notes_from_the_backend_are_kept() {
+    let (mut h, task) = started(dispatching(Vec::new()));
+    h.rig.backend.emit(
+        &task,
+        TaskEvent::Finished {
+            task: task.clone(),
+            status: TaskStatus::Succeeded,
+            result: Some(TaskResult {
+                summary: "Done.".to_string(),
+                notes: vec!["from the backend".to_string()],
+                ..TaskResult::default()
+            }),
+        },
+    );
+    let (text, _) = report(&mut h);
+    assert!(text.contains("Note: from the backend\n"), "{text}");
+    // Only PolyWright's own problems are warned about.
+    assert_eq!(h.count(&|e| matches!(e, Event::Notice { .. })), 0);
     h.stop();
 }
 
@@ -138,7 +190,11 @@ fn progress_requests_and_answers_are_shown_and_passed_on() {
     );
     h.next(
         "the request",
-        &|e| matches!(e, Event::TaskNeedsInput { prompt, .. } if prompt == "Which file?"),
+        &|e| matches!(e, Event::TaskNeedsInput { prompt, .. } if prompt == "Which file?\nOptions: a.js, b.js\nApprove chooses \"a.js\""),
+    );
+    h.next(
+        "the waiting record",
+        &|e| matches!(e, Event::TaskUpdated(r) if r.status == TaskStatus::NeedsAttention { reason: "Which file?".to_string() }),
     );
     h.send(Command::AnswerTask {
         task: task.clone(),
@@ -185,6 +241,10 @@ fn progress_requests_and_answers_are_shown_and_passed_on() {
     });
     assert_eq!(
         h.notice(),
+        "Could not pass your answer to the task: not found: interaction"
+    );
+    assert_eq!(
+        h.refused(&Subject::Task(task.clone())),
         "Could not pass your answer to the task: not found: interaction"
     );
     finish(

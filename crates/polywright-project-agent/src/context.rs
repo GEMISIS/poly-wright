@@ -1,6 +1,7 @@
 //! What the Project Agent sees on each turn: its instructions, context blocks
 //! (stable ones first, so providers can cache the prefix), and the
-//! conversation's history, rebuilt verbatim from the transcript.
+//! conversation's history, rebuilt verbatim from the transcript, with older
+//! tool results trimmed in the request only.
 
 use polywright_backend::{
     AgentDefinition, CancelToken, ContextBlock, SpecialistDefinition, TurnItem, TurnRequest,
@@ -23,6 +24,12 @@ pub(crate) const RECENT_TASKS: usize = 10;
 pub(crate) const RECENT_DECISIONS: usize = 30;
 /// How many of the user's latest messages a specialist is given.
 pub(crate) const REQUEST_MESSAGES: usize = 3;
+/// How many of the latest tool rounds a request carries in full.
+pub(crate) const FULL_ROUNDS: usize = 6;
+/// The most bytes an older tool result keeps in a request.
+pub(crate) const OLD_RESULT_BYTES: usize = 4 * 1024;
+/// What marks a tool result cut short in a request.
+pub(crate) const TRIMMED: &str = "(trimmed)";
 
 /// The request for one model call of `agent`, over a conversation's records.
 pub(crate) fn request(
@@ -52,7 +59,7 @@ pub(crate) fn request(
             ),
             block("decisions", decisions_block(&ledger)),
         ],
-        history: history(records),
+        history: trimmed(history(records)),
         tools: agent.tools.clone(),
         model: settings.model,
         effort: Some(settings.effort),
@@ -183,6 +190,42 @@ pub(crate) fn history(records: &[TranscriptRecord]) -> Vec<TurnItem> {
         })
         .filter_map(|item| serde_json::from_value(item.clone()).ok())
         .collect()
+}
+
+/// `history` for a request: each tool result older than the last
+/// [`FULL_ROUNDS`] rounds is cut to [`OLD_RESULT_BYTES`], so long sessions of
+/// file reads keep fitting the model's window. The transcript itself keeps
+/// every result verbatim. A round is a run of consecutive tool results.
+pub(crate) fn trimmed(mut history: Vec<TurnItem>) -> Vec<TurnItem> {
+    let mut rounds = 0;
+    let mut in_round = false;
+    for item in history.iter_mut().rev() {
+        let TurnItem::ToolResult { output, .. } = item else {
+            in_round = false;
+            continue;
+        };
+        if !in_round {
+            rounds += 1;
+            in_round = true;
+        }
+        if rounds > FULL_ROUNDS && output.len() > OLD_RESULT_BYTES {
+            *output = trim(output);
+        }
+    }
+    history
+}
+
+/// `output` cut to at most [`OLD_RESULT_BYTES`] at a character boundary,
+/// marked [`TRIMMED`].
+fn trim(output: &str) -> String {
+    let end = output
+        .char_indices()
+        .map(|(index, _)| index)
+        .take_while(|index| *index <= OLD_RESULT_BYTES)
+        .last()
+        .unwrap_or_default();
+    let kept = output.get(..end).unwrap_or_default();
+    format!("{kept}\n{TRIMMED}")
 }
 
 /// The ids of tool calls in `history` that have no result yet, in order.

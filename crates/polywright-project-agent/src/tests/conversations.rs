@@ -10,13 +10,13 @@ use polywright_core::decision::{
 };
 use polywright_core::store::{StateStore, TranscriptRecord};
 use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
-use polywright_core::{Command, ConversationId, DecisionId, Event, QuestionId};
+use polywright_core::{Command, ConversationId, DecisionId, Event, QuestionId, Subject};
 use serde_json::json;
 
 use super::support::*;
-use crate::conversation::new_message;
+use crate::conversation::{ALREADY_SET_UP, new_message};
 use crate::service::fold;
-use crate::turn::INTERRUPTED;
+use crate::turn::{INTERRUPTED, NO_SUCH_OPTION, NOT_OPEN};
 
 fn opened(
     h: &mut Harness,
@@ -180,33 +180,112 @@ fn commands_for_conversations_and_questions_that_are_not_there_are_refused() {
     let mut h = Rig::new(vec![calls(vec![call("q", ASK_USER, ask_args("Which?"))])]).start();
     let gone = ConversationId("conv_gone".to_string());
     h.say(&gone, "hello?");
-    assert_eq!(h.notice(), "That conversation is not open.");
+    assert_eq!(h.notice(), NOT_OPEN);
+    assert_eq!(h.refused(&Subject::Conversation(gone.clone())), NOT_OPEN);
+    let asked = QuestionId("q".to_string());
     h.send(Command::AnswerQuestion {
-        conversation: gone,
-        question: QuestionId("q".to_string()),
+        conversation: gone.clone(),
+        question: asked.clone(),
         answer: Answer::Option(0),
     });
-    assert_eq!(h.notice(), "That conversation is not open.");
+    assert_eq!(h.notice(), NOT_OPEN);
+    assert_eq!(h.refused(&Subject::Question(asked)), NOT_OPEN);
     let conversation = h.open();
+    let nope = QuestionId("q_nope".to_string());
     h.send(Command::AnswerQuestion {
         conversation: conversation.clone(),
-        question: QuestionId("q_nope".to_string()),
+        question: nope.clone(),
         answer: Answer::Option(0),
     });
     assert_eq!(
         h.notice(),
         "That question is not part of this conversation."
     );
+    assert_eq!(
+        h.refused(&Subject::Question(nope)),
+        "That question is not part of this conversation."
+    );
     h.say(&conversation, "Ask me");
     let question = h.question();
     h.send(Command::AnswerQuestion {
         conversation: conversation.clone(),
-        question: question.id,
+        question: question.id.clone(),
         answer: Answer::Option(5),
     });
+    assert_eq!(h.notice(), NO_SUCH_OPTION);
+    assert_eq!(h.refused(&Subject::Question(question.id)), NO_SUCH_OPTION);
+    // An assumption changed in a conversation that is not open is refused
+    // before anything is superseded.
+    let decision = DecisionId("dec_1".to_string());
+    h.send(Command::ChangeAssumption {
+        conversation: gone,
+        decision: decision.clone(),
+        correction: "x".to_string(),
+    });
+    assert_eq!(h.notice(), NOT_OPEN);
+    assert_eq!(h.refused(&Subject::Decision(decision)), NOT_OPEN);
+    assert_eq!(h.count(&|e| matches!(e, Event::DecisionRecorded(_))), 0);
+    h.stop();
+}
+
+#[test]
+fn every_conversation_starts_by_saying_whether_it_is_the_creators() {
+    let mut h = Rig::new(Vec::new()).start();
+    let first = h.open();
+    h.send(Command::NewConversation);
+    let (second, _, _) = opened(&mut h);
+    for id in [&first, &second] {
+        assert_eq!(
+            h.rig.store.transcript(id),
+            vec![TranscriptRecord::Opened { creator: false }]
+        );
+    }
+    h.stop();
+}
+
+#[test]
+fn reopening_the_creators_interview_restores_it() {
+    let rig = Rig::new(vec![reply("Tell me more.")]);
+    let id = ConversationId("conv_interview".to_string());
+    for record in [
+        TranscriptRecord::Opened { creator: true },
+        TranscriptRecord::Message {
+            message: new_message(
+                Role::User,
+                MessageContent::Text {
+                    text: "A todo app".to_string(),
+                },
+            ),
+        },
+    ] {
+        rig.store.inner.append_transcript(&id, &record).unwrap();
+    }
+    let mut h = rig.start();
+    h.send(Command::OpenConversation);
+    let (conversation, messages, creator) = opened(&mut h);
     assert_eq!(
-        h.notice(),
-        "That option does not exist; pick one of the options shown, or answer in your own words."
+        (conversation.clone(), messages.len(), creator),
+        (id, 1, true)
+    );
+    h.say(&conversation, "With tags");
+    h.turn_finished();
+    assert!(
+        h.requests(1)[0]
+            .instructions
+            .starts_with("You are the Project Creator.")
+    );
+    h.stop();
+}
+
+#[test]
+fn the_creator_is_refused_once_the_project_is_set_up() {
+    let mut h = Rig::new(Vec::new()).start();
+    h.send(Command::StartCreator);
+    let (conversation, _, creator) = opened(&mut h);
+    assert!(!creator);
+    assert_eq!(
+        h.refused(&Subject::Conversation(conversation)),
+        ALREADY_SET_UP
     );
     h.stop();
 }
@@ -254,12 +333,17 @@ fn changing_an_assumption_supersedes_it_and_tells_the_agent() {
         }
         other => unreachable!("{other:?}"),
     }
+    let nope = DecisionId("dec_nope".to_string());
     h.send(Command::ChangeAssumption {
         conversation,
-        decision: DecisionId("dec_nope".to_string()),
+        decision: nope.clone(),
         correction: "x".to_string(),
     });
     assert_eq!(h.notice(), "That assumption is not in the decision ledger.");
+    assert_eq!(
+        h.refused(&Subject::Decision(nope)),
+        "That assumption is not in the decision ledger."
+    );
     h.rig.store.fail.set("load_decisions");
     h.send(Command::LoadDecisions);
     assert!(
@@ -312,6 +396,10 @@ fn view_actions_reach_the_open_conversation() {
         context: json!({}),
     });
     assert_eq!(h.notice(), "Open a conversation before using a view.");
+    assert_eq!(
+        h.refused(&Subject::View("todos".to_string())),
+        "Open a conversation before using a view."
+    );
     h.open();
     h.send(Command::ViewAction {
         view: "todos".to_string(),
@@ -361,16 +449,22 @@ fn views_are_accepted_and_removed() {
     );
     h.send(Command::RemoveView("b".to_string()));
     assert_eq!(workspace(&mut h).views, vec![view("a", true)]);
+    let zzz = Subject::View("zzz".to_string());
     h.send(Command::AcceptView("zzz".to_string()));
     assert_eq!(h.notice(), "There is no view called \"zzz\".");
+    assert_eq!(h.refused(&zzz), "There is no view called \"zzz\".");
     h.send(Command::RemoveView("zzz".to_string()));
     assert_eq!(h.notice(), "There is no view called \"zzz\".");
+    assert_eq!(h.refused(&zzz), "There is no view called \"zzz\".");
+    let a = Subject::View("a".to_string());
     h.rig.store.fail.set("save_workspace");
     h.send(Command::RemoveView("a".to_string()));
     assert!(h.notice().starts_with("Could not save the workspace: "));
+    assert!(h.refused(&a).starts_with("Could not save the workspace: "));
     h.rig.store.fail.set("load_workspace");
     h.send(Command::AcceptView("a".to_string()));
     assert!(h.notice().starts_with("Could not read the workspace: "));
+    assert!(h.refused(&a).starts_with("Could not read the workspace: "));
     h.send(Command::LoadWorkspace);
     assert!(h.notice().starts_with("Could not read the workspace: "));
     assert_eq!(

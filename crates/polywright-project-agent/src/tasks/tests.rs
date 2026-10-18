@@ -127,6 +127,7 @@ fn reports_say_what_happened() {
         constraints: Vec::new(),
         workdir: PathBuf::from("w"),
         branch: None,
+        base: None,
         created_at: Utc::now(),
         status: TaskStatus::Failed {
             message: "tests fail".to_string(),
@@ -135,9 +136,12 @@ fn reports_say_what_happened() {
         result: None,
         disposition: TaskDisposition::Pending,
     };
-    let empty = TaskResult::default();
+    let empty = TaskResult {
+        notes: vec!["git was busy".to_string()],
+        ..TaskResult::default()
+    };
     assert_eq!(
-        task_report(&record, &empty, &["git was busy".to_string()]),
+        task_report(&record, &empty),
         "The coder task \"Fix it\" failed: tests fail.\nSummary: (the specialist gave no \
          summary)\nChanged files: none\nNote: git was busy\nThe changes are on the task's \
          branch; the user reviews them in Changes."
@@ -151,9 +155,72 @@ fn reports_say_what_happened() {
         ..TaskResult::default()
     };
     assert!(
-        task_report(&record, &full, &[])
-            .contains("Summary: Fixed\nChanged files:\n- deleted gone.js\n")
+        task_report(&record, &full).contains("Summary: Fixed\nChanged files:\n- deleted gone.js\n")
     );
+}
+
+#[test]
+fn only_notes_keep_a_task_from_being_applied() {
+    let mut record = TaskRecord {
+        id: TaskId("task_1".to_string()),
+        conversation: None,
+        specialist: "coder".to_string(),
+        title: "Fix it".to_string(),
+        instructions: String::new(),
+        constraints: Vec::new(),
+        workdir: PathBuf::from("w"),
+        branch: None,
+        base: None,
+        created_at: Utc::now(),
+        status: TaskStatus::Succeeded,
+        run_id: None,
+        result: None,
+        disposition: TaskDisposition::Pending,
+    };
+    assert_eq!(uncommitted(&record), None);
+    record.result = Some(TaskResult::default());
+    assert_eq!(uncommitted(&record), None);
+    record.result = Some(TaskResult {
+        notes: vec!["one".to_string(), "two".to_string()],
+        ..TaskResult::default()
+    });
+    assert_eq!(uncommitted(&record).as_deref(), Some("one; two"));
+}
+
+/// The lines of `help` that come after the question: the shape the UI reads.
+fn help_lines(help: &str) -> Vec<&str> {
+    help.strip_prefix('\n').unwrap().lines().collect()
+}
+
+#[test]
+fn a_specialists_question_says_what_approve_does() {
+    let choice = interaction(InteractionKind::Choice, &["a.js", "b.js", "c.js"]);
+    assert_eq!(
+        help_lines(&answer_help(&choice)),
+        ["Options: a.js, b.js, c.js", "Approve chooses \"a.js\""]
+    );
+    assert_eq!(
+        help_lines(&answer_help(&interaction(InteractionKind::FreeText, &[]))),
+        ["Approve sends your note as the answer, or \"Yes\" without one"]
+    );
+    assert_eq!(
+        help_lines(&answer_help(&interaction(InteractionKind::Confirm, &[]))),
+        ["Approve answers \"yes\""]
+    );
+    let mut tool = interaction(InteractionKind::ToolApproval, &[]);
+    tool.tool = Some("shell: npm test".to_string());
+    assert_eq!(
+        help_lines(&answer_help(&tool)),
+        ["Approve runs \"shell: npm test\" once"]
+    );
+    // Nothing to say: the plain prompt and an Approve button.
+    for plain in [
+        interaction(InteractionKind::Choice, &[]),
+        interaction(InteractionKind::ToolApproval, &[]),
+    ] {
+        assert_eq!(answer_help(&plain), "");
+    }
+    assert_eq!(task_label("coder", "Fix it"), "coder: Fix it");
 }
 
 #[test]
@@ -177,8 +244,15 @@ fn guide_me_asks_before_running_a_specialist() {
             question.door,
             question.category,
             question.impact,
-            question.recommended
+            question.recommended,
+            question.allow_free_text
         ),
-        (Door::TwoWay, DecisionCategory::Code, Impact::High, Some(0))
+        (
+            Door::TwoWay,
+            DecisionCategory::Code,
+            Impact::High,
+            Some(0),
+            false
+        )
     );
 }

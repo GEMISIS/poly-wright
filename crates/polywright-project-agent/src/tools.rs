@@ -3,10 +3,12 @@
 //!
 //! Every path an agent names is relative to the project root. Absolute paths
 //! and `..` are refused outright, and what remains is canonicalized and must
-//! still be inside the root, so a symlink cannot lead out of it. Walks
-//! (search, the context tree, directory listings) skip build output,
-//! dependencies and PolyWright's task worktrees, and never follow symlinks.
-//! The callers run these on blocking threads, never on the async reactor.
+//! still be inside the root, so a symlink cannot lead out of it. Nothing
+//! inside git's own directory or PolyWright's state (transcripts, task
+//! records, worktrees) is read, whatever the letter case. Walks (search, the
+//! context tree, directory listings) skip those, build output and
+//! dependencies, and never follow symlinks. The callers run these on
+//! blocking threads, never on the async reactor.
 
 use std::fs::DirEntry;
 use std::path::{Component, Path, PathBuf};
@@ -15,12 +17,13 @@ use polywright_backend::tools::{ListDirArgs, ReadFileArgs, SearchFilesArgs};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-/// Directory names no walk descends into, at any depth.
-pub(crate) const SKIPPED_DIRS: [&str; 6] =
-    [".git", "node_modules", "target", ".venv", "dist", "build"];
+/// Names, in lower case, that the tools never read or walk into, at any
+/// depth: git's internals and PolyWright's own state.
+pub(crate) const PRIVATE: [&str; 2] = [".git", ".polywright"];
 
-/// Where task worktrees live, relative to the root; walks skip it too.
-pub(crate) const WORKTREES: &str = ".polywright/worktrees";
+/// Directory names no walk descends into, at any depth: build output and
+/// dependencies.
+pub(crate) const SKIPPED_DIRS: [&str; 5] = ["node_modules", "target", ".venv", "dist", "build"];
 
 /// The tools' size limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,7 +114,19 @@ pub(crate) fn confine(root: &Path, relative: &str) -> Result<(PathBuf, String), 
             "{shown} leads outside the project, which is not allowed"
         ));
     }
+    let inside = canonical.strip_prefix(root).unwrap_or(canonical.as_path());
+    if let Some(name) = inside.components().find_map(private) {
+        return Err(format!(
+            "{shown} is inside {name}/, which the Project Agent does not read"
+        ));
+    }
     Ok((canonical, shown))
+}
+
+/// The private name `component` is, in lower case, if it is one.
+fn private(component: Component<'_>) -> Option<String> {
+    let name = component.as_os_str().to_string_lossy().to_lowercase();
+    PRIVATE.contains(&name.as_str()).then_some(name)
 }
 
 /// A relative path with `/` separators, `.` for the root.
@@ -176,7 +191,8 @@ fn item(entry: &DirEntry, rel: &str) -> Item {
 }
 
 fn skipped(item: &Item) -> bool {
-    item.dir && (SKIPPED_DIRS.contains(&item.name.as_str()) || item.rel == WORKTREES)
+    let private = PRIVATE.contains(&item.name.to_lowercase().as_str());
+    private || (item.dir && SKIPPED_DIRS.contains(&item.name.as_str()))
 }
 
 /// Cut `text` to at most `max` characters, marking the cut.

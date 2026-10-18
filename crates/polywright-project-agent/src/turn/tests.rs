@@ -23,16 +23,46 @@ fn question() -> Question {
 
 #[test]
 fn answers_read_as_the_users_choice() {
-    let question = question();
+    let mut question = question();
     assert_eq!(
-        choice_text(&question, &Answer::Option(0)).as_deref(),
-        Some("This one")
+        choice_text(&question, &Answer::Option(0)),
+        Ok("This one".to_string())
     );
-    assert_eq!(choice_text(&question, &Answer::Option(1)), None);
     assert_eq!(
-        choice_text(&question, &Answer::Text("my own".to_string())).as_deref(),
-        Some("my own")
+        choice_text(&question, &Answer::Option(1)),
+        Err(NO_SUCH_OPTION)
     );
+    assert_eq!(
+        choice_text(&question, &Answer::Text("my own".to_string())),
+        Ok("my own".to_string())
+    );
+    question.allow_free_text = false;
+    assert_eq!(
+        choice_text(&question, &Answer::Text("my own".to_string())),
+        Err(OPTIONS_ONLY)
+    );
+    assert_eq!(
+        choice_text(&question, &Answer::Option(0)),
+        Ok("This one".to_string())
+    );
+}
+
+#[test]
+fn a_conversation_too_long_for_the_model_suggests_a_new_one() {
+    for error in [
+        ReasonerError::Protocol(
+            "HTTP 400: This model's maximum context length is 1000000 tokens".to_string(),
+        ),
+        ReasonerError::Protocol("the model reported an error: context_length_exceeded".to_string()),
+        ReasonerError::Transport("Prompt is too long".to_string()),
+    ] {
+        let text = explain(&error);
+        assert!(
+            text.starts_with("This conversation has grown too long for the model ("),
+            "{text}"
+        );
+        assert!(text.contains("Start a new conversation"), "{text}");
+    }
 }
 
 #[test]

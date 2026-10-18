@@ -2,11 +2,14 @@
 //! following its events, and settling its changes.
 //!
 //! Each task has a watcher on its own blocking task. The backend's sink only
-//! queues events for it, so they are handled in order, and when the task
-//! finishes its result goes back to the tool call that dispatched it, which
-//! resumes the conversation's loop.
+//! queues events for it, so they are handled in order. When the task
+//! finishes, its work is committed on its branch and its result goes back to
+//! the tool call that dispatched it, which resumes the conversation's loop.
+//! A task picked up again after a restart ([`crate::restart`]) has no such
+//! call: its result is recorded and shown.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
@@ -20,8 +23,9 @@ use polywright_core::conversation::{MessageContent, Question, QuestionOption, Ro
 use polywright_core::decision::{
     DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
+use polywright_core::store::StoreError;
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult, TaskStatus};
-use polywright_core::worker::Event;
+use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{
     ActivityId, ActivityKind, ActivityOutcome, ConversationId, DecisionId, QuestionId, TaskId,
 };
@@ -31,7 +35,7 @@ use crate::context;
 use crate::conversation::{Outstanding, Purpose};
 use crate::policy;
 use crate::service::{Service, Target};
-use crate::turn::conversation;
+use crate::turn::{STOPPED, conversation};
 
 /// What the Project Agent is told when the folder is not a git repository.
 pub(crate) const NOT_A_REPO: &str = "This folder is not a git repository yet, and specialists \
@@ -45,6 +49,13 @@ pub(crate) const NOT_RUNNING: &str = "That task is not running any more.";
 pub(crate) const LOST_CONTACT: &str = "The backend stopped reporting on this task before it \
     finished; check Leviath for its run.";
 
+/// What LoadDiff answers for a task whose changes were thrown away.
+pub(crate) const DISCARDED: &str = "This task's changes were discarded.";
+
+/// What settling a task that is not finished, or already settled, is told.
+pub(crate) const NOT_PENDING: &str =
+    "Only a finished task whose changes are still pending can be applied or discarded.";
+
 /// A task that is still running.
 #[derive(Debug, Clone)]
 pub(crate) struct LiveTask {
@@ -52,17 +63,44 @@ pub(crate) struct LiveTask {
     pub(crate) record: TaskRecord,
     /// Its activity.
     pub(crate) activity: ActivityId,
+    /// The tool call waiting for its result, when this session dispatched it.
+    pub(crate) caller: Option<Caller>,
+    /// What it asked the user, by the backend's id.
+    pub(crate) interactions: BTreeMap<String, Interaction>,
+}
+
+/// The tool call a task's result goes back to.
+#[derive(Debug, Clone)]
+pub(crate) struct Caller {
     /// The conversation that dispatched it.
     pub(crate) conversation: ConversationId,
     /// The tool call waiting for its result.
     pub(crate) call: String,
-    /// Its git branch.
-    pub(crate) branch: String,
-    /// What it asked the user, by the backend's id.
-    pub(crate) interactions: BTreeMap<String, Interaction>,
     /// For the Project Creator's scaffolder: the new project's name. The
     /// creator interview ends when it finishes.
     pub(crate) creator: Option<String>,
+}
+
+/// How a task's watcher begins.
+#[derive(Debug)]
+pub(crate) enum Begin {
+    /// Start a new run.
+    Start(Box<TaskRequest>),
+    /// Follow the run it was given before PolyWright last closed.
+    Follow(String),
+    /// It never got a run: PolyWright closed before the backend accepted it.
+    Orphaned,
+}
+
+/// What starting or following a task on the backend came to.
+enum Begun {
+    /// Its events follow.
+    Running,
+    /// It is over already.
+    Ended(TaskStatus),
+    /// Leviath could not be reached to follow its run, for this reason; it
+    /// is tried again later.
+    Unfollowed(String),
 }
 
 impl Service {
@@ -77,11 +115,25 @@ impl Service {
         if let Some(problem) = self.dispatch_problem(&args.specialist) {
             return Err(problem);
         }
+        // Checking can take a while (the probe may start Leviath): a stop
+        // that came meanwhile means nothing starts.
+        if self.stopped(id) {
+            return Err(STOPPED.to_string());
+        }
         if policy::ask_before_dispatch(&self.preferences()) {
             self.pose(id, call, dispatch_question(&args), Purpose::Dispatch(args));
             return Ok(None);
         }
-        self.start_task(id, call, args, None).map(|()| None)
+        self.begin_task(id, call, args, None).map(|()| None)
+    }
+
+    /// Whether the turn running in `id` was asked to stop.
+    fn stopped(&self, id: &ConversationId) -> bool {
+        self.state()
+            .conversations
+            .get(id)
+            .and_then(|conversation| conversation.running.as_ref())
+            .is_some_and(|turn| turn.cancel.is_cancelled())
     }
 
     /// Why `specialist` cannot run now, in words that say what to do.
@@ -104,16 +156,42 @@ impl Service {
         if !self.vcs.is_repo() {
             return Some(NOT_A_REPO.to_string());
         }
-        backend_problem(&self.runtime.block_on(self.backend.probe()))
+        backend_problem(&self.probe_backend())
     }
 
-    /// Start a task for `call` in a new worktree, and follow it.
-    pub(crate) fn start_task(
+    /// Show the task's activity at once, then set it up and start it. When
+    /// it cannot start, its activity fails with the reason, which is
+    /// returned.
+    pub(crate) fn begin_task(
         self: &Arc<Self>,
         id: &ConversationId,
         call: &str,
         args: DispatchArgs,
         creator: Option<String>,
+    ) -> Result<(), String> {
+        let label = task_label(&args.specialist, &args.title);
+        let activity = self.announce(label, ActivityKind::Agent, true);
+        let started = self.start_task(id, call, args, creator, activity);
+        if let Err(problem) = &started {
+            self.emit(Event::ActivityFinished {
+                id: activity,
+                outcome: ActivityOutcome::Failed {
+                    message: problem.clone(),
+                },
+            });
+        }
+        started
+    }
+
+    /// Start a task for `call` in a new worktree, as `activity`, and follow
+    /// it.
+    fn start_task(
+        self: &Arc<Self>,
+        id: &ConversationId,
+        call: &str,
+        args: DispatchArgs,
+        creator: Option<String>,
+        activity: ActivityId,
     ) -> Result<(), String> {
         let specialist = self
             .catalog
@@ -135,16 +213,16 @@ impl Service {
             constraints: args.constraints.clone(),
             workdir: workdir.clone(),
             branch: Some(branch.name.clone()),
-            base: Some(branch.base.clone()),
+            base: Some(branch.base),
             created_at: Utc::now(),
             status: TaskStatus::Queued,
             run_id: None,
             result: None,
             disposition: TaskDisposition::Pending,
         };
-        self.store
-            .save_task(&record)
-            .map_err(|error| format!("Could not save the task record: {error}"))?;
+        if let Err(error) = self.store.save_task(&record) {
+            return Err(self.abandon(&branch.name, &workdir, &error));
+        }
         let project = context::project_block(self.manifest().as_ref(), &self.project.name);
         let metadata = BTreeMap::from([
             ("polywright.project".to_string(), self.project.name.clone()),
@@ -152,7 +230,6 @@ impl Service {
             ("polywright.conversation".to_string(), id.0.clone()),
         ]);
         let mut state = self.state();
-        let activity = state.ids.allocate();
         state.targets.insert(activity, Target::Task(task.clone()));
         let conversation = conversation(&mut state, id);
         let requests = context::latest_requests(&conversation.records);
@@ -174,23 +251,17 @@ impl Service {
                 title: args.title.clone(),
             },
         );
-        let label = format!("{}: {}", args.specialist, args.title);
-        self.emit(Event::ActivityStarted {
-            id: activity,
-            label,
-            kind: ActivityKind::Agent,
-            cancellable: true,
-        });
         state.tasks.insert(
             task.clone(),
             LiveTask {
                 record,
                 activity,
-                conversation: id.clone(),
-                call: call.to_string(),
-                branch: branch.name,
+                caller: Some(Caller {
+                    conversation: id.clone(),
+                    call: call.to_string(),
+                    creator,
+                }),
                 interactions: BTreeMap::new(),
-                creator,
             },
         );
         drop(state);
@@ -210,35 +281,73 @@ impl Service {
             metadata,
             unattended: !specialist.read_only,
         };
+        self.spawn_watcher(task, Begin::Start(Box::new(request)));
+        Ok(())
+    }
+
+    /// The task record could not be saved: remove the worktree just made for
+    /// it, and say what happened.
+    fn abandon(&self, branch: &str, workdir: &Path, error: &StoreError) -> String {
+        let mut problem = format!("Could not save the task record: {error}");
+        if let Err(discard) = self.vcs.discard(branch, workdir) {
+            problem.push_str(&format!(
+                " Its worktree could not be removed either: {discard}"
+            ));
+        }
+        problem
+    }
+
+    /// Follow the live task `task` on its own blocking task, beginning with
+    /// `begin`.
+    pub(crate) fn spawn_watcher(self: &Arc<Self>, task: TaskId, begin: Begin) {
         let (sender, events) = std::sync::mpsc::channel();
         let sink: TaskSink = Arc::new(move |event| {
             let _ = sender.send(event);
         });
         self.spawn(Box::new(move |service| {
-            service.watch(&task, request, sink, &events);
+            match service.begin(&task, begin, sink) {
+                Begun::Running => service.follow_events(&task, &events),
+                Begun::Ended(status) => service.task_finished(&task, status, None),
+                Begun::Unfollowed(reason) => service.unfollowed(&task, reason),
+            }
         }));
-        Ok(())
     }
 
-    /// Start the task on the backend and follow its events until it finishes.
-    fn watch(
-        self: &Arc<Self>,
-        task: &TaskId,
-        request: TaskRequest,
-        sink: TaskSink,
-        events: &Receiver<TaskEvent>,
-    ) {
-        if let Err(error) = self.runtime.block_on(self.backend.start(request, sink)) {
-            let message = error.to_string();
-            return self.task_finished(task, TaskStatus::Failed { message }, None);
+    /// Start or follow the task on the backend.
+    fn begin(&self, task: &TaskId, begin: Begin, sink: TaskSink) -> Begun {
+        match begin {
+            Begin::Start(request) => {
+                match self.runtime.block_on(self.backend.start(*request, sink)) {
+                    Ok(()) => Begun::Running,
+                    Err(error) => Begun::Ended(failed(error.to_string())),
+                }
+            }
+            // Following fails only when Leviath cannot be reached: a run that
+            // already ended reports its end at once.
+            Begin::Follow(run) => {
+                let followed = self.backend.follow(task.clone(), run, sink);
+                match self.runtime.block_on(followed) {
+                    Ok(()) => Begun::Running,
+                    Err(error) => Begun::Unfollowed(error.to_string()),
+                }
+            }
+            Begin::Orphaned => Begun::Ended(failed(ORPHANED.to_string())),
         }
+    }
+
+    /// Handle the task's events until it finishes. If the backend lets go of
+    /// it first, it failed, unless PolyWright is closing: then the task
+    /// keeps running in the backend and its record is left as it is.
+    pub(crate) fn follow_events(self: &Arc<Self>, task: &TaskId, events: &Receiver<TaskEvent>) {
         for event in events {
             if self.task_event(task, event) {
                 return;
             }
         }
-        let message = LOST_CONTACT.to_string();
-        self.task_finished(task, TaskStatus::Failed { message }, None);
+        if self.closing.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        self.task_finished(task, failed(LOST_CONTACT.to_string()), None);
     }
 
     /// Handle one event; `true` once the task has finished.
@@ -285,9 +394,7 @@ impl Service {
         let Some((record, activity, detail)) = updated else {
             return;
         };
-        if let Err(error) = self.store.save_task(&record) {
-            self.store_failed(&error);
-        }
+        self.save_task(&record);
         self.emit(Event::TaskUpdated(record));
         if let Some(detail) = detail {
             self.emit(Event::ActivityUpdated {
@@ -297,56 +404,139 @@ impl Service {
         }
     }
 
+    /// Save `record`, telling the user when that fails.
+    fn save_task(&self, record: &TaskRecord) {
+        if let Err(error) = self.store.save_task(record) {
+            self.store_failed(&error);
+        }
+    }
+
     /// The specialist needs the user: always a one-way door.
     fn needs_input(&self, task: &TaskId, interaction: Interaction) {
-        let prompt = match &interaction.tool {
+        let asked = match &interaction.tool {
             Some(tool) => format!("{}\n{tool}", interaction.prompt),
             None => interaction.prompt.clone(),
         };
         self.emit(Event::TaskNeedsInput {
             task: task.clone(),
             interaction: interaction.id.clone(),
-            prompt: prompt.clone(),
+            prompt: format!("{asked}{}", answer_help(&interaction)),
             door: policy::interaction_door(),
         });
         self.update_task(task, &mut |live| {
             live.interactions
                 .insert(interaction.id.clone(), interaction.clone());
             live.record.status = TaskStatus::NeedsAttention {
-                reason: prompt.clone(),
+                reason: asked.clone(),
             };
-            Some(format!("Waiting for you: {prompt}"))
+            Some(format!("Waiting for you: {asked}"))
         });
     }
 
+    /// Stop following `task`, which is no longer live.
+    fn take_live(&self, task: &TaskId) -> LiveTask {
+        let mut state = self.state();
+        let live = state
+            .tasks
+            .remove(task)
+            .expect("a watched task stays live until it finishes");
+        state.targets.remove(&live.activity);
+        live
+    }
+
+    /// Leviath could not be reached to follow the task's run: its record is
+    /// left as it is (the run goes on in Leviath), and following it is tried
+    /// again on the next LoadSetup or LoadTasks.
+    fn unfollowed(&self, task: &TaskId, error: String) {
+        let live = self.take_live(task);
+        let title = &live.record.title;
+        let warning = format!(
+            "Could not reconnect to Leviath to follow task \"{title}\"; it will be followed when \
+             Leviath is reachable."
+        );
+        // Ready to try again before the user hears of it.
+        self.state().unfollowed.insert(task.clone(), live.record);
+        self.emit(Event::ActivityFinished {
+            id: live.activity,
+            outcome: ActivityOutcome::Failed {
+                message: format!("Could not reconnect to Leviath: {error}"),
+            },
+        });
+        self.warn(warning);
+    }
+
     /// Commit the task's work, store its result, and return it to the call
-    /// that dispatched it.
+    /// that dispatched it, if one waits.
     fn task_finished(
         self: &Arc<Self>,
         task: &TaskId,
         status: TaskStatus,
         result: Option<TaskResult>,
     ) {
-        let live = {
-            let mut state = self.state();
-            let live = state
-                .tasks
-                .remove(task)
-                .expect("a watched task stays live until it finishes");
-            state.targets.remove(&live.activity);
-            live
+        let live = self.take_live(task);
+        let (record, result) = self.collect(live.record, status, result);
+        let finished = MessageContent::TaskFinished {
+            task: task.clone(),
+            status: record.status.clone(),
+            summary: result.summary.clone(),
         };
+        let outcome = activity_outcome(&record.status);
+        let Some(caller) = live.caller else {
+            // Picked up after a restart: no call waits for it any more. Show
+            // the result where the user can see it.
+            let mut state = self.state();
+            let open = record
+                .conversation
+                .as_ref()
+                .filter(|id| state.conversations.contains_key(*id));
+            if let Some(id) = open {
+                self.post(id, conversation(&mut state, id), Role::System, finished);
+            }
+            return self.emit(Event::ActivityFinished {
+                id: live.activity,
+                outcome,
+            });
+        };
+        let id = &caller.conversation;
+        let (open, next) = {
+            let mut state = self.state();
+            self.post(id, conversation(&mut state, id), Role::System, finished);
+            self.emit(Event::ActivityFinished {
+                id: live.activity,
+                outcome,
+            });
+            let failed = record.status != TaskStatus::Succeeded;
+            let report = task_report(&record, &result);
+            self.complete_locked(&mut state, id, &caller.call, report, failed);
+            let open = match &caller.creator {
+                Some(name) => self.end_creator(&mut state, id, name, &record.status),
+                None => id.clone(),
+            };
+            let next = self.decide(&mut state, &open);
+            (open, next)
+        };
+        self.resume(&open, next);
+    }
+
+    /// Commit the task's work on its branch and gather its result, with
+    /// git's list of changed files. Anything that goes wrong is noted in the
+    /// result, which keeps the task from being applied, and the user is
+    /// warned. Saves and shows the record.
+    fn collect(
+        &self,
+        mut record: TaskRecord,
+        status: TaskStatus,
+        result: Option<TaskResult>,
+    ) -> (TaskRecord, TaskResult) {
         let mut notes = Vec::new();
-        let message = format!("polywright: {}", live.record.title);
-        if let Err(error) = self.vcs.commit_task(&live.record.workdir, &message) {
+        let message = format!("polywright: {}", record.title);
+        if let Err(error) = self.vcs.commit_task(&record.workdir, &message) {
             notes.push(format!(
                 "PolyWright could not commit the task's changes: {error}"
             ));
         }
-        let changed = match self
-            .vcs
-            .changed_files(live.record.base.as_deref(), &live.branch)
-        {
+        let branch = record.branch.clone().unwrap_or_default();
+        let changed = match self.vcs.changed_files(record.base.as_deref(), &branch) {
             Ok(files) => files,
             Err(error) => {
                 notes.push(format!(
@@ -355,43 +545,21 @@ impl Service {
                 Vec::new()
             }
         };
+        if !notes.is_empty() {
+            let title = &record.title;
+            let problems = notes.join("; ");
+            self.warn(format!(
+                "\"{title}\" finished, but {problems}. Its changes cannot be applied."
+            ));
+        }
         let mut result = result.unwrap_or_default();
         result.changed_files = changed;
-        let mut record = live.record;
-        record.status = status.clone();
+        result.notes.extend(notes);
+        record.status = status;
         record.result = Some(result.clone());
-        if let Err(error) = self.store.save_task(&record) {
-            self.store_failed(&error);
-        }
+        self.save_task(&record);
         self.emit(Event::TaskUpdated(record.clone()));
-        let report = task_report(&record, &result, &notes);
-        let id = &live.conversation;
-        let (open, next) = {
-            let mut state = self.state();
-            self.post(
-                id,
-                conversation(&mut state, id),
-                Role::System,
-                MessageContent::TaskFinished {
-                    task: task.clone(),
-                    status: status.clone(),
-                    summary: result.summary,
-                },
-            );
-            self.emit(Event::ActivityFinished {
-                id: live.activity,
-                outcome: activity_outcome(&status),
-            });
-            let failed = status != TaskStatus::Succeeded;
-            self.complete_locked(&mut state, id, &live.call, report, failed);
-            let open = match live.creator {
-                Some(name) => self.end_creator(&mut state, id, &name, &status),
-                None => id.clone(),
-            };
-            let next = self.decide(&mut state, &open);
-            (open, next)
-        };
-        self.resume(&open, next);
+        (record, result)
     }
 
     /// AnswerTask: pass the user's answer to the backend; the task is then
@@ -409,7 +577,8 @@ impl Service {
             .get(&task)
             .map(|live| live.interactions.get(&interaction).cloned());
         let Some(asked) = known else {
-            return self.warn(NOT_RUNNING.to_string());
+            let subject = Subject::Task(task);
+            return self.refuse_with(NoticeLevel::Warning, subject, NOT_RUNNING.to_string());
         };
         let answer = interaction_answer(asked.as_ref(), approve, note);
         self.spawn(Box::new(move |service| {
@@ -423,22 +592,24 @@ impl Service {
                     Some(context::status_label(&live.record.status))
                 }),
                 Err(error) => {
-                    service.failure(format!("Could not pass your answer to the task: {error}"));
+                    let message = format!("Could not pass your answer to the task: {error}");
+                    service.refuse_with(NoticeLevel::Error, Subject::Task(task), message);
                 }
             }
         }));
     }
 
-    /// CancelTask: ask the backend to stop the task. Its Finished event
-    /// follows.
-    pub(crate) fn cancel_task(self: &Arc<Self>, task: &TaskId) {
+    /// CancelTask, or Cancel of a task's activity (`subject` says which): ask
+    /// the backend to stop the task. Its Finished event follows.
+    pub(crate) fn cancel_task(self: &Arc<Self>, task: &TaskId, subject: Subject) {
         if !self.state().tasks.contains_key(task) {
-            return self.warn(NOT_RUNNING.to_string());
+            return self.refuse_with(NoticeLevel::Warning, subject, NOT_RUNNING.to_string());
         }
         let task = task.clone();
         self.spawn(Box::new(move |service| {
             if let Err(error) = service.runtime.block_on(service.backend.cancel(task)) {
-                service.failure(format!("Could not cancel the task: {error}"));
+                let message = format!("Could not cancel the task: {error}");
+                service.refuse_with(NoticeLevel::Error, subject, message);
             }
         }));
     }
@@ -452,36 +623,44 @@ impl Service {
             .find(|record| record.id == *task)
     }
 
-    /// LoadDiff: the task branch's changes, on its own task.
+    /// LoadDiff: the task branch's changes since it started, on its own
+    /// task. Discarded changes are gone, so that is refused.
     pub(crate) fn load_diff(self: &Arc<Self>, task: TaskId) {
         self.spawn(Box::new(move |service| {
-            let record = service.task_record(&task);
-            let base = record.as_ref().and_then(|record| record.base.clone());
-            let branch = record.and_then(|record| record.branch);
-            let diff = match branch {
-                Some(branch) => service
+            let diff = match service.task_record(&task) {
+                Some(record) if record.disposition == TaskDisposition::Discarded => {
+                    let subject = Subject::Task(task);
+                    return service.refuse_with(NoticeLevel::Info, subject, DISCARDED.to_string());
+                }
+                Some(TaskRecord {
+                    branch: Some(branch),
+                    base,
+                    ..
+                }) => service
                     .vcs
                     .diff(base.as_deref(), &branch)
                     .map_err(|error| error.to_string()),
-                None => Err(format!("There are no changes to show for task {}.", task.0)),
+                _ => Err(format!("There are no changes to show for task {}.", task.0)),
             };
             service.emit(Event::Diff { task, diff });
         }));
     }
 
     /// ApplyTask (`apply`) or DiscardTask, for a finished task whose changes
-    /// are still pending.
+    /// are still pending. Changes that were not committed cleanly are never
+    /// applied.
     pub(crate) fn settle_task(&self, task: &TaskId, apply: bool) {
+        let subject = Subject::Task(task.clone());
         let pending = self.task_record(task).filter(|record| {
             record.status.is_terminal() && record.disposition == TaskDisposition::Pending
         });
         let Some(mut record) = pending else {
-            return self.warn(
-                "Only a finished task whose changes are still pending can be applied or \
-                 discarded."
-                    .to_string(),
-            );
+            return self.refuse_with(NoticeLevel::Warning, subject, NOT_PENDING.to_string());
         };
+        if apply && let Some(notes) = uncommitted(&record) {
+            let message = format!("This task's changes were not committed: {notes}");
+            return self.refuse_with(NoticeLevel::Error, subject, message);
+        }
         let branch = record.branch.clone().unwrap_or_default();
         let (verb, settled, disposition) = if apply {
             ("apply", self.vcs.apply(&branch), TaskDisposition::Applied)
@@ -494,17 +673,44 @@ impl Service {
         };
         if let Err(error) = settled {
             let title = record.title;
-            return self.failure(format!("Could not {verb} \"{title}\": {error}"));
+            let message = format!("Could not {verb} \"{title}\": {error}");
+            return self.refuse_with(NoticeLevel::Error, subject, message);
         }
         record.disposition = disposition;
-        if let Err(error) = self.store.save_task(&record) {
-            self.store_failed(&error);
-        }
+        self.save_task(&record);
         if apply {
+            // The merge keeps the branch's history; the worktree is done.
+            if let Err(error) = self.vcs.remove_worktree(&record.workdir) {
+                let title = &record.title;
+                self.warn(format!(
+                    "Applied \"{title}\", but its worktree could not be removed: {error}"
+                ));
+            }
             self.record_decision(&mut self.state(), applied(&record, &branch));
         }
         self.emit(Event::TaskUpdated(record));
     }
+}
+
+/// What a task that never got a run is marked with.
+pub(crate) const ORPHANED: &str = "PolyWright closed before the backend confirmed this task had \
+    started, so it could not be followed. Anything it changed is committed on its branch.";
+
+/// A failed status saying `message`.
+fn failed(message: String) -> TaskStatus {
+    TaskStatus::Failed { message }
+}
+
+/// A task's activity label, such as "coder: Make it blue".
+pub(crate) fn task_label(specialist: &str, title: &str) -> String {
+    format!("{specialist}: {title}")
+}
+
+/// The notes on a task's result, when PolyWright could not commit or list
+/// its changes.
+fn uncommitted(record: &TaskRecord) -> Option<String> {
+    let notes = record.result.as_ref().map(|result| result.notes.join("; "));
+    notes.filter(|notes| !notes.is_empty())
 }
 
 /// Why the backend cannot run specialists, or `None` when it is ready.
@@ -526,7 +732,8 @@ pub(crate) fn backend_problem(status: &BackendStatus) -> Option<String> {
     }
 }
 
-/// Guide me's question before a dispatch.
+/// Guide me's question before a dispatch. It takes only its options: an
+/// answer in other words is a message to the Project Agent, not a "no".
 pub(crate) fn dispatch_question(args: &DispatchArgs) -> Question {
     Question {
         id: QuestionId::generate(),
@@ -547,10 +754,33 @@ pub(crate) fn dispatch_question(args: &DispatchArgs) -> Question {
             },
         ],
         recommended: Some(0),
-        allow_free_text: true,
+        allow_free_text: false,
         door: Door::TwoWay,
         category: DecisionCategory::Code,
         impact: Impact::High,
+    }
+}
+
+/// What Approve means for a specialist's question, as lines added to its
+/// prompt: the options, if any, then a line starting `Approve` that quotes
+/// what it picks, sends or runs. The UI reads these lines to label its
+/// Approve button.
+pub(crate) fn answer_help(interaction: &Interaction) -> String {
+    match (
+        interaction.kind,
+        interaction.options.first(),
+        &interaction.tool,
+    ) {
+        (InteractionKind::Choice, Some(first), _) => format!(
+            "\nOptions: {}\nApprove chooses \"{first}\"",
+            interaction.options.join(", ")
+        ),
+        (InteractionKind::FreeText, _, _) => {
+            "\nApprove sends your note as the answer, or \"Yes\" without one".to_string()
+        }
+        (InteractionKind::Confirm, _, _) => "\nApprove answers \"yes\"".to_string(),
+        (InteractionKind::ToolApproval, _, Some(tool)) => format!("\nApprove runs \"{tool}\" once"),
+        _ => String::new(),
     }
 }
 
@@ -585,8 +815,9 @@ pub(crate) fn activity_outcome(status: &TaskStatus) -> ActivityOutcome {
     }
 }
 
-/// The dispatch call's result: the status, the summary and the changed files.
-pub(crate) fn task_report(record: &TaskRecord, result: &TaskResult, notes: &[String]) -> String {
+/// The dispatch call's result: the status, the summary, the changed files
+/// and any notes.
+pub(crate) fn task_report(record: &TaskRecord, result: &TaskResult) -> String {
     let status = context::status_label(&record.status);
     let summary = if result.summary.trim().is_empty() {
         "(the specialist gave no summary)"
@@ -606,7 +837,7 @@ pub(crate) fn task_report(record: &TaskRecord, result: &TaskResult, notes: &[Str
             report.push_str(&format!("- {change} {}\n", file.path));
         }
     }
-    for note in notes {
+    for note in &result.notes {
         report.push_str(&format!("Note: {note}\n"));
     }
     report.push_str("The changes are on the task's branch; the user reviews them in Changes.");

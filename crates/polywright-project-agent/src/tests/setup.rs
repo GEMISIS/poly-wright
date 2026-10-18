@@ -1,61 +1,109 @@
 //! Setup, settings, keys, git, project state, and the project scan.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::tools::RECORD_ASSUMPTION;
-use polywright_core::decision::AutonomyLevel;
+use polywright_core::decision::{
+    AutonomyLevel, DecidedBy, DecisionCategory, DecisionStatus, Door, Impact,
+};
+use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::{CredentialSource, DEFAULT_MODEL, SettingsStore, UserSettings};
-use polywright_core::setup::{BackendStatus, KeyOrigin, SetupReport};
+use polywright_core::setup::{BackendStatus, KeyOrigin};
 use polywright_core::store::{StateStore, TranscriptRecord};
 use polywright_core::worker::{NoticeLevel, SCAN_CANCELLED};
-use polywright_core::{ActivityId, ActivityKind, ActivityOutcome, Command, Event, Secret};
+use polywright_core::{ActivityId, ActivityKind, ActivityOutcome, Command, Event, Secret, Subject};
 use serde_json::json;
 
 use super::support::*;
 use crate::service::Target;
+use crate::setup::{CONTRIBUTOR_REFUSED, NO_PROJECT_STATE};
 
-fn setup(h: &mut Harness) -> SetupReport {
-    match h.next("the setup report", &|e| matches!(e, Event::Setup(_))) {
-        Event::Setup(report) => report,
-        other => unreachable!("{other:?}"),
-    }
+fn probes(h: &Harness) -> usize {
+    h.rig
+        .backend
+        .calls()
+        .iter()
+        .filter(|call| **call == FakeBackendCall::Probe)
+        .count()
 }
 
 #[test]
-fn the_setup_report_says_what_is_there() {
-    let mut h = Rig::new(Vec::new()).start();
+fn the_setup_report_comes_at_once_then_again_once_the_backend_is_checked() {
+    let rig = Rig::new(Vec::new()).settings(UserSettings {
+        autonomy: AutonomyLevel::GuideMe,
+        ..UserSettings::default()
+    });
+    *rig.vcs.enclosing.lock().unwrap() = Some(PathBuf::from("/code/app"));
+    let mut h = rig.start();
     h.send(Command::LoadSetup);
-    let report = setup(&mut h);
-    assert_eq!(report.credentials.source, CredentialSource::Leviath);
+    let first = h.setup();
+    assert_eq!(first.backend, BackendStatus::Unknown);
+    assert_eq!(first.credentials.source, CredentialSource::Leviath);
     assert_eq!(
-        report.credentials.found,
+        first.credentials.found,
         Some(KeyOrigin::Environment("FAKE_KEY".to_string()))
     );
+    assert_eq!(first.model, DEFAULT_MODEL);
+    assert!(first.project_state);
+    assert!(first.git_repo);
+    assert_eq!(
+        first.git_note.as_deref(),
+        Some(
+            format!(
+                "inside the repository at {}",
+                PathBuf::from("/code/app").display()
+            )
+            .as_str()
+        )
+    );
+    assert_eq!(
+        (first.autonomy, first.autonomy_from_project),
+        (AutonomyLevel::GuideMe, false)
+    );
+    let second = h.setup();
+    assert_eq!(
+        second.backend,
+        BackendStatus::Ready {
+            version: "lev 1.0".to_string()
+        }
+    );
+    assert_eq!(
+        second,
+        polywright_core::setup::SetupReport {
+            backend: second.backend.clone(),
+            ..first
+        }
+    );
+    assert_eq!(probes(&h), 1);
+    h.stop();
+}
+
+#[test]
+fn settings_changes_are_saved_and_refresh_setup_without_a_probe() {
+    let mut h = Rig::new(Vec::new()).start();
+    h.send(Command::LoadSetup);
+    h.setup();
+    h.setup();
+    h.send(Command::SetAutonomy(AutonomyLevel::Autonomous));
+    assert_eq!(h.setup().autonomy, AutonomyLevel::Autonomous);
+    h.send(Command::SetModel {
+        model: "muse-spark-2".to_string(),
+        allow_data_sharing: false,
+    });
+    let report = h.setup();
+    assert_eq!(report.model, "muse-spark-2");
+    // The status from the last probe, without probing again.
     assert_eq!(
         report.backend,
         BackendStatus::Ready {
             version: "lev 1.0".to_string()
         }
     );
-    assert_eq!(report.model, DEFAULT_MODEL);
-    assert!(report.project_state);
-    assert!(report.git_repo);
-    h.stop();
-}
-
-#[test]
-fn settings_changes_are_saved_and_refresh_setup() {
-    let mut h = Rig::new(Vec::new()).start();
-    h.send(Command::SetAutonomy(AutonomyLevel::Autonomous));
-    setup(&mut h);
-    h.send(Command::SetModel("muse-spark-2".to_string()));
-    assert_eq!(setup(&mut h).model, "muse-spark-2");
     h.send(Command::SetCredentialSource(CredentialSource::PolyWright));
-    assert_eq!(
-        setup(&mut h).credentials.source,
-        CredentialSource::PolyWright
-    );
+    assert_eq!(h.setup().credentials.source, CredentialSource::PolyWright);
     let saved = h.rig.settings.inner.load().unwrap();
     assert_eq!(
         saved,
@@ -66,6 +114,123 @@ fn settings_changes_are_saved_and_refresh_setup() {
             ..UserSettings::default()
         }
     );
+    assert_eq!(probes(&h), 1);
+    assert_eq!(h.count(&|e| matches!(e, Event::DecisionRecorded(_))), 0);
+    h.stop();
+}
+
+#[test]
+fn a_data_sharing_model_needs_the_users_consent() {
+    let mut h = Rig::new(Vec::new()).start();
+    h.send(Command::SetModel {
+        model: "muse-spark-1.3-contributor".to_string(),
+        allow_data_sharing: false,
+    });
+    assert_eq!(h.refused(&Subject::Settings), CONTRIBUTOR_REFUSED);
+    h.sync();
+    assert_eq!(h.count(&|e| matches!(e, Event::Setup(_))), 0);
+    assert_eq!(h.rig.settings.inner.load().unwrap().model, DEFAULT_MODEL);
+
+    h.send(Command::SetModel {
+        model: "muse-spark-1.3-contributor".to_string(),
+        allow_data_sharing: true,
+    });
+    let decision = match h.next("the consent", &|e| matches!(e, Event::DecisionRecorded(_))) {
+        Event::DecisionRecorded(record) => record,
+        other => unreachable!("{other:?}"),
+    };
+    assert_eq!(
+        (
+            decision.door,
+            decision.category,
+            decision.impact,
+            decision.decided_by,
+            decision.status
+        ),
+        (
+            Door::OneWay,
+            DecisionCategory::Spending,
+            Impact::High,
+            DecidedBy::User,
+            DecisionStatus::Accepted
+        )
+    );
+    assert_eq!(
+        decision.summary,
+        "Use the data-sharing model muse-spark-1.3-contributor"
+    );
+    assert_eq!(decision.revert, None);
+    // The refresh runs on its own task: before or after the decision.
+    h.until("the new model's report", &|seen| {
+        seen.iter().any(
+            |e| matches!(e, Event::Setup(report) if report.model == "muse-spark-1.3-contributor"),
+        )
+    });
+    assert_eq!(h.rig.store.inner.load_decisions().unwrap(), vec![decision]);
+
+    // Consent whose model cannot be saved records nothing.
+    h.rig.settings.fail.set("save");
+    h.send(Command::SetModel {
+        model: "other-contributor".to_string(),
+        allow_data_sharing: true,
+    });
+    assert!(
+        h.refused(&Subject::Settings)
+            .starts_with("Could not save your settings: ")
+    );
+    h.setup();
+    assert_eq!(h.rig.store.inner.load_decisions().unwrap().len(), 1);
+    h.stop();
+}
+
+#[test]
+fn a_project_can_set_its_own_autonomy_level() {
+    let mut h = Rig::new(Vec::new()).start();
+    h.send(Command::SetProjectAutonomy(Some(AutonomyLevel::Autonomous)));
+    let report = h.setup();
+    assert_eq!(
+        (report.autonomy, report.autonomy_from_project),
+        (AutonomyLevel::Autonomous, true)
+    );
+    let manifest = h.rig.store.inner.load_manifest().unwrap().unwrap();
+    assert_eq!(
+        manifest.preferences.autonomy,
+        Some(AutonomyLevel::Autonomous)
+    );
+    // Back to the user's default.
+    h.send(Command::SetProjectAutonomy(None));
+    let report = h.setup();
+    assert_eq!(
+        (report.autonomy, report.autonomy_from_project),
+        (AutonomyLevel::Balanced, false)
+    );
+    h.rig.store.fail.set("save_manifest");
+    h.send(Command::SetProjectAutonomy(Some(AutonomyLevel::GuideMe)));
+    assert!(
+        h.notice()
+            .starts_with("Could not save this project's autonomy level: ")
+    );
+    assert!(
+        h.refused(&Subject::Settings)
+            .starts_with("Could not save this project's autonomy level: ")
+    );
+    assert!(!h.setup().autonomy_from_project);
+    h.rig.store.fail.set("load_manifest");
+    h.send(Command::SetProjectAutonomy(Some(AutonomyLevel::GuideMe)));
+    assert!(
+        h.refused(&Subject::Settings)
+            .starts_with("Could not read this project's manifest: ")
+    );
+    h.stop();
+}
+
+#[test]
+fn a_projects_own_level_needs_project_state() {
+    let mut h = Rig::new(Vec::new()).without_state().start();
+    h.send(Command::SetProjectAutonomy(Some(AutonomyLevel::GuideMe)));
+    assert_eq!(h.refused(&Subject::Settings), NO_PROJECT_STATE);
+    h.sync();
+    assert_eq!(h.count(&|e| matches!(e, Event::Setup(_))), 0);
     h.stop();
 }
 
@@ -88,41 +253,43 @@ fn unreadable_settings_fall_back_to_defaults_with_one_warning() {
                 .to_string(),
         }
     );
-    assert_eq!(setup(&mut h).model, DEFAULT_MODEL);
+    assert_eq!(h.setup().model, DEFAULT_MODEL);
+    h.setup();
     h.send(Command::LoadSetup);
-    setup(&mut h);
+    h.setup();
+    h.setup();
     h.rig.settings.fail.set("save");
-    h.send(Command::SetModel("other".to_string()));
+    h.send(Command::SetModel {
+        model: "other".to_string(),
+        allow_data_sharing: false,
+    });
     assert!(h.notice().starts_with("Could not save your settings: "));
-    setup(&mut h);
-    let notices = h
-        .all()
-        .iter()
-        .filter(|e| matches!(e, Event::Notice { .. }))
-        .count();
+    assert!(
+        h.refused(&Subject::Settings)
+            .starts_with("Could not save your settings: ")
+    );
+    h.setup();
+    let notices = h.count(&|e| matches!(e, Event::Notice { .. }));
     assert_eq!(notices, 2);
     h.stop();
 }
 
 #[test]
-fn a_key_or_source_change_refreshes_setup_exactly_once() {
+fn a_key_or_source_change_refreshes_setup_exactly_once_without_a_probe() {
     let mut h = Rig::new(vec![reply("Ready.")]).start();
     h.send(Command::StoreApiKey {
         key: Secret::new("sk-1".to_string()),
         share_with_leviath: true,
     });
-    setup(&mut h);
+    // Nothing has probed the backend yet.
+    assert_eq!(h.setup().backend, BackendStatus::Unknown);
     h.send(Command::SetCredentialSource(CredentialSource::PolyWright));
-    setup(&mut h);
+    h.setup();
     let conversation = h.open();
     h.say(&conversation, "Hi");
     h.turn_finished();
-    let reports = h
-        .all()
-        .iter()
-        .filter(|e| matches!(e, Event::Setup(_)))
-        .count();
-    assert_eq!(reports, 2);
+    assert_eq!(h.count(&|e| matches!(e, Event::Setup(_))), 2);
+    assert_eq!(probes(&h), 0);
     h.stop();
 }
 
@@ -133,7 +300,7 @@ fn a_shared_key_keeps_the_leviath_source() {
         key: Secret::new("sk-new".to_string()),
         share_with_leviath: true,
     });
-    setup(&mut h);
+    h.setup();
     assert_eq!(
         h.rig.credentials.inner.stored(),
         vec![(Secret::new("sk-new".to_string()), true)]
@@ -152,10 +319,7 @@ fn a_key_for_polywright_only_switches_to_its_own_item() {
         key: Secret::new("sk-own".to_string()),
         share_with_leviath: false,
     });
-    assert_eq!(
-        setup(&mut h).credentials.source,
-        CredentialSource::PolyWright
-    );
+    assert_eq!(h.setup().credentials.source, CredentialSource::PolyWright);
     assert_eq!(
         h.rig.settings.inner.load().unwrap().credentials,
         CredentialSource::PolyWright
@@ -165,31 +329,32 @@ fn a_key_for_polywright_only_switches_to_its_own_item() {
         key: Secret::new("sk-two".to_string()),
         share_with_leviath: false,
     });
-    assert_eq!(
-        setup(&mut h).credentials.source,
-        CredentialSource::PolyWright
-    );
+    assert_eq!(h.setup().credentials.source, CredentialSource::PolyWright);
     assert_eq!(h.rig.credentials.inner.stored().len(), 2);
     h.stop();
 }
 
 #[test]
-fn a_key_that_cannot_be_stored_is_reported() {
+fn a_key_that_cannot_be_stored_is_refused() {
     let mut h = Rig::new(Vec::new()).start();
     h.rig.credentials.fail.set("store");
     h.send(Command::StoreApiKey {
         key: Secret::new("sk".to_string()),
         share_with_leviath: false,
     });
+    let text =
+        "Could not store the API key: the OS credential store is unavailable: locked".to_string();
     assert_eq!(
         h.next("the failure", &|e| matches!(e, Event::Notice { .. })),
         Event::Notice {
             level: NoticeLevel::Error,
-            text: "Could not store the API key: the OS credential store is unavailable: locked"
-                .to_string(),
+            text: text.clone(),
         }
     );
-    assert_eq!(setup(&mut h).credentials.source, CredentialSource::Leviath);
+    assert_eq!(h.refused(&Subject::Settings), text);
+    assert_eq!(h.setup().credentials.source, CredentialSource::Leviath);
+    h.sync();
+    assert_eq!(h.count(&|e| matches!(e, Event::Setup(_))), 1);
     h.stop();
 }
 
@@ -199,16 +364,21 @@ fn git_is_initialized_on_request() {
     rig.vcs.repo.store(false, Ordering::SeqCst);
     let mut h = rig.start();
     h.send(Command::LoadSetup);
-    assert!(!setup(&mut h).git_repo);
+    assert!(!h.setup().git_repo);
+    h.setup();
     h.send(Command::InitGit);
-    assert!(setup(&mut h).git_repo);
+    assert!(h.setup().git_repo);
     h.rig.vcs.fail.set("init");
     h.send(Command::InitGit);
     assert_eq!(
         h.notice(),
         "Could not make this folder a git repository: git init failed: a test failure"
     );
-    setup(&mut h);
+    assert!(
+        h.refused(&Subject::Settings)
+            .starts_with("Could not make this folder a git repository: ")
+    );
+    h.setup();
     assert_eq!(
         h.rig.vcs.calls(),
         vec!["init".to_string(), "init".to_string()]
@@ -252,10 +422,11 @@ fn consenting_to_project_state_saves_what_was_kept_in_memory() {
 
     h.send(Command::InitProjectState);
     h.next("the state", &|e| *e == Event::ProjectStateReady);
-    assert!(setup(&mut h).project_state);
+    assert!(h.setup().project_state);
     let manifest = h.rig.store.inner.load_manifest().unwrap().unwrap();
     assert_eq!(manifest.name, "demo");
     let saved = h.rig.store.inner.load_transcript(&conversation).unwrap();
+    assert_eq!(saved[0], TranscriptRecord::Opened { creator: false });
     let messages = saved
         .iter()
         .filter(|r| matches!(r, TranscriptRecord::Message { .. }))
@@ -291,12 +462,16 @@ fn consenting_to_project_state_saves_what_was_kept_in_memory() {
 }
 
 #[test]
-fn project_state_that_cannot_be_created_is_reported() {
+fn project_state_that_cannot_be_created_is_refused() {
     let mut h = Rig::new(Vec::new()).without_state().start();
     h.rig.store.fail.set("init");
     h.send(Command::InitProjectState);
     assert!(h.notice().starts_with("Could not create .polywright/: "));
-    assert!(!setup(&mut h).project_state);
+    assert!(
+        h.refused(&Subject::Settings)
+            .starts_with("Could not create .polywright/: ")
+    );
+    assert!(!h.setup().project_state);
     h.stop();
 }
 
@@ -308,6 +483,29 @@ fn records_that_cannot_be_saved_are_reported() {
     h.say(&conversation, "Hi");
     assert!(h.notice().starts_with("Could not save to .polywright/: "));
     h.message("the reply", &|c| matches!(c, polywright_core::conversation::MessageContent::Text { text } if text == "Hello."));
+    h.stop();
+}
+
+#[test]
+fn a_project_with_its_own_level_reports_it() {
+    let rig = Rig::new(Vec::new()).manifest(ProjectManifest {
+        preferences: polywright_core::decision::Preferences {
+            autonomy: Some(AutonomyLevel::GuideMe),
+            ..Default::default()
+        },
+        ..ProjectManifest::named("demo")
+    });
+    let mut h = rig.start();
+    h.send(Command::LoadSetup);
+    let report = h.setup();
+    assert_eq!(
+        (
+            report.autonomy,
+            report.autonomy_from_project,
+            report.git_note
+        ),
+        (AutonomyLevel::GuideMe, true, None)
+    );
     h.stop();
 }
 

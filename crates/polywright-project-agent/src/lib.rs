@@ -11,34 +11,35 @@
 //!
 //! # Threads
 //!
-//! [`run_service`] owns a multi-threaded tokio runtime. Its own thread is the
-//! pump, the only owner of the [`WorkerEndpoint`]: the endpoint cannot be
-//! shared between threads, so the pump both forwards the service's events to
-//! the UI and reads the UI's commands. While nothing is running it blocks on
-//! the next command; while work is in flight it waits for events and checks
-//! for commands between them, so streamed text reaches the UI as it arrives.
-//! Commands go to a dispatcher on tokio's blocking pool, which handles them
-//! in order; each turn loop, task and setup probe then runs as its own
-//! blocking task, so a long task never stalls another command.
+//! [`run_service`] owns a multi-threaded tokio runtime and splits the
+//! [`WorkerEndpoint`]. Its own thread blocks on the UI's next command and
+//! forwards it to a dispatcher on tokio's blocking pool, which handles
+//! commands in order; each turn loop, task and setup probe then runs as its
+//! own blocking task, so a long task never stalls another command. Stopping
+//! and cancelling skip the queue: the receiving thread handles them itself,
+//! so a stop reaches the turn at once even while the dispatcher is busy.
+//! Every thread sends its events straight to the UI through a clone of the
+//! endpoint's event sender, so streamed text arrives as it is written, and
+//! nothing polls.
 
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender};
-use std::time::Duration;
 
 use polywright_backend::{AgentCatalog, Backend, CredentialProvider, Reasoner};
 use polywright_core::settings::SettingsStore;
 use polywright_core::store::StateStore;
 use polywright_core::vcs::Vcs;
-use polywright_core::{Command, Event, Project, Repaint, WorkerEndpoint, WorkerLink};
+use polywright_core::{Command, Project, Repaint, WorkerEndpoint, WorkerLink};
 
-use crate::service::{BusyGuard, Service};
+use crate::service::Service;
 
 mod calls;
 mod context;
 mod conversation;
 mod creator;
 pub mod policy;
+mod restart;
 mod service;
+mod setup;
 mod tasks;
 mod tools;
 mod turn;
@@ -72,30 +73,45 @@ pub struct ServiceParts {
 /// message the Project Agent can act on.
 pub type ViewValidator = Arc<dyn Fn(&serde_json::Value) -> Result<(), String> + Send + Sync>;
 
-/// How long the pump waits for an event, while work is in flight, before it
-/// checks for a new command.
-const POLL: Duration = Duration::from_millis(10);
-
 /// Serve `endpoint` with `parts` on the current thread until the UI drops its
-/// link. Builds its own async runtime. When the link is gone it calls the
-/// backend's `shutdown` (tasks keep running in the backend itself) and
-/// returns.
+/// link. Builds its own async runtime. When the link is gone it finishes the
+/// commands already sent, notes the tasks still running (they keep running
+/// in the backend itself, and are followed again next time), calls the
+/// backend's `shutdown`, and returns.
 pub fn run_service(parts: ServiceParts, endpoint: WorkerEndpoint) {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("polywright-agent-io")
         .build()
         .expect("the OS refused to start the Project Agent's async runtime");
-    let (events, outbox) = std::sync::mpsc::channel();
+    let (commands, events) = endpoint.split();
     let service = Service::new(parts, runtime.handle().clone(), events);
-    let (commands, inbox) = std::sync::mpsc::channel();
+    let (forward, inbox) = std::sync::mpsc::channel();
     let dispatcher = Arc::clone(&service);
-    runtime.spawn_blocking(move || dispatcher.serve(&inbox));
-    pump(&service, &endpoint, &outbox, &commands);
+    let serving = runtime.spawn_blocking(move || dispatcher.serve(&inbox));
+    while let Some(command) = commands.recv() {
+        if urgent(&command) {
+            service.handle(command);
+        } else {
+            // Fails only if the dispatcher panicked, which the runtime reports.
+            let _ = forward.send(command);
+        }
+    }
     tracing::debug!("the UI closed its link; the Project Agent is shutting down");
-    drop(commands);
+    drop(forward);
+    let _ = runtime.block_on(serving);
+    service.close();
     runtime.block_on(service.backend.shutdown());
     runtime.shutdown_background();
+}
+
+/// Whether `command` must not wait behind the commands before it: a stop or
+/// a cancel, which only flags running work.
+fn urgent(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::StopTurn(_) | Command::Cancel(_) | Command::CancelTask(_)
+    )
 }
 
 /// Start the service on its own named thread and return the UI's link.
@@ -106,44 +122,6 @@ pub fn spawn_service(parts: ServiceParts, repaint: Repaint) -> WorkerLink {
         .spawn(move || run_service(parts, endpoint))
         .expect("the OS refused to start the Project Agent's thread");
     link
-}
-
-/// Forward events to the UI and commands to the dispatcher until the UI's
-/// link is gone.
-fn pump(
-    service: &Service,
-    endpoint: &WorkerEndpoint,
-    outbox: &Receiver<Event>,
-    commands: &Sender<(Command, BusyGuard)>,
-) {
-    loop {
-        // Read before draining: work that finishes after this read sends its
-        // last event first, so nothing is left behind when the pump blocks.
-        let busy = service.is_busy();
-        let waited = if busy {
-            outbox.recv_timeout(POLL).ok()
-        } else {
-            None
-        };
-        for event in waited.into_iter().chain(outbox.try_iter()) {
-            if !endpoint.emit(event) {
-                return;
-            }
-        }
-        let command = if busy {
-            match endpoint.try_recv() {
-                Some(command) => command,
-                None => continue,
-            }
-        } else {
-            match endpoint.recv() {
-                Some(command) => command,
-                None => return,
-            }
-        };
-        let guard = service.busy_guard();
-        let _ = commands.send((command, guard));
-    }
 }
 
 #[cfg(test)]

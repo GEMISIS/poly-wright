@@ -17,7 +17,7 @@ use polywright_backend::CancelToken;
 use polywright_backend::{ReasonerError, StopReason, TurnEvent, TurnItem, TurnSink};
 use polywright_core::conversation::{Answer, MessageContent, Question, Role};
 use polywright_core::decision::{DecidedBy, DecisionRecord, DecisionStatus, Door};
-use polywright_core::worker::Event;
+use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{
     ActivityKind, ActivityOutcome, ConversationId, DecisionId, QuestionId, TurnId,
 };
@@ -46,6 +46,34 @@ pub(crate) const INTERRUPTED: &str =
 /// How a revertible decision the user made can be undone.
 pub(crate) const REVERT_BY_ASKING: &str = "Tell the Project Agent you changed your mind.";
 
+/// What a command for a conversation that is not open is told.
+pub(crate) const NOT_OPEN: &str = "That conversation is not open.";
+
+/// Why a stop is refused when no turn runs.
+pub(crate) const NOTHING_TO_STOP: &str =
+    "The Project Agent is not working on a reply there, so there is nothing to stop.";
+
+/// Why an answer naming an option the question does not have is refused.
+pub(crate) const NO_SUCH_OPTION: &str =
+    "That option does not exist; pick one of the options shown, or answer in your own words.";
+
+/// Why words are refused for a question that takes only its options.
+pub(crate) const OPTIONS_ONLY: &str =
+    "This question takes one of its options; pick one, or write a message instead.";
+
+/// What a model error says, in lower case, when the conversation no longer
+/// fits the model's context window.
+pub(crate) const CONTEXT_SIGNALS: [&str; 8] = [
+    "context length",
+    "context_length",
+    "context window",
+    "context_window",
+    "maximum context",
+    "too many tokens",
+    "token limit",
+    "prompt is too long",
+];
+
 /// Why a turn ended.
 #[derive(Debug)]
 enum End {
@@ -67,7 +95,8 @@ impl Service {
         let next = {
             let mut state = self.state();
             let Some(conversation) = state.conversations.get_mut(id) else {
-                return self.not_open();
+                let subject = Subject::Conversation(id.clone());
+                return self.refuse_with(NoticeLevel::Warning, subject, NOT_OPEN.to_string());
             };
             self.post(
                 id,
@@ -81,10 +110,6 @@ impl Service {
         self.resume(id, next);
     }
 
-    pub(crate) fn not_open(&self) {
-        self.warn("That conversation is not open.".to_string());
-    }
-
     /// AnswerQuestion: show the answer and act on it.
     pub(crate) fn answer_question(
         self: &Arc<Self>,
@@ -92,19 +117,20 @@ impl Service {
         question: &QuestionId,
         answer: &Answer,
     ) {
+        let subject = Subject::Question(question.clone());
         let mut state = self.state();
         let Some(conversation) = state.conversations.get_mut(id) else {
-            return self.not_open();
+            return self.refuse_with(NoticeLevel::Warning, subject, NOT_OPEN.to_string());
         };
         let Some(asked) = conversation.question(question) else {
-            return self.warn("That question is not part of this conversation.".to_string());
+            let message = "That question is not part of this conversation.".to_string();
+            return self.refuse_with(NoticeLevel::Warning, subject, message);
         };
-        let Some(choice) = choice_text(&asked, answer) else {
-            return self.warn(
-                "That option does not exist; pick one of the options shown, or answer in your \
-                 own words."
-                    .to_string(),
-            );
+        let choice = match choice_text(&asked, answer) {
+            Ok(choice) => choice,
+            Err(problem) => {
+                return self.refuse_with(NoticeLevel::Warning, subject, problem.to_string());
+            }
         };
         self.post(
             id,
@@ -151,9 +177,13 @@ impl Service {
             }
             Purpose::Dispatch(args) if first => {
                 self.decided(id, &question, &choice, DecisionStatus::Accepted);
-                if let Err(problem) = self.start_task(id, call, args, None) {
-                    self.complete(id, call, problem, true);
-                }
+                // Creating its worktree runs git: not on the dispatcher.
+                let (id, call) = (id.clone(), call.to_string());
+                self.spawn(Box::new(move |service| {
+                    if let Err(problem) = service.begin_task(&id, &call, args, None) {
+                        service.complete(&id, &call, problem, true);
+                    }
+                }));
             }
             Purpose::Dispatch(_) => {
                 self.decided(id, &question, &choice, DecisionStatus::Rejected);
@@ -164,7 +194,7 @@ impl Service {
                     false,
                 );
             }
-            Purpose::Create(args) if first => self.create_project(id, call, &question, args),
+            Purpose::Create(args) if first => self.create_project(id, call, question, args),
             Purpose::Create(_) => {
                 self.decided(id, &question, &choice, DecisionStatus::Rejected);
                 self.complete(
@@ -251,12 +281,17 @@ impl Service {
         decision: &DecisionId,
         correction: &str,
     ) {
+        let subject = Subject::Decision(decision.clone());
+        if !self.state().conversations.contains_key(id) {
+            return self.refuse_with(NoticeLevel::Warning, subject, NOT_OPEN.to_string());
+        }
         let Some(old) = self
             .ledger()
             .into_iter()
             .find(|record| record.id == *decision)
         else {
-            return self.warn("That assumption is not in the decision ledger.".to_string());
+            let message = "That assumption is not in the decision ledger.".to_string();
+            return self.refuse_with(NoticeLevel::Warning, subject, message);
         };
         let superseded = DecisionRecord {
             at: Utc::now(),
@@ -283,19 +318,25 @@ impl Service {
         let current = self.state().current.clone();
         match current {
             Some(id) => self.send_message(&id, format!("[view \"{title}\"] {action} {context}")),
-            None => self.warn("Open a conversation before using a view.".to_string()),
+            None => self.refuse_with(
+                NoticeLevel::Warning,
+                Subject::View(view.to_string()),
+                "Open a conversation before using a view.".to_string(),
+            ),
         }
     }
 
-    /// StopTurn: ask the running turn to stop.
-    pub(crate) fn stop_turn(&self, id: &ConversationId) {
+    /// StopTurn (or Cancel of a turn's activity, which `subject` names): ask
+    /// the running turn to stop. Refused when no turn runs there.
+    pub(crate) fn stop_turn(&self, id: &ConversationId, subject: Subject) {
         let state = self.state();
-        if let Some(turn) = state
+        match state
             .conversations
             .get(id)
             .and_then(|conversation| conversation.running.as_ref())
         {
-            turn.cancel.cancel();
+            Some(turn) => turn.cancel.cancel(),
+            None => self.refuse(subject, NOTHING_TO_STOP.to_string()),
         }
     }
 
@@ -415,13 +456,21 @@ impl Service {
             let mut results = Vec::new();
             let mut waiting = false;
             for call in &calls {
+                // A stop during the round closes the calls not yet run: none
+                // of them asks, dispatches or reads anything.
+                if turn.cancel.is_cancelled() {
+                    results.push(tool_result(&call.id, STOPPED.to_string(), true));
+                    continue;
+                }
                 match self.call_tool(id, creator, call) {
                     Some(result) => results.push(result),
                     None => waiting = true,
                 }
             }
             self.add_items(id, &results, 1);
-            if waiting {
+            // Stopped with calls still waiting: the next pass ends it as
+            // cancelled, and the waiting calls stay open for their answers.
+            if waiting && !turn.cancel.is_cancelled() {
                 return End::Waiting;
             }
         }
@@ -528,7 +577,7 @@ impl Service {
                     detail: format!("Using {name}"),
                 },
             };
-            let _ = events.send(event);
+            events.emit(event);
         })
     }
 }
@@ -544,14 +593,18 @@ pub(crate) fn conversation<'a>(
         .expect("conversations stay in memory for the whole session")
 }
 
-/// What the user chose, in words, or `None` for an option that does not exist.
-pub(crate) fn choice_text(question: &Question, answer: &Answer) -> Option<String> {
+/// What the user chose, in words, or why the answer does not fit the
+/// question: an option it does not have, or words for one that takes only
+/// its options.
+pub(crate) fn choice_text(question: &Question, answer: &Answer) -> Result<String, &'static str> {
     match answer {
         Answer::Option(index) => question
             .options
             .get(*index)
-            .map(|option| option.label.clone()),
-        Answer::Text(text) => Some(text.clone()),
+            .map(|option| option.label.clone())
+            .ok_or(NO_SUCH_OPTION),
+        Answer::Text(_) if !question.allow_free_text => Err(OPTIONS_ONLY),
+        Answer::Text(text) => Ok(text.clone()),
     }
 }
 
@@ -569,8 +622,16 @@ pub(crate) fn stop_notice(stop: StopReason) -> Option<String> {
     }
 }
 
-/// A model failure in words the user can act on.
+/// A model failure in words the user can act on. A conversation grown past
+/// the model's context window needs a new one, whatever the error's kind.
 pub(crate) fn explain(error: &ReasonerError) -> String {
+    let text = error.to_string().to_lowercase();
+    if CONTEXT_SIGNALS.iter().any(|signal| text.contains(signal)) {
+        return format!(
+            "This conversation has grown too long for the model ({error}). Start a new \
+             conversation to keep going; the project's decisions and tasks carry over to it."
+        );
+    }
     match error {
         ReasonerError::NoCredentials(detail) => format!(
             "The Project Agent has no API key ({detail}). Add your Meta API key in Settings, or \
