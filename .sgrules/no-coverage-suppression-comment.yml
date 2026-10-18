@@ -1,0 +1,12 @@
+id: no-coverage-suppression-comment
+language: rust
+severity: error
+message: >-
+  Coverage-exclusion marker comments are banned (LCOV_EXCL, GRCOV_EXCL,
+  tarpaulin_include). `cargo xtask coverage` measures real coverage, and a gap
+  is closed with a test or a refactor, never by excluding the lines.
+rule:
+  any:
+    - kind: line_comment
+    - kind: block_comment
+  regex: 'LCOV_EXCL|GRCOV_EXCL|tarpaulin_include'

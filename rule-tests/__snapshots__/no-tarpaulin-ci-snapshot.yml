@@ -1,0 +1,35 @@
+id: no-tarpaulin-ci
+snapshots:
+  ? |
+    env:
+      MARKER: LCOV_EXCL_LINE
+  : labels:
+    - source: LCOV_EXCL_LINE
+      style: primary
+      start: 15
+      end: 29
+  ? |
+    jobs:
+      coverage:
+        steps:
+          - run: cargo tarpaulin --out Xml
+  : labels:
+    - source: cargo tarpaulin --out Xml
+      style: primary
+      start: 42
+      end: 67
+  ? |
+    jobs:
+      coverage:
+        steps:
+          - run: |
+              cargo install cargo-tarpaulin
+              cargo tarpaulin
+  : labels:
+    - source: |
+        |
+                  cargo install cargo-tarpaulin
+                  cargo tarpaulin
+      style: primary
+      start: 42
+      end: 110

@@ -1,0 +1,56 @@
+id: no-lint-suppression
+snapshots:
+  ? |
+    #![allow(missing_docs)]
+  : labels:
+    - source: '#![allow(missing_docs)]'
+      style: primary
+      start: 0
+      end: 23
+  ? |
+    #![expect(clippy::pedantic)]
+  : labels:
+    - source: '#![expect(clippy::pedantic)]'
+      style: primary
+      start: 0
+      end: 28
+  ? |
+    #[ allow (dead_code)]
+    fn spaced() {}
+  : labels:
+    - source: '#[ allow (dead_code)]'
+      style: primary
+      start: 0
+      end: 21
+  ? |
+    #[allow(clippy::too_many_arguments, reason = "a reason is not a licence")]
+    fn many() {}
+  : labels:
+    - source: '#[allow(clippy::too_many_arguments, reason = "a reason is not a licence")]'
+      style: primary
+      start: 0
+      end: 74
+  ? |
+    #[allow(dead_code)]
+    fn unused() {}
+  : labels:
+    - source: '#[allow(dead_code)]'
+      style: primary
+      start: 0
+      end: 19
+  ? |
+    #[cfg_attr(test, allow(dead_code))]
+    fn conditional() {}
+  : labels:
+    - source: '#[cfg_attr(test, allow(dead_code))]'
+      style: primary
+      start: 0
+      end: 35
+  ? |
+    #[expect(unused_variables)]
+    fn expected() {}
+  : labels:
+    - source: '#[expect(unused_variables)]'
+      style: primary
+      start: 0
+      end: 27

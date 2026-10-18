@@ -1,0 +1,41 @@
+id: ui-controls-via-widgets
+language: rust
+severity: error
+message: >-
+  Raw egui control outside `polywright_ui::widgets`. Every interactive control
+  must come from `polywright_ui::widgets`, which gives it PolyWright's visual
+  and sound feedback in the same frame as the input: hover and press
+  animation, a post-click pulse, and a sound cue. A raw `ui.button`,
+  `Button::new`, `ui.checkbox`, `ui.selectable_label`, `ui.toggle_value` or
+  `ui.radio_value` skips all of it. Use the matching widget, or add one to
+  `widgets/` if it does not exist yet.
+note: >-
+  `crates/polywright-ui/src/widgets/` is exempt because it is where the raw
+  controls get wrapped. Test modules and sibling test files are exempt too.
+files:
+  - "crates/polywright-ui/src/**/*.rs"
+ignores:
+  - "crates/polywright-ui/src/widgets/**"
+  - "**/tests.rs"
+  - "**/*_tests.rs"
+rule:
+  any:
+    - pattern: $UI.button($$$)
+    - pattern: $UI.small_button($$$)
+    - pattern: $UI.checkbox($$$)
+    - pattern: $UI.selectable_label($$$)
+    - pattern: $UI.toggle_value($$$)
+    - pattern: $UI.radio_value($$$)
+    # `Button::new(..)` and the other `Button` constructors, bare or qualified
+    # (`egui::Button::new(..)`, `eframe::egui::Button::selectable(..)`).
+    - kind: call_expression
+      has:
+        field: function
+        regex: '^(\w+::)*Button::(new|selectable|image|image_and_text|opt_image_and_text)$'
+  not:
+    inside:
+      kind: mod_item
+      has:
+        kind: identifier
+        regex: '^tests$|_tests$'
+      stopBy: end

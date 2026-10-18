@@ -1,0 +1,112 @@
+id: no-blocking-in-ui
+valid:
+  - |
+    fn apply(app: &mut App) {
+        while let Ok(event) = app.events.try_recv() {
+            app.state.apply(event);
+        }
+    }
+  - |
+    fn send(app: &App) {
+        app.commands.send(Command::ScanProject(app.dir.clone()));
+    }
+  - |
+    use std::sync::mpsc::{Receiver, Sender};
+    use std::path::PathBuf;
+    use std::{fmt, io};
+  - |
+    fn label(parts: &[&str], base: &std::path::Path) -> std::path::PathBuf {
+        let joined = parts.join(", ");
+        base.join(joined)
+    }
+  - |
+    fn spawn_is_fine() {
+        std::thread::spawn(|| {});
+    }
+  - |
+    fn render(ui: &mut egui::Ui) {
+        ui.ctx().request_repaint();
+    }
+  - |
+    // The fs_watch name merely contains `fs`; it is not `std::fs`.
+    use crate::fs_watch::Watcher;
+  - |
+    #[cfg(test)]
+    mod tests {
+        use std::fs;
+        fn wait_for_event(rx: &Receiver<Event>) -> Event {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            rx.recv().unwrap()
+        }
+    }
+invalid:
+  - |
+    fn load(path: &std::path::Path) -> String {
+        std::fs::read_to_string(path).unwrap()
+    }
+  - |
+    use std::fs;
+  - |
+    use std::fs::File;
+  - |
+    use std::process::Command;
+  - |
+    use std::net::TcpStream;
+  - |
+    use std::{fs, io};
+  - |
+    use std::{io::Read, process::Command};
+  - |
+    fn child() -> std::process::Child {
+        todo!()
+    }
+  - |
+    fn connect() {
+        let _ = std::net::TcpStream::connect("127.0.0.1:80");
+    }
+  - |
+    fn nap() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+  - |
+    fn nap() {
+        thread::sleep(DELAY);
+    }
+  - |
+    use std::thread::sleep;
+  - |
+    fn wait(rx: &Receiver<Event>) {
+        let _ = rx.recv();
+    }
+  - |
+    fn wait(rx: &Receiver<Event>) {
+        let _ = rx.recv_timeout(TIMEOUT);
+    }
+  - |
+    fn finish(handle: std::thread::JoinHandle<()>) {
+        handle.join().unwrap();
+    }
+  - |
+    fn run(rt: &Runtime) {
+        rt.block_on(async {});
+    }
+  - |
+    fn run() {
+        futures::executor::block_on(async {});
+    }
+  - |
+    fn run() {
+        block_on(async {});
+    }
+  - |
+    fn read(state: &Mutex<State>) {
+        let _guard = state.lock().unwrap();
+    }
+  - |
+    fn park(cvar: &Condvar, guard: MutexGuard<'_, bool>) {
+        let _ = cvar.wait(guard);
+    }
+  - |
+    fn reap(child: &mut Child) {
+        let _ = child.wait();
+    }

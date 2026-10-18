@@ -1,0 +1,57 @@
+id: no-blocking-in-ui
+language: rust
+severity: error
+message: >-
+  Blocking call on the UI thread. PolyWright's UI thread never blocks: every
+  frame reads state, draws, and collects commands, so a stalled call freezes
+  the whole window, its hover and press feedback, and its sound cues. Filesystem,
+  process and network access (`std::fs`, `std::process`, `std::net`), sleeping,
+  blocking `recv`, `join`, `block_on`, and `lock`/`wait` on a Mutex, RwLock or
+  Condvar are all banned in polywright-ui. Send a `Command` to the worker
+  instead, and apply the `Event` it sends back with `try_recv`.
+note: >-
+  Test modules and sibling test files are exempt: they drive the UI from the
+  test thread, which is not the UI thread. `xtask structure` separately keeps
+  tokio, reqwest, rodio, cpal and ureq out of this crate's dependencies.
+files:
+  - "crates/polywright-ui/src/**/*.rs"
+ignores:
+  - "**/tests.rs"
+  - "**/*_tests.rs"
+rule:
+  any:
+    # `std::fs`, `std::process` and `std::net` as a path anywhere: a call
+    # (`std::fs::read(..)`), a type (`std::process::Child`), or a `use` of one
+    # (`use std::net::TcpStream;`). The innermost path node is the one matched,
+    # so each use is reported once.
+    - kind: scoped_identifier
+      regex: '^(::)?std::(fs|process|net)$'
+    # The same modules imported through a use list: `use std::{fs, io};`.
+    - kind: use_declaration
+      regex: '\bstd::\{[^;]*\b(fs|process|net)\b'
+    # `thread::sleep(..)` and `std::thread::sleep(..)`, and `use` of either.
+    - kind: scoped_identifier
+      regex: '(^|::)thread::sleep$'
+    # Blocking receives. `try_recv` is a different method and is the one to use.
+    - pattern: $RX.recv()
+    - pattern: $RX.recv_timeout($$$)
+    # Joining a thread. `join` with arguments (`Path::join`, `[..].join(",")`)
+    # does not block and is not matched.
+    - pattern: $HANDLE.join()
+    # Driving a future to completion: `runtime.block_on(..)`,
+    # `futures::executor::block_on(..)`, `pollster::block_on(..)`.
+    - pattern: $RUNTIME.block_on($$$)
+    - kind: call_expression
+      has:
+        field: function
+        regex: '^(\w+::)*block_on$'
+    # Lock acquisition and condition waits.
+    - pattern: $MUTEX.lock()
+    - pattern: $CONDVAR.wait($$$)
+  not:
+    inside:
+      kind: mod_item
+      has:
+        kind: identifier
+        regex: '^tests$|_tests$'
+      stopBy: end

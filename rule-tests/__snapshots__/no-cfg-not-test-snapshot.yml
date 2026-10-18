@@ -1,0 +1,50 @@
+id: no-cfg-not-test
+snapshots:
+  ? |
+    #![cfg(not(test))]
+  : labels:
+    - source: '#![cfg(not(test))]'
+      style: primary
+      start: 0
+      end: 18
+  ? |
+    #[cfg( not( test ) )]
+    fn spaced() {}
+  : labels:
+    - source: '#[cfg( not( test ) )]'
+      style: primary
+      start: 0
+      end: 21
+  ? |
+    #[cfg(all(not(test), unix))]
+    fn nested() {}
+  : labels:
+    - source: '#[cfg(all(not(test), unix))]'
+      style: primary
+      start: 0
+      end: 28
+  ? |
+    #[cfg(not(test))]
+    fn real_io() {}
+  : labels:
+    - source: '#[cfg(not(test))]'
+      style: primary
+      start: 0
+      end: 17
+  ? |
+    #[cfg_attr(not(test), inline)]
+    fn attr_form() {}
+  : labels:
+    - source: '#[cfg_attr(not(test), inline)]'
+      style: primary
+      start: 0
+      end: 30
+  ? |
+    fn h() -> bool {
+        cfg!(not(test))
+    }
+  : labels:
+    - source: cfg!(not(test))
+      style: primary
+      start: 21
+      end: 36

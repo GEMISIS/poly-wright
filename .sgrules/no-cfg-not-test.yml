@@ -1,0 +1,20 @@
+id: no-cfg-not-test
+language: rust
+severity: error
+message: >-
+  `cfg(not(test))` is banned: it compiles real code out of the test build, so
+  the coverage gate never sees it and the tests never run it. Put real I/O that
+  a unit test cannot reach in a composition root (a `main.rs`, which the
+  coverage gate excludes), or behind an injected seam (a trait object,
+  `&dyn Fn` or a fn pointer) that tests replace with a fake.
+note: >-
+  This also covers `cfg_attr(not(test), ..)`, `cfg(all(not(test), ..))` and the
+  `cfg!(not(test))` macro, which hide code the same way.
+rule:
+  any:
+    - kind: attribute_item
+      regex: '^#\[\s*cfg(_attr)?\s*\(.*\bnot\s*\(\s*test\s*\)'
+    - kind: inner_attribute_item
+      regex: '^#!\[\s*cfg(_attr)?\s*\(.*\bnot\s*\(\s*test\s*\)'
+    - kind: macro_invocation
+      regex: '^cfg!\s*\(.*\bnot\s*\(\s*test\s*\)'

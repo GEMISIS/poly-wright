@@ -1,0 +1,95 @@
+id: ui-controls-via-widgets
+snapshots:
+  ? |
+    fn add(ui: &mut egui::Ui) {
+        ui.add(Button::new("Open"));
+    }
+  : labels:
+    - source: Button::new("Open")
+      style: primary
+      start: 39
+      end: 58
+    - source: Button::new
+      style: secondary
+      start: 39
+      end: 50
+  ? |
+    fn add(ui: &mut egui::Ui) {
+        ui.add(eframe::egui::Button::selectable(true, "Open"));
+    }
+  : labels:
+    - source: eframe::egui::Button::selectable(true, "Open")
+      style: primary
+      start: 39
+      end: 85
+    - source: eframe::egui::Button::selectable
+      style: secondary
+      start: 39
+      end: 71
+  ? |
+    fn add(ui: &mut egui::Ui) {
+        ui.add(egui::Button::new("Open"));
+    }
+  : labels:
+    - source: egui::Button::new("Open")
+      style: primary
+      start: 39
+      end: 64
+    - source: egui::Button::new
+      style: secondary
+      start: 39
+      end: 56
+  ? |
+    fn settings(ui: &mut egui::Ui, muted: &mut bool) {
+        ui.checkbox(muted, "Mute");
+    }
+  : labels:
+    - source: ui.checkbox(muted, "Mute")
+      style: primary
+      start: 55
+      end: 81
+  ? |
+    fn tabs(ui: &mut egui::Ui, on: bool) {
+        ui.selectable_label(on, "Overview");
+    }
+  : labels:
+    - source: ui.selectable_label(on, "Overview")
+      style: primary
+      start: 43
+      end: 78
+  ? |
+    fn theme(ui: &mut egui::Ui, theme: &mut Theme) {
+        ui.radio_value(theme, Theme::Dark, "Dark");
+    }
+  : labels:
+    - source: ui.radio_value(theme, Theme::Dark, "Dark")
+      style: primary
+      start: 53
+      end: 95
+  ? |
+    fn toggle(ui: &mut egui::Ui, on: &mut bool) {
+        ui.toggle_value(on, "Debug");
+    }
+  : labels:
+    - source: ui.toggle_value(on, "Debug")
+      style: primary
+      start: 50
+      end: 78
+  ? |
+    fn toolbar(ui: &mut egui::Ui) {
+        if ui.button("Open").clicked() {}
+    }
+  : labels:
+    - source: ui.button("Open")
+      style: primary
+      start: 39
+      end: 56
+  ? |
+    fn toolbar(ui: &mut egui::Ui) {
+        ui.small_button("x");
+    }
+  : labels:
+    - source: ui.small_button("x")
+      style: primary
+      start: 36
+      end: 56

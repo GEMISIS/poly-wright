@@ -1,0 +1,185 @@
+id: no-blocking-in-ui
+snapshots:
+  ? |
+    fn child() -> std::process::Child {
+        todo!()
+    }
+  : labels:
+    - source: std::process
+      style: primary
+      start: 14
+      end: 26
+  ? |
+    fn connect() {
+        let _ = std::net::TcpStream::connect("127.0.0.1:80");
+    }
+  : labels:
+    - source: std::net
+      style: primary
+      start: 27
+      end: 35
+  ? |
+    fn finish(handle: std::thread::JoinHandle<()>) {
+        handle.join().unwrap();
+    }
+  : labels:
+    - source: handle.join()
+      style: primary
+      start: 53
+      end: 66
+  ? |
+    fn load(path: &std::path::Path) -> String {
+        std::fs::read_to_string(path).unwrap()
+    }
+  : labels:
+    - source: std::fs
+      style: primary
+      start: 48
+      end: 55
+  ? |
+    fn nap() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+  : labels:
+    - source: std::thread::sleep
+      style: primary
+      start: 15
+      end: 33
+  ? |
+    fn nap() {
+        thread::sleep(DELAY);
+    }
+  : labels:
+    - source: thread::sleep
+      style: primary
+      start: 15
+      end: 28
+  ? |
+    fn park(cvar: &Condvar, guard: MutexGuard<'_, bool>) {
+        let _ = cvar.wait(guard);
+    }
+  : labels:
+    - source: cvar.wait(guard)
+      style: primary
+      start: 67
+      end: 83
+  ? |
+    fn read(state: &Mutex<State>) {
+        let _guard = state.lock().unwrap();
+    }
+  : labels:
+    - source: state.lock()
+      style: primary
+      start: 49
+      end: 61
+  ? |
+    fn reap(child: &mut Child) {
+        let _ = child.wait();
+    }
+  : labels:
+    - source: child.wait()
+      style: primary
+      start: 41
+      end: 53
+  ? |
+    fn run() {
+        block_on(async {});
+    }
+  : labels:
+    - source: block_on(async {})
+      style: primary
+      start: 15
+      end: 33
+    - source: block_on
+      style: secondary
+      start: 15
+      end: 23
+  ? |
+    fn run() {
+        futures::executor::block_on(async {});
+    }
+  : labels:
+    - source: futures::executor::block_on(async {})
+      style: primary
+      start: 15
+      end: 52
+    - source: futures::executor::block_on
+      style: secondary
+      start: 15
+      end: 42
+  ? |
+    fn run(rt: &Runtime) {
+        rt.block_on(async {});
+    }
+  : labels:
+    - source: rt.block_on(async {})
+      style: primary
+      start: 27
+      end: 48
+  ? |
+    fn wait(rx: &Receiver<Event>) {
+        let _ = rx.recv();
+    }
+  : labels:
+    - source: rx.recv()
+      style: primary
+      start: 44
+      end: 53
+  ? |
+    fn wait(rx: &Receiver<Event>) {
+        let _ = rx.recv_timeout(TIMEOUT);
+    }
+  : labels:
+    - source: rx.recv_timeout(TIMEOUT)
+      style: primary
+      start: 44
+      end: 68
+  ? |
+    use std::fs::File;
+  : labels:
+    - source: std::fs
+      style: primary
+      start: 4
+      end: 11
+  ? |
+    use std::fs;
+  : labels:
+    - source: std::fs
+      style: primary
+      start: 4
+      end: 11
+  ? |
+    use std::net::TcpStream;
+  : labels:
+    - source: std::net
+      style: primary
+      start: 4
+      end: 12
+  ? |
+    use std::process::Command;
+  : labels:
+    - source: std::process
+      style: primary
+      start: 4
+      end: 16
+  ? |
+    use std::thread::sleep;
+  : labels:
+    - source: std::thread::sleep
+      style: primary
+      start: 4
+      end: 22
+  ? |
+    use std::{fs, io};
+  : labels:
+    - source: use std::{fs, io};
+      style: primary
+      start: 0
+      end: 18
+  ? |
+    use std::{io::Read, process::Command};
+  : labels:
+    - source: use std::{io::Read, process::Command};
+      style: primary
+      start: 0
+      end: 38
