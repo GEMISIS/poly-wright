@@ -1,0 +1,746 @@
+//! The reasoner against a local mock of Meta's Model API: a tokio listener on
+//! 127.0.0.1 that records each request and plays back a scripted reply,
+//! recorded SSE bodies included, with delays, stalls and dropped connections.
+
+use std::sync::Mutex;
+
+use polywright_backend::fake::FakeCredentials;
+use polywright_backend::{ContextBlock, CredentialStatus, StopReason, TurnEvent, TurnItem, Usage};
+use polywright_core::settings::{MemorySettingsStore, SettingsError, UserSettings};
+use serde_json::json;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+use super::*;
+
+// ─── The mock server ─────────────────────────────────────────────────────
+
+/// What the server does once a reply's body has been sent.
+#[derive(Clone, Copy)]
+enum End {
+    /// Close the connection.
+    Close,
+    /// Keep it open and send nothing more, like a stalled upstream.
+    Hold,
+}
+
+/// One scripted HTTP reply.
+struct Reply {
+    status: u16,
+    headers: Vec<(&'static str, String)>,
+    /// Body pieces, each written after its delay.
+    chunks: Vec<(Duration, Vec<u8>)>,
+    end: End,
+}
+
+/// A request the server received.
+#[derive(Debug, Clone)]
+struct Recorded {
+    /// The request line and headers.
+    head: String,
+    /// The body.
+    body: String,
+}
+
+struct Server {
+    url: String,
+    requests: Arc<Mutex<Vec<Recorded>>>,
+}
+
+impl Server {
+    fn requests(&self) -> Vec<Recorded> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+/// Serve `replies`, one connection each, in order.
+async fn serve(replies: Vec<Reply>) -> Server {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let url = format!("http://{}/v1", listener.local_addr().expect("address"));
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&requests);
+    tokio::spawn(async move {
+        for reply in replies {
+            let (mut socket, _) = listener.accept().await.expect("accept");
+            let request = read_request(&mut socket).await;
+            seen.lock().unwrap().push(request);
+            let mut head = format!("HTTP/1.1 {} Scripted\r\n", reply.status);
+            for (name, value) in &reply.headers {
+                head.push_str(&format!("{name}: {value}\r\n"));
+            }
+            head.push_str("connection: close\r\n\r\n");
+            let _ = socket.write_all(head.as_bytes()).await;
+            for (delay, bytes) in reply.chunks {
+                tokio::time::sleep(delay).await;
+                let _ = socket.write_all(&bytes).await;
+                let _ = socket.flush().await;
+            }
+            match reply.end {
+                End::Close => {
+                    let _ = socket.shutdown().await;
+                }
+                End::Hold => tokio::time::sleep(Duration::from_secs(60)).await,
+            }
+        }
+    });
+    Server { url, requests }
+}
+
+/// Read one request: its head, then as much body as its content-length says.
+async fn read_request(socket: &mut TcpStream) -> Recorded {
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 8192];
+    let head_end = loop {
+        let n = socket.read(&mut chunk).await.expect("read");
+        assert!(n > 0, "the client hung up mid-request");
+        buffer.extend_from_slice(&chunk[..n]);
+        if let Some(end) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
+            break end;
+        }
+    };
+    let head = String::from_utf8_lossy(&buffer[..head_end]).into_owned();
+    let length: usize = head
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, value)| value.trim().parse().ok())
+        .unwrap_or(0);
+    let body_start = head_end + 4;
+    while buffer.len() < body_start + length {
+        let n = socket.read(&mut chunk).await.expect("read the body");
+        assert!(n > 0, "the client hung up mid-body");
+        buffer.extend_from_slice(&chunk[..n]);
+    }
+    let body = String::from_utf8_lossy(&buffer[body_start..body_start + length]).into_owned();
+    Recorded { head, body }
+}
+
+/// Frame `events` as server-sent events, the way the route sends them.
+fn sse(events: &[Value]) -> Vec<u8> {
+    events
+        .iter()
+        .map(|event| {
+            format!(
+                "event: {}\ndata: {event}\n\n",
+                event["type"].as_str().unwrap_or_default()
+            )
+        })
+        .collect::<String>()
+        .into_bytes()
+}
+
+/// A 200 event stream sending `chunks`, then doing `end`.
+fn stream(chunks: Vec<(Duration, Vec<u8>)>, end: End) -> Reply {
+    Reply {
+        status: 200,
+        headers: vec![("content-type", "text/event-stream".to_string())],
+        chunks,
+        end,
+    }
+}
+
+/// A complete reply with `body`.
+fn answer(status: u16, body: &str) -> Reply {
+    Reply {
+        status,
+        headers: vec![
+            ("content-type", "application/json".to_string()),
+            ("content-length", body.len().to_string()),
+        ],
+        chunks: vec![(Duration::ZERO, body.as_bytes().to_vec())],
+        end: End::Close,
+    }
+}
+
+/// One body piece, sent at once.
+fn now(bytes: Vec<u8>) -> Vec<(Duration, Vec<u8>)> {
+    vec![(Duration::ZERO, bytes)]
+}
+
+// ─── Fixtures ────────────────────────────────────────────────────────────
+
+const KEY: &str = "meta-key-0123";
+
+fn reasoner(url: &str, key: Option<&str>) -> MetaReasoner {
+    MetaReasoner::new(
+        Arc::new(FakeCredentials::new(
+            key.map(|k| Secret::new(k.to_string())),
+        )),
+        Arc::new(MemorySettingsStore::default()),
+        format!("{url}/"),
+    )
+}
+
+fn request() -> TurnRequest {
+    TurnRequest {
+        instructions: "Be brief.".to_string(),
+        context: vec![ContextBlock {
+            label: "project".to_string(),
+            text: "todo".to_string(),
+        }],
+        history: vec![TurnItem::User {
+            text: "hi".to_string(),
+        }],
+        tools: Vec::new(),
+        model: "muse-spark-1.3".to_string(),
+        effort: Some("low".to_string()),
+        max_output_tokens: Some(8192),
+        cancel: CancelToken::new(),
+    }
+}
+
+/// A sink that records every event.
+fn recorder() -> (TurnSink, Arc<Mutex<Vec<TurnEvent>>>) {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&events);
+    let sink: TurnSink = Arc::new(move |event| seen.lock().unwrap().push(event));
+    (sink, events)
+}
+
+fn reasoning_item() -> Value {
+    json!({ "id": "rs_9", "type": "reasoning", "encrypted_content": "sealed", "summary": [] })
+}
+
+fn completed() -> Value {
+    json!({ "type": "response.completed", "response": { "status": "completed", "output": [],
+        "usage": { "input_tokens": 42, "output_tokens": 7, "total_tokens": 49 } } })
+}
+
+fn text_turn() -> Vec<Value> {
+    vec![
+        json!({ "type": "response.created", "sequence_number": 0, "response": {} }),
+        json!({ "type": "response.output_item.done", "output_index": 0, "item": reasoning_item() }),
+        json!({ "type": "response.reasoning_summary_text.delta", "output_index": 0, "delta": "Hmm" }),
+        json!({ "type": "response.output_text.delta", "output_index": 1, "delta": "Hi " }),
+        json!({ "type": "response.output_text.delta", "output_index": 1, "delta": "there" }),
+        json!({ "type": "response.output_item.done", "output_index": 1, "item": {
+            "type": "message", "role": "assistant",
+            "content": [{ "type": "output_text", "text": "Hi there" }] } }),
+        completed(),
+    ]
+}
+
+/// A provider that answers `answer` and records the source it was asked for.
+struct Scripted {
+    answer: Result<Secret, CredentialError>,
+    asked: Mutex<Vec<CredentialSource>>,
+}
+
+impl Scripted {
+    fn new(answer: Result<Secret, CredentialError>) -> Arc<Self> {
+        Arc::new(Self {
+            answer,
+            asked: Mutex::new(Vec::new()),
+        })
+    }
+}
+
+impl CredentialProvider for Scripted {
+    fn status(&self, source: CredentialSource) -> CredentialStatus {
+        CredentialStatus {
+            source,
+            found: None,
+            detail: String::new(),
+        }
+    }
+    fn key(&self, source: CredentialSource) -> Result<Secret, CredentialError> {
+        self.asked.lock().unwrap().push(source);
+        self.answer.clone()
+    }
+    fn store(&self, _: &Secret, _: bool) -> Result<(), CredentialError> {
+        Ok(())
+    }
+}
+
+/// A provider whose lookup panics, as a broken platform store might.
+struct Exploding;
+
+impl CredentialProvider for Exploding {
+    fn status(&self, source: CredentialSource) -> CredentialStatus {
+        Scripted::new(Ok(Secret::new(String::new()))).status(source)
+    }
+    fn key(&self, _: CredentialSource) -> Result<Secret, CredentialError> {
+        panic!("the keychain exploded")
+    }
+    fn store(&self, _: &Secret, _: bool) -> Result<(), CredentialError> {
+        Ok(())
+    }
+}
+
+/// Settings that cannot be read.
+struct Unreadable;
+
+impl SettingsStore for Unreadable {
+    fn load(&self) -> Result<UserSettings, SettingsError> {
+        Err(SettingsError::Invalid {
+            path: "settings.toml".into(),
+            message: "not TOML".to_string(),
+        })
+    }
+    fn save(&self, _: &UserSettings) -> Result<(), SettingsError> {
+        Ok(())
+    }
+}
+
+// ─── Turns ───────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_text_turn_posts_the_body_with_the_key_and_streams_the_reply() {
+    let body = sse(&text_turn());
+    // Split mid-event, the way a socket hands bytes over.
+    let (head, tail) = body.split_at(body.len() / 2);
+    let server = serve(vec![stream(
+        vec![
+            (Duration::ZERO, head.to_vec()),
+            (Duration::ZERO, tail.to_vec()),
+        ],
+        End::Close,
+    )])
+    .await;
+    let (sink, events) = recorder();
+
+    let outcome = reasoner(&server.url, Some(KEY))
+        .turn(request(), sink)
+        .await
+        .expect("a finished turn");
+
+    assert_eq!(
+        outcome,
+        TurnOutcome {
+            items: vec![
+                TurnItem::Opaque {
+                    item: reasoning_item()
+                },
+                TurnItem::Agent {
+                    text: "Hi there".to_string()
+                },
+            ],
+            stop: StopReason::EndTurn,
+            usage: Usage {
+                input_tokens: 42,
+                output_tokens: 7
+            },
+        }
+    );
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec![
+            TurnEvent::ThinkingDelta("Hmm".to_string()),
+            TurnEvent::TextDelta("Hi ".to_string()),
+            TurnEvent::TextDelta("there".to_string()),
+        ]
+    );
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    let head = requests[0].head.to_ascii_lowercase();
+    assert!(
+        head.starts_with("post /v1/responses http/1.1\r\n"),
+        "{head}"
+    );
+    assert!(
+        head.contains(&format!("authorization: bearer {KEY}\r\n")),
+        "{head}"
+    );
+    assert!(
+        head.contains("content-type: application/json\r\n"),
+        "{head}"
+    );
+    let sent: Value = serde_json::from_str(&requests[0].body).expect("a JSON body");
+    assert_eq!(
+        sent,
+        json!({
+            "model": "muse-spark-1.3",
+            "store": false,
+            "stream": true,
+            "instructions": "Be brief.",
+            "include": ["reasoning.encrypted_content"],
+            "reasoning": { "effort": "low", "summary": "auto" },
+            "max_output_tokens": 8192,
+            "input": [
+                { "type": "message", "role": "developer",
+                  "content": [{ "type": "input_text", "text": "## project\n\ntodo" }] },
+                { "type": "message", "role": "user",
+                  "content": [{ "type": "input_text", "text": "hi" }] },
+            ],
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_tool_call_turn_announces_the_call_and_returns_it() {
+    let server = serve(vec![stream(
+        now(sse(&[
+            json!({ "type": "response.output_item.added", "output_index": 0, "item": {
+                "id": "fc_1", "type": "function_call", "status": "in_progress",
+                "call_id": "call_1", "name": "list_dir", "arguments": "" } }),
+            json!({ "type": "response.function_call_arguments.delta", "output_index": 0,
+                "item_id": "fc_1", "delta": "{\"path\":\".\"}" }),
+            json!({ "type": "response.output_item.done", "output_index": 0, "item": {
+                "id": "fc_1", "type": "function_call", "status": "completed",
+                "call_id": "call_1", "name": "list_dir", "arguments": "{\"path\":\".\"}" } }),
+            completed(),
+        ])),
+        End::Close,
+    )])
+    .await;
+    let (sink, events) = recorder();
+    let outcome = reasoner(&server.url, Some(KEY))
+        .turn(request(), sink)
+        .await
+        .expect("a finished turn");
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec![TurnEvent::ToolCallStarted {
+            id: "call_1".to_string(),
+            name: "list_dir".to_string(),
+        }]
+    );
+    assert_eq!(
+        outcome.items,
+        vec![TurnItem::ToolCall {
+            id: "call_1".to_string(),
+            name: "list_dir".to_string(),
+            arguments: json!({ "path": "." }),
+        }]
+    );
+    assert_eq!(outcome.stop, StopReason::ToolUse);
+}
+
+#[tokio::test]
+async fn a_slow_upstream_is_waited_for() {
+    // Longer than the cancel poll, so the wait loops before the reply comes.
+    let server = serve(vec![stream(
+        vec![(CANCEL_POLL * 6, sse(&text_turn()))],
+        End::Close,
+    )])
+    .await;
+    let (sink, _) = recorder();
+    let outcome = reasoner(&server.url, Some(KEY))
+        .turn(request(), sink)
+        .await
+        .expect("a finished turn");
+    assert_eq!(outcome.stop, StopReason::EndTurn);
+}
+
+// ─── Refusals and failures ───────────────────────────────────────────────
+
+#[tokio::test]
+async fn refusals_map_to_the_contract_errors_with_the_providers_message_and_never_the_key() {
+    let server = serve(vec![
+        answer(
+            401,
+            &json!({ "error": { "message": format!("Incorrect API key provided: {KEY}"),
+                "type": "authentication_error", "param": null, "code": "invalid_api_key" } })
+            .to_string(),
+        ),
+        answer(
+            403,
+            r#"{"error":{"message":"This key cannot use muse-spark-1.3"}}"#,
+        ),
+        answer(
+            429,
+            r#"{"error":{"message":"Rate limit exceeded","type":"rate_limit_error"}}"#,
+        ),
+        answer(500, "boom"),
+        answer(404, ""),
+    ])
+    .await;
+    let reasoner = reasoner(&server.url, Some(KEY));
+    let mut errors = Vec::new();
+    for _ in 0..5 {
+        let (sink, _) = recorder();
+        errors.push(reasoner.turn(request(), sink).await.unwrap_err());
+    }
+    assert_eq!(
+        errors,
+        vec![
+            ReasonerError::Unauthorized(
+                "HTTP 401: Incorrect API key provided: [redacted]".to_string()
+            ),
+            ReasonerError::Unauthorized("HTTP 403: This key cannot use muse-spark-1.3".to_string()),
+            ReasonerError::RateLimited("HTTP 429: Rate limit exceeded".to_string()),
+            ReasonerError::Protocol("HTTP 500: boom".to_string()),
+            ReasonerError::Protocol("HTTP 404: no details".to_string()),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_malformed_event_is_a_protocol_error() {
+    let server = serve(vec![stream(
+        now(b"data: {\"type\":\"response.output_text.delta\",\n\n".to_vec()),
+        End::Close,
+    )])
+    .await;
+    let (sink, _) = recorder();
+    let error = reasoner(&server.url, Some(KEY))
+        .turn(request(), sink)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{error:?}").starts_with("Protocol(\"the model sent an event that is not JSON"),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_dropped_connection_is_a_transport_error() {
+    // Chunked framing, cut off mid-body: the client sees the body fail.
+    let first = sse(&[json!({ "type": "response.output_text.delta", "delta": "Hi" })]);
+    let mut chunk = format!("{:x}\r\n", first.len()).into_bytes();
+    chunk.extend_from_slice(&first);
+    chunk.extend_from_slice(b"\r\n5\r\nda");
+    let server = serve(vec![Reply {
+        status: 200,
+        headers: vec![
+            ("content-type", "text/event-stream".to_string()),
+            ("transfer-encoding", "chunked".to_string()),
+        ],
+        chunks: now(chunk),
+        end: End::Close,
+    }])
+    .await;
+    let (sink, events) = recorder();
+    let error = reasoner(&server.url, Some(KEY))
+        .turn(request(), sink)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{error:?}").starts_with("Transport(\"the connection failed mid-reply"),
+        "{error:?}"
+    );
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec![TurnEvent::TextDelta("Hi".to_string())]
+    );
+}
+
+#[tokio::test]
+async fn a_reply_that_ends_without_finishing_is_a_transport_error() {
+    let server = serve(vec![stream(
+        now(sse(&[
+            json!({ "type": "response.output_text.delta", "delta": "Hi" }),
+        ])),
+        End::Close,
+    )])
+    .await;
+    let (sink, _) = recorder();
+    assert_eq!(
+        reasoner(&server.url, Some(KEY)).turn(request(), sink).await,
+        Err(ReasonerError::Transport(
+            "the connection closed before the reply finished".to_string()
+        ))
+    );
+}
+
+#[tokio::test]
+async fn an_unreachable_api_is_a_transport_error() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    drop(listener);
+    let (sink, _) = recorder();
+    let error = reasoner(&url, Some(KEY))
+        .turn(request(), sink)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{error:?}").starts_with("Transport(\"could not send the request: "),
+        "{error:?}"
+    );
+}
+
+// ─── Cancelling ──────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn cancelling_mid_stream_returns_what_arrived() {
+    let server = serve(vec![stream(
+        now(sse(&[
+            json!({ "type": "response.output_item.done", "output_index": 0, "item": reasoning_item() }),
+            json!({ "type": "response.output_text.delta", "output_index": 1, "delta": "Partial" }),
+        ])),
+        End::Hold,
+    )])
+    .await;
+    let request = request();
+    let cancel = request.cancel.clone();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&events);
+    // Cancel as the first text arrives, as the user pressing Stop would.
+    let sink: TurnSink = Arc::new(move |event| {
+        seen.lock().unwrap().push(event);
+        cancel.cancel();
+    });
+    let outcome = reasoner(&server.url, Some(KEY))
+        .turn(request, sink)
+        .await
+        .expect("a cancelled turn is not an error");
+    assert_eq!(
+        outcome,
+        TurnOutcome {
+            items: vec![
+                TurnItem::Opaque {
+                    item: reasoning_item()
+                },
+                TurnItem::Agent {
+                    text: "Partial".to_string()
+                },
+            ],
+            stop: StopReason::Cancelled,
+            usage: Usage::default(),
+        }
+    );
+}
+
+#[tokio::test]
+async fn cancelling_a_stalled_stream_stops_waiting() {
+    let server = serve(vec![stream(Vec::new(), End::Hold)]).await;
+    let request = request();
+    let cancel = request.cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(CANCEL_POLL * 3).await;
+        cancel.cancel();
+    });
+    let (sink, _) = recorder();
+    let outcome = reasoner(&server.url, Some(KEY))
+        .turn(request, sink)
+        .await
+        .expect("a cancelled turn");
+    assert_eq!(outcome.stop, StopReason::Cancelled);
+    assert_eq!(outcome.items, Vec::new());
+}
+
+#[tokio::test]
+async fn a_turn_cancelled_before_it_starts_sends_nothing() {
+    let server = serve(Vec::new()).await;
+    let request = request();
+    request.cancel.cancel();
+    let (sink, _) = recorder();
+    assert_eq!(
+        reasoner(&server.url, None).turn(request, sink).await,
+        Ok(TurnOutcome {
+            items: Vec::new(),
+            stop: StopReason::Cancelled,
+            usage: Usage::default(),
+        })
+    );
+    assert!(server.requests().is_empty());
+}
+
+// ─── The key ─────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_missing_or_unreadable_key_is_no_credentials() {
+    let url = "http://127.0.0.1:9";
+    let (sink, _) = recorder();
+    assert_eq!(
+        reasoner(url, None).turn(request(), Arc::clone(&sink)).await,
+        Err(ReasonerError::NoCredentials("no fake key".to_string()))
+    );
+    assert_eq!(
+        reasoner(url, Some("  "))
+            .turn(request(), Arc::clone(&sink))
+            .await,
+        Err(ReasonerError::NoCredentials(
+            "the configured API key is empty".to_string()
+        ))
+    );
+    let locked = MetaReasoner::new(
+        Scripted::new(Err(CredentialError::StoreUnavailable("locked".to_string()))),
+        Arc::new(MemorySettingsStore::default()),
+        url.to_string(),
+    );
+    assert_eq!(
+        locked.turn(request(), sink).await,
+        Err(ReasonerError::NoCredentials(
+            "the OS credential store is unavailable: locked".to_string()
+        ))
+    );
+}
+
+#[tokio::test]
+async fn the_key_comes_from_the_configured_source_or_the_default_one() {
+    let url = "http://127.0.0.1:9";
+    let missing = || Err(CredentialError::Missing("none".to_string()));
+    let credentials = Scripted::new(missing());
+    let settings = MemorySettingsStore::with(UserSettings {
+        credentials: CredentialSource::PolyWright,
+        ..UserSettings::default()
+    });
+    let (sink, _) = recorder();
+    let configured = MetaReasoner::new(
+        Arc::clone(&credentials) as Arc<dyn CredentialProvider>,
+        Arc::new(settings),
+        url.to_string(),
+    );
+    let _ = configured.turn(request(), Arc::clone(&sink)).await;
+
+    let _t = polywright_testkit::tracing_guard();
+    let fallback = MetaReasoner::new(
+        Arc::clone(&credentials) as Arc<dyn CredentialProvider>,
+        Arc::new(Unreadable),
+        url.to_string(),
+    );
+    let _ = fallback.turn(request(), sink).await;
+    assert_eq!(
+        *credentials.asked.lock().unwrap(),
+        vec![CredentialSource::PolyWright, CredentialSource::Leviath]
+    );
+}
+
+#[test]
+fn a_lookup_that_panics_fails_the_turn_instead_of_the_worker() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    let reasoner = MetaReasoner::new(
+        Arc::new(Exploding),
+        Arc::new(MemorySettingsStore::default()),
+        "http://127.0.0.1:9".to_string(),
+    );
+    let (sink, _) = recorder();
+    let result = polywright_testkit::with_silenced_panics(|| {
+        runtime.block_on(reasoner.turn(request(), sink))
+    });
+    let error = result.unwrap_err();
+    assert!(
+        format!("{error:?}").starts_with("NoCredentials(\"the key lookup failed: "),
+        "{error:?}"
+    );
+    assert_eq!(Exploding.status(CredentialSource::Leviath).found, None);
+    assert_eq!(Exploding.store(&Secret::new(String::new()), false), Ok(()));
+    let scripted = Scripted::new(Ok(Secret::new(String::new())));
+    assert_eq!(scripted.store(&Secret::new(String::new()), true), Ok(()));
+    assert!(Unreadable.save(&UserSettings::default()).is_ok());
+}
+
+// ─── Pieces ──────────────────────────────────────────────────────────────
+
+#[test]
+fn every_error_is_scrubbed_of_the_key() {
+    let key = Secret::new("k3y".to_string());
+    let leaked = "saw k3y twice: k3y".to_string();
+    let scrubbed = "saw [redacted] twice: [redacted]".to_string();
+    type Variant = fn(String) -> ReasonerError;
+    let variants: [Variant; 5] = [
+        ReasonerError::NoCredentials,
+        ReasonerError::Unauthorized,
+        ReasonerError::RateLimited,
+        ReasonerError::Transport,
+        ReasonerError::Protocol,
+    ];
+    for variant in variants {
+        assert_eq!(
+            redacted(variant(leaked.clone()), &key),
+            variant(scrubbed.clone())
+        );
+    }
+}
+
+#[test]
+fn the_endpoint_is_the_base_url_without_its_trailing_slash() {
+    assert_eq!(
+        reasoner("https://api.meta.ai/v1/", None).endpoint(),
+        "https://api.meta.ai/v1/responses"
+    );
+}
