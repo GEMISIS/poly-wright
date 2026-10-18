@@ -301,16 +301,19 @@ impl Search<'_> {
             }
             if item.dir {
                 self.dir(&item.path, &item.rel);
-            } else if item.file {
+            } else {
                 self.file(&item);
             }
         }
     }
 
+    /// Search `item` if it is a small regular file. A symlink is not one, so
+    /// a search never follows it out of the project.
     fn file(&mut self, item: &Item) {
         self.scanned += 1;
-        let small = std::fs::metadata(&item.path)
-            .is_ok_and(|meta| meta.len() <= self.limits.search_file_bytes);
+        let small = item.file
+            && std::fs::metadata(&item.path)
+                .is_ok_and(|meta| meta.len() <= self.limits.search_file_bytes);
         if !small {
             return;
         }
