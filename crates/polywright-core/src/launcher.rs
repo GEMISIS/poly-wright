@@ -1,0 +1,231 @@
+//! The launcher: what the start page and the File menu ask for, and what
+//! comes back.
+//!
+//! The launcher is not tied to a project. It lists recent projects, picks
+//! folders, creates and opens projects, and starts new PolyWright windows. Like
+//! the project worker, it does its I/O on a background thread: the UI holds a
+//! [`LauncherLink`], queues [`LauncherCommand`]s and drains
+//! [`LauncherEvent`]s once per frame, and the service holds the matching
+//! [`LauncherEndpoint`] and wakes the UI through a [`Repaint`] after every
+//! event. The service itself lives in the `polywright` crate.
+
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::SystemTime;
+
+use crate::{Project, Repaint};
+
+/// A request from the start page, a menu or a project window to the launcher.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LauncherCommand {
+    /// Read the recent projects and the defaults; answers with
+    /// [`LauncherEvent::Recents`] then [`LauncherEvent::Defaults`].
+    LoadRecents,
+    /// A window opened this project: move it to the top of the recents. The
+    /// launcher answers nothing; a folder it cannot open is only logged.
+    Touch(PathBuf),
+    /// Remove a project from the recents; answers with
+    /// [`LauncherEvent::Recents`].
+    Forget(PathBuf),
+    /// Empty the recents; answers with [`LauncherEvent::Recents`].
+    ClearRecents,
+    /// Show the system's folder picker, away from the UI thread; answers with
+    /// [`LauncherEvent::FolderPicked`].
+    PickFolder(PickPurpose),
+    /// Check that the folder can be opened as a project and add it to the
+    /// recents; answers with [`LauncherEvent::ProjectOpened`] (not new).
+    OpenProject(PathBuf),
+    /// Create the folder `<parent>/<name>`, which must not exist yet or must be
+    /// empty, and open it; answers with [`LauncherEvent::ProjectOpened`] (new).
+    CreateProject {
+        /// The folder the project goes in.
+        parent: PathBuf,
+        /// The project's name, which is also its folder's name.
+        name: String,
+    },
+    /// Start a new PolyWright window, as a separate process.
+    OpenWindow(WindowRequest),
+    /// Show a folder in the system's file manager.
+    Reveal(PathBuf),
+    /// Change where new projects are created by default; answers with
+    /// [`LauncherEvent::Defaults`].
+    SetProjectsFolder(PathBuf),
+}
+
+/// Why the folder picker was asked for, which sets its title and where it
+/// starts, and tells the UI what to do with the answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PickPurpose {
+    /// Choose a folder to open as a project.
+    OpenProject,
+    /// Choose the default folder for new projects.
+    ProjectsFolder,
+    /// Choose where one new project is created.
+    NewProjectLocation,
+}
+
+/// The window the launcher starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WindowRequest {
+    /// A window on the start page.
+    Start,
+    /// A window on this project.
+    Project(PathBuf),
+    /// A window on the start page with the New project form already open.
+    NewProject,
+}
+
+/// What the launcher tells the UI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LauncherEvent {
+    /// The recent projects, most recent first.
+    Recents(Vec<ProjectCard>),
+    /// The defaults the start page and the New project form begin from.
+    Defaults {
+        /// Where new projects are created unless the user picks another place.
+        projects_folder: PathBuf,
+    },
+    /// The folder picker closed.
+    FolderPicked {
+        /// What the folder was asked for.
+        purpose: PickPurpose,
+        /// The chosen folder, or `None` when the user cancelled.
+        path: Option<PathBuf>,
+    },
+    /// A project is ready to open in the window that asked.
+    ProjectOpened {
+        /// The project.
+        project: Project,
+        /// Whether its folder was just created.
+        new: bool,
+    },
+    /// The launcher could not do what was asked.
+    Refused {
+        /// What it was asked to do.
+        about: LauncherSubject,
+        /// What happened and what to do next, in plain words fit to show as is.
+        message: String,
+    },
+}
+
+/// What a [`LauncherEvent::Refused`] is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LauncherSubject {
+    /// The list of recent projects.
+    Recents,
+    /// The folder picker.
+    Picker,
+    /// Opening this folder as a project.
+    Open(PathBuf),
+    /// Creating a project.
+    Create,
+    /// Starting a new window.
+    Window,
+    /// Showing a folder in the file manager.
+    Reveal,
+    /// The launcher's settings, such as the projects folder.
+    Settings,
+}
+
+/// A recent project as the start page shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectCard {
+    /// The project folder.
+    pub path: PathBuf,
+    /// The name to show: the product's name when the project has one, else the
+    /// folder's name.
+    pub name: String,
+    /// When a window last opened the project.
+    pub last_opened: SystemTime,
+    /// What the product is, from the project's configuration; empty when not set.
+    pub description: String,
+    /// What kind of product it is, from the project's configuration.
+    pub kind: Option<String>,
+    /// The technology it is built with, from the project's configuration.
+    pub stack: Vec<String>,
+    /// How many generated panels the project has.
+    pub panels: usize,
+    /// Whether the project can be opened.
+    pub status: CardStatus,
+}
+
+/// Whether a recent project can be opened, and if not, why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CardStatus {
+    /// The project is set up and its configuration was read.
+    Ready,
+    /// The folder exists but PolyWright is not set up in it yet.
+    NotSetUp,
+    /// The folder is gone.
+    Missing,
+    /// Something is there but could not be read; the text says what, in plain words.
+    Unreadable(String),
+}
+
+/// The UI's end of the launcher channel. No method ever waits.
+pub struct LauncherLink {
+    commands: Sender<LauncherCommand>,
+    events: Receiver<LauncherEvent>,
+}
+
+impl LauncherLink {
+    /// Queue `command` for the launcher. Returns `false` if the launcher has
+    /// stopped.
+    pub fn send(&self, command: LauncherCommand) -> bool {
+        self.commands.send(command).is_ok()
+    }
+
+    /// Every event that has arrived since the last call, without waiting.
+    /// Returns an empty `Vec` (which does not allocate) when nothing is pending.
+    pub fn drain(&self) -> Vec<LauncherEvent> {
+        self.events.try_iter().collect()
+    }
+}
+
+/// The launcher's end of the channel.
+pub struct LauncherEndpoint {
+    commands: Receiver<LauncherCommand>,
+    events: Sender<LauncherEvent>,
+    repaint: Repaint,
+}
+
+impl LauncherEndpoint {
+    /// Wait for the next command. Returns `None` once the UI's link is gone.
+    pub fn recv(&self) -> Option<LauncherCommand> {
+        self.commands.recv().ok()
+    }
+
+    /// The next command if one is already queued, without waiting.
+    pub fn try_recv(&self) -> Option<LauncherCommand> {
+        self.commands.try_recv().ok()
+    }
+
+    /// Send `event` to the UI and wake it. Returns `false` if the UI has gone.
+    pub fn emit(&self, event: LauncherEvent) -> bool {
+        let sent = self.events.send(event).is_ok();
+        (self.repaint)();
+        sent
+    }
+}
+
+/// Create a connected launcher link and endpoint.
+///
+/// The real launcher service uses this; UI tests use it to stand in for the
+/// service, reading commands from the endpoint and emitting events.
+pub fn launcher_channel(repaint: Repaint) -> (LauncherLink, LauncherEndpoint) {
+    let (command_tx, command_rx) = mpsc::channel();
+    let (event_tx, event_rx) = mpsc::channel();
+    let link = LauncherLink {
+        commands: command_tx,
+        events: event_rx,
+    };
+    let endpoint = LauncherEndpoint {
+        commands: command_rx,
+        events: event_tx,
+        repaint,
+    };
+    (link, endpoint)
+}
+
+#[cfg(test)]
+mod tests;

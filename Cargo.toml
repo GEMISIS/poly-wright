@@ -95,6 +95,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v7", "serde"] }
 # The per-user settings file's location.
 dirs = "7"
+# Native open-folder dialogs. Defaults only: the xdg-desktop-portal backend on
+# Linux (no gtk), Wayland support, and the system dialogs on macOS and Windows.
+rfd = "0.17"
 # Random bytes for the `lev serve` sidecar's bearer token.
 getrandom = "0.3"
 
