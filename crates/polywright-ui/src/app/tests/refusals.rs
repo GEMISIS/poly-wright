@@ -3,6 +3,7 @@
 
 use eframe::egui::Key;
 use eframe::egui::accesskit::Role;
+use egui_kittest::kittest::{NodeT, Queryable};
 use polywright_core::conversation::{Message, MessageContent, Role as Who};
 use polywright_core::decision::Door;
 use polywright_core::task::TaskRecord;
@@ -59,6 +60,18 @@ fn running() -> TaskRecord {
     task("t1", "Add a footer", TaskStatus::Running { stage: None })
 }
 
+/// Confirm the open Cancel task confirmation.
+fn confirm_cancel(rig: &mut Rig) {
+    rig.reveal_and_click("Cancel task");
+    rig.harness
+        .query_all_by_label("Cancel task")
+        .rfind(|node| node.accesskit_node().role() == Role::Button)
+        .expect("the confirmation")
+        .click();
+    rig.harness.step();
+    rig.harness.step();
+}
+
 #[test]
 fn a_refused_cancel_of_a_task_shows_on_its_card_until_tried_again() {
     let _trace = tracing_guard();
@@ -66,7 +79,8 @@ fn a_refused_cancel_of_a_task_shows_on_its_card_until_tried_again() {
     rig.emit(Event::TaskUpdated(Box::new(running())));
     rig.harness.step();
     rig.harness.step();
-    rig.click("Cancel task");
+    rig.click(crate::views::task_card::DETAILS);
+    confirm_cancel(&mut rig);
     rig.commands();
     assert!(rig.has_label("Cancelling…"));
     rig.cues.take();
@@ -81,7 +95,7 @@ fn a_refused_cancel_of_a_task_shows_on_its_card_until_tried_again() {
     assert!(rig.has_label("That task is not running."));
     assert!(rig.played().is_empty(), "refusals are silent");
 
-    rig.click("Cancel task");
+    confirm_cancel(&mut rig);
     assert_eq!(rig.commands(), [Command::CancelTask(t1())]);
     assert!(!rig.has_label("That task is not running."));
 }
@@ -104,14 +118,14 @@ fn a_refused_answer_to_a_specialist_opens_the_request_again() {
         door: Door::OneWay,
     });
     rig.harness.run();
-    rig.click("Approve");
+    rig.click("Allow");
     rig.commands();
     assert!(rig.has_label("Answer sent. Waiting for the specialist…"));
 
     refuse(&mut rig, Subject::Task(t1()), "The request expired.");
     assert!(!rig.has_label("Answer sent. Waiting for the specialist…"));
     assert!(rig.has_label("The request expired."));
-    assert!(rig.has_label("Approve"));
+    assert!(rig.has_label("Allow"));
 }
 
 #[test]
@@ -172,6 +186,7 @@ fn a_refused_answer_to_a_question_opens_it_again() {
         vec![message(Who::Agent, MessageContent::Question(asked.clone()))],
     );
     rig.click("Own toggle");
+    rig.click("Answer");
     rig.commands();
     rig.cues.take();
     assert!(rig.has_label("Sending your answer: Own toggle"));
@@ -184,6 +199,7 @@ fn a_refused_answer_to_a_question_opens_it_again() {
     assert!(rig.has_label("That question was already answered."));
     assert!(rig.played().is_empty(), "refusals are silent");
     rig.click("Own toggle");
+    rig.click("Answer");
     assert_eq!(rig.commands().len(), 1);
     assert!(!rig.has_label("That question was already answered."));
 }
@@ -201,13 +217,13 @@ fn a_refused_change_to_an_assumption_can_be_tried_again() {
     rig.type_into(Role::TextInput, "Correction", "Use orange");
     rig.click("Send change");
     rig.commands();
-    assert!(rig.has_label("Change sent"));
+    assert!(rig.has_label(crate::views::messages::CHANGE_SENT));
     refuse(
         &mut rig,
         Subject::Decision(decision.clone()),
         "That decision is not in the ledger.",
     );
-    assert!(!rig.has_label("Change sent"));
+    assert!(!rig.has_label(crate::views::messages::CHANGE_SENT));
     assert!(rig.has_label("That decision is not in the ledger."));
     rig.click("Change");
     rig.type_into(Role::TextInput, "Correction", "Use red");
@@ -294,7 +310,7 @@ fn a_refused_stop_stops_waiting_and_keeps_queued_messages() {
     rig.harness.step();
     rig.click("Stop");
     rig.commands();
-    assert!(rig.has_label("Queued: sent when the Project Agent is ready"));
+    assert!(rig.has_label(crate::views::conversation::QUEUED));
     rig.emit(Event::Refused {
         subject: Subject::Conversation(conv()),
         message: "Nothing is running to stop.".to_string(),
@@ -303,7 +319,7 @@ fn a_refused_stop_stops_waiting_and_keeps_queued_messages() {
     rig.harness.step();
     assert_eq!(rig.label_count("Stopping…"), 0);
     assert!(rig.has_label("Stop"));
-    assert!(rig.has_label("Queued: sent when the Project Agent is ready"));
+    assert!(rig.has_label(crate::views::conversation::QUEUED));
     assert_eq!(rig.project_screen().ui_state.composer, "");
 }
 
