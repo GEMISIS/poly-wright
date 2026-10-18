@@ -12,7 +12,7 @@
 //! reorder them too.
 
 use eframe::egui::{
-    self, Id, LayerId, Margin, Order, Rect, Response, Sense, Stroke, Ui, pos2, vec2,
+    self, Id, LayerId, Margin, Order, Pos2, Rect, Response, Sense, Stroke, Ui, pos2, vec2,
 };
 use polywright_core::task::TaskDisposition;
 use polywright_core::{Command, TaskStatus};
@@ -26,6 +26,9 @@ use crate::widgets::{
     Confirm, NavItem, NavState, confirm_popover, context_menu, divider, menu_item, nav_row,
     section_label, text_field,
 };
+
+/// How wide a panel's menus are.
+pub(crate) const MENU_WIDTH: f32 = 220.0;
 
 /// What "New panel" puts in the composer.
 pub(crate) const NEW_PANEL_PROMPT: &str = "Make a panel for ";
@@ -214,13 +217,12 @@ fn panel_row(ui: &mut Ui, ctx: &mut Ctx<'_>, index: usize, count: usize) {
     let view = &ctx.model.workspace.views[index];
     let id = view.spec.id.clone();
     let title = view.spec.title.clone();
-    if ctx
+    if let Some(renaming) = ctx
         .ui_state
         .renaming
-        .as_ref()
-        .is_some_and(|renaming| renaming.view == id)
+        .take_if(|renaming| renaming.view == id)
     {
-        rename_field(ui, ctx, &title);
+        rename_field(ui, ctx, renaming, &title);
         return;
     }
     let page = Page::Panel(id.clone());
@@ -245,8 +247,10 @@ fn panel_row(ui: &mut Ui, ctx: &mut Ctx<'_>, index: usize, count: usize) {
     );
     handle.dnd_set_drag_payload(Dragged(index));
     let response = nav_row(ui, item);
-    if handle.dragged() {
-        ghost(ui, &title);
+    if handle.dragged()
+        && let Some(pointer) = handle.interact_pointer_pos()
+    {
+        ghost(ui, &title, pointer);
     }
     if response.clicked() {
         ctx.ui_state.page = page;
@@ -254,6 +258,7 @@ fn panel_row(ui: &mut Ui, ctx: &mut Ctx<'_>, index: usize, count: usize) {
     drop_target(ui, ctx, &response, index);
     let confirm = Id::unique(("polywright-remove-from-nav", &id));
     context_menu(&response, |ui| {
+        ui.set_max_width(MENU_WIDTH);
         if menu_item(ui, None, "Rename…", false).clicked() {
             ctx.ui_state.renaming = Some(Renaming::of(&id, &title));
         }
@@ -281,10 +286,7 @@ fn panel_row(ui: &mut Ui, ctx: &mut Ctx<'_>, index: usize, count: usize) {
 }
 
 /// The row being dragged, drawn small beside the pointer.
-fn ghost(ui: &Ui, title: &str) {
-    let Some(pointer) = ui.ctx().pointer_interact_pos() else {
-        return;
-    };
+fn ghost(ui: &Ui, title: &str, pointer: Pos2) {
     let p = colors(ui);
     let painter = ui.ctx().layer_painter(LayerId::new(
         Order::Tooltip,
@@ -341,28 +343,24 @@ fn drop_target(ui: &mut Ui, ctx: &mut Ctx<'_>, row: &Response, index: usize) {
 
 /// The field a panel is renamed in: Enter or clicking away saves the new
 /// name, Escape keeps the old one.
-fn rename_field(ui: &mut Ui, ctx: &mut Ctx<'_>, title: &str) {
-    let Some(renaming) = ctx.ui_state.renaming.as_mut() else {
-        return;
-    };
+fn rename_field(ui: &mut Ui, ctx: &mut Ctx<'_>, mut renaming: Renaming, title: &str) {
     let name = format!("Rename {title}");
     let field = ui
         .allocate_ui(egui::vec2(ui.available_width(), control::NAV_ROW), |ui| {
             text_field(ui, &mut renaming.draft, &name, title)
         })
         .inner;
-    if !renaming.focused {
-        renaming.focused = true;
-        field.request_focus();
-        return;
-    }
-    if !field.lost_focus() {
+    if !renaming.focused || !field.lost_focus() {
+        if !renaming.focused {
+            renaming.focused = true;
+            field.request_focus();
+        }
+        ctx.ui_state.renaming = Some(renaming);
         return;
     }
     let cancelled = ui.input(|input| input.key_pressed(egui::Key::Escape));
     let draft = renaming.draft.trim().to_string();
-    let view = renaming.view.clone();
-    ctx.ui_state.renaming = None;
+    let view = renaming.view;
     if !cancelled && !draft.is_empty() && draft != title {
         ctx.outbox.push(Command::RenameView { view, title: draft });
     }

@@ -252,6 +252,7 @@ fn updated_tag(ui: &mut Ui, panel: &str, now: f64) {
 /// What a generated panel's "…" menu offers: rename it in the nav, move
 /// it, ask the Project Agent to change it, or remove it.
 fn panel_menu(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &str, title: &str, confirm: Id) {
+    ui.set_max_width(nav::MENU_WIDTH + 40.0);
     let workspace = &ctx.model.workspace;
     let index = workspace
         .views

@@ -336,6 +336,20 @@ fn remembered_page(page: &str) -> polywright_testkit::FakeStorage {
 }
 
 #[test]
+fn panels_there_from_the_start_are_not_news() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new();
+    rig.commands();
+    rig.emit(Event::Setup(crate::tests::fixtures::ready_report()));
+    rig.emit(Event::Workspace(WorkspaceManifest { views: three() }));
+    rig.harness.run();
+    assert_eq!(rig.nav_value("A"), "");
+    rig.show("A");
+    assert!(rig.has_label("A actions"));
+    assert!(!rig.has_label(UPDATED));
+}
+
+#[test]
 fn the_ask_bar_marks_hover_and_focus() {
     let _trace = tracing_guard();
     let mut rig = with_views(three());
