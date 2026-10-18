@@ -13,6 +13,9 @@ use polywright_core::Repaint;
 use polywright_ui::{APP_NAME, LaunchConfig, PolyWrightApp, native_options};
 
 fn main() -> ExitCode {
+    // Dropped last, once `run_from` has returned: queued log lines reach
+    // stderr before the process exits.
+    let _logs = logging::FlushOnDrop;
     let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
     let host = Host {
         out: &mut out,

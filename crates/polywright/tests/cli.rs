@@ -118,6 +118,23 @@ fn info_json_is_a_parseable_summary() {
 }
 
 #[test]
+fn debug_lines_reach_stderr_through_the_log_thread() {
+    // The log thread, not the logging one, writes each line to the real
+    // stderr, and the binary waits for it before exiting.
+    let project = sample();
+    let output = run(&[
+        "--log",
+        "polywright=debug",
+        "info",
+        path_arg(project.path()),
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let text = stderr(&output);
+    assert!(text.contains("logging configured"), "{text}");
+    assert!(text.contains("filter=polywright=debug"), "{text}");
+}
+
+#[test]
 fn a_missing_folder_fails_with_exit_1() {
     let project = TempProject::new();
     let missing = project.path().join("missing");

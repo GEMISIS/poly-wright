@@ -12,13 +12,23 @@
 //! for some other Rust program should not flood PolyWright's output.
 //!
 //! Lines go to stderr, never stdout, so `polywright info --json` stays
-//! parseable. Nothing here logs environment values wholesale: the only value
-//! ever echoed is the filter itself, in the error for an invalid one.
+//! parseable. They are written by a background thread, never by the thread
+//! that logs (see [`LogQueue`]), so a stalled stderr cannot freeze the
+//! window; [`flush`] waits for that thread at exit. Nothing here logs
+//! environment values wholesale: the only value ever echoed is the filter
+//! itself, in the error for an invalid one.
 
 use std::fmt;
-use std::io::IsTerminal;
+use std::io::{self, IsTerminal, Write};
+use std::sync::OnceLock;
+use std::time::Duration;
 
+use anyhow::Context;
 use tracing_subscriber::EnvFilter;
+
+mod queue;
+
+pub use queue::{LOG_THREAD, LogQueue, QUEUE_LINES, Spawn, spawn_log_thread};
 
 /// The environment variable consulted when `--log` is not given.
 pub const ENV_VAR: &str = "POLYWRIGHT_LOG";
@@ -109,21 +119,71 @@ fn non_blank(value: Option<&str>) -> Option<&str> {
     value.filter(|v| !v.trim().is_empty())
 }
 
+/// How long [`flush`] waits for queued lines to reach stderr. At a normal
+/// exit that takes microseconds; the limit matters only when stderr is
+/// stuck, so that a paused terminal cannot hold the process open.
+pub const FLUSH_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// The queue behind the installed subscriber, kept for [`flush`].
+static INSTALLED: OnceLock<LogQueue> = OnceLock::new();
+
 /// Install the process-wide subscriber: formatted lines on stderr, filtered
 /// by `spec`, with colour only when stderr is a terminal.
 ///
-/// Records from the `log` crate (winit, wgpu and eframe use it) are bridged
-/// into the same subscriber. Fails if the filter does not parse or a global
-/// subscriber or logger is already installed, so it can succeed only once
-/// per process.
+/// Lines are queued for the [`LOG_THREAD`], which writes them; logging never
+/// waits for stderr (see [`LogQueue`]). Records from the `log` crate (winit,
+/// wgpu and eframe use it) are bridged into the same subscriber. Fails if the
+/// filter does not parse, the thread cannot start, or a global subscriber or
+/// logger is already installed, so it can succeed only once per process.
 pub fn install(spec: &LogSpec) -> anyhow::Result<()> {
+    let ansi = io::stderr().is_terminal();
+    install_to(spec, Box::new(io::stderr()), ansi, &spawn_log_thread)
+}
+
+/// [`install`], writing to `sink` (with colour if `ansi`) from a thread that
+/// `spawn` starts: [`spawn_log_thread`] for the real one. Fails, installing
+/// nothing, if the filter does not parse or `spawn` fails, and fails if a
+/// global subscriber or logger is already installed.
+pub fn install_to(
+    spec: &LogSpec,
+    sink: Box<dyn Write + Send>,
+    ansi: bool,
+    spawn: &Spawn,
+) -> anyhow::Result<()> {
     let filter = EnvFilter::try_new(&spec.filter)?;
+    let queue =
+        LogQueue::start(sink, QUEUE_LINES, spawn).context("could not start the log thread")?;
     tracing_subscriber::fmt()
         .with_env_filter(filter)
-        .with_writer(std::io::stderr)
-        .with_ansi(std::io::stderr().is_terminal())
+        .with_writer(queue.clone())
+        .with_ansi(ansi)
         .try_init()
-        .map_err(anyhow::Error::from_boxed)
+        .map_err(anyhow::Error::from_boxed)?;
+    let _ = INSTALLED.set(queue);
+    Ok(())
+}
+
+/// Wait, up to [`FLUSH_TIMEOUT`], until every line this thread has logged
+/// is written. Does nothing if [`install`] never succeeded.
+///
+/// Best effort for other threads: a line another thread logs while this
+/// waits, or after it returns, may be lost when the process exits.
+pub fn flush() {
+    if let Some(queue) = INSTALLED.get() {
+        queue.wait_until_written(FLUSH_TIMEOUT);
+    }
+}
+
+/// Calls [`flush`] when dropped. `main` holds one for its whole run, so the
+/// lines logged just before the process exits, or unwinds from a panic, still
+/// reach stderr.
+#[derive(Debug)]
+pub struct FlushOnDrop;
+
+impl Drop for FlushOnDrop {
+    fn drop(&mut self) {
+        flush();
+    }
 }
 
 #[cfg(test)]
