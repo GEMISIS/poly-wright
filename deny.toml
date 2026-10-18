@@ -1,0 +1,102 @@
+# cargo-deny configuration.
+#
+# PolyWright ships one binary to users' machines, so its dependency graph is
+# part of what it ships. This file makes that graph reviewable: `cargo deny
+# --all-features check` runs in CI and fails on a security advisory, a yanked
+# crate, an unvetted licence, or a crate from anywhere but crates.io.
+
+[graph]
+# Every target the alpha workflow builds (.github/workflows/alpha.yml). Without
+# this, an advisory or licence in a Windows-only or Linux-only dependency is
+# invisible from a macOS developer machine.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+]
+all-features = true
+
+[advisories]
+# Any advisory fails the build. An unfixed advisory in a shipped binary is a
+# decision someone makes explicitly, by adding an `ignore` entry with a reason
+# and the date it was checked against this tree.
+version = 2
+yanked = "deny"
+ignore = [
+    # Format:
+    #   { id = "RUSTSEC-0000-0000", reason = "why it does not affect PolyWright (checked YYYY-MM-DD)" },
+    # Every entry needs a reason. An ignore with no justification is a silent
+    # acceptance of risk, which is what this file exists to prevent.
+
+    # ttf-parser is unmaintained (informational; no vulnerability, no patched
+    # version). Checked 2026-10-18: it is Linux-only, reached through
+    # eframe -> winit -> sctk-adwaita -> ab_glyph -> owned_ttf_parser, where it
+    # reads system fonts to draw Wayland client-side title bars. egui's own text
+    # rendering does not use it. Nothing on our side can remove it while eframe
+    # is pinned to 0.37; revisit when winit or sctk-adwaita drop ab_glyph.
+    { id = "RUSTSEC-2026-0192", reason = "unmaintained, no vulnerability; Linux-only via winit's sctk-adwaita decorations, no upgrade under eframe 0.37 (checked 2026-10-18)" },
+    # zvariant, zbus_names and zvariant_derive are unmaintained as standalone
+    # crates because zbus 6 absorbed them (informational; no vulnerability).
+    # Checked 2026-10-18: Linux-only, reached through eframe -> egui-winit ->
+    # accesskit_winit -> accesskit_unix (the AT-SPI screen-reader bridge), which
+    # still requires zbus 5. Revisit when accesskit_unix moves to zbus 6.
+    { id = "RUSTSEC-2026-0370", reason = "zvariant: unmaintained (merged into zbus 6), no vulnerability; Linux-only via accesskit_unix on zbus 5 (checked 2026-10-18)" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names: unmaintained (merged into zbus 6), no vulnerability; Linux-only via accesskit_unix on zbus 5 (checked 2026-10-18)" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: unmaintained (merged into zbus 6), no vulnerability; Linux-only via accesskit_unix on zbus 5 (checked 2026-10-18)" },
+]
+
+[licenses]
+version = 2
+# Permissive licences only. PolyWright is MIT; a copyleft dependency would
+# change the obligations of anyone shipping a build of it, which is not a
+# decision to make by accident. Pruned to exactly what the dependency tree
+# uses, so a new licence shows up as a failure to review rather than passing
+# silently.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    # The Unicode data licence: unicode-ident, and the icu_* / zerovec family
+    # (url -> idna, under egui-winit's webbrowser).
+    "Unicode-3.0",
+    # foldhash (vello_cpu under epaint; hashbrown under wl-clipboard-rs).
+    "Zlib",
+    # arrayref (tiny-skia, under winit's sctk-adwaita window decorations on
+    # Linux).
+    "BSD-2-Clause",
+    # tiny-skia and tiny-skia-path (sctk-adwaita, Linux).
+    "BSD-3-Clause",
+    # libloading (ash and wgpu-hal load the GPU drivers at runtime).
+    "ISC",
+    # clipboard-win and error-code (arboard's clipboard, Windows only).
+    "BSL-1.0",
+]
+confidence-threshold = 0.9
+
+# The fonts egui embeds by default carry their own licences. They are scoped to
+# the one crate that bundles them, so a code crate with a font licence still
+# fails.
+[[licenses.exceptions]]
+crate = "epaint_default_fonts"
+allow = ["OFL-1.1", "Ubuntu-font-1.0"]
+
+[bans]
+# `warn`, not `deny`: duplicate versions are a real signal but routine in a
+# GUI graph (winit, wgpu and the platform crates pin their own), and blocking
+# on them would turn every dependency bump into a yak-shave. CI surfaces them;
+# a human decides.
+multiple-versions = "warn"
+wildcards = "deny"
+# PolyWright's own crates depend on each other by `path` with no version, which
+# reads as a wildcard. That is how a workspace that never publishes works, so
+# path dependencies are exempt and every external wildcard still fails.
+allow-wildcard-paths = true
+# Crates that must never appear, with the reason. Empty for now: this is the
+# place to record "we decided against X" so the decision survives.
+deny = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
