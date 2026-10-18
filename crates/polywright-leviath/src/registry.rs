@@ -150,15 +150,17 @@ pub fn is_sidecar(command_line: &str) -> bool {
 }
 
 /// Stop the sidecars in `dir` whose owner has died, and drop their entries.
+/// Entries are swept in name order, whatever order the filesystem lists them.
 pub async fn sweep(dir: &Path, host: &dyn Host, spawner: &dyn Spawner, timeout: Duration) {
     let Ok(listing) = std::fs::read_dir(dir) else {
         return;
     };
-    let paths: Vec<PathBuf> = listing
+    let mut paths: Vec<PathBuf> = listing
         .filter_map(Result::ok)
         .map(|item| item.path())
         .filter(|path| path.extension() == Some(OsStr::new("json")))
         .collect();
+    paths.sort();
     for path in paths {
         sweep_one(&path, host, spawner, timeout).await;
     }
