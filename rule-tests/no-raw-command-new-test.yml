@@ -1,0 +1,90 @@
+id: no-raw-command-new
+# The path exemptions (`process.rs`, `tests.rs`, `*_tests.rs`, `tests/`,
+# `build.rs`, `src/bin/**/main.rs`) are path globs (`ignores` in the rule),
+# which `ast-grep test` does not apply to these snippets: they were checked by
+# scanning a `Command::new` planted at each of those paths.
+valid:
+  - |
+    use std::ffi::OsStr;
+    fn version() -> std::io::Result<std::process::Output> {
+        polywright_core::process::command(OsStr::new("git"))
+            .arg("--version")
+            .output()
+    }
+  - |
+    use polywright_core::process;
+    fn lev() -> tokio::process::Command {
+        tokio::process::Command::from(process::command(OsStr::new("lev")))
+    }
+  - |
+    // The worker's commands are not processes.
+    fn send(link: &WorkerLink) {
+        link.send(Command::LoadSummary);
+        link.send(Command::Cancel(ActivityId(1)));
+    }
+  - |
+    use std::os::windows::process::CommandExt;
+    fn other_constructors() {
+        let _ = Command::new_with_flags();
+        let _ = Commands::new();
+        let _ = MyCommand::new();
+    }
+  - |
+    // A comment naming Command::new is not code.
+    fn documented() {}
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn helper() {
+            let _ = std::process::Command::new("git");
+        }
+    }
+  - |
+    #[cfg(test)]
+    mod run_tests {
+        fn helper() {
+            let _ = Command::new("git");
+        }
+    }
+invalid:
+  - |
+    fn git() {
+        let _ = Command::new("git");
+    }
+  - |
+    fn git() {
+        let _ = std::process::Command::new("git");
+    }
+  - |
+    fn git() {
+        let _ = ::std::process::Command::new("git");
+    }
+  - |
+    use std::process;
+    fn git() {
+        let _ = process::Command::new("git");
+    }
+  - |
+    async fn lev() {
+        let _ = tokio::process::Command::new("lev").output().await;
+    }
+  - |
+    fn turbofish() {
+        let _ = Command::new::<&str>("git");
+    }
+  - |
+    fn many(programs: &[&str]) -> Vec<Command> {
+        programs.iter().map(Command::new).collect()
+    }
+  - |
+    mod helpers {
+        fn not_a_test_module() {
+            let _ = Command::new("git");
+        }
+    }
+  - |
+    mod testsuite {
+        fn not_exempt() {
+            let _ = Command::new("git");
+        }
+    }
