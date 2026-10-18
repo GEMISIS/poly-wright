@@ -74,8 +74,10 @@ pub(crate) fn composer_card(ui: &mut Ui, composer: Composer<'_>) -> Option<Compo
         .inner_margin(Margin {
             left: 14,
             right: space::S8 as i8,
-            top: space::S8 as i8,
-            bottom: space::S8 as i8,
+            // The field's text sits high in its row; a little more room above
+            // centers a single line in the card.
+            top: 10,
+            bottom: 6,
         })
         .begin(ui);
     let mut action = None;
@@ -107,9 +109,10 @@ pub(crate) fn composer_card(ui: &mut Ui, composer: Composer<'_>) -> Option<Compo
         // Send and Stop sit at the field's bottom right, however tall it
         // grows.
         let area = field.response.rect;
+        let bottom = field.inner.response.rect.bottom() - 2.0;
         let row = Rect::from_min_max(
-            pos2(area.right(), area.bottom() - button),
-            pos2(area.left() + full, area.bottom()),
+            pos2(area.right(), bottom - button),
+            pos2(area.left() + full, bottom),
         );
         let builder = UiBuilder::new()
             .max_rect(row)

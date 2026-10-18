@@ -145,10 +145,10 @@ pub(crate) fn header(ui: &mut Ui, header: Header<'_>) {
 }
 
 /// Lay `add` out under a task's title, past its icon.
-fn indented(ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)) {
-    ui.add_space(space::S8);
+pub(crate) fn indented(ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)) {
+    ui.add_space(space::S4);
     ui.horizontal_top(|ui| {
-        ui.add_space(TILE + space::S12 - ui.spacing().item_spacing.x);
+        ui.add_space(TILE + space::S12);
         ui.vertical(|ui| add(ui));
     });
 }

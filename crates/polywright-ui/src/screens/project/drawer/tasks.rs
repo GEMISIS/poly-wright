@@ -179,9 +179,10 @@ fn detail(ui: &mut Ui, ctx: &mut Ctx<'_>, record: &TaskRecord) {
                     },
                 );
                 if let Some(detail) = stage_detail(&record.status) {
-                    ui.add_space(space::S8);
-                    let line = Text::Callout.color(detail, p.text_secondary);
-                    ui.add(egui::Label::new(line).wrap());
+                    task_card::indented(ui, &mut |ui| {
+                        let line = Text::Callout.color(&detail, p.text_secondary);
+                        ui.add(egui::Label::new(line).wrap());
+                    });
                 }
             });
             body(ui, record, &model.tasks, ui_state, &mut out);
