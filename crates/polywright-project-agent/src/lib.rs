@@ -17,6 +17,8 @@ use polywright_core::store::StateStore;
 use polywright_core::vcs::Vcs;
 use polywright_core::{Project, Repaint, WorkerEndpoint, WorkerLink};
 
+pub mod policy;
+
 /// Everything the service runs on.
 pub struct ServiceParts {
     /// The project the window is open on.

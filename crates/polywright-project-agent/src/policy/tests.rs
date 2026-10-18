@@ -1,0 +1,308 @@
+//! The decision policy, exhaustively: every category, door, impact, autonomy
+//! level and category rule.
+
+use std::collections::BTreeMap;
+
+use polywright_core::decision::{
+    AutonomyLevel, CategoryRule, DecisionCategory, Door, Impact, Preferences,
+};
+use polywright_core::settings::UserSettings;
+
+use super::*;
+
+const CATEGORIES: [DecisionCategory; 14] = [
+    DecisionCategory::Product,
+    DecisionCategory::Design,
+    DecisionCategory::Code,
+    DecisionCategory::Testing,
+    DecisionCategory::Dependencies,
+    DecisionCategory::Architecture,
+    DecisionCategory::Data,
+    DecisionCategory::Destructive,
+    DecisionCategory::External,
+    DecisionCategory::Spending,
+    DecisionCategory::Security,
+    DecisionCategory::Licensing,
+    DecisionCategory::Environment,
+    DecisionCategory::Other,
+];
+const DOORS: [Door; 2] = [Door::OneWay, Door::TwoWay];
+const IMPACTS: [Impact; 2] = [Impact::Low, Impact::High];
+const LEVELS: [AutonomyLevel; 3] = [
+    AutonomyLevel::GuideMe,
+    AutonomyLevel::Balanced,
+    AutonomyLevel::Autonomous,
+];
+const RULES: [Option<CategoryRule>; 3] = [
+    None,
+    Some(CategoryRule::AlwaysAsk),
+    Some(CategoryRule::Proceed),
+];
+
+/// A compile-time check that [`CATEGORIES`] lists every category: adding one
+/// makes this match fail to compile until it is listed.
+fn listed(category: DecisionCategory) -> bool {
+    match category {
+        DecisionCategory::Product
+        | DecisionCategory::Design
+        | DecisionCategory::Code
+        | DecisionCategory::Testing
+        | DecisionCategory::Dependencies
+        | DecisionCategory::Architecture
+        | DecisionCategory::Data
+        | DecisionCategory::Destructive
+        | DecisionCategory::External
+        | DecisionCategory::Spending
+        | DecisionCategory::Security
+        | DecisionCategory::Licensing
+        | DecisionCategory::Environment
+        | DecisionCategory::Other => CATEGORIES.contains(&category),
+    }
+}
+
+/// The policy written out independently, from the contract's wording.
+fn oracle(
+    category: DecisionCategory,
+    door: Door,
+    impact: Impact,
+    level: AutonomyLevel,
+    rule: Option<CategoryRule>,
+) -> Verdict {
+    let one_way = matches!(
+        category,
+        DecisionCategory::Architecture
+            | DecisionCategory::Data
+            | DecisionCategory::Destructive
+            | DecisionCategory::External
+            | DecisionCategory::Spending
+            | DecisionCategory::Security
+            | DecisionCategory::Licensing
+            | DecisionCategory::Environment
+    );
+    if one_way {
+        Verdict::Ask(AskReason::OneWayCategory(category))
+    } else if door == Door::OneWay {
+        Verdict::Ask(AskReason::ClaimedOneWay)
+    } else if rule == Some(CategoryRule::AlwaysAsk) {
+        Verdict::Ask(AskReason::CategoryRule(category))
+    } else if rule == Some(CategoryRule::Proceed) {
+        Verdict::Proceed
+    } else if level == AutonomyLevel::GuideMe {
+        Verdict::Ask(AskReason::GuideMe)
+    } else if level == AutonomyLevel::Balanced && impact == Impact::High {
+        Verdict::Ask(AskReason::HighImpact)
+    } else {
+        Verdict::Proceed
+    }
+}
+
+fn preferences(
+    level: AutonomyLevel,
+    category: DecisionCategory,
+    rule: Option<CategoryRule>,
+) -> EffectivePreferences {
+    EffectivePreferences {
+        autonomy: level,
+        categories: rule.map(|rule| (category, rule)).into_iter().collect(),
+    }
+}
+
+#[test]
+fn every_combination_matches_the_contract() {
+    assert!(CATEGORIES.iter().all(|c| listed(*c)));
+    let mut checked = 0;
+    for category in CATEGORIES {
+        for door in DOORS {
+            for impact in IMPACTS {
+                for level in LEVELS {
+                    for rule in RULES {
+                        let prefs = preferences(level, category, rule);
+                        assert_eq!(
+                            assumption(&prefs, category, door, impact),
+                            oracle(category, door, impact, level, rule),
+                            "{category:?} {door:?} {impact:?} {level:?} {rule:?}"
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(checked, 14 * 2 * 2 * 3 * 3);
+}
+
+#[test]
+fn nothing_lowers_the_one_way_floor() {
+    for category in CATEGORIES.into_iter().filter(|c| c.always_one_way()) {
+        for claimed in DOORS {
+            assert_eq!(door(category, claimed), Door::OneWay, "{category:?}");
+            for impact in IMPACTS {
+                for level in LEVELS {
+                    // Even a rule that says proceed on exactly this category.
+                    let prefs = preferences(level, category, Some(CategoryRule::Proceed));
+                    assert_eq!(
+                        assumption(&prefs, category, claimed, impact),
+                        Verdict::Ask(AskReason::OneWayCategory(category))
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_model_may_only_escalate_a_door() {
+    for category in CATEGORIES.into_iter().filter(|c| !c.always_one_way()) {
+        assert_eq!(door(category, Door::OneWay), Door::OneWay);
+        assert_eq!(door(category, Door::TwoWay), Door::TwoWay);
+    }
+}
+
+#[test]
+fn a_category_rule_overrides_the_autonomy_level_only_on_its_category() {
+    let mut categories = BTreeMap::new();
+    categories.insert(DecisionCategory::Dependencies, CategoryRule::AlwaysAsk);
+    let prefs = EffectivePreferences {
+        autonomy: AutonomyLevel::Autonomous,
+        categories,
+    };
+    assert_eq!(
+        assumption(
+            &prefs,
+            DecisionCategory::Dependencies,
+            Door::TwoWay,
+            Impact::Low
+        ),
+        Verdict::Ask(AskReason::CategoryRule(DecisionCategory::Dependencies))
+    );
+    assert_eq!(
+        assumption(
+            &prefs,
+            DecisionCategory::Testing,
+            Door::TwoWay,
+            Impact::High
+        ),
+        Verdict::Proceed
+    );
+}
+
+#[test]
+fn project_preferences_override_the_user_default() {
+    let user = UserSettings {
+        autonomy: AutonomyLevel::GuideMe,
+        ..UserSettings::default()
+    };
+    assert_eq!(
+        effective_preferences(None, &user),
+        EffectivePreferences {
+            autonomy: AutonomyLevel::GuideMe,
+            categories: BTreeMap::new(),
+        }
+    );
+    let mut categories = BTreeMap::new();
+    categories.insert(DecisionCategory::Testing, CategoryRule::Proceed);
+    let inherit = Preferences {
+        autonomy: None,
+        categories: categories.clone(),
+    };
+    assert_eq!(
+        effective_preferences(Some(&inherit), &user),
+        EffectivePreferences {
+            autonomy: AutonomyLevel::GuideMe,
+            categories: categories.clone(),
+        }
+    );
+    let own = Preferences {
+        autonomy: Some(AutonomyLevel::Autonomous),
+        categories: categories.clone(),
+    };
+    assert_eq!(
+        effective_preferences(Some(&own), &user),
+        EffectivePreferences {
+            autonomy: AutonomyLevel::Autonomous,
+            categories,
+        }
+    );
+}
+
+#[test]
+fn dispatch_and_views_follow_the_autonomy_level() {
+    let at = |level| preferences(level, DecisionCategory::Code, None);
+    assert!(ask_before_dispatch(&at(AutonomyLevel::GuideMe)));
+    assert!(!ask_before_dispatch(&at(AutonomyLevel::Balanced)));
+    assert!(!ask_before_dispatch(&at(AutonomyLevel::Autonomous)));
+    assert!(!accept_view(&at(AutonomyLevel::GuideMe)));
+    assert!(!accept_view(&at(AutonomyLevel::Balanced)));
+    assert!(accept_view(&at(AutonomyLevel::Autonomous)));
+    assert_eq!(interaction_door(), Door::OneWay);
+}
+
+#[test]
+fn reasons_and_categories_read_as_words() {
+    let names: Vec<&str> = CATEGORIES.into_iter().map(category_name).collect();
+    assert_eq!(
+        names,
+        [
+            "product",
+            "design",
+            "code",
+            "testing",
+            "dependencies",
+            "architecture",
+            "data",
+            "destructive",
+            "external",
+            "spending",
+            "security",
+            "licensing",
+            "environment",
+            "other"
+        ]
+    );
+    assert_eq!(
+        AskReason::OneWayCategory(DecisionCategory::Data).explain(),
+        "data decisions are one-way doors, which always go to the user"
+    );
+    assert_eq!(
+        AskReason::ClaimedOneWay.explain(),
+        "you judged this a one-way door, and those always go to the user"
+    );
+    assert_eq!(
+        AskReason::CategoryRule(DecisionCategory::Dependencies).explain(),
+        "the user's preferences always ask about dependencies decisions"
+    );
+    assert_eq!(
+        AskReason::GuideMe.explain(),
+        "the user chose Guide me, which asks before every decision"
+    );
+    assert_eq!(
+        AskReason::HighImpact.explain(),
+        "the user chose Balanced, which asks before high-impact decisions"
+    );
+}
+
+#[test]
+fn preferences_are_described_in_words() {
+    let plain = |level| describe(&preferences(level, DecisionCategory::Code, None));
+    assert!(plain(AutonomyLevel::GuideMe).starts_with("Autonomy: Guide me."));
+    assert!(plain(AutonomyLevel::Balanced).starts_with("Autonomy: Balanced."));
+    let autonomous = plain(AutonomyLevel::Autonomous);
+    assert!(autonomous.starts_with("Autonomy: Autonomous."));
+    assert!(autonomous.contains("One-way doors always go to the user"));
+    assert!(!autonomous.contains("Category rules"));
+
+    let mut categories = BTreeMap::new();
+    categories.insert(DecisionCategory::Dependencies, CategoryRule::AlwaysAsk);
+    categories.insert(DecisionCategory::Testing, CategoryRule::Proceed);
+    let ruled = describe(&EffectivePreferences {
+        autonomy: AutonomyLevel::Balanced,
+        categories,
+    });
+    assert!(
+        ruled.ends_with(
+            "\nCategory rules (they override the autonomy level on two-way doors): proceed \
+             without asking on testing; always ask about dependencies."
+        ),
+        "{ruled}"
+    );
+}
