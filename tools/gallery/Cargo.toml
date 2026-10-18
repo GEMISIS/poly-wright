@@ -1,0 +1,30 @@
+[package]
+name = "polywright-gallery"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Renders PolyWright's real shell to PNG screenshots for visual review"
+
+# A workspace of its own, deliberately outside the root one: egui_kittest's
+# `wgpu` feature needs a GPU, and the root workspace's headless UI tests must
+# never get it through feature unification. It has its own lockfile and its
+# own target directory (`tools/gallery/target`). Run it with
+# `cargo xtask gallery`.
+[workspace]
+
+[dependencies]
+polywright-ui = { path = "../../crates/polywright-ui" }
+polywright-core = { path = "../../crates/polywright-core" }
+polywright-audio = { path = "../../crates/polywright-audio" }
+eframe = { version = "0.37", features = ["persistence"] }
+egui_kittest = { version = "0.37", features = ["eframe", "wgpu"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+anyhow = "1"
+
+# wgpu, naga and egui's tessellation are slow unoptimized; the gallery itself
+# stays quick to rebuild.
+[profile.dev.package."*"]
+opt-level = 2

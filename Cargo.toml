@@ -14,6 +14,10 @@ members = [
     "crates/polywright-testkit",
     "xtask",
 ]
+# The screenshot gallery renders through egui_kittest's `wgpu` feature, which
+# needs a GPU; it is its own workspace so that feature never unifies into the
+# headless UI tests here. Run it with `cargo xtask gallery`.
+exclude = ["tools/gallery"]
 
 [workspace.package]
 version = "0.1.0"

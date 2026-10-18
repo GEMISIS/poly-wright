@@ -1,5 +1,6 @@
 # Rust
 /target
+/tools/gallery/target
 **/*.rs.bk
 *.pdb
 
