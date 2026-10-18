@@ -20,6 +20,7 @@ fn finished_ok() -> TaskEvent {
         result: Some(TaskResult {
             summary: "Did it".into(),
             changed_files: Vec::new(),
+            notes: Vec::new(),
             artifacts: vec!["notes.md".into()],
             cost_micros: Some(250_000),
         }),
@@ -465,5 +466,63 @@ async fn a_watcher_waits_for_a_sidecar_that_has_not_started() {
     assert!(sidecar.ensure().await.is_ok());
     watching.await.expect("joined");
     assert_eq!(recorded(&events), vec![finished_ok()]);
+    sidecar.stop();
+}
+
+#[tokio::test]
+async fn a_subscription_that_will_not_open_falls_back_to_reading_the_run() {
+    let _t = polywright_testkit::tracing_guard();
+    let rig = Rig::new(true).await;
+    let (sidecar, _serve) = rig.up(fast()).await;
+    rig.mock
+        .on("PolywrightRun", run_reply(run("r1", "RUNNING")))
+        .on("PolywrightRun", run_reply(run("r1", "COMPLETE")))
+        .on("PolywrightResult", result_reply("r1", "COMPLETE", "Did it"));
+    // No socket opens: every upgrade is refused.
+    let (sink, events) = recorder();
+    Watcher::new(sidecar.clone(), sink, task(), "r1".into())
+        .run(None)
+        .await;
+    assert_eq!(recorded(&events), vec![running("implement"), finished_ok()]);
+    assert_eq!(rig.mock.ws_headers().len(), 1);
+    sidecar.stop();
+}
+
+#[tokio::test]
+async fn a_stream_lost_five_times_says_so_until_it_opens_again() {
+    let _t = polywright_testkit::tracing_guard();
+    let rig = Rig::new(true).await;
+    let (sidecar, _serve) = rig.up(fast()).await;
+    rig.mock
+        .on("PolywrightRun", run_reply(run("r1", "RUNNING")))
+        .on("PolywrightResult", result_reply("r1", "COMPLETE", "Did it"));
+    for _ in 0..STREAM_FAILURES {
+        rig.mock.ws(WsPlan::Refuse(503));
+    }
+    rig.mock.ws_script(|mut conn| async move {
+        conn.open().await;
+        conn.frame(json!({ "__typename": "RunCompletedEvent", "runId": "r1", "status": "COMPLETE", "error": null }))
+            .await;
+        conn.hold().await;
+    });
+    let (sink, events) = recorder();
+    Watcher::new(sidecar.clone(), sink, task(), "r1".into())
+        .run(None)
+        .await;
+    assert_eq!(
+        recorded(&events),
+        vec![
+            running("implement"),
+            TaskEvent::Status {
+                task: task(),
+                status: TaskStatus::NeedsAttention {
+                    reason: crate::events::STREAM_LOST.into()
+                }
+            },
+            running("implement"),
+            finished_ok(),
+        ]
+    );
+    assert_eq!(rig.mock.ws_headers().len(), 6);
     sidecar.stop();
 }

@@ -197,6 +197,7 @@ fn results_carry_summary_artifacts_and_cost() {
         TaskResult {
             summary: "Did it".into(),
             changed_files: Vec::new(),
+            notes: Vec::new(),
             artifacts: vec!["out/notes.md".into()],
             cost_micros: Some(250_000),
         }
@@ -411,6 +412,50 @@ fn a_snapshot_reports_status_and_the_open_question() {
     assert_eq!(
         tracker.snapshot(&record(RunStatus::Complete), &mut out),
         Next::Complete
+    );
+}
+
+#[test]
+fn a_lost_event_stream_shows_on_a_moving_run_only() {
+    let lost = TaskStatus::NeedsAttention {
+        reason: STREAM_LOST.into(),
+    };
+    let status_of = |tracker: &mut Tracker, status: RunStatus| {
+        let mut run = record(status);
+        run.open_interaction = None;
+        let mut out = Vec::new();
+        tracker.snapshot(&run, &mut out);
+        out
+    };
+    let mut tracker = Tracker::new(task(), "r1".into());
+    tracker.set_stream_lost(true);
+    let reported = |status: TaskStatus| {
+        vec![TaskEvent::Status {
+            task: task(),
+            status,
+        }]
+    };
+    assert_eq!(
+        status_of(&mut tracker, RunStatus::Starting),
+        reported(lost.clone())
+    );
+    // Running reads the same, so it is not reported again.
+    assert!(status_of(&mut tracker, RunStatus::Running).is_empty());
+    // A run parked on a person keeps its own reason.
+    assert_eq!(
+        status_of(&mut tracker, RunStatus::WaitingInput),
+        reported(TaskStatus::NeedsAttention {
+            reason: "Approve the shell call".into()
+        })
+    );
+    assert_eq!(status_of(&mut tracker, RunStatus::Running), reported(lost));
+    // Back with a stream, it reads as it is.
+    tracker.set_stream_lost(false);
+    assert_eq!(
+        status_of(&mut tracker, RunStatus::Running),
+        reported(TaskStatus::Running {
+            stage: Some("review".into())
+        })
     );
 }
 

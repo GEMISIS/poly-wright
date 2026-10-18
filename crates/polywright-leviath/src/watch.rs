@@ -7,6 +7,11 @@
 //! `EventsDroppedEvent` and `DaemonLinkChangedEvent`, and on a slow timer.
 //! When the sidecar dies the watcher waits for its restart and picks up where
 //! the run is.
+//!
+//! When the subscription will not open, or is lost, while the sidecar is up,
+//! the run is read on the poll timer until the next try at the subscription,
+//! the tries backing off. After [`STREAM_FAILURES`] failures in a row the task
+//! says so ([`crate::events::STREAM_LOST`]) until a subscription opens again.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,8 +28,12 @@ use crate::gql::{Client, Endpoint, GqlError, decode, read_response};
 use crate::inputs::events_variables;
 use crate::ops::{EVENTS, EventData, Frame, RESULT, RUN, ResultData, RunData, RunResult, RunState};
 use crate::preflight::describe;
-use crate::sidecar::{Live, Phase, Sidecar};
+use crate::sidecar::{Live, Phase, Sidecar, backoff};
 use crate::ws::{Incoming, Socket};
+
+/// How many failures of the event stream in a row before the task says it
+/// is lost.
+pub const STREAM_FAILURES: u32 = 5;
 
 /// Open a socket subscribed to `task`'s runs, and wait for the opening
 /// frame, which says the subscription is live.
@@ -97,6 +106,8 @@ enum Step {
     Done,
     /// The connection to the sidecar is lost: wait for it and reconnect.
     Lost,
+    /// The subscription would not open, or ended; the sidecar may be up.
+    Stream,
 }
 
 /// Follows one task's run and reports it on the task's sink.
@@ -104,6 +115,8 @@ pub struct Watcher {
     sidecar: Arc<Sidecar>,
     sink: TaskSink,
     tracker: Tracker,
+    /// Failures of the event stream since a subscription last opened.
+    failures: u32,
 }
 
 impl Watcher {
@@ -113,6 +126,7 @@ impl Watcher {
             sidecar,
             sink,
             tracker: Tracker::new(task, run_id),
+            failures: 0,
         }
     }
 
@@ -122,13 +136,34 @@ impl Watcher {
         let reconnect = self.sidecar.timings().reconnect;
         while let Some(live) = self.wait_live().await {
             let step = match live.client.endpoint().subscriptions {
-                true => self.follow(&live, socket.take()).await,
-                false => self.poll(&live).await,
+                true => self.subscribed(&live, socket.take()).await,
+                false => self.poll(&live, None).await,
             };
             if step == Step::Done {
                 return;
             }
             tokio::time::sleep(reconnect).await;
+        }
+    }
+
+    /// Follow over subscriptions, reading the run on a timer whenever one
+    /// will not open or is lost, until the run ends or the sidecar is lost.
+    async fn subscribed(&mut self, live: &Live, mut socket: Option<Socket>) -> Step {
+        loop {
+            let step = self.follow(live, socket.take()).await;
+            if step != Step::Stream {
+                return step;
+            }
+            self.failures = self.failures.saturating_add(1);
+            if self.failures >= STREAM_FAILURES {
+                self.tracker.set_stream_lost(true);
+            }
+            let timings = self.sidecar.timings();
+            let until = Instant::now() + backoff(timings, self.failures);
+            let step = self.poll(live, Some(until)).await;
+            if step != Step::Go {
+                return step;
+            }
         }
     }
 
@@ -172,11 +207,13 @@ impl Watcher {
             None => match open(live.client.endpoint(), self.tracker.task(), timings.ws).await {
                 Ok(socket) => socket,
                 Err(error) => {
-                    tracing::warn!(%error, "could not follow a Leviath run");
-                    return Step::Lost;
+                    tracing::warn!(%error, "could not subscribe to a Leviath run");
+                    return Step::Stream;
                 }
             },
         };
+        self.failures = 0;
+        self.tracker.set_stream_lost(false);
         let step = self.reread(live).await;
         if step != Step::Go {
             return step;
@@ -202,7 +239,7 @@ impl Watcher {
                 }
                 Some(other) => {
                     tracing::warn!(?other, "a Leviath run's subscription ended");
-                    return Step::Lost;
+                    return Step::Stream;
                 }
                 None => {
                     let now = Instant::now();
@@ -230,13 +267,15 @@ impl Watcher {
         }
     }
 
-    /// Follow by reading the run on a timer, for a sidecar without
-    /// subscriptions.
-    async fn poll(&mut self, live: &Live) -> Step {
+    /// Follow by reading the run on a timer: for good, for a sidecar without
+    /// subscriptions, or until `until`, while a subscription is lost. `Go`
+    /// once `until` has passed.
+    async fn poll(&mut self, live: &Live, until: Option<Instant>) -> Step {
         let every = self.sidecar.timings().poll;
         loop {
             let step = self.reread(live).await;
-            if step != Step::Go {
+            let over = until.is_some_and(|until| Instant::now() >= until);
+            if step != Step::Go || over {
                 return step;
             }
             tokio::time::sleep(every).await;

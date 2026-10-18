@@ -21,6 +21,55 @@ fn the_system_host_reads_the_real_machine() {
     assert!(host.read_link(&file).is_err());
     let mut buf = [0u8; 32];
     assert_eq!(host.random(&mut buf), Ok(()));
+    assert_eq!(host.pid(), std::process::id());
+}
+
+#[test]
+fn the_local_data_dir_is_found_as_each_os_keeps_it() {
+    let home = || Some(PathBuf::from("/home/u"));
+    let mac = FakeHost {
+        os: "macos",
+        home: home(),
+        ..FakeHost::default()
+    };
+    assert_eq!(
+        data_local_dir(&mac),
+        Some(PathBuf::from("/home/u/Library/Application Support"))
+    );
+    let mut windows = FakeHost::plain();
+    assert_eq!(data_local_dir(&windows), None);
+    windows
+        .vars
+        .insert("LOCALAPPDATA".into(), "/c/Users/u/AppData/Local".into());
+    assert_eq!(
+        data_local_dir(&windows),
+        Some(PathBuf::from("/c/Users/u/AppData/Local"))
+    );
+    let mut linux = FakeHost {
+        os: "linux",
+        home: home(),
+        ..FakeHost::default()
+    };
+    assert_eq!(
+        data_local_dir(&linux),
+        Some(PathBuf::from("/home/u/.local/share"))
+    );
+    // A relative XDG_DATA_HOME is ignored, as the XDG spec says.
+    linux.vars.insert("XDG_DATA_HOME".into(), "data".into());
+    assert_eq!(
+        data_local_dir(&linux),
+        Some(PathBuf::from("/home/u/.local/share"))
+    );
+    let xdg = std::env::temp_dir().join("xdg");
+    linux
+        .vars
+        .insert("XDG_DATA_HOME".into(), xdg.clone().into());
+    assert_eq!(data_local_dir(&linux), Some(xdg));
+    let homeless = FakeHost {
+        os: "linux",
+        ..FakeHost::default()
+    };
+    assert_eq!(data_local_dir(&homeless), None);
 }
 
 #[test]

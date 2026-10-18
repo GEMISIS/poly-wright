@@ -83,6 +83,8 @@ pub trait ChildProcess: Send + Sync {
     /// Stop it. Idempotent, and never waits. Dropping the last handle stops it
     /// too.
     fn kill(&self);
+    /// Its process id, while the operating system gave one.
+    fn id(&self) -> Option<u32>;
 }
 
 /// Starts child processes.
@@ -170,6 +172,7 @@ impl Spawner for ProcessSpawner {
 
     fn spawn(&self, spec: &ProcessSpec) -> io::Result<SpawnedChild> {
         let mut child = self.command(spec).spawn()?;
+        let pid = child.id();
         let stdout = child.stdout.take().map_or(empty(), |s| Box::new(s) as Pipe);
         let stderr = child.stderr.take().map_or(empty(), |s| Box::new(s) as Pipe);
         let (kill_tx, kill_rx) = oneshot::channel();
@@ -179,6 +182,7 @@ impl Spawner for ProcessSpawner {
             child: Arc::new(RealChild {
                 kill: Mutex::new(Some(kill_tx)),
                 exit: exit_rx,
+                pid,
             }),
             stdout,
             stderr,
@@ -224,6 +228,7 @@ fn describe(status: io::Result<ExitStatus>) -> String {
 struct RealChild {
     kill: Mutex<Option<oneshot::Sender<()>>>,
     exit: watch::Receiver<Option<String>>,
+    pid: Option<u32>,
 }
 
 impl ChildProcess for RealChild {
@@ -247,6 +252,10 @@ impl ChildProcess for RealChild {
         if let Some(sender) = sender {
             let _ = sender.send(());
         }
+    }
+
+    fn id(&self) -> Option<u32> {
+        self.pid
     }
 }
 

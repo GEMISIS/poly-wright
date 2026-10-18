@@ -150,6 +150,7 @@ async fn spawning_a_missing_program_fails() {
 async fn spawn_pipes_output_and_reports_the_exit() {
     let spawner = ProcessSpawner::default();
     let mut spawned = spawner.spawn(&child("echo")).expect("spawned");
+    assert!(spawned.child.id().is_some_and(|pid| pid > 0));
     let mut stdout = String::new();
     spawned
         .stdout

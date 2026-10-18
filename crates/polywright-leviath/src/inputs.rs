@@ -16,6 +16,12 @@ pub const TASK_KEY: &str = "polywright.task";
 /// The metadata key for the window that started a run.
 pub const WINDOW_KEY: &str = "polywright.window";
 
+/// The tools an unattended task may use without asking: Leviath's two file
+/// writers, which it confines to the run's workdir (the task's worktree).
+/// Everything else, `shell` above all, still asks, and the question reaches
+/// the user as a `NeedsInput`: a command can reach past the task's branch.
+pub const UNATTENDED_TOOLS: [&str; 2] = ["write_file", "edit_file"];
+
 /// The names of the inputs `graph` declares (`[[graph.inputs]]`).
 pub fn declared_inputs(graph: &Value) -> BTreeSet<String> {
     graph
@@ -98,8 +104,9 @@ pub fn spawn_request(request: &TaskRequest, window: &str) -> Value {
         "workdir".into(),
         Value::String(request.workdir.to_string_lossy().into_owned()),
     );
+    // Never `launch.unattended`: that waives every prompt, shell included.
     if request.unattended {
-        spawn.insert("launch".into(), json!({ "unattended": { "all": true } }));
+        spawn.insert("launch".into(), json!({ "allow": UNATTENDED_TOOLS }));
     }
     spawn.insert("delivery".into(), json!({ "metadata": metadata }));
     Value::Object(spawn)

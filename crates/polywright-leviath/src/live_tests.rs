@@ -134,6 +134,11 @@ async fn live_sidecar_probe_validate_and_subscribe() {
         unattended: true,
     };
     let variables = json!({ "request": spawn_request(&request, "live") });
+    // An unattended task may write files and nothing more: no `unattended`.
+    assert_eq!(
+        variables["request"]["launch"],
+        json!({ "allow": ["write_file", "edit_file"] })
+    );
     let answer = client
         .request(VALIDATE_SPAWN, variables, t)
         .await
@@ -146,11 +151,13 @@ async fn live_sidecar_probe_validate_and_subscribe() {
         "{verdict}"
     );
     // Whatever this home cannot serve (it has no provider), the request's own
-    // shape is accepted: no unknown key, and no input refused.
+    // shape is accepted: no unknown key, and no input or launch setting
+    // refused.
     for issue in verdict["issues"].as_array().into_iter().flatten() {
         assert_ne!(issue["code"], "UNKNOWN", "{issue}");
         let path = issue["path"].as_str().unwrap_or_default();
         assert!(!path.starts_with("inputs"), "{issue}");
+        assert!(!path.starts_with("launch"), "{issue}");
     }
 
     // The reads PolyWright makes, against the live schema.
@@ -173,6 +180,32 @@ async fn live_sidecar_probe_validate_and_subscribe() {
     let opened = crate::watch::open(&endpoint, &task, Duration::from_secs(10)).await;
     println!("subscription: {:?}", opened.as_ref().map(drop));
     assert!(opened.is_ok());
+
+    // Following a run, as `Backend::follow` does after a restart: over the
+    // subscription, reading the run first. This home has no runs (it has no
+    // provider to run one), so the run is one Leviath does not have, and the
+    // task ends at once.
+    let sidecar = Sidecar::new(ctx);
+    sidecar.phase.send_replace(Phase::Up(Arc::new(Live {
+        client: Client::new(endpoint.clone()),
+        version: version.clone().unwrap_or_default(),
+    })));
+    let (sink, events) = crate::mock_tests::sink();
+    let watcher = crate::watch::Watcher::new(
+        Arc::clone(&sidecar),
+        sink,
+        task.clone(),
+        "run_does_not_exist".into(),
+    );
+    tokio::time::timeout(Duration::from_secs(30), watcher.run(opened.ok()))
+        .await
+        .expect("the follow ends");
+    let followed = crate::mock_tests::recorded(&events);
+    println!("follow: {followed:?}");
+    assert_eq!(
+        followed,
+        vec![crate::events::Tracker::new(task.clone(), "run_does_not_exist".into()).vanished()]
+    );
 
     spawned.child.kill();
     let exit = spawned.child.wait().await;

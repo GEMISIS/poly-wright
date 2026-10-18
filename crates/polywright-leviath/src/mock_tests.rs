@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -60,6 +60,7 @@ pub fn fast() -> Timings {
         restart_base: Duration::from_millis(10),
         restart_max: Duration::from_millis(40),
         stable_after: Duration::from_secs(600),
+        shutdown: Duration::from_secs(3),
     }
 }
 
@@ -75,6 +76,7 @@ pub struct FakeHost {
     pub links: BTreeMap<PathBuf, PathBuf>,
     pub existing: Vec<PathBuf>,
     pub random_fails: bool,
+    pub pid: u32,
 }
 
 impl FakeHost {
@@ -122,6 +124,9 @@ impl Host for FakeHost {
         }
         Ok(())
     }
+    fn pid(&self) -> u32 {
+        self.pid
+    }
 }
 
 // ─── Processes ───────────────────────────────────────────────────────────────
@@ -131,13 +136,22 @@ impl Host for FakeHost {
 pub struct FakeChild {
     exit: watch::Sender<Option<String>>,
     killed: AtomicBool,
+    /// Its pid; 0 for a child whose pid is unknown.
+    pid: AtomicU32,
+    /// Whether a kill leaves it running.
+    stubborn: AtomicBool,
 }
+
+/// The pid every fake child has unless told otherwise.
+pub const FAKE_PID: u32 = 4242;
 
 impl FakeChild {
     fn new() -> Arc<Self> {
         Arc::new(Self {
             exit: watch::channel(None).0,
             killed: AtomicBool::new(false),
+            pid: AtomicU32::new(FAKE_PID),
+            stubborn: AtomicBool::new(false),
         })
     }
 
@@ -149,6 +163,16 @@ impl FakeChild {
     /// Whether it was killed.
     pub fn killed(&self) -> bool {
         self.killed.load(Ordering::SeqCst)
+    }
+
+    /// Give it another pid; 0 makes it unknown.
+    pub fn set_pid(&self, pid: u32) {
+        self.pid.store(pid, Ordering::SeqCst);
+    }
+
+    /// Make a kill leave it running.
+    pub fn ignore_kills(&self) {
+        self.stubborn.store(true, Ordering::SeqCst);
     }
 }
 
@@ -162,7 +186,12 @@ impl ChildProcess for FakeChild {
     }
     fn kill(&self) {
         self.killed.store(true, Ordering::SeqCst);
-        self.exit.send_replace(Some("killed".into()));
+        if !self.stubborn.load(Ordering::SeqCst) {
+            self.exit.send_replace(Some("killed".into()));
+        }
+    }
+    fn id(&self) -> Option<u32> {
+        Some(self.pid.load(Ordering::SeqCst)).filter(|pid| *pid != 0)
     }
 }
 
@@ -359,6 +388,14 @@ pub enum Reply {
     Status(u16, String),
     /// Close the connection without answering.
     Drop,
+    /// Answer with the inner reply once the gate is open.
+    Held(watch::Receiver<bool>, Box<Reply>),
+}
+
+/// A reply held until the returned gate is opened with `send(true)`.
+pub fn held(reply: Reply) -> (watch::Sender<bool>, Reply) {
+    let (gate, rx) = watch::channel(false);
+    (gate, Reply::Held(rx, Box::new(reply)))
 }
 
 /// `data` as a 200 answer.
@@ -540,12 +577,16 @@ async fn serve(mut stream: TcpStream, state: Arc<MockState>) {
         }
     };
     lock(&state.requests).push(request.clone());
-    let reply =
+    let mut reply =
         reply.unwrap_or_else(|| gql_error("INTERNAL", &format!("no reply for {}", request.op)));
+    while let Reply::Held(mut gate, inner) = reply {
+        let _ = gate.wait_for(|open| *open).await;
+        reply = *inner;
+    }
     let (status, body) = match reply {
         Reply::Json(value) => (200, value.to_string()),
         Reply::Status(status, text) => (status, text),
-        Reply::Drop => return,
+        Reply::Drop | Reply::Held(..) => return,
     };
     let response = format!(
         "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",

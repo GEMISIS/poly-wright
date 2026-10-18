@@ -1,9 +1,17 @@
-//! Tests for building GraphQL variables.
+//! Tests for building GraphQL variables, held to Leviath's schema.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use apollo_compiler::response::JsonMap;
+use apollo_compiler::schema::{ExtendedType, Type};
+use apollo_compiler::{ExecutableDocument, Schema};
+
 use super::*;
+use crate::ops::SPAWN;
+
+/// Leviath's SDL, copied from `../leviath/docs/schema/leviath.graphql`.
+const SDL: &str = include_str!("../tests/fixtures/leviath.graphql");
 
 /// Package D's coder graph, as JSON (generated from
 /// `crates/polywright-agents/src/graphs/coder.toml`).
@@ -97,7 +105,13 @@ fn a_spawn_request_carries_graph_workdir_launch_and_metadata() {
     let spawn = spawn_request(&req, "w1");
     assert_eq!(spawn["source"], json!({ "graph": req.graph }));
     assert_eq!(spawn["workdir"], "/p/.polywright/worktrees/task_1");
-    assert_eq!(spawn["launch"], json!({ "unattended": { "all": true } }));
+    // Only the file writers go ahead; never `unattended`, which would waive
+    // the shell's prompts too.
+    assert_eq!(
+        spawn["launch"],
+        json!({ "allow": ["write_file", "edit_file"] })
+    );
+    assert!(!spawn.to_string().contains("unattended"), "{spawn}");
     assert_eq!(
         spawn["delivery"],
         json!({ "metadata": [
@@ -161,4 +175,85 @@ fn answers_are_one_of_member() {
         answer_write(&InteractionAnswer::Text("blue".into()), &[]),
         Ok(json!({ "text": "blue" }))
     );
+}
+
+/// Every `@oneOf` input object in `value`, read as `ty`, sets exactly one
+/// member. apollo-compiler's coercion does not check `@oneOf`; Leviath does.
+fn one_of_holds(schema: &Schema, ty: &Type, value: &Value, at: &str) -> Result<(), String> {
+    if let (true, Value::Array(items)) = (ty.is_list(), value) {
+        for (i, item) in items.iter().enumerate() {
+            one_of_holds(schema, ty.item_type(), item, &format!("{at}[{i}]"))?;
+        }
+        return Ok(());
+    }
+    let (Some(ExtendedType::InputObject(def)), Value::Object(fields)) =
+        (schema.types.get(ty.inner_named_type()), value)
+    else {
+        return Ok(());
+    };
+    let set = fields.values().filter(|v| !v.is_null()).count();
+    if def.directives.get("oneOf").is_some() && (set != 1 || fields.len() != 1) {
+        return Err(format!(
+            "{at}: @oneOf {} must set exactly one member, not {}",
+            def.name,
+            fields.len()
+        ));
+    }
+    for (name, field) in fields {
+        if let Some(member) = def.fields.get(name.as_str()) {
+            one_of_holds(schema, &member.ty, field, &format!("{at}.{name}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Hold the variables of [`SPAWN`] to Leviath's schema: every key and type
+/// (the input coercion a GraphQL server runs on variables), and every
+/// `@oneOf`.
+fn check_spawn_variables(variables: &Value) -> Result<(), String> {
+    let schema = Schema::parse_and_validate(SDL, "leviath.graphql").expect("the SDL is valid");
+    let document = ExecutableDocument::parse_and_validate(&schema, SPAWN, "spawn")
+        .expect("the spawn document is valid");
+    let operation = document.operations.get(None).expect("one operation");
+    let map: JsonMap = serde_json::from_value(variables.clone()).expect("an object");
+    apollo_compiler::request::coerce_variable_values(&schema, operation, &map)
+        .map_err(|error| error.message().to_string())?;
+    for variable in &operation.variables {
+        let name = variable.name.as_str();
+        one_of_holds(&schema, &variable.ty, &variables[name], name)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn spawn_requests_match_leviath_s_schema() {
+    let schema = Schema::parse_and_validate(SDL, "leviath.graphql").expect("the SDL is valid");
+    // `LaunchWrite.allow` is a list of tool names.
+    let launch = schema.get_input_object("LaunchWrite").expect("LaunchWrite");
+    assert_eq!(launch.fields["allow"].ty.to_string(), "[String!]");
+    for unattended in [true, false] {
+        let mut req = request(coder());
+        req.unattended = unattended;
+        let variables = json!({ "request": spawn_request(&req, "w1") });
+        assert_eq!(check_spawn_variables(&variables), Ok(()), "{variables}");
+    }
+    // The check bites: an unknown key, a wrong type, and a `@oneOf` with two
+    // members are each refused.
+    let good = json!({ "request": spawn_request(&request(coder()), "w1") });
+    for (launch, expected) in [
+        (
+            json!({ "allowed": ["write_file"] }),
+            "not in type LaunchWrite",
+        ),
+        (json!({ "allow": [1] }), "could not coerce"),
+        (
+            json!({ "unattended": { "all": true, "profile": "x" } }),
+            "@oneOf UnattendedWrite",
+        ),
+    ] {
+        let mut bad = good.clone();
+        bad["request"]["launch"] = launch;
+        let error = check_spawn_variables(&bad).expect_err("refused");
+        assert!(error.contains(expected), "{error}");
+    }
 }

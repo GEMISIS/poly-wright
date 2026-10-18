@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::mock_tests::{
-    Reply, Rig, data, eventually, fast, gql_error, recorded, result_reply, run, run_reply,
+    Reply, Rig, data, eventually, fast, gql_error, held, recorded, result_reply, run, run_reply,
     sink as recorder, spawned, wait_finished,
 };
 
@@ -230,7 +230,7 @@ async fn a_task_is_polled_when_the_sidecar_has_no_subscriptions() {
     let spawn = rig.mock.requests("PolywrightSpawn");
     assert_eq!(
         spawn[0].variables["request"]["launch"],
-        json!({ "unattended": { "all": true } })
+        json!({ "allow": ["write_file", "edit_file"] })
     );
     assert!(rig.mock.ws_headers().is_empty());
 }
@@ -554,4 +554,292 @@ async fn dropping_the_backend_kills_the_sidecar() {
     assert!(matches!(backend.probe().await, BackendStatus::Ready { .. }));
     drop(backend);
     assert!(serve.child.killed());
+}
+
+fn t1() -> TaskId {
+    TaskId("t1".into())
+}
+
+fn cancelled_run() -> Reply {
+    data(json!({ "run": {
+        "id": "r1", "status": "CANCELLED", "error": null, "finalOutput": null,
+        "artifacts": { "results": [] }, "cost": { "costUsd": "0.01" },
+    } }))
+}
+
+fn finished_cancelled(result: Option<polywright_core::task::TaskResult>) -> TaskEvent {
+    TaskEvent::Finished {
+        task: t1(),
+        status: TaskStatus::Cancelled,
+        result,
+    }
+}
+
+#[tokio::test]
+async fn follow_subscribes_to_a_run_and_follows_it_to_the_end() {
+    let rig = Rig::new(true).await;
+    let _serve = rig.serve();
+    let backend = backend(&rig);
+    rig.mock
+        .on("PolywrightRun", run_reply(run("r1", "RUNNING")))
+        .on("PolywrightResult", result_reply("r1", "COMPLETE", "Did it"));
+    let mock = rig.mock.clone();
+    let (subscribed_tx, subscribed_rx) = tokio::sync::oneshot::channel();
+    rig.mock.ws_script(move |mut conn| async move {
+        let subscribe = conn.open().await;
+        let _ = subscribed_tx.send(subscribe);
+        mock.wait_for("PolywrightRun", 1).await;
+        conn.frame(json!({ "__typename": "RunCompletedEvent", "runId": "r1", "status": "COMPLETE", "error": null }))
+            .await;
+        conn.hold().await;
+    });
+    let (sink, events) = recorder();
+    backend
+        .follow(t1(), "r1".into(), sink)
+        .await
+        .expect("following");
+    // Answers and cancels reach the run straight away.
+    assert_eq!(backend.run_id(&t1()), Ok("r1".into()));
+    let subscribe = subscribed_rx.await.expect("subscribed");
+    assert_eq!(
+        subscribe["variables"]["filter"]["metadata"]["some"]["value"],
+        json!({ "eq": "t1" })
+    );
+    let all = wait_finished(&events).await;
+    // No `Accepted`: the run was accepted before.
+    assert_eq!(
+        all,
+        vec![
+            TaskEvent::Status {
+                task: t1(),
+                status: TaskStatus::Running {
+                    stage: Some("implement".into())
+                }
+            },
+            TaskEvent::Finished {
+                task: t1(),
+                status: TaskStatus::Succeeded,
+                result: Some(polywright_core::task::TaskResult {
+                    summary: "Did it".into(),
+                    artifacts: vec!["notes.md".into()],
+                    cost_micros: Some(250_000),
+                    ..Default::default()
+                }),
+            },
+        ]
+    );
+    assert!(rig.mock.requests("PolywrightSpawn").is_empty());
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn following_a_run_that_already_ended_finishes_at_once() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let backend = backend(&rig);
+    rig.mock
+        .on("PolywrightRun", run_reply(run("r1", "CANCELLED")))
+        .on("PolywrightResult", cancelled_run());
+    let (sink, events) = recorder();
+    backend
+        .follow(t1(), "r1".into(), sink)
+        .await
+        .expect("following");
+    let all = wait_finished(&events).await;
+    assert_eq!(
+        all,
+        vec![finished_cancelled(Some(
+            polywright_core::task::TaskResult {
+                cost_micros: Some(10_000),
+                ..Default::default()
+            }
+        ))]
+    );
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn following_a_run_leviath_no_longer_has_ends_the_task() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let backend = backend(&rig);
+    rig.mock.on("PolywrightRun", run_reply(json!(null)));
+    let (sink, events) = recorder();
+    backend
+        .follow(TaskId("t2".into()), "r9".into(), sink)
+        .await
+        .expect("following");
+    let all = wait_finished(&events).await;
+    assert!(
+        format!("{all:?}").contains("Leviath no longer has run r9"),
+        "{all:?}"
+    );
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn following_needs_leviath() {
+    let rig = Rig::new(true).await;
+    let spawner = Arc::new(crate::mock_tests::FakeSpawner::default());
+    spawner.on(
+        "--version",
+        crate::mock_tests::error(std::io::ErrorKind::NotFound),
+    );
+    let rig = Rig {
+        mock: rig.mock,
+        spawner,
+    };
+    let backend = backend(&rig);
+    let followed = backend.follow(t1(), "r1".into(), recorder().0).await;
+    assert!(
+        format!("{followed:?}").starts_with("Err(Unavailable(\"Leviath is not installed"),
+        "{followed:?}"
+    );
+    // Nothing is kept for it.
+    assert!(backend.tasks.lock().expect("lock").is_empty());
+}
+
+#[tokio::test]
+async fn a_cancel_during_the_spawn_cancels_the_run_once_it_is_named() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let backend = Arc::new(backend(&rig));
+    let (gate, reply) = held(spawned("r1"));
+    rig.mock
+        .on("PolywrightSpawn", reply)
+        .on(
+            "PolywrightCancel",
+            data(json!({ "cancelRun": { "run": { "id": "r1", "status": "CANCELLED" }, "warnings": [] } })),
+        )
+        .on("PolywrightRun", run_reply(run("r1", "CANCELLED")))
+        .on("PolywrightResult", cancelled_run());
+    let (sink, events) = recorder();
+    let starting = tokio::spawn({
+        let backend = Arc::clone(&backend);
+        async move { backend.start(request("t1"), sink).await }
+    });
+    rig.mock.wait_for("PolywrightSpawn", 1).await;
+    // Kept for when the run has an id.
+    assert_eq!(backend.cancel(t1()).await, Ok(()));
+    assert!(rig.mock.requests("PolywrightCancel").is_empty());
+    assert_eq!(
+        backend
+            .answer(t1(), "i1".into(), InteractionAnswer::Approve)
+            .await,
+        Err(BackendError::NotFound("no Leviath run for task t1".into()))
+    );
+    gate.send_replace(true);
+    assert_eq!(starting.await.expect("joined"), Ok(()));
+    assert_eq!(
+        rig.mock.requests("PolywrightCancel")[0].variables,
+        json!({ "id": "r1" })
+    );
+    let all = wait_finished(&events).await;
+    assert_eq!(all[0], accepted("t1", "r1"));
+    assert_eq!(
+        all.last(),
+        Some(&finished_cancelled(Some(
+            polywright_core::task::TaskResult {
+                cost_micros: Some(10_000),
+                ..Default::default()
+            }
+        )))
+    );
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_cancel_that_cannot_land_after_the_spawn_says_so() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let backend = Arc::new(backend(&rig));
+    let (gate, reply) = held(spawned("r1"));
+    rig.mock
+        .on("PolywrightSpawn", reply)
+        .on(
+            "PolywrightCancel",
+            gql_error("CONFLICT", "it already finished"),
+        )
+        .on("PolywrightRun", run_reply(run("r1", "COMPLETE")))
+        .on("PolywrightResult", result_reply("r1", "COMPLETE", "Did it"));
+    let (sink, events) = recorder();
+    let starting = tokio::spawn({
+        let backend = Arc::clone(&backend);
+        async move { backend.start(request("t1"), sink).await }
+    });
+    rig.mock.wait_for("PolywrightSpawn", 1).await;
+    assert_eq!(backend.cancel(t1()).await, Ok(()));
+    gate.send_replace(true);
+    assert_eq!(starting.await.expect("joined"), Ok(()));
+    let all = wait_finished(&events).await;
+    assert_eq!(
+        all[1],
+        TaskEvent::Activity {
+            task: t1(),
+            detail: "Leviath could not cancel the run: it already finished (CONFLICT)".into()
+        }
+    );
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_cancel_before_the_spawn_means_nothing_runs() {
+    let rig = Rig::new(false).await;
+    // The sidecar is slow to start: its probe answers when the test says.
+    let mock = crate::mock_tests::Mock::start().await;
+    let (gate, reply) = held(crate::mock_tests::probe_reply(false));
+    mock.on("PolywrightProbe", reply);
+    let rig = Rig {
+        mock,
+        spawner: rig.spawner,
+    };
+    let _serve = rig.serve();
+    let backend = Arc::new(backend(&rig));
+    let (sink, events) = recorder();
+    let starting = tokio::spawn({
+        let backend = Arc::clone(&backend);
+        async move { backend.start(request("t1"), sink).await }
+    });
+    rig.mock.wait_for("PolywrightProbe", 1).await;
+    assert_eq!(backend.cancel(t1()).await, Ok(()));
+    gate.send_replace(true);
+    assert_eq!(starting.await.expect("joined"), Ok(()));
+    assert_eq!(recorded(&events), vec![finished_cancelled(None)]);
+    assert!(rig.mock.requests("PolywrightSpawn").is_empty());
+    assert!(backend.tasks.lock().expect("lock").is_empty());
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_shutdown_during_spawns_leaves_nothing_following() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let backend = Arc::new(backend(&rig));
+    let (gate, first) = held(spawned("r1"));
+    let (gate2, second) = held(gql_error("BAD_USER_INPUT", "bad"));
+    rig.mock
+        .on("PolywrightSpawn", first)
+        .on("PolywrightSpawn", second);
+    let start = |task: &str| {
+        let backend = Arc::clone(&backend);
+        let task = task.to_string();
+        tokio::spawn(async move { backend.start(request(&task), recorder().0).await })
+    };
+    let (one, two) = (start("t1"), start("t2"));
+    rig.mock.wait_for("PolywrightSpawn", 2).await;
+    backend.shutdown().await;
+    gate.send_replace(true);
+    gate2.send_replace(true);
+    let mut results = vec![
+        format!("{:?}", one.await.expect("joined")),
+        format!("{:?}", two.await.expect("joined")),
+    ];
+    results.sort();
+    assert_eq!(
+        results,
+        ["Err(Rejected(\"bad (BAD_USER_INPUT)\"))", "Ok(())"]
+    );
+    assert!(backend.tasks.lock().expect("lock").is_empty());
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(rig.mock.requests("PolywrightRun").is_empty());
 }

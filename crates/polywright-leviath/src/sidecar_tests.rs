@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::mock_tests::{
-    FakeHost, Rig, SpawnScript, data, eventually, failed, fast, gql_error, ok, process,
+    FAKE_PID, FakeHost, Mock, Rig, SpawnScript, data, eventually, failed, fast, gql_error, held,
+    ok, probe_reply, process,
 };
 use crate::ops::{ConfigInfo, DaemonInfo, ServerInfo};
 
@@ -289,26 +290,57 @@ fn probe_verdicts() {
     assert!(format!("{:?}", verdict(&probe(&["graphql"], false, None))).contains("cannot reach"));
 }
 
+/// A probe answer whose daemon is `reachable`, and advises a restart when
+/// `advised`.
+fn daemon_says(reachable: bool, advised: Option<&str>) -> crate::mock_tests::Reply {
+    data(serde_json::json!({
+        "config": { "server": { "apiVersion": "0.6.4", "capabilities": ["graphql"] } },
+        "daemon": { "reachable": reachable, "version": "0.6.5", "build": "b", "restartAdvised": advised },
+    }))
+}
+
 #[tokio::test]
-async fn a_recheck_restarts_a_sidecar_that_no_longer_answers_well() {
+async fn a_recheck_reports_the_daemon_s_trouble_and_keeps_the_sidecar() {
     let rig = Rig::new(true).await;
     let (sidecar, handle) = rig.up(fast()).await;
     let Phase::Up(live) = sidecar.phase() else {
         unreachable!("up")
     };
     assert_eq!(sidecar.recheck(&live).await, Ok(()));
-    let mock = rig.mock.clone();
-    mock.on(
-        "PolywrightProbe",
-        data(serde_json::json!({
-            "config": { "server": { "apiVersion": "0.6.4", "capabilities": ["graphql"] } },
-            "daemon": { "reachable": true, "version": "0.6.5", "build": "b", "restartAdvised": "restart" },
-        })),
+    rig.mock
+        .on("PolywrightProbe", daemon_says(true, Some("restart")))
+        .on("PolywrightProbe", daemon_says(false, None));
+    // The first queued answer is used up by the probe; then the new ones.
+    let _ = sidecar.recheck(&live).await;
+    let advised = sidecar.recheck(&live).await;
+    assert!(format!("{advised:?}").contains(BUILD_REMEDY), "{advised:?}");
+    let unreachable = sidecar.recheck(&live).await;
+    assert!(
+        format!("{unreachable:?}").contains("cannot reach the Leviath daemon"),
+        "{unreachable:?}"
     );
-    // The first queued answer is used up by the probe; the new one repeats.
+    // The server answered each time: it stays up, and is not restarted.
+    assert!(!handle.child.killed());
+    assert!(is_up(&sidecar));
+    sidecar.stop();
+}
+
+#[tokio::test]
+async fn a_recheck_restarts_a_sidecar_whose_server_does_not_answer() {
+    let rig = Rig::new(true).await;
+    let (sidecar, handle) = rig.up(fast()).await;
+    let Phase::Up(live) = sidecar.phase() else {
+        unreachable!("up")
+    };
+    rig.mock
+        .on("PolywrightProbe", gql_error("INTERNAL", "boom"))
+        .on("PolywrightProbe", gql_error("INTERNAL", "boom"));
     let _ = sidecar.recheck(&live).await;
     let status = sidecar.recheck(&live).await;
-    assert!(format!("{status:?}").contains(BUILD_REMEDY), "{status:?}");
+    assert!(
+        format!("{status:?}").contains("did not answer"),
+        "{status:?}"
+    );
     assert!(handle.child.killed());
     sidecar.stop();
 }
@@ -422,8 +454,32 @@ async fn a_shutdown_during_the_backoff_stops_the_restart() {
 #[tokio::test]
 async fn a_start_that_lands_after_shutdown_is_undone() {
     let rig = Rig::new(true).await;
-    // Ready only once the test says so.
-    let (script, mut handle) = process(&[], &[]);
+    // The probe answers only once the test says so.
+    let mock = Mock::start().await;
+    let (gate, reply) = held(probe_reply(true));
+    mock.on("PolywrightProbe", reply);
+    let rig = Rig {
+        mock,
+        spawner: rig.spawner,
+    };
+    let handle = rig.serve();
+    let sidecar = Sidecar::new(rig.ctx(fast()));
+    let starting = tokio::spawn({
+        let sidecar = Arc::clone(&sidecar);
+        async move { sidecar.ensure().await.map(drop) }
+    });
+    rig.mock.wait_for("PolywrightProbe", 1).await;
+    assert_eq!(sidecar.stop().map(|_| ()), None);
+    gate.send_replace(true);
+    assert_eq!(starting.await.expect("joined"), Err(shutting_down()));
+    assert!(handle.child.killed());
+}
+
+#[tokio::test]
+async fn a_shutdown_while_serve_starts_stops_it_at_once() {
+    let rig = Rig::new(true).await;
+    // Never ready.
+    let (script, handle) = process(&[], &[]);
     rig.spawner.spawn_next(script);
     let sidecar = Sidecar::new(rig.ctx(fast()));
     let starting = tokio::spawn({
@@ -434,10 +490,158 @@ async fn a_start_that_lands_after_shutdown_is_undone() {
         rig.spawner.args().iter().any(|a| a.starts_with("serve"))
     })
     .await;
-    sidecar.stop();
-    handle.say(&rig.ready_line()).await;
-    assert_eq!(starting.await.expect("joined"), Err(shutting_down()));
+    // Waits for the start under way to undo itself.
+    sidecar.shutdown().await;
     assert!(handle.child.killed());
+    assert!(starting.is_finished());
+    assert_eq!(starting.await.expect("joined"), Err(shutting_down()));
+}
+
+/// A context whose machine keeps its local data in `dir`, as process 77.
+fn registered(rig: &Rig, timings: Timings, dir: &std::path::Path) -> Ctx {
+    let mut host = FakeHost::plain();
+    host.vars.insert("LOCALAPPDATA".into(), dir.into());
+    host.pid = 77;
+    Ctx {
+        host: Arc::new(host),
+        ..rig.ctx(timings)
+    }
+}
+
+/// Where the fake sidecar's entry is written under `dir`.
+fn entry_path(dir: &std::path::Path) -> PathBuf {
+    dir.join("dev.polywright.app")
+        .join("sidecars")
+        .join(format!("{FAKE_PID}.json"))
+}
+
+#[tokio::test]
+async fn a_sidecar_is_written_down_while_it_runs() {
+    let rig = Rig::new(true).await;
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let first = rig.serve();
+    let second = rig.serve();
+    second.child.set_pid(4343);
+    let sidecar = Sidecar::new(registered(&rig, fast(), data_dir.path()));
+    sidecar.ensure().await.map(drop).expect("up");
+    let path = entry_path(data_dir.path());
+    let text = std::fs::read_to_string(&path).expect("written down");
+    let entry: Entry = serde_json::from_str(&text).expect("an entry");
+    let port = crate::registry::port_of(&rig.mock.url);
+    assert_eq!((entry.owner_pid, entry.serve_pid), (77, FAKE_PID));
+    assert_eq!(entry.port, port);
+    assert!(entry.started_at > 0);
+    // It exits: its entry goes, and the restart writes its own.
+    first.child.exit("exit status: 1");
+    eventually("a restart", &mut || {
+        rig.spawner
+            .args()
+            .iter()
+            .filter(|a| a.starts_with("serve"))
+            .count()
+            == 2
+            && is_up(&sidecar)
+    })
+    .await;
+    let restarted = path.with_file_name("4343.json");
+    eventually("the first entry to go", &mut || !path.exists()).await;
+    assert!(restarted.exists(), "the new sidecar's entry");
+    // A clean shutdown waits for it to exit, and drops its entry.
+    sidecar.shutdown().await;
+    assert!(second.child.killed());
+    assert!(!restarted.exists());
+}
+
+#[tokio::test]
+async fn a_sidecar_with_no_pid_or_no_place_is_not_written_down() {
+    let _t = polywright_testkit::tracing_guard();
+    let rig = Rig::new(true).await;
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let handle = rig.serve();
+    handle.child.set_pid(0);
+    let sidecar = Sidecar::new(registered(&rig, fast(), data_dir.path()));
+    sidecar.ensure().await.map(drop).expect("up");
+    assert!(!entry_path(data_dir.path()).exists());
+    sidecar.shutdown().await;
+    // The registry's place is a file: the sidecar starts all the same.
+    let blocked = data_dir.path().join("blocked");
+    std::fs::write(&blocked, "x").expect("write");
+    let _handle = rig.serve();
+    let sidecar = Sidecar::new(registered(&rig, fast(), &blocked));
+    sidecar.ensure().await.map(drop).expect("up");
+    sidecar.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_start_sweeps_what_a_dead_polywright_left_running() {
+    let _t = polywright_testkit::tracing_guard();
+    let rig = Rig::new(true).await;
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let sidecars = data_dir.path().join("dev.polywright.app").join("sidecars");
+    let orphan = Entry {
+        owner_pid: 5,
+        serve_pid: 6,
+        port: Some(1),
+        started_at: 1,
+    };
+    crate::registry::save(&sidecars, &orphan).expect("saved");
+    rig.spawner.on("-o command= -p 5", failed("", "")).on(
+        "-o command= -p 6",
+        ok("/opt/lev serve --host 127.0.0.1 --name pw-old"),
+    );
+    rig.spawner.on("-KILL 6", ok(""));
+    // A Linux machine, so `ps` and `kill` are what it asks.
+    let mut host = FakeHost {
+        os: "linux",
+        pid: 77,
+        ..FakeHost::default()
+    };
+    host.vars
+        .insert("XDG_DATA_HOME".into(), data_dir.path().into());
+    let ctx = Ctx {
+        host: Arc::new(host),
+        ..rig.ctx(fast())
+    };
+    let _handle = rig.serve();
+    let sidecar = Sidecar::new(ctx);
+    sidecar.ensure().await.map(drop).expect("up");
+    assert!(rig.spawner.args().contains(&"-KILL 6".to_string()));
+    assert!(!sidecars.join("6.json").exists());
+    sidecar.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_sidecar_that_will_not_die_is_left_for_the_next_sweep() {
+    let _t = polywright_testkit::tracing_guard();
+    let rig = Rig::new(true).await;
+    let data_dir = tempfile::tempdir().expect("temp dir");
+    let mut timings = fast();
+    timings.shutdown = Duration::from_millis(50);
+    let handle = rig.serve();
+    handle.child.ignore_kills();
+    let sidecar = Sidecar::new(registered(&rig, timings.clone(), data_dir.path()));
+    sidecar.ensure().await.map(drop).expect("up");
+    sidecar.shutdown().await;
+    assert!(handle.child.killed());
+    assert!(entry_path(data_dir.path()).exists());
+    // The same at a failed start: killed, waited for, written down still.
+    let (script, handle) = process(&[], &[]);
+    handle.child.ignore_kills();
+    rig.spawner.spawn_next(script);
+    timings.ready = Duration::from_millis(50);
+    timings.grace = Duration::from_millis(50);
+    let sidecar = Sidecar::new(registered(&rig, timings, data_dir.path()));
+    assert!(sidecar.ensure().await.is_err());
+    assert!(handle.child.killed());
+    assert!(entry_path(data_dir.path()).exists());
+}
+
+#[tokio::test]
+async fn a_shutdown_with_nothing_running_returns_at_once() {
+    let rig = Rig::new(true).await;
+    let sidecar = Sidecar::new(rig.ctx(fast()));
+    sidecar.shutdown().await;
+    assert!(matches!(sidecar.phase(), Phase::Shutdown));
 }
 
 #[tokio::test]

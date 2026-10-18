@@ -156,6 +156,10 @@ fn frame_run(frame: &Frame) -> Option<&str> {
     }
 }
 
+/// What a moving task says while its event stream is lost and its run is
+/// only read on a timer.
+pub const STREAM_LOST: &str = "Lost the event stream; still checking every few seconds";
+
 /// One task's run, as PolyWright has reported it so far.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tracker {
@@ -163,6 +167,7 @@ pub struct Tracker {
     run_id: String,
     last: Option<TaskStatus>,
     asked: BTreeSet<String>,
+    stream_lost: bool,
 }
 
 impl Tracker {
@@ -173,6 +178,7 @@ impl Tracker {
             run_id,
             last: None,
             asked: BTreeSet::new(),
+            stream_lost: false,
         }
     }
 
@@ -184,6 +190,13 @@ impl Tracker {
     /// The run's id.
     pub fn run_id(&self) -> &str {
         &self.run_id
+    }
+
+    /// Say whether the event stream is lost. While it is, a run that is
+    /// starting or running reads as needing attention ([`STREAM_LOST`]); a
+    /// run parked on a person keeps its own reason.
+    pub fn set_stream_lost(&mut self, lost: bool) {
+        self.stream_lost = lost;
     }
 
     /// Report `status`, unless it is the one reported last.
@@ -281,6 +294,14 @@ impl Tracker {
             run.wait_reason.as_ref(),
             run.error.as_deref(),
         );
+        let status = match (self.stream_lost, status) {
+            (true, TaskStatus::Starting | TaskStatus::Running { .. }) => {
+                TaskStatus::NeedsAttention {
+                    reason: STREAM_LOST.to_string(),
+                }
+            }
+            (_, status) => status,
+        };
         self.status(status, out);
         if let Some(ask) = &run.open_interaction {
             self.ask(ask, out);

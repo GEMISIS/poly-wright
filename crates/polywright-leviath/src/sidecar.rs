@@ -3,13 +3,16 @@
 //!
 //! The daemon is never stopped. Preflight runs before every start, restarts
 //! included, because a `lev` of another build than the daemon's would replace
-//! it.
+//! it. Every sidecar is written down in the [`registry`] while it runs, and
+//! each start first sweeps the ones a PolyWright that has since died left
+//! running.
 
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use futures_util::future::{Either, select};
 use polywright_backend::BoxFuture;
 use polywright_core::Secret;
 use polywright_core::setup::BackendStatus;
@@ -23,6 +26,7 @@ use crate::gql::{Client, Endpoint, GqlError, decode};
 use crate::host::{Host, data_dir, new_token};
 use crate::ops::{CAP_GRAPHQL, CAP_SUBSCRIPTIONS, PROBE, ProbeData};
 use crate::preflight::{self, BUILD_REMEDY, attention, lev_command, tail};
+use crate::registry::{self, Entry};
 use crate::resolve;
 use crate::spawn::{ChildProcess, Pipe, ProcessSpec, Spawner};
 
@@ -94,12 +98,51 @@ impl Tail {
     }
 }
 
+/// A `lev serve` this sidecar started, and where it is written down.
+#[derive(Clone)]
+pub struct Child {
+    /// The process.
+    pub process: Arc<dyn ChildProcess>,
+    /// When it started, in seconds since the Unix epoch.
+    started_at: u64,
+    /// Its registry entry, once written.
+    entry: Option<PathBuf>,
+}
+
+impl Child {
+    /// Drop its registry entry: it is seen to have exited.
+    fn forget(&self) {
+        if let Some(path) = &self.entry {
+            registry::remove(path);
+        }
+    }
+}
+
+/// Kill `child` and wait at most `within` for it to exit. Its entry goes once
+/// it has; one that would not stop stays written down for the next sweep.
+async fn retire(child: &Child, within: Duration) {
+    child.process.kill();
+    match tokio::time::timeout(within, child.process.wait()).await {
+        Ok(_) => child.forget(),
+        Err(_) => tracing::warn!("lev serve did not stop in time; the next start stops it"),
+    }
+}
+
+/// How a launch that finished came to rest.
+enum Landed {
+    /// What `ensure` answers.
+    Done(Result<Arc<Live>, BackendStatus>),
+    /// It came up after the window started closing: undo it.
+    Undo(Child),
+}
+
 /// The `lev serve` sidecar of one window.
 pub struct Sidecar {
     ctx: Ctx,
+    registry: Option<PathBuf>,
     launching: tokio::sync::Mutex<()>,
     phase: watch::Sender<Phase>,
-    child: Mutex<Option<Arc<dyn ChildProcess>>>,
+    child: Mutex<Option<Child>>,
     supervisor: Mutex<Option<JoinHandle<()>>>,
     tail: Tail,
 }
@@ -107,8 +150,10 @@ pub struct Sidecar {
 impl Sidecar {
     /// A sidecar for `ctx`. Nothing starts until [`Sidecar::ensure`].
     pub fn new(ctx: Ctx) -> Arc<Self> {
+        let registry = registry::dir(ctx.host.as_ref());
         Arc::new(Self {
             ctx,
+            registry,
             launching: tokio::sync::Mutex::new(()),
             phase: watch::channel(Phase::Idle).0,
             child: Mutex::new(None),
@@ -132,6 +177,14 @@ impl Sidecar {
         self.phase.subscribe()
     }
 
+    /// Resolves once the window is closing.
+    async fn closing(&self) {
+        let mut phases = self.watch();
+        let _ = phases
+            .wait_for(|phase| matches!(phase, Phase::Shutdown))
+            .await;
+    }
+
     /// The sidecar, started if it is not up.
     pub async fn ensure(self: &Arc<Self>) -> Result<Arc<Live>, BackendStatus> {
         self.ensure_after(0).await
@@ -146,50 +199,92 @@ impl Sidecar {
             Phase::Idle | Phase::Failed(_) => {}
         }
         let launched = self.launch().await;
-        let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
-        match (launched, self.phase()) {
-            (Ok((_, process)), Phase::Shutdown) => {
-                process.kill();
+        match self.land(launched, attempt) {
+            Landed::Done(result) => result,
+            Landed::Undo(child) => {
+                retire(&child, self.ctx.timings.grace).await;
                 Err(shutting_down())
-            }
-            (Err(status), Phase::Shutdown) => Err(status),
-            (Ok((live, process)), _) => {
-                *child = Some(Arc::clone(&process));
-                self.phase.send_replace(Phase::Up(Arc::clone(&live)));
-                let supervisor = tokio::spawn(Arc::clone(self).supervise(process, attempt));
-                *self
-                    .supervisor
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner) = Some(supervisor);
-                Ok(live)
-            }
-            (Err(status), _) => {
-                self.phase.send_replace(Phase::Failed(status.clone()));
-                Err(status)
             }
         }
     }
 
-    /// Check a sidecar that is up, restarting it (through preflight) when it
-    /// no longer answers as it should.
-    pub async fn recheck(&self, live: &Live) -> Result<(), BackendStatus> {
-        let Err(status) = check(&live.client, self.ctx.timings.request)
-            .await
-            .map(drop)
-        else {
-            return Ok(());
-        };
-        self.phase.send_replace(Phase::Failed(status.clone()));
-        self.kill_child();
-        Err(status)
+    /// Make a finished launch the running sidecar, unless the window started
+    /// closing meanwhile.
+    fn land(
+        self: &Arc<Self>,
+        launched: Result<(Arc<Live>, Child), BackendStatus>,
+        attempt: u32,
+    ) -> Landed {
+        // Under the child lock, which `stop` holds while it sets the phase:
+        // a start that lands now either sees the shutdown, or is in place for
+        // `stop` to kill.
+        let mut slot = self.child.lock().unwrap_or_else(PoisonError::into_inner);
+        match (launched, self.phase()) {
+            (Ok((_, child)), Phase::Shutdown) => Landed::Undo(child),
+            (Err(status), Phase::Shutdown) => Landed::Done(Err(status)),
+            (Ok((live, child)), _) => {
+                *slot = Some(child.clone());
+                self.phase.send_replace(Phase::Up(Arc::clone(&live)));
+                let supervisor = tokio::spawn(Arc::clone(self).supervise(child, attempt));
+                *self
+                    .supervisor
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = Some(supervisor);
+                Landed::Done(Ok(live))
+            }
+            (Err(status), _) => {
+                self.phase.send_replace(Phase::Failed(status.clone()));
+                Landed::Done(Err(status))
+            }
+        }
     }
 
-    /// Run preflight, start `lev serve`, wait for it to listen and probe it.
-    async fn launch(&self) -> Result<(Arc<Live>, Arc<dyn ChildProcess>), BackendStatus> {
+    /// Check a sidecar that is up. One whose server no longer answers as it
+    /// should is killed, and starts again (through preflight). One that
+    /// answers stays up, whatever it says about the daemon: an unreachable
+    /// daemon, or one it advises restarting, is the user's to resolve, and
+    /// comes back as the status.
+    pub async fn recheck(&self, live: &Live) -> Result<(), BackendStatus> {
+        let probe = match read_probe(&live.client, self.ctx.timings.request).await {
+            Ok(probe) => probe,
+            Err(status) => {
+                self.phase.send_replace(Phase::Failed(status.clone()));
+                self.kill_child();
+                return Err(status);
+            }
+        };
+        verdict(&probe).map(drop)
+    }
+
+    /// Write `child` down, listening on `port` once it does.
+    fn note(&self, child: &mut Child, port: Option<u16>) {
+        let (Some(dir), Some(serve_pid)) = (&self.registry, child.process.id()) else {
+            return;
+        };
+        let entry = Entry {
+            owner_pid: self.ctx.host.pid(),
+            serve_pid,
+            port,
+            started_at: child.started_at,
+        };
+        match registry::save(dir, &entry) {
+            Ok(path) => child.entry = Some(path),
+            Err(error) => {
+                tracing::warn!(%error, "could not write down lev serve's pid; a crash may leave it running");
+            }
+        }
+    }
+
+    /// Sweep the registry, run preflight, start `lev serve`, wait for it to
+    /// listen and probe it.
+    async fn launch(&self) -> Result<(Arc<Live>, Child), BackendStatus> {
         let ctx = &self.ctx;
         let host = ctx.host.as_ref();
         let spawner = ctx.spawner.as_ref();
         let timings = &ctx.timings;
+        if let Some(dir) = &self.registry {
+            registry::sweep(dir, host, spawner, timings.command).await;
+        }
         let lev = resolve::lev_path(ctx.lev.as_deref(), host, spawner, timings.shell).await;
         let found = preflight::run(&lev, host, spawner, timings.command).await?;
         if !found.daemon_running {
@@ -198,20 +293,26 @@ impl Sidecar {
         let token = new_token(host).map_err(no_token)?;
         let spec = serve_spec(&lev, ctx, &token);
         let spawned = spawner.spawn(&spec).map_err(could_not_start)?;
-        let process = spawned.child;
+        let mut child = Child {
+            process: spawned.child,
+            started_at: registry::now(),
+            entry: None,
+        };
+        self.note(&mut child, None);
         let stderr = tokio::spawn(drain_stderr(spawned.stderr, self.tail.clone()));
-        let url = match tokio::time::timeout(timings.ready, ready(spawned.stdout)).await {
-            Ok(Ok((url, rest))) => {
+        let readying = Box::pin(tokio::time::timeout(timings.ready, ready(spawned.stdout)));
+        let url = match select(readying, Box::pin(self.closing())).await {
+            Either::Left((Ok(Ok((url, rest))), _)) => {
                 tokio::spawn(drain_stdout(rest));
                 url
             }
-            Ok(Err(())) => {
-                process.kill();
+            Either::Left((Ok(Err(())), _)) => {
+                retire(&child, timings.grace).await;
                 let _ = tokio::time::timeout(timings.grace, stderr).await;
                 return Err(self.exited_early());
             }
-            Err(_) => {
-                process.kill();
+            Either::Left((Err(_), _)) => {
+                retire(&child, timings.grace).await;
                 return Err(attention(
                     format!(
                         "Leviath's API server (lev serve) did not start within {} s: {}",
@@ -221,19 +322,30 @@ impl Sidecar {
                     &self.log_remedy(),
                 ));
             }
+            Either::Right(_) => {
+                retire(&child, timings.grace).await;
+                return Err(shutting_down());
+            }
         };
+        self.note(&mut child, registry::port_of(&url));
         let mut endpoint = Endpoint {
             url,
             token: Secret::new(token),
             subscriptions: false,
         };
-        let probed = check(&Client::new(endpoint.clone()), timings.request).await;
-        endpoint.subscriptions = probed.inspect_err(|_| process.kill())?;
+        endpoint.subscriptions = match check(&Client::new(endpoint.clone()), timings.request).await
+        {
+            Ok(subscriptions) => subscriptions,
+            Err(status) => {
+                retire(&child, timings.grace).await;
+                return Err(status);
+            }
+        };
         let live = Live {
             client: Client::new(endpoint),
             version: found.version,
         };
-        Ok((Arc::new(live), process))
+        Ok((Arc::new(live), child))
     }
 
     /// The status for a sidecar that exited before it was ready.
@@ -260,24 +372,21 @@ impl Sidecar {
         }
     }
 
-    /// Wait for `process` to exit, then start a new sidecar, backing off
+    /// Wait for `child` to exit, then start a new sidecar, backing off
     /// while starts keep failing.
     ///
     /// Boxed, because it starts the next sidecar and that start spawns the
     /// next supervisor.
-    fn supervise(
-        self: Arc<Self>,
-        process: Arc<dyn ChildProcess>,
-        attempt: u32,
-    ) -> BoxFuture<'static, ()> {
-        Box::pin(self.supervised(process, attempt))
+    fn supervise(self: Arc<Self>, child: Child, attempt: u32) -> BoxFuture<'static, ()> {
+        Box::pin(self.supervised(child, attempt))
     }
 
     /// The body of [`Sidecar::supervise`].
-    async fn supervised(self: Arc<Self>, process: Arc<dyn ChildProcess>, attempt: u32) {
+    async fn supervised(self: Arc<Self>, child: Child, attempt: u32) {
         let timings = self.ctx.timings.clone();
         let started = Instant::now();
-        let exit = process.wait().await;
+        let exit = child.process.wait().await;
+        child.forget();
         if matches!(self.phase(), Phase::Shutdown) {
             return;
         }
@@ -303,7 +412,7 @@ impl Sidecar {
         }
     }
 
-    /// Kill the running sidecar, if there is one.
+    /// Kill the running sidecar, if there is one. Its supervisor sees it exit.
     fn kill_child(&self) {
         let child = self
             .child
@@ -311,12 +420,13 @@ impl Sidecar {
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         if let Some(child) = child {
-            child.kill();
+            child.process.kill();
         }
     }
 
-    /// Kill the sidecar and stop restarting it. Never touches the daemon.
-    pub fn stop(&self) {
+    /// Kill the sidecar and stop restarting it, without waiting; the killed
+    /// child, if there was one. Never touches the daemon.
+    pub fn stop(&self) -> Option<Child> {
         // Under the child lock, which a finishing start holds while it reads
         // the phase: a start that lands now sees the shutdown and kills its
         // own child.
@@ -325,8 +435,8 @@ impl Sidecar {
             self.phase.send_replace(Phase::Shutdown);
             child.take()
         };
-        if let Some(child) = child {
-            child.kill();
+        if let Some(child) = &child {
+            child.process.kill();
         }
         let supervisor = self
             .supervisor
@@ -335,6 +445,26 @@ impl Sidecar {
             .take();
         if let Some(supervisor) = supervisor {
             supervisor.abort();
+        }
+        child
+    }
+
+    /// [`Sidecar::stop`], then wait, at most [`Timings::shutdown`], for the
+    /// sidecar to exit and for a start that was under way to undo itself.
+    pub async fn shutdown(&self) {
+        let child = self.stop();
+        let stopped = async {
+            if let Some(child) = &child {
+                child.process.wait().await;
+                child.forget();
+            }
+            drop(self.launching.lock().await);
+        };
+        if tokio::time::timeout(self.ctx.timings.shutdown, stopped)
+            .await
+            .is_err()
+        {
+            tracing::warn!("lev serve did not stop in time; the next start stops it");
         }
     }
 }
@@ -459,15 +589,20 @@ async fn drain_stderr(stderr: Pipe, tail: Tail) {
     }
 }
 
-/// Probe a sidecar: `Ok` with whether it serves subscriptions, or the status
-/// that says why it cannot be used.
-pub async fn check(client: &Client, timeout: Duration) -> Result<bool, BackendStatus> {
+/// Ask a sidecar the probe: what it is and what it hears of the daemon, or
+/// the status that says it did not answer as it should.
+pub async fn read_probe(client: &Client, timeout: Duration) -> Result<ProbeData, BackendStatus> {
     let data = client
         .request(PROBE, json!({}), timeout)
         .await
         .map_err(probe_failed)?;
-    let probe: ProbeData = decode(data).map_err(probe_failed)?;
-    verdict(&probe)
+    decode(data).map_err(probe_failed)
+}
+
+/// Probe a sidecar: `Ok` with whether it serves subscriptions, or the status
+/// that says why it cannot be used.
+pub async fn check(client: &Client, timeout: Duration) -> Result<bool, BackendStatus> {
+    verdict(&read_probe(client, timeout).await?)
 }
 
 /// The status when the probe got no usable answer.
