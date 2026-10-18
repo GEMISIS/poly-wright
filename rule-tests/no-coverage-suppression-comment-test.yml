@@ -1,0 +1,22 @@
+id: no-coverage-suppression-comment
+valid:
+  - |
+    // An ordinary comment about coverage.
+    fn f() {}
+  - |
+    fn g() -> &'static str {
+        "LCOV_EXCL_LINE in a string is data, not a marker"
+    }
+invalid:
+  - |
+    fn f() {} // LCOV_EXCL_LINE
+  - |
+    // LCOV_EXCL_START
+    fn g() {}
+    // LCOV_EXCL_STOP
+  - |
+    /* GRCOV_EXCL_LINE */
+    fn h() {}
+  - |
+    // tarpaulin_include
+    fn i() {}

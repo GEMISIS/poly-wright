@@ -1,0 +1,276 @@
+//! PolyWright's repository automation, run as `cargo xtask <command>` from the
+//! workspace root.
+//!
+//! | Command | What it does |
+//! |---|---|
+//! | `coverage [--package <pkg>]` | Gate each package at 100% lines, functions and regions ([`coverage`]) |
+//! | `structure [--list]` | The line cap, the lint inheritance and the UI dependency ban ([`structure`]) |
+//! | `version <X.Y.Z>` / `version --check` | Move the workspace version, or check what must agree with it ([`version`]) |
+//! | `debug [--batch] [--deps-debuginfo] [-- <args>]` | Build `polywright` and run it under `rust-lldb` ([`debug`]) |
+//! | `hooks [--check]` | Install, or check, the pre-commit hook where git runs it ([`hooks`]) |
+//!
+//! Every command parses its own arguments (`<Mode>::parse`), and
+//! [`dispatch_with`] takes the handlers as parameters, so routing is testable
+//! without running any of them. Commands that spawn processes do it through
+//! [`runner::Runner`], and the logic they wrap is pure functions over text
+//! that has already been read.
+
+pub mod coverage;
+pub mod debug;
+pub mod hooks;
+pub mod runner;
+pub mod structure;
+pub mod version;
+pub mod workspace;
+
+use anyhow::Result;
+
+use coverage::CoverageMode;
+use debug::DebugMode;
+use hooks::HooksMode;
+use structure::StructureMode;
+use version::VersionMode;
+
+/// The usage text `cargo xtask help` prints.
+pub const HELP: &str = "\
+Usage: cargo xtask <command>
+
+Commands:
+  coverage                  Gate every gated package at 100% (lines, functions, regions)
+  coverage --package <pkg>  Gate one package (CI's per-package fan-out)
+  structure                 Check the line cap, the workspace lints and the UI dependency ban
+  structure --list          Print every file's production-line count, longest first
+  version <X.Y.Z>           Move the workspace version and date the changelog
+  version --check           Check the version, manifests and workflow lists agree
+  debug [--batch] [--deps-debuginfo] [-- <polywright args>]
+                            Build polywright and run it under rust-lldb; --batch prints
+                            every backtrace on a panic or crash, keeps stdout for the
+                            program's own output, and exits with the program's status
+  hooks                     Install the pre-commit hook where git runs it (worktrees too)
+  hooks --check             Check the installed pre-commit hook is current
+  help                      Show this message
+";
+
+/// Route the arguments (after the binary name) to the real handlers.
+pub fn dispatch(args: &[String]) -> Result<()> {
+    dispatch_with(
+        args,
+        coverage::run,
+        structure::run,
+        version::run,
+        debug::run,
+        hooks::run,
+    )
+}
+
+/// Route the arguments to the given handlers.
+///
+/// Each handler receives its command's parsed mode. Tests pass recording
+/// stubs, which makes every arm reachable without spawning anything.
+pub fn dispatch_with(
+    args: &[String],
+    run_coverage: impl FnOnce(CoverageMode) -> Result<()>,
+    run_structure: impl FnOnce(StructureMode) -> Result<()>,
+    run_version: impl FnOnce(VersionMode) -> Result<()>,
+    run_debug: impl FnOnce(DebugMode) -> Result<()>,
+    run_hooks: impl FnOnce(HooksMode) -> Result<()>,
+) -> Result<()> {
+    let Some((command, rest)) = args.split_first() else {
+        print!("{HELP}");
+        return Ok(());
+    };
+    match command.as_str() {
+        "coverage" => run_coverage(CoverageMode::parse(rest)?),
+        "structure" => run_structure(StructureMode::parse(rest)?),
+        "version" => run_version(VersionMode::parse(rest)?),
+        "debug" => run_debug(DebugMode::parse(rest)?),
+        "hooks" => run_hooks(HooksMode::parse(rest)?),
+        "help" | "--help" | "-h" => {
+            print!("{HELP}");
+            Ok(())
+        }
+        other => anyhow::bail!("unknown command `{other}`; run `cargo xtask help` for usage"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Named stubs rather than closures: each one's body is covered once
+    // across the suite instead of once per dispatched arm.
+    fn cov_ok(_: CoverageMode) -> Result<()> {
+        Ok(())
+    }
+    fn struct_ok(_: StructureMode) -> Result<()> {
+        Ok(())
+    }
+    fn ver_ok(_: VersionMode) -> Result<()> {
+        Ok(())
+    }
+    fn debug_ok(_: DebugMode) -> Result<()> {
+        Ok(())
+    }
+    fn hooks_ok(_: HooksMode) -> Result<()> {
+        Ok(())
+    }
+
+    fn args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_stubs_succeed() {
+        assert!(cov_ok(CoverageMode::All).is_ok());
+        assert!(struct_ok(StructureMode::Check).is_ok());
+        assert!(ver_ok(VersionMode::Check).is_ok());
+        assert!(debug_ok(DebugMode::default()).is_ok());
+        assert!(hooks_ok(HooksMode::Install).is_ok());
+    }
+
+    #[test]
+    fn help_in_every_spelling_succeeds() {
+        for spelling in [&[][..], &["help"], &["--help"], &["-h"]] {
+            assert!(dispatch(&args(spelling)).is_ok(), "{spelling:?}");
+        }
+        assert!(HELP.contains("cargo xtask"));
+        for command in ["coverage", "structure", "version", "debug", "hooks"] {
+            assert!(HELP.contains(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_command_names_itself() {
+        let err = dispatch(&args(&["frobnicate"])).unwrap_err();
+        assert!(err.to_string().contains("`frobnicate`"), "{err}");
+        assert!(dispatch(&args(&[""])).is_err());
+    }
+
+    #[test]
+    fn coverage_gets_its_parsed_mode() {
+        let mut got = None;
+        dispatch_with(
+            &args(&["coverage", "--package", "polywright-core"]),
+            |mode| {
+                got = Some(mode);
+                Ok(())
+            },
+            struct_ok,
+            ver_ok,
+            debug_ok,
+            hooks_ok,
+        )
+        .unwrap();
+        assert_eq!(
+            got,
+            Some(CoverageMode::Package("polywright-core".to_owned()))
+        );
+    }
+
+    #[test]
+    fn structure_gets_its_parsed_mode() {
+        let mut got = None;
+        dispatch_with(
+            &args(&["structure", "--list"]),
+            cov_ok,
+            |mode| {
+                got = Some(mode);
+                Ok(())
+            },
+            ver_ok,
+            debug_ok,
+            hooks_ok,
+        )
+        .unwrap();
+        assert_eq!(got, Some(StructureMode::List));
+    }
+
+    #[test]
+    fn version_gets_its_parsed_mode() {
+        let mut got = None;
+        dispatch_with(
+            &args(&["version", "1.2.3"]),
+            cov_ok,
+            struct_ok,
+            |mode| {
+                got = Some(mode);
+                Ok(())
+            },
+            debug_ok,
+            hooks_ok,
+        )
+        .unwrap();
+        assert_eq!(got, Some(VersionMode::Set("1.2.3".to_owned())));
+    }
+
+    #[test]
+    fn debug_gets_its_parsed_mode() {
+        let mut got = None;
+        dispatch_with(
+            &args(&["debug", "--batch", "--", "info", "."]),
+            cov_ok,
+            struct_ok,
+            ver_ok,
+            |mode| {
+                got = Some(mode);
+                Ok(())
+            },
+            hooks_ok,
+        )
+        .unwrap();
+        assert_eq!(
+            got,
+            Some(DebugMode {
+                batch: true,
+                deps_debuginfo: false,
+                args: args(&["info", "."]),
+            })
+        );
+    }
+
+    #[test]
+    fn hooks_gets_its_parsed_mode() {
+        let mut got = None;
+        dispatch_with(
+            &args(&["hooks", "--check"]),
+            cov_ok,
+            struct_ok,
+            ver_ok,
+            debug_ok,
+            |mode| {
+                got = Some(mode);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(got, Some(HooksMode::Check));
+    }
+
+    #[test]
+    fn a_bad_argument_fails_before_any_handler_runs() {
+        for bad in [
+            &["coverage", "--bogus"][..],
+            &["structure", "--bogus"],
+            &["version", "not-a-version"],
+            &["debug", "--bogus"],
+            &["hooks", "--bogus"],
+        ] {
+            let result = dispatch_with(&args(bad), cov_ok, struct_ok, ver_ok, debug_ok, hooks_ok);
+            assert!(result.is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_handler_error_propagates() {
+        let err = dispatch_with(
+            &args(&["version", "--check"]),
+            cov_ok,
+            struct_ok,
+            |_| anyhow::bail!("simulated version failure"),
+            debug_ok,
+            hooks_ok,
+        )
+        .unwrap_err();
+        assert_eq!(err.to_string(), "simulated version failure");
+    }
+}

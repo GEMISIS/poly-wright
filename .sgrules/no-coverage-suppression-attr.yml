@@ -1,0 +1,13 @@
+id: no-coverage-suppression-attr
+language: rust
+severity: error
+message: >-
+  Coverage-suppression attributes are banned (`coverage(off)`, inner or outer,
+  and any tarpaulin attribute). PolyWright gates every package at 100% lines,
+  functions and regions with no escape hatch: make the code testable instead,
+  by moving real I/O behind a seam or into a `main.rs`.
+rule:
+  any:
+    - kind: attribute_item
+    - kind: inner_attribute_item
+  regex: 'coverage\s*\(\s*off\s*\)|tarpaulin'

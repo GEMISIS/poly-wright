@@ -1,0 +1,179 @@
+name: Beta (Weekly Monday)
+
+on:
+  schedule:
+    # Every Monday at 9am PST (4pm UTC)
+    - cron: '0 16 * * 1'
+    # Backstop, four hours later. GitHub does not guarantee a scheduled event
+    # is ever delivered. The `Get alpha release info` gate already refuses to
+    # ship a version beta carries, so a redundant run is a fifteen-second
+    # no-op, and the beta-promote concurrency group queues the two if both
+    # arrive.
+    - cron: '0 20 * * 1'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Promote even if the version was not bumped
+        type: boolean
+        default: false
+
+# One promotion at a time. A manual `force` run started during the scheduled
+# one must queue behind it, not race it to the same tag.
+concurrency:
+  group: beta-promote
+  cancel-in-progress: false
+
+# Read-only by default; only the job that publishes a release elevates,
+# matching alpha.yml and prod.yml.
+permissions:
+  contents: read
+
+jobs:
+  # Beta rebuilds nothing. It republishes alpha's exact archives, after
+  # checking them against alpha's SHA256SUMS, so what was tested as alpha is
+  # byte for byte what beta ships.
+  promote:
+    name: Promote Alpha to Beta
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Get alpha release info
+        id: alpha
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          if ! gh release view alpha --json tagName >/dev/null 2>&1; then
+            echo "No alpha release found. Skipping beta promotion."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # The commit SHA from the alpha release assets.
+          gh release download alpha --pattern "COMMIT_SHA" --dir "$RUNNER_TEMP/alpha/" 2>/dev/null || true
+          if [ ! -f "$RUNNER_TEMP/alpha/COMMIT_SHA" ]; then
+            echo "No COMMIT_SHA in alpha release. Skipping."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          sha=$(cat "$RUNNER_TEMP/alpha/COMMIT_SHA")
+          # From a release asset - attacker-controlled for anyone who can
+          # write a release - and it becomes the published release's
+          # `target_commitish`. Pin its shape before it is used.
+          if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "ERROR: COMMIT_SHA in the alpha release is not a 40-hex commit id."
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "sha_short=${sha:0:7}" >> "$GITHUB_OUTPUT"
+          # Version at the promoted commit, for the release title. Same
+          # extraction prod.yml applies to the beta SHA.
+          version=$(git show "$sha:Cargo.toml" | python3 -I .github/scripts/workspace-version.py) || {
+            echo "::error::No [workspace.package] version in Cargo.toml at $sha."
+            exit 1
+          }
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::'$version' in Cargo.toml at $sha is not a valid semver version."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+          # A promotion has to have something to promote. Alpha is republished
+          # only when the version moves, so "is this alpha newer than what beta
+          # carries" is the same question as "did the version change", and
+          # the answer lives in the Cargo.toml of the commit each one names.
+          if [ "$FORCE" != "true" ]; then
+            gh release download beta --pattern "COMMIT_SHA" --dir "$RUNNER_TEMP/beta/" 2>/dev/null || true
+            if [ -f "$RUNNER_TEMP/beta/COMMIT_SHA" ]; then
+              beta_sha=$(cat "$RUNNER_TEMP/beta/COMMIT_SHA")
+              if ! printf '%s' "$beta_sha" | grep -Eq '^[0-9a-f]{40}$'; then
+                echo "ERROR: COMMIT_SHA in the beta release is not a 40-hex commit id."
+                exit 1
+              fi
+              beta_version=$(git show "$beta_sha:Cargo.toml" 2>/dev/null |
+                python3 -I .github/scripts/workspace-version.py 2>/dev/null || true)
+              if [ "$version" = "$beta_version" ]; then
+                echo "Beta already carries $version. Nothing to promote."
+                echo "skip=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              echo "Version moves $beta_version -> $version. Promoting."
+            else
+              echo "No comparable beta release - promoting $version."
+            fi
+          else
+            echo "force=true: promoting $version regardless of what beta carries."
+          fi
+
+          echo "date=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+      - name: Download alpha binaries
+        if: steps.alpha.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p release/
+          gh release download alpha --dir release/
+          ls -la release/
+
+          # Verify the checksums before republishing, so a tampered asset
+          # cannot travel on to beta and prod with its stale checksum beside
+          # it.
+          bash .github/scripts/verify-release-assets.sh release
+
+      # 'beta' is a rolling channel release: delete the previous release AND
+      # its tag together before republishing (deleting only the tag orphans
+      # the release as a draft and the next publish collides).
+      - name: Reset beta channel release
+        if: steps.alpha.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release delete beta --yes --cleanup-tag --repo "$GITHUB_REPOSITORY" || true
+
+      - name: Publish beta release
+        if: steps.alpha.outputs.skip != 'true'
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3
+        with:
+          # Promotion tags an OLDER commit whose .github/workflows can differ
+          # from main's current tree, and GITHUB_TOKEN is never allowed to
+          # create such a ref (it would need the `workflows` permission, which
+          # a workflow's permissions block cannot grant). RELEASE_TOKEN is a
+          # fine-grained PAT with Contents and Workflows read/write on this
+          # repo; the fallback keeps the no-workflow-drift case working
+          # without the secret.
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
+          tag_name: beta
+          target_commitish: ${{ steps.alpha.outputs.sha }}
+          name: "PolyWright v${{ steps.alpha.outputs.version }}-Beta"
+          body: |
+            **Weekly beta build** promoted from alpha.
+
+            Source commit: ${{ steps.alpha.outputs.sha }}
+            Promoted: ${{ steps.alpha.outputs.date }}
+
+            These are the alpha's archives, checked against its SHA256SUMS.
+            The prod workflow promotes them to a versioned release.
+
+            ### Install
+
+            Download the archive for your platform and `SHA256SUMS`, then:
+            ```bash
+            sha256sum -c SHA256SUMS --ignore-missing
+            tar xzf polywright-*.tar.gz    # or unzip on Windows
+            ./polywright --version
+            ```
+
+            The binaries are unsigned. On macOS, clear the quarantine flag with
+            `xattr -d com.apple.quarantine polywright`. On Linux, PolyWright needs
+            libxkbcommon, Wayland or X11, Vulkan or GL drivers, and libasound2.
+          prerelease: true
+          files: release/*

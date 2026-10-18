@@ -1,0 +1,21 @@
+id: no-lint-suppression
+language: rust
+severity: error
+message: >-
+  Lint suppressions are banned outright: `#[allow]` and `#[expect]`, inner or
+  outer, with or without a `reason`, and their `cfg_attr` forms. The workspace
+  also denies `clippy::allow_attributes`; this rule says why earlier, on the
+  pre-commit path.
+note: >-
+  A `reason` documents an invariant while leaving the code free to drift away
+  from it, so fix the code instead: a parameter struct for too many arguments,
+  `split_once`, `char_indices`, `strip_prefix` or `get(..)` for `&s[a..b]`, a
+  named constant, a smaller function. `#[expect]` is banned alongside `#[allow]`
+  on purpose: it is the better of the two only once you have decided to
+  suppress. If a suppression ever looks unavoidable, change this rule in the
+  same PR and say why.
+rule:
+  any:
+    - kind: attribute_item
+    - kind: inner_attribute_item
+  regex: '^#!?\[\s*((allow|expect)\s*\(|cfg_attr\s*\(.*\b(allow|expect)\s*\()'

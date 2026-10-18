@@ -1,0 +1,329 @@
+id: no-blocking-in-ui
+valid:
+  - |
+    fn apply(app: &mut App) {
+        while let Ok(event) = app.events.try_recv() {
+            app.state.apply(event);
+        }
+    }
+  - |
+    fn send(app: &App) {
+        app.commands.send(Command::ScanProject(app.dir.clone()));
+    }
+  - |
+    fn talk(app: &mut App) {
+        app.worker.send(Command::LoadSummary);
+        for event in app.worker.drain() {
+            app.apply(event);
+        }
+    }
+  - |
+    use std::path::PathBuf;
+    use std::{fmt, io};
+    use std::sync::{Arc, Mutex};
+    // A name that merely starts with `mpsc` is not the std module.
+    use crate::mpsc_like::Queue;
+  - |
+    fn label(parts: &[&str], base: &std::path::Path) -> std::path::PathBuf {
+        let joined = parts.join(", ");
+        base.join(joined)
+    }
+  - |
+    fn spawn_is_fine() {
+        std::thread::spawn(|| {});
+    }
+  - |
+    fn render(ui: &mut egui::Ui) {
+        ui.ctx().request_repaint();
+    }
+  - |
+    fn draw(ui: &mut egui::Ui, rx: &Receiver<Event>, items: &[Item]) {
+        let _ = rx.try_recv();
+        for item in items.iter() {
+            ui.label(format!("{} ({})", item.name, item.size));
+        }
+    }
+  - |
+    use std::fmt::Write as _;
+    fn render(out: &mut String, n: u8) -> std::fmt::Result {
+        write!(out, "{n}")?;
+        writeln!(out)
+    }
+  - |
+    fn non_blocking(state: &Mutex<State>, cache: &RwLock<Cache>) {
+        let _ = state.try_lock();
+        let _ = cache.try_read();
+        let _ = cache.try_write();
+    }
+  - |
+    // Pure path arithmetic touches no disk.
+    fn names(dir: &Path) -> Option<String> {
+        let file = dir.join("index.html");
+        let _ = (file.extension(), file.parent(), file.display());
+        file.file_name().map(|n| n.to_string_lossy().into_owned())
+    }
+  - |
+    // A summary the worker already sent, and a free `summary` function.
+    fn show(ui: &mut egui::Ui, loaded: &ProjectSummary, entries: &[Entry]) {
+        ui.label(&loaded.name);
+        let _ = summary(entries);
+        let _ = table.summary(80);
+        let _ = loaded.polywright_dir;
+    }
+  - |
+    // The fs_watch name merely contains `fs`; it is not `std::fs`.
+    use crate::fs_watch::Watcher;
+  - |
+    #[cfg(test)]
+    mod tests {
+        use std::fs;
+        use std::sync::mpsc;
+        fn wait_for_event(rx: &Receiver<Event>) -> Event {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            rx.recv().unwrap()
+        }
+        fn probe(dir: &Path, cache: &RwLock<Cache>) {
+            let _ = (dir.exists(), dir.is_dir(), cache.read());
+            let _ = Project::open(dir).unwrap().summary();
+            std::thread::scope(|_| {});
+        }
+    }
+  - |
+    mod frame_tests {
+        fn read(cache: &RwLock<Cache>) {
+            let _ = cache.write();
+        }
+    }
+invalid:
+  - |
+    fn load(path: &std::path::Path) -> String {
+        std::fs::read_to_string(path).unwrap()
+    }
+  - |
+    use std::fs;
+  - |
+    use std::fs::File;
+  - |
+    use std::process::Command;
+  - |
+    use std::net::TcpStream;
+  - |
+    use std::{fs, io};
+  - |
+    use std::{io::Read, process::Command};
+  - |
+    fn child() -> std::process::Child {
+        todo!()
+    }
+  - |
+    fn connect() {
+        let _ = std::net::TcpStream::connect("127.0.0.1:80");
+    }
+  - |
+    fn nap() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+  - |
+    fn nap() {
+        thread::sleep(DELAY);
+    }
+  - |
+    use std::thread::sleep;
+  - |
+    fn wait(rx: &Receiver<Event>) {
+        let _ = rx.recv();
+    }
+  - |
+    fn wait(rx: &Receiver<Event>) {
+        let _ = rx.recv_timeout(TIMEOUT);
+    }
+  - |
+    fn finish(handle: std::thread::JoinHandle<()>) {
+        handle.join().unwrap();
+    }
+  - |
+    fn run(rt: &Runtime) {
+        rt.block_on(async {});
+    }
+  - |
+    fn run() {
+        futures::executor::block_on(async {});
+    }
+  - |
+    fn run() {
+        block_on(async {});
+    }
+  - |
+    fn read(state: &Mutex<State>) {
+        let _guard = state.lock().unwrap();
+    }
+  - |
+    fn park(cvar: &Condvar, guard: MutexGuard<'_, bool>) {
+        let _ = cvar.wait(guard);
+    }
+  - |
+    fn reap(child: &mut Child) {
+        let _ = child.wait();
+    }
+  # RwLock guards: `read()` and `write()` with no arguments.
+  - |
+    fn peek(cache: &RwLock<Cache>) {
+        let _guard = cache.read().unwrap();
+    }
+  - |
+    fn store(cache: &RwLock<Cache>) {
+        let _guard = cache.write().unwrap();
+    }
+  # Lock and wait methods named by path.
+  - |
+    fn read(state: &Mutex<State>) {
+        let _guard = Mutex::lock(state);
+    }
+  - |
+    fn read(state: &std::sync::Mutex<State>) {
+        let _guard = std::sync::Mutex::lock(state);
+    }
+  - |
+    fn peek(cache: &RwLock<Cache>) {
+        let _guard = RwLock::read(cache);
+    }
+  - |
+    fn store(cache: &RwLock<Cache>) {
+        let _guard = std::sync::RwLock::write(cache);
+    }
+  - |
+    fn read(state: &Mutex<State>) {
+        let _guard = Mutex::<State>::lock(state);
+    }
+  - |
+    fn peek(cache: &RwLock<Cache>) {
+        let _guard = <RwLock<Cache>>::read(cache);
+    }
+  - |
+    fn park(cvar: &Condvar, guard: MutexGuard<'_, bool>) {
+        let _ = Condvar::wait_timeout(cvar, guard, TIMEOUT);
+    }
+  - |
+    fn finish(handles: Vec<JoinHandle<()>>) {
+        let _ = handles.into_iter().map(JoinHandle::join).count();
+    }
+  # Raw std::sync::mpsc channels, by path and by use.
+  - |
+    use std::sync::mpsc;
+  - |
+    use std::sync::mpsc::{Receiver, Sender};
+  - |
+    use std::sync::{mpsc, Arc};
+  - |
+    use std::sync::{Arc, mpsc::Sender};
+  - |
+    use std::{fmt, sync::mpsc::channel};
+  - |
+    fn wire() {
+        let (_tx, _rx) = std::sync::mpsc::channel::<Event>();
+    }
+  - |
+    fn listen(rx: std::sync::mpsc::Receiver<Event>) {
+        drop(rx);
+    }
+  - |
+    use std::sync;
+    fn wire() {
+        let _ = sync::mpsc::channel::<u8>();
+    }
+  # thread::scope blocks until every thread it spawned has finished.
+  - |
+    fn fan_out() {
+        std::thread::scope(|s| {
+            s.spawn(|| {});
+        });
+    }
+  - |
+    fn fan_out() {
+        thread::scope(|_| {});
+    }
+  - |
+    use std::thread::scope;
+  # Timed and predicate condition waits.
+  - |
+    fn park(cvar: &Condvar, guard: MutexGuard<'_, bool>) {
+        let _ = cvar.wait_timeout(guard, TIMEOUT);
+    }
+  - |
+    fn park(cvar: &Condvar, guard: MutexGuard<'_, bool>) {
+        let _ = cvar.wait_while(guard, |pending| *pending);
+    }
+  - |
+    fn park(cvar: &Condvar, guard: MutexGuard<'_, bool>) {
+        let _ = cvar.wait_timeout_while(guard, TIMEOUT, |pending| *pending);
+    }
+  # Path and PathBuf filesystem probes, one per method.
+  - |
+    fn probe(path: &Path) -> bool {
+        path.exists()
+    }
+  - |
+    fn probe(path: &Path) -> bool {
+        path.try_exists().unwrap_or(false)
+    }
+  - |
+    fn probe(root: &PathBuf) -> bool {
+        root.join(".polywright").is_dir()
+    }
+  - |
+    fn probe(path: &Path) -> bool {
+        path.is_file()
+    }
+  - |
+    fn probe(path: &Path) -> bool {
+        path.is_symlink()
+    }
+  - |
+    fn probe(path: &Path) -> u64 {
+        path.metadata().map(|m| m.len()).unwrap_or(0)
+    }
+  - |
+    fn probe(path: &Path) -> bool {
+        path.symlink_metadata().is_ok()
+    }
+  - |
+    fn probe(dir: &Path) -> usize {
+        dir.read_dir().map(Iterator::count).unwrap_or(0)
+    }
+  - |
+    fn probe(path: &Path) -> PathBuf {
+        path.canonicalize().unwrap()
+    }
+  - |
+    fn probe(link: &Path) -> PathBuf {
+        link.read_link().unwrap()
+    }
+  - |
+    fn probe(dir: &Path) -> bool {
+        Path::exists(dir)
+    }
+  - |
+    fn probe(dir: &Path) -> bool {
+        std::path::Path::is_dir(dir)
+    }
+  - |
+    fn probe(files: &[PathBuf]) -> bool {
+        files.iter().map(PathBuf::as_path).any(Path::exists)
+    }
+  # polywright-core's own I/O, which belongs to the worker.
+  - |
+    fn badge(project: &Project) -> bool {
+        project.has_marker()
+    }
+  - |
+    fn refresh(app: &mut App) {
+        app.summary = app.project.summary().ok();
+    }
+  - |
+    fn reopen(dir: &Path) {
+        let _ = Project::open(dir);
+    }
+  - |
+    fn refresh(project: &polywright_core::Project) {
+        let _ = polywright_core::Project::summary(project);
+    }

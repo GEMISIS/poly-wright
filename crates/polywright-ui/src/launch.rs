@@ -1,0 +1,121 @@
+//! How the window is configured before the first frame.
+
+use std::time::Instant;
+
+use eframe::egui;
+use polywright_core::Project;
+
+/// The application name: the name the binary passes to `eframe::run_native`,
+/// and the start of the window title.
+///
+/// It is not where settings are stored. eframe names its storage directory
+/// after the viewport's app id whenever one is set, falling back to this name
+/// only when none is, and [`native_options`] always sets [`APP_ID`]. Renaming
+/// the app keeps its settings.
+pub const APP_NAME: &str = "PolyWright";
+
+/// The application id: the Wayland app id, the keychain service for a
+/// PolyWright-only key, and the name of the directory eframe stores settings
+/// and window geometry in, since [`native_options`] sets it as the viewport's
+/// app id. On macOS that is
+/// `~/Library/Application Support/dev.polywright.app/app.ron`; on Linux,
+/// `~/.local/share/dev.polywright.app/`; on Windows,
+/// `%APPDATA%\dev.polywright.app\data\`.
+///
+/// Changing it orphans every saved setting: the next launch looks in a new,
+/// empty directory and starts from the defaults.
+pub const APP_ID: &str = "dev.polywright.app";
+
+/// The window's size on first launch, in points. Later launches restore the
+/// size the user left it at.
+const INNER_SIZE: [f32; 2] = [1280.0, 800.0];
+
+/// The smallest the window can be made while the shell still lays out well.
+const MIN_INNER_SIZE: [f32; 2] = [720.0, 480.0];
+
+/// Everything the shell needs to know to open a window on a project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchConfig {
+    /// The project the window is opened on.
+    pub project: Project,
+    /// Open the debug window from the first frame.
+    pub debug_ui: bool,
+    /// Close the window by itself after this many frames, so automation and
+    /// the debugger can launch the real GUI unattended.
+    pub exit_after_frames: Option<u64>,
+    /// When the process started, for the time-to-first-frame log line.
+    pub launched_at: Instant,
+}
+
+/// The window title for `project`, such as `PolyWright - todo-web`.
+pub fn window_title(project: &Project) -> String {
+    format!("{APP_NAME} - {}", project.name)
+}
+
+/// The eframe options for opening `config`'s window.
+pub fn native_options(config: &LaunchConfig) -> eframe::NativeOptions {
+    eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(window_title(&config.project))
+            .with_app_id(APP_ID)
+            .with_inner_size(INNER_SIZE)
+            .with_min_inner_size(MIN_INNER_SIZE),
+        renderer: eframe::Renderer::Wgpu,
+        centered: true,
+        persist_window: true,
+        ..Default::default()
+    }
+}
+
+/// What the frame loop should do about `--exit-after-frames` this frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BudgetStep {
+    /// No budget was set: the window stays open until the user closes it.
+    Unlimited,
+    /// Under budget: ask for another frame so the count keeps moving even
+    /// when nothing else would repaint.
+    KeepGoing,
+    /// The budget was just reached: close the window, once.
+    Close,
+    /// The close was already sent: do nothing more.
+    Closed,
+}
+
+/// Counts frames against `--exit-after-frames`.
+///
+/// egui can run the ui more than once in a frame (a discarded sizing pass),
+/// so the budget is driven by the frame number rather than by how often it
+/// is asked, and asking twice in one frame gives the same answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FrameBudget {
+    limit: Option<u64>,
+    closed: bool,
+}
+
+impl FrameBudget {
+    /// A budget of `limit` frames, or none.
+    pub(crate) fn new(limit: Option<u64>) -> Self {
+        Self {
+            limit,
+            closed: false,
+        }
+    }
+
+    /// What to do during frame number `frame`, counting the first frame as 1.
+    pub(crate) fn step(&mut self, frame: u64) -> BudgetStep {
+        let Some(limit) = self.limit else {
+            return BudgetStep::Unlimited;
+        };
+        if self.closed {
+            BudgetStep::Closed
+        } else if frame < limit {
+            BudgetStep::KeepGoing
+        } else {
+            self.closed = true;
+            BudgetStep::Close
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

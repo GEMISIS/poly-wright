@@ -1,0 +1,63 @@
+id: ui-controls-via-widgets
+language: rust
+severity: error
+message: >-
+  Raw egui control outside `polywright_ui::widgets`. Every interactive control
+  must come from `polywright_ui::widgets`, which gives it PolyWright's visual
+  and sound feedback in the same frame as the input: hover and press
+  animation, a post-click pulse, and a sound cue. A raw egui control skips all
+  of it. Use the matching widget, or add one to `widgets/` if it does not
+  exist yet.
+note: >-
+  Banned outside `widgets/`: the `Ui` methods `button`, `small_button`,
+  `checkbox`, `selectable_label`, `selectable_value`, `toggle_value`, `radio`,
+  `radio_value`, `link`, `hyperlink`, `hyperlink_to`, `collapsing`,
+  `menu_button`, `menu_image_button` and `menu_image_text_button`, and the
+  constructors of `Button`, `Checkbox`, `Slider`, `RangeSlider`, `DragValue`,
+  `RadioButton`, `CollapsingHeader`, `SelectableLabel`, `Link`, `Hyperlink`,
+  `MenuButton` and `ComboBox`, bare or qualified (`egui::Slider::new`,
+  `eframe::egui::ComboBox::from_label`). `crates/polywright-ui/src/widgets/`
+  is exempt because it is where the raw controls get wrapped. Test modules and
+  sibling test files are exempt too.
+files:
+  - "crates/polywright-ui/src/**/*.rs"
+ignores:
+  - "crates/polywright-ui/src/widgets/**"
+  - "**/tests.rs"
+  - "**/*_tests.rs"
+rule:
+  any:
+    - pattern: $UI.button($$$)
+    - pattern: $UI.small_button($$$)
+    - pattern: $UI.checkbox($$$)
+    - pattern: $UI.selectable_label($$$)
+    - pattern: $UI.selectable_value($$$)
+    - pattern: $UI.toggle_value($$$)
+    - pattern: $UI.radio($$$)
+    - pattern: $UI.radio_value($$$)
+    - pattern: $UI.link($$$)
+    - pattern: $UI.hyperlink($$$)
+    - pattern: $UI.hyperlink_to($$$)
+    - pattern: $UI.collapsing($$$)
+    - pattern: $UI.menu_button($$$)
+    - pattern: $UI.menu_image_button($$$)
+    - pattern: $UI.menu_image_text_button($$$)
+    # `Button::new(..)` and the other `Button` constructors, bare or qualified
+    # (`egui::Button::new(..)`, `eframe::egui::Button::selectable(..)`).
+    - kind: call_expression
+      has:
+        field: function
+        regex: '^(\w+::)*Button::(new|selectable|image|image_and_text|opt_image_and_text)$'
+    # Every other raw control's constructors, bare or qualified, with or
+    # without a turbofish (`egui::Slider::new::<f32>(..)`).
+    - kind: call_expression
+      has:
+        field: function
+        regex: '^(\w+::)*((Checkbox|Slider|RangeSlider|DragValue|RadioButton|CollapsingHeader|SelectableLabel|Link|Hyperlink|MenuButton)::new|Checkbox::without_text|(Slider|RangeSlider|DragValue)::from_get_set|Hyperlink::from_label_and_url|ComboBox::(new|from_label|from_id_salt))(::<.*>)?$'
+  not:
+    inside:
+      kind: mod_item
+      has:
+        kind: identifier
+        regex: '^tests$|_tests$'
+      stopBy: end

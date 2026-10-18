@@ -1,0 +1,41 @@
+id: no-coverage-suppression-attr
+snapshots:
+  ? |
+    #![coverage(off)]
+  : labels:
+    - source: '#![coverage(off)]'
+      style: primary
+      start: 0
+      end: 17
+  ? |
+    #[cfg(not(tarpaulin_include))]
+    fn tarpaulin_hidden() {}
+  : labels:
+    - source: '#[cfg(not(tarpaulin_include))]'
+      style: primary
+      start: 0
+      end: 30
+  ? |
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    fn nightly_hidden() {}
+  : labels:
+    - source: '#[cfg_attr(coverage_nightly, coverage(off))]'
+      style: primary
+      start: 0
+      end: 44
+  ? |
+    #[coverage(off)]
+    fn hidden() {}
+  : labels:
+    - source: '#[coverage(off)]'
+      style: primary
+      start: 0
+      end: 16
+  ? |
+    #[tarpaulin::skip]
+    fn skipped() {}
+  : labels:
+    - source: '#[tarpaulin::skip]'
+      style: primary
+      start: 0
+      end: 18

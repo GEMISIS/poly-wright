@@ -1,0 +1,545 @@
+id: no-blocking-in-ui
+snapshots:
+  ? |
+    fn badge(project: &Project) -> bool {
+        project.has_marker()
+    }
+  : labels:
+    - source: project.has_marker()
+      style: primary
+      start: 42
+      end: 62
+  ? |
+    fn child() -> std::process::Child {
+        todo!()
+    }
+  : labels:
+    - source: std::process
+      style: primary
+      start: 14
+      end: 26
+  ? |
+    fn connect() {
+        let _ = std::net::TcpStream::connect("127.0.0.1:80");
+    }
+  : labels:
+    - source: std::net
+      style: primary
+      start: 27
+      end: 35
+  ? |
+    fn fan_out() {
+        std::thread::scope(|s| {
+            s.spawn(|| {});
+        });
+    }
+  : labels:
+    - source: std::thread::scope
+      style: primary
+      start: 19
+      end: 37
+  ? |
+    fn fan_out() {
+        thread::scope(|_| {});
+    }
+  : labels:
+    - source: thread::scope
+      style: primary
+      start: 19
+      end: 32
+  ? |
+    fn finish(handle: std::thread::JoinHandle<()>) {
+        handle.join().unwrap();
+    }
+  : labels:
+    - source: handle.join()
+      style: primary
+      start: 53
+      end: 66
+  ? |
+    fn finish(handles: Vec<JoinHandle<()>>) {
+        let _ = handles.into_iter().map(JoinHandle::join).count();
+    }
+  : labels:
+    - source: JoinHandle::join
+      style: primary
+      start: 78
+      end: 94
+  ? |
+    fn listen(rx: std::sync::mpsc::Receiver<Event>) {
+        drop(rx);
+    }
+  : labels:
+    - source: std::sync::mpsc
+      style: primary
+      start: 14
+      end: 29
+  ? |
+    fn load(path: &std::path::Path) -> String {
+        std::fs::read_to_string(path).unwrap()
+    }
+  : labels:
+    - source: std::fs
+      style: primary
+      start: 48
+      end: 55
+  ? |
+    fn nap() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+  : labels:
+    - source: std::thread::sleep
+      style: primary
+      start: 15
+      end: 33
+  ? |
+    fn nap() {
+        thread::sleep(DELAY);
+    }
+  : labels:
+    - source: thread::sleep
+      style: primary
+      start: 15
+      end: 28
+  ? |
+    fn park(cvar: &Condvar, guard: MutexGuard<'_, bool>) {
+        let _ = Condvar::wait_timeout(cvar, guard, TIMEOUT);
+    }
+  : labels:
+    - source: Condvar::wait_timeout
+      style: primary
+      start: 67
+      end: 88
+  ? |
+    fn park(cvar: &Condvar, guard: MutexGuard<'_, bool>) {
+        let _ = cvar.wait(guard);
+    }
+  : labels:
+    - source: cvar.wait(guard)
+      style: primary
+      start: 67
+      end: 83
+  ? |
+    fn park(cvar: &Condvar, guard: MutexGuard<'_, bool>) {
+        let _ = cvar.wait_timeout(guard, TIMEOUT);
+    }
+  : labels:
+    - source: cvar.wait_timeout(guard, TIMEOUT)
+      style: primary
+      start: 67
+      end: 100
+  ? |
+    fn park(cvar: &Condvar, guard: MutexGuard<'_, bool>) {
+        let _ = cvar.wait_timeout_while(guard, TIMEOUT, |pending| *pending);
+    }
+  : labels:
+    - source: cvar.wait_timeout_while(guard, TIMEOUT, |pending| *pending)
+      style: primary
+      start: 67
+      end: 126
+  ? |
+    fn park(cvar: &Condvar, guard: MutexGuard<'_, bool>) {
+        let _ = cvar.wait_while(guard, |pending| *pending);
+    }
+  : labels:
+    - source: cvar.wait_while(guard, |pending| *pending)
+      style: primary
+      start: 67
+      end: 109
+  ? |
+    fn peek(cache: &RwLock<Cache>) {
+        let _guard = <RwLock<Cache>>::read(cache);
+    }
+  : labels:
+    - source: <RwLock<Cache>>::read
+      style: primary
+      start: 50
+      end: 71
+  ? |
+    fn peek(cache: &RwLock<Cache>) {
+        let _guard = RwLock::read(cache);
+    }
+  : labels:
+    - source: RwLock::read
+      style: primary
+      start: 50
+      end: 62
+  ? |
+    fn peek(cache: &RwLock<Cache>) {
+        let _guard = cache.read().unwrap();
+    }
+  : labels:
+    - source: cache.read()
+      style: primary
+      start: 50
+      end: 62
+  ? |
+    fn probe(dir: &Path) -> bool {
+        Path::exists(dir)
+    }
+  : labels:
+    - source: Path::exists
+      style: primary
+      start: 35
+      end: 47
+  ? |
+    fn probe(dir: &Path) -> bool {
+        std::path::Path::is_dir(dir)
+    }
+  : labels:
+    - source: std::path::Path::is_dir
+      style: primary
+      start: 35
+      end: 58
+  ? |
+    fn probe(dir: &Path) -> usize {
+        dir.read_dir().map(Iterator::count).unwrap_or(0)
+    }
+  : labels:
+    - source: dir.read_dir()
+      style: primary
+      start: 36
+      end: 50
+  ? |
+    fn probe(files: &[PathBuf]) -> bool {
+        files.iter().map(PathBuf::as_path).any(Path::exists)
+    }
+  : labels:
+    - source: Path::exists
+      style: primary
+      start: 81
+      end: 93
+  ? |
+    fn probe(link: &Path) -> PathBuf {
+        link.read_link().unwrap()
+    }
+  : labels:
+    - source: link.read_link()
+      style: primary
+      start: 39
+      end: 55
+  ? |
+    fn probe(path: &Path) -> PathBuf {
+        path.canonicalize().unwrap()
+    }
+  : labels:
+    - source: path.canonicalize()
+      style: primary
+      start: 39
+      end: 58
+  ? |
+    fn probe(path: &Path) -> bool {
+        path.exists()
+    }
+  : labels:
+    - source: path.exists()
+      style: primary
+      start: 36
+      end: 49
+  ? |
+    fn probe(path: &Path) -> bool {
+        path.is_file()
+    }
+  : labels:
+    - source: path.is_file()
+      style: primary
+      start: 36
+      end: 50
+  ? |
+    fn probe(path: &Path) -> bool {
+        path.is_symlink()
+    }
+  : labels:
+    - source: path.is_symlink()
+      style: primary
+      start: 36
+      end: 53
+  ? |
+    fn probe(path: &Path) -> bool {
+        path.symlink_metadata().is_ok()
+    }
+  : labels:
+    - source: path.symlink_metadata()
+      style: primary
+      start: 36
+      end: 59
+  ? |
+    fn probe(path: &Path) -> bool {
+        path.try_exists().unwrap_or(false)
+    }
+  : labels:
+    - source: path.try_exists()
+      style: primary
+      start: 36
+      end: 53
+  ? |
+    fn probe(path: &Path) -> u64 {
+        path.metadata().map(|m| m.len()).unwrap_or(0)
+    }
+  : labels:
+    - source: path.metadata()
+      style: primary
+      start: 35
+      end: 50
+  ? |
+    fn probe(root: &PathBuf) -> bool {
+        root.join(".polywright").is_dir()
+    }
+  : labels:
+    - source: root.join(".polywright").is_dir()
+      style: primary
+      start: 39
+      end: 72
+  ? |
+    fn read(state: &Mutex<State>) {
+        let _guard = Mutex::<State>::lock(state);
+    }
+  : labels:
+    - source: Mutex::<State>::lock
+      style: primary
+      start: 49
+      end: 69
+  ? |
+    fn read(state: &Mutex<State>) {
+        let _guard = Mutex::lock(state);
+    }
+  : labels:
+    - source: Mutex::lock
+      style: primary
+      start: 49
+      end: 60
+  ? |
+    fn read(state: &Mutex<State>) {
+        let _guard = state.lock().unwrap();
+    }
+  : labels:
+    - source: state.lock()
+      style: primary
+      start: 49
+      end: 61
+  ? |
+    fn read(state: &std::sync::Mutex<State>) {
+        let _guard = std::sync::Mutex::lock(state);
+    }
+  : labels:
+    - source: std::sync::Mutex::lock
+      style: primary
+      start: 60
+      end: 82
+  ? |
+    fn reap(child: &mut Child) {
+        let _ = child.wait();
+    }
+  : labels:
+    - source: child.wait()
+      style: primary
+      start: 41
+      end: 53
+  ? |
+    fn refresh(app: &mut App) {
+        app.summary = app.project.summary().ok();
+    }
+  : labels:
+    - source: app.project.summary()
+      style: primary
+      start: 46
+      end: 67
+  ? |
+    fn refresh(project: &polywright_core::Project) {
+        let _ = polywright_core::Project::summary(project);
+    }
+  : labels:
+    - source: polywright_core::Project::summary
+      style: primary
+      start: 61
+      end: 94
+  ? |
+    fn reopen(dir: &Path) {
+        let _ = Project::open(dir);
+    }
+  : labels:
+    - source: Project::open
+      style: primary
+      start: 36
+      end: 49
+  ? |
+    fn run() {
+        block_on(async {});
+    }
+  : labels:
+    - source: block_on(async {})
+      style: primary
+      start: 15
+      end: 33
+    - source: block_on
+      style: secondary
+      start: 15
+      end: 23
+  ? |
+    fn run() {
+        futures::executor::block_on(async {});
+    }
+  : labels:
+    - source: futures::executor::block_on(async {})
+      style: primary
+      start: 15
+      end: 52
+    - source: futures::executor::block_on
+      style: secondary
+      start: 15
+      end: 42
+  ? |
+    fn run(rt: &Runtime) {
+        rt.block_on(async {});
+    }
+  : labels:
+    - source: rt.block_on(async {})
+      style: primary
+      start: 27
+      end: 48
+  ? |
+    fn store(cache: &RwLock<Cache>) {
+        let _guard = cache.write().unwrap();
+    }
+  : labels:
+    - source: cache.write()
+      style: primary
+      start: 51
+      end: 64
+  ? |
+    fn store(cache: &RwLock<Cache>) {
+        let _guard = std::sync::RwLock::write(cache);
+    }
+  : labels:
+    - source: std::sync::RwLock::write
+      style: primary
+      start: 51
+      end: 75
+  ? |
+    fn wait(rx: &Receiver<Event>) {
+        let _ = rx.recv();
+    }
+  : labels:
+    - source: rx.recv()
+      style: primary
+      start: 44
+      end: 53
+  ? |
+    fn wait(rx: &Receiver<Event>) {
+        let _ = rx.recv_timeout(TIMEOUT);
+    }
+  : labels:
+    - source: rx.recv_timeout(TIMEOUT)
+      style: primary
+      start: 44
+      end: 68
+  ? |
+    fn wire() {
+        let (_tx, _rx) = std::sync::mpsc::channel::<Event>();
+    }
+  : labels:
+    - source: std::sync::mpsc
+      style: primary
+      start: 33
+      end: 48
+  ? |
+    use std::fs::File;
+  : labels:
+    - source: std::fs
+      style: primary
+      start: 4
+      end: 11
+  ? |
+    use std::fs;
+  : labels:
+    - source: std::fs
+      style: primary
+      start: 4
+      end: 11
+  ? |
+    use std::net::TcpStream;
+  : labels:
+    - source: std::net
+      style: primary
+      start: 4
+      end: 12
+  ? |
+    use std::process::Command;
+  : labels:
+    - source: std::process
+      style: primary
+      start: 4
+      end: 16
+  ? |
+    use std::sync::mpsc::{Receiver, Sender};
+  : labels:
+    - source: std::sync::mpsc
+      style: primary
+      start: 4
+      end: 19
+  ? |
+    use std::sync::mpsc;
+  : labels:
+    - source: std::sync::mpsc
+      style: primary
+      start: 4
+      end: 19
+  ? |
+    use std::sync::{Arc, mpsc::Sender};
+  : labels:
+    - source: use std::sync::{Arc, mpsc::Sender};
+      style: primary
+      start: 0
+      end: 35
+  ? |
+    use std::sync::{mpsc, Arc};
+  : labels:
+    - source: use std::sync::{mpsc, Arc};
+      style: primary
+      start: 0
+      end: 27
+  ? |
+    use std::sync;
+    fn wire() {
+        let _ = sync::mpsc::channel::<u8>();
+    }
+  : labels:
+    - source: sync::mpsc
+      style: primary
+      start: 39
+      end: 49
+  ? |
+    use std::thread::scope;
+  : labels:
+    - source: std::thread::scope
+      style: primary
+      start: 4
+      end: 22
+  ? |
+    use std::thread::sleep;
+  : labels:
+    - source: std::thread::sleep
+      style: primary
+      start: 4
+      end: 22
+  ? |
+    use std::{fmt, sync::mpsc::channel};
+  : labels:
+    - source: sync::mpsc
+      style: primary
+      start: 15
+      end: 25
+  ? |
+    use std::{fs, io};
+  : labels:
+    - source: use std::{fs, io};
+      style: primary
+      start: 0
+      end: 18
+  ? |
+    use std::{io::Read, process::Command};
+  : labels:
+    - source: use std::{io::Read, process::Command};
+      style: primary
+      start: 0
+      end: 38

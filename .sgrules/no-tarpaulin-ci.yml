@@ -1,0 +1,14 @@
+id: no-tarpaulin-ci
+language: yaml
+severity: error
+message: >-
+  tarpaulin, lcov and grcov coverage tooling is banned in CI, as are their
+  exclusion markers. PolyWright's coverage gate is `cargo xtask coverage`
+  (cargo-llvm-cov, per package, at 100% lines, functions and regions).
+files:
+  - '.github/workflows/*.yml'
+rule:
+  any:
+    - kind: flow_node
+    - kind: block_scalar
+  regex: 'cargo-tarpaulin|cargo tarpaulin|tarpaulin_include|LCOV_EXCL|GRCOV_EXCL'

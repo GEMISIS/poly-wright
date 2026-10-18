@@ -1,0 +1,40 @@
+# Default owner for everything.
+*                                       @gemisis
+
+# Security-critical surfaces. Called out separately not because the owner
+# differs today, but because these are the files where a change deserves a
+# second look regardless of how small the diff is: each one is a control that
+# something else assumes is holding.
+
+# The composition roots: the only code excluded from coverage, where the real
+# window, audio device, filesystem and terminal are wired in.
+/crates/polywright/src/main.rs          @gemisis
+/xtask/src/main.rs                      @gemisis
+
+# Opening a project: path canonicalization and the read-only promise.
+/crates/polywright-core/src/project.rs  @gemisis
+# The one place background I/O runs.
+/crates/polywright-core/src/worker.rs   @gemisis
+
+# The quality gates themselves: the coverage gate, the structure and version
+# checks, the banned-pattern rules and the pre-commit hook.
+/xtask/                                 @gemisis
+/.sgrules/                              @gemisis
+/sgconfig.yml                           @gemisis
+/.cargo-husky/                          @gemisis
+
+# Lint policy (`unsafe_code = "forbid"` and friends), profiles, and the
+# toolchain.
+/Cargo.toml                             @gemisis
+/.cargo/config.toml                     @gemisis
+/rust-toolchain.toml                    @gemisis
+
+# Supply chain and release integrity.
+/Cargo.lock                             @gemisis
+/deny.toml                              @gemisis
+/.github/workflows/                     @gemisis
+/.github/actions/                       @gemisis
+/.github/scripts/                       @gemisis
+/.github/dependabot.yml                 @gemisis
+/.github/CODEOWNERS                     @gemisis
+/SECURITY.md                            @gemisis

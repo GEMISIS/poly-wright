@@ -1,0 +1,42 @@
+[package]
+name = "polywright"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "PolyWright: an agentic environment that builds the workspace around your product"
+
+[lib]
+name = "polywright"
+path = "src/lib.rs"
+
+[[bin]]
+name = "polywright"
+path = "src/main.rs"
+# The library carries the documented API; documenting the bin as well would
+# collide with the lib's output name.
+doc = false
+
+[dependencies]
+polywright-core = { workspace = true }
+polywright-audio = { workspace = true }
+polywright-ui = { workspace = true }
+eframe = { workspace = true }
+rodio = { workspace = true }
+clap = { workspace = true }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+polywright-testkit = { workspace = true }
+tempfile = { workspace = true }
+temp-env = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,106 @@
+id: no-blocking-in-ui
+language: rust
+severity: error
+message: >-
+  Blocking call on the UI thread. The UI thread never blocks: send a `Command`
+  to the worker through `polywright_core::WorkerLink`, and apply the `Event`
+  it sends back.
+note: >-
+  Every frame reads state, draws and collects commands, so one stalled call
+  freezes the whole window, its hover and press feedback, and its sound cues.
+  Banned in polywright-ui: `std::fs`, `std::process` and `std::net`; raw
+  `std::sync::mpsc` channels (the UI reaches the worker only through
+  `WorkerLink`, whose `drain` never waits); sleeping and `thread::scope`;
+  blocking `recv`, `join` and `block_on`; `lock`, `read`, `write` and every
+  `wait` on a Mutex, RwLock or Condvar, called as a method or by path; the
+  Path/PathBuf filesystem probes (`exists`, `try_exists`, `is_dir`, `is_file`,
+  `is_symlink`, `metadata`, `symlink_metadata`, `read_dir`, `canonicalize`,
+  `read_link`); and polywright-core's own I/O (`Project::open`, `has_marker`,
+  `summary`). The `try_` forms (`try_recv`, `try_lock`, `try_read`,
+  `try_write`) return at once and are allowed. Test modules and sibling test
+  files are exempt: they drive the UI from the test thread, which is not the
+  UI thread. `xtask structure` separately keeps tokio, reqwest, rodio, cpal
+  and ureq out of this crate's dependencies.
+files:
+  - "crates/polywright-ui/src/**/*.rs"
+ignores:
+  - "**/tests.rs"
+  - "**/*_tests.rs"
+rule:
+  any:
+    # `std::fs`, `std::process` and `std::net` as a path anywhere: a call
+    # (`std::fs::read(..)`), a type (`std::process::Child`), or a `use` of one
+    # (`use std::net::TcpStream;`). The innermost path node is the one matched,
+    # so each use is reported once.
+    - kind: scoped_identifier
+      regex: '^(::)?std::(fs|process|net)$'
+    # The same modules imported through a use list: `use std::{fs, io};`.
+    - kind: use_declaration
+      regex: '\bstd::\{[^;]*\b(fs|process|net)\b'
+    # Raw channels: `std::sync::mpsc` as a path anywhere, and `sync::mpsc`
+    # after `use std::sync;`. The UI talks to the worker through `WorkerLink`.
+    - kind: scoped_identifier
+      regex: '^(::)?(std::)?sync::mpsc$'
+    # `mpsc` as a bare item of a std use list: `use std::sync::{mpsc, Arc};`.
+    # (`use std::{sync::mpsc, ..}` is the path form above.)
+    - kind: use_declaration
+      regex: '\bstd::[^;]*[{,]\s*mpsc\b'
+    # `thread::sleep(..)` and `thread::scope(..)`, bare or qualified, and a
+    # `use` of either. A scope blocks until every thread it spawned finishes.
+    - kind: scoped_identifier
+      regex: '(^|::)thread::(sleep|scope)$'
+    # Blocking receives. `try_recv` is a different method and is the one to use.
+    - pattern: $RX.recv()
+    - pattern: $RX.recv_timeout($$$)
+    # Joining a thread. `join` with arguments (`Path::join`, `[..].join(",")`)
+    # does not block and is not matched.
+    - pattern: $HANDLE.join()
+    # Driving a future to completion: `runtime.block_on(..)`,
+    # `futures::executor::block_on(..)`, `pollster::block_on(..)`.
+    - pattern: $RUNTIME.block_on($$$)
+    - kind: call_expression
+      has:
+        field: function
+        regex: '^(\w+::)*block_on$'
+    # Lock acquisition and condition waits. `read()` and `write()` take no
+    # arguments only on an RwLock; `write!` and `writer.write(buf)` differ.
+    - pattern: $MUTEX.lock()
+    - pattern: $RWLOCK.read()
+    - pattern: $RWLOCK.write()
+    - pattern: $CONDVAR.wait($$$)
+    - pattern: $CONDVAR.wait_while($$$)
+    - pattern: $CONDVAR.wait_timeout($$$)
+    - pattern: $CONDVAR.wait_timeout_while($$$)
+    # The same blocking methods named by path, called or passed as a
+    # function: `Mutex::lock(&m)`, `std::sync::RwLock::read(&l)`,
+    # `Mutex::<T>::lock(&m)`, `<Mutex<T>>::lock(&m)`, `.map(JoinHandle::join)`.
+    - kind: scoped_identifier
+      regex: '(^|::|<)(Mutex|RwLock|Condvar|JoinHandle|Receiver)(::<.*>|<.*>>)?::(lock|read|write|wait|wait_while|wait_timeout|wait_timeout_while|join|recv|recv_timeout)$'
+    # Filesystem probes on a Path or PathBuf: each one is a system call that
+    # can stall on a slow or network disk.
+    - pattern: $PATH.exists()
+    - pattern: $PATH.try_exists()
+    - pattern: $PATH.is_dir()
+    - pattern: $PATH.is_file()
+    - pattern: $PATH.is_symlink()
+    - pattern: $PATH.metadata()
+    - pattern: $PATH.symlink_metadata()
+    - pattern: $PATH.read_dir()
+    - pattern: $PATH.canonicalize()
+    - pattern: $PATH.read_link()
+    # The same probes by path: `Path::exists(p)`, `.filter(Path::is_dir)`.
+    - kind: scoped_identifier
+      regex: '(^|::|<)(Path|PathBuf)>?::(exists|try_exists|is_dir|is_file|is_symlink|metadata|symlink_metadata|read_dir|canonicalize|read_link)$'
+    # polywright-core's own I/O. The worker reads the summary and sends it as
+    # `Event::SummaryLoaded`; the UI renders what it was sent.
+    - pattern: $PROJECT.has_marker()
+    - pattern: $PROJECT.summary()
+    - kind: scoped_identifier
+      regex: '(^|::)Project::(open|has_marker|summary)$'
+  not:
+    inside:
+      kind: mod_item
+      has:
+        kind: identifier
+        regex: '^tests$|_tests$'
+      stopBy: end

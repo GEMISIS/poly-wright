@@ -1,0 +1,207 @@
+id: ui-controls-via-widgets
+# The `widgets/` exemption is a path glob (`ignores` in the rule), which
+# `ast-grep test` does not apply to these snippets: it is checked by scanning
+# a raw control planted under crates/polywright-ui/src/widgets/.
+valid:
+  - |
+    fn toolbar(ui: &mut egui::Ui, feedback: &Feedback) {
+        if widgets::button(ui, feedback, "Open").clicked() {
+            open();
+        }
+    }
+  - |
+    fn sections(ui: &mut egui::Ui, feedback: &mut Feedback) {
+        widgets::collapsing(ui, feedback, "Details", |ui| {
+            ui.label("inside");
+        });
+        widgets::link(ui, feedback, "Docs");
+        widgets::toggle(ui, feedback, &mut on, "Debug on hover");
+    }
+  - |
+    fn labels(ui: &mut egui::Ui) {
+        ui.label("Project");
+        ui.heading("Overview");
+        ui.add(egui::Label::new("plain text"));
+        ui.add(egui::ProgressBar::new(0.5));
+    }
+  - |
+    fn image(ui: &mut egui::Ui) {
+        let _ = ImageButton::new(icon());
+    }
+  - |
+    fn draw(ui: &mut egui::Ui, rx: &Receiver<Event>, items: &[Item]) {
+        let _ = rx.try_recv();
+        for item in items.iter() {
+            ui.label(format!("{} ({})", item.name, item.size));
+        }
+    }
+  - |
+    use std::fmt::Write as _;
+    fn caption(out: &mut String, n: u8) -> std::fmt::Result {
+        write!(out, "{n} files")
+    }
+  - |
+    // Not constructors: state lookups and settings enums.
+    fn state(ui: &mut egui::Ui, id: egui::Id) {
+        let _ = egui::ComboBox::is_open(ui.ctx(), id);
+        let _ = egui::collapsing_header::CollapsingState::load(ui.ctx(), id);
+        let _ = egui::SliderClamping::Always;
+    }
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn raw(ui: &mut egui::Ui) {
+            ui.button("raw, in a test");
+            ui.collapsing("raw, in a test", |_| {});
+            ui.add(egui::Slider::new(&mut 0.5, 0.0..=1.0));
+        }
+    }
+invalid:
+  - |
+    fn toolbar(ui: &mut egui::Ui) {
+        if ui.button("Open").clicked() {}
+    }
+  - |
+    fn toolbar(ui: &mut egui::Ui) {
+        ui.small_button("x");
+    }
+  - |
+    fn settings(ui: &mut egui::Ui, muted: &mut bool) {
+        ui.checkbox(muted, "Mute");
+    }
+  - |
+    fn tabs(ui: &mut egui::Ui, on: bool) {
+        ui.selectable_label(on, "Overview");
+    }
+  - |
+    fn toggle(ui: &mut egui::Ui, on: &mut bool) {
+        ui.toggle_value(on, "Debug");
+    }
+  - |
+    fn theme(ui: &mut egui::Ui, theme: &mut Theme) {
+        ui.radio_value(theme, Theme::Dark, "Dark");
+    }
+  - |
+    fn add(ui: &mut egui::Ui) {
+        ui.add(Button::new("Open"));
+    }
+  - |
+    fn add(ui: &mut egui::Ui) {
+        ui.add(egui::Button::new("Open"));
+    }
+  - |
+    fn add(ui: &mut egui::Ui) {
+        ui.add(eframe::egui::Button::selectable(true, "Open"));
+    }
+  # The other Ui control methods.
+  - |
+    fn tabs(ui: &mut egui::Ui, tab: &mut Tab) {
+        ui.selectable_value(tab, Tab::Overview, "Overview");
+    }
+  - |
+    fn theme(ui: &mut egui::Ui, dark: bool) {
+        ui.radio(dark, "Dark");
+    }
+  - |
+    fn docs(ui: &mut egui::Ui) {
+        if ui.link("Open the docs").clicked() {}
+    }
+  - |
+    fn docs(ui: &mut egui::Ui) {
+        ui.hyperlink("https://example.com");
+    }
+  - |
+    fn docs(ui: &mut egui::Ui) {
+        ui.hyperlink_to("Docs", "https://example.com");
+    }
+  - |
+    fn details(ui: &mut egui::Ui) {
+        ui.collapsing("Details", |ui| {
+            ui.label("inside");
+        });
+    }
+  - |
+    fn menu(ui: &mut egui::Ui) {
+        ui.menu_button("File", |_| {});
+    }
+  - |
+    fn menu(ui: &mut egui::Ui, icon: egui::Image<'_>) {
+        ui.menu_image_button(icon, |_| {});
+    }
+  - |
+    fn menu(ui: &mut egui::Ui, icon: egui::Image<'_>) {
+        ui.menu_image_text_button(icon, "File", |_| {});
+    }
+  # Raw control constructors, bare and qualified.
+  - |
+    fn add(ui: &mut egui::Ui, on: &mut bool) {
+        ui.add(Checkbox::new(on, "Mute"));
+    }
+  - |
+    fn add(ui: &mut egui::Ui, on: &mut bool) {
+        ui.add(egui::Checkbox::without_text(on));
+    }
+  - |
+    fn add(ui: &mut egui::Ui, volume: &mut f32) {
+        ui.add(egui::Slider::new(volume, 0.0..=1.0));
+    }
+  - |
+    fn add(ui: &mut egui::Ui, volume: &mut f32) {
+        ui.add(eframe::egui::Slider::new::<f32>(volume, 0.0..=1.0));
+    }
+  - |
+    fn add(ui: &mut egui::Ui, get_set: impl FnMut(Option<f64>) -> f64) {
+        ui.add(Slider::from_get_set(0.0..=1.0, get_set));
+    }
+  - |
+    fn add(ui: &mut egui::Ui, low: &mut f32, high: &mut f32) {
+        ui.add(egui::RangeSlider::new(low, high, 0.0..=1.0));
+    }
+  - |
+    fn add(ui: &mut egui::Ui, count: &mut u32) {
+        ui.add(egui::DragValue::new(count));
+    }
+  - |
+    fn add(ui: &mut egui::Ui, get_set: impl FnMut(Option<f64>) -> f64) {
+        ui.add(DragValue::from_get_set(get_set));
+    }
+  - |
+    fn add(ui: &mut egui::Ui, dark: bool) {
+        ui.add(egui::RadioButton::new(dark, "Dark"));
+    }
+  - |
+    fn inspect(ui: &mut egui::Ui) {
+        egui::CollapsingHeader::new("egui inspection").show(ui, |_| {});
+    }
+  - |
+    fn add(ui: &mut egui::Ui, on: bool) {
+        ui.add(SelectableLabel::new(on, "Overview"));
+    }
+  - |
+    fn add(ui: &mut egui::Ui) {
+        ui.add(egui::Link::new("Docs"));
+    }
+  - |
+    fn add(ui: &mut egui::Ui) {
+        ui.add(eframe::egui::Hyperlink::new("https://example.com"));
+    }
+  - |
+    fn add(ui: &mut egui::Ui) {
+        ui.add(Hyperlink::from_label_and_url("Docs", "https://example.com"));
+    }
+  - |
+    fn menu(ui: &mut egui::Ui) {
+        egui::containers::menu::MenuButton::new("File").ui(ui, |_| {});
+    }
+  - |
+    fn theme(ui: &mut egui::Ui) {
+        egui::ComboBox::from_label("Theme").show_ui(ui, |_| {});
+    }
+  - |
+    fn theme(ui: &mut egui::Ui) {
+        eframe::egui::ComboBox::from_id_salt("theme").show_ui(ui, |_| {});
+    }
+  - |
+    fn theme(ui: &mut egui::Ui) {
+        ComboBox::new("theme", "Theme").show_ui(ui, |_| {});
+    }

@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# PolyWright's pre-commit hook. `cargo xtask hooks` installs it where git runs
+# hooks from (`git rev-parse --git-path hooks`), which works in a worktree and
+# with any CARGO_TARGET_DIR; `cargo xtask structure` warns while the installed
+# copy is missing or stale. cargo-husky also installs it the first time xtask's
+# tests are built in a plain clone. CI runs every one of these checks too;
+# catching a failure here saves a round trip.
+set -euo pipefail
+
+# Colors, only on a terminal.
+if [ -t 1 ]; then
+  RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; NC='\033[0m'
+else
+  RED=''; GREEN=''; YELLOW=''; NC=''
+fi
+
+fail() { echo -e "${RED}[pre-commit] FAIL: $*${NC}" >&2; exit 1; }
+pass() { echo -e "${GREEN}[pre-commit] $*${NC}"; }
+info() { echo -e "${YELLOW}[pre-commit] $*${NC}"; }
+
+info "Running pre-commit checks..."
+
+# 1. Format
+info "Checking formatting..."
+cargo fmt --all -- --check \
+  || fail "cargo fmt check failed. Run 'cargo fmt --all' to fix."
+pass "Format OK"
+
+# 2. Clippy, every target and feature, warnings as errors
+info "Running clippy..."
+cargo clippy --all-targets --all-features -- -D warnings \
+  || fail "cargo clippy failed. Fix the warnings above; lint suppressions are banned."
+pass "Clippy OK"
+
+# 3. Docs: missing docs, broken or private intra-doc links, stray HTML
+info "Checking docs..."
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --quiet \
+  || fail "cargo doc failed. Fix the warnings above."
+pass "Docs OK"
+
+# 4. ast-grep: coverage and lint suppressions, cfg(not(test)), and the UI
+#    thread rules (no blocking calls, controls only via polywright_ui::widgets)
+info "Running the ast-grep rules..."
+if command -v ast-grep >/dev/null 2>&1; then
+  ast-grep test \
+    || fail "An ast-grep rule no longer matches its own test cases (rule-tests/)."
+  ast-grep scan crates xtask .github/workflows \
+    || fail "ast-grep found banned code. Each message above says what to do instead."
+  pass "ast-grep OK"
+else
+  info "WARNING: ast-grep is not installed, so the ast-grep rules were SKIPPED locally."
+  info "         CI still enforces them. Install it to catch problems before pushing:"
+  info "         brew install ast-grep | cargo install ast-grep --locked | npm i -g @ast-grep/cli"
+fi
+
+# 5. Structure: the production-line cap, the workspace lints, the UI dependency ban
+info "Checking structure..."
+cargo xtask structure \
+  || fail "A structural rule failed. See the [structure] lines above."
+pass "Structure OK"
+
+# 6. Version: one workspace version, path-only internal deps, and the CI
+#    matrix, ci-success needs and alpha archive count tracking the workspace
+info "Checking version consistency..."
+cargo xtask version --check \
+  || fail "The version declarations or workflow lists disagree. See the [version] lines above."
+pass "Version OK"
+
+pass "All pre-commit checks passed."

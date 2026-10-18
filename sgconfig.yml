@@ -1,0 +1,11 @@
+# ast-grep configuration. `ast-grep scan crates xtask .github/workflows` runs
+# every rule in `.sgrules/` (pre-commit and CI's check-exclusions job), and
+# `ast-grep test` runs each rule against the valid and invalid snippets in
+# `rule-tests/`, checking the reported spans against `rule-tests/__snapshots__/`.
+#
+# The tests live outside `.sgrules/` because ast-grep loads every YAML file
+# under a rule directory, recursively, as a rule.
+ruleDirs:
+  - .sgrules
+testConfigs:
+  - testDir: rule-tests

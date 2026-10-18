@@ -1,0 +1,29 @@
+id: no-tarpaulin-ci
+valid:
+  - |
+    jobs:
+      coverage:
+        steps:
+          - run: cargo xtask coverage --package polywright-core
+  - |
+    jobs:
+      test:
+        steps:
+          - run: |
+              cargo test --workspace --all-features
+invalid:
+  - |
+    jobs:
+      coverage:
+        steps:
+          - run: cargo tarpaulin --out Xml
+  - |
+    jobs:
+      coverage:
+        steps:
+          - run: |
+              cargo install cargo-tarpaulin
+              cargo tarpaulin
+  - |
+    env:
+      MARKER: LCOV_EXCL_LINE

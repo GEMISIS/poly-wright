@@ -1,0 +1,40 @@
+id: no-cfg-not-test
+valid:
+  - |
+    #[cfg(test)]
+    mod tests {}
+  - |
+    #[cfg(all(test, unix))]
+    mod unix_tests {}
+  - |
+    #[cfg(target_os = "macos")]
+    fn mac_only() {}
+  - |
+    #[cfg(not(windows))]
+    fn not_windows() {}
+  - |
+    fn f() -> bool {
+        cfg!(test)
+    }
+  - |
+    // A comment naming cfg(not(test)) is not code.
+    fn g() {}
+invalid:
+  - |
+    #[cfg(not(test))]
+    fn real_io() {}
+  - |
+    #[cfg( not( test ) )]
+    fn spaced() {}
+  - |
+    #[cfg(all(not(test), unix))]
+    fn nested() {}
+  - |
+    #[cfg_attr(not(test), inline)]
+    fn attr_form() {}
+  - |
+    #![cfg(not(test))]
+  - |
+    fn h() -> bool {
+        cfg!(not(test))
+    }

@@ -1,0 +1,32 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+description = "PolyWright's repository automation: coverage gate, structure checks, versioning, debugging"
+
+[[bin]]
+name = "xtask"
+path = "src/main.rs"
+doc = false
+
+[dependencies]
+anyhow = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+chrono = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+# Installs `.cargo-husky/hooks/pre-commit` into `.git/hooks` the first time
+# xtask's tests are built, which any workspace-level `cargo test` or
+# `cargo clippy --all-targets` does. It finds `.git` by walking up from the
+# build output directory, so it installs nothing in a git worktree or with a
+# CARGO_TARGET_DIR outside the repository; `cargo xtask hooks` covers those,
+# and `cargo xtask structure` warns until the hook is in place.
+cargo-husky = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,26 @@
+id: no-coverage-suppression-attr
+valid:
+  - |
+    #[cfg(test)]
+    mod tests {}
+  - |
+    #[doc = "coverage is measured, never switched off"]
+    fn documented() {}
+  - |
+    #[inline]
+    fn coverage_off() {}
+invalid:
+  - |
+    #[coverage(off)]
+    fn hidden() {}
+  - |
+    #![coverage(off)]
+  - |
+    #[cfg_attr(coverage_nightly, coverage(off))]
+    fn nightly_hidden() {}
+  - |
+    #[cfg(not(tarpaulin_include))]
+    fn tarpaulin_hidden() {}
+  - |
+    #[tarpaulin::skip]
+    fn skipped() {}

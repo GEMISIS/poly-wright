@@ -1,0 +1,6 @@
+# Pinned rather than floating on `stable`, matching Leviath: the same commit,
+# lockfile and toolchain produce the same binary. Bump deliberately, in its own
+# commit, with CI green on all three OSes.
+[toolchain]
+channel = "1.97.1"
+components = ["llvm-tools", "rustfmt", "clippy"]

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Todo</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <main class="app">
+      <h1>Todo</h1>
+
+      <form id="new-todo" class="new-todo" autocomplete="off">
+        <label for="new-todo-text" class="visually-hidden">New todo</label>
+        <input
+          id="new-todo-text"
+          name="text"
+          type="text"
+          placeholder="What needs doing?"
+          maxlength="200"
+          required
+        >
+        <button type="submit">Add</button>
+      </form>
+
+      <ul id="todo-list" class="todo-list" aria-label="Todos"></ul>
+      <p id="todo-count" class="todo-count" aria-live="polite"></p>
+    </main>
+
+    <script src="app.js"></script>
+  </body>
+</html>

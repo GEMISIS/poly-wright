@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+# No link to GitHub's private vulnerability reporting while the repository is
+# private: that form is only offered on public repositories. SECURITY.md says
+# how to report instead.
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/GEMISIS/poly-wright/blob/main/SECURITY.md
+    about: Please report vulnerabilities privately, never in an issue.

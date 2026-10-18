@@ -1,0 +1,36 @@
+id: no-lint-suppression
+valid:
+  - |
+    #[derive(Debug)]
+    struct S;
+  - |
+    #[cfg_attr(test, derive(Debug))]
+    struct T;
+  - |
+    #[doc = "allow(dead_code) is not an attribute here"]
+    fn documented() {}
+  - |
+    #[must_use]
+    fn allowed() -> bool { true }
+  - |
+    #![doc = "crate docs"]
+invalid:
+  - |
+    #[allow(dead_code)]
+    fn unused() {}
+  - |
+    #[allow(clippy::too_many_arguments, reason = "a reason is not a licence")]
+    fn many() {}
+  - |
+    #[expect(unused_variables)]
+    fn expected() {}
+  - |
+    #![allow(missing_docs)]
+  - |
+    #![expect(clippy::pedantic)]
+  - |
+    #[ allow (dead_code)]
+    fn spaced() {}
+  - |
+    #[cfg_attr(test, allow(dead_code))]
+    fn conditional() {}
