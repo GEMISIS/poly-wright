@@ -1,0 +1,228 @@
+//! What the Activity indicator shows: every piece of work in flight, plus
+//! recently finished work, which lingers briefly with its outcome.
+//!
+//! The worker reports when an activity starts and finishes; the UI owns the
+//! clock. Times here are egui's input time, in seconds.
+
+use polywright_audio::Cue;
+use polywright_core::{ActivityId, ActivityKind, ActivityOutcome};
+
+/// How long a finished activity stays listed, in seconds.
+pub(crate) const LINGER_SECS: f64 = 4.0;
+
+/// One activity, as the shell tracks it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Tracked {
+    /// The worker's id for it.
+    pub(crate) id: ActivityId,
+    /// What it is doing, such as "Scanning todo-web".
+    pub(crate) label: String,
+    /// What kind of work it is.
+    pub(crate) kind: ActivityKind,
+    /// Whether the worker can cancel it.
+    pub(crate) cancellable: bool,
+    /// When it started.
+    pub(crate) started_at: f64,
+    /// Whether the user asked to cancel it and the worker has not answered yet.
+    pub(crate) cancel_requested: bool,
+    /// How and when it ended, once it has.
+    pub(crate) finished: Option<Finished>,
+}
+
+/// How and when an activity ended.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Finished {
+    /// How it ended.
+    pub(crate) outcome: ActivityOutcome,
+    /// When it ended.
+    pub(crate) at: f64,
+}
+
+/// How an activity's state should be colored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tone {
+    /// Running, or stopped by the user: nothing to celebrate or worry about.
+    Neutral,
+    /// It finished and did its job.
+    Good,
+    /// It failed.
+    Bad,
+}
+
+impl Tracked {
+    /// How long it has run, or ran, at `now`.
+    pub(crate) fn elapsed(&self, now: f64) -> f64 {
+        let end = self.finished.as_ref().map_or(now, |finished| finished.at);
+        (end - self.started_at).max(0.0)
+    }
+
+    /// Whether to offer a Cancel button for it.
+    pub(crate) fn can_cancel(&self) -> bool {
+        self.cancellable && self.finished.is_none() && !self.cancel_requested
+    }
+
+    /// Its state in a few words.
+    pub(crate) fn state_text(&self) -> String {
+        match &self.finished {
+            None if self.cancel_requested => "Cancelling".to_string(),
+            None => "Running".to_string(),
+            Some(Finished {
+                outcome: ActivityOutcome::Succeeded,
+                ..
+            }) => "Done".to_string(),
+            Some(Finished {
+                outcome: ActivityOutcome::Failed { message },
+                ..
+            }) => format!("Failed: {message}"),
+            Some(Finished {
+                outcome: ActivityOutcome::Cancelled,
+                ..
+            }) => "Cancelled".to_string(),
+        }
+    }
+
+    /// How its state should be colored.
+    pub(crate) fn tone(&self) -> Tone {
+        match self.finished.as_ref().map(|finished| &finished.outcome) {
+            Some(ActivityOutcome::Succeeded) => Tone::Good,
+            Some(ActivityOutcome::Failed { .. }) => Tone::Bad,
+            Some(ActivityOutcome::Cancelled) | None => Tone::Neutral,
+        }
+    }
+}
+
+/// The cue to play when an activity of `kind` ends with `outcome`.
+///
+/// Failures always sound, so they are never missed. An agent finishing is
+/// worth a chime, since the user may have looked away; the shell's own
+/// background work finishing is routine and stays quiet, as does anything the
+/// user cancelled themselves.
+pub(crate) fn outcome_cue(kind: ActivityKind, outcome: &ActivityOutcome) -> Option<Cue> {
+    match (outcome, kind) {
+        (ActivityOutcome::Failed { .. }, _) => Some(Cue::Error),
+        (ActivityOutcome::Succeeded, ActivityKind::Agent) => Some(Cue::Done),
+        (ActivityOutcome::Succeeded, ActivityKind::Background)
+        | (ActivityOutcome::Cancelled, _) => None,
+    }
+}
+
+/// A short name for `kind`.
+pub(crate) fn kind_label(kind: ActivityKind) -> &'static str {
+    match kind {
+        ActivityKind::Background => "Background",
+        ActivityKind::Agent => "Agent",
+    }
+}
+
+/// `secs` as a short duration, such as `3.2 s` or `2 min 05 s`.
+pub(crate) fn format_elapsed(secs: f64) -> String {
+    if secs < 60.0 {
+        format!("{secs:.1} s")
+    } else {
+        let whole = secs as u64;
+        format!("{} min {:02} s", whole / 60, whole % 60)
+    }
+}
+
+/// Every activity the indicator lists, oldest first.
+#[derive(Debug, Default)]
+pub(crate) struct Activities {
+    items: Vec<Tracked>,
+}
+
+impl Activities {
+    /// Every listed activity, oldest first.
+    pub(crate) fn items(&self) -> &[Tracked] {
+        &self.items
+    }
+
+    /// How many activities are still running.
+    pub(crate) fn running(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|item| item.finished.is_none())
+            .count()
+    }
+
+    /// Record that an activity started at `now`. A repeated id replaces the
+    /// earlier entry.
+    pub(crate) fn start(
+        &mut self,
+        id: ActivityId,
+        label: String,
+        kind: ActivityKind,
+        cancellable: bool,
+        now: f64,
+    ) {
+        self.items.retain(|item| item.id != id);
+        self.items.push(Tracked {
+            id,
+            label,
+            kind,
+            cancellable,
+            started_at: now,
+            cancel_requested: false,
+            finished: None,
+        });
+    }
+
+    /// Record that an activity finished at `now`, and return the cue its
+    /// outcome deserves. An id the shell never saw start is ignored.
+    pub(crate) fn finish(
+        &mut self,
+        id: ActivityId,
+        outcome: ActivityOutcome,
+        now: f64,
+    ) -> Option<Cue> {
+        let Some(item) = self.items.iter_mut().find(|item| item.id == id) else {
+            tracing::debug!(
+                id = id.0,
+                "a finish arrived for an activity that never started"
+            );
+            return None;
+        };
+        let cue = outcome_cue(item.kind, &outcome);
+        item.finished = Some(Finished { outcome, at: now });
+        cue
+    }
+
+    /// Mark a running activity as being cancelled, so the indicator shows it
+    /// at once. Returns whether there was such an activity to mark.
+    pub(crate) fn request_cancel(&mut self, id: ActivityId) -> bool {
+        match self.items.iter_mut().find(|item| item.id == id) {
+            Some(item) if item.can_cancel() => {
+                item.cancel_requested = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Withdraw a cancel request the worker never received.
+    pub(crate) fn cancel_failed(&mut self, id: ActivityId) {
+        for item in self.items.iter_mut().filter(|item| item.id == id) {
+            item.cancel_requested = false;
+        }
+    }
+
+    /// Drop finished activities that have lingered for [`LINGER_SECS`].
+    pub(crate) fn prune(&mut self, now: f64) {
+        self.items.retain(|item| match &item.finished {
+            Some(finished) => now - finished.at < LINGER_SECS,
+            None => true,
+        });
+    }
+
+    /// Seconds until the next lingering activity should disappear, so the
+    /// shell can schedule exactly one repaint for it instead of spinning.
+    pub(crate) fn next_expiry(&self, now: f64) -> Option<f64> {
+        self.items
+            .iter()
+            .filter_map(|item| item.finished.as_ref())
+            .map(|finished| (finished.at + LINGER_SECS - now).max(0.0))
+            .min_by(f64::total_cmp)
+    }
+}
+
+#[cfg(test)]
+mod tests;
