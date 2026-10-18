@@ -99,6 +99,7 @@ pub fn task(
         run_id: None,
         result: None,
         disposition: TaskDisposition::Pending,
+        sub_agents: 0,
     }
 }
 
