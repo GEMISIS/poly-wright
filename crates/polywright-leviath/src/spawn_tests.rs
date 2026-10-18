@@ -23,8 +23,10 @@ fn child_main() {
     let mut out = std::io::stdout();
     match mode.to_string_lossy().as_ref() {
         "echo" => {
+            // Canonical, as the test's side is: Windows may report a short
+            // (8.3) name such as RUNNER~1 for the same folder.
             let cwd = std::env::current_dir().expect("cwd");
-            writeln!(out, "MARK cwd={}", cwd.display()).expect("write");
+            writeln!(out, "MARK cwd={}", dunce_like(&cwd)).expect("write");
             let set = std::env::var("PWL_SET").unwrap_or_default();
             let removed = std::env::var("PWL_REMOVED").is_ok();
             writeln!(out, "MARK set={set} removed={removed}").expect("write");

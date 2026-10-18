@@ -32,10 +32,12 @@ fn every_document_is_valid_against_leviath_s_schema() {
 
 #[test]
 fn the_event_types_and_capabilities_are_the_schema_s_words() {
+    // A Windows checkout may end the fixture's lines with CRLF.
+    let sdl = SDL.replace("\r\n", "\n");
     for word in EVENT_TYPES {
-        assert!(SDL.contains(&format!("\t{word}\n")), "{word}");
+        assert!(sdl.contains(&format!("\t{word}\n")), "{word}");
     }
-    assert!(SDL.contains("enum RunEventType"));
+    assert!(sdl.contains("enum RunEventType"));
     assert_eq!(CAP_GRAPHQL, "graphql");
     assert_eq!(CAP_SUBSCRIPTIONS, "graphql.subscriptions");
 }
