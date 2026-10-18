@@ -111,6 +111,9 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["c
 # The OS credential store (Keychain, Credential Manager, Secret Service), the
 # same crate and default stores Leviath uses, so a shared key is one item.
 keyring = "4"
+# The `Entry` API under keyring, used directly (as Leviath does) so tests can
+# install its in-memory mock store instead of reaching the OS store.
+keyring-core = "1"
 # Validates every GraphQL document PolyWright sends against Leviath's schema.
 apollo-compiler = "1"
 

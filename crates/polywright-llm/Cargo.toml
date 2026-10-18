@@ -19,6 +19,7 @@ tokio = { workspace = true }
 reqwest = { workspace = true }
 futures-util = { workspace = true }
 keyring = { workspace = true }
+keyring-core = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
