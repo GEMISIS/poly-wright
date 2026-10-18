@@ -16,15 +16,48 @@
 //!
 //! [`parse`] validates a document into a [`Surface`]; [`render`] resolves it
 //! into a [`Node`] tree the UI draws; [`set_value`] writes an edited value back.
+//!
+//! The rules [`parse`] enforces, each failure worded so an agent can fix its
+//! document:
+//!
+//! - The document is an object with a `components` array; `data` is optional
+//!   (absent or `null` means `{}`) and otherwise must be an object.
+//! - Every component has a unique, non-empty string `id` without `#` (which
+//!   [`render`] uses to number template items) and a supported `component`.
+//! - Properties are typed per component, and unknown ones are ignored. Every
+//!   property is required except Text's `variant` (default `body`) and
+//!   Button's `primary` (default `false`) and `action`.
+//! - One component has the id `root`. Every referenced id exists, nothing
+//!   references `root`, and each component is placed in one parent only, so
+//!   the components form a tree: no cycles, at most [`MAX_COMPONENTS`]
+//!   components, at most [`MAX_DEPTH`] levels from `root`.
+//! - Paths are JSON Pointers ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)):
+//!   `~0` is `~`, `~1` is `/`, and any other `~` is an error.
+//!
+//! [`render`] resolves bindings: an absolute path (`/a/b`) from the data
+//! root, a relative one (`b`) from the current template item (or from the
+//! data root outside any template), and the empty path `""` is the item
+//! itself. A missing binding draws as an empty string or `false` (and a `null`
+//! action context value), and a template whose path is not an array draws no
+//! children. Template items get stable ids `component#index`, nested ones
+//! `component#outer#inner`.
 
 use std::collections::BTreeMap;
 
 use serde_json::Value;
 
+mod document;
+mod draw;
+mod pointer;
+mod tree;
+
 /// The most components a view may have.
 pub const MAX_COMPONENTS: usize = 500;
 /// The deepest a view's tree may nest.
 pub const MAX_DEPTH: usize = 32;
+/// The most nodes [`render`] draws once templates repeat, so a view over a
+/// large array (or templates nested over the same one) stays drawable.
+pub const MAX_RENDERED_NODES: usize = 10_000;
 
 /// A validated view.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -244,22 +277,45 @@ pub enum A2uiError {
 }
 
 /// Validate `document` into a [`Surface`].
+///
+/// # Errors
+///
+/// [`A2uiError::Invalid`] for a malformed document, component or property,
+/// [`A2uiError::Unsupported`] for an unknown component type,
+/// [`A2uiError::Missing`] for a reference to an id that does not exist,
+/// [`A2uiError::Limits`] for too many components, too deep a tree or a
+/// cycle, and [`A2uiError::Path`] for a binding that is not a JSON Pointer.
 pub fn parse(document: &Value) -> Result<Surface, A2uiError> {
-    let _ = document;
-    unimplemented!("work package G implements A2UI")
+    document::parse(document)
 }
 
 /// Resolve `surface` from its `root` component into a tree to draw.
+///
+/// # Errors
+///
+/// A surface from [`parse`] fails only with [`A2uiError::Limits`] when its
+/// templates would draw more than [`MAX_RENDERED_NODES`] nodes. One built by
+/// hand can also fail with [`A2uiError::Invalid`] (no `root`),
+/// [`A2uiError::Missing`] (a dangling reference) or [`A2uiError::Limits`]
+/// (deeper than [`MAX_DEPTH`], which is how a cycle shows up).
 pub fn render(surface: &Surface) -> Result<Node, A2uiError> {
-    let _ = surface;
-    unimplemented!("work package G implements A2UI")
+    draw::render(surface)
 }
 
 /// Write `value` at the absolute JSON Pointer `path` in `data`, creating
 /// objects along the way.
+///
+/// A missing or `null` member becomes an object when the path goes through
+/// it. Array elements are replaced, never appended: the index must exist.
+///
+/// # Errors
+///
+/// [`A2uiError::Path`] when `path` does not start with `/`, has a `~` not
+/// followed by `0` or `1`, indexes past the end of an array (or with
+/// something that is not an index), or goes through a string, number or
+/// boolean. `data` is unchanged on error.
 pub fn set_value(data: &mut Value, path: &str, value: Value) -> Result<(), A2uiError> {
-    let _ = (data, path, value);
-    unimplemented!("work package G implements A2UI")
+    pointer::set_value(data, path, value)
 }
 
 /// A compact description of the subset, with one example, for an agent's
@@ -268,21 +324,25 @@ pub fn authoring_guide() -> &'static str {
     AUTHORING_GUIDE
 }
 
-const AUTHORING_GUIDE: &str = r#"Views are A2UI v0.9 documents limited to a small catalog:
+const AUTHORING_GUIDE: &str = r##"Views are A2UI v0.9 documents limited to a small catalog:
 {"components": [...], "data": {...}}.
 - components is a flat list. Each item is {"id": "...", "component": "<Type>", ...properties}.
-  Exactly one component has the id "root". Containers name their children by id.
-- Types and properties:
+  Ids are unique and contain no "#". Exactly one component has the id "root".
+  Containers name their children by id; each component sits in one parent only
+  (root in none), so a second copy needs its own id.
+- Types and properties (all required except variant, primary and action):
   Text      text, variant ("h1" | "h2" | "body" | "caption"; default "body")
-  Button    label, primary (bool), action {"event": {"name": "...", "context": {...}}}
+  Button    label, primary (bool; default false), action {"event": {"name": "...", "context": {...}}}
   Row, Column, List   children: ["id", ...] or {"path": "/array", "componentId": "template-id"}
   Card      child: "id"
   Divider   (no properties)
   CheckBox  label, value (bool)
   TextField label, value (string)
-- Any value may be a literal, or {"path": "/json/pointer"} into data. Inside a
-  template, a path without a leading slash is relative to the current item.
-- Limits: at most 500 components, nested at most 32 deep, no cycles.
+- text, label, value and context values may be literals, or {"path": "/json/pointer"}
+  into data (RFC 6901: "~1" is "/", "~0" is "~"). Inside a template, a path without
+  a leading slash is relative to the current item, and "" is the item itself.
+- Limits: at most 500 components, nested at most 32 deep, no cycles, and at most
+  10000 nodes drawn once templates repeat.
 Example:
 {"components": [
   {"id": "root", "component": "Column", "children": ["title", "items"]},
@@ -290,4 +350,4 @@ Example:
   {"id": "items", "component": "List", "children": {"path": "/todos", "componentId": "todo"}},
   {"id": "todo", "component": "CheckBox", "label": {"path": "title"}, "value": {"path": "done"}}
  ],
- "data": {"todos": [{"title": "Write tests", "done": false}]}}"#;
+ "data": {"todos": [{"title": "Write tests", "done": false}]}}"##;
