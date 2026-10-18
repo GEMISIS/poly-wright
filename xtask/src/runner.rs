@@ -1,8 +1,8 @@
 //! Subprocess execution behind a trait.
 //!
-//! Every command that spawns `cargo` or `rust-lldb` takes a `&dyn Runner`, so
-//! its tests inject a recording mock and never spawn anything. [`RealRunner`]
-//! is the one implementation that touches the system.
+//! Every command that spawns `cargo`, `git` or `rust-lldb` takes a
+//! `&dyn Runner`, so its tests inject a recording mock and never spawn
+//! anything. [`RealRunner`] is the one implementation that touches the system.
 
 use anyhow::{Context, Result};
 use std::process::Command;
@@ -18,9 +18,28 @@ pub trait Runner {
     /// Run `program <args>` with inherited stdio and `env` added to the
     /// inherited environment, and say whether it succeeded.
     ///
-    /// The general form of [`Runner::cargo`]: `cargo xtask debug` runs
-    /// `rust-lldb` through it, with `RUST_BACKTRACE=1` for the debuggee.
+    /// The general form of [`Runner::cargo`]: an interactive
+    /// `cargo xtask debug` runs `rust-lldb` through it.
     fn run(&self, program: &str, args: &[&str], env: &[(&str, &str)]) -> Result<bool>;
+
+    /// Run `program <args>` with `env` added and its stdout sent to this
+    /// process's stderr, and return its exit code (`None` if a signal ended
+    /// it).
+    ///
+    /// `cargo xtask debug --batch` runs `rust-lldb` through it, so lldb's
+    /// transcript stays off stdout, which carries only the program's output.
+    fn run_to_stderr(
+        &self,
+        program: &str,
+        args: &[&str],
+        env: &[(&str, &str)],
+    ) -> Result<Option<i32>>;
+
+    /// Run `program <args>` and return what it printed to stdout. A non-zero
+    /// exit is an error that quotes its stderr.
+    ///
+    /// `cargo xtask hooks` asks git where the hooks directory is through it.
+    fn capture(&self, program: &str, args: &[&str]) -> Result<String>;
 }
 
 /// The [`Runner`] that spawns real processes.
@@ -50,9 +69,43 @@ impl Runner for RealRunner {
             .args(args)
             .envs(env.iter().copied())
             .status()
-            .with_context(|| format!("spawning `{program}`: is it installed and on PATH?"))?;
+            .with_context(|| spawn_failure(program))?;
         Ok(status.success())
     }
+
+    fn run_to_stderr(
+        &self,
+        program: &str,
+        args: &[&str],
+        env: &[(&str, &str)],
+    ) -> Result<Option<i32>> {
+        let status = Command::new(program)
+            .args(args)
+            .envs(env.iter().copied())
+            .stdout(std::io::stderr())
+            .status()
+            .with_context(|| spawn_failure(program))?;
+        Ok(status.code())
+    }
+
+    fn capture(&self, program: &str, args: &[&str]) -> Result<String> {
+        let out = Command::new(program)
+            .args(args)
+            .output()
+            .with_context(|| spawn_failure(program))?;
+        anyhow::ensure!(
+            out.status.success(),
+            "`{program} {}` failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+}
+
+/// The error context for a program that would not start.
+fn spawn_failure(program: &str) -> String {
+    format!("spawning `{program}`: is it installed and on PATH?")
 }
 
 /// A recording [`Runner`] for unit tests.
@@ -62,8 +115,9 @@ pub(crate) mod mock {
     use anyhow::Result;
     use std::cell::RefCell;
     use std::collections::VecDeque;
+    use std::path::PathBuf;
 
-    /// One recorded `cargo` or `run` invocation.
+    /// One recorded `cargo`, `run`, `run_to_stderr` or `capture` invocation.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub(crate) struct Call {
         pub(crate) program: String,
@@ -73,14 +127,21 @@ pub(crate) mod mock {
 
     /// Records every invocation and answers from a script.
     pub(crate) struct MockRunner {
-        /// What successive `cargo`/`run` calls return, front first. Once the
-        /// script runs out, every call succeeds.
-        outcomes: RefCell<VecDeque<Result<bool, String>>>,
+        /// The exit codes successive `cargo`/`run`/`run_to_stderr` calls
+        /// return, front first; `cargo` and `run` succeed on `Some(0)`. Once
+        /// the script runs out, every call succeeds.
+        outcomes: RefCell<VecDeque<Result<Option<i32>, String>>>,
+        /// What successive `capture` calls print. Once the script runs out,
+        /// `capture` fails.
+        captures: RefCell<VecDeque<Result<String, String>>>,
         /// What `cargo_metadata` returns; `None` makes it fail.
         metadata: Option<serde_json::Value>,
         /// Written to the path after `--output-path`, as `cargo llvm-cov
         /// report --json` would.
         report: Option<String>,
+        /// Files every `run_to_stderr` call writes, as a debuggee's
+        /// redirected output would be.
+        writes: Vec<(PathBuf, Vec<u8>)>,
         pub(crate) calls: RefCell<Vec<Call>>,
     }
 
@@ -89,17 +150,36 @@ pub(crate) mod mock {
         pub(crate) fn new() -> Self {
             Self {
                 outcomes: RefCell::new(VecDeque::new()),
+                captures: RefCell::new(VecDeque::new()),
                 metadata: Some(serde_json::json!({})),
                 report: None,
+                writes: Vec::new(),
                 calls: RefCell::new(Vec::new()),
             }
         }
 
         /// Script the results of the next calls; `Err` makes the call fail
-        /// to spawn.
+        /// to spawn, and `Ok(false)` is exit code 1.
         pub(crate) fn with_outcomes(self, outcomes: Vec<Result<bool, String>>) -> Self {
+            let codes = outcomes
+                .into_iter()
+                .map(|outcome| outcome.map(|ok| Some(if ok { 0 } else { 1 })))
+                .collect();
+            self.with_exit_codes(codes)
+        }
+
+        /// Script the exit codes of the next calls; `None` is a signal.
+        pub(crate) fn with_exit_codes(self, codes: Vec<Result<Option<i32>, String>>) -> Self {
             Self {
-                outcomes: RefCell::new(outcomes.into()),
+                outcomes: RefCell::new(codes.into()),
+                ..self
+            }
+        }
+
+        /// Script what the next `capture` calls print; `Err` makes one fail.
+        pub(crate) fn with_captures(self, captures: Vec<Result<String, String>>) -> Self {
+            Self {
+                captures: RefCell::new(captures.into()),
                 ..self
             }
         }
@@ -117,12 +197,17 @@ pub(crate) mod mock {
             }
         }
 
+        /// Files each `run_to_stderr` call writes before it returns.
+        pub(crate) fn with_writes(self, writes: Vec<(PathBuf, Vec<u8>)>) -> Self {
+            Self { writes, ..self }
+        }
+
         /// The recorded calls' argument lists, in order.
         pub(crate) fn arg_lists(&self) -> Vec<Vec<String>> {
             self.calls.borrow().iter().map(|c| c.args.clone()).collect()
         }
 
-        fn record(&self, program: &str, args: &[&str], env: &[(&str, &str)]) -> Result<bool> {
+        fn push(&self, program: &str, args: &[&str], env: &[(&str, &str)]) {
             self.calls.borrow_mut().push(Call {
                 program: program.to_owned(),
                 args: args.iter().map(|a| (*a).to_owned()).collect(),
@@ -131,6 +216,15 @@ pub(crate) mod mock {
                     .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                     .collect(),
             });
+        }
+
+        fn record(
+            &self,
+            program: &str,
+            args: &[&str],
+            env: &[(&str, &str)],
+        ) -> Result<Option<i32>> {
+            self.push(program, args, env);
             let path = args
                 .iter()
                 .position(|a| *a == "--output-path")
@@ -140,15 +234,15 @@ pub(crate) mod mock {
             }
             match self.outcomes.borrow_mut().pop_front() {
                 Some(Err(message)) => Err(anyhow::anyhow!(message)),
-                Some(Ok(ok)) => Ok(ok),
-                None => Ok(true),
+                Some(Ok(code)) => Ok(code),
+                None => Ok(Some(0)),
             }
         }
     }
 
     impl Runner for MockRunner {
         fn cargo(&self, args: &[&str]) -> Result<bool> {
-            self.record("cargo", args, &[])
+            Ok(self.record("cargo", args, &[])? == Some(0))
         }
 
         fn cargo_metadata(&self) -> Result<serde_json::Value> {
@@ -158,7 +252,28 @@ pub(crate) mod mock {
         }
 
         fn run(&self, program: &str, args: &[&str], env: &[(&str, &str)]) -> Result<bool> {
+            Ok(self.record(program, args, env)? == Some(0))
+        }
+
+        fn run_to_stderr(
+            &self,
+            program: &str,
+            args: &[&str],
+            env: &[(&str, &str)],
+        ) -> Result<Option<i32>> {
+            for (path, contents) in &self.writes {
+                std::fs::write(path, contents)?;
+            }
             self.record(program, args, env)
+        }
+
+        fn capture(&self, program: &str, args: &[&str]) -> Result<String> {
+            self.push(program, args, &[]);
+            match self.captures.borrow_mut().pop_front() {
+                Some(Ok(stdout)) => Ok(stdout),
+                Some(Err(message)) => Err(anyhow::anyhow!(message)),
+                None => Err(anyhow::anyhow!("no scripted output for `{program}`")),
+            }
         }
     }
 }
@@ -184,13 +299,46 @@ mod tests {
 
     #[test]
     fn the_real_runner_names_a_program_it_cannot_spawn() {
+        let missing = "polywright-no-such-program-xyz";
+        let run = RealRunner.run(missing, &[], &[]).unwrap_err();
+        assert!(run.to_string().contains(missing), "{run}");
+        let to_stderr = RealRunner.run_to_stderr(missing, &[], &[]).unwrap_err();
+        assert!(to_stderr.to_string().contains(missing), "{to_stderr}");
+        let capture = RealRunner.capture(missing, &[]).unwrap_err();
+        assert!(capture.to_string().contains(missing), "{capture}");
+    }
+
+    #[test]
+    fn the_real_runner_returns_the_exit_code_with_stdout_on_stderr() {
+        assert_eq!(
+            RealRunner
+                .run_to_stderr("cargo", &["--version"], &[])
+                .unwrap(),
+            Some(0)
+        );
+        let failed = RealRunner
+            .run_to_stderr(
+                "cargo",
+                &["no-such-subcommand-xyz"],
+                &[("CARGO_TERM_COLOR", "never")],
+            )
+            .unwrap();
+        assert!(failed.is_some_and(|code| code != 0), "{failed:?}");
+    }
+
+    #[test]
+    fn the_real_runner_captures_stdout_and_quotes_stderr_on_failure() {
+        let version = RealRunner.capture("cargo", &["--version"]).unwrap();
+        assert!(version.starts_with("cargo "), "{version}");
         let err = RealRunner
-            .run("polywright-no-such-program-xyz", &[], &[])
-            .unwrap_err();
+            .capture("cargo", &["no-such-subcommand-xyz"])
+            .unwrap_err()
+            .to_string();
         assert!(
-            err.to_string().contains("polywright-no-such-program-xyz"),
+            err.contains("`cargo no-such-subcommand-xyz` failed"),
             "{err}"
         );
+        assert!(err.contains("no-such-subcommand-xyz"), "{err}");
     }
 
     #[test]
@@ -223,6 +371,43 @@ mod tests {
             mock.arg_lists(),
             vec![vec!["build"], vec!["--"], vec!["test"]]
         );
+    }
+
+    #[test]
+    fn the_mock_returns_scripted_exit_codes_and_writes_its_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out.log");
+        let mock = MockRunner::new()
+            .with_exit_codes(vec![Ok(Some(3)), Ok(None)])
+            .with_writes(vec![(out.clone(), b"hello".to_vec())]);
+        assert_eq!(mock.run_to_stderr("lldb", &["a"], &[]).unwrap(), Some(3));
+        assert_eq!(std::fs::read(&out).unwrap(), b"hello");
+        assert_eq!(mock.run_to_stderr("lldb", &["b"], &[]).unwrap(), None);
+        assert_eq!(mock.run_to_stderr("lldb", &["c"], &[]).unwrap(), Some(0));
+        assert!(
+            !MockRunner::new()
+                .with_exit_codes(vec![Ok(Some(2))])
+                .run("x", &[], &[])
+                .unwrap()
+        );
+
+        let blocked = MockRunner::new().with_writes(vec![(dir.path().to_path_buf(), Vec::new())]);
+        assert!(blocked.run_to_stderr("lldb", &[], &[]).is_err());
+    }
+
+    #[test]
+    fn the_mock_captures_from_its_script_then_fails() {
+        let mock = MockRunner::new().with_captures(vec![
+            Ok(".git/hooks\n".to_owned()),
+            Err("not a git repository".to_owned()),
+        ]);
+        assert_eq!(mock.capture("git", &["rev-parse"]).unwrap(), ".git/hooks\n");
+        let err = mock.capture("git", &["rev-parse"]).unwrap_err();
+        assert_eq!(err.to_string(), "not a git repository");
+        let err = mock.capture("git", &[]).unwrap_err();
+        assert!(err.to_string().contains("no scripted output"), "{err}");
+        assert_eq!(mock.calls.borrow()[0].program, "git");
+        assert_eq!(mock.arg_lists().len(), 3);
     }
 
     #[test]

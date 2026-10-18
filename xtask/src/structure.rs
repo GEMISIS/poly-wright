@@ -8,16 +8,22 @@
 //! 3. `polywright-ui` depends on none of [`UI_DENYLIST`]: the UI thread never
 //!    blocks, so async runtimes, HTTP clients and audio devices stay out of it.
 //!
+//! Outside CI, a passing check also warns, without failing, when the
+//! pre-commit hook git runs is missing or differs from
+//! `.cargo-husky/hooks/pre-commit`; `cargo xtask hooks` fixes it.
+//!
 //! # Why production lines rather than total lines
 //!
 //! The workspace gates a hard 100% and keeps most tests inline, so a
 //! total-lines rule would fire on the best-tested files. The count skips every
-//! column-zero `#[cfg(test)]` item (the attribute stack, then either a
-//! `;`-terminated one-liner or a braced item closing at column zero) and keeps
-//! counting after it. Sibling test files (`tests.rs`, `*_tests.rs`, anything
-//! under a `tests/` directory) are skipped outright. An *indented*
-//! `#[cfg(test)]` sits on a field or a method and still counts as production,
-//! which over-reports slightly: the safe direction for a ratchet.
+//! column-zero `#[cfg(test)]` item and keeps counting after it. The item runs
+//! from its attribute to the `;` or the closing `}` where its delimiters
+//! balance, read past comments and string and char literals, so a one-liner
+//! such as `#[cfg(test)] impl Marker for Fake {}` ends on its own line rather
+//! than swallowing the code after it. Sibling test files (`tests.rs`,
+//! `*_tests.rs`, anything under a `tests/` directory) are skipped outright. An
+//! *indented* `#[cfg(test)]` sits on a field or a method and still counts as
+//! production, which over-reports slightly: the safe direction for a ratchet.
 //!
 //! # One number, no exemptions
 //!
@@ -26,6 +32,8 @@
 use anyhow::{Context, Result, bail};
 use std::path::Path;
 
+use crate::hooks;
+use crate::runner::{RealRunner, Runner};
 use crate::workspace::{self, Member};
 
 /// The most production lines a file may hold. Lower it as files get split;
@@ -105,26 +113,19 @@ fn starts_test_item(line: &str) -> bool {
 
 /// The index just past the test-only item whose first attribute is at `at`.
 ///
-/// Stacked attributes are skipped first. A `;`-terminated line is a one-liner
-/// (`mod tests;`, `use x::Y;`); any other item is bracketed and, being at
-/// column zero, closes at column zero with `}` (or the exact `];` / `);` a
-/// `static` slice or a tuple struct ends in).
+/// The item ends on the line where [`ItemScan`] sees its delimiters balance on
+/// a `;` or a closing `}`. As a backstop against a literal the scan misreads,
+/// a column-zero closer ends it too: a column-zero item closes at column zero,
+/// with `}` (or the exact `];` / `);` a `static` slice or a tuple struct ends
+/// in). Whichever comes first wins, since ending early only over-counts.
 fn past_test_item(lines: &[&str], at: usize) -> usize {
-    let mut i = at + 1;
-    while i < lines.len() && lines[i].starts_with("#[") {
-        i += 1;
+    let mut scan = ItemScan::default();
+    for (i, line) in lines.iter().enumerate().skip(at) {
+        if scan.ends_item(line) || closes_item(line) {
+            return i + 1;
+        }
     }
-    let Some(item) = lines.get(i) else {
-        return lines.len();
-    };
-    if item.trim_end().ends_with(';') {
-        return i + 1;
-    }
-    let mut j = i;
-    while j < lines.len() && !closes_item(lines[j]) {
-        j += 1;
-    }
-    j + 1
+    lines.len()
 }
 
 /// Whether a column-zero line ends a bracketed item. Only the exact `];` and
@@ -132,6 +133,127 @@ fn past_test_item(lines: &[&str], at: usize) -> usize {
 /// at column zero.
 fn closes_item(line: &str) -> bool {
     line.starts_with('}') || line == "];" || line == ");"
+}
+
+/// Finds where an item ends, one line at a time: at the first `;` outside
+/// every delimiter, or at the `}` that closes its outermost brace.
+///
+/// Comments and string, raw-string and char literals are skipped, so a brace
+/// or a `;` inside one does not count, and a lifetime (`'a`) is told apart
+/// from a char literal (`'{'`). Attributes balance their own brackets, so a
+/// stack of them, and doc comments between them, run on into the item.
+#[derive(Debug, Default)]
+struct ItemScan {
+    /// How many `{`, `(` and `[` are open.
+    depth: usize,
+    /// What the scan is inside of where the last line ended.
+    within: Within,
+}
+
+/// What a line-by-line scan is inside of.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Within {
+    /// Plain code.
+    #[default]
+    Code,
+    /// A block comment, nested this deep.
+    BlockComment(usize),
+    /// A `"`-quoted string, byte string or C string.
+    Str,
+    /// A raw string, closed by `"` and this many `#`s.
+    RawStr(usize),
+}
+
+impl ItemScan {
+    /// Read one more line, and say whether the item ends on it.
+    fn ends_item(&mut self, line: &str) -> bool {
+        let chars: Vec<char> = line.chars().collect();
+        let next = |at: usize| chars.get(at).copied();
+        let mut i = 0;
+        while let Some(ch) = next(i) {
+            i += 1;
+            match self.within {
+                Within::BlockComment(depth) => {
+                    if ch == '*' && next(i) == Some('/') {
+                        i += 1;
+                        self.within = match depth {
+                            1 => Within::Code,
+                            _ => Within::BlockComment(depth - 1),
+                        };
+                    } else if ch == '/' && next(i) == Some('*') {
+                        i += 1;
+                        self.within = Within::BlockComment(depth + 1);
+                    }
+                }
+                Within::Str => match ch {
+                    '\\' => i += 1,
+                    '"' => self.within = Within::Code,
+                    _ => {}
+                },
+                Within::RawStr(hashes) => {
+                    if ch == '"' && (i..i + hashes).all(|at| next(at) == Some('#')) {
+                        i += hashes;
+                        self.within = Within::Code;
+                    }
+                }
+                Within::Code => match ch {
+                    // The rest of the line is a comment.
+                    '/' if next(i) == Some('/') => return false,
+                    '/' if next(i) == Some('*') => {
+                        i += 1;
+                        self.within = Within::BlockComment(1);
+                    }
+                    '"' => self.within = Within::Str,
+                    'r' => {
+                        if let Some(hashes) = raw_string_hashes(&chars, i) {
+                            i += hashes + 1;
+                            self.within = Within::RawStr(hashes);
+                        }
+                    }
+                    '\'' => i += char_literal_len(&chars, i),
+                    '{' | '(' | '[' => self.depth += 1,
+                    '}' | ')' | ']' => {
+                        self.depth = self.depth.saturating_sub(1);
+                        if ch == '}' && self.depth == 0 {
+                            return true;
+                        }
+                    }
+                    ';' if self.depth == 0 => return true,
+                    _ => {}
+                },
+            }
+        }
+        false
+    }
+}
+
+/// If the `r` just before `at` opens a raw string (`r"`, `r#"`, `br##"`),
+/// how many `#`s close it.
+fn raw_string_hashes(chars: &[char], at: usize) -> Option<usize> {
+    let hashes = chars
+        .get(at..)
+        .unwrap_or_default()
+        .iter()
+        .take_while(|c| **c == '#')
+        .count();
+    (chars.get(at + hashes) == Some(&'"')).then_some(hashes)
+}
+
+/// How many chars after an opening `'` at `at - 1` belong to a char literal:
+/// through the closing `'` for `'x'` or an escape such as `'\''` or
+/// `'\u{7b}'`, and none for a lifetime or a label (`'a`, `'outer:`).
+fn char_literal_len(chars: &[char], at: usize) -> usize {
+    if chars.get(at) == Some(&'\\') {
+        let rest = chars.get(at + 2..).unwrap_or_default();
+        return rest
+            .iter()
+            .position(|c| *c == '\'')
+            .map_or(0, |close| close + 3);
+    }
+    if chars.get(at + 1) == Some(&'\'') {
+        return 2;
+    }
+    0
 }
 
 /// One file and how many production lines it holds.
@@ -302,9 +424,28 @@ pub fn report(problems: &[String], files: usize) -> Result<()> {
 }
 
 /// Run the check against the working directory, which must be the workspace
-/// root.
+/// root. A passing check then warns, without failing, when the installed
+/// pre-commit hook is missing or stale (see [`hook_warning`]).
 pub fn run(mode: StructureMode) -> Result<()> {
-    run_in(Path::new("."), mode)
+    let root = Path::new(".");
+    run_in(root, mode)?;
+    if mode == StructureMode::Check
+        && let Some(warning) = hook_warning(&RealRunner, root, std::env::var_os("CI").is_some())
+    {
+        eprintln!("{warning}");
+    }
+    Ok(())
+}
+
+/// The warning to print when the pre-commit hook git runs for the checkout at
+/// `root` is missing or differs from `.cargo-husky/hooks/pre-commit`, or
+/// `None`. CI (`in_ci`) installs no hook and needs none, so it is never
+/// warned.
+pub fn hook_warning(runner: &dyn Runner, root: &Path, in_ci: bool) -> Option<String> {
+    if in_ci {
+        return None;
+    }
+    hooks::stale_warning(runner, root).map(|warning| format!("[structure] warning: {warning}"))
 }
 
 /// Run the check against the workspace at `root`.

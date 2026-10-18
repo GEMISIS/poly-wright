@@ -156,6 +156,153 @@ fn a_bare_paren_does_not_close_a_test_item() {
     assert_eq!(production_lines(src), 2);
 }
 
+/// The reviewer's bypass: a one-line test item used to open a "block" that
+/// ran to the next column-zero `}`, so the code after it went uncounted.
+#[test]
+fn a_one_line_test_item_on_the_attribute_line_ends_there() {
+    let src = "#[cfg(test)] impl Marker for Fake {}\nfn a() {\n    x();\n}\n";
+    assert_eq!(production_lines(src), 3);
+}
+
+#[test]
+fn a_one_line_test_item_under_its_attribute_ends_there() {
+    let src = "#[cfg(test)]\nimpl Marker for Fake {}\nfn a() {\n    x();\n}\n";
+    assert_eq!(production_lines(src), 3);
+    let fn_body = "#[cfg(test)]\nfn helper() -> u8 { 1 }\nfn a() {\n    x();\n}\n";
+    assert_eq!(production_lines(fn_body), 3);
+}
+
+/// The 2,005-line file that used to count as 0 now counts, and fails the cap.
+#[test]
+fn a_long_file_behind_a_one_line_test_item_is_over_the_cap() {
+    for header in [
+        "#[cfg(test)] impl Marker for Fake {}\n",
+        "#[cfg(test)]\nimpl Marker for Fake {}\n",
+    ] {
+        let mut src = header.to_owned();
+        src.push_str("fn big() {\n");
+        src.push_str(&"    let _ = 1;\n".repeat(2_005 - 2 - header.lines().count()));
+        src.push_str("}\n");
+        assert_eq!(src.lines().count(), 2_005, "{header:?}");
+        let lines = production_lines(&src);
+        assert_eq!(lines, 2_005 - header.lines().count(), "{header:?}");
+        assert!(measured("big.rs", lines).is_over());
+    }
+}
+
+#[test]
+fn a_test_module_opened_on_the_attribute_line_runs_to_its_close() {
+    let src = "one\n#[cfg(test)] mod tests {\n    fn a() {}\n}\ntwo\n";
+    assert_eq!(production_lines(src), 2);
+}
+
+/// The line [`ItemScan`] alone ends an item on, without the column-zero
+/// backstop.
+fn scan_end(src: &str) -> Option<usize> {
+    let mut scan = ItemScan::default();
+    src.lines().position(|line| scan.ends_item(line))
+}
+
+#[test]
+fn the_scan_alone_finds_where_each_item_form_ends() {
+    assert_eq!(scan_end("#[cfg(test)] impl Marker for Fake {}\n"), Some(0));
+    assert_eq!(
+        scan_end("#[cfg(test)]\n#[rustfmt::skip]\nmod tests;\n"),
+        Some(2)
+    );
+    assert_eq!(scan_end("#[cfg(test)]\nstruct T(\n    u8,\n);\n"), Some(3));
+    assert_eq!(
+        scan_end("#[cfg(test)]\nmod tests {\n    fn a() {}\n}\n"),
+        Some(3)
+    );
+    // A string holding a column-zero `}` is read through to the real close.
+    assert_eq!(
+        scan_end("#[cfg(test)]\nmod tests {\n    const S: &str = \"\n}\n\";\n}\n"),
+        Some(5)
+    );
+    assert_eq!(scan_end("#[cfg(test)]\n"), None);
+}
+
+#[test]
+fn delimiters_inside_literals_and_comments_do_not_end_a_test_item() {
+    let src = concat!(
+        "#[cfg(test)]\n",
+        "mod tests {\n",
+        "    const S: &str = \"} { ; \\\" }\";\n",
+        "    const C: char = '}';\n",
+        "    const Q: char = '\\'';\n",
+        "    const B: u8 = b'{';\n",
+        "    const U: char = '\\u{7d}';\n",
+        "    const R: &str = r#\"\"} ;\"#;\n",
+        "    const BR: &[u8] = br\"}\";\n",
+        "    // } ;\n",
+        "    /* } /* nested } */ ; */\n",
+        "    fn life<'a>(x: &'a str) -> &'a str { x }\n",
+        "    fn label() { 'outer: loop { break 'outer; } }\n",
+        "    const ML: &str = \"\n",
+        "    } ; still in the string\n",
+        "\";\n",
+        "    /* a block comment\n",
+        "    } ; across lines */\n",
+        "    const RAW: &str = r##\"\n",
+        "    \"# } ; still raw\n",
+        "\"##;\n",
+        "}\n",
+        "fn after() {}\n",
+    );
+    assert_eq!(production_lines(src), 1);
+    // The scan itself, not the column-zero backstop, ends the module.
+    assert_eq!(scan_end(src), Some(src.lines().count() - 2));
+}
+
+#[test]
+fn a_semicolon_inside_brackets_does_not_end_a_test_item() {
+    let src = "#[cfg(test)]\nstatic X: [u8; 2] = [0; 2];\nfn after() {}\n";
+    assert_eq!(production_lines(src), 1);
+    let use_list = "#[cfg(test)]\nuse a::{\n    b,\n    c,\n};\nfn after() {}\n";
+    assert_eq!(production_lines(use_list), 1);
+    let literal = "#[cfg(test)]\nconst C: S = S {\n    a: 1,\n};\nfn after() {}\n";
+    assert_eq!(production_lines(literal), 1);
+    let signature = "#[cfg(test)]\nfn helper(\n    a: u8,\n) -> u8 {\n    a\n}\nfn after() {}\n";
+    assert_eq!(production_lines(signature), 1);
+}
+
+#[test]
+fn doc_comments_between_stacked_attributes_belong_to_the_test_item() {
+    let src =
+        "#[cfg(test)]\n/// Docs.\n#[derive(Debug)]\nstruct Fake {\n    a: u8,\n}\nfn after() {}\n";
+    assert_eq!(production_lines(src), 1);
+}
+
+/// A column-zero `}` inside a multi-line string still ends the item: the
+/// backstop for a literal the scan misreads, which can only over-count.
+#[test]
+fn a_column_zero_closer_ends_a_test_item_early_rather_than_late() {
+    let src = "#[cfg(test)]\nmod tests {\n    const S: &str = \"\n}\n\";\n}\nfn after() {}\n";
+    assert_eq!(production_lines(src), 3);
+}
+
+#[test]
+fn the_scan_tells_raw_strings_from_identifiers() {
+    // `r#type` is a raw identifier and `for` merely ends in `r`.
+    let src = "#[cfg(test)]\nfn f() { let r#type = 1; for _ in 0..r#type {} }\nfn after() {}\n";
+    assert_eq!(production_lines(src), 1);
+    assert_eq!(raw_string_hashes(&['#', '#', '"'], 0), Some(2));
+    assert_eq!(raw_string_hashes(&['#', 't'], 0), None);
+    assert_eq!(raw_string_hashes(&[], 3), None);
+}
+
+#[test]
+fn char_literal_len_covers_every_form() {
+    let chars = |s: &str| s.chars().collect::<Vec<char>>();
+    assert_eq!(char_literal_len(&chars("x' rest"), 0), 2);
+    assert_eq!(char_literal_len(&chars("\\'' rest"), 0), 3);
+    assert_eq!(char_literal_len(&chars("\\u{7d}' rest"), 0), 7);
+    assert_eq!(char_literal_len(&chars("a, 'b"), 0), 0);
+    // An escape with no closing quote (not valid Rust) consumes nothing.
+    assert_eq!(char_literal_len(&chars("\\"), 0), 0);
+}
+
 #[test]
 fn test_paths_are_recognised_by_every_convention() {
     for p in [
@@ -405,6 +552,28 @@ fn run_in_fails_on_an_unreadable_source_file() {
     .unwrap();
     let err = run_in(dir.path(), StructureMode::List).unwrap_err();
     assert!(err.to_string().contains("dangling.rs"), "{err}");
+}
+
+#[test]
+fn ci_is_never_warned_about_the_hook() {
+    let mock = crate::runner::mock::MockRunner::new();
+    assert_eq!(hook_warning(&mock, Path::new("."), true), None);
+    assert!(mock.calls.borrow().is_empty(), "git is not even asked");
+}
+
+#[test]
+fn a_missing_or_unknowable_hook_is_a_warning_outside_ci() {
+    let dir = tree(&[(crate::hooks::HOOK_SOURCE, "#!/bin/sh\n")]);
+    let mock = crate::runner::mock::MockRunner::new()
+        .with_captures(vec![Ok("hooks\n".to_owned()), Ok("hooks\n".to_owned())]);
+    let missing = hook_warning(&mock, dir.path(), false).unwrap();
+    assert!(
+        missing.starts_with("[structure] warning: the pre-commit hook at "),
+        "{missing}"
+    );
+    crate::hooks::install(&mock, dir.path()).unwrap();
+    let unknowable = hook_warning(&mock, dir.path(), false).unwrap();
+    assert!(unknowable.contains("could not check"), "{unknowable}");
 }
 
 /// The rules have to hold on the real tree, or they are decorative.

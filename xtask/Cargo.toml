@@ -22,8 +22,10 @@ chrono = { workspace = true }
 tempfile = { workspace = true }
 # Installs `.cargo-husky/hooks/pre-commit` into `.git/hooks` the first time
 # xtask's tests are built, which any workspace-level `cargo test` or
-# `cargo clippy --all-targets` does. The hook is part of getting the project
-# working, not a manual step.
+# `cargo clippy --all-targets` does. It finds `.git` by walking up from the
+# build output directory, so it installs nothing in a git worktree or with a
+# CARGO_TARGET_DIR outside the repository; `cargo xtask hooks` covers those,
+# and `cargo xtask structure` warns until the hook is in place.
 cargo-husky = { workspace = true }
 
 [lints]

@@ -7,6 +7,7 @@
 //! | `structure [--list]` | The line cap, the lint inheritance and the UI dependency ban ([`structure`]) |
 //! | `version <X.Y.Z>` / `version --check` | Move the workspace version, or check what must agree with it ([`version`]) |
 //! | `debug [--batch] [--deps-debuginfo] [-- <args>]` | Build `polywright` and run it under `rust-lldb` ([`debug`]) |
+//! | `hooks [--check]` | Install, or check, the pre-commit hook where git runs it ([`hooks`]) |
 //!
 //! Every command parses its own arguments (`<Mode>::parse`), and
 //! [`dispatch_with`] takes the handlers as parameters, so routing is testable
@@ -16,6 +17,7 @@
 
 pub mod coverage;
 pub mod debug;
+pub mod hooks;
 pub mod runner;
 pub mod structure;
 pub mod version;
@@ -25,6 +27,7 @@ use anyhow::Result;
 
 use coverage::CoverageMode;
 use debug::DebugMode;
+use hooks::HooksMode;
 use structure::StructureMode;
 use version::VersionMode;
 
@@ -41,8 +44,10 @@ Commands:
   version --check           Check the version, manifests and workflow lists agree
   debug [--batch] [--deps-debuginfo] [-- <polywright args>]
                             Build polywright and run it under rust-lldb; --batch prints
-                            every backtrace on a panic or crash and exits with the
-                            program's status
+                            every backtrace on a panic or crash, keeps stdout for the
+                            program's own output, and exits with the program's status
+  hooks                     Install the pre-commit hook where git runs it (worktrees too)
+  hooks --check             Check the installed pre-commit hook is current
   help                      Show this message
 ";
 
@@ -54,6 +59,7 @@ pub fn dispatch(args: &[String]) -> Result<()> {
         structure::run,
         version::run,
         debug::run,
+        hooks::run,
     )
 }
 
@@ -67,6 +73,7 @@ pub fn dispatch_with(
     run_structure: impl FnOnce(StructureMode) -> Result<()>,
     run_version: impl FnOnce(VersionMode) -> Result<()>,
     run_debug: impl FnOnce(DebugMode) -> Result<()>,
+    run_hooks: impl FnOnce(HooksMode) -> Result<()>,
 ) -> Result<()> {
     let Some((command, rest)) = args.split_first() else {
         print!("{HELP}");
@@ -77,6 +84,7 @@ pub fn dispatch_with(
         "structure" => run_structure(StructureMode::parse(rest)?),
         "version" => run_version(VersionMode::parse(rest)?),
         "debug" => run_debug(DebugMode::parse(rest)?),
+        "hooks" => run_hooks(HooksMode::parse(rest)?),
         "help" | "--help" | "-h" => {
             print!("{HELP}");
             Ok(())
@@ -103,6 +111,9 @@ mod tests {
     fn debug_ok(_: DebugMode) -> Result<()> {
         Ok(())
     }
+    fn hooks_ok(_: HooksMode) -> Result<()> {
+        Ok(())
+    }
 
     fn args(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_owned()).collect()
@@ -114,6 +125,7 @@ mod tests {
         assert!(struct_ok(StructureMode::Check).is_ok());
         assert!(ver_ok(VersionMode::Check).is_ok());
         assert!(debug_ok(DebugMode::default()).is_ok());
+        assert!(hooks_ok(HooksMode::Install).is_ok());
     }
 
     #[test]
@@ -122,7 +134,7 @@ mod tests {
             assert!(dispatch(&args(spelling)).is_ok(), "{spelling:?}");
         }
         assert!(HELP.contains("cargo xtask"));
-        for command in ["coverage", "structure", "version", "debug"] {
+        for command in ["coverage", "structure", "version", "debug", "hooks"] {
             assert!(HELP.contains(command), "{command}");
         }
     }
@@ -146,6 +158,7 @@ mod tests {
             struct_ok,
             ver_ok,
             debug_ok,
+            hooks_ok,
         )
         .unwrap();
         assert_eq!(
@@ -166,6 +179,7 @@ mod tests {
             },
             ver_ok,
             debug_ok,
+            hooks_ok,
         )
         .unwrap();
         assert_eq!(got, Some(StructureMode::List));
@@ -183,6 +197,7 @@ mod tests {
                 Ok(())
             },
             debug_ok,
+            hooks_ok,
         )
         .unwrap();
         assert_eq!(got, Some(VersionMode::Set("1.2.3".to_owned())));
@@ -200,6 +215,7 @@ mod tests {
                 got = Some(mode);
                 Ok(())
             },
+            hooks_ok,
         )
         .unwrap();
         assert_eq!(
@@ -213,14 +229,33 @@ mod tests {
     }
 
     #[test]
+    fn hooks_gets_its_parsed_mode() {
+        let mut got = None;
+        dispatch_with(
+            &args(&["hooks", "--check"]),
+            cov_ok,
+            struct_ok,
+            ver_ok,
+            debug_ok,
+            |mode| {
+                got = Some(mode);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(got, Some(HooksMode::Check));
+    }
+
+    #[test]
     fn a_bad_argument_fails_before_any_handler_runs() {
         for bad in [
             &["coverage", "--bogus"][..],
             &["structure", "--bogus"],
             &["version", "not-a-version"],
             &["debug", "--bogus"],
+            &["hooks", "--bogus"],
         ] {
-            let result = dispatch_with(&args(bad), cov_ok, struct_ok, ver_ok, debug_ok);
+            let result = dispatch_with(&args(bad), cov_ok, struct_ok, ver_ok, debug_ok, hooks_ok);
             assert!(result.is_err(), "{bad:?}");
         }
     }
@@ -233,6 +268,7 @@ mod tests {
             struct_ok,
             |_| anyhow::bail!("simulated version failure"),
             debug_ok,
+            hooks_ok,
         )
         .unwrap_err();
         assert_eq!(err.to_string(), "simulated version failure");

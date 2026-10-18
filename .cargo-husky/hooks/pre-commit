@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# PolyWright's pre-commit hook. cargo-husky installs it into .git/hooks/ the
-# first time xtask's tests are built. CI runs every one of these checks too;
+# PolyWright's pre-commit hook. `cargo xtask hooks` installs it where git runs
+# hooks from (`git rev-parse --git-path hooks`), which works in a worktree and
+# with any CARGO_TARGET_DIR; `cargo xtask structure` warns while the installed
+# copy is missing or stale. cargo-husky also installs it the first time xtask's
+# tests are built in a plain clone. CI runs every one of these checks too;
 # catching a failure here saves a round trip.
 set -euo pipefail
 
