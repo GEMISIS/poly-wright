@@ -131,6 +131,7 @@ pub(crate) fn new_message(role: Role, content: MessageContent) -> Message {
         id: MessageId::generate(),
         role,
         author: None,
+        panel: None,
         at: Utc::now(),
         content,
     }
@@ -168,7 +169,16 @@ impl Service {
         role: Role,
         content: MessageContent,
     ) {
-        let message = new_message(role, content);
+        self.post_message(id, conversation, new_message(role, content));
+    }
+
+    /// Add a ready-made `message` to a conversation and show it.
+    pub(crate) fn post_message(
+        &self,
+        id: &ConversationId,
+        conversation: &mut Conversation,
+        message: Message,
+    ) {
         self.record(
             id,
             conversation,

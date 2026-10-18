@@ -13,6 +13,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use crate::activity::{ActivityIds, ActivityKind, ActivityOutcome};
 use crate::conversation::{Answer, Message};
 use crate::decision::{AutonomyLevel, DecisionRecord, Door};
+use crate::manifest::ProjectManifest;
 use crate::secret::Secret;
 use crate::settings::CredentialSource;
 use crate::setup::SetupReport;
@@ -76,6 +77,9 @@ pub enum Command {
         conversation: ConversationId,
         /// What they wrote.
         text: String,
+        /// The id of the panel they asked from, if they asked from one; the
+        /// Project Agent is told which panel it is.
+        panel: Option<String>,
     },
     /// The user answered a question.
     AnswerQuestion {
@@ -126,6 +130,28 @@ pub enum Command {
     AcceptView(String),
     /// Remove a view.
     RemoveView(String),
+    /// Give a view a new title.
+    RenameView {
+        /// The view.
+        view: String,
+        /// The new title: not blank, and at most 60 characters.
+        title: String,
+    },
+    /// Move a view to a place in the list. An index past the end moves it to
+    /// the end.
+    MoveView {
+        /// The view.
+        view: String,
+        /// Its new place, counting from 0.
+        index: usize,
+    },
+    /// Read the project's own configuration; answers with
+    /// [`Event::ProjectConfig`].
+    LoadProjectConfig,
+    /// Save the project's own configuration to `.polywright/project.toml`;
+    /// answers with [`Event::ProjectConfig`], or refuses with
+    /// [`Subject::Settings`].
+    SaveProjectConfig(ProjectManifest),
     /// A control in a generated view fired an action.
     ViewAction {
         /// The view.
@@ -160,7 +186,7 @@ pub enum Subject {
     Question(QuestionId),
     /// A change to a recorded decision.
     Decision(DecisionId),
-    /// A view command: accept, remove, action.
+    /// A view command: accept, remove, rename, move, action.
     View(String),
     /// Cancelling an activity.
     Activity(ActivityId),
@@ -193,6 +219,9 @@ pub enum Event {
     Setup(SetupReport),
     /// `.polywright/` now exists.
     ProjectStateReady,
+    /// The project's own configuration, or `None` when the project has no
+    /// `.polywright/` yet.
+    ProjectConfig(Option<ProjectManifest>),
     /// A conversation is open, with its history so far.
     ConversationOpened {
         /// The conversation.

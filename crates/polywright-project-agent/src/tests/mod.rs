@@ -8,6 +8,7 @@ mod creator;
 mod decisions;
 mod errors;
 mod flow;
+mod panels;
 mod restart;
 mod setup;
 pub(crate) mod support;

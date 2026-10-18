@@ -29,6 +29,11 @@ pub struct Message {
     /// exists so several people can share a project later.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<String>,
+    /// The id of the panel a user message was written from, so the Project
+    /// Agent knows what the person was looking at. `None` for everything
+    /// else, and for transcripts saved before panels could be asked about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel: Option<String>,
     /// When it was written.
     pub at: DateTime<Utc>,
     /// What it says.
@@ -197,6 +202,7 @@ mod tests {
                 id: MessageId(format!("msg_{index}")),
                 role: [Role::User, Role::Agent, Role::System][index % 3],
                 author: (index == 0).then(|| "ada".to_string()),
+                panel: (index % 2 == 1).then(|| "open-todos".to_string()),
                 at,
                 content,
             };
@@ -263,6 +269,7 @@ mod tests {
             id: MessageId("msg_1".to_string()),
             role: Role::User,
             author: None,
+            panel: None,
             at: DateTime::from_timestamp(0, 0).unwrap(),
             content: MessageContent::Text {
                 text: "hi".to_string(),
@@ -270,5 +277,33 @@ mod tests {
         };
         let json = serde_json::to_value(&message).unwrap();
         assert_eq!(json.get("author"), None);
+    }
+
+    #[test]
+    fn a_panel_scoped_message_keeps_its_panel() {
+        let message = Message {
+            id: MessageId("msg_1".to_string()),
+            role: Role::User,
+            author: None,
+            panel: Some("roadmap".to_string()),
+            at: DateTime::from_timestamp(0, 0).unwrap(),
+            content: MessageContent::Text {
+                text: "hi".to_string(),
+            },
+        };
+        let json = serde_json::to_value(&message).unwrap();
+        assert_eq!(json["panel"], "roadmap");
+        let back: Message = serde_json::from_value(json).unwrap();
+        assert_eq!(back, message);
+    }
+
+    #[test]
+    fn a_message_saved_before_panels_still_loads() {
+        let old = r#"{"id":"msg_1","role":"user","at":"1970-01-01T00:00:00Z",
+            "content":{"type":"text","text":"hi"}}"#;
+        let message: Message = serde_json::from_str(old).unwrap();
+        assert_eq!(message.panel, None);
+        let json = serde_json::to_value(&message).unwrap();
+        assert_eq!(json.get("panel"), None);
     }
 }

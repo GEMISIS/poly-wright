@@ -12,6 +12,7 @@ pub(crate) mod tasks;
 pub(crate) mod workspace;
 
 use polywright_audio::Cue;
+use polywright_core::manifest::ProjectManifest;
 use polywright_core::{Command, Event, ProjectSummary, Subject};
 
 use crate::activity::Activities;
@@ -52,6 +53,9 @@ pub(crate) struct Model {
     pub(crate) workspace: Workspace,
     /// Notices outside any conversation.
     pub(crate) notices: Notices,
+    /// The project's own configuration; `None` until it is read, or when the
+    /// project has no `.polywright/` yet.
+    pub(crate) project_config: Option<ProjectManifest>,
     /// Whether a command could not be sent because the worker has stopped.
     pub(crate) worker_stopped: bool,
     /// Commands an event calls for, such as a fresh summary once
@@ -74,6 +78,7 @@ impl Default for Model {
             ledger: Ledger::default(),
             workspace: Workspace::default(),
             notices: Notices::default(),
+            project_config: None,
             worker_stopped: false,
             follow_ups: Vec::new(),
         }
@@ -150,6 +155,7 @@ impl Model {
             Event::Decisions(records) => self.ledger.loaded(records),
             Event::DecisionRecorded(record) => self.ledger.recorded(record),
             Event::Workspace(manifest) => self.workspace.loaded(manifest),
+            Event::ProjectConfig(config) => self.project_config = config,
             Event::Notice { level, text } => {
                 self.notices.push(level, text, feedback);
                 self.tasks.notice();
@@ -197,6 +203,7 @@ impl Model {
             | Command::SetModel { .. }
             | Command::StoreApiKey { .. }
             | Command::InitProjectState
+            | Command::SaveProjectConfig(_)
             | Command::InitGit => self.setup.clear_refusal(),
             Command::SendMessage { .. }
             | Command::StopTurn(_)
@@ -217,12 +224,15 @@ impl Model {
             }
             Command::AcceptView(view)
             | Command::RemoveView(view)
+            | Command::RenameView { view, .. }
+            | Command::MoveView { view, .. }
             | Command::ViewAction { view, .. } => {
                 self.workspace.refusals.remove(view);
             }
             Command::LoadSummary
             | Command::Cancel(_)
             | Command::LoadSetup
+            | Command::LoadProjectConfig
             | Command::OpenConversation
             | Command::LoadTasks
             | Command::LoadDecisions
@@ -243,7 +253,8 @@ impl Model {
             Command::SetCredentialSource(_)
             | Command::SetAutonomy(_)
             | Command::SetProjectAutonomy(_)
-            | Command::SetModel { .. } => {
+            | Command::SetModel { .. }
+            | Command::SaveProjectConfig(_) => {
                 self.setup.saving = true;
             }
             Command::StoreApiKey { .. } => self.setup.saving_key = true,
@@ -280,7 +291,11 @@ impl Model {
             }
             Command::LoadDecisions => self.ledger.loading = true,
             Command::LoadWorkspace => self.workspace.loading = true,
-            Command::AcceptView(view) | Command::RemoveView(view) => {
+            Command::LoadProjectConfig => {}
+            Command::AcceptView(view)
+            | Command::RemoveView(view)
+            | Command::RenameView { view, .. }
+            | Command::MoveView { view, .. } => {
                 self.workspace.pending.insert(view.clone());
             }
             Command::ViewAction { view, action, .. } => {

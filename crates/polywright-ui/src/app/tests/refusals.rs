@@ -255,6 +255,7 @@ fn a_refused_message_goes_back_to_the_composer() {
         [Command::SendMessage {
             conversation: conv(),
             text: "Add a footer\n\nAnd a header".to_string(),
+            panel: None,
         }]
     );
     assert!(!rig.has_label("That conversation is not open."));

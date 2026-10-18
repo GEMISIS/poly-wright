@@ -956,6 +956,16 @@ impl Harness {
         self.send(Command::SendMessage {
             conversation: conversation.clone(),
             text: text.to_string(),
+            panel: None,
+        });
+    }
+
+    /// Say `text` from the panel `panel`.
+    pub(crate) fn say_from(&self, conversation: &ConversationId, text: &str, panel: &str) {
+        self.send(Command::SendMessage {
+            conversation: conversation.clone(),
+            text: text.to_string(),
+            panel: Some(panel.to_string()),
         });
     }
 

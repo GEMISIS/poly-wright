@@ -218,6 +218,7 @@ pub(crate) fn message(role: Role, content: MessageContent) -> Message {
         id: MessageId("msg_1".to_string()),
         role,
         author: None,
+        panel: None,
         // chrono is not a dependency here; serde knows the field's type.
         at: serde_json::from_value(serde_json::json!("2026-10-18T09:00:00Z")).unwrap(),
         content,

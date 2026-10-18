@@ -59,6 +59,7 @@ fn message(text: &str) -> TranscriptRecord {
             id: MessageId(format!("msg_{}", text.len())),
             role: Role::User,
             author: None,
+            panel: None,
             at: at(1),
             content: MessageContent::Text {
                 text: text.to_string(),

@@ -11,6 +11,7 @@ use polywright_core::decision::{DecisionRecord, DecisionStatus};
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::store::TranscriptRecord;
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskStatus};
+use polywright_core::workspace::WorkspaceManifest;
 
 use crate::policy::{self, EffectivePreferences};
 use crate::service::Service;
@@ -30,6 +31,12 @@ pub(crate) const FULL_ROUNDS: usize = 6;
 pub(crate) const OLD_RESULT_BYTES: usize = 4 * 1024;
 /// What marks a tool result cut short in a request.
 pub(crate) const TRIMMED: &str = "(trimmed)";
+/// The most bytes of a panel's data the `panel` block carries.
+pub(crate) const PANEL_DATA_BYTES: usize = 2 * 1024;
+/// The most bytes of a panel's description the `panel` block carries.
+pub(crate) const PANEL_DESCRIPTION_BYTES: usize = 400;
+/// What marks a panel's data or description cut short in the `panel` block.
+pub(crate) const CUT: &str = "...(cut)";
 
 /// The request for one model call of `agent`, over a conversation's records.
 pub(crate) fn request(
@@ -45,20 +52,27 @@ pub(crate) fn request(
         &settings,
     );
     let ledger = service.ledger();
+    let mut context = vec![
+        block(
+            "project",
+            project_block(manifest.as_ref(), &service.project.name),
+        ),
+        block("files", tools::tree(&service.project.root, &LIMITS)),
+        block(
+            "tasks",
+            tasks_block(&service.store.load_tasks().unwrap_or_default()),
+        ),
+        block("decisions", decisions_block(&ledger)),
+    ];
+    // Last, because it changes with the user's latest message and the blocks
+    // before it stay the same for the provider's cache.
+    if let Some(panel) = asked_from(records) {
+        let workspace = service.store.load_workspace().unwrap_or_default();
+        context.push(block("panel", panel_block(&panel, &workspace)));
+    }
     TurnRequest {
         instructions: instructions(agent, &service.catalog.specialists, &preferences),
-        context: vec![
-            block(
-                "project",
-                project_block(manifest.as_ref(), &service.project.name),
-            ),
-            block("files", tools::tree(&service.project.root, &LIMITS)),
-            block(
-                "tasks",
-                tasks_block(&service.store.load_tasks().unwrap_or_default()),
-            ),
-            block("decisions", decisions_block(&ledger)),
-        ],
+        context,
         history: trimmed(history(records)),
         tools: agent.tools.clone(),
         model: settings.model,
@@ -177,6 +191,52 @@ pub(crate) fn decisions_block(ledger: &[DecisionRecord]) -> String {
         .map(|record| format!("- {}: {}", record.summary, record.choice))
         .collect();
     lines.join("\n")
+}
+
+/// The panel the user's latest message was written from, if it was written
+/// from one. Answers to questions are not messages the user wrote from a panel,
+/// so they are passed over.
+pub(crate) fn asked_from(records: &[TranscriptRecord]) -> Option<String> {
+    messages(records)
+        .into_iter()
+        .rev()
+        .find(|message| {
+            message.role == Role::User && matches!(message.content, MessageContent::Text { .. })
+        })
+        .and_then(|message| message.panel)
+}
+
+/// The `panel` block: which panel the user is asking from, with its title,
+/// description and current data, each cut to a small size. A panel that is no
+/// longer in the workspace is named by its id alone.
+pub(crate) fn panel_block(id: &str, workspace: &WorkspaceManifest) -> String {
+    let Some(view) = workspace.views.iter().find(|view| view.id == id) else {
+        return format!(
+            "The user is asking from the panel \"{id}\", which is not in the workspace \
+             (it may have been removed)."
+        );
+    };
+    let description = clipped(&view.description, PANEL_DESCRIPTION_BYTES);
+    let data = view
+        .a2ui
+        .get("data")
+        .map_or_else(|| "none".to_string(), ToString::to_string);
+    format!(
+        "The user is asking from the panel \"{id}\".\nTitle: {}\nDescription: {description}\n\
+         Data: {}",
+        view.title,
+        clipped(&data, PANEL_DATA_BYTES)
+    )
+}
+
+/// `text` cut to at most `limit` bytes at a character boundary, marked
+/// [`CUT`] when anything was left out.
+fn clipped(text: &str, limit: usize) -> String {
+    if text.len() <= limit {
+        return text.to_string();
+    }
+    let end = text.floor_char_boundary(limit);
+    format!("{}{CUT}", text.get(..end).unwrap_or_default())
 }
 
 /// The model history: every item of every `ModelItems` record, in order.

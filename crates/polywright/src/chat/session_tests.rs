@@ -110,6 +110,7 @@ fn a_conversation_streams_replies_and_answers_commands() {
             Command::SendMessage {
                 conversation: conversation(),
                 text: "hello".to_string(),
+                panel: None,
             },
             Command::LoadTasks,
         ]
@@ -348,6 +349,7 @@ fn stop_typed_during_a_turn_stops_it_at_once() {
             Command::SendMessage {
                 conversation: conversation(),
                 text: "hello".to_string(),
+                panel: None,
             },
             Command::StopTurn(conversation()),
         ]
