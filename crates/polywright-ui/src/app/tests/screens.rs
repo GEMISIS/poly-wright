@@ -201,12 +201,8 @@ fn change_something_sends_what_to_change_back_to_the_interview() {
 
     rig.click("Change something");
     rig.harness.run();
-    rig.type_into(
-        AccessRole::MultilineTextInput,
-        "What should change?",
-        "Use SQLite",
-    );
-    rig.click("Send to the Project Creator");
+    rig.type_into(AccessRole::MultilineTextInput, "Message", "Use SQLite");
+    rig.click("Send");
     rig.harness.run();
     assert_eq!(
         rig.commands(),
@@ -228,11 +224,7 @@ fn enter_sends_the_change_too() {
     rig.click("Change something");
     rig.harness.run();
     rig.commands();
-    rig.type_into(
-        AccessRole::MultilineTextInput,
-        "What should change?",
-        "Smaller",
-    );
+    rig.type_into(AccessRole::MultilineTextInput, "Message", "Smaller");
     rig.harness.key_press(egui::Key::Enter);
     rig.harness.run();
     assert_eq!(

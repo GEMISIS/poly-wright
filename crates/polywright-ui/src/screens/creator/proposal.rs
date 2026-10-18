@@ -27,8 +27,9 @@ use super::frame;
 use crate::icons::{self, Icon};
 use crate::model::conversation::Conversation;
 use crate::theme::{Text, Tone, colors, space};
+use crate::views::conversation::composer::{Composer, ComposerAction, composer_card};
 use crate::widgets::indicator::initials;
-use crate::widgets::{Button, CardOpts, Size, TextArea, card, divider, monogram, tag};
+use crate::widgets::{Button, CardOpts, Size, card, divider, monogram, tag};
 
 /// What the proposal does when accepted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,6 +151,11 @@ pub(crate) struct Review<'a> {
     pub(crate) skipping: bool,
 }
 
+/// Where the card remembers to bring the change field into view.
+fn scroll_id() -> egui::Id {
+    egui::Id::unique("polywright-proposal-change")
+}
+
 /// What the user chose on the card, beyond answering it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Choice {
@@ -251,29 +257,31 @@ fn actions(
     let accepting = conversation.answer_to(&question.id).is_some();
     let mut answer = None;
     let mut choice = None;
+    let mut cancel = false;
     if let Some(text) = change.as_mut() {
-        ui.label(Text::BodyStrong.color("What should change?", colors(ui).text));
-        ui.add_space(space::S8);
-        let empty = text.is_empty();
-        let field = TextArea::new(text, "What should change?")
-            .placeholder("Use SQLite instead, and call it Northstar Planner…")
-            .rows(2, 6)
-            .submit_on_enter()
-            .focus(empty)
-            .show(ui);
-        let ready = !text.trim().is_empty();
-        ui.add_space(space::S12);
-        let mut cancel = false;
         ui.horizontal(|ui| {
-            let send = Button::primary("Send to the Project Creator")
-                .enabled(ready)
-                .show(ui)
-                .clicked();
-            if (send || field.submitted) && ready {
-                answer = Some(Answer::Text(text.trim().to_string()));
-            }
-            cancel = Button::ghost("Cancel").show(ui).clicked();
+            ui.label(Text::BodyStrong.color("What should change?", colors(ui).text));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if Button::ghost("Cancel").size(Size::Small).show(ui).clicked() {
+                    cancel = true;
+                }
+            });
         });
+        ui.add_space(space::S8);
+        let composer = Composer {
+            placeholder: "Use SQLite instead, and call it Northstar Planner…",
+            focus: text.is_empty(),
+            text,
+            running: false,
+            stopping: false,
+        };
+        if let Some(ComposerAction::Send(text)) = composer_card(ui, composer) {
+            answer = Some(Answer::Text(text));
+        }
+        // Bring the field into view the frame after it opens.
+        if ui.data_mut(|data| data.remove_temp::<bool>(scroll_id())) == Some(true) {
+            ui.scroll_to_cursor(Some(Align::Center));
+        }
         if cancel || answer.is_some() {
             *change = None;
         }
@@ -296,6 +304,7 @@ fn actions(
                 .show(ui);
             if other.clicked() {
                 *change = Some(String::new());
+                ui.data_mut(|data| data.insert_temp(scroll_id(), true));
             }
             if skip {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

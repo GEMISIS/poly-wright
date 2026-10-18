@@ -269,23 +269,23 @@ pub(crate) fn show(ui: &mut Ui, flow: &mut CreatorFlow, ctx: &mut Ctx<'_>) -> Op
         let next = match &stage {
             Stage::Generating => generation::show(ui, flow.kind, ctx),
             Stage::Blocked => {
-                intro(ui, flow, ctx, true);
+                intro(ui, flow, ctx, Intro::Full);
                 connect(ui, ctx);
                 None
             }
             Stage::Starting => {
-                intro(ui, flow, ctx, true);
+                intro(ui, flow, ctx, Intro::Full);
                 starting(ui, flow, ctx);
                 None
             }
             Stage::Talking => {
-                intro(ui, flow, ctx, true);
+                intro(ui, flow, ctx, Intro::Compact);
                 let mut out = Out { outbox: ctx.outbox };
                 conversation::show(ui, ctx.model, ctx.ui_state, &mut out, ctx.wall);
                 None
             }
             Stage::Reviewing(open) => {
-                intro(ui, flow, ctx, false);
+                intro(ui, flow, ctx, Intro::Review);
                 let (id, question, proposal) = &**open;
                 review(ui, id, question, proposal, flow, ctx);
                 None
@@ -317,9 +317,22 @@ fn back(bar: &frame::BarOut, flow: &mut CreatorFlow, ctx: &mut Ctx<'_>) {
     }
 }
 
-/// The flow's heading, and for an existing folder, the way to skip the
-/// interview when `skip` asks for it.
-fn intro(ui: &mut Ui, flow: &CreatorFlow, ctx: &mut Ctx<'_>, skip: bool) {
+/// How much of the flow's heading a stage shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Intro {
+    /// The tag, the title, the line under it and, for an existing folder,
+    /// the way to skip the interview.
+    Full,
+    /// Only the tag and the title, and the way to skip: the conversation
+    /// needs the room.
+    Compact,
+    /// The full heading without the way to skip, which the proposal card
+    /// offers itself.
+    Review,
+}
+
+/// The flow's heading, as much of it as `intro` asks for.
+fn intro(ui: &mut Ui, flow: &CreatorFlow, ctx: &mut Ctx<'_>, intro: Intro) {
     let setup_title = format!("Set up {} for PolyWright", ctx.project.name);
     let heading = match flow.kind {
         FlowKind::NewProject => Heading {
@@ -335,8 +348,18 @@ fn intro(ui: &mut Ui, flow: &CreatorFlow, ctx: &mut Ctx<'_>, skip: bool) {
             subtitle: SETUP_NOTE,
         },
     };
-    frame::heading(ui, &heading);
-    if skip && flow.kind == FlowKind::ExistingFolder {
+    let subtitle = match intro {
+        Intro::Compact => "",
+        Intro::Full | Intro::Review => heading.subtitle,
+    };
+    frame::heading(
+        ui,
+        &Heading {
+            subtitle,
+            ..heading
+        },
+    );
+    if intro != Intro::Review && flow.kind == FlowKind::ExistingFolder {
         skip_row(ui, ctx);
     }
 }
@@ -452,10 +475,8 @@ fn review(
             _ => None,
         });
     if let Some(text) = said {
-        let p = colors(ui);
-        ui.label(Text::Caption.color("Project Creator", p.accent_text));
-        ui.add_space(space::S2);
-        messages::markdown(ui, text);
+        let who = messages::agent_name(model.conversation.kind);
+        messages::agent_message(ui, who, &mut |ui| messages::markdown(ui, text));
         ui.add_space(space::S16);
     }
     let choice = proposal::show(

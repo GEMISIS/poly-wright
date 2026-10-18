@@ -154,7 +154,7 @@ pub(crate) struct Heading<'a> {
     pub(crate) tone: Tone,
     /// The title.
     pub(crate) title: &'a str,
-    /// The line under it.
+    /// The line under it; none when empty, for a step that needs the room.
     pub(crate) subtitle: &'a str,
 }
 
@@ -164,6 +164,10 @@ pub(crate) fn heading(ui: &mut Ui, heading: &Heading<'_>) {
     tag(ui, heading.tag, heading.tone);
     ui.add_space(space::S12);
     ui.add(egui::Label::new(Text::Title.color(heading.title, p.text)).wrap());
+    if heading.subtitle.is_empty() {
+        ui.add_space(space::S16);
+        return;
+    }
     ui.add_space(space::S8);
     ui.add(egui::Label::new(Text::Body.color(heading.subtitle, p.text_secondary)).wrap());
     ui.add_space(space::S24);

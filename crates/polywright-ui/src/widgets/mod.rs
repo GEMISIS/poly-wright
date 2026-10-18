@@ -15,7 +15,7 @@
 //!
 //! | Module | Components |
 //! |---|---|
-//! | [`button`] | [`Button`], [`icon_button`], [`IconButton`], [`link`], [`menu_item`] |
+//! | [`button`] | [`Button`], [`icon_button`], [`IconButton`], [`link`], [`text_link`], [`menu_item`] |
 //! | [`field`] | [`text_field`], [`secret_field`], [`search_field`], [`text_area`], [`TextArea`] |
 //! | [`choice`] | [`toggle`], [`switch`], [`checkbox`], [`segmented`], [`chip`], [`slider`] |
 //! | [`indicator`] | [`tag`], [`status_dot`], [`status_pill`], [`spinner`], [`skeleton`], [`monogram`], [`progress_row`], [`step_list`] |
@@ -35,7 +35,7 @@ use eframe::egui::{Color32, CornerRadius, CursorIcon, Rect, Response, Stroke, St
 
 use crate::theme::{colors, control, motion};
 
-pub use button::{Button, IconButton, Variant, icon_button, link, menu_item};
+pub use button::{Button, IconButton, Variant, icon_button, link, menu_item, text_link};
 pub use choice::{checkbox, chip, segmented, slider, switch, toggle};
 pub use field::{TextArea, TextAreaOutput, search_field, secret_field, text_area, text_field};
 pub use indicator::{

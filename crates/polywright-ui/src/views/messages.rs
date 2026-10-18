@@ -1,103 +1,273 @@
-//! Drawing one message: Markdown bubbles, question cards, assumption chips
-//! and notices. Task cards live in [`super::task_card`].
+//! The conversation's building blocks: the user's messages, the agent's
+//! Markdown, the thinking line, question cards, assumptions and notices.
+//!
+//! The drawer's Chat and the Project Creator's interview both draw with
+//! these, so each one takes only what it shows:
+//!
+//! ```ignore
+//! user_message(ui, "Add a footer", UserMeta { panel: Some("Roadmap"), state: None });
+//! agent_message(ui, "Project Agent", &mut |ui| markdown(ui, reply));
+//! thinking(ui, "Reading the store…");
+//! question(ui, &question, QuestionCard { conversation, id, ui_state }, &mut out);
+//! assumption(ui, &decision, "Quarters are named Q1–Q4.", chip, ui_state, &mut out);
+//! notice(ui, "Stopped after 24 steps.", ui_state);
+//! ```
+//!
+//! Task cards live in [`super::task_card`], and the composer in
+//! [`super::conversation`].
 
 use eframe::egui::{
-    self, Align, FontSelection, Layout, Margin, RichText, Stroke, TextStyle, Ui, text::LayoutJob,
+    self, Align, Color32, CornerRadius, Layout, Margin, OpenUrl, Rect, RichText, Role, Sense,
+    Stroke, Ui, Vec2, WidgetInfo, WidgetText, text::LayoutJob, vec2,
 };
-use polywright_core::conversation::{Answer, Question};
+use polywright_core::conversation::{Answer, ConversationKind, Question};
 use polywright_core::decision::{Door, Impact};
 use polywright_core::{Command, ConversationId, DecisionId};
 
 use super::common::{self, door_badge};
 use super::{Out, UiState};
+use crate::icons::{self, Icon};
 use crate::markdown::{self, Block, Span};
 use crate::model::conversation::Conversation;
 use crate::model::ledger::Ledger;
 use crate::screens::settings::SettingsSection;
-use crate::theme::{Text, Tone, colors, radius, space};
-use crate::widgets::{Button, Size, chip, tag, text_field};
+use crate::theme::{Text, Tone, Weight, colors, font, radius, space};
+use crate::widgets::{Button, Size, chip, link, spinner, tag, text_field, text_link};
 
 /// How much of the width a user's message may take.
 const BUBBLE_SHARE: f32 = 0.86;
 
-/// Who a message is from, which decides its side and look.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Side {
-    /// The user: a card on the right, in the information tint.
-    User,
-    /// The Project Agent: plain text on the left, read like a document.
-    Agent,
+/// What the user's messages are labelled.
+pub(crate) const YOU: &str = "You";
+
+/// The label over the agent's messages in a conversation of `kind`.
+pub(crate) fn agent_name(kind: ConversationKind) -> &'static str {
+    if kind.is_creator() {
+        "Project Creator"
+    } else {
+        "Project Agent"
+    }
 }
 
-/// Draw `add` as a message from `side`: the user's as a tinted card on the
-/// right, labelled "You"; the Project Agent's under its name, unboxed.
-pub(crate) fn bubble(ui: &mut Ui, side: Side, add: &mut dyn FnMut(&mut Ui)) {
+/// What a user's message shows besides its text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct UserMeta<'a> {
+    /// The title of the panel it was asked from, if it was.
+    pub(crate) panel: Option<&'a str>,
+    /// Where it is when it has not arrived yet, such as `Queued`.
+    pub(crate) state: Option<&'a str>,
+}
+
+/// A message from the user: a card in the information tint on the right,
+/// labelled "You", with the panel it was asked from and, while it is on its
+/// way, where it is.
+pub(crate) fn user_message(ui: &mut Ui, text: &str, meta: UserMeta<'_>) {
     let p = colors(ui);
-    match side {
-        Side::User => {
-            let max_width = ui.available_width() * BUBBLE_SHARE;
-            ui.with_layout(Layout::top_down(Align::Max), |ui| {
-                ui.label(Text::Caption.color("You", p.text_tertiary));
-                egui::Frame::NONE
-                    .fill(p.info_subtle)
-                    .stroke(Stroke::new(1.0, p.info_border))
-                    .corner_radius(radius::CARD)
-                    .inner_margin(Margin::symmetric(space::S12 as i8, space::S8 as i8))
-                    .show(ui, |ui| {
-                        ui.set_max_width(max_width);
-                        ui.with_layout(Layout::top_down(Align::Min), |ui| add(ui));
-                    });
+    let max_width = ui.available_width() * BUBBLE_SHARE;
+    ui.with_layout(Layout::top_down(Align::Max), |ui| {
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(caption_strong(YOU, p.text_tertiary));
+                if let Some(panel) = meta.panel {
+                    ui.add_space(space::S4);
+                    tag(ui, &format!("from {panel}"), Tone::Info);
+                }
             });
-        }
-        Side::Agent => {
-            ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                ui.label(Text::Caption.color("Project Agent", p.accent_text));
-                ui.add_space(space::S2);
-                add(ui);
+        });
+        ui.add_space(space::S4);
+        egui::Frame::NONE
+            .fill(p.info_subtle)
+            .stroke(Stroke::new(1.0, p.info_border))
+            .corner_radius(radius::CARD)
+            .inner_margin(Margin::symmetric(space::S12 as i8, 10))
+            .show(ui, |ui| {
+                ui.set_max_width(max_width);
+                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    markdown(ui, text);
+                    if let Some(state) = meta.state {
+                        ui.add_space(space::S4);
+                        ui.label(Text::Caption.color(state, p.text_tertiary));
+                    }
+                });
             });
-        }
-    }
+    });
 }
 
-/// Draw `text` as Markdown.
+/// A message from the agent, `who`: its name over `add`'s contents, unboxed,
+/// read like a document.
+pub(crate) fn agent_message(ui: &mut Ui, who: &str, add: &mut dyn FnMut(&mut Ui)) {
+    ui.with_layout(Layout::top_down(Align::Min), |ui| {
+        agent_label(ui, who);
+        ui.add_space(space::S4);
+        add(ui);
+    });
+}
+
+/// The agent's name, after a small sparkle.
+pub(crate) fn agent_label(ui: &mut Ui, who: &str) {
+    let p = colors(ui);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = space::S4 + 2.0;
+        icons::show(ui, Icon::Sparkle, 12.0, p.accent);
+        ui.label(caption_strong(who, p.text_secondary));
+    });
+}
+
+/// Caption text at medium weight, as message labels use.
+fn caption_strong(text: &str, color: Color32) -> RichText {
+    Text::Caption
+        .rich(text)
+        .font(font(Text::Caption.size(), Weight::Medium))
+        .color(color)
+}
+
+/// Draw `text` as Markdown: paragraphs, headings, lists, code and links.
 pub(crate) fn markdown(ui: &mut Ui, text: &str) {
-    for block in markdown::parse(text) {
-        match block {
-            Block::Paragraph(spans) => spans_label(ui, "", &spans, None),
-            Block::Heading(spans) => spans_label(ui, "", &spans, Some(TextStyle::Heading)),
-            Block::Bullet(spans) => spans_label(ui, "- ", &spans, None),
-            Block::Numbered(number, spans) => {
-                spans_label(ui, &format!("{number} "), &spans, None);
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let mut previous: Option<Block> = None;
+        for block in markdown::parse(text) {
+            if let Some(before) = &previous {
+                ui.add_space(gap(before, &block));
             }
-            Block::Code(code) => code_block(ui, &code),
+            match &block {
+                Block::Paragraph(spans) => runs(ui, spans, Text::Body),
+                Block::Heading(level, spans) => runs(ui, spans, heading_style(*level)),
+                Block::Bullet(spans) => item(ui, None, spans),
+                Block::Numbered(number, spans) => item(ui, Some(number), spans),
+                Block::Code(code) => code_block(ui, code),
+            }
+            previous = Some(block);
         }
+    });
+}
+
+/// The space between two blocks: list items sit close, a heading opens a
+/// section.
+fn gap(before: &Block, block: &Block) -> f32 {
+    let listed = |block: &Block| matches!(block, Block::Bullet(_) | Block::Numbered(..));
+    if listed(before) && listed(block) {
+        space::S4
+    } else if matches!(block, Block::Heading(..)) {
+        space::S16
+    } else {
+        space::S8 + 2.0
     }
 }
 
-/// One wrapped line of runs, after `prefix`, in `style` (the body text by
-/// default).
-fn spans_label(ui: &mut Ui, prefix: &str, spans: &[Span], style: Option<TextStyle>) {
+/// How a heading at `level` is set: the top two as headlines, the rest as
+/// strong body text.
+pub(crate) fn heading_style(level: u8) -> Text {
+    if level <= 2 {
+        Text::Headline
+    } else {
+        Text::BodyStrong
+    }
+}
+
+/// A list item: its bullet or number in a hanging column, its text beside.
+fn item(ui: &mut Ui, number: Option<&str>, spans: &[Span]) {
+    let p = colors(ui);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let line = Text::Body.line_height();
+        let (rect, _) = ui.allocate_exact_size(vec2(22.0, line), Sense::hover());
+        match number {
+            Some(number) => {
+                ui.painter().text(
+                    rect.left_center() + vec2(2.0, 0.0),
+                    egui::Align2::LEFT_CENTER,
+                    number,
+                    Text::Body.font(),
+                    p.text_tertiary,
+                );
+            }
+            None => {
+                let center = rect.left_center() + vec2(7.0, 0.0);
+                ui.painter().circle_filled(center, 2.5, p.text_tertiary);
+            }
+        }
+        runs(ui, spans, Text::Body);
+    });
+}
+
+/// One wrapped block of runs in `style`. A block with links lays its runs
+/// out in a wrapping row, so each link can be clicked.
+fn runs(ui: &mut Ui, spans: &[Span], style: Text) {
+    let has_link = spans
+        .iter()
+        .any(|span| matches!(span, Span::Link { url, .. } if safe_url(url)));
+    if !has_link {
+        ui.add(
+            egui::Label::new(job(ui, spans, style))
+                .selectable(true)
+                .wrap(),
+        );
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let mut pending: Vec<Span> = Vec::new();
+        for span in spans {
+            match span {
+                Span::Link { text, url } if safe_url(url) => {
+                    if !pending.is_empty() {
+                        let run = job(ui, &std::mem::take(&mut pending), style);
+                        ui.add(egui::Label::new(run).selectable(true).wrap());
+                    }
+                    let response = text_link(ui, text, style).on_hover_text(url.as_str());
+                    if response.clicked() {
+                        ui.ctx().open_url(OpenUrl::new_tab(url));
+                    }
+                }
+                other => pending.push(other.clone()),
+            }
+        }
+        if !pending.is_empty() {
+            ui.add(
+                egui::Label::new(job(ui, &pending, style))
+                    .selectable(true)
+                    .wrap(),
+            );
+        }
+    });
+}
+
+/// Whether a link may be opened: only web and mail links leave the app.
+pub(crate) fn safe_url(url: &str) -> bool {
+    ["https://", "http://", "mailto:"]
+        .iter()
+        .any(|scheme| url.starts_with(scheme))
+}
+
+/// The runs as one layout job in `style`: code in mono on a soft tint,
+/// bold in SemiBold, a link that cannot be opened as plain text.
+fn job(ui: &Ui, spans: &[Span], style: Text) -> LayoutJob {
     let p = colors(ui);
     let mut job = LayoutJob::default();
-    let font = FontSelection::Style(style.unwrap_or(TextStyle::Body));
     let base = ui.style().clone();
-    let mut append = |text: RichText| text.append_to(&mut job, &base, font.clone(), Align::Center);
-    if !prefix.is_empty() {
-        append(RichText::new(prefix).color(p.text_tertiary));
-    }
+    let font = egui::FontSelection::FontId(style.font());
     for span in spans {
-        append(match span {
-            Span::Text(text) => RichText::new(text).color(p.text),
-            Span::Code(code) => RichText::new(code)
-                .font(Text::Mono.font())
-                .color(p.accent_text)
-                .background_color(p.raised_hover),
-            Span::Strong(text) => RichText::new(text)
-                .font(crate::theme::font(14.0, crate::theme::Weight::SemiBold))
+        let text = match span {
+            Span::Text(text) | Span::Link { text, .. } => style.color(text, p.text),
+            Span::Code(code) => style
+                .rich(code)
+                .font(font_mono(style))
+                .color(p.text)
+                .background_color(p.hairline),
+            Span::Strong(text) => style
+                .rich(text)
+                .font(crate::theme::font(style.size(), Weight::SemiBold))
                 .color(p.text),
-        });
+        };
+        text.append_to(&mut job, &base, font.clone(), Align::Center);
     }
-    ui.add(egui::Label::new(job).selectable(true).wrap());
+    job
+}
+
+/// Mono type a point smaller than `style`, so code sits evenly in a line.
+fn font_mono(style: Text) -> egui::FontId {
+    crate::theme::font(style.size() - 1.0, Weight::Mono)
 }
 
 /// A fenced code block: mono, on the inset background, selectable.
@@ -107,10 +277,70 @@ fn code_block(ui: &mut Ui, code: &str) {
         .fill(p.inset)
         .stroke(Stroke::new(1.0, p.hairline))
         .corner_radius(radius::CONTROL)
-        .inner_margin(Margin::symmetric(space::S12 as i8, space::S8 as i8))
+        .inner_margin(Margin::symmetric(space::S12 as i8, 10))
         .show(ui, |ui| {
-            ui.add(egui::Label::new(Text::Mono.color(code, p.text)).selectable(true));
+            ui.set_width(ui.available_width());
+            let text = Text::Mono.color(code, p.text).line_height(Some(18.0));
+            ui.add(egui::Label::new(text).selectable(true).wrap());
         });
+}
+
+/// The line that says the agent is thinking: a pulsing dot, then `line`
+/// with a soft light passing over it.
+pub(crate) fn thinking(ui: &mut Ui, line: &str) {
+    let p = colors(ui);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = space::S8;
+        crate::widgets::status_dot(ui, Tone::Accent, true);
+        let galley = WidgetText::from(Text::Callout.rich(line)).into_galley(
+            ui,
+            Some(egui::TextWrapMode::Truncate),
+            ui.available_width(),
+            Text::Callout.font(),
+        );
+        let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::hover());
+        response.widget_info(|| WidgetInfo::labeled(Role::Label, true, line));
+        ui.painter()
+            .galley(rect.min, galley.clone(), p.text_tertiary);
+        let time = ui.input(|input| input.time) as f32;
+        for (width, alpha) in [(72.0, 0.35), (40.0, 0.6), (16.0, 1.0)] {
+            let band = shimmer_band(rect, time, width);
+            ui.painter().with_clip_rect(band).galley(
+                rect.min,
+                galley.clone(),
+                p.text.gamma_multiply(alpha),
+            );
+        }
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f32(
+                crate::widgets::indicator::FRAME_SECS,
+            ));
+    });
+}
+
+/// How long the thinking shimmer takes to cross its line, in seconds.
+pub(crate) const SHIMMER_SECS: f32 = 1.8;
+
+/// The part of `rect` the shimmer lights at `time`: a band `width` wide
+/// moving left to right, centered on the same point for every width.
+pub(crate) fn shimmer_band(rect: Rect, time: f32, width: f32) -> Rect {
+    let phase = (time / SHIMMER_SECS).fract();
+    let travel = rect.width() + 80.0;
+    let center = rect.left() - 40.0 + phase * travel;
+    Rect::from_x_y_ranges(center - width / 2.0..=center + width / 2.0, rect.y_range())
+}
+
+/// Why something was refused, where it was asked: the x and the words in
+/// the color of failure.
+pub(crate) fn refusal(ui: &mut Ui, text: &str) {
+    let p = colors(ui);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = space::S8;
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(12.0, 18.0), Sense::hover());
+        let icon = Rect::from_center_size(rect.center(), Vec2::splat(12.0));
+        icons::paint(ui.painter(), icon, Icon::Close, p.danger);
+        ui.add(egui::Label::new(Text::Callout.color(text, p.danger)).wrap());
+    });
 }
 
 /// What a question card reads and changes.
@@ -119,22 +349,39 @@ pub(crate) struct QuestionCard<'a> {
     pub(crate) conversation: &'a Conversation,
     /// Its id there.
     pub(crate) id: &'a ConversationId,
-    /// The free-text answers being written.
+    /// The options chosen and the free-text answers being written.
     pub(crate) ui_state: &'a mut UiState,
 }
 
-/// A question: its prompt, how much it matters, and its options with the
-/// recommended one marked, or the answer once it has one.
+/// What a question's Answer button says.
+pub(crate) const ANSWER: &str = "Answer";
+
+/// A question: the prompt as its title, how much it matters, and options to
+/// choose and then confirm with Answer. Once answered it folds down to the
+/// answer.
 pub(crate) fn question(
     ui: &mut Ui,
     question: &Question,
     card: QuestionCard<'_>,
     out: &mut Out<'_>,
 ) {
+    let answered = card
+        .conversation
+        .answer_to(&question.id)
+        .map(|(answer, sending)| {
+            let text = card.conversation.answer_text(&question.id, answer);
+            (text, sending)
+        });
+    if let Some((text, false)) = &answered {
+        folded(ui, &question.prompt, text);
+        return;
+    }
     common::card(ui, &mut |ui| {
         let p = colors(ui);
+        ui.add(egui::Label::new(Text::Headline.color(&question.prompt, p.text)).wrap());
+        ui.add_space(space::S8);
         ui.horizontal_wrapped(|ui| {
-            ui.label(Text::Label.color("Question", p.text_tertiary));
+            ui.spacing_mut().item_spacing.x = space::S4 + 2.0;
             if question.door == Door::OneWay {
                 door_badge(ui, Door::OneWay);
             }
@@ -147,27 +394,50 @@ pub(crate) fn question(
                 Tone::Neutral,
             );
         });
-        ui.add_space(space::S4);
-        markdown(ui, &question.prompt);
-        if let Some(refusal) = card.conversation.answer_refusals.get(&question.id) {
-            common::refusal(ui, refusal);
+        ui.add_space(space::S12);
+        if let Some(refused) = card.conversation.answer_refusals.get(&question.id) {
+            refusal(ui, refused);
+            ui.add_space(space::S8);
         }
-        ui.add_space(space::S4);
-        match card.conversation.answer_to(&question.id) {
-            Some((_, false)) => {
-                ui.label(Text::Caption.color("Answered", p.text_tertiary));
-            }
-            Some((answer, true)) => {
-                let text = card.conversation.answer_text(&question.id, answer);
-                let line = format!("Sending your answer: {text}");
-                ui.label(Text::Callout.color(line, p.text_secondary));
+        match &answered {
+            Some((text, _)) => {
+                ui.horizontal(|ui| {
+                    spinner(ui, 14.0);
+                    let line = format!("Sending your answer: {text}");
+                    ui.label(Text::Callout.color(line, p.text_secondary));
+                });
             }
             None => options(ui, question, card.id, card.ui_state, out),
         }
     });
 }
 
-/// The option buttons and the free-text answer of an open question.
+/// An answered question, folded: a check, the prompt, and the answer.
+fn folded(ui: &mut Ui, prompt: &str, answer: &str) {
+    let p = colors(ui);
+    egui::Frame::NONE
+        .stroke(Stroke::new(1.0, p.hairline))
+        .corner_radius(radius::CARD)
+        .inner_margin(Margin::symmetric(space::S12 as i8, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = space::S8;
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(16.0, 18.0), Sense::hover());
+                let icon = Rect::from_center_size(rect.center(), Vec2::splat(14.0));
+                icons::paint(ui.painter(), icon, Icon::Check, p.success);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = space::S2;
+                    ui.add(egui::Label::new(Text::Callout.color(prompt, p.text_secondary)).wrap());
+                    ui.add(egui::Label::new(Text::BodyStrong.color(answer, p.text)).wrap());
+                });
+            });
+        });
+}
+
+/// An open question's choices: option chips, the recommended one marked,
+/// the chosen option's meaning, an optional answer in the user's own words,
+/// and Answer, which sends whichever is given.
 fn options(
     ui: &mut Ui,
     question: &Question,
@@ -175,42 +445,72 @@ fn options(
     ui_state: &mut UiState,
     out: &mut Out<'_>,
 ) {
-    let mut chosen = None;
-    ui.horizontal_wrapped(|ui| {
-        for (index, option) in question.options.iter().enumerate() {
-            let mut response = chip(ui, &option.label, false, &option.label);
-            if !option.description.is_empty() {
-                response = response.on_hover_text(&option.description);
+    let p = colors(ui);
+    let mut chosen = ui_state.chat.choices.get(&question.id).copied();
+    if !question.options.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(space::S8, space::S8);
+            for (index, option) in question.options.iter().enumerate() {
+                let selected = chosen == Some(index);
+                let mut response = chip(ui, &option.label, selected, &option.label);
+                if !option.description.is_empty() {
+                    response = response.on_hover_text(&option.description);
+                }
+                if response.clicked() {
+                    chosen = (!selected).then_some(index);
+                }
+                if question.recommended == Some(index) {
+                    ui.add_space(-space::S4);
+                    tag(ui, "recommended", Tone::Secondary);
+                    ui.add_space(space::S4);
+                }
             }
-            if response.clicked() {
-                chosen = Some(Answer::Option(index));
-            }
-            if question.recommended == Some(index) {
-                tag(ui, "recommended", Tone::Accent);
-            }
+        });
+        let meaning = chosen
+            .and_then(|index| question.options.get(index))
+            .map(|option| option.description.as_str())
+            .filter(|text| !text.is_empty());
+        if let Some(meaning) = meaning {
+            ui.add_space(space::S8);
+            ui.add(egui::Label::new(Text::Callout.color(meaning, p.text_secondary)).wrap());
         }
-    });
+    }
+    let mut written = String::new();
     if question.allow_free_text {
-        ui.add_space(space::S4);
+        ui.add_space(space::S12);
         let draft = ui_state
             .answer_drafts
             .entry(question.id.clone())
             .or_default();
         let hint = "Or answer in your own words";
-        text_field(ui, draft, "Your answer", hint);
-        let text = draft.trim().to_string();
-        ui.add_space(space::S4);
-        let sent = Button::primary("Send answer")
-            .size(Size::Small)
-            .enabled(!text.is_empty())
-            .show(ui)
-            .clicked();
-        if sent {
-            ui_state.answer_drafts.remove(&question.id);
-            chosen = Some(Answer::Text(text));
+        let field = text_field(ui, draft, "Your answer", hint);
+        written = draft.trim().to_string();
+        if field.changed() && !written.is_empty() {
+            chosen = None;
         }
     }
-    if let Some(answer) = chosen {
+    match chosen {
+        Some(index) => ui_state.chat.choices.insert(question.id.clone(), index),
+        None => ui_state.chat.choices.remove(&question.id),
+    };
+    let answer = if written.is_empty() {
+        chosen.map(Answer::Option)
+    } else {
+        Some(Answer::Text(written))
+    };
+    ui.add_space(space::S12);
+    let mut sent = false;
+    trailing(ui, &mut |ui| {
+        sent = Button::primary(ANSWER)
+            .size(Size::Small)
+            .min_width(88.0)
+            .enabled(answer.is_some())
+            .show(ui)
+            .clicked();
+    });
+    if let Some(answer) = answer.filter(|_| sent) {
+        ui_state.answer_drafts.remove(&question.id);
+        ui_state.chat.choices.remove(&question.id);
         out.outbox.push(Command::AnswerQuestion {
             conversation: conversation.clone(),
             question: question.id.clone(),
@@ -219,7 +519,7 @@ fn options(
     }
 }
 
-/// What an assumption chip reads.
+/// What an assumption reads.
 pub(crate) struct AssumptionChip<'a> {
     /// The conversation it is in.
     pub(crate) conversation: &'a Conversation,
@@ -229,7 +529,8 @@ pub(crate) struct AssumptionChip<'a> {
     pub(crate) ledger: &'a Ledger,
 }
 
-/// An assumption the Project Agent made, with a way to change it.
+/// An assumption the agent made, as a quiet inline card, with a way to
+/// change it.
 pub(crate) fn assumption(
     ui: &mut Ui,
     decision: &DecisionId,
@@ -243,22 +544,25 @@ pub(crate) fn assumption(
         .fill(p.raised)
         .stroke(Stroke::new(1.0, p.hairline))
         .corner_radius(radius::CONTROL)
-        .inner_margin(Margin::symmetric(space::S12 as i8, space::S4 as i8))
+        .inner_margin(Margin::symmetric(space::S12 as i8, space::S8 as i8))
         .show(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = space::S8;
+                icons::show(ui, Icon::Info, 14.0, p.text_tertiary);
                 ui.label(Text::Callout.color(format!("Assumed: {text}"), p.text_secondary));
                 if chip.ledger.is_superseded(decision) {
-                    ui.label(Text::Caption.color("(changed)", p.text_tertiary));
+                    tag(ui, "changed", Tone::Neutral);
                 } else if chip.conversation.changing.contains(decision) {
-                    ui.label(Text::Caption.color("Change sent", p.text_tertiary));
-                } else if !editing(ui_state, decision)
-                    && crate::widgets::link(ui, "Change").clicked()
-                {
+                    spinner(ui, 12.0);
+                    ui.label(Text::Caption.color(CHANGE_SENT, p.text_tertiary));
+                } else if !editing(ui_state, decision) && link(ui, "Change").clicked() {
                     ui_state.assumption_edit = Some((decision.clone(), String::new()));
                 }
             });
-            if let Some(refusal) = chip.conversation.change_refusals.get(decision) {
-                common::refusal(ui, refusal);
+            if let Some(refused) = chip.conversation.change_refusals.get(decision) {
+                ui.add_space(space::S4);
+                refusal(ui, refused);
             }
             let outcome = match ui_state.assumption_edit.as_mut() {
                 Some((editing, text)) if editing == decision => correction(ui, text),
@@ -277,6 +581,9 @@ pub(crate) fn assumption(
         });
 }
 
+/// What an assumption says while its change is on its way.
+pub(crate) const CHANGE_SENT: &str = "Sending your change…";
+
 /// Whether the user is writing a correction to `decision`.
 fn editing(ui_state: &UiState, decision: &DecisionId) -> bool {
     ui_state
@@ -289,10 +596,12 @@ fn editing(ui_state: &UiState, decision: &DecisionId) -> bool {
 /// written, and once it is done, the correction to send or `None` when it
 /// was cancelled.
 fn correction(ui: &mut Ui, text: &mut String) -> Option<Option<String>> {
+    ui.add_space(space::S8);
     text_field(ui, text, "Correction", "What should it be instead?");
     let correction = text.trim().to_string();
     let mut outcome = None;
-    ui.horizontal(|ui| {
+    ui.add_space(space::S8);
+    trailing(ui, &mut |ui| {
         let ready = !correction.is_empty();
         let clicked = Button::primary("Send change")
             .size(Size::Small)
@@ -314,27 +623,31 @@ fn correction(ui: &mut Ui, text: &mut String) -> Option<Option<String>> {
 /// Settings offers to open them.
 pub(crate) fn notice(ui: &mut Ui, text: &str, ui_state: &mut UiState) {
     let p = colors(ui);
-    egui::Frame::NONE
-        .fill(p.warning_subtle)
-        .corner_radius(radius::CONTROL)
-        .inner_margin(Margin::symmetric(space::S12 as i8, space::S8 as i8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.add(egui::Label::new(Text::Callout.color(text, p.text)).wrap());
-            if text.contains("Settings") && crate::widgets::link(ui, "Open Settings").clicked() {
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = space::S8;
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(14.0, 18.0), Sense::hover());
+        let icon = Rect::from_center_size(rect.center(), Vec2::splat(14.0));
+        icons::paint(ui.painter(), icon, Icon::Warning, p.warning);
+        ui.vertical(|ui| {
+            ui.add(egui::Label::new(Text::Callout.color(text, p.text_secondary)).wrap());
+            if text.contains("Settings") && link(ui, "Open Settings").clicked() {
                 ui_state.open_settings = Some(SettingsSection::Model);
             }
         });
+    });
 }
 
-/// Something PolyWright says in passing, quietly.
+/// Something PolyWright says in passing, quietly and centered.
 pub(crate) fn system(ui: &mut Ui, text: &str) {
-    ui.add(egui::Label::new(Text::Caption.color(text, colors(ui).text_tertiary)).wrap());
+    let p = colors(ui);
+    ui.vertical_centered(|ui| {
+        let label = Text::Caption.color(text, p.text_tertiary);
+        ui.add(egui::Label::new(label).wrap().halign(Align::Center));
+    });
 }
 
-/// The line that shows what the Project Agent is thinking: the latest line
-/// of its reasoning summary, cut short, or `Thinking...` before there is
-/// one.
+/// The line that shows what the agent is thinking: the latest line of its
+/// reasoning summary, cut short, or `Thinking…` before there is one.
 pub(crate) fn thinking_line(thinking: &str) -> String {
     match thinking
         .lines()
@@ -349,6 +662,24 @@ pub(crate) fn thinking_line(thinking: &str) -> String {
 
 /// The most characters of reasoning the thinking line shows.
 pub(crate) const THINKING_CHARS: usize = 120;
+
+/// A row of buttons set against the right edge, one line tall; the first
+/// one `add` draws is the rightmost.
+pub(crate) fn trailing(ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| add(ui));
+    });
+}
+
+/// A soft tile holding `icon`, as task cards and the empty chat use.
+pub(crate) fn icon_tile(ui: &mut Ui, icon: Icon, side: f32, tone: Tone) {
+    let p = colors(ui);
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
+    let corner = CornerRadius::same((side * 0.28).round() as u8);
+    ui.painter().rect_filled(rect, corner, p.tone_subtle(tone));
+    let inner = Rect::from_center_size(rect.center(), Vec2::splat(side * 0.55));
+    icons::paint(ui.painter(), inner, icon, p.tone(tone));
+}
 
 #[cfg(test)]
 mod tests;
