@@ -634,11 +634,13 @@ pub(crate) fn explain(error: &ReasonerError) -> String {
     }
     match error {
         ReasonerError::NoCredentials(detail) => format!(
-            "The Project Agent has no API key ({detail}). Add your Meta API key in Settings, or \
-             set META_AI_API_KEY, then send your message again."
+            "The Project Agent has no API key ({detail}). Add your Meta API key in Settings \
+             (or `polywright key` in a terminal), or set META_AI_API_KEY, then send your \
+             message again."
         ),
         ReasonerError::Unauthorized(detail) => format!(
-            "The model API rejected the API key ({detail}). Check or replace it in Settings."
+            "The model API rejected the API key ({detail}). Check or replace it in Settings \
+             (or `polywright key` in a terminal)."
         ),
         ReasonerError::RateLimited(detail) => format!(
             "The model API is rate-limiting requests ({detail}). Wait a moment, then send your \
