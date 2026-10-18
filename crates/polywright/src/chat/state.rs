@@ -226,7 +226,10 @@ impl ChatState {
             }
             Event::ReplyDelta { text, .. } => self.delta(&text),
             Event::TurnFinished { .. } => {
+                // Also ends the wait for a turn, even one whose start was
+                // not announced, such as a continued one.
                 self.turn_running = false;
+                self.awaiting_turn = false;
                 self.end_line()
             }
             Event::TaskUpdated(record) => self.task_updated(record),

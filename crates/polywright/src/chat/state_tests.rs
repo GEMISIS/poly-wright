@@ -214,6 +214,17 @@ fn a_reply_streams_on_one_line_and_its_full_text_is_not_repeated() {
 }
 
 #[test]
+fn a_turn_that_finishes_unannounced_still_ends_the_wait() {
+    let mut state = open();
+    state.expect(Wait::Turn);
+    assert_eq!(
+        feed(&mut state, vec![delta("Done."), finished()]),
+        "agent: Done.\n"
+    );
+    assert!(state.done());
+}
+
+#[test]
 fn an_unstreamed_reply_is_printed_whole_and_a_cut_line_is_ended() {
     let mut state = open();
     assert_eq!(
