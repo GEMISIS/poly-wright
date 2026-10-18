@@ -1,18 +1,20 @@
-//! Task cards in the conversation: status, elapsed time, cancel, the
-//! specialist's requests, and the way to the changes.
+//! Tasks: their cards in the conversation (status, sub-agents, elapsed
+//! time, the specialist's requests, the way to the changes) and the
+//! drawer's Tasks tab (the grouped list, one task in detail, cancelling).
 
 use eframe::egui::accesskit::Role;
 use polywright_audio::Cue;
 use polywright_core::conversation::{Message, MessageContent, Role as Who};
 use polywright_core::decision::Door;
-use polywright_core::task::TaskDisposition;
+use polywright_core::task::{ChangedFile, FileChange, TaskDisposition, TaskResult};
 use polywright_core::{Command, Event, TaskId, TaskStatus};
 use polywright_testkit::tracing_guard;
 
 use super::{Rig, startup_commands, summary};
-use crate::tests::fixtures::{message, message_at, ready_report, task, task_at};
-use crate::views::Page;
-use crate::views::task_card::OTHER_OPTION_HINT;
+use crate::screens::project::drawer::tasks::{BACK, CANCEL, NO_TASKS};
+use crate::tests::fixtures::{finished_task, message, message_at, ready_report, task, task_at};
+use crate::views::task_card::{DETAILS, OTHER_OPTION_HINT, REVIEW};
+use crate::views::{DrawerTab, Page};
 use egui_kittest::kittest::{NodeT, Queryable};
 
 fn id() -> TaskId {
@@ -30,7 +32,7 @@ fn started() -> Message {
     )
 }
 
-/// A rig whose conversation announced task `t1`.
+/// A rig whose conversation opened with `messages`.
 fn rig_with(messages: Vec<Message>) -> Rig {
     let mut rig = Rig::new();
     assert_eq!(rig.commands(), startup_commands(false));
@@ -46,6 +48,11 @@ fn settle(rig: &mut Rig) {
     rig.harness.step();
 }
 
+fn update(rig: &mut Rig, record: polywright_core::task::TaskRecord) {
+    rig.emit(Event::TaskUpdated(Box::new(record)));
+    settle(rig);
+}
+
 #[test]
 fn a_task_without_a_record_waits_for_one() {
     let _trace = tracing_guard();
@@ -56,69 +63,85 @@ fn a_task_without_a_record_waits_for_one() {
 }
 
 #[test]
-fn a_running_task_shows_its_stage_and_time_and_can_be_cancelled() {
+fn a_running_task_shows_its_stage_time_and_sub_agents() {
     let _trace = tracing_guard();
     let mut rig = rig_with(vec![started()]);
-    let running = TaskStatus::Running {
-        stage: Some("implement".to_string()),
-    };
-    rig.emit(Event::TaskUpdated(Box::new(task(
+    let mut running = task(
         "t1",
         "Add a footer",
-        running,
-    ))));
-    settle(&mut rig);
-    assert!(rig.has_label("Running: implement"));
-    assert!(rig.has_label_containing(" min "), "elapsed since 1970");
-    assert!(!rig.has_label("View changes"));
+        TaskStatus::Running {
+            stage: Some("implement".to_string()),
+        },
+    );
+    running.sub_agents = 2;
+    update(&mut rig, running.clone());
+    assert!(rig.has_label("Working"));
+    assert!(rig.has_label("implement"));
+    assert!(rig.has_label("+2 sub-agents"));
+    assert!(rig.has_label_containing(" h "), "elapsed since 1970");
+    assert!(!rig.has_label(REVIEW));
 
-    rig.click("Cancel task");
-    assert_eq!(rig.commands(), [Command::CancelTask(id())]);
-    assert!(rig.has_label("Cancelling…"));
-
-    rig.emit(Event::TaskUpdated(Box::new(task(
-        "t1",
-        "Add a footer",
-        TaskStatus::Cancelled,
-    ))));
-    rig.harness.run();
-    assert!(rig.has_label("Cancelled"));
-    assert!(!rig.has_label("Cancelling…"));
+    running.sub_agents = 0;
+    running.status = TaskStatus::Queued;
+    update(&mut rig, running);
+    assert!(rig.has_label("Queued"));
+    assert!(!rig.has_label("+2 sub-agents"));
 }
 
 #[test]
-fn a_specialist_s_request_is_approved_with_a_note() {
+fn details_opens_the_task_in_the_tasks_tab() {
     let _trace = tracing_guard();
     let mut rig = rig_with(vec![started()]);
-    let waiting = TaskStatus::NeedsAttention {
-        reason: "an approval".to_string(),
-    };
+    update(&mut rig, task("t1", "Add a footer", TaskStatus::Starting));
+    assert!(rig.has_label("Starting"));
+    rig.click(DETAILS);
+    let ui_state = &rig.project_screen().ui_state;
+    assert_eq!(ui_state.drawer_tab, DrawerTab::Tasks);
+    assert_eq!(ui_state.chat.task, Some(id()));
+    assert!(rig.has_label(BACK));
+    assert!(rig.has_label("REQUEST"));
+    assert!(rig.has_label("Do it"));
+}
+
+/// A rig whose task `t1` waits for an answer to `prompt`.
+fn asking(prompt: &str, door: Door) -> Rig {
+    let mut rig = rig_with(vec![started()]);
     rig.emit(Event::TaskUpdated(Box::new(task(
         "t1",
         "Add a footer",
-        waiting,
+        TaskStatus::NeedsAttention {
+            reason: prompt.to_string(),
+        },
     ))));
     rig.emit(Event::TaskNeedsInput {
         task: id(),
-        interaction: "i1".to_string(),
-        prompt: "Run npm test?".to_string(),
-        door: Door::OneWay,
+        interaction: "i3".to_string(),
+        prompt: prompt.to_string(),
+        door,
     });
     rig.harness.run();
-    assert!(rig.has_label("Needs your input: an approval"));
+    rig
+}
+
+fn answered(approve: bool, note: Option<&str>) -> Command {
+    Command::AnswerTask {
+        task: id(),
+        interaction: "i3".to_string(),
+        approve,
+        note: note.map(str::to_string),
+    }
+}
+
+#[test]
+fn a_specialist_s_request_is_allowed_with_a_note() {
+    let _trace = tracing_guard();
+    let mut rig = asking("Run `npm test`?", Door::OneWay);
+    assert!(rig.has_label("Waiting for you"));
     assert!(rig.has_label("Run npm test?"));
     assert!(rig.has_label("one-way door"));
     rig.type_into(Role::TextInput, "Note (optional)", " only unit tests ");
-    rig.click("Approve");
-    assert_eq!(
-        rig.commands(),
-        [Command::AnswerTask {
-            task: id(),
-            interaction: "i1".to_string(),
-            approve: true,
-            note: Some("only unit tests".to_string()),
-        }]
-    );
+    rig.click("Allow");
+    assert_eq!(rig.commands(), [answered(true, Some("only unit tests"))]);
     assert!(rig.played().is_empty(), "answering is silent");
     assert!(rig.has_label("Answer sent. Waiting for the specialist…"));
 }
@@ -126,32 +149,51 @@ fn a_specialist_s_request_is_approved_with_a_note() {
 #[test]
 fn a_specialist_s_request_is_denied_without_a_note() {
     let _trace = tracing_guard();
-    let mut rig = rig_with(vec![started()]);
-    rig.emit(Event::TaskUpdated(Box::new(task(
-        "t1",
-        "Add a footer",
-        TaskStatus::NeedsAttention {
-            reason: "a question".to_string(),
-        },
-    ))));
-    rig.emit(Event::TaskNeedsInput {
-        task: id(),
-        interaction: "i2".to_string(),
-        prompt: "Delete the old file?".to_string(),
-        door: Door::TwoWay,
-    });
-    rig.harness.run();
+    let mut rig = asking("Delete the old file?", Door::TwoWay);
     assert!(rig.has_label("two-way door"));
     rig.click("Deny");
-    assert_eq!(
-        rig.commands(),
-        [Command::AnswerTask {
-            task: id(),
-            interaction: "i2".to_string(),
-            approve: false,
-            note: None,
-        }]
+    assert_eq!(rig.commands(), [answered(false, None)]);
+}
+
+#[test]
+fn a_specialist_s_options_are_listed_and_allow_says_what_it_chooses() {
+    let _trace = tracing_guard();
+    let prompt = "Which test runner should I use?\nOptions:\n- vitest\n- jest\nApprove \
+        chooses \"vitest\"; Deny with a note to pick another.";
+    let mut rig = asking(prompt, Door::OneWay);
+    assert!(rig.has_label("vitest"));
+    assert!(rig.has_label("jest"));
+    assert_eq!(rig.label_count("Allow picks this"), 1);
+    rig.click("Allow: vitest");
+    assert_eq!(rig.commands(), [answered(true, None)]);
+}
+
+#[test]
+fn another_option_is_picked_by_denying_with_its_name() {
+    let _trace = tracing_guard();
+    let mut rig = asking("Which test runner?\nOptions: vitest, jest", Door::OneWay);
+    assert!(
+        rig.has_label("Allow: vitest"),
+        "the first option by default"
     );
+    let hint = rig
+        .harness
+        .get_by_role_and_label(Role::TextInput, "Note (optional)")
+        .accesskit_node()
+        .placeholder()
+        .map(str::to_string);
+    assert_eq!(hint.as_deref(), Some(OTHER_OPTION_HINT));
+    rig.type_into(Role::TextInput, "Note (optional)", "jest");
+    rig.click("Deny");
+    assert_eq!(rig.commands(), [answered(false, Some("jest"))]);
+}
+
+#[test]
+fn a_request_that_is_only_options_still_shows_them() {
+    let _trace = tracing_guard();
+    let rig = asking("Options: yes, no", Door::OneWay);
+    assert!(rig.has_label("yes"));
+    assert!(rig.has_label("Allow: yes"));
 }
 
 #[test]
@@ -174,29 +216,43 @@ fn a_finished_task_shows_how_long_it_took_and_opens_its_changes() {
         30,
     )]));
     rig.harness.run();
-    assert!(rig.has_label("Succeeded"));
-    assert!(rig.has_label("1 min 00 s"));
-    assert!(rig.has_label("Task finished: Succeeded"));
+    assert!(rig.has_label("Done"));
+    assert!(rig.has_label("1 min"));
+    assert!(rig.has_label("Done: Add a footer"));
     assert!(rig.has_label("Added a footer."));
 
-    rig.click("View changes");
+    rig.click(REVIEW);
     assert_eq!(rig.project_screen().ui_state.page, Page::Changes);
     assert_eq!(rig.project_screen().ui_state.selected_task, Some(id()));
     assert_eq!(rig.commands(), [Command::LoadDiff(id())]);
 }
 
 #[test]
-fn a_finish_without_a_known_time_shows_no_duration() {
+fn decided_changes_say_what_became_of_them() {
     let _trace = tracing_guard();
     let mut rig = rig_with(vec![started()]);
-    rig.emit(Event::Tasks(vec![task(
-        "t1",
-        "Add a footer",
-        TaskStatus::Succeeded,
-    )]));
-    rig.harness.run();
-    assert!(rig.has_label("Succeeded"));
-    assert!(!rig.has_label_containing(" min "), "no duration");
+    let mut applied = task("t1", "Add a footer", TaskStatus::Succeeded);
+    applied.disposition = TaskDisposition::Applied;
+    update(&mut rig, applied.clone());
+    assert!(rig.has_label("Changes applied"));
+    assert!(!rig.has_label_containing(" min"), "no finish time known");
+    rig.click("View changes");
+    assert_eq!(rig.project_screen().ui_state.page, Page::Changes);
+    applied.disposition = TaskDisposition::Discarded;
+    update(&mut rig, applied);
+    assert!(rig.has_label("Changes discarded"));
+}
+
+#[test]
+fn a_failed_task_says_what_went_wrong_with_its_mark() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(vec![started()]);
+    let failed = TaskStatus::Failed {
+        message: "The tests failed.\nstack".to_string(),
+    };
+    update(&mut rig, task("t1", "Add a footer", failed));
+    assert!(rig.has_label("Failed"));
+    assert!(rig.has_label("The tests failed."));
 }
 
 #[test]
@@ -223,97 +279,33 @@ fn a_task_succeeding_chimes_and_failing_sounds_an_error_in_the_background() {
     assert_eq!(rig.played(), [Cue::Error]);
 }
 
-/// A rig whose task `t1` waits for an answer to `prompt`.
-fn asking(prompt: &str) -> Rig {
-    let mut rig = rig_with(vec![started()]);
-    rig.emit(Event::TaskUpdated(Box::new(task(
-        "t1",
-        "Add a footer",
-        TaskStatus::NeedsAttention {
-            reason: prompt.to_string(),
-        },
-    ))));
-    rig.emit(Event::TaskNeedsInput {
-        task: id(),
-        interaction: "i3".to_string(),
-        prompt: prompt.to_string(),
-        door: Door::OneWay,
-    });
+#[test]
+fn the_tasks_tab_is_calm_while_empty_and_loading() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new();
+    rig.commands();
+    rig.click("Tasks");
+    assert!(!rig.has_label(NO_TASKS), "loading, not empty");
+    rig.answer_startup(ready_report(), Vec::new());
     rig.harness.run();
-    rig
+    assert!(rig.has_label(NO_TASKS));
 }
 
 #[test]
-fn a_specialist_s_options_are_listed_and_approve_says_what_it_chooses() {
-    let _trace = tracing_guard();
-    let prompt = "Which test runner should I use?\nOptions:\n- vitest\n- jest\nApprove \
-        chooses \"vitest\"; Deny with a note to pick another.";
-    let mut rig = asking(prompt);
-    assert!(rig.has_label("Needs your input: Which test runner should I use?"));
-    assert!(rig.has_label(
-        "Which test runner should I use?\nApprove chooses \"vitest\"; Deny with a note to \
-         pick another."
-    ));
-    assert!(rig.has_label("Options:"));
-    assert!(rig.has_label("- vitest (Approve picks this)"));
-    assert!(rig.has_label("- jest"));
-    rig.click("Approve: vitest");
-    assert_eq!(
-        rig.commands(),
-        [Command::AnswerTask {
-            task: id(),
-            interaction: "i3".to_string(),
-            approve: true,
-            note: None,
-        }]
-    );
-}
-
-#[test]
-fn another_option_is_picked_by_denying_with_its_name() {
-    let _trace = tracing_guard();
-    let mut rig = asking("Which test runner?\nOptions: vitest, jest");
-    assert!(
-        rig.has_label("Approve: vitest"),
-        "the first option by default"
-    );
-    assert!(rig.has_label("- jest"));
-    let hint = rig
-        .harness
-        .get_by_role_and_label(Role::TextInput, "Note (optional)")
-        .accesskit_node()
-        .placeholder()
-        .map(str::to_string);
-    assert_eq!(hint.as_deref(), Some(OTHER_OPTION_HINT));
-    rig.type_into(Role::TextInput, "Note (optional)", "jest");
-    rig.click("Deny");
-    assert_eq!(
-        rig.commands(),
-        [Command::AnswerTask {
-            task: id(),
-            interaction: "i3".to_string(),
-            approve: false,
-            note: Some("jest".to_string()),
-        }]
-    );
-}
-
-#[test]
-fn a_request_that_is_only_options_still_shows_them() {
-    let _trace = tracing_guard();
-    let rig = asking("Options: yes, no");
-    assert!(rig.has_label("- yes (Approve picks this)"));
-    assert!(rig.has_label("Approve: yes"));
-}
-
-#[test]
-fn the_tasks_tab_lists_tasks_newest_first_and_opens_their_changes() {
+fn the_tasks_tab_groups_tasks_by_what_they_need() {
     let _trace = tracing_guard();
     let mut rig = rig_with(Vec::new());
     rig.click("Tasks");
-    assert!(rig.has_label("No tasks yet"));
     let mut applied = task_at("t2", "Older", TaskStatus::Succeeded, 10);
     applied.disposition = TaskDisposition::Applied;
+    let waiting = task_at(
+        "t3",
+        "Asks",
+        TaskStatus::NeedsAttention {
+            reason: "a question".to_string(),
+        },
+        5,
+    );
     rig.emit(Event::Tasks(vec![
         applied,
         task_at(
@@ -322,16 +314,150 @@ fn the_tasks_tab_lists_tasks_newest_first_and_opens_their_changes() {
             TaskStatus::Running { stage: None },
             20,
         ),
+        task_at("t4", "Newer", TaskStatus::Running { stage: None }, 30),
+        waiting,
     ]));
+    rig.emit(Event::TaskNeedsInput {
+        task: TaskId("t4".to_string()),
+        interaction: "i9".to_string(),
+        prompt: "Go?".to_string(),
+        door: Door::TwoWay,
+    });
     rig.harness.run();
-    assert!(rig.has_label("Tasks 2"));
-    let older = rig.control("Older").rect();
-    let newer = rig.control("Add a footer").rect();
-    assert!(newer.top() < older.top(), "newest first");
-    assert!(rig.has_label("Running"));
+    assert!(rig.has_label("Tasks 3"), "the tasks still going");
+    let top = |label: &str| {
+        let node = rig.harness.query_all_by_label(label).next();
+        node.unwrap_or_else(|| panic!("no {label:?}")).rect().top()
+    };
+    assert!(top("NEEDS YOU") < top("Newer"));
+    assert!(top("Newer") < top("Asks"), "newest first in a group");
+    assert!(top("Asks") < top("RUNNING"));
+    assert!(top("RUNNING") < top("Add a footer"));
+    assert!(top("Add a footer") < top("DONE"));
+    assert!(top("DONE") < top("Older"));
     rig.click("Add a footer");
-    assert_eq!(rig.project_screen().ui_state.page, Page::Changes);
-    assert_eq!(rig.commands(), [Command::LoadDiff(id())]);
+    assert_eq!(
+        rig.project_screen().ui_state.chat.task,
+        Some(TaskId("t1".to_string()))
+    );
+    rig.click(BACK);
+    assert_eq!(rig.project_screen().ui_state.chat.task, None);
     rig.click("Chat");
-    assert!(rig.has_label("Ask the Project Agent"));
+    assert!(rig.has_label("WHAT I CAN HELP WITH"));
+}
+
+/// A rig showing task `t1`, `record`, in the Tasks tab.
+fn detail(record: polywright_core::task::TaskRecord) -> Rig {
+    let mut rig = rig_with(Vec::new());
+    rig.emit(Event::Tasks(vec![record]));
+    rig.harness.run();
+    let tab = crate::screens::project::drawer::tasks_label(&rig.project_screen().model.tasks);
+    rig.click(&tab);
+    rig.click("Add a footer");
+    rig
+}
+
+#[test]
+fn a_task_s_details_show_its_request_progress_and_result() {
+    let _trace = tracing_guard();
+    let mut record = finished_task("t1", "Add a footer");
+    record.constraints = vec!["Keep the API".to_string()];
+    record.sub_agents = 1;
+    if let Some(result) = record.result.as_mut() {
+        result.changed_files = vec![ChangedFile {
+            path: "src/footer.html".to_string(),
+            change: FileChange::Added,
+        }];
+        result.notes = vec!["Could not commit: disk full".to_string()];
+    }
+    let mut rig = detail(record);
+    assert!(rig.has_label("REQUEST"));
+    assert!(rig.has_label("Do it"));
+    assert!(rig.has_label("CONSTRAINTS"));
+    assert!(rig.has_label("Keep the API"));
+    assert!(rig.has_label("SUB-AGENTS"));
+    assert!(rig.has_label("One sub-agent is helping with part of this task."));
+    assert!(rig.has_label("RESULT"));
+    assert!(rig.has_label("Added the variables."));
+    assert!(rig.has_label("src/footer.html"));
+    assert!(
+        !rig.has_label("Could not commit: disk full"),
+        "behind Details"
+    );
+    rig.reveal_and_click("Details");
+    assert!(rig.has_label("Could not commit: disk full"));
+    assert!(!rig.has_label(CANCEL), "it has ended");
+    rig.reveal_and_click(REVIEW);
+    assert_eq!(rig.project_screen().ui_state.page, Page::Changes);
+}
+
+#[test]
+fn a_task_s_details_take_its_request_and_say_how_many_help() {
+    let _trace = tracing_guard();
+    let mut record = task(
+        "t1",
+        "Add a footer",
+        TaskStatus::NeedsAttention {
+            reason: "Run tests?".to_string(),
+        },
+    );
+    record.sub_agents = 3;
+    record.result = Some(TaskResult::default());
+    let mut rig = rig_with(Vec::new());
+    rig.emit(Event::Tasks(vec![record]));
+    rig.emit(Event::TaskNeedsInput {
+        task: id(),
+        interaction: "i3".to_string(),
+        prompt: "Run tests?".to_string(),
+        door: Door::OneWay,
+    });
+    rig.harness.run();
+    rig.click("Tasks 1");
+    rig.click("Add a footer");
+    assert!(rig.has_label("3 sub-agents are helping with parts of this task."));
+    rig.click("Allow");
+    assert_eq!(rig.commands(), [answered(true, None)]);
+}
+
+#[test]
+fn cancelling_a_task_asks_first() {
+    let _trace = tracing_guard();
+    let mut rig = detail(task(
+        "t1",
+        "Add a footer",
+        TaskStatus::Running { stage: None },
+    ));
+    rig.reveal_and_click(CANCEL);
+    assert!(rig.has_label("Cancel this task?"));
+    assert!(rig.commands().is_empty(), "not yet");
+    rig.click("Cancel");
+    assert!(!rig.project_screen().ui_state.chat.confirm_cancel);
+    assert!(rig.commands().is_empty());
+
+    rig.reveal_and_click(CANCEL);
+    let confirm = rig
+        .harness
+        .query_all_by_label(CANCEL)
+        .rfind(|node| node.accesskit_node().role() == Role::Button)
+        .expect("the confirmation's button");
+    confirm.click();
+    settle(&mut rig);
+    assert_eq!(rig.commands(), [Command::CancelTask(id())]);
+    assert!(rig.has_label("Cancelling…"));
+
+    update(&mut rig, task("t1", "Add a footer", TaskStatus::Cancelled));
+    assert!(rig.has_label("Cancelled"));
+    assert!(!rig.has_label("Cancelling…"));
+}
+
+#[test]
+fn a_task_that_disappears_returns_to_the_list() {
+    let _trace = tracing_guard();
+    let mut rig = detail(task("t1", "Add a footer", TaskStatus::Queued));
+    assert!(rig.has_label(BACK));
+    rig.emit(Event::Tasks(Vec::new()));
+    rig.harness.run();
+    assert!(!rig.has_label(BACK));
+    assert!(rig.has_label(NO_TASKS));
+    assert_eq!(rig.project_screen().ui_state.chat.task, None);
 }

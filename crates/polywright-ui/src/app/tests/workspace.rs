@@ -87,6 +87,16 @@ fn the_pill_counts_running_agents_and_opens_the_activity_popover() {
         !rig.has_label("Nothing is running."),
         "agents are running, even without activities"
     );
+
+    // The Project Agent's turn and a task's update count too.
+    rig.emit(Event::TurnStarted {
+        conversation: crate::tests::fixtures::conv(),
+        turn: polywright_core::TurnId("turn".to_string()),
+    });
+    rig.emit(Event::TaskUpdated(Box::new(running("t2", "tester", 1))));
+    rig.harness.step();
+    rig.harness.step();
+    assert!(rig.has_label("6 agents"));
 }
 
 #[test]
