@@ -31,17 +31,18 @@ pub(crate) fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
     result
 }
 
-/// Append `line` and a newline to `path`, creating it if needed, in a single
-/// write to a file opened for appending, so concurrent appends never
-/// interleave within a line.
+/// Append `line` and a newline to `path`, creating it (and its parent
+/// directories) if needed, in a single write to a file opened for appending,
+/// so concurrent appends never interleave within a line.
+///
+/// The parents matter for a fresh clone of a project that commits
+/// `.polywright/`: its git-ignored `conversations/` is not there yet.
 pub(crate) fn append_line(path: &Path, line: &str) -> io::Result<()> {
     let mut buffer = String::with_capacity(line.len() + 1);
     buffer.push_str(line);
     buffer.push('\n');
-    OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
+    std::fs::create_dir_all(path.parent().unwrap_or(Path::new("")))
+        .and_then(|()| OpenOptions::new().create(true).append(true).open(path))
         .and_then(|mut file| file.write_all(buffer.as_bytes()))
 }
 
@@ -114,6 +115,24 @@ mod tests {
         append_line(&path, "{}").unwrap();
         append_line(&path, "[]").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}\n[]\n");
+    }
+
+    #[test]
+    fn an_append_creates_missing_parent_directories() {
+        let temp = TempProject::new();
+        let path = temp
+            .path()
+            .join("state")
+            .join("conversations")
+            .join("c.jsonl");
+        append_line(&path, "{}").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{}\n");
+    }
+
+    #[test]
+    fn an_append_under_a_file_fails() {
+        let temp = TempProject::new().with_file("taken", "");
+        append_line(&temp.path().join("taken").join("c.jsonl"), "{}").unwrap_err();
     }
 
     #[test]

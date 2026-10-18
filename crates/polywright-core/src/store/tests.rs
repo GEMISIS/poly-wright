@@ -83,6 +83,7 @@ fn task(id: &str, created: i64) -> TaskRecord {
         constraints: vec![],
         workdir: PathBuf::from("/work"),
         branch: Some(format!("polywright/{id}")),
+        base: Some("0123abcd".to_string()),
         created_at: at(created),
         status: TaskStatus::Running { stage: None },
         run_id: None,
@@ -242,6 +243,77 @@ fn init_completes_a_bare_state_directory() {
     assert_eq!(store.load_manifest().unwrap(), None);
     store.init(&manifest()).unwrap();
     assert_eq!(store.load_manifest().unwrap(), Some(manifest()));
+}
+
+/// `.polywright/` as a fresh clone of a project that commits it has it: the
+/// manifest, the ledger and the ignore file, but none of the git-ignored
+/// directories.
+fn fresh_clone() -> (TempProject, FsStateStore, String) {
+    let (temp, store) = initialized();
+    store.append_decision(&decision("dec_1", "first")).unwrap();
+    for dir in [CONVERSATIONS_DIR, TASKS_DIR, WORKTREES_DIR] {
+        std::fs::remove_dir_all(store.dir().join(dir)).unwrap();
+    }
+    let manifest = std::fs::read_to_string(store.dir().join(MANIFEST_FILE)).unwrap()
+        + "# kept as the user wrote it\n";
+    std::fs::write(store.dir().join(MANIFEST_FILE), &manifest).unwrap();
+    (temp, store, manifest)
+}
+
+#[test]
+fn a_fresh_clone_of_committed_state_reads_as_empty() {
+    let (_temp, store, _manifest) = fresh_clone();
+    assert!(store.exists());
+    assert_eq!(store.load_manifest().unwrap(), Some(manifest()));
+    assert_eq!(
+        store.load_decisions().unwrap(),
+        vec![decision("dec_1", "first")]
+    );
+    assert_eq!(store.load_tasks().unwrap(), vec![]);
+    assert_eq!(store.latest_conversation().unwrap(), None);
+    assert_eq!(
+        store.load_transcript(&ConversationId::generate()).unwrap(),
+        vec![]
+    );
+}
+
+#[test]
+fn a_fresh_clone_of_committed_state_accepts_new_records() {
+    let (_temp, store, _manifest) = fresh_clone();
+    let conversation = ConversationId("conv_a".to_string());
+    store
+        .append_transcript(&conversation, &message("hello"))
+        .unwrap();
+    assert_eq!(
+        store.load_transcript(&conversation).unwrap(),
+        vec![message("hello")]
+    );
+    assert_eq!(store.latest_conversation().unwrap(), Some(conversation));
+    store.save_task(&task("task_a", 0)).unwrap();
+    assert_eq!(store.load_tasks().unwrap(), vec![task("task_a", 0)]);
+}
+
+#[test]
+fn init_restores_a_fresh_clone_without_touching_its_manifest() {
+    let (_temp, store, manifest) = fresh_clone();
+    std::fs::remove_file(store.dir().join(GITIGNORE_FILE)).unwrap();
+    store.init(&ProjectManifest::named("other")).unwrap();
+    for dir in [CONVERSATIONS_DIR, TASKS_DIR, WORKTREES_DIR] {
+        assert!(store.dir().join(dir).is_dir(), "{dir}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(store.dir().join(GITIGNORE_FILE)).unwrap(),
+        GITIGNORE
+    );
+    assert_eq!(
+        std::fs::read_to_string(store.dir().join(MANIFEST_FILE)).unwrap(),
+        manifest,
+        "byte for byte"
+    );
+    assert_eq!(
+        store.load_decisions().unwrap(),
+        vec![decision("dec_1", "first")]
+    );
 }
 
 #[test]
@@ -632,6 +704,66 @@ fn transcript_records_are_tagged() {
     let json = serde_json::to_value(message("hi")).unwrap();
     assert_eq!(json["record"], "message");
     assert_eq!(json["message"]["content"]["type"], "text");
+}
+
+#[test]
+fn an_opened_record_says_whether_it_is_the_creator_s() {
+    for creator in [true, false] {
+        let record = TranscriptRecord::Opened { creator };
+        let json = serde_json::to_string(&record).unwrap();
+        assert_eq!(
+            json,
+            format!(r#"{{"record":"opened","creator":{creator}}}"#)
+        );
+        assert_eq!(
+            serde_json::from_str::<TranscriptRecord>(&json).unwrap(),
+            record
+        );
+    }
+}
+
+#[test]
+fn a_transcript_opens_with_its_opened_record() {
+    let (_temp, store) = initialized();
+    let conversation = ConversationId("conv_a".to_string());
+    let opened = TranscriptRecord::Opened { creator: true };
+    store.append_transcript(&conversation, &opened).unwrap();
+    store
+        .append_transcript(&conversation, &message("hello"))
+        .unwrap();
+    assert_eq!(
+        store.load_transcript(&conversation).unwrap(),
+        vec![opened, message("hello")]
+    );
+}
+
+#[test]
+fn a_transcript_written_before_opened_records_still_loads() {
+    let (_temp, store) = initialized();
+    let path = store.dir().join(CONVERSATIONS_DIR).join("conv_old.jsonl");
+    let line = serde_json::to_string(&message("hello")).unwrap();
+    std::fs::write(&path, format!("{line}\n")).unwrap();
+    assert_eq!(
+        store
+            .load_transcript(&ConversationId("conv_old".to_string()))
+            .unwrap(),
+        vec![message("hello")]
+    );
+}
+
+#[test]
+fn a_task_record_written_before_bases_still_loads() {
+    let (_temp, store) = initialized();
+    let mut old = serde_json::to_value(task("task_old", 0)).unwrap();
+    old.as_object_mut().unwrap().remove("base");
+    std::fs::write(
+        store.dir().join(TASKS_DIR).join("task_old.json"),
+        serde_json::to_string_pretty(&old).unwrap(),
+    )
+    .unwrap();
+    let mut expected = task("task_old", 0);
+    expected.base = None;
+    assert_eq!(store.load_tasks().unwrap(), vec![expected]);
 }
 
 #[test]

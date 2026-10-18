@@ -184,6 +184,7 @@ mod tests {
             constraints: vec!["no new dependencies".to_string()],
             workdir: PathBuf::from("/p/.polywright/worktrees/task_1"),
             branch: Some("polywright/task_1".to_string()),
+            base: Some("0123abcd".to_string()),
             created_at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
             status: TaskStatus::Succeeded,
             run_id: Some("run_9".to_string()),
@@ -201,6 +202,7 @@ mod tests {
                 ],
                 artifacts: vec!["notes.md".to_string()],
                 cost_micros: Some(1200),
+                notes: vec!["the commit failed: hook rejected it".to_string()],
             }),
             disposition: TaskDisposition::Applied,
         }
@@ -245,6 +247,37 @@ mod tests {
         let json = serde_json::to_string_pretty(&record).unwrap();
         let back: TaskRecord = serde_json::from_str(&json).unwrap();
         assert_eq!(back, record);
+        let value = serde_json::to_value(&record).unwrap();
+        assert_eq!(value["base"], "0123abcd");
+        assert_eq!(
+            value["result"]["notes"],
+            serde_json::json!(["the commit failed: hook rejected it"])
+        );
+    }
+
+    #[test]
+    fn a_record_written_before_bases_and_notes_still_loads() {
+        let mut old = serde_json::to_value(record()).unwrap();
+        let fields = old.as_object_mut().unwrap();
+        fields.remove("base");
+        fields["result"].as_object_mut().unwrap().remove("notes");
+        let loaded: TaskRecord = serde_json::from_value(old).unwrap();
+        assert_eq!(loaded.base, None);
+        assert_eq!(loaded.result.as_ref().unwrap().notes, Vec::<String>::new());
+        let mut expected = record();
+        expected.base = None;
+        expected.result.as_mut().unwrap().notes.clear();
+        assert_eq!(loaded, expected);
+    }
+
+    #[test]
+    fn a_record_without_a_base_or_notes_writes_neither() {
+        let mut record = record();
+        record.base = None;
+        record.result.as_mut().unwrap().notes.clear();
+        let value = serde_json::to_value(&record).unwrap();
+        assert_eq!(value.get("base"), None);
+        assert_eq!(value["result"].get("notes"), None);
     }
 
     #[test]
@@ -263,6 +296,7 @@ mod tests {
         assert_eq!(record.conversation, None);
         assert_eq!(record.constraints, Vec::<String>::new());
         assert_eq!(record.branch, None);
+        assert_eq!(record.base, None);
         assert_eq!(record.run_id, None);
         assert_eq!(record.result, None);
         assert_eq!(record.disposition, TaskDisposition::Pending);

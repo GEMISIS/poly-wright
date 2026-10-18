@@ -100,13 +100,36 @@ impl Fixture {
 
     /// A task branch whose one commit changes `a.txt` to `contents`.
     fn task_changing_a(&self, contents: &str) -> (String, PathBuf) {
-        let vcs = self.vcs();
+        self.task_changing_a_with(&self.vcs(), contents)
+    }
+
+    /// [`Fixture::task_changing_a`], committed through `vcs`.
+    fn task_changing_a_with(&self, vcs: &GitVcs, contents: &str) -> (String, PathBuf) {
         let task = TaskId::generate();
         let worktree = self.worktree(&task);
         let branch = vcs.create_task_worktree(&task, &worktree).unwrap();
         write(&worktree.join("a.txt"), contents);
         assert!(vcs.commit_task(&worktree, "polywright: change a").unwrap());
-        (branch, worktree)
+        (branch.name, worktree)
+    }
+
+    /// The commit HEAD points at.
+    fn head(&self) -> String {
+        self.git(self.root(), &["rev-parse", "HEAD"])
+            .trim()
+            .to_string()
+    }
+
+    /// A merge of the user's own that stopped on a conflict in `a.txt`.
+    fn conflicted_merge(&self) {
+        self.git(self.root(), &["checkout", "-q", "-b", "feature"]);
+        self.write("a.txt", "feature\n");
+        self.git(self.root(), &["commit", "-qam", "feature"]);
+        self.git(self.root(), &["checkout", "-q", "-"]);
+        self.write("a.txt", "main\n");
+        self.git(self.root(), &["commit", "-qam", "main"]);
+        assert!(!self.git_succeeds(self.root(), &["merge", "feature"]));
+        assert!(self.merge_in_progress());
     }
 
     fn last_author(&self, dir: &Path) -> String {
@@ -151,12 +174,14 @@ fn a_plain_folder_is_not_a_repository() {
     let task = TaskId::generate();
     let worktree = fixture.worktree(&task);
     assert!(!vcs.is_repo());
+    assert_eq!(vcs.enclosing_repo(), None);
     let errors = [
         vcs.create_task_worktree(&task, &worktree).unwrap_err(),
-        vcs.changed_files("polywright/x").unwrap_err(),
-        vcs.diff("polywright/x").unwrap_err(),
+        vcs.changed_files(None, "polywright/x").unwrap_err(),
+        vcs.diff(Some("HEAD"), "polywright/x").unwrap_err(),
         vcs.apply("polywright/x").unwrap_err(),
         vcs.discard("polywright/x", &worktree).unwrap_err(),
+        vcs.remove_worktree(&worktree).unwrap_err(),
     ];
     for err in &errors {
         assert_eq!(command_of(err), "<not a repository>");
@@ -164,6 +189,67 @@ fn a_plain_folder_is_not_a_repository() {
     }
     let err = vcs.commit_task(fixture.root(), "x").unwrap_err();
     assert_eq!(command_of(&err), "add");
+}
+
+#[test]
+fn the_root_of_a_repository_is_a_repository() {
+    let fixture = Fixture::repo();
+    let vcs = fixture.vcs();
+    assert!(vcs.is_repo());
+    assert_eq!(vcs.enclosing_repo(), None, "it is its own repository");
+}
+
+#[test]
+fn a_folder_nested_in_a_repository_is_not_one() {
+    let fixture = Fixture::repo();
+    let nested = fixture.root().join("site");
+    std::fs::create_dir(&nested).unwrap();
+    let vcs = fixture.isolated(GitVcs::new(&nested));
+    assert!(!vcs.is_repo());
+    let parent = vcs.enclosing_repo().unwrap();
+    assert!(same_dir(&parent, fixture.root()), "{}", parent.display());
+
+    // Nothing runs on, or merges into, the parent repository.
+    let task = TaskId::generate();
+    let err = vcs
+        .create_task_worktree(&task, &nested.join("wt"))
+        .unwrap_err();
+    assert_eq!(command_of(&err), "<not a repository>");
+    assert_eq!(
+        command_of(&vcs.apply("polywright/x").unwrap_err()),
+        "<not a repository>"
+    );
+
+    // Once the folder is its own repository, it no longer reports the parent.
+    vcs.init().unwrap();
+    assert!(vcs.is_repo());
+    assert_eq!(vcs.enclosing_repo(), None);
+}
+
+#[test]
+fn a_repository_with_no_commit_yet_has_no_base_for_a_task() {
+    let fixture = Fixture::new();
+    fixture.git(fixture.root(), &["init", "-q"]);
+    let vcs = fixture.vcs();
+    assert!(vcs.is_repo());
+    let task = TaskId::generate();
+    let err = vcs
+        .create_task_worktree(&task, &fixture.worktree(&task))
+        .unwrap_err();
+    assert_eq!(command_of(&err), "rev-parse");
+}
+
+#[test]
+fn directories_compare_by_their_canonical_form() {
+    let fixture = Fixture::new();
+    let root = fixture.root();
+    std::fs::create_dir(root.join("sub")).unwrap();
+    assert!(same_dir(root, &root.join("sub").join("..")));
+    assert!(!same_dir(root, root.parent().unwrap()));
+    // Paths that do not exist compare as they are written.
+    let missing = root.join("missing");
+    assert!(same_dir(&missing, &missing));
+    assert!(!same_dir(&missing, &root.join("other")));
 }
 
 #[test]
@@ -261,8 +347,17 @@ fn a_task_works_on_its_own_branch_and_is_applied_then_discarded() {
     let task = TaskId("task_1".to_string());
     let worktree = fixture.worktree(&task);
 
+    let start = fixture.head();
     let branch = vcs.create_task_worktree(&task, &worktree).unwrap();
-    assert_eq!(branch, "polywright/task_1");
+    assert_eq!(
+        branch,
+        TaskBranch {
+            name: "polywright/task_1".to_string(),
+            base: start,
+        }
+    );
+    let TaskBranch { name: branch, base } = branch;
+    let base = Some(base.as_str());
     assert_eq!(
         std::fs::read_to_string(worktree.join("a.txt")).unwrap(),
         "one\n"
@@ -279,18 +374,18 @@ fn a_task_works_on_its_own_branch_and_is_applied_then_discarded() {
     );
     assert_eq!(fixture.git(&worktree, &["status", "--porcelain"]), "");
 
-    assert_eq!(
-        vcs.changed_files(&branch).unwrap(),
-        vec![
-            changed("a.txt", FileChange::Modified),
-            changed("b.txt", FileChange::Added),
-            changed("c.txt", FileChange::Deleted),
-        ]
-    );
-    let diff = vcs.diff(&branch).unwrap();
+    let changes = vec![
+        changed("a.txt", FileChange::Modified),
+        changed("b.txt", FileChange::Added),
+        changed("c.txt", FileChange::Deleted),
+    ];
+    assert_eq!(vcs.changed_files(None, &branch).unwrap(), changes);
+    assert_eq!(vcs.changed_files(base, &branch).unwrap(), changes);
+    let diff = vcs.diff(None, &branch).unwrap();
     assert!(diff.contains("diff --git a/a.txt b/a.txt"), "{diff}");
     assert!(diff.contains("\n+two\n"), "{diff}");
     assert!(diff.contains("b.txt"), "{diff}");
+    assert_eq!(vcs.diff(base, &branch).unwrap(), diff);
     assert_eq!(fixture.read("a.txt"), "one\n", "nothing applied yet");
 
     vcs.apply(&branch).unwrap();
@@ -304,7 +399,17 @@ fn a_task_works_on_its_own_branch_and_is_applied_then_discarded() {
         "1",
         "--no-ff always records a merge commit"
     );
-    assert_eq!(vcs.changed_files(&branch).unwrap(), vec![], "now merged");
+    assert_eq!(
+        vcs.changed_files(None, &branch).unwrap(),
+        vec![],
+        "measured from HEAD, nothing is left once merged"
+    );
+    assert_eq!(
+        vcs.changed_files(base, &branch).unwrap(),
+        changes,
+        "measured from its base, an applied task still shows what it changed"
+    );
+    assert_eq!(vcs.diff(base, &branch).unwrap(), diff);
 
     vcs.discard(&branch, &worktree).unwrap();
     assert!(!worktree.exists());
@@ -312,6 +417,64 @@ fn a_task_works_on_its_own_branch_and_is_applied_then_discarded() {
         fixture.git(fixture.root(), &["branch", "--list", "polywright/*"]),
         ""
     );
+}
+
+#[test]
+fn an_applied_task_loses_its_worktree_and_keeps_its_branch() {
+    let fixture = Fixture::repo();
+    let vcs = fixture.vcs();
+    let (branch, worktree) = fixture.task_changing_a("theirs\n");
+    vcs.apply(&branch).unwrap();
+
+    vcs.remove_worktree(&worktree).unwrap();
+    assert!(!worktree.exists());
+    assert_eq!(
+        fixture
+            .git(fixture.root(), &["worktree", "list", "--porcelain"])
+            .matches("worktree ")
+            .count(),
+        1
+    );
+    assert_eq!(
+        fixture
+            .git(fixture.root(), &["branch", "--list", "polywright/*"])
+            .trim(),
+        branch
+    );
+    assert_eq!(fixture.read("a.txt"), "theirs\n");
+}
+
+#[test]
+fn removing_a_worktree_deleted_by_hand_prunes_git_s_record_of_it() {
+    let fixture = Fixture::repo();
+    let vcs = fixture.vcs();
+    let (branch, worktree) = fixture.task_changing_a("theirs\n");
+    std::fs::remove_dir_all(&worktree).unwrap();
+    let worktrees = || {
+        fixture
+            .git(fixture.root(), &["worktree", "list", "--porcelain"])
+            .matches("worktree ")
+            .count()
+    };
+    assert_eq!(worktrees(), 2, "git still lists the deleted worktree");
+
+    vcs.remove_worktree(&worktree).unwrap();
+    assert_eq!(worktrees(), 1);
+    assert_eq!(
+        fixture
+            .git(fixture.root(), &["branch", "--list", "polywright/*"])
+            .trim(),
+        branch
+    );
+}
+
+#[test]
+fn a_worktree_that_is_not_a_task_s_cannot_be_removed() {
+    let fixture = Fixture::repo();
+    let stranger = fixture.root().join("stranger");
+    std::fs::create_dir(&stranger).unwrap();
+    let err = fixture.vcs().remove_worktree(&stranger).unwrap_err();
+    assert_eq!(command_of(&err), "worktree remove");
 }
 
 #[test]
@@ -324,7 +487,7 @@ fn a_renamed_file_is_reported_under_its_new_path() {
     std::fs::rename(worktree.join("a.txt"), worktree.join("renamed.txt")).unwrap();
     assert!(vcs.commit_task(&worktree, "rename").unwrap());
     assert_eq!(
-        vcs.changed_files(&branch).unwrap(),
+        vcs.changed_files(Some(&branch.base), &branch.name).unwrap(),
         vec![changed("renamed.txt", FileChange::Other)]
     );
 }
@@ -359,6 +522,101 @@ fn apply_backs_out_of_a_conflicting_merge() {
 }
 
 #[test]
+fn apply_never_aborts_a_merge_the_user_left_unfinished() {
+    let fixture = Fixture::repo();
+    let (branch, _worktree) = fixture.task_changing_a("theirs\n");
+    fixture.conflicted_merge();
+    let conflicted = fixture.read("a.txt");
+    let status = fixture.status();
+
+    let err = fixture.vcs().apply(&branch).unwrap_err();
+    assert_eq!(command_of(&err), "merge");
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "git merge failed: a merge is in progress in the project; finish or abort it, \
+             then apply the task.\n{MERGE_NOT_APPLIED}"
+        )
+    );
+    assert!(fixture.merge_in_progress(), "the user's merge is untouched");
+    assert_eq!(fixture.read("a.txt"), conflicted);
+    assert_eq!(fixture.status(), status);
+}
+
+#[test]
+fn apply_waits_for_any_unfinished_operation() {
+    let fixture = Fixture::repo();
+    let (branch, _worktree) = fixture.task_changing_a("theirs\n");
+    let vcs = fixture.vcs();
+    let git_dir = fixture.root().join(".git");
+    let head = fixture.head();
+    for (marker, operation) in IN_PROGRESS {
+        let path = git_dir.join(marker);
+        if marker.contains('-') {
+            std::fs::create_dir(&path).unwrap();
+        } else {
+            std::fs::write(&path, format!("{head}\n")).unwrap();
+        }
+        let err = vcs.apply(&branch).unwrap_err();
+        assert!(
+            err.to_string()
+                .starts_with(&format!("git merge failed: {operation} is in progress")),
+            "{marker}: {err}"
+        );
+        assert!(path.exists(), "{marker} is left alone");
+        assert_eq!(fixture.head(), head, "{marker}: nothing merged");
+        if path.is_dir() {
+            std::fs::remove_dir(&path).unwrap();
+        } else {
+            std::fs::remove_file(&path).unwrap();
+        }
+    }
+    vcs.apply(&branch).unwrap();
+    assert_eq!(fixture.read("a.txt"), "theirs\n");
+}
+
+#[test]
+fn apply_refuses_a_detached_head() {
+    let fixture = Fixture::repo();
+    let (branch, _worktree) = fixture.task_changing_a("theirs\n");
+    fixture.git(fixture.root(), &["checkout", "-q", "--detach"]);
+    let head = fixture.head();
+
+    let err = fixture.vcs().apply(&branch).unwrap_err();
+    assert_eq!(command_of(&err), "merge");
+    assert_eq!(
+        err.to_string(),
+        format!("git merge failed: {NOT_ON_A_BRANCH}.\n{MERGE_NOT_APPLIED}")
+    );
+    assert_eq!(fixture.head(), head);
+    assert_eq!(fixture.read("a.txt"), "one\n");
+}
+
+#[test]
+fn without_an_identity_polywright_records_the_merge_as_itself() {
+    let fixture = Fixture::new();
+    fixture.write("a.txt", "one\n");
+    fixture.write(".polywright/.gitignore", crate::store::GITIGNORE);
+    let vcs = fixture.anonymous();
+    vcs.init().unwrap();
+    let (branch, _worktree) = fixture.task_changing_a_with(&vcs, "theirs\n");
+
+    vcs.apply(&branch).unwrap();
+    assert_eq!(fixture.read("a.txt"), "theirs\n");
+    let polywright = format!("{FALLBACK_NAME} <{FALLBACK_EMAIL}>");
+    assert_eq!(
+        fixture.last_author(fixture.root()),
+        format!("{polywright}|{polywright}")
+    );
+    assert_eq!(
+        fixture
+            .git(fixture.root(), &["rev-list", "--count", "--merges", "HEAD"])
+            .trim(),
+        "1"
+    );
+}
+
+#[test]
 fn discard_cleans_up_after_a_worktree_deleted_by_hand() {
     let fixture = Fixture::repo();
     let (branch, worktree) = fixture.task_changing_a("theirs\n");
@@ -383,14 +641,16 @@ fn an_unknown_branch_is_a_git_failure() {
     let fixture = Fixture::repo();
     let vcs = fixture.vcs();
     let missing = fixture.root().join("missing");
-    assert_eq!(
-        command_of(&vcs.changed_files("polywright/none").unwrap_err()),
-        "diff"
-    );
-    assert_eq!(
-        command_of(&vcs.diff("polywright/none").unwrap_err()),
-        "diff"
-    );
+    for base in [None, Some("HEAD")] {
+        assert_eq!(
+            command_of(&vcs.changed_files(base, "polywright/none").unwrap_err()),
+            "diff"
+        );
+        assert_eq!(
+            command_of(&vcs.diff(base, "polywright/none").unwrap_err()),
+            "diff"
+        );
+    }
     assert_eq!(
         command_of(&vcs.apply("polywright/none").unwrap_err()),
         "merge"
@@ -435,14 +695,18 @@ fn a_missing_git_is_unavailable() {
     let task = TaskId::generate();
     let worktree = fixture.worktree(&task);
     assert!(!vcs.is_repo());
+    assert_eq!(vcs.enclosing_repo(), None);
     let errors = [
         vcs.init().unwrap_err(),
         vcs.create_task_worktree(&task, &worktree).unwrap_err(),
         vcs.commit_task(fixture.root(), "x").map(drop).unwrap_err(),
-        vcs.changed_files("polywright/x").map(drop).unwrap_err(),
-        vcs.diff("polywright/x").map(drop).unwrap_err(),
+        vcs.changed_files(None, "polywright/x")
+            .map(drop)
+            .unwrap_err(),
+        vcs.diff(None, "polywright/x").map(drop).unwrap_err(),
         vcs.apply("polywright/x").unwrap_err(),
         vcs.discard("polywright/x", &worktree).unwrap_err(),
+        vcs.remove_worktree(&worktree).unwrap_err(),
     ];
     for err in &errors {
         assert_eq!(command_of(err), "<unavailable>");

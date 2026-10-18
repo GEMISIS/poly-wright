@@ -75,8 +75,72 @@ pub struct SetupReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_note: Option<String>,
     /// The autonomy level in effect for this project.
+    #[serde(default)]
     pub autonomy: AutonomyLevel,
     /// Whether that level is the project's own (from its manifest) rather
     /// than the user's default.
+    #[serde(default)]
     pub autonomy_from_project: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn report() -> SetupReport {
+        SetupReport {
+            credentials: CredentialStatus {
+                source: CredentialSource::Leviath,
+                found: Some(KeyOrigin::Environment("META_AI_API_KEY".to_string())),
+                detail: "found in the environment".to_string(),
+            },
+            backend: BackendStatus::Ready {
+                version: "lev 0.6.4".to_string(),
+            },
+            model: "muse-spark-1.3".to_string(),
+            project_state: true,
+            git_repo: false,
+            git_note: Some("inside the repository at /code/app".to_string()),
+            autonomy: AutonomyLevel::GuideMe,
+            autonomy_from_project: true,
+        }
+    }
+
+    #[test]
+    fn a_report_round_trips_with_its_git_note_and_autonomy() {
+        let report = report();
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["git_note"], "inside the repository at /code/app");
+        assert_eq!(json["autonomy"], "guide_me");
+        assert_eq!(json["autonomy_from_project"], true);
+        assert_eq!(serde_json::from_value::<SetupReport>(json).unwrap(), report);
+    }
+
+    #[test]
+    fn a_report_without_a_git_note_leaves_it_out() {
+        let report = SetupReport {
+            git_note: None,
+            ..report()
+        };
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json.get("git_note"), None);
+    }
+
+    #[test]
+    fn a_report_from_before_the_new_fields_takes_their_defaults() {
+        let mut json = serde_json::to_value(report()).unwrap();
+        let fields = json.as_object_mut().unwrap();
+        for field in ["git_note", "autonomy", "autonomy_from_project"] {
+            fields.remove(field);
+        }
+        assert_eq!(
+            serde_json::from_value::<SetupReport>(json).unwrap(),
+            SetupReport {
+                git_note: None,
+                autonomy: AutonomyLevel::Balanced,
+                autonomy_from_project: false,
+                ..report()
+            }
+        );
+    }
 }

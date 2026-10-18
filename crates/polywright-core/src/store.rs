@@ -81,7 +81,9 @@ pub trait StateStore: Send + Sync {
     /// Whether the project has state yet.
     fn exists(&self) -> bool;
     /// Create the state directory with `manifest`. Idempotent: an existing
-    /// manifest is kept.
+    /// manifest is kept as it is, and whatever else is missing (as in a
+    /// fresh clone of a project that commits `.polywright/`, which has no
+    /// git-ignored directories) is restored.
     fn init(&self, manifest: &ProjectManifest) -> Result<(), StoreError>;
     /// The manifest, or `None` before [`StateStore::init`].
     fn load_manifest(&self) -> Result<Option<ProjectManifest>, StoreError>;

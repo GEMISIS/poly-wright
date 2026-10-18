@@ -95,6 +95,22 @@ const FALLBACK_IDENTITY: &[&str] = &[
 /// out of the merge.
 pub const MERGE_NOT_APPLIED: &str = "The changes were not applied; the project is unchanged.";
 
+/// Why [`Vcs::apply`] refuses a project whose HEAD is not on a branch: a
+/// merge there would make a commit no branch holds.
+pub const NOT_ON_A_BRANCH: &str = "the project is not on a branch (its HEAD is detached); check out a branch, then apply the task";
+
+/// The operations that leave a marker in the git directory while they are
+/// unfinished, and how [`Vcs::apply`] names them when it refuses to merge on
+/// top of one.
+const IN_PROGRESS: &[(&str, &str)] = &[
+    ("MERGE_HEAD", "a merge"),
+    ("CHERRY_PICK_HEAD", "a cherry-pick"),
+    ("REVERT_HEAD", "a revert"),
+    ("rebase-merge", "a rebase"),
+    ("rebase-apply", "a rebase (or git am)"),
+    ("BISECT_LOG", "a bisect"),
+];
+
 /// [`Vcs`] backed by the `git` command line.
 ///
 /// Every command runs through [`process::command`] with `-C <dir>`, so no
@@ -169,12 +185,11 @@ impl GitVcs {
         })
     }
 
-    /// Whether the project root is inside a git work tree: `Ok`, or
+    /// Ok when the project folder is a repository's root, otherwise
     /// [`VcsError::NotARepository`], or [`VcsError::Unavailable`] when git
-    /// itself cannot run.
-    /// Ok when the project folder is a repository's root. A folder nested in
-    /// another repository is reported as not a repository, so a task never
-    /// runs on (or merges into) the parent.
+    /// itself cannot run. A folder nested in another repository is reported
+    /// as not a repository, so a task never runs on (or merges into) the
+    /// parent.
     fn require_repo(&self) -> Result<(), VcsError> {
         match self.toplevel() {
             Ok(Some(top)) if same_dir(&top, &self.root) => Ok(()),
@@ -230,13 +245,64 @@ impl GitVcs {
         )
     }
 
-    /// Back out of a merge that stopped on a conflict. When git refused to
-    /// start the merge there is nothing to abort, and that refusal is ignored.
+    /// Ok when a merge into the project's current branch is safe to start:
+    /// no merge, cherry-pick, revert, rebase or bisect is unfinished, and
+    /// HEAD is on a branch. Otherwise a [`VcsError::Failed`] for `merge` that
+    /// says what to do first.
+    fn ready_to_merge(&self) -> Result<(), VcsError> {
+        let mut markers = self.git(&self.root);
+        markers.arg("rev-parse");
+        for (marker, _) in IN_PROGRESS {
+            markers.args(["--git-path", marker]);
+        }
+        self.run("rev-parse", &mut markers)
+            .and_then(|paths| {
+                // Each path is relative to the project root (where git runs),
+                // or absolute in a linked worktree; `join` handles both.
+                let busy = paths
+                    .lines()
+                    .zip(IN_PROGRESS)
+                    .find(|(path, _)| self.root.join(path).exists());
+                match busy {
+                    Some((_, (_, operation))) => Err(refusal(&format!(
+                        "{operation} is in progress in the project; finish or abort it, \
+                         then apply the task"
+                    ))),
+                    None => Ok(()),
+                }
+            })
+            .and_then(|()| {
+                self.run(
+                    "symbolic-ref",
+                    self.git(&self.root).args(["symbolic-ref", "-q", "HEAD"]),
+                )
+                .map(drop)
+                .map_err(|_| refusal(NOT_ON_A_BRANCH))
+            })
+    }
+
+    /// Whether the project has a merge in progress.
+    fn merging(&self) -> bool {
+        self.run(
+            "rev-parse",
+            self.git(&self.root)
+                .args(["rev-parse", "-q", "--verify", "MERGE_HEAD"]),
+        )
+        .is_ok()
+    }
+
+    /// Back out of the merge [`Vcs::apply`] started, when it stopped on a
+    /// conflict. When git refused to start the merge, no merge is in
+    /// progress and nothing is aborted. [`GitVcs::ready_to_merge`] made sure
+    /// no earlier merge was unfinished, so the only merge this can abort is
+    /// PolyWright's own.
     fn abort_merge(&self) {
-        let _ = self.run(
-            "merge --abort",
-            self.git(&self.root).args(["merge", "--abort"]),
-        );
+        if self.merging() {
+            let _ = self.run(
+                "merge --abort",
+                self.git(&self.root).args(["merge", "--abort"]),
+            );
+        }
     }
 }
 
@@ -253,8 +319,9 @@ impl Vcs for GitVcs {
     }
 
     /// `git init`, `git add -A`, and a first commit. Does nothing when the
-    /// project is already inside a repository, so it can never sweep a
-    /// user's uncommitted work into a commit.
+    /// project folder is already a repository's root, so it can never sweep
+    /// a user's uncommitted work into a commit. A folder nested in another
+    /// repository gets its own.
     fn init(&self) -> Result<(), VcsError> {
         if self.is_repo() {
             return Ok(());
@@ -332,41 +399,40 @@ impl Vcs for GitVcs {
         )
     }
 
-    /// `git merge --no-ff --no-edit <branch>`. When the merge fails, whether
-    /// git refused to start it over uncommitted changes it would overwrite or
-    /// it stopped on a conflict, the project is left as it was and the error
+    /// `git merge --no-ff --no-edit <branch>`, refused unless HEAD is on a
+    /// branch and no other operation (a merge, cherry-pick, revert, rebase or
+    /// bisect) is unfinished. The merge commit falls back to PolyWright's
+    /// identity as a task commit does, and otherwise honours the user's
+    /// configuration (signing, hooks). When the merge fails, whether git
+    /// refused to start it over uncommitted changes it would overwrite or it
+    /// stopped on a conflict, the project is left as it was and the error
     /// carries what git said.
     fn apply(&self, branch: &str) -> Result<(), VcsError> {
         self.require_repo()?;
-        self.output(
-            self.git(&self.root)
-                .args(["merge", "--no-ff", "--no-edit", "--end-of-options"])
-                .arg(branch),
-        )
-        .and_then(|output| {
-            if output.status.success() {
-                Ok(())
-            } else {
-                self.abort_merge();
-                Err(failed("merge", &output, MERGE_NOT_APPLIED))
-            }
-        })
+        self.ready_to_merge()
+            .and_then(|()| {
+                self.output(
+                    self.git(&self.root)
+                        .args(self.identity(&self.root))
+                        .args(["merge", "--no-ff", "--no-edit", "--end-of-options"])
+                        .arg(branch),
+                )
+            })
+            .and_then(|output| {
+                if output.status.success() {
+                    Ok(())
+                } else {
+                    self.abort_merge();
+                    Err(failed("merge", &output, MERGE_NOT_APPLIED))
+                }
+            })
     }
 
-    /// Removes the worktree (or, when it was already deleted by hand, prunes
-    /// git's record of it) and then deletes the branch.
+    /// Removes the worktree as [`Vcs::remove_worktree`] does, then deletes
+    /// the branch.
     fn discard(&self, branch: &str, worktree: &Path) -> Result<(), VcsError> {
-        self.require_repo()?;
-        let mut remove = self.git(&self.root);
-        if worktree.exists() {
-            remove
-                .args(["worktree", "remove", "--force", "--end-of-options"])
-                .arg(worktree);
-        } else {
-            remove.args(["worktree", "prune"]);
-        }
-        self.run("worktree remove", &mut remove)
-            .and_then(|_| {
+        self.remove_worktree(worktree)
+            .and_then(|()| {
                 self.run(
                     "branch -D",
                     self.git(&self.root)
@@ -376,6 +442,8 @@ impl Vcs for GitVcs {
             .map(drop)
     }
 
+    /// `git worktree remove --force`, or, when the worktree was already
+    /// deleted by hand, `git worktree prune` to drop git's record of it.
     fn remove_worktree(&self, worktree: &Path) -> Result<(), VcsError> {
         self.require_repo()?;
         let mut remove = self.git(&self.root);
@@ -390,7 +458,6 @@ impl Vcs for GitVcs {
     }
 }
 
-/// The three-dot range from where `branch` and HEAD diverged to `branch`.
 /// The commits to compare: from the task's recorded `base` when there is one
 /// (still right after the branch is merged), otherwise from where the branch
 /// diverged from HEAD.
@@ -407,6 +474,15 @@ fn same_dir(a: &Path, b: &Path) -> bool {
     match (dunce::canonicalize(a), dunce::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
         _ => a == b,
+    }
+}
+
+/// Why [`Vcs::apply`] will not start a merge: a [`VcsError::Failed`] for
+/// `merge` that gives `reason` and [`MERGE_NOT_APPLIED`].
+fn refusal(reason: &str) -> VcsError {
+    VcsError::Failed {
+        command: "merge".to_string(),
+        stderr: format!("{reason}.\n{MERGE_NOT_APPLIED}"),
     }
 }
 

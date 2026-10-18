@@ -627,6 +627,115 @@ mod tests {
     }
 
     #[test]
+    fn a_split_endpoint_receives_commands_in_order() {
+        let (link, endpoint) = channel(noop());
+        let (commands, _events) = endpoint.split();
+        assert_eq!(commands.try_recv(), None, "nothing queued yet");
+        assert!(link.send(Command::LoadSummary));
+        assert!(link.send(Command::LoadSetup));
+        assert_eq!(commands.recv(), Some(Command::LoadSummary));
+        assert_eq!(commands.try_recv(), Some(Command::LoadSetup));
+        assert_eq!(commands.try_recv(), None);
+    }
+
+    #[test]
+    fn a_split_receiver_waits_for_a_command_from_another_thread() {
+        let (link, endpoint) = channel(noop());
+        let (commands, _events) = endpoint.split();
+        let sender = std::thread::spawn(move || {
+            assert!(link.send(Command::LoadTasks));
+            link
+        });
+        assert_eq!(commands.recv(), Some(Command::LoadTasks));
+        drop(sender.join().unwrap());
+        assert_eq!(commands.recv(), None, "the link is gone");
+    }
+
+    #[test]
+    fn a_split_receiver_reports_a_closed_link() {
+        let (link, endpoint) = channel(noop());
+        let (commands, _events) = endpoint.split();
+        assert!(link.send(Command::LoadDecisions));
+        drop(link);
+        assert_eq!(
+            commands.recv(),
+            Some(Command::LoadDecisions),
+            "what was queued is still delivered"
+        );
+        assert_eq!(commands.recv(), None);
+        assert_eq!(commands.try_recv(), None);
+    }
+
+    #[test]
+    fn split_event_senders_share_one_ui_and_wake_it_every_time() {
+        let (repaint, repaints) = counting_repaint();
+        let (link, endpoint) = channel(repaint);
+        let (_commands, events) = endpoint.split();
+        let other = events.clone();
+        let from_thread = events.clone();
+        assert!(events.emit(Event::ProjectStateReady));
+        assert!(other.emit(Event::Decisions(vec![])));
+        let sent = std::thread::spawn(move || from_thread.emit(Event::Tasks(vec![])));
+        assert!(sent.join().unwrap());
+        assert_eq!(
+            link.drain(),
+            vec![
+                Event::ProjectStateReady,
+                Event::Decisions(vec![]),
+                Event::Tasks(vec![]),
+            ]
+        );
+        assert_eq!(repaints.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn a_split_event_sender_reports_a_closed_ui_and_still_repaints() {
+        let (repaint, repaints) = counting_repaint();
+        let (link, endpoint) = channel(repaint);
+        let (_commands, events) = endpoint.split();
+        drop(link);
+        assert!(!events.emit(Event::ProjectStateReady));
+        assert!(!events.clone().emit(Event::ProjectStateReady));
+        assert_eq!(repaints.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_refusal_names_what_it_is_about() {
+        let subjects = [
+            Subject::Task(TaskId("task_1".to_string())),
+            Subject::Question(QuestionId("q_1".to_string())),
+            Subject::Decision(DecisionId("dec_1".to_string())),
+            Subject::View("open-todos".to_string()),
+            Subject::Activity(ActivityId(7)),
+            Subject::Settings,
+            Subject::Conversation(ConversationId("conv_1".to_string())),
+        ];
+        let distinct: std::collections::HashSet<Subject> = subjects.iter().cloned().collect();
+        assert_eq!(distinct.len(), subjects.len());
+
+        let (link, endpoint) = channel(noop());
+        let (_commands, events) = endpoint.split();
+        for subject in &subjects {
+            events.emit(Event::Refused {
+                subject: subject.clone(),
+                message: "not now".to_string(),
+            });
+        }
+        let refused: Vec<Event> = subjects
+            .iter()
+            .map(|subject| Event::Refused {
+                subject: subject.clone(),
+                message: "not now".to_string(),
+            })
+            .collect();
+        assert_eq!(link.drain(), refused);
+        assert_eq!(
+            format!("{:?}", refused[5]),
+            r#"Refused { subject: Settings, message: "not now" }"#
+        );
+    }
+
+    #[test]
     fn drain_returns_nothing_when_idle() {
         let (link, _endpoint) = channel(noop());
         assert!(link.drain().is_empty());
