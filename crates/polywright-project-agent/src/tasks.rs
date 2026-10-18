@@ -69,6 +69,15 @@ pub(crate) struct LiveTask {
     pub(crate) interactions: BTreeMap<String, Interaction>,
 }
 
+impl LiveTask {
+    /// Whether it is the Project Creator's scaffolder.
+    pub(crate) fn scaffolds(&self) -> bool {
+        self.caller
+            .as_ref()
+            .is_some_and(|caller| caller.creator.is_some())
+    }
+}
+
 /// The tool call a task's result goes back to.
 #[derive(Debug, Clone)]
 pub(crate) struct Caller {
@@ -367,8 +376,12 @@ impl Service {
                 });
             }
             TaskEvent::Activity { detail, .. } => {
-                let id = self.state().tasks[task].activity;
-                self.emit(Event::ActivityUpdated { id, detail });
+                let (id, scaffolding) = {
+                    let state = self.state();
+                    let live = &state.tasks[task];
+                    (live.activity, live.scaffolds())
+                };
+                self.report_detail(id, scaffolding, detail);
             }
             TaskEvent::NeedsInput { interaction, .. } => self.needs_input(task, interaction),
             TaskEvent::Finished { status, result, .. } => {
@@ -389,19 +402,28 @@ impl Service {
     ) {
         let updated = self.state().tasks.get_mut(task).map(|live| {
             let detail = change(live);
-            (live.record.clone(), live.activity, detail)
+            (live.record.clone(), live.activity, live.scaffolds(), detail)
         });
-        let Some((record, activity, detail)) = updated else {
+        let Some((record, activity, scaffolding, detail)) = updated else {
             return;
         };
         self.save_task(&record);
         self.emit(Event::TaskUpdated(Box::new(record)));
         if let Some(detail) = detail {
-            self.emit(Event::ActivityUpdated {
-                id: activity,
-                detail,
-            });
+            self.report_detail(activity, scaffolding, detail);
         }
+    }
+
+    /// Show what a task's `activity` is doing now; for the Project
+    /// Creator's scaffolder, on its Scaffold step too.
+    fn report_detail(&self, activity: ActivityId, scaffolding: bool, detail: String) {
+        if scaffolding {
+            self.scaffold_detail(&detail);
+        }
+        self.emit(Event::ActivityUpdated {
+            id: activity,
+            detail,
+        });
     }
 
     /// Save `record`, telling the user when that fails.
@@ -509,7 +531,7 @@ impl Service {
             let report = task_report(&record, &result);
             self.complete_locked(&mut state, id, &caller.call, report, failed);
             let open = match &caller.creator {
-                Some(name) => self.end_creator(&mut state, id, name, &record.status),
+                Some(name) => self.scaffolded(&mut state, id, name, &record.status),
                 None => id.clone(),
             };
             let next = self.decide(&mut state, &open);

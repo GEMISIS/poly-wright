@@ -26,6 +26,7 @@ use serde_json::Value;
 use crate::calls::Call;
 use crate::context;
 use crate::conversation::{Asked, Purpose, Turn, new_message, tool_result};
+use crate::generate::generation_outcome;
 use crate::service::{Service, State, Target};
 
 /// The most tool rounds the Project Agent may take for one message from the
@@ -76,7 +77,7 @@ pub(crate) const CONTEXT_SIGNALS: [&str; 8] = [
 
 /// Why a turn ended.
 #[derive(Debug)]
-enum End {
+pub(crate) enum End {
     /// The model finished its reply.
     Done(StopReason),
     /// Tool calls wait for the user or a task.
@@ -375,7 +376,10 @@ impl Service {
         } else if conversation.resume {
             conversation.resume = false;
         } else {
-            let text = conversation.queue.pop_front()?;
+            let text = match self.start_generation(conversation) {
+                Some(instruction) => instruction,
+                None => conversation.queue.pop_front()?,
+            };
             let history = context::history(&conversation.records);
             let mut items: Vec<TurnItem> = context::dangling_calls(&history)
                 .iter()
@@ -392,7 +396,7 @@ impl Service {
         };
         targets.insert(turn.activity, Target::Turn(id.clone()));
         conversation.running = Some(turn.clone());
-        let name = &self.agent(conversation.creator).name;
+        let name = &self.agent(conversation.kind).name;
         self.emit(Event::ActivityStarted {
             id: turn.activity,
             label: format!("{name}: thinking"),
@@ -429,11 +433,11 @@ impl Service {
             if turn.cancel.is_cancelled() {
                 return End::Cancelled;
             }
-            let (creator, records, rounds) = {
+            let (kind, records, rounds) = {
                 let mut state = self.state();
                 let conversation = conversation(&mut state, id);
                 (
-                    conversation.creator,
+                    conversation.kind,
                     conversation.records.clone(),
                     conversation.rounds,
                 )
@@ -441,8 +445,7 @@ impl Service {
             if rounds >= MAX_TOOL_ROUNDS {
                 return End::Capped;
             }
-            let request =
-                context::request(self, self.agent(creator), &records, turn.cancel.clone());
+            let request = context::request(self, self.agent(kind), &records, turn.cancel.clone());
             let sink = self.turn_sink(id, turn);
             let outcome = match self.runtime.block_on(self.reasoner.turn(request, sink)) {
                 Ok(outcome) => outcome,
@@ -470,7 +473,7 @@ impl Service {
                     results.push(tool_result(&call.id, STOPPED.to_string(), true));
                     continue;
                 }
-                match self.call_tool(id, creator, call) {
+                match self.call_tool(id, kind, call) {
                     Some(result) => results.push(result),
                     None => waiting = true,
                 }
@@ -525,6 +528,7 @@ impl Service {
     fn end_turn(self: &Arc<Self>, id: &ConversationId, turn: &Turn, end: End) -> Option<Turn> {
         let mut state = self.state();
         state.targets.remove(&turn.activity);
+        let generated = generation_outcome(conversation(&mut state, id), &end);
         let failed = matches!(end, End::Failed(_));
         let (notice, outcome) = match end {
             End::Done(stop) => (stop_notice(stop), ActivityOutcome::Succeeded),
@@ -554,6 +558,11 @@ impl Service {
             id: turn.activity,
             outcome,
         });
+        // Report the generation once its turn has fully ended, so the
+        // conversation the project opens on is complete.
+        if let Some((step, detail)) = generated {
+            self.finish_generation(id, step, detail);
+        }
         // After a model failure, check the setup again (a missing or rejected
         // key shows there), once the user has been told what happened.
         if failed {

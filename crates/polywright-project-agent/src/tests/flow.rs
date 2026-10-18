@@ -4,7 +4,9 @@
 use polywright_backend::fake::{FakeBackendCall, FakeTaskScript};
 use polywright_backend::tools::{ASK_USER, DISPATCH_SPECIALIST};
 use polywright_backend::{Interaction, InteractionAnswer, InteractionKind, TaskEvent, TurnItem};
-use polywright_core::conversation::{Answer, MessageContent, QuestionOption, Role};
+use polywright_core::conversation::{
+    Answer, ConversationKind, MessageContent, QuestionOption, Role,
+};
 use polywright_core::decision::{DecidedBy, DecisionCategory, DecisionStatus, Door, Impact};
 use polywright_core::settings::DEFAULT_MODEL;
 use polywright_core::setup::BackendStatus;
@@ -349,7 +351,10 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
         .filter(|r| matches!(r, TranscriptRecord::Message { .. }))
         .count();
     assert_eq!(shown, 6, "{transcript:#?}");
-    assert_eq!(transcript[0], TranscriptRecord::Opened { creator: false });
+    assert_eq!(
+        transcript[0],
+        TranscriptRecord::opened(ConversationKind::ProjectAgent)
+    );
 
     let rig = h.stop();
     assert_eq!(rig.backend.calls().last(), Some(&FakeBackendCall::Shutdown));

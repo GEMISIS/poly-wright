@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 
 use polywright_backend::tools::*;
 use polywright_backend::{ReasonerError, StopReason, TurnItem};
-use polywright_core::conversation::MessageContent;
+use polywright_core::conversation::{CreatorMode, MessageContent};
 use polywright_core::setup::BackendStatus;
 use polywright_core::{ActivityOutcome, Command, Event};
 use serde_json::{Value, json};
@@ -364,7 +364,7 @@ fn the_creator_gets_errors_for_bad_proposals_too() {
         .push(calls(vec![call("p", PROPOSE_PROJECT, json!({"name": 1}))]));
     rig.reasoner.push(reply("Let me fix that."));
     let mut h = rig.start();
-    h.send(Command::StartCreator);
+    h.send(Command::StartCreator(CreatorMode::NewProject));
     let conversation = match h.next("the creator", &|e| {
         matches!(e, Event::ConversationOpened { .. })
     }) {

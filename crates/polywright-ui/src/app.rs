@@ -18,6 +18,7 @@ use std::time::{Duration, SystemTime};
 
 use eframe::egui::{self, ViewportCommand};
 use polywright_audio::Cue;
+use polywright_core::conversation::CreatorMode;
 use polywright_core::{Command, Project, WorkerLink};
 
 use crate::LaunchConfig;
@@ -234,7 +235,7 @@ impl PolyWrightApp {
 /// the generated workspace.
 pub(crate) fn first_commands(creator: bool) -> [Command; 5] {
     let conversation = if creator {
-        Command::StartCreator
+        Command::StartCreator(CreatorMode::NewProject)
     } else {
         Command::OpenConversation
     };

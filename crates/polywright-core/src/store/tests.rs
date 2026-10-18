@@ -708,26 +708,50 @@ fn transcript_records_are_tagged() {
 }
 
 #[test]
-fn an_opened_record_says_whether_it_is_the_creator_s() {
-    for creator in [true, false] {
-        let record = TranscriptRecord::Opened { creator };
-        let json = serde_json::to_string(&record).unwrap();
-        assert_eq!(
-            json,
-            format!(r#"{{"record":"opened","creator":{creator}}}"#)
-        );
-        assert_eq!(
-            serde_json::from_str::<TranscriptRecord>(&json).unwrap(),
-            record
-        );
+fn an_opened_record_says_which_kind_of_conversation_it_starts() {
+    let kinds = [
+        (
+            ConversationKind::ProjectAgent,
+            r#"{"record":"opened","creator":false}"#,
+        ),
+        (
+            ConversationKind::Creator(CreatorMode::NewProject),
+            r#"{"record":"opened","creator":true,"mode":"new_project"}"#,
+        ),
+        (
+            ConversationKind::Creator(CreatorMode::ExistingProject),
+            r#"{"record":"opened","creator":true,"mode":"existing_project"}"#,
+        ),
+    ];
+    for (kind, json) in kinds {
+        let record = TranscriptRecord::opened(kind);
+        assert_eq!(serde_json::to_string(&record).unwrap(), json);
+        let back = serde_json::from_str::<TranscriptRecord>(json).unwrap();
+        assert_eq!(back, record);
+        assert_eq!(back.kind(), Some(kind));
     }
+}
+
+#[test]
+fn an_opened_record_from_before_modes_still_loads() {
+    let old: TranscriptRecord =
+        serde_json::from_str(r#"{"record":"opened","creator":true}"#).unwrap();
+    assert_eq!(
+        old.kind(),
+        Some(ConversationKind::Creator(CreatorMode::NewProject))
+    );
+    let old: TranscriptRecord =
+        serde_json::from_str(r#"{"record":"opened","creator":false}"#).unwrap();
+    assert_eq!(old.kind(), Some(ConversationKind::ProjectAgent));
+    assert_eq!(message("hi").kind(), None);
+    assert_eq!(items().kind(), None);
 }
 
 #[test]
 fn a_transcript_opens_with_its_opened_record() {
     let (_temp, store) = initialized();
     let conversation = ConversationId("conv_a".to_string());
-    let opened = TranscriptRecord::Opened { creator: true };
+    let opened = TranscriptRecord::opened(ConversationKind::Creator(CreatorMode::NewProject));
     store.append_transcript(&conversation, &opened).unwrap();
     store
         .append_transcript(&conversation, &message("hello"))

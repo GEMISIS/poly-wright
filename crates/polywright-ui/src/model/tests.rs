@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use polywright_audio::Cue;
-use polywright_core::conversation::{Answer, Role};
+use polywright_core::conversation::{Answer, ConversationKind, CreatorMode, Role};
 use polywright_core::decision::{AutonomyLevel, Door};
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::CredentialSource;
@@ -9,8 +9,8 @@ use polywright_core::task::TaskDisposition;
 use polywright_core::worker::NoticeLevel;
 use polywright_core::workspace::WorkspaceManifest;
 use polywright_core::{
-    ActivityId, ActivityKind, ActivityOutcome, DecisionId, Entry, EntryKind, QuestionId, Secret,
-    TaskId, TaskStatus, TurnId,
+    ActivityId, ActivityKind, ActivityOutcome, CreationProgress, CreationStep, DecisionId, Entry,
+    EntryKind, QuestionId, Secret, StepState, TaskId, TaskStatus, TurnId,
 };
 use polywright_testkit::tracing_guard;
 
@@ -134,7 +134,15 @@ fn every_event_reaches_its_part_of_the_model() {
             Event::ConversationOpened {
                 conversation: conv(),
                 messages: vec![text(Role::User, "hi")],
-                creator: true,
+                kind: ConversationKind::Creator(CreatorMode::NewProject),
+            },
+            Event::CreationProgress(CreationProgress {
+                step: CreationStep::Panels,
+                state: StepState::Running,
+                detail: None,
+            }),
+            Event::CreationFinished {
+                conversation: conv(),
             },
             Event::MessageAdded {
                 conversation: conv(),
@@ -257,7 +265,7 @@ fn every_command() -> Vec<Command> {
         Command::SetProjectAutonomy(None),
         Command::OpenConversation,
         Command::NewConversation,
-        Command::StartCreator,
+        Command::StartCreator(CreatorMode::NewProject),
         Command::SendMessage {
             conversation: conv(),
             text: "hi".to_string(),
@@ -391,7 +399,7 @@ fn refusals_settle_every_pending_state_with_an_error_each() {
             Event::ConversationOpened {
                 conversation: conv(),
                 messages: Vec::new(),
-                creator: false,
+                kind: ConversationKind::ProjectAgent,
             },
         ],
     );

@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use chrono::Utc;
 use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::{Interaction, InteractionAnswer, InteractionKind, TaskEvent};
-use polywright_core::conversation::{MessageContent, Role};
+use polywright_core::conversation::{ConversationKind, MessageContent, Role};
 use polywright_core::store::{StateStore, TranscriptRecord};
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult, TaskStatus};
 use polywright_core::worker::NoticeLevel;
@@ -56,7 +56,7 @@ fn rig(records: &[TaskRecord]) -> (Rig, ConversationId) {
     let rig = Rig::new(Vec::new());
     let main = ConversationId("conv_main".to_string());
     for saved in [
-        TranscriptRecord::Opened { creator: false },
+        TranscriptRecord::opened(ConversationKind::ProjectAgent),
         TranscriptRecord::Message {
             message: new_message(
                 Role::User,

@@ -114,8 +114,12 @@ impl Model {
             Event::ConversationOpened {
                 conversation,
                 messages,
-                creator,
-            } => self.conversation.opened(conversation, messages, creator),
+                kind,
+            } => self
+                .conversation
+                .opened(conversation, messages, kind.is_creator()),
+            // For the creator's progress screen, which is not drawn yet.
+            Event::CreationProgress(_) | Event::CreationFinished { .. } => {}
             Event::MessageAdded {
                 conversation,
                 message,
@@ -208,7 +212,7 @@ impl Model {
             Command::SendMessage { .. }
             | Command::StopTurn(_)
             | Command::NewConversation
-            | Command::StartCreator => self.conversation.refusal = None,
+            | Command::StartCreator(_) => self.conversation.refusal = None,
             Command::AnswerQuestion { question, .. } => {
                 self.conversation.answer_refusals.remove(question);
             }
@@ -258,7 +262,7 @@ impl Model {
                 self.setup.saving = true;
             }
             Command::StoreApiKey { .. } => self.setup.saving_key = true,
-            Command::OpenConversation | Command::NewConversation | Command::StartCreator => {
+            Command::OpenConversation | Command::NewConversation | Command::StartCreator(_) => {
                 self.conversation.opening = true;
             }
             Command::SendMessage { text, .. } => self.conversation.outgoing.push(text.clone()),

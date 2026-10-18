@@ -3,7 +3,7 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
-use polywright_core::conversation::Role;
+use polywright_core::conversation::{ConversationKind, Role};
 use polywright_core::recents::{MemoryRecentsStore, RecentEntry, RecentsError};
 use polywright_core::setup::KeyOrigin;
 use polywright_core::{Command, ConversationId, Event, Secret};
@@ -624,7 +624,7 @@ fn conversing() -> FakeService {
             Command::OpenConversation => vec![Event::ConversationOpened {
                 conversation: ConversationId("conv_1".to_string()),
                 messages: vec![crate::fakes::text(Role::Agent, "Welcome back.")],
-                creator: false,
+                kind: ConversationKind::ProjectAgent,
             }],
             _ => Vec::new(),
         },

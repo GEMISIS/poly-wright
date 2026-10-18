@@ -18,6 +18,40 @@ pub enum Role {
     System,
 }
 
+/// What the Project Creator is setting up.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CreatorMode {
+    /// A new product, in an empty or new folder: the interview ends in a
+    /// scaffolded project.
+    #[default]
+    NewProject,
+    /// A codebase that already exists: the creator reads it first, and
+    /// nothing in it changes apart from PolyWright's own configuration.
+    ExistingProject,
+}
+
+/// Which agent a conversation is with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConversationKind {
+    /// The Project Agent, the project's everyday conversation.
+    #[default]
+    ProjectAgent,
+    /// The Project Creator's interview, in this mode.
+    Creator(CreatorMode),
+}
+
+impl ConversationKind {
+    /// Whether this is the Project Creator's interview, in either mode.
+    pub fn is_creator(self) -> bool {
+        match self {
+            Self::ProjectAgent => false,
+            Self::Creator(_) => true,
+        }
+    }
+}
+
 /// One message in a conversation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
@@ -261,6 +295,37 @@ mod tests {
         assert_eq!(question.recommended, None);
         let option: QuestionOption = serde_json::from_str(r#"{"label":"Yes"}"#).unwrap();
         assert_eq!(option.description, "");
+    }
+
+    #[test]
+    fn conversation_kinds_serialize_in_snake_case() {
+        let kinds = [
+            (ConversationKind::ProjectAgent, r#""project_agent""#),
+            (
+                ConversationKind::Creator(CreatorMode::NewProject),
+                r#"{"creator":"new_project"}"#,
+            ),
+            (
+                ConversationKind::Creator(CreatorMode::ExistingProject),
+                r#"{"creator":"existing_project"}"#,
+            ),
+        ];
+        for (kind, json) in kinds {
+            assert_eq!(serde_json::to_string(&kind).unwrap(), json);
+            assert_eq!(
+                serde_json::from_str::<ConversationKind>(json).unwrap(),
+                kind
+            );
+        }
+        assert_eq!(ConversationKind::default(), ConversationKind::ProjectAgent);
+        assert_eq!(CreatorMode::default(), CreatorMode::NewProject);
+    }
+
+    #[test]
+    fn only_the_creator_s_conversations_are_the_creator_s() {
+        assert!(!ConversationKind::ProjectAgent.is_creator());
+        assert!(ConversationKind::Creator(CreatorMode::NewProject).is_creator());
+        assert!(ConversationKind::Creator(CreatorMode::ExistingProject).is_creator());
     }
 
     #[test]

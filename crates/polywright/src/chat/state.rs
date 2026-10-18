@@ -236,8 +236,8 @@ impl ChatState {
             Event::ConversationOpened {
                 conversation,
                 messages,
-                creator,
-            } => self.opened(conversation, messages, creator),
+                kind,
+            } => self.opened(conversation, messages, kind.is_creator()),
             Event::MessageAdded { message, .. } => self.message(message, true),
             Event::TurnStarted { .. } => {
                 self.turn_running = true;
@@ -271,6 +271,8 @@ impl ChatState {
             | Event::ProjectConfig(_)
             | Event::ActivityStarted { .. }
             | Event::ActivityFinished { .. }
+            | Event::CreationProgress(_)
+            | Event::CreationFinished { .. }
             | Event::SummaryLoaded(_) => String::new(),
         }
     }
