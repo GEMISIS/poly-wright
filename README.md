@@ -44,7 +44,8 @@ An agentic environment that builds the workspace around your product.
   - PolyWright starts its own `lev serve` for each window: loopback only, with a random token passed in the environment.
   - It never replaces or stops your Leviath daemon. If your daemon is a different build from `lev`, Setup tells you to restart it yourself.
   - A task keeps running in Leviath if you close the window, and is followed again the next time you open the project.
-- **A Meta API key.** PolyWright uses one key for everything: the Project Agent calls Meta's API directly, and the specialists' graphs ask Leviath for Meta's `muse-spark-1.3`. See [The API key](#the-api-key).
+- **A Meta API key** for the Project Agent, which calls Meta's API directly. See [The API key](#the-api-key).
+  - The specialists run on whichever provider you prefer in Leviath (`default_provider`, `provider_order`). Their graphs name Meta's `muse-spark-1.3` first and a Claude, GPT and Gemini model after it, so the same Meta key covers both when Leviath has it.
 - Node.js, only to run the sample's tests (`node --test`).
 
 ## Quick start

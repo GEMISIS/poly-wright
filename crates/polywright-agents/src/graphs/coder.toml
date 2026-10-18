@@ -21,10 +21,13 @@
 #   of guessing.
 # - No `prototype` spike: a bounded task with acceptance criteria verifies its
 #   riskiest assumption at the baseline step of `implement`.
-# - One model, Meta's muse-spark-1.3, on the user's one Meta key, with no
-#   fallback to other vendors. Stages name Meta's provider and refuse the
-#   user's default model (`allow_user_default = false`), so Leviath's own
-#   default provider never takes a stage.
+# - Stages name models and never a provider, so Leviath starts each one on
+#   the user's own provider preference (`default_provider`, `provider_order`,
+#   `override_model`), as it does its bundled agents. Meta's muse-spark-1.3 is
+#   listed first, then a model from each other vendor.
+# - No compaction model. Leviath runs one only on the provider it names, which
+#   would send summaries past the user's preference, so full regions evict
+#   instead and `compact` edges carry their regions as written.
 #
 # `reassess` is reached only through a `stuck` edge and `error_recovery` only
 # through an `error` edge. Every stage also has a `dead_end` edge into
@@ -41,10 +44,6 @@ entry = "discover"
 # cannot raise a tool above Leviath's own default, so these say `ask` rather
 # than `allow`.
 tool_permissions = { read_file = "allow", read_files = "allow", list_dir = "allow", write_file = "ask", edit_file = "ask", shell = "ask" }
-
-# Leviath calls a compaction model only on the provider it names, so this one
-# names Meta's: the same model and key as the stages, and no other vendor.
-compaction = { model = { provider = "meta", model = "muse-spark-1.3" }, max_summary_tokens = 2000, temperature = 0.2 }
 
 [[graph.inputs]]
 name = "task"
@@ -126,7 +125,7 @@ regions = [
 [[graph.stages]]
 name = "discover"
 description = "Map the codebase and synthesize a verification workflow"
-model = { models = [{ provider = "meta", model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
 tools = ["read_file", "read_files", "list_dir", "shell", "context_write", "context_read"]
 max_iterations = 8
 max_revisits = 2
@@ -216,7 +215,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "plan"
 description = "Turn the task into a short, verifiable implementation plan"
-model = { models = [{ provider = "meta", model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
 tools = ["read_file", "read_files", "list_dir", "context_write", "context_read"]
 max_iterations = 15
 max_revisits = 4
@@ -292,7 +291,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "implement"
 description = "Make the planned change, with tests"
-model = { models = [{ provider = "meta", model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-opus-5-5" }, { model = "gpt-5.5" }, { model = "gemini-3.1-pro-preview" }] }
 tools = ["write_file", "read_file", "read_files", "edit_file", "list_dir", "shell", "context_write", "context_append", "context_read"]
 max_iterations = 60
 max_revisits = 5
@@ -395,7 +394,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "review"
 description = "Review the change against the task and re-run the tests"
-model = { models = [{ provider = "meta", model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-opus-5-5" }, { model = "gpt-5.5" }, { model = "gemini-3.1-pro-preview" }] }
 tools = ["read_file", "read_files", "list_dir", "shell", "context_read"]
 max_iterations = 20
 max_revisits = 3
@@ -462,7 +461,7 @@ hint = "The change is done and reviewed"
 [[graph.stages]]
 name = "reassess"
 description = "Step back after no progress: diagnose the dead end and re-plan"
-model = { models = [{ provider = "meta", model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-opus-5-5" }, { model = "gpt-5.5" }, { model = "gemini-3.1-pro-preview" }] }
 tools = ["read_file", "read_files", "list_dir", "shell", "context_write", "context_append", "context_read"]
 max_iterations = 8
 max_revisits = 2
@@ -523,7 +522,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "error_recovery"
 description = "Diagnose an error that stopped a stage"
-model = { models = [{ provider = "meta", model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
 tools = ["read_file", "shell", "context_append", "context_read"]
 max_iterations = 10
 max_revisits = 2
@@ -565,7 +564,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "summary"
 description = "Report what changed"
-model = { models = [{ provider = "meta", model = "muse-spark-1.3" }], allow_user_default = false }
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 8

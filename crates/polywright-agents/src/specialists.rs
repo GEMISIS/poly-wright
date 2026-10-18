@@ -7,12 +7,12 @@
 //! `[blueprint]` header (`name`, `version`) and running `lev validate <dir>`
 //! against a throwaway `LEVIATH_HOME`.
 //!
-//! Every stage runs on Meta's `muse-spark-1.3` alone, the model the user's
-//! one Meta key serves, with no fallback to another vendor's model. Every
-//! stage and the compaction model name Meta's provider, and stages set
-//! `allow_user_default = false`, so neither the user's Leviath
-//! `default_provider` nor its `override_model` can move a stage to another
-//! vendor.
+//! Stages name models and never a provider, so Leviath starts each one on the
+//! user's own provider preference (`default_provider`, `provider_order`,
+//! `override_model`), as it does its bundled agents. Meta's `muse-spark-1.3`
+//! is listed first, then a model from each other vendor. No graph has a
+//! compaction model: Leviath runs one only on the provider it names, which
+//! would bypass that preference.
 //!
 //! An unattended task allows file writes and edits, never the shell, so every
 //! shell command a coder or scaffolder runs asks the user. Their stages say

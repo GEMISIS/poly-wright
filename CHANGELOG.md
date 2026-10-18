@@ -19,7 +19,7 @@ Release binaries ship through the alpha, beta and stable channels described in [
 - **Specialists on Leviath.**
   - `coder`, `investigator` and `scaffolder` run as inline graphs on a `lev serve` sidecar that PolyWright starts per window. The sidecar listens on loopback only and gets a random token through the environment.
   - It never replaces or stops your Leviath daemon.
-  - They run on Meta's `muse-spark-1.3` with your one Meta key, whatever Leviath's default provider is.
+  - They run on whichever provider you prefer in Leviath. Each stage names models, Meta's `muse-spark-1.3` first, and never a provider.
   - Each task works on its own git branch and worktree. It may edit files there; every shell command comes back to you as an approval.
   - Tasks keep running when the window closes and are followed again on the next open.
 - **Changes.** Each task's diff from where it started, with Apply (`git merge --no-ff` into your branch) and Discard. Apply refuses mid-merge, mid-rebase or on a detached HEAD.

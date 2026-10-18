@@ -10,14 +10,6 @@
   "edit_file": "ask",
   "shell": "ask"
  },
- "compaction": {
-  "model": {
-   "provider": "meta",
-   "model": "muse-spark-1.3"
-  },
-  "max_summary_tokens": 2000,
-  "temperature": 0.2
- },
  "inputs": [
   {
    "name": "task",
@@ -294,11 +286,18 @@
    "model": {
     "models": [
      {
-      "provider": "meta",
       "model": "muse-spark-1.3"
+     },
+     {
+      "model": "claude-sonnet-5-5"
+     },
+     {
+      "model": "gpt-5.4-mini"
+     },
+     {
+      "model": "gemini-3.5-flash"
      }
-    ],
-    "allow_user_default": false
+    ]
    },
    "tools": [
     "read_file",
@@ -328,11 +327,18 @@
    "model": {
     "models": [
      {
-      "provider": "meta",
       "model": "muse-spark-1.3"
+     },
+     {
+      "model": "claude-sonnet-5-5"
+     },
+     {
+      "model": "gpt-5.4-mini"
+     },
+     {
+      "model": "gemini-3.5-flash"
      }
-    ],
-    "allow_user_default": false
+    ]
    },
    "tools": [
     "read_file",
@@ -361,11 +367,18 @@
    "model": {
     "models": [
      {
-      "provider": "meta",
       "model": "muse-spark-1.3"
+     },
+     {
+      "model": "claude-opus-5-5"
+     },
+     {
+      "model": "gpt-5.5"
+     },
+     {
+      "model": "gemini-3.1-pro-preview"
      }
-    ],
-    "allow_user_default": false
+    ]
    },
    "tools": [
     "write_file",
@@ -400,11 +413,18 @@
    "model": {
     "models": [
      {
-      "provider": "meta",
       "model": "muse-spark-1.3"
+     },
+     {
+      "model": "claude-opus-5-5"
+     },
+     {
+      "model": "gpt-5.5"
+     },
+     {
+      "model": "gemini-3.1-pro-preview"
      }
-    ],
-    "allow_user_default": false
+    ]
    },
    "tools": [
     "read_file",
@@ -437,11 +457,18 @@
    "model": {
     "models": [
      {
-      "provider": "meta",
       "model": "muse-spark-1.3"
+     },
+     {
+      "model": "claude-opus-5-5"
+     },
+     {
+      "model": "gpt-5.5"
+     },
+     {
+      "model": "gemini-3.1-pro-preview"
      }
-    ],
-    "allow_user_default": false
+    ]
    },
    "tools": [
     "read_file",
@@ -475,11 +502,18 @@
    "model": {
     "models": [
      {
-      "provider": "meta",
       "model": "muse-spark-1.3"
+     },
+     {
+      "model": "claude-sonnet-5-5"
+     },
+     {
+      "model": "gpt-5.4-mini"
+     },
+     {
+      "model": "gemini-3.5-flash"
      }
-    ],
-    "allow_user_default": false
+    ]
    },
    "tools": [
     "read_file",
@@ -500,11 +534,18 @@
    "model": {
     "models": [
      {
-      "provider": "meta",
       "model": "muse-spark-1.3"
+     },
+     {
+      "model": "claude-sonnet-5-5"
+     },
+     {
+      "model": "gpt-5.4-mini"
+     },
+     {
+      "model": "gemini-3.5-flash"
      }
-    ],
-    "allow_user_default": false
+    ]
    },
    "mode": "output",
    "tools": [

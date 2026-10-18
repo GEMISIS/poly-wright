@@ -19,9 +19,8 @@
 //! form of a Leviath
 //! blueprint's `[graph]` table, embedded from `src/graphs/*.toml`. Every
 //! graph declares the same text inputs, [`SPECIALIST_INPUTS`], and ends in an
-//! output stage that submits a Markdown summary. Every stage, and the
-//! compaction model, runs on Meta's `muse-spark-1.3` alone, matching
-//! PolyWright's one API key: no other vendor's model is a fallback.
+//! output stage that submits a Markdown summary. Stages name models and never
+//! a provider, so they run on whichever provider the user prefers in Leviath.
 
 use polywright_backend::{AgentCatalog, AgentDefinition};
 

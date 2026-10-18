@@ -657,31 +657,34 @@ fn every_graph_is_a_well_formed_inline_graph() {
             assert!(text.is_ascii(), "{id}: ASCII only: {text}");
         }
 
-        // One API key: every stage runs on Meta's Muse Spark alone, and the
-        // user's Leviath default provider cannot take it.
+        // The user's Leviath provider preference picks every route: a stage
+        // names models, Meta's Muse Spark first and one from each other
+        // vendor after it, and leaves the user's default allowed.
+        let tiers = [
+            ["claude-sonnet-5-5", "gpt-5.4-mini", "gemini-3.5-flash"],
+            ["claude-opus-5-5", "gpt-5.5", "gemini-3.1-pro-preview"],
+        ]
+        .map(|rest| {
+            let names = std::iter::once("muse-spark-1.3").chain(rest);
+            json!({"models": names.map(|model| json!({"model": model})).collect::<Vec<_>>()})
+        });
         for stage in stages(graph) {
-            assert_eq!(
-                stage["model"],
-                json!({
-                    "models": [{"provider": "meta", "model": "muse-spark-1.3"}],
-                    "allow_user_default": false
-                }),
-                "{id}: {} runs on Muse Spark alone",
-                stage["name"]
+            assert!(
+                tiers.contains(&stage["model"]),
+                "{id}: {} names {}",
+                stage["name"],
+                stage["model"]
             );
             assert!(stage["max_iterations"].as_u64().is_some(), "{id}: capped");
         }
-        // Leviath calls a compaction model only on the provider it names.
-        assert_eq!(
-            graph["compaction"]["model"],
-            json!({"provider": "meta", "model": "muse-spark-1.3"}),
-            "{id}: compaction on Meta's Muse Spark"
-        );
-        // Nothing anywhere names another model.
+        // Leviath runs a compaction model only on the provider it names, so
+        // there is none, and nothing anywhere names a provider.
+        assert!(graph.get("compaction").is_none(), "{id}: no compaction");
         for object in objects(graph) {
-            if let Some(model) = object.get("model").and_then(Value::as_str) {
-                assert_eq!(model, "muse-spark-1.3", "{id}: names {model}");
-            }
+            assert!(
+                !object.contains_key("provider"),
+                "{id}: names a provider: {object:?}"
+            );
         }
     }
 }
