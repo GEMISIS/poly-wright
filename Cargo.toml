@@ -1,0 +1,111 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/polywright",
+    "crates/polywright-core",
+    "crates/polywright-audio",
+    "crates/polywright-ui",
+    "crates/polywright-testkit",
+    "xtask",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["Gerald McAlister <gemisis@users.noreply.github.com>"]
+repository = "https://github.com/GEMISIS/poly-wright"
+description = "An agentic environment that builds the workspace around your product"
+# The toolchain releases are built and tested with; rust-toolchain.toml pins
+# the same minor.
+rust-version = "1.97"
+# Nothing here is published to crates.io. Internal dependencies are therefore
+# path-only, with no version pins to drift.
+publish = false
+
+# Lints every member opts into with `[lints] workspace = true` (enforced by
+# `cargo xtask structure`). These mirror Leviath's policy:
+#
+# - `unsafe_code = "forbid"` cannot be re-enabled by a local `#[allow]`. If a
+#   platform call ever needs unsafe, it goes in one audited crate that restates
+#   these tables minus that lint.
+# - `missing_docs` is a warning that CI's `RUSTFLAGS=-D warnings` makes
+#   blocking: every public item carries a doc comment.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+# - `string_slice`: `&s[a..b]` panics when an index lands inside a multi-byte
+#   character. Use `split_once`, `char_indices` or `get(..)` instead.
+# - `allow_attributes` / `allow_attributes_without_reason`: suppressing a lint
+#   is itself a compile error. `.sgrules/no-lint-suppression.yml` bans the same
+#   attributes by pattern and gives a better message on the pre-commit path.
+[workspace.lints.clippy]
+string_slice = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+
+# Every dependency is declared once, here. Member manifests say
+# `{ workspace = true }` and never carry their own version.
+[workspace.dependencies]
+polywright-core = { path = "crates/polywright-core" }
+polywright-audio = { path = "crates/polywright-audio" }
+polywright-ui = { path = "crates/polywright-ui" }
+polywright-testkit = { path = "crates/polywright-testkit" }
+
+# The native shell. Default features (wgpu renderer, winit with X11 and Wayland
+# loaded at runtime, accesskit, default fonts) plus `persistence` so settings
+# and window geometry survive a restart.
+eframe = { version = "0.37", features = ["persistence"] }
+# Headless UI tests: no window, no GPU. Only the `eframe` feature, so tests can
+# drive the real `eframe::App`. Never `wgpu`/`snapshot`, which need a GPU and
+# produce per-OS image diffs.
+egui_kittest = { version = "0.37", features = ["eframe"] }
+# Audio output for UI sound cues. `playback` pulls in cpal (ALSA on Linux);
+# decoders are off because every cue is synthesized in code.
+rodio = { version = "0.23", default-features = false, features = ["playback"] }
+
+clap = { version = "4.6", features = ["derive"] }
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# `std::fs::canonicalize` returns `\\?\C:\...` paths on Windows; dunce returns
+# the ordinary form wherever that is lossless.
+dunce = "1"
+
+tempfile = "3"
+# Edition 2024 makes `std::env::set_var` unsafe, and unsafe is forbidden.
+temp-env = "0.3"
+# Installs `.cargo-husky/hooks/pre-commit` into `.git/hooks` when xtask's tests
+# are built. Wired as an xtask dev-dependency.
+cargo-husky = { version = "1", default-features = false, features = ["user-hooks"] }
+
+# Workspace crates keep full debug info so `rust-lldb` can inspect variables
+# (Leviath uses line tables only; it never debugs under a debugger, PolyWright
+# does). Line tables are all `cargo-llvm-cov` needs, and full DWARF does not
+# change coverage.
+[profile.dev]
+debug = "full"
+
+# Dependencies are optimized in dev builds so the debug app stays smooth
+# (egui tessellation, wgpu and naga are slow unoptimized), and keep line
+# tables for backtraces. `cargo xtask debug --deps-debuginfo` restores full
+# dependency debug info when stepping into a dependency.
+[profile.dev.package."*"]
+opt-level = 2
+debug = "line-tables-only"
+
+[profile.release]
+opt-level = 3
+# Arithmetic overflow panics instead of wrapping into a plausible wrong answer.
+overflow-checks = true
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+# `panic = "abort"` is deliberately not set: unwinding keeps a panicking
+# background thread from taking the window down with it.

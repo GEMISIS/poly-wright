@@ -1,0 +1,40 @@
+# Rust
+/target
+**/*.rs.bk
+*.pdb
+
+# Cargo.lock is deliberately NOT ignored: PolyWright ships a binary, and the
+# lockfile is what makes a release reproducible and auditable.
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Secrets: never commit environment files or key material.
+.env
+.env.*
+*.env
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+id_rsa*
+
+# Per-machine Claude Code settings and worktrees
+.claude/settings.local.json
+.claude/worktrees/
+
+# LLVM coverage profiling data and reports (`cargo xtask coverage`). Not
+# rooted: crate tests that run coverage write `<crate>/coverage/` too.
+*.profraw
+*.profdata
+coverage/
