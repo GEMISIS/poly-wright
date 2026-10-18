@@ -1,0 +1,179 @@
+//! The stage a scene plays on: the real app in a wgpu-backed kittest harness,
+//! with the fake project service's endpoint for the scene to script.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use anyhow::Result;
+use eframe::egui::accesskit::Role;
+use eframe::egui::{self, Theme};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use polywright_core::launcher::{LauncherEndpoint, launcher_channel};
+use polywright_core::{Event, Project, WorkerEndpoint, channel};
+use polywright_ui::{LaunchConfig, PolyWrightApp, Services};
+
+use crate::scenes::Launch;
+
+/// Where the scripted project lives. Never read: the service is fake.
+pub const ROOT: &str = "/Users/sam/Projects/northstar";
+
+/// eframe storage in memory, so a scene can start with saved preferences.
+#[derive(Default)]
+pub struct MemoryStorage {
+    values: BTreeMap<String, String>,
+}
+
+impl eframe::Storage for MemoryStorage {
+    fn get_string(&self, key: &str) -> Option<String> {
+        self.values.get(key).cloned()
+    }
+    fn set_string(&mut self, key: &str, value: String) {
+        self.values.insert(key.to_string(), value);
+    }
+    fn remove_string(&mut self, key: &str) {
+        self.values.remove(key);
+    }
+    fn flush(&mut self) {}
+}
+
+/// The app under the camera, its fake project services and its fake
+/// launcher.
+pub struct Stage {
+    pub harness: Harness<'static, PolyWrightApp>,
+    endpoints: Arc<Mutex<Vec<WorkerEndpoint>>>,
+    pub launcher: LauncherEndpoint,
+}
+
+/// The project every scene opens.
+pub fn project() -> Project {
+    Project {
+        root: PathBuf::from(ROOT),
+        name: "Northstar".to_string(),
+    }
+}
+
+impl Stage {
+    /// A fresh app opened as `launch` asks, in a `w`×`h` window in `theme`,
+    /// with `storage` as the last run's preferences.
+    pub fn new(
+        launch: Launch,
+        storage: MemoryStorage,
+        size: (f32, f32),
+        theme: Theme,
+        scale: f32,
+    ) -> Self {
+        let endpoints = Arc::new(Mutex::new(Vec::new()));
+        let opened = Arc::clone(&endpoints);
+        let open_project = Box::new(move |_project: Project| {
+            let (link, endpoint) = channel(Arc::new(|| {}));
+            opened.lock().expect("endpoints").push(endpoint);
+            link
+        });
+        let config = LaunchConfig {
+            project: (launch != Launch::Start).then(project),
+            debug_ui: false,
+            exit_after_frames: None,
+            launched_at: Instant::now(),
+            creator: launch == Launch::Creator,
+        };
+        let (launcher, launcher_endpoint) = launcher_channel(Arc::new(|| {}));
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(size.0, size.1))
+            .with_pixels_per_point(scale)
+            .with_theme(theme)
+            .with_max_steps(64)
+            .with_render_cursor(false)
+            .wgpu()
+            .build_eframe(move |cc| {
+                let services = Services {
+                    launcher,
+                    open_project,
+                    native_menu: None,
+                };
+                let cues = Box::new(|_, _| {});
+                PolyWrightApp::new(&cc.egui_ctx, Some(&storage), config, services, cues)
+            });
+        harness.input_mut().system_theme = Some(theme);
+        harness.step();
+        Self {
+            harness,
+            endpoints,
+            launcher: launcher_endpoint,
+        }
+    }
+
+    /// Send `event` as the project service would.
+    pub fn emit(&self, event: Event) {
+        if let Some(endpoint) = self.endpoints.lock().expect("endpoints").last() {
+            endpoint.emit(event);
+        }
+    }
+
+    /// Drop every command the app has sent so far.
+    pub fn drain_commands(&self) {
+        if let Some(endpoint) = self.endpoints.lock().expect("endpoints").last() {
+            while endpoint.try_recv().is_some() {}
+        }
+    }
+
+    /// Let the app draw a few frames.
+    pub fn settle(&mut self) {
+        self.harness.run_steps(8);
+    }
+
+    /// Click the control named `label`, if there is one: the first node so
+    /// named that is not plain text.
+    pub fn click(&mut self, label: &str) {
+        let control = self
+            .harness
+            .query_all_by_label(label)
+            .find(|node| node.accesskit_node().role() != Role::Label);
+        match control {
+            Some(node) => node.click(),
+            None => eprintln!("    (no control named {label:?})"),
+        }
+        self.settle();
+    }
+
+    /// The picture.
+    pub fn render(&mut self) -> Result<image::RgbaImage> {
+        self.harness.remove_cursor();
+        self.harness.run_steps(24);
+        self.harness.render().map_err(anyhow::Error::msg)
+    }
+}
+
+/// A harness drawing `ui` alone, styled like the app, for the components
+/// scene.
+pub fn render_ui(
+    ui_fn: fn(&mut egui::Ui),
+    size: (f32, f32),
+    theme: Theme,
+    scale: f32,
+) -> Result<image::RgbaImage> {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(size.0, size.1))
+        .with_pixels_per_point(scale)
+        .with_theme(theme)
+        .with_max_steps(64)
+        .with_render_cursor(false)
+        .wgpu()
+        .with_context_setup(move |ctx| {
+            let appearance = match theme {
+                Theme::Dark => polywright_ui::theme::Appearance::Dark,
+                Theme::Light => polywright_ui::theme::Appearance::Light,
+            };
+            polywright_ui::theme::install(ctx, appearance);
+        })
+        .build_ui(move |ui| {
+            let p = polywright_ui::theme::colors(ui);
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.fill(p.base).inner_margin(24))
+                .show(ui, ui_fn);
+        });
+    harness.run_steps(24);
+    harness.render().map_err(anyhow::Error::msg)
+}

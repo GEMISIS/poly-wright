@@ -49,11 +49,20 @@ fn finished(id: u64, outcome: ActivityOutcome) -> Event {
 
 /// Apply `events` to `model`, returning the cues they queued.
 fn apply_all(model: &mut Model, events: Vec<Event>) -> Vec<Cue> {
-    let mut feedback = Feedback::default();
     for event in events {
-        model.apply(event, 1.0, &mut feedback);
+        model.apply(event, 1.0);
     }
-    feedback.take()
+    model.take_cues()
+}
+
+/// How many of `model`'s activities are still running.
+fn running(model: &Model) -> usize {
+    model
+        .activities
+        .items()
+        .iter()
+        .filter(|item| item.finished.is_none())
+        .count()
 }
 
 #[test]
@@ -94,7 +103,8 @@ fn activities_start_update_and_finish_with_the_cue_policy() {
         vec![
             started(1, ActivityKind::Background),
             started(2, ActivityKind::Agent),
-            started(3, ActivityKind::Background),
+            started(3, ActivityKind::Agent),
+            started(4, ActivityKind::Background),
             Event::ActivityUpdated {
                 id: ActivityId(2),
                 detail: "implement".to_string(),
@@ -102,7 +112,7 @@ fn activities_start_update_and_finish_with_the_cue_policy() {
         ],
     );
     assert!(cues.is_empty());
-    assert_eq!(model.activities.running(), 3);
+    assert_eq!(running(&model), 4);
     assert_eq!(
         model.activities.items()[1].detail.as_deref(),
         Some("implement")
@@ -113,11 +123,16 @@ fn activities_start_update_and_finish_with_the_cue_policy() {
         vec![
             finished(1, ActivityOutcome::Succeeded),
             finished(2, ActivityOutcome::Succeeded),
-            finished(3, failure),
+            finished(3, failure.clone()),
+            finished(4, failure),
         ],
     );
-    assert_eq!(cues, [Cue::Done, Cue::Error], "background success is quiet");
-    assert_eq!(model.activities.running(), 0);
+    assert_eq!(
+        cues,
+        [Cue::Done, Cue::Error],
+        "only an agent's work chimes, once per kind"
+    );
+    assert_eq!(running(&model), 0);
 }
 
 #[test]
@@ -185,7 +200,7 @@ fn every_event_reaches_its_part_of_the_model() {
     );
     assert!(cues.is_empty());
     assert_eq!(model.setup.report, Some(ready_report()));
-    assert!(model.conversation.creator);
+    assert!(model.conversation.kind.is_creator());
     assert_eq!(model.conversation.messages.len(), 2);
     let streamed = model.conversation.turn.as_ref().expect("a turn");
     assert_eq!(
@@ -239,7 +254,7 @@ fn a_notice_ends_a_pending_apply() {
             text: "Conflicts".to_string(),
         }],
     );
-    assert_eq!(cues, [Cue::Error]);
+    assert!(cues.is_empty(), "a notice is silent");
     assert!(model.tasks.acting.is_empty());
 }
 
@@ -429,7 +444,11 @@ fn refusals_settle_every_pending_state_with_an_error_each() {
             message: "No.".to_string(),
         })
         .collect();
-    assert_eq!(apply_all(&mut model, events), vec![Cue::Error; count]);
+    assert_eq!(count, 12);
+    assert!(
+        apply_all(&mut model, events).is_empty(),
+        "refusals are silent"
+    );
 
     assert!(!model.activities.items()[0].cancel_requested);
     let setup = &model.setup;
@@ -505,10 +524,19 @@ fn task_cues_follow_the_record() {
     assert_eq!(cues, [Cue::Done]);
     done.disposition = TaskDisposition::Applied;
     let cues = apply_all(&mut model, vec![Event::TaskUpdated(Box::new(done))]);
-    assert_eq!(cues, [Cue::Confirm]);
+    assert!(cues.is_empty(), "applying is the user's own doing");
     let failed = Event::Diff {
         task: TaskId("t1".to_string()),
         diff: Err("no branch".to_string()),
     };
-    assert_eq!(apply_all(&mut model, vec![failed]), [Cue::Error]);
+    assert!(apply_all(&mut model, vec![failed]).is_empty());
+    let broke = task(
+        "t2",
+        "Break",
+        TaskStatus::Failed {
+            message: "x".to_string(),
+        },
+    );
+    let cues = apply_all(&mut model, vec![Event::TaskUpdated(Box::new(broke))]);
+    assert_eq!(cues, [Cue::Error]);
 }

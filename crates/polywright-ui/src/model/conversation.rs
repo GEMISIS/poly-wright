@@ -4,7 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::SystemTime;
 
-use polywright_core::conversation::{Answer, Message, MessageContent, Question, Role};
+use polywright_core::conversation::{
+    Answer, ConversationKind, Message, MessageContent, Question, Role,
+};
 use polywright_core::{ConversationId, DecisionId, QuestionId, TaskId, TurnId};
 
 /// The Project Agent's turn in progress.
@@ -23,8 +25,9 @@ pub(crate) struct Turn {
 pub(crate) struct Conversation {
     /// The conversation, once the worker has opened one.
     pub(crate) id: Option<ConversationId>,
-    /// Whether it is the Project Creator's interview.
-    pub(crate) creator: bool,
+    /// Which agent it is with: the Project Agent, or the Project Creator
+    /// in one of its modes.
+    pub(crate) kind: ConversationKind,
     /// Whether a conversation was asked for and has not opened yet.
     pub(crate) opening: bool,
     /// Its messages, oldest first.
@@ -60,10 +63,15 @@ pub(crate) struct Conversation {
 
 impl Conversation {
     /// A conversation opened with `messages` as its history.
-    pub(crate) fn opened(&mut self, id: ConversationId, messages: Vec<Message>, creator: bool) {
+    pub(crate) fn opened(
+        &mut self,
+        id: ConversationId,
+        messages: Vec<Message>,
+        kind: ConversationKind,
+    ) {
         *self = Self {
             id: Some(id),
-            creator,
+            kind,
             refusal: self.refusal.take(),
             returned: std::mem::take(&mut self.returned),
             ..Self::default()

@@ -1,75 +1,63 @@
-//! The consent and setup banners at the top of the conversation.
+//! The setup notice at the top of the conversation.
 
+use polywright_core::Event;
 use polywright_core::setup::{BackendStatus, SetupReport};
-use polywright_core::{Command, Event};
 use polywright_testkit::tracing_guard;
 
 use super::{Rig, startup_commands, summary};
-use crate::model::setup::CHECKING_LEVIATH;
+use crate::model::setup::CHECKING_BACKEND;
+use crate::screens::settings::SettingsSection;
 use crate::tests::fixtures::{missing_report, ready_report};
-use crate::views::ViewId;
-use crate::views::banners::{CONSENT_NOTE, CONSENT_TEXT};
+use crate::views::banners::SETUP_TITLE;
 
-/// A rig whose setup report says everything is missing.
+/// A report of a set-up project missing its key, task runner and git.
+pub(crate) fn set_up_but_missing() -> SetupReport {
+    SetupReport {
+        project_state: true,
+        ..missing_report()
+    }
+}
+
+/// A rig whose setup report says everything is missing but the project is
+/// set up.
 fn missing_rig() -> Rig {
     let mut rig = Rig::new();
     assert_eq!(rig.commands(), startup_commands(false));
-    rig.answer_startup(missing_report(), Vec::new());
+    rig.answer_startup(set_up_but_missing(), Vec::new());
     rig.emit(Event::SummaryLoaded(Ok(summary(Vec::new(), false))));
     rig.harness.run();
     rig
 }
 
 #[test]
-fn a_ready_project_shows_no_banners() {
+fn a_ready_project_shows_no_notice() {
     let _trace = tracing_guard();
     let rig = Rig::new().loaded();
-    assert!(!rig.has_label(CONSENT_TEXT));
-    assert!(!rig.has_label("Setup needed"));
+    assert!(!rig.has_label(SETUP_TITLE));
 }
 
 #[test]
-fn the_setup_banner_lists_what_is_missing_and_opens_settings() {
+fn the_notice_lists_what_is_missing_in_plain_words_and_opens_settings() {
     let _trace = tracing_guard();
     let mut rig = missing_rig();
-    assert!(rig.has_label("Setup needed"));
-    assert!(rig.has_label("- No API key: Store a key in Settings."));
-    assert!(rig.has_label("- Leviath is not installed: Install lev."));
-    assert!(rig.has_label_containing("- Not a git repository:"));
-    rig.click("Open Settings");
-    assert_eq!(rig.app().ui_state.view, ViewId::Settings);
-}
-
-#[test]
-fn consent_keeps_state_here_and_the_banner_goes() {
-    let _trace = tracing_guard();
-    let mut rig = missing_rig();
-    assert!(rig.has_label(CONSENT_TEXT));
-    assert!(rig.has_label(CONSENT_NOTE));
-    rig.click("Keep state here");
-    assert_eq!(rig.commands(), [Command::InitProjectState]);
-    assert!(rig.has_label("Setting up .polywright/..."));
-    assert!(!rig.has_label("Keep state here"));
-
-    rig.emit(Event::ProjectStateReady);
-    rig.harness.run();
-    assert!(!rig.has_label(CONSENT_TEXT));
-    assert_eq!(
-        rig.commands(),
-        [Command::LoadSummary],
-        "the Overview reads the folder again"
+    assert!(rig.has_label(SETUP_TITLE));
+    assert!(rig.has_label("Connect a model so the Project Agent can talk with you."));
+    assert!(rig.has_label("Install the task runner so specialists can make changes."));
+    assert!(
+        !rig.has_label("Install lev."),
+        "technical text waits behind Details"
     );
-    rig.click("Overview");
-    assert!(rig.has_label("Reading the project folder..."));
-    let mut marked = summary(Vec::new(), false);
-    marked.polywright_dir = true;
-    rig.emit(Event::SummaryLoaded(Ok(marked)));
+    rig.click("Details");
+    assert!(rig.has_label("Install lev."));
+    assert!(rig.has_label("Needs setup"), "the toolbar says so too");
+    rig.click("Open Settings");
     rig.harness.run();
-    assert!(rig.has_label("Present"));
+    assert_eq!(rig.app().settings_section(), Some(SettingsSection::Setup));
+    assert!(rig.has_label("Not installed"));
 }
 
 #[test]
-fn leviath_being_checked_is_not_a_problem() {
+fn the_task_runner_being_checked_is_not_a_problem() {
     let _trace = tracing_guard();
     let mut rig = Rig::new();
     rig.commands();
@@ -81,20 +69,10 @@ fn leviath_being_checked_is_not_a_problem() {
         Vec::new(),
     );
     rig.harness.run();
-    assert!(rig.has_label(CHECKING_LEVIATH));
-    assert!(!rig.has_label("Setup needed"));
+    assert!(rig.has_label(CHECKING_BACKEND));
+    assert!(!rig.has_label(SETUP_TITLE));
 
     rig.emit(Event::Setup(ready_report()));
     rig.harness.run();
-    assert!(!rig.has_label(CHECKING_LEVIATH));
-}
-
-#[test]
-fn not_now_dismisses_consent_for_the_session() {
-    let _trace = tracing_guard();
-    let mut rig = missing_rig();
-    rig.click("Not now");
-    assert!(!rig.has_label(CONSENT_TEXT));
-    assert!(rig.app().ui_state.consent_dismissed);
-    assert!(rig.commands().is_empty());
+    assert!(!rig.has_label(CHECKING_BACKEND));
 }

@@ -5,6 +5,8 @@ use std::time::Instant;
 use eframe::egui;
 use polywright_core::Project;
 
+use crate::theme::shell;
+
 /// The application name: the name the binary passes to `eframe::run_native`,
 /// and the start of the window title.
 ///
@@ -28,12 +30,12 @@ pub const APP_ID: &str = "dev.polywright.app";
 
 /// The window's size on first launch, in points. Later launches restore the
 /// size the user left it at.
-const INNER_SIZE: [f32; 2] = [1280.0, 800.0];
+const INNER_SIZE: [f32; 2] = shell::WINDOW_DEFAULT;
 
 /// The smallest the window can be made while the shell still lays out well.
-const MIN_INNER_SIZE: [f32; 2] = [720.0, 480.0];
+const MIN_INNER_SIZE: [f32; 2] = shell::WINDOW_MIN;
 
-/// Everything the shell needs to know to open a window on a project.
+/// Everything the shell needs to know to open a window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchConfig {
     /// The project the window is opened on, or `None` for the start page.
@@ -46,26 +48,24 @@ pub struct LaunchConfig {
     /// When the process started, for the time-to-first-frame log line.
     pub launched_at: Instant,
     /// Start with the Project Creator's interview instead of the Project
-    /// Agent, for a new project (`polywright new`). On the start page (no
-    /// project), open the New project form (`polywright --new-project`).
+    /// Agent, for a new project (`polywright new`).
     pub creator: bool,
 }
 
-/// The window title for `project`, such as `PolyWright - todo-web`.
-pub fn window_title(project: &Project) -> String {
-    format!("{APP_NAME} - {}", project.name)
+/// The window title for `project`, such as `todo-web — PolyWright`, or
+/// `PolyWright` on the start page.
+pub fn window_title(project: Option<&Project>) -> String {
+    match project {
+        Some(project) => format!("{} — {APP_NAME}", project.name),
+        None => APP_NAME.to_string(),
+    }
 }
 
 /// The eframe options for opening `config`'s window.
 pub fn native_options(config: &LaunchConfig) -> eframe::NativeOptions {
     eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title(
-                config
-                    .project
-                    .as_ref()
-                    .map_or(APP_NAME.to_string(), window_title),
-            )
+            .with_title(window_title(config.project.as_ref()))
             .with_app_id(APP_ID)
             .with_inner_size(INNER_SIZE)
             .with_min_inner_size(MIN_INNER_SIZE),

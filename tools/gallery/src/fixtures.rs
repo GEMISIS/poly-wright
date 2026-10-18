@@ -1,0 +1,339 @@
+//! Believable data for scenes: a product called Northstar, its conversation,
+//! tasks, decisions and panels.
+
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
+
+use polywright_core::conversation::{Message, MessageContent, Question, QuestionOption, Role};
+use polywright_core::decision::{
+    AutonomyLevel, DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
+};
+use polywright_core::settings::CredentialSource;
+use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin, SetupReport};
+use polywright_core::task::{ChangedFile, FileChange, TaskDisposition, TaskRecord, TaskResult};
+use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
+use polywright_core::{ConversationId, DecisionId, MessageId, QuestionId, TaskId, TaskStatus};
+
+/// `minutes_ago` minutes before now: the app measures elapsed times against
+/// the wall clock.
+pub fn ago(minutes_ago: u64) -> SystemTime {
+    SystemTime::now() - Duration::from_secs(minutes_ago * 60)
+}
+
+/// The conversation every scene uses.
+pub fn conv() -> ConversationId {
+    ConversationId("conv_northstar".to_string())
+}
+
+/// A message from `role`. Built through serde so fields added later with
+/// defaults never break the gallery.
+pub fn message(role: Role, content: MessageContent, minutes_ago: u64) -> Message {
+    let at: chrono::DateTime<chrono::Utc> = ago(minutes_ago).into();
+    serde_json::from_value(serde_json::json!({
+        "id": MessageId::generate(),
+        "role": role,
+        "at": at,
+        "content": content,
+    }))
+    .expect("a message")
+}
+
+/// A text message.
+pub fn text(role: Role, text: &str, minutes_ago: u64) -> Message {
+    message(
+        role,
+        MessageContent::Text {
+            text: text.to_string(),
+        },
+        minutes_ago,
+    )
+}
+
+/// The stack question the Project Agent asks.
+pub fn stack_question() -> Question {
+    Question {
+        id: QuestionId("q_sync".to_string()),
+        prompt: "How should Northstar sync plans between teammates?".to_string(),
+        options: vec![
+            QuestionOption {
+                label: "Local-first with CRDTs".to_string(),
+                description: "Works offline; merges edits automatically".to_string(),
+            },
+            QuestionOption {
+                label: "Central server".to_string(),
+                description: "Simpler, but needs a connection".to_string(),
+            },
+            QuestionOption {
+                label: "Choose for me".to_string(),
+                description: String::new(),
+            },
+        ],
+        recommended: Some(0),
+        allow_free_text: true,
+        door: Door::OneWay,
+        category: DecisionCategory::Architecture,
+        impact: Impact::High,
+    }
+}
+
+/// A task record by `specialist`.
+pub fn task(
+    id: &str,
+    title: &str,
+    specialist: &str,
+    status: TaskStatus,
+    minutes_ago: u64,
+) -> TaskRecord {
+    TaskRecord {
+        id: TaskId(id.to_string()),
+        conversation: Some(conv()),
+        specialist: specialist.to_string(),
+        title: title.to_string(),
+        instructions: "Add a keyboard-first quick-add bar to the roadmap.".to_string(),
+        constraints: Vec::new(),
+        workdir: PathBuf::from("/Users/sam/Projects/northstar/.polywright/tasks/t1"),
+        branch: Some(format!("polywright/{id}")),
+        base: Some("main".to_string()),
+        created_at: ago(minutes_ago).into(),
+        status,
+        run_id: None,
+        result: None,
+        disposition: TaskDisposition::Pending,
+    }
+}
+
+/// A finished task with a result waiting for review.
+pub fn finished_task(id: &str, title: &str, minutes_ago: u64) -> TaskRecord {
+    TaskRecord {
+        result: Some(TaskResult {
+            summary: "Added a quick-add bar above the roadmap. Press N to focus it; Enter adds a \
+                      goal to the current quarter."
+                .to_string(),
+            changed_files: vec![
+                ChangedFile {
+                    path: "src/roadmap/QuickAdd.tsx".to_string(),
+                    change: FileChange::Added,
+                },
+                ChangedFile {
+                    path: "src/roadmap/Roadmap.tsx".to_string(),
+                    change: FileChange::Modified,
+                },
+            ],
+            artifacts: Vec::new(),
+            cost_micros: None,
+            notes: Vec::new(),
+        }),
+        ..task(id, title, "coder", TaskStatus::Succeeded, minutes_ago)
+    }
+}
+
+/// The unified diff of the finished task.
+pub const DIFF: &str = "diff --git a/src/roadmap/QuickAdd.tsx b/src/roadmap/QuickAdd.tsx
+new file mode 100644
+--- /dev/null
++++ b/src/roadmap/QuickAdd.tsx
+@@ -0,0 +1,14 @@
++import { useState } from \"react\";
++import { useRoadmap } from \"./store\";
++
++export function QuickAdd() {
++  const [title, setTitle] = useState(\"\");
++  const add = useRoadmap((s) => s.addGoal);
++  return (
++    <input
++      placeholder=\"Add a goal…\"
++      value={title}
++      onChange={(e) => setTitle(e.target.value)}
++    />
++  );
++}
+diff --git a/src/roadmap/Roadmap.tsx b/src/roadmap/Roadmap.tsx
+--- a/src/roadmap/Roadmap.tsx
++++ b/src/roadmap/Roadmap.tsx
+@@ -1,9 +1,11 @@
+ import { Quarter } from \"./Quarter\";
++import { QuickAdd } from \"./QuickAdd\";
+
+ export function Roadmap() {
+   const quarters = useQuarters();
+   return (
+     <main>
+-      <h1>Roadmap</h1>
++      <h1>Northstar roadmap</h1>
++      <QuickAdd />
+       {quarters.map((q) => <Quarter key={q.id} quarter={q} />)}
+     </main>
+   );
+";
+
+/// A decision.
+pub fn decision(
+    id: &str,
+    summary: &str,
+    choice: &str,
+    door: Door,
+    by: DecidedBy,
+    category: DecisionCategory,
+    minutes_ago: u64,
+) -> DecisionRecord {
+    DecisionRecord {
+        id: DecisionId(id.to_string()),
+        at: ago(minutes_ago).into(),
+        conversation: Some(conv()),
+        task: None,
+        summary: summary.to_string(),
+        choice: choice.to_string(),
+        rationale: "Teams plan on flights and trains; edits must merge without a server."
+            .to_string(),
+        door,
+        category,
+        impact: Impact::High,
+        decided_by: by,
+        status: DecisionStatus::Accepted,
+        revert: Some("Ask the Project Agent to switch the sync model.".to_string()),
+    }
+}
+
+/// The ledger the Decisions scene shows.
+pub fn decisions() -> Vec<DecisionRecord> {
+    vec![
+        decision(
+            "d1",
+            "Sync plans local-first with CRDTs",
+            "Local-first with CRDTs",
+            Door::OneWay,
+            DecidedBy::User,
+            DecisionCategory::Architecture,
+            30,
+        ),
+        decision(
+            "d2",
+            "Use Tauri with TypeScript for the desktop client",
+            "Tauri + TypeScript",
+            Door::OneWay,
+            DecidedBy::User,
+            DecisionCategory::Dependencies,
+            90,
+        ),
+        decision(
+            "d3",
+            "Name quarters Q1–Q4 instead of by month",
+            "Q1–Q4",
+            Door::TwoWay,
+            DecidedBy::Agent,
+            DecisionCategory::Design,
+            180,
+        ),
+    ]
+}
+
+/// A setup report with everything ready.
+pub fn ready_report() -> SetupReport {
+    SetupReport {
+        credentials: CredentialStatus {
+            source: CredentialSource::Leviath,
+            found: Some(KeyOrigin::LeviathKeychain),
+            detail: String::new(),
+        },
+        backend: BackendStatus::Ready {
+            version: "lev 0.6.4".to_string(),
+        },
+        model: "muse-spark-1.3".to_string(),
+        project_state: true,
+        git_repo: true,
+        git_note: None,
+        autonomy: AutonomyLevel::Balanced,
+        autonomy_from_project: false,
+    }
+}
+
+/// Northstar's own configuration.
+pub fn config() -> polywright_core::manifest::ProjectManifest {
+    polywright_core::manifest::ProjectManifest {
+        description: "A local-first planning app for small product teams.".to_string(),
+        kind: Some("desktop app".to_string()),
+        stack: vec!["Tauri".to_string(), "TypeScript".to_string()],
+        ..polywright_core::manifest::ProjectManifest::named("Northstar")
+    }
+}
+
+/// A setup report for a folder PolyWright has not set up yet.
+pub fn fresh_report() -> SetupReport {
+    SetupReport {
+        project_state: false,
+        ..ready_report()
+    }
+}
+
+/// A setup report with no key and no task runner.
+pub fn missing_report() -> SetupReport {
+    SetupReport {
+        credentials: CredentialStatus {
+            source: CredentialSource::Leviath,
+            found: None,
+            detail: "No key in the credential store or META_AI_API_KEY.".to_string(),
+        },
+        backend: BackendStatus::NotInstalled {
+            hint: "Install the task runner with `cargo install leviath`.".to_string(),
+        },
+        project_state: true,
+        ..ready_report()
+    }
+}
+
+/// The roadmap panel: a heading, goals as checkboxes, a field and a button.
+pub const ROADMAP: &str = r#"{"components": [
+  {"id": "root", "component": "Column", "children": ["title", "intro", "goals", "owner", "go"]},
+  {"id": "title", "component": "Text", "text": "Q4 goals", "variant": "h2"},
+  {"id": "intro", "component": "Text", "text": "What Northstar ships this quarter, in priority order.", "variant": "caption"},
+  {"id": "goals", "component": "List", "children": {"path": "/goals", "componentId": "goal"}},
+  {"id": "goal", "component": "CheckBox", "label": {"path": "title"}, "value": {"path": "done"}},
+  {"id": "owner", "component": "TextField", "label": "Owner", "value": {"path": "/owner"}},
+  {"id": "go", "component": "Button", "label": "Plan the next goal", "primary": true,
+   "action": {"event": {"name": "plan", "context": {"owner": {"path": "/owner"}}}}}
+ ],
+ "data": {"goals": [
+   {"title": "Offline editing for every plan", "done": true},
+   {"title": "Share a plan with a link", "done": false},
+   {"title": "Keyboard-first quick add", "done": false}
+ ], "owner": "Sam"}}"#;
+
+/// A generated panel.
+pub fn view(id: &str, title: &str, description: &str, document: &str, accepted: bool) -> ViewSpec {
+    ViewSpec {
+        id: id.to_string(),
+        title: title.to_string(),
+        description: description.to_string(),
+        a2ui: document.parse().expect("a JSON document"),
+        accepted,
+    }
+}
+
+/// Northstar's panels.
+pub fn workspace() -> WorkspaceManifest {
+    WorkspaceManifest {
+        views: vec![
+            view(
+                "roadmap",
+                "Roadmap",
+                "Quarterly goals and what ships next.",
+                ROADMAP,
+                true,
+            ),
+            view(
+                "architecture",
+                "Architecture",
+                "How the desktop client, local store and sync fit together.",
+                ROADMAP,
+                true,
+            ),
+            view(
+                "release",
+                "Release checklist",
+                "What must be true before each release.",
+                ROADMAP,
+                false,
+            ),
+        ],
+    }
+}

@@ -1,24 +1,25 @@
-//! A generated view: its header (with Accept and Remove while it is only
-//! proposed) and its A2UI tree, drawn natively. Buttons send their action to
-//! the Project Agent; checkboxes and text fields edit the view's local data.
+//! A generated panel's body: the banner while it is only proposed (Keep it
+//! or Remove), and its A2UI tree, drawn natively. Buttons send their action
+//! to the Project Agent; checkboxes and text fields edit the panel's local
+//! data. The panel container draws its header.
 
-use eframe::egui::{self, RichText, Ui};
+use eframe::egui::{self, Margin, Ui};
 use polywright_a2ui::{Node, TextVariant};
 use polywright_core::Command;
 use polywright_core::workspace::ViewSpec;
 
-use super::common::{self, badge};
+use super::common;
 use super::{Out, ViewEdit};
 use crate::a2ui_bridge::EditValue;
+use crate::icons::{self, Icon};
 use crate::model::workspace::{GeneratedView, Workspace};
-use crate::theme;
-use crate::widgets;
+use crate::theme::{Text, colors, radius, space};
+use crate::widgets::{Button, Size, checkbox, disclosure, divider, text_field};
 
-/// What a proposed view says about itself.
-pub(crate) const PROPOSED_NOTE: &str = "The Project Agent proposed this view. Accept it to keep \
-    it in your workspace, or remove it.";
+/// What a proposed panel says about itself.
+pub(crate) const PROPOSED_NOTE: &str = "The Project Agent proposed this panel.";
 
-/// Draw the generated view `id`.
+/// Draw the generated panel `id`'s body.
 pub(crate) fn show(
     ui: &mut Ui,
     id: &str,
@@ -27,67 +28,83 @@ pub(crate) fn show(
     out: &mut Out<'_>,
 ) {
     let Some(view) = workspace.get(id) else {
-        ui.label(RichText::new("This view is no longer in the workspace.").weak());
         return;
     };
-    header(ui, &view.spec, workspace, out);
+    proposal(ui, &view.spec, workspace, out);
+    let p = colors(ui);
     if let Some(action) = workspace.sent_actions.get(id) {
-        let text = format!("Sent \"{action}\" to the Project Agent.");
-        ui.label(RichText::new(text).small().weak());
+        let text = format!("Sent “{action}” to the Project Agent.");
+        ui.label(Text::Caption.color(text, p.text_tertiary));
     }
     if let Some(refusal) = workspace.refusals.get(id) {
         common::refusal(ui, refusal);
     }
-    ui.add_space(6.0);
     body(ui, view, edits, out);
 }
 
-fn header(ui: &mut Ui, spec: &ViewSpec, workspace: &Workspace, out: &mut Out<'_>) {
-    ui.horizontal(|ui| {
-        ui.heading(&spec.title);
-        if !spec.accepted {
-            badge(ui, "Proposed", theme::palette(ui.visuals()).warn);
-        }
-    });
-    if !spec.description.is_empty() {
-        ui.label(RichText::new(&spec.description).weak());
-    }
-    if workspace.pending.contains(&spec.id) {
-        ui.label(RichText::new("Saving...").weak());
-        return;
-    }
+/// The banner of a proposed panel, with Keep it and Remove.
+fn proposal(ui: &mut Ui, spec: &ViewSpec, workspace: &Workspace, out: &mut Out<'_>) {
     if spec.accepted {
-        if widgets::button(ui, out.feedback, "Remove view").clicked() {
-            out.outbox.push(Command::RemoveView(spec.id.clone()));
-        }
         return;
     }
-    ui.label(RichText::new(PROPOSED_NOTE).small());
-    ui.horizontal(|ui| {
-        let accept = polywright_audio::Cue::Confirm;
-        if widgets::primary_button(ui, out.feedback, "Accept", accept).clicked() {
-            out.outbox.push(Command::AcceptView(spec.id.clone()));
-        }
-        if widgets::button(ui, out.feedback, "Remove").clicked() {
-            out.outbox.push(Command::RemoveView(spec.id.clone()));
-        }
-    });
+    let p = colors(ui);
+    egui::Frame::NONE
+        .fill(p.warning_subtle)
+        .corner_radius(radius::CARD)
+        .inner_margin(Margin::symmetric(space::S16 as i8, space::S12 as i8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                icons::show(ui, Icon::Sparkle, 16.0, p.warning);
+                ui.label(Text::Body.color(PROPOSED_NOTE, p.text));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if workspace.pending.contains(&spec.id) {
+                        ui.label(Text::Callout.color("Saving…", p.text_secondary));
+                        return;
+                    }
+                    if Button::ghost("Remove").size(Size::Small).show(ui).clicked() {
+                        out.outbox.push(Command::RemoveView(spec.id.clone()));
+                    }
+                    if Button::primary("Keep it")
+                        .size(Size::Small)
+                        .show(ui)
+                        .clicked()
+                    {
+                        out.outbox.push(Command::AcceptView(spec.id.clone()));
+                    }
+                });
+            });
+        });
+    ui.add_space(space::S16);
 }
 
-/// The view's tree, or honestly why it cannot be drawn.
+/// The panel's tree, or honestly why it cannot be drawn.
 fn body(ui: &mut Ui, view: &GeneratedView, edits: &mut Vec<ViewEdit>, out: &mut Out<'_>) {
-    let bad = theme::palette(ui.visuals()).bad;
+    let p = colors(ui);
     let drawn = match &view.drawn {
         Ok(drawn) => drawn,
         Err(message) => {
-            let text = format!("This view could not be drawn: {message}");
-            ui.label(RichText::new(text).color(bad));
+            egui::Frame::NONE
+                .fill(p.danger_subtle)
+                .corner_radius(radius::CARD)
+                .inner_margin(Margin::same(space::S16 as i8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(Text::BodyStrong.color("This panel couldn’t be shown.", p.text));
+                    ui.label(Text::Callout.color(
+                        "Ask the Project Agent to fix it, or remove it.",
+                        p.text_secondary,
+                    ));
+                    disclosure(ui, "Details", |ui| {
+                        ui.add(egui::Label::new(Text::Mono.color(message, p.text_tertiary)).wrap());
+                    });
+                });
             return;
         }
     };
     if let Some(message) = &drawn.edit_error {
-        let text = format!("That change could not be saved: {message}");
-        ui.label(RichText::new(text).color(bad));
+        let text = format!("That change couldn’t be saved: {message}");
+        ui.label(Text::Callout.color(text, p.danger));
     }
     egui::ScrollArea::vertical()
         .id_salt("polywright-generated")
@@ -108,7 +125,7 @@ pub(crate) struct TreeCtx<'a, 'b> {
     pub(crate) view: &'a str,
     /// Edits to the view's data, applied after the frame.
     pub(crate) edits: &'a mut Vec<ViewEdit>,
-    /// Cues and commands.
+    /// Commands.
     pub(crate) out: &'a mut Out<'b>,
 }
 
@@ -116,7 +133,11 @@ pub(crate) struct TreeCtx<'a, 'b> {
 pub(crate) fn node(ui: &mut Ui, tree: &Node, ctx: &mut TreeCtx<'_, '_>) {
     match tree {
         Node::Text { text, variant } => {
-            ui.label(text_style(text, *variant));
+            let color = match variant {
+                TextVariant::Caption => colors(ui).text_secondary,
+                _ => colors(ui).text,
+            };
+            ui.add(egui::Label::new(text_style(text, *variant).color(color)).wrap());
         }
         Node::Button {
             id,
@@ -134,16 +155,14 @@ pub(crate) fn node(ui: &mut Ui, tree: &Node, ctx: &mut TreeCtx<'_, '_>) {
             ui.vertical(|ui| {
                 for (index, child) in children.iter().enumerate() {
                     if index > 0 {
-                        ui.separator();
+                        divider(ui);
                     }
                     node(ui, child, ctx);
                 }
             });
         }
         Node::Card(child) => common::card(ui, &mut |ui| node(ui, child, ctx)),
-        Node::Divider => {
-            ui.separator();
-        }
+        Node::Divider => divider(ui),
         Node::CheckBox {
             id,
             label,
@@ -153,7 +172,7 @@ pub(crate) fn node(ui: &mut Ui, tree: &Node, ctx: &mut TreeCtx<'_, '_>) {
             let mut value = *checked;
             ui.push_id(id, |ui| {
                 ui.add_enabled_ui(path.is_some(), |ui| {
-                    widgets::checkbox(ui, ctx.out.feedback, &mut value, label);
+                    checkbox(ui, &mut value, label);
                 });
             });
             let changed = value != *checked;
@@ -167,9 +186,9 @@ pub(crate) fn node(ui: &mut Ui, tree: &Node, ctx: &mut TreeCtx<'_, '_>) {
         } => {
             let mut text = value.clone();
             ui.push_id(id, |ui| {
-                ui.label(RichText::new(label).small().weak());
+                ui.label(Text::Callout.color(label, colors(ui).text_secondary));
                 ui.add_enabled_ui(path.is_some(), |ui| {
-                    widgets::text_input(ui, &mut text, label, "");
+                    text_field(ui, &mut text, label, "");
                 });
             });
             let changed = text != *value;
@@ -185,13 +204,12 @@ fn children_of(ui: &mut Ui, children: &[Node], ctx: &mut TreeCtx<'_, '_>) {
 }
 
 /// How a Text node of `variant` looks.
-pub(crate) fn text_style(text: &str, variant: TextVariant) -> RichText {
-    let text = RichText::new(text);
+pub(crate) fn text_style(text: &str, variant: TextVariant) -> egui::RichText {
     match variant {
-        TextVariant::H1 => text.size(22.0).strong(),
-        TextVariant::H2 => text.size(17.0).strong(),
-        TextVariant::Body => text,
-        TextVariant::Caption => text.small().weak(),
+        TextVariant::H1 => Text::Title.rich(text),
+        TextVariant::H2 => Text::Headline.rich(text),
+        TextVariant::Body => Text::Body.rich(text),
+        TextVariant::Caption => Text::Callout.rich(text),
     }
 }
 
@@ -205,15 +223,12 @@ fn button(
 ) {
     let clicked = ui
         .push_id(id, |ui| {
-            ui.add_enabled_ui(action.is_some(), |ui| {
-                if primary {
-                    let cue = polywright_audio::Cue::Click;
-                    widgets::primary_button(ui, ctx.out.feedback, label, cue)
-                } else {
-                    widgets::button(ui, ctx.out.feedback, label)
-                }
-            })
-            .inner
+            let button = if primary {
+                Button::primary(label)
+            } else {
+                Button::secondary(label)
+            };
+            button.enabled(action.is_some()).show(ui)
         })
         .inner
         .clicked();

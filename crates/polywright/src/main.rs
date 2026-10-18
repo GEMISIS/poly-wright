@@ -26,7 +26,7 @@ use polywright_core::{Project, Repaint};
 use polywright_leviath::LeviathBackend;
 use polywright_llm::{KeyringCredentials, MetaReasoner};
 use polywright_project_agent::{ServiceParts, ViewValidator};
-use polywright_ui::{APP_NAME, LaunchConfig, PolyWrightApp, native_options};
+use polywright_ui::{APP_NAME, LaunchConfig, PolyWrightApp, Services, native_options};
 
 fn main() -> ExitCode {
     // Dropped last, once every service has shut down: queued log lines reach
@@ -36,13 +36,13 @@ fn main() -> ExitCode {
     // every link is gone (a headless command drops its own; the window's app
     // is dropped before `run_native` returns), so each service is shutting
     // its backend down, and Leviath's sidecar with it: wait for that.
-    let services = ServiceThreads::default();
+    let services = Arc::new(ServiceThreads::default());
     let code = run(&services);
     services.join(SHUTDOWN_TIMEOUT);
     ExitCode::from(code)
 }
 
-fn run(services: &ServiceThreads) -> u8 {
+fn run(services: &Arc<ServiceThreads>) -> u8 {
     let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
     let stdin = std::io::stdin();
     let stdin_is_terminal = stdin.is_terminal();
@@ -52,7 +52,7 @@ fn run(services: &ServiceThreads) -> u8 {
     let run_service =
         |request: ServiceRequest| services.spawn(service_parts(request.project), bell.repaint());
     let wait = || bell.wait(POLL_INTERVAL);
-    let launch = |cfg: LaunchConfig| launch_gui(cfg, services);
+    let launch = |cfg: LaunchConfig| launch_gui(cfg, Arc::clone(services));
     let recents = launcher::recents_store(FileRecentsStore::default_path());
     let host = Host {
         out: &mut out,
@@ -140,29 +140,35 @@ fn open_audio(players: PlayerSlot) {
     }
 }
 
-/// Open the window on a service from `services`. `run_native` drops the app,
-/// and with it the service's link, before it returns; `main` then waits for
-/// the service to shut down.
-fn launch_gui(cfg: LaunchConfig, services: &ServiceThreads) -> anyhow::Result<()> {
+/// Open the window, starting each project's service on `services` as the
+/// window opens it. `run_native` drops the app, and with it every service's
+/// link, before it returns; `main` then waits for the services to shut down.
+fn launch_gui(cfg: LaunchConfig, services: Arc<ServiceThreads>) -> anyhow::Result<()> {
     let players: PlayerSlot = Arc::new(OnceLock::new());
     open_audio(Arc::clone(&players));
     let cues = audio_out::cue_sink(players);
     let options = native_options(&cfg);
     let app: eframe::AppCreator<'_> = Box::new(move |cc| {
         let ctx = cc.egui_ctx.clone();
-        let repaint: Repaint = Arc::new(move || ctx.request_repaint());
-        // The launcher is built and held ready, on its own thread, which stops
-        // when this link is dropped. NOT WIRED YET: the integration lead passes
-        // it to the app as `Services { launcher, .. }` once `PolyWrightApp::new`
-        // takes `Services`, and starts a project's service from the app's
-        // `open_project` instead of here. Until then the start page has nobody
-        // to talk to, so a window with no project cannot open (see below).
-        let _launcher = services.spawn_launcher(launcher_parts(), Arc::clone(&repaint));
-        let Some(project) = cfg.project.clone() else {
-            return Err("the start page is not wired into the window yet".into());
+        let repaint: Repaint = Arc::new({
+            let ctx = ctx.clone();
+            move || ctx.request_repaint()
+        });
+        // The launcher runs on its own thread, which stops when the app,
+        // which holds this link, is dropped.
+        let launcher = services.spawn_launcher(launcher_parts(), repaint);
+        let threads = Arc::clone(&services);
+        let open_project = Box::new(move |project: Project| {
+            let ctx = ctx.clone();
+            let repaint: Repaint = Arc::new(move || ctx.request_repaint());
+            threads.spawn(service_parts(project), repaint)
+        });
+        let services = Services {
+            launcher,
+            open_project,
+            native_menu: None,
         };
-        let link = services.spawn(service_parts(project), repaint);
-        let app = PolyWrightApp::new(&cc.egui_ctx, cc.storage, cfg, link, cues);
+        let app = PolyWrightApp::new(&cc.egui_ctx, cc.storage, cfg, services, cues);
         Ok(Box::new(app))
     });
     // `eframe::Error` is neither Send nor Sync, so it is carried as text.

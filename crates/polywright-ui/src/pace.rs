@@ -180,15 +180,14 @@ mod tests {
     #[test]
     fn the_model_keeps_the_pace_and_the_sub_agents_it_is_told() {
         let mut model = crate::model::Model::default();
-        let mut feedback = crate::widgets::Feedback::default();
-        model.apply(Event::Actions(3), 5.5, &mut feedback);
-        model.apply(Event::Actions(2), 6.1, &mut feedback);
+        model.apply(Event::Actions(3), 5.5);
+        model.apply(Event::Actions(2), 6.1);
         assert_eq!(model.pace.actions_per_min(6.5), 5);
         let mut coder = task("t1", "Build it", TaskStatus::Running { stage: None });
         coder.sub_agents = 2;
-        model.apply(Event::TaskUpdated(Box::new(coder)), 7.0, &mut feedback);
+        model.apply(Event::TaskUpdated(Box::new(coder)), 7.0);
         let tasks = &model.tasks.records;
         assert_eq!(agents_running(model.conversation.turn.is_some(), tasks), 3);
-        assert!(feedback.take().is_empty());
+        assert!(model.take_cues().is_empty());
     }
 }

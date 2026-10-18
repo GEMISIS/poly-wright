@@ -1,7 +1,7 @@
-//! The Changes view: the task list, the diff, and two-step Apply and
+//! The Changes page: the task list, the diff, and confirmed Apply and
 //! Discard.
 
-use polywright_audio::Cue;
+use eframe::egui;
 use polywright_core::task::{ChangedFile, FileChange, TaskDisposition, TaskRecord, TaskResult};
 use polywright_core::worker::NoticeLevel;
 use polywright_core::{Command, Event, TaskId, TaskStatus};
@@ -9,7 +9,9 @@ use polywright_testkit::tracing_guard;
 
 use super::Rig;
 use crate::tests::fixtures::{finished_task, task, task_at};
-use crate::views::changes::{NO_TASKS, NOT_APPLICABLE, can_apply, changed_file, ordered};
+use crate::views::changes::{
+    APPLY, DISCARD, NO_TASKS, NOT_APPLICABLE, can_apply, changed_file, line_colors, ordered,
+};
 
 fn id(name: &str) -> TaskId {
     TaskId(name.to_string())
@@ -17,12 +19,12 @@ fn id(name: &str) -> TaskId {
 
 const DIFF: &str = "diff --git a/app.js b/app.js\n--- a/app.js\n+++ b/app.js\n@@ -1,2 +1,2 @@\n same line\n-old line\n+new line\n";
 
-/// A loaded rig on the Changes view with `tasks`.
+/// A loaded rig on the Changes page with `tasks`, the drawer closed.
 fn changes_with(tasks: Vec<TaskRecord>) -> Rig {
     let mut rig = Rig::new().loaded();
     rig.emit(Event::Tasks(tasks));
+    rig.click(crate::screens::project::drawer::CLOSE);
     rig.show("Changes");
-    rig.cues.take();
     rig
 }
 
@@ -58,26 +60,26 @@ fn the_list_puts_work_waiting_for_review_first() {
         ]
     );
     let rig = changes_with(records);
-    assert_eq!(rig.label_count("coder - Waiting for your review"), 2);
-    assert!(rig.has_label("coder - In progress"));
-    assert!(rig.has_label("coder - Applied"));
-    assert!(rig.has_label("coder - Discarded"));
+    assert_eq!(rig.label_count("Waiting for your review"), 2);
+    assert!(rig.has_label("In progress"));
     assert!(rig.has_label("Pick a task to see its changes."));
+    assert_eq!(rig.nav_value("Changes"), "2", "work waiting for review");
 }
 
 #[test]
 fn an_empty_list_says_what_will_appear() {
     let _trace = tracing_guard();
     let rig = changes_with(Vec::new());
+    assert!(rig.has_label("No changes to review"));
     assert!(rig.has_label(NO_TASKS));
 
     let mut loading = Rig::new();
-    loading.click("Changes");
-    assert!(loading.has_label("Loading tasks..."));
+    loading.show("Changes");
+    assert!(loading.has_label("Loading tasks…"));
 }
 
 #[test]
-fn selecting_a_task_loads_and_colors_its_diff() {
+fn selecting_a_task_loads_and_tints_its_diff() {
     let _trace = tracing_guard();
     let mut record = finished_task("t1", "Add a footer");
     record.result = Some(TaskResult {
@@ -93,7 +95,7 @@ fn selecting_a_task_loads_and_colors_its_diff() {
     let mut rig = changes_with(vec![record]);
     rig.click("Add a footer");
     assert_eq!(rig.commands(), [Command::LoadDiff(id("t1"))]);
-    assert!(rig.has_label("Loading the changes..."));
+    assert!(rig.has_label("Loading the changes…"));
     assert!(rig.has_label("Added the footer."));
     assert!(rig.has_label("M app.js"));
 
@@ -103,12 +105,24 @@ fn selecting_a_task_loads_and_colors_its_diff() {
     });
     rig.harness.run();
     assert!(rig.has_label("1 file, +1 -1"));
-    assert!(rig.has_label("app.js"));
-    assert!(rig.has_label("@@ -1,2 +1,2 @@"));
-    assert!(rig.has_label(" same line"));
-    assert!(rig.has_label("-old line"));
-    assert!(rig.has_label("+new line"));
-    assert!(rig.has_label("--- a/app.js"));
+    for line in [
+        "app.js",
+        "@@ -1,2 +1,2 @@",
+        " same line",
+        "-old line",
+        "+new line",
+        "--- a/app.js",
+    ] {
+        assert!(rig.has_label(line), "{line}");
+    }
+    let p = &crate::theme::DARK;
+    use crate::diff::LineKind;
+    assert_eq!(line_colors(p, LineKind::Added).0, Some(p.success_subtle));
+    assert_eq!(line_colors(p, LineKind::Removed).0, Some(p.danger_subtle));
+    assert_eq!(line_colors(p, LineKind::Context).0, None);
+    assert_eq!(line_colors(p, LineKind::Meta).1, p.text_tertiary);
+    assert_eq!(line_colors(p, LineKind::Hunk).1, p.info);
+    assert_eq!(line_colors(p, LineKind::File).1, p.text);
 }
 
 #[test]
@@ -147,7 +161,7 @@ fn an_empty_or_failed_diff_says_so() {
     });
     rig.harness.run();
     assert!(rig.has_label("Could not read the changes: the branch is gone"));
-    assert_eq!(rig.played(), [Cue::Click, Cue::Error]);
+    assert!(rig.played().is_empty(), "errors are silent");
     rig.commands();
     rig.click("Try again");
     assert_eq!(rig.commands(), [Command::LoadDiff(id("t1"))]);
@@ -160,27 +174,41 @@ fn apply_takes_a_confirmation_and_shows_its_progress() {
     rig.click("Add a footer");
     rig.commands();
 
-    rig.click("Apply...");
-    assert!(rig.has_label("Confirm apply"));
-    assert!(rig.has_label_containing("Applying merges"));
+    rig.click("Apply changes");
+    assert!(rig.has_label(APPLY.title));
+    assert!(rig.has_label(APPLY.body));
     rig.click("Cancel");
-    assert!(rig.has_label("Apply..."));
+    assert!(!rig.has_label(APPLY.title));
+    assert!(rig.commands().is_empty());
 
-    rig.click("Apply...");
-    rig.click("Confirm apply");
+    rig.click("Apply changes");
+    rig.click("Apply");
     assert_eq!(rig.commands(), [Command::ApplyTask(id("t1"))]);
-    assert!(rig.has_label("Applying the changes..."));
-    rig.cues.take();
+    assert!(rig.has_label("Applying the changes…"));
 
     rig.emit(Event::TaskUpdated(Box::new(applied(finished_task(
         "t1",
         "Add a footer",
     )))));
     rig.harness.run();
-    assert_eq!(rig.played(), [Cue::Confirm]);
-    assert!(!rig.has_label("Applying the changes..."));
-    assert!(!rig.has_label("Apply..."));
-    assert_eq!(rig.label_count("Applied"), 1);
+    assert!(!rig.has_label("Applying the changes…"));
+    assert!(!rig.has_label("Apply changes"));
+    assert!(rig.has_label("Applied"));
+}
+
+#[test]
+fn a_confirmation_closed_by_escape_sends_nothing() {
+    let _trace = tracing_guard();
+    let mut rig = changes_with(vec![finished_task("t1", "Add a footer")]);
+    rig.click("Add a footer");
+    rig.commands();
+    rig.click("Discard");
+    assert!(rig.has_label(DISCARD.title));
+    rig.harness.key_press(egui::Key::Escape);
+    rig.harness.run();
+    assert!(!rig.has_label(DISCARD.title));
+    assert_eq!(rig.project_screen().ui_state.confirm, None);
+    assert!(rig.commands().is_empty());
 }
 
 #[test]
@@ -188,18 +216,26 @@ fn a_refused_apply_is_explained_by_a_notice_and_can_be_tried_again() {
     let _trace = tracing_guard();
     let mut rig = changes_with(vec![finished_task("t1", "Add a footer")]);
     rig.click("Add a footer");
-    rig.click("Apply...");
-    rig.click("Confirm apply");
+    rig.click("Apply changes");
+    rig.click("Apply");
     rig.emit(Event::Notice {
         level: NoticeLevel::Warning,
         text: "Your working tree has conflicting changes.".to_string(),
     });
+    rig.emit(Event::Notice {
+        level: NoticeLevel::Info,
+        text: "For your information.".to_string(),
+    });
+    rig.emit(Event::Notice {
+        level: NoticeLevel::Error,
+        text: "That failed.".to_string(),
+    });
     rig.harness.run();
-    assert!(rig.has_label("Warning"));
     assert!(rig.has_label("Your working tree has conflicting changes."));
-    assert!(rig.has_label("Apply..."));
-    rig.click("Dismiss");
-    assert!(!rig.has_label("Warning"));
+    assert!(rig.has_label("Apply changes"));
+    rig.click("Dismiss notice 1");
+    assert!(!rig.has_label("Your working tree has conflicting changes."));
+    assert!(rig.has_label("That failed."));
 }
 
 #[test]
@@ -213,8 +249,8 @@ fn changes_with_problems_list_them_and_can_only_be_discarded() {
     rig.click("Add a footer");
     assert!(rig.has_label("Could not commit the task's changes: disk full"));
     assert!(rig.has_label(NOT_APPLICABLE));
-    assert!(!rig.has_label("Apply..."));
-    assert!(rig.has_label("Discard..."));
+    assert!(!rig.has_label("Apply changes"));
+    assert!(rig.has_label("Discard"));
 
     let mut no_result = finished_task("t2", "No result");
     no_result.result = None;
@@ -228,10 +264,10 @@ fn discard_takes_a_confirmation_too() {
     let mut rig = changes_with(vec![finished_task("t1", "Add a footer")]);
     rig.click("Add a footer");
     rig.commands();
-    rig.click("Discard...");
-    rig.click("Confirm discard");
+    rig.click("Discard");
+    rig.click("Discard changes");
     assert_eq!(rig.commands(), [Command::DiscardTask(id("t1"))]);
-    assert!(rig.has_label("Discarding the changes..."));
+    assert!(rig.has_label("Discarding the changes…"));
 }
 
 #[test]
@@ -242,9 +278,9 @@ fn running_and_decided_tasks_offer_no_actions() {
         applied(finished_task("a", "Done before")),
     ]);
     rig.click("Running");
-    assert!(!rig.has_label("Apply..."));
+    assert!(!rig.has_label("Apply changes"));
     rig.click("Done before");
-    assert!(!rig.has_label("Apply..."));
+    assert!(!rig.has_label("Apply changes"));
 }
 
 #[test]
@@ -261,7 +297,7 @@ fn a_selected_task_that_disappears_says_so() {
 fn without_a_worker_the_diff_can_be_asked_for_again() {
     let _trace = tracing_guard();
     let mut rig = changes_with(vec![finished_task("t1", "Add a footer")]);
-    rig.endpoint = None;
+    rig.endpoint().clear();
     rig.click("Add a footer");
     assert!(rig.has_label("Load changes"));
     rig.click("Load changes");

@@ -1,18 +1,21 @@
-//! The Conversation: banners, the message list that sticks to the bottom,
-//! the streaming reply and the composer.
+//! The conversation, as the drawer's Chat tab holds it: setup banners, the
+//! message list that sticks to the bottom, the streaming reply and the
+//! composer.
 
 use std::time::SystemTime;
 
-use eframe::egui::{self, Align, Layout, RichText, Ui};
+use eframe::egui::{self, Align, CornerRadius, Layout, Margin, Stroke, Ui};
 use polywright_core::conversation::{Message, MessageContent, Role};
 use polywright_core::{Command, ConversationId};
 
 use super::messages::{self, AssumptionChip, QuestionCard, Side};
 use super::task_card::{self, TaskCard};
-use super::{Out, UiState, banners, common};
+use super::{Out, UiState, Unsent, banners, common};
+use crate::icons::Icon;
 use crate::model::Model;
 use crate::model::conversation::{Conversation, Turn};
-use crate::widgets;
+use crate::theme::{Text, colors, radius, space};
+use crate::widgets::{IconButton, TextArea, disclosure, empty_state, spinner};
 
 /// How many messages the list shows at first, and how many more each
 /// "Show earlier messages" adds. Drawing is proportional to what is shown,
@@ -20,15 +23,17 @@ use crate::widgets;
 pub(crate) const HISTORY_PAGE: usize = 100;
 
 /// What the composer's field says while it is empty.
-pub(crate) const COMPOSER_HINT: &str =
-    "Write to the Project Agent. Enter sends; Shift+Enter starts a new line.";
+pub(crate) const COMPOSER_HINT: &str = "Ask the Project Agent anything about this project…";
+
+/// The hint under the composer.
+pub(crate) const COMPOSER_KEYS: &str = "Enter to send · Shift+Enter for a new line";
 
 /// What the list says before the first message.
 pub(crate) const EMPTY_TEXT: &str = "Tell the Project Agent what you want to build or change. \
     It reads your project, asks about anything that matters, and hands bounded work to \
     specialists whose changes wait in Changes for your review.";
 
-/// Draw the Conversation.
+/// Draw the conversation.
 pub(crate) fn show(
     ui: &mut Ui,
     model: &Model,
@@ -37,37 +42,20 @@ pub(crate) fn show(
     wall: SystemTime,
 ) {
     banners::show(ui, &model.setup, ui_state, out);
-    header(ui, model, out);
     egui::Panel::bottom("polywright-composer")
-        .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 8)))
+        .frame(egui::Frame::NONE.inner_margin(Margin {
+            left: 0,
+            right: 0,
+            top: space::S8 as i8,
+            bottom: 0,
+        }))
+        .show_separator_line(false)
         .show(ui, |ui| composer(ui, model, ui_state, out));
     egui::ScrollArea::vertical()
         .id_salt("polywright-messages")
         .stick_to_bottom(true)
         .auto_shrink([false, false])
         .show(ui, |ui| list(ui, model, ui_state, out, wall));
-}
-
-/// Who the user is talking to, and a way to start over.
-fn header(ui: &mut Ui, model: &Model, out: &mut Out<'_>) {
-    let conversation = &model.conversation;
-    ui.horizontal(|ui| {
-        let title = if conversation.creator {
-            "Project Creator"
-        } else {
-            "Project Agent"
-        };
-        ui.heading(title);
-        let can_restart = conversation.id.is_some() && !conversation.creator;
-        if can_restart {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::button(ui, out.feedback, "New conversation").clicked() {
-                    out.outbox.push(Command::NewConversation);
-                }
-            });
-        }
-    });
-    ui.add_space(4.0);
 }
 
 /// The messages, the turn in progress, and what is on its way.
@@ -81,32 +69,40 @@ fn list(ui: &mut Ui, model: &Model, ui_state: &mut UiState, out: &mut Out<'_>, w
     let messages = &conversation.messages;
     let shown = (ui_state.history + 1) * HISTORY_PAGE;
     let start = messages.len().saturating_sub(shown);
-    if start > 0 && widgets::button(ui, out.feedback, "Show earlier messages").clicked() {
+    if start > 0
+        && crate::widgets::Button::ghost("Show earlier messages")
+            .size(crate::widgets::Size::Small)
+            .show(ui)
+            .clicked()
+    {
         ui_state.history += 1;
     }
     let quiet = conversation.turn.is_none() && conversation.outgoing.is_empty();
     if messages.is_empty() && quiet && ui_state.unsent.is_empty() {
-        ui.label(RichText::new(EMPTY_TEXT).weak());
+        ui.add_space(space::S24);
+        empty_state(ui, Icon::Sparkle, "Ask the Project Agent", EMPTY_TEXT, None);
     }
     for message in messages.iter().skip(start) {
-        ui.add_space(4.0);
+        ui.add_space(space::S8);
         one(ui, message, id, model, ui_state, out, wall);
     }
     if let Some(turn) = &conversation.turn {
-        streaming(ui, turn, conversation.stopping, out);
+        streaming(ui, turn, conversation.stopping);
     }
     pending(ui, model, ui_state);
+    ui.add_space(space::S8);
 }
 
 /// What the list says before a conversation is open.
 fn not_open(ui: &mut Ui, model: &Model) {
+    let p = colors(ui);
     if model.conversation.opening && !model.worker_stopped {
         ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label("Opening the conversation...");
+            spinner(ui, 14.0);
+            ui.label(Text::Callout.color("Opening the conversation…", p.text_secondary));
         });
     } else {
-        ui.label(RichText::new("No conversation is open.").weak());
+        ui.label(Text::Callout.color("No conversation is open.", p.text_tertiary));
     }
 }
 
@@ -139,9 +135,7 @@ fn one(
         }
         (MessageContent::Answer { question, answer }, _) => {
             let text = conversation.answer_text(question, answer);
-            messages::bubble(ui, Side::User, &mut |ui| {
-                ui.label(&text);
-            });
+            messages::bubble(ui, Side::User, &mut |ui| messages::markdown(ui, &text));
         }
         (MessageContent::Assumption { decision, text }, _) => {
             let chip = AssumptionChip {
@@ -177,26 +171,27 @@ fn one(
         ) => {
             let status = super::common::status_text(status);
             messages::bubble(ui, Side::Agent, &mut |ui| {
-                ui.label(RichText::new(format!("Task finished: {status}")).strong());
+                ui.label(Text::BodyStrong.rich(format!("Task finished: {status}")));
                 messages::markdown(ui, summary);
             });
         }
-        (MessageContent::Notice { text }, _) => messages::notice(ui, text, ui_state, out),
+        (MessageContent::Notice { text }, _) => messages::notice(ui, text, ui_state),
     }
 }
 
-/// The turn in progress: the thinking line, the reasoning so far, and the
-/// reply as it streams in.
-fn streaming(ui: &mut Ui, turn: &Turn, stopping: bool, out: &mut Out<'_>) {
-    ui.add_space(4.0);
+/// The turn in progress: the thinking line, the reasoning so far behind a
+/// disclosure, and the reply as it streams in.
+fn streaming(ui: &mut Ui, turn: &Turn, stopping: bool) {
+    let p = colors(ui);
+    ui.add_space(space::S8);
     ui.horizontal(|ui| {
-        ui.spinner();
+        spinner(ui, 14.0);
         let line = messages::thinking_line(&turn.thinking);
-        ui.label(RichText::new(line).italics().weak());
+        ui.label(Text::Callout.color(line, p.text_secondary));
     });
     if !turn.thinking.is_empty() {
-        widgets::collapsing(ui, out.feedback, "Reasoning", &mut |ui| {
-            ui.label(RichText::new(&turn.thinking).italics().weak());
+        disclosure(ui, "Show reasoning", |ui| {
+            ui.add(egui::Label::new(Text::Callout.color(&turn.thinking, p.text_tertiary)).wrap());
         });
     }
     if !turn.reply.is_empty() {
@@ -205,7 +200,7 @@ fn streaming(ui: &mut Ui, turn: &Turn, stopping: bool, out: &mut Out<'_>) {
         });
     }
     if stopping {
-        ui.label(RichText::new("Stopping...").weak());
+        ui.label(Text::Callout.color("Stopping…", p.text_tertiary));
     }
 }
 
@@ -217,46 +212,78 @@ fn pending(ui: &mut Ui, model: &Model, ui_state: &UiState) {
     } else if conversation.turn.is_some() {
         "Queued: sent when the Project Agent is ready"
     } else {
-        "Sending..."
+        "Sending…"
     };
     for text in &conversation.outgoing {
         pending_bubble(ui, text, state);
     }
-    for text in &ui_state.unsent {
-        pending_bubble(ui, text, "Waiting for the conversation to open");
+    for unsent in &ui_state.unsent {
+        pending_bubble(ui, &unsent.text, "Waiting for the conversation to open");
     }
 }
 
 fn pending_bubble(ui: &mut Ui, text: &str, state: &str) {
-    ui.add_space(4.0);
+    let p = colors(ui);
+    ui.add_space(space::S8);
     messages::bubble(ui, Side::User, &mut |ui| {
         messages::markdown(ui, text);
-        ui.label(RichText::new(state).small().weak());
+        ui.label(Text::Caption.color(state, p.text_tertiary));
     });
 }
 
-/// The message field, Send, and Stop while a turn runs. It is never
-/// disabled: what is written while the Project Agent works is queued.
+/// The composer: a card holding the message field, Send, and Stop while a
+/// turn runs. It is never disabled: what is written while the Project
+/// Agent works is queued.
 fn composer(ui: &mut Ui, model: &Model, ui_state: &mut UiState, out: &mut Out<'_>) {
+    let p = colors(ui);
     if let Some(refusal) = &model.conversation.refusal {
         common::refusal(ui, refusal);
+        ui.add_space(space::S4);
     }
-    let (_, entered) =
-        widgets::submit_area(ui, &mut ui_state.composer, "Message", COMPOSER_HINT, 3);
-    let mut send = entered;
-    ui.horizontal(|ui| {
-        send |= widgets::button(ui, out.feedback, "Send").clicked();
-        let conversation = &model.conversation;
-        if let (Some(_), Some(id)) = (&conversation.turn, &conversation.id) {
-            if conversation.stopping {
-                ui.label(RichText::new("Stopping...").weak());
-            } else if widgets::button(ui, out.feedback, "Stop").clicked() {
-                out.outbox.push(Command::StopTurn(id.clone()));
-            }
-        }
+    let focus = std::mem::take(&mut ui_state.focus_composer);
+    let card = egui::Frame::NONE
+        .fill(p.inset)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(radius::CARD))
+        .inner_margin(Margin::same(space::S12 as i8));
+    let mut send = false;
+    let inner = card.show(ui, |ui| {
+        let field = TextArea::new(&mut ui_state.composer, "Message")
+            .placeholder(COMPOSER_HINT)
+            .rows(1, 8)
+            .submit_on_enter()
+            .frameless()
+            .focus(focus)
+            .show(ui);
+        send |= field.submitted;
+        ui.horizontal(|ui| {
+            ui.label(Text::Caption.color(COMPOSER_KEYS, p.text_tertiary));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let ready = !ui_state.composer.trim().is_empty();
+                send |= IconButton::new(Icon::ArrowUp, "Send")
+                    .filled()
+                    .enabled(ready)
+                    .show(ui)
+                    .clicked();
+                let conversation = &model.conversation;
+                if let (Some(_), Some(id)) = (&conversation.turn, &conversation.id) {
+                    if conversation.stopping {
+                        ui.label(Text::Caption.color("Stopping…", p.text_tertiary));
+                    } else if IconButton::new(Icon::Stop, "Stop").show(ui).clicked() {
+                        out.outbox.push(Command::StopTurn(id.clone()));
+                    }
+                }
+            });
+        });
+        field.response.has_focus()
     });
-    if entered {
-        out.feedback.push(polywright_audio::Cue::Click);
+    if inner.inner {
+        ui.painter().rect_stroke(
+            inner.response.rect,
+            CornerRadius::same(radius::CARD),
+            Stroke::new(1.0, p.accent),
+            egui::StrokeKind::Inside,
+        );
     }
     if send {
         submit(model, ui_state, out);
@@ -276,7 +303,7 @@ fn submit(model: &Model, ui_state: &mut UiState, out: &mut Out<'_>) {
             text,
             panel: None,
         }),
-        None => ui_state.unsent.push(text),
+        None => ui_state.unsent.push(Unsent { text, panel: None }),
     }
 }
 
@@ -297,11 +324,11 @@ pub(crate) fn return_refused(conversation: &mut Conversation, ui_state: &mut UiS
 /// one that is open now.
 pub(crate) fn flush_unsent(model: &Model, ui_state: &mut UiState, outbox: &mut Vec<Command>) {
     if let Some(id) = &model.conversation.id {
-        for text in ui_state.unsent.drain(..) {
+        for unsent in ui_state.unsent.drain(..) {
             outbox.push(Command::SendMessage {
                 conversation: id.clone(),
-                text,
-                panel: None,
+                text: unsent.text,
+                panel: unsent.panel,
             });
         }
     }

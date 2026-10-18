@@ -1,10 +1,7 @@
 //! Notices from the worker that belong to no conversation, such as why
 //! changes could not be applied.
 
-use polywright_audio::Cue;
 use polywright_core::worker::NoticeLevel;
-
-use crate::widgets::Feedback;
 
 /// The most notices shown at once; older ones drop off.
 pub(crate) const MAX_NOTICES: usize = 4;
@@ -33,11 +30,8 @@ impl Notices {
         &self.items
     }
 
-    /// Show a notice; an error sounds.
-    pub(crate) fn push(&mut self, level: NoticeLevel, text: String, feedback: &mut Feedback) {
-        if level == NoticeLevel::Error {
-            feedback.push(Cue::Error);
-        }
+    /// Show a notice.
+    pub(crate) fn push(&mut self, level: NoticeLevel, text: String) {
         self.next += 1;
         self.items.push(Notice {
             id: self.next,

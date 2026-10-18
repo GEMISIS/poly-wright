@@ -1,9 +1,8 @@
-//! Refused commands: each clears exactly the pending state it showed, says
-//! why where the command was given, and sounds an error.
+//! Refused commands: each clears exactly the pending state it showed and
+//! says why where the command was given, silently.
 
 use eframe::egui::Key;
 use eframe::egui::accesskit::Role;
-use polywright_audio::Cue;
 use polywright_core::conversation::{Message, MessageContent, Role as Who};
 use polywright_core::decision::Door;
 use polywright_core::task::TaskRecord;
@@ -15,11 +14,11 @@ use polywright_core::{
 use polywright_testkit::tracing_guard;
 
 use super::{Rig, startup_commands, summary};
+use crate::screens::settings::SettingsSection;
 use crate::tests::fixtures::{
     TODO_VIEW, conv, finished_task, message, missing_report, question, ready_report, task, text,
     view,
 };
-use crate::views::banners::CONSENT_TEXT;
 
 /// A rig whose conversation opened with `messages` and whose report is
 /// `report`.
@@ -69,7 +68,7 @@ fn a_refused_cancel_of_a_task_shows_on_its_card_until_tried_again() {
     rig.harness.step();
     rig.click("Cancel task");
     rig.commands();
-    assert!(rig.has_label("Cancelling..."));
+    assert!(rig.has_label("Cancelling…"));
     rig.cues.take();
 
     rig.emit(Event::Refused {
@@ -78,9 +77,9 @@ fn a_refused_cancel_of_a_task_shows_on_its_card_until_tried_again() {
     });
     rig.harness.step();
     rig.harness.step();
-    assert!(!rig.has_label("Cancelling..."));
+    assert!(!rig.has_label("Cancelling…"));
     assert!(rig.has_label("That task is not running."));
-    assert_eq!(rig.played(), [Cue::Error]);
+    assert!(rig.played().is_empty(), "refusals are silent");
 
     rig.click("Cancel task");
     assert_eq!(rig.commands(), [Command::CancelTask(t1())]);
@@ -107,10 +106,10 @@ fn a_refused_answer_to_a_specialist_opens_the_request_again() {
     rig.harness.run();
     rig.click("Approve");
     rig.commands();
-    assert!(rig.has_label("Answer sent. Waiting for the specialist..."));
+    assert!(rig.has_label("Answer sent. Waiting for the specialist…"));
 
     refuse(&mut rig, Subject::Task(t1()), "The request expired.");
-    assert!(!rig.has_label("Answer sent. Waiting for the specialist..."));
+    assert!(!rig.has_label("Answer sent. Waiting for the specialist…"));
     assert!(rig.has_label("The request expired."));
     assert!(rig.has_label("Approve"));
 }
@@ -120,6 +119,7 @@ fn a_refused_apply_says_why_beside_the_actions() {
     let _trace = tracing_guard();
     let mut rig = Rig::new().loaded();
     rig.emit(Event::Tasks(vec![finished_task("t1", "Add a footer")]));
+    rig.click(crate::screens::project::drawer::CLOSE);
     rig.show("Changes");
     rig.click("Add a footer");
     rig.emit(Event::Diff {
@@ -127,15 +127,15 @@ fn a_refused_apply_says_why_beside_the_actions() {
         diff: Ok(String::new()),
     });
     rig.harness.run();
-    rig.click("Apply...");
-    rig.click("Confirm apply");
+    rig.click("Apply changes");
+    rig.click("Apply");
     rig.commands();
-    assert!(rig.has_label("Applying the changes..."));
+    assert!(rig.has_label("Applying the changes…"));
     let why = "This task's changes were not committed: disk full";
     refuse(&mut rig, Subject::Task(t1()), why);
-    assert!(!rig.has_label("Applying the changes..."));
+    assert!(!rig.has_label("Applying the changes…"));
     assert!(rig.has_label(why));
-    assert!(rig.has_label("Apply..."));
+    assert!(rig.has_label("Apply changes"));
 }
 
 #[test]
@@ -143,15 +143,16 @@ fn a_refused_diff_says_why_in_its_place_once() {
     let _trace = tracing_guard();
     let mut rig = Rig::new().loaded();
     rig.emit(Event::Tasks(vec![finished_task("t1", "Add a footer")]));
+    rig.click(crate::screens::project::drawer::CLOSE);
     rig.show("Changes");
     rig.click("Add a footer");
-    assert!(rig.has_label("Loading the changes..."));
+    assert!(rig.has_label("Loading the changes…"));
     refuse(
         &mut rig,
         Subject::Task(t1()),
         "This task's changes were discarded.",
     );
-    assert!(!rig.has_label("Loading the changes..."));
+    assert!(!rig.has_label("Loading the changes…"));
     assert_eq!(
         rig.label_count("Could not read the changes: This task's changes were discarded."),
         1
@@ -181,7 +182,7 @@ fn a_refused_answer_to_a_question_opens_it_again() {
     );
     assert!(!rig.has_label("Sending your answer: Own toggle"));
     assert!(rig.has_label("That question was already answered."));
-    assert_eq!(rig.played(), [Cue::Error]);
+    assert!(rig.played().is_empty(), "refusals are silent");
     rig.click("Own toggle");
     assert_eq!(rig.commands().len(), 1);
     assert!(!rig.has_label("That question was already answered."));
@@ -231,7 +232,7 @@ fn a_refused_message_goes_back_to_the_composer() {
     rig.harness.step();
     rig.harness.step();
     rig.commands();
-    assert!(rig.has_label("Sending..."));
+    assert!(rig.has_label("Sending…"));
     rig.type_into(Role::MultilineTextInput, "Message", "And a header");
     rig.cues.take();
 
@@ -240,14 +241,14 @@ fn a_refused_message_goes_back_to_the_composer() {
         Subject::Conversation(conv()),
         "That conversation is not open.",
     );
-    assert!(!rig.has_label("Sending..."));
+    assert!(!rig.has_label("Sending…"));
     assert!(rig.has_label("That conversation is not open."));
     assert_eq!(
-        rig.app().ui_state.composer,
+        rig.project_screen().ui_state.composer,
         "Add a footer\n\nAnd a header",
         "ahead of what was written since"
     );
-    assert_eq!(rig.played(), [Cue::Error]);
+    assert!(rig.played().is_empty(), "refusals are silent");
 
     rig.click("Send");
     assert_eq!(
@@ -259,6 +260,23 @@ fn a_refused_message_goes_back_to_the_composer() {
         }]
     );
     assert!(!rig.has_label("That conversation is not open."));
+}
+
+#[test]
+fn a_refused_message_fills_an_empty_composer() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(ready_report(), Vec::new());
+    rig.type_into(Role::MultilineTextInput, "Message", "Add a footer");
+    rig.harness.key_press(Key::Enter);
+    rig.harness.step();
+    rig.harness.step();
+    rig.commands();
+    refuse(
+        &mut rig,
+        Subject::Conversation(conv()),
+        "That conversation is not open.",
+    );
+    assert_eq!(rig.project_screen().ui_state.composer, "Add a footer");
 }
 
 #[test]
@@ -283,10 +301,10 @@ fn a_refused_stop_stops_waiting_and_keeps_queued_messages() {
     });
     rig.harness.step();
     rig.harness.step();
-    assert_eq!(rig.label_count("Stopping..."), 0);
+    assert_eq!(rig.label_count("Stopping…"), 0);
     assert!(rig.has_label("Stop"));
     assert!(rig.has_label("Queued: sent when the Project Agent is ready"));
-    assert_eq!(rig.app().ui_state.composer, "");
+    assert_eq!(rig.project_screen().ui_state.composer, "");
 }
 
 #[test]
@@ -311,13 +329,13 @@ fn a_refused_new_conversation_stops_opening() {
     let _trace = tracing_guard();
     let mut rig = Rig::new();
     rig.commands();
-    assert!(rig.has_label("Opening the conversation..."));
+    assert!(rig.has_label("Opening the conversation…"));
     refuse(
         &mut rig,
         Subject::Conversation(conv()),
         "Could not read the conversation.",
     );
-    assert!(!rig.has_label("Opening the conversation..."));
+    assert!(!rig.has_label("Opening the conversation…"));
     assert!(rig.has_label("No conversation is open."));
     assert!(rig.has_label("Could not read the conversation."));
 }
@@ -330,30 +348,31 @@ fn a_refused_view_action_says_why_in_the_view() {
         views: vec![view("todos", "Todos", TODO_VIEW, false)],
     }));
     rig.harness.run();
-    rig.show("Todos (Proposed)");
+    rig.click(crate::screens::project::drawer::CLOSE);
+    rig.show("Todos");
     rig.click("Plan it");
     rig.commands();
-    assert!(rig.has_label("Sent \"plan\" to the Project Agent."));
+    assert!(rig.has_label("Sent “plan” to the Project Agent."));
     refuse(
         &mut rig,
         Subject::View("todos".to_string()),
         "Open a conversation before using a view.",
     );
-    assert!(!rig.has_label("Sent \"plan\" to the Project Agent."));
+    assert!(!rig.has_label("Sent “plan” to the Project Agent."));
     assert!(rig.has_label("Open a conversation before using a view."));
 
-    rig.click("Accept");
+    rig.click("Keep it");
     rig.commands();
-    assert!(rig.has_label("Saving..."));
+    assert!(rig.has_label("Saving…"));
     assert!(!rig.has_label("Open a conversation before using a view."));
     refuse(
         &mut rig,
         Subject::View("todos".to_string()),
         "Keep state in .polywright/ first.",
     );
-    assert!(!rig.has_label("Saving..."));
+    assert!(!rig.has_label("Saving…"));
     assert!(rig.has_label("Keep state in .polywright/ first."));
-    assert!(rig.has_label("Accept"));
+    assert!(rig.has_label("Keep it"));
 }
 
 #[test]
@@ -362,9 +381,9 @@ fn a_refused_cancel_of_an_activity_shows_it_running_again() {
     let mut rig = Rig::new().loaded();
     rig.start(7, "Project Agent: thinking", ActivityKind::Agent, true);
     rig.harness.step();
-    rig.click("Activity");
+    rig.click(crate::screens::project::status_bar::SUMMARY_NAME);
     rig.harness.step();
-    rig.click("Cancel");
+    rig.click("Cancel Project Agent: thinking");
     rig.commands();
     assert!(rig.has_label("Cancelling"));
     rig.emit(Event::Refused {
@@ -377,33 +396,31 @@ fn a_refused_cancel_of_an_activity_shows_it_running_again() {
     assert!(rig.has_label("It can no longer be cancelled."));
     assert!(rig.has_label("Running"));
 
-    rig.reveal_and_click("Cancel");
+    rig.reveal_and_click("Cancel Project Agent: thinking");
     assert_eq!(rig.commands(), [Command::Cancel(ActivityId(7))]);
     assert!(!rig.has_label("It can no longer be cancelled."));
 }
 
 #[test]
-fn a_refused_set_up_of_project_state_says_why_in_the_consent_banner() {
+fn a_refused_quick_set_up_says_why_in_the_set_up_flow() {
     let _trace = tracing_guard();
     let mut rig = rig_with(missing_report(), Vec::new());
-    rig.click("Keep state here");
+    rig.click("Skip the interview");
     rig.commands();
-    assert!(rig.has_label("Setting up .polywright/..."));
     refuse(&mut rig, Subject::Settings, "The folder is read-only.");
-    assert!(!rig.has_label("Setting up .polywright/..."));
-    assert!(rig.has_label(CONSENT_TEXT));
     assert!(rig.has_label("The folder is read-only."));
-    assert!(rig.has_label("Keep state here"));
+    assert!(rig.has_label("Skip the interview"));
 }
 
 #[test]
-fn another_refused_setting_stays_out_of_the_consent_banner() {
+fn a_refused_setting_shows_in_settings() {
     let _trace = tracing_guard();
-    let mut rig = rig_with(missing_report(), Vec::new());
+    let mut rig = rig_with(ready_report(), Vec::new());
     refuse(&mut rig, Subject::Settings, "Could not save the model.");
-    assert!(rig.has_label(CONSENT_TEXT));
-    assert!(!rig.has_label("Could not save the model."));
-    rig.show("Settings");
+    rig.harness
+        .state_mut()
+        .open_settings(Some(SettingsSection::Model));
+    rig.harness.run();
     assert!(rig.has_label("Could not save the model."));
 }
 
@@ -422,12 +439,12 @@ fn an_echo_of_a_message_still_settles_after_a_refusal_elsewhere() {
         Subject::Conversation(other),
         "That conversation is not open.",
     );
-    assert!(rig.has_label("Sending..."), "a refusal about another one");
-    assert_eq!(rig.app().ui_state.composer, "");
+    assert!(rig.has_label("Sending…"), "a refusal about another one");
+    assert_eq!(rig.project_screen().ui_state.composer, "");
     rig.emit(Event::MessageAdded {
         conversation: conv(),
         message: text(Who::User, "Hello"),
     });
     rig.harness.run();
-    assert!(!rig.has_label("Sending..."));
+    assert!(!rig.has_label("Sending…"));
 }

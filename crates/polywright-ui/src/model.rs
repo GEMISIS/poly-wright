@@ -2,9 +2,13 @@
 //! and the UI's own commands to it.
 //!
 //! Nothing here draws or does I/O, so every rule about what the user sees and
-//! hears is unit-tested directly.
+//! hears is unit-tested directly. The only sounds the shell makes are queued
+//! here: [`Cue::Done`] when a task or an agent turn finishes and
+//! [`Cue::Error`] when one fails. The shell plays them only while the window
+//! is in the background and the user turned the chime on.
 
 pub(crate) mod conversation;
+pub(crate) mod creation;
 pub(crate) mod ledger;
 pub(crate) mod notices;
 pub(crate) mod setup;
@@ -17,8 +21,8 @@ use polywright_core::{Command, Event, ProjectSummary, Subject};
 
 use crate::activity::Activities;
 use crate::pace::Pace;
-use crate::widgets::Feedback;
 use conversation::Conversation;
+use creation::Creation;
 use ledger::Ledger;
 use notices::Notices;
 use setup::SetupState;
@@ -59,11 +63,15 @@ pub(crate) struct Model {
     /// The project's own configuration; `None` until it is read, or when the
     /// project has no `.polywright/` yet.
     pub(crate) project_config: Option<ProjectManifest>,
+    /// Setting the project up after the Project Creator's proposal.
+    pub(crate) creation: Creation,
     /// Whether a command could not be sent because the worker has stopped.
     pub(crate) worker_stopped: bool,
     /// Commands an event calls for, such as a fresh summary once
     /// `.polywright/` exists, which the shell sends with the frame's own.
     follow_ups: Vec<Command>,
+    /// The cues events have queued since the shell last took them.
+    cues: Vec<Cue>,
 }
 
 /// What the shell says when the worker has gone away.
@@ -83,8 +91,10 @@ impl Default for Model {
             notices: Notices::default(),
             pace: Pace::default(),
             project_config: None,
+            creation: Creation::default(),
             worker_stopped: false,
             follow_ups: Vec::new(),
+            cues: Vec::new(),
         }
     }
 }
@@ -92,9 +102,9 @@ impl Default for Model {
 impl Model {
     /// Apply one event from the worker, received at `now`, queueing any cue
     /// it deserves.
-    pub(crate) fn apply(&mut self, event: Event, now: f64, feedback: &mut Feedback) {
+    pub(crate) fn apply(&mut self, event: Event, now: f64) {
         match event {
-            Event::Refused { subject, message } => self.refused(subject, message, feedback),
+            Event::Refused { subject, message } => self.refused(subject, message),
             Event::ActivityStarted {
                 id,
                 label,
@@ -105,7 +115,7 @@ impl Model {
             Event::Actions(count) => self.pace.add(count, now),
             Event::ActivityFinished { id, outcome } => {
                 if let Some(cue) = self.activities.finish(id, outcome, now) {
-                    feedback.push(cue);
+                    self.cues.push(cue);
                 }
             }
             Event::SummaryLoaded(Ok(summary)) => self.summary = SummaryState::Loaded(summary),
@@ -120,11 +130,9 @@ impl Model {
                 conversation,
                 messages,
                 kind,
-            } => self
-                .conversation
-                .opened(conversation, messages, kind.is_creator()),
-            // For the creator's progress screen, which is not drawn yet.
-            Event::CreationProgress(_) | Event::CreationFinished { .. } => {}
+            } => self.conversation.opened(conversation, messages, kind),
+            Event::CreationProgress(progress) => self.creation.progressed(progress),
+            Event::CreationFinished { .. } => self.creation.finished = true,
             Event::MessageAdded {
                 conversation,
                 message,
@@ -145,7 +153,11 @@ impl Model {
             Event::TurnFinished { conversation, turn } => {
                 self.conversation.turn_finished(&conversation, &turn);
             }
-            Event::TaskUpdated(record) => self.tasks.updated(*record, feedback),
+            Event::TaskUpdated(record) => {
+                if let Some(cue) = self.tasks.updated(*record) {
+                    self.cues.push(cue);
+                }
+            }
             Event::Tasks(records) => self.tasks.loaded(records),
             Event::TaskNeedsInput {
                 task,
@@ -160,23 +172,22 @@ impl Model {
                     door,
                 },
             ),
-            Event::Diff { task, diff } => self.tasks.diff(task, diff, feedback),
+            Event::Diff { task, diff } => self.tasks.diff(task, diff),
             Event::Decisions(records) => self.ledger.loaded(records),
             Event::DecisionRecorded(record) => self.ledger.recorded(record),
             Event::Workspace(manifest) => self.workspace.loaded(manifest),
             Event::ProjectConfig(config) => self.project_config = config,
             Event::Notice { level, text } => {
-                self.notices.push(level, text, feedback);
+                self.notices.push(level, text);
                 self.tasks.notice();
             }
         }
     }
 
     /// A command was refused: clear exactly the pending state shown for
-    /// what it was about, keep the reason to show in its place, and sound
-    /// an error.
-    fn refused(&mut self, subject: Subject, message: String, feedback: &mut Feedback) {
-        feedback.push(Cue::Error);
+    /// what it was about, and keep the reason to show in its place. A
+    /// refusal answers something the user just did, so it is silent.
+    fn refused(&mut self, subject: Subject, message: String) {
         match subject {
             Subject::Task(task) => self.tasks.refused(task, message),
             Subject::Question(question) => self.conversation.answer_refused(question, message),
@@ -193,6 +204,19 @@ impl Model {
     /// The commands events have called for since the last call.
     pub(crate) fn take_follow_ups(&mut self) -> Vec<Command> {
         std::mem::take(&mut self.follow_ups)
+    }
+
+    /// The cues events have queued since the last call, each once, in the
+    /// order first queued: a task's record and its activity both report one
+    /// finish, and it chimes once.
+    pub(crate) fn take_cues(&mut self) -> Vec<Cue> {
+        let mut seen = Vec::with_capacity(self.cues.len());
+        for cue in self.cues.drain(..) {
+            if !seen.contains(&cue) {
+                seen.push(cue);
+            }
+        }
+        seen
     }
 
     /// Show the pending state of `command` at once, before the worker
