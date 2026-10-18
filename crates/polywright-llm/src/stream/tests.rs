@@ -350,6 +350,86 @@ fn a_cancelled_turn_drops_reasoning_that_nothing_followed() {
 }
 
 #[test]
+fn every_ending_keeps_the_text_so_far_and_never_ends_on_reasoning() {
+    let reasoning = |index: u64| json!({ "type": "response.output_item.done", "output_index": index, "item": reasoning_item() });
+    let delta = |index: u64, text: &str| json!({ "type": "response.output_text.delta", "output_index": index, "delta": text });
+    let incomplete = json!({ "type": "response.incomplete", "response": {
+        "status": "incomplete", "incomplete_details": { "reason": "max_output_tokens" },
+        "usage": { "input_tokens": 5, "output_tokens": 8192 } } });
+    let cut_short = Usage {
+        input_tokens: 5,
+        output_tokens: 8192,
+    };
+    let call = json!({ "type": "response.output_item.done", "output_index": 0, "item": {
+        "type": "function_call", "call_id": "call_a", "name": "list_dir", "arguments": "{}" } });
+    let cases = [
+        (
+            "cut short mid-reply: the text so far is the reply",
+            vec![
+                reasoning(0),
+                delta(1, "Here is the start"),
+                incomplete.clone(),
+            ],
+            TurnOutcome {
+                items: vec![
+                    TurnItem::Opaque {
+                        item: reasoning_item(),
+                    },
+                    TurnItem::Agent {
+                        text: "Here is the start".to_string(),
+                    },
+                ],
+                stop: StopReason::MaxTokens,
+                usage: cut_short,
+            },
+        ),
+        (
+            "cut short while reasoning: nothing is kept",
+            vec![reasoning(0), incomplete],
+            TurnOutcome {
+                items: Vec::new(),
+                stop: StopReason::MaxTokens,
+                usage: cut_short,
+            },
+        ),
+        (
+            "completed with reasoning after the call",
+            vec![call, reasoning(1), completed(3, 2)],
+            TurnOutcome {
+                items: vec![TurnItem::ToolCall {
+                    id: "call_a".to_string(),
+                    name: "list_dir".to_string(),
+                    arguments: json!({}),
+                }],
+                stop: StopReason::ToolUse,
+                usage: Usage {
+                    input_tokens: 3,
+                    output_tokens: 2,
+                },
+            },
+        ),
+        (
+            "completed with text whose item never finished",
+            vec![delta(0, "streamed"), reasoning(1), completed(3, 2)],
+            TurnOutcome {
+                items: vec![TurnItem::Agent {
+                    text: "streamed".to_string(),
+                }],
+                stop: StopReason::EndTurn,
+                usage: Usage {
+                    input_tokens: 3,
+                    output_tokens: 2,
+                },
+            },
+        ),
+    ];
+    for (case, events, expected) in cases {
+        let (last, _, _) = run(&events);
+        assert_eq!(last, Ok(Progress::Finished(expected)), "{case}");
+    }
+}
+
+#[test]
 fn an_excerpt_is_trimmed_bounded_and_never_empty() {
     assert_eq!(excerpt("  "), "no details");
     assert_eq!(excerpt(" short "), "short");

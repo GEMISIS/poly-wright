@@ -1,8 +1,11 @@
 //! The reasoner against a local mock of Meta's Model API: a tokio listener on
 //! 127.0.0.1 that records each request and plays back a scripted reply,
-//! recorded SSE bodies included, with delays, stalls and dropped connections.
+//! recorded SSE bodies included, with delays, stalls, silence and dropped
+//! connections.
 
-use std::sync::Mutex;
+use std::future::Future;
+use std::sync::{Mutex, mpsc};
+use std::time::Instant;
 
 use polywright_backend::fake::FakeCredentials;
 use polywright_backend::{ContextBlock, CredentialStatus, StopReason, TurnEvent, TurnItem, Usage};
@@ -10,8 +13,12 @@ use polywright_core::settings::{MemorySettingsStore, SettingsError, UserSettings
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::oneshot;
 
 use super::*;
+
+/// How soon a Stop must end a turn, wherever the turn is waiting.
+const PROMPTLY: Duration = Duration::from_millis(100);
 
 // ─── The mock server ─────────────────────────────────────────────────────
 
@@ -84,6 +91,56 @@ async fn serve(replies: Vec<Reply>) -> Server {
         }
     });
     Server { url, requests }
+}
+
+/// A server that takes one request and never answers, not even with headers.
+/// `heard` resolves once the whole request has arrived.
+async fn silent() -> (Server, oneshot::Receiver<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let url = format!("http://{}/v1", listener.local_addr().expect("address"));
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&requests);
+    let (heard, heard_rx) = oneshot::channel();
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.expect("accept");
+        let request = read_request(&mut socket).await;
+        seen.lock().unwrap().push(request);
+        let _ = heard.send(());
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        drop(socket);
+    });
+    (Server { url, requests }, heard_rx)
+}
+
+/// Run a turn on `reasoner` and press Stop once `when` resolves. Returns how
+/// the turn ended and how long it took to end after the Stop.
+async fn stopped_when(
+    reasoner: &MetaReasoner,
+    when: impl Future<Output = ()>,
+) -> (Result<TurnOutcome, ReasonerError>, Duration) {
+    let request = request();
+    let cancel = request.cancel.clone();
+    let (sink, _) = recorder();
+    let stop = async move {
+        when.await;
+        cancel.cancel();
+        Instant::now()
+    };
+    let turn = async {
+        let ended = reasoner.turn(request, sink).await;
+        (ended, Instant::now())
+    };
+    let (stopped, (ended, at)) = tokio::join!(stop, turn);
+    (ended, at.duration_since(stopped))
+}
+
+/// What a turn stopped before anything arrived ends with.
+fn stopped_empty() -> Result<TurnOutcome, ReasonerError> {
+    Ok(TurnOutcome {
+        items: Vec::new(),
+        stop: StopReason::Cancelled,
+        usage: Usage::default(),
+    })
 }
 
 /// Read one request: its head, then as much body as its content-length says.
@@ -267,6 +324,49 @@ impl CredentialProvider for Exploding {
     }
 }
 
+/// A provider whose lookup blocks until released, like a keychain consent
+/// prompt nobody has answered yet.
+struct Unanswered {
+    /// Told when the lookup starts.
+    entered: Mutex<Option<oneshot::Sender<()>>>,
+    /// Ends the lookup.
+    release: Mutex<mpsc::Receiver<()>>,
+}
+
+impl Unanswered {
+    /// The provider, a receiver told when its lookup starts, and the sender
+    /// that releases it.
+    fn new() -> (Arc<Self>, oneshot::Receiver<()>, mpsc::Sender<()>) {
+        let (entered, entered_rx) = oneshot::channel();
+        let (release, release_rx) = mpsc::channel();
+        let provider = Arc::new(Self {
+            entered: Mutex::new(Some(entered)),
+            release: Mutex::new(release_rx),
+        });
+        (provider, entered_rx, release)
+    }
+}
+
+impl CredentialProvider for Unanswered {
+    fn status(&self, source: CredentialSource) -> CredentialStatus {
+        Scripted::new(Ok(Secret::new(String::new()))).status(source)
+    }
+    fn key(&self, _: CredentialSource) -> Result<Secret, CredentialError> {
+        if let Some(entered) = self.entered.lock().unwrap().take() {
+            let _ = entered.send(());
+        }
+        let _ = self
+            .release
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10));
+        Ok(Secret::new(KEY.to_string()))
+    }
+    fn store(&self, _: &Secret, _: bool) -> Result<(), CredentialError> {
+        Ok(())
+    }
+}
+
 /// Settings that cannot be read.
 struct Unreadable;
 
@@ -420,6 +520,41 @@ async fn a_slow_upstream_is_waited_for() {
         .await
         .expect("a finished turn");
     assert_eq!(outcome.stop, StopReason::EndTurn);
+}
+
+#[tokio::test]
+async fn a_reply_cut_short_keeps_its_text_after_its_reasoning() {
+    let server = serve(vec![stream(
+        now(sse(&[
+            json!({ "type": "response.output_item.done", "output_index": 0, "item": reasoning_item() }),
+            json!({ "type": "response.output_text.delta", "output_index": 1,
+                "delta": "Here is the start of a long answer" }),
+            json!({ "type": "response.incomplete", "response": { "status": "incomplete",
+                "incomplete_details": { "reason": "max_output_tokens" },
+                "usage": { "input_tokens": 5, "output_tokens": 8192 } } }),
+        ])),
+        End::Close,
+    )])
+    .await;
+    let (sink, _) = recorder();
+    assert_eq!(
+        reasoner(&server.url, Some(KEY)).turn(request(), sink).await,
+        Ok(TurnOutcome {
+            items: vec![
+                TurnItem::Opaque {
+                    item: reasoning_item()
+                },
+                TurnItem::Agent {
+                    text: "Here is the start of a long answer".to_string()
+                },
+            ],
+            stop: StopReason::MaxTokens,
+            usage: Usage {
+                input_tokens: 5,
+                output_tokens: 8192
+            },
+        })
+    );
 }
 
 // ─── Refusals and failures ───────────────────────────────────────────────
@@ -592,21 +727,94 @@ async fn cancelling_mid_stream_returns_what_arrived() {
 }
 
 #[tokio::test]
-async fn cancelling_a_stalled_stream_stops_waiting() {
-    let server = serve(vec![stream(Vec::new(), End::Hold)]).await;
+async fn a_failure_after_stop_still_returns_what_arrived() {
+    let server = serve(vec![stream(
+        now(sse(&[
+            json!({ "type": "response.output_text.delta", "output_index": 0, "delta": "Partial" }),
+            json!({ "type": "response.failed", "response": { "error": { "message": "boom" } } }),
+        ])),
+        End::Close,
+    )])
+    .await;
     let request = request();
     let cancel = request.cancel.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(CANCEL_POLL * 3).await;
-        cancel.cancel();
-    });
-    let (sink, _) = recorder();
-    let outcome = reasoner(&server.url, Some(KEY))
-        .turn(request, sink)
-        .await
-        .expect("a cancelled turn");
-    assert_eq!(outcome.stop, StopReason::Cancelled);
-    assert_eq!(outcome.items, Vec::new());
+    // Stop as the text arrives; the failure is already on its way.
+    let sink: TurnSink = Arc::new(move |_| cancel.cancel());
+    assert_eq!(
+        reasoner(&server.url, Some(KEY)).turn(request, sink).await,
+        Ok(TurnOutcome {
+            items: vec![TurnItem::Agent {
+                text: "Partial".to_string()
+            }],
+            stop: StopReason::Cancelled,
+            usage: Usage::default(),
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_stop_before_the_reply_headers_ends_the_turn_promptly() {
+    let (server, heard) = silent().await;
+    let reasoner = reasoner(&server.url, Some(KEY));
+    let (ended, took) = stopped_when(&reasoner, async {
+        heard.await.expect("the request arrived");
+    })
+    .await;
+    assert_eq!(ended, stopped_empty());
+    assert!(took < PROMPTLY, "the turn took {took:?} to stop");
+    assert_eq!(server.requests().len(), 1, "the request was sent first");
+}
+
+#[tokio::test]
+async fn a_stop_during_the_key_lookup_ends_the_turn_without_sending() {
+    let server = serve(Vec::new()).await;
+    let (credentials, entered, release) = Unanswered::new();
+    let reasoner = MetaReasoner::new(
+        credentials,
+        Arc::new(MemorySettingsStore::default()),
+        server.url.clone(),
+    );
+    let (ended, took) = stopped_when(&reasoner, async {
+        entered.await.expect("the lookup started");
+    })
+    .await;
+    // Let the abandoned lookup finish, so the runtime can shut down.
+    release.send(()).expect("the lookup is still waiting");
+    assert_eq!(ended, stopped_empty());
+    assert!(took < PROMPTLY, "the turn took {took:?} to stop");
+    assert!(server.requests().is_empty());
+    assert_eq!(
+        *reasoner.kept_key(),
+        None,
+        "an abandoned lookup is not kept"
+    );
+    let unanswered = Unanswered::new().0;
+    assert_eq!(unanswered.status(CredentialSource::Leviath).found, None);
+    assert_eq!(unanswered.store(&Secret::new(String::new()), false), Ok(()));
+}
+
+#[tokio::test]
+async fn a_stop_while_an_error_body_trickles_in_ends_the_turn_promptly() {
+    let server = serve(vec![Reply {
+        status: 500,
+        headers: vec![("content-length", "1000".to_string())],
+        chunks: now(b"the start of".to_vec()),
+        end: End::Hold,
+    }])
+    .await;
+    let reasoner = reasoner(&server.url, Some(KEY));
+    let (ended, took) = stopped_when(&reasoner, tokio::time::sleep(CANCEL_POLL * 5)).await;
+    assert_eq!(ended, stopped_empty());
+    assert!(took < PROMPTLY, "the turn took {took:?} to stop");
+}
+
+#[tokio::test]
+async fn cancelling_a_stalled_stream_stops_waiting() {
+    let server = serve(vec![stream(Vec::new(), End::Hold)]).await;
+    let reasoner = reasoner(&server.url, Some(KEY));
+    let (ended, took) = stopped_when(&reasoner, tokio::time::sleep(CANCEL_POLL * 5)).await;
+    assert_eq!(ended, stopped_empty());
+    assert!(took < PROMPTLY, "the turn took {took:?} to stop");
 }
 
 #[tokio::test]
@@ -684,6 +892,121 @@ async fn the_key_comes_from_the_configured_source_or_the_default_one() {
     assert_eq!(
         *credentials.asked.lock().unwrap(),
         vec![CredentialSource::PolyWright, CredentialSource::Leviath]
+    );
+}
+
+/// `count` scripted text turns.
+fn text_turns(count: usize) -> Vec<Reply> {
+    (0..count)
+        .map(|_| stream(now(sse(&text_turn())), End::Close))
+        .collect()
+}
+
+/// A reasoner on `server` with its key from `credentials` and its source
+/// from `settings`.
+fn keeping(
+    server: &Server,
+    credentials: &Arc<Scripted>,
+    settings: &Arc<MemorySettingsStore>,
+) -> MetaReasoner {
+    MetaReasoner::new(
+        Arc::clone(credentials) as Arc<dyn CredentialProvider>,
+        Arc::clone(settings) as Arc<dyn SettingsStore>,
+        server.url.clone(),
+    )
+}
+
+/// Run `count` turns on `reasoner`, returning how each stopped.
+async fn stops(reasoner: &MetaReasoner, count: usize) -> Vec<Result<StopReason, ReasonerError>> {
+    let mut stops = Vec::new();
+    for _ in 0..count {
+        let (sink, _) = recorder();
+        let ended = reasoner.turn(request(), sink).await;
+        stops.push(ended.map(|outcome| outcome.stop));
+    }
+    stops
+}
+
+#[tokio::test]
+async fn the_key_is_read_once_and_again_only_when_the_source_changes() {
+    let server = serve(text_turns(3)).await;
+    let credentials = Scripted::new(Ok(Secret::new(KEY.to_string())));
+    let settings = Arc::new(MemorySettingsStore::default());
+    let reasoner = keeping(&server, &credentials, &settings);
+    assert_eq!(stops(&reasoner, 2).await, vec![Ok(StopReason::EndTurn); 2]);
+    assert_eq!(
+        *credentials.asked.lock().unwrap(),
+        vec![CredentialSource::Leviath],
+        "the second turn reuses the key"
+    );
+    settings
+        .save(&UserSettings {
+            credentials: CredentialSource::PolyWright,
+            ..UserSettings::default()
+        })
+        .expect("saved");
+    assert_eq!(stops(&reasoner, 1).await, vec![Ok(StopReason::EndTurn)]);
+    assert_eq!(
+        *credentials.asked.lock().unwrap(),
+        vec![CredentialSource::Leviath, CredentialSource::PolyWright]
+    );
+    let bearer = format!("authorization: bearer {KEY}\r\n");
+    let requests = server.requests();
+    assert_eq!(requests.len(), 3);
+    for sent in requests {
+        assert!(sent.head.to_ascii_lowercase().contains(&bearer), "{sent:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_rejected_key_is_read_again_on_the_next_turn() {
+    let server = serve(vec![
+        answer(401, r#"{"error":{"message":"Incorrect API key"}}"#),
+        stream(now(sse(&text_turn())), End::Close),
+        answer(403, r#"{"error":{"message":"Revoked"}}"#),
+        stream(now(sse(&text_turn())), End::Close),
+    ])
+    .await;
+    let credentials = Scripted::new(Ok(Secret::new(KEY.to_string())));
+    let reasoner = keeping(
+        &server,
+        &credentials,
+        &Arc::new(MemorySettingsStore::default()),
+    );
+    assert_eq!(
+        stops(&reasoner, 4).await,
+        vec![
+            Err(ReasonerError::Unauthorized(
+                "HTTP 401: Incorrect API key".to_string()
+            )),
+            Ok(StopReason::EndTurn),
+            Err(ReasonerError::Unauthorized("HTTP 403: Revoked".to_string())),
+            Ok(StopReason::EndTurn),
+        ]
+    );
+    // Read for the first turn and again after each refusal; the key that
+    // worked was kept for the turn after it.
+    assert_eq!(
+        *credentials.asked.lock().unwrap(),
+        vec![CredentialSource::Leviath; 3]
+    );
+}
+
+#[tokio::test]
+async fn a_forgotten_key_is_read_again() {
+    let server = serve(text_turns(2)).await;
+    let credentials = Scripted::new(Ok(Secret::new(KEY.to_string())));
+    let reasoner = keeping(
+        &server,
+        &credentials,
+        &Arc::new(MemorySettingsStore::default()),
+    );
+    assert_eq!(stops(&reasoner, 1).await, vec![Ok(StopReason::EndTurn)]);
+    reasoner.forget_key();
+    assert_eq!(stops(&reasoner, 1).await, vec![Ok(StopReason::EndTurn)]);
+    assert_eq!(
+        *credentials.asked.lock().unwrap(),
+        vec![CredentialSource::Leviath; 2]
     );
 }
 

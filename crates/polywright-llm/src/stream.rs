@@ -137,11 +137,11 @@ impl Turn {
             "response.output_item.done" => self.finish_item(&event),
             "response.completed" => {
                 let stop = self.natural_stop();
-                return Ok(Progress::Finished(self.outcome(stop, usage(&event))));
+                return Ok(Progress::Finished(self.finish(stop, usage(&event))));
             }
             "response.incomplete" => {
                 let stop = incomplete_stop(&event);
-                return Ok(Progress::Finished(self.outcome(stop, usage(&event))));
+                return Ok(Progress::Finished(self.finish(stop, usage(&event))));
             }
             "response.failed" | "error" => return Err(failure(&event)),
             _ => {}
@@ -149,23 +149,37 @@ impl Turn {
         Ok(Progress::Continue)
     }
 
-    /// What arrived before the turn was cancelled: every finished item, then
-    /// the text still streaming as the reply so far.
-    ///
-    /// A reasoning item with nothing after it is left out: Meta refuses a
-    /// history where reasoning is not followed by a message or a call, so
-    /// keeping it would break the next turn.
+    /// What arrived before the turn was cancelled, finished like any other
+    /// ending (see [`Turn::finish`]).
     pub(crate) fn cancelled(mut self) -> TurnOutcome {
+        self.finish(StopReason::Cancelled, Usage::default())
+    }
+
+    /// The finished turn. Every ending (completed, cut short or cancelled)
+    /// comes through here, so each has the same shape:
+    ///
+    /// - text still streaming for a message that never finished becomes an
+    ///   agent item, so the reply the user saw is kept;
+    /// - items are in output order;
+    /// - a reasoning item with nothing after it is left out: Meta refuses a
+    ///   history where reasoning is not followed by a message or a call, so
+    ///   keeping it would break the next turn.
+    ///
+    /// A failure has no outcome: it is an error, and nothing of the turn
+    /// reaches the history.
+    fn finish(&mut self, stop: StopReason, usage: Usage) -> TurnOutcome {
         for (index, text) in std::mem::take(&mut self.partial) {
             if !text.is_empty() {
                 self.items.push((index, TurnItem::Agent { text }));
             }
         }
-        let mut outcome = self.outcome(StopReason::Cancelled, Usage::default());
-        while matches!(outcome.items.last(), Some(TurnItem::Opaque { .. })) {
-            outcome.items.pop();
+        let mut items = std::mem::take(&mut self.items);
+        items.sort_by_key(|(index, _)| *index);
+        let mut items: Vec<TurnItem> = items.into_iter().map(|(_, item)| item).collect();
+        while matches!(items.last(), Some(TurnItem::Opaque { .. })) {
+            items.pop();
         }
-        outcome
+        TurnOutcome { items, stop, usage }
     }
 
     /// Keep a finished output item, in the form the history replays.
@@ -209,17 +223,6 @@ impl Turn {
             (true, _) => StopReason::ToolUse,
             (false, true) => StopReason::Refusal,
             (false, false) => StopReason::EndTurn,
-        }
-    }
-
-    /// The finished turn, items in output order.
-    fn outcome(&mut self, stop: StopReason, usage: Usage) -> TurnOutcome {
-        let mut items = std::mem::take(&mut self.items);
-        items.sort_by_key(|(index, _)| *index);
-        TurnOutcome {
-            items: items.into_iter().map(|(_, item)| item).collect(),
-            stop,
-            usage,
         }
     }
 }
