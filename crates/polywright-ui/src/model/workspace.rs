@@ -54,6 +54,11 @@ pub(crate) struct Workspace {
     /// Why the last command about a view was refused, until the user sends
     /// another about it.
     pub(crate) refusals: BTreeMap<String, String>,
+    /// Views whose content changed since the user last looked at them.
+    pub(crate) changed: BTreeSet<String>,
+    /// Whether a workspace has arrived before, so views new in a later one
+    /// count as changed.
+    seen: bool,
 }
 
 impl Workspace {
@@ -63,9 +68,21 @@ impl Workspace {
     }
 
     /// The workspace arrived. A view whose spec is unchanged keeps its local
-    /// data, so edits survive a reload.
+    /// data, so edits survive a reload. A view whose content is new since
+    /// the last workspace (not just renamed, moved or kept) is marked
+    /// changed until the user looks at it.
     pub(crate) fn loaded(&mut self, manifest: WorkspaceManifest) {
         let mut old = std::mem::take(&mut self.views);
+        for spec in &manifest.views {
+            let before = old.iter().find(|view| view.spec.id == spec.id);
+            let new_content = before.map_or(self.seen, |view| view.spec.a2ui != spec.a2ui);
+            if new_content {
+                self.changed.insert(spec.id.clone());
+            }
+        }
+        self.changed
+            .retain(|id| manifest.views.iter().any(|spec| &spec.id == id));
+        self.seen = true;
         self.views = manifest
             .views
             .into_iter()

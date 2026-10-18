@@ -199,8 +199,8 @@ fn the_ask_bar_on_project_start_asks_about_the_whole_project() {
     rig.click("Ask about todo-web");
     assert!(rig.commands().is_empty(), "nothing typed");
     rig.type_into(
-        egui::accesskit::Role::TextInput,
-        "Ask about todo-web",
+        egui::accesskit::Role::MultilineTextInput,
+        "Question about todo-web",
         "What is this?",
     );
     rig.harness.key_press(egui::Key::Enter);
@@ -221,7 +221,11 @@ fn a_question_asked_before_the_conversation_opens_waits_for_it() {
     let mut rig = Rig::new();
     rig.commands();
     rig.click(CLOSE);
-    rig.type_into(egui::accesskit::Role::TextInput, "Ask about todo-web", "Hi");
+    rig.type_into(
+        egui::accesskit::Role::MultilineTextInput,
+        "Question about todo-web",
+        "Hi",
+    );
     rig.click("Ask about todo-web");
     assert!(rig.has_label("Waiting for the conversation to open"));
 }
