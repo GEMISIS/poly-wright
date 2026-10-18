@@ -1,5 +1,5 @@
 //! Just enough Markdown for a conversation: paragraphs, headings, bullet and
-//! numbered lists, fenced code blocks, inline code and bold.
+//! numbered lists, fenced code blocks, inline code, bold and links.
 //!
 //! Parsing is separate from drawing, so every rule is unit-tested without a
 //! window. Anything not recognised is shown as the text it is, never dropped.
@@ -13,6 +13,13 @@ pub(crate) enum Span {
     Code(String),
     /// **Bold** text.
     Strong(String),
+    /// A `[label](url)` link.
+    Link {
+        /// What it says.
+        text: String,
+        /// Where it goes, as written.
+        url: String,
+    },
 }
 
 /// One block of a message.
@@ -20,8 +27,8 @@ pub(crate) enum Span {
 pub(crate) enum Block {
     /// A paragraph; its lines are joined with spaces.
     Paragraph(Vec<Span>),
-    /// A heading, at any level.
-    Heading(Vec<Span>),
+    /// A heading, with its level from 1 (`#`) to 6 (`######`).
+    Heading(u8, Vec<Span>),
     /// A bullet-list item.
     Bullet(Vec<Span>),
     /// A numbered-list item, with its number as written, such as `2.`.
@@ -68,8 +75,8 @@ pub(crate) fn parse(text: &str) -> Vec<Block> {
 
 /// The block a single trimmed line makes on its own: a heading or a list item.
 fn line_block(line: &str) -> Option<Block> {
-    if let Some(rest) = heading_text(line) {
-        return Some(Block::Heading(spans(rest)));
+    if let Some((level, rest)) = heading_text(line) {
+        return Some(Block::Heading(level, spans(rest)));
     }
     for marker in ["- ", "* ", "+ "] {
         if let Some(rest) = line.strip_prefix(marker) {
@@ -81,12 +88,15 @@ fn line_block(line: &str) -> Option<Block> {
     numeric.then(|| Block::Numbered(format!("{number}."), spans(rest.trim())))
 }
 
-/// The text of a heading line (`#` to `######` and a space), if it is one.
-fn heading_text(line: &str) -> Option<&str> {
+/// The level and text of a heading line (`#` to `######` and a space), if
+/// it is one.
+fn heading_text(line: &str) -> Option<(u8, &str)> {
     let rest = line.trim_start_matches('#');
     let level = line.len() - rest.len();
     let text = rest.strip_prefix(' ')?;
-    (1..=6).contains(&level).then_some(text.trim())
+    (1..=6)
+        .contains(&level)
+        .then_some((level as u8, text.trim()))
 }
 
 /// End the paragraph being collected, if any.
@@ -136,11 +146,48 @@ fn strong_spans(text: &str, out: &mut Vec<Span>) {
     }
 }
 
-/// Append plain text, skipping empty runs.
+/// Append plain text, with any `[label](url)` links in it as link runs.
 fn push_text(out: &mut Vec<Span>, text: &str) {
+    let mut rest = text;
+    while let Some(found) = link(rest) {
+        push_plain(out, found.before);
+        out.push(Span::Link {
+            text: found.text.to_string(),
+            url: found.url.to_string(),
+        });
+        rest = found.after;
+    }
+    push_plain(out, rest);
+}
+
+/// Append plain text, skipping empty runs.
+fn push_plain(out: &mut Vec<Span>, text: &str) {
     if !text.is_empty() {
         out.push(Span::Text(text.to_string()));
     }
+}
+
+/// A link found in plain text, and the text around it.
+struct Found<'a> {
+    before: &'a str,
+    text: &'a str,
+    url: &'a str,
+    after: &'a str,
+}
+
+/// The first `[label](url)` in `text`: a label and a url, neither empty, and
+/// no space in the url.
+fn link(text: &str) -> Option<Found<'_>> {
+    let (before, rest) = text.split_once('[')?;
+    let (label, rest) = rest.split_once("](")?;
+    let (url, after) = rest.split_once(')')?;
+    let valid = !label.is_empty() && !url.is_empty() && !url.contains(' ');
+    valid.then_some(Found {
+        before,
+        text: label,
+        url,
+        after,
+    })
 }
 
 #[cfg(test)]

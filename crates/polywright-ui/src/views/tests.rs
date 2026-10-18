@@ -1,10 +1,7 @@
-use polywright_core::setup::BackendStatus;
 use polywright_core::{Command, Entry, EntryKind, TaskId};
 
-use super::project_start::{entry_count, entry_text, status_rows};
+use super::project_start::{entry_count, entry_text};
 use super::*;
-use crate::tests::fixtures::{missing_report, ready_report};
-use crate::theme::Tone;
 
 #[test]
 fn pages_have_labels_and_project_start_comes_first() {
@@ -77,43 +74,4 @@ fn entries_are_listed_by_kind_and_counted() {
     assert_eq!(entry_text(&entry("pipe", EntryKind::Other)), "pipe (other)");
     assert_eq!(entry_count(1), "1 entry");
     assert_eq!(entry_count(3), "3 entries");
-}
-
-#[test]
-fn the_status_card_says_what_is_ready_in_its_tone() {
-    let ready = status_rows(&ready_report());
-    assert!(ready.iter().all(|(_, _, tone)| *tone == Tone::Success));
-    assert_eq!(ready[3].1, "Saved with the project");
-    let missing = status_rows(&missing_report());
-    assert_eq!(
-        missing.map(|(what, value, _)| (what, value)),
-        [
-            ("Model connection", "Not connected"),
-            ("Task runner", "Not installed"),
-            ("Version control", "Not a repository"),
-            ("Project configuration", "Not set up"),
-        ]
-    );
-    let checking = SetupReportWith::backend(BackendStatus::Unknown);
-    assert_eq!(
-        status_rows(&checking)[1],
-        ("Task runner", "Checking…", Tone::Neutral)
-    );
-    let attention = SetupReportWith::backend(BackendStatus::NeedsAttention {
-        problem: "p".to_string(),
-        remedy: "r".to_string(),
-    });
-    assert_eq!(status_rows(&attention)[1].1, "Needs attention");
-}
-
-/// Reports that differ from the ready one in one way.
-struct SetupReportWith;
-
-impl SetupReportWith {
-    fn backend(backend: BackendStatus) -> polywright_core::setup::SetupReport {
-        polywright_core::setup::SetupReport {
-            backend,
-            ..ready_report()
-        }
-    }
 }

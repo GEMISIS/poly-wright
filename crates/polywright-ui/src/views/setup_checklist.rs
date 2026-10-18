@@ -34,8 +34,10 @@ use super::{Confirm, Out, UiState};
 use crate::icons::{self, Icon};
 use crate::model::setup::{SetupState, git_detail};
 use crate::screens::settings::SettingsSection;
-use crate::theme::{Text, colors, radius, space};
-use crate::widgets::{self, Button, CardOpts, Size, card, disclosure, link, skeleton, spinner};
+use crate::theme::{Text, Tone, colors, radius, space};
+use crate::widgets::{
+    self, Button, CardOpts, Size, card, disclosure, key_value, link, skeleton, spinner,
+};
 
 /// Where "Learn how" goes for the task runner.
 pub(crate) const RUNNER_URL: &str = "https://leviath.dev";
@@ -339,38 +341,35 @@ fn compact(ui: &mut Ui, rows: &[Row], ui_state: &mut UiState, chosen: &mut Optio
         if index > 0 {
             hairline(ui, 0.0);
         }
-        ui.horizontal(|ui| {
-            ui.set_min_height(32.0);
-            ui.label(Text::Callout.color(row.item.title(), p.text_secondary));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                compact_value(ui, row, ui_state, chosen);
-            });
-        });
+        compact_row(ui, row);
+        if row.state == RowState::NotReady {
+            let action = link(ui, row.item.action());
+            act(&action, row.item, ui_state, chosen);
+            ui.add_space(space::S8);
+        }
     }
 }
 
-/// A compact row's right side: its status, and a link to its action when
-/// it is not ready.
-fn compact_value(ui: &mut Ui, row: &Row, ui_state: &mut UiState, chosen: &mut Option<Item>) {
+/// A compact row: what it is, and its status in its tone; a skeleton while
+/// it is checked.
+fn compact_row(ui: &mut Ui, row: &Row) {
     let p = colors(ui);
-    match row.state {
+    let tone = match row.state {
         RowState::Loading => {
-            skeleton(ui, vec2(96.0, 12.0));
+            ui.horizontal(|ui| {
+                ui.set_min_height(32.0);
+                ui.label(Text::Callout.color(row.item.title(), p.text_secondary));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    skeleton(ui, vec2(96.0, 12.0));
+                });
+            });
+            return;
         }
-        RowState::Ready => {
-            ui.label(Text::Mono.color(row.value, p.success));
-        }
-        RowState::Working => {
-            ui.label(Text::Mono.color(row.value, p.info));
-            spinner(ui, 12.0);
-        }
-        RowState::NotReady => {
-            let action = link(ui, row.item.action());
-            act(&action, row.item, ui_state, chosen);
-            ui.label(Text::Mono.color("·", p.text_tertiary));
-            ui.label(Text::Mono.color(row.value, p.warning));
-        }
-    }
+        RowState::Ready => Tone::Success,
+        RowState::Working => Tone::Info,
+        RowState::NotReady => Tone::Warning,
+    };
+    key_value(ui, row.item.title(), row.value, tone);
 }
 
 /// The full checklist: the summary, a card of rows, and Check again, which
@@ -500,10 +499,17 @@ fn act(response: &Response, item: Item, ui_state: &mut UiState, chosen: &mut Opt
         }
         return;
     }
+    // Only the control that asked shows the question, though Project start
+    // and Settings can both offer it at once.
+    let anchor = egui::Id::unique(GIT_CONFIRM);
     if response.clicked() {
         ui_state.confirm = Some(Confirm::InitGit);
+        response
+            .ctx
+            .data_mut(|data| data.insert_temp(anchor, response.id));
     }
-    let mut open = ui_state.confirm == Some(Confirm::InitGit);
+    let asker = response.ctx.data(|data| data.get_temp::<egui::Id>(anchor));
+    let mut open = ui_state.confirm == Some(Confirm::InitGit) && asker == Some(response.id);
     let ask = widgets::Confirm {
         title: "Make this folder a repository?",
         body: GIT_CONFIRM,

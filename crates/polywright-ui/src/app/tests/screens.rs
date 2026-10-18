@@ -51,10 +51,7 @@ fn a_new_project_interviews_then_generates_then_opens() {
     let mut rig = creating();
     assert!(rig.has_label("Create a project with an agent"));
     assert!(rig.has_label("Project Creator"));
-    assert!(
-        rig.has_label("Ask the Project Agent"),
-        "the interview's composer"
-    );
+    assert!(rig.has_label("Message"), "the interview's composer");
     assert!(matches!(
         rig.project_screen().mode,
         ProjectMode::Creating(_)

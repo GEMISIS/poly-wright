@@ -76,12 +76,12 @@ fn stats_count_files_and_lines() {
             removed: 2,
         }
     );
-    assert_eq!(stats_text(counted), "2 files, +3 -2");
+    assert_eq!(files_text(counted), "2 files changed");
     let one = DiffStats {
         files: 1,
         added: 0,
         removed: 4,
     };
-    assert_eq!(stats_text(one), "1 file, +0 -4");
+    assert_eq!(files_text(one), "1 file changed");
     assert_eq!(stats(&[]), DiffStats::default());
 }

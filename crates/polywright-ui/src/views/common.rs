@@ -31,11 +31,6 @@ pub(crate) fn door_badge(ui: &mut Ui, door: Door) {
     };
 }
 
-/// The color text in `tone` is drawn in.
-pub(crate) fn tone_color(ui: &Ui, tone: Tone) -> egui::Color32 {
-    colors(ui).tone(tone)
-}
-
 /// Where a task stands, in words.
 pub(crate) fn status_text(status: &TaskStatus) -> String {
     match status {

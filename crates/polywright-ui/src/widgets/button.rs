@@ -327,6 +327,7 @@ pub struct IconButton {
     color: Option<Color32>,
     tooltip: bool,
     filled: bool,
+    round: bool,
 }
 
 impl IconButton {
@@ -341,6 +342,7 @@ impl IconButton {
             color: None,
             tooltip: true,
             filled: false,
+            round: false,
         }
     }
 
@@ -354,6 +356,13 @@ impl IconButton {
     /// How big it is.
     pub fn size(mut self, size: Size) -> Self {
         self.size = size;
+        self
+    }
+
+    /// A circle outlined with a hairline rather than a square, such as
+    /// Stop beside the composer's round Send.
+    pub fn round(mut self) -> Self {
+        self.round = true;
         self
     }
 
@@ -408,14 +417,23 @@ impl IconButton {
             icons::paint(ui.painter(), icon, self.icon, p.on_accent);
             return hand(ui, response).on_hover_text(self.name);
         }
-        let corner = CornerRadius::same(radius::CONTROL);
-        let rest = if self.selected {
-            p.raised_hover
+        let corner = CornerRadius::same(if self.round {
+            radius::PILL
         } else {
-            Color32::TRANSPARENT
+            radius::CONTROL
+        });
+        let rest = match (self.selected, self.round) {
+            (true, _) => p.raised_hover,
+            (false, true) => p.raised,
+            (false, false) => Color32::TRANSPARENT,
         };
         let fill = blend(ease, rest, p.raised_hover, p.hairline);
         ui.painter().rect_filled(rect, corner, fill);
+        if self.round {
+            let ring = Stroke::new(1.0, p.border);
+            ui.painter()
+                .rect_stroke(rect, corner, ring, StrokeKind::Inside);
+        }
         focus_ring(ui, &response, rect, corner);
         let emphasis = if self.selected { 1.0 } else { ease.hover };
         let color = match (enabled, self.color) {
@@ -442,12 +460,18 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, name: &str) -> Response {
 /// Text that acts like a link, such as "View all" or "Fix": accent text,
 /// underlined under the pointer.
 pub fn link(ui: &mut Ui, text: &str) -> Response {
+    text_link(ui, text, Text::Callout)
+}
+
+/// A [`link`] in the `style` of the text around it, such as a link inside a
+/// paragraph of body text.
+pub fn text_link(ui: &mut Ui, text: &str, style: Text) -> Response {
     let p = colors(ui);
-    let galley = WidgetText::from(Text::Callout.rich(text)).into_galley(
+    let galley = WidgetText::from(style.rich(text)).into_galley(
         ui,
         Some(eframe::egui::TextWrapMode::Extend),
         f32::INFINITY,
-        Text::Callout.font(),
+        style.font(),
     );
     let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::click());
     let enabled = ui.is_enabled();

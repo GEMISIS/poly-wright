@@ -18,6 +18,7 @@ mod screens;
 mod settings;
 mod start;
 mod tasks;
+mod workspace;
 
 use eframe::egui;
 use std::path::PathBuf;

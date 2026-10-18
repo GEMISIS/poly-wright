@@ -169,6 +169,11 @@ pub(crate) struct UiState {
     /// What the Settings sections remember: fields being saved, the key
     /// form.
     pub(crate) settings: settings_view::SettingsUi,
+    /// The panel being renamed in the nav, if one is.
+    pub(crate) renaming: Option<crate::screens::project::nav::Renaming>,
+    /// What the conversation and the drawer's Tasks tab keep between
+    /// frames: chosen options, the reasoning toggle, the task shown.
+    pub(crate) chat: conversation::ChatUi,
 }
 
 impl UiState {

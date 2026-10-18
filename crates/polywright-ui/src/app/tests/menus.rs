@@ -36,7 +36,7 @@ impl Rig {
     }
 
     /// The URLs the last frame asked to open.
-    fn opened_urls(&self) -> Vec<String> {
+    fn urls_opened(&self) -> Vec<String> {
         self.harness
             .output()
             .platform_output
@@ -190,11 +190,11 @@ fn help_opens_the_bug_form_the_repository_and_the_release_notes() {
     let _trace = tracing_guard();
     let mut rig = native();
     rig.choose(MenuAction::ReportBug);
-    assert_eq!(rig.opened_urls(), [crate::menu::REPORT_BUG_URL]);
+    assert_eq!(rig.urls_opened(), [crate::menu::REPORT_BUG_URL]);
     rig.choose(MenuAction::OpenGitHub);
-    assert_eq!(rig.opened_urls(), [crate::menu::REPOSITORY_URL]);
+    assert_eq!(rig.urls_opened(), [crate::menu::REPOSITORY_URL]);
     rig.choose(MenuAction::ReleaseNotes);
-    assert_eq!(rig.opened_urls(), [crate::menu::RELEASE_NOTES_URL]);
+    assert_eq!(rig.urls_opened(), [crate::menu::RELEASE_NOTES_URL]);
     rig.choose(MenuAction::About);
     assert!(rig.app().about_open());
 }

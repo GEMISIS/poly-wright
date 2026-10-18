@@ -15,12 +15,13 @@
 //!
 //! | Module | Components |
 //! |---|---|
-//! | [`button`] | [`Button`], [`icon_button`], [`IconButton`], [`link`], [`menu_item`] |
+//! | [`button`] | [`Button`], [`icon_button`], [`IconButton`], [`link`], [`text_link`], [`menu_item`] |
 //! | [`field`] | [`text_field`], [`secret_field`], [`search_field`], [`text_area`], [`TextArea`] |
 //! | [`choice`] | [`toggle`], [`switch`], [`checkbox`], [`segmented`], [`chip`], [`slider`] |
 //! | [`indicator`] | [`tag`], [`status_dot`], [`status_pill`], [`spinner`], [`skeleton`], [`monogram`], [`progress_row`], [`step_list`] |
 //! | [`layout`] | [`card`], [`section_label`], [`page_header`], [`key_value`], [`empty_state`], [`breadcrumb`], [`disclosure`], [`divider`] |
 //! | [`nav`] | [`nav_row`] |
+//! | [`live`] | [`agent_pill`], [`sparkline`], [`add_tile`] |
 //! | [`menu`] | [`more_menu`], [`context_menu`], [`confirm_popover`] |
 //! | [`option`] | [`option_row`] |
 //! | [`menu_bar`] | [`menu_bar()`], [`menu_title`], [`menu_entry`], [`submenu`] |
@@ -30,6 +31,7 @@ pub mod choice;
 pub mod field;
 pub mod indicator;
 pub mod layout;
+pub mod live;
 pub mod menu;
 pub mod menu_bar;
 pub mod nav;
@@ -39,7 +41,7 @@ use eframe::egui::{Color32, CornerRadius, CursorIcon, Rect, Response, Stroke, St
 
 use crate::theme::{colors, control, motion};
 
-pub use button::{Button, IconButton, Variant, icon_button, link, menu_item};
+pub use button::{Button, IconButton, Variant, icon_button, link, menu_item, text_link};
 pub use choice::{checkbox, chip, segmented, slider, switch, toggle};
 pub use field::{TextArea, TextAreaOutput, search_field, secret_field, text_area, text_field};
 pub use indicator::{
@@ -50,6 +52,7 @@ pub use layout::{
     CardOpts, Header, breadcrumb, card, disclosure, divider, empty_state, key_value, page_header,
     section_label,
 };
+pub use live::{AgentPill, add_tile, agent_pill, sparkline};
 pub use menu::{Confirm, confirm_popover, context_menu, more_menu};
 pub use menu_bar::{MenuEntry, menu_bar, menu_entry, menu_title, submenu};
 pub use nav::{NavItem, NavState, nav_row};

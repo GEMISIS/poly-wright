@@ -30,13 +30,13 @@ fn headings_bullets_and_numbers_are_blocks_of_their_own() {
     assert_eq!(
         parse("# Plan\nintro\n- one\n* two\n+ three\n12. twelve\n###### deep"),
         [
-            Block::Heading(vec![text("Plan")]),
+            Block::Heading(1, vec![text("Plan")]),
             Block::Paragraph(vec![text("intro")]),
             Block::Bullet(vec![text("one")]),
             Block::Bullet(vec![text("two")]),
             Block::Bullet(vec![text("three")]),
             Block::Numbered("12.".to_string(), vec![text("twelve")]),
-            Block::Heading(vec![text("deep")]),
+            Block::Heading(6, vec![text("deep")]),
         ]
     );
 }
@@ -96,4 +96,35 @@ fn unmatched_markers_are_kept_as_written() {
         spans("**a** b **c"),
         [strong("a"), text(" b "), text("**c")]
     );
+}
+
+fn link(label: &str, url: &str) -> Span {
+    Span::Link {
+        text: label.to_string(),
+        url: url.to_string(),
+    }
+}
+
+#[test]
+fn links_are_runs_with_their_url() {
+    assert_eq!(
+        spans("see [the docs](https://example.com/a) and [b](c) now"),
+        [
+            text("see "),
+            link("the docs", "https://example.com/a"),
+            text(" and "),
+            link("b", "c"),
+            text(" now"),
+        ]
+    );
+    assert_eq!(spans("[x](y)"), [link("x", "y")]);
+}
+
+#[test]
+fn near_miss_links_stay_text() {
+    for written in [
+        "[]()", "[a]()", "[](b)", "[a](b c)", "[a] (b)", "[a](b", "a [b",
+    ] {
+        assert_eq!(spans(written), [text(written)], "{written}");
+    }
 }

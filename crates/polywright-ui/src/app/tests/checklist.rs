@@ -1,7 +1,7 @@
 //! The setup checklist: in full in Settings > Setup, and compact on its own.
 
-use eframe::egui::OutputCommand;
-use egui_kittest::kittest::Queryable;
+use eframe::egui::{self, OutputCommand};
+use egui_kittest::kittest::{NodeT, Queryable};
 use polywright_core::setup::{BackendStatus, SetupReport};
 use polywright_core::{Command, Event, Subject};
 use polywright_testkit::tracing_guard;
@@ -64,27 +64,42 @@ fn the_full_checklist_leads_with_one_primary_action_and_keeps_details_folded() {
     assert_eq!(rig.app().settings_section(), Some(SettingsSection::Model));
 }
 
+/// Settings' "Make it a repository" button, or with `popover` the one
+/// that confirms it, the lowest on screen.
+fn make_it_a_repository(rig: &Rig, popover: bool) -> egui_kittest::Node<'_> {
+    let mut buttons: Vec<_> = rig
+        .harness
+        .query_all_by_label("Make it a repository")
+        .filter(|node| node.accesskit_node().role() == egui::accesskit::Role::Button)
+        .collect();
+    buttons.sort_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+    if popover {
+        buttons.pop().expect("the popover's button")
+    } else {
+        buttons.remove(0)
+    }
+}
+
 #[test]
 fn making_the_folder_a_repository_is_confirmed_first() {
     let _trace = tracing_guard();
     let mut rig = settings_with(set_up_but_missing(), SettingsSection::Setup);
-    rig.reveal_and_click("Make it a repository");
+    make_it_a_repository(&rig, false).click_accesskit();
     rig.harness.run();
-    assert!(rig.has_label(GIT_CONFIRM));
+    assert_eq!(
+        rig.label_count(GIT_CONFIRM),
+        1,
+        "asked once, where it was asked"
+    );
     assert!(rig.commands().is_empty(), "not before the confirmation");
     rig.reveal_and_click("Cancel");
     rig.harness.run();
     assert!(!rig.has_label(GIT_CONFIRM));
     assert_eq!(rig.project_screen().ui_state.confirm, None);
 
-    rig.reveal_and_click("Make it a repository");
+    make_it_a_repository(&rig, false).click_accesskit();
     rig.harness.run();
-    let confirm = rig
-        .harness
-        .query_all_by_label("Make it a repository")
-        .last()
-        .expect("the popover's button");
-    confirm.click();
+    make_it_a_repository(&rig, true).click();
     rig.harness.step();
     rig.harness.step();
     assert_eq!(rig.commands(), [Command::InitGit]);
@@ -232,7 +247,11 @@ fn the_compact_checklist_links_each_missing_item_to_its_action() {
     busy.saving_key = true;
     let mut harness = compact(busy);
     harness.run();
-    assert!(harness.query_by_label("Connecting…").is_some());
+    assert!(
+        harness
+            .query_by_label("Model connection: Connecting…")
+            .is_some()
+    );
     let mut checking = compact(SetupState::default());
     checking.run();
     assert!(checking.query_by_label(CHECKING).is_some());

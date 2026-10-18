@@ -8,16 +8,19 @@ use polywright_core::manifest::ProjectManifest;
 use polywright_core::workspace::WorkspaceManifest;
 use polywright_core::{ActivityId, ActivityKind, ActivityOutcome, Event, Project, Subject, TurnId};
 
-use super::nav::panel_state;
-use super::panel::{CHANGES_ABOUT, PANEL_GONE, page_frame};
-use super::status_bar::{background, summary};
-use super::toolbar::{agent_status, caption};
+use polywright_core::TaskStatus;
+use polywright_core::task::TaskRecord;
+
+use super::nav::{REMOVE_NOTE, drop_index, panel_state, remove_confirm};
+use super::panel::{CHANGES_ABOUT, PANEL_GONE, UPDATED_SECS, page_frame, updated_opacity};
+use super::status_bar::{background, pace_text, summary};
+use super::toolbar::{Pill, agent_status, breakdown, caption, pill};
 use crate::model::Model;
 use crate::model::workspace::Workspace;
 use crate::tests::fixtures::{
-    TODO_VIEW, conv, message, missing_report, question, ready_report, view,
+    TODO_VIEW, conv, message, missing_report, question, ready_report, task, view,
 };
-use crate::theme::{Tone, shell};
+use crate::theme::{Tone, motion, shell};
 use crate::views::Page;
 use crate::widgets::{AgentStatus, NavState};
 
@@ -185,7 +188,11 @@ fn panels_show_their_state_in_the_nav() {
             view("c", "C", r#"{"components": []}"#, true),
         ],
     });
-    let states: Vec<NavState> = workspace.views.iter().map(panel_state).collect();
+    let states: Vec<NavState> = workspace
+        .views
+        .iter()
+        .map(|view| panel_state(view, &workspace, false))
+        .collect();
     assert_eq!(
         states,
         [NavState::Idle, NavState::Proposed, NavState::Failed]
@@ -220,4 +227,163 @@ fn each_page_has_its_frame() {
     let gone = page_frame(&Page::Panel("gone".to_string()), &project(), &workspace);
     assert_eq!(gone.description.as_deref(), Some(PANEL_GONE));
     assert_eq!(gone.ask_about, None);
+    workspace.loading = true;
+    let coming = page_frame(&Page::Panel("gone".to_string()), &project(), &workspace);
+    assert_eq!(coming.title, None, "a panel on its way has no header yet");
+    assert_eq!(coming.ask_about, None);
+}
+
+/// A running task by `specialist` with `sub_agents` helpers.
+fn running(id: &str, specialist: &str, sub_agents: u32) -> TaskRecord {
+    let mut record = task(id, id, TaskStatus::Running { stage: None });
+    record.specialist = specialist.to_string();
+    record.sub_agents = sub_agents;
+    record
+}
+
+#[test]
+fn the_pill_counts_agents_and_breathes_with_their_pace() {
+    let mut model = Model::default();
+    model.apply(Event::Setup(ready_report()), 1.0);
+    assert_eq!(
+        pill(&model, 1.0),
+        Pill {
+            label: "Ready".to_string(),
+            count: None,
+            tone: Tone::Success,
+            pulse: None,
+        }
+    );
+    // An agent's activity without its task yet: working, calmly.
+    started(&mut model, 1, "Coder", ActivityKind::Agent);
+    let working = pill(&model, 1.0);
+    assert_eq!(working.label, "Working");
+    assert_eq!(working.pulse, Some(motion::PULSE));
+
+    model.apply(Event::Tasks(vec![running("t1", "coder", 0)]), 1.0);
+    let one = pill(&model, 1.0);
+    assert_eq!((one.label.as_str(), one.count), ("agent", Some(1)));
+    assert_eq!(one.tone, Tone::Accent);
+    assert_eq!(one.pulse, Some(motion::PULSE), "idle hands, a calm breath");
+
+    model.apply(
+        Event::Tasks(vec![running("t1", "coder", 2), running("t2", "tester", 0)]),
+        1.0,
+    );
+    model.apply(Event::Actions(120), 1.0);
+    let many = pill(&model, 1.5);
+    assert_eq!((many.label.as_str(), many.count), ("agents", Some(4)));
+    assert_eq!(
+        many.pulse,
+        Some(motion::PULSE / 2.0),
+        "busy, a quick breath"
+    );
+
+    // A question for the user comes first, whatever runs.
+    model.apply(
+        Event::ConversationOpened {
+            conversation: conv(),
+            messages: vec![message(
+                Role::Agent,
+                MessageContent::Question(question("q1")),
+            )],
+            kind: Default::default(),
+        },
+        1.0,
+    );
+    assert_eq!(pill(&model, 1.0).label, "Waiting for you");
+    assert_eq!(pill(&model, 1.0).count, None);
+}
+
+#[test]
+fn the_pill_s_tooltip_names_who_is_running() {
+    assert_eq!(breakdown(false, &[]), "No agents are running.");
+    let tasks = vec![
+        running("a", "coder", 2),
+        running("b", "investigator", 0),
+        running("c", "tester", 1),
+        task("d", "done", TaskStatus::Succeeded),
+    ];
+    assert_eq!(
+        breakdown(true, &tasks),
+        "Project Agent · coder (+2 sub-agents) · investigator · tester (+1 sub-agent)"
+    );
+    assert_eq!(breakdown(true, &[]), "Project Agent");
+}
+
+#[test]
+fn the_pace_is_said_only_when_there_is_one() {
+    assert_eq!(pace_text(0), None);
+    assert_eq!(pace_text(1).as_deref(), Some("1 action/min"));
+    assert_eq!(pace_text(42).as_deref(), Some("42 actions/min"));
+}
+
+#[test]
+fn running_tasks_count_in_the_summary_before_their_activity_arrives() {
+    let mut model = Model::default();
+    model.apply(
+        Event::Tasks(vec![running("t1", "coder", 0), running("t2", "tester", 3)]),
+        1.0,
+    );
+    assert_eq!(
+        summary(&model),
+        ("2 tasks running".to_string(), Tone::Accent)
+    );
+}
+
+#[test]
+fn a_dragged_row_lands_where_it_is_dropped() {
+    // Dropped on the upper half of a later row, it lands before it.
+    assert_eq!(drop_index(0, 2, true), Some(1));
+    assert_eq!(drop_index(0, 2, false), Some(2));
+    assert_eq!(drop_index(2, 0, true), Some(0));
+    assert_eq!(drop_index(2, 0, false), Some(1));
+    // Dropped on itself, or just after itself, it stays.
+    assert_eq!(drop_index(1, 1, true), None);
+    assert_eq!(drop_index(1, 1, false), None);
+    assert_eq!(drop_index(1, 2, true), None);
+    assert_eq!(drop_index(1, 0, false), None);
+}
+
+#[test]
+fn removing_a_panel_asks_in_plain_words() {
+    let (question, confirm) = remove_confirm("Roadmap");
+    assert_eq!(question, "Remove “Roadmap”?");
+    assert_eq!(confirm.body, REMOVE_NOTE);
+    assert!(confirm.destructive);
+}
+
+#[test]
+fn the_updated_tag_fades_after_a_while() {
+    assert_eq!(updated_opacity(0.0), 1.0);
+    assert_eq!(updated_opacity(UPDATED_SECS - 2.0), 1.0);
+    assert_eq!(updated_opacity(UPDATED_SECS - 1.0), 0.5);
+    assert_eq!(updated_opacity(UPDATED_SECS), 0.0);
+    assert_eq!(updated_opacity(60.0), 0.0);
+}
+
+#[test]
+fn every_panel_state_shows_in_the_nav_most_urgent_first() {
+    let other = r#"{"components": [{"id": "root", "component": "Text", "text": "Hi"}]}"#;
+    let mut workspace = Workspace::default();
+    workspace.loaded(WorkspaceManifest {
+        views: vec![
+            view("a", "A", TODO_VIEW, true),
+            view("b", "B", TODO_VIEW, false),
+        ],
+    });
+    workspace.loaded(WorkspaceManifest {
+        views: vec![view("a", "A", other, true), view("b", "B", other, false)],
+    });
+    let a = workspace.get("a").expect("a").clone();
+    let b = workspace.get("b").expect("b").clone();
+    assert_eq!(panel_state(&a, &workspace, false), NavState::Updated);
+    assert_eq!(
+        panel_state(&a, &workspace, true),
+        NavState::Idle,
+        "seen as it is shown"
+    );
+    assert_eq!(panel_state(&b, &workspace, false), NavState::Proposed);
+    workspace.pending.insert("b".to_string());
+    assert_eq!(panel_state(&b, &workspace, false), NavState::Generating);
 }
