@@ -15,8 +15,9 @@
 use std::ops::RangeInclusive;
 
 use eframe::egui::{
-    self, CursorIcon, KeyboardShortcut, ModifierNames, Response, RichText, Role, Sense, Stroke,
-    StrokeKind, Ui, WidgetInfo, collapsing_header::CollapsingState,
+    self, CursorIcon, InputState, Key, KeyboardShortcut, ModifierNames, Modifiers, Response,
+    RichText, Role, Sense, Stroke, StrokeKind, TextEdit, Ui, WidgetInfo,
+    collapsing_header::CollapsingState,
 };
 use polywright_audio::Cue;
 
@@ -63,6 +64,89 @@ pub fn cue_button(ui: &mut Ui, feedback: &mut Feedback, text: &str, cue: Cue) ->
     let response = ui.add(egui::Button::new(text));
     let fired = response.clicked();
     acknowledge(ui, feedback, response, cue, fired)
+}
+
+/// The main action of its group, such as a recommended answer: a push button
+/// filled with the accent's quiet tint that plays `cue` when pressed.
+pub fn primary_button(ui: &mut Ui, feedback: &mut Feedback, text: &str, cue: Cue) -> Response {
+    let palette = theme::palette(ui.visuals());
+    let label = RichText::new(text).color(palette.on_accent).strong();
+    let response = ui.add(egui::Button::new(label).fill(palette.accent_muted));
+    let fired = response.clicked();
+    acknowledge(ui, feedback, response, cue, fired)
+}
+
+/// A checkbox labelled `text`. Clicking flips `checked` and plays the
+/// matching toggle cue.
+pub fn checkbox(ui: &mut Ui, feedback: &mut Feedback, checked: &mut bool, text: &str) -> Response {
+    let response = ui.add(egui::Checkbox::new(checked, text));
+    let fired = response.clicked();
+    let cue = if *checked {
+        Cue::ToggleOn
+    } else {
+        Cue::ToggleOff
+    };
+    acknowledge(ui, feedback, response, cue, fired)
+}
+
+/// A one-line text field. `name` is what screen readers and tests call it;
+/// `hint` shows while it is empty. Typing is acknowledged by the field
+/// itself, so it plays no cue.
+pub fn text_input(ui: &mut Ui, text: &mut String, name: &str, hint: &str) -> Response {
+    field(ui, TextEdit::singleline(text), name, hint)
+}
+
+/// A one-line text field whose contents are masked, for a secret such as an
+/// API key.
+pub fn secret_input(ui: &mut Ui, text: &mut String, name: &str, hint: &str) -> Response {
+    field(ui, TextEdit::singleline(text).password(true), name, hint)
+}
+
+/// A multi-line text field `rows` lines tall where Enter submits and
+/// Shift+Enter starts a new line, such as a message composer. Returns the
+/// field and whether Enter was pressed in it this frame.
+pub fn submit_area(
+    ui: &mut Ui,
+    text: &mut String,
+    name: &str,
+    hint: &str,
+    rows: usize,
+) -> (Response, bool) {
+    let newline = KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter);
+    let edit = TextEdit::multiline(text)
+        .return_key(newline)
+        .desired_rows(rows);
+    let response = field(ui, edit, name, hint);
+    let submitted = response.has_focus() && ui.input_mut(take_plain_enter);
+    (response, submitted)
+}
+
+/// Remove every press of Enter without Shift from this frame's input, and
+/// report whether there was one.
+pub(crate) fn take_plain_enter(input: &mut InputState) -> bool {
+    let before = input.events.len();
+    input.events.retain(|event| !is_plain_enter(event));
+    input.events.len() != before
+}
+
+/// Whether `event` is Enter going down without Shift held.
+fn is_plain_enter(event: &egui::Event) -> bool {
+    matches!(
+        event,
+        egui::Event::Key {
+            key: Key::Enter,
+            pressed: true,
+            modifiers,
+            ..
+        } if !modifiers.shift
+    )
+}
+
+/// The text field behind [`text_input`], [`secret_input`] and
+/// [`submit_area`]: as wide as there is room for, and named.
+fn field(ui: &mut Ui, edit: TextEdit<'_>, name: &str, hint: &str) -> Response {
+    ui.add(edit.hint_text(hint).desired_width(f32::INFINITY))
+        .accessible_name(name)
 }
 
 /// A button that shows whether it is the current choice, such as an entry in
