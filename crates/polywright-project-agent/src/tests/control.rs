@@ -267,6 +267,8 @@ fn stopping_a_turn_closes_its_tool_calls() {
     let conversation = h.open();
     h.say(&conversation, "Look around");
     let activity = thinking(&mut h);
+    // Stop once the model has the request, not before the turn reaches it.
+    h.requests(1);
     h.send(Command::StopTurn(conversation.clone()));
     h.turn_finished();
     h.next("the cancelled activity", &|e| {
@@ -303,6 +305,8 @@ fn cancelling_the_thinking_activity_stops_the_turn() {
     let conversation = h.open();
     h.say(&conversation, "Look");
     let activity = thinking(&mut h);
+    // Cancel once the model has the request, not before the turn reaches it.
+    h.requests(1);
     h.send(Command::Cancel(activity));
     h.sync();
     h.rig.reasoner.release();
@@ -315,6 +319,7 @@ fn cancelling_the_thinking_activity_stops_the_turn() {
     // A model call that fails because it was stopped is not reported.
     h.say(&conversation, "Again");
     let second = thinking(&mut h);
+    h.requests(2);
     h.send(Command::StopTurn(conversation.clone()));
     h.next("the second cancelled activity", &|e| {
         *e == Event::ActivityFinished {

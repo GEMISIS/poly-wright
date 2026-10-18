@@ -135,13 +135,13 @@ fn read_file_numbers_lines_and_pages() {
 #[test]
 fn read_file_refuses_what_is_not_text() {
     let temp = TempProject::new()
-        .with_file("nul.bin", "a\0b")
+        .with_file("zeros.bin", "a\0b")
         .with_dir("folder");
     std::fs::write(temp.path().join("latin1.txt"), [0x63, 0x61, 0x66, 0xe9]).unwrap();
     let root = dunce::canonicalize(temp.path()).unwrap();
     assert_eq!(
-        read_file(&root, &read("nul.bin"), &LIMITS).unwrap_err(),
-        "nul.bin is not a UTF-8 text file"
+        read_file(&root, &read("zeros.bin"), &LIMITS).unwrap_err(),
+        "zeros.bin is not a UTF-8 text file"
     );
     assert_eq!(
         read_file(&root, &read("latin1.txt"), &LIMITS).unwrap_err(),
@@ -328,7 +328,7 @@ fn search_holds_to_its_limits() {
         .with_file("a/2.txt", "hit four\n")
         .with_file("b.txt", &format!("hit {}\n", "z".repeat(20)))
         .with_file("big.txt", &format!("hit {}\n", "q".repeat(100)))
-        .with_file("nul.txt", "hit\0\n");
+        .with_file("zeros.txt", "hit\0\n");
     std::fs::write(temp.path().join("bad.txt"), [0x68, 0x69, 0x74, 0xff]).unwrap();
     let root = dunce::canonicalize(temp.path()).unwrap();
     let limits = Limits {
