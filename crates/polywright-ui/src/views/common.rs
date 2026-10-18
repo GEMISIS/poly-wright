@@ -53,10 +53,12 @@ pub(crate) fn status_text(status: &TaskStatus) -> String {
     }
 }
 
-/// How a task's state is colored: agents at work in the accent.
+/// How a task's state is colored. Work in progress reads as information:
+/// the accent and the danger red sit close, so words about running work
+/// are never red.
 pub(crate) fn status_tone(status: &TaskStatus) -> Tone {
     match status {
-        TaskStatus::Queued | TaskStatus::Starting | TaskStatus::Running { .. } => Tone::Accent,
+        TaskStatus::Queued | TaskStatus::Starting | TaskStatus::Running { .. } => Tone::Info,
         TaskStatus::NeedsAttention { .. } => Tone::Warning,
         TaskStatus::Succeeded => Tone::Success,
         TaskStatus::Failed { .. } => Tone::Danger,

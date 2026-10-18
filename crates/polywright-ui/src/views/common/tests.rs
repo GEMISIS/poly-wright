@@ -4,16 +4,16 @@ use crate::tests::fixtures::{task_at, time};
 #[test]
 fn task_states_read_naturally_with_their_tone() {
     let cases = [
-        (TaskStatus::Queued, "Queued", Tone::Accent),
-        (TaskStatus::Starting, "Starting", Tone::Accent),
+        (TaskStatus::Queued, "Queued", Tone::Info),
+        (TaskStatus::Starting, "Starting", Tone::Info),
         (
             TaskStatus::Running {
                 stage: Some("implement".to_string()),
             },
             "Running: implement",
-            Tone::Accent,
+            Tone::Info,
         ),
-        (TaskStatus::Running { stage: None }, "Running", Tone::Accent),
+        (TaskStatus::Running { stage: None }, "Running", Tone::Info),
         (
             TaskStatus::NeedsAttention {
                 reason: "an approval".to_string(),

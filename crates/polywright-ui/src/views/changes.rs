@@ -3,7 +3,7 @@
 
 use std::cmp::Reverse;
 
-use eframe::egui::{self, Align, Layout, Margin, Stroke, Ui, vec2};
+use eframe::egui::{self, Margin, Stroke, Ui, vec2};
 use polywright_core::task::{ChangedFile, FileChange, TaskDisposition, TaskRecord};
 use polywright_core::{Command, TaskId};
 
@@ -125,12 +125,7 @@ fn detail(
     out: &mut Out<'_>,
 ) {
     let p = colors(ui);
-    ui.horizontal(|ui| {
-        ui.label(Text::Headline.color(&record.title, p.text));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            actions(ui, record, tasks, ui_state, out);
-        });
-    });
+    ui.add(egui::Label::new(Text::Headline.color(&record.title, p.text)).wrap());
     let color = tone_color(ui, status_tone(&record.status));
     ui.horizontal_wrapped(|ui| {
         ui.label(Text::Mono.color(&record.specialist, p.text_tertiary));
@@ -153,6 +148,8 @@ fn detail(
     if let Some(refusal) = tasks.action_refusal(&record.id) {
         common::refusal(ui, refusal);
     }
+    ui.add_space(space::S8);
+    ui.horizontal(|ui| actions(ui, record, tasks, ui_state, out));
     ui.add_space(space::S12);
     diff_pane(ui, &record.id, tasks.diffs.get(&record.id), out);
 }
@@ -184,7 +181,7 @@ pub(crate) fn can_apply(record: &TaskRecord) -> bool {
 
 /// Apply and Discard, each confirmed before it is sent, for a finished task
 /// whose changes wait for a decision. Apply is not offered for changes
-/// with problems. Drawn right to left.
+/// with problems.
 fn actions(
     ui: &mut Ui,
     record: &TaskRecord,
@@ -198,8 +195,8 @@ fn actions(
             TaskAction::Apply => "Applying the changes…",
             TaskAction::Discard => "Discarding the changes…",
         };
-        ui.label(Text::Callout.color(text, p.text_secondary));
         spinner(ui, 14.0);
+        ui.label(Text::Callout.color(text, p.text_secondary));
         return;
     }
     if !record.status.is_terminal() || record.disposition != TaskDisposition::Pending {
