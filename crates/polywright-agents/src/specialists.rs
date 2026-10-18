@@ -8,10 +8,11 @@
 //! against a throwaway `LEVIATH_HOME`.
 //!
 //! Every stage runs on Meta's `muse-spark-1.3` alone, the model the user's
-//! one Meta key serves, with no fallback to another vendor's model. A stage
-//! names it without a provider, so Leviath routes it to whichever configured
-//! provider serves it. The compaction model names Meta's provider, because
-//! Leviath calls a compaction model only on the provider it names.
+//! one Meta key serves, with no fallback to another vendor's model. Every
+//! stage and the compaction model name Meta's provider, and stages set
+//! `allow_user_default = false`, so neither the user's Leviath
+//! `default_provider` nor its `override_model` can move a stage to another
+//! vendor.
 //!
 //! An unattended task allows file writes and edits, never the shell, so every
 //! shell command a coder or scaffolder runs asks the user. Their stages say

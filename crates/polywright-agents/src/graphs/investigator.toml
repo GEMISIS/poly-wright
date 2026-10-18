@@ -10,7 +10,8 @@
 # shell reads are not confined to the working directory.
 #
 # One model, Meta's muse-spark-1.3, on the user's one Meta key, with no
-# fallback to other vendors.
+# fallback to other vendors. Stages name Meta's provider and refuse the user's
+# default model (`allow_user_default = false`).
 
 [graph]
 title = "PolyWright investigator"
@@ -81,7 +82,7 @@ regions = [
 [[graph.stages]]
 name = "investigate"
 description = "Read the code that answers the question and record the evidence"
-model = { models = [{ model = "muse-spark-1.3" }] }
+model = { models = [{ provider = "meta", model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["read_file", "read_files", "list_dir", "context_write", "context_append", "context_read"]
 max_iterations = 30
 max_revisits = 2
@@ -134,7 +135,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "report"
 description = "Answer the question, with file references"
-model = { models = [{ model = "muse-spark-1.3" }] }
+model = { models = [{ provider = "meta", model = "muse-spark-1.3" }], allow_user_default = false }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 8

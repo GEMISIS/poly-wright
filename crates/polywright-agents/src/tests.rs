@@ -657,12 +657,15 @@ fn every_graph_is_a_well_formed_inline_graph() {
             assert!(text.is_ascii(), "{id}: ASCII only: {text}");
         }
 
-        // One API key: every stage runs on Muse Spark alone, named without a
-        // provider so Leviath routes it, with no other vendor as a fallback.
+        // One API key: every stage runs on Meta's Muse Spark alone, and the
+        // user's Leviath default provider cannot take it.
         for stage in stages(graph) {
             assert_eq!(
                 stage["model"],
-                json!({"models": [{"model": "muse-spark-1.3"}]}),
+                json!({
+                    "models": [{"provider": "meta", "model": "muse-spark-1.3"}],
+                    "allow_user_default": false
+                }),
                 "{id}: {} runs on Muse Spark alone",
                 stage["name"]
             );

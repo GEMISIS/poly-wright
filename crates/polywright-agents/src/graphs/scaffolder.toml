@@ -12,7 +12,8 @@
 # so the stages batch the few they must run and never work around a denial.
 #
 # One model, Meta's muse-spark-1.3, on the user's one Meta key, with no
-# fallback to other vendors.
+# fallback to other vendors. Stages name Meta's provider and refuse the user's
+# default model (`allow_user_default = false`).
 
 [graph]
 title = "PolyWright scaffolder"
@@ -88,7 +89,7 @@ regions = [
 [[graph.stages]]
 name = "plan"
 description = "Check what exists and what is installed, then plan the skeleton"
-model = { models = [{ model = "muse-spark-1.3" }] }
+model = { models = [{ provider = "meta", model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["read_file", "read_files", "list_dir", "which_command", "shell", "context_write", "context_read"]
 max_iterations = 12
 max_revisits = 2
@@ -154,7 +155,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "build"
 description = "Create the skeleton, its README and its test"
-model = { models = [{ model = "muse-spark-1.3" }] }
+model = { models = [{ provider = "meta", model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["write_file", "edit_file", "read_file", "read_files", "list_dir", "shell", "context_append", "context_read"]
 max_iterations = 50
 max_revisits = 4
@@ -220,7 +221,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "verify"
 description = "Check the skeleton against the plan and run its test from scratch"
-model = { models = [{ model = "muse-spark-1.3" }] }
+model = { models = [{ provider = "meta", model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["read_file", "read_files", "list_dir", "shell", "context_read"]
 max_iterations = 15
 max_revisits = 3
@@ -272,7 +273,7 @@ hint = "The skeleton matches the plan and its test was run"
 [[graph.stages]]
 name = "error_recovery"
 description = "Diagnose an error that stopped a stage"
-model = { models = [{ model = "muse-spark-1.3" }] }
+model = { models = [{ provider = "meta", model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["read_file", "list_dir", "context_append", "context_read"]
 max_iterations = 8
 max_revisits = 2
@@ -298,7 +299,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "summary"
 description = "Report what was created"
-model = { models = [{ model = "muse-spark-1.3" }] }
+model = { models = [{ provider = "meta", model = "muse-spark-1.3" }], allow_user_default = false }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 8
