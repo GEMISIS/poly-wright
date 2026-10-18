@@ -500,6 +500,7 @@ pub(crate) struct TestReasoner {
     steps: Mutex<VecDeque<Step>>,
     requests: Mutex<Vec<TurnRequest>>,
     permits: tokio::sync::Semaphore,
+    forgotten: Mutex<usize>,
 }
 
 impl TestReasoner {
@@ -508,7 +509,13 @@ impl TestReasoner {
             steps: Mutex::new(steps.into()),
             requests: Mutex::new(Vec::new()),
             permits: tokio::sync::Semaphore::new(0),
+            forgotten: Mutex::new(0),
         }
+    }
+
+    /// How many times the service asked it to forget a kept key.
+    pub(crate) fn forgotten(&self) -> usize {
+        *self.forgotten.lock().unwrap()
     }
 
     pub(crate) fn push(&self, step: Step) {
@@ -555,6 +562,10 @@ impl Reasoner for TestReasoner {
             }
             step.outcome
         })
+    }
+
+    fn forget_credentials(&self) {
+        *self.forgotten.lock().unwrap() += 1;
     }
 }
 

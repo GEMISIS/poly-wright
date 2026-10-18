@@ -382,6 +382,18 @@ async fn the_scripted_reasoner_survives_poisoned_locks() {
     let requests = reasoner.requests();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].history, turn_request("hi").history);
+    poison(&reasoner.forgotten);
+    reasoner.forget_credentials();
+    assert_eq!(reasoner.forgotten(), 1);
+}
+
+#[test]
+fn the_scripted_reasoner_counts_forgotten_credentials() {
+    let reasoner = ScriptedReasoner::new(vec![]);
+    assert_eq!(reasoner.forgotten(), 0);
+    reasoner.forget_credentials();
+    reasoner.forget_credentials();
+    assert_eq!(reasoner.forgotten(), 2);
 }
 
 #[test]

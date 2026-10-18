@@ -149,7 +149,8 @@ impl Service {
         self.refresh_setup();
     }
 
-    /// StoreApiKey: store it, then report the setup once.
+    /// StoreApiKey: store it, have the next turn read it instead of a key
+    /// kept from before, then report the setup once.
     pub(crate) fn store_key(self: &Arc<Self>, key: Secret, share: bool) {
         self.spawn(Box::new(move |service| {
             match service.credentials.store(&key, share) {
@@ -157,8 +158,12 @@ impl Service {
                     let message = format!("Could not store the API key: {error}");
                     service.refuse_with(NoticeLevel::Error, Subject::Settings, message);
                 }
-                Ok(()) if !share => service.use_own_key(),
-                Ok(()) => {}
+                Ok(()) => {
+                    service.reasoner.forget_credentials();
+                    if !share {
+                        service.use_own_key();
+                    }
+                }
             }
             service.report_setup();
         }));

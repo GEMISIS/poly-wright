@@ -198,6 +198,7 @@ pub struct ScriptedTurn {
 pub struct ScriptedReasoner {
     turns: Mutex<VecDeque<ScriptedTurn>>,
     requests: Mutex<Vec<TurnRequest>>,
+    forgotten: Mutex<usize>,
 }
 
 /// What a [`ScriptedReasoner`] answers when it runs out of turns.
@@ -210,7 +211,13 @@ impl ScriptedReasoner {
         Self {
             turns: Mutex::new(turns.into()),
             requests: Mutex::new(Vec::new()),
+            forgotten: Mutex::new(0),
         }
+    }
+
+    /// How many times [`Reasoner::forget_credentials`] was called.
+    pub fn forgotten(&self) -> usize {
+        *self.forgotten.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Every request so far.
@@ -246,6 +253,10 @@ impl Reasoner for ScriptedReasoner {
             }
             turn.outcome
         })
+    }
+
+    fn forget_credentials(&self) {
+        *self.forgotten.lock().unwrap_or_else(|e| e.into_inner()) += 1;
     }
 }
 

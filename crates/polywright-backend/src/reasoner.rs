@@ -204,6 +204,10 @@ pub trait Reasoner: Send + Sync {
         request: TurnRequest,
         sink: TurnSink,
     ) -> BoxFuture<'_, Result<TurnOutcome, ReasonerError>>;
+
+    /// Forget any credential kept between turns, so the next turn reads it
+    /// from the credential store again. Called after the user stores a key.
+    fn forget_credentials(&self);
 }
 
 #[cfg(test)]

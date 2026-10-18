@@ -91,9 +91,9 @@ impl MetaReasoner {
     }
 
     /// Forget the key kept between turns, so the next turn reads it from the
-    /// credential store again. Call it when the user stores a new key. A
-    /// change of credential source, and a key the provider rejects, are
-    /// noticed without it.
+    /// credential store again. [`Reasoner::forget_credentials`] calls it when
+    /// the user stores a new key. A change of credential source, and a key
+    /// the provider rejects, are noticed without it.
     pub fn forget_key(&self) {
         *self.kept_key() = None;
     }
@@ -217,6 +217,10 @@ impl Reasoner for MetaReasoner {
         sink: TurnSink,
     ) -> BoxFuture<'_, Result<TurnOutcome, ReasonerError>> {
         Box::pin(self.run(request, sink))
+    }
+
+    fn forget_credentials(&self) {
+        self.forget_key();
     }
 }
 

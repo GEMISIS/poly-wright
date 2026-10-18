@@ -1002,7 +1002,7 @@ async fn a_forgotten_key_is_read_again() {
         &Arc::new(MemorySettingsStore::default()),
     );
     assert_eq!(stops(&reasoner, 1).await, vec![Ok(StopReason::EndTurn)]);
-    reasoner.forget_key();
+    reasoner.forget_credentials();
     assert_eq!(stops(&reasoner, 1).await, vec![Ok(StopReason::EndTurn)]);
     assert_eq!(
         *credentials.asked.lock().unwrap(),

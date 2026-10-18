@@ -305,6 +305,8 @@ fn a_shared_key_keeps_the_leviath_source() {
         h.rig.credentials.inner.stored(),
         vec![(Secret::new("sk-new".to_string()), true)]
     );
+    // The next turn reads the new key, not one kept from before.
+    assert_eq!(h.rig.reasoner.forgotten(), 1);
     assert_eq!(
         h.rig.settings.inner.load().unwrap().credentials,
         CredentialSource::Leviath
@@ -331,6 +333,7 @@ fn a_key_for_polywright_only_switches_to_its_own_item() {
     });
     assert_eq!(h.setup().credentials.source, CredentialSource::PolyWright);
     assert_eq!(h.rig.credentials.inner.stored().len(), 2);
+    assert_eq!(h.rig.reasoner.forgotten(), 2);
     h.stop();
 }
 
@@ -353,6 +356,8 @@ fn a_key_that_cannot_be_stored_is_refused() {
     );
     assert_eq!(h.refused(&Subject::Settings), text);
     assert_eq!(h.setup().credentials.source, CredentialSource::Leviath);
+    // Nothing was stored, so the kept key still stands.
+    assert_eq!(h.rig.reasoner.forgotten(), 0);
     h.sync();
     assert_eq!(h.count(&|e| matches!(e, Event::Setup(_))), 1);
     h.stop();
