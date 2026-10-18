@@ -10,9 +10,10 @@ use crate::widgets::{self, Feedback};
 /// This build's version.
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// The honest sentence about what this build can and cannot do.
-pub(crate) const AGENTS_NOTE: &str = "Agents aren't wired up yet in this build. PolyWright opens \
-    your project read-only and shows what is there; nothing acts on it yet.";
+/// The honest sentence about what PolyWright does to a project.
+pub(crate) const AGENTS_NOTE: &str = "Opening a folder changes nothing in it. Talk to the \
+    Project Agent in Conversation; specialists make their changes on task branches, and \
+    nothing reaches your project until you apply it in Changes.";
 
 /// Show the Overview of `project`, asking the worker for a fresh summary
 /// through `outbox` when the user retries a failed read.

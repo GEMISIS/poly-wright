@@ -8,16 +8,22 @@
 //! Every interactive control comes from [`widgets`], so the acknowledgement
 //! rules live in one place.
 
+mod a2ui_bridge;
 mod activity;
 mod app;
 mod debug;
+mod diff;
 mod frame_stats;
 mod launch;
+mod markdown;
 mod model;
 mod settings;
 mod theme;
 mod views;
 pub mod widgets;
+
+#[cfg(test)]
+mod tests;
 
 pub use app::{CueSink, PolyWrightApp};
 pub use launch::{APP_ID, APP_NAME, LaunchConfig, native_options, window_title};

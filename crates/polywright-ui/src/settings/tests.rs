@@ -2,11 +2,19 @@ use polywright_testkit::FakeStorage;
 
 use super::*;
 
+fn with_volume(volume: f32) -> Settings {
+    Settings {
+        volume,
+        ..Settings::default()
+    }
+}
+
 #[test]
 fn defaults_are_sound_on_at_a_moderate_volume() {
     let settings = Settings::default();
     assert!(settings.sound_enabled);
     assert_eq!(settings.volume, DEFAULT_VOLUME);
+    assert_eq!(settings.autonomy, None);
 }
 
 #[test]
@@ -26,6 +34,7 @@ fn settings_round_trip_under_one_key() {
     let settings = Settings {
         sound_enabled: false,
         volume: 0.25,
+        autonomy: Some(AutonomyLevel::GuideMe),
     };
     settings.save(&mut storage);
     assert_eq!(storage.values.len(), 1);
@@ -45,7 +54,7 @@ fn missing_fields_fall_back_to_their_defaults() {
         loaded,
         Settings {
             sound_enabled: false,
-            volume: DEFAULT_VOLUME,
+            ..Settings::default()
         }
     );
 }
@@ -62,26 +71,14 @@ fn unreadable_settings_load_the_defaults() {
 #[test]
 fn an_out_of_range_volume_is_clamped() {
     let mut storage = FakeStorage::default();
-    Settings {
-        sound_enabled: true,
-        volume: 7.0,
-    }
-    .save(&mut storage);
+    with_volume(7.0).save(&mut storage);
     assert_eq!(Settings::load(Some(&storage)).volume, 1.0);
 
-    Settings {
-        sound_enabled: true,
-        volume: -1.0,
-    }
-    .save(&mut storage);
+    with_volume(-1.0).save(&mut storage);
     assert_eq!(Settings::load(Some(&storage)).volume, 0.0);
 }
 
 #[test]
 fn a_non_finite_volume_resets_to_the_default() {
-    let settings = Settings {
-        sound_enabled: true,
-        volume: f32::NAN,
-    };
-    assert_eq!(settings.sanitized().volume, DEFAULT_VOLUME);
+    assert_eq!(with_volume(f32::NAN).sanitized().volume, DEFAULT_VOLUME);
 }

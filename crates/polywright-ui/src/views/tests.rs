@@ -30,9 +30,55 @@ fn entry(name: &str, kind: EntryKind) -> Entry {
 }
 
 #[test]
-fn every_view_has_a_label() {
-    let labels: Vec<&str> = ViewId::ALL.iter().map(|view| view.label()).collect();
-    assert_eq!(labels, ["Overview"]);
+fn every_view_has_a_label_and_conversation_comes_first() {
+    let labels: Vec<&str> = ViewId::BUILT_IN.iter().map(ViewId::label).collect();
+    assert_eq!(
+        labels,
+        [
+            "Conversation",
+            "Overview",
+            "Changes",
+            "Decisions",
+            "Settings"
+        ]
+    );
+    assert_eq!(ViewId::default(), ViewId::Conversation);
+    assert_eq!(
+        ViewId::Generated("todos".to_string()).label(),
+        "Generated view"
+    );
+}
+
+#[test]
+fn generated_views_are_marked_until_accepted() {
+    assert_eq!(super::nav::generated_label("Todos", true), "Todos");
+    assert_eq!(
+        super::nav::generated_label("Todos", false),
+        "Todos (Proposed)"
+    );
+}
+
+#[test]
+fn agents_at_work_lead_the_indicator_in_the_accent() {
+    let mut activities = Activities::default();
+    start(&mut activities, SCAN, "Scanning todo-web", 1.0);
+    activities.start(CODER, "Coder".to_string(), ActivityKind::Agent, true, 1.0);
+    assert_eq!(
+        indicator(&activities),
+        ("1 agent + 1 more running".to_string(), Tone::Agent)
+    );
+    activities.start(
+        ActivityId(3),
+        "PA".to_string(),
+        ActivityKind::Agent,
+        true,
+        1.0,
+    );
+    activities.finish(SCAN, ActivityOutcome::Succeeded, 2.0);
+    assert_eq!(
+        indicator(&activities),
+        ("2 agents running".to_string(), Tone::Agent)
+    );
 }
 
 #[test]

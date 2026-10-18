@@ -4,14 +4,16 @@
 //!
 //! 1. applies every event the worker has sent since the last frame, through
 //!    the pure reducer in [`crate::model`];
-//! 2. draws the top bar, the views list, the current view and the debug
-//!    window, collecting commands and sound cues as controls fire;
-//! 3. sends the commands, showing their pending state at once;
+//! 2. draws the top bar, the views list, the notices, the current view and
+//!    the debug window, collecting commands, edits and sound cues as controls
+//!    fire;
+//! 3. sends the commands, showing their pending state at once, and writes
+//!    the edits made in generated views;
 //! 4. schedules the next repaint only if something is animating, running,
 //!    about to expire or waiting to be saved, and plays the frame's cues
 //!    unless sound is muted.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use eframe::egui::{self, ViewportCommand};
 use polywright_audio::Cue;
@@ -24,7 +26,10 @@ use crate::launch::{BudgetStep, FrameBudget};
 use crate::model::Model;
 use crate::settings::Settings;
 use crate::theme;
-use crate::views::{ViewId, nav, overview, top_bar};
+use crate::views::{
+    Out, UiState, ViewId, changes, conversation, decisions, generated, nav, notices, overview,
+    settings_view, top_bar,
+};
 use crate::widgets::Feedback;
 
 /// How often eframe saves the settings while the window is open.
@@ -52,7 +57,9 @@ pub struct PolyWrightApp {
     /// Whether eframe has storage to save settings in.
     persistent: bool,
     model: Model,
-    view: ViewId,
+    /// What the views remember that the worker does not know, including
+    /// which view is shown.
+    ui_state: UiState,
     debug: DebugState,
     stats: FrameStats,
     budget: FrameBudget,
@@ -90,7 +97,7 @@ impl PolyWrightApp {
             saved: settings,
             persistent: storage.is_some(),
             model: Model::default(),
-            view: ViewId::Overview,
+            ui_state: UiState::default(),
             debug,
             stats: FrameStats::default(),
             budget,
@@ -107,6 +114,7 @@ impl PolyWrightApp {
         let ms = self.config.launched_at.elapsed().as_secs_f64() * 1000.0;
         tracing::info!(ms, project = %self.config.project.name, "time to first frame");
         self.outbox.push(Command::LoadSummary);
+        self.outbox.extend(first_commands(self.config.creator));
     }
 
     /// Send every queued command, showing its pending state at once, or
@@ -116,8 +124,61 @@ impl PolyWrightApp {
             self.model.sent(&command);
             if !self.worker.send(command.clone()) {
                 tracing::warn!(?command, "the background worker has stopped");
-                self.model.send_failed(&command);
+                self.model.send_failed();
             }
+        }
+    }
+
+    /// Write the edits made in generated views this frame, drawing each
+    /// view again.
+    fn apply_edits(&mut self) {
+        for edit in std::mem::take(&mut self.ui_state.edits) {
+            self.model
+                .workspace
+                .apply_edit(&edit.view, &edit.path, edit.value);
+        }
+    }
+
+    /// Draw the view the central area shows.
+    fn central(&mut self, ui: &mut egui::Ui) {
+        let mut out = Out {
+            feedback: &mut self.feedback,
+            outbox: &mut self.outbox,
+        };
+        notices::show(
+            ui,
+            &mut self.model.notices,
+            self.model.worker_stopped,
+            out.feedback,
+        );
+        let wall = SystemTime::now();
+        match self.ui_state.view.clone() {
+            ViewId::Conversation => {
+                conversation::show(ui, &self.model, &mut self.ui_state, &mut out, wall);
+            }
+            ViewId::Overview => overview::show(
+                ui,
+                &self.config.project,
+                &self.model.summary,
+                out.feedback,
+                out.outbox,
+            ),
+            ViewId::Changes => changes::show(ui, &self.model.tasks, &mut self.ui_state, &mut out),
+            ViewId::Decisions => decisions::show(ui, &self.model.ledger),
+            ViewId::Settings => settings_view::show(
+                ui,
+                &self.model.setup,
+                &mut self.settings,
+                &mut self.ui_state,
+                &mut out,
+            ),
+            ViewId::Generated(id) => generated::show(
+                ui,
+                &id,
+                &self.model.workspace,
+                &mut self.ui_state.edits,
+                &mut out,
+            ),
         }
     }
 
@@ -150,15 +211,46 @@ impl PolyWrightApp {
         }
     }
 
-    /// Play the frame's cues, unless sound is muted.
+    /// Play the frame's cues, unless sound is muted. A cue queued twice in
+    /// one frame plays once, so two reports of one finish (a task's record
+    /// and its activity) chime once.
     fn flush_cues(&mut self) {
-        let cues = self.feedback.take();
+        let cues = distinct(self.feedback.take());
         if self.settings.sound_enabled {
             for cue in cues {
                 (self.cues)(cue, self.settings.volume);
             }
         }
     }
+}
+
+/// What the first frame asks for after the summary: setup, the conversation
+/// (the Project Creator's interview for a new project), tasks, the ledger and
+/// the generated workspace.
+pub(crate) fn first_commands(creator: bool) -> [Command; 5] {
+    let conversation = if creator {
+        Command::StartCreator
+    } else {
+        Command::OpenConversation
+    };
+    [
+        Command::LoadSetup,
+        conversation,
+        Command::LoadTasks,
+        Command::LoadDecisions,
+        Command::LoadWorkspace,
+    ]
+}
+
+/// `cues` with repeats removed, in first-queued order.
+pub(crate) fn distinct(cues: Vec<Cue>) -> Vec<Cue> {
+    let mut seen = Vec::with_capacity(cues.len());
+    for cue in cues {
+        if !seen.contains(&cue) {
+            seen.push(cue);
+        }
+    }
+    seen
 }
 
 impl eframe::App for PolyWrightApp {
@@ -189,23 +281,22 @@ impl eframe::App for PolyWrightApp {
                 outbox: &mut self.outbox,
             },
         );
-        nav::show(ui, &mut self.view, &mut self.feedback);
+        nav::show(
+            ui,
+            &mut self.ui_state.view,
+            &self.model.workspace,
+            &mut self.feedback,
+        );
         let content =
             egui::Frame::central_panel(ui.style()).inner_margin(egui::Margin::symmetric(20, 14));
         egui::CentralPanel::default()
             .frame(content)
-            .show(ui, |ui| match self.view {
-                ViewId::Overview => overview::show(
-                    ui,
-                    &self.config.project,
-                    &self.model.summary,
-                    &mut self.feedback,
-                    &mut self.outbox,
-                ),
-            });
+            .show(ui, |ui| self.central(ui));
         debug::window(&ctx, &mut self.debug, &self.stats, &mut self.feedback);
 
+        conversation::flush_unsent(&self.model, &mut self.ui_state, &mut self.outbox);
         self.send_commands();
+        self.apply_edits();
         self.schedule_repaint(&ctx, frame_number, now);
         self.flush_cues();
     }

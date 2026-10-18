@@ -25,6 +25,9 @@ pub(crate) struct Tracked {
     pub(crate) started_at: f64,
     /// Whether the user asked to cancel it and the worker has not answered yet.
     pub(crate) cancel_requested: bool,
+    /// What it is doing now, as the worker last reported, such as the stage
+    /// a specialist is in.
+    pub(crate) detail: Option<String>,
     /// How and when it ended, once it has.
     pub(crate) finished: Option<Finished>,
 }
@@ -43,6 +46,10 @@ pub(crate) struct Finished {
 pub(crate) enum Tone {
     /// Running, or stopped by the user: nothing to celebrate or worry about.
     Neutral,
+    /// An agent is at work: shown in the accent, so it is never missed.
+    Agent,
+    /// Something waits for the user.
+    Warn,
     /// It finished and did its job.
     Good,
     /// It failed.
@@ -146,6 +153,14 @@ impl Activities {
             .count()
     }
 
+    /// How many agents are still running.
+    pub(crate) fn agents_running(&self) -> usize {
+        self.items
+            .iter()
+            .filter(|item| item.finished.is_none() && item.kind == ActivityKind::Agent)
+            .count()
+    }
+
     /// The activity that finished last, with how it ended, while it is still
     /// listed. Of activities that finished at the same moment, the one that
     /// started last.
@@ -174,8 +189,17 @@ impl Activities {
             cancellable,
             started_at: now,
             cancel_requested: false,
+            detail: None,
             finished: None,
         });
+    }
+
+    /// Record what a running activity is doing now. An id the shell never
+    /// saw start is ignored.
+    pub(crate) fn update(&mut self, id: ActivityId, detail: String) {
+        if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
+            item.detail = Some(detail);
+        }
     }
 
     /// Record that an activity finished at `now`, and return the cue its
@@ -187,8 +211,9 @@ impl Activities {
         now: f64,
     ) -> Option<Cue> {
         let Some(item) = self.items.iter_mut().find(|item| item.id == id) else {
+            let unknown = id.0;
             tracing::debug!(
-                id = id.0,
+                unknown,
                 "a finish arrived for an activity that never started"
             );
             return None;
@@ -210,9 +235,10 @@ impl Activities {
         }
     }
 
-    /// Withdraw a cancel request the worker never received.
-    pub(crate) fn cancel_failed(&mut self, id: ActivityId) {
-        for item in self.items.iter_mut().filter(|item| item.id == id) {
+    /// Withdraw every cancel request: the worker has stopped and never
+    /// received them.
+    pub(crate) fn cancels_failed(&mut self) {
+        for item in &mut self.items {
             item.cancel_requested = false;
         }
     }

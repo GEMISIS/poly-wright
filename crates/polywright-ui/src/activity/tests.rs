@@ -122,7 +122,7 @@ fn only_running_cancellable_activities_offer_cancel() {
     assert_eq!(agent.state_text(), "Cancelling");
     assert!(!activities.request_cancel(AGENT));
 
-    activities.cancel_failed(AGENT);
+    activities.cancels_failed();
     assert!(activities.items()[1].can_cancel());
 
     activities.finish(AGENT, ActivityOutcome::Cancelled, 9.0);
@@ -178,4 +178,36 @@ fn the_latest_finished_activity_is_the_one_that_ended_last() {
     assert_eq!(outcome_word(&finished.outcome), "Failed");
     assert_eq!(outcome_word(&ActivityOutcome::Succeeded), "Done");
     assert_eq!(outcome_word(&ActivityOutcome::Cancelled), "Cancelled");
+}
+
+#[test]
+fn updates_record_what_a_running_activity_is_doing() {
+    let mut activities = with_scan_and_agent();
+    activities.update(AGENT, "implement".to_string());
+    activities.update(ActivityId(99), "ignored".to_string());
+    assert_eq!(activities.items()[0].detail, None);
+    assert_eq!(activities.items()[1].detail.as_deref(), Some("implement"));
+    activities.start(AGENT, "Coder".to_string(), ActivityKind::Agent, true, 3.0);
+    assert_eq!(
+        activities.items()[1].detail,
+        None,
+        "a restart starts afresh"
+    );
+}
+
+#[test]
+fn only_running_agents_count_as_agents_running() {
+    let mut activities = with_scan_and_agent();
+    assert_eq!(activities.agents_running(), 1);
+    activities.start(
+        ActivityId(3),
+        "Investigator".to_string(),
+        ActivityKind::Agent,
+        false,
+        2.0,
+    );
+    assert_eq!(activities.agents_running(), 2);
+    activities.finish(AGENT, ActivityOutcome::Succeeded, 3.0);
+    assert_eq!(activities.agents_running(), 1);
+    assert_eq!(activities.running(), 2);
 }

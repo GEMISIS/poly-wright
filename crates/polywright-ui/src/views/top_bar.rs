@@ -2,15 +2,14 @@
 //! switches.
 
 use eframe::egui::{
-    self, Align, Color32, Key, KeyboardShortcut, Layout, Modifiers, PopupCloseBehavior, RichText,
-    Ui,
+    self, Align, Key, KeyboardShortcut, Layout, Modifiers, PopupCloseBehavior, RichText, Ui,
 };
-use polywright_core::{Command, Project};
+use polywright_core::{ActivityKind, Command, Project};
 
+use super::common::tone_color;
 use crate::APP_NAME;
 use crate::activity::{self, Activities, Tone, Tracked};
 use crate::settings::Settings;
-use crate::theme;
 use crate::widgets::{self, Feedback};
 
 /// The most characters of the project path the bar shows; the full path is
@@ -152,6 +151,9 @@ fn activity_indicator(
     let running = activities.running();
     let (text, tone) = indicator(activities);
     let mut text = RichText::new(text);
+    if tone == Tone::Agent {
+        text = text.strong();
+    }
     if tone != Tone::Neutral {
         text = text.color(tone_color(ui, tone));
     }
@@ -166,12 +168,25 @@ fn activity_indicator(
 
 /// What the indicator says, and in what tone.
 ///
-/// While anything runs it says how many. Otherwise, while a finished
-/// activity lingers, it says how the latest one ended, such as
-/// `Done: Scanning todo-web`, so even work that finishes within a frame is
-/// seen to have happened. Otherwise it says `Idle`.
+/// While an agent runs it says how many agents, in the accent, so the user
+/// can always tell agents are at work; while only other work runs it says
+/// how much. Otherwise, while a finished activity lingers, it says how the
+/// latest one ended, such as `Done: Scanning todo-web`, so even work that
+/// finishes within a frame is seen to have happened. Otherwise it says
+/// `Idle`.
 pub(crate) fn indicator(activities: &Activities) -> (String, Tone) {
     let running = activities.running();
+    let agents = activities.agents_running();
+    if agents > 0 {
+        let noun = if agents == 1 { "agent" } else { "agents" };
+        let others = running - agents;
+        let text = if others > 0 {
+            format!("{agents} {noun} + {others} more running")
+        } else {
+            format!("{agents} {noun} running")
+        };
+        return (text, Tone::Agent);
+    }
     if running > 0 {
         return (format!("{running} running"), Tone::Neutral);
     }
@@ -216,21 +231,20 @@ fn activity_row(
             outbox.push(Command::Cancel(item.id));
         }
     });
-    let detail = format!(
+    let kind = format!(
         "{} - {}",
         activity::kind_label(item.kind),
         activity::format_elapsed(item.elapsed(now))
     );
-    ui.label(RichText::new(detail).small().weak());
+    let mut kind = RichText::new(kind).small();
+    kind = match item.kind {
+        ActivityKind::Agent => kind.color(tone_color(ui, Tone::Agent)),
+        ActivityKind::Background => kind.weak(),
+    };
+    ui.label(kind);
+    if let Some(detail) = &item.detail {
+        ui.label(detail);
+    }
     let color = tone_color(ui, item.tone());
     ui.label(RichText::new(item.state_text()).color(color));
-}
-
-fn tone_color(ui: &Ui, tone: Tone) -> Color32 {
-    let palette = theme::palette(ui.visuals());
-    match tone {
-        Tone::Neutral => ui.visuals().text_color(),
-        Tone::Good => palette.good,
-        Tone::Bad => palette.bad,
-    }
 }
