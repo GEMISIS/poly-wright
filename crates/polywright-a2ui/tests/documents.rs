@@ -2,8 +2,8 @@
 //! example, a todo list with edits written back, and a status dashboard.
 
 use polywright_a2ui::{
-    A2uiError, MAX_COMPONENTS, MAX_DEPTH, MAX_RENDERED_NODES, Node, ResolvedAction, TextVariant,
-    authoring_guide, parse, render, set_value,
+    A2uiError, MAX_COMPONENTS, MAX_DEPTH, MAX_RENDERED_NODES, MAX_SERIES, Node, ResolvedAction,
+    TextVariant, authoring_guide, parse, render, set_value,
 };
 use serde_json::{Value, json};
 
@@ -27,7 +27,11 @@ fn the_guide_states_the_real_limits() {
         format!("at most {MAX_COMPONENTS} components"),
         format!("nested at most {MAX_DEPTH} deep"),
         format!("at most\n  {MAX_RENDERED_NODES} nodes"),
+        format!("at most {MAX_SERIES} series"),
         "Text      text, variant".to_owned(),
+        "Choose the visualization:".to_owned(),
+        "structure or flow                -> Diagram".to_owned(),
+        r#"{"file": "docs/architecture.md"}"#.to_owned(),
     ] {
         assert!(guide.contains(&fact), "the guide should say {fact:?}");
     }

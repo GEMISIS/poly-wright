@@ -291,6 +291,32 @@ fn every_project_agent_tool_matches_its_argument_type() {
 }
 
 #[test]
+fn propose_view_describes_the_view_with_the_a2ui_schema() {
+    let tools = catalog().project_agent.tools;
+    let a2ui = &tool(&tools, PROPOSE_VIEW).parameters["properties"]["a2ui"];
+    let mut whole = polywright_a2ui::json_schema();
+    let declared = whole
+        .as_object_mut()
+        .and_then(|fields| fields.remove("$schema"));
+    assert!(declared.is_some(), "the document schema declares its draft");
+    assert_eq!(a2ui, &whole);
+    assert!(a2ui.get("$schema").is_none(), "a parameter is not a root");
+    // A panel with the new components and a file binding fits it.
+    let panel = json!({
+        "components": [
+            {"id": "root", "component": "Column", "children": ["status", "doc", "runs"]},
+            {"id": "status", "component": "Badge", "text": "Current", "tone": "success"},
+            {"id": "doc", "component": "Markdown", "text": {"file": "docs/architecture.md"}},
+            {"id": "runs", "component": "Chart", "kind": "line", "labels": ["Mon", "Tue"],
+             "series": [{"name": "Passed", "values": {"file": "data/runs.json", "path": "/passed"}}]}
+        ]
+    });
+    assert_eq!(check(a2ui, &panel, "a2ui"), Ok(()));
+    assert!(polywright_a2ui::parse(&panel).is_ok());
+    assert!(check(a2ui, &json!({"data": {}}), "a2ui").is_err());
+}
+
+#[test]
 fn every_project_creator_tool_matches_its_argument_type() {
     let tools = catalog().project_creator.tools;
     holds::<AskUserArgs>(&tools, ASK_USER, ask_user_args());

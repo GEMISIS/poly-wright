@@ -4,18 +4,27 @@
 //! A view is a document `{"components": [...], "data": {...}}`. Components are
 //! a flat list, each `{"id": ..., "component": "<Type>", ...props}`, one of
 //! which has the id `root`; containers reference children by id. Values are
-//! either literals or `{"path": "/json/pointer"}` bindings into `data`.
+//! literals, `{"path": "/json/pointer"}` bindings into `data`, or
+//! `{"file": "docs/architecture.md"}` bindings to a project file (with an
+//! optional `"path"` pointer into the file read as JSON).
 //!
 //! Supported components: `Text` (`text`, `variant`: `h1`/`h2`/`body`/`caption`),
 //! `Button` (`label`, `primary`, `action: {"event": {"name", "context"}}`),
 //! `Row`, `Column` and `List` (`children`: a list of ids, or
 //! `{"path", "componentId"}` to repeat a template per array item), `Card`
-//! (`child`), `Divider`, `CheckBox` (`label`, `value`) and `TextField`
-//! (`label`, `value`). Anything else is rejected with a message the agent can
-//! act on.
+//! (`child`), `Divider`, `CheckBox` (`label`, `value`), `TextField`
+//! (`label`, `value`), `Markdown` (`text`), `Diagram` (`source`, a Mermaid
+//! flowchart, and `details` per node), `Table` (`columns`, `rows`), `Chart`
+//! (`kind`: `bar`/`line`, `labels`, `series`), `Progress` (`value`, `label`),
+//! `Badge` (`text`, `tone`) and `Tabs` (`tabs`). Anything else is rejected
+//! with a message the agent can act on.
 //!
 //! [`parse`] validates a document into a [`Surface`]; [`render`] resolves it
-//! into a [`Node`] tree the UI draws; [`set_value`] writes an edited value back.
+//! into a [`Node`] tree the UI draws, and [`render_with_files`] does the same
+//! with the text of the project files it binds ([`files`] lists them);
+//! [`set_value`] writes an edited value back. [`json_schema`] describes the
+//! document's shape for tools and structured outputs, and
+//! [`authoring_guide`] tells an agent how to write one.
 //!
 //! The rules [`parse`] enforces, each failure worded so an agent can fix its
 //! document:
@@ -25,14 +34,19 @@
 //! - Every component has a unique, non-empty string `id` without `#` (which
 //!   [`render`] uses to number template items) and a supported `component`.
 //! - Properties are typed per component, and unknown ones are ignored. Every
-//!   property is required except Text's `variant` (default `body`) and
-//!   Button's `primary` (default `false`) and `action`.
+//!   property is required except Text's `variant` (default `body`), Button's
+//!   `primary` (default `false`) and `action`, Diagram's `details`,
+//!   Progress's `label`, and Badge's `tone` (default `neutral`).
 //! - One component has the id `root`. Every referenced id exists, nothing
 //!   references `root`, and each component is placed in one parent only, so
 //!   the components form a tree: no cycles, at most [`MAX_COMPONENTS`]
 //!   components, at most [`MAX_DEPTH`] levels from `root`.
 //! - Paths are JSON Pointers ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)):
 //!   `~0` is `~`, `~1` is `/`, and any other `~` is an error.
+//! - A file binding names a file relative to the project root, with `/`
+//!   between its parts, no `.` or `..` parts, no leading `/` and no drive, and
+//!   not inside `.git/` or `.polywright/worktrees/`. Its `"path"`, if any, is
+//!   an absolute JSON Pointer (or `""` for the whole file).
 //!
 //! [`render`] resolves bindings: an absolute path (`/a/b`) from the data
 //! root, a relative one (`b`) from the current template item (or from the
@@ -41,15 +55,27 @@
 //! action context value), and a template whose path is not an array draws no
 //! children. Template items get stable ids `component#index`, nested ones
 //! `component#outer#inner`.
+//!
+//! A file binding resolves to the file's text, or with a `"path"`, to the
+//! value at that pointer in the file parsed as JSON; the properties that take
+//! an array (Table's `rows`, Chart's `labels` and `values`) always read their
+//! file as JSON. A missing file resolves like a missing path, and so does a
+//! file that is not valid JSON where JSON is read, except that a Markdown,
+//! Diagram, Table or Chart bound to one draws as [`Node::Waiting`], which says
+//! which file it waits for and why.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
 mod document;
 mod draw;
+mod files;
+mod guide;
 mod pointer;
+mod schema;
 mod tree;
+mod viz;
 
 /// The most components a view may have.
 pub const MAX_COMPONENTS: usize = 500;
@@ -58,6 +84,9 @@ pub const MAX_DEPTH: usize = 32;
 /// The most nodes [`render`] draws once templates repeat, so a view over a
 /// large array (or templates nested over the same one) stays drawable.
 pub const MAX_RENDERED_NODES: usize = 10_000;
+/// The most series a Chart may plot, one color each; more than that stops
+/// being readable.
+pub const MAX_SERIES: usize = 8;
 
 /// A validated view.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,7 +106,8 @@ pub struct Component {
     pub kind: ComponentKind,
 }
 
-/// A value that is either written in place or bound to the data model.
+/// A value that is written in place, bound to the data model, or bound to a
+/// project file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Bound {
     /// The value itself.
@@ -85,6 +115,16 @@ pub enum Bound {
     /// A JSON Pointer into the data model, absolute (`/a/b`) or relative to
     /// the template item being rendered (`b`).
     Path(String),
+    /// A project file: its text, or the value at `pointer` in it read as
+    /// JSON.
+    File {
+        /// The file, relative to the project root, such as
+        /// `docs/architecture.md`.
+        path: String,
+        /// An absolute JSON Pointer into the file read as JSON, or `""` for
+        /// the whole file.
+        pointer: Option<String>,
+    },
 }
 
 /// How a container names its children.
@@ -121,6 +161,69 @@ pub enum TextVariant {
     Body,
     /// Small, quiet text.
     Caption,
+}
+
+/// One column of a Table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableColumn {
+    /// The member of each row object the column shows.
+    pub key: String,
+    /// The column's heading.
+    pub label: String,
+}
+
+/// What a Chart draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ChartKind {
+    /// Bars, grouped by label: amounts across categories.
+    Bar,
+    /// Lines through the labels: a trend over time.
+    Line,
+}
+
+/// One series of a Chart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChartSeries {
+    /// What the legend and tooltip call it.
+    pub name: String,
+    /// Its numbers, one per label.
+    pub values: Bound,
+}
+
+/// One tab of a Tabs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tab {
+    /// What the tab says.
+    pub label: String,
+    /// The id of the component it shows.
+    pub child: String,
+}
+
+/// What a Badge means, which decides its colors.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum BadgeTone {
+    /// Nothing to celebrate or worry about.
+    #[default]
+    Neutral,
+    /// Highlighted.
+    Accent,
+    /// Healthy or done.
+    Success,
+    /// Needs attention.
+    Warning,
+    /// Failed.
+    Danger,
+}
+
+/// More about one node of a Diagram, shown when it is selected.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NodeDetail {
+    /// A description.
+    pub text: Option<String>,
+    /// A project file that implements it, relative to the project root.
+    pub file: Option<String>,
+    /// The id of a panel that shows more.
+    pub panel: Option<String>,
 }
 
 /// The supported components.
@@ -178,6 +281,53 @@ pub enum ComponentKind {
         /// Its text.
         value: Bound,
     },
+    /// A Markdown document.
+    Markdown {
+        /// The Markdown.
+        text: Bound,
+    },
+    /// A Mermaid flowchart.
+    Diagram {
+        /// The Mermaid source.
+        source: Bound,
+        /// More about its nodes, by Mermaid node id.
+        details: BTreeMap<String, NodeDetail>,
+    },
+    /// Rows of objects under column headings.
+    Table {
+        /// The columns, in order.
+        columns: Vec<TableColumn>,
+        /// The rows: an array of objects.
+        rows: Bound,
+    },
+    /// A bar or line chart.
+    Chart {
+        /// Bars or lines.
+        kind: ChartKind,
+        /// The categories or points in time: an array.
+        labels: Bound,
+        /// The series, each with one number per label.
+        series: Vec<ChartSeries>,
+    },
+    /// How far along something is.
+    Progress {
+        /// From 0 to 1; anything outside is clamped.
+        value: Bound,
+        /// What is progressing.
+        label: Option<Bound>,
+    },
+    /// A small status label.
+    Badge {
+        /// The label.
+        text: Bound,
+        /// What it means.
+        tone: BadgeTone,
+    },
+    /// Alternative views of the same thing, one shown at a time.
+    Tabs {
+        /// The tabs, in order.
+        tabs: Vec<Tab>,
+    },
 }
 
 /// A button's action, with its context resolved.
@@ -189,8 +339,17 @@ pub struct ResolvedAction {
     pub context: Value,
 }
 
+/// One series of a drawn chart.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Series {
+    /// Its name.
+    pub name: String,
+    /// One value per label; `None` where the data has no number.
+    pub values: Vec<Option<f64>>,
+}
+
 /// A view resolved against its data, ready to draw.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Node {
     /// Text.
     Text {
@@ -242,6 +401,73 @@ pub enum Node {
         /// Where an edit is written, if it is bound.
         path: Option<String>,
     },
+    /// A Markdown document.
+    Markdown {
+        /// The component's id plus the template item, stable across renders.
+        id: String,
+        /// The Markdown.
+        text: String,
+    },
+    /// A Mermaid flowchart.
+    Diagram {
+        /// The component's id plus the template item, stable across renders.
+        id: String,
+        /// The Mermaid source.
+        source: String,
+        /// More about its nodes, by Mermaid node id.
+        details: BTreeMap<String, NodeDetail>,
+    },
+    /// A table.
+    Table {
+        /// The component's id plus the template item, stable across renders.
+        id: String,
+        /// The column headings.
+        columns: Vec<String>,
+        /// The rows, one cell per column, as text.
+        rows: Vec<Vec<String>>,
+    },
+    /// A chart.
+    Chart {
+        /// The component's id plus the template item, stable across renders.
+        id: String,
+        /// Bars or lines.
+        kind: ChartKind,
+        /// One label per point; as many as the longest series.
+        labels: Vec<String>,
+        /// The series, each with one value per label.
+        series: Vec<Series>,
+    },
+    /// How far along something is.
+    Progress {
+        /// From 0 to 1.
+        value: f64,
+        /// What is progressing.
+        label: Option<String>,
+    },
+    /// A small status label.
+    Badge {
+        /// The label.
+        text: String,
+        /// What it means.
+        tone: BadgeTone,
+    },
+    /// Tabs, each with its label and what it shows.
+    Tabs {
+        /// The component's id plus the template item, stable across renders.
+        id: String,
+        /// The tabs, in order.
+        tabs: Vec<(String, Node)>,
+    },
+    /// A Markdown, Diagram, Table or Chart whose bound file is missing, or
+    /// is not the JSON it is read as: drawn as a quiet placeholder.
+    Waiting {
+        /// The component's id plus the template item, stable across renders.
+        id: String,
+        /// The file, relative to the project root.
+        file: String,
+        /// Why the file cannot be used, or `None` when it does not exist.
+        problem: Option<String>,
+    },
 }
 
 /// Why a document is not a valid view.
@@ -251,9 +477,7 @@ pub enum A2uiError {
     #[error("invalid view: {0}")]
     Invalid(String),
     /// A component names a type this subset does not support.
-    #[error(
-        "component {id} uses unsupported type {kind}; supported: Text, Button, Row, Column, List, Card, Divider, CheckBox, TextField"
-    )]
+    #[error("component {id} uses unsupported type {kind}; supported: {supported}", supported = SUPPORTED)]
     Unsupported {
         /// The component.
         id: String,
@@ -276,11 +500,16 @@ pub enum A2uiError {
     Path(String),
 }
 
+/// Every supported component type, for messages.
+pub(crate) const SUPPORTED: &str = "Text, Button, Row, Column, List, Card, Divider, CheckBox, \
+    TextField, Markdown, Diagram, Table, Chart, Progress, Badge, Tabs";
+
 /// Validate `document` into a [`Surface`].
 ///
 /// # Errors
 ///
-/// [`A2uiError::Invalid`] for a malformed document, component or property,
+/// [`A2uiError::Invalid`] for a malformed document, component or property
+/// (a file binding outside the project included),
 /// [`A2uiError::Unsupported`] for an unknown component type,
 /// [`A2uiError::Missing`] for a reference to an id that does not exist,
 /// [`A2uiError::Limits`] for too many components, too deep a tree or a
@@ -289,7 +518,8 @@ pub fn parse(document: &Value) -> Result<Surface, A2uiError> {
     document::parse(document)
 }
 
-/// Resolve `surface` from its `root` component into a tree to draw.
+/// Resolve `surface` from its `root` component into a tree to draw, with no
+/// project files: every file binding resolves as missing.
 ///
 /// # Errors
 ///
@@ -299,21 +529,19 @@ pub fn parse(document: &Value) -> Result<Surface, A2uiError> {
 /// [`A2uiError::Missing`] (a dangling reference) or [`A2uiError::Limits`]
 /// (deeper than [`MAX_DEPTH`], which is how a cycle shows up).
 pub fn render(surface: &Surface) -> Result<Node, A2uiError> {
-    draw::render(surface)
+    render_with_files(surface, &BTreeMap::new())
 }
 
 /// Every project file `surface` binds with `{"file": ...}`, so the caller
 /// knows what to read and watch. Paths are relative to the project root.
-///
-/// Contract §16.2; filled in by the components work package.
-pub fn files(surface: &Surface) -> std::collections::BTreeSet<String> {
-    let _ = surface;
-    std::collections::BTreeSet::new()
+pub fn files(surface: &Surface) -> BTreeSet<String> {
+    files::bound(surface)
 }
 
 /// [`render`], with the text of the files `surface` binds (keyed by the paths
 /// [`files`] returns). A bound file that is missing from `files` resolves the
-/// way a missing data path does.
+/// way a missing data path does, and a Markdown, Diagram, Table or Chart
+/// bound to it draws as [`Node::Waiting`].
 ///
 /// # Errors
 ///
@@ -322,23 +550,19 @@ pub fn render_with_files(
     surface: &Surface,
     files: &BTreeMap<String, String>,
 ) -> Result<Node, A2uiError> {
-    let _ = files;
-    draw::render(surface)
+    draw::render(surface, files)
 }
 
 /// A JSON Schema (draft 2020-12) for a whole view document, for tools and
 /// structured outputs that want the shape checked before [`parse`] checks the
 /// rest (the tree rules a schema cannot express).
+///
+/// It describes every component with its required properties and each form
+/// a bound value takes, and is self-contained: no `$ref`, so it can be
+/// embedded in a larger schema. An embedder drops the top-level `$schema`,
+/// which belongs only at a document's root.
 pub fn json_schema() -> Value {
-    serde_json::json!({
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "required": ["components"],
-        "properties": {
-            "components": {"type": "array", "items": {"type": "object"}},
-            "data": {"type": ["object", "null"]}
-        }
-    })
+    schema::document()
 }
 
 /// Write `value` at the absolute JSON Pointer `path` in `data`, creating
@@ -357,36 +581,8 @@ pub fn set_value(data: &mut Value, path: &str, value: Value) -> Result<(), A2uiE
     pointer::set_value(data, path, value)
 }
 
-/// A compact description of the subset, with one example, for an agent's
+/// A compact description of the subset, with examples, for an agent's
 /// instructions.
 pub fn authoring_guide() -> &'static str {
-    AUTHORING_GUIDE
+    guide::GUIDE
 }
-
-const AUTHORING_GUIDE: &str = r##"Views are A2UI v0.9 documents limited to a small catalog:
-{"components": [...], "data": {...}}.
-- components is a flat list. Each item is {"id": "...", "component": "<Type>", ...properties}.
-  Ids are unique and contain no "#". Exactly one component has the id "root".
-  Containers name their children by id; each component sits in one parent only
-  (root in none), so a second copy needs its own id.
-- Types and properties (all required except variant, primary and action):
-  Text      text, variant ("h1" | "h2" | "body" | "caption"; default "body")
-  Button    label, primary (bool; default false), action {"event": {"name": "...", "context": {...}}}
-  Row, Column, List   children: ["id", ...] or {"path": "/array", "componentId": "template-id"}
-  Card      child: "id"
-  Divider   (no properties)
-  CheckBox  label, value (bool)
-  TextField label, value (string)
-- text, label, value and context values may be literals, or {"path": "/json/pointer"}
-  into data (RFC 6901: "~1" is "/", "~0" is "~"). Inside a template, a path without
-  a leading slash is relative to the current item, and "" is the item itself.
-- Limits: at most 500 components, nested at most 32 deep, no cycles, and at most
-  10000 nodes drawn once templates repeat.
-Example:
-{"components": [
-  {"id": "root", "component": "Column", "children": ["title", "items"]},
-  {"id": "title", "component": "Text", "text": "Open todos", "variant": "h2"},
-  {"id": "items", "component": "List", "children": {"path": "/todos", "componentId": "todo"}},
-  {"id": "todo", "component": "CheckBox", "label": {"path": "title"}, "value": {"path": "done"}}
- ],
- "data": {"todos": [{"title": "Write tests", "done": false}]}}"##;
