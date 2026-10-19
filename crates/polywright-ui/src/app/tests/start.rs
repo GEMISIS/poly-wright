@@ -449,7 +449,9 @@ fn the_new_project_page_names_the_project_and_creates_its_folder() {
     });
     assert!(rig.has_label("/Users/sam/Projects"));
     rig.type_into(Role::TextInput, "Project name", " Lumen Planner ");
-    assert!(rig.has_label("/Users/sam/Projects/lumen-planner"));
+    // The location is the platform's own join: a backslash on Windows.
+    let location = PathBuf::from("/Users/sam/Projects").join("lumen-planner");
+    assert!(rig.has_label(&location.display().to_string()));
     rig.type_into(
         Role::MultilineTextInput,
         "Project brief",
