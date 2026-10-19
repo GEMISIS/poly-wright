@@ -173,15 +173,21 @@ fn the_launcher_answers_on_its_own_thread_and_is_joined_with_the_rest() {
         exe: std::path::PathBuf::from("polywright"),
         os: "linux",
         now: std::time::SystemTime::now,
+        credentials: Arc::new(polywright_backend::fake::FakeCredentials::new(None)),
+        task_runner: Arc::new(|| polywright_core::setup::BackendStatus::Unknown),
     };
     let threads = ServiceThreads::default();
     let link = threads.spawn_launcher(parts, no_repaint());
     assert!(link.send(polywright_core::LauncherCommand::LoadRecents));
+    assert!(link.send(polywright_core::LauncherCommand::CheckTaskRunner));
     let mut got = Vec::new();
-    wait_until("the recents and the defaults", &mut || {
-        got.extend(link.drain());
-        got.len() == 2
-    });
+    wait_until(
+        "the recents, the defaults and the user's setup",
+        &mut || {
+            got.extend(link.drain());
+            got.len() == 3
+        },
+    );
     drop(link);
     assert_eq!(threads.join(PATIENT), 0);
 }

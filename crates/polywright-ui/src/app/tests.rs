@@ -5,7 +5,9 @@
 //! and region's tests are in `tests/`.
 
 mod about;
+mod agents;
 mod banners;
+mod capability;
 mod changes;
 mod checklist;
 mod conversation;
@@ -19,6 +21,7 @@ mod screens;
 mod settings;
 mod start;
 mod tasks;
+mod welcome;
 mod workspace;
 
 use eframe::egui;
@@ -33,7 +36,9 @@ use egui::{Key, Modifiers, ViewportId};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use polywright_core::conversation::{ConversationKind, CreatorMode, Message};
-use polywright_core::launcher::{LauncherEndpoint, launcher_channel};
+use polywright_core::launcher::{
+    LauncherCommand, LauncherEndpoint, LauncherEvent, UserSetup, launcher_channel,
+};
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::setup::SetupReport;
 use polywright_core::workspace::WorkspaceManifest;
@@ -47,7 +52,8 @@ use super::*;
 use crate::menu::{Menu, MenuAction};
 use crate::prefs::{DEFAULT_VOLUME, PREFS_KEY};
 use crate::screens::project::first_commands;
-use crate::tests::fixtures::{conv, ready_report};
+use crate::tests::fixtures::{conv, ready_report, ready_user};
+use crate::welcome::Welcome;
 
 pub(crate) const ROOT: &str =
     "/Users/someone/Documents/projects/ai/personal/poly-wright/samples/todo-web";
@@ -152,6 +158,9 @@ pub(crate) struct Setup {
     /// The platform egui is told it runs on, which decides how shortcuts are
     /// spelled.
     pub(crate) os: OperatingSystem,
+    /// What the launcher says the user has set up before the first frame,
+    /// or nothing, to script the welcome.
+    pub(crate) user: Option<UserSetup>,
 }
 
 impl Default for Setup {
@@ -167,6 +176,7 @@ impl Default for Setup {
             native_menu: false,
             tofu: false,
             os: OperatingSystem::Nix,
+            user: Some(ready_user()),
         }
     }
 }
@@ -186,6 +196,9 @@ impl Setup {
             link
         });
         let (launcher_link, launcher) = launcher_channel(Arc::new(|| {}));
+        if let Some(user) = self.user.clone() {
+            launcher.emit(LauncherEvent::UserSetup(user));
+        }
         let menu = Arc::new(Mutex::new(Vec::new()));
         let synced = Arc::new(Mutex::new(Vec::new()));
         let native_menu = self.native_menu.then(|| {
@@ -234,6 +247,23 @@ impl Setup {
 impl Rig {
     pub(crate) fn new() -> Self {
         Setup::default().build()
+    }
+
+    /// Every command the launcher was sent since the last call.
+    pub(crate) fn launched_all(&self) -> Vec<LauncherCommand> {
+        let mut commands = Vec::new();
+        while let Some(command) = self.launcher.try_recv() {
+            commands.push(command);
+        }
+        commands
+    }
+
+    /// The commands the launcher was sent since the last call, but the
+    /// welcome's first requests, which every window makes.
+    pub(crate) fn launched_by_screen(&self) -> Vec<LauncherCommand> {
+        let mut commands = self.launched_all();
+        commands.retain(|command| !Welcome::FIRST_COMMANDS.contains(command));
+        commands
     }
 
     /// The latest project service, while it runs.
@@ -291,6 +321,7 @@ impl Rig {
         self.emit(Event::Tasks(Vec::new()));
         self.emit(Event::Decisions(Vec::new()));
         self.emit(Event::Workspace(WorkspaceManifest::default()));
+        self.emit(Event::Agents(Vec::new()));
     }
 
     /// Check the first frame's commands and answer them, but not the summary.

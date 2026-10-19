@@ -19,8 +19,8 @@ use crate::host::Host;
 use crate::spawn::{ProcessOutput, ProcessSpec, Spawner};
 
 /// Where to get Leviath.
-pub const INSTALL_HINT: &str =
-    "Install Leviath with `cargo install leviath-cli` (see https://leviath.dev), then check again.";
+pub const INSTALL_HINT: &str = "Install Leviath with its installer from https://leviath.dev \
+    (`curl -fsSL https://leviath.dev/install.sh | sh` on macOS and Linux), then check again.";
 
 /// What to do about a daemon of another build.
 pub const BUILD_REMEDY: &str = "Your Leviath daemon is a different build from `lev`. Run `lev \

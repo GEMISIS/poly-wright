@@ -622,7 +622,7 @@ pub fn verdict(probe: &ProbeData) -> Result<bool, BackendStatus> {
                 "This Leviath (API {}) has no GraphQL API, which PolyWright needs",
                 server.api_version
             ),
-            "Update Leviath with `cargo install leviath-cli`, then check again.",
+            "Update Leviath with its installer from https://leviath.dev, then check again.",
         ));
     }
     if let Some(advice) = &probe.daemon.restart_advised {

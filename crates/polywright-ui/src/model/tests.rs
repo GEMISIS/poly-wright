@@ -363,13 +363,17 @@ fn capability() -> CapabilityRequestId {
 }
 
 #[test]
-fn agent_and_capability_news_leaves_the_model_as_it_was_for_now() {
+fn agent_and_capability_news_reaches_the_agents_at_the_point_it_arrived() {
     let mut model = Model::default();
-    let before = format!("{:?}", model.conversation);
     let route = ModelRoute {
         provider: "acme".to_string(),
         model: "mesh-1".to_string(),
     };
+    model.conversation.opened(
+        conv(),
+        vec![text(Role::User, "hi")],
+        ConversationKind::ProjectAgent,
+    );
     let events = vec![
         Event::Agents(vec![]),
         Event::SpecialistProposed {
@@ -396,31 +400,115 @@ fn agent_and_capability_news_leaves_the_model_as_it_was_for_now() {
         Event::ScoutStarted {
             request: capability(),
         },
+    ];
+    assert!(apply_all(&mut model, events).is_empty(), "silent");
+    let agents = &model.agents;
+    assert_eq!(agents.list.as_deref(), Some(&[][..]));
+    assert_eq!(agents.proposals[0].after, 1);
+    assert_eq!(agents.requests[0].after, 1);
+    assert_eq!(
+        agents.requests[0].step,
+        agents::Step::Scouting { since: 1.0 }
+    );
+
+    model.apply(
         Event::ScoutFinished {
             request: capability(),
             finding: None,
         },
+        1.0,
+    );
+    assert_eq!(model.agents.requests[0].step, agents::Step::NothingFound);
+    model.apply(
         Event::CapabilitySignIn {
             request: capability(),
-            url: "http://127.0.0.1:1455/auth".to_string(),
+            url: "https://example.com/auth".to_string(),
             code: None,
         },
-        Event::CapabilityResolved {
-            request: capability(),
-            route,
-        },
+        1.0,
+    );
+    assert_eq!(model.agents.take_urls(), ["https://example.com/auth"]);
+    model.apply(
         Event::Refused {
             subject: Subject::Capability(capability()),
             message: "No.".to_string(),
         },
+        1.0,
+    );
+    assert_eq!(model.agents.requests[0].refusal.as_deref(), Some("No."));
+    model.apply(
+        Event::CapabilityResolved {
+            request: capability(),
+            route: route.clone(),
+        },
+        1.0,
+    );
+    assert_eq!(
+        model.agents.requests[0].step,
+        agents::Step::Connected(route)
+    );
+    model.sent(&Command::AcceptSpecialist(proposal()));
+    model.apply(
         Event::Refused {
             subject: Subject::Specialist(proposal()),
             message: "No.".to_string(),
         },
-    ];
-    assert!(apply_all(&mut model, events).is_empty());
-    assert_eq!(format!("{:?}", model.conversation), before);
+        1.0,
+    );
+    assert_eq!(model.agents.proposals[0].refusal.as_deref(), Some("No."));
+
+    // A new conversation keeps only what still needs the user.
+    model.apply(
+        Event::ConversationOpened {
+            conversation: conv(),
+            messages: Vec::new(),
+            kind: ConversationKind::ProjectAgent,
+        },
+        2.0,
+    );
+    assert!(model.agents.requests.is_empty());
+    assert_eq!(model.agents.proposals[0].after, 0);
     assert!(model.notices.items().is_empty());
+}
+
+#[test]
+fn a_settings_refusal_answers_the_agents_list_when_only_it_waits() {
+    let mut model = Model::default();
+    model.sent(&Command::LoadAgents);
+    model.apply(
+        Event::Refused {
+            subject: Subject::Settings,
+            message: "Not yet.".to_string(),
+        },
+        0.0,
+    );
+    assert_eq!(model.agents.refusal.as_deref(), Some("Not yet."));
+    assert!(!model.agents.loading);
+    assert_eq!(model.setup.refusal, None);
+
+    // While a settings change waits too, the refusal is the settings'.
+    for busy in [
+        Command::SetAutonomy(AutonomyLevel::GuideMe),
+        Command::StoreApiKey {
+            key: Secret::new("k".to_string()),
+            share_with_leviath: false,
+        },
+        Command::InitProjectState,
+        Command::InitGit,
+    ] {
+        let mut model = Model::default();
+        model.sent(&Command::RemoveSpecialist("mesh".to_string()));
+        model.sent(&busy);
+        model.apply(
+            Event::Refused {
+                subject: Subject::Settings,
+                message: "No.".to_string(),
+            },
+            0.0,
+        );
+        assert_eq!(model.setup.refusal.as_deref(), Some("No."));
+        assert_eq!(model.agents.refusal, None);
+    }
 }
 
 #[test]

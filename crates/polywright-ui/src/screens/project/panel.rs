@@ -20,7 +20,9 @@ use polywright_core::{Command, Project};
 use super::{Ctx, nav};
 use crate::model::workspace::Workspace;
 use crate::theme::{Text, Tone, colors, radius, shell, space};
-use crate::views::{Out, Page, Unsent, changes, decisions, generated, notices, project_start};
+use crate::views::{
+    Out, Page, Unsent, agents, changes, decisions, generated, notices, project_start,
+};
 use crate::widgets::indicator::initials;
 use crate::widgets::{Button, Size, TextArea, menu_item, monogram, more_menu, page_header, tag};
 
@@ -75,6 +77,7 @@ pub(crate) fn page_frame(page: &Page, project: &Project, workspace: &Workspace) 
         },
         Page::Changes => built_in("Changes", CHANGES_ABOUT, f32::INFINITY),
         Page::Decisions => built_in("Decisions", decisions::INTRO, shell::READING_WIDTH),
+        Page::Agents => built_in("Agents", agents::INTRO, shell::READING_WIDTH),
         Page::Panel(id) => match workspace.get(id) {
             Some(view) => PageFrame {
                 title: Some(view.spec.title.clone()),
@@ -297,6 +300,7 @@ fn body(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         }
         Page::Changes => changes::show(ui, &ctx.model.tasks, ctx.ui_state, &mut out),
         Page::Decisions => decisions::show(ui, &ctx.model.ledger, ctx.ui_state, ctx.wall),
+        Page::Agents => agents::show(ui, &ctx.model.agents, ctx.ui_state, &mut out),
         Page::Panel(id) => generated::show(ui, &id, &ctx.model.workspace, ctx.ui_state, &mut out),
     }
 }

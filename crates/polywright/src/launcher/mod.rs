@@ -5,9 +5,15 @@
 //! menus and project windows send: it lists recent projects as cards, picks
 //! folders, creates and opens projects, starts new PolyWright windows and shows
 //! folders in the file manager. Every real effect goes through a seam passed in
-//! [`LauncherParts`]: the recents and settings files, the folder picker, and the
-//! program spawner. [`Launcher::handle`] is a plain function from a command to
-//! the events it produces, so the whole service is tested without a thread.
+//! [`LauncherParts`]: the recents and settings files, the folder picker, the
+//! program spawner, the credential store and the task runner's check.
+//! [`Launcher::handle`] is a plain function from a command to the events it
+//! produces, so the whole service is tested without a thread.
+//!
+//! It also keeps what the user sets up once, before any project: the API
+//! key, the task runner, the default autonomy level and first-run setup
+//! (see the `user` module). A slow command, the task runner's check, runs on
+//! a thread of its own so the commands behind it are not held up.
 //!
 //! Every refusal is one [`LauncherEvent::Refused`] in plain words. A folder
 //! appears in a message only as its name, as the subject of the sentence
@@ -17,11 +23,15 @@
 mod cards;
 mod names;
 mod system;
+mod user;
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
+
+use polywright_backend::CredentialProvider;
+use polywright_core::setup::BackendStatus;
 
 use polywright_core::project::{Project, ProjectError};
 use polywright_core::recents::{
@@ -38,6 +48,9 @@ pub use cards::card_for;
 pub use names::{MAX_NAME_CHARS, NameProblem, check_name};
 pub use system::{
     Invocation, NEW_PROJECT_FLAG, Spawner, SystemSpawner, reveal_invocation, window_args,
+};
+pub use user::{
+    KEY_NOT_FOUND, KEY_NOT_SAVED, MIN_KEY_CHARS, NOT_READ, NOT_SAVED, TaskRunnerCheck, key_problem,
 };
 
 /// Shows the system's folder picker. A seam: the binary passes one backed by
@@ -66,17 +79,27 @@ pub struct LauncherParts {
     pub os: &'static str,
     /// The time, for stamping a project as opened.
     pub now: fn() -> SystemTime,
+    /// Where the model's API key is stored and found: the same store a
+    /// project's service reads.
+    pub credentials: Arc<dyn CredentialProvider>,
+    /// Checks the task runner, without starting anything.
+    pub task_runner: Arc<TaskRunnerCheck>,
 }
 
 /// The launcher: turns each command into the events it produces.
 pub struct Launcher {
     parts: LauncherParts,
+    /// What the task runner's last check said.
+    task_runner: Mutex<BackendStatus>,
 }
 
 impl Launcher {
     /// A launcher working with `parts`.
     pub fn new(parts: LauncherParts) -> Self {
-        Self { parts }
+        Self {
+            parts,
+            task_runner: Mutex::new(BackendStatus::Unknown),
+        }
     }
 
     /// Do what `command` asks and return the events to send, in order.
@@ -100,6 +123,11 @@ impl Launcher {
             LauncherCommand::OpenWindow(request) => self.open_window(request),
             LauncherCommand::Reveal(path) => self.reveal(&path),
             LauncherCommand::SetProjectsFolder(path) => vec![self.set_projects_folder(path)],
+            LauncherCommand::LoadUserSetup => vec![self.user_setup()],
+            LauncherCommand::CheckTaskRunner => self.check_task_runner(),
+            LauncherCommand::StoreApiKey { key, share } => self.store_key(&key, share),
+            LauncherCommand::SetAutonomy(level) => self.set_autonomy(level),
+            LauncherCommand::SetOnboarding(version) => self.set_onboarding(version),
         }
     }
 
@@ -261,10 +289,21 @@ impl Launcher {
     }
 }
 
-/// Serve `endpoint` until the UI's link is dropped.
+/// Serve `endpoint` until the UI's link is dropped. A slow command runs on
+/// a thread of its own and answers when it is done.
 pub fn run_launcher(parts: LauncherParts, endpoint: &LauncherEndpoint) {
-    let launcher = Launcher::new(parts);
+    let launcher = Arc::new(Launcher::new(parts));
     while let Some(command) = endpoint.recv() {
+        if command.is_slow() {
+            let launcher = Arc::clone(&launcher);
+            let emitter = endpoint.emitter();
+            std::thread::spawn(move || {
+                for event in launcher.handle(command) {
+                    emitter.emit(event);
+                }
+            });
+            continue;
+        }
         for event in launcher.handle(command) {
             endpoint.emit(event);
         }

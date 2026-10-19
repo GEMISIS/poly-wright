@@ -51,11 +51,7 @@ fn start(new_project: bool) -> Rig {
 impl Rig {
     /// Every command the launcher was sent since the last call.
     fn launcher_commands(&self) -> Vec<LauncherCommand> {
-        let mut commands = Vec::new();
-        while let Some(command) = self.launcher.try_recv() {
-            commands.push(command);
-        }
-        commands
+        self.launched_by_screen()
     }
 
     fn answer_launcher(&mut self, event: LauncherEvent) {
