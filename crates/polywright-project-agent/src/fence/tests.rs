@@ -12,8 +12,6 @@ use polywright_core::{ConversationId, TaskId};
 use serde_json::json;
 
 use super::*;
-use crate::conversation::Conversation;
-use crate::generate::{Designer, Generation, Progress};
 use crate::tests::support::Rig;
 
 fn ids(ids: &[&str]) -> BTreeSet<String> {
@@ -174,26 +172,17 @@ fn a_run_may_change_the_panels_its_task_names_and_starting_panels_none() {
             existing: existing.clone(),
         }
     );
-    let none = service.designer_scope(None, &["A new panel"]);
+    let none = service.designer_scope(&["A new panel"]);
     assert!(none.panels.is_empty());
 
-    // At creation, while the generation's designer works: new panels only.
-    let id = ConversationId("c1".to_string());
-    let generation = Generation {
-        designer: Designer::Working(Progress::default()),
-        ..Generation::default()
+    // A new project's starting panels, PolyWright's own task: new panels
+    // only, even when its title names one.
+    let starting = TaskRecord {
+        instructions: DESIGN_TASK.to_string(),
+        ..designer_task(Some("c1"), "Roadmap")
     };
-    service.state().conversations.insert(
-        id.clone(),
-        Conversation {
-            generation: Some(generation),
-            ..Conversation::default()
-        },
-    );
-    let starting = service.scope_of(&designer_task(Some("c1"), "Roadmap"));
+    let starting = service.scope_of(&starting);
     assert_eq!((starting.panels.len(), starting.new), (0, STARTING_PANELS));
-    assert!(service.designing_for(&id));
-    assert!(!service.designing_for(&ConversationId("c2".to_string())));
 }
 
 fn launch(specialist: &str) -> Launch {

@@ -185,15 +185,6 @@ impl Service {
         }
     }
 
-    /// Whether the panel designer is to start, or working, on the starting
-    /// panels of the conversation `id`.
-    pub(crate) fn designing_for(&self, id: &ConversationId) -> bool {
-        let state = self.state();
-        let conversation = state.conversations.get(id);
-        let generation = conversation.and_then(|conversation| conversation.generation.as_ref());
-        generation.is_some_and(Generation::designing)
-    }
-
     /// Whether the conversation `id` is running its workspace generation.
     pub(crate) fn generating(&self, id: &ConversationId) -> bool {
         conversation(&mut self.state(), id)

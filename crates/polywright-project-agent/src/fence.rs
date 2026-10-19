@@ -19,11 +19,10 @@
 
 use std::collections::BTreeSet;
 
-use polywright_core::ConversationId;
 use polywright_core::panel;
 use polywright_core::task::TaskRecord;
 
-use crate::generate::{PANEL_STORAGE, storage_word};
+use crate::generate::{DESIGN_TASK, PANEL_STORAGE, storage_word};
 use crate::panels::{Gathered, PANEL_DESIGNER};
 use crate::service::Service;
 use crate::tasks::Launch;
@@ -148,21 +147,16 @@ impl Service {
     pub(crate) fn scope_of(&self, record: &TaskRecord) -> Scope {
         let mut texts = vec![record.title.as_str(), record.instructions.as_str()];
         texts.extend(record.constraints.iter().map(String::as_str));
-        self.designer_scope(record.conversation.as_ref(), &texts)
+        self.designer_scope(&texts)
     }
 
-    /// The scope of a panel designer task in `conversation`, asked for in
-    /// `texts`: a new project's starting panels while its generation's
-    /// designer works, otherwise [`NEW_PANELS`] new panels and the existing
-    /// panels `texts` name by id.
-    pub(crate) fn designer_scope(
-        &self,
-        conversation: Option<&ConversationId>,
-        texts: &[&str],
-    ) -> Scope {
+    /// The scope of a panel designer task asked for in `texts`, its title,
+    /// task and constraints: a new project's starting panels when its task
+    /// is PolyWright's own [`DESIGN_TASK`], even after a restart, otherwise
+    /// [`NEW_PANELS`] new panels and the existing panels `texts` name by id.
+    pub(crate) fn designer_scope(&self, texts: &[&str]) -> Scope {
         let existing = self.existing_panels();
-        let starting = conversation.is_some_and(|id| self.designing_for(id));
-        if starting {
+        if texts.contains(&DESIGN_TASK) {
             return Scope {
                 panels: BTreeSet::new(),
                 new: STARTING_PANELS,
@@ -238,7 +232,7 @@ impl Service {
         let args = &launch.args;
         let mut texts = vec![args.title.as_str(), args.task.as_str()];
         texts.extend(args.constraints.iter().map(String::as_str));
-        let scope = self.designer_scope(Some(&launch.conversation), &texts);
+        let scope = self.designer_scope(&texts);
         launch.context.extend([
             ("scope".to_string(), scope.words()),
             ("recipes".to_string(), recipe_brief()),
