@@ -40,6 +40,14 @@ pub trait Runner {
     ///
     /// `cargo xtask hooks` asks git where the hooks directory is through it.
     fn capture(&self, program: &str, args: &[&str]) -> Result<String>;
+
+    /// Run `program <args>` with inherited stdio and the variables named in
+    /// `remove` taken out of the inherited environment, and say whether it
+    /// succeeded.
+    ///
+    /// `cargo xtask sandbox` runs PolyWright through it without the API keys
+    /// and tokens of the shell it was started from.
+    fn run_scrubbed(&self, program: &str, args: &[&str], remove: &[String]) -> Result<bool>;
 }
 
 /// The [`Runner`] that spawns real processes.
@@ -88,6 +96,16 @@ impl Runner for RealRunner {
         Ok(status.code())
     }
 
+    fn run_scrubbed(&self, program: &str, args: &[&str], remove: &[String]) -> Result<bool> {
+        let mut command = Command::new(program);
+        command.args(args);
+        for name in remove {
+            command.env_remove(name);
+        }
+        let status = command.status().with_context(|| spawn_failure(program))?;
+        Ok(status.success())
+    }
+
     fn capture(&self, program: &str, args: &[&str]) -> Result<String> {
         let out = Command::new(program)
             .args(args)
@@ -123,6 +141,8 @@ pub(crate) mod mock {
         pub(crate) program: String,
         pub(crate) args: Vec<String>,
         pub(crate) env: Vec<(String, String)>,
+        /// The variables taken out of the inherited environment.
+        pub(crate) removed: Vec<String>,
     }
 
     /// Records every invocation and answers from a script.
@@ -215,6 +235,7 @@ pub(crate) mod mock {
                     .iter()
                     .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                     .collect(),
+                removed: Vec::new(),
             });
         }
 
@@ -265,6 +286,14 @@ pub(crate) mod mock {
                 std::fs::write(path, contents)?;
             }
             self.record(program, args, env)
+        }
+
+        fn run_scrubbed(&self, program: &str, args: &[&str], remove: &[String]) -> Result<bool> {
+            let ran = self.record(program, args, &[])? == Some(0);
+            if let Some(call) = self.calls.borrow_mut().last_mut() {
+                call.removed = remove.to_vec();
+            }
+            Ok(ran)
         }
 
         fn capture(&self, program: &str, args: &[&str]) -> Result<String> {
@@ -342,6 +371,21 @@ mod tests {
     }
 
     #[test]
+    fn the_real_runner_runs_without_the_named_variables() {
+        // Only the named variable goes; the rest of the environment, which
+        // cargo needs, is inherited.
+        let remove = vec!["POLYWRIGHT_XTASK_UNSET".to_owned()];
+        assert!(
+            RealRunner
+                .run_scrubbed("cargo", &["--version"], &remove)
+                .unwrap()
+        );
+        let missing = "polywright-no-such-program-xyz";
+        let err = RealRunner.run_scrubbed(missing, &[], &[]).unwrap_err();
+        assert!(err.to_string().contains(missing), "{err}");
+    }
+
+    #[test]
     fn the_real_runner_reads_the_workspace_metadata() {
         let meta = RealRunner.cargo_metadata().unwrap();
         assert!(meta["target_directory"].is_string(), "{meta}");
@@ -365,6 +409,7 @@ mod tests {
                 program: "rust-lldb".to_owned(),
                 args: vec!["--".to_owned()],
                 env: vec![("K".to_owned(), "V".to_owned())],
+                removed: Vec::new(),
             }
         );
         assert_eq!(

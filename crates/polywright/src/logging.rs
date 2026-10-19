@@ -27,6 +27,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::Context;
+use polywright_core::profile::Profile;
 use tracing_subscriber::EnvFilter;
 
 mod queue;
@@ -164,6 +165,19 @@ pub fn default_log_file() -> Option<PathBuf> {
         dirs::home_dir().as_deref(),
         dirs::data_local_dir().as_deref(),
     )
+}
+
+/// Where a window running on its own logs in `profile`: a sandbox profile's
+/// own `logs/polywright.log`, or [`log_file`] in `profile`'s folders for the
+/// real installation.
+pub fn profile_log_file(profile: &Profile, os: &str) -> Option<PathBuf> {
+    match profile.log_dir() {
+        Some(dir) => Some(dir.join(LOG_FILE_NAME)),
+        None => {
+            let dirs = profile.dirs();
+            log_file(os, dirs.home.as_deref(), dirs.data_local.as_deref())
+        }
+    }
 }
 
 /// Where the log file before `path` is kept: `polywright.1.log` beside it.
@@ -378,6 +392,28 @@ mod tests {
     fn this_system_has_a_log_file() {
         let path = default_log_file().expect("a home or data folder");
         assert_eq!(path.file_name(), Some(std::ffi::OsStr::new(LOG_FILE_NAME)));
+    }
+
+    #[test]
+    fn a_profile_logs_in_its_own_folder_and_the_real_install_where_it_always_has() {
+        use polywright_core::profile::{BaseDirs, ProfileName};
+        let real = Profile::real(BaseDirs::system());
+        assert_eq!(
+            profile_log_file(&real, std::env::consts::OS),
+            default_log_file()
+        );
+        let dirs = BaseDirs {
+            data: Some(PathBuf::from("/data")),
+            ..BaseDirs::default()
+        };
+        let name = ProfileName::parse("try").unwrap();
+        let sandbox = Profile::sandbox(name, false, dirs).unwrap();
+        assert_eq!(
+            profile_log_file(&sandbox, "macos"),
+            Some(PathBuf::from(
+                "/data/dev.polywright.app/profiles/try/logs/polywright.log"
+            ))
+        );
     }
 
     #[test]

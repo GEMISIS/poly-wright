@@ -8,16 +8,42 @@ fn args(list: &[&str]) -> Vec<OsString> {
     list.iter().map(OsString::from).collect()
 }
 
+fn real() -> Profile {
+    Profile::real(polywright_core::profile::BaseDirs::default())
+}
+
+#[test]
+fn a_sandbox_s_windows_stay_in_the_sandbox() {
+    let dirs = polywright_core::profile::BaseDirs {
+        data: Some(PathBuf::from("/data")),
+        ..Default::default()
+    };
+    let name = polywright_core::profile::ProfileName::parse("try").unwrap();
+    let sandbox = Profile::sandbox(name, true, dirs).unwrap();
+    assert_eq!(
+        window_args(&WindowRequest::NewProject, &sandbox),
+        args(&[
+            "--detached",
+            "--profile=try",
+            "--profile-env",
+            "--new-project"
+        ])
+    );
+}
+
 #[test]
 fn the_start_page_needs_no_arguments() {
-    assert_eq!(window_args(&WindowRequest::Start), args(&["--detached"]));
+    assert_eq!(
+        window_args(&WindowRequest::Start, &real()),
+        args(&["--detached"])
+    );
 }
 
 #[test]
 fn a_project_window_is_opened_with_the_open_command() {
     let request = WindowRequest::Project(PathBuf::from("/work/todo-web"));
     assert_eq!(
-        window_args(&request),
+        window_args(&request, &real()),
         args(&["--detached", "open", "/work/todo-web"])
     );
 }
@@ -25,7 +51,7 @@ fn a_project_window_is_opened_with_the_open_command() {
 #[test]
 fn a_new_project_window_uses_the_new_project_flag() {
     assert_eq!(
-        window_args(&WindowRequest::NewProject),
+        window_args(&WindowRequest::NewProject, &real()),
         args(&["--detached", "--new-project"])
     );
     assert_eq!(NEW_PROJECT_FLAG, "--new-project");

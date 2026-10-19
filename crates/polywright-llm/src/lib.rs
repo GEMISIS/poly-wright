@@ -10,7 +10,7 @@ mod meta;
 mod request;
 mod stream;
 
-pub use credentials::{EnvReader, KeyringCredentials, StoreOpener};
+pub use credentials::{EnvReader, KeyScope, KeyringCredentials, StoreOpener};
 pub use meta::MetaReasoner;
 
 /// Meta's Model API.

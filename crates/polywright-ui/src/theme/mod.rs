@@ -4,12 +4,14 @@
 //! - [`mod@palette`]: the color tokens ([`Palette`], [`Tone`], [`colors`]).
 //! - [`text`]: the type scale ([`Text`]).
 //! - [`fonts`]: the bundled fonts and their weights ([`Weight`]).
+//! - [`art`]: the colors of painted illustrations ([`Art`]).
 //! - [`metrics`]: spacing, radii, control heights, the shell's measurements
 //!   and motion ([`space`], [`radius`], [`control`], [`shell`], [`motion`]).
 //!
 //! The shell follows the system's appearance by default; [`Appearance`]
 //! lets the user pin light or dark.
 
+pub mod art;
 pub mod fonts;
 pub mod metrics;
 pub mod palette;
@@ -23,6 +25,7 @@ use eframe::egui::{
 };
 use serde::{Deserialize, Serialize};
 
+pub use art::{Art, DARK_ART, LIGHT_ART, art_of};
 pub use fonts::{Weight, family, font};
 pub use metrics::{control, motion, radius, shell, space};
 pub use palette::{DARK, LIGHT, Palette, Tone, colors, palette, palette_of};

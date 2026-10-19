@@ -8,11 +8,12 @@ use std::sync::PoisonError;
 use polywright_backend::BackendError;
 use polywright_core::Secret;
 use polywright_core::capability::{ConnectHow, ConnectOutcome};
+use polywright_core::setup::ProviderPreference;
 
-use crate::LeviathBackend;
 use crate::admin::AdminSession;
 use crate::catalog::{self, Written};
 use crate::sidecar::Live;
+use crate::{LeviathBackend, preference};
 
 impl LeviathBackend {
     /// A settings server for one act.
@@ -47,6 +48,33 @@ impl LeviathBackend {
                 Err(error)
             }
         }
+    }
+
+    /// [`polywright_backend::Backend::share_key`], before its key is masked
+    /// out of any error: the key is written and an empty preference filled
+    /// in one settings session, then the catalog is refreshed.
+    pub(crate) async fn share_provider_key(
+        &self,
+        provider: &str,
+        key: &Secret,
+    ) -> Result<ProviderPreference, BackendError> {
+        let live = self.live().await?;
+        let session = self.admin().await?;
+        let timeout = self.parts.timings.request;
+        let shared = preference::share(session.client(), provider, key, timeout).await;
+        session.close().await;
+        let standing = shared?;
+        catalog::refresh(&live.client, provider, timeout).await?;
+        Ok(standing)
+    }
+
+    /// [`polywright_backend::Backend::prefer_provider`].
+    pub(crate) async fn prefer(&self, provider: &str) -> Result<ProviderPreference, BackendError> {
+        let session = self.admin().await?;
+        let preferred =
+            preference::prefer(session.client(), provider, self.parts.timings.request).await;
+        session.close().await;
+        preferred
     }
 
     /// Keep `session` up while the user signs in to `provider` in their

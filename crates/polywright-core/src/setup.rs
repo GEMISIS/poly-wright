@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::capability::ProviderInfo;
 use crate::decision::AutonomyLevel;
 use crate::settings::CredentialSource;
 
@@ -55,6 +56,66 @@ pub enum BackendStatus {
     },
 }
 
+/// Where a provider stands in Leviath's provider preference, which decides
+/// what a specialist's bare model name (one with no provider) runs on. The
+/// preference is `provider_order`, or `default_provider` alone when that
+/// order is empty, and a provider outside it never serves a bare name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "state")]
+pub enum ProviderPreference {
+    /// Not checked yet, or Leviath could not be asked.
+    #[default]
+    Unknown,
+    /// Leviath has no key for the provider, or has it turned off: there is
+    /// nothing for specialists to use yet.
+    NotSetUp,
+    /// It is in the preference, so specialists can run on it.
+    Preferred {
+        /// Whether PolyWright just made it Leviath's default provider,
+        /// because it was the only provider set up and nothing else was
+        /// preferred.
+        #[serde(default)]
+        made_default: bool,
+    },
+    /// It is set up, but the preference leaves it out, so a bare model name
+    /// never lands on it.
+    LeftOut {
+        /// The providers that are preferred, best first.
+        preference: Vec<String>,
+    },
+}
+
+impl ProviderPreference {
+    /// Where `provider` stands, from every provider Leviath knows and its
+    /// preference, best first (`provider_order`, or the default provider
+    /// alone when that is empty).
+    pub fn of(provider: &str, providers: &[ProviderInfo], preference: &[String]) -> Self {
+        let set_up = providers
+            .iter()
+            .any(|known| known.id == provider && known.configured);
+        if !set_up {
+            Self::NotSetUp
+        } else if preference.iter().any(|name| name == provider) {
+            Self::Preferred {
+                made_default: false,
+            }
+        } else {
+            Self::LeftOut {
+                preference: preference.to_vec(),
+            }
+        }
+    }
+
+    /// The providers preferred instead, when the provider is set up but the
+    /// preference leaves it out: what the user is offered to change.
+    pub fn left_out(&self) -> Option<&[String]> {
+        match self {
+            Self::LeftOut { preference } => Some(preference),
+            Self::Unknown | Self::NotSetUp | Self::Preferred { .. } => None,
+        }
+    }
+}
+
 /// Everything the Setup panel shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetupReport {
@@ -81,6 +142,10 @@ pub struct SetupReport {
     /// than the user's default.
     #[serde(default)]
     pub autonomy_from_project: bool,
+    /// Where the user's Meta key stands in Leviath's provider preference,
+    /// which decides whether specialists can run on it.
+    #[serde(default)]
+    pub meta_preference: ProviderPreference,
 }
 
 #[cfg(test)]
@@ -103,6 +168,9 @@ mod tests {
             git_note: Some("inside the repository at /code/app".to_string()),
             autonomy: AutonomyLevel::GuideMe,
             autonomy_from_project: true,
+            meta_preference: ProviderPreference::LeftOut {
+                preference: vec!["anthropic".to_string()],
+            },
         }
     }
 
@@ -130,7 +198,12 @@ mod tests {
     fn a_report_from_before_the_new_fields_takes_their_defaults() {
         let mut json = serde_json::to_value(report()).unwrap();
         let fields = json.as_object_mut().unwrap();
-        for field in ["git_note", "autonomy", "autonomy_from_project"] {
+        for field in [
+            "git_note",
+            "autonomy",
+            "autonomy_from_project",
+            "meta_preference",
+        ] {
             fields.remove(field);
         }
         assert_eq!(
@@ -139,7 +212,82 @@ mod tests {
                 git_note: None,
                 autonomy: AutonomyLevel::Balanced,
                 autonomy_from_project: false,
+                meta_preference: ProviderPreference::Unknown,
                 ..report()
+            }
+        );
+    }
+
+    fn provider(id: &str, configured: bool) -> ProviderInfo {
+        ProviderInfo {
+            id: id.to_string(),
+            name: id.to_string(),
+            auth: crate::capability::ProviderAuth::ApiKey,
+            configured,
+        }
+    }
+
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn a_provider_is_preferred_when_the_preference_names_it() {
+        let providers = [provider("anthropic", true), provider("meta", true)];
+        assert_eq!(
+            ProviderPreference::of("meta", &providers, &names(&["anthropic", "meta"])),
+            ProviderPreference::Preferred {
+                made_default: false
+            }
+        );
+    }
+
+    #[test]
+    fn a_provider_the_preference_leaves_out_says_what_is_preferred() {
+        let providers = [provider("anthropic", true), provider("meta", true)];
+        let found = ProviderPreference::of("meta", &providers, &names(&["anthropic"]));
+        assert_eq!(
+            found,
+            ProviderPreference::LeftOut {
+                preference: names(&["anthropic"])
+            }
+        );
+        assert_eq!(found.left_out(), Some(names(&["anthropic"]).as_slice()));
+    }
+
+    #[test]
+    fn a_provider_not_set_up_or_turned_off_has_nothing_to_use() {
+        let off = [provider("meta", false)];
+        assert_eq!(
+            ProviderPreference::of("meta", &off, &names(&["meta"])),
+            ProviderPreference::NotSetUp
+        );
+        assert_eq!(
+            ProviderPreference::of("meta", &[provider("anthropic", true)], &[]),
+            ProviderPreference::NotSetUp
+        );
+        for nothing in [
+            ProviderPreference::NotSetUp,
+            ProviderPreference::Unknown,
+            ProviderPreference::Preferred { made_default: true },
+        ] {
+            assert_eq!(nothing.left_out(), None);
+        }
+    }
+
+    #[test]
+    fn a_preference_reads_as_its_state() {
+        let made = ProviderPreference::Preferred { made_default: true };
+        let json = serde_json::to_value(&made).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({ "state": "preferred", "made_default": true })
+        );
+        let old = serde_json::json!({ "state": "preferred" });
+        assert_eq!(
+            serde_json::from_value::<ProviderPreference>(old).unwrap(),
+            ProviderPreference::Preferred {
+                made_default: false
             }
         );
     }

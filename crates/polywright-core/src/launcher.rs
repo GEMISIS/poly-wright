@@ -8,12 +8,19 @@
 //! [`LauncherEvent`]s once per frame, and the service holds the matching
 //! [`LauncherEndpoint`] and wakes the UI through a [`Repaint`] after every
 //! event. The service itself lives in the `polywright` crate.
+//!
+//! The launcher also keeps what PolyWright needs from the user before any
+//! project opens: the model's API key, the task runner specialists run on,
+//! the user's default autonomy level, and whether first-run setup is done.
+//! Each of those commands answers with the whole [`UserSetup`].
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::SystemTime;
 
-use crate::{Project, Repaint};
+use crate::decision::AutonomyLevel;
+use crate::setup::{BackendStatus, CredentialStatus, ProviderPreference};
+use crate::{Project, Repaint, Secret};
 
 /// A request from the start page, a menu or a project window to the launcher.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +57,51 @@ pub enum LauncherCommand {
     /// Change where new projects are created by default; answers with
     /// [`LauncherEvent::Defaults`].
     SetProjectsFolder(PathBuf),
+    /// Read what the user has set up; answers at once with
+    /// [`LauncherEvent::UserSetup`], the task runner as it stood at its last
+    /// check.
+    LoadUserSetup,
+    /// Check the task runner again, off the launcher's command loop since it
+    /// runs programs; answers with [`LauncherEvent::UserSetup`].
+    CheckTaskRunner,
+    /// Store the model's API key, then look for it again; answers with
+    /// [`LauncherEvent::UserSetup`], or a refusal about
+    /// [`LauncherSubject::ApiKey`].
+    StoreApiKey {
+        /// The key, which is never logged.
+        key: Secret,
+        /// Whether specialists use it too.
+        share: bool,
+    },
+    /// Change the user's default autonomy level; answers with
+    /// [`LauncherEvent::UserSetup`].
+    SetAutonomy(AutonomyLevel),
+    /// Record that the user finished this version of first-run setup;
+    /// answers with [`LauncherEvent::UserSetup`].
+    SetOnboarding(u32),
+    /// The user confirmed letting specialists use their Meta key: add Meta
+    /// to the end of Leviath's provider preference, a one-way door that
+    /// changes their Leviath setup. Answers with [`LauncherEvent::UserSetup`],
+    /// and a refusal about [`LauncherSubject::MetaPreference`] when Leviath
+    /// did not take it.
+    LetSpecialistsUseMeta,
+}
+
+impl LauncherCommand {
+    /// Whether the command can take long enough that it must not hold up
+    /// the commands queued behind it.
+    ///
+    /// The task runner's check runs programs, and so do storing a key
+    /// shared with specialists and letting them use it, which both reach
+    /// Leviath.
+    pub fn is_slow(&self) -> bool {
+        matches!(
+            self,
+            Self::CheckTaskRunner
+                | Self::StoreApiKey { share: true, .. }
+                | Self::LetSpecialistsUseMeta
+        )
+    }
 }
 
 /// Why the folder picker was asked for, which sets its title and where it
@@ -99,6 +151,8 @@ pub enum LauncherEvent {
         /// Whether its folder was just created.
         new: bool,
     },
+    /// What the user has set up, beyond any one project.
+    UserSetup(UserSetup),
     /// The launcher could not do what was asked.
     Refused {
         /// What it was asked to do.
@@ -128,6 +182,32 @@ pub enum LauncherSubject {
     Reveal,
     /// The launcher's settings, such as the projects folder.
     Settings,
+    /// Storing the model's API key.
+    ApiKey,
+    /// Saving what the user set up: their autonomy level, or that first-run
+    /// setup is done.
+    UserSetup,
+    /// Letting specialists use the user's Meta key.
+    MetaPreference,
+}
+
+/// What the user has set up, beyond any one project: what the start-up
+/// check and first-run setup look at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserSetup {
+    /// The model's API key: where PolyWright looks, and where it was found.
+    pub credentials: CredentialStatus,
+    /// The task runner specialists run on; [`BackendStatus::Unknown`] until
+    /// it is first checked.
+    pub task_runner: BackendStatus,
+    /// The user's default autonomy level.
+    pub autonomy: AutonomyLevel,
+    /// The version of first-run setup the user finished, if any.
+    pub onboarding: Option<u32>,
+    /// Where the user's Meta key stands in Leviath's provider preference,
+    /// which decides whether specialists can run on it;
+    /// [`ProviderPreference::Unknown`] until Leviath is asked.
+    pub meta_preference: ProviderPreference,
 }
 
 /// A recent project as the start page shows it.
@@ -203,6 +283,32 @@ impl LauncherEndpoint {
         self.commands.try_recv().ok()
     }
 
+    /// Send `event` to the UI and wake it. Returns `false` if the UI has gone.
+    pub fn emit(&self, event: LauncherEvent) -> bool {
+        let sent = self.events.send(event).is_ok();
+        (self.repaint)();
+        sent
+    }
+}
+
+impl LauncherEndpoint {
+    /// Something that sends events to the UI as this endpoint does, for work
+    /// that finishes on another thread.
+    pub fn emitter(&self) -> LauncherEmitter {
+        LauncherEmitter {
+            events: self.events.clone(),
+            repaint: Repaint::clone(&self.repaint),
+        }
+    }
+}
+
+/// Sends events to the UI from a thread other than the launcher's.
+pub struct LauncherEmitter {
+    events: Sender<LauncherEvent>,
+    repaint: Repaint,
+}
+
+impl LauncherEmitter {
     /// Send `event` to the UI and wake it. Returns `false` if the UI has gone.
     pub fn emit(&self, event: LauncherEvent) -> bool {
         let sent = self.events.send(event).is_ok();

@@ -10,9 +10,9 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use polywright_backend::tools::{
-    ASK_USER, AskUserArgs, DISPATCH_SPECIALIST, DispatchArgs, LIST_DIR, PROPOSE_PROJECT,
-    PROPOSE_VIEW, ProposeViewArgs, READ_FILE, RECORD_ASSUMPTION, RecordAssumptionArgs,
-    SEARCH_FILES,
+    ASK_USER, AskUserArgs, CHECK_CAPABILITY, CREATE_SPECIALIST, DISPATCH_SPECIALIST, DispatchArgs,
+    LIST_DIR, PROPOSE_PROJECT, PROPOSE_VIEW, ProposeViewArgs, READ_FILE, RECORD_ASSUMPTION,
+    RecordAssumptionArgs, SEARCH_FILES,
 };
 use polywright_backend::{AgentDefinition, TurnItem};
 use polywright_core::conversation::{
@@ -107,6 +107,11 @@ impl Service {
                 .map(Some),
             DISPATCH_SPECIALIST => tools::parse(name, args, schema)
                 .and_then(|args: DispatchArgs| self.dispatch(id, &call.id, args)),
+            CREATE_SPECIALIST => tools::parse(name, args, schema)
+                .and_then(|args| self.create_specialist(id, &call.id, args)),
+            CHECK_CAPABILITY => tools::parse(name, args, schema)
+                .and_then(|args| self.check_capability(id, args))
+                .map(Some),
             PROPOSE_VIEW => tools::parse(name, args, schema)
                 .and_then(|args| self.propose_view(id, args))
                 .map(Some),
@@ -192,7 +197,7 @@ impl Service {
     }
 
     /// Show an assumption the agent made, and record it.
-    fn note_assumption(&self, id: &ConversationId, record: DecisionRecord) {
+    pub(crate) fn note_assumption(&self, id: &ConversationId, record: DecisionRecord) {
         let mut state = self.state();
         self.post(
             id,
@@ -271,7 +276,7 @@ impl Service {
 }
 
 /// A two-way decision the agent made, accepted under the user's preferences.
-fn agent_decision(
+pub(crate) fn agent_decision(
     id: &ConversationId,
     summary: String,
     choice: String,

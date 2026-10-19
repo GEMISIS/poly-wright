@@ -108,8 +108,8 @@ fn a_shared_key_is_stored_once_and_reported() {
     );
     assert_eq!(
         outcome.out,
-        "Stored the API key for PolyWright and in Leviath's keychain item. Leviath reads that \
-         item only when its config sets credential_store = \"keychain\".\n\
+        "Stored the API key for PolyWright, and gave it to Leviath through its own settings so \
+         specialists can use it.\n\
          PolyWright finds a key in Leviath's keychain item.\n\
          Leviath reads keychain items only with credential_store = \"keychain\".\n"
     );
@@ -241,8 +241,8 @@ fn the_report_skips_an_empty_detail() {
     status.detail.clear();
     assert_eq!(
         stored_text(true, &status).unwrap(),
-        "Stored the API key for PolyWright and in Leviath's keychain item. Leviath reads that \
-         item only when its config sets credential_store = \"keychain\".\n\
+        "Stored the API key for PolyWright, and gave it to Leviath through its own settings so \
+         specialists can use it.\n\
          PolyWright finds a key in the environment variable META_AI_API_KEY.\n"
     );
 }

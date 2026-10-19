@@ -22,7 +22,7 @@ pub(crate) mod toolbar;
 
 use std::time::SystemTime;
 
-use eframe::egui::Ui;
+use eframe::egui::{self, Ui};
 use polywright_audio::Cue;
 use polywright_core::conversation::CreatorMode;
 use polywright_core::{Command, Project, WorkerLink};
@@ -96,8 +96,8 @@ impl Ctx<'_> {
 
 /// What the first frame asks for after the summary: setup, the project's
 /// configuration, the conversation (the Project Creator's interview for a
-/// new project), tasks, the ledger and the generated workspace.
-pub(crate) fn first_commands(creator: Option<CreatorMode>) -> [Command; 6] {
+/// new project), tasks, the ledger, the generated workspace and the agents.
+pub(crate) fn first_commands(creator: Option<CreatorMode>) -> [Command; 7] {
     let conversation = match creator {
         Some(mode) => Command::StartCreator(mode),
         None => Command::OpenConversation,
@@ -109,6 +109,7 @@ pub(crate) fn first_commands(creator: Option<CreatorMode>) -> [Command; 6] {
         Command::LoadTasks,
         Command::LoadDecisions,
         Command::LoadWorkspace,
+        Command::LoadAgents,
     ]
 }
 
@@ -118,7 +119,7 @@ impl ProjectScreen {
     pub(crate) fn new(project: Project, worker: WorkerLink, new: bool, prefs: &mut Prefs) -> Self {
         let key = project.root.display().to_string();
         let remembered = prefs.project(&key).clone();
-        let ui_state = UiState {
+        let mut ui_state = UiState {
             page: remembered
                 .last_page
                 .as_deref()
@@ -127,6 +128,7 @@ impl ProjectScreen {
             drawer_open: remembered.drawer_open,
             ..UiState::default()
         };
+        ui_state.chat.show_reasoning = prefs.detail().reasoning_open();
         let mode = if new {
             ProjectMode::Creating(CreatorFlow::new_project())
         } else {
@@ -213,6 +215,10 @@ impl ProjectScreen {
                 None
             }
         };
+        for url in ctx.model.agents.take_urls() {
+            // A sign-in the worker started finishes in the browser.
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+        }
         if let Some(section) = ctx.ui_state.open_settings.take() {
             *shell.settings = Some(section);
         }

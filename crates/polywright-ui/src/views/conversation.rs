@@ -20,7 +20,7 @@ use polywright_core::{Command, ConversationId, QuestionId, TaskId, TaskStatus};
 
 use super::messages::{self, AssumptionChip, QuestionCard, UserMeta};
 use super::task_card::{self, TaskCard};
-use super::{Out, UiState, Unsent, banners};
+use super::{Out, UiState, Unsent, agents, banners};
 use crate::icons::{self, Icon};
 use crate::model::Model;
 use crate::model::conversation::{Conversation, Turn};
@@ -103,6 +103,7 @@ fn is_empty(model: &Model, ui_state: &UiState) -> bool {
         && conversation.turn.is_none()
         && conversation.outgoing.is_empty()
         && ui_state.unsent.is_empty()
+        && !agents::any_cards(&model.agents)
 }
 
 /// The messages, the turn in progress, and what is on its way.
@@ -130,7 +131,19 @@ fn list(ui: &mut Ui, model: &Model, ui_state: &mut UiState, out: &mut Out<'_>, w
     let name = messages::agent_name(conversation.kind);
     let mut after_agent = false;
     let mut first = true;
-    for message in messages.iter().skip(start) {
+    for (index, message) in messages.iter().enumerate().skip(start) {
+        // The agents' cards that arrived before this message, and before
+        // the history shown for the first one.
+        let at = if index == start {
+            0..=start
+        } else {
+            index..=index
+        };
+        let mut flow = agents::Flow {
+            first: &mut first,
+            after_agent: &mut after_agent,
+        };
+        agents::cards(ui, model, ui_state, out, at, &mut flow);
         if folded_answer(message, conversation) {
             continue;
         }
@@ -149,6 +162,18 @@ fn list(ui: &mut Ui, model: &Model, ui_state: &mut UiState, out: &mut Out<'_>, w
         one(ui, &shown, model, ui_state, out);
         after_agent = agent_text;
     }
+    let mut flow = agents::Flow {
+        first: &mut first,
+        after_agent: &mut after_agent,
+    };
+    agents::cards(
+        ui,
+        model,
+        ui_state,
+        out,
+        messages.len()..=usize::MAX,
+        &mut flow,
+    );
     if let Some(turn) = &conversation.turn {
         ui.add_space(gap(after_agent, true));
         let stream = Stream {

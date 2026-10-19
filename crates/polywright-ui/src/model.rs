@@ -7,6 +7,7 @@
 //! [`Cue::Error`] when one fails. The shell plays them only while the window
 //! is in the background and the user turned the chime on.
 
+pub(crate) mod agents;
 pub(crate) mod conversation;
 pub(crate) mod creation;
 pub(crate) mod ledger;
@@ -21,6 +22,7 @@ use polywright_core::{Command, Event, ProjectSummary, Subject};
 
 use crate::activity::Activities;
 use crate::pace::Pace;
+use agents::{Agents, Proposal, ProposalState, Step};
 use conversation::Conversation;
 use creation::Creation;
 use ledger::Ledger;
@@ -65,6 +67,8 @@ pub(crate) struct Model {
     pub(crate) project_config: Option<ProjectManifest>,
     /// Setting the project up after the Project Creator's proposal.
     pub(crate) creation: Creation,
+    /// The project's agents, proposed specialists and capability requests.
+    pub(crate) agents: Agents,
     /// Whether a command could not be sent because the worker has stopped.
     pub(crate) worker_stopped: bool,
     /// Commands an event calls for, such as a fresh summary once
@@ -92,6 +96,7 @@ impl Default for Model {
             pace: Pace::default(),
             project_config: None,
             creation: Creation::default(),
+            agents: Agents::default(),
             worker_stopped: false,
             follow_ups: Vec::new(),
             cues: Vec::new(),
@@ -130,7 +135,10 @@ impl Model {
                 conversation,
                 messages,
                 kind,
-            } => self.conversation.opened(conversation, messages, kind),
+            } => {
+                self.conversation.opened(conversation, messages, kind);
+                self.agents.reanchor(self.conversation.messages.len());
+            }
             Event::CreationProgress(progress) => self.creation.progressed(progress),
             Event::CreationFinished { .. } => self.creation.finished = true,
             Event::MessageAdded {
@@ -181,15 +189,41 @@ impl Model {
                 self.notices.push(level, text);
                 self.tasks.notice();
             }
-            // The Agents page and the drawer's capability cards read these
-            // once they are built.
-            Event::Agents(_)
-            | Event::SpecialistProposed { .. }
-            | Event::CapabilityNeeded { .. }
-            | Event::ScoutStarted { .. }
-            | Event::ScoutFinished { .. }
-            | Event::CapabilitySignIn { .. }
-            | Event::CapabilityResolved { .. } => {}
+            Event::Agents(list) => self.agents.listed(list),
+            Event::SpecialistProposed {
+                proposal,
+                specialist,
+                issues,
+            } => self.agents.proposed(Proposal {
+                id: proposal,
+                specialist,
+                issues,
+                after: self.conversation.messages.len(),
+                state: ProposalState::Open,
+                refusal: None,
+            }),
+            Event::CapabilityNeeded {
+                request,
+                for_what,
+                needs,
+                status,
+            } => {
+                let after = self.conversation.messages.len();
+                self.agents.needed(request, for_what, needs, status, after);
+            }
+            Event::ScoutStarted { request } => {
+                self.agents.stepped(&request, Step::Scouting { since: now });
+            }
+            Event::ScoutFinished { request, finding } => {
+                let step = finding.map_or(Step::NothingFound, Step::Found);
+                self.agents.stepped(&request, step);
+            }
+            Event::CapabilitySignIn { request, url, code } => {
+                self.agents.sign_in(&request, url, code);
+            }
+            Event::CapabilityResolved { request, route } => {
+                self.agents.stepped(&request, Step::Connected(route));
+            }
         }
     }
 
@@ -203,13 +237,24 @@ impl Model {
             Subject::Decision(decision) => self.conversation.change_refused(decision, message),
             Subject::View(view) => self.workspace.refused(view, message),
             Subject::Activity(id) => self.activities.cancel_refused(id, message),
+            Subject::Settings if self.agents_refused() => self.agents.refused(message),
             Subject::Settings => self.setup.refused(message),
             Subject::Conversation(conversation) => {
                 self.conversation.refused(&conversation, message);
             }
-            // Nothing is shown as pending for these until their views exist.
-            Subject::Capability(_) | Subject::Specialist(_) => {}
+            Subject::Capability(request) => self.agents.request_refused(&request, message),
+            Subject::Specialist(proposal) => self.agents.proposal_refused(&proposal, message),
         }
+    }
+
+    /// Whether a refusal about settings answers listing or removing
+    /// agents, which the worker refuses under [`Subject::Settings`]: it does
+    /// when they wait on the worker and no settings change does.
+    fn agents_refused(&self) -> bool {
+        let setup = &self.setup;
+        let setup_busy =
+            setup.saving || setup.saving_key || setup.initializing_state || setup.initializing_git;
+        self.agents.waiting() && !setup_busy
     }
 
     /// The commands events have called for since the last call.
@@ -235,6 +280,8 @@ impl Model {
     pub(crate) fn sent(&mut self, command: &Command) {
         self.retrying(command);
         self.pending(command);
+        self.agents.retrying(command);
+        self.agents.pending(command);
     }
 
     /// Drop the refusal about what `command` is about: the user is trying
@@ -248,7 +295,8 @@ impl Model {
             | Command::StoreApiKey { .. }
             | Command::InitProjectState
             | Command::SaveProjectConfig(_)
-            | Command::InitGit => self.setup.clear_refusal(),
+            | Command::InitGit
+            | Command::LetSpecialistsUseMeta => self.setup.clear_refusal(),
             Command::SendMessage { .. }
             | Command::StopTurn(_)
             | Command::NewConversation
@@ -302,6 +350,7 @@ impl Model {
             Command::LoadSetup => self.setup.loading = true,
             Command::InitProjectState => self.setup.initializing_state = true,
             Command::InitGit => self.setup.initializing_git = true,
+            Command::LetSpecialistsUseMeta => self.setup.preferring_meta = true,
             Command::SetCredentialSource(_)
             | Command::SetAutonomy(_)
             | Command::SetProjectAutonomy(_)
@@ -343,8 +392,7 @@ impl Model {
             }
             Command::LoadDecisions => self.ledger.loading = true,
             Command::LoadWorkspace => self.workspace.loading = true,
-            // The agent creator's and capability routing's pending states
-            // come with their views.
+            // The agents' own pending states are in `Agents::pending`.
             Command::LoadProjectConfig
             | Command::LoadAgents
             | Command::AcceptSpecialist(_)
@@ -381,6 +429,7 @@ impl Model {
         self.tasks.worker_stopped();
         self.ledger.loading = false;
         self.workspace.worker_stopped();
+        self.agents.worker_stopped();
     }
 }
 

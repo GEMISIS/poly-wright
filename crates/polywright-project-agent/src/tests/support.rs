@@ -25,7 +25,7 @@ use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::{
     CredentialSource, MemorySettingsStore, SettingsError, SettingsStore, UserSettings,
 };
-use polywright_core::setup::{BackendStatus, CredentialStatus, SetupReport};
+use polywright_core::setup::{BackendStatus, CredentialStatus, ProviderPreference, SetupReport};
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::store::{MemoryStateStore, StateStore, StoreError, TranscriptRecord};
 use polywright_core::task::{ChangedFile, FileChange, TaskRecord};
@@ -339,11 +339,11 @@ impl CredentialProvider for TestCredentials {
     fn key(&self, source: CredentialSource) -> Result<Secret, CredentialError> {
         self.inner.key(source)
     }
-    fn store(&self, key: &Secret, share_with_leviath: bool) -> Result<(), CredentialError> {
+    fn store(&self, key: &Secret) -> Result<(), CredentialError> {
         if self.fail.has("store") {
             return Err(CredentialError::StoreUnavailable("locked".to_string()));
         }
-        self.inner.store(key, share_with_leviath)
+        self.inner.store(key)
     }
 }
 
@@ -501,6 +501,19 @@ impl Backend for TestBackend {
         key: Option<Secret>,
     ) -> BoxFuture<'_, Result<ConnectOutcome, BackendError>> {
         self.inner.connect(how, key)
+    }
+    fn share_key(
+        &self,
+        provider: String,
+        key: Secret,
+    ) -> BoxFuture<'_, Result<ProviderPreference, BackendError>> {
+        self.inner.share_key(provider, key)
+    }
+    fn prefer_provider(
+        &self,
+        provider: String,
+    ) -> BoxFuture<'_, Result<ProviderPreference, BackendError>> {
+        self.inner.prefer_provider(provider)
     }
     fn install_web_tools(
         &self,
@@ -736,6 +749,8 @@ pub(crate) fn catalog() -> AgentCatalog {
                 ASK_USER,
                 RECORD_ASSUMPTION,
                 DISPATCH_SPECIALIST,
+                CREATE_SPECIALIST,
+                CHECK_CAPABILITY,
                 PROPOSE_VIEW,
                 MYSTERY_TOOL,
             ]
@@ -766,6 +781,8 @@ pub(crate) fn catalog() -> AgentCatalog {
             specialist("investigator", true),
             specialist("scaffolder", false),
         ],
+        agent_creator: specialist("agent-creator", true),
+        provider_scout: specialist("provider-scout", true),
     }
 }
 
@@ -922,7 +939,7 @@ impl Rig {
 pub(crate) struct Unit {
     pub(crate) rig: Rig,
     pub(crate) service: Arc<Service>,
-    link: WorkerLink,
+    pub(crate) link: WorkerLink,
     _runtime: tokio::runtime::Runtime,
     _trace: tracing::subscriber::DefaultGuard,
 }

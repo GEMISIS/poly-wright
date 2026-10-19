@@ -21,6 +21,7 @@ Release binaries ship through the alpha, beta and stable channels described in [
   - Opening a window from the terminal (`polywright`, `open`, `new`) returns at once, like `code .`, and the window logs to a file. `--foreground` (or `--wait`) keeps it attached instead.
   - The debug window, its shortcuts and `--debug-ui` are in development builds only.
   - A new look: the Watermelon palette in light and dark, the Building blocks mark, and Inter and JetBrains Mono, which are bundled.
+- **Sandbox profiles for testing a clean install.** `polywright --profile <name>` (or `POLYWRIGHT_PROFILE`) runs PolyWright as a first install would, beside your real one: its settings, recents, onboarding state, window state, logs, default projects folder and Leviath home all live under `<data dir>/dev.polywright.app/profiles/<name>/`, its key is its own keychain item, and it never reads Leviath's keychain item or, without `--profile-env`, keys in the environment. Its windows say "Sandbox · <name>". `cargo xtask sandbox [--name NAME] [--reset]` builds and runs one from a scrubbed environment, and `--reset` stops its Leviath daemon, deletes its key and removes its folders.
 - **Quieter.** Clicks and other everyday actions make no sound. An optional chime, off by default, plays when long work finishes while the window is in the background.
 
 - **The Project Agent.**
@@ -42,6 +43,8 @@ Release binaries ship through the alpha, beta and stable channels described in [
 - **The Project Creator.** `polywright new <dir>` interviews you about the product, pushes back on technology that is hard for agents to work with, then sets up the project and scaffolds it.
 - **One API key.**
   - PolyWright shares Leviath's Meta key through the OS credential store by default, or keeps its own.
+  - A key you store is PolyWright's own; sharing it gives it to Leviath through Leviath's own settings (`updateConfig`), which works in both of Leviath's credential stores, instead of writing Leviath's keychain item.
+  - Sharing the key into a Leviath with no other provider set up, no provider order and no usable default makes Meta its default provider, so specialists run on it ("Specialists will use Meta, your only provider"). A provider preference you already have is never changed: while it leaves Meta out, the setup checklist and first-run setup say "Specialists can't use your Meta key yet" and offer **Let specialists use Meta**, which, once you confirm, adds Meta at the end of your provider order so your own order still comes first.
   - Keys are read off the UI thread and never logged or written to project files.
   - `-contributor` models need explicit consent to data sharing.
 - **Project state.** It lives in `.polywright/`, created only after you agree: the manifest, views and decision ledger are meant to be committed; transcripts, task records and worktrees are git-ignored.

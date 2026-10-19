@@ -4,15 +4,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use polywright_backend::BackendError;
 use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::tools::RECORD_ASSUMPTION;
+use polywright_core::capability::{ProviderAuth, ProviderInfo};
 use polywright_core::conversation::ConversationKind;
 use polywright_core::decision::{
     AutonomyLevel, DecidedBy, DecisionCategory, DecisionStatus, Door, Impact,
 };
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::{CredentialSource, DEFAULT_MODEL, SettingsStore, UserSettings};
-use polywright_core::setup::{BackendStatus, KeyOrigin};
+use polywright_core::setup::{BackendStatus, KeyOrigin, ProviderPreference};
 use polywright_core::store::{StateStore, TranscriptRecord};
 use polywright_core::worker::{NoticeLevel, SCAN_CANCELLED};
 use polywright_core::{ActivityId, ActivityKind, ActivityOutcome, Command, Event, Secret, Subject};
@@ -20,7 +22,7 @@ use serde_json::json;
 
 use super::support::*;
 use crate::service::Target;
-use crate::setup::{CONTRIBUTOR_REFUSED, NO_PROJECT_STATE};
+use crate::setup::{CONTRIBUTOR_REFUSED, META_MADE_DEFAULT, NO_PROJECT_STATE, NOT_PREFERRED};
 
 fn probes(h: &Harness) -> usize {
     h.rig
@@ -75,10 +77,146 @@ fn the_setup_report_comes_at_once_then_again_once_the_backend_is_checked() {
         second,
         polywright_core::setup::SetupReport {
             backend: second.backend.clone(),
+            meta_preference: ProviderPreference::NotSetUp,
             ..first
         }
     );
     assert_eq!(probes(&h), 1);
+    h.stop();
+}
+
+fn provider(id: &str) -> ProviderInfo {
+    ProviderInfo {
+        id: id.to_string(),
+        name: id.to_string(),
+        auth: ProviderAuth::ApiKey,
+        configured: true,
+    }
+}
+
+fn left_out() -> ProviderPreference {
+    ProviderPreference::LeftOut {
+        preference: vec!["anthropic".to_string()],
+    }
+}
+
+#[test]
+fn the_setup_report_says_where_the_meta_key_stands_once_leviath_is_ready() {
+    let mut h = Rig::new(Vec::new()).start();
+    h.rig.backend.inner.on_providers(Ok((
+        vec![provider("anthropic"), provider("meta")],
+        vec!["anthropic".to_string()],
+    )));
+    h.send(Command::LoadSetup);
+    assert_eq!(h.setup().meta_preference, ProviderPreference::Unknown);
+    assert_eq!(h.setup().meta_preference, left_out());
+    // Later reports keep what was read, without asking again.
+    h.send(Command::SetAutonomy(AutonomyLevel::Autonomous));
+    assert_eq!(h.setup().meta_preference, left_out());
+    let reads = h.rig.backend.calls();
+    assert_eq!(
+        reads
+            .iter()
+            .filter(|call| **call == FakeBackendCall::Providers)
+            .count(),
+        1
+    );
+    h.stop();
+}
+
+#[test]
+fn a_preference_that_cannot_be_read_or_a_runner_not_ready_is_unknown() {
+    let _t = polywright_testkit::tracing_guard();
+    let mut h = Rig::new(Vec::new()).start();
+    h.rig
+        .backend
+        .inner
+        .on_providers(Err(BackendError::Unavailable("lev is gone".to_string())));
+    h.send(Command::LoadSetup);
+    h.setup();
+    assert_eq!(h.setup().meta_preference, ProviderPreference::Unknown);
+    h.stop();
+
+    let missing = BackendStatus::NotInstalled {
+        hint: "install it".to_string(),
+    };
+    let mut h = Rig::with(Vec::new(), Vec::new(), missing).start();
+    h.send(Command::LoadSetup);
+    h.setup();
+    assert_eq!(h.setup().meta_preference, ProviderPreference::Unknown);
+    assert!(
+        !h.rig.backend.calls().contains(&FakeBackendCall::Providers),
+        "nothing is asked of a task runner that is not ready"
+    );
+    h.stop();
+}
+
+#[test]
+fn a_key_that_fills_an_empty_preference_says_specialists_will_use_meta() {
+    let mut h = Rig::new(Vec::new()).start();
+    let made = ProviderPreference::Preferred { made_default: true };
+    h.rig.backend.inner.on_share_key(Ok(made.clone()));
+    h.send(Command::StoreApiKey {
+        key: Secret::new("sk-new".to_string()),
+        share_with_leviath: true,
+    });
+    assert_eq!(h.setup().meta_preference, made);
+    assert_eq!(
+        h.count(&|e| *e
+            == Event::Notice {
+                level: NoticeLevel::Info,
+                text: META_MADE_DEFAULT.to_string(),
+            }),
+        1
+    );
+    h.stop();
+}
+
+#[test]
+fn a_key_shared_beside_a_preference_the_user_has_says_nothing_more() {
+    let mut h = Rig::new(Vec::new()).start();
+    h.rig.backend.inner.on_share_key(Ok(left_out()));
+    h.send(Command::StoreApiKey {
+        key: Secret::new("sk-new".to_string()),
+        share_with_leviath: true,
+    });
+    assert_eq!(h.setup().meta_preference, left_out());
+    assert_eq!(h.count(&|e| matches!(e, Event::Notice { .. })), 0);
+    h.stop();
+}
+
+#[test]
+fn letting_specialists_use_meta_asks_leviath_then_reports() {
+    let mut h = Rig::new(Vec::new()).start();
+    h.send(Command::LetSpecialistsUseMeta);
+    assert_eq!(
+        h.setup().meta_preference,
+        ProviderPreference::Preferred {
+            made_default: false
+        }
+    );
+    assert!(
+        h.rig
+            .backend
+            .calls()
+            .contains(&FakeBackendCall::PreferProvider("meta".to_string()))
+    );
+    h.stop();
+}
+
+#[test]
+fn a_change_leviath_refuses_is_said_and_the_setup_reported() {
+    let mut h = Rig::new(Vec::new()).start();
+    h.rig
+        .backend
+        .inner
+        .on_prefer_provider(Err(BackendError::Rejected("no key".to_string())));
+    h.send(Command::LetSpecialistsUseMeta);
+    assert_eq!(
+        h.refused(&Subject::Settings),
+        format!("{NOT_PREFERRED}: the backend refused the request: no key")
+    );
+    assert_eq!(h.setup().meta_preference, ProviderPreference::Unknown);
     h.stop();
 }
 
@@ -295,7 +433,7 @@ fn a_key_or_source_change_refreshes_setup_exactly_once_without_a_probe() {
 }
 
 #[test]
-fn a_shared_key_keeps_the_leviath_source() {
+fn a_shared_key_is_polywrights_own_and_goes_to_leviath_through_its_settings() {
     let mut h = Rig::new(Vec::new()).start();
     h.send(Command::StoreApiKey {
         key: Secret::new("sk-new".to_string()),
@@ -304,13 +442,47 @@ fn a_shared_key_keeps_the_leviath_source() {
     h.setup();
     assert_eq!(
         h.rig.credentials.inner.stored(),
-        vec![(Secret::new("sk-new".to_string()), true)]
+        vec![Secret::new("sk-new".to_string())]
     );
+    assert!(h.rig.backend.calls().contains(&FakeBackendCall::ShareKey {
+        provider: "meta".to_string(),
+        key: Secret::new("sk-new".to_string()),
+    }));
     // The next turn reads the new key, not one kept from before.
     assert_eq!(h.rig.reasoner.forgotten(), 1);
     assert_eq!(
         h.rig.settings.inner.load().unwrap().credentials,
-        CredentialSource::Leviath
+        CredentialSource::PolyWright,
+        "Leviath keeps its copy where PolyWright does not read it"
+    );
+    h.stop();
+}
+
+#[test]
+fn a_key_leviath_refuses_is_still_polywrights() {
+    let mut h = Rig::new(Vec::new()).start();
+    h.rig
+        .backend
+        .inner
+        .on_share_key(Err(BackendError::Unavailable("lev is gone".to_string())));
+    h.send(Command::StoreApiKey {
+        key: Secret::new("sk-new".to_string()),
+        share_with_leviath: true,
+    });
+    h.setup();
+    let notice = "Your key is saved for PolyWright, but Leviath didn't take it, so specialists \
+         can't use it yet: the backend is unavailable: lev is gone";
+    assert_eq!(
+        h.count(&|e| *e
+            == Event::Notice {
+                level: NoticeLevel::Warning,
+                text: notice.to_string(),
+            }),
+        1
+    );
+    assert_eq!(
+        h.rig.credentials.inner.stored(),
+        vec![Secret::new("sk-new".to_string())]
     );
     h.stop();
 }

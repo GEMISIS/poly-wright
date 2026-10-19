@@ -5,6 +5,7 @@
 //! The regions themselves (toolbar, nav, panel container, drawer, status
 //! bar) are in [`crate::screens::project`]; these are their contents.
 
+pub(crate) mod agents;
 pub(crate) mod banners;
 pub(crate) mod changes;
 pub(crate) mod common;
@@ -40,6 +41,8 @@ pub(crate) enum Page {
     Changes,
     /// The decision ledger.
     Decisions,
+    /// The specialists the Project Agent hands work to.
+    Agents,
     /// A generated panel, by its view id.
     Panel(String),
 }
@@ -52,6 +55,7 @@ impl Page {
             Self::ProjectStart => "Project start",
             Self::Changes => "Changes",
             Self::Decisions => "Decisions",
+            Self::Agents => "Agents",
             Self::Panel(_) => "Panel",
         }
     }
@@ -63,6 +67,7 @@ impl Page {
             Self::ProjectStart => "start".to_string(),
             Self::Changes => "changes".to_string(),
             Self::Decisions => "decisions".to_string(),
+            Self::Agents => "agents".to_string(),
             Self::Panel(id) => format!("panel:{id}"),
         }
     }
@@ -72,6 +77,7 @@ impl Page {
         match key {
             "changes" => Self::Changes,
             "decisions" => Self::Decisions,
+            "agents" => Self::Agents,
             other => match other.strip_prefix("panel:") {
                 Some(id) => Self::Panel(id.to_string()),
                 None => Self::ProjectStart,
@@ -99,6 +105,8 @@ pub(crate) enum Confirm {
     Discard(TaskId),
     /// Make the project a git repository.
     InitGit,
+    /// Add Meta to the end of Leviath's provider preference.
+    PreferMeta,
     /// Use this model, which trains on what the user sends it.
     ShareData(String),
 }
@@ -174,6 +182,8 @@ pub(crate) struct UiState {
     /// What the conversation and the drawer's Tasks tab keep between
     /// frames: chosen options, the reasoning toggle, the task shown.
     pub(crate) chat: conversation::ChatUi,
+    /// What the agents' cards keep between frames: keys being entered.
+    pub(crate) agents: agents::AgentsUi,
 }
 
 impl UiState {

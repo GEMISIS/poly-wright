@@ -71,7 +71,10 @@ async fn ask<T: serde::de::DeserializeOwned>(
 }
 
 /// The config's providers, gateways and routing.
-async fn config(client: &Client, timeout: Duration) -> Result<ConfigShape, BackendError> {
+pub(crate) async fn config(
+    client: &Client,
+    timeout: Duration,
+) -> Result<ConfigShape, BackendError> {
     let data: ConfigData = ask(client, CONFIG, json!({}), timeout).await?;
     Ok(data.config)
 }
@@ -124,7 +127,12 @@ fn model_info(row: ModelRow, off: &BTreeSet<String>) -> ModelInfo {
 /// order: `routing.providerOrder`, or the default provider alone when the
 /// order is empty.
 pub async fn providers(client: &Client, timeout: Duration) -> Result<Providers, BackendError> {
-    let config = config(client, timeout).await?;
+    config(client, timeout).await.map(split)
+}
+
+/// The providers and the provider order of `config`, as
+/// [`providers`] answers them.
+pub(crate) fn split(config: ConfigShape) -> Providers {
     let mut providers: Vec<ProviderInfo> =
         config.providers.into_iter().map(provider_info).collect();
     providers.extend(config.gateways.into_iter().map(|gateway| ProviderInfo {
@@ -141,7 +149,7 @@ pub async fn providers(client: &Client, timeout: Duration) -> Result<Providers, 
             .into_iter()
             .collect(),
     };
-    Ok((providers, order))
+    (providers, order)
 }
 
 /// A config provider as a [`ProviderInfo`].
@@ -275,7 +283,7 @@ fn gateway(
 }
 
 /// `updateConfig` with `request`.
-async fn update_config(
+pub(crate) async fn update_config(
     admin: &Client,
     request: Value,
     timeout: Duration,

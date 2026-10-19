@@ -3,6 +3,7 @@ use std::io;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use polywright_backend::fake::FakeCredentials;
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::recents::{MAX_RECENTS, RecentsError};
 use polywright_core::settings::{DEFAULT_MODEL, SettingsError};
@@ -11,6 +12,26 @@ use polywright_core::{CardStatus, launcher_channel};
 use polywright_testkit::{TempProject, tracing_guard, wait_until};
 
 use super::*;
+
+/// The real installation, in this user's folders.
+fn real() -> Profile {
+    Profile::real(polywright_core::profile::BaseDirs::system())
+}
+
+/// Leviath takes every key.
+fn shares(_key: &polywright_core::Secret) -> Result<ProviderPreference, String> {
+    Ok(ProviderPreference::Unknown)
+}
+
+/// Leviath's preference is never read.
+fn unread() -> ProviderPreference {
+    ProviderPreference::Unknown
+}
+
+/// Leviath takes every change to its preference.
+fn prefers() -> Result<ProviderPreference, String> {
+    Ok(ProviderPreference::Unknown)
+}
 
 fn stamp() -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000)
@@ -161,6 +182,12 @@ impl Rig {
             exe: PathBuf::from("/apps/polywright"),
             os,
             now: stamp,
+            credentials: Arc::new(FakeCredentials::new(None)),
+            task_runner: Arc::new(unchecked),
+            share_key: Arc::new(shares),
+            meta_preference: Arc::new(unread),
+            prefer_meta: Arc::new(prefers),
+            profile: real(),
         });
         Self {
             recents,
@@ -187,6 +214,12 @@ impl Rig {
             exe: PathBuf::from("/apps/polywright"),
             os: "linux",
             now: stamp,
+            credentials: Arc::new(FakeCredentials::new(None)),
+            task_runner: Arc::new(unchecked),
+            share_key: Arc::new(shares),
+            meta_preference: Arc::new(unread),
+            prefer_meta: Arc::new(prefers),
+            profile: real(),
         })
     }
 
@@ -271,6 +304,40 @@ fn loading_answers_with_cards_newest_first_then_the_defaults() {
 
 fn default_projects_folder_for_tests() -> PathBuf {
     UserSettings::default().effective_projects_folder()
+}
+
+#[test]
+fn a_sandbox_creates_projects_in_its_own_folder_and_its_windows_stay_in_it() {
+    let dirs = polywright_core::profile::BaseDirs {
+        data: Some(PathBuf::from("/data")),
+        ..Default::default()
+    };
+    let name = polywright_core::profile::ProfileName::parse("try").unwrap();
+    let rig = Rig::new();
+    let spawner = Arc::new(FakeSpawner {
+        fails: false,
+        started: Mutex::new(Vec::new()),
+    });
+    let launcher = Launcher::new(LauncherParts {
+        spawner: spawner.clone(),
+        profile: Profile::sandbox(name, false, dirs).unwrap(),
+        ..rig.launcher.parts
+    });
+    let events = launcher.handle(LauncherCommand::LoadRecents);
+    assert_eq!(
+        events[1],
+        LauncherEvent::Defaults {
+            projects_folder: PathBuf::from("/data/dev.polywright.app/profiles/try/Projects")
+        }
+    );
+    launcher.handle(LauncherCommand::OpenWindow(WindowRequest::Start));
+    assert_eq!(
+        spawner.started.lock().unwrap()[0].1,
+        vec![
+            OsString::from("--detached"),
+            OsString::from("--profile=try")
+        ]
+    );
 }
 
 #[test]
@@ -862,6 +929,12 @@ fn the_service_answers_on_its_own_thread_until_the_link_is_dropped() {
         exe: PathBuf::from("/apps/polywright"),
         os: "linux",
         now: stamp,
+        credentials: Arc::new(FakeCredentials::new(None)),
+        task_runner: Arc::new(unchecked),
+        share_key: Arc::new(shares),
+        meta_preference: Arc::new(unread),
+        prefer_meta: Arc::new(prefers),
+        profile: real(),
     };
     let (link, endpoint) = launcher_channel(Arc::new(|| {}));
     let thread = std::thread::spawn(move || run_launcher(parts, &endpoint));
@@ -873,8 +946,24 @@ fn the_service_answers_on_its_own_thread_until_the_link_is_dropped() {
     });
     assert!(matches!(got[0], LauncherEvent::Recents(_)));
     assert!(matches!(got[1], LauncherEvent::Defaults { .. }));
+    // The task runner's check answers from a thread of its own.
+    assert!(link.send(LauncherCommand::CheckTaskRunner));
+    let mut checked = Vec::new();
+    wait_until("the task runner's check", &mut || {
+        checked.extend(link.drain());
+        !checked.is_empty()
+    });
+    assert!(
+        matches!(&checked[0], LauncherEvent::UserSetup(setup) if setup.task_runner == BackendStatus::Unknown),
+        "{checked:?}"
+    );
     drop(link);
     thread.join().unwrap();
+}
+
+/// A task runner that has not been checked.
+fn unchecked() -> BackendStatus {
+    BackendStatus::Unknown
 }
 
 #[test]

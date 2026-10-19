@@ -9,6 +9,7 @@
 //! | `polywright info [DIR] [--json]` | Print a project summary without a window |
 //! | `polywright setup [DIR] [--json]` | Print what PolyWright needs and what is missing ([`crate::setup`]) |
 //! | `polywright key [--share] < FILE` | Store the model API key read from stdin ([`crate::key`]) |
+//! | `polywright --profile NAME profile [--reset]` | Show, or remove, a sandbox profile ([`crate::profile`]) |
 //!
 //! A window command returns at once, like `code .`: it checks its arguments,
 //! starts the window as a process of its own ([`crate::detach`]) and leaves
@@ -21,6 +22,14 @@
 //! another command. `--debug-ui` exists in development builds only: a release
 //! build hides it from `--help` and refuses it (see [`command`]).
 //!
+//! `--profile <NAME>` (or `POLYWRIGHT_PROFILE`) runs PolyWright in a sandbox
+//! profile, a clean install that never touches the real one, and
+//! `--profile-env` lets it use API keys from the environment
+//! ([`crate::profile`]). Both are global and go on to the windows PolyWright
+//! starts. A release build hides them, and the `profile` command, from
+//! `--help` but still accepts them, so a packaged build can be tried in a
+//! sandbox too.
+//!
 //! Two flags are hidden, for the windows PolyWright starts itself:
 //! `--new-project`, given with no command, opens the start page with its New
 //! project form showing (File > New Project in a project window), and
@@ -30,6 +39,7 @@
 use std::path::PathBuf;
 
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
+use polywright_core::profile::{NameError, ProfileName};
 
 /// The hidden flag that marks a window's own process: the one a terminal
 /// command or a running window started. It opens its window in the
@@ -55,10 +65,10 @@ const KEY_HELP: &str = "\
 The key is read from stdin, which must be a pipe or a file, never the
 terminal, so it is not echoed: `polywright key < key.txt`.
 
-With --share, the key is stored for PolyWright and in Leviath's keychain item.
-Leviath reads that item only when its config sets credential_store =
-\"keychain\". Without --share, the key is PolyWright's own, and PolyWright
-switches to reading its own key.";
+The key is always stored as PolyWright's own, and PolyWright reads its own key
+from then on. With --share, it is also given to Leviath through Leviath's own
+settings (`lev serve --allow-admin`, briefly), so specialists can use it
+whichever credential store Leviath keeps its keys in.";
 
 /// PolyWright's command line.
 #[derive(Debug, Clone, PartialEq, Eq, Parser)]
@@ -78,6 +88,16 @@ pub struct Cli {
     /// starts. Never detaches again, and logs to the log file.
     #[arg(long = "detached", hide = true, global = true)]
     pub detached: bool,
+
+    /// Run in the sandbox profile NAME: a clean install that never touches
+    /// the real one (lowercase letters, digits and dashes); also
+    /// POLYWRIGHT_PROFILE
+    #[arg(long, global = true, value_name = "NAME", value_parser = profile_name, display_order = 102)]
+    pub profile: Option<ProfileName>,
+
+    /// In a sandbox profile, use API keys from the environment too
+    #[arg(long = "profile-env", global = true, display_order = 103)]
+    pub profile_env: bool,
 
     /// Window options for opening the start page when no command is given.
     #[command(flatten)]
@@ -113,14 +133,23 @@ impl Cli {
     }
 }
 
+/// `text` as a profile name, for clap.
+fn profile_name(text: &str) -> Result<ProfileName, NameError> {
+    ProfileName::parse(text)
+}
+
 /// The command line as a build offers it: a development build (`dev_build`)
-/// lists `--debug-ui`, and a release build hides it, wherever it appears.
+/// lists `--debug-ui` and the sandbox profile options, and a release build
+/// hides them, wherever they appear (it still accepts the profile options).
 pub fn command(dev_build: bool) -> clap::Command {
     let hide = |arg: clap::Arg| arg.hide(!dev_build);
     Cli::command()
         .mut_arg("debug_ui", hide)
+        .mut_arg("profile", hide)
+        .mut_arg("profile_env", hide)
         .mut_subcommand("open", |open| open.mut_arg("debug_ui", hide))
         .mut_subcommand("new", |new| new.mut_arg("debug_ui", hide))
+        .mut_subcommand("profile", |profile| profile.hide(!dev_build))
 }
 
 /// The subcommands.
@@ -142,6 +171,9 @@ pub enum CliCommand {
     /// Store the model API key, read from stdin
     #[command(after_help = KEY_HELP)]
     Key(KeyArgs),
+    /// Show where a sandbox profile keeps things, or remove it with --reset
+    /// (give --profile NAME)
+    Profile(ProfileArgs),
 }
 
 /// Options for the window, shared by `open`, `new` and the bare command
@@ -224,9 +256,17 @@ pub struct SetupArgs {
 /// Arguments to `polywright key`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Args)]
 pub struct KeyArgs {
-    /// Also store the key in Leviath's keychain item, which Leviath reads
-    /// when its credential_store is "keychain" (this changes your Leviath
-    /// setup)
+    /// Also give the key to Leviath, through its own settings, so
+    /// specialists can use it (this changes your Leviath setup)
     #[arg(long)]
     pub share: bool,
+}
+
+/// Arguments to `polywright profile`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Args)]
+pub struct ProfileArgs {
+    /// Stop the profile's Leviath daemon, delete its keychain item and
+    /// remove its folders, so the next run is a first launch
+    #[arg(long)]
+    pub reset: bool,
 }

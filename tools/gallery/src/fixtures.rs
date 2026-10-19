@@ -9,7 +9,9 @@ use polywright_core::decision::{
     AutonomyLevel, DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
 use polywright_core::settings::CredentialSource;
-use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin, SetupReport};
+use polywright_core::setup::{
+    BackendStatus, CredentialStatus, KeyOrigin, ProviderPreference, SetupReport,
+};
 use polywright_core::task::{ChangedFile, FileChange, TaskDisposition, TaskRecord, TaskResult};
 use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
 use polywright_core::{ConversationId, DecisionId, MessageId, QuestionId, TaskId, TaskStatus};
@@ -245,6 +247,25 @@ pub fn ready_report() -> SetupReport {
         git_note: None,
         autonomy: AutonomyLevel::Balanced,
         autonomy_from_project: false,
+        meta_preference: ProviderPreference::Preferred {
+            made_default: false,
+        },
+    }
+}
+
+/// Where Meta stands when the user's Leviath prefers Anthropic and OpenAI,
+/// leaving Meta out.
+pub fn meta_left_out() -> ProviderPreference {
+    ProviderPreference::LeftOut {
+        preference: vec!["anthropic".to_string(), "openai".to_string()],
+    }
+}
+
+/// A ready project whose Leviath leaves Meta out of its preference.
+pub fn meta_left_out_report() -> SetupReport {
+    SetupReport {
+        meta_preference: meta_left_out(),
+        ..ready_report()
     }
 }
 
@@ -336,5 +357,43 @@ pub fn workspace() -> WorkspaceManifest {
                 false,
             ),
         ],
+    }
+}
+
+/// What a user who finished first-run setup has: a key, the task runner,
+/// Balanced autonomy.
+pub fn ready_user() -> polywright_core::launcher::UserSetup {
+    let report = ready_report();
+    polywright_core::launcher::UserSetup {
+        credentials: report.credentials,
+        task_runner: report.backend,
+        autonomy: AutonomyLevel::Balanced,
+        onboarding: Some(polywright_core::settings::ONBOARDING_VERSION),
+        meta_preference: report.meta_preference,
+    }
+}
+
+/// What a brand-new user has: no key found, the task runner not checked
+/// yet, and first-run setup to do.
+pub fn new_user() -> polywright_core::launcher::UserSetup {
+    polywright_core::launcher::UserSetup {
+        credentials: CredentialStatus {
+            source: CredentialSource::Leviath,
+            found: None,
+            detail: "No key in Leviath's credential store item, and META_AI_API_KEY is not set."
+                .to_string(),
+        },
+        task_runner: BackendStatus::Unknown,
+        onboarding: None,
+        ..ready_user()
+    }
+}
+
+/// The task runner as a machine without it reports it.
+pub fn runner_missing() -> BackendStatus {
+    BackendStatus::NotInstalled {
+        hint: "Install Leviath with `cargo install leviath-cli` (see https://leviath.dev), then \
+               check again."
+            .to_string(),
     }
 }

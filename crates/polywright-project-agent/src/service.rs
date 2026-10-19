@@ -13,7 +13,7 @@
 //! them.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -22,7 +22,7 @@ use polywright_core::conversation::{ConversationKind, CreatorMode};
 use polywright_core::decision::DecisionRecord;
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::{SettingsStore, UserSettings};
-use polywright_core::setup::BackendStatus;
+use polywright_core::setup::{BackendStatus, ProviderPreference};
 use polywright_core::store::{StateStore, StoreError, TranscriptRecord};
 use polywright_core::task::TaskRecord;
 use polywright_core::vcs::Vcs;
@@ -32,17 +32,16 @@ use polywright_core::worker::{
 };
 use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
 use polywright_core::{
-    ActivityId, ActivityIds, ActivityKind, ActivityOutcome, Command, ConversationId, MARKER_DIR,
-    Project, TaskId,
+    ActivityId, ActivityIds, ActivityKind, ActivityOutcome, CapabilityRequestId, Command,
+    ConversationId, MARKER_DIR, Project, SpecialistProposalId, TaskId,
 };
 use tokio::runtime::Handle;
 
 use crate::actions::{Actions, REPORT_EVERY};
-
-/// What a command whose feature is not built yet is refused with.
-pub(crate) const NOT_YET: &str = "That is not available yet.";
+use crate::capabilities::{Request, SIGN_IN_EVERY_MS, SIGN_IN_TRIES};
 use crate::conversation::Conversation;
 use crate::policy::{self, EffectivePreferences};
+use crate::specialists::Proposed;
 use crate::tasks::LiveTask;
 use crate::{ServiceParts, ViewValidator};
 
@@ -78,6 +77,10 @@ pub(crate) struct State {
     pub(crate) unfollowed: BTreeMap<TaskId, TaskRecord>,
     /// Decisions made before `.polywright/` existed, saved once it does.
     pub(crate) unsaved: Vec<DecisionRecord>,
+    /// Project specialists the agent creator designed, waiting for the user.
+    pub(crate) proposals: BTreeMap<SpecialistProposalId, Proposed>,
+    /// Open capability requests.
+    pub(crate) capabilities: BTreeMap<CapabilityRequestId, Request>,
 }
 
 /// Counts work in flight; dropping it marks the work done.
@@ -113,6 +116,13 @@ pub(crate) struct Service {
     pub(crate) resumed: AtomicBool,
     /// The backend's status at its last probe.
     pub(crate) backend_status: Mutex<BackendStatus>,
+    /// Where the user's Meta key stood in Leviath's provider preference when
+    /// it was last read or changed.
+    pub(crate) meta_preference: Mutex<ProviderPreference>,
+    /// How often a browser sign-in is checked for, in milliseconds.
+    pub(crate) sign_in_every_ms: AtomicU64,
+    /// How many times a browser sign-in is checked for.
+    pub(crate) sign_in_tries: AtomicU32,
     settings_warned: AtomicBool,
     state: Mutex<State>,
 }
@@ -145,6 +155,9 @@ impl Service {
             closing: AtomicBool::new(false),
             resumed: AtomicBool::new(false),
             backend_status: Mutex::new(BackendStatus::Unknown),
+            meta_preference: Mutex::new(ProviderPreference::Unknown),
+            sign_in_every_ms: AtomicU64::new(SIGN_IN_EVERY_MS),
+            sign_in_tries: AtomicU32::new(SIGN_IN_TRIES),
             settings_warned: AtomicBool::new(false),
             state: Mutex::new(State::default()),
         })
@@ -230,6 +243,7 @@ impl Service {
             }
             Command::InitProjectState => self.init_project_state(),
             Command::InitGit => self.init_git(),
+            Command::LetSpecialistsUseMeta => self.let_specialists_use_meta(),
             Command::SetCredentialSource(source) => {
                 self.change_settings(&mut |settings| settings.credentials = source);
             }
@@ -297,23 +311,25 @@ impl Service {
                 context,
             } => self.view_action(&view, &action, &context),
             Command::StartCreator(mode) => self.start_creator(mode),
-            Command::LoadAgents | Command::RemoveSpecialist(_) => self.not_yet(Subject::Settings),
-            Command::AcceptSpecialist(proposal) | Command::DeclineSpecialist(proposal) => {
-                self.not_yet(Subject::Specialist(proposal));
+            Command::LoadAgents => self.load_agents(),
+            Command::RemoveSpecialist(id) => self.remove_specialist(id),
+            Command::AcceptSpecialist(proposal) => {
+                self.spawn(Box::new(move |service| {
+                    service.accept_specialist(&proposal);
+                }));
             }
-            Command::ConnectProvider { request, .. }
-            | Command::AllowWebResearch { request, .. }
-            | Command::ApproveScript { request, .. }
-            | Command::DismissCapability(request) => self.not_yet(Subject::Capability(request)),
+            Command::DeclineSpecialist(proposal) => self.decline_specialist(&proposal),
+            Command::ConnectProvider { request, how, key } => {
+                self.connect_provider(request, how, key);
+            }
+            Command::AllowWebResearch {
+                request,
+                allow,
+                brave_key,
+            } => self.allow_web_research(request, allow, brave_key),
+            Command::ApproveScript { request, approve } => self.approve_script(request, approve),
+            Command::DismissCapability(request) => self.dismiss_capability(&request),
         }
-    }
-
-    /// Refuse a command whose feature is not built yet.
-    fn not_yet(&self, subject: Subject) {
-        self.emit(Event::Refused {
-            subject,
-            message: NOT_YET.to_string(),
-        });
     }
 
     /// The agent a conversation of `kind` runs.

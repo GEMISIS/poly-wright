@@ -20,6 +20,7 @@ fn custom() -> UserSettings {
         model: "muse-spark-1.3-contributor".to_string(),
         effort: "high".to_string(),
         projects_folder: Some(PathBuf::from("/work/projects")),
+        onboarding: Some(ONBOARDING_VERSION),
     }
 }
 
@@ -34,8 +35,38 @@ fn the_defaults_are_balanced_leviath_and_the_default_model() {
             model: DEFAULT_MODEL.to_string(),
             effort: "low".to_string(),
             projects_folder: None,
+            onboarding: None,
         }
     );
+}
+
+#[test]
+fn first_run_setup_is_due_until_this_version_is_finished() {
+    assert!(onboarding_due(UserSettings::default().onboarding));
+    assert!(onboarding_due(Some(ONBOARDING_VERSION - 1)));
+    assert!(!onboarding_due(Some(ONBOARDING_VERSION)));
+}
+
+#[test]
+fn a_stored_key_moves_the_source_to_polywright() {
+    let mut settings = UserSettings::default();
+    assert_eq!(settings.credentials, CredentialSource::Leviath);
+    assert!(settings.use_own_key());
+    assert_eq!(settings.credentials, CredentialSource::PolyWright);
+    assert!(!settings.use_own_key());
+}
+
+#[test]
+fn settings_without_onboarding_leave_it_out_of_the_file() {
+    let text = toml::to_string(&UserSettings::default()).unwrap();
+    assert!(!text.contains("onboarding"), "{text}");
+    let done = UserSettings {
+        onboarding: Some(1),
+        ..UserSettings::default()
+    };
+    let text = toml::to_string(&done).unwrap();
+    assert!(text.contains("onboarding = 1"), "{text}");
+    assert_eq!(toml::from_str::<UserSettings>(&text).unwrap(), done);
 }
 
 #[test]
@@ -53,6 +84,15 @@ fn a_chosen_projects_folder_wins() {
     assert_eq!(
         custom().effective_projects_folder(),
         PathBuf::from("/work/projects")
+    );
+    let sandbox = PathBuf::from("/sandbox/Projects");
+    assert_eq!(
+        custom().projects_folder_or(sandbox.clone()),
+        PathBuf::from("/work/projects")
+    );
+    assert_eq!(
+        UserSettings::default().projects_folder_or(sandbox.clone()),
+        sandbox
     );
 }
 

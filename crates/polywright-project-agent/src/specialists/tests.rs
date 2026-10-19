@@ -1,0 +1,181 @@
+//! The pure parts of project specialists: the creator's task, needs in
+//! words, and what PolyWright does to a designed graph.
+
+use serde_json::json;
+
+use super::*;
+
+fn need(mime: &str, direction: Direction, why: &str) -> ContentNeed {
+    ContentNeed {
+        mime: mime.to_string(),
+        direction,
+        why: why.to_string(),
+    }
+}
+
+fn route() -> ModelRoute {
+    ModelRoute {
+        provider: "acme".to_string(),
+        model: "mesh-1".to_string(),
+    }
+}
+
+#[test]
+fn the_creator_is_told_the_purpose_whether_it_reads_and_its_needs() {
+    let args = CreateSpecialistArgs {
+        purpose: "  Check meshes for holes\n".to_string(),
+        needs: vec![need("model/obj", Direction::Read, "it reads the meshes")],
+        read_only: true,
+    };
+    assert_eq!(
+        creator_task(&args),
+        "Design a specialist for this purpose:\nCheck meshes for holes\n\nIt only reads: yes: it \
+         never changes a file or runs a command.\nContent its model must handle: read model/obj \
+         (it reads the meshes)."
+    );
+    let writes = CreateSpecialistArgs {
+        needs: Vec::new(),
+        read_only: false,
+        ..args
+    };
+    let text = creator_task(&writes);
+    assert!(
+        text.contains("It only reads: no: it may change files"),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("must handle: nothing beyond text."),
+        "{text}"
+    );
+}
+
+#[test]
+fn needs_read_as_words_and_merge_without_repeats() {
+    let read = need("model/obj", Direction::Read, " ");
+    let write = need("image/png", Direction::Write, "it draws");
+    assert_eq!(
+        describe_needs(&[read.clone(), write.clone()]),
+        "read model/obj, write image/png (it draws)"
+    );
+    let again = need("model/obj", Direction::Read, "said again");
+    let other_way = need("model/obj", Direction::Write, "");
+    assert_eq!(
+        merged(
+            std::slice::from_ref(&read),
+            &[again, other_way.clone(), write.clone()]
+        ),
+        vec![read, other_way, write]
+    );
+}
+
+#[test]
+fn a_graph_changes_things_through_a_writer_a_shell_or_a_tool_group() {
+    let with = |tools: Value| json!({"stages": [{"tools": ["read_file"]}, {"tools": tools}]});
+    for tool in CHANGING_TOOLS {
+        assert!(changes_things(&with(json!([tool]))), "{tool}");
+    }
+    assert!(changes_things(&with(json!(["@files"]))));
+    assert!(!changes_things(&with(json!(["read_file", "list_dir"]))));
+    assert!(!changes_things(&json!({"stages": [{"name": "x"}]})));
+    assert!(!changes_things(&json!({"entry": "x"})));
+}
+
+#[test]
+fn a_shell_is_never_allowed_without_asking() {
+    let mut graph = json!({
+        "tool_permissions": {"shell": "allow", "bash": "deny", "write_file": "allow"},
+        "stages": [
+            {"tool_permissions": {"bash": "allow", "shell": "ask"}},
+            {"name": "no table"},
+            "not a stage"
+        ]
+    });
+    keep_asking(&mut graph);
+    assert_eq!(
+        graph,
+        json!({
+            "tool_permissions": {"shell": "ask", "bash": "deny", "write_file": "allow"},
+            "stages": [
+                {"tool_permissions": {"bash": "ask", "shell": "ask"}},
+                {"name": "no table"},
+                "not a stage"
+            ]
+        })
+    );
+    let mut odd = json!(["not", "a", "graph"]);
+    keep_asking(&mut odd);
+    assert_eq!(odd, json!(["not", "a", "graph"]));
+}
+
+#[test]
+fn a_route_goes_first_in_every_stage_once() {
+    let entry = json!({"provider": "acme", "model": "mesh-1"});
+    let graph = json!({
+        "stages": [
+            {"name": "a", "model": {"models": [{"model": "muse-spark-1.3"}, entry]}},
+            {"name": "b"},
+            {"name": "c", "model": "named-some-other-way"}
+        ]
+    });
+    assert_eq!(
+        routed(graph, &route()),
+        json!({
+            "stages": [
+                {"name": "a", "model": {"models": [entry, {"model": "muse-spark-1.3"}]}},
+                {"name": "b", "model": {"models": [entry]}},
+                {"name": "c", "model": "named-some-other-way"}
+            ]
+        })
+    );
+    assert_eq!(
+        routed(json!({"entry": "a"}), &route()),
+        json!({"entry": "a"})
+    );
+}
+
+#[test]
+fn a_project_specialist_runs_as_a_definition_routed_when_asked() {
+    let specialist = ProjectSpecialist {
+        schema: SPECIALIST_SCHEMA,
+        id: "mesh-checker".to_string(),
+        name: "Mesh checker".to_string(),
+        description: "Checks meshes".to_string(),
+        read_only: true,
+        needs: Vec::new(),
+        route: None,
+        graph: json!({"stages": [{"name": "a"}]}),
+        created_at: Utc::now(),
+    };
+    let plain = as_definition(&specialist, None);
+    assert_eq!(
+        (plain.id.as_str(), plain.name.as_str(), plain.read_only),
+        ("mesh-checker", "Mesh checker", true)
+    );
+    assert_eq!(plain.description, "Checks meshes");
+    assert_eq!(plain.graph, specialist.graph);
+    let routed = as_definition(&specialist, Some(&route()));
+    assert_eq!(
+        routed.graph["stages"][0]["model"]["models"][0],
+        json!({"provider": "acme", "model": "mesh-1"})
+    );
+}
+
+#[test]
+fn a_users_decision_is_recorded_as_theirs() {
+    let conversation = ConversationId("conv_1".to_string());
+    let record = user_decision(
+        Some(&conversation),
+        "Add it".to_string(),
+        "Yes".to_string(),
+        (Door::TwoWay, DecisionCategory::Code, Impact::Low),
+        DecisionStatus::Accepted,
+        None,
+    );
+    assert_eq!(record.conversation, Some(conversation));
+    assert_eq!(record.decided_by, DecidedBy::User);
+    assert_eq!(
+        (record.summary.as_str(), record.choice.as_str()),
+        ("Add it", "Yes")
+    );
+    assert_eq!(record.revert, None);
+}

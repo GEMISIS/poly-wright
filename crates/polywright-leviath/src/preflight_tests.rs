@@ -62,7 +62,7 @@ async fn a_missing_lev_is_not_installed() {
             hint: INSTALL_HINT.to_string()
         })
     );
-    assert!(INSTALL_HINT.contains("cargo install leviath-cli"));
+    assert!(INSTALL_HINT.contains("https://leviath.dev/install.sh"));
     assert!(INSTALL_HINT.contains("https://leviath.dev"));
 }
 

@@ -19,8 +19,8 @@ use crate::host::Host;
 use crate::spawn::{ProcessOutput, ProcessSpec, Spawner};
 
 /// Where to get Leviath.
-pub const INSTALL_HINT: &str =
-    "Install Leviath with `cargo install leviath-cli` (see https://leviath.dev), then check again.";
+pub const INSTALL_HINT: &str = "Install Leviath with its installer from https://leviath.dev \
+    (`curl -fsSL https://leviath.dev/install.sh | sh` on macOS and Linux), then check again.";
 
 /// What to do about a daemon of another build.
 pub const BUILD_REMEDY: &str = "Your Leviath daemon is a different build from `lev`. Run `lev \
@@ -44,9 +44,23 @@ pub async fn run(
     spawner: &dyn Spawner,
     timeout: Duration,
 ) -> Result<Preflight, BackendStatus> {
+    let found = serve_checks(lev, host, spawner, timeout).await?;
+    doctor(lev, host, spawner, timeout).await?;
+    Ok(found)
+}
+
+/// The checks a settings server needs: `lev --version` and `lev daemon
+/// status`, without the doctor. A settings server is how a provider gets set
+/// up in the first place, so a Leviath with none must still be able to
+/// start one.
+pub async fn serve_checks(
+    lev: &Path,
+    host: &dyn Host,
+    spawner: &dyn Spawner,
+    timeout: Duration,
+) -> Result<Preflight, BackendStatus> {
     let version = version(lev, host, spawner, timeout).await?;
     let daemon_running = daemon_status(lev, host, spawner, timeout).await?;
-    doctor(lev, host, spawner, timeout).await?;
     Ok(Preflight {
         version,
         daemon_running,

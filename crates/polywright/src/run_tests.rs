@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use polywright_core::conversation::{ConversationKind, Role};
+use polywright_core::profile::BaseDirs;
 use polywright_core::recents::{MemoryRecentsStore, RecentEntry, RecentsError};
 use polywright_core::setup::KeyOrigin;
 use polywright_core::{Command, ConversationId, Event, Secret};
@@ -13,19 +14,20 @@ use super::*;
 use crate::fakes::{ClosedPipe, FakeService, Step, ready_report};
 use crate::logging::{DEFAULT_FILTER, LogSource};
 
-/// An environment with a chosen working directory (or none: it was deleted)
-/// and a chosen `POLYWRIGHT_LOG`.
+/// An environment with a chosen working directory (or none: it was deleted),
+/// a chosen `POLYWRIGHT_LOG` and `POLYWRIGHT_PROFILE`, and these names set.
 #[derive(Default)]
 struct FakeEnv {
     cwd: Option<PathBuf>,
     log: Option<String>,
+    profile: Option<String>,
 }
 
 impl FakeEnv {
     fn at(cwd: &Path) -> Self {
         Self {
             cwd: Some(cwd.to_path_buf()),
-            log: None,
+            ..Self::default()
         }
     }
 }
@@ -38,8 +40,37 @@ impl Env for FakeEnv {
     }
 
     fn var(&self, key: &str) -> Option<String> {
-        assert_eq!(key, logging::ENV_VAR, "only POLYWRIGHT_LOG is read");
-        self.log.clone()
+        match key {
+            logging::ENV_VAR => self.log.clone(),
+            polywright_core::profile::PROFILE_ENV => self.profile.clone(),
+            other => panic!("only POLYWRIGHT_LOG and POLYWRIGHT_PROFILE are read, not {other}"),
+        }
+    }
+
+    fn names(&self) -> Vec<String> {
+        vec!["META_AI_API_KEY".to_string(), "PATH".to_string()]
+    }
+}
+
+/// Records what a reset asked of the sandbox's daemon and keychain item.
+#[derive(Default)]
+struct FakeTools {
+    calls: RefCell<Vec<String>>,
+}
+
+impl SandboxTools for FakeTools {
+    fn stop_daemon(&self, profile: &Profile) -> Result<String, String> {
+        self.calls
+            .borrow_mut()
+            .push(format!("stop {}", profile.name().unwrap_or_default()));
+        Ok("daemon stopped".to_string())
+    }
+
+    fn forget_key(&self, profile: &Profile) -> Result<bool, String> {
+        self.calls
+            .borrow_mut()
+            .push(format!("forget {}", profile.name().unwrap_or_default()));
+        Ok(false)
     }
 }
 
@@ -77,6 +108,8 @@ struct Seams {
     /// The service headless commands talk to. The default one says nothing,
     /// and panics if anything waits on it.
     service: FakeService,
+    /// The user's folders.
+    dirs: BaseDirs,
 }
 
 impl Default for Seams {
@@ -91,6 +124,7 @@ impl Default for Seams {
             stdin: b"",
             terminal: false,
             service: FakeService::silent(Vec::new()),
+            dirs: BaseDirs::default(),
         }
     }
 }
@@ -112,6 +146,10 @@ struct Outcome {
     started: Vec<Project>,
     /// The commands the service received.
     commands: Vec<Command>,
+    /// The profile each service was started in.
+    profiles: Vec<Profile>,
+    /// What a reset asked of the sandbox tools.
+    tools: Vec<String>,
 }
 
 fn args(list: &[&str]) -> Vec<OsString> {
@@ -155,13 +193,21 @@ fn run_seams(list: &[&str], env: &FakeEnv, seams: &Seams, out: &mut dyn Write) -
         inner: out,
         copy: &mut captured,
     };
-    let memory = MemoryRecentsStore::default();
-    let unsavable = UnsavableRecents;
-    let recents: &dyn RecentsStore = if seams.recents_fail {
-        &unsavable
-    } else {
-        &memory
+    let memory = Arc::new(MemoryRecentsStore::default());
+    let recents = |_profile: &Profile| -> Arc<dyn RecentsStore> {
+        if seams.recents_fail {
+            Arc::new(UnsavableRecents)
+        } else {
+            memory.clone()
+        }
     };
+    let log_file = |profile: &Profile| {
+        profile
+            .log_dir()
+            .map(|dir| dir.join(logging::LOG_FILE_NAME))
+            .or_else(|| seams.log_file.clone())
+    };
+    let tools = FakeTools::default();
     let start = |request: ServiceRequest| seams.service.start(request);
     let wait = || seams.service.wait();
     let code = run_from(
@@ -172,12 +218,15 @@ fn run_seams(list: &[&str], env: &FakeEnv, seams: &Seams, out: &mut dyn Write) -
             stdin: Box::new(seams.stdin),
             stdin_is_terminal: seams.terminal,
             env,
+            dirs: seams.dirs.clone(),
+            os: "linux",
             install_logging: &install,
-            log_file: seams.log_file.clone(),
+            log_file: &log_file,
             launch_gui: &launch,
             detach: &detach,
             dev_build: seams.dev_build,
-            recents,
+            recents: &recents,
+            sandbox_tools: &tools,
             run_service: &start,
             wait: &wait,
             wake: Arc::new(|| {}),
@@ -200,6 +249,14 @@ fn run_seams(list: &[&str], env: &FakeEnv, seams: &Seams, out: &mut dyn Write) -
             .map(|request| request.project.clone())
             .collect(),
         commands: seams.service.commands.borrow().clone(),
+        profiles: seams
+            .service
+            .requests
+            .borrow()
+            .iter()
+            .map(|request| request.profile.clone())
+            .collect(),
+        tools: tools.calls.into_inner(),
     }
 }
 
@@ -1000,3 +1057,6 @@ fn key_never_asks_the_service_to_check_leviath() {
 
 #[path = "run_window_tests.rs"]
 mod window;
+
+#[path = "run_profile_tests.rs"]
+mod sandbox;

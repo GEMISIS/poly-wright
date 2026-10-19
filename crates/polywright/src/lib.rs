@@ -24,6 +24,7 @@ pub mod key;
 pub mod launcher;
 pub mod logging;
 pub mod parts;
+pub mod profile;
 mod run;
 pub mod services;
 pub mod setup;

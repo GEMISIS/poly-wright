@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::detail::{AgentView, Detail, DetailLevel};
 use crate::theme::{Appearance, shell};
 
 /// The storage key every preference is saved under, as one value. The
@@ -57,6 +58,13 @@ pub(crate) struct Prefs {
     pub(crate) nav_width: f32,
     /// Each project's window, by the project's path.
     pub(crate) projects: BTreeMap<String, ProjectPrefs>,
+    /// How much the window shows at once, from the desk the user picked.
+    pub(crate) detail: DetailLevel,
+    /// What the user wants to see while agents work.
+    pub(crate) agents: AgentView,
+    /// Whether the user chose to carry on without the task runner, so the
+    /// start-up check does not ask for it. Cleared once it is ready.
+    pub(crate) without_specialists: bool,
 }
 
 impl Default for Prefs {
@@ -68,6 +76,9 @@ impl Default for Prefs {
             debug_window: false,
             nav_width: shell::NAV_WIDTH,
             projects: BTreeMap::new(),
+            detail: DetailLevel::default(),
+            agents: AgentView::default(),
+            without_specialists: false,
         }
     }
 }
@@ -87,9 +98,24 @@ impl Prefs {
         eframe::set_value(storage, PREFS_KEY, self);
     }
 
-    /// The window state of the project at `path`, made on first use.
+    /// The window state of the project at `path`, made on first use: with
+    /// the drawer open or not as the user's detail level has it.
     pub(crate) fn project(&mut self, path: &str) -> &mut ProjectPrefs {
-        self.projects.entry(path.to_string()).or_default()
+        let open = self.detail().drawer_open_by_default();
+        self.projects
+            .entry(path.to_string())
+            .or_insert_with(|| ProjectPrefs {
+                drawer_open: open,
+                ..ProjectPrefs::default()
+            })
+    }
+
+    /// How much the window shows, from the user's answers.
+    pub(crate) fn detail(&self) -> Detail {
+        Detail {
+            level: self.detail,
+            agents: self.agents,
+        }
     }
 
     /// The same preferences with every number forced into its range, so a

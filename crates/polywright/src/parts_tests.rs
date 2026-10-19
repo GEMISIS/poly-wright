@@ -25,6 +25,10 @@ impl Env for Vars {
     fn var(&self, key: &str) -> Option<String> {
         self.0.get(key).map(|value| (*value).to_string())
     }
+
+    fn names(&self) -> Vec<String> {
+        self.0.keys().map(|key| (*key).to_string()).collect()
+    }
 }
 
 /// Version control that is never asked anything here.
@@ -86,6 +90,18 @@ fn catalog() -> AgentCatalog {
         project_creator: agent("project-creator"),
         existing_project_creator: agent("project-creator"),
         specialists: Vec::new(),
+        agent_creator: specialist("agent-creator"),
+        provider_scout: specialist("provider-scout"),
+    }
+}
+
+fn specialist(id: &str) -> polywright_backend::SpecialistDefinition {
+    polywright_backend::SpecialistDefinition {
+        id: id.to_string(),
+        name: id.to_string(),
+        description: String::new(),
+        read_only: true,
+        graph: serde_json::Value::Null,
     }
 }
 

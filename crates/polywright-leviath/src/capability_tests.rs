@@ -119,6 +119,130 @@ async fn nothing_is_asked_of_a_leviath_that_is_not_ready() {
     unavailable(backend.validate_graph(json!({})).await.map(drop));
     unavailable(backend.connect(api_key(), Some(key())).await.map(drop));
     unavailable(backend.install_web_tools(None).await);
+    unavailable(backend.share_key("meta".into(), key()).await.map(drop));
+    unavailable(backend.prefer_provider("meta".into()).await.map(drop));
+}
+
+/// A config with Meta and Anthropic, those in `enabled` set up.
+fn config(order: &[&str], default: &str, enabled: &[&str]) -> crate::mock_tests::Reply {
+    let rows: Vec<Value> = ["anthropic", "meta"]
+        .iter()
+        .map(|id| {
+            json!({ "id": id, "name": id, "auth": "API_KEY", "isEnabled": enabled.contains(id) })
+        })
+        .collect();
+    data(json!({ "config": {
+        "routing": { "defaultProvider": default, "providerOrder": order },
+        "providers": rows,
+        "gateways": [],
+    } }))
+}
+
+fn update_writes(rig: &Rig) -> Vec<Value> {
+    rig.mock
+        .requests("PolywrightUpdateConfig")
+        .into_iter()
+        .map(|request| request.variables["request"].clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_shared_key_fills_an_empty_preference_in_the_same_session() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let admin = rig.serve();
+    rig.mock
+        .on("PolywrightUpdateConfig", updated())
+        .on("PolywrightConfig", config(&[], "anthropic", &["meta"]))
+        .on("PolywrightRefreshModels", refreshed());
+    let backend = backend(&rig, fast());
+    assert_eq!(
+        backend.share_key("meta".into(), key()).await,
+        Ok(ProviderPreference::Preferred { made_default: true })
+    );
+    assert_eq!(
+        update_writes(&rig),
+        vec![
+            json!({ "providers": [{ "provider": "meta", "key": "sk-secret-123" }] }),
+            json!({ "set": { "defaultProvider": "meta" } }),
+        ]
+    );
+    assert_eq!(serve_args(&rig).len(), 2, "one settings server for both");
+    assert!(admin.child.killed());
+    assert_eq!(
+        rig.mock.requests("PolywrightRefreshModels")[0].variables,
+        json!({ "request": { "provider": "meta" } })
+    );
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn sharing_a_key_reports_each_way_it_can_fail() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    rig.spawner
+        .spawn_next(SpawnScript::Fail(ErrorKind::PermissionDenied));
+    let backend = backend(&rig, fast());
+    let refused = backend.share_key("meta".into(), key()).await;
+    assert!(
+        matches!(refused, Err(BackendError::Unavailable(_))),
+        "{refused:?}"
+    );
+
+    let admin = rig.serve();
+    rig.mock
+        .on(
+            "PolywrightUpdateConfig",
+            gql_error("BAD_USER_INPUT", "sk-secret-123 is not a key meta takes"),
+        )
+        .on("PolywrightUpdateConfig", updated())
+        .on(
+            "PolywrightConfig",
+            config(&[], "anthropic", &["anthropic", "meta"]),
+        );
+    assert_eq!(
+        backend.share_key("meta".into(), key()).await,
+        Err(BackendError::Rejected(
+            "*** is not a key meta takes (BAD_USER_INPUT)".into()
+        ))
+    );
+    assert!(admin.child.killed());
+    assert!(rig.mock.requests("PolywrightRefreshModels").is_empty());
+
+    let _admin = rig.serve();
+    let unrefreshed = backend.share_key("meta".into(), key()).await;
+    assert!(
+        format!("{unrefreshed:?}").contains("could not list its models yet"),
+        "{unrefreshed:?}"
+    );
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn letting_specialists_use_a_provider_appends_it_through_a_settings_server() {
+    let rig = Rig::new(false).await;
+    let admin = rig.serve();
+    rig.mock
+        .on(
+            "PolywrightConfig",
+            config(&["anthropic"], "anthropic", &["anthropic", "meta"]),
+        )
+        .on("PolywrightUpdateConfig", updated());
+    let backend = backend(&rig, fast());
+    assert_eq!(
+        backend.prefer_provider("meta".into()).await,
+        Ok(ProviderPreference::Preferred {
+            made_default: false
+        })
+    );
+    assert_eq!(
+        update_writes(&rig),
+        vec![json!({ "set": { "providerOrder": ["anthropic", "meta"] } })]
+    );
+    assert!(admin.child.killed());
+    let serves = serve_args(&rig);
+    assert!(serves[0].ends_with("--allow-admin"), "{serves:?}");
+    backend.shutdown().await;
 }
 
 #[tokio::test]

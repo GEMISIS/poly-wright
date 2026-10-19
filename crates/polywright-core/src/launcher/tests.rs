@@ -70,3 +70,32 @@ fn an_endpoint_whose_link_is_gone_ends_and_reports_it() {
     assert!(!endpoint.emit(LauncherEvent::Recents(Vec::new())));
     assert_eq!(wakes.load(Ordering::SeqCst), 1, "the wake is attempted");
 }
+
+#[test]
+fn only_the_task_runner_check_and_sharing_a_key_are_slow() {
+    assert!(LauncherCommand::CheckTaskRunner.is_slow());
+    let store = |share| LauncherCommand::StoreApiKey {
+        key: Secret::new("sk-test-key-1234".to_string()),
+        share,
+    };
+    assert!(store(true).is_slow(), "sharing starts Leviath");
+    assert!(LauncherCommand::LetSpecialistsUseMeta.is_slow());
+    assert!(!store(false).is_slow());
+    assert!(!LauncherCommand::LoadUserSetup.is_slow());
+    assert!(!LauncherCommand::LoadRecents.is_slow());
+}
+
+#[test]
+fn an_emitter_sends_from_another_thread_and_wakes_the_ui() {
+    let (repaint, wakes) = counting_repaint();
+    let (link, endpoint) = launcher_channel(repaint);
+    let emitter = endpoint.emitter();
+    std::thread::spawn(move || assert!(emitter.emit(LauncherEvent::Recents(Vec::new()))))
+        .join()
+        .unwrap();
+    assert_eq!(link.drain(), [LauncherEvent::Recents(Vec::new())]);
+    assert_eq!(wakes.load(Ordering::SeqCst), 1);
+    let late = endpoint.emitter();
+    drop(link);
+    assert!(!late.emit(LauncherEvent::Recents(Vec::new())));
+}

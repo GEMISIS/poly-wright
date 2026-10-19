@@ -7,7 +7,7 @@ use polywright_core::Secret;
 use polywright_core::TaskId;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
 use polywright_core::settings::CredentialSource;
-use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin};
+use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin, ProviderPreference};
 
 use crate::{
     Backend, BackendError, BoxFuture, CredentialError, CredentialProvider, InteractionAnswer,
@@ -63,6 +63,15 @@ pub enum FakeBackendCall {
         /// The key.
         key: Option<Secret>,
     },
+    /// `share_key`, with what it was given.
+    ShareKey {
+        /// The provider.
+        provider: String,
+        /// The key.
+        key: Secret,
+    },
+    /// `prefer_provider`, with the provider.
+    PreferProvider(String),
     /// `install_web_tools`, with the Brave key it was given.
     InstallWebTools {
         /// The key.
@@ -78,10 +87,17 @@ pub type ModelsReply = Result<Vec<ModelInfo>, BackendError>;
 pub type ProvidersReply = Result<Providers, BackendError>;
 /// What `connect` answers.
 pub type ConnectReply = Result<ConnectOutcome, BackendError>;
+/// What `share_key` and `prefer_provider` answer.
+pub type PreferenceReply = Result<ProviderPreference, BackendError>;
 /// What `install_web_tools` answers.
 pub type DoneReply = Result<(), BackendError>;
 /// What `validate_graph` answers: the issues found.
 pub type IssuesReply = Result<Vec<String>, BackendError>;
+
+/// What `share_key` and `prefer_provider` answer when nothing was queued.
+const PREFERRED: ProviderPreference = ProviderPreference::Preferred {
+    made_default: false,
+};
 
 /// The scripted answers to the capability methods, each in order with the
 /// last one repeating.
@@ -90,6 +106,8 @@ struct Replies {
     models: VecDeque<ModelsReply>,
     providers: VecDeque<ProvidersReply>,
     connect: VecDeque<ConnectReply>,
+    share: VecDeque<PreferenceReply>,
+    prefer: VecDeque<PreferenceReply>,
     install: VecDeque<DoneReply>,
     validate: VecDeque<IssuesReply>,
 }
@@ -119,8 +137,9 @@ impl FakeBackend {
     ///
     /// The capability methods answer what the `on_*` methods queued, in
     /// order, with the last repeating. With nothing queued, `models`,
-    /// `providers` and `validate_graph` find nothing, and `connect` answers
-    /// [`ConnectOutcome::Done`] and `install_web_tools` succeeds.
+    /// `providers` and `validate_graph` find nothing, `connect` answers
+    /// [`ConnectOutcome::Done`], `share_key` and `prefer_provider` answer
+    /// that the provider is preferred, and `install_web_tools` succeeds.
     pub fn new(status: BackendStatus, scripts: Vec<FakeTaskScript>) -> Self {
         Self {
             status,
@@ -150,6 +169,18 @@ impl FakeBackend {
     /// Queue an answer to `connect`.
     pub fn on_connect(&self, reply: ConnectReply) -> &Self {
         self.replies().connect.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `share_key`.
+    pub fn on_share_key(&self, reply: PreferenceReply) -> &Self {
+        self.replies().share.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `prefer_provider`.
+    pub fn on_prefer_provider(&self, reply: PreferenceReply) -> &Self {
+        self.replies().prefer.push_back(reply);
         self
     }
 
@@ -285,6 +316,18 @@ impl Backend for FakeBackend {
         Box::pin(async move { reply })
     }
 
+    fn share_key(&self, provider: String, key: Secret) -> BoxFuture<'_, PreferenceReply> {
+        self.record(FakeBackendCall::ShareKey { provider, key });
+        let reply = next(&mut self.replies().share, Ok(PREFERRED));
+        Box::pin(async move { reply })
+    }
+
+    fn prefer_provider(&self, provider: String) -> BoxFuture<'_, PreferenceReply> {
+        self.record(FakeBackendCall::PreferProvider(provider));
+        let reply = next(&mut self.replies().prefer, Ok(PREFERRED));
+        Box::pin(async move { reply })
+    }
+
     fn install_web_tools(&self, brave_key: Option<Secret>) -> BoxFuture<'_, DoneReply> {
         self.record(FakeBackendCall::InstallWebTools { brave_key });
         let reply = next(&mut self.replies().install, Ok(()));
@@ -385,7 +428,7 @@ impl Reasoner for ScriptedReasoner {
 /// A [`CredentialProvider`] holding one key in memory.
 pub struct FakeCredentials {
     key: Mutex<Option<Secret>>,
-    stored: Mutex<Vec<(Secret, bool)>>,
+    stored: Mutex<Vec<Secret>>,
 }
 
 impl FakeCredentials {
@@ -397,8 +440,8 @@ impl FakeCredentials {
         }
     }
 
-    /// Every `store` call so far: the key and whether it was shared.
-    pub fn stored(&self) -> Vec<(Secret, bool)> {
+    /// Every key stored so far.
+    pub fn stored(&self) -> Vec<Secret> {
         self.stored
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -432,11 +475,11 @@ impl CredentialProvider for FakeCredentials {
             .ok_or_else(|| CredentialError::Missing("no fake key".to_string()))
     }
 
-    fn store(&self, key: &Secret, share_with_leviath: bool) -> Result<(), CredentialError> {
+    fn store(&self, key: &Secret) -> Result<(), CredentialError> {
         self.stored
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .push((key.clone(), share_with_leviath));
+            .push(key.clone());
         *self.key.lock().unwrap_or_else(|e| e.into_inner()) = Some(key.clone());
         Ok(())
     }

@@ -166,12 +166,17 @@ pub(crate) struct Locations {
 }
 
 impl Locations {
-    /// The real places, as this system has them.
-    pub(crate) fn system() -> Self {
+    /// Where `profile` keeps them: the real places, as this system has them,
+    /// or a sandbox's own.
+    pub(crate) fn for_profile(profile: &polywright_core::profile::Profile) -> Self {
+        let window = match profile.storage_file() {
+            Some(file) => file.parent().map(std::path::Path::to_path_buf),
+            None => eframe::storage_dir(crate::APP_ID),
+        };
         Self {
-            settings: polywright_core::settings::FileSettingsStore::default_path(),
-            recents: polywright_core::recents::FileRecentsStore::default_path(),
-            window: eframe::storage_dir(crate::APP_ID),
+            settings: profile.settings_path(),
+            recents: profile.recents_path(),
+            window,
         }
     }
 }
@@ -196,6 +201,8 @@ pub(crate) struct UserCtx<'a> {
     pub(crate) locations: &'a Locations,
     /// egui's input time, in seconds.
     pub(crate) now: f64,
+    /// Set when the user asks to run first-run setup again.
+    pub(crate) setup_again: &'a mut bool,
 }
 
 /// What a project window's sections read and change.

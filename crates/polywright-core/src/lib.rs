@@ -15,6 +15,7 @@ pub mod ids;
 pub mod launcher;
 pub mod manifest;
 pub mod process;
+pub mod profile;
 pub mod project;
 pub mod recents;
 pub mod secret;
@@ -33,8 +34,8 @@ pub use ids::{
     TaskId, TurnId, new_id,
 };
 pub use launcher::{
-    CardStatus, LauncherCommand, LauncherEndpoint, LauncherEvent, LauncherLink, LauncherSubject,
-    PickPurpose, ProjectCard, WindowRequest, launcher_channel,
+    CardStatus, LauncherCommand, LauncherEmitter, LauncherEndpoint, LauncherEvent, LauncherLink,
+    LauncherSubject, PickPurpose, ProjectCard, UserSetup, WindowRequest, launcher_channel,
 };
 pub use project::{
     Entry, EntryKind, MARKER_DIR, MAX_ENTRIES, Project, ProjectError, ProjectSummary,

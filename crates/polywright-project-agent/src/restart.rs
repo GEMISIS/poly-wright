@@ -96,6 +96,7 @@ impl Service {
                     record,
                     activity,
                     caller: None,
+                    scout: None,
                     interactions: BTreeMap::new(),
                 },
             );

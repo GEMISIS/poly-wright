@@ -1,6 +1,7 @@
 //! Shared test support and the end-to-end tests, which drive the service
 //! through the UI's channel with fakes for every seam.
 
+mod capabilities;
 mod changes;
 mod control;
 mod conversations;
@@ -9,9 +10,10 @@ mod decisions;
 mod errors;
 mod existing;
 mod flow;
-mod not_yet;
 mod panels;
 mod restart;
+pub(crate) mod routing;
 mod setup;
+mod specialists;
 pub(crate) mod support;
 mod tasks;

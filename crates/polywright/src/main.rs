@@ -1,8 +1,9 @@
 //! The `polywright` binary: the composition root that wires real I/O (streams,
 //! environment, logger, audio device, eframe) and the real service parts
 //! (project store, git, settings file, OS credential store, Leviath, Meta's
-//! API) into the tested library. Excluded from the coverage gate, so it stays
-//! thin. No `windows_subsystem` attribute: it would detach the one binary
+//! API) into the tested library, each in the profile the command line names
+//! (the real installation, or a sandbox: see `polywright::profile`).
+//! Excluded from the coverage gate, so it stays thin. No `windows_subsystem` attribute: it would detach the one binary
 //! from the console on Windows and swallow the CLI's output.
 
 use std::ffi::OsString;
@@ -15,17 +16,18 @@ use std::time::SystemTime;
 use polywright::audio_out::{self, PlayerSlot};
 use polywright::launcher::{self, FolderPicker, LauncherParts, SystemSpawner};
 use polywright::parts::{self, Makers};
+use polywright::profile::{SandboxTools, leviath_isolation};
 use polywright::{
     Doorbell, Host, POLL_INTERVAL, SHUTDOWN_TIMEOUT, ServiceRequest, ServiceThreads, SystemEnv,
     detach, logging, run_from,
 };
-use polywright_core::recents::FileRecentsStore;
+use polywright_core::profile::{BaseDirs, Profile};
 use polywright_core::settings::FileSettingsStore;
 use polywright_core::store::FsStateStore;
 use polywright_core::vcs::GitVcs;
 use polywright_core::{Project, Repaint};
-use polywright_leviath::LeviathBackend;
-use polywright_llm::{KeyringCredentials, MetaReasoner};
+use polywright_leviath::{LeviathBackend, LeviathParts};
+use polywright_llm::{KeyScope, KeyringCredentials, MetaReasoner};
 use polywright_project_agent::{ServiceParts, ViewValidator};
 use polywright_ui::{APP_NAME, LaunchConfig, NativeMenu, PolyWrightApp, Services, native_options};
 
@@ -50,25 +52,31 @@ fn run(services: &Arc<ServiceThreads>) -> u8 {
     // Headless commands wait on this bell; the service rings it where the
     // window would repaint, and `chat` rings it for each line typed.
     let bell = Doorbell::default();
-    let run_service =
-        |request: ServiceRequest| services.spawn(service_parts(request.project), bell.repaint());
+    let run_service = |request: ServiceRequest| {
+        let parts = service_parts(request.project, &request.profile);
+        services.spawn(parts, bell.repaint())
+    };
     let wait = || bell.wait(POLL_INTERVAL);
     let launch = |cfg: LaunchConfig| launch_gui(cfg, Arc::clone(services));
     let exe = launcher::program_path(std::env::current_exe());
     let detach = |args: &[OsString]| Ok(detach::spawn(&exe, args)?);
-    let recents = launcher::recents_store(FileRecentsStore::default_path());
+    let recents = |profile: &Profile| launcher::recents_store(profile.recents_path());
+    let log_file = |profile: &Profile| logging::profile_log_file(profile, std::env::consts::OS);
     let host = Host {
         out: &mut out,
         err: &mut err,
         stdin: Box::new(BufReader::new(stdin)),
         stdin_is_terminal,
         env: &SystemEnv,
+        dirs: BaseDirs::system(),
+        os: std::env::consts::OS,
         install_logging: &logging::install_for,
-        log_file: logging::default_log_file(),
+        log_file: &log_file,
         launch_gui: &launch,
         detach: &detach,
         dev_build: cfg!(debug_assertions),
-        recents: &*recents,
+        recents: &recents,
+        sandbox_tools: &SystemSandboxTools,
         run_service: &run_service,
         wait: &wait,
         wake: bell.repaint(),
@@ -76,8 +84,36 @@ fn run(services: &Arc<ServiceThreads>) -> u8 {
     run_from(std::env::args_os().collect(), host)
 }
 
-/// The real service parts for `project`.
-fn service_parts(project: Project) -> ServiceParts {
+/// The real `lev` parts for `profile`: in a sandbox, every `lev` runs in the
+/// sandbox's own Leviath home.
+fn leviath_parts(profile: &Profile) -> LeviathParts {
+    let isolation = leviath_isolation(profile, std::env::consts::OS, &SystemEnv);
+    LeviathParts::system().isolated(isolation)
+}
+
+/// The OS credential store, as far as `profile` may use it.
+fn credentials(profile: &Profile) -> KeyringCredentials {
+    KeyringCredentials::system_in(KeyScope::for_profile(profile))
+}
+
+/// A sandbox's daemon and keychain item, for `profile --reset`. Refuses the
+/// real installation's outright.
+struct SystemSandboxTools;
+
+impl SandboxTools for SystemSandboxTools {
+    fn stop_daemon(&self, profile: &Profile) -> Result<String, String> {
+        profile.as_sandbox().ok_or("not a sandbox profile")?;
+        polywright_leviath::stop_daemon_now(&leviath_parts(profile))
+    }
+
+    fn forget_key(&self, profile: &Profile) -> Result<bool, String> {
+        profile.as_sandbox().ok_or("not a sandbox profile")?;
+        credentials(profile).forget().map_err(|e| e.to_string())
+    }
+}
+
+/// The real service parts for `project`, in `profile`.
+fn service_parts(project: Project, profile: &Profile) -> ServiceParts {
     let validate_view: ViewValidator = Arc::new(|view| {
         polywright_a2ui::parse(view)
             .and_then(|surface| polywright_a2ui::render(&surface).map(|_| ()))
@@ -86,10 +122,10 @@ fn service_parts(project: Project) -> ServiceParts {
     let makers = Makers {
         store: &|root| Arc::new(FsStateStore::new(root)),
         vcs: &|root| Arc::new(GitVcs::new(root)),
-        settings_path: FileSettingsStore::default_path(),
+        settings_path: profile.settings_path(),
         file_settings: &|path| Arc::new(FileSettingsStore::at(path)),
-        credentials: &|| Arc::new(KeyringCredentials::system()),
-        backend: &|config| Arc::new(LeviathBackend::new(config)),
+        credentials: &|| Arc::new(credentials(profile)),
+        backend: &|config| Arc::new(LeviathBackend::with_parts(config, leviath_parts(profile))),
         reasoner: &|credentials, settings, base_url| {
             Arc::new(MetaReasoner::new(credentials, settings, base_url))
         },
@@ -113,17 +149,38 @@ impl FolderPicker for RfdPicker {
     }
 }
 
-/// The real launcher: its files in the user's config directory, the system's
-/// folder dialog, and this program for new windows.
-fn launcher_parts() -> LauncherParts {
+/// The real launcher, in `profile`: its files in the profile's config
+/// folder, the system's folder dialog, this program for new windows, the OS
+/// credential store, Leviath's own preflight for the task runner, and
+/// Leviath's settings for a key shared with specialists and for Meta's place
+/// in the provider preference.
+fn launcher_parts(profile: &Profile) -> LauncherParts {
+    let checked = profile.clone();
+    let shared = profile.clone();
+    let read = profile.clone();
+    let preferred = profile.clone();
     LauncherParts {
-        recents: launcher::recents_store(FileRecentsStore::default_path()),
-        settings: launcher::settings_store(FileSettingsStore::default_path()),
+        recents: launcher::recents_store(profile.recents_path()),
+        settings: launcher::settings_store(profile.settings_path()),
         picker: Arc::new(RfdPicker),
         spawner: Arc::new(SystemSpawner::default()),
         exe: launcher::program_path(std::env::current_exe()),
         os: std::env::consts::OS,
         now: SystemTime::now,
+        credentials: Arc::new(credentials(profile)),
+        task_runner: Arc::new(move || polywright_leviath::check_now(&leviath_parts(&checked))),
+        share_key: Arc::new(move |key| {
+            polywright_leviath::share_key_now(&leviath_parts(&shared), key)
+                .map_err(|e| e.to_string())
+        }),
+        meta_preference: Arc::new(move || {
+            polywright_leviath::meta_preference_now(&leviath_parts(&read))
+        }),
+        prefer_meta: Arc::new(move || {
+            polywright_leviath::prefer_meta_now(&leviath_parts(&preferred))
+                .map_err(|e| e.to_string())
+        }),
+        profile: profile.clone(),
     }
 }
 
@@ -154,6 +211,7 @@ fn launch_gui(cfg: LaunchConfig, services: Arc<ServiceThreads>) -> anyhow::Resul
     open_audio(Arc::clone(&players));
     let cues = audio_out::cue_sink(players);
     let options = native_options(&cfg);
+    let profile = cfg.profile.clone();
     let app: eframe::AppCreator<'_> = Box::new(move |cc| {
         let ctx = cc.egui_ctx.clone();
         let repaint: Repaint = Arc::new({
@@ -162,12 +220,12 @@ fn launch_gui(cfg: LaunchConfig, services: Arc<ServiceThreads>) -> anyhow::Resul
         });
         // The launcher runs on its own thread, which stops when the app,
         // which holds this link, is dropped.
-        let launcher = services.spawn_launcher(launcher_parts(), repaint);
+        let launcher = services.spawn_launcher(launcher_parts(&profile), repaint);
         let threads = Arc::clone(&services);
         let open_project = Box::new(move |project: Project| {
             let ctx = ctx.clone();
             let repaint: Repaint = Arc::new(move || ctx.request_repaint());
-            threads.spawn(service_parts(project), repaint)
+            threads.spawn(service_parts(project, &profile), repaint)
         });
         let services = Services {
             launcher,

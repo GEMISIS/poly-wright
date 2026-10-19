@@ -8,8 +8,11 @@ use polywright_core::conversation::{Message, MessageContent, Question, QuestionO
 use polywright_core::decision::{
     AutonomyLevel, DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
-use polywright_core::settings::CredentialSource;
-use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin, SetupReport};
+use polywright_core::launcher::UserSetup;
+use polywright_core::settings::{CredentialSource, ONBOARDING_VERSION};
+use polywright_core::setup::{
+    BackendStatus, CredentialStatus, KeyOrigin, ProviderPreference, SetupReport,
+};
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult};
 use polywright_core::workspace::ViewSpec;
 use polywright_core::{ConversationId, DecisionId, MessageId, QuestionId, TaskId, TaskStatus};
@@ -151,6 +154,40 @@ pub(crate) fn ready_report() -> SetupReport {
         git_note: None,
         autonomy: AutonomyLevel::Balanced,
         autonomy_from_project: false,
+        meta_preference: ProviderPreference::Preferred {
+            made_default: false,
+        },
+    }
+}
+
+/// What the user has set up when nothing is missing and first-run setup
+/// is done.
+pub(crate) fn ready_user() -> UserSetup {
+    let report = ready_report();
+    UserSetup {
+        credentials: report.credentials,
+        task_runner: report.backend,
+        autonomy: AutonomyLevel::Balanced,
+        onboarding: Some(ONBOARDING_VERSION),
+        meta_preference: report.meta_preference,
+    }
+}
+
+/// Where Meta stands when Leviath prefers Anthropic and leaves Meta out.
+pub(crate) fn meta_left_out() -> ProviderPreference {
+    ProviderPreference::LeftOut {
+        preference: vec!["anthropic".to_string()],
+    }
+}
+
+/// What a new user has: no key, the task runner not checked, and first-run
+/// setup to do.
+pub(crate) fn new_user() -> UserSetup {
+    UserSetup {
+        credentials: missing_report().credentials,
+        task_runner: BackendStatus::Unknown,
+        onboarding: None,
+        ..ready_user()
     }
 }
 
@@ -171,6 +208,7 @@ pub(crate) fn missing_report() -> SetupReport {
         git_note: None,
         autonomy: AutonomyLevel::Balanced,
         autonomy_from_project: false,
+        meta_preference: ProviderPreference::Unknown,
     }
 }
 
@@ -195,5 +233,59 @@ pub(crate) fn view(id: &str, title: &str, document: &str, accepted: bool) -> Vie
         description: "Made for tests".to_string(),
         a2ui: document.parse().expect("a JSON document"),
         accepted,
+    }
+}
+
+/// A need to read 3D models in OBJ files.
+pub(crate) fn obj_need() -> polywright_core::capability::ContentNeed {
+    polywright_core::capability::ContentNeed {
+        mime: "model/obj".to_string(),
+        direction: polywright_core::capability::Direction::Read,
+        why: "it reads the meshes".to_string(),
+    }
+}
+
+/// The graph of the mesh checker the agent creator designs in tests: it
+/// reads files freely, and edits them and runs commands only with approval.
+pub(crate) const MESH_GRAPH: &str = r#"{
+  "entry": "check",
+  "tool_permissions": {"read_file": "allow", "edit_file": "ask", "shell": "ask"},
+  "stages": [
+    {"name": "check", "tools": ["read_file", "list_dir", "context_read"]},
+    {"name": "fix", "tools": ["edit_file", "shell", "submit_output"]}
+  ]
+}"#;
+
+/// The mesh checker the agent creator designs in tests, which needs a model
+/// that reads OBJ files.
+pub(crate) fn mesh_specialist() -> polywright_core::specialist::ProjectSpecialist {
+    polywright_core::specialist::ProjectSpecialist {
+        schema: polywright_core::specialist::SPECIALIST_SCHEMA,
+        id: "mesh-checker".to_string(),
+        name: "Mesh checker".to_string(),
+        description: "Checks 3D models for holes and flipped faces.".to_string(),
+        read_only: false,
+        needs: vec![obj_need()],
+        route: Some(polywright_core::capability::ModelRoute {
+            provider: "openai".to_string(),
+            model: "gpt-4o".to_string(),
+        }),
+        graph: MESH_GRAPH.parse().expect("a JSON graph"),
+        created_at: time(1_700_000_000).into(),
+    }
+}
+
+/// A project specialist as the Agents page lists it, with nothing to
+/// check.
+pub(crate) fn agent(id: &str, name: &str) -> polywright_core::specialist::AgentSummary {
+    polywright_core::specialist::AgentSummary {
+        id: id.to_string(),
+        name: name.to_string(),
+        description: format!("{name} does one thing well."),
+        built_in: false,
+        read_only: true,
+        needs: Vec::new(),
+        route: None,
+        status: None,
     }
 }

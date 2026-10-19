@@ -28,6 +28,11 @@ pub trait Host: Send + Sync {
     fn random(&self, buf: &mut [u8]) -> Result<(), String>;
     /// This process's id.
     fn pid(&self) -> u32;
+    /// Where the sidecar registry goes instead of its usual place, such as a
+    /// sandbox profile's own folder; `None` keeps the usual place.
+    fn sidecars(&self) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// The real machine.

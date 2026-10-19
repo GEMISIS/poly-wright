@@ -21,6 +21,7 @@
 //!   "git_note": "inside the repository at /home/me",
 //!   "autonomy": "balanced",
 //!   "autonomy_from_project": false,
+//!   "meta_preference": { "state": "left_out", "preference": ["anthropic"] },
 //!   "polywright_version": "0.1.0"
 //! }
 //! ```
@@ -192,14 +193,28 @@ pub fn lines(report: &SetupReport) -> String {
         "not kept yet; conversations stay in memory until you agree to .polywright/"
     };
     format!(
-        "{key}  Leviath:  {backend}\n  Model:    {model}\n  Git:      {git}\n  State:    {state}\n  \
-         Autonomy: {autonomy}\n",
+        "{key}  Leviath:  {backend}\n{meta}  Model:    {model}\n  Git:      {git}\n  State:    \
+         {state}\n  Autonomy: {autonomy}\n",
         key = key_line(&report.credentials),
         backend = backend_text(&report.backend),
+        meta = meta_line(report),
         model = report.model,
         git = git_text(report),
         autonomy = autonomy_text(report),
     )
+}
+
+/// A line saying specialists can't use the Meta key, when Leviath's
+/// provider preference leaves Meta out; nothing otherwise.
+fn meta_line(report: &SetupReport) -> String {
+    match report.meta_preference.left_out() {
+        Some(preference) => format!(
+            "  Meta:     specialists can't use your key yet; Leviath sends them to {} (the \
+             window can add Meta after them)\n",
+            preference.join(", ")
+        ),
+        None => String::new(),
+    }
 }
 
 /// Whether the project is its own git repository, and what to do if not.

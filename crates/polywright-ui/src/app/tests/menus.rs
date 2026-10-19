@@ -22,11 +22,7 @@ use crate::views::Page;
 impl Rig {
     /// Every command the launcher was sent since the last call.
     fn launched(&self) -> Vec<LauncherCommand> {
-        let mut commands = Vec::new();
-        while let Some(command) = self.launcher.try_recv() {
-            commands.push(command);
-        }
-        commands
+        self.launched_by_screen()
     }
 
     /// Choose `action` from the fake native menu and draw a frame.
@@ -447,7 +443,7 @@ fn the_projects_folder_is_picked_saved_and_refused_through_the_launcher() {
     }));
     rig.harness.run();
     assert!(rig.has_label("/Users/sam/Projects"));
-    rig.click("Change the projects folder");
+    rig.reveal_and_click("Change the projects folder");
     assert_eq!(
         rig.launched(),
         [LauncherCommand::PickFolder(PickPurpose::ProjectsFolder)]
@@ -458,7 +454,7 @@ fn the_projects_folder_is_picked_saved_and_refused_through_the_launcher() {
     }));
     rig.harness.run();
     assert!(rig.launched().is_empty(), "cancelled");
-    rig.click("Change the projects folder");
+    rig.reveal_and_click("Change the projects folder");
     rig.launched();
     assert!(rig.launcher.emit(LauncherEvent::FolderPicked {
         purpose: PickPurpose::ProjectsFolder,
@@ -479,7 +475,7 @@ fn the_projects_folder_is_picked_saved_and_refused_through_the_launcher() {
     assert!(rig.has_label("Saved"));
     assert!(rig.has_label("/Volumes/work"));
 
-    rig.click("Change the projects folder");
+    rig.reveal_and_click("Change the projects folder");
     assert!(rig.launcher.emit(LauncherEvent::Refused {
         about: LauncherSubject::Picker,
         message: "The folder picker could not open.".to_string(),

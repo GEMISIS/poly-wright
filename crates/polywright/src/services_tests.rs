@@ -89,6 +89,16 @@ fn agent(id: &str) -> AgentDefinition {
     }
 }
 
+fn specialist(id: &str) -> polywright_backend::SpecialistDefinition {
+    polywright_backend::SpecialistDefinition {
+        id: id.to_string(),
+        name: id.to_string(),
+        description: String::new(),
+        read_only: true,
+        graph: serde_json::Value::Null,
+    }
+}
+
 #[test]
 fn the_project_agent_shuts_its_backend_down_before_join_returns() {
     let temp = TempProject::named("demo");
@@ -111,6 +121,8 @@ fn the_project_agent_shuts_its_backend_down_before_join_returns() {
             project_creator: agent("project-creator"),
             existing_project_creator: agent("project-creator"),
             specialists: Vec::new(),
+            agent_creator: specialist("agent-creator"),
+            provider_scout: specialist("provider-scout"),
         },
         validate_view: Arc::new(|_| Ok(())),
         project,
@@ -161,15 +173,27 @@ fn the_launcher_answers_on_its_own_thread_and_is_joined_with_the_rest() {
         exe: std::path::PathBuf::from("polywright"),
         os: "linux",
         now: std::time::SystemTime::now,
+        credentials: Arc::new(polywright_backend::fake::FakeCredentials::new(None)),
+        task_runner: Arc::new(|| polywright_core::setup::BackendStatus::Unknown),
+        share_key: Arc::new(|_key: &polywright_core::Secret| {
+            Ok(polywright_core::setup::ProviderPreference::Unknown)
+        }),
+        meta_preference: Arc::new(|| polywright_core::setup::ProviderPreference::Unknown),
+        prefer_meta: Arc::new(|| Ok(polywright_core::setup::ProviderPreference::Unknown)),
+        profile: polywright_core::profile::Profile::real(Default::default()),
     };
     let threads = ServiceThreads::default();
     let link = threads.spawn_launcher(parts, no_repaint());
     assert!(link.send(polywright_core::LauncherCommand::LoadRecents));
+    assert!(link.send(polywright_core::LauncherCommand::CheckTaskRunner));
     let mut got = Vec::new();
-    wait_until("the recents and the defaults", &mut || {
-        got.extend(link.drain());
-        got.len() == 2
-    });
+    wait_until(
+        "the recents, the defaults and the user's setup",
+        &mut || {
+            got.extend(link.drain());
+            got.len() == 3
+        },
+    );
     drop(link);
     assert_eq!(threads.join(PATIENT), 0);
 }
