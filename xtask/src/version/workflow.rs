@@ -7,8 +7,9 @@
 //! - Jobs are keys indented two spaces directly under a column-zero `jobs:`.
 //! - A list is either a one-line flow sequence (`needs: [a, b]`) or a block
 //!   sequence (`- a` lines indented under the key).
-//! - alpha.yml's build matrix is a list of `- target: <triple>` entries, and
-//!   the expected archive count is a `EXPECTED_ARCHIVES: "N"` line.
+//! - alpha.yml's build matrix is a list of `- target: <triple>` entries,
+//!   each with an `installer: <file>` key, and the expected counts are
+//!   `EXPECTED_ARCHIVES: "N"` and `EXPECTED_INSTALLERS: "N"` lines.
 //!
 //! Anything that does not follow them reads as absent, and the checks report
 //! an absent list as a problem rather than treating it as empty.
@@ -155,11 +156,34 @@ pub fn target_count(job: &Job<'_>) -> usize {
 
 /// Every `EXPECTED_ARCHIVES:` value in `workflow`, unquoted, in order.
 pub fn expected_archives(workflow: &str) -> Vec<String> {
+    expected(workflow, "EXPECTED_ARCHIVES")
+}
+
+/// Every `<key>:` value in `workflow`, unquoted, in order.
+pub fn expected(workflow: &str, key: &str) -> Vec<String> {
+    let prefix = format!("{key}:");
     workflow
         .lines()
-        .filter_map(|l| l.trim_start().strip_prefix("EXPECTED_ARCHIVES:"))
+        .filter_map(|l| l.trim_start().strip_prefix(prefix.as_str()))
         .map(|value| unquote(strip_comment(value)).to_owned())
         .collect()
+}
+
+/// The job's `- target:` entries in order, each with its `installer:`
+/// value, if it has one.
+pub fn matrix_entries(job: &Job<'_>) -> Vec<(String, Option<String>)> {
+    let mut entries: Vec<(String, Option<String>)> = Vec::new();
+    for line in &job.lines {
+        let line = line.trim_start();
+        if let Some(target) = line.strip_prefix("- target:") {
+            entries.push((unquote(strip_comment(target)).to_owned(), None));
+        } else if let (Some(installer), Some(entry)) =
+            (line.strip_prefix("installer:"), entries.last_mut())
+        {
+            entry.1 = Some(unquote(strip_comment(installer)).to_owned());
+        }
+    }
+    entries
 }
 
 // ── The checks ───────────────────────────────────────────────────────────────
@@ -292,6 +316,57 @@ pub fn archive_drift(alpha: &str) -> Vec<String> {
             )
         })
         .collect()
+}
+
+/// Every way alpha.yml's installers disagree with `EXPECTED_INSTALLERS` or
+/// with `cargo xtask package`.
+///
+/// Every target ships an installer beside its archive. Its `installer:` must
+/// be the file `cargo xtask package` makes for that target, which is what
+/// the build uploads, and the release step counts them against
+/// `EXPECTED_INSTALLERS`.
+pub fn installer_drift(alpha: &str) -> Vec<String> {
+    let values = expected(alpha, "EXPECTED_INSTALLERS");
+    let Some(first) = values.first() else {
+        return vec![format!(
+            "{ALPHA_WORKFLOW} has no `EXPECTED_INSTALLERS: \"N\"` line"
+        )];
+    };
+    let Ok(expected) = first.parse::<usize>() else {
+        return vec![format!(
+            "{ALPHA_WORKFLOW}'s EXPECTED_INSTALLERS is `{first}`, not a number"
+        )];
+    };
+    let mut drift = Vec::new();
+    for job in jobs(alpha) {
+        let entries = matrix_entries(&job);
+        if entries.is_empty() {
+            continue;
+        }
+        for (target, installer) in &entries {
+            let made = crate::package::Target::parse(target).map(|t| t.installer());
+            match (installer, made) {
+                (None, _) => drift.push(format!(
+                    "{ALPHA_WORKFLOW}'s `{target}` entry has no `installer:`"
+                )),
+                (Some(_), Err(e)) => drift.push(format!("{ALPHA_WORKFLOW}: {e}")),
+                (Some(named), Ok(made)) if *named != made => drift.push(format!(
+                    "{ALPHA_WORKFLOW}'s `{target}` installer is `{named}`, but \
+                     `cargo xtask package` makes `{made}`"
+                )),
+                (Some(_), Ok(_)) => {}
+            }
+        }
+        let listed = entries.iter().filter(|(_, i)| i.is_some()).count();
+        if listed != expected {
+            drift.push(format!(
+                "{ALPHA_WORKFLOW}'s `{}` matrix lists {listed} installer(s) but \
+                 EXPECTED_INSTALLERS is {expected}",
+                job.id
+            ));
+        }
+    }
+    drift
 }
 
 #[cfg(test)]

@@ -137,7 +137,13 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   # `cargo xtask version --check` holds this matrix's `- target:` entries and
-  # `EXPECTED_ARCHIVES` in the release job to each other.
+  # `EXPECTED_ARCHIVES` in the release job to each other, its `installer:`
+  # entries to `EXPECTED_INSTALLERS`, and each installer's name to the one
+  # `cargo xtask package` makes for its target.
+  #
+  # Each target ships two files: the archive (the bare binary, for the CLI)
+  # and the installer (`cargo xtask package`: a .dmg, an .msi or an
+  # AppImage). The installers are unsigned.
   build:
     name: Build (${{ matrix.target }})
     needs: gate
@@ -155,6 +161,7 @@ jobs:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-22.04
             artifact: polywright-linux-x64
+            installer: polywright-linux-x64.AppImage
             ext: tar.gz
           # A native ARM runner rather than a cross toolchain: alsa-sys links
           # the target's ALSA through pkg-config, which a cross build would
@@ -162,20 +169,24 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-22.04-arm
             artifact: polywright-linux-arm64
+            installer: polywright-linux-arm64.AppImage
             ext: tar.gz
           - target: aarch64-apple-darwin
             os: macos-latest
             artifact: polywright-macos-arm64
+            installer: polywright-macos-arm64.dmg
             ext: tar.gz
           # Cross-compiled on the Apple Silicon runner. Xcode's SDK and linker
           # build for both architectures, so no extra toolchain is needed.
           - target: x86_64-apple-darwin
             os: macos-latest
             artifact: polywright-macos-x64
+            installer: polywright-macos-x64.dmg
             ext: tar.gz
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             artifact: polywright-windows-x64
+            installer: polywright-windows-x64.msi
             ext: zip
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -210,7 +221,12 @@ jobs:
             *-windows-msvc) export RUSTFLAGS="$RUSTFLAGS -C control-flow-guard" ;;
           esac
           echo "RUSTFLAGS=$RUSTFLAGS"
-          cargo build --release --bin polywright --target "$TARGET"
+          # Windows also ships the Start Menu's console-less launcher.
+          bins=(--bin polywright)
+          case "$TARGET" in
+            *-windows-msvc) bins+=(--bin polywright-app) ;;
+          esac
+          cargo build --release "${bins[@]}" --target "$TARGET"
       - name: Package archive
         shell: bash
         env:
@@ -232,6 +248,56 @@ jobs:
         with:
           name: ${{ matrix.artifact }}.${{ matrix.ext }}
           path: ${{ matrix.artifact }}.${{ matrix.ext }}
+      # appimagetool and the runtime it embeds, pinned by release and by
+      # checksum, so nothing unpinned is fetched while packaging. To move
+      # them, download the new files and replace both version and checksums.
+      - name: Fetch appimagetool
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          APPIMAGETOOL_VERSION: "1.9.1"
+          RUNTIME_VERSION: "20251108"
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            x86_64-*)
+              arch=x86_64
+              tool_sha=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+              runtime_sha=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+              ;;
+            aarch64-*)
+              arch=aarch64
+              tool_sha=f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
+              runtime_sha=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
+              ;;
+          esac
+          dir="$RUNNER_TEMP/appimage"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/appimagetool" \
+            "https://github.com/AppImage/appimagetool/releases/download/$APPIMAGETOOL_VERSION/appimagetool-$arch.AppImage"
+          curl -fsSL -o "$dir/runtime" \
+            "https://github.com/AppImage/type2-runtime/releases/download/$RUNTIME_VERSION/runtime-$arch"
+          printf '%s  %s\n' "$tool_sha" "$dir/appimagetool" "$runtime_sha" "$dir/runtime" | sha256sum --strict -c -
+          chmod +x "$dir/appimagetool"
+          {
+            echo "APPIMAGETOOL=$dir/appimagetool"
+            echo "APPIMAGE_RUNTIME=$dir/runtime"
+          } >> "$GITHUB_ENV"
+      # The binary built above, hardening and all: `--no-build` packages it
+      # rather than building again under this step's different RUSTFLAGS.
+      # The .msi uses the WiX 3 the Windows image ships (in `WIX`).
+      - name: Package installer
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo xtask package --target "$TARGET" --no-build --out dist
+      - name: Upload installer
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: ${{ matrix.installer }}
+          path: dist/${{ matrix.installer }}
+          if-no-files-found: error
 
   release:
     name: Publish Alpha
@@ -279,9 +345,11 @@ jobs:
       - name: Prepare release files
         env:
           SHA_FULL: ${{ steps.info.outputs.sha_full }}
-          # One per `- target:` in the build matrix; `cargo xtask version
-          # --check` fails when the two disagree.
+          # One per `- target:` in the build matrix, and one per
+          # `installer:`; `cargo xtask version --check` fails when they
+          # disagree.
           EXPECTED_ARCHIVES: "5"
+          EXPECTED_INSTALLERS: "5"
         run: |
           set -euo pipefail
           mkdir -p release/
@@ -293,8 +361,9 @@ jobs:
           # channel release carrying no binaries is worse than no release at
           # all. Count what arrived against the build matrix.
           found=$(find release -type f | wc -l | tr -d ' ')
-          if [ "$found" -ne "$EXPECTED_ARCHIVES" ]; then
-            echo "::error::expected $EXPECTED_ARCHIVES platform archives, found $found:"
+          expected=$((EXPECTED_ARCHIVES + EXPECTED_INSTALLERS))
+          if [ "$found" -ne "$expected" ]; then
+            echo "::error::expected $EXPECTED_ARCHIVES platform archives and $EXPECTED_INSTALLERS installers, found $found files:"
             ls -la release/
             exit 1
           fi
@@ -340,15 +409,15 @@ jobs:
 
             ### Install
 
-            Download the archive for your platform and `SHA256SUMS`, then:
-            ```bash
-            sha256sum -c SHA256SUMS --ignore-missing
-            tar xzf polywright-*.tar.gz    # or unzip on Windows
-            ./polywright --version
-            ```
+            Download the installer for your platform:
+            - **macOS:** `polywright-macos-arm64.dmg` (Apple silicon) or `polywright-macos-x64.dmg` (Intel). Open it and drag PolyWright to Applications.
+            - **Windows:** `polywright-windows-x64.msi`. It installs for you alone, adds PolyWright to the Start Menu and `polywright` to your PATH, and uninstalls from Settings > Apps.
+            - **Linux:** `polywright-linux-x64.AppImage` or `polywright-linux-arm64.AppImage`. Make it executable (`chmod +x`) and run it.
 
-            The binaries are unsigned. On macOS, clear the quarantine flag with
-            `xattr -d com.apple.quarantine polywright`. On Linux, PolyWright needs
-            libxkbcommon, Wayland or X11, Vulkan or GL drivers, and libasound2.
+            The installers are unsigned, so the first launch asks once:
+            - macOS: right-click PolyWright in Applications and choose Open, or use System Settings > Privacy & Security > Open Anyway.
+            - Windows: in the SmartScreen prompt, choose More info > Run anyway.
+
+            The archives hold the bare `polywright` binary, for the command line. Check any download with `sha256sum -c SHA256SUMS --ignore-missing`. On macOS, clear an archive's quarantine flag with `xattr -d com.apple.quarantine polywright`. On Linux, PolyWright needs libxkbcommon, Wayland or X11, Vulkan or GL drivers, and libasound2.
           prerelease: true
           files: release/*

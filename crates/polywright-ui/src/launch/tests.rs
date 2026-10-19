@@ -80,6 +80,15 @@ fn native_options_open_a_centered_wgpu_window_that_remembers_its_place() {
     assert_eq!(options.renderer, eframe::Renderer::Wgpu);
     assert!(options.centered);
     assert!(options.persist_window);
+    let icon = viewport.icon.as_deref().expect("the app icon");
+    assert_eq!((icon.width, icon.height), (512, 512));
+    assert_eq!(icon.rgba.len(), 512 * 512 * 4);
+}
+
+#[test]
+fn only_a_png_makes_a_window_icon() {
+    assert!(window_icon(ICON_PNG).is_some());
+    assert!(window_icon(b"not a png").is_none());
 }
 
 #[test]

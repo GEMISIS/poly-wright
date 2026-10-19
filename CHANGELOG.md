@@ -8,6 +8,13 @@ Release binaries ship through the alpha, beta and stable channels described in [
 
 ### Added
 
+- **Installers.** Each release now carries an installer for every platform beside the bare binaries. The installers are unsigned for now; README's Install section has the first-launch steps.
+  - **macOS:** a `.dmg` per architecture, holding `PolyWright.app` and an Applications link.
+  - **Windows:** a per-user `.msi`. It installs to `%LOCALAPPDATA%\Programs\PolyWright`, adds a Start Menu shortcut and the user PATH entry, and uninstalls from Settings > Apps.
+  - **Linux:** an AppImage per architecture, with its desktop entry and icons.
+  - **Opened from Finder, the Start Menu or a desktop entry,** PolyWright opens its start page in the same process, with no console window.
+  - **The app icon** is the Building blocks mark, rendered from the same painter code the app draws it with. The window, the Dock and the taskbar use it.
+  - **`cargo xtask install`** installs from source exactly where the installer would, replacing an installed copy; `--dest` installs into a test folder instead. `cargo xtask package` builds this machine's installer, and `cargo xtask icons` regenerates the icons.
 - **A redesigned app.**
   - PolyWright opens on a start page: start a new project with the Project Creator, open a folder, or pick a recent project.
   - Opening a folder with no PolyWright configuration sets it up in place. The Project Creator reads the code, proposes the project's details, and saves them in `.polywright/` to commit with the code. Nothing else in the project changes.

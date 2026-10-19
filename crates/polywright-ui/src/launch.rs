@@ -1,5 +1,6 @@
 //! How the window is configured before the first frame.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use eframe::egui;
@@ -36,6 +37,27 @@ const INNER_SIZE: [f32; 2] = shell::WINDOW_DEFAULT;
 
 /// The smallest the window can be made while the shell still lays out well.
 const MIN_INNER_SIZE: [f32; 2] = shell::WINDOW_MIN;
+
+/// The window's icon: the app icon, which `cargo xtask icons` renders from
+/// the logo mark, so the Dock and the taskbar show it even when PolyWright
+/// runs outside its installed bundle. On macOS it is the tile on Apple's icon
+/// grid, as in the app bundle; elsewhere, the full tile.
+#[cfg(target_os = "macos")]
+pub const ICON_PNG: &[u8] =
+    include_bytes!("../../../packaging/icons/PolyWright.iconset/icon_256x256@2x.png");
+
+/// The window's icon: the app icon, which `cargo xtask icons` renders from
+/// the logo mark, so the Dock and the taskbar show it even when PolyWright
+/// runs outside its installed bundle. On macOS it is the tile on Apple's icon
+/// grid, as in the app bundle; elsewhere, the full tile.
+#[cfg(not(target_os = "macos"))]
+pub const ICON_PNG: &[u8] =
+    include_bytes!("../../../packaging/icons/hicolor/512x512/apps/dev.polywright.app.png");
+
+/// `png` decoded as a window icon, or `None` if it is not a PNG.
+pub fn window_icon(png: &[u8]) -> Option<Arc<egui::IconData>> {
+    eframe::icon_data::from_png_bytes(png).ok().map(Arc::new)
+}
 
 /// Everything the shell needs to know to open a window.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,12 +127,14 @@ pub(crate) fn sandbox_tag(ui: &mut egui::Ui) {
 
 /// The eframe options for opening `config`'s window.
 pub fn native_options(config: &LaunchConfig) -> eframe::NativeOptions {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title(window_title(config.project.as_ref(), &config.profile))
+        .with_app_id(APP_ID)
+        .with_inner_size(INNER_SIZE)
+        .with_min_inner_size(MIN_INNER_SIZE);
+    viewport.icon = window_icon(ICON_PNG);
     eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(window_title(config.project.as_ref(), &config.profile))
-            .with_app_id(APP_ID)
-            .with_inner_size(INNER_SIZE)
-            .with_min_inner_size(MIN_INNER_SIZE),
+        viewport,
         renderer: eframe::Renderer::Wgpu,
         centered: true,
         persist_window: true,

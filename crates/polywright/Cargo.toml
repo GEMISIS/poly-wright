@@ -20,6 +20,13 @@ path = "src/main.rs"
 # collide with the lib's output name.
 doc = false
 
+# The Windows Start Menu's launcher: a GUI-subsystem program that starts
+# `polywright.exe` with no console window (see its main.rs).
+[[bin]]
+name = "polywright-app"
+path = "src/bin/polywright-app/main.rs"
+doc = false
+
 [dependencies]
 polywright-core = { workspace = true }
 polywright-audio = { workspace = true }

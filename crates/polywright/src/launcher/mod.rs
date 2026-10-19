@@ -369,6 +369,28 @@ pub fn program_path(current: std::io::Result<PathBuf>) -> PathBuf {
     })
 }
 
+/// The program a new window runs, given this executable's path (`current`)
+/// and the `APPIMAGE` and `APPDIR` variables an AppImage's runtime sets.
+///
+/// Inside an AppImage, this executable lives in a mount that goes away when
+/// the first process exits, taking a window started from it along; a new
+/// window therefore runs the AppImage itself. Only when this executable is
+/// inside `APPDIR`: a terminal started from some other AppImage passes the
+/// variables on to everything run in it.
+pub fn own_program(
+    current: std::io::Result<PathBuf>,
+    appimage: Option<String>,
+    appdir: Option<String>,
+) -> PathBuf {
+    let current = program_path(current);
+    match (appimage, appdir) {
+        (Some(image), Some(dir)) if !image.is_empty() && current.starts_with(&dir) => {
+            PathBuf::from(image)
+        }
+        _ => current,
+    }
+}
+
 /// The recents as a [`LauncherEvent::Recents`] of cards.
 fn recents_event(entries: &[RecentEntry]) -> LauncherEvent {
     LauncherEvent::Recents(entries.iter().map(card_for).collect())

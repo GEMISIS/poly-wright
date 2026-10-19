@@ -1004,3 +1004,27 @@ fn the_program_path_falls_back_to_the_path_lookup() {
         PathBuf::from("polywright")
     );
 }
+
+#[test]
+fn inside_an_appimage_new_windows_run_the_appimage() {
+    let mounted = || Ok(PathBuf::from("/tmp/.mount_PolyAb/usr/bin/polywright"));
+    let image = || Some("/home/sam/PolyWright.AppImage".to_string());
+    let dir = || Some("/tmp/.mount_PolyAb".to_string());
+    assert_eq!(
+        own_program(mounted(), image(), dir()),
+        PathBuf::from("/home/sam/PolyWright.AppImage")
+    );
+    assert_eq!(
+        own_program(Ok(PathBuf::from("/usr/bin/polywright")), image(), dir()),
+        PathBuf::from("/usr/bin/polywright"),
+        "variables inherited from another AppImage"
+    );
+    assert_eq!(
+        own_program(mounted(), Some(String::new()), dir()),
+        PathBuf::from("/tmp/.mount_PolyAb/usr/bin/polywright")
+    );
+    assert_eq!(
+        own_program(mounted(), None, None),
+        PathBuf::from("/tmp/.mount_PolyAb/usr/bin/polywright")
+    );
+}

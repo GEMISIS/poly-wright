@@ -9,6 +9,7 @@
 //! cargo xtask gallery --size 1280x800       one size only
 //! cargo xtask gallery --theme dark          one theme only
 //! cargo xtask gallery --scale 2             Retina-sharp images
+//! cargo xtask icons                         the app icon, through --logo DIR
 //! ```
 //!
 //! Each scene drives the public `PolyWrightApp` API through egui_kittest with
@@ -17,6 +18,7 @@
 //! service would. Files are named `<scene>-<w>x<h>-<theme>.png`.
 
 mod fixtures;
+mod logo;
 mod scenes;
 mod stage;
 
@@ -72,6 +74,12 @@ fn parse(args: &[String]) -> Result<Args> {
                     "light" => vec![Theme::Light],
                     other => bail!("unknown theme `{other}` (dark or light)"),
                 }
+            }
+            "--logo" => {
+                let dir = PathBuf::from(value()?);
+                let written = logo::render_all(&dir)?;
+                println!("wrote {written} icon images to {}", dir.display());
+                std::process::exit(0);
             }
             "--list" => {
                 for scene in scenes::all() {
