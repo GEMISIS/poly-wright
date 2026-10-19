@@ -1,6 +1,9 @@
 //! A specialist task: the card the conversation shows for it, and the
 //! pieces the drawer's Tasks tab shares with it (the status pill, the
-//! specialist's icon, its request for the user, the way to its changes).
+//! specialist's icon, its request for the user, the way to its changes,
+//! and telling it something ([`tell`])).
+
+pub(crate) mod tell;
 
 use std::time::SystemTime;
 
@@ -95,6 +98,7 @@ fn contents(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut 
         let line = Text::Callout.color(detail, p.text_secondary);
         ui.add(egui::Label::new(line).truncate());
     };
+    let can_tell = tell::can_tell(record, card.tasks);
     indented(ui, &mut |ui| {
         ui.horizontal(|ui| {
             if record.status.is_terminal() {
@@ -102,15 +106,25 @@ fn contents(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut 
                 review(ui, record, ui_state, out);
                 return;
             }
-            // Stop keeps the row's right edge; what the task is doing fills
-            // the rest.
+            // Stop and the ⋯ menu keep the row's right edge; what the task
+            // is doing fills the rest.
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 stop(ui, record, card.tasks, ui_state, out);
+                if can_tell {
+                    tell::menu(ui, record, ui_state);
+                }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     detail.iter().for_each(|detail| line(ui, detail));
                 });
             });
         });
+        tell::sent(ui, card.task, card.tasks, true);
+        if can_tell && ui_state.chat.telling.as_ref() == Some(card.task) {
+            ui.add_space(space::S4);
+            if tell::field(ui, record, ui_state, out, true) {
+                ui_state.chat.telling = None;
+            }
+        }
         auto_approved(ui, record);
     });
 }

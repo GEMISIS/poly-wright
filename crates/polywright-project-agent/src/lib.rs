@@ -56,6 +56,7 @@ mod resume;
 mod service;
 mod setup;
 mod specialists;
+mod task_messages;
 mod task_tools;
 mod tasks;
 mod tools;

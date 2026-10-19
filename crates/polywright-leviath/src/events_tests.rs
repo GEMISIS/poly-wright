@@ -262,7 +262,8 @@ fn a_tracker_reports_each_change_once() {
         from: "plan".into(),
         to: "implement".into(),
     };
-    assert_eq!(tracker.frame(&moved, &mut out), Next::Continue);
+    // A new stage is read again, for whether it takes messages.
+    assert_eq!(tracker.frame(&moved, &mut out), Next::Reread);
     assert_eq!(
         out,
         vec![
@@ -326,9 +327,10 @@ fn a_tracker_reports_tools_and_questions() {
         from: "a".into(),
         to: String::new(),
     };
-    for frame in [&started, &failed, &asked, &asked, &moved] {
+    for frame in [&started, &failed, &asked, &asked] {
         assert_eq!(tracker.frame(frame, &mut out), Next::Continue);
     }
+    assert_eq!(tracker.frame(&moved, &mut out), Next::Reread);
     assert_eq!(
         out,
         vec![
@@ -388,6 +390,7 @@ fn record(status: RunStatus) -> RunState {
         status,
         error: None,
         title: Some("t".into()),
+        accepts_messages: None,
         current_stage: Some(StageName {
             name: "review".into(),
         }),
@@ -434,6 +437,31 @@ fn a_snapshot_reports_status_and_the_open_question() {
         tracker.snapshot(&record(RunStatus::Complete), None, &mut out),
         Next::Complete
     );
+}
+
+#[test]
+fn a_snapshot_says_when_the_run_starts_or_stops_taking_messages() {
+    let mut tracker = Tracker::new(task(), "r1".into());
+    let mut run = record(RunStatus::Running);
+    run.open_interaction = None;
+    let messages = |accepts| TaskEvent::Messages {
+        task: task(),
+        accepts,
+    };
+    let mut read = |accepts: Option<bool>| {
+        run.accepts_messages = accepts;
+        let mut out = Vec::new();
+        tracker.snapshot(&run, None, &mut out);
+        out.into_iter()
+            .filter(|event| matches!(event, TaskEvent::Messages { .. }))
+            .collect::<Vec<_>>()
+    };
+    // Unknown until Leviath says, and each change once.
+    assert_eq!(read(None), []);
+    assert_eq!(read(Some(false)), [messages(Some(false))]);
+    assert_eq!(read(Some(false)), []);
+    assert_eq!(read(Some(true)), [messages(Some(true))]);
+    assert_eq!(read(None), [messages(None)]);
 }
 
 #[test]

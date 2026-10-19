@@ -13,7 +13,7 @@ use crate::model::tasks::Tasks;
 use crate::theme::{Text, colors, space};
 use crate::views::common::task_elapsed;
 use crate::views::messages::{markdown, refusal};
-use crate::views::task_card::{self, Header, approval, elapsed_text, review, task_detail};
+use crate::views::task_card::{self, Header, approval, elapsed_text, review, task_detail, tell};
 use crate::views::{Out, UiState};
 use crate::widgets::{
     CardOpts, IconButton, card, disclosure, empty_state, section_label, skeleton,
@@ -248,6 +248,14 @@ fn body(
                 }
             });
         }
+    }
+    if tasks.messages.contains_key(&record.id) {
+        section(ui, tell::MESSAGES);
+        tell::sent(ui, &record.id, tasks, false);
+    }
+    if tell::can_tell(record, tasks) {
+        section(ui, tell::TELL_FIELD);
+        tell::field(ui, record, ui_state, out, false);
     }
     ui.add_space(space::S20);
     ui.horizontal(|ui| {

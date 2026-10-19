@@ -23,6 +23,7 @@ pub(crate) mod routing;
 mod setup;
 mod specialists;
 pub(crate) mod support;
-mod task_tools;
+mod task_messages;
+pub(crate) mod task_tools;
 mod tasks;
 mod unattended;

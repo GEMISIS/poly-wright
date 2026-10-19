@@ -60,6 +60,10 @@ pub(crate) struct ChatUi {
     pub(crate) task: Option<TaskId>,
     /// The running task whose Stop waits for its confirmation, if one.
     pub(crate) confirm_stop: Option<TaskId>,
+    /// The running task whose card shows "Tell this task…", if one.
+    pub(crate) telling: Option<TaskId>,
+    /// What the user is writing to tell each task, until it is sent.
+    pub(crate) tell: BTreeMap<TaskId, String>,
 }
 
 /// Draw the conversation: the list, and the composer under it.

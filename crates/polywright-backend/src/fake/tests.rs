@@ -307,6 +307,37 @@ async fn cancel_answer_and_shutdown_are_recorded_in_order() {
 }
 
 #[tokio::test]
+async fn messages_deliver_and_progress_is_quiet_until_scripted() {
+    let backend = FakeBackend::new(ready(), vec![]);
+    let task = TaskId("task_1".to_string());
+    let send = |text: &str| backend.send_message(task.clone(), text.to_string());
+    assert_eq!(send("use port 3000").await, Ok(MessageDelivery::Delivered));
+    assert_eq!(backend.progress(task.clone()).await, Ok(String::new()));
+    backend
+        .on_send_message(Ok(MessageDelivery::NotTaking))
+        .on_send_message(Err(BackendError::Transport("reset".to_string())))
+        .on_progress(Ok("Writing the panel.".to_string()));
+    assert_eq!(send("a").await, Ok(MessageDelivery::NotTaking));
+    let lost = Err(BackendError::Transport("reset".to_string()));
+    assert_eq!(send("b").await, lost);
+    assert_eq!(send("c").await, lost, "the last answer repeats");
+    assert_eq!(
+        backend.progress(task.clone()).await,
+        Ok("Writing the panel.".to_string())
+    );
+    assert_eq!(
+        backend.calls()[..2],
+        [
+            FakeBackendCall::Message {
+                task: task.clone(),
+                text: "use port 3000".to_string(),
+            },
+            FakeBackendCall::Progress(task),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn the_fake_backend_survives_poisoned_locks() {
     let backend = FakeBackend::new(
         ready(),

@@ -4,10 +4,10 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Mutex, PoisonError};
 
 use polywright_core::Secret;
-use polywright_core::TaskId;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
 use polywright_core::settings::CredentialSource;
 use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin, ProviderPreference};
+use polywright_core::{MessageDelivery, TaskId};
 
 use crate::{
     Backend, BackendError, BoxFuture, CredentialError, CredentialProvider, InteractionAnswer,
@@ -50,6 +50,15 @@ pub enum FakeBackendCall {
         /// The answer.
         answer: InteractionAnswer,
     },
+    /// `send_message`.
+    Message {
+        /// The task.
+        task: TaskId,
+        /// What it was told.
+        text: String,
+    },
+    /// `progress`, for the task.
+    Progress(TaskId),
     /// `shutdown`.
     Shutdown,
     /// `models`.
@@ -101,6 +110,10 @@ pub type IssuesReply = Result<Vec<String>, BackendError>;
 pub type McpServersReply = Result<Vec<McpServer>, BackendError>;
 /// What `worker_outputs` answers.
 pub type WorkerOutputsReply = Result<Vec<WorkerOutput>, BackendError>;
+/// What `send_message` answers.
+pub type MessageReply = Result<MessageDelivery, BackendError>;
+/// What `progress` answers.
+pub type ProgressReply = Result<String, BackendError>;
 
 /// What `share_key` and `prefer_provider` answer when nothing was queued.
 const PREFERRED: ProviderPreference = ProviderPreference::Preferred {
@@ -120,6 +133,8 @@ struct Replies {
     validate: VecDeque<IssuesReply>,
     mcp: VecDeque<McpServersReply>,
     workers: VecDeque<WorkerOutputsReply>,
+    messages: VecDeque<MessageReply>,
+    progress: VecDeque<ProgressReply>,
 }
 
 /// The next of `queue`, keeping the last one to repeat; `default` when none
@@ -148,7 +163,8 @@ impl FakeBackend {
     /// The capability methods answer what the `on_*` methods queued, in
     /// order, with the last repeating. With nothing queued, `models`,
     /// `providers`, `validate_graph`, `mcp_servers` and `worker_outputs`
-    /// find nothing, `connect` answers
+    /// find nothing, `send_message` delivers, `progress` has nothing to
+    /// say, `connect` answers
     /// [`ConnectOutcome::Done`], `share_key` and `prefer_provider` answer
     /// that the provider is preferred, and `install_web_tools` succeeds.
     pub fn new(status: BackendStatus, scripts: Vec<FakeTaskScript>) -> Self {
@@ -216,6 +232,18 @@ impl FakeBackend {
     /// Queue an answer to `worker_outputs`.
     pub fn on_worker_outputs(&self, reply: WorkerOutputsReply) -> &Self {
         self.replies().workers.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `send_message`.
+    pub fn on_send_message(&self, reply: MessageReply) -> &Self {
+        self.replies().messages.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `progress`.
+    pub fn on_progress(&self, reply: ProgressReply) -> &Self {
+        self.replies().progress.push_back(reply);
         self
     }
 
@@ -314,6 +342,18 @@ impl Backend for FakeBackend {
             answer,
         });
         Box::pin(async { Ok(()) })
+    }
+
+    fn send_message(&self, task: TaskId, text: String) -> BoxFuture<'_, MessageReply> {
+        self.record(FakeBackendCall::Message { task, text });
+        let reply = next(&mut self.replies().messages, Ok(MessageDelivery::Delivered));
+        Box::pin(async move { reply })
+    }
+
+    fn progress(&self, task: TaskId) -> BoxFuture<'_, ProgressReply> {
+        self.record(FakeBackendCall::Progress(task));
+        let reply = next(&mut self.replies().progress, Ok(String::new()));
+        Box::pin(async move { reply })
     }
 
     fn shutdown(&self) -> BoxFuture<'_, ()> {

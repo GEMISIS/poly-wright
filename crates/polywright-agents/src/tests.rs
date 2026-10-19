@@ -7,10 +7,11 @@ use polywright_backend::tools::{
     ASK_USER, AskUserArgs, BUG_FILER_STAGE, BugFiled, CHECK_CAPABILITY, CHECK_ENVIRONMENT,
     CREATE_SPECIALIST, CheckCapabilityArgs, CheckEnvironmentArgs, CreateSpecialistArgs,
     DISPATCH_SPECIALIST, DispatchArgs, FOLLOW_UP_TASK, FollowUpTaskArgs, LIST_DIR, ListDirArgs,
-    PANEL_BUILDER_STAGE, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL, PROPOSE_VIEW, PanelsDesigned,
-    ProposeProjectArgs, ProposeVersionControlArgs, ProposeViewArgs, READ_FILE, RECORD_ASSUMPTION,
-    REPORT_BUG, ReadFileArgs, RecordAssumptionArgs, ReportBugArgs, SEARCH_FILES, STOP_TASK,
-    ScoutReport, SearchFilesArgs, SpecialistDraft, StopTaskArgs, TASK_STATUS, TaskStatusArgs,
+    MESSAGE_TASK, MessageTaskArgs, PANEL_BUILDER_STAGE, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL,
+    PROPOSE_VIEW, PanelsDesigned, ProposeProjectArgs, ProposeVersionControlArgs, ProposeViewArgs,
+    READ_FILE, RECORD_ASSUMPTION, REPORT_BUG, ReadFileArgs, RecordAssumptionArgs, ReportBugArgs,
+    SEARCH_FILES, STOP_TASK, ScoutReport, SearchFilesArgs, SpecialistDraft, StopTaskArgs,
+    TASK_STATUS, TaskStatusArgs,
 };
 use polywright_backend::{AgentCatalog, SpecialistDefinition, ToolSpec};
 use polywright_core::capability::{ConnectHow, ContentNeed, Direction};
@@ -265,6 +266,11 @@ fn every_project_agent_tool_matches_its_argument_type() {
     );
     holds::<TaskStatusArgs>(&tools, TASK_STATUS, json!({"task": "task_0192"}));
     holds::<StopTaskArgs>(&tools, STOP_TASK, json!({"task": "task_0192"}));
+    holds::<MessageTaskArgs>(
+        &tools,
+        MESSAGE_TASK,
+        json!({"task": "task_0192", "message": "Use port 3000 instead of 5173."}),
+    );
     holds::<CreateSpecialistArgs>(
         &tools,
         CREATE_SPECIALIST,
@@ -522,6 +528,7 @@ fn the_agents_have_the_contracted_tools_in_order() {
             DISPATCH_SPECIALIST,
             FOLLOW_UP_TASK,
             TASK_STATUS,
+            MESSAGE_TASK,
             STOP_TASK,
             CREATE_SPECIALIST,
             CHECK_CAPABILITY,
@@ -661,7 +668,10 @@ fn the_project_agent_keeps_talking_while_tasks_run() {
         "call task_status",
         // Stopping is the user's call.
         "stop_task only when the user asks you to",
-        "A running task cannot take new instructions",
+        // Adjusting a running task is a message, not a restart.
+        "tell it with message_task rather than stopping and restarting it",
+        "it keeps its work so far",
+        "doesn't take messages, or that it has finished",
     ] {
         assert!(text.contains(phrase), "says {phrase:?}");
     }

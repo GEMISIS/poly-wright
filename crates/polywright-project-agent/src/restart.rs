@@ -122,6 +122,7 @@ impl Service {
                 filing: false,
                 interactions: BTreeMap::new(),
                 doing: Doing::default(),
+                accepts: None,
             },
         );
     }

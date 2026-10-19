@@ -7,7 +7,7 @@ use std::sync::Arc;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo, ProviderInfo};
 use polywright_core::setup::{BackendStatus, ProviderPreference};
 use polywright_core::task::{TaskResult, TaskStatus};
-use polywright_core::{AnswerChoice, Secret, TaskId};
+use polywright_core::{AnswerChoice, MessageDelivery, Secret, TaskId};
 
 use crate::BoxFuture;
 
@@ -106,6 +106,15 @@ pub enum TaskEvent {
         task: TaskId,
         /// What it needs.
         interaction: Interaction,
+    },
+    /// Whether it takes messages ([`Backend::send_message`]) where it
+    /// stands now, as its current step decides; `None` when the backend
+    /// cannot say. Sent when that changes.
+    Messages {
+        /// The task.
+        task: TaskId,
+        /// Whether it takes them.
+        accepts: Option<bool>,
     },
     /// It ended. Always the last event for a task.
     Finished {
@@ -287,6 +296,18 @@ pub trait Backend: Send + Sync {
         interaction: String,
         answer: InteractionAnswer,
     ) -> BoxFuture<'_, Result<(), BackendError>>;
+    /// Tell a running task `text`, for its agents to read on their next
+    /// turn. Answers whether it got there: a step that does not take
+    /// messages, or a task that has finished, is an answer, not an error.
+    fn send_message(
+        &self,
+        task: TaskId,
+        text: String,
+    ) -> BoxFuture<'_, Result<MessageDelivery, BackendError>>;
+    /// What a running task's current step wrote lately, the end of its
+    /// output, for saying how it is going; empty when it has written
+    /// nothing.
+    fn progress(&self, task: TaskId) -> BoxFuture<'_, Result<String, BackendError>>;
     /// Release everything the backend started, such as its sidecar. Running
     /// tasks keep running in the backend itself.
     fn shutdown(&self) -> BoxFuture<'_, ()>;
