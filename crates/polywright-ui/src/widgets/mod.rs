@@ -18,7 +18,7 @@
 //! | [`button`] | [`Button`], [`icon_button`], [`IconButton`], [`link`], [`text_link`], [`menu_item`] |
 //! | [`field`] | [`text_field`], [`secret_field`], [`search_field`], [`text_area`], [`TextArea`] |
 //! | [`choice`] | [`toggle`], [`switch`], [`checkbox`], [`segmented`], [`chip`], [`slider`] |
-//! | [`indicator`] | [`tag`], [`status_dot`], [`status_pill`], [`spinner`], [`skeleton`], [`monogram`], [`progress_row`], [`step_list`] |
+//! | [`indicator`] | [`tag`], [`status_dot`], [`status_pill`], [`spinner`], [`skeleton`], [`monogram`], [`progress_row`], [`ProgressRow`], [`step_list`] |
 //! | [`layout`] | [`card`], [`section_label`], [`page_header`], [`key_value`], [`empty_state`], [`breadcrumb`], [`disclosure`], [`divider`] |
 //! | [`nav`] | [`nav_row`] |
 //! | [`live`] | [`agent_pill`], [`sparkline`], [`add_tile`] |
@@ -32,6 +32,7 @@ pub mod button;
 pub mod choice;
 pub mod close;
 pub mod field;
+mod fit;
 pub mod indicator;
 pub mod layout;
 pub mod live;
@@ -50,8 +51,8 @@ pub use choice::{checkbox, chip, segmented, slider, switch, toggle};
 pub use close::{CloseStyle, dialog_close};
 pub use field::{TextArea, TextAreaOutput, search_field, secret_field, text_area, text_field};
 pub use indicator::{
-    AgentStatus, ProgressState, monogram, progress_row, skeleton, spinner, status_dot, status_pill,
-    step_list, tag,
+    AgentStatus, ProgressOutput, ProgressRow, ProgressState, monogram, progress_row, skeleton,
+    spinner, status_dot, status_pill, step_list, tag,
 };
 pub use layout::{
     CardOpts, Header, breadcrumb, card, disclosure, divider, empty_state, key_value, page_header,
