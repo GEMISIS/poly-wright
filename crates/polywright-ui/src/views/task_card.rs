@@ -6,7 +6,7 @@ use std::time::SystemTime;
 
 use eframe::egui::{self, Align, CornerRadius, Layout, Rect, Role, Sense, Ui, Vec2, WidgetInfo};
 use polywright_core::task::{TaskDisposition, TaskRecord};
-use polywright_core::{TaskId, TaskStatus};
+use polywright_core::{Command, TaskId, TaskStatus};
 
 use super::answers::{self, DENY, Pick};
 use super::common;
@@ -17,7 +17,9 @@ use crate::model::tasks::{NeedsInput, Tasks};
 use crate::screens::project::permission::request::{self, Action, Request, ToolKind};
 use crate::screens::project::permission::{ANSWER, ANSWER_HINT};
 use crate::theme::{Text, Tone, colors, radius, space};
-use crate::widgets::{Button, IconButton, Size, divider, link, text_field};
+use crate::widgets::{
+    Button, Confirm, IconButton, Size, confirm_popover_keep, divider, link, text_field,
+};
 
 /// What a task card reads.
 pub(crate) struct TaskCard<'a> {
@@ -109,16 +111,26 @@ fn contents(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut 
     }
     let waiting = card.tasks.needs_input.contains_key(card.task);
     let detail = stage_detail(&record.status).filter(|_| !waiting);
+    let line = |ui: &mut Ui, detail: &str| {
+        let line = Text::Callout.color(detail, p.text_secondary);
+        ui.add(egui::Label::new(line).truncate());
+    };
     indented(ui, &mut |ui| {
-        if detail.is_some() || record.status.is_terminal() {
-            ui.horizontal(|ui| {
-                if let Some(detail) = &detail {
-                    let line = Text::Callout.color(detail, p.text_secondary);
-                    ui.add(egui::Label::new(line).truncate());
-                }
+        ui.horizontal(|ui| {
+            if record.status.is_terminal() {
+                detail.iter().for_each(|detail| line(ui, detail));
                 review(ui, record, ui_state, out);
+                return;
+            }
+            // Stop keeps the row's right edge; what the task is doing fills
+            // the rest.
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                stop(ui, record, card.tasks, ui_state, out);
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    detail.iter().for_each(|detail| line(ui, detail));
+                });
             });
-        }
+        });
         auto_approved(ui, record);
         let panels = open_panels(card.tasks, card.task);
         if !panels.is_empty() {
@@ -133,6 +145,68 @@ fn contents(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut 
             });
         }
     });
+}
+
+/// What a running task's Stop button says, and its confirmation's.
+pub(crate) const STOP: &str = "Stop";
+
+/// What a running task's Stop says once it was asked for.
+pub(crate) const STOPPING: &str = "Stopping…";
+
+/// The way out of Stop's confirmation.
+pub(crate) const KEEP_GOING: &str = "Keep going";
+
+/// What Stop's confirmation says happens.
+pub(crate) const STOP_BODY: &str = "What it did so far is discarded.";
+
+/// What Stop's confirmation asks, about the task `title`.
+pub(crate) fn stop_question(title: &str) -> String {
+    format!("Stop “{title}”?")
+}
+
+/// What screen readers call the Stop of the task `title`.
+pub(crate) fn stop_name(title: &str) -> String {
+    format!("{STOP} {title}")
+}
+
+/// A running task's Stop: a quiet button that asks first, in a popover
+/// (Stop / Keep going), and then sends [`Command::StopTask`]. Once sent it
+/// reads "Stopping…" until the task ends or the stop is refused.
+pub(crate) fn stop(
+    ui: &mut Ui,
+    record: &TaskRecord,
+    tasks: &Tasks,
+    ui_state: &mut UiState,
+    out: &mut Out<'_>,
+) {
+    let p = colors(ui);
+    if tasks.cancelling.contains(&record.id) {
+        ui.label(Text::Callout.color(STOPPING, p.text_tertiary));
+        return;
+    }
+    let button = Button::ghost(STOP)
+        .icon(Icon::Stop)
+        .size(Size::Small)
+        .name(stop_name(&record.title))
+        .show(ui);
+    if button.clicked() {
+        ui_state.chat.confirm_stop = Some(record.id.clone());
+    }
+    let mine = ui_state.chat.confirm_stop.as_ref() == Some(&record.id);
+    let mut open = mine;
+    let question = stop_question(&record.title);
+    let confirm = Confirm {
+        title: &question,
+        body: STOP_BODY,
+        confirm: STOP,
+        destructive: true,
+    };
+    if confirm_popover_keep(&button, &mut open, confirm, KEEP_GOING) == Some(true) {
+        out.outbox.push(Command::StopTask(record.id.clone()));
+    }
+    if mine && !open {
+        ui_state.chat.confirm_stop = None;
+    }
 }
 
 /// What a task's header row shows.

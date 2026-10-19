@@ -487,7 +487,7 @@ fn a_panel_the_user_asks_for_is_planned_then_built_under_one_card() {
                 "task": "One panel that shows how the tests stand."
             }),
         )]),
-        reply("The panel is in."),
+        reply("I started the panel."),
     ]));
     // An existing panel the task does not name stays as it is.
     let roadmap = panel::PanelFile {
@@ -524,23 +524,20 @@ fn a_panel_the_user_asks_for_is_planned_then_built_under_one_card() {
         built("roadmap", "Roadmap v2"),
     ]));
     finish(&h, &task, TaskStatus::Succeeded, "Built it.");
-    h.message(
-        "the reply",
-        &|c| matches!(c, MessageContent::Text { text } if text == "The panel is in."),
-    );
-    let (report, is_error) = result_of(&h.requests(2)[1], "d");
-    assert!(!is_error);
-    assert!(
-        report.contains(&format!(
-            "Summary: Built it.\n\nAdded Tests.\n\n{OUTSIDE}\n- roadmap: it is an existing panel"
-        )),
-        "{report}"
-    );
+    // Its card says what it built; what the agent reads of it points to
+    // Changes.
+    h.message("the task's card", &|c| {
+        matches!(c, MessageContent::TaskFinished { summary, .. } if summary.starts_with(&format!(
+            "Built it.\n\nAdded Tests.\n\n{OUTSIDE}\n- roadmap: it is an existing panel"
+        )))
+    });
+    let saved = record(&h, &task);
+    let report = crate::tasks::task_report(&saved, saved.result.as_ref().unwrap());
     assert!(
         report.ends_with("the user reviews them in Changes."),
         "{report}"
     );
-    assert_eq!(record(&h, &task).disposition, TaskDisposition::Pending);
+    assert_eq!(saved.disposition, TaskDisposition::Pending);
     // Without a landing engine, the panel arrives with its task.
     assert!(panel::panel_path(&worktree, PanelStorage::Committed, "tests").exists());
     let all = h.all();
@@ -929,7 +926,7 @@ fn a_builder_that_cannot_start_ends_its_task() {
             DISPATCH_SPECIALIST,
             json!({"specialist": PANEL_DESIGNER, "title": "Make a test panel", "task": "Tests."}),
         )]),
-        reply("It could not build."),
+        reply("I started it."),
     ]))
     .with_lander();
     let lander = rig.lander.clone().unwrap();
@@ -940,9 +937,9 @@ fn a_builder_that_cannot_start_ends_its_task() {
     let task = h.task_started();
     running_in(&h, &task, "run_plan", "plan");
     finish(&h, &task, TaskStatus::Succeeded, &plan(&["tests"]));
-    h.message(
-        "the reply",
-        &|c| matches!(c, MessageContent::Text { text } if text == "It could not build."),
+    h.next(
+        "the task's end",
+        &|e| matches!(e, Event::TaskUpdated(r) if r.id == task && r.status.is_terminal()),
     );
     let status = record(&h, &task).status;
     let TaskStatus::Failed { message } = status else {

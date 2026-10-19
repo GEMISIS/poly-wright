@@ -501,19 +501,18 @@ impl ChatState {
                 "task {} started: {specialist}: {title}\n",
                 render::short_id(&task.0)
             )),
+            // A finished task's card is its whole say: no turn follows it,
+            // and the Project Agent reads its result when the user next
+            // writes.
             MessageContent::TaskFinished {
                 task,
                 status,
                 summary,
-            } => {
-                // The Project Agent carries on with the task's results.
-                self.awaiting_turn = true;
-                self.block(format!(
-                    "task {} finished, {}: {summary}\n",
-                    render::short_id(&task.0),
-                    render::status(&status)
-                ))
-            }
+            } => self.block(format!(
+                "task {} finished, {}: {summary}\n",
+                render::short_id(&task.0),
+                render::status(&status)
+            )),
             MessageContent::Notice { text, .. } => {
                 self.end_waits();
                 self.block(format!("notice: {text}\n"))

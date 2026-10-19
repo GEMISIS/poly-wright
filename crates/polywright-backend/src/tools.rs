@@ -31,6 +31,12 @@ pub const CREATE_SPECIALIST: &str = "create_specialist";
 pub const CHECK_CAPABILITY: &str = "check_capability";
 /// Draft a bug report about PolyWright itself, for the user to check.
 pub const REPORT_BUG: &str = "report_bug";
+/// Read where one specialist task stands, or every task.
+pub const TASK_STATUS: &str = "task_status";
+/// Stop a running specialist task.
+pub const STOP_TASK: &str = "stop_task";
+/// Start a new specialist task from a finished one's result.
+pub const FOLLOW_UP_TASK: &str = "follow_up_task";
 
 /// Arguments of [`READ_FILE`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,6 +134,43 @@ pub struct DispatchArgs {
     /// A short title.
     pub title: String,
     /// The bounded request.
+    pub task: String,
+    /// What it must not do.
+    #[serde(default)]
+    pub constraints: Vec<String>,
+    /// How to tell it is done.
+    #[serde(default)]
+    pub acceptance: Vec<String>,
+}
+
+/// Arguments of [`TASK_STATUS`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskStatusArgs {
+    /// The task's id, as the `tasks` context shows it in brackets; every
+    /// task when left out.
+    #[serde(default)]
+    pub task: Option<String>,
+}
+
+/// Arguments of [`STOP_TASK`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StopTaskArgs {
+    /// The task's id.
+    pub task: String,
+}
+
+/// Arguments of [`FOLLOW_UP_TASK`]: a dispatch that builds on what a
+/// finished task did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FollowUpTaskArgs {
+    /// The id of the finished task it follows up on.
+    pub from: String,
+    /// The specialist's id; the earlier task's specialist when left out.
+    #[serde(default)]
+    pub specialist: Option<String>,
+    /// A short title.
+    pub title: String,
+    /// What to do next, and why.
     pub task: String,
     /// What it must not do.
     #[serde(default)]
@@ -365,6 +408,9 @@ mod tests {
                 CREATE_SPECIALIST,
                 CHECK_CAPABILITY,
                 REPORT_BUG,
+                TASK_STATUS,
+                STOP_TASK,
+                FOLLOW_UP_TASK,
             ],
             [
                 "read_file",
@@ -378,7 +424,43 @@ mod tests {
                 "create_specialist",
                 "check_capability",
                 "report_bug",
+                "task_status",
+                "stop_task",
+                "follow_up_task",
             ]
+        );
+    }
+
+    #[test]
+    fn the_task_tools_take_a_task_and_their_defaults() {
+        let all: TaskStatusArgs = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(all, TaskStatusArgs { task: None });
+        let one: TaskStatusArgs = serde_json::from_value(json!({"task": "task_1"})).unwrap();
+        assert_eq!(one.task.as_deref(), Some("task_1"));
+        let stop: StopTaskArgs = serde_json::from_value(json!({"task": "task_1"})).unwrap();
+        assert_eq!(
+            stop,
+            StopTaskArgs {
+                task: "task_1".to_string()
+            }
+        );
+        assert!(serde_json::from_value::<StopTaskArgs>(json!({})).is_err());
+        let follow: FollowUpTaskArgs = serde_json::from_value(json!({
+            "from": "task_1",
+            "title": "Fix the preview path",
+            "task": "Point the preview at dist/index.html",
+        }))
+        .unwrap();
+        assert_eq!(
+            follow,
+            FollowUpTaskArgs {
+                from: "task_1".to_string(),
+                specialist: None,
+                title: "Fix the preview path".to_string(),
+                task: "Point the preview at dist/index.html".to_string(),
+                constraints: vec![],
+                acceptance: vec![],
+            }
         );
     }
 

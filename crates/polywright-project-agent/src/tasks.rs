@@ -2,11 +2,15 @@
 //! following its events, and settling its changes.
 //!
 //! Each task has a watcher on its own blocking task. The backend's sink only
-//! queues events for it, so they are handled in order. When the task
-//! finishes, its work is committed on its branch and its result goes back to
-//! the tool call that dispatched it, which resumes the conversation's loop.
-//! A task picked up again after a restart ([`crate::restart`]) has no such
-//! call: its result is recorded and shown.
+//! queues events for it, so they are handled in order. A task the Project
+//! Agent dispatches runs on its own: the dispatch is told at once that it
+//! started, and the conversation goes on. When it finishes, its work is
+//! committed on its branch and its card is posted in the conversation, with
+//! no turn of its own; the next turn reads its result in the `tasks`
+//! context ([`crate::task_tools`]). The scaffolder and the agent creator are
+//! the exception: their call waits for the result, which does what
+//! [`After`] says. A task picked up again after a restart
+//! ([`crate::restart`]) has no call either.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -40,6 +44,7 @@ use crate::panel_watch::MAINTAINED;
 use crate::policy;
 use crate::service::{Service, Target};
 use crate::specialists::as_definition;
+use crate::task_tools::started;
 use crate::turn::{STOPPED, conversation};
 
 /// What the Project Agent is told when the folder is not a git repository.
@@ -87,21 +92,31 @@ impl LiveTask {
     }
 }
 
-/// The tool call a task's result goes back to.
+/// The tool call that started a task.
 #[derive(Debug, Clone)]
 pub(crate) struct Caller {
     /// The conversation that dispatched it.
     pub(crate) conversation: ConversationId,
-    /// The tool call waiting for its result.
+    /// The tool call, which waits for its result when [`Caller::waits`].
     pub(crate) call: String,
     /// What its result does.
     pub(crate) after: After,
 }
 
+impl Caller {
+    /// Whether the call waits for the task's result: the scaffolder's and
+    /// the agent creator's do. The Project Agent's dispatch was told the
+    /// task started, and the conversation went on without it.
+    pub(crate) fn waits(&self) -> bool {
+        !matches!(self.after, After::Report)
+    }
+}
+
 /// What a dispatched task's result does once it finishes.
 #[derive(Debug, Clone)]
 pub(crate) enum After {
-    /// It goes back to the call as a report.
+    /// The Project Agent's dispatch: the call is told the task started, and
+    /// no call waits for its result, which is posted as its card.
     Report,
     /// The Project Creator's scaffolder, for the new project with this name:
     /// the creator interview ends.
@@ -156,7 +171,7 @@ enum Begun {
 
 impl Service {
     /// dispatch_specialist: check it can run, ask first under Guide me, then
-    /// start it. Its result arrives when it finishes.
+    /// start it, and say it started. It runs on its own from there.
     pub(crate) fn dispatch(
         self: &Arc<Self>,
         id: &ConversationId,
@@ -175,7 +190,9 @@ impl Service {
             self.pose(id, call, dispatch_question(&args), Purpose::Dispatch(args));
             return Ok(None);
         }
-        self.begin_task(id, call, args, None).map(|()| None)
+        let title = args.title.clone();
+        let task = self.begin_task(id, call, args, None)?;
+        Ok(task.map(|task| started(&title, &task)))
     }
 
     /// Whether the turn running in `id` was asked to stop.
@@ -220,20 +237,21 @@ impl Service {
     }
 
     /// Start the dispatch `args` for `call`, whose result then does
-    /// `creator`'s step (the scaffolder's) or goes back as a report. A
-    /// built-in specialist starts at once. A project specialist with content
-    /// needs starts once a model handles them: routed to it when one does,
-    /// or held until the user connects one. When it cannot start, says why.
+    /// `creator`'s step (the scaffolder's) or is posted as the task's card.
+    /// A built-in specialist starts at once. A project specialist with
+    /// content needs starts once a model handles them: routed to it when one
+    /// does, or held until the user connects one. Returns the task started,
+    /// or `None` while it is held; when it cannot start, says why.
     pub(crate) fn begin_task(
         self: &Arc<Self>,
         id: &ConversationId,
         call: &str,
         args: DispatchArgs,
         creator: Option<String>,
-    ) -> Result<(), String> {
+    ) -> Result<Option<TaskId>, String> {
         let after = creator.map_or(After::Report, After::Scaffold);
         if let Some(definition) = self.catalog.specialist(&args.specialist).cloned() {
-            return self.begin_call(id, call, args, after, definition);
+            return self.begin_call(id, call, args, after, definition).map(Some);
         }
         let specialist = self.project_specialist(&args.specialist).ok_or_else(|| {
             format!(
@@ -243,22 +261,25 @@ impl Service {
         })?;
         if specialist.needs.is_empty() {
             let definition = as_definition(&specialist, None);
-            return self.begin_call(id, call, args, after, definition);
+            return self.begin_call(id, call, args, after, definition).map(Some);
         }
         match self.capability_status(&specialist.needs)? {
             CapabilityStatus::Available { route } => {
                 let definition = as_definition(&specialist, Some(&route));
-                self.begin_call(id, call, args, after, definition)
+                self.begin_call(id, call, args, after, definition).map(Some)
             }
             status => {
                 self.hold(id, call, args, after, specialist, status);
-                Ok(())
+                Ok(None)
             }
         }
     }
 
     /// Start `definition` on `args` for `call` in the conversation `id`,
     /// with the project manifest and the user's latest messages as context.
+    /// The call waits for the result unless `after` is a report: the
+    /// Project Agent's own dispatches run on their own ([`Caller::waits`]).
+    /// Returns the task.
     pub(crate) fn begin_call(
         self: &Arc<Self>,
         id: &ConversationId,
@@ -266,7 +287,7 @@ impl Service {
         args: DispatchArgs,
         after: After,
         definition: SpecialistDefinition,
-    ) -> Result<(), String> {
+    ) -> Result<TaskId, String> {
         let requests = context::latest_requests(&conversation(&mut self.state(), id).records);
         let project = context::project_block(self.manifest().as_ref(), &self.project.name);
         let mut context = vec![
@@ -276,7 +297,7 @@ impl Service {
         // The files panels show, for the specialists that keep them current.
         let maintained = self.maintained(&definition);
         context.extend(maintained.map(|files| (MAINTAINED.to_string(), files)));
-        self.launch(Launch {
+        self.launch_task(Launch {
             args,
             definition,
             conversation: id.clone(),
@@ -292,10 +313,15 @@ impl Service {
         })
     }
 
-    /// Show the task's activity at once, then set it up and start it. When
-    /// it cannot start, its activity fails with the reason, which is
-    /// returned.
-    pub(crate) fn launch(self: &Arc<Self>, mut launch: Launch) -> Result<(), String> {
+    /// [`Service::launch_task`], for a caller that does not need the task.
+    pub(crate) fn launch(self: &Arc<Self>, launch: Launch) -> Result<(), String> {
+        self.launch_task(launch).map(drop)
+    }
+
+    /// Show the task's activity at once, then set it up and start it.
+    /// Returns the task; when it cannot start, its activity fails with the
+    /// reason, which is returned.
+    pub(crate) fn launch_task(self: &Arc<Self>, mut launch: Launch) -> Result<TaskId, String> {
         self.designer_inputs(&mut launch);
         let label = task_label(&launch.args.specialist, &launch.args.title);
         let activity = self.announce(label, ActivityKind::Agent, true);
@@ -312,7 +338,11 @@ impl Service {
     }
 
     /// Start `launch` in a new worktree, as `activity`, and follow it.
-    fn start_task(self: &Arc<Self>, launch: Launch, activity: ActivityId) -> Result<(), String> {
+    fn start_task(
+        self: &Arc<Self>,
+        launch: Launch,
+        activity: ActivityId,
+    ) -> Result<TaskId, String> {
         let Launch {
             args,
             definition,
@@ -360,7 +390,7 @@ impl Service {
         state.targets.insert(activity, Target::Task(task.clone()));
         self.emit(Event::TaskUpdated(Box::new(record.clone())));
         let conversation = conversation(&mut state, &owner);
-        if let Some(caller) = &caller {
+        if let Some(caller) = caller.as_ref().filter(|caller| caller.waits()) {
             conversation
                 .outstanding
                 .retain(|waiting| waiting.call != caller.call);
@@ -407,8 +437,8 @@ impl Service {
             run_without_asking: self.user_settings().run_without_asking,
             allow,
         };
-        self.spawn_watcher(task, Begin::Start(Box::new(request)));
-        Ok(())
+        self.spawn_watcher(task.clone(), Begin::Start(Box::new(request)));
+        Ok(task)
     }
 
     /// The task record could not be saved: remove the worktree just made for
@@ -596,8 +626,8 @@ impl Service {
         self.warn(warning);
     }
 
-    /// Commit the task's work, store its result, and return it to the call
-    /// that dispatched it, if one waits.
+    /// Commit the task's work, store its result, post its card, and return
+    /// it to the call that dispatched it, if one waits.
     pub(crate) fn task_finished(
         self: &Arc<Self>,
         task: &TaskId,
@@ -665,9 +695,13 @@ impl Service {
                 id: live.activity,
                 outcome,
             });
-            let failed = record.status != TaskStatus::Succeeded;
-            let report = task_report(&record, &result);
-            self.complete_locked(&mut state, id, &caller.call, report, failed);
+            // A dispatch of the Project Agent's was answered when it started:
+            // its card is the result, and no turn follows.
+            if caller.waits() {
+                let failed = record.status != TaskStatus::Succeeded;
+                let report = task_report(&record, &result);
+                self.complete_locked(&mut state, id, &caller.call, report, failed);
+            }
             let open = match &caller.after {
                 After::Scaffold(name) => {
                     self.scaffolded(&mut state, id, name, &record.status, landed)
