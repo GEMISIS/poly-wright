@@ -68,9 +68,12 @@ Opened from Finder, the Start Menu or a desktop entry, PolyWright opens its star
 
 ```bash
 cargo run -p polywright                           # the start page: a new project, a folder, or a recent one
+cargo run -p polywright -- --sandbox              # the same, in an isolated sandbox that leaves your setup alone
 cargo xtask demo                                  # a fresh, committed copy of samples/todo-web
 cargo run -p polywright -- open /path/it/printed  # or: chat /path/it/printed
 ```
+
+`--sandbox` runs a clean, separate install with its own settings, key, projects and Leviath, so you can try the first-run setup without touching your real one; `cargo run -p polywright -- sandbox reset` starts it over. See [Running from source](#running-from-source).
 
 Like `code .`, a window command returns to the shell at once and the window carries on by itself. Add `--foreground` (or `--wait`) to keep it attached to the terminal until it closes. Started with no terminal, from Finder, the Start Menu or a desktop entry, PolyWright opens its window in the same process and logs to its log file.
 
