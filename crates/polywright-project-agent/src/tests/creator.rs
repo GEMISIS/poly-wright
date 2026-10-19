@@ -461,35 +461,22 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     assert!(!is_error);
     assert!(text.contains("Scaffolded."), "{text}");
     assert!(
-        text.ends_with("PolyWright applied the changes to the project."),
+        text.ends_with("the user can undo them in History."),
         "{text}"
     );
-    // The scaffold landed at once, as Changes -> Apply would land it, and the
-    // ledger says why.
-    let branch = format!("polywright/{}", task.0);
-    let worktree = h.rig.store.worktree_path(&task);
+    // The scaffold landed like every task, and its workspace closed; git
+    // was never asked to merge anything.
+    let calls = h.rig.lander.calls();
     assert!(
-        h.rig.vcs.calls().ends_with(&[
-            format!("apply {branch}"),
-            format!("remove {}", worktree.display())
-        ]),
-        "{:?}",
-        h.rig.vcs.calls()
+        calls.ends_with(&[format!("land {}", task.0), format!("close {}", task.0)]),
+        "{calls:?}"
     );
     let record = h.rig.store.inner.load_tasks().unwrap().remove(0);
-    assert_eq!(record.disposition, TaskDisposition::Applied);
-    let landed = all
-        .iter()
-        .find_map(|e| match e {
-            Event::DecisionRecorded(record) if record.task.as_ref() == Some(&task) => Some(record),
-            _ => None,
-        })
-        .expect("the scaffold's decision");
-    assert_eq!(landed.summary, crate::land::FIRST_SCAFFOLD);
-    assert_eq!(landed.choice, format!("Merge {branch} into the project"));
-    assert_eq!(
-        (landed.decided_by, landed.door, landed.revert.as_deref()),
-        (DecidedBy::User, Door::TwoWay, Some("git revert the merge"))
+    assert_eq!(record.disposition, TaskDisposition::Landed);
+    assert!(
+        !all.iter().any(|e| matches!(e, Event::DecisionRecorded(record)
+            if record.task.as_ref() == Some(&task))),
+        "a landing is in History, not the ledger"
     );
     h.stop();
 }
@@ -706,7 +693,7 @@ fn a_scaffolder_that_cannot_start_fails_its_step_and_the_project_still_opens() {
     h.stop();
 
     let rig = creator_rig(proposing());
-    rig.vcs.fail.set("worktree");
+    rig.lander.fail("open");
     let (h, creator) = accepted(rig);
     let (text, _) = saved_result(&h.rig, &creator, "p");
     assert!(

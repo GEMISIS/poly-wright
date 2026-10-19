@@ -14,7 +14,7 @@ use crate::mock_tests::{
 
 fn config() -> LeviathConfig {
     LeviathConfig {
-        project_root: PathBuf::from("/p"),
+        workdir_root: PathBuf::from("/p"),
         lev: Some(PathBuf::from("/opt/lev")),
         window: "w1".into(),
     }

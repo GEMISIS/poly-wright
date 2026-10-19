@@ -315,5 +315,7 @@ pub(crate) fn record(id: &str, status: TaskStatus, disposition: TaskDisposition)
         disposition,
         sub_agents: 0,
         auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
     }
 }

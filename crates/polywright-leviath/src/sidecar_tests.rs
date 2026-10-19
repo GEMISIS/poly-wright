@@ -151,6 +151,26 @@ async fn a_daemon_of_another_build_means_no_sidecar() {
 }
 
 #[tokio::test]
+async fn the_workspaces_folder_is_made_before_the_sidecar_starts() {
+    let _t = polywright_testkit::tracing_guard();
+    for fails in [false, true] {
+        let rig = Rig::new(true).await;
+        let _handle = rig.serve();
+        let host = Arc::new(FakeHost {
+            make_dir_fails: fails,
+            ..FakeHost::plain()
+        });
+        let mut ctx = rig.ctx(fast());
+        ctx.host = Arc::clone(&host) as Arc<dyn crate::host::Host>;
+        // A folder that cannot be made is only logged: `lev serve` says
+        // what is wrong with it.
+        let up = Sidecar::new(ctx).ensure().await;
+        assert!(up.is_ok(), "{fails}");
+        assert_eq!(*host.made.lock().unwrap(), [PathBuf::from("/p")]);
+    }
+}
+
+#[tokio::test]
 async fn token_and_spawn_failures_are_reported() {
     let rig = Rig::new(true).await;
     let mut ctx = rig.ctx(fast());

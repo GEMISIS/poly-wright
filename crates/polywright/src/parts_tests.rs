@@ -3,13 +3,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::Path;
 
-use polywright_backend::fake::{FakeBackend, FakeCredentials, ScriptedReasoner};
+use polywright_backend::fake::{FakeBackend, FakeCredentials, FakeLander, ScriptedReasoner};
 use polywright_backend::{AgentDefinition, BackendStatus, CredentialProvider};
 use polywright_core::settings::{CredentialSource, UserSettings};
 use polywright_core::store::MemoryStateStore;
+use polywright_core::Secret;
 use polywright_core::task::ChangedFile;
-use polywright_core::vcs::{TaskBranch, VcsError};
-use polywright_core::{Secret, TaskId};
+use polywright_core::vcs::VcsError;
 use polywright_testkit::tracing_guard;
 
 use super::*;
@@ -44,14 +44,7 @@ impl Vcs for NoVcs {
     fn enclosing_repo(&self) -> Option<PathBuf> {
         None
     }
-    fn create_task_worktree(
-        &self,
-        _task: &TaskId,
-        _worktree: &Path,
-    ) -> Result<TaskBranch, VcsError> {
-        Err(VcsError::NotARepository)
-    }
-    fn commit_task(&self, _worktree: &Path, _message: &str) -> Result<bool, VcsError> {
+    fn commit_paths(&self, _paths: &[String], _message: &str) -> Result<bool, VcsError> {
         Err(VcsError::NotARepository)
     }
     fn changed_files(
@@ -61,22 +54,10 @@ impl Vcs for NoVcs {
     ) -> Result<Vec<ChangedFile>, VcsError> {
         Err(VcsError::NotARepository)
     }
-    fn diff(&self, _base: Option<&str>, _branch: &str) -> Result<String, VcsError> {
-        Err(VcsError::NotARepository)
-    }
-    fn apply(&self, _branch: &str) -> Result<(), VcsError> {
-        Err(VcsError::NotARepository)
-    }
-    fn discard(&self, _branch: &str, _worktree: &Path) -> Result<(), VcsError> {
+    fn show(&self, _rev: &str, _path: &str) -> Result<Option<Vec<u8>>, VcsError> {
         Err(VcsError::NotARepository)
     }
     fn remove_worktree(&self, _worktree: &Path) -> Result<(), VcsError> {
-        Err(VcsError::NotARepository)
-    }
-    fn worktree_changes(&self, _worktree: &Path) -> Result<Vec<String>, VcsError> {
-        Err(VcsError::NotARepository)
-    }
-    fn revert_paths(&self, _worktree: &Path, _paths: &[String]) -> Result<(), VcsError> {
         Err(VcsError::NotARepository)
     }
 }
@@ -99,6 +80,7 @@ fn catalog() -> AgentCatalog {
         agent_creator: specialist("agent-creator"),
         provider_scout: specialist("provider-scout"),
         bug_filer: specialist("bug-filer"),
+        conflict_resolver: specialist("conflict_resolver"),
     }
 }
 
@@ -123,6 +105,8 @@ fn project() -> Project {
 #[derive(Default)]
 struct Calls {
     roots: Vec<PathBuf>,
+    /// Each lander's project root and landing folder.
+    landers: Vec<(PathBuf, PathBuf)>,
     settings_files: Vec<PathBuf>,
     backends: Vec<LeviathConfig>,
     base_urls: Vec<String>,
@@ -133,6 +117,15 @@ struct Calls {
 
 /// Build with recording makers, and return the parts and the calls.
 fn build_with(env: &dyn Env, settings_path: Option<PathBuf>) -> (ServiceParts, Calls) {
+    build_landing(env, settings_path, Some(PathBuf::from("/data/landing")))
+}
+
+/// [`build_with`], keeping landings in `landing_dir`.
+fn build_landing(
+    env: &dyn Env,
+    settings_path: Option<PathBuf>,
+    landing_dir: Option<PathBuf>,
+) -> (ServiceParts, Calls) {
     let calls = RefCell::new(Calls::default());
     let credentials: Arc<dyn CredentialProvider> =
         Arc::new(FakeCredentials::new(Some(Secret::new("k".to_string()))));
@@ -147,6 +140,13 @@ fn build_with(env: &dyn Env, settings_path: Option<PathBuf>) -> (ServiceParts, C
     let vcs = |root: &Path| -> Arc<dyn Vcs> {
         calls.borrow_mut().roots.push(root.to_path_buf());
         Arc::new(NoVcs)
+    };
+    let lander = |root: &Path, dir: &Path| -> Arc<dyn Lander> {
+        calls
+            .borrow_mut()
+            .landers
+            .push((root.to_path_buf(), dir.to_path_buf()));
+        Arc::new(FakeLander::new(dir))
     };
     let from_file = |path: PathBuf| -> Arc<dyn SettingsStore> {
         calls.borrow_mut().settings_files.push(path);
@@ -175,6 +175,8 @@ fn build_with(env: &dyn Env, settings_path: Option<PathBuf>) -> (ServiceParts, C
         Makers {
             store: &store,
             vcs: &vcs,
+            landing_dir,
+            lander: &lander,
             settings_path,
             file_settings: &from_file,
             credentials: &make_credentials,
@@ -198,14 +200,18 @@ fn every_part_is_made_for_the_project_root() {
     assert_eq!(calls.roots, [project().root, project().root]);
     assert_eq!(calls.settings_files, [path]);
     assert_eq!(parts.settings.load().unwrap().model, "from-the-file");
+    let landing = polywright_landing::project_dir(Path::new("/data/landing"), &project().root);
+    assert!(landing.starts_with("/data/landing"), "{}", landing.display());
+    assert_eq!(calls.landers, [(project().root, landing.clone())]);
     assert_eq!(
         calls.backends,
         [LeviathConfig {
-            project_root: project().root,
+            workdir_root: landing.join("work"),
             lev: None,
             window: "68ba559e".to_string(),
         }]
     );
+    assert!(parts.lander.find(&polywright_core::TaskId("t".to_string())).is_none());
     assert_eq!(calls.base_urls, ["http://127.0.0.1:9/v1"]);
     assert_eq!(calls.reasoner_settings[0].model, "from-the-file");
     assert_eq!(parts.catalog, catalog());
@@ -220,6 +226,16 @@ fn every_part_is_made_for_the_project_root() {
     assert!(parts.credentials.key(CredentialSource::Leviath).is_ok());
     assert!(!parts.vcs.is_repo());
     assert!(!parts.store.exists());
+}
+
+#[test]
+fn without_a_data_folder_workspaces_go_in_the_temporary_folder() {
+    let (_parts, calls) = build_landing(&Vars(BTreeMap::new()), None, None);
+    let temporary = std::env::temp_dir().join(TEMPORARY_LANDING);
+    let (root, landing) = &calls.landers[0];
+    assert_eq!(root, &project().root);
+    assert!(landing.starts_with(&temporary), "{}", landing.display());
+    assert!(!landing.starts_with(&project().root), "never in the project");
 }
 
 #[test]
@@ -260,16 +276,12 @@ fn the_window_tag_is_short_stable_and_per_project() {
 #[test]
 fn the_test_doubles_answer_as_documented() {
     let vcs = NoVcs;
-    let task = TaskId("task_1".to_string());
     let here = Path::new(".");
     assert!(vcs.init().is_err());
-    assert!(vcs.create_task_worktree(&task, here).is_err());
-    assert!(vcs.commit_task(here, "m").is_err());
+    assert!(vcs.commit_paths(&[], "m").is_err());
     assert!(vcs.enclosing_repo().is_none());
     assert!(vcs.changed_files(None, "b").is_err());
-    assert!(vcs.diff(Some("base"), "b").is_err());
+    assert!(vcs.show("base", "b").is_err());
     assert!(vcs.remove_worktree(here).is_err());
-    assert!(vcs.apply("b").is_err());
-    assert!(vcs.discard("b", here).is_err());
     assert!(Vars(BTreeMap::new()).current_dir().is_err());
 }

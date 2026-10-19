@@ -250,6 +250,8 @@ fn designer_task(workdir: &Path, run: Option<&str>) -> TaskRecord {
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
         auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
     }
 }
 

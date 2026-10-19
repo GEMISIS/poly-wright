@@ -552,3 +552,33 @@ fn words_for_levels_layers_keys_runners_and_places() {
     assert_eq!(location_text(None), "Not available on this system");
     assert_eq!(location_text(Some(std::path::Path::new("/a/b"))), "/a/b");
 }
+
+#[test]
+fn committing_landed_tasks_is_offered_with_its_repository_and_off_by_default() {
+    use crate::views::settings_view::workspace::{COMMIT_LANDED, COMMIT_LANDED_NOTE};
+    let _trace = tracing_guard();
+    let mut rig = settings_with(ready_report(), SettingsSection::Workspace);
+    assert!(rig.has_label(COMMIT_LANDED_NOTE));
+    assert_eq!(
+        rig.control(COMMIT_LANDED).accesskit_node().toggled(),
+        Some(Toggled::False)
+    );
+    rig.click(COMMIT_LANDED);
+    assert_eq!(rig.commands(), [Command::SetCommitLanded(true)]);
+    assert!(rig.has_label("Saving…"));
+
+    let on = SetupReport {
+        commit_landed: true,
+        ..ready_report()
+    };
+    let mut rig = settings_with(on, SettingsSection::Workspace);
+    rig.click(COMMIT_LANDED);
+    assert_eq!(rig.commands(), [Command::SetCommitLanded(false)]);
+
+    let plain_folder = SetupReport {
+        git_repo: false,
+        ..ready_report()
+    };
+    let rig = settings_with(plain_folder, SettingsSection::Workspace);
+    assert!(!rig.has_label(COMMIT_LANDED), "only with version control");
+}

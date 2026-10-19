@@ -107,6 +107,10 @@ impl Host for IsolatedHost {
         self.inner.pid()
     }
 
+    fn make_dir(&self, path: &Path) -> io::Result<()> {
+        self.inner.make_dir(path)
+    }
+
     fn sidecars(&self) -> Option<PathBuf> {
         Some(self.sidecars.clone())
     }

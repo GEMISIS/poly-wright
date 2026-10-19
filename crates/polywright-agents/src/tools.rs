@@ -39,6 +39,8 @@ pub(crate) const AUTONOMY_LEVELS: [&str; 3] = ["guide_me", "balanced", "autonomo
 pub(crate) const DIRECTIONS: [&str; 2] = ["read", "write"];
 /// `ConnectHow`'s kinds, as serde tags them.
 pub(crate) const CONNECT_KINDS: [&str; 4] = ["api_key", "sign_in", "endpoint", "script"];
+/// `Resolution`, as serde writes it.
+pub(crate) const RESOLUTIONS: [&str; 4] = ["merged", "ours", "theirs", "unresolved"];
 
 const CATEGORY_HELP: &str = "What the decision is about. product: behaviour and scope. design: \
     user-facing design and copy. code: structure inside the existing architecture. testing: tests \
@@ -542,6 +544,47 @@ pub(crate) fn bug_filed() -> Value {
             }
         },
         "required": ["issue_url"],
+        "additionalProperties": false
+    })
+}
+
+/// How the conflict resolver settled one file: a `FileResolved`, each
+/// `resolve_file` worker's answer.
+pub(crate) fn file_resolved() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "path": {
+                "type": "string",
+                "description": "The file, relative to the project root, exactly as the task names it."
+            },
+            "outcome": {
+                "type": "string",
+                "enum": RESOLUTIONS,
+                "description": "merged: the file in the workspace holds the merge, with no conflict marker left. ours: the project's version wins. theirs: the task's version wins. unresolved: it could not be settled safely, so the user decides."
+            },
+            "why": {
+                "type": "string",
+                "description": "Why, in one plain line a person can read."
+            }
+        },
+        "required": ["path", "outcome", "why"],
+        "additionalProperties": false
+    })
+}
+
+/// The conflict resolver's answer: a `ConflictsResolved`.
+pub(crate) fn conflicts_resolved() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "files": {
+                "type": "array",
+                "items": file_resolved(),
+                "description": "Every conflicted file, exactly once."
+            }
+        },
+        "required": ["files"],
         "additionalProperties": false
     })
 }

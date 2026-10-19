@@ -1,18 +1,18 @@
 //! The panel designer's panels: from its builders' answers to panel files in
-//! its task's worktree.
+//! its task's workspace.
 //!
 //! The designer fans out, one builder per panel, and each builder's final
 //! output is the panel as its file holds it. When a designer task finishes,
 //! PolyWright reads those answers through the backend (the runs directly
 //! below the task's run), checks each panel with polywright-a2ui against the
-//! worktree's own files, and writes the valid ones there with
-//! [`polywright_core::panel::write_panel`], before it commits the task, so
-//! the panels arrive with the rest of the task's changes. A panel that cannot
-//! be used is reported in the task's summary, for the Project Agent to fix
-//! with propose_view.
+//! workspace's own files, and writes the valid ones there with
+//! [`polywright_core::panel::write_panel`], before the task lands, so the
+//! panels arrive with the rest of the task's changes. A panel that cannot be
+//! used is reported in the task's summary, for the Project Agent to fix with
+//! propose_view.
 //!
 //! Each run is boxed in ([`crate::fence`]): a panel outside its scope is not
-//! added, and its worktree keeps only docs and the panel files it may write.
+//! added, and its workspace keeps only docs and the panel files it may write.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
@@ -46,8 +46,7 @@ pub(crate) const REVERTED: &str = "Put back panel files outside this run's scope
 /// What the summary says after the files it kept out.
 pub(crate) const KEPT_OUT: &str = "Panel designers only write docs/ and panel files.";
 
-/// The note, which keeps a task from being applied, when its worktree could
-/// not be checked.
+/// The note when a designer task's workspace could not be checked.
 pub(crate) const UNFENCED: &str = "PolyWright couldn't check what the panel designer wrote: ";
 
 /// What the summary says about panels that could not be added.
@@ -75,14 +74,15 @@ pub(crate) struct Gathered {
     /// Other files put back: a panel designer writes only docs and panel
     /// files.
     pub(crate) kept_out: Vec<String>,
-    /// Why the worktree could not be checked, when it could not.
+    /// Why the workspace could not be checked, when it could not.
     pub(crate) unfenced: Option<String>,
 }
 
 impl Service {
     /// For a panel designer task: write its builders' valid panels inside
-    /// its scope into its worktree, in `storage`, unless it was cancelled or
-    /// never got a run, then fence the worktree. `None` for any other task.
+    /// its scope into its workspace, in `storage`, unless it was cancelled
+    /// or never got a run, then fence the workspace. `None` for any other
+    /// task.
     pub(crate) fn gather_panels(
         &self,
         record: &TaskRecord,

@@ -268,7 +268,7 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
     };
     let result = finished.result.clone().unwrap();
     assert_eq!(result.summary, "The accent is blue.");
-    assert_eq!(result.changed_files, h.rig.vcs.changed);
+    assert_eq!(result.changed_files, default_changes());
     h.message("the task's end", &|c| {
         matches!(c, MessageContent::TaskFinished { status: TaskStatus::Succeeded, summary, .. } if summary == "The accent is blue.")
     });

@@ -9,13 +9,14 @@ mod agents;
 mod attention;
 mod banners;
 mod capability;
-mod changes;
 mod checklist;
+mod conflicts;
 mod conversation;
 mod decisions;
 mod drawer;
 mod filing;
 mod generated;
+mod history;
 mod menus;
 mod panel_files;
 mod permissions;
@@ -1036,10 +1037,10 @@ fn native_menu_commands_reach_the_window() {
         rig.menu.lock().expect("menu").push(action);
         rig.harness.run();
     };
-    choose(&mut rig, MenuAction::ShowChanges);
+    choose(&mut rig, MenuAction::ShowHistory);
     assert_eq!(
         rig.project_screen().ui_state.page,
-        crate::views::Page::Changes
+        crate::views::Page::History
     );
     choose(&mut rig, MenuAction::ShowDecisions);
     assert_eq!(
@@ -1079,7 +1080,7 @@ fn native_menu_commands_reach_the_window() {
     );
     choose(&mut rig, MenuAction::CloseProject);
     assert!(rig.has_label(crate::screens::start::TITLE));
-    choose(&mut rig, MenuAction::ShowChanges);
+    choose(&mut rig, MenuAction::ShowHistory);
     assert!(
         rig.has_label(crate::screens::start::TITLE),
         "nothing to show"
@@ -1152,7 +1153,7 @@ fn preferences_load_from_storage_and_save_back() {
     );
     assert!(!rig.project_screen().ui_state.drawer_open);
     assert_eq!(rig.app().appearance, crate::theme::Appearance::Light);
-    rig.show("Changes");
+    rig.show("History");
     rig.click(crate::screens::project::toolbar::AGENT_BUTTON);
     rig.harness.run();
 
@@ -1161,7 +1162,7 @@ fn preferences_load_from_storage_and_save_back() {
     assert!(saved.values.contains_key(PREFS_KEY));
     let reloaded = crate::prefs::Prefs::load(Some(&saved));
     let project = &reloaded.projects[ROOT];
-    assert_eq!(project.last_page.as_deref(), Some("changes"));
+    assert_eq!(project.last_page.as_deref(), Some("history"));
     assert!(project.drawer_open);
     assert!(project.drawer_width >= crate::theme::shell::DRAWER_MIN);
     assert!(reloaded.nav_width >= crate::theme::shell::NAV_MIN);

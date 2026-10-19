@@ -176,6 +176,7 @@ impl Model {
                 }
             }
             Event::Tasks(records) => self.tasks.loaded(records),
+            Event::History(records) => self.tasks.landed(records),
             Event::TaskNeedsInput {
                 task,
                 interaction,
@@ -332,6 +333,7 @@ impl Model {
             | Command::SetAutonomy(_)
             | Command::SetRunWithoutAsking(_)
             | Command::SetPanelStorage(_)
+            | Command::SetCommitLanded(_)
             | Command::SetProjectAutonomy(_)
             | Command::SetModel { .. }
             | Command::StoreApiKey { .. }
@@ -351,9 +353,11 @@ impl Model {
             }
             Command::AnswerTask { task, .. }
             | Command::CancelTask(task)
+            | Command::StopTask(task)
             | Command::LoadDiff(task)
-            | Command::ApplyTask(task)
-            | Command::DiscardTask(task) => {
+            | Command::LandTask(task)
+            | Command::UndoTask(task)
+            | Command::ResolveConflict { task, .. } => {
                 self.tasks.refusals.remove(task);
             }
             Command::AcceptView(view)
@@ -370,6 +374,7 @@ impl Model {
             | Command::LoadProjectConfig
             | Command::OpenConversation
             | Command::LoadTasks
+            | Command::LoadHistory
             | Command::LoadDecisions
             | Command::LoadWorkspace
             | Command::LoadAgents
@@ -400,6 +405,7 @@ impl Model {
             | Command::SetAutonomy(_)
             | Command::SetRunWithoutAsking(_)
             | Command::SetPanelStorage(_)
+            | Command::SetCommitLanded(_)
             | Command::SetProjectAutonomy(_)
             | Command::SetModel { .. }
             | Command::SaveProjectConfig(_) => {
@@ -424,18 +430,22 @@ impl Model {
             Command::AnswerTask { task, .. } => {
                 self.tasks.answering.insert(task.clone());
             }
-            Command::CancelTask(task) => {
+            Command::CancelTask(task) | Command::StopTask(task) => {
                 self.tasks.cancelling.insert(task.clone());
             }
             Command::LoadTasks => self.tasks.loading = true,
+            Command::LoadHistory => self.tasks.history_loading = true,
             Command::LoadDiff(task) => {
                 self.tasks.diffs.insert(task.clone(), DiffState::Loading);
             }
-            Command::ApplyTask(task) => {
-                self.tasks.acting.insert(task.clone(), TaskAction::Apply);
+            Command::LandTask(task) => {
+                self.tasks.acting.insert(task.clone(), TaskAction::Land);
             }
-            Command::DiscardTask(task) => {
-                self.tasks.acting.insert(task.clone(), TaskAction::Discard);
+            Command::UndoTask(task) => {
+                self.tasks.acting.insert(task.clone(), TaskAction::Undo);
+            }
+            Command::ResolveConflict { task, .. } => {
+                self.tasks.acting.insert(task.clone(), TaskAction::Resolve);
             }
             Command::LoadDecisions => self.ledger.loading = true,
             Command::LoadWorkspace => self.workspace.loading = true,

@@ -155,7 +155,7 @@ fn the_host_is_told_where_each_view_shows() {
     assert!(surfaces(&rig).iter().all(|(_, shown)| *shown));
 
     // Another page hides them but keeps them alive.
-    rig.show("Changes");
+    rig.show("History");
     assert_eq!(
         surfaces(&rig),
         [

@@ -1,3 +1,5 @@
+use polywright_core::task::{TaskDisposition, TaskLanding};
+
 use super::*;
 use crate::tests::fixtures::task;
 
@@ -58,7 +60,7 @@ fn an_update_replaces_the_record_and_settles_what_it_answers() {
     tasks.needs(id("t"), request());
     tasks.answering.insert(id("t"));
     tasks.cancelling.insert(id("t"));
-    tasks.acting.insert(id("t"), TaskAction::Apply);
+    tasks.acting.insert(id("t"), TaskAction::Undo);
 
     // Still waiting: the request stays.
     let still = task(
@@ -84,6 +86,14 @@ fn an_update_replaces_the_record_and_settles_what_it_answers() {
     discarded.disposition = TaskDisposition::Discarded;
     cues.extend(tasks.updated(discarded.clone()));
     assert!(tasks.acting.is_empty());
+    assert_eq!(tasks.records, [discarded.clone()]);
+    // A conflict settling changes the landing alone, and that answers too.
+    let mut settling = discarded.clone();
+    settling.landing = Some(TaskLanding::default());
+    tasks.acting.insert(id("t"), TaskAction::Resolve);
+    cues.extend(tasks.updated(settling));
+    assert!(tasks.acting.is_empty());
+    cues.extend(tasks.updated(discarded.clone()));
     assert_eq!(tasks.records, [discarded]);
     assert_eq!(
         tasks.get(&id("t")).map(|r| r.status.clone()),
@@ -122,7 +132,7 @@ fn a_refusal_settles_everything_the_task_waited_on() {
     let mut tasks = Tasks::default();
     tasks.answering.insert(id("t"));
     tasks.cancelling.insert(id("t"));
-    tasks.acting.insert(id("t"), TaskAction::Apply);
+    tasks.acting.insert(id("t"), TaskAction::Land);
     tasks.diffs.insert(id("t"), DiffState::Loading);
     tasks.refused(id("t"), "No.".to_string());
     assert!(tasks.answering.is_empty() && tasks.cancelling.is_empty());
@@ -234,7 +244,7 @@ fn a_stopped_worker_drops_only_what_was_waiting() {
     };
     tasks.answering.insert(id("t"));
     tasks.cancelling.insert(id("t"));
-    tasks.acting.insert(id("t"), TaskAction::Discard);
+    tasks.acting.insert(id("t"), TaskAction::Resolve);
     tasks.diffs.insert(id("loading"), DiffState::Loading);
     tasks
         .diffs

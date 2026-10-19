@@ -8,7 +8,7 @@ use chrono::Utc;
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::UserSettings;
 use polywright_core::store::StateStore;
-use polywright_core::task::{ChangedFile, TaskResult};
+use polywright_core::task::{TaskDisposition, TaskStatus};
 use polywright_core::workspace::ViewSpec;
 use polywright_core::{Subject, TaskId};
 use polywright_testkit::{TempProject, wait_until};
@@ -179,9 +179,10 @@ fn files_outside_the_project_are_never_read() {
     assert_eq!(read_text(root, "bytes.bin").as_deref(), Some("\u{fffd}a"));
 }
 
-// ── Pending versions ────────────────────────────────────────────────────
+// ── Running tasks' versions ─────────────────────────────────────────────
 
-fn task(id: &str, workdir: &Path, changed: &[(&str, FileChange)]) -> TaskRecord {
+/// A running task whose workspace is `workdir`.
+fn task(id: &str, workdir: &Path) -> TaskRecord {
     TaskRecord {
         id: TaskId(id.to_string()),
         conversation: None,
@@ -190,24 +191,17 @@ fn task(id: &str, workdir: &Path, changed: &[(&str, FileChange)]) -> TaskRecord 
         instructions: "Do it".to_string(),
         constraints: Vec::new(),
         workdir: workdir.to_path_buf(),
-        branch: Some(format!("polywright/{id}")),
+        branch: None,
         base: None,
         created_at: Utc::now(),
-        status: TaskStatus::Succeeded,
+        status: TaskStatus::Running { stage: None },
         run_id: None,
-        result: Some(TaskResult {
-            changed_files: changed
-                .iter()
-                .map(|(path, change)| ChangedFile {
-                    path: path.to_string(),
-                    change: *change,
-                })
-                .collect(),
-            ..TaskResult::default()
-        }),
+        result: None,
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
         auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
     }
 }
 
@@ -229,27 +223,19 @@ fn pendings(events: Vec<Event>) -> Vec<Event> {
 }
 
 #[test]
-fn a_task_that_changes_a_bound_file_offers_its_version_until_it_is_settled() {
+fn a_running_task_that_changes_a_bound_file_offers_its_version_until_it_ends() {
     let unit = unit();
     let root = unit.rig.project.root.clone();
-    let worktree = TempProject::new();
+    let workspace = TempProject::new();
     write(&root, "docs/a.md", "A now");
     write(&root, "docs/b.md", "B now");
-    write(worktree.path(), "docs/a.md", "A by the task");
-    write(worktree.path(), "docs/b.md", "B from before");
+    write(workspace.path(), "docs/a.md", "A by the task");
+    write(workspace.path(), "docs/b.md", "B now");
     let big = "x".repeat(usize::try_from(MAX_FILE_BYTES).unwrap() + 1);
-    write(worktree.path(), "docs/big.md", &big);
+    write(workspace.path(), "docs/big.md", &big);
     let bound = ["docs/a.md", "docs/b.md", "docs/big.md", "docs/none.md"];
     save(&unit, vec![view("arch", &bound), view("other", &[])]);
-    let mut record = task(
-        "t1",
-        worktree.path(),
-        &[
-            ("docs/a.md", FileChange::Modified),
-            ("docs/big.md", FileChange::Modified),
-            ("src/x.rs", FileChange::Added),
-        ],
-    );
+    let mut record = task("t1", workspace.path());
     unit.rig.store.inner.save_task(&record).unwrap();
     assert_eq!(
         pendings(look(&unit)),
@@ -265,7 +251,7 @@ fn a_task_that_changes_a_bound_file_offers_its_version_until_it_is_settled() {
         .panels
         .observe(&Event::TaskUpdated(Box::new(record.clone())));
     assert_eq!(look(&unit), [], "the same version is not sent again");
-    record.disposition = TaskDisposition::Applied;
+    record.status = TaskStatus::Succeeded;
     unit.rig.store.inner.save_task(&record).unwrap();
     unit.service.emit(Event::TaskUpdated(Box::new(record)));
     unit.events();
@@ -274,20 +260,49 @@ fn a_task_that_changes_a_bound_file_offers_its_version_until_it_is_settled() {
 }
 
 #[test]
+fn a_running_task_s_workspace_is_looked_at_every_time() {
+    let unit = unit();
+    let root = unit.rig.project.root.clone();
+    let workspace = TempProject::new();
+    write(&root, "docs/a.md", "A");
+    write(workspace.path(), "docs/a.md", "A");
+    save(&unit, vec![view("arch", &["docs/a.md"])]);
+    let record = task("t1", workspace.path());
+    unit.rig.store.inner.save_task(&record).unwrap();
+    assert_eq!(pendings(look(&unit)), [], "nothing changed yet");
+    // The task is live: its workspace changes without an event.
+    unit.service.state().tasks.insert(
+        record.id.clone(),
+        crate::tasks::LiveTask {
+            record: record.clone(),
+            activity: polywright_core::ActivityId(1),
+            caller: None,
+            scout: None,
+            filing: false,
+            interactions: BTreeMap::new(),
+            stopping: false,
+        },
+    );
+    write(workspace.path(), "docs/a.md", "A, being changed");
+    assert_eq!(
+        pendings(look(&unit)),
+        [pending("arch", "t1", &[("docs/a.md", "A, being changed")])]
+    );
+}
+
+#[test]
 fn a_task_that_changes_the_panel_itself_offers_the_panel_and_what_it_binds() {
     let unit = unit();
     let root = unit.rig.project.root.clone();
-    let worktree = TempProject::new();
+    let workspace = TempProject::new();
     write(&root, "docs/a.md", "A");
     write(&root, "docs/c.md", "C");
+    write(workspace.path(), "docs/a.md", "A");
+    write(workspace.path(), "docs/c.md", "C");
     save(&unit, vec![view("arch", &["docs/a.md"])]);
     let theirs = panel::to_json(&view("arch", &["docs/c.md"]).panel_file());
-    write(worktree.path(), ".polywright/panels/arch.json", &theirs);
-    let record = task(
-        "t1",
-        worktree.path(),
-        &[(".polywright/panels/arch.json", FileChange::Modified)],
-    );
+    write(workspace.path(), ".polywright/panels/arch.json", &theirs);
+    let record = task("t1", workspace.path());
     unit.rig.store.inner.save_task(&record).unwrap();
     assert_eq!(
         pendings(look(&unit)),
@@ -305,25 +320,15 @@ fn a_task_that_changes_the_panel_itself_offers_the_panel_and_what_it_binds() {
 #[test]
 fn a_task_that_adds_a_panel_offers_it_too() {
     let unit = unit();
-    let worktree = TempProject::new();
+    let workspace = TempProject::new();
     save(&unit, vec![view("arch", &[])]);
     let added = panel::to_json(&view("new", &["docs/n.md"]).panel_file());
-    write(worktree.path(), ".polywright/panels/new.json", &added);
-    write(worktree.path(), "docs/n.md", "N");
-    write(worktree.path(), ".polywright/panels/broken.json", "{");
-    let record = task(
-        "t1",
-        worktree.path(),
-        &[
-            (".polywright/panels/new.json", FileChange::Added),
-            ("docs/n.md", FileChange::Added),
-            (".polywright/panels/broken.json", FileChange::Added),
-            (".polywright/panels/Bad Name.json", FileChange::Added),
-            (".polywright/panels/notes.md", FileChange::Added),
-            (".polywright/panels/arch.json", FileChange::Deleted),
-            (".polywright/agents/x.toml", FileChange::Added),
-        ],
-    );
+    write(workspace.path(), ".polywright/panels/new.json", &added);
+    write(workspace.path(), "docs/n.md", "N");
+    write(workspace.path(), ".polywright/panels/broken.json", "{");
+    write(workspace.path(), ".polywright/panels/Bad Name.json", "{}");
+    write(workspace.path(), ".polywright/panels/notes.md", "notes");
+    let record = task("t1", workspace.path());
     unit.rig.store.inner.save_task(&record).unwrap();
     assert_eq!(
         pendings(look(&unit)),
@@ -332,31 +337,37 @@ fn a_task_that_adds_a_panel_offers_it_too() {
             "t1",
             &[("docs/n.md", "N"), (".polywright/panels/new.json", &added)]
         )],
-        "a broken new panel, a name that is not an id and a deleted panel \
-         offer nothing"
+        "a broken new panel and a name that is not an id offer nothing"
     );
 }
 
 #[test]
-fn only_finished_pending_tasks_offer_versions() {
+fn a_task_that_removes_a_bound_file_offers_the_panel_without_it() {
     let unit = unit();
-    let worktree = TempProject::new();
-    write(worktree.path(), "docs/a.md", "A by the task");
+    let root = unit.rig.project.root.clone();
+    let workspace = TempProject::new();
+    write(&root, "docs/a.md", "A");
     save(&unit, vec![view("arch", &["docs/a.md"])]);
-    let changed = [("docs/a.md", FileChange::Modified)];
-    let running = TaskRecord {
-        status: TaskStatus::Running { stage: None },
-        ..task("t1", worktree.path(), &changed)
+    let record = task("t1", workspace.path());
+    unit.rig.store.inner.save_task(&record).unwrap();
+    assert_eq!(pendings(look(&unit)), [pending("arch", "t1", &[])]);
+}
+
+#[test]
+fn only_running_tasks_offer_versions() {
+    let unit = unit();
+    let workspace = TempProject::new();
+    write(workspace.path(), "docs/a.md", "A by the task");
+    save(&unit, vec![view("arch", &["docs/a.md"])]);
+    let finished = TaskRecord {
+        status: TaskStatus::Succeeded,
+        ..task("t1", workspace.path())
     };
-    let discarded = TaskRecord {
-        disposition: TaskDisposition::Discarded,
-        ..task("t2", worktree.path(), &changed)
+    let resolver = TaskRecord {
+        resolves: Some(TaskId("t1".to_string())),
+        ..task("t2", workspace.path())
     };
-    let unfinished = TaskRecord {
-        result: None,
-        ..task("t3", worktree.path(), &[])
-    };
-    for record in [running, discarded, unfinished] {
+    for record in [finished, resolver] {
         unit.rig.store.inner.save_task(&record).unwrap();
     }
     assert_eq!(pendings(look(&unit)), []);
@@ -365,14 +376,10 @@ fn only_finished_pending_tasks_offer_versions() {
 #[test]
 fn tasks_that_cannot_be_read_offer_nothing() {
     let unit = unit();
-    let worktree = TempProject::new();
-    write(worktree.path(), "docs/a.md", "A by the task");
+    let workspace = TempProject::new();
+    write(workspace.path(), "docs/a.md", "A by the task");
     save(&unit, vec![view("arch", &["docs/a.md"])]);
-    let record = task(
-        "t1",
-        worktree.path(),
-        &[("docs/a.md", FileChange::Modified)],
-    );
+    let record = task("t1", workspace.path());
     unit.rig.store.inner.save_task(&record).unwrap();
     unit.rig.store.fail.set("load_tasks");
     assert_eq!(pendings(look(&unit)), []);
@@ -399,25 +406,28 @@ fn local(root: &Path, view: &ViewSpec) -> String {
 fn a_task_that_keeps_panels_on_this_machine_offers_them_too() {
     let unit = unit();
     let root = unit.rig.project.root.clone();
-    let worktree = TempProject::new();
+    let workspace = TempProject::new();
     let mine = ViewSpec {
         storage: PanelStorage::Local,
         ..view("mine", &[])
     };
     save(&unit, vec![mine.clone(), view("same", &[])]);
     local(&root, &view("same", &[]));
-    local(worktree.path(), &view("same", &[]));
-    let theirs = local(worktree.path(), &view("mine", &["docs/m.md"]));
-    let added = local(worktree.path(), &view("notes", &[]));
+    local(workspace.path(), &view("same", &[]));
+    let theirs = local(workspace.path(), &view("mine", &["docs/m.md"]));
+    let added = local(workspace.path(), &view("notes", &[]));
     write(
-        worktree.path(),
+        workspace.path(),
         ".polywright/local/panels/Bad Name.json",
         "{}",
     );
-    let folder = worktree.path().join(".polywright/local/panels/folder.json");
+    let folder = workspace
+        .path()
+        .join(".polywright/local/panels/folder.json");
     std::fs::create_dir_all(folder).unwrap();
     write(&root, "docs/m.md", "M");
-    let record = task("t1", worktree.path(), &[]);
+    write(workspace.path(), "docs/m.md", "M");
+    let record = task("t1", workspace.path());
     unit.rig.store.inner.save_task(&record).unwrap();
     assert_eq!(
         pendings(look(&unit)),
@@ -433,53 +443,6 @@ fn a_task_that_keeps_panels_on_this_machine_offers_them_too() {
             pending("notes", "t1", &[(".polywright/panels/notes.json", &added)]),
         ],
         "a panel the project has as it is, a name that is not an id, or a folder, offers nothing"
-    );
-}
-
-#[test]
-fn a_tasks_local_panels_land_in_the_project_with_its_changes() {
-    let unit = unit();
-    let root = unit.rig.project.root.clone();
-    let worktree = TempProject::new();
-    let record = task("t1", worktree.path(), &[]);
-    unit.service.land_local_panels(&record);
-    assert!(!root.join(".polywright/local").exists(), "none to land");
-    let text = local(worktree.path(), &view("notes", &[]));
-    unit.service.land_local_panels(&record);
-    let landed = root.join(local_panel_file("notes"));
-    assert_eq!(std::fs::read_to_string(&landed).unwrap(), text);
-    assert_eq!(unit.events(), [], "quietly");
-    // A workspace that cannot be read is not saved; the file still lands.
-    unit.rig.store.fail.set("load_workspace");
-    std::fs::remove_file(&landed).unwrap();
-    unit.service.land_local_panels(&record);
-    assert!(landed.is_file());
-}
-
-#[test]
-fn a_local_panel_that_cannot_land_is_reported() {
-    let unit = unit();
-    let root = unit.rig.project.root.clone();
-    let worktree = TempProject::new();
-    local(worktree.path(), &view("notes", &[]));
-    // The local panels folder is a file, so nothing can go inside it.
-    write(&root, ".polywright/local/panels", "");
-    let record = task("t1", worktree.path(), &[]);
-    unit.service.land_local_panels(&record);
-    let notices: Vec<String> = unit
-        .events()
-        .into_iter()
-        .filter_map(|event| match event {
-            Event::Notice { text, .. } => Some(text),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(notices.len(), 1, "{notices:?}");
-    assert!(
-        notices[0].starts_with(
-            "Applied \"Task t1\", but its panel notes.json could not be copied from its worktree: "
-        ),
-        "{notices:?}"
     );
 }
 

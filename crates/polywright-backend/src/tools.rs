@@ -308,6 +308,44 @@ pub struct PanelFailed {
     pub why: String,
 }
 
+/// The conflict resolver's stage that settles one file, as a fan-out
+/// worker, when there are more than two.
+pub const RESOLVE_FILE_STAGE: &str = "resolve_file";
+
+/// What the conflict resolver hands back: how it settled each conflicted
+/// file. The files it merged are read from its workspace.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConflictsResolved {
+    /// Each conflicted file, once.
+    pub files: Vec<FileResolved>,
+}
+
+/// How the conflict resolver settled one file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileResolved {
+    /// The file, relative to the project root.
+    pub path: String,
+    /// What it did.
+    pub outcome: Resolution,
+    /// Why, in one line.
+    pub why: String,
+}
+
+/// How a conflicted file was settled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Resolution {
+    /// Merged by hand: the file in its workspace holds the result, with no
+    /// conflict markers left.
+    Merged,
+    /// The project's version wins.
+    Ours,
+    /// The task's version wins.
+    Theirs,
+    /// It could not decide: the user does.
+    Unresolved,
+}
+
 #[cfg(test)]
 mod tests {
     use polywright_core::capability::Direction;
@@ -628,6 +666,31 @@ mod tests {
             }]
         );
         assert_eq!(designed.failed[0].why, "There are no tests yet.");
+    }
+
+    #[test]
+    fn the_conflict_resolver_says_how_it_settled_each_file() {
+        let resolved: ConflictsResolved = serde_json::from_value(json!({"files": [
+            {"path": "a.js", "outcome": "merged", "why": "kept both handlers"},
+            {"path": "b.png", "outcome": "theirs", "why": "the task's logo is newer"},
+            {"path": "c.md", "outcome": "ours", "why": "the user's edit supersedes it"},
+            {"path": "d.ts", "outcome": "unresolved", "why": "both rewrote login"},
+        ]}))
+        .unwrap();
+        let outcomes: Vec<Resolution> = resolved.files.iter().map(|file| file.outcome).collect();
+        assert_eq!(
+            outcomes,
+            [
+                Resolution::Merged,
+                Resolution::Theirs,
+                Resolution::Ours,
+                Resolution::Unresolved
+            ]
+        );
+        assert_eq!(resolved.files[0].path, "a.js");
+        assert_eq!(resolved.files[3].why, "both rewrote login");
+        assert_eq!(ConflictsResolved::default().files, []);
+        assert_eq!(RESOLVE_FILE_STAGE, "resolve_file");
     }
 
     #[test]

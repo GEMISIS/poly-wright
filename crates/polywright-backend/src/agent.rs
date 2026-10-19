@@ -54,6 +54,10 @@ pub struct AgentCatalog {
     /// repository, through the task runner's GitHub tools. Not dispatchable
     /// itself; `Command::FileBugReport` starts it.
     pub bug_filer: SpecialistDefinition,
+    /// The conflict resolver: settles the files a landing task and the
+    /// project both changed in ways that did not merge. Not dispatchable
+    /// itself; PolyWright starts it when a landing conflicts.
+    pub conflict_resolver: SpecialistDefinition,
 }
 
 impl AgentCatalog {
@@ -95,6 +99,7 @@ mod tests {
             agent_creator: specialist("agent-creator", true),
             provider_scout: specialist("provider-scout", true),
             bug_filer: specialist("bug-filer", true),
+            conflict_resolver: specialist("conflict_resolver", false),
         }
     }
 
@@ -124,5 +129,7 @@ mod tests {
         assert_eq!(catalog.specialist("agent-creator"), None);
         assert_eq!(catalog.specialist("provider-scout"), None);
         assert_eq!(catalog.specialist("bug-filer"), None);
+        assert_eq!(catalog.conflict_resolver.id, "conflict_resolver");
+        assert_eq!(catalog.specialist("conflict_resolver"), None);
     }
 }

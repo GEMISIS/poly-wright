@@ -27,7 +27,7 @@ pub struct TaskRequest {
     pub constraints: Vec<String>,
     /// How to tell it is done.
     pub acceptance: Vec<String>,
-    /// Where it works: the task's git worktree, an absolute path.
+    /// Where it works: the task's workspace, an absolute path.
     pub workdir: PathBuf,
     /// The specialist's inline run graph.
     pub graph: serde_json::Value,

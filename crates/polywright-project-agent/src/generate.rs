@@ -5,10 +5,9 @@
 //! ends, the service dispatches it directly, with the proposal the user
 //! accepted, and the fresh Project Agent conversation waits for it: its
 //! [`CreationStep::Panels`] reads "Designing panels", then "Building 3
-//! panels" while its builders run in parallel, then "Checking". Its task is
-//! applied at once, as the first scaffold is ([`crate::land`]), because the
-//! user accepted the project its panels are part of. The Project Agent's
-//! first turn then says what was added ([`summarize`]).
+//! panels" while its builders run in parallel, then "Checking". Its task
+//! lands like every task ([`crate::land`]). The Project Agent's first turn
+//! then says what was added ([`summarize`]).
 //!
 //! When the designer cannot run (Leviath is not ready, say), fails or makes
 //! no panels, and for a codebase that already exists (whose set-up promised
@@ -36,7 +35,7 @@ use polywright_core::{ConversationId, TaskId};
 
 use crate::context;
 use crate::conversation::Conversation;
-use crate::land::STARTING_PANELS;
+use crate::land::landing_outcome;
 use crate::panels::{Gathered, PANEL_DESIGNER, join};
 use crate::service::{Service, State};
 use crate::tasks::Launch;
@@ -75,9 +74,9 @@ pub(crate) const CHECKING: &str = "Checking";
 /// Why the designer did not start, when it is not in the catalog.
 pub(crate) const NO_DESIGNER: &str = "There is no panel designer in this build.";
 
-/// How the Panels step's detail starts when the designer's panels could
-/// not be applied.
-pub(crate) const PANELS_WAITING: &str = "The panels are waiting in Changes: ";
+/// How the Panels step's detail starts when the designer's panels did not
+/// all land.
+pub(crate) const PANELS_WAITING: &str = "Some panels haven't landed yet: ";
 
 /// The Panels step's failure when the model could not be used.
 pub(crate) const NEEDS_MODEL: &str =
@@ -125,12 +124,11 @@ pub(crate) enum Designer {
     /// Its task is running.
     Working(Progress),
     /// It added the panels with these titles. `waiting` says why they are
-    /// in Changes rather than in the project, when they could not be
-    /// applied.
+    /// not all in the project yet, when they did not land.
     Built {
         /// The panels' titles, in order.
         titles: Vec<String>,
-        /// Why they wait in Changes.
+        /// Why they have not all landed.
         waiting: Option<String>,
     },
 }
@@ -144,7 +142,7 @@ pub(crate) struct Progress {
     pub(crate) builders: u32,
     /// What the Panels step last said.
     pub(crate) reported: String,
-    /// The panels written into its worktree, as their id and title.
+    /// The panels written into its workspace, as their id and title.
     pub(crate) added: Vec<(String, String)>,
 }
 
@@ -271,6 +269,7 @@ impl Service {
             ],
             allow: Vec::new(),
             filing: false,
+            resolving: None,
         })
     }
 
@@ -302,7 +301,7 @@ impl Service {
         }
     }
 
-    /// A generation's designer task ended: apply its panels and have the
+    /// A generation's designer task ended, its panels landed: have the
     /// Project Agent say what was added, or, when it made none, have the
     /// Project Agent make them.
     pub(crate) fn designer_finished(self: &Arc<Self>, record: &TaskRecord) {
@@ -314,8 +313,7 @@ impl Service {
         if record.status != TaskStatus::Succeeded || added.is_empty() {
             return self.fall_back(&id);
         }
-        let mut landed = record.clone();
-        let waiting = self.land(&mut landed, STARTING_PANELS).err();
+        let waiting = landing_outcome(record).err();
         if waiting.is_none() {
             self.load_workspace();
         }
@@ -403,16 +401,16 @@ pub(crate) fn starting_request(args: &ProposeProjectArgs) -> String {
 }
 
 /// What the Project Agent is asked on its first turn once the panel
-/// designer added the panels titled `titles`, which wait in Changes for
-/// the reason `waiting`, if any.
+/// designer added the panels titled `titles`, which have not all landed
+/// for the reason `waiting`, if any.
 pub(crate) fn summarize(titles: &[String], waiting: Option<&str>) -> String {
     let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
     let added = join(&titles);
     let landed = match waiting {
         None => "They are in the project now.".to_string(),
         Some(reason) => format!(
-            "PolyWright couldn't apply them, so they wait in Changes ({reason}): tell the user to \
-             review and apply them there."
+            "They haven't all landed in the project yet ({reason}); PolyWright shows the user \
+             what is left on the task's card."
         ),
     };
     format!(

@@ -20,6 +20,7 @@
 //! | [`choice`] | [`toggle`], [`switch`], [`checkbox`], [`segmented`], [`chip`], [`slider`] |
 //! | [`indicator`] | [`tag`], [`status_dot`], [`status_pill`], [`spinner`], [`skeleton`], [`monogram`], [`progress_row`], [`ProgressRow`], [`step_list`] |
 //! | [`layout`] | [`card`], [`section_label`], [`page_header`], [`key_value`], [`empty_state`], [`breadcrumb`], [`disclosure`], [`divider`] |
+//! | [`mod@banner`] | [`banner()`], [`Banner`]: a calm notice in a sentence, wrapping under its icon, with Details |
 //! | [`nav`] | [`nav_row`] |
 //! | [`live`] | [`agent_pill`], [`sparkline`], [`add_tile`] |
 //! | [`menu`] | [`more_menu`], [`context_menu`], [`confirm_popover`], [`confirm_popover_end`] |
@@ -29,6 +30,7 @@
 //! | [`close`] | [`dialog_close`], [`CloseStyle`] |
 //! | [`split`] | [`SplitButton`], [`warning_link`] |
 
+pub mod banner;
 pub mod button;
 pub mod choice;
 pub mod close;
@@ -48,6 +50,7 @@ use eframe::egui::{Color32, CornerRadius, CursorIcon, Rect, Response, Stroke, St
 
 use crate::theme::{colors, control, motion};
 
+pub use banner::{Banner, banner};
 pub use button::{Button, IconButton, Variant, icon_button, link, menu_item, text_link};
 pub use choice::{checkbox, chip, segmented, slider, switch, toggle};
 pub use close::{CloseStyle, dialog_close};

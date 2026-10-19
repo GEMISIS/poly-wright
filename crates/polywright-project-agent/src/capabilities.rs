@@ -541,6 +541,7 @@ impl Service {
             context: vec![("catalog".to_string(), catalog)],
             allow: Vec::new(),
             filing: false,
+            resolving: None,
         })
     }
 

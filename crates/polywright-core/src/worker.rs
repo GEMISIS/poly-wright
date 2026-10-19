@@ -15,13 +15,14 @@ use crate::capability::{CapabilityStatus, ConnectHow, ContentNeed, ModelRoute, S
 use crate::conversation::{Answer, ConversationKind, CreatorMode, Message};
 use crate::decision::{AutonomyLevel, DecisionRecord, Door};
 use crate::diagnostics::{BugDraft, BundleResult};
+use crate::landing::LandRecord;
 use crate::manifest::ProjectManifest;
 use crate::panel::PanelStorage;
 use crate::secret::Secret;
 use crate::settings::CredentialSource;
 use crate::setup::SetupReport;
 use crate::specialist::{AgentSummary, ProjectSpecialist};
-use crate::task::{AnswerChoice, TaskAnswer, TaskRecord};
+use crate::task::{AnswerChoice, ConflictChoice, TaskAnswer, TaskRecord};
 use crate::web_panel::WebCall;
 use crate::workspace::WorkspaceManifest;
 use crate::{
@@ -127,16 +128,40 @@ pub enum Command {
         /// The answer.
         answer: TaskAnswer,
     },
-    /// Cancel a specialist task.
+    /// Cancel a specialist task: the same as [`Command::StopTask`].
     CancelTask(TaskId),
+    /// Stop a task cleanly: cancel its run, close its workspace, and mark it
+    /// stopped. Nothing it did reaches the project. A task that already
+    /// ended without landing has its workspace closed the same way.
+    StopTask(TaskId),
     /// Read every task record; answers with [`Event::Tasks`].
     LoadTasks,
-    /// Read a task's changes; answers with [`Event::Diff`].
+    /// Read what a task changed; answers with [`Event::Diff`]: what its
+    /// landing did, or for a task that has not landed, what its workspace
+    /// changed.
     LoadDiff(TaskId),
-    /// Merge a finished task's changes into the project.
-    ApplyTask(TaskId),
-    /// Throw a finished task's changes away.
-    DiscardTask(TaskId),
+    /// Land a finished task whose changes did not land on their own: a
+    /// failed task's ("Land anyway", after the user confirms), or one whose
+    /// landing went wrong ("Try again").
+    LandTask(TaskId),
+    /// Undo a landed task: its files go back as they were, merged with
+    /// anything changed since.
+    UndoTask(TaskId),
+    /// Settle a file the conflict resolver could not, as the user chose.
+    ResolveConflict {
+        /// The task whose landing (or undo) it belongs to.
+        task: TaskId,
+        /// The file, relative to the project root.
+        path: String,
+        /// Which version wins.
+        choice: ConflictChoice,
+    },
+    /// Read every landed task; answers with [`Event::History`].
+    LoadHistory,
+    /// Commit each landed task to git, on the project's current branch, or
+    /// stop: a user setting, offered only in a project that uses git.
+    /// Answers with [`Event::Setup`].
+    SetCommitLanded(bool),
     /// Read the decision ledger; answers with [`Event::Decisions`].
     LoadDecisions,
     /// Read the generated workspace; answers with [`Event::Workspace`].
@@ -318,11 +343,33 @@ pub enum NoticeLevel {
     Error,
 }
 
+/// What comes between a notice's plain sentence and its technical details
+/// (what git or a tool said, an OS error), which the UI keeps behind a
+/// Details toggle. Raw output never leads a notice.
+pub const DETAILS: &str = "\n\nDetails:\n";
+
+/// A notice or refusal that says `plain` and keeps `details` behind
+/// Details; just `plain` when there are none.
+pub fn with_details(plain: &str, details: &str) -> String {
+    match details.trim() {
+        "" => plain.to_string(),
+        details => format!("{plain}{DETAILS}{details}"),
+    }
+}
+
+/// A notice's plain sentence, and its details when it has any.
+pub fn split_details(text: &str) -> (&str, Option<&str>) {
+    match text.split_once(DETAILS) {
+        Some((plain, details)) => (plain, Some(details)),
+        None => (text, None),
+    }
+}
+
 /// What a [`Event::Refused`] is about, so the UI can clear exactly the
 /// pending state it showed for the refused command.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Subject {
-    /// A task command: cancel, answer, apply, discard, diff.
+    /// A task command: stop, answer, land, undo, resolve, diff.
     Task(TaskId),
     /// An answer to a question.
     Question(QuestionId),
@@ -451,6 +498,8 @@ pub enum Event {
         /// them.
         options: Vec<AnswerChoice>,
     },
+    /// Every landed task, newest first, for History.
+    History(Vec<LandRecord>),
     /// A task's changes as a unified diff, or why they could not be read.
     Diff {
         /// The task.
@@ -476,11 +525,11 @@ pub enum Event {
         /// The files too large to show, by path, with their sizes.
         too_large: BTreeMap<String, u64>,
     },
-    /// A finished task whose changes wait in Changes has its own version of
-    /// a panel's files, or of the panel itself: the panel's files as the
-    /// task would leave them, to preview. Sent again when that changes;
-    /// empty `files` means the task no longer changes the panel (it was
-    /// applied or discarded, say).
+    /// A running task's workspace has its own version of a panel's files,
+    /// or of the panel itself: the panel's files as the task is leaving
+    /// them, to preview ("Being changed by “Add auth”"). Sent again when
+    /// that changes; empty `files` means the task no longer changes the
+    /// panel (it landed or stopped, say).
     PanelPending {
         /// The panel. A panel the task adds is not in the workspace yet.
         view: String,
@@ -1126,6 +1175,44 @@ mod tests {
             endpoint.try_recv(),
             Some(Command::SetPanelStorage(PanelStorage::Local))
         );
+    }
+
+    #[test]
+    fn a_notice_keeps_its_details_behind_its_plain_sentence() {
+        let text = with_details("The changes couldn't land.", "  disk full\n");
+        assert_eq!(text, "The changes couldn't land.\n\nDetails:\ndisk full");
+        assert_eq!(
+            split_details(&text),
+            ("The changes couldn't land.", Some("disk full"))
+        );
+        assert_eq!(with_details("Done.", " \n"), "Done.");
+        assert_eq!(split_details("Done."), ("Done.", None));
+    }
+
+    #[test]
+    fn landing_commands_and_history_reach_their_ends() {
+        let (link, endpoint) = channel(noop());
+        let task = TaskId("task_1".to_string());
+        let commands = [
+            Command::StopTask(task.clone()),
+            Command::LandTask(task.clone()),
+            Command::UndoTask(task.clone()),
+            Command::ResolveConflict {
+                task: task.clone(),
+                path: "app.js".to_string(),
+                choice: ConflictChoice::UseTheirs,
+            },
+            Command::LoadHistory,
+            Command::SetCommitLanded(true),
+        ];
+        for command in &commands {
+            assert!(link.send(command.clone()));
+        }
+        for command in commands {
+            assert_eq!(endpoint.try_recv(), Some(command));
+        }
+        endpoint.emit(Event::History(Vec::new()));
+        assert_eq!(link.drain(), vec![Event::History(Vec::new())]);
     }
 
     #[test]

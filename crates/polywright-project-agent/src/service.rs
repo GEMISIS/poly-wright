@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use polywright_backend::{AgentCatalog, AgentDefinition, Backend, CredentialProvider, Reasoner};
 use polywright_core::conversation::{ConversationKind, CreatorMode};
 use polywright_core::decision::DecisionRecord;
+use polywright_core::landing::Lander;
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::{SettingsStore, UserSettings};
 use polywright_core::setup::{BackendStatus, ProviderPreference};
@@ -102,6 +103,7 @@ pub(crate) struct Service {
     pub(crate) project: Project,
     pub(crate) store: Arc<dyn StateStore>,
     pub(crate) vcs: Arc<dyn Vcs>,
+    pub(crate) lander: Arc<dyn Lander>,
     pub(crate) settings: Arc<dyn SettingsStore>,
     pub(crate) credentials: Arc<dyn CredentialProvider>,
     pub(crate) backend: Arc<dyn Backend>,
@@ -152,6 +154,7 @@ impl Service {
             project: parts.project,
             store: parts.store,
             vcs: parts.vcs,
+            lander: parts.lander,
             settings: parts.settings,
             credentials: parts.credentials,
             backend: parts.backend,
@@ -308,11 +311,20 @@ impl Service {
                 interaction,
                 answer,
             } => self.answer_task(task, interaction, answer),
-            Command::CancelTask(task) => self.cancel_task(&task, Subject::Task(task.clone())),
+            Command::CancelTask(task) | Command::StopTask(task) => {
+                self.stop_task(&task, Subject::Task(task.clone()));
+            }
             Command::LoadTasks => self.load_tasks(),
             Command::LoadDiff(task) => self.load_diff(task),
-            Command::ApplyTask(task) => self.settle_task(&task, true),
-            Command::DiscardTask(task) => self.settle_task(&task, false),
+            Command::LandTask(task) => self.land_command(task),
+            Command::UndoTask(task) => self.undo_command(task),
+            Command::ResolveConflict { task, path, choice } => {
+                self.choose_command(task, path, choice);
+            }
+            Command::LoadHistory => self.spawn(Box::new(|service| service.emit_history())),
+            Command::SetCommitLanded(on) => {
+                self.change_settings(&mut |settings| settings.commit_landed = on);
+            }
             Command::LoadDecisions => {
                 let ledger = self.ledger();
                 self.emit(Event::Decisions(ledger));
@@ -633,7 +645,7 @@ impl Service {
             Some(Target::Turn(conversation)) => {
                 self.stop_turn(&conversation, Subject::Activity(id))
             }
-            Some(Target::Task(task)) => self.cancel_task(&task, Subject::Activity(id)),
+            Some(Target::Task(task)) => self.stop_task(&task, Subject::Activity(id)),
             // Unknown and finished ids are ignored quietly: headless clients
             // send Cancel(ActivityId(0)) as a liveness probe.
             None => {

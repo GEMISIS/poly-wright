@@ -1,6 +1,6 @@
 //! The generated workspace: each view's spec, its local data copy and the
 //! tree drawn from it with the project files it binds, and the versions of
-//! those files that finished tasks waiting in Changes would leave, which a
+//! those files that running tasks are leaving in their workspaces, which a
 //! view can preview in place of its own.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -61,7 +61,7 @@ pub(crate) struct ViewFiles {
     pub(crate) too_large: BTreeMap<String, u64>,
 }
 
-/// A finished task's version of a view's files, waiting in Changes.
+/// A running task's version of a view's files, in its workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TaskVersion {
     /// The task.
@@ -103,9 +103,9 @@ pub(crate) struct Workspace {
     pub(crate) changed: BTreeSet<String>,
     /// The project files each view binds, by view id.
     pub(crate) files: BTreeMap<String, ViewFiles>,
-    /// The versions finished tasks waiting in Changes would leave, by view
-    /// id, in the order they arrived. A view a task adds has versions
-    /// before it is in the workspace.
+    /// The versions running tasks are leaving, by view id, in the order
+    /// they arrived. A view a task adds has versions before it is in the
+    /// workspace.
     pub(crate) versions: BTreeMap<String, Vec<TaskVersion>>,
     /// The views previewing a task's version, by view id.
     pub(crate) previews: BTreeMap<String, Preview>,

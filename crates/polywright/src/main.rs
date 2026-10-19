@@ -30,6 +30,7 @@ use polywright_core::profile::{BaseDirs, Profile};
 use polywright_core::settings::FileSettingsStore;
 use polywright_core::store::FsStateStore;
 use polywright_core::vcs::GitVcs;
+use polywright_landing::FsLander;
 use polywright_core::{Project, Repaint};
 use polywright_leviath::Rage;
 use polywright_leviath::{LeviathBackend, LeviathParts};
@@ -144,6 +145,8 @@ fn service_parts(project: Project, profile: &Profile) -> ServiceParts {
     let makers = Makers {
         store: &|root| Arc::new(FsStateStore::new(root)),
         vcs: &|root| Arc::new(GitVcs::new(root)),
+        landing_dir: profile.landing_dir(),
+        lander: &|root, dir| Arc::new(FsLander::new(root, dir)),
         settings_path: profile.settings_path(),
         file_settings: &|path| Arc::new(FileSettingsStore::at(path)),
         credentials: &|| Arc::new(credentials(profile)),

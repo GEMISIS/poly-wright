@@ -13,6 +13,7 @@ members = [
     "crates/polywright-a2ui",
     "crates/polywright-diagram",
     "crates/polywright-webview",
+    "crates/polywright-landing",
     "crates/polywright-testkit",
     "xtask",
 ]
@@ -71,6 +72,7 @@ polywright-project-agent = { path = "crates/polywright-project-agent" }
 polywright-a2ui = { path = "crates/polywright-a2ui" }
 polywright-diagram = { path = "crates/polywright-diagram" }
 polywright-webview = { path = "crates/polywright-webview" }
+polywright-landing = { path = "crates/polywright-landing" }
 polywright-testkit = { path = "crates/polywright-testkit" }
 
 # The native shell. Default features (wgpu renderer, winit with X11 and Wayland
@@ -151,6 +153,15 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 dunce = "1"
 
 tempfile = "3"
+# Landing (contract §17.1): a task's workspace is a copy of the project, made
+# copy-on-write where the filesystem can (APFS, btrfs, XFS, ReFS) and a
+# plain copy otherwise; the copy leaves out what the project's ignore files
+# leave out, read the way git reads them; files both sides changed merge
+# three ways, line by line. Default features only for each: diffy's are
+# formatting extras PolyWright does not use.
+reflink-copy = "0.1.30"
+ignore = "0.4.33"
+diffy = "0.5.2"
 # Edition 2024 makes `std::env::set_var` unsafe, and unsafe is forbidden.
 temp-env = "0.3"
 # Installs `.cargo-husky/hooks/pre-commit` into `.git/hooks` when xtask's tests

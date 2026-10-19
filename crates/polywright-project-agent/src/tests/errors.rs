@@ -1,8 +1,6 @@
 //! What goes wrong, and what the agent and the user are told: no key, a
-//! backend or repository that is not ready, no project state, unknown tools,
-//! bad arguments, and model failures.
-
-use std::sync::atomic::Ordering;
+//! backend that is not ready, no project state, unknown tools, bad
+//! arguments, and model failures.
 
 use polywright_backend::tools::*;
 use polywright_backend::{ReasonerError, StopReason, TurnItem};
@@ -13,7 +11,6 @@ use serde_json::{Value, json};
 
 use super::support::*;
 use crate::calls::NO_STATE;
-use crate::tasks::NOT_A_REPO;
 
 /// Run one turn of `items`, then a reply, and return each call's result.
 fn results(rig: Rig, items: Vec<TurnItem>) -> Vec<(String, bool)> {
@@ -115,7 +112,7 @@ fn replies_cut_short_or_refused_say_so() {
 }
 
 #[test]
-fn dispatch_needs_a_ready_backend_a_repository_and_project_state() {
+fn dispatch_needs_a_ready_backend_and_project_state() {
     let not_installed = Rig::with(
         Vec::new(),
         Vec::new(),
@@ -140,14 +137,6 @@ fn dispatch_needs_a_ready_backend_a_repository_and_project_state() {
         vec![call("d", DISPATCH_SPECIALIST, dispatch_args("coder"))],
     );
     assert!(got[0].0.starts_with("Leviath has not been checked yet."));
-
-    let no_repo = Rig::new(Vec::new());
-    no_repo.vcs.repo.store(false, Ordering::SeqCst);
-    let got = results(
-        no_repo,
-        vec![call("d", DISPATCH_SPECIALIST, dispatch_args("coder"))],
-    );
-    assert_eq!(got, [error(NOT_A_REPO)]);
 
     let no_state = Rig::new(Vec::new()).without_state();
     let got = results(

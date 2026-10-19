@@ -4,7 +4,7 @@
 mod approvals;
 mod bug_report;
 mod capabilities;
-mod changes;
+mod landing;
 mod control;
 mod conversations;
 mod creator;

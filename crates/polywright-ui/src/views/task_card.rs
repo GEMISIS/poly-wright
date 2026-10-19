@@ -1,11 +1,12 @@
 //! A specialist task: the card the conversation shows for it, and the
 //! pieces the drawer's Tasks tab shares with it (the status pill, the
-//! specialist's icon, its request for the user, the way to its changes).
+//! specialist's icon, its request for the user, where its changes stand:
+//! [`super::landing`]).
 
 use std::time::SystemTime;
 
 use eframe::egui::{self, Align, CornerRadius, Layout, Rect, Role, Sense, Ui, Vec2, WidgetInfo};
-use polywright_core::task::{TaskDisposition, TaskRecord};
+use polywright_core::task::TaskRecord;
 use polywright_core::{TaskId, TaskStatus};
 
 use super::answers::{self, DENY, Pick};
@@ -17,7 +18,7 @@ use crate::model::tasks::{NeedsInput, Tasks};
 use crate::screens::project::permission::request::{self, Action, Request, ToolKind};
 use crate::screens::project::permission::{ANSWER, ANSWER_HINT};
 use crate::theme::{Text, Tone, colors, radius, space};
-use crate::widgets::{Button, IconButton, Size, divider, link, text_field};
+use crate::widgets::{Button, IconButton, Size, divider, text_field};
 
 /// What a task card reads.
 pub(crate) struct TaskCard<'a> {
@@ -40,9 +41,6 @@ pub(crate) const TILE: f32 = 32.0;
 
 /// What a task card's way to its details says.
 pub(crate) const DETAILS: &str = "Details";
-
-/// What the button to a finished task's changes says.
-pub(crate) const REVIEW: &str = "Review changes";
 
 /// Draw the card for one task.
 pub(crate) fn show(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut Out<'_>) {
@@ -89,15 +87,11 @@ fn contents(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut 
     let waiting = card.tasks.needs_input.contains_key(card.task);
     let detail = stage_detail(&record.status).filter(|_| !waiting);
     indented(ui, &mut |ui| {
-        if detail.is_some() || record.status.is_terminal() {
-            ui.horizontal(|ui| {
-                if let Some(detail) = &detail {
-                    let line = Text::Callout.color(detail, p.text_secondary);
-                    ui.add(egui::Label::new(line).truncate());
-                }
-                review(ui, record, ui_state, out);
-            });
+        if let Some(detail) = &detail {
+            let line = Text::Callout.color(detail, p.text_secondary);
+            ui.add(egui::Label::new(line).truncate());
         }
+        super::landing::card_line(ui, record, card.tasks, ui_state, out);
         auto_approved(ui, record);
     });
 }
@@ -270,34 +264,6 @@ pub(crate) fn task_pill(ui: &mut Ui, status: &TaskStatus) {
     }
     let text = egui::pos2(mark.right() + 6.0, rect.center().y - galley.size().y / 2.0);
     ui.painter().galley(text, galley, p.tone(tone));
-}
-
-/// The way to a finished task's changes: Review changes while they wait
-/// for the user, and what became of them once decided.
-pub(crate) fn review(ui: &mut Ui, record: &TaskRecord, ui_state: &mut UiState, out: &mut Out<'_>) {
-    if !record.status.is_terminal() {
-        return;
-    }
-    let p = colors(ui);
-    let decided = match record.disposition {
-        TaskDisposition::Pending => None,
-        TaskDisposition::Applied => Some("Changes applied"),
-        TaskDisposition::Discarded => Some("Changes discarded"),
-    };
-    let open = match decided {
-        None => Button::secondary(REVIEW)
-            .size(Size::Small)
-            .trailing_icon(Icon::ArrowRight)
-            .show(ui)
-            .clicked(),
-        Some(words) => {
-            ui.label(Text::Callout.color(words, p.text_secondary));
-            link(ui, "View changes").clicked()
-        }
-    };
-    if open {
-        ui_state.open_changes(&record.id, out.outbox);
-    }
 }
 
 /// The note field's hint when the request offers options.

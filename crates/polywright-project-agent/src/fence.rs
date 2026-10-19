@@ -8,8 +8,9 @@
 //!   task names by id. Collection holds it to that: a builder's panel
 //!   outside the scope is not added, and a panel file outside it is put
 //!   back.
-//! - **Write fence.** Before the task is committed, every path its worktree
-//!   changed outside `docs/` and the panel folders is put back, and the
+//! - **Write fence.** Before the task lands, every path its workspace
+//!   changed outside `docs/` and the panel folders is put back, through
+//!   [`Lander::revert`](polywright_core::landing::Lander::revert), and the
 //!   task's summary says so. A panel's own data lives in
 //!   `.polywright/panels/<id>/`, which only a panel the run may own may
 //!   change; its file, `.polywright/panels/<id>.json`, only PolyWright
@@ -25,7 +26,7 @@ use polywright_core::task::TaskRecord;
 use crate::generate::{DESIGN_TASK, storage_word};
 use crate::panels::{Gathered, PANEL_DESIGNER};
 use crate::service::Service;
-use crate::tasks::Launch;
+use crate::tasks::{Launch, changed_file};
 
 /// The most panels a new project starts with.
 pub(crate) const STARTING_PANELS: usize = 4;
@@ -190,11 +191,12 @@ impl Service {
         files.chain(listed).collect()
     }
 
-    /// Put back every path the designer task `record`'s worktree changed
-    /// that it may not keep, noting each in `gathered`. When the worktree
+    /// Put back every path the designer task `record`'s workspace changed
+    /// that it may not keep, noting each in `gathered`. When the workspace
     /// cannot be checked, `gathered` says why.
     pub(crate) fn fence(&self, record: &TaskRecord, gathered: &mut Gathered) {
-        let changes = match self.vcs.worktree_changes(&record.workdir) {
+        let workspace = self.workspace_of(record);
+        let changes = match self.lander.changes(&workspace) {
             Ok(changes) => changes,
             Err(error) => {
                 gathered.unfenced = Some(error.to_string());
@@ -203,7 +205,7 @@ impl Service {
         };
         let written: BTreeSet<&str> = gathered.added.iter().map(|(id, _)| id.as_str()).collect();
         let (mut reverted, mut kept_out) = (Vec::new(), Vec::new());
-        for path in changes {
+        for path in changes.iter().map(|change| changed_file(change).path) {
             match fenced(&path, &written, &gathered.owned) {
                 Fenced::Kept => {}
                 Fenced::Panel => reverted.push(path),
@@ -214,7 +216,7 @@ impl Service {
         if back.is_empty() {
             return;
         }
-        match self.vcs.revert_paths(&record.workdir, &back) {
+        match self.lander.revert(&workspace, &back) {
             Ok(()) => {
                 gathered.reverted = reverted;
                 gathered.kept_out = kept_out;

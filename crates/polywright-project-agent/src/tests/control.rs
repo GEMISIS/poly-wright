@@ -3,14 +3,13 @@
 
 use std::sync::Arc;
 
-use chrono::Utc;
 use polywright_backend::fake::{FakeBackendCall, FakeTaskScript};
 use polywright_backend::tools::{ASK_USER, DISPATCH_SPECIALIST, LIST_DIR, READ_FILE};
 use polywright_backend::{ReasonerError, StopReason, TaskEvent, TurnItem};
 use polywright_core::conversation::{Answer, MessageContent};
 use polywright_core::setup::BackendStatus;
 use polywright_core::store::{StateStore, TranscriptRecord};
-use polywright_core::task::{TaskDisposition, TaskRecord, TaskStatus};
+use polywright_core::task::TaskStatus;
 use polywright_core::{
     ActivityId, ActivityOutcome, Command, ConversationId, Event, Subject, TaskAnswer, TaskId,
     channel,
@@ -469,35 +468,14 @@ fn a_stop_reaches_the_turn_while_the_dispatcher_is_busy() {
         events: Vec::new(),
         outcome: outcome(Vec::new(), StopReason::Cancelled),
     }]);
-    rig.store
-        .inner
-        .save_task(&TaskRecord {
-            id: TaskId("done".to_string()),
-            conversation: None,
-            specialist: "coder".to_string(),
-            title: "Done".to_string(),
-            instructions: String::new(),
-            constraints: Vec::new(),
-            workdir: "/work/done".into(),
-            branch: Some("polywright/done".to_string()),
-            base: None,
-            created_at: Utc::now(),
-            status: TaskStatus::Succeeded,
-            run_id: None,
-            result: None,
-            disposition: TaskDisposition::Pending,
-            sub_agents: 0,
-            auto_approved: Vec::new(),
-        })
-        .unwrap();
-    rig.vcs.fail.set("gate_apply");
+    rig.store.fail.set("gate_decisions");
     let mut h = rig.start();
     let conversation = h.open();
     h.say(&conversation, "Think");
     let activity = thinking(&mut h);
-    // The merge holds the dispatcher.
-    h.send(Command::ApplyTask(TaskId("done".to_string())));
-    h.rig.vcs.apply_gate.wait_for_waiter();
+    // Reading the ledger holds the dispatcher.
+    h.send(Command::LoadDecisions);
+    h.rig.store.gate.wait_for_waiter();
     h.send(Command::StopTurn(conversation.clone()));
     h.next("the cancelled turn", &|e| {
         *e == Event::ActivityFinished {
@@ -505,8 +483,8 @@ fn a_stop_reaches_the_turn_while_the_dispatcher_is_busy() {
             outcome: ActivityOutcome::Cancelled,
         }
     });
-    h.rig.vcs.apply_gate.open();
-    h.next("the applied task", &|e| matches!(e, Event::TaskUpdated(_)));
+    h.rig.store.gate.open();
+    h.next("the ledger", &|e| matches!(e, Event::Decisions(_)));
     h.stop();
 }
 

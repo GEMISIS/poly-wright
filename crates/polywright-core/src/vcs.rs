@@ -1,12 +1,17 @@
-//! Git, which makes specialist work a two-way door: every task works on its
-//! own branch in its own worktree, so applying or discarding it is one step.
+//! Git, only where the user wants it.
+//!
+//! Tasks no longer touch git: each works in a private workspace and its
+//! changes land on their own ([`crate::landing`]). What is left here is what
+//! the user asks for or agrees to: making a folder a repository (a one-way
+//! door, only with their confirmation), committing each landed task when
+//! they turn that on, and bringing in round 4's tasks, whose changes still
+//! wait on a `polywright/<task>` branch in a git worktree.
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use crate::TaskId;
 use crate::process;
 use crate::task::{ChangedFile, FileChange};
 
@@ -22,7 +27,7 @@ pub enum VcsError {
     /// git ran and refused.
     #[error("git {command} failed: {stderr}")]
     Failed {
-        /// The git subcommand, such as `worktree add`.
+        /// The git subcommand, such as `commit`.
         command: String,
         /// What git said.
         stderr: String,
@@ -40,44 +45,23 @@ pub trait Vcs: Send + Sync {
     /// Make the project a git repository with an initial commit of what is
     /// there. A one-way door: callers must have the user's confirmation.
     fn init(&self) -> Result<(), VcsError>;
-    /// Create `worktree` on a new branch `polywright/<task>` from the current
-    /// commit, and return the branch and the commit it started from.
-    fn create_task_worktree(&self, task: &TaskId, worktree: &Path) -> Result<TaskBranch, VcsError>;
-    /// Commit everything in `worktree` with `message`. Returns `false` when
-    /// there was nothing to commit.
-    fn commit_task(&self, worktree: &Path, message: &str) -> Result<bool, VcsError>;
-    /// The files the task's branch changed since `base`, the commit it
-    /// started from; `None` (an old record) compares with where it diverged.
+    /// Commit `paths` as they are in the project now, and nothing else, on
+    /// the current branch with `message`: the user's "Commit each landed
+    /// task to git". Paths git ignores are left out. Returns `false` when
+    /// none of them changed.
+    fn commit_paths(&self, paths: &[String], message: &str) -> Result<bool, VcsError>;
+    /// The files a round 4 task's `branch` changed since `base`, the commit
+    /// it started from; `None` (an older record) compares with where it
+    /// diverged.
     fn changed_files(&self, base: Option<&str>, branch: &str)
     -> Result<Vec<ChangedFile>, VcsError>;
-    /// The task branch's changes since `base` as a unified diff.
-    fn diff(&self, base: Option<&str>, branch: &str) -> Result<String, VcsError>;
-    /// Merge the task branch into the project's current branch.
-    fn apply(&self, branch: &str) -> Result<(), VcsError>;
-    /// Remove the task's worktree and branch.
-    fn discard(&self, branch: &str, worktree: &Path) -> Result<(), VcsError>;
-    /// Remove the task's worktree, keeping its branch (after it is applied,
-    /// the merge holds its history).
+    /// The bytes of `path` at `rev` (a commit or branch), or `None` when it
+    /// has no such file.
+    fn show(&self, rev: &str, path: &str) -> Result<Option<Vec<u8>>, VcsError>;
+    /// Remove a round 4 task's worktree, keeping its branch, which is the
+    /// user's.
     fn remove_worktree(&self, worktree: &Path) -> Result<(), VcsError>;
-    /// The paths `worktree` changed since its last commit, relative to it:
-    /// edited, deleted, and new files one by one.
-    fn worktree_changes(&self, worktree: &Path) -> Result<Vec<String>, VcsError>;
-    /// Put `paths` in `worktree` back as its last commit has them: an edited
-    /// or deleted file is restored, and a new one removed.
-    fn revert_paths(&self, worktree: &Path, paths: &[String]) -> Result<(), VcsError>;
 }
-
-/// A task's branch and where it started.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskBranch {
-    /// The branch name, `polywright/<task id>`.
-    pub name: String,
-    /// The commit it started from.
-    pub base: String,
-}
-
-/// Every task branch is `polywright/<task id>`.
-pub const BRANCH_PREFIX: &str = "polywright/";
 
 /// The message of the commit [`Vcs::init`] makes.
 pub const INITIAL_COMMIT_MESSAGE: &str = "Initial commit (PolyWright)";
@@ -96,26 +80,6 @@ const FALLBACK_IDENTITY: &[&str] = &[
     "user.name=PolyWright",
     "-c",
     "user.email=polywright@localhost",
-];
-
-/// Added to a failed merge's error: whatever git printed, PolyWright backed
-/// out of the merge.
-pub const MERGE_NOT_APPLIED: &str = "The changes were not applied; the project is unchanged.";
-
-/// Why [`Vcs::apply`] refuses a project whose HEAD is not on a branch: a
-/// merge there would make a commit no branch holds.
-pub const NOT_ON_A_BRANCH: &str = "the project is not on a branch (its HEAD is detached); check out a branch, then apply the task";
-
-/// The operations that leave a marker in the git directory while they are
-/// unfinished, and how [`Vcs::apply`] names them when it refuses to merge on
-/// top of one.
-const IN_PROGRESS: &[(&str, &str)] = &[
-    ("MERGE_HEAD", "a merge"),
-    ("CHERRY_PICK_HEAD", "a cherry-pick"),
-    ("REVERT_HEAD", "a revert"),
-    ("rebase-merge", "a rebase"),
-    ("rebase-apply", "a rebase (or git am)"),
-    ("BISECT_LOG", "a bisect"),
 ];
 
 /// [`Vcs`] backed by the `git` command line.
@@ -182,21 +146,26 @@ impl GitVcs {
 
     /// Run `command` (the git subcommand `name`) and return its stdout, or
     /// [`VcsError::Failed`] with what it printed when it exits unsuccessfully.
-    fn run(&self, name: &str, command: &mut Command) -> Result<String, VcsError> {
+    fn run_bytes(&self, name: &str, command: &mut Command) -> Result<Vec<u8>, VcsError> {
         self.output(command).and_then(|output| {
             if output.status.success() {
-                Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+                Ok(output.stdout)
             } else {
-                Err(failed(name, &output, ""))
+                Err(failed(name, &output))
             }
         })
+    }
+
+    /// [`GitVcs::run_bytes`], as text.
+    fn run(&self, name: &str, command: &mut Command) -> Result<String, VcsError> {
+        self.run_bytes(name, command)
+            .map(|stdout| String::from_utf8_lossy(&stdout).into_owned())
     }
 
     /// Ok when the project folder is a repository's root, otherwise
     /// [`VcsError::NotARepository`], or [`VcsError::Unavailable`] when git
     /// itself cannot run. A folder nested in another repository is reported
-    /// as not a repository, so a task never runs on (or merges into) the
-    /// parent.
+    /// as not a repository, so nothing is ever committed to the parent.
     fn require_repo(&self) -> Result<(), VcsError> {
         match self.toplevel() {
             Ok(Some(top)) if same_dir(&top, &self.root) => Ok(()),
@@ -217,115 +186,79 @@ impl GitVcs {
         }
     }
 
-    /// The `-c` flags a commit in `dir` needs: none when the repository (or
-    /// the user's git configuration) names who commits, otherwise
-    /// PolyWright's own identity.
-    fn identity(&self, dir: &Path) -> &'static [&'static str] {
+    /// The `-c` flags a commit in the project needs: none when the
+    /// repository (or the user's git configuration) names who commits,
+    /// otherwise PolyWright's own identity.
+    fn identity(&self) -> &'static [&'static str] {
         let configured = ["user.name", "user.email"].into_iter().all(|key| {
-            self.run("config", self.git(dir).args(["config", "--get", key]))
-                .is_ok_and(|value| !value.trim().is_empty())
+            self.run(
+                "config",
+                self.git(&self.root).args(["config", "--get", key]),
+            )
+            .is_ok_and(|value| !value.trim().is_empty())
         });
         if configured { &[] } else { FALLBACK_IDENTITY }
     }
 
-    /// Commit what is staged in `dir`. `--allow-empty` lets [`Vcs::init`]
-    /// commit an empty folder; a task commit only runs with staged changes.
-    fn commit(&self, dir: &Path, message: &str) -> Result<String, VcsError> {
-        let identity = self.identity(dir);
-        // PolyWright's own commits (a task's branch, the initial commit) never
-        // sign or run hooks: a passphrase prompt or a project hook would stall
-        // the task with no one watching. Applying a task, which merges into the
-        // user's branch, still honours their configuration.
-        self.run(
-            "commit",
-            self.git(dir)
-                .args(identity)
-                .args([
-                    "-c",
-                    "commit.gpgsign=false",
-                    "commit",
-                    "--no-verify",
-                    "--allow-empty",
-                    "-m",
-                ])
-                .arg(message),
-        )
+    /// A commit of PolyWright's own: it never signs or runs hooks, since a
+    /// passphrase prompt or a project hook would stall it with no one
+    /// watching.
+    fn commit(&self) -> Command {
+        let mut command = self.git(&self.root);
+        command
+            .args(self.identity())
+            .args(["-c", "commit.gpgsign=false", "commit", "--no-verify"]);
+        command
     }
 
-    /// Run git's `args` in `dir` on `paths`, unless there are none.
-    fn on_paths(
-        &self,
-        dir: &Path,
-        name: &str,
-        args: &[&str],
-        paths: &[&String],
-    ) -> Result<(), VcsError> {
-        match paths.is_empty() {
-            true => Ok(()),
-            false => self
-                .run(name, self.git(dir).args(args).args(paths))
-                .map(drop),
+    /// Of `paths`, the ones git ignores and does not track.
+    fn ignored(&self, paths: &[String]) -> Result<BTreeSet<String>, VcsError> {
+        if paths.is_empty() {
+            return Ok(BTreeSet::new());
         }
-    }
-
-    /// Ok when a merge into the project's current branch is safe to start:
-    /// no merge, cherry-pick, revert, rebase or bisect is unfinished, and
-    /// HEAD is on a branch. Otherwise a [`VcsError::Failed`] for `merge` that
-    /// says what to do first.
-    fn ready_to_merge(&self) -> Result<(), VcsError> {
-        let mut markers = self.git(&self.root);
-        markers.arg("rev-parse");
-        for (marker, _) in IN_PROGRESS {
-            markers.args(["--git-path", marker]);
-        }
-        self.run("rev-parse", &mut markers)
-            .and_then(|paths| {
-                // Each path is relative to the project root (where git runs),
-                // or absolute in a linked worktree; `join` handles both.
-                let busy = paths
-                    .lines()
-                    .zip(IN_PROGRESS)
-                    .find(|(path, _)| self.root.join(path).exists());
-                match busy {
-                    Some((_, (_, operation))) => Err(refusal(&format!(
-                        "{operation} is in progress in the project; finish or abort it, \
-                         then apply the task"
-                    ))),
-                    None => Ok(()),
-                }
-            })
-            .and_then(|()| {
-                self.run(
-                    "symbolic-ref",
-                    self.git(&self.root).args(["symbolic-ref", "-q", "HEAD"]),
-                )
-                .map(drop)
-                .map_err(|_| refusal(NOT_ON_A_BRANCH))
-            })
-    }
-
-    /// Whether the project has a merge in progress.
-    fn merging(&self) -> bool {
-        self.run(
-            "rev-parse",
+        // check-ignore echoes each ignored path as it was given, one a line
+        // (`-z` needs `--stdin`), and exits 1 when none is, 128 on an error.
+        self.output(
             self.git(&self.root)
-                .args(["rev-parse", "-q", "--verify", "MERGE_HEAD"]),
+                .args(["-c", "core.quotePath=false", "check-ignore", "--"])
+                .args(paths),
         )
-        .is_ok()
+        .and_then(|output| match output.status.code() {
+            Some(0 | 1) => Ok(String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .filter(|path| !path.is_empty())
+                .map(str::to_string)
+                .collect()),
+            _ => Err(failed("check-ignore", &output)),
+        })
     }
 
-    /// Back out of the merge [`Vcs::apply`] started, when it stopped on a
-    /// conflict. When git refused to start the merge, no merge is in
-    /// progress and nothing is aborted. [`GitVcs::ready_to_merge`] made sure
-    /// no earlier merge was unfinished, so the only merge this can abort is
-    /// PolyWright's own.
-    fn abort_merge(&self) {
-        if self.merging() {
-            let _ = self.run(
-                "merge --abort",
-                self.git(&self.root).args(["merge", "--abort"]),
-            );
-        }
+    /// Stage `paths` and commit them alone with `message`; `false` when
+    /// they hold no change.
+    fn commit_only(&self, paths: &[&String], message: &str) -> Result<bool, VcsError> {
+        self.run(
+            "add",
+            self.git(&self.root).args(["add", "-A", "--"]).args(paths),
+        )
+        .and_then(|_| {
+            self.run(
+                "diff",
+                self.git(&self.root)
+                    .args(["diff", "--cached", "--name-only", "--"])
+                    .args(paths),
+            )
+        })
+        .and_then(|staged| match staged.trim().is_empty() {
+            true => Ok(false),
+            false => self
+                .run(
+                    "commit",
+                    self.commit()
+                        .args(["--only", "-m", message, "--"])
+                        .args(paths),
+                )
+                .map(|_| true),
+        })
     }
 }
 
@@ -351,52 +284,36 @@ impl Vcs for GitVcs {
         }
         self.run("init", self.git(&self.root).arg("init"))
             .and_then(|_| self.run("add", self.git(&self.root).args(["add", "-A"])))
-            .and_then(|_| self.commit(&self.root, INITIAL_COMMIT_MESSAGE))
+            .and_then(|_| {
+                self.run(
+                    "commit",
+                    self.commit()
+                        .args(["--allow-empty", "-m", INITIAL_COMMIT_MESSAGE]),
+                )
+            })
             .map(drop)
     }
 
-    fn create_task_worktree(&self, task: &TaskId, worktree: &Path) -> Result<TaskBranch, VcsError> {
-        self.require_repo()?;
-        let name = format!("{BRANCH_PREFIX}{}", task.0);
-        let base = self
-            .run(
-                "rev-parse",
-                self.git(&self.root).args(["rev-parse", "HEAD"]),
-            )?
-            .trim()
-            .to_string();
-        self.run(
-            "worktree add",
-            self.git(&self.root)
-                .args(["worktree", "add", "-b"])
-                .arg(&name)
-                .arg("--end-of-options")
-                .arg(worktree)
-                .arg(&base),
-        )
-        .map(|_| TaskBranch { name, base })
-    }
-
-    fn commit_task(&self, worktree: &Path, message: &str) -> Result<bool, VcsError> {
-        self.run("add", self.git(worktree).args(["add", "-A"]))
-            .and_then(|_| {
-                self.run(
-                    "diff",
-                    self.git(worktree).args(["diff", "--cached", "--name-only"]),
-                )
-            })
-            .and_then(|staged| {
-                if staged.trim().is_empty() {
-                    Ok(false)
-                } else {
-                    self.commit(worktree, message).map(|_| true)
+    /// `git add -A` and `git commit --only` on the paths git does not
+    /// ignore, so whatever else the user has staged stays as it was.
+    fn commit_paths(&self, paths: &[String], message: &str) -> Result<bool, VcsError> {
+        self.require_repo()
+            .and_then(|()| self.ignored(paths))
+            .and_then(|ignored| {
+                let paths: Vec<&String> = paths
+                    .iter()
+                    .filter(|path| !ignored.contains(*path))
+                    .collect();
+                match paths.is_empty() {
+                    true => Ok(false),
+                    false => self.commit_only(&paths, message),
                 }
             })
     }
 
-    /// `git diff --name-status` from where the branch and the project's
-    /// current HEAD diverged to the branch's tip. Renames and copies are
-    /// reported under their new path as [`FileChange::Other`].
+    /// `git diff --name-status` from where the branch started (or diverged
+    /// from HEAD) to its tip. Renames and copies are reported under their
+    /// new path as [`FileChange::Other`].
     fn changed_files(
         &self,
         base: Option<&str>,
@@ -406,63 +323,44 @@ impl Vcs for GitVcs {
         self.run(
             "diff",
             self.git(&self.root)
-                .args(["diff", "--name-status", "-z", "--no-color"])
+                .args(["diff", "--name-status", "-z", "--no-color", "--no-renames"])
                 .arg(range(base, branch)),
         )
         .map(|listing| parse_name_status(&listing))
     }
 
-    fn diff(&self, base: Option<&str>, branch: &str) -> Result<String, VcsError> {
-        self.require_repo()?;
-        self.run(
-            "diff",
-            self.git(&self.root)
-                .args(["diff", "--no-color", "--no-ext-diff"])
-                .arg(range(base, branch)),
-        )
-    }
-
-    /// `git merge --no-ff --no-edit <branch>`, refused unless HEAD is on a
-    /// branch and no other operation (a merge, cherry-pick, revert, rebase or
-    /// bisect) is unfinished. The merge commit falls back to PolyWright's
-    /// identity as a task commit does, and otherwise honours the user's
-    /// configuration (signing, hooks). When the merge fails, whether git
-    /// refused to start it over uncommitted changes it would overwrite or it
-    /// stopped on a conflict, the project is left as it was and the error
-    /// carries what git said.
-    fn apply(&self, branch: &str) -> Result<(), VcsError> {
-        self.require_repo()?;
-        self.ready_to_merge()
-            .and_then(|()| {
-                self.output(
-                    self.git(&self.root)
-                        .args(self.identity(&self.root))
-                        .args(["merge", "--no-ff", "--no-edit", "--end-of-options"])
-                        .arg(branch),
-                )
-            })
-            .and_then(|output| {
-                if output.status.success() {
-                    Ok(())
-                } else {
-                    self.abort_merge();
-                    Err(failed("merge", &output, MERGE_NOT_APPLIED))
-                }
-            })
-    }
-
-    /// Removes the worktree as [`Vcs::remove_worktree`] does, then deletes
-    /// the branch.
-    fn discard(&self, branch: &str, worktree: &Path) -> Result<(), VcsError> {
-        self.remove_worktree(worktree)
+    /// `git ls-tree` to see whether `rev` has `path`, then `git cat-file`
+    /// for its bytes.
+    fn show(&self, rev: &str, path: &str) -> Result<Option<Vec<u8>>, VcsError> {
+        self.require_repo()
             .and_then(|()| {
                 self.run(
-                    "branch -D",
+                    "ls-tree",
                     self.git(&self.root)
-                        .args(["branch", "-D", "--end-of-options", branch]),
+                        .args([
+                            "ls-tree",
+                            "-z",
+                            "--name-only",
+                            "--end-of-options",
+                            rev,
+                            "--",
+                        ])
+                        .arg(path),
                 )
             })
-            .map(drop)
+            .and_then(
+                |listed| match listed.split('\0').any(|listed| listed == path) {
+                    false => Ok(None),
+                    true => self
+                        .run_bytes(
+                            "cat-file",
+                            self.git(&self.root)
+                                .args(["cat-file", "blob"])
+                                .arg(format!("{rev}:{path}")),
+                        )
+                        .map(Some),
+                },
+            )
     }
 
     /// `git worktree remove --force`, or, when the worktree was already
@@ -478,40 +376,6 @@ impl Vcs for GitVcs {
             remove.args(["worktree", "prune"]);
         }
         self.run("worktree remove", &mut remove).map(drop)
-    }
-
-    /// `git status --porcelain -z`, with new files listed one by one and a
-    /// rename as a deletion and a new file.
-    fn worktree_changes(&self, worktree: &Path) -> Result<Vec<String>, VcsError> {
-        self.run(
-            "status",
-            self.git(worktree).args([
-                "status",
-                "--porcelain=v1",
-                "-z",
-                "--untracked-files=all",
-                "--no-renames",
-            ]),
-        )
-        .map(|listing| parse_status(&listing))
-    }
-
-    /// `git checkout HEAD --` for the paths the last commit has, and
-    /// `git clean -f --` for the rest.
-    fn revert_paths(&self, worktree: &Path, paths: &[String]) -> Result<(), VcsError> {
-        let mut listed = self.git(worktree);
-        listed.args(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--"]);
-        self.run("ls-tree", listed.args(paths))
-            .and_then(|committed| {
-                let committed: BTreeSet<&str> = committed.split('\0').collect();
-                let (tracked, new): (Vec<&String>, Vec<&String>) = paths
-                    .iter()
-                    .partition(|path| committed.contains(path.as_str()));
-                self.on_paths(worktree, "checkout", &["checkout", "HEAD", "--"], &tracked)
-                    .and_then(|()| {
-                        self.on_paths(worktree, "clean", &["clean", "-f", "-q", "--"], &new)
-                    })
-            })
     }
 }
 
@@ -534,22 +398,12 @@ fn same_dir(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// Why [`Vcs::apply`] will not start a merge: a [`VcsError::Failed`] for
-/// `merge` that gives `reason` and [`MERGE_NOT_APPLIED`].
-fn refusal(reason: &str) -> VcsError {
-    VcsError::Failed {
-        command: "merge".to_string(),
-        stderr: format!("{reason}.\n{MERGE_NOT_APPLIED}"),
-    }
-}
-
 /// [`VcsError::Failed`] for the git subcommand `name`, with everything it
-/// printed (stderr first) and then `note`, or its exit status when it printed
-/// nothing.
-fn failed(name: &str, output: &Output, note: &str) -> VcsError {
+/// printed (stderr first), or its exit status when it printed nothing.
+fn failed(name: &str, output: &Output) -> VcsError {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let parts: Vec<&str> = [stderr.trim(), stdout.trim(), note]
+    let parts: Vec<&str> = [stderr.trim(), stdout.trim()]
         .into_iter()
         .filter(|part| !part.is_empty())
         .collect();
@@ -582,17 +436,6 @@ fn parse_name_status(listing: &str) -> Vec<ChangedFile> {
         });
     }
     files
-}
-
-/// The paths in `git status --porcelain=v1 -z`: each entry is two status
-/// letters, a space, and the path.
-fn parse_status(listing: &str) -> Vec<String> {
-    listing
-        .split('\0')
-        .filter_map(|entry| entry.get(3..))
-        .filter(|path| !path.is_empty())
-        .map(str::to_string)
-        .collect()
 }
 
 fn change_of(status: &str) -> FileChange {

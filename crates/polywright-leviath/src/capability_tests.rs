@@ -15,7 +15,7 @@ use crate::{LeviathConfig, Timings};
 
 fn backend(rig: &Rig, timings: Timings) -> LeviathBackend {
     let config = LeviathConfig {
-        project_root: PathBuf::from("/p"),
+        workdir_root: PathBuf::from("/p"),
         lev: Some(PathBuf::from("/opt/lev")),
         window: "w1".into(),
     };

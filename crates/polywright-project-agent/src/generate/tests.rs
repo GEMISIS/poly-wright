@@ -172,6 +172,8 @@ fn designer_task(conversation: Option<&str>, specialist: &str) -> TaskRecord {
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
         auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
     }
 }
 

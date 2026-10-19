@@ -178,7 +178,7 @@ fn the_start_page_disables_what_needs_a_project() {
         "Show Project Agent",
         "Show Panels",
         "Project Start",
-        "Changes",
+        "History",
         "Decisions",
     ] {
         assert!(!enabled(&menus, label), "{label}");
@@ -209,7 +209,7 @@ fn a_project_window_lists_its_panels_and_names_its_toggles_by_their_state() {
             "Hide Panels",
             "Project Start",
             "Roadmap",
-            "Changes",
+            "History",
             "Decisions",
         ]
     );
@@ -306,7 +306,7 @@ fn native_accelerators_spell_every_modifier_before_the_key() {
     assert_eq!(of(MenuAction::ToggleDebug), "Alt+Cmd+I");
     assert_eq!(of(MenuAction::ToggleNav), "Ctrl+Cmd+S");
     assert_eq!(of(MenuAction::ToggleFullScreen), "Ctrl+Cmd+F");
-    assert_eq!(of(MenuAction::ShowChanges), "Cmd+2");
+    assert_eq!(of(MenuAction::ShowHistory), "Cmd+2");
     assert_eq!(of(MenuAction::Minimize), "Cmd+M");
     assert_eq!(
         accelerator(&KeyboardShortcut::new(Modifiers::NONE, Key::F12)),

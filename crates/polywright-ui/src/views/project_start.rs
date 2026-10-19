@@ -21,12 +21,13 @@ use std::cmp::Reverse;
 use std::time::SystemTime;
 
 use eframe::egui::{self, Align, Layout, Ui, vec2};
-use polywright_core::task::{TaskDisposition, TaskRecord};
-use polywright_core::{Command, Entry, EntryKind, Project, ProjectSummary, TaskStatus};
+use polywright_core::task::TaskRecord;
+use polywright_core::{Command, Entry, EntryKind, Project, ProjectSummary};
 
 use super::common::{self, status_tone};
 use super::decisions::{relative, when};
 use super::generated::state_tone;
+use super::landing::Standing;
 use super::setup_checklist::{self, Variant};
 use super::{Out, Page, UiState};
 use crate::format::truncate_middle;
@@ -370,11 +371,6 @@ pub(crate) fn latest_tasks(tasks: &[TaskRecord]) -> Vec<&TaskRecord> {
     latest
 }
 
-/// Whether a task's changes wait for the user's review.
-fn waiting(record: &TaskRecord) -> bool {
-    record.status == TaskStatus::Succeeded && record.disposition == TaskDisposition::Pending
-}
-
 fn recent_tasks(
     ui: &mut Ui,
     model: &Model,
@@ -384,7 +380,7 @@ fn recent_tasks(
 ) {
     card(ui, CardOpts::default(), |ui| {
         let p = colors(ui);
-        recent_header(ui, "Tasks", Page::Changes, ui_state);
+        recent_header(ui, "Tasks", Page::History, ui_state);
         let tasks = &model.tasks;
         if tasks.records.is_empty() {
             if tasks.loading {
@@ -418,10 +414,12 @@ fn task_row(
     let p = colors(ui);
     ui.add_space(space::S8);
     ui.horizontal_top(|ui| {
-        let tone = if record.status.is_terminal() {
-            super::changes::row_state(record).1
-        } else {
-            status_tone(&record.status)
+        let (words, tone) = match record.status.is_terminal() {
+            true => super::landing::row_state(record),
+            false => (
+                common::status_text(&record.status),
+                status_tone(&record.status),
+            ),
         };
         ui.vertical(|ui| {
             ui.add_space(5.0);
@@ -435,19 +433,24 @@ fn task_row(
             let line = format!("{} · {ago}", record.specialist);
             ui.horizontal(|ui| {
                 ui.label(Text::Mono.color(line, p.text_tertiary));
-                let words = if record.status.is_terminal() {
-                    super::changes::row_state(record).0.to_string()
-                } else {
-                    common::status_text(&record.status)
-                };
-                ui.add(egui::Label::new(Text::Caption.color(words, p.tone(tone))).truncate());
+                ui.add(egui::Label::new(Text::Caption.color(&words, p.tone(tone))).truncate());
             });
-            if waiting(record) {
-                let name = format!("Review changes: {}", record.title);
-                let review = ui.scope(|ui| link(ui, "Review changes →")).inner;
-                if review.on_hover_text(&name).clicked() {
-                    ui_state.open_changes(&record.id, out.outbox);
+            match super::landing::standing(record) {
+                Standing::NeedsYou(_) => {
+                    let name = format!("Decide: {}", record.title);
+                    let decide = ui.scope(|ui| link(ui, "Decide →")).inner;
+                    if decide.on_hover_text(&name).clicked() {
+                        ui_state.conflict = Some(super::conflict::Sheet::on(&record.id));
+                    }
                 }
+                Standing::Landed(_) | Standing::Undone => {
+                    let name = format!("See changes: {}", record.title);
+                    let see = ui.scope(|ui| link(ui, "See changes →")).inner;
+                    if see.on_hover_text(&name).clicked() {
+                        ui_state.open_history(&record.id, out.outbox);
+                    }
+                }
+                _ => {}
             }
         });
     });

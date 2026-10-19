@@ -44,6 +44,8 @@ fn record(
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
         auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
     }
 }
 
@@ -199,7 +201,7 @@ fn tasks_left_running_are_followed_again_when_the_project_opens() {
     let finished = updated(&mut h, "the finished task", &|r| {
         r.id == id("a") && r.status == TaskStatus::Succeeded
     });
-    assert_eq!(finished.result.unwrap().changed_files, h.rig.vcs.changed);
+    assert_eq!(finished.result.unwrap().changed_files, default_changes());
     h.message("the result in its conversation", &|c| {
         matches!(c, MessageContent::TaskFinished { task, summary, .. } if *task == id("a") && summary == "Blue.")
     });
@@ -330,6 +332,7 @@ fn a_task_already_followed_is_not_picked_up_again() {
             scout: None,
             filing: false,
             interactions: BTreeMap::new(),
+            stopping: false,
         },
     );
     unit.service.resume_tasks();
@@ -352,6 +355,7 @@ fn closing_leaves_a_task_whose_backend_lets_go_as_it_is() {
             scout: None,
             filing: false,
             interactions: BTreeMap::new(),
+            stopping: false,
         },
     );
     // Its conversation is not open: nothing to say there.

@@ -71,8 +71,10 @@ pub use user::{
 /// How to reach Leviath for one project window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeviathConfig {
-    /// The project root; the sidecar's `--workdir-root`.
-    pub project_root: PathBuf,
+    /// The folder every task's workspace sits in, outside the project
+    /// (`polywright_landing::work_root`): the sidecar's `--workdir-root`,
+    /// and the workdir a graph is validated in.
+    pub workdir_root: PathBuf,
     /// The `lev` binary to use. `None` resolves it from the login shell's PATH,
     /// preferring the running daemon's own executable.
     pub lev: Option<PathBuf>,
@@ -193,7 +195,7 @@ pub struct LeviathBackend {
     lev: Option<PathBuf>,
     /// What a settings server runs on.
     parts: LeviathParts,
-    /// The project root, as a spawn's workdir.
+    /// The workspaces' folder, as the workdir a graph is validated in.
     workdir: String,
     /// The settings servers kept up while a browser sign-in finishes.
     sign_ins: Mutex<Vec<JoinHandle<()>>>,
@@ -208,7 +210,7 @@ impl LeviathBackend {
     /// A backend for `config` running on `parts`.
     pub fn with_parts(config: LeviathConfig, parts: LeviathParts) -> Self {
         let window = config.window.clone();
-        let workdir = config.project_root.to_string_lossy().into_owned();
+        let workdir = config.workdir_root.to_string_lossy().into_owned();
         let lev = config.lev.clone();
         let admin = LeviathParts {
             host: Arc::clone(&parts.host),
@@ -216,7 +218,7 @@ impl LeviathBackend {
             timings: parts.timings.clone(),
         };
         let sidecar = Sidecar::new(Ctx {
-            project_root: config.project_root,
+            workdir_root: config.workdir_root,
             lev: config.lev,
             window: config.window,
             host: parts.host,

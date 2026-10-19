@@ -4,8 +4,10 @@
 //! Agent's turns on a [`Reasoner`], executes its local tools inside the project
 //! root, applies the decision policy (one-way doors always go to the user;
 //! two-way doors follow the user's autonomy preference), dispatches bounded
-//! tasks to specialists on a [`Backend`] in their own git worktrees, records
-//! every decision in the ledger, and streams everything back as
+//! tasks to specialists on a [`Backend`], each in a private workspace whose
+//! changes land in the project on their own when it finishes (a conflict
+//! resolver settles what does not merge), records every decision in the
+//! ledger, and streams everything back as
 //! [`polywright_core::worker::Event`]s. It also runs the Project Creator
 //! interview, for a new product or a codebase that already exists, and the
 //! workspace generation that follows it.
@@ -27,6 +29,7 @@
 use std::sync::Arc;
 
 use polywright_backend::{AgentCatalog, Backend, CredentialProvider, Reasoner};
+use polywright_core::landing::Lander;
 use polywright_core::settings::SettingsStore;
 use polywright_core::store::StateStore;
 use polywright_core::vcs::Vcs;
@@ -45,9 +48,11 @@ mod creator;
 mod fence;
 mod generate;
 mod land;
+mod migrate;
 mod panel_watch;
 mod panels;
 pub mod policy;
+mod resolve;
 mod restart;
 mod service;
 mod setup;
@@ -65,8 +70,10 @@ pub struct ServiceParts {
     pub project: Project,
     /// The project's `.polywright/` state.
     pub store: Arc<dyn StateStore>,
-    /// The project's git repository.
+    /// The project's git repository, used only as the user asks.
     pub vcs: Arc<dyn Vcs>,
+    /// Where tasks work and how their changes land.
+    pub lander: Arc<dyn Lander>,
     /// The user's settings.
     pub settings: Arc<dyn SettingsStore>,
     /// The model API key.
@@ -132,7 +139,7 @@ pub fn run_service(parts: ServiceParts, endpoint: WorkerEndpoint) {
 fn urgent(command: &Command) -> bool {
     matches!(
         command,
-        Command::StopTurn(_) | Command::Cancel(_) | Command::CancelTask(_)
+        Command::StopTurn(_) | Command::Cancel(_) | Command::CancelTask(_) | Command::StopTask(_)
     )
 }
 
