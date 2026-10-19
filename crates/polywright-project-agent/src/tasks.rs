@@ -81,6 +81,9 @@ pub(crate) struct LiveTask {
     pub(crate) filing: bool,
     /// What it asked the user, by the backend's id.
     pub(crate) interactions: BTreeMap<String, Interaction>,
+    /// Whether it takes messages where it stands now, as the backend last
+    /// said; `None` while it has not said.
+    pub(crate) accepts: Option<bool>,
 }
 
 impl LiveTask {
@@ -418,6 +421,7 @@ impl Service {
                 scout,
                 filing,
                 interactions: BTreeMap::new(),
+                accepts: None,
             },
         );
         self.track_designer(&mut state, &task, &args.specialist, &owner, asked);
@@ -540,6 +544,7 @@ impl Service {
             }
             TaskEvent::Actions { count, .. } => self.actions.add(count),
             TaskEvent::NeedsInput { interaction, .. } => self.needs_input(task, interaction),
+            TaskEvent::Messages { accepts, .. } => self.takes_messages(task, accepts),
             TaskEvent::Finished { status, result, .. } => {
                 self.log_stage_times(task);
                 // A panel designer's planner hands its task to the builder.

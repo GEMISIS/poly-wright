@@ -246,3 +246,65 @@ fn a_stopped_worker_drops_only_what_was_waiting() {
     let left: Vec<&TaskId> = tasks.diffs.keys().collect();
     assert_eq!(left, [&id("loaded")]);
 }
+
+fn message(text: &str, state: MessageState) -> SentMessage {
+    SentMessage {
+        text: text.to_string(),
+        state,
+    }
+}
+
+#[test]
+fn a_message_waits_for_its_answer_and_the_agent_s_are_added() {
+    let mut tasks = Tasks::default();
+    tasks.sending(&id("t"), "use port 3000");
+    tasks.sending(&id("t"), "and dark mode");
+    tasks.messaged(
+        id("t"),
+        "and dark mode".to_string(),
+        MessageDelivery::NotTaking,
+    );
+    // One the Project Agent sent, which the shell had not seen.
+    tasks.messaged(
+        id("t"),
+        "skip the tests".to_string(),
+        MessageDelivery::Delivered,
+    );
+    assert_eq!(
+        tasks.messages[&id("t")],
+        [
+            message("use port 3000", MessageState::Sending),
+            message(
+                "and dark mode",
+                MessageState::Done(MessageDelivery::NotTaking)
+            ),
+            message(
+                "skip the tests",
+                MessageState::Done(MessageDelivery::Delivered)
+            ),
+        ]
+    );
+    // Refused: what was still being sent was not sent.
+    tasks.refused(id("t"), "offline".to_string());
+    assert_eq!(tasks.messages[&id("t")][0].state, MessageState::NotSent);
+    assert_eq!(
+        tasks.messages[&id("t")][1].state,
+        MessageState::Done(MessageDelivery::NotTaking)
+    );
+    tasks.sending(&id("u"), "hello");
+    tasks.worker_stopped();
+    assert_eq!(tasks.messages[&id("u")][0].state, MessageState::NotSent);
+}
+
+#[test]
+fn only_a_no_closes_a_task_to_messages() {
+    let mut tasks = Tasks::default();
+    assert!(tasks.takes(&id("t")), "unknown is not a no");
+    tasks.takes_messages(id("t"), Some(false));
+    assert!(!tasks.takes(&id("t")));
+    tasks.takes_messages(id("t"), Some(true));
+    assert!(tasks.takes(&id("t")));
+    tasks.takes_messages(id("t"), Some(false));
+    tasks.takes_messages(id("t"), None);
+    assert!(tasks.takes(&id("t")));
+}

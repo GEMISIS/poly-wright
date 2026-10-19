@@ -4,10 +4,10 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Mutex, PoisonError};
 
 use polywright_core::Secret;
-use polywright_core::TaskId;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
 use polywright_core::settings::CredentialSource;
 use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin, ProviderPreference};
+use polywright_core::{MessageDelivery, TaskId};
 
 use crate::{
     Backend, BackendError, BoxFuture, CredentialError, CredentialProvider, InteractionAnswer,
@@ -50,6 +50,15 @@ pub enum FakeBackendCall {
         /// The answer.
         answer: InteractionAnswer,
     },
+    /// `send_message`.
+    Message {
+        /// The task.
+        task: TaskId,
+        /// What it was told.
+        text: String,
+    },
+    /// `progress`, for the task.
+    Progress(TaskId),
     /// `shutdown`.
     Shutdown,
     /// `models`.
@@ -116,6 +125,10 @@ pub type WorkerOutputsReply = Result<Vec<WorkerOutput>, BackendError>;
 pub type RegionReply = Result<Option<String>, BackendError>;
 /// What `stage_times` answers.
 pub type StageTimesReply = Result<Vec<StageTime>, BackendError>;
+/// What `send_message` answers.
+pub type MessageReply = Result<MessageDelivery, BackendError>;
+/// What `progress` answers.
+pub type ProgressReply = Result<String, BackendError>;
 
 /// What `share_key` and `prefer_provider` answer when nothing was queued.
 const PREFERRED: ProviderPreference = ProviderPreference::Preferred {
@@ -138,6 +151,8 @@ struct Replies {
     cancel_run: VecDeque<DoneReply>,
     regions: VecDeque<RegionReply>,
     stage_times: VecDeque<StageTimesReply>,
+    messages: VecDeque<MessageReply>,
+    progress: VecDeque<ProgressReply>,
 }
 
 /// The next of `queue`, keeping the last one to repeat; `default` when none
@@ -167,7 +182,8 @@ impl FakeBackend {
     /// order, with the last repeating. With nothing queued, `models`,
     /// `providers`, `validate_graph`, `mcp_servers`, `worker_outputs`,
     /// `run_region` and `stage_times` find nothing, `cancel_run` succeeds,
-    /// `connect` answers
+    /// `send_message` delivers, `progress` has nothing to say, `connect`
+    /// answers
     /// [`ConnectOutcome::Done`], `share_key` and `prefer_provider` answer
     /// that the provider is preferred, and `install_web_tools` succeeds.
     pub fn new(status: BackendStatus, scripts: Vec<FakeTaskScript>) -> Self {
@@ -266,6 +282,18 @@ impl FakeBackend {
         self
     }
 
+    /// Queue an answer to `send_message`.
+    pub fn on_send_message(&self, reply: MessageReply) -> &Self {
+        self.replies().messages.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `progress`.
+    pub fn on_progress(&self, reply: ProgressReply) -> &Self {
+        self.replies().progress.push_back(reply);
+        self
+    }
+
     /// Every call so far.
     pub fn calls(&self) -> Vec<FakeBackendCall> {
         self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -361,6 +389,18 @@ impl Backend for FakeBackend {
             answer,
         });
         Box::pin(async { Ok(()) })
+    }
+
+    fn send_message(&self, task: TaskId, text: String) -> BoxFuture<'_, MessageReply> {
+        self.record(FakeBackendCall::Message { task, text });
+        let reply = next(&mut self.replies().messages, Ok(MessageDelivery::Delivered));
+        Box::pin(async move { reply })
+    }
+
+    fn progress(&self, task: TaskId) -> BoxFuture<'_, ProgressReply> {
+        self.record(FakeBackendCall::Progress(task));
+        let reply = next(&mut self.replies().progress, Ok(String::new()));
+        Box::pin(async move { reply })
     }
 
     fn shutdown(&self) -> BoxFuture<'_, ()> {

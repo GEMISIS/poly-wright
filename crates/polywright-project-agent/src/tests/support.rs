@@ -501,6 +501,16 @@ impl Backend for TestBackend {
             }
         })
     }
+    fn send_message(
+        &self,
+        task: TaskId,
+        text: String,
+    ) -> BoxFuture<'_, Result<polywright_core::MessageDelivery, BackendError>> {
+        self.inner.send_message(task, text)
+    }
+    fn progress(&self, task: TaskId) -> BoxFuture<'_, Result<String, BackendError>> {
+        self.inner.progress(task)
+    }
     fn shutdown(&self) -> BoxFuture<'_, ()> {
         self.held.lock().unwrap().clear();
         self.inner.shutdown()
@@ -804,6 +814,7 @@ pub(crate) fn catalog() -> AgentCatalog {
                 FOLLOW_UP_TASK,
                 TASK_STATUS,
                 STOP_TASK,
+                MESSAGE_TASK,
                 CREATE_SPECIALIST,
                 CHECK_CAPABILITY,
                 PROPOSE_VIEW,

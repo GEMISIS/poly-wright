@@ -180,6 +180,14 @@ impl Model {
                 }
             }
             Event::Tasks(records) => self.tasks.loaded(records),
+            Event::TaskMessaged {
+                task,
+                text,
+                delivery,
+            } => self.tasks.messaged(task, text, delivery),
+            Event::TaskTakesMessages { task, accepts } => {
+                self.tasks.takes_messages(task, accepts);
+            }
             Event::TaskNeedsInput {
                 task,
                 interaction,
@@ -390,6 +398,7 @@ impl Model {
             Command::AnswerTask { task, .. }
             | Command::CancelTask(task)
             | Command::StopTask(task)
+            | Command::MessageTask { task, .. }
             | Command::LoadDiff(task)
             | Command::ApplyTask(task)
             | Command::DiscardTask(task) => {
@@ -466,6 +475,7 @@ impl Model {
             Command::CancelTask(task) | Command::StopTask(task) => {
                 self.tasks.cancelling.insert(task.clone());
             }
+            Command::MessageTask { task, text } => self.tasks.sending(task, text),
             Command::LoadTasks => self.tasks.loading = true,
             Command::LoadDiff(task) => {
                 self.tasks.diffs.insert(task.clone(), DiffState::Loading);

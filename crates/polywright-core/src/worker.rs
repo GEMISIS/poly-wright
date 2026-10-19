@@ -21,7 +21,7 @@ use crate::secret::Secret;
 use crate::settings::CredentialSource;
 use crate::setup::SetupReport;
 use crate::specialist::{AgentSummary, ProjectSpecialist};
-use crate::task::{AnswerChoice, TaskAnswer, TaskRecord};
+use crate::task::{AnswerChoice, MessageDelivery, TaskAnswer, TaskRecord};
 use crate::web_panel::WebCall;
 use crate::workspace::WorkspaceManifest;
 use crate::{
@@ -134,6 +134,16 @@ pub enum Command {
     /// is discarded. The task's updated record follows, or a refusal with
     /// [`Subject::Task`].
     StopTask(TaskId),
+    /// Tell a running task something, such as "use port 3000 instead", for
+    /// its agents to read on their next turn. Answers with
+    /// [`Event::TaskMessaged`], or a refusal with [`Subject::Task`] when it
+    /// could not be sent.
+    MessageTask {
+        /// The task.
+        task: TaskId,
+        /// What to tell it.
+        text: String,
+    },
     /// Read every task record; answers with [`Event::Tasks`].
     LoadTasks,
     /// Read a task's changes; answers with [`Event::Diff`].
@@ -441,6 +451,25 @@ pub enum Event {
     TaskUpdated(Box<TaskRecord>),
     /// Every task record.
     Tasks(Vec<TaskRecord>),
+    /// A message went to a running task, from the user or the Project
+    /// Agent, and this became of it.
+    TaskMessaged {
+        /// The task.
+        task: TaskId,
+        /// What it was told.
+        text: String,
+        /// Whether it got there.
+        delivery: MessageDelivery,
+    },
+    /// Whether a running task takes messages where it stands now: its
+    /// current step decides. `None` when the backend cannot say, which is
+    /// not a no. Sent when it changes.
+    TaskTakesMessages {
+        /// The task.
+        task: TaskId,
+        /// Whether it takes them.
+        accepts: Option<bool>,
+    },
     /// A specialist needs the user: a tool approval or a question.
     TaskNeedsInput {
         /// The task.

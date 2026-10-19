@@ -37,6 +37,8 @@ pub const TASK_STATUS: &str = "task_status";
 pub const STOP_TASK: &str = "stop_task";
 /// Start a new specialist task from a finished one's result.
 pub const FOLLOW_UP_TASK: &str = "follow_up_task";
+/// Tell a running specialist task something, to adjust what it is doing.
+pub const MESSAGE_TASK: &str = "message_task";
 
 /// Arguments of [`READ_FILE`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +159,15 @@ pub struct TaskStatusArgs {
 pub struct StopTaskArgs {
     /// The task's id.
     pub task: String,
+}
+
+/// Arguments of [`MESSAGE_TASK`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageTaskArgs {
+    /// The task's id.
+    pub task: String,
+    /// What to tell it, in the user's words where they fit.
+    pub message: String,
 }
 
 /// Arguments of [`FOLLOW_UP_TASK`]: a dispatch that builds on what a
@@ -411,6 +422,7 @@ mod tests {
                 TASK_STATUS,
                 STOP_TASK,
                 FOLLOW_UP_TASK,
+                MESSAGE_TASK,
             ],
             [
                 "read_file",
@@ -427,6 +439,7 @@ mod tests {
                 "task_status",
                 "stop_task",
                 "follow_up_task",
+                "message_task",
             ]
         );
     }
@@ -445,6 +458,10 @@ mod tests {
             }
         );
         assert!(serde_json::from_value::<StopTaskArgs>(json!({})).is_err());
+        let told: MessageTaskArgs =
+            serde_json::from_value(json!({"task": "task_1", "message": "use port 3000"})).unwrap();
+        assert_eq!(told.message, "use port 3000");
+        assert!(serde_json::from_value::<MessageTaskArgs>(json!({"task": "task_1"})).is_err());
         let follow: FollowUpTaskArgs = serde_json::from_value(json!({
             "from": "task_1",
             "title": "Fix the preview path",

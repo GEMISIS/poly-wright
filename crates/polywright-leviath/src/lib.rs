@@ -25,7 +25,7 @@ use polywright_backend::{
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
 use polywright_core::setup::ProviderPreference;
 use polywright_core::task::TaskStatus;
-use polywright_core::{Secret, TaskId};
+use polywright_core::{MessageDelivery, Secret, TaskId};
 use serde_json::json;
 use tokio::task::JoinHandle;
 
@@ -43,6 +43,7 @@ mod events;
 mod gql;
 mod inputs;
 mod inspect;
+mod messages;
 mod ops;
 mod preference;
 mod preflight;
@@ -614,6 +615,27 @@ impl Backend for LeviathBackend {
                     "that question was already answered, or it expired".to_string(),
                 )),
             }
+        })
+    }
+
+    fn send_message(
+        &self,
+        task: TaskId,
+        text: String,
+    ) -> BoxFuture<'_, Result<MessageDelivery, BackendError>> {
+        Box::pin(async move {
+            let run_id = self.run_id(&task)?;
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            messages::send(&live.client, &run_id, &text, timeout).await
+        })
+    }
+
+    fn progress(&self, task: TaskId) -> BoxFuture<'_, Result<String, BackendError>> {
+        Box::pin(async move {
+            let run_id = self.run_id(&task)?;
+            let live = self.live().await?;
+            messages::progress(&live.client, &run_id, self.sidecar.timings().request).await
         })
     }
 
