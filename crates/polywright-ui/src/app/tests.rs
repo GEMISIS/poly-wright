@@ -289,6 +289,7 @@ impl Rig {
         self.emit(Event::Tasks(Vec::new()));
         self.emit(Event::Decisions(Vec::new()));
         self.emit(Event::Workspace(WorkspaceManifest::default()));
+        self.emit(Event::Agents(Vec::new()));
     }
 
     /// Check the first frame's commands and answer them, but not the summary.

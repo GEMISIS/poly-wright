@@ -3851,6 +3851,7 @@ dependencies = [
  "polywright-core",
  "polywright-testkit",
  "serde",
+ "serde_json",
  "tracing",
 ]
 

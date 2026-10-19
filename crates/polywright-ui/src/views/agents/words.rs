@@ -1,0 +1,255 @@
+//! What agents and model requests say, in plain words: content types, what
+//! a specialist's tools let it do, services, models and links.
+//!
+//! ```ignore
+//! content_name("model/obj")              // "3D models (.obj)"
+//! need_phrase(&need)                     // "Reads 3D models (.obj)"
+//! needs_title(&needs)                    // "Needs a model that can read 3D models (.obj)"
+//! files_phrase(&needs)                   // "reads .obj files"
+//! abilities(&graph)                      // "Reads files · edits files and runs shell commands only with your approval"
+//! route_text(&route)                     // "gpt-4o · OpenAI"
+//! host("https://www.openrouter.ai/docs") // "openrouter.ai"
+//! ```
+
+use polywright_core::capability::{ContentNeed, Direction, ModelInfo, ModelRoute};
+use serde_json::Value;
+
+/// The essence of `mime`: lowercase, without parameters or space.
+fn essence(mime: &str) -> String {
+    let bare = mime.split(';').next().unwrap_or_default();
+    bare.trim().to_ascii_lowercase()
+}
+
+/// The file extension a mime subtype stands for, such as `obj`, `glb` for
+/// `gltf-binary` or `svg` for `svg+xml`; `None` for a wildcard.
+pub(crate) fn extension(subtype: &str) -> Option<String> {
+    if subtype.is_empty() || subtype == "*" {
+        return None;
+    }
+    let base = subtype.split('+').next().unwrap_or(subtype);
+    let base = base.rsplit('.').next().unwrap_or(base);
+    let base = base.strip_prefix("x-").unwrap_or(base);
+    let ext = match base {
+        "jpeg" => "jpg",
+        "plain" => "txt",
+        "markdown" => "md",
+        "gltf-binary" => "glb",
+        other => other,
+    };
+    Some(ext.to_string())
+}
+
+/// A content type's name: `3D models (.obj)` for `model/obj`, `images`
+/// for `image/*`, `PDF documents` for `application/pdf`.
+pub(crate) fn content_name(mime: &str) -> String {
+    let mime = essence(mime);
+    let (kind, subtype) = mime.split_once('/').unwrap_or((mime.as_str(), "*"));
+    let family = match kind {
+        "model" => "3D models",
+        "image" => "images",
+        "audio" => "audio",
+        "video" => "video",
+        "text" => "text",
+        "font" => "fonts",
+        "*" => return "any content".to_string(),
+        _ if subtype == "pdf" => return "PDF documents".to_string(),
+        _ => "files",
+    };
+    match extension(subtype) {
+        Some(ext) => format!("{family} (.{ext})"),
+        None => family.to_string(),
+    }
+}
+
+/// What a specialist does with `need`: `Reads 3D models (.obj)`.
+pub(crate) fn need_phrase(need: &ContentNeed) -> String {
+    let verb = match need.direction {
+        Direction::Read => "Reads",
+        Direction::Write => "Makes",
+    };
+    format!("{verb} {}", content_name(&need.mime))
+}
+
+/// What a model must do for `needs`: `read 3D models (.obj) and make
+/// images (.png)`.
+pub(crate) fn can_phrase(needs: &[ContentNeed]) -> String {
+    let parts: Vec<String> = needs
+        .iter()
+        .map(|need| {
+            let verb = match need.direction {
+                Direction::Read => "read",
+                Direction::Write => "make",
+            };
+            format!("{verb} {}", content_name(&need.mime))
+        })
+        .collect();
+    parts.join(" and ")
+}
+
+/// A model request's title: `Needs a model that can read 3D models (.obj)`.
+pub(crate) fn needs_title(needs: &[ContentNeed]) -> String {
+    if needs.is_empty() {
+        return "Needs a model for this task".to_string();
+    }
+    format!("Needs a model that can {}", can_phrase(needs))
+}
+
+/// What a model must do for `needs`, by file: `reads .obj files`, or
+/// `reads images` for a whole family.
+pub(crate) fn files_phrase(needs: &[ContentNeed]) -> String {
+    let parts: Vec<String> = needs
+        .iter()
+        .map(|need| {
+            let verb = match need.direction {
+                Direction::Read => "reads",
+                Direction::Write => "makes",
+            };
+            let mime = essence(&need.mime);
+            let subtype = mime.split_once('/').map_or("*", |(_, subtype)| subtype);
+            match extension(subtype) {
+                Some(ext) => format!("{verb} .{ext} files"),
+                None => format!("{verb} {}", content_name(&mime)),
+            }
+        })
+        .collect();
+    if parts.is_empty() {
+        "fits this task".to_string()
+    } else {
+        parts.join(" and ")
+    }
+}
+
+/// What a tool lets a specialist do, or `None` for its own bookkeeping.
+fn ability(tool: &str) -> Option<&'static str> {
+    match tool {
+        "read_file" | "read_files" | "list_dir" | "glob" | "grep" => Some("reads files"),
+        "write_file" | "edit_file" | "apply_patch" => Some("edits files"),
+        "shell" | "bash" => Some("runs shell commands"),
+        "web_search" | "web_fetch" => Some("searches the web"),
+        "which_command" | "system_info" => Some("checks your system"),
+        "submit_output" => None,
+        other if other.starts_with("context_") => None,
+        _ => Some("uses other tools"),
+    }
+}
+
+/// How a stage may use `tool`: the stage's own permission, else the
+/// graph's, else allowed.
+fn permission<'a>(graph: &'a Value, stage: &'a Value, tool: &str) -> &'a str {
+    let lookup = |value: &'a Value| {
+        value
+            .get("tool_permissions")
+            .and_then(|permissions| permissions.get(tool))
+            .and_then(Value::as_str)
+    };
+    lookup(stage).or_else(|| lookup(graph)).unwrap_or("allow")
+}
+
+/// The array under `key` in `value`, or nothing.
+fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+/// Every tool `graph` offers in any stage, with how it may use it, in the
+/// order the stages first name them: `(tool, "allow" | "ask" | "deny")`.
+pub(crate) fn tools(graph: &Value) -> Vec<(String, String)> {
+    let mut found: Vec<(String, String)> = Vec::new();
+    for stage in array(graph, "stages") {
+        for name in array(stage, "tools").iter().filter_map(Value::as_str) {
+            if !found.iter().any(|(known, _)| known == name) {
+                let permission = permission(graph, stage, name).to_string();
+                found.push((name.to_string(), permission));
+            }
+        }
+    }
+    found
+}
+
+/// Add `phrase` to `list` unless it is there.
+fn push_once(list: &mut Vec<&'static str>, phrase: &'static str) {
+    if !list.contains(&phrase) {
+        list.push(phrase);
+    }
+}
+
+/// What `graph`'s tools let a specialist do, in plain words: what it may do
+/// freely, then what it asks first, such as `Reads files · edits files and
+/// runs shell commands only with your approval`.
+pub(crate) fn abilities(graph: &Value) -> String {
+    let mut free: Vec<&'static str> = Vec::new();
+    let mut asks: Vec<&'static str> = Vec::new();
+    for (tool, permission) in tools(graph) {
+        let Some(phrase) = ability(&tool) else {
+            continue;
+        };
+        match permission.as_str() {
+            "deny" => {}
+            "ask" => push_once(&mut asks, phrase),
+            _ => push_once(&mut free, phrase),
+        }
+    }
+    asks.retain(|phrase| !free.contains(phrase));
+    let mut parts: Vec<String> = free.iter().map(|phrase| phrase.to_string()).collect();
+    if !asks.is_empty() {
+        parts.push(format!("{} only with your approval", asks.join(" and ")));
+    }
+    let text = parts.join(" · ");
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => "Uses no tools".to_string(),
+    }
+}
+
+/// A service's name to show, from its id: `OpenAI` for `openai`, and the
+/// id in title case for one PolyWright does not know.
+pub(crate) fn service_name(id: &str) -> String {
+    let known = [
+        ("anthropic", "Anthropic"),
+        ("openai", "OpenAI"),
+        ("openrouter", "OpenRouter"),
+        ("google", "Google"),
+        ("gemini", "Google"),
+        ("meta", "Meta"),
+        ("mistral", "Mistral"),
+        ("ollama", "Ollama"),
+        ("xai", "xAI"),
+        ("deepseek", "DeepSeek"),
+    ];
+    if let Some((_, name)) = known.iter().find(|(known, _)| *known == id) {
+        return (*name).to_string();
+    }
+    id.split(['-', '_'])
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            let mut chars = word.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(chars).collect::<String>()
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The model a route names, and its service: `gpt-4o · OpenAI`.
+pub(crate) fn route_text(route: &ModelRoute) -> String {
+    format!("{} · {}", route.model, service_name(&route.provider))
+}
+
+/// A model's name to show: its display name, else its id.
+pub(crate) fn model_label(model: &ModelInfo) -> &str {
+    model.display_name.as_deref().unwrap_or(&model.model)
+}
+
+/// The site a link goes to, such as `openrouter.ai`.
+pub(crate) fn host(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let site = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    site.strip_prefix("www.").unwrap_or(site).to_string()
+}
+
+#[cfg(test)]
+mod tests;
