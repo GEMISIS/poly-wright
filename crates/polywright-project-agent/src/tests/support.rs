@@ -128,6 +128,9 @@ impl StateStore for TestStore {
     fn latest_conversation(&self) -> Result<Option<ConversationId>, StoreError> {
         self.inner.latest_conversation()
     }
+    fn list_conversations(&self) -> Result<Vec<ConversationId>, StoreError> {
+        self.inner.list_conversations()
+    }
     fn save_task(&self, record: &TaskRecord) -> Result<(), StoreError> {
         self.check("save_task")?;
         self.inner.save_task(record)

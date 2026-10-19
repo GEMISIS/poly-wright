@@ -21,6 +21,8 @@ tracing = { workspace = true }
 [dev-dependencies]
 polywright-testkit = { workspace = true }
 egui_kittest = { workspace = true }
+# Crash reports' times, in tests.
+chrono = { workspace = true }
 
 [lints]
 workspace = true

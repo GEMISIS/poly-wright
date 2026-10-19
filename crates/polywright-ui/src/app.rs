@@ -152,6 +152,7 @@ impl PolyWrightApp {
             measured_frame: None,
         };
         app.shell.launcher.extend(Welcome::FIRST_COMMANDS);
+        app.shell.launcher.extend(shell::FIRST_COMMANDS);
         if let Some(project) = config.project {
             app.open_project(project, config.creator);
         }

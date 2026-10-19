@@ -9,7 +9,7 @@
 use eframe::egui::{self, Id, Margin, OpenUrl, Ui};
 
 use crate::icons;
-use crate::menu::{REPORT_BUG_URL, REPOSITORY_URL};
+use crate::menu::REPOSITORY_URL;
 use crate::theme::{Text, colors, radius, space};
 use crate::widgets::{Button, Size, dialog_close};
 
@@ -94,10 +94,12 @@ pub(crate) fn version_info(os: &str, arch: &str, commit: Option<&str>) -> String
 }
 
 /// Show the dialog while `open` holds it. Closing it clears `open`.
-pub(crate) fn show(ui: &Ui, open: &mut Option<About>) {
+/// Returns whether Report a Bug was chosen, which closes it too.
+pub(crate) fn show(ui: &Ui, open: &mut Option<About>) -> bool {
     let Some(mut about) = *open else {
-        return;
+        return false;
     };
+    let mut report = false;
     let p = colors(ui);
     let frame = egui::Frame::NONE
         .fill(p.overlay)
@@ -109,16 +111,19 @@ pub(crate) fn show(ui: &Ui, open: &mut Option<About>) {
         .frame(frame)
         .backdrop_color(p.scrim)
         .show(ui.ctx(), |ui| {
-            contents(ui, &mut about);
+            report = contents(ui, &mut about);
             // The dialog is its contents and the frame's margin around them.
             let dialog = ui.min_rect().expand(space::S32);
             dialog_close(ui, dialog, CLOSE).clicked()
         });
-    *open = (!response.inner && !response.should_close()).then_some(about);
+    let closed = response.inner || response.should_close() || report;
+    *open = (!closed).then_some(about);
+    report
 }
 
-/// The dialog's contents, centered.
-fn contents(ui: &mut Ui, about: &mut About) {
+/// The dialog's contents, centered. Returns whether Report a Bug was
+/// chosen.
+fn contents(ui: &mut Ui, about: &mut About) -> bool {
     let p = colors(ui);
     let width = WIDTH - 2.0 * space::S32;
     ui.set_width(width);
@@ -139,18 +144,17 @@ fn contents(ui: &mut Ui, about: &mut About) {
         ui.add(egui::Label::new(Text::Caption.color(FONTS, p.text_tertiary)).wrap());
         ui.add_space(space::S24);
     });
-    buttons(ui, about);
+    buttons(ui, about)
 }
 
-/// Report a Bug, GitHub, and Copy version info, in a row.
-fn buttons(ui: &mut Ui, about: &mut About) {
+/// Report a Bug, GitHub, and Copy version info, in a row. Returns whether
+/// Report a Bug was chosen.
+fn buttons(ui: &mut Ui, about: &mut About) -> bool {
     ui.vertical_centered(|ui| {
         let report = Button::primary("Report a Bug")
             .icon(icons::Icon::Bug)
             .fill_width();
-        if report.show(ui).clicked() {
-            ui.ctx().open_url(OpenUrl::new_tab(REPORT_BUG_URL));
-        }
+        let chosen = report.show(ui).clicked();
         ui.add_space(space::S8);
         ui.columns(2, |columns| {
             let github = Button::secondary("GitHub")
@@ -169,5 +173,7 @@ fn buttons(ui: &mut Ui, about: &mut About) {
                 about.copied = true;
             }
         });
-    });
+        chosen
+    })
+    .inner
 }

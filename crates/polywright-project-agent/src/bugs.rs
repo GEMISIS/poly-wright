@@ -43,7 +43,7 @@ use crate::tasks::Launch;
 pub(crate) const FILER_TOOLS: [&str; 3] = ["create_issue", "issue_write", "create_gist"];
 
 /// The largest file of a report's zip that is read.
-pub(crate) const MAX_ENTRY: u64 = 4 * 1024 * 1024;
+pub const MAX_ENTRY: u64 = 4 * 1024 * 1024;
 
 /// Why filing is refused without a GitHub server.
 pub(crate) const NO_GITHUB: &str = "The task runner has no GitHub server set up, so \
@@ -244,7 +244,7 @@ pub(crate) fn bug_description(args: &ReportBugArgs) -> String {
 /// redacted again: the launcher redacted them already, and redacting is
 /// cheap. Anything that is not UTF-8 text, or larger than [`MAX_ENTRY`],
 /// is left out.
-pub(crate) fn read_bundle(path: &Path) -> Result<Vec<BundleFile>, zip::result::ZipError> {
+pub fn read_bundle(path: &Path) -> Result<Vec<BundleFile>, zip::result::ZipError> {
     let redactor =
         std::env::home_dir().map_or_else(Redactor::default, |home| Redactor::with_home(&home));
     let mut archive = zip::ZipArchive::new(std::fs::File::open(path)?)?;

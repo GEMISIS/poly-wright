@@ -32,6 +32,7 @@ use tokio::task::JoinHandle;
 pub mod admin;
 pub mod host;
 pub mod isolate;
+pub mod rage;
 pub mod spawn;
 
 mod capability;
@@ -60,6 +61,7 @@ use crate::ws::Socket;
 
 pub use check::{check, check_now};
 pub use isolate::Isolation;
+pub use rage::{Rage, rage, rage_now};
 pub use user::{
     META_PROVIDER, meta_preference_now, prefer_meta_now, prefer_provider, read_preference,
     share_key, share_key_now, stop_daemon, stop_daemon_now,

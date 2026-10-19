@@ -21,15 +21,17 @@ use polywright::audio_out::{self, PlayerSlot};
 use polywright::launcher::{self, FolderPicker, LauncherParts, SystemSpawner};
 use polywright::parts::{self, Makers};
 use polywright::profile::{SandboxTools, leviath_isolation};
+use polywright::report::{ReportParts, SystemFacts};
 use polywright::{
     Doorbell, Host, POLL_INTERVAL, SHUTDOWN_TIMEOUT, ServiceRequest, ServiceThreads, SystemEnv,
-    detach, logging, run_from,
+    crash, detach, logging, run_from,
 };
 use polywright_core::profile::{BaseDirs, Profile};
 use polywright_core::settings::FileSettingsStore;
 use polywright_core::store::FsStateStore;
 use polywright_core::vcs::GitVcs;
 use polywright_core::{Project, Repaint};
+use polywright_leviath::Rage;
 use polywright_leviath::{LeviathBackend, LeviathParts};
 use polywright_llm::{KeyScope, KeyringCredentials, MetaReasoner};
 use polywright_project_agent::{ServiceParts, ViewValidator};
@@ -193,9 +195,23 @@ fn launcher_parts(profile: &Profile) -> LauncherParts {
             polywright_leviath::prefer_meta_now(&leviath_parts(&preferred))
                 .map_err(|e| e.to_string())
         }),
+        report: report_parts(profile),
         profile: profile.clone(),
     }
 }
+
+/// What bug reports are built from in `profile`, with `lev rage` run in
+/// the profile's own Leviath home.
+fn report_parts(profile: &Profile) -> ReportParts {
+    let leviath = profile.clone();
+    let rage = Arc::new(move |which: &Rage, out: &Path| {
+        polywright_leviath::rage_now(&leviath_parts(&leviath), which, out)
+    });
+    ReportParts::for_profile(profile, COMMIT, rage)
+}
+
+/// The commit this build was made from, when the build said.
+const COMMIT: Option<&str> = option_env!("POLYWRIGHT_COMMIT");
 
 /// Open the default output and render the cues on their own thread, so a
 /// slow or Bluetooth device and the synthesis never delay the window, and keep
@@ -220,6 +236,16 @@ fn open_audio(players: PlayerSlot) {
 /// window opens it. `run_native` drops the app, and with it every service's
 /// link, before it returns; `main` then waits for the services to shut down.
 fn launch_gui(cfg: LaunchConfig, services: Arc<ServiceThreads>) -> anyhow::Result<()> {
+    // Crash capture: a panic hook, and this window's session marker, held
+    // until the window closes (a clean exit).
+    let log_file = logging::profile_log_file(&cfg.profile, std::env::consts::OS);
+    let facts =
+        SystemFacts::this_build(&cfg.profile, COMMIT).crash_facts(cfg.profile.dirs().home.clone());
+    let _session = crash::start(log_file, facts, logging::flush);
+    let test_crash = std::env::var_os(crash::TEST_CRASH_ENV);
+    if crash::test_crash_requested(cfg!(debug_assertions), test_crash.as_deref()) {
+        panic!("{}", crash::TEST_CRASH_MESSAGE);
+    }
     let players: PlayerSlot = Arc::new(OnceLock::new());
     open_audio(Arc::clone(&players));
     let cues = audio_out::cue_sink(players);

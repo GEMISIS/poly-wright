@@ -16,6 +16,7 @@
 pub mod audio_out;
 pub mod chat;
 pub mod cli;
+pub mod crash;
 pub mod detach;
 pub mod env;
 pub mod headless;
@@ -25,6 +26,7 @@ pub mod launcher;
 pub mod logging;
 pub mod parts;
 pub mod profile;
+pub mod report;
 mod run;
 pub mod services;
 pub mod setup;

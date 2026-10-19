@@ -32,6 +32,9 @@ use std::time::SystemTime;
 
 use polywright_backend::CredentialProvider;
 use polywright_core::profile::Profile;
+
+use crate::crash;
+use crate::report::{self, ReportParts};
 use polywright_core::setup::{BackendStatus, ProviderPreference};
 
 use polywright_core::project::{Project, ProjectError};
@@ -95,6 +98,8 @@ pub struct LauncherParts {
     /// Where everything is kept: the default projects folder, and the
     /// sandbox new windows stay in.
     pub profile: Profile,
+    /// What bug reports are built from, and where crash reports are.
+    pub report: ReportParts,
 }
 
 /// The launcher: turns each command into the events it produces.
@@ -145,14 +150,31 @@ impl Launcher {
             LauncherCommand::SetRunWithoutAsking(on) => self.set_run_without_asking(on),
             LauncherCommand::SetOnboarding(version) => self.set_onboarding(version),
             LauncherCommand::LetSpecialistsUseMeta => self.let_specialists_use_meta(),
-            LauncherCommand::ListBundleItems { .. } => vec![LauncherEvent::BundleItems(Vec::new())],
-            LauncherCommand::BuildBundle(_) => {
-                vec![LauncherEvent::BundleBuilt(Err(
-                    REPORTS_NOT_AVAILABLE.to_string()
-                ))]
+            LauncherCommand::ListBundleItems { project } => {
+                let items = report::list_items(&self.parts.report, project.as_deref());
+                vec![LauncherEvent::BundleItems(items)]
             }
-            LauncherCommand::LoadCrashes => vec![LauncherEvent::Crashes(Vec::new())],
-            LauncherCommand::DismissCrash(_) => Vec::new(),
+            LauncherCommand::BuildBundle(request) => {
+                let built = report::build(&self.parts.report, &request);
+                // What the bug filer will read from the zip, for the
+                // dialog's preview of the exact issue.
+                let files = built
+                    .as_ref()
+                    .ok()
+                    .map(|result| LauncherEvent::BundleFiles {
+                        path: result.path.clone(),
+                        files: polywright_project_agent::read_bundle(&result.path)
+                            .unwrap_or_default(),
+                    });
+                std::iter::once(LauncherEvent::BundleBuilt(built))
+                    .chain(files)
+                    .collect()
+            }
+            LauncherCommand::LoadCrashes => vec![LauncherEvent::Crashes(self.crashes())],
+            LauncherCommand::DismissCrash(id) => {
+                self.dismiss_crash(&id);
+                Vec::new()
+            }
         }
     }
 
@@ -168,6 +190,28 @@ impl Launcher {
     fn projects_folder(&self) -> PathBuf {
         self.settings_or_default()
             .projects_folder_or(self.parts.profile.projects_folder())
+    }
+
+    /// The crash reports the user has not dismissed, newest first.
+    fn crashes(&self) -> Vec<polywright_core::diagnostics::CrashReport> {
+        self.parts
+            .report
+            .crashes_dir()
+            .map(|dir| crash::undismissed(&dir))
+            .unwrap_or_default()
+    }
+
+    /// Stop offering to report the crash `id`. A failure is only logged:
+    /// the prompt comes back next time.
+    fn dismiss_crash(&self, id: &str) {
+        let dismissed = self
+            .parts
+            .report
+            .crashes_dir()
+            .map(|dir| crash::dismiss(&dir, id));
+        if let Some(Err(error)) = dismissed {
+            tracing::warn!(%error, "a crash could not be dismissed");
+        }
     }
 
     fn defaults_event(&self) -> LauncherEvent {
@@ -341,9 +385,6 @@ pub fn run_launcher(parts: LauncherParts, endpoint: &LauncherEndpoint) {
     }
     tracing::debug!("the launcher stopped: the UI closed its link");
 }
-
-/// Why a bug report cannot be built yet.
-pub const REPORTS_NOT_AVAILABLE: &str = "Bug reports aren’t available yet.";
 
 /// What the log says when recents or settings cannot be saved.
 pub const NO_CONFIG_DIR: &str = "this system has no config directory, so recent projects and settings last only until PolyWright exits";

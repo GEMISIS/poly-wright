@@ -143,6 +143,9 @@ pub trait StateStore: Send + Sync {
     ) -> Result<Vec<TranscriptRecord>, StoreError>;
     /// The most recently started conversation, if any.
     fn latest_conversation(&self) -> Result<Option<ConversationId>, StoreError>;
+    /// Every conversation with a transcript, oldest first by id (ids are
+    /// time-ordered); none before any is started.
+    fn list_conversations(&self) -> Result<Vec<ConversationId>, StoreError>;
     /// Write or replace a task's record.
     fn save_task(&self, record: &TaskRecord) -> Result<(), StoreError>;
     /// Every task record, oldest first.
@@ -325,6 +328,14 @@ impl StateStore for FsStateStore {
             .map(|path| (modified(&path), path))
             .max();
         Ok(latest.map(|(_, path)| ConversationId(file_stem(&path))))
+    }
+
+    fn list_conversations(&self) -> Result<Vec<ConversationId>, StoreError> {
+        let files = list_files(&self.file(CONVERSATIONS_DIR), TRANSCRIPT_EXTENSION)?;
+        Ok(files
+            .iter()
+            .map(|path| ConversationId(file_stem(path)))
+            .collect())
     }
 
     fn save_task(&self, record: &TaskRecord) -> Result<(), StoreError> {
@@ -571,6 +582,9 @@ impl StateStore for MemoryStateStore {
     }
     fn latest_conversation(&self) -> Result<Option<ConversationId>, StoreError> {
         Ok(self.with(|m| m.latest.clone()))
+    }
+    fn list_conversations(&self) -> Result<Vec<ConversationId>, StoreError> {
+        Ok(self.with(|m| m.transcripts.keys().cloned().collect()))
     }
     fn save_task(&self, record: &TaskRecord) -> Result<(), StoreError> {
         self.with(|m| match m.tasks.iter_mut().find(|t| t.id == record.id) {

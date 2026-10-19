@@ -93,9 +93,6 @@ fn about_s_buttons_report_a_bug_open_github_and_copy_the_version() {
     let mut rig = Rig::new().loaded();
     rig.harness.state_mut().open_about();
     rig.harness.run();
-    rig.control("Report a Bug").click();
-    rig.harness.step();
-    assert_eq!(opened(&rig).as_deref(), Some(crate::menu::REPORT_BUG_URL));
     rig.control("GitHub").click();
     rig.harness.step();
     assert_eq!(opened(&rig).as_deref(), Some(crate::menu::REPOSITORY_URL));
@@ -111,6 +108,14 @@ fn about_s_buttons_report_a_bug_open_github_and_copy_the_version() {
     rig.harness.key_press(Key::Escape);
     rig.harness.run();
     assert!(!rig.app().about_open(), "Escape closes it");
+
+    // Report a Bug opens Report a problem in its place.
+    rig.harness.state_mut().open_about();
+    rig.harness.run();
+    rig.control("Report a Bug").click();
+    rig.harness.run();
+    assert!(!rig.app().about_open());
+    assert!(rig.app().report_open());
 }
 
 #[test]

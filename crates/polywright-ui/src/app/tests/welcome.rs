@@ -145,6 +145,7 @@ fn the_window_asks_the_launcher_first_and_waits_for_its_answer() {
         [
             LauncherCommand::LoadUserSetup,
             LauncherCommand::CheckTaskRunner,
+            LauncherCommand::LoadCrashes,
             LauncherCommand::LoadRecents
         ]
     );

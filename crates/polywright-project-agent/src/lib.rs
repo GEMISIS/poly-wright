@@ -51,6 +51,7 @@ mod tasks;
 mod tools;
 mod turn;
 
+pub use bugs::{MAX_ENTRY, read_bundle};
 pub use turn::MAX_TOOL_ROUNDS;
 
 /// Everything the service runs on.

@@ -188,6 +188,7 @@ impl Rig {
             meta_preference: Arc::new(unread),
             prefer_meta: Arc::new(prefers),
             profile: real(),
+            report: crate::report::tests::idle(),
         });
         Self {
             recents,
@@ -220,6 +221,7 @@ impl Rig {
             meta_preference: Arc::new(unread),
             prefer_meta: Arc::new(prefers),
             profile: real(),
+            report: crate::report::tests::idle(),
         })
     }
 
@@ -931,6 +933,7 @@ fn the_service_answers_on_its_own_thread_until_the_link_is_dropped() {
         meta_preference: Arc::new(unread),
         prefer_meta: Arc::new(prefers),
         profile: real(),
+        report: crate::report::tests::idle(),
     };
     let (link, endpoint) = launcher_channel(Arc::new(|| {}));
     let thread = std::thread::spawn(move || run_launcher(parts, &endpoint));
@@ -1029,13 +1032,50 @@ fn inside_an_appimage_new_windows_run_the_appimage() {
     );
 }
 
+// --- Bug reports and crashes --------------------------------------------
+
 #[test]
-fn bug_reports_and_crashes_are_not_gathered_yet() {
+fn bug_reports_are_listed_and_built_from_the_reports_parts() {
+    let temp = tempfile::tempdir().unwrap();
     let rig = Rig::new();
+    let launcher = Launcher::new(LauncherParts {
+        report: crate::report::tests::machine(temp.path()),
+        ..rig.launcher.parts
+    });
+    let events = launcher.handle(LauncherCommand::ListBundleItems { project: None });
+    let [LauncherEvent::BundleItems(items)] = events.as_slice() else {
+        panic!("{events:?}");
+    };
+    assert_eq!(items.len(), 5);
+    let request = polywright_core::diagnostics::BundleRequest {
+        project: None,
+        items: vec![polywright_core::diagnostics::BundleItemKind::SystemInfo],
+        title: String::new(),
+        description: String::new(),
+        display_scale: None,
+    };
+    let events = launcher.handle(LauncherCommand::BuildBundle(request));
+    let [
+        LauncherEvent::BundleBuilt(Ok(result)),
+        LauncherEvent::BundleFiles { path, files },
+    ] = events.as_slice()
+    else {
+        panic!("{events:?}");
+    };
+    assert!(result.path.exists());
+    assert_eq!(path, &result.path);
+    let names: Vec<&str> = files.iter().map(|file| file.name.as_str()).collect();
     assert_eq!(
-        rig.run(LauncherCommand::ListBundleItems { project: None }),
-        [LauncherEvent::BundleItems(Vec::new())]
+        names,
+        ["README.md", "system.md"],
+        "as the bug filer reads them"
     );
+
+    // A report that cannot be made has no files to show.
+    let failing = Launcher::new(LauncherParts {
+        report: crate::report::tests::idle(),
+        ..Rig::new().launcher.parts
+    });
     let request = polywright_core::diagnostics::BundleRequest {
         project: None,
         items: Vec::new(),
@@ -1043,18 +1083,64 @@ fn bug_reports_and_crashes_are_not_gathered_yet() {
         description: String::new(),
         display_scale: None,
     };
-    assert_eq!(
-        rig.run(LauncherCommand::BuildBundle(request)),
-        [LauncherEvent::BundleBuilt(Err(
-            REPORTS_NOT_AVAILABLE.to_string()
-        ))]
+    assert!(matches!(
+        failing
+            .handle(LauncherCommand::BuildBundle(request))
+            .as_slice(),
+        [LauncherEvent::BundleBuilt(Err(_))]
+    ));
+}
+
+#[test]
+fn crashes_are_offered_until_dismissed() {
+    let temp = tempfile::tempdir().unwrap();
+    let rig = Rig::new();
+    let launcher = Launcher::new(LauncherParts {
+        report: crate::report::tests::machine(temp.path()),
+        ..rig.launcher.parts
+    });
+    let events = launcher.handle(LauncherCommand::LoadCrashes);
+    let [LauncherEvent::Crashes(crashes)] = events.as_slice() else {
+        panic!("{events:?}");
+    };
+    assert_eq!(crashes.len(), 1);
+    let id = crashes[0].id.clone();
+    assert!(
+        launcher
+            .handle(LauncherCommand::DismissCrash(id))
+            .is_empty()
     );
+    assert_eq!(
+        launcher.handle(LauncherCommand::LoadCrashes),
+        [LauncherEvent::Crashes(Vec::new())]
+    );
+}
+
+#[test]
+fn without_a_log_folder_there_are_no_crashes_to_offer_or_dismiss() {
+    let _trace = tracing_guard();
+    let rig = Rig::new();
     assert_eq!(
         rig.run(LauncherCommand::LoadCrashes),
         [LauncherEvent::Crashes(Vec::new())]
     );
     assert!(
-        rig.run(LauncherCommand::DismissCrash("c".to_string()))
+        rig.run(LauncherCommand::DismissCrash("x".to_string()))
+            .is_empty()
+    );
+    // A crashes folder that cannot be written only logs the failure.
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("file"), "").unwrap();
+    let launcher = Launcher::new(LauncherParts {
+        report: crate::report::ReportParts {
+            log_file: Some(temp.path().join("file/polywright.log")),
+            ..crate::report::tests::idle()
+        },
+        ..rig.launcher.parts
+    });
+    assert!(
+        launcher
+            .handle(LauncherCommand::DismissCrash("x".to_string()))
             .is_empty()
     );
 }

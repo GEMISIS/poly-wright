@@ -182,6 +182,7 @@ fn the_launcher_answers_on_its_own_thread_and_is_joined_with_the_rest() {
         meta_preference: Arc::new(|| polywright_core::setup::ProviderPreference::Unknown),
         prefer_meta: Arc::new(|| Ok(polywright_core::setup::ProviderPreference::Unknown)),
         profile: polywright_core::profile::Profile::real(Default::default()),
+        report: crate::report::tests::idle(),
     };
     let threads = ServiceThreads::default();
     let link = threads.spawn_launcher(parts, no_repaint());

@@ -213,6 +213,7 @@ fn checking(
         meta_preference: Arc::new(move || reader.read()),
         prefer_meta: Arc::new(move || preferrer.prefer()),
         profile: polywright_core::profile::Profile::real(Default::default()),
+        report: crate::report::tests::idle(),
     })
 }
 

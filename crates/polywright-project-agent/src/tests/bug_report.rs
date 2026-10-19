@@ -438,3 +438,12 @@ fn a_conversation_the_user_chose_goes_into_the_gist() {
     assert!(context(&request, "issue_body").contains("conversations/conv_1.md"));
     h.stop();
 }
+
+#[test]
+fn the_test_store_lists_conversations_as_its_inner_store_does() {
+    let rig = Rig::new(Vec::new());
+    assert_eq!(
+        rig.store.list_conversations().unwrap(),
+        rig.store.inner.list_conversations().unwrap()
+    );
+}
