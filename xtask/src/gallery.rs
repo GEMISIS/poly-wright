@@ -114,18 +114,23 @@ mod tests {
         let mode = GalleryMode::parse(&[]).unwrap();
         assert_eq!(mode, GalleryMode::default());
         let root = Path::new("/repo");
+        // Joined the platform's way: a backslash before the tail on Windows.
+        let manifest = root.join(MANIFEST).display().to_string();
+        let out = root.join(DEFAULT_OUT).display().to_string();
         assert_eq!(
             cargo_args(root, &mode),
             args(&[
                 "run",
                 "--quiet",
                 "--manifest-path",
-                "/repo/tools/gallery/Cargo.toml",
+                &manifest,
                 "--",
                 "--out",
-                "/repo/target/gallery",
+                &out,
             ])
         );
+        assert!(manifest.ends_with("tools/gallery/Cargo.toml"), "{manifest}");
+        assert!(out.ends_with("target/gallery"), "{out}");
     }
 
     #[test]
