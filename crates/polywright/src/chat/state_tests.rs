@@ -439,7 +439,7 @@ fn simple_commands_plan_their_request() {
 }
 
 #[test]
-fn a_task_streams_its_status_until_the_agent_has_its_results() {
+fn a_task_streams_its_status_until_it_ends() {
     let mut state = open();
     state.expect(Wait::Turn);
     let mut done_record = record(
@@ -511,9 +511,8 @@ fn a_task_streams_its_status_until_the_agent_has_its_results() {
              task #abc123 finished, succeeded: Added due dates.\n"
         )
     );
-    assert!(!state.done(), "the agent carries on with the results");
-    feed(&mut state, vec![started(), finished()]);
-    assert!(state.done());
+    // The task's end starts no turn: once it has ended, the wait is over.
+    assert!(state.done(), "no turn follows a finished task");
 }
 
 #[test]

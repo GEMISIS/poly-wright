@@ -542,7 +542,7 @@ fn a_designer_the_project_agent_dispatches_waits_in_changes() {
                 "task": "One panel that shows how the tests stand."
             }),
         )]),
-        reply("The panel is in Changes."),
+        reply("I started the panel."),
     ]));
     // An existing panel the task does not name stays as it is.
     let roadmap = panel::PanelFile {
@@ -585,23 +585,20 @@ fn a_designer_the_project_agent_dispatches_waits_in_changes() {
         built("roadmap", "Roadmap v2"),
     ]));
     finish(&h, &task, TaskStatus::Succeeded, "Built it.");
-    h.message(
-        "the reply",
-        &|c| matches!(c, MessageContent::Text { text } if text == "The panel is in Changes."),
-    );
-    let (report, is_error) = result_of(&h.requests(2)[1], "d");
-    assert!(!is_error);
-    assert!(
-        report.contains(&format!(
-            "Summary: Built it.\n\nAdded Tests.\n\n{OUTSIDE}\n- roadmap: it is an existing panel"
-        )),
-        "{report}"
-    );
+    // The task's card says what it built; what the agent reads of it (in its
+    // context, or from task_status) points to Changes.
+    h.message("the task's card", &|c| {
+        matches!(c, MessageContent::TaskFinished { summary, .. } if summary.starts_with(&format!(
+            "Built it.\n\nAdded Tests.\n\n{OUTSIDE}\n- roadmap: it is an existing panel"
+        )))
+    });
+    let saved = record(&h, &task);
+    let report = crate::tasks::task_report(&saved, saved.result.as_ref().unwrap());
     assert!(
         report.ends_with("the user reviews them in Changes."),
         "{report}"
     );
-    assert_eq!(record(&h, &task).disposition, TaskDisposition::Pending);
+    assert_eq!(saved.disposition, TaskDisposition::Pending);
     let worktree = h.rig.store.worktree_path(&task);
     assert!(panel::panel_path(&worktree, PanelStorage::Committed, "tests").exists());
     // Not part of setting a project up: no step reports.
