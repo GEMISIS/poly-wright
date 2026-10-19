@@ -8,8 +8,8 @@
 use polywright_backend::ToolSpec;
 use polywright_backend::tools::{
     ASK_USER, CHECK_CAPABILITY, CREATE_SPECIALIST, DISPATCH_SPECIALIST, FOLLOW_UP_TASK, LIST_DIR,
-    PROPOSE_PROJECT, PROPOSE_VIEW, READ_FILE, RECORD_ASSUMPTION, REPORT_BUG, SEARCH_FILES,
-    STOP_TASK, TASK_STATUS,
+    MESSAGE_TASK, PROPOSE_PROJECT, PROPOSE_VIEW, READ_FILE, RECORD_ASSUMPTION, REPORT_BUG,
+    SEARCH_FILES, STOP_TASK, TASK_STATUS,
 };
 use serde_json::{Value, json};
 
@@ -65,6 +65,7 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         dispatch_specialist(specialists),
         follow_up_task(specialists),
         task_status(),
+        message_task(),
         stop_task(),
         create_specialist(),
         check_capability(),
@@ -385,6 +386,31 @@ fn task_status() -> ToolSpec {
                     "description": "The task's id, as the `tasks` context shows it in brackets. Leave it out for every task."
                 }
             },
+            "additionalProperties": false
+        }),
+    )
+}
+
+fn message_task() -> ToolSpec {
+    spec(
+        MESSAGE_TASK,
+        "Tell a running task something, to adjust it without stopping it, such as \"use port \
+         3000 instead\". Its agents read the message on their next turn and keep their work so \
+         far. Returns whether it was delivered; a task whose current step does not take \
+         messages, or one that has finished, is not told, and the result says which.",
+        json!({
+            "type": "object",
+            "properties": {
+                "task": {
+                    "type": "string",
+                    "description": "The running task's id, as the `tasks` context shows it in brackets."
+                },
+                "message": {
+                    "type": "string",
+                    "description": "What to tell it, in the user's words where they fit, and plainly enough that it can act on it alone."
+                }
+            },
+            "required": ["task", "message"],
             "additionalProperties": false
         }),
     )

@@ -7,7 +7,7 @@ use polywright_audio::Cue;
 use polywright_core::TaskId;
 use polywright_core::decision::Door;
 use polywright_core::task::{TaskDisposition, TaskRecord};
-use polywright_core::{AnswerChoice, TaskStatus};
+use polywright_core::{AnswerChoice, MessageDelivery, TaskStatus};
 
 use crate::diff::{self, DiffLine};
 
@@ -30,6 +30,27 @@ impl NeedsInput {
     pub(crate) fn offers(&self, id: &str) -> bool {
         self.options.iter().any(|option| option.id == id)
     }
+}
+
+/// Where a message to a running task is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MessageState {
+    /// Sent, and not answered yet.
+    Sending,
+    /// The worker says what became of it.
+    Done(MessageDelivery),
+    /// It could not be sent: the refusal beside it says why.
+    NotSent,
+}
+
+/// A message the user or the Project Agent sent to a running task, such as
+/// "use port 3000 instead".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SentMessage {
+    /// What it said.
+    pub(crate) text: String,
+    /// Where it is.
+    pub(crate) state: MessageState,
 }
 
 /// What the user asked to do with a finished task's changes.
@@ -76,6 +97,10 @@ pub(crate) struct Tasks {
     /// Whether a request the shell had not seen arrived since it last
     /// looked, so the window can come forward once for it.
     pub(crate) arrived: bool,
+    /// The messages sent to each task, oldest first.
+    pub(crate) messages: BTreeMap<TaskId, Vec<SentMessage>>,
+    /// Running tasks whose current step does not take messages.
+    pub(crate) closed: BTreeSet<TaskId>,
 }
 
 impl Tasks {
@@ -131,6 +156,53 @@ impl Tasks {
         std::mem::take(&mut self.arrived)
     }
 
+    /// The user sent `text` to `task`.
+    pub(crate) fn sending(&mut self, task: &TaskId, text: &str) {
+        self.messages
+            .entry(task.clone())
+            .or_default()
+            .push(SentMessage {
+                text: text.to_string(),
+                state: MessageState::Sending,
+            });
+    }
+
+    /// A message to `task` got an answer: the user's, sent with the same
+    /// words and not answered yet, or one the Project Agent sent.
+    pub(crate) fn messaged(&mut self, task: TaskId, text: String, delivery: MessageDelivery) {
+        let list = self.messages.entry(task).or_default();
+        let state = MessageState::Done(delivery);
+        let waiting = list
+            .iter_mut()
+            .find(|sent| sent.text == text && sent.state == MessageState::Sending);
+        match waiting {
+            Some(sent) => sent.state = state,
+            None => list.push(SentMessage { text, state }),
+        }
+    }
+
+    /// Whether `task` takes messages now; `None` is not known, which is not
+    /// a no.
+    pub(crate) fn takes_messages(&mut self, task: TaskId, accepts: Option<bool>) {
+        match accepts {
+            Some(false) => self.closed.insert(task),
+            _ => self.closed.remove(&task),
+        };
+    }
+
+    /// Whether `task` may be told something: unless its step said no.
+    pub(crate) fn takes(&self, task: &TaskId) -> bool {
+        !self.closed.contains(task)
+    }
+
+    /// Mark `task`'s messages still being sent as not sent.
+    fn unsent(&mut self, task: &TaskId) {
+        let sending = self.messages.get_mut(task).into_iter().flatten();
+        for sent in sending.filter(|sent| sent.state == MessageState::Sending) {
+            sent.state = MessageState::NotSent;
+        }
+    }
+
     /// A diff arrived, or the reason it could not be read.
     pub(crate) fn diff(&mut self, task: TaskId, diff: Result<String, String>) {
         let state = match diff {
@@ -144,6 +216,7 @@ impl Tasks {
     /// everything the task waited on is settled: an answer, a cancel, an
     /// apply or discard, and a diff, which shows the reason in its place.
     pub(crate) fn refused(&mut self, task: TaskId, message: String) {
+        self.unsent(&task);
         self.answering.remove(&task);
         self.cancelling.remove(&task);
         self.acting.remove(&task);
@@ -173,6 +246,10 @@ impl Tasks {
 
     /// Forget everything waiting on the worker, which has stopped.
     pub(crate) fn worker_stopped(&mut self) {
+        let tasks: Vec<TaskId> = self.messages.keys().cloned().collect();
+        for task in &tasks {
+            self.unsent(task);
+        }
         self.loading = false;
         self.answering.clear();
         self.cancelling.clear();

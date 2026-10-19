@@ -439,6 +439,29 @@ fn simple_commands_plan_their_request() {
 }
 
 #[test]
+fn a_message_to_a_task_says_what_became_of_it() {
+    let mut state = open();
+    let printed = feed(
+        &mut state,
+        vec![
+            Event::TaskMessaged {
+                task: TaskId("task_abc123".to_string()),
+                text: "use port 3000".to_string(),
+                delivery: polywright_core::MessageDelivery::NotTaking,
+            },
+            Event::TaskTakesMessages {
+                task: TaskId("task_abc123".to_string()),
+                accepts: Some(true),
+            },
+        ],
+    );
+    assert_eq!(
+        printed,
+        "task #abc123 told: use port 3000 (its current step doesn't take messages)\n"
+    );
+}
+
+#[test]
 fn a_task_streams_its_status_until_it_ends() {
     let mut state = open();
     state.expect(Wait::Turn);

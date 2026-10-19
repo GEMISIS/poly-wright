@@ -11,6 +11,10 @@
 //! frame or a reconnect missed. The running count goes out as a
 //! [`TaskEvent::SubAgents`] whenever it changes, and the tool calls, stage
 //! changes and spawns of the whole tree as [`TaskEvent::Actions`].
+//!
+//! Whether the run takes messages is its current stage's say, so a stage
+//! change asks for a re-read, and each re-read that finds it changed sends a
+//! [`TaskEvent::Messages`].
 
 use std::collections::BTreeSet;
 
@@ -188,6 +192,8 @@ pub struct Tracker {
     unlisted: u32,
     /// The sub-agent count reported last.
     reported: u32,
+    /// Whether the run took messages when last read; `None` until it says.
+    accepts: Option<bool>,
 }
 
 impl Tracker {
@@ -203,6 +209,7 @@ impl Tracker {
             running: BTreeSet::new(),
             unlisted: 0,
             reported: 0,
+            accepts: None,
         }
     }
 
@@ -339,11 +346,13 @@ impl Tracker {
                     Next::Continue
                 }
             },
+            // A new stage may take messages where the last did not: read
+            // the run for it.
             Frame::StageTransitionedEvent { to, .. } => {
                 let stage = Some(to.clone()).filter(|s| !s.is_empty());
                 self.status(TaskStatus::Running { stage }, out);
                 self.acted(1, out);
-                Next::Continue
+                Next::Reread
             }
             Frame::ToolCallStartedEvent { tool, .. } => {
                 self.activity(format!("running {tool}"), out);
@@ -405,6 +414,13 @@ impl Tracker {
             (_, status) => status,
         };
         self.status(status, out);
+        if run.accepts_messages != self.accepts {
+            self.accepts = run.accepts_messages;
+            out.push(TaskEvent::Messages {
+                task: self.task.clone(),
+                accepts: run.accepts_messages,
+            });
+        }
         if let Some(ask) = &run.open_interaction {
             self.ask(ask, out);
         }
