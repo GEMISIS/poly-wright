@@ -1028,3 +1028,33 @@ fn inside_an_appimage_new_windows_run_the_appimage() {
         PathBuf::from("/tmp/.mount_PolyAb/usr/bin/polywright")
     );
 }
+
+#[test]
+fn bug_reports_and_crashes_are_not_gathered_yet() {
+    let rig = Rig::new();
+    assert_eq!(
+        rig.run(LauncherCommand::ListBundleItems { project: None }),
+        [LauncherEvent::BundleItems(Vec::new())]
+    );
+    let request = polywright_core::diagnostics::BundleRequest {
+        project: None,
+        items: Vec::new(),
+        title: String::new(),
+        description: String::new(),
+        display_scale: None,
+    };
+    assert_eq!(
+        rig.run(LauncherCommand::BuildBundle(request)),
+        [LauncherEvent::BundleBuilt(Err(
+            REPORTS_NOT_AVAILABLE.to_string()
+        ))]
+    );
+    assert_eq!(
+        rig.run(LauncherCommand::LoadCrashes),
+        [LauncherEvent::Crashes(Vec::new())]
+    );
+    assert!(
+        rig.run(LauncherCommand::DismissCrash("c".to_string()))
+            .is_empty()
+    );
+}

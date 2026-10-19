@@ -153,7 +153,11 @@ impl StartScreen {
                 }
             }
             LauncherEvent::FolderPicked { .. } => self.locating = None,
-            LauncherEvent::ProjectOpened { .. } | LauncherEvent::UserSetup(_) => {}
+            LauncherEvent::ProjectOpened { .. }
+            | LauncherEvent::UserSetup(_)
+            | LauncherEvent::BundleItems(_)
+            | LauncherEvent::BundleBuilt(_)
+            | LauncherEvent::Crashes(_) => {}
             LauncherEvent::Refused { about, message } => {
                 self.opening = false;
                 match &mut self.page {

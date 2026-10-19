@@ -144,6 +144,14 @@ impl Launcher {
             LauncherCommand::SetAutonomy(level) => self.set_autonomy(level),
             LauncherCommand::SetOnboarding(version) => self.set_onboarding(version),
             LauncherCommand::LetSpecialistsUseMeta => self.let_specialists_use_meta(),
+            LauncherCommand::ListBundleItems { .. } => vec![LauncherEvent::BundleItems(Vec::new())],
+            LauncherCommand::BuildBundle(_) => {
+                vec![LauncherEvent::BundleBuilt(Err(
+                    REPORTS_NOT_AVAILABLE.to_string()
+                ))]
+            }
+            LauncherCommand::LoadCrashes => vec![LauncherEvent::Crashes(Vec::new())],
+            LauncherCommand::DismissCrash(_) => Vec::new(),
         }
     }
 
@@ -332,6 +340,9 @@ pub fn run_launcher(parts: LauncherParts, endpoint: &LauncherEndpoint) {
     }
     tracing::debug!("the launcher stopped: the UI closed its link");
 }
+
+/// Why a bug report cannot be built yet.
+pub const REPORTS_NOT_AVAILABLE: &str = "Bug reports aren’t available yet.";
 
 /// What the log says when recents or settings cannot be saved.
 pub const NO_CONFIG_DIR: &str = "this system has no config directory, so recent projects and settings last only until PolyWright exits";

@@ -46,6 +46,10 @@ use crate::tasks::LiveTask;
 use crate::{ServiceParts, ViewValidator};
 
 /// Work for a blocking thread.
+/// Why the Project Agent cannot file a bug report yet.
+pub(crate) const FILING_NOT_AVAILABLE: &str = "Filing a bug report from here isn’t available yet. \
+    Create a report from Help › Report a Bug, then open a GitHub issue with it.";
+
 pub(crate) type Job = Box<dyn FnOnce(&Arc<Service>) + Send>;
 
 /// What a cancellable activity stands for.
@@ -329,6 +333,10 @@ impl Service {
             } => self.allow_web_research(request, allow, brave_key),
             Command::ApproveScript { request, approve } => self.approve_script(request, approve),
             Command::DismissCapability(request) => self.dismiss_capability(&request),
+            Command::FileBugReport { .. } => self.emit(Event::Refused {
+                subject: Subject::BugReport,
+                message: FILING_NOT_AVAILABLE.to_string(),
+            }),
         }
     }
 

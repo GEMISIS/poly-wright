@@ -281,7 +281,10 @@ impl ChatState {
             | Event::ScoutStarted { .. }
             | Event::ScoutFinished { .. }
             | Event::CapabilitySignIn { .. }
-            | Event::CapabilityResolved { .. } => String::new(),
+            | Event::CapabilityResolved { .. }
+            | Event::BugReportDraft(_)
+            | Event::BugReportFiled { .. }
+            | Event::Integrations { .. } => String::new(),
         }
     }
 
@@ -355,7 +358,8 @@ impl ChatState {
             | Subject::View(_)
             | Subject::Activity(_)
             | Subject::Capability(_)
-            | Subject::Specialist(_) => {}
+            | Subject::Specialist(_)
+            | Subject::BugReport => {}
         }
         let repeat = Some(Alert::Notice(message.clone()));
         if self.last_alert.replace(Alert::Refusal(message.clone())) == repeat {

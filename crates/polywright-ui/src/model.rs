@@ -8,6 +8,7 @@
 //! is in the background and the user turned the chime on.
 
 pub(crate) mod agents;
+pub(crate) mod bug_report;
 pub(crate) mod conversation;
 pub(crate) mod creation;
 pub(crate) mod ledger;
@@ -23,6 +24,7 @@ use polywright_core::{Command, Event, ProjectSummary, Subject};
 use crate::activity::Activities;
 use crate::pace::Pace;
 use agents::{Agents, Proposal, ProposalState, Step};
+use bug_report::BugReport;
 use conversation::Conversation;
 use creation::Creation;
 use ledger::Ledger;
@@ -69,6 +71,8 @@ pub(crate) struct Model {
     pub(crate) creation: Creation,
     /// The project's agents, proposed specialists and capability requests.
     pub(crate) agents: Agents,
+    /// A bug report the Project Agent drafted or filed.
+    pub(crate) bug_report: BugReport,
     /// Whether a command could not be sent because the worker has stopped.
     pub(crate) worker_stopped: bool,
     /// Commands an event calls for, such as a fresh summary once
@@ -97,6 +101,7 @@ impl Default for Model {
             project_config: None,
             creation: Creation::default(),
             agents: Agents::default(),
+            bug_report: BugReport::default(),
             worker_stopped: false,
             follow_ups: Vec::new(),
             cues: Vec::new(),
@@ -224,6 +229,9 @@ impl Model {
             Event::CapabilityResolved { request, route } => {
                 self.agents.stepped(&request, Step::Connected(route));
             }
+            Event::BugReportDraft(draft) => self.bug_report.drafted(draft),
+            Event::BugReportFiled { url } => self.bug_report.filed(url),
+            Event::Integrations { github_mcp } => self.bug_report.github_mcp = github_mcp,
         }
     }
 
@@ -244,6 +252,7 @@ impl Model {
             }
             Subject::Capability(request) => self.agents.request_refused(&request, message),
             Subject::Specialist(proposal) => self.agents.proposal_refused(&proposal, message),
+            Subject::BugReport => self.bug_report.refused(message),
         }
     }
 
@@ -337,6 +346,7 @@ impl Model {
             | Command::AllowWebResearch { .. }
             | Command::ApproveScript { .. }
             | Command::DismissCapability(_) => {}
+            Command::FileBugReport { .. } => self.bug_report.refusal = None,
         }
     }
 
@@ -402,6 +412,7 @@ impl Model {
             | Command::AllowWebResearch { .. }
             | Command::ApproveScript { .. }
             | Command::DismissCapability(_) => {}
+            Command::FileBugReport { .. } => self.bug_report.filing = true,
             Command::AcceptView(view)
             | Command::RemoveView(view)
             | Command::RenameView { view, .. }
@@ -430,6 +441,7 @@ impl Model {
         self.ledger.loading = false;
         self.workspace.worker_stopped();
         self.agents.worker_stopped();
+        self.bug_report.filing = false;
     }
 }
 
