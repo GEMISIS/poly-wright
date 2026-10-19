@@ -93,6 +93,7 @@ fn header(ui: &mut Ui, opening: bool) {
         ui.spacing_mut().item_spacing.x = space::S8;
         icons::logo(ui, 24.0);
         ui.label(Text::BodyStrong.color(crate::APP_NAME, p.text));
+        crate::launch::sandbox_tag(ui);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if opening {
                 ui.label(Text::Mono.color("opening the project…", p.text_secondary));

@@ -175,6 +175,8 @@ fn the_launcher_answers_on_its_own_thread_and_is_joined_with_the_rest() {
         now: std::time::SystemTime::now,
         credentials: Arc::new(polywright_backend::fake::FakeCredentials::new(None)),
         task_runner: Arc::new(|| polywright_core::setup::BackendStatus::Unknown),
+        share_key: Arc::new(|_key: &polywright_core::Secret| Ok(())),
+        profile: polywright_core::profile::Profile::real(Default::default()),
     };
     let threads = ServiceThreads::default();
     let link = threads.spawn_launcher(parts, no_repaint());

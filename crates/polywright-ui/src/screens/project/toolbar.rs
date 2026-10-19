@@ -181,6 +181,8 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         ui.label(Text::MonoSmall.color(line, p.text_tertiary))
             .on_hover_text(&path);
     });
+    ui.add_space(space::S8);
+    crate::launch::sandbox_tag(ui);
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         let open = ctx.ui_state.drawer_open;
         let toggle = if open {

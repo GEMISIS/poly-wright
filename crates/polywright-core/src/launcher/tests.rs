@@ -72,8 +72,14 @@ fn an_endpoint_whose_link_is_gone_ends_and_reports_it() {
 }
 
 #[test]
-fn only_the_task_runner_check_is_slow() {
+fn only_the_task_runner_check_and_sharing_a_key_are_slow() {
     assert!(LauncherCommand::CheckTaskRunner.is_slow());
+    let store = |share| LauncherCommand::StoreApiKey {
+        key: Secret::new("sk-test-key-1234".to_string()),
+        share,
+    };
+    assert!(store(true).is_slow(), "sharing starts Leviath");
+    assert!(!store(false).is_slow());
     assert!(!LauncherCommand::LoadUserSetup.is_slow());
     assert!(!LauncherCommand::LoadRecents.is_slow());
 }

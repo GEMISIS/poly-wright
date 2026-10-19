@@ -84,8 +84,14 @@ pub enum LauncherCommand {
 impl LauncherCommand {
     /// Whether the command can take long enough that it must not hold up
     /// the commands queued behind it.
+    ///
+    /// The task runner's check runs programs, and so does storing a key
+    /// shared with specialists, which hands it to Leviath.
     pub fn is_slow(&self) -> bool {
-        *self == Self::CheckTaskRunner
+        matches!(
+            self,
+            Self::CheckTaskRunner | Self::StoreApiKey { share: true, .. }
+        )
     }
 }
 

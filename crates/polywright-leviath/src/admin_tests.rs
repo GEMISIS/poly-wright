@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::*;
 use crate::mock_tests::{
-    DOCTOR_OK, FakeHost, FakeSpawner, Rig, SpawnScript, args_of, data, failed, fast, ok, process,
+    FakeHost, FakeSpawner, Rig, SpawnScript, args_of, data, failed, fast, ok, process,
 };
 
 fn parts(rig: &Rig) -> LeviathParts {
@@ -96,7 +96,6 @@ async fn a_stopped_daemon_is_started_first() {
     spawner
         .on("--version", ok("lev 0.6.4"))
         .on("daemon status", ok("daemon not running"))
-        .on("doctor --offline --json", ok(DOCTOR_OK))
         .on("daemon start", ok("started"));
     let rig = Rig {
         mock: rig.mock,
@@ -106,14 +105,20 @@ async fn a_stopped_daemon_is_started_first() {
     let session = AdminSession::open(lev(), &parts(&rig), "w")
         .await
         .expect("open");
-    assert_eq!(rig.spawner.args()[3], "daemon start");
+    assert_eq!(rig.spawner.args()[2], "daemon start");
+    assert!(
+        !rig.spawner
+            .args()
+            .iter()
+            .any(|args| args.starts_with("doctor")),
+        "a Leviath with no provider still gets a settings server"
+    );
     session.close().await;
     // One that will not start stops the session before any serve.
     let spawner = Arc::new(FakeSpawner::default());
     spawner
         .on("--version", ok("lev 0.6.4"))
         .on("daemon status", ok("daemon not running"))
-        .on("doctor --offline --json", ok(DOCTOR_OK))
         .on("daemon start", failed("", "no"));
     let rig = Rig {
         mock: rig.mock,

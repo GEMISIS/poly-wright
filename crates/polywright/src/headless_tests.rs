@@ -196,8 +196,10 @@ fn a_request_names_its_project() {
         root: std::path::PathBuf::from("/work/todo-web"),
         name: "todo-web".to_string(),
     };
+    let profile = polywright_core::profile::Profile::real(Default::default());
     let request = ServiceRequest {
         project: project.clone(),
+        profile: profile.clone(),
     };
-    assert_eq!(request.clone(), ServiceRequest { project });
+    assert_eq!(request.clone(), ServiceRequest { project, profile });
 }

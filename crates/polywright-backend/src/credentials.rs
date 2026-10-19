@@ -23,9 +23,9 @@ pub trait CredentialProvider: Send + Sync {
     fn status(&self, source: CredentialSource) -> CredentialStatus;
     /// The key for `source`.
     fn key(&self, source: CredentialSource) -> Result<Secret, CredentialError>;
-    /// Store `key` for PolyWright, and where Leviath reads it too when
-    /// `share_with_leviath` is set.
-    fn store(&self, key: &Secret, share_with_leviath: bool) -> Result<(), CredentialError>;
+    /// Store `key` as PolyWright's own. Sharing it with specialists is
+    /// Leviath's to keep: it goes through Leviath's own settings, never here.
+    fn store(&self, key: &Secret) -> Result<(), CredentialError>;
 }
 
 #[cfg(test)]

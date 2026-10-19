@@ -3,11 +3,14 @@
 //!
 //! Only LoadSetup probes the backend, which can mean starting Leviath's
 //! sidecar. Every other refresh reports the status from the last probe, so a
-//! settings change answers with exactly one report and starts nothing.
+//! settings change answers with exactly one report. The one settings change
+//! that reaches Leviath is a key shared with specialists, which goes through
+//! [`Backend::connect`](polywright_backend::Backend::connect).
 
 use std::sync::Arc;
 
 use chrono::Utc;
+use polywright_core::capability::ConnectHow;
 use polywright_core::decision::{
     AutonomyLevel, DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
@@ -18,6 +21,9 @@ use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{DecisionId, MARKER_DIR, Secret};
 
 use crate::service::Service;
+
+/// The Leviath provider PolyWright's own key is for.
+pub(crate) const META_PROVIDER: &str = "meta";
 
 /// How a model id ends when its provider trains on what is sent to it.
 pub(crate) const CONTRIBUTOR_SUFFIX: &str = "-contributor";
@@ -186,19 +192,21 @@ impl Service {
         self.refresh_setup();
     }
 
-    /// StoreApiKey: store it, have the next turn read it instead of a key
-    /// kept from before, then report the setup once.
+    /// StoreApiKey: store it as PolyWright's own, have the next turn read it
+    /// instead of a key kept from before, hand it to Leviath for specialists
+    /// when `share` is set, then report the setup once.
     pub(crate) fn store_key(self: &Arc<Self>, key: Secret, share: bool) {
         self.spawn(Box::new(move |service| {
-            match service.credentials.store(&key, share) {
+            match service.credentials.store(&key) {
                 Err(error) => {
                     let message = format!("Could not store the API key: {error}");
                     service.refuse_with(NoticeLevel::Error, Subject::Settings, message);
                 }
                 Ok(()) => {
                     service.reasoner.forget_credentials();
-                    if !share {
-                        service.use_own_key();
+                    service.use_own_key();
+                    if share {
+                        service.share_key(key);
                     }
                 }
             }
@@ -206,12 +214,29 @@ impl Service {
         }));
     }
 
-    /// A key stored for PolyWright only is never read from Leviath's item, so
-    /// switch to PolyWright's own item, where the key just went.
+    /// Every stored key is PolyWright's own item, so read that item from now
+    /// on.
     fn use_own_key(&self) {
         let mut settings = self.user_settings();
-        if settings.follow_stored_key(false) {
+        if settings.use_own_key() {
             self.save_settings(&settings);
+        }
+    }
+
+    /// Give `key` to Leviath for specialists, through the same passthrough a
+    /// provider connected from a capability request takes (Leviath's own
+    /// settings, whichever store it keeps keys in).
+    fn share_key(&self, key: Secret) {
+        let how = ConnectHow::ApiKey {
+            provider: META_PROVIDER.to_string(),
+            get_key_url: None,
+        };
+        if let Err(error) = self.runtime.block_on(self.backend.connect(how, Some(key))) {
+            let message = format!(
+                "Your key is saved for PolyWright, but Leviath didn't take it, so specialists \
+                 can't use it yet: {error}"
+            );
+            self.refuse_with(NoticeLevel::Warning, Subject::Settings, message);
         }
     }
 

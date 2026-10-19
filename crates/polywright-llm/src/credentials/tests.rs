@@ -194,14 +194,22 @@ fn a_store_that_cannot_open_is_unavailable_in_either_mode() {
         ))
     );
     assert_eq!(
-        creds.store(&Secret::new("k".to_string()), false),
+        creds.store(&Secret::new("k".to_string())),
         Err(CredentialError::StoreUnavailable(
             "could not save the key in the OS credential store (dev.polywright.app, \
              provider/meta): no Secret Service is running"
                 .to_string()
         ))
     );
-    assert_eq!(opens.load(Ordering::SeqCst), 3);
+    assert_eq!(
+        creds.forget(),
+        Err(CredentialError::StoreUnavailable(
+            "could not delete the key in the OS credential store (dev.polywright.app, \
+             provider/meta): no Secret Service is running"
+                .to_string()
+        ))
+    );
+    assert_eq!(opens.load(Ordering::SeqCst), 4);
 }
 
 #[test]
@@ -268,23 +276,21 @@ fn polywright_mode_with_nothing_says_where_to_put_a_key() {
 }
 
 #[test]
-fn storing_writes_polywrights_item_and_shares_only_when_asked() {
+fn storing_writes_only_polywrights_item() {
     let store = store();
     let creds = creds(&store, &[]);
     creds
-        .store(&Secret::new(" first\n".to_string()), false)
+        .store(&Secret::new(" first\n".to_string()))
         .expect("stored");
     assert_eq!(get(&store, POLYWRIGHT_SERVICE).as_deref(), Some("first"));
-    assert_eq!(get(&store, LEVIATH_SERVICE), None, "not shared");
-
+    assert_eq!(get(&store, LEVIATH_SERVICE), None, "never Leviath's item");
     creds
-        .store(&Secret::new("second".to_string()), true)
-        .expect("stored and shared");
+        .store(&Secret::new("second".to_string()))
+        .expect("stored");
     assert_eq!(get(&store, POLYWRIGHT_SERVICE).as_deref(), Some("second"));
-    assert_eq!(get(&store, LEVIATH_SERVICE).as_deref(), Some("second"));
     assert_eq!(
         creds
-            .key(CredentialSource::Leviath)
+            .key(CredentialSource::PolyWright)
             .map(|k| k.expose().to_string()),
         Ok("second".to_string())
     );
@@ -295,7 +301,7 @@ fn an_empty_key_is_refused_before_anything_is_written() {
     let store = store();
     let creds = creds(&store, &[]);
     assert_eq!(
-        creds.store(&Secret::new("  ".to_string()), true),
+        creds.store(&Secret::new("  ".to_string())),
         Err(CredentialError::Missing(
             "the key is empty, so nothing was saved".to_string()
         ))
@@ -309,29 +315,169 @@ fn a_failed_write_names_the_item_it_could_not_save() {
     let creds = creds(&store, &[]);
     lock(&store, POLYWRIGHT_SERVICE);
     assert_eq!(
-        creds.store(&Secret::new("k".to_string()), true),
+        creds.store(&Secret::new("k".to_string())),
         Err(CredentialError::StoreUnavailable(
             "could not save the key in the OS credential store (dev.polywright.app, \
              provider/meta): Couldn't access platform storage: the keychain is locked"
                 .to_string()
         ))
     );
-    assert_eq!(
-        get(&store, LEVIATH_SERVICE),
-        None,
-        "stopped at the first failure"
-    );
+}
 
-    lock(&store, LEVIATH_SERVICE);
+#[test]
+fn forgetting_deletes_only_polywrights_own_item() {
+    let store = store();
+    put(&store, POLYWRIGHT_SERVICE, "pw-key");
+    put(&store, LEVIATH_SERVICE, "lev-key");
+    let creds = creds(&store, &[]);
+    assert_eq!(creds.forget(), Ok(true));
+    assert_eq!(get(&store, POLYWRIGHT_SERVICE), None);
+    assert_eq!(get(&store, LEVIATH_SERVICE).as_deref(), Some("lev-key"));
+    assert_eq!(creds.forget(), Ok(false), "nothing left to delete");
+    put(&store, POLYWRIGHT_SERVICE, "pw-key");
+    lock(&store, POLYWRIGHT_SERVICE);
     assert_eq!(
-        creds.store(&Secret::new("k".to_string()), true),
+        creds.forget(),
         Err(CredentialError::StoreUnavailable(
-            "could not save the key in the OS credential store (dev.leviath.lev, \
+            "could not delete the key in the OS credential store (dev.polywright.app, \
              provider/meta): Couldn't access platform storage: the keychain is locked"
                 .to_string()
         ))
     );
-    assert_eq!(get(&store, POLYWRIGHT_SERVICE).as_deref(), Some("k"));
+}
+
+/// A sandbox profile named `name`, allowing env keys when `env` is set.
+fn sandbox(name: &str, env: bool) -> KeyScope {
+    let dirs = polywright_core::profile::BaseDirs {
+        data: Some(std::path::PathBuf::from("/data")),
+        ..Default::default()
+    };
+    let name = polywright_core::profile::ProfileName::parse(name).unwrap();
+    KeyScope::for_profile(&Profile::sandbox(name, env, dirs).unwrap())
+}
+
+const SANDBOX_SERVICE: &str = "dev.polywright.app.profile.try";
+
+#[test]
+fn the_real_scope_reads_both_items_and_the_environment() {
+    let real = KeyScope::for_profile(&Profile::real(Default::default()));
+    assert_eq!(real, KeyScope::real());
+    assert_eq!(real.own_service(), POLYWRIGHT_SERVICE);
+    assert_eq!(real.services(), vec![POLYWRIGHT_SERVICE, LEVIATH_SERVICE]);
+}
+
+#[test]
+fn a_sandbox_scope_never_names_the_real_items() {
+    for env in [false, true] {
+        let scope = sandbox("try", env);
+        assert_eq!(scope.own_service(), SANDBOX_SERVICE);
+        assert_eq!(scope.services(), vec![SANDBOX_SERVICE]);
+        assert!(!scope.services().contains(&POLYWRIGHT_SERVICE));
+        assert!(!scope.services().contains(&LEVIATH_SERVICE));
+    }
+}
+
+#[test]
+fn a_sandbox_never_reads_or_writes_the_real_items_or_env_keys() {
+    let store = store();
+    put(&store, POLYWRIGHT_SERVICE, "real-pw");
+    put(&store, LEVIATH_SERVICE, "real-lev");
+    let vars = [(SHARED_KEY_ENV, "env-shared"), (OWN_KEY_ENV, "env-own")];
+    let creds = creds(&store, &vars).in_scope(sandbox("try", false));
+
+    let leviath = "No API key found: a sandbox profile doesn't read Leviath's item in the OS \
+         credential store or keys in the environment. Enter a key in Settings.";
+    assert_eq!(
+        creds.key(CredentialSource::Leviath),
+        Err(CredentialError::Missing(leviath.to_string()))
+    );
+    let own = "No API key found: there is no PolyWright item for this sandbox profile in the \
+         OS credential store (dev.polywright.app.profile.try, provider/meta). Enter a key in \
+         Settings.";
+    assert_eq!(creds.status(CredentialSource::PolyWright).detail, own);
+
+    creds
+        .store(&Secret::new("sandbox-key".to_string()))
+        .unwrap();
+    assert_eq!(get(&store, SANDBOX_SERVICE).as_deref(), Some("sandbox-key"));
+    assert_eq!(get(&store, POLYWRIGHT_SERVICE).as_deref(), Some("real-pw"));
+    assert_eq!(get(&store, LEVIATH_SERVICE).as_deref(), Some("real-lev"));
+    let status = creds.status(CredentialSource::PolyWright);
+    assert_eq!(status.found, Some(KeyOrigin::PolyWrightKeychain));
+    assert_eq!(
+        status.detail,
+        "Using PolyWright's own key from the OS credential store \
+         (dev.polywright.app.profile.try, provider/meta)."
+    );
+    assert_eq!(creds.forget(), Ok(true));
+    assert_eq!(get(&store, SANDBOX_SERVICE), None);
+    assert_eq!(get(&store, POLYWRIGHT_SERVICE).as_deref(), Some("real-pw"));
+    assert_eq!(get(&store, LEVIATH_SERVICE).as_deref(), Some("real-lev"));
+}
+
+#[test]
+fn a_sandbox_with_env_keys_reads_them_but_never_leviaths_item() {
+    let store = store();
+    put(&store, LEVIATH_SERVICE, "real-lev");
+    let creds = creds(&store, &[(SHARED_KEY_ENV, "env-shared")]).in_scope(sandbox("try", true));
+    assert_eq!(
+        creds
+            .key(CredentialSource::Leviath)
+            .map(|k| k.expose().to_string()),
+        Ok("env-shared".to_string())
+    );
+    let bare = creds_in(&store, &[], sandbox("try", true));
+    assert_eq!(
+        bare.status(CredentialSource::Leviath).detail,
+        "No API key found: a sandbox profile doesn't read Leviath's item in the OS credential \
+         store, and META_AI_API_KEY is not set. Enter a key in Settings."
+    );
+    assert_eq!(
+        bare.status(CredentialSource::PolyWright).detail,
+        "No API key found: POLYWRIGHT_META_AI_API_KEY is not set and there is no PolyWright \
+         item in the OS credential store (dev.polywright.app.profile.try, provider/meta). \
+         Enter a key in Settings, or set POLYWRIGHT_META_AI_API_KEY."
+    );
+}
+
+#[test]
+fn a_sandbox_says_when_its_store_is_locked() {
+    let opens = Arc::new(AtomicUsize::new(0));
+    let without_env = unopenable(&opens, &[]).in_scope(sandbox("try", false));
+    assert_eq!(
+        without_env.key(CredentialSource::PolyWright),
+        Err(CredentialError::StoreUnavailable(
+            "The OS credential store could not be read (no Secret Service is running). Unlock \
+             the credential store."
+                .to_string()
+        ))
+    );
+    let with_env = unopenable(&opens, &[]).in_scope(sandbox("try", true));
+    assert_eq!(
+        with_env.key(CredentialSource::PolyWright),
+        Err(CredentialError::StoreUnavailable(
+            "POLYWRIGHT_META_AI_API_KEY is not set, and the OS credential store could not be \
+             read (no Secret Service is running). Unlock the credential store, or set \
+             POLYWRIGHT_META_AI_API_KEY."
+                .to_string()
+        ))
+    );
+    assert_eq!(
+        without_env.key(CredentialSource::Leviath),
+        Err(CredentialError::Missing(
+            "No API key found: a sandbox profile doesn't read Leviath's item in the OS \
+             credential store or keys in the environment. Enter a key in Settings."
+                .to_string()
+        ))
+    );
+}
+
+fn creds_in(
+    store: &Arc<CredentialStore>,
+    vars: &[(&str, &str)],
+    scope: KeyScope,
+) -> KeyringCredentials {
+    creds(store, vars).in_scope(scope)
 }
 
 #[test]
@@ -369,6 +515,7 @@ fn the_platform_store_opens_without_reading_anything() {
     // Leave nothing that could reach the OS installed as the default.
     keyring_core::set_default_store(store());
     let _system = KeyringCredentials::system();
+    let _sandbox = KeyringCredentials::system_in(sandbox("try", false));
 }
 
 #[test]

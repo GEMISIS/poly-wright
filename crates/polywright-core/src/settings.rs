@@ -83,17 +83,22 @@ impl UserSettings {
     /// The folder new projects are created in: the one the user chose, else
     /// [`default_projects_folder`].
     pub fn effective_projects_folder(&self) -> PathBuf {
-        self.projects_folder
-            .clone()
-            .unwrap_or_else(default_projects_folder)
+        self.projects_folder_or(default_projects_folder())
     }
 
-    /// Look for the key where it was just stored. A key stored for
-    /// PolyWright only is never read from Leviath's item, so the source
-    /// switches to PolyWright's own item; a shared key is found from either.
+    /// The folder new projects are created in: the one the user chose, else
+    /// `default` (a sandbox profile's own `Projects` folder, say).
+    pub fn projects_folder_or(&self, default: PathBuf) -> PathBuf {
+        self.projects_folder.clone().unwrap_or(default)
+    }
+
+    /// Look for the key where it was just stored: PolyWright's own item,
+    /// where every stored key goes. A key shared with specialists also goes
+    /// to Leviath, through Leviath's own settings, where PolyWright does not
+    /// read it, so the source switches to PolyWright's item either way.
     /// Returns whether the settings changed and need saving.
-    pub fn follow_stored_key(&mut self, shared: bool) -> bool {
-        let switch = !shared && self.credentials == CredentialSource::Leviath;
+    pub fn use_own_key(&mut self) -> bool {
+        let switch = self.credentials == CredentialSource::Leviath;
         if switch {
             self.credentials = CredentialSource::PolyWright;
         }
@@ -116,7 +121,7 @@ pub fn default_projects_folder() -> PathBuf {
 
 /// `Projects` inside `home`, or a bare `Projects` (relative to wherever
 /// PolyWright is run) when the OS reports no home directory.
-fn projects_folder_in(home: Option<PathBuf>) -> PathBuf {
+pub(crate) fn projects_folder_in(home: Option<PathBuf>) -> PathBuf {
     home.map_or_else(
         || PathBuf::from(PROJECTS_DIR_NAME),
         |home| home.join(PROJECTS_DIR_NAME),

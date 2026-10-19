@@ -4,10 +4,12 @@ use std::ffi::OsString;
 use std::fmt;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 use anyhow::Context;
 use clap::error::ErrorKind;
+use polywright_core::profile::{BaseDirs, Profile};
 use polywright_core::recents::{self, RecentsStore};
 use polywright_core::{Project, Repaint, WorkerLink};
 use polywright_ui::LaunchConfig;
@@ -18,7 +20,8 @@ use crate::cli::{
 };
 use crate::headless::ServiceRequest;
 use crate::logging::{self, LogSpec, LogTarget};
-use crate::{Env, detach, headless, info, key, setup};
+use crate::profile::SandboxTools;
+use crate::{Env, detach, headless, info, key, profile, setup};
 
 /// The exit code for success.
 pub const EXIT_OK: u8 = 0;
@@ -67,12 +70,18 @@ pub struct Host<'a> {
     pub stdin_is_terminal: bool,
     /// The working directory and environment variables.
     pub env: &'a dyn Env,
+    /// The user's own folders, which every location is decided from
+    /// ([`Profile`]). The binary passes [`BaseDirs::system`].
+    pub dirs: BaseDirs,
+    /// The operating system, as [`std::env::consts::OS`] names it.
+    pub os: &'static str,
     /// Installs the process-wide log subscriber, writing where the target
     /// says. Called once, before any command runs.
     pub install_logging: &'a dyn Fn(&LogSpec, &LogTarget) -> anyhow::Result<()>,
-    /// Where the window's own process logs: [`logging::default_log_file`].
-    /// `None` keeps its log on stderr, which goes nowhere.
-    pub log_file: Option<PathBuf>,
+    /// Where the window's own process logs in a profile:
+    /// [`logging::profile_log_file`]. `None` keeps its log on stderr, which
+    /// goes nowhere.
+    pub log_file: &'a dyn Fn(&Profile) -> Option<PathBuf>,
     /// Opens the window and returns when it closes.
     pub launch_gui: &'a dyn Fn(LaunchConfig) -> anyhow::Result<()>,
     /// Starts this program again with these arguments as a process of its
@@ -81,9 +90,13 @@ pub struct Host<'a> {
     /// Whether this is a development build, which offers `--debug-ui` and
     /// the debug window. The binary passes `cfg!(debug_assertions)`.
     pub dev_build: bool,
-    /// The recent projects: every project `open` and `new` open is recorded
-    /// here, as it is when a window opens one from the start page.
-    pub recents: &'a dyn RecentsStore,
+    /// The recent projects in a profile: every project `open` and `new`
+    /// open is recorded there, as it is when a window opens one from the
+    /// start page.
+    pub recents: &'a dyn Fn(&Profile) -> Arc<dyn RecentsStore>,
+    /// Stops a sandbox's Leviath daemon and deletes its keychain item, for
+    /// `profile --reset`.
+    pub sandbox_tools: &'a dyn SandboxTools,
     /// Starts the service for a headless command and returns its link.
     pub run_service: &'a dyn Fn(ServiceRequest) -> WorkerLink,
     /// Waits a little for the service to have news; see
@@ -98,6 +111,8 @@ pub struct Host<'a> {
 struct Services<'a> {
     run: &'a dyn Fn(ServiceRequest) -> WorkerLink,
     wait: &'a dyn Fn(),
+    /// The profile the service runs in.
+    profile: Profile,
 }
 
 impl Services<'_> {
@@ -109,6 +124,7 @@ impl Services<'_> {
         tracing::debug!(%name, "starting the service");
         let link = (self.run)(ServiceRequest {
             project: project.clone(),
+            profile: self.profile.clone(),
         });
         Ok((project, link))
     }
@@ -129,37 +145,46 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
         stdin,
         stdin_is_terminal,
         env,
+        dirs,
+        os,
         install_logging,
         log_file,
         launch_gui,
         detach: spawn_detached,
         dev_build,
         recents,
+        sandbox_tools,
         run_service,
         wait,
         wake,
     } = host;
-    let services = Services {
-        run: run_service,
-        wait,
-    };
     let child_args = detach::child_args(&args);
 
     let cli = match parse(args, dev_build) {
         Ok(cli) => cli,
         Err(e) => return report_clap(&e, out, err),
     };
+    let profile = match profile::resolve(cli.profile.clone(), cli.profile_env, env, dirs) {
+        Ok(profile) => profile,
+        Err(e) => return report(&e, err),
+    };
+    let services = Services {
+        run: run_service,
+        wait,
+        profile: profile.clone(),
+    };
     let gui = Gui {
         launched_at,
         launch: launch_gui,
-        recents,
+        recents: recents(&profile),
         detach: spawn_detached,
         child_args,
         foreground: cli.foreground,
         detached: cli.detached,
         dev_build,
+        profile: profile.clone(),
     };
-    let target = match (cli.detached, log_file) {
+    let target = match (cli.detached, log_file(&profile)) {
         (true, Some(path)) => LogTarget::File(path),
         _ => LogTarget::Stderr,
     };
@@ -177,6 +202,15 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
     let source = spec.source.label();
     let filter = &spec.filter;
     tracing::debug!(%filter, source, "logging configured");
+    if let Some(sandbox) = profile.as_sandbox() {
+        let name = sandbox.name().as_str();
+        let root = sandbox.root().display();
+        tracing::info!(profile = name, %root, "running in a sandbox profile");
+    }
+    let is_profile_command = matches!(cli.command, Some(CliCommand::Profile(_)));
+    if !is_profile_command && let Err(e) = prepare(&profile, os) {
+        return report(&e, err);
+    }
 
     let result = match cli.command {
         Some(CliCommand::Info(args)) => run_info(args, env, out),
@@ -194,18 +228,39 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
         Some(CliCommand::Key(args)) => {
             run_key(args, env, &services, stdin, stdin_is_terminal, out, err)
         }
+        Some(CliCommand::Profile(args)) => {
+            profile::run(&profile, args.reset, os, sandbox_tools, out)
+        }
         None => run_start(cli.window, cli.new_project, &gui),
     };
     match result {
         Ok(()) => EXIT_OK,
-        Err(e) => {
-            let _ = writeln!(err, "error: {e:#}");
-            if e.is::<UsageError>() {
-                EXIT_USAGE
-            } else {
-                EXIT_FAILURE
-            }
-        }
+        Err(e) => report(&e, err),
+    }
+}
+
+/// Print `e` as one `error:` line and return its exit code: [`EXIT_USAGE`]
+/// for a [`UsageError`], otherwise [`EXIT_FAILURE`].
+fn report(e: &anyhow::Error, err: &mut dyn Write) -> u8 {
+    let _ = writeln!(err, "error: {e:#}");
+    if e.is::<UsageError>() {
+        EXIT_USAGE
+    } else {
+        EXIT_FAILURE
+    }
+}
+
+/// Make a sandbox profile's folders before anything is saved in them; the
+/// real installation needs nothing.
+fn prepare(profile: &Profile, os: &str) -> anyhow::Result<()> {
+    match profile.as_sandbox() {
+        Some(sandbox) => sandbox.prepare(os).with_context(|| {
+            format!(
+                "could not make the sandbox profile's folders in {}",
+                sandbox.root().display()
+            )
+        }),
+        None => Ok(()),
     }
 }
 
@@ -323,7 +378,7 @@ fn run_key(
 struct Gui<'a> {
     launched_at: Instant,
     launch: &'a dyn Fn(LaunchConfig) -> anyhow::Result<()>,
-    recents: &'a dyn RecentsStore,
+    recents: Arc<dyn RecentsStore>,
     /// Starts the window's own process.
     detach: &'a dyn Fn(&[OsString]) -> anyhow::Result<()>,
     /// The arguments for the window's own process.
@@ -334,6 +389,8 @@ struct Gui<'a> {
     detached: bool,
     /// Whether this is a development build.
     dev_build: bool,
+    /// Where everything is kept.
+    profile: Profile,
 }
 
 impl Gui<'_> {
@@ -351,6 +408,7 @@ impl Gui<'_> {
             launched_at: self.launched_at,
             creator,
             dev_build: self.dev_build,
+            profile: self.profile.clone(),
         }
     }
 
@@ -397,7 +455,7 @@ fn run_open(
         let root = project.root.display();
         let name = &project.name;
         tracing::info!(project = %name, %root, "opening the window");
-        if let Err(error) = recents::touch(gui.recents, &project, SystemTime::now()) {
+        if let Err(error) = recents::touch(&*gui.recents, &project, SystemTime::now()) {
             tracing::warn!(%error, "the project could not be added to the recent projects");
         }
     }

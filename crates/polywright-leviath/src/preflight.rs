@@ -44,9 +44,23 @@ pub async fn run(
     spawner: &dyn Spawner,
     timeout: Duration,
 ) -> Result<Preflight, BackendStatus> {
+    let found = serve_checks(lev, host, spawner, timeout).await?;
+    doctor(lev, host, spawner, timeout).await?;
+    Ok(found)
+}
+
+/// The checks a settings server needs: `lev --version` and `lev daemon
+/// status`, without the doctor. A settings server is how a provider gets set
+/// up in the first place, so a Leviath with none must still be able to
+/// start one.
+pub async fn serve_checks(
+    lev: &Path,
+    host: &dyn Host,
+    spawner: &dyn Spawner,
+    timeout: Duration,
+) -> Result<Preflight, BackendStatus> {
     let version = version(lev, host, spawner, timeout).await?;
     let daemon_running = daemon_status(lev, host, spawner, timeout).await?;
-    doctor(lev, host, spawner, timeout).await?;
     Ok(Preflight {
         version,
         daemon_running,

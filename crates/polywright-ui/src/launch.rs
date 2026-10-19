@@ -4,8 +4,9 @@ use std::time::Instant;
 
 use eframe::egui;
 use polywright_core::Project;
+use polywright_core::profile::Profile;
 
-use crate::theme::shell;
+use crate::theme::{Tone, shell};
 
 /// The application name: the name the binary passes to `eframe::run_native`,
 /// and the start of the window title.
@@ -22,7 +23,8 @@ pub const APP_NAME: &str = "PolyWright";
 /// app id. On macOS that is
 /// `~/Library/Application Support/dev.polywright.app/app.ron`; on Linux,
 /// `~/.local/share/dev.polywright.app/`; on Windows,
-/// `%APPDATA%\dev.polywright.app\data\`.
+/// `%APPDATA%\dev.polywright.app\data\`. A sandbox profile stores them in
+/// its own `storage/` folder instead ([`Profile::storage_file`]).
 ///
 /// Changing it orphans every saved setting: the next launch looks in a new,
 /// empty directory and starts from the defaults.
@@ -55,14 +57,49 @@ pub struct LaunchConfig {
     /// debugging rows of Settings > Advanced. The binary sets it from
     /// `cfg!(debug_assertions)`.
     pub dev_build: bool,
+    /// Where everything is kept: the real installation, or a sandbox
+    /// profile, which the window marks as one.
+    pub profile: Profile,
 }
 
 /// The window title for `project`, such as `todo-web — PolyWright`, or
-/// `PolyWright` on the start page.
-pub fn window_title(project: Option<&Project>) -> String {
-    match project {
+/// `PolyWright` on the start page, marked in a sandbox profile:
+/// `todo-web — PolyWright — Sandbox · try`.
+pub fn window_title(project: Option<&Project>, profile: &Profile) -> String {
+    let title = match project {
         Some(project) => format!("{} — {APP_NAME}", project.name),
         None => APP_NAME.to_string(),
+    };
+    sandboxed(title, profile.label().as_deref())
+}
+
+/// `title`, followed by the sandbox's `label` when there is one.
+pub(crate) fn sandboxed(title: String, label: Option<&str>) -> String {
+    match label {
+        Some(label) => format!("{title} — {label}"),
+        None => title,
+    }
+}
+
+/// Where the sandbox's label is kept in the context's memory.
+fn sandbox_id() -> egui::Id {
+    egui::Id::unique("polywright-sandbox-label")
+}
+
+/// Remember the sandbox's `label` for every view to show, or nothing for the
+/// real installation.
+pub(crate) fn remember_sandbox(ctx: &egui::Context, label: Option<&str>) {
+    if let Some(label) = label {
+        ctx.data_mut(|data| data.insert_temp(sandbox_id(), label.to_string()));
+    }
+}
+
+/// The small mono tag that marks a sandbox profile, such as
+/// `Sandbox · try`; nothing for the real installation.
+pub(crate) fn sandbox_tag(ui: &mut egui::Ui) {
+    let label = ui.ctx().data(|data| data.get_temp::<String>(sandbox_id()));
+    if let Some(label) = label {
+        crate::widgets::indicator::tag(ui, &label, Tone::Warning);
     }
 }
 
@@ -70,13 +107,14 @@ pub fn window_title(project: Option<&Project>) -> String {
 pub fn native_options(config: &LaunchConfig) -> eframe::NativeOptions {
     eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title(window_title(config.project.as_ref()))
+            .with_title(window_title(config.project.as_ref(), &config.profile))
             .with_app_id(APP_ID)
             .with_inner_size(INNER_SIZE)
             .with_min_inner_size(MIN_INNER_SIZE),
         renderer: eframe::Renderer::Wgpu,
         centered: true,
         persist_window: true,
+        persistence_path: config.profile.storage_file(),
         ..Default::default()
     }
 }

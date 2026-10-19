@@ -82,6 +82,9 @@ impl Stage {
             launched_at: Instant::now(),
             creator: launch == Launch::Creator,
             dev_build: true,
+            profile: polywright_core::profile::Profile::real(
+                polywright_core::profile::BaseDirs::system(),
+            ),
         };
         let (launcher, launcher_endpoint) = launcher_channel(Arc::new(|| {}));
         // What the launcher says the user has set up, before the first frame.

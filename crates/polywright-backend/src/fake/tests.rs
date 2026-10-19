@@ -569,12 +569,9 @@ fn a_stored_key_is_recorded_and_found_afterwards() {
     let credentials = FakeCredentials::new(None);
     let first = Secret::new("sk-1".to_string());
     let second = Secret::new("sk-2".to_string());
-    credentials.store(&first, true).unwrap();
-    credentials.store(&second, false).unwrap();
-    assert_eq!(
-        credentials.stored(),
-        vec![(first, true), (second.clone(), false)]
-    );
+    credentials.store(&first).unwrap();
+    credentials.store(&second).unwrap();
+    assert_eq!(credentials.stored(), vec![first, second.clone()]);
     assert_eq!(credentials.key(CredentialSource::PolyWright), Ok(second));
     assert_eq!(
         credentials.status(CredentialSource::PolyWright).found,
@@ -588,16 +585,16 @@ fn the_fake_credentials_survive_poisoned_locks() {
     poison(&credentials.key);
     poison(&credentials.stored);
     let key = Secret::new("sk-1".to_string());
-    credentials.store(&key, true).unwrap();
+    credentials.store(&key).unwrap();
     assert_eq!(credentials.key(CredentialSource::Leviath), Ok(key.clone()));
-    assert_eq!(credentials.stored(), vec![(key, true)]);
+    assert_eq!(credentials.stored(), vec![key]);
 }
 
 #[test]
 fn recorded_calls_never_show_a_key() {
     let credentials = FakeCredentials::new(None);
     credentials
-        .store(&Secret::new("sk-secret".to_string()), false)
+        .store(&Secret::new("sk-secret".to_string()))
         .unwrap();
     let shown = format!("{:?}", credentials.stored());
     assert!(!shown.contains("sk-secret"), "{shown}");

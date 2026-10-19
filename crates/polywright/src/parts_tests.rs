@@ -25,6 +25,10 @@ impl Env for Vars {
     fn var(&self, key: &str) -> Option<String> {
         self.0.get(key).map(|value| (*value).to_string())
     }
+
+    fn names(&self) -> Vec<String> {
+        self.0.keys().map(|key| (*key).to_string()).collect()
+    }
 }
 
 /// Version control that is never asked anything here.
