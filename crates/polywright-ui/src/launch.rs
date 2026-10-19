@@ -24,7 +24,7 @@ pub const APP_NAME: &str = "PolyWright";
 /// app id. On macOS that is
 /// `~/Library/Application Support/dev.polywright.app/app.ron`; on Linux,
 /// `~/.local/share/dev.polywright.app/`; on Windows,
-/// `%APPDATA%\dev.polywright.app\data\`. A sandbox profile stores them in
+/// `%APPDATA%\dev.polywright.app\data\`. The sandbox stores them in
 /// its own `storage/` folder instead ([`Profile::storage_file`]).
 ///
 /// Changing it orphans every saved setting: the next launch looks in a new,
@@ -79,20 +79,20 @@ pub struct LaunchConfig {
     /// debugging rows of Settings > Advanced. The binary sets it from
     /// `cfg!(debug_assertions)`.
     pub dev_build: bool,
-    /// Where everything is kept: the real installation, or a sandbox
-    /// profile, which the window marks as one.
+    /// Where everything is kept: the real installation, or the sandbox,
+    /// which the window marks as one.
     pub profile: Profile,
 }
 
 /// The window title for `project`, such as `todo-web — PolyWright`, or
-/// `PolyWright` on the start page, marked in a sandbox profile:
-/// `todo-web — PolyWright — Sandbox · try`.
+/// `PolyWright` on the start page, marked in the sandbox:
+/// `todo-web — PolyWright — Sandbox`.
 pub fn window_title(project: Option<&Project>, profile: &Profile) -> String {
     let title = match project {
         Some(project) => format!("{} — {APP_NAME}", project.name),
         None => APP_NAME.to_string(),
     };
-    sandboxed(title, profile.label().as_deref())
+    sandboxed(title, profile.label())
 }
 
 /// `title`, followed by the sandbox's `label` when there is one.
@@ -116,8 +116,8 @@ pub(crate) fn remember_sandbox(ctx: &egui::Context, label: Option<&str>) {
     }
 }
 
-/// The small mono tag that marks a sandbox profile, such as
-/// `Sandbox · try`; nothing for the real installation.
+/// The small mono tag that marks the sandbox,
+/// `Sandbox`; nothing for the real installation.
 pub(crate) fn sandbox_tag(ui: &mut egui::Ui) {
     let label = ui.ctx().data(|data| data.get_temp::<String>(sandbox_id()));
     if let Some(label) = label {

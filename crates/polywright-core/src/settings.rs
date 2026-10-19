@@ -87,7 +87,7 @@ impl UserSettings {
     }
 
     /// The folder new projects are created in: the one the user chose, else
-    /// `default` (a sandbox profile's own `Projects` folder, say).
+    /// `default` (the sandbox's own `Projects` folder, say).
     pub fn projects_folder_or(&self, default: PathBuf) -> PathBuf {
         self.projects_folder.clone().unwrap_or(default)
     }

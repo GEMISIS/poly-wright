@@ -346,17 +346,16 @@ fn forgetting_deletes_only_polywrights_own_item() {
     );
 }
 
-/// A sandbox profile named `name`, allowing env keys when `env` is set.
-fn sandbox(name: &str, env: bool) -> KeyScope {
+/// The sandbox's scope.
+fn sandbox() -> KeyScope {
     let dirs = polywright_core::profile::BaseDirs {
         data: Some(std::path::PathBuf::from("/data")),
         ..Default::default()
     };
-    let name = polywright_core::profile::ProfileName::parse(name).unwrap();
-    KeyScope::for_profile(&Profile::sandbox(name, env, dirs).unwrap())
+    KeyScope::for_profile(&Profile::sandbox(dirs).unwrap())
 }
 
-const SANDBOX_SERVICE: &str = "dev.polywright.app.profile.try";
+const SANDBOX_SERVICE: &str = "dev.polywright.app.profile.sandbox";
 
 #[test]
 fn the_real_scope_reads_both_items_and_the_environment() {
@@ -368,13 +367,11 @@ fn the_real_scope_reads_both_items_and_the_environment() {
 
 #[test]
 fn a_sandbox_scope_never_names_the_real_items() {
-    for env in [false, true] {
-        let scope = sandbox("try", env);
-        assert_eq!(scope.own_service(), SANDBOX_SERVICE);
-        assert_eq!(scope.services(), vec![SANDBOX_SERVICE]);
-        assert!(!scope.services().contains(&POLYWRIGHT_SERVICE));
-        assert!(!scope.services().contains(&LEVIATH_SERVICE));
-    }
+    let scope = sandbox();
+    assert_eq!(scope.own_service(), SANDBOX_SERVICE);
+    assert_eq!(scope.services(), vec![SANDBOX_SERVICE]);
+    assert!(!scope.services().contains(&POLYWRIGHT_SERVICE));
+    assert!(!scope.services().contains(&LEVIATH_SERVICE));
 }
 
 #[test]
@@ -383,16 +380,16 @@ fn a_sandbox_never_reads_or_writes_the_real_items_or_env_keys() {
     put(&store, POLYWRIGHT_SERVICE, "real-pw");
     put(&store, LEVIATH_SERVICE, "real-lev");
     let vars = [(SHARED_KEY_ENV, "env-shared"), (OWN_KEY_ENV, "env-own")];
-    let creds = creds(&store, &vars).in_scope(sandbox("try", false));
+    let creds = creds(&store, &vars).in_scope(sandbox());
 
-    let leviath = "No API key found: a sandbox profile doesn't read Leviath's item in the OS \
+    let leviath = "No API key found: the sandbox doesn't read Leviath's item in the OS \
          credential store or keys in the environment. Enter a key in Settings.";
     assert_eq!(
         creds.key(CredentialSource::Leviath),
         Err(CredentialError::Missing(leviath.to_string()))
     );
-    let own = "No API key found: there is no PolyWright item for this sandbox profile in the \
-         OS credential store (dev.polywright.app.profile.try, provider/meta). Enter a key in \
+    let own = "No API key found: there is no PolyWright item for the sandbox in the OS \
+         credential store (dev.polywright.app.profile.sandbox, provider/meta). Enter a key in \
          Settings.";
     assert_eq!(creds.status(CredentialSource::PolyWright).detail, own);
 
@@ -407,7 +404,7 @@ fn a_sandbox_never_reads_or_writes_the_real_items_or_env_keys() {
     assert_eq!(
         status.detail,
         "Using PolyWright's own key from the OS credential store \
-         (dev.polywright.app.profile.try, provider/meta)."
+         (dev.polywright.app.profile.sandbox, provider/meta)."
     );
     assert_eq!(creds.forget(), Ok(true));
     assert_eq!(get(&store, SANDBOX_SERVICE), None);
@@ -416,68 +413,25 @@ fn a_sandbox_never_reads_or_writes_the_real_items_or_env_keys() {
 }
 
 #[test]
-fn a_sandbox_with_env_keys_reads_them_but_never_leviaths_item() {
-    let store = store();
-    put(&store, LEVIATH_SERVICE, "real-lev");
-    let creds = creds(&store, &[(SHARED_KEY_ENV, "env-shared")]).in_scope(sandbox("try", true));
-    assert_eq!(
-        creds
-            .key(CredentialSource::Leviath)
-            .map(|k| k.expose().to_string()),
-        Ok("env-shared".to_string())
-    );
-    let bare = creds_in(&store, &[], sandbox("try", true));
-    assert_eq!(
-        bare.status(CredentialSource::Leviath).detail,
-        "No API key found: a sandbox profile doesn't read Leviath's item in the OS credential \
-         store, and META_AI_API_KEY is not set. Enter a key in Settings."
-    );
-    assert_eq!(
-        bare.status(CredentialSource::PolyWright).detail,
-        "No API key found: POLYWRIGHT_META_AI_API_KEY is not set and there is no PolyWright \
-         item in the OS credential store (dev.polywright.app.profile.try, provider/meta). \
-         Enter a key in Settings, or set POLYWRIGHT_META_AI_API_KEY."
-    );
-}
-
-#[test]
 fn a_sandbox_says_when_its_store_is_locked() {
     let opens = Arc::new(AtomicUsize::new(0));
-    let without_env = unopenable(&opens, &[]).in_scope(sandbox("try", false));
+    let locked = unopenable(&opens, &[]).in_scope(sandbox());
     assert_eq!(
-        without_env.key(CredentialSource::PolyWright),
+        locked.key(CredentialSource::PolyWright),
         Err(CredentialError::StoreUnavailable(
             "The OS credential store could not be read (no Secret Service is running). Unlock \
              the credential store."
                 .to_string()
         ))
     );
-    let with_env = unopenable(&opens, &[]).in_scope(sandbox("try", true));
     assert_eq!(
-        with_env.key(CredentialSource::PolyWright),
-        Err(CredentialError::StoreUnavailable(
-            "POLYWRIGHT_META_AI_API_KEY is not set, and the OS credential store could not be \
-             read (no Secret Service is running). Unlock the credential store, or set \
-             POLYWRIGHT_META_AI_API_KEY."
-                .to_string()
-        ))
-    );
-    assert_eq!(
-        without_env.key(CredentialSource::Leviath),
+        locked.key(CredentialSource::Leviath),
         Err(CredentialError::Missing(
-            "No API key found: a sandbox profile doesn't read Leviath's item in the OS \
+            "No API key found: the sandbox doesn't read Leviath's item in the OS \
              credential store or keys in the environment. Enter a key in Settings."
                 .to_string()
         ))
     );
-}
-
-fn creds_in(
-    store: &Arc<CredentialStore>,
-    vars: &[(&str, &str)],
-    scope: KeyScope,
-) -> KeyringCredentials {
-    creds(store, vars).in_scope(scope)
 }
 
 #[test]
@@ -515,7 +469,7 @@ fn the_platform_store_opens_without_reading_anything() {
     // Leave nothing that could reach the OS installed as the default.
     keyring_core::set_default_store(store());
     let _system = KeyringCredentials::system();
-    let _sandbox = KeyringCredentials::system_in(sandbox("try", false));
+    let _sandbox = KeyringCredentials::system_in(sandbox());
 }
 
 #[test]

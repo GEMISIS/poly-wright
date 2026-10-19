@@ -1,10 +1,10 @@
 //! Where PolyWright keeps what it saves: the real installation's places, or
-//! a sandbox profile's, for trying a clean install beside the real one.
+//! the dev sandbox's, for trying a clean install beside the real one.
 //!
-//! One [`Profile`] decides every location. Without a sandbox
+//! One [`Profile`] decides every location. Without the sandbox
 //! ([`Profile::real`]) each path is exactly the one PolyWright has always
-//! used. A sandbox (`polywright --profile <name>`) keeps everything under one
-//! root, `<data dir>/dev.polywright.app/profiles/<name>/`:
+//! used. The sandbox (`polywright --sandbox`) keeps everything under one
+//! root, `<data dir>/dev.polywright.app/profiles/sandbox/`:
 //!
 //! | Folder | What it holds |
 //! |---|---|
@@ -24,20 +24,22 @@
 //! The OS folders come in through [`BaseDirs`], so tests work out every path
 //! in both modes without the real ones.
 
-use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 
 use crate::recents::RECENTS_FILE_NAME;
 use crate::settings::{CONFIG_DIR_NAME, SETTINGS_FILE_NAME, projects_folder_in};
 
-/// The environment variable that names a sandbox profile, like `--profile`.
-pub const PROFILE_ENV: &str = "POLYWRIGHT_PROFILE";
+/// The environment variable that asks for the sandbox, like `--sandbox`.
+pub const SANDBOX_ENV: &str = "POLYWRIGHT_SANDBOX";
 
-/// The most characters a profile name may have.
-pub const MAX_NAME_CHARS: usize = 32;
+/// The sandbox's name: its folder under [`PROFILES_DIR_NAME`], the end of its
+/// keychain service, and what its short Leviath link is named after.
+pub const SANDBOX_NAME: &str = "sandbox";
+
+/// How the sandbox is marked wherever it shows.
+pub const SANDBOX_LABEL: &str = "Sandbox";
 
 /// The folder under PolyWright's data folder that holds the sandboxes.
 pub const PROFILES_DIR_NAME: &str = "profiles";
@@ -61,72 +63,11 @@ pub const STORAGE_FILE_NAME: &str = "app.ron";
 /// Leviath's control socket, relative to `LEVIATH_HOME`.
 pub const LEVIATH_SOCKET: &str = ".leviath/control.sock";
 
-/// A valid profile name: lowercase letters, digits and dashes, at most
-/// [`MAX_NAME_CHARS`] of them.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ProfileName(String);
-
-impl ProfileName {
-    /// `text` as a profile name, or what is wrong with it.
-    pub fn parse(text: &str) -> Result<Self, NameError> {
-        if text.is_empty() {
-            return Err(NameError::Empty);
-        }
-        if let Some(bad) = text
-            .chars()
-            .find(|c| !(c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-'))
-        {
-            return Err(NameError::Invalid(bad));
-        }
-        let chars = text.chars().count();
-        if chars > MAX_NAME_CHARS {
-            return Err(NameError::TooLong(chars));
-        }
-        Ok(Self(text.to_string()))
-    }
-
-    /// The name.
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl FromStr for ProfileName {
-    type Err = NameError;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        Self::parse(text)
-    }
-}
-
-impl fmt::Display for ProfileName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-/// What is wrong with a profile name.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum NameError {
-    /// It is empty.
-    #[error("a profile name can't be empty")]
-    Empty,
-    /// It has a character other than a lowercase letter, a digit or a dash.
-    #[error("a profile name has only lowercase letters, digits and dashes, not {0:?}")]
-    Invalid(char),
-    /// It has more than [`MAX_NAME_CHARS`] characters.
-    #[error("a profile name has at most {MAX_NAME_CHARS} characters; this one has {0}")]
-    TooLong(usize),
-}
-
-/// Why a sandbox profile cannot be used.
+/// Why the sandbox cannot be used.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProfileError {
-    /// The name is not valid.
-    #[error("{0}")]
-    Name(#[from] NameError),
     /// The OS reports no per-user data folder to keep it in.
-    #[error("this system has no data folder to keep the sandbox profile in")]
+    #[error("this system has no data folder to keep the sandbox in")]
     NoDataDir,
 }
 
@@ -158,7 +99,7 @@ impl BaseDirs {
     }
 }
 
-/// Where PolyWright keeps everything: the real installation, or a sandbox.
+/// Where PolyWright keeps everything: the real installation, or the sandbox.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Profile {
     dirs: BaseDirs,
@@ -174,26 +115,16 @@ impl Profile {
         }
     }
 
-    /// The sandbox `name`, under `dirs`' data folder. With `allow_env`,
-    /// API keys in the environment are used as the real installation uses
-    /// them; without it they are ignored.
-    pub fn sandbox(
-        name: ProfileName,
-        allow_env: bool,
-        dirs: BaseDirs,
-    ) -> Result<Self, ProfileError> {
+    /// The sandbox, under `dirs`' data folder. API keys in the environment
+    /// are ignored in it.
+    pub fn sandbox(dirs: BaseDirs) -> Result<Self, ProfileError> {
         let data = dirs.data.as_ref().ok_or(ProfileError::NoDataDir)?;
         let root = data
             .join(CONFIG_DIR_NAME)
             .join(PROFILES_DIR_NAME)
-            .join(name.as_str());
+            .join(SANDBOX_NAME);
         let links = dirs.cache.as_ref().map(|cache| cache.join(CONFIG_DIR_NAME));
-        let sandbox = Sandbox {
-            name,
-            root,
-            links,
-            allow_env,
-        };
+        let sandbox = Sandbox { root, links };
         Ok(Self {
             dirs,
             sandbox: Some(sandbox),
@@ -210,23 +141,16 @@ impl Profile {
         self.sandbox.as_ref()
     }
 
-    /// The sandbox's name, or `None` for the real installation.
-    pub fn name(&self) -> Option<&str> {
-        self.sandbox.as_ref().map(|sandbox| sandbox.name.as_str())
+    /// How the sandbox is marked wherever it shows ([`SANDBOX_LABEL`]), or
+    /// `None` for the real installation.
+    pub fn label(&self) -> Option<&'static str> {
+        self.sandbox.as_ref().map(|_| SANDBOX_LABEL)
     }
 
-    /// How a sandbox is marked wherever it shows, such as `Sandbox · try`,
-    /// or `None` for the real installation.
-    pub fn label(&self) -> Option<String> {
-        self.name().map(|name| format!("Sandbox · {name}"))
-    }
-
-    /// Whether API keys in the environment are used: always for the real
-    /// installation, and in a sandbox only when it was asked for.
+    /// Whether API keys in the environment are used: for the real
+    /// installation only.
     pub fn uses_env_keys(&self) -> bool {
-        self.sandbox
-            .as_ref()
-            .is_none_or(|sandbox| sandbox.allow_env)
+        self.sandbox.is_none()
     }
 
     /// The folder holding the settings and recents files.
@@ -277,44 +201,27 @@ impl Profile {
     }
 
     /// The arguments that start another PolyWright in this profile:
-    /// `--profile=<name>` (and `--profile-env` when it was given), or none
-    /// for the real installation.
-    pub fn args(&self) -> Vec<String> {
-        let Some(sandbox) = &self.sandbox else {
-            return Vec::new();
-        };
-        let mut args = vec![format!("--profile={}", sandbox.name)];
-        if sandbox.allow_env {
-            args.push("--profile-env".to_string());
+    /// `--sandbox`, or none for the real installation.
+    pub fn args(&self) -> Vec<&'static str> {
+        match self.sandbox {
+            Some(_) => vec!["--sandbox"],
+            None => Vec::new(),
         }
-        args
     }
 }
 
-/// A sandbox profile.
+/// The sandbox.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Sandbox {
-    name: ProfileName,
     root: PathBuf,
     /// Where short links to `LEVIATH_HOME` go, when the OS has a cache folder.
     links: Option<PathBuf>,
-    allow_env: bool,
 }
 
 impl Sandbox {
-    /// Its name.
-    pub fn name(&self) -> &ProfileName {
-        &self.name
-    }
-
     /// The folder that holds everything it keeps.
     pub fn root(&self) -> &Path {
         &self.root
-    }
-
-    /// Whether it uses API keys in the environment.
-    pub fn allows_env(&self) -> bool {
-        self.allow_env
     }
 
     /// Its own record of the `lev serve` processes it started.
@@ -329,7 +236,7 @@ impl Sandbox {
         let link = self
             .links
             .as_ref()
-            .map(|links| links.join(format!("lev-{}", short_hash(self.name.as_str()))));
+            .map(|links| links.join(format!("lev-{}", short_hash(SANDBOX_NAME))));
         let home = match (socket_path_limit(os), link) {
             (Some(limit), Some(link)) if socket_len(&dir) > limit => link,
             _ => dir.clone(),
