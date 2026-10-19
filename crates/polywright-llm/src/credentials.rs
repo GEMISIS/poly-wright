@@ -7,10 +7,10 @@
 //! - **PolyWright**: `POLYWRIGHT_META_AI_API_KEY`, then PolyWright's item
 //!   (`dev.polywright.app`, `provider/meta`).
 //!
-//! A sandbox profile ([`KeyScope::for_profile`]) never reads or writes
-//! Leviath's item, keeps its own key under `dev.polywright.app.profile.<name>`,
-//! and ignores keys in the environment unless it was started with
-//! `--profile-env`, so its first-run setup really starts clean.
+//! The sandbox ([`KeyScope::for_profile`]) never reads or writes
+//! Leviath's item, keeps its own key under `dev.polywright.app.profile.sandbox`,
+//! and ignores keys in the environment, so its first-run setup really starts
+//! clean.
 //!
 //! A *missing* item and an *unreadable* store are different answers. A locked
 //! keychain reported as "no key" would send the user to paste a key they
@@ -27,7 +27,7 @@ use std::sync::Arc;
 use keyring_core::CredentialStore;
 use polywright_backend::{CredentialError, CredentialProvider, CredentialStatus, KeyOrigin};
 use polywright_core::Secret;
-use polywright_core::profile::Profile;
+use polywright_core::profile::{Profile, SANDBOX_NAME};
 use polywright_core::settings::CredentialSource;
 
 use crate::{LEVIATH_SERVICE, META_ACCOUNT, OWN_KEY_ENV, POLYWRIGHT_SERVICE, SHARED_KEY_ENV};
@@ -50,7 +50,7 @@ const LEVIATH_READS_KEYCHAIN: &str = "Leviath itself reads this item only when i
      `[security] credential_store = \"keychain\"`; `lev auth migrate` moves its keys there.";
 
 /// Which items and variables a lookup may use: the real installation's, or
-/// a sandbox profile's.
+/// the sandbox's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyScope {
     /// The service PolyWright's own item is filed under.
@@ -73,16 +73,16 @@ impl KeyScope {
     }
 
     /// The places `profile` may use: [`KeyScope::real`] for the real
-    /// installation; for a sandbox, its own item
-    /// (`dev.polywright.app.profile.<name>`), never Leviath's, and the
-    /// environment only when the sandbox allows it.
+    /// installation; for the sandbox, its own item
+    /// (`dev.polywright.app.profile.sandbox`), never Leviath's, and never the
+    /// environment.
     pub fn for_profile(profile: &Profile) -> Self {
         match profile.as_sandbox() {
             None => Self::real(),
-            Some(sandbox) => Self {
-                own: format!("{POLYWRIGHT_SERVICE}.profile.{}", sandbox.name()),
+            Some(_) => Self {
+                own: format!("{POLYWRIGHT_SERVICE}.profile.{SANDBOX_NAME}"),
                 leviath: None,
-                env: sandbox.allows_env(),
+                env: false,
             },
         }
     }
@@ -232,12 +232,8 @@ impl KeyringCredentials {
                  ({leviath}, {META_ACCOUNT}) and {SHARED_KEY_ENV} is not set. \
                  {LEVIATH_KEEPS_FILES} Or enter a key in Settings."
             ),
-            (CredentialSource::Leviath, None, None, true) => format!(
-                "No API key found: a sandbox profile doesn't read Leviath's item in the OS \
-                 credential store, and {SHARED_KEY_ENV} is not set. Enter a key in Settings."
-            ),
-            (CredentialSource::Leviath, None, None, false) => {
-                "No API key found: a sandbox profile doesn't read Leviath's item in the OS \
+            (CredentialSource::Leviath, None, None, _) => {
+                "No API key found: the sandbox doesn't read Leviath's item in the OS \
                  credential store or keys in the environment. Enter a key in Settings."
                     .to_string()
             }
@@ -251,7 +247,7 @@ impl KeyringCredentials {
                  set {OWN_KEY_ENV}."
             ),
             (CredentialSource::PolyWright, None, _, false) => format!(
-                "No API key found: there is no PolyWright item for this sandbox profile in the \
+                "No API key found: there is no PolyWright item for the sandbox in the \
                  OS credential store ({own}, {META_ACCOUNT}). Enter a key in Settings."
             ),
             (CredentialSource::PolyWright, Some(error), _, true) => format!(

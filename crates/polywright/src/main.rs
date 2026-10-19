@@ -2,7 +2,7 @@
 //! environment, logger, audio device, eframe) and the real service parts
 //! (project store, git, settings file, OS credential store, Leviath, Meta's
 //! API) into the tested library, each in the profile the command line names
-//! (the real installation, or a sandbox: see `polywright::profile`).
+//! (the real installation, or the sandbox: see `polywright::profile`).
 //! Excluded from the coverage gate, so it stays thin. No `windows_subsystem` attribute: it would detach the one binary
 //! from the console on Windows and swallow the CLI's output.
 
@@ -96,18 +96,18 @@ fn credentials(profile: &Profile) -> KeyringCredentials {
     KeyringCredentials::system_in(KeyScope::for_profile(profile))
 }
 
-/// A sandbox's daemon and keychain item, for `profile --reset`. Refuses the
+/// The sandbox's daemon and keychain item, for `sandbox reset`. Refuses the
 /// real installation's outright.
 struct SystemSandboxTools;
 
 impl SandboxTools for SystemSandboxTools {
     fn stop_daemon(&self, profile: &Profile) -> Result<String, String> {
-        profile.as_sandbox().ok_or("not a sandbox profile")?;
+        profile.as_sandbox().ok_or("not the sandbox")?;
         polywright_leviath::stop_daemon_now(&leviath_parts(profile))
     }
 
     fn forget_key(&self, profile: &Profile) -> Result<bool, String> {
-        profile.as_sandbox().ok_or("not a sandbox profile")?;
+        profile.as_sandbox().ok_or("not the sandbox")?;
         credentials(profile).forget().map_err(|e| e.to_string())
     }
 }

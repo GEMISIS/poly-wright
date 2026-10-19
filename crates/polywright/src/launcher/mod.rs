@@ -93,7 +93,7 @@ pub struct LauncherParts {
     /// Puts Meta at the end of Leviath's provider preference.
     pub prefer_meta: Arc<MetaPreferrer>,
     /// Where everything is kept: the default projects folder, and the
-    /// sandbox profile new windows stay in.
+    /// sandbox new windows stay in.
     pub profile: Profile,
 }
 

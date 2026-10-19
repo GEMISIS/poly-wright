@@ -1,7 +1,7 @@
-//! Sandbox profiles on the command line: which profile a command runs in,
-//! what it makes on disk, where its window logs, and the `profile` command.
+//! The sandbox on the command line: which profile a command runs in, what
+//! it makes on disk, where its window logs, and `sandbox reset`.
 
-use polywright_core::profile::{BaseDirs, PROFILE_ENV};
+use polywright_core::profile::BaseDirs;
 
 use super::*;
 
@@ -17,12 +17,20 @@ fn in_temp(temp: &Path) -> Seams {
     }
 }
 
-fn root(temp: &Path, name: &str) -> PathBuf {
-    temp.join("data/dev.polywright.app/profiles").join(name)
+fn root(temp: &Path) -> PathBuf {
+    temp.join("data/dev.polywright.app/profiles/sandbox")
+}
+
+/// The environment with `POLYWRIGHT_SANDBOX` set to `value`.
+fn sandbox_env(value: &str) -> FakeEnv {
+    FakeEnv {
+        sandbox: Some(value.to_string()),
+        ..FakeEnv::default()
+    }
 }
 
 #[test]
-fn without_a_profile_everything_is_the_real_installation() {
+fn without_the_flag_everything_is_the_real_installation() {
     let outcome = run(&["--foreground"]);
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
     assert_eq!(
@@ -32,111 +40,73 @@ fn without_a_profile_everything_is_the_real_installation() {
 }
 
 #[test]
-fn a_profile_makes_its_folders_and_the_window_runs_in_it() {
+fn the_sandbox_makes_its_folders_and_the_window_runs_in_it() {
     let temp = tempfile::tempdir().unwrap();
-    let seams = in_temp(temp.path());
     let outcome = run_seams(
-        &["--profile", "try", "--foreground"],
+        &["--sandbox", "--foreground"],
         &FakeEnv::default(),
-        &seams,
-        &mut io::sink(),
-    );
-    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
-    let profile = &outcome.launches[0].profile;
-    assert_eq!(profile.name(), Some("try"));
-    assert!(!profile.uses_env_keys());
-    for dir in ["config", "storage", "logs", "leviath", "Projects"] {
-        assert!(root(temp.path(), "try").join(dir).is_dir(), "{dir}");
-    }
-}
-
-#[test]
-fn the_profile_flag_is_global_and_beats_the_environment() {
-    let temp = tempfile::tempdir().unwrap();
-    let project = TempProject::named("demo");
-    let env = FakeEnv {
-        profile: Some("from-env".to_string()),
-        ..FakeEnv::default()
-    };
-    let outcome = run_seams(
-        &[
-            "open",
-            path_arg(project.path()),
-            "--wait",
-            "--profile=flag",
-            "--profile-env",
-        ],
-        &env,
         &in_temp(temp.path()),
         &mut io::sink(),
     );
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
     let profile = &outcome.launches[0].profile;
-    assert_eq!(profile.name(), Some("flag"));
-    assert!(profile.uses_env_keys());
-    assert_eq!(
-        outcome.recents.len(),
-        1,
-        "recorded in the profile's recents"
-    );
-}
-
-#[test]
-fn the_environment_names_a_profile_when_the_flag_does_not() {
-    let temp = tempfile::tempdir().unwrap();
-    for (value, expected) in [(" from-env ", Some("from-env")), ("  ", None)] {
-        let env = FakeEnv {
-            profile: Some(value.to_string()),
-            ..FakeEnv::default()
-        };
-        let outcome = run_seams(&["--wait"], &env, &in_temp(temp.path()), &mut io::sink());
-        assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
-        assert_eq!(outcome.launches[0].profile.name(), expected, "{value:?}");
+    assert_eq!(profile.label(), Some("Sandbox"));
+    assert!(!profile.uses_env_keys());
+    for dir in ["config", "storage", "logs", "leviath", "Projects"] {
+        assert!(root(temp.path()).join(dir).is_dir(), "{dir}");
     }
 }
 
 #[test]
-fn a_bad_profile_name_is_a_usage_error_from_either_place() {
-    let outcome = run(&["--profile", "Bad_Name"]);
-    assert_eq!(outcome.code, EXIT_USAGE);
-    assert!(outcome.err.contains("lowercase letters"), "{}", outcome.err);
-    let env = FakeEnv {
-        profile: Some("Bad".to_string()),
-        ..FakeEnv::default()
-    };
-    let outcome = run_in(&["--wait"], &env);
-    assert_eq!(outcome.code, EXIT_USAGE);
-    assert_eq!(
-        outcome.err,
-        "error: POLYWRIGHT_PROFILE: a profile name has only lowercase letters, digits and \
-         dashes, not 'B'\n"
+fn the_flag_is_global() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = TempProject::named("demo");
+    let outcome = run_seams(
+        &["open", path_arg(project.path()), "--wait", "--sandbox"],
+        &FakeEnv::default(),
+        &in_temp(temp.path()),
+        &mut io::sink(),
     );
-    assert!(outcome.launches.is_empty());
-    assert_eq!(PROFILE_ENV, "POLYWRIGHT_PROFILE");
-}
-
-#[test]
-fn profile_env_needs_a_profile() {
-    let outcome = run(&["--profile-env", "--wait"]);
-    assert_eq!(outcome.code, EXIT_USAGE);
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    assert_eq!(outcome.launches[0].profile.label(), Some("Sandbox"));
     assert_eq!(
-        outcome.err,
-        format!("error: {}\n", crate::profile::ENV_WITHOUT_PROFILE)
+        outcome.recents.len(),
+        1,
+        "recorded in the sandbox's recents"
     );
 }
 
 #[test]
-fn a_profile_needs_a_data_folder_it_can_write() {
-    let outcome = run(&["--profile", "try", "--wait"]);
+fn the_environment_asks_for_the_sandbox_when_the_flag_does_not() {
+    let temp = tempfile::tempdir().unwrap();
+    for (value, expected) in [
+        ("1", Some("Sandbox")),
+        ("true", Some("Sandbox")),
+        ("0", None),
+    ] {
+        let outcome = run_seams(
+            &["--wait"],
+            &sandbox_env(value),
+            &in_temp(temp.path()),
+            &mut io::sink(),
+        );
+        assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+        assert_eq!(outcome.launches[0].profile.label(), expected, "{value:?}");
+    }
+}
+
+#[test]
+fn a_sandbox_needs_a_data_folder_it_can_write() {
+    let outcome = run(&["--sandbox", "--wait"]);
     assert_eq!(outcome.code, EXIT_FAILURE);
     assert_eq!(
         outcome.err,
-        "error: this system has no data folder to keep the sandbox profile in\n"
+        "error: this system has no data folder to keep the sandbox in\n"
     );
     let temp = tempfile::tempdir().unwrap();
     std::fs::write(temp.path().join("data"), b"a file").unwrap();
     let outcome = run_seams(
-        &["--profile", "try", "--wait"],
+        &["--sandbox", "--wait"],
         &FakeEnv::default(),
         &in_temp(temp.path()),
         &mut io::sink(),
@@ -145,7 +115,7 @@ fn a_profile_needs_a_data_folder_it_can_write() {
     assert!(
         outcome
             .err
-            .starts_with("error: could not make the sandbox profile's folders in "),
+            .starts_with("error: could not make the sandbox's folders in "),
         "{}",
         outcome.err
     );
@@ -153,10 +123,10 @@ fn a_profile_needs_a_data_folder_it_can_write() {
 }
 
 #[test]
-fn a_profile_s_window_logs_in_the_profile() {
+fn the_sandbox_s_window_logs_in_the_sandbox() {
     let temp = tempfile::tempdir().unwrap();
     let outcome = run_seams(
-        &["--detached", "--profile", "try"],
+        &["--detached", "--sandbox"],
         &FakeEnv::default(),
         &in_temp(temp.path()),
         &mut io::sink(),
@@ -165,16 +135,16 @@ fn a_profile_s_window_logs_in_the_profile() {
     assert_eq!(
         outcome.targets,
         [LogTarget::File(
-            root(temp.path(), "try").join("logs/polywright.log")
+            root(temp.path()).join("logs/polywright.log")
         )]
     );
 }
 
 #[test]
-fn the_window_s_own_process_gets_the_profile_too() {
+fn the_window_s_own_process_gets_the_flag_too() {
     let temp = tempfile::tempdir().unwrap();
     let outcome = run_seams(
-        &["--profile", "try"],
+        &["--sandbox"],
         &FakeEnv::default(),
         &in_temp(temp.path()),
         &mut io::sink(),
@@ -182,16 +152,12 @@ fn the_window_s_own_process_gets_the_profile_too() {
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
     assert_eq!(
         outcome.detached,
-        [vec![
-            OsString::from("--detached"),
-            "--profile".into(),
-            "try".into()
-        ]]
+        [vec![OsString::from("--detached"), "--sandbox".into()]]
     );
 }
 
 #[test]
-fn a_headless_service_runs_in_the_profile() {
+fn a_headless_service_runs_in_the_sandbox() {
     let temp = tempfile::tempdir().unwrap();
     let project = TempProject::named("demo");
     let seams = Seams {
@@ -199,86 +165,108 @@ fn a_headless_service_runs_in_the_profile() {
         ..in_temp(temp.path())
     };
     let outcome = run_seams(
-        &[
-            "--profile",
-            "try",
-            "setup",
-            path_arg(project.path()),
-            "--json",
-        ],
+        &["--sandbox", "setup", path_arg(project.path()), "--json"],
         &FakeEnv::default(),
         &seams,
         &mut io::sink(),
     );
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
-    assert_eq!(outcome.profiles[0].name(), Some("try"));
+    assert_eq!(outcome.profiles[0].label(), Some("Sandbox"));
 }
 
 #[test]
-fn the_profile_command_shows_a_sandbox_without_making_it() {
-    let temp = tempfile::tempdir().unwrap();
-    let outcome = run_seams(
-        &["--profile", "try", "profile"],
-        &FakeEnv::default(),
-        &in_temp(temp.path()),
-        &mut io::sink(),
-    );
-    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
-    assert!(
-        outcome.out.starts_with("Sandbox profile \"try\"\n"),
-        "{}",
-        outcome.out
-    );
-    assert!(!root(temp.path(), "try").exists(), "showing makes nothing");
-    assert!(outcome.tools.is_empty());
-}
-
-#[test]
-fn the_profile_command_resets_a_sandbox() {
+fn reset_removes_the_sandbox_with_or_without_the_flag() {
     let temp = tempfile::tempdir().unwrap();
     let seams = in_temp(temp.path());
-    let made = run_seams(
-        &["--profile", "try", "--wait"],
-        &FakeEnv::default(),
-        &seams,
-        &mut io::sink(),
-    );
-    assert_eq!(made.code, EXIT_OK, "{}", made.err);
-    let outcome = run_seams(
-        &["--profile", "try", "profile", "--reset"],
-        &FakeEnv::default(),
-        &seams,
-        &mut io::sink(),
-    );
-    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
-    assert_eq!(outcome.tools, ["stop try", "forget try"]);
-    assert!(!root(temp.path(), "try").exists());
+    for flag in [None, Some("--sandbox")] {
+        let made = run_seams(
+            &["--sandbox", "--wait"],
+            &FakeEnv::default(),
+            &seams,
+            &mut io::sink(),
+        );
+        assert_eq!(made.code, EXIT_OK, "{}", made.err);
+        assert!(root(temp.path()).is_dir());
+        let args: Vec<&str> = flag.into_iter().chain(["sandbox", "reset"]).collect();
+        let outcome = run_seams(&args, &FakeEnv::default(), &seams, &mut io::sink());
+        assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+        assert_eq!(outcome.tools, ["stop Sandbox", "forget Sandbox"]);
+        assert!(!root(temp.path()).exists());
+        assert!(outcome.out.contains("- removing "), "{}", outcome.out);
+        assert!(
+            outcome.out.ends_with("starts like a first install.\n"),
+            "{}",
+            outcome.out
+        );
+    }
 }
 
 #[test]
-fn the_profile_command_never_touches_the_real_installation() {
-    let outcome = run(&["profile", "--reset"]);
-    assert_eq!(outcome.code, EXIT_USAGE);
+fn reset_makes_nothing_and_a_clean_machine_has_nothing_to_remove() {
+    let temp = tempfile::tempdir().unwrap();
+    for _ in 0..2 {
+        let outcome = run_seams(
+            &["sandbox", "reset"],
+            &FakeEnv::default(),
+            &in_temp(temp.path()),
+            &mut io::sink(),
+        );
+        assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+        assert_eq!(
+            outcome.out,
+            format!("{}\n", crate::profile::NOTHING_TO_REMOVE)
+        );
+        assert_eq!(outcome.tools, ["forget Sandbox"]);
+        assert!(!root(temp.path()).exists(), "a reset makes nothing");
+    }
+}
+
+#[test]
+fn reset_needs_a_data_folder() {
+    let outcome = run(&["sandbox", "reset"]);
+    assert_eq!(outcome.code, EXIT_FAILURE);
     assert_eq!(
         outcome.err,
-        format!("error: {}\n", crate::profile::NOT_A_SANDBOX)
+        "error: this system has no data folder to keep the sandbox in\n"
     );
     assert!(outcome.tools.is_empty());
 }
 
 #[test]
-fn a_release_build_hides_the_profile_options_but_takes_them() {
+fn the_sandbox_command_needs_something_to_do() {
+    let outcome = run(&["sandbox"]);
+    assert_eq!(outcome.code, EXIT_USAGE);
+    assert!(outcome.err.contains("reset"), "{}", outcome.err);
+}
+
+#[test]
+fn the_removed_profile_options_are_refused() {
+    for gone in [
+        &["--profile", "try"][..],
+        &["--profile=try"],
+        &["--profile-env"],
+        &["profile", "--reset"],
+    ] {
+        let outcome = run(gone);
+        assert_eq!(outcome.code, EXIT_USAGE, "{gone:?}");
+    }
+    // POLYWRIGHT_PROFILE is no longer read.
+    let env = FakeEnv::default();
+    assert_eq!(run_in(&["--wait"], &env).launches[0].profile.label(), None);
+}
+
+#[test]
+fn a_release_build_hides_the_sandbox_but_takes_it() {
     let release = Seams {
         dev_build: false,
         ..Seams::default()
     };
     let help = run_seams(&["--help"], &FakeEnv::default(), &release, &mut io::sink());
-    assert!(!help.out.contains("--profile"), "{}", help.out);
-    assert!(!help.out.contains("  profile"), "{}", help.out);
+    assert!(!help.out.contains("--sandbox"), "{}", help.out);
+    assert!(!help.out.contains("  sandbox"), "{}", help.out);
     let dev = run(&["--help"]);
-    assert!(dev.out.contains("--profile <NAME>"), "{}", dev.out);
-    assert!(dev.out.contains("--profile-env"), "{}", dev.out);
-    assert!(dev.out.contains("profile"), "{}", dev.out);
+    assert!(dev.out.contains("--sandbox"), "{}", dev.out);
+    assert!(dev.out.contains("  sandbox"), "{}", dev.out);
 
     let temp = tempfile::tempdir().unwrap();
     let seams = Seams {
@@ -286,11 +274,19 @@ fn a_release_build_hides_the_profile_options_but_takes_them() {
         ..in_temp(temp.path())
     };
     let outcome = run_seams(
-        &["--profile", "try", "--wait"],
+        &["--sandbox", "--wait"],
         &FakeEnv::default(),
         &seams,
         &mut io::sink(),
     );
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
-    assert_eq!(outcome.launches[0].profile.name(), Some("try"));
+    assert_eq!(outcome.launches[0].profile.label(), Some("Sandbox"));
+    let reset = run_seams(
+        &["sandbox", "reset"],
+        &FakeEnv::default(),
+        &seams,
+        &mut io::sink(),
+    );
+    assert_eq!(reset.code, EXIT_OK, "{}", reset.err);
+    assert!(!root(temp.path()).exists());
 }

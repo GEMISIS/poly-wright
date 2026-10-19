@@ -18,16 +18,10 @@ fn a_sandbox_s_windows_stay_in_the_sandbox() {
         data: Some(PathBuf::from("/data")),
         ..Default::default()
     };
-    let name = polywright_core::profile::ProfileName::parse("try").unwrap();
-    let sandbox = Profile::sandbox(name, true, dirs).unwrap();
+    let sandbox = Profile::sandbox(dirs).unwrap();
     assert_eq!(
         window_args(&WindowRequest::NewProject, &sandbox),
-        args(&[
-            "--detached",
-            "--profile=try",
-            "--profile-env",
-            "--new-project"
-        ])
+        args(&["--detached", "--sandbox", "--new-project"])
     );
 }
 

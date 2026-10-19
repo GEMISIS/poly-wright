@@ -125,6 +125,17 @@ Tasks also create `polywright/<task>` branches. PolyWright's own commits on thos
 
 Per-user settings (autonomy default, credential source, model) live in your OS config directory, under `dev.polywright.app/settings.toml`.
 
+## Running from source
+
+```bash
+cargo run -p polywright                      # uses your installed settings, key and Leviath
+cargo run -p polywright -- --sandbox         # an isolated sandbox, like a second clean install
+cargo run -p polywright -- sandbox reset     # start the sandbox over
+cargo xtask install                          # install from source, as the installer would
+```
+
+The sandbox keeps its own settings, key, projects folder and Leviath daemon, ignores API keys in your environment, never touches your installed copy or Leviath, and says "Sandbox" in the window. It keeps its state between runs until you reset it. `POLYWRIGHT_SANDBOX=1` works like `--sandbox`. Release builds accept both too, but don't list them in `--help`.
+
 ## Debugging
 
 ```bash
@@ -153,22 +164,6 @@ Two live tests are opt-in and spend real tokens or start a real Leviath:
 - `cargo test -p polywright-leviath -- --ignored`, which refuses to run unless `LEVIATH_HOME` points at a throwaway directory.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the full policy.
-
-### Testing a clean install
-
-To try the whole first-run flow (onboarding, the key, Leviath, new projects, specialists) while your own PolyWright and Leviath stay untouched, run it in a sandbox profile:
-
-```bash
-cargo xtask sandbox                                   # build, then run `polywright --profile sandbox`
-cargo xtask sandbox --name try-keys --reset           # start over: a true first launch
-cargo xtask sandbox --name try-keys -- --foreground   # anything after `--` goes to polywright
-```
-
-A profile keeps everything in its own folder, `<data dir>/dev.polywright.app/profiles/<name>/` (`config/`, `storage/`, `logs/`, `leviath/`, `Projects/`). Its key is its own keychain item (`dev.polywright.app.profile.<name>`), and it never reads or writes `dev.polywright.app` or Leviath's `dev.leviath.lev`. Every `lev` it runs gets `LEVIATH_HOME=<profile>/leviath`, so it has its own daemon, config and stored keys, and your daemon is never contacted. The window title and the start page and toolbar say "Sandbox · <name>".
-
-`cargo xtask sandbox` runs PolyWright without the `*_API_KEY` and `*_TOKEN` variables of your shell, and a profile ignores keys in the environment anyway unless you add `--profile-env`. `--reset` stops the profile's Leviath daemon, deletes its keychain item and removes its folders, printing each. `polywright --profile <name> profile` shows where a profile keeps things; `POLYWRIGHT_PROFILE=<name>` works like `--profile`, which release builds accept too but don't list in `--help`.
-
-On macOS the profile's `LEVIATH_HOME` is usually a short link in `~/Library/Caches/dev.polywright.app/` to `<profile>/leviath`, because Leviath's control socket path must stay under 104 bytes.
 
 ## Crates
 

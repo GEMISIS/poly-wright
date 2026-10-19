@@ -40,7 +40,7 @@ use polywright_core::launcher::{
     LauncherCommand, LauncherEndpoint, LauncherEvent, UserSetup, launcher_channel,
 };
 use polywright_core::manifest::ProjectManifest;
-use polywright_core::profile::{BaseDirs, Profile, ProfileName};
+use polywright_core::profile::{BaseDirs, Profile};
 use polywright_core::setup::SetupReport;
 use polywright_core::workspace::WorkspaceManifest;
 use polywright_core::{
@@ -514,13 +514,13 @@ fn a_new_project_opens_on_the_project_creator() {
     assert!(rig.has_label("Step 2: Shape the approach (current)"));
 }
 
-/// A sandbox profile named `try`.
+/// The sandbox.
 fn sandbox() -> Profile {
     let dirs = BaseDirs {
         data: Some(PathBuf::from("/data")),
         ..BaseDirs::default()
     };
-    Profile::sandbox(ProfileName::parse("try").unwrap(), false, dirs).unwrap()
+    Profile::sandbox(dirs).unwrap()
 }
 
 #[test]
@@ -536,8 +536,8 @@ fn a_sandbox_is_marked_in_the_title_on_the_start_page_and_in_the_toolbar() {
     }
     .build();
     start.harness.run();
-    assert!(start.has_label("Sandbox · try"));
-    assert_eq!(start.app().title(), "PolyWright — Sandbox · try");
+    assert!(start.has_label("Sandbox"));
+    assert_eq!(start.app().title(), "PolyWright — Sandbox");
 
     let mut project = Setup {
         config: LaunchConfig {
@@ -548,11 +548,8 @@ fn a_sandbox_is_marked_in_the_title_on_the_start_page_and_in_the_toolbar() {
     }
     .build();
     project.harness.run();
-    assert!(project.has_label("Sandbox · try"));
-    assert_eq!(
-        project.app().title(),
-        "todo-web — PolyWright — Sandbox · try"
-    );
+    assert!(project.has_label("Sandbox"));
+    assert_eq!(project.app().title(), "todo-web — PolyWright — Sandbox");
 }
 
 #[test]
@@ -566,7 +563,7 @@ fn the_real_installation_is_not_marked() {
 #[test]
 fn a_sandbox_shows_its_own_locations() {
     let locations = Locations::for_profile(&sandbox());
-    let root = PathBuf::from("/data/dev.polywright.app/profiles/try");
+    let root = PathBuf::from("/data/dev.polywright.app/profiles/sandbox");
     assert_eq!(locations.settings, Some(root.join("config/settings.toml")));
     assert_eq!(locations.recents, Some(root.join("config/recents.toml")));
     assert_eq!(locations.window, Some(root.join("storage")));

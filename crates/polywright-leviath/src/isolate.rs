@@ -1,4 +1,4 @@
-//! Running every `lev` in a sandbox profile's own Leviath home.
+//! Running every `lev` in the sandbox's own Leviath home.
 //!
 //! A sandbox gets its own daemon, config and file credential store by
 //! running Leviath with `LEVIATH_HOME` set to the sandbox's folder.
