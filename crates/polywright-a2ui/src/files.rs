@@ -91,6 +91,8 @@ fn bounds(kind: &ComponentKind) -> Vec<&Bound> {
         | ComponentKind::List { .. }
         | ComponentKind::Card { .. }
         | ComponentKind::Divider
-        | ComponentKind::Tabs { .. } => Vec::new(),
+        | ComponentKind::Tabs { .. }
+        | ComponentKind::WebView { .. }
+        | ComponentKind::Model3D { .. } => Vec::new(),
     }
 }

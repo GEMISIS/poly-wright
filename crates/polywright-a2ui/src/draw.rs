@@ -225,6 +225,30 @@ impl<'a> Renderer<'a> {
                     tabs: drawn,
                 }
             }
+            ComponentKind::WebView {
+                src,
+                note,
+                capabilities,
+                size,
+            } => Node::WebView {
+                id: key(component, scope),
+                src: src.clone(),
+                note: note.clone(),
+                capabilities: capabilities.clone(),
+                size: *size,
+            },
+            ComponentKind::Model3D {
+                file,
+                size,
+                toolbar,
+                details,
+            } => Node::Model3D {
+                id: key(component, scope),
+                file: file.clone(),
+                size: *size,
+                toolbar: *toolbar,
+                details: details.clone(),
+            },
         })
     }
 

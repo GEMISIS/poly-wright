@@ -195,6 +195,8 @@ fn component(index: usize, item: &Value) -> Result<Component, A2uiError> {
         "Progress" => props.progress()?,
         "Badge" => props.badge()?,
         "Tabs" => props.tabs()?,
+        "WebView" => props.web_view()?,
+        "Model3D" => props.model_3d()?,
         _ => {
             return Err(A2uiError::Unsupported {
                 id: id.clone(),

@@ -10,6 +10,7 @@
 
 use serde_json::{Value, json};
 
+use crate::web::{MAX_FILES, MAX_HEIGHT, MAX_ORIGINS, MIN_HEIGHT};
 use crate::{MAX_COMPONENTS, MAX_SERIES};
 
 /// The whole document.
@@ -58,7 +59,7 @@ fn component() -> Value {
 type Branch = fn() -> Value;
 
 /// Every component type, with its branch.
-const TYPES: [(&str, Branch); 16] = [
+const TYPES: [(&str, Branch); 18] = [
     ("Text", text),
     ("Button", button),
     ("Row", container),
@@ -75,6 +76,8 @@ const TYPES: [(&str, Branch); 16] = [
     ("Progress", progress),
     ("Badge", badge),
     ("Tabs", tabs),
+    ("WebView", web_view),
+    ("Model3D", model_3d),
 ];
 
 /// A component type's `properties`, requiring `required`.
@@ -277,6 +280,85 @@ fn tabs() -> Value {
             }
         }),
         &["tabs"],
+    )
+}
+
+/// A web view's or 3D model's `height` and `aspect` (give one, or neither).
+fn sized(mut properties: Value) -> Value {
+    properties["height"] = json!({
+        "type": "number",
+        "minimum": MIN_HEIGHT,
+        "maximum": MAX_HEIGHT,
+        "description": "Logical pixels; default 360. Give height or aspect, not both."
+    });
+    properties["aspect"] = json!({"enum": ["16:9", "4:3", "1:1"]});
+    properties
+}
+
+fn web_view() -> Value {
+    props(
+        sized(json!({
+            "src": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The page: an .html file in the panel's own folder, .polywright/panels/<panel-id>/."
+            },
+            "note": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Why no native component fits."
+            },
+            "capabilities": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "network": {
+                        "type": "array",
+                        "maxItems": MAX_ORIGINS,
+                        "items": {"type": "string", "description": "An https origin, such as https://tile.openstreetmap.org."}
+                    },
+                    "files": {
+                        "type": "array",
+                        "maxItems": MAX_FILES,
+                        "items": {"type": "string", "minLength": 1, "description": "A project path or glob, such as models/**/*.glb."}
+                    }
+                }
+            }
+        })),
+        &["src", "note"],
+    )
+}
+
+fn model_3d() -> Value {
+    props(
+        sized(json!({
+            "file": {
+                "anyOf": [
+                    {"type": "string", "minLength": 1},
+                    {
+                        "type": "object",
+                        "required": ["file"],
+                        "additionalProperties": false,
+                        "properties": {"file": {"type": "string", "minLength": 1}}
+                    }
+                ],
+                "description": "A .glb, .gltf, .obj or .stl file in the project."
+            },
+            "toolbar": {"type": "boolean"},
+            "details": {
+                "type": "object",
+                "description": "More about each part, keyed by mesh or node name.",
+                "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                        "text": {"type": "string"},
+                        "file": {"type": "string"},
+                        "panel": {"type": "string"}
+                    }
+                }
+            }
+        })),
+        &["file"],
     )
 }
 

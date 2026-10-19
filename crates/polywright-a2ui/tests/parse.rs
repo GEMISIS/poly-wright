@@ -127,11 +127,11 @@ fn every_component_needs_an_object_with_a_good_id_and_type() {
         ),
         (
             json!({"id": "c"}),
-            r#"component "c" needs a "component" type string, one of Text, Button, Row, Column, List, Card, Divider, CheckBox, TextField, Markdown, Diagram, Table, Chart, Progress, Badge, Tabs; got nothing"#,
+            r#"component "c" needs a "component" type string, one of Text, Button, Row, Column, List, Card, Divider, CheckBox, TextField, Markdown, Diagram, Table, Chart, Progress, Badge, Tabs, WebView, Model3D; got nothing"#,
         ),
         (
             json!({"id": "c", "component": true}),
-            r#"component "c" needs a "component" type string, one of Text, Button, Row, Column, List, Card, Divider, CheckBox, TextField, Markdown, Diagram, Table, Chart, Progress, Badge, Tabs; got a boolean true"#,
+            r#"component "c" needs a "component" type string, one of Text, Button, Row, Column, List, Card, Divider, CheckBox, TextField, Markdown, Diagram, Table, Chart, Progress, Badge, Tabs, WebView, Model3D; got a boolean true"#,
         ),
     ];
     for (component, message) in cases {
@@ -154,7 +154,7 @@ fn an_unsupported_type_names_the_supported_ones() {
         Err(
             "component c uses unsupported type Image; supported: Text, Button, Row, Column, \
              List, Card, Divider, CheckBox, TextField, Markdown, Diagram, Table, Chart, \
-             Progress, Badge, Tabs"
+             Progress, Badge, Tabs, WebView, Model3D"
                 .to_owned()
         )
     );

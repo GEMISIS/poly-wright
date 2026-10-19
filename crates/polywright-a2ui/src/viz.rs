@@ -270,7 +270,7 @@ impl<'a> Props<'a> {
     }
 
     /// The details of the Mermaid node `node`.
-    fn detail(&self, node: &str, detail: &Value) -> Result<NodeDetail, A2uiError> {
+    pub(crate) fn detail(&self, node: &str, detail: &Value) -> Result<NodeDetail, A2uiError> {
         let prop = format!("details.{node}");
         let Value::Object(fields) = detail else {
             return Err(self.wrong(&prop, DETAIL, detail));
