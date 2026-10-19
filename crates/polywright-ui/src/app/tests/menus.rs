@@ -196,6 +196,26 @@ fn help_opens_the_bug_form_the_repository_and_the_release_notes() {
 }
 
 #[test]
+fn reporting_a_bug_with_the_project_agent_starts_the_message() {
+    let _trace = tracing_guard();
+    let mut rig = native();
+    rig.click(crate::screens::project::drawer::CLOSE);
+    rig.harness.run();
+    rig.choose(MenuAction::ReportBugWithAgent);
+    let ui_state = &rig.project_screen().ui_state;
+    assert!(ui_state.drawer_open);
+    assert_eq!(ui_state.drawer_tab, crate::views::DrawerTab::Chat);
+    assert_eq!(
+        ui_state.composer,
+        crate::views::conversation::REPORT_BUG_PROMPT
+    );
+    // Nothing to start on the start page, and nothing breaks.
+    let mut rig = native_start();
+    rig.choose(MenuAction::ReportBugWithAgent);
+    assert!(rig.urls_opened().is_empty());
+}
+
+#[test]
 fn from_a_project_new_windows_and_other_projects_open_in_new_processes() {
     let _trace = tracing_guard();
     let mut rig = native();

@@ -9,7 +9,7 @@
 //! | File | New Project… ⌘N, Open Folder… ⌘O, Open Recent ▸, New Window ⇧⌘N, Close Project ⇧⌘W, Close Window ⌘W; elsewhere also Settings… and Exit |
 //! | View | Project Agent ⌘J, Panels ⌃⌘S, Project Start ⌘1, the panels, Changes ⌘2, Decisions ⌘3, Debug Window ⌥⌘I (development builds), Full Screen ⌃⌘F |
 //! | Window (macOS) | Minimize ⌘M, Zoom |
-//! | Help | About (not macOS), Report a Bug…, PolyWright on GitHub, Release Notes |
+//! | Help | About (not macOS), Report a Bug…, Report a Bug with the Project Agent… (in a project), PolyWright on GitHub, Release Notes |
 //!
 //! There is deliberately no Edit menu: its key equivalents would take
 //! Cmd+C and Cmd+V away from the text fields.
@@ -69,6 +69,8 @@ pub enum MenuAction {
     Zoom,
     /// Open the bug report form.
     ReportBug,
+    /// Open the Project Agent with a bug report started in the composer.
+    ReportBugWithAgent,
     /// Open PolyWright's repository.
     OpenGitHub,
     /// Open the release notes.
@@ -194,6 +196,9 @@ pub struct MenuState {
     pub project: Option<ProjectMenu>,
 }
 
+/// Help's item for reporting a bug with the Project Agent.
+pub const REPORT_WITH_AGENT: &str = "Report a Bug with the Project Agent…";
+
 /// A command item.
 fn action(label: &str, action: MenuAction, shortcut: Option<KeyboardShortcut>) -> MenuItem {
     action_if(label, action, shortcut, true)
@@ -255,7 +260,7 @@ pub fn menu_model(state: &MenuState) -> Vec<Menu> {
             ],
         });
     }
-    menus.push(help_menu(state.mac));
+    menus.push(help_menu(state.mac, state.project.is_some()));
     menus
 }
 
@@ -421,9 +426,10 @@ fn view_menu(state: &MenuState) -> Menu {
     }
 }
 
-/// Help: reporting a bug, the repository and the release notes; About
-/// elsewhere than macOS.
-fn help_menu(mac: bool) -> Menu {
+/// Help: reporting a bug, in the form or, in a project, with the Project
+/// Agent; the repository and the release notes; About elsewhere than
+/// macOS.
+fn help_menu(mac: bool, in_project: bool) -> Menu {
     let mut items = Vec::new();
     if !mac {
         items.extend([
@@ -433,6 +439,12 @@ fn help_menu(mac: bool) -> Menu {
     }
     items.extend([
         action("Report a Bug…", MenuAction::ReportBug, None),
+        action_if(
+            REPORT_WITH_AGENT,
+            MenuAction::ReportBugWithAgent,
+            None,
+            in_project,
+        ),
         action("PolyWright on GitHub", MenuAction::OpenGitHub, None),
         action("Release Notes", MenuAction::ReleaseNotes, None),
     ]);
