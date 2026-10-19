@@ -30,8 +30,20 @@ use crate::widgets::{Button, CardOpts, Size, card, checkbox, disclosure, link, s
 /// Where to get a Meta API key.
 pub(crate) const KEY_URL: &str = "https://dev.meta.ai";
 
-/// The command that installs the task runner.
-pub(crate) const INSTALL_COMMAND: &str = "cargo install leviath-cli";
+/// The command that installs the task runner on macOS and Linux: Leviath's
+/// own installer, which needs no Rust toolchain.
+pub(crate) const INSTALL_COMMAND: &str = "curl -fsSL https://leviath.dev/install.sh | sh";
+
+/// The same installer for Windows, run in PowerShell.
+pub(crate) const INSTALL_COMMAND_WINDOWS: &str = "irm https://leviath.dev/install.ps1 | iex";
+
+/// The install command for the system `os`.
+pub(crate) fn install_command(os: egui::os::OperatingSystem) -> &'static str {
+    match os {
+        egui::os::OperatingSystem::Windows => INSTALL_COMMAND_WINDOWS,
+        _ => INSTALL_COMMAND,
+    }
+}
 
 /// What the key field is called.
 pub(crate) const KEY_FIELD: &str = "API key";
@@ -403,8 +415,9 @@ fn command_box(ui: &mut Ui, copied: &mut Option<f64>, now: f64) {
         })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            let command = install_command(ui.ctx().os());
             ui.horizontal(|ui| {
-                ui.label(Text::Mono.color(INSTALL_COMMAND, p.text));
+                ui.label(Text::Mono.color(command, p.text));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let fresh = copied.is_some_and(|at| now - at < COPIED_FOR);
                     let label = if fresh { "Copied" } else { "Copy" };
@@ -413,7 +426,7 @@ fn command_box(ui: &mut Ui, copied: &mut Option<f64>, now: f64) {
                         .name("Copy the install command")
                         .show(ui);
                     if copy.clicked() {
-                        ui.ctx().copy_text(INSTALL_COMMAND.to_string());
+                        ui.ctx().copy_text(command.to_string());
                         *copied = Some(now);
                         ui.ctx().request_repaint_after_secs(COPIED_FOR as f32);
                     }

@@ -16,7 +16,7 @@ use super::{LaunchConfig, Rig, Setup, config};
 use crate::detail::{AgentView, DetailLevel};
 use crate::tests::fixtures::{new_user, ready_user};
 use crate::theme::Appearance;
-use crate::welcome::connect::{INSTALL_COMMAND, KEY_URL};
+use crate::welcome::connect::{INSTALL_COMMAND, INSTALL_COMMAND_WINDOWS, KEY_URL, install_command};
 use crate::welcome::onboarding::Step;
 use crate::welcome::{Needs, Stage};
 
@@ -362,7 +362,8 @@ fn the_task_runner_is_installed_checked_or_set_aside() {
     rig.click("Details");
     assert!(rig.has_label_containing("Specialists run on Leviath"));
     rig.press_once("Copy the install command");
-    assert_eq!(rig.copied(), [INSTALL_COMMAND]);
+    let os = rig.harness.ctx.os();
+    assert_eq!(rig.copied(), [install_command(os)]);
     rig.harness.step();
     assert!(rig.app().welcome.connect.copied.is_some());
     rig.launched_all();
@@ -610,4 +611,17 @@ fn storage_with(detail: DetailLevel, agents: AgentView) -> polywright_testkit::F
     };
     prefs.save(&mut storage);
     storage
+}
+
+#[test]
+fn the_install_command_is_leviath_s_own_installer_for_each_system() {
+    use eframe::egui::os::OperatingSystem;
+    assert_eq!(install_command(OperatingSystem::Mac), INSTALL_COMMAND);
+    assert_eq!(install_command(OperatingSystem::Nix), INSTALL_COMMAND);
+    assert_eq!(
+        install_command(OperatingSystem::Windows),
+        INSTALL_COMMAND_WINDOWS
+    );
+    assert!(INSTALL_COMMAND.contains("https://leviath.dev/install.sh"));
+    assert!(INSTALL_COMMAND_WINDOWS.contains("https://leviath.dev/install.ps1"));
 }
