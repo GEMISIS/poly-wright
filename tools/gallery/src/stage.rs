@@ -78,6 +78,7 @@ impl Stage {
             exit_after_frames: None,
             launched_at: Instant::now(),
             creator: launch == Launch::Creator,
+            dev_build: true,
         };
         let (launcher, launcher_endpoint) = launcher_channel(Arc::new(|| {}));
         let mut harness = Harness::builder()

@@ -10,20 +10,23 @@ fn args(list: &[&str]) -> Vec<OsString> {
 
 #[test]
 fn the_start_page_needs_no_arguments() {
-    assert_eq!(window_args(&WindowRequest::Start), args(&[]));
+    assert_eq!(window_args(&WindowRequest::Start), args(&["--detached"]));
 }
 
 #[test]
 fn a_project_window_is_opened_with_the_open_command() {
     let request = WindowRequest::Project(PathBuf::from("/work/todo-web"));
-    assert_eq!(window_args(&request), args(&["open", "/work/todo-web"]));
+    assert_eq!(
+        window_args(&request),
+        args(&["--detached", "open", "/work/todo-web"])
+    );
 }
 
 #[test]
 fn a_new_project_window_uses_the_new_project_flag() {
     assert_eq!(
         window_args(&WindowRequest::NewProject),
-        args(&["--new-project"])
+        args(&["--detached", "--new-project"])
     );
     assert_eq!(NEW_PROJECT_FLAG, "--new-project");
 }

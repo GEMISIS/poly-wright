@@ -6,8 +6,8 @@
 //! 1. applies what the native menu and the keyboard asked for;
 //! 2. on a project screen, applies every event its service has sent since
 //!    the last frame, through the pure reducer in [`crate::model`];
-//! 3. draws the screen and the debug window, collecting commands and
-//!    requests as controls fire;
+//! 3. draws the screen and, in a development build, the debug window,
+//!    collecting commands and requests as controls fire;
 //! 4. sends the commands, showing their pending state at once, and applies
 //!    the requests (closing a project, opening one);
 //! 5. keeps the window title and theme in step, schedules the next repaint
@@ -92,6 +92,9 @@ pub struct PolyWrightApp {
     launched_at: std::time::Instant,
     /// Whether the first frame was logged.
     started: bool,
+    /// Whether this is a development build, the only kind that offers the
+    /// debug window.
+    dev_build: bool,
     /// The last frame whose timing was recorded. egui can run the ui twice
     /// in one frame, and a frame must be measured once.
     measured_frame: Option<u64>,
@@ -111,7 +114,7 @@ impl PolyWrightApp {
         cues: CueSink,
     ) -> Self {
         let mut prefs = Prefs::load(storage);
-        if config.debug_ui {
+        if config.debug_ui && config.dev_build {
             prefs.debug_window = true;
         }
         theme::install(ctx, prefs.appearance);
@@ -131,6 +134,7 @@ impl PolyWrightApp {
             budget: FrameBudget::new(config.exit_after_frames),
             launched_at: config.launched_at,
             started: false,
+            dev_build: config.dev_build,
             measured_frame: None,
         };
         if let Some(project) = config.project {
@@ -350,7 +354,9 @@ impl eframe::App for PolyWrightApp {
             }
         };
         let mut debug_out = DebugOut::default();
-        debug::window(&ctx, &mut self.prefs, &self.stats, &mut debug_out);
+        if self.dev_build {
+            debug::window(&ctx, &mut self.prefs, &self.stats, &mut debug_out);
+        }
         debug_out.auditioned.extend(auditioned);
 
         self.apply_requests(requests);

@@ -12,14 +12,17 @@
 //! for some other Rust program should not flood PolyWright's output.
 //!
 //! Lines go to stderr, never stdout, so `polywright info --json` stays
-//! parseable. They are written by a background thread, never by the thread
+//! parseable. A window running on its own, with no terminal to write to,
+//! appends them to the [`log_file`] instead ([`LogTarget::File`]). They are written by a background thread, never by the thread
 //! that logs (see [`LogQueue`]), so a stalled stderr cannot freeze the
 //! window; [`flush`] waits for that thread at exit. Nothing here logs
 //! environment values wholesale: the only value ever echoed is the filter
 //! itself, in the error for an invalid one.
 
 use std::fmt;
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, IsTerminal, Write};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -117,6 +120,87 @@ pub fn resolve(flag: Option<&str>, env: Option<String>) -> Result<LogSpec, LogEr
 
 fn non_blank(value: Option<&str>) -> Option<&str> {
     value.filter(|v| !v.trim().is_empty())
+}
+
+/// Where log lines go.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LogTarget {
+    /// The process's stderr: a terminal command, or a window that holds the
+    /// terminal.
+    Stderr,
+    /// The end of this file: a window running on its own.
+    File(PathBuf),
+}
+
+/// The log file's name.
+pub const LOG_FILE_NAME: &str = "polywright.log";
+
+/// How big the log file may grow before the next window that opens it
+/// starts a new one, keeping the old one as [`previous_log`].
+pub const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
+
+/// Where a window running on its own writes its log, on the operating system
+/// named `os` (a value of [`std::env::consts::OS`]):
+/// `~/Library/Logs/PolyWright/polywright.log` on macOS, where Console finds
+/// it, and `logs/polywright.log` in PolyWright's folder of the user's local
+/// data elsewhere (`data_dir`, such as `~/.local/share` or
+/// `%LOCALAPPDATA%`). `None` when the system has no such folder.
+pub fn log_file(os: &str, home: Option<&Path>, data_dir: Option<&Path>) -> Option<PathBuf> {
+    if os == "macos" {
+        home.map(|home| home.join("Library/Logs/PolyWright").join(LOG_FILE_NAME))
+    } else {
+        data_dir.map(|data| {
+            data.join(polywright_ui::APP_ID)
+                .join("logs")
+                .join(LOG_FILE_NAME)
+        })
+    }
+}
+
+/// [`log_file`] for this system and this user.
+pub fn default_log_file() -> Option<PathBuf> {
+    log_file(
+        std::env::consts::OS,
+        dirs::home_dir().as_deref(),
+        dirs::data_local_dir().as_deref(),
+    )
+}
+
+/// Where the log file before `path` is kept: `polywright.1.log` beside it.
+pub fn previous_log(path: &Path) -> PathBuf {
+    path.with_extension("1.log")
+}
+
+/// Open the log file at `path` to append to it, creating it and its folder
+/// if they are missing. A file already `max_bytes` or bigger is first moved
+/// to [`previous_log`], replacing the one there, so the log never grows past
+/// about twice that.
+pub fn open_log_file(path: &Path, max_bytes: u64) -> io::Result<File> {
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    if fs::metadata(path).is_ok_and(|meta| meta.len() >= max_bytes) {
+        fs::rename(path, previous_log(path))?;
+    }
+    OpenOptions::new().create(true).append(true).open(path)
+}
+
+/// Install the process-wide subscriber for `target`: [`install`] for
+/// stderr, [`install_file`] for a file.
+pub fn install_for(spec: &LogSpec, target: &LogTarget) -> anyhow::Result<()> {
+    match target {
+        LogTarget::Stderr => install(spec),
+        LogTarget::File(path) => install_file(spec, path),
+    }
+}
+
+/// [`install`], appending to the log file at `path` (opened with
+/// [`open_log_file`], capped at [`MAX_LOG_BYTES`]) instead of stderr, with
+/// no colour. Fails, installing nothing, if the file cannot be opened.
+pub fn install_file(spec: &LogSpec, path: &Path) -> anyhow::Result<()> {
+    let file = open_log_file(path, MAX_LOG_BYTES)
+        .with_context(|| format!("could not open the log file {}", path.display()))?;
+    install_to(spec, Box::new(file), false, &spawn_log_thread)
 }
 
 /// How long [`flush`] waits for queued lines to reach stderr. At a normal
@@ -263,5 +347,105 @@ mod tests {
     #[test]
     fn the_default_filter_parses() {
         assert!(EnvFilter::try_new(DEFAULT_FILTER).is_ok());
+    }
+
+    #[test]
+    fn a_mac_logs_where_console_finds_it() {
+        assert_eq!(
+            log_file("macos", Some(Path::new("/Users/me")), None),
+            Some(PathBuf::from(
+                "/Users/me/Library/Logs/PolyWright/polywright.log"
+            ))
+        );
+        assert_eq!(log_file("macos", None, Some(Path::new("/data"))), None);
+    }
+
+    #[test]
+    fn elsewhere_the_log_is_in_the_data_folder() {
+        let data = Path::new("/home/me/.local/share");
+        let expected = data.join("dev.polywright.app/logs/polywright.log");
+        for os in ["linux", "windows", "freebsd"] {
+            assert_eq!(
+                log_file(os, Some(Path::new("/home/me")), Some(data)),
+                Some(expected.clone()),
+                "{os}"
+            );
+            assert_eq!(log_file(os, Some(Path::new("/home/me")), None), None);
+        }
+    }
+
+    #[test]
+    fn this_system_has_a_log_file() {
+        let path = default_log_file().expect("a home or data folder");
+        assert!(path.ends_with(LOG_FILE_NAME), "{}", path.display());
+    }
+
+    #[test]
+    fn the_previous_log_sits_beside_it() {
+        assert_eq!(
+            previous_log(Path::new("/logs/polywright.log")),
+            PathBuf::from("/logs/polywright.1.log")
+        );
+    }
+
+    #[test]
+    fn the_log_file_and_its_folder_are_created_and_appended_to() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("deep/logs/polywright.log");
+        open_log_file(&path, 1024)
+            .unwrap()
+            .write_all(b"one\n")
+            .unwrap();
+        open_log_file(&path, 1024)
+            .unwrap()
+            .write_all(b"two\n")
+            .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "one\ntwo\n");
+        assert!(!previous_log(&path).exists());
+    }
+
+    #[test]
+    fn a_full_log_starts_over_and_keeps_the_last_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("polywright.log");
+        fs::write(&path, "old enough\n").unwrap();
+        fs::write(previous_log(&path), "older\n").unwrap();
+        open_log_file(&path, 4)
+            .unwrap()
+            .write_all(b"new\n")
+            .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new\n");
+        assert_eq!(
+            fs::read_to_string(previous_log(&path)).unwrap(),
+            "old enough\n"
+        );
+    }
+
+    #[test]
+    fn a_log_file_that_cannot_be_made_is_an_error() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("file");
+        fs::write(&file, "").unwrap();
+        assert!(open_log_file(&file.join("polywright.log"), 1024).is_err());
+    }
+
+    #[test]
+    fn a_full_log_that_cannot_be_moved_is_an_error() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("polywright.log");
+        fs::write(&path, "full").unwrap();
+        // A folder where the previous log goes cannot be replaced by a file.
+        fs::create_dir(previous_log(&path)).unwrap();
+        fs::write(previous_log(&path).join("keep"), "").unwrap();
+        assert!(open_log_file(&path, 1).is_err());
+    }
+
+    #[test]
+    fn a_log_file_with_no_folder_is_opened_where_it_is() {
+        // A bare file name has an empty parent: the working directory.
+        let temp = tempfile::tempdir().unwrap();
+        let name = temp.path().join("polywright.log");
+        assert!(open_log_file(&name, 1024).is_ok());
+        assert!(open_log_file(Path::new(""), 1024).is_err());
     }
 }

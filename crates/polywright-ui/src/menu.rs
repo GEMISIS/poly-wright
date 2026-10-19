@@ -7,7 +7,7 @@
 //! |---|---|
 //! | PolyWright (macOS) | About, Settings… ⌘,, Hide, Hide Others, Show All, Quit ⌘Q |
 //! | File | New Project… ⌘N, Open Folder… ⌘O, Open Recent ▸, New Window ⇧⌘N, Close Project ⇧⌘W, Close Window ⌘W; elsewhere also Settings… and Exit |
-//! | View | Project Agent ⌘J, Panels ⌃⌘S, Project Start ⌘1, the panels, Changes ⌘2, Decisions ⌘3, Debug Window ⌥⌘I, Full Screen ⌃⌘F |
+//! | View | Project Agent ⌘J, Panels ⌃⌘S, Project Start ⌘1, the panels, Changes ⌘2, Decisions ⌘3, Debug Window ⌥⌘I (development builds), Full Screen ⌃⌘F |
 //! | Window (macOS) | Minimize ⌘M, Zoom |
 //! | Help | About (not macOS), Report a Bug…, PolyWright on GitHub, Release Notes |
 //!
@@ -183,6 +183,9 @@ pub struct MenuState {
     pub mac: bool,
     /// The recent projects, most recent first.
     pub recents: Vec<RecentItem>,
+    /// Whether this is a development build, the only kind whose View menu
+    /// offers the debug window.
+    pub dev_build: bool,
     /// Whether the debug window is open.
     pub debug_open: bool,
     /// Whether the window fills the screen.
@@ -333,7 +336,8 @@ fn recent_menu(recents: &[RecentItem]) -> Menu {
     }
 }
 
-/// View: the drawer, the nav, the pages, the debug window and full screen.
+/// View: the drawer, the nav, the pages, the debug window (in a development
+/// build) and full screen.
 fn view_menu(state: &MenuState) -> Menu {
     let project = state.project.clone().unwrap_or_default();
     let workspace = project.workspace;
@@ -390,14 +394,16 @@ fn view_menu(state: &MenuState) -> Menu {
             workspace,
         ),
         MenuItem::Separator,
-        MenuItem::Action {
+    ]);
+    if state.dev_build {
+        items.push(MenuItem::Action {
             label: "Show Debug Window".to_string(),
             action: MenuAction::ToggleDebug,
             shortcut: keys(CMD_ALT, Key::I),
             enabled: true,
             checked: Some(state.debug_open),
-        },
-    ]);
+        });
+    }
     let full = if state.full_screen {
         "Exit Full Screen"
     } else {
