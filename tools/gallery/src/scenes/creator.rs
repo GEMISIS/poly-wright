@@ -24,6 +24,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("creator-waiting", Launch::Creator, waiting),
         Scene::app("creator-failed", Launch::Creator, failed),
         Scene::app("creator-finished", Launch::Creator, finished),
+        Scene::app("creation-panels", Launch::Creator, creation_panels),
         Scene::app("setting-up-reading", Launch::Project, reading),
         Scene::app("setting-up-proposal", Launch::Project, setup_proposal),
         Scene::app("setting-up-no-key", Launch::Project, no_key),
@@ -249,6 +250,37 @@ fn failed(stage: &mut Stage) {
         conversation: fixtures::conv(),
     });
     stage.settle();
+}
+
+/// The panel designer fanning out after the scaffold landed: the Panels
+/// step building three panels in parallel, and the bar counting the designer
+/// and its builders.
+fn creation_panels(stage: &mut Stage) {
+    proposal(stage);
+    let mut designer = fixtures::task(
+        "t_panels",
+        "Design the starting panels",
+        "panel_designer",
+        polywright_core::TaskStatus::Running {
+            stage: Some("build".to_string()),
+        },
+        1,
+    );
+    designer.sub_agents = 3;
+    stage.emit(Event::TaskUpdated(Box::new(designer)));
+    progress(
+        stage,
+        vec![
+            (CreationStep::SaveConfig, StepState::Done, None),
+            (CreationStep::VersionControl, StepState::Done, None),
+            (CreationStep::Scaffold, StepState::Done, None),
+            (
+                CreationStep::Panels,
+                StepState::Running,
+                Some("Building 3 panels"),
+            ),
+        ],
+    );
 }
 
 fn finished(stage: &mut Stage) {

@@ -14,16 +14,22 @@
 //! compaction model: Leviath runs one only on the provider it names, which
 //! would bypass that preference.
 //!
+//! The panel designer fans out: one worker per panel, each a stage of its
+//! own graph, so nothing has to be installed for it either. Its builders'
+//! answers are checked against the panel schema PolyWright adds here.
+//!
 //! An unattended task allows file writes and edits, never the shell, so every
 //! shell command a coder or scaffolder runs asks the user. Their stages say
 //! so: learn from files, batch the few commands they must run (one test
 //! command, reused), say why before each, and never work around a denial.
 
 use polywright_backend::SpecialistDefinition;
+use polywright_backend::tools::PANEL_BUILDER_STAGE;
 use serde_json::Value;
 
 use crate::{
-    AGENT_CREATOR_ID, BUG_FILER_ID, CODER_ID, INVESTIGATOR_ID, PROVIDER_SCOUT_ID, SCAFFOLDER_ID,
+    AGENT_CREATOR_ID, BUG_FILER_ID, CODER_ID, INVESTIGATOR_ID, PANEL_DESIGNER_ID,
+    PROVIDER_SCOUT_ID, SCAFFOLDER_ID,
 };
 
 const CODER: &str = include_str!("graphs/coder.toml");
@@ -32,6 +38,7 @@ const SCAFFOLDER: &str = include_str!("graphs/scaffolder.toml");
 const AGENT_CREATOR: &str = include_str!("graphs/agent_creator.toml");
 const PROVIDER_SCOUT: &str = include_str!("graphs/provider_scout.toml");
 const BUG_FILER: &str = include_str!("graphs/bug_filer.toml");
+const PANEL_DESIGNER: &str = include_str!("graphs/panel_designer.toml");
 
 /// The agent creator. Its `examples` region is seeded with the
 /// investigator's graph as JSON, and its output stage's schema is the
@@ -47,15 +54,54 @@ pub(crate) fn agent_creator() -> SpecialistDefinition {
         AGENT_CREATOR,
     );
     let example = graph(INVESTIGATOR).to_string();
-    let examples = definition.graph["layout"]["regions"]
-        .as_array_mut()
-        .expect("the agent creator has regions")
-        .iter_mut()
-        .find(|region| region["name"] == "examples")
-        .expect("the agent creator has an examples region");
-    examples["seed"]["literal"] = Value::String(example);
+    seed(&mut definition.graph, "examples", example);
     set_schema(&mut definition.graph, crate::tools::specialist_draft());
     definition
+}
+
+/// The panel designer. Its `guide` region is seeded with polywright-a2ui's
+/// authoring guide; its builders answer with a panel file around
+/// [`polywright_a2ui::json_schema`], and its summary with a
+/// `PanelsDesigned`.
+fn panel_designer() -> SpecialistDefinition {
+    let mut definition = specialist(
+        PANEL_DESIGNER_ID,
+        "Panel designer",
+        "Designs this project's workspace panels and builds them in parallel, one builder per \
+         panel: decides which panels to make and how each works (diagrams, tables, charts, \
+         progress), writes the docs and data files each one shows, and reports the panels it \
+         added. Give it what to make: the starting panels, or one panel the user asked for, with \
+         what it should show. Its panels wait in Changes like any task's work.",
+        false,
+        PANEL_DESIGNER,
+    );
+    let guide = polywright_a2ui::authoring_guide().to_string();
+    seed(&mut definition.graph, "guide", guide);
+    let builder = crate::panels::panel_built(polywright_a2ui::json_schema());
+    stage(&mut definition.graph, PANEL_BUILDER_STAGE)["output"]["schema"] = builder;
+    set_schema(&mut definition.graph, crate::panels::panels_designed());
+    definition
+}
+
+/// Seed `graph`'s region `name` with `text`.
+fn seed(graph: &mut Value, name: &str, text: String) {
+    let region = graph["layout"]["regions"]
+        .as_array_mut()
+        .expect("a graph has regions")
+        .iter_mut()
+        .find(|region| region["name"] == name)
+        .expect("the graph has the region");
+    region["seed"]["literal"] = Value::String(text);
+}
+
+/// `graph`'s stage `name`.
+fn stage<'a>(graph: &'a mut Value, name: &str) -> &'a mut Value {
+    graph["stages"]
+        .as_array_mut()
+        .expect("a graph has stages")
+        .iter_mut()
+        .find(|stage| stage["name"] == name)
+        .expect("the graph has the stage")
 }
 
 /// The provider scout. Its output stage's schema is the `ScoutReport`
@@ -137,6 +183,7 @@ pub(crate) fn all() -> Vec<SpecialistDefinition> {
             false,
             SCAFFOLDER,
         ),
+        panel_designer(),
     ]
 }
 

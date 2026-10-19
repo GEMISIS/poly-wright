@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use polywright_backend::{
     Backend, BackendError, BackendStatus, BoxFuture, InteractionAnswer, McpServer, Providers,
-    TaskEvent, TaskRequest, TaskSink,
+    TaskEvent, TaskRequest, TaskSink, WorkerOutput,
 };
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
 use polywright_core::setup::ProviderPreference;
@@ -50,6 +50,7 @@ mod resolve;
 mod sidecar;
 mod user;
 mod watch;
+mod workers;
 mod ws;
 
 use crate::gql::{Client, backend_error, decode};
@@ -693,6 +694,17 @@ impl Backend for LeviathBackend {
         Box::pin(async move {
             let live = self.live().await?;
             catalog::mcp_servers(&live.client, self.sidecar.timings().request).await
+        })
+    }
+
+    fn worker_outputs(
+        &self,
+        run_id: String,
+    ) -> BoxFuture<'_, Result<Vec<WorkerOutput>, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            workers::worker_outputs(&live.client, &run_id, timeout).await
         })
     }
 }

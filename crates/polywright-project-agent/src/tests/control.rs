@@ -658,7 +658,7 @@ fn the_service_leaves_running_tasks_to_the_backend_when_the_ui_leaves() {
         .into_iter()
         .filter_map(|record| match record {
             TranscriptRecord::Message { message } => match message.content {
-                MessageContent::Notice { text } => Some(text),
+                MessageContent::Notice { text, .. } => Some(text),
                 _ => None,
             },
             _ => None,

@@ -12,7 +12,7 @@ use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin, Provide
 use crate::{
     Backend, BackendError, BoxFuture, CredentialError, CredentialProvider, InteractionAnswer,
     McpServer, Providers, Reasoner, ReasonerError, TaskEvent, TaskRequest, TaskSink, TurnEvent,
-    TurnOutcome, TurnRequest, TurnSink,
+    TurnOutcome, TurnRequest, TurnSink, WorkerOutput,
 };
 
 /// What a [`FakeBackend`] does when a task starts.
@@ -81,6 +81,8 @@ pub enum FakeBackendCall {
     ValidateGraph(serde_json::Value),
     /// `mcp_servers`.
     McpServers,
+    /// `worker_outputs`, with the run it read below.
+    WorkerOutputs(String),
 }
 
 /// What `models` answers.
@@ -97,6 +99,8 @@ pub type DoneReply = Result<(), BackendError>;
 pub type IssuesReply = Result<Vec<String>, BackendError>;
 /// What `mcp_servers` answers.
 pub type McpServersReply = Result<Vec<McpServer>, BackendError>;
+/// What `worker_outputs` answers.
+pub type WorkerOutputsReply = Result<Vec<WorkerOutput>, BackendError>;
 
 /// What `share_key` and `prefer_provider` answer when nothing was queued.
 const PREFERRED: ProviderPreference = ProviderPreference::Preferred {
@@ -115,6 +119,7 @@ struct Replies {
     install: VecDeque<DoneReply>,
     validate: VecDeque<IssuesReply>,
     mcp: VecDeque<McpServersReply>,
+    workers: VecDeque<WorkerOutputsReply>,
 }
 
 /// The next of `queue`, keeping the last one to repeat; `default` when none
@@ -142,7 +147,8 @@ impl FakeBackend {
     ///
     /// The capability methods answer what the `on_*` methods queued, in
     /// order, with the last repeating. With nothing queued, `models`,
-    /// `providers`, `validate_graph` and `mcp_servers` find nothing, `connect` answers
+    /// `providers`, `validate_graph`, `mcp_servers` and `worker_outputs`
+    /// find nothing, `connect` answers
     /// [`ConnectOutcome::Done`], `share_key` and `prefer_provider` answer
     /// that the provider is preferred, and `install_web_tools` succeeds.
     pub fn new(status: BackendStatus, scripts: Vec<FakeTaskScript>) -> Self {
@@ -204,6 +210,12 @@ impl FakeBackend {
     /// Queue an answer to `mcp_servers`.
     pub fn on_mcp_servers(&self, reply: McpServersReply) -> &Self {
         self.replies().mcp.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `worker_outputs`.
+    pub fn on_worker_outputs(&self, reply: WorkerOutputsReply) -> &Self {
+        self.replies().workers.push_back(reply);
         self
     }
 
@@ -354,6 +366,12 @@ impl Backend for FakeBackend {
     fn mcp_servers(&self) -> BoxFuture<'_, McpServersReply> {
         self.record(FakeBackendCall::McpServers);
         let reply = next(&mut self.replies().mcp, Ok(Vec::new()));
+        Box::pin(async move { reply })
+    }
+
+    fn worker_outputs(&self, run_id: String) -> BoxFuture<'_, WorkerOutputsReply> {
+        self.record(FakeBackendCall::WorkerOutputs(run_id));
+        let reply = next(&mut self.replies().workers, Ok(Vec::new()));
         Box::pin(async move { reply })
     }
 }

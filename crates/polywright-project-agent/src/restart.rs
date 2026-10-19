@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use polywright_core::ActivityKind;
-use polywright_core::conversation::{MessageContent, Role};
+use polywright_core::conversation::{MessageContent, NoticeTone, Role};
 use polywright_core::task::TaskRecord;
 
 use crate::service::{Service, Target};
@@ -49,7 +49,10 @@ impl Service {
                 .as_ref()
                 .filter(|id| state.conversations.contains_key(*id));
             if let Some(id) = open {
-                let content = MessageContent::Notice { text };
+                let content = MessageContent::Notice {
+                    text,
+                    tone: NoticeTone::Warning,
+                };
                 self.post(id, conversation(&mut state, id), Role::System, content);
             }
         }
