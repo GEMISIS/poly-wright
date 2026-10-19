@@ -34,6 +34,9 @@ fn every_document_is_valid_against_leviath_s_schema() {
         ("web tools", catalog_ops::WEB_TOOLS),
         ("mcp servers", catalog_ops::MCP_SERVERS),
         ("workers", crate::workers::WORKERS),
+        ("send message", crate::messages::SEND),
+        ("run status", crate::messages::STATUS),
+        ("progress", crate::messages::PROGRESS),
     ] {
         if let Err(errors) = ExecutableDocument::parse_and_validate(&schema, document, name) {
             panic!("{name} does not match Leviath's schema:\n{errors}");
@@ -91,6 +94,8 @@ fn a_run_record_reads() {
     // An answer without the runs below reads as not knowing them.
     assert_eq!(run.below, None);
     let run = run.run.expect("some");
+    // Without `acceptsMessages`, whether it takes messages is not known.
+    assert_eq!(run.accepts_messages, None);
     assert_eq!(run.current_stage.expect("stage").name, "implement");
     assert!(run.wait_reason.expect("wait").needs_a_person);
     let ask = run.open_interaction.expect("ask");

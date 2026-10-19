@@ -231,9 +231,45 @@ impl TaskAnswer {
     }
 }
 
+/// What became of a message sent to a running task, such as "use port 3000
+/// instead".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageDelivery {
+    /// It reached the task, which reads it on its next turn.
+    Delivered,
+    /// The step the task is on does not take messages.
+    NotTaking,
+    /// The task had already finished.
+    Finished,
+}
+
+impl MessageDelivery {
+    /// What it means, in a few words for the user.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Delivered => "Delivered",
+            Self::NotTaking => "Its current step doesn't take messages",
+            Self::Finished => "It had already finished",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_s_delivery_reads_as_words() {
+        assert_eq!(MessageDelivery::Delivered.words(), "Delivered");
+        assert_eq!(
+            MessageDelivery::NotTaking.words(),
+            "Its current step doesn't take messages"
+        );
+        assert_eq!(MessageDelivery::Finished.words(), "It had already finished");
+        let json = serde_json::to_value(MessageDelivery::NotTaking).unwrap();
+        assert_eq!(json, serde_json::json!("not_taking"));
+    }
 
     fn every_status() -> [(TaskStatus, bool); 7] {
         [
