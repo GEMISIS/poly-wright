@@ -45,6 +45,10 @@ pub struct TaskRequest {
     /// `unattended` says. The user's own setting, read when the task starts;
     /// the task's changes still wait for the user to apply them.
     pub run_without_asking: bool,
+    /// Tools it may call without asking, by name, beyond what `unattended`
+    /// allows: only for a call the user already confirmed exactly, such as
+    /// the bug filer's issue on GitHub.
+    pub allow: Vec<String>,
 }
 
 /// Something that happened to a running task.
@@ -170,6 +174,44 @@ pub enum BackendError {
     Transport(String),
 }
 
+/// One MCP server the backend has configured, as its settings name it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct McpServer {
+    /// Its name, which every one of its tools is named after:
+    /// `<name>__<tool>`.
+    pub name: String,
+    /// The program a stdio server runs, such as `npx` or `docker`.
+    pub command: Option<String>,
+    /// The program's arguments, in order.
+    pub args: Vec<String>,
+    /// Where an HTTP server is.
+    pub url: Option<String>,
+}
+
+impl McpServer {
+    /// Whether it is a GitHub server: its name, its command line or its URL
+    /// mentions GitHub, in any letter case.
+    pub fn is_github(&self) -> bool {
+        let mut words = vec![self.name.as_str()];
+        words.extend(self.command.as_deref());
+        words.extend(self.args.iter().map(String::as_str));
+        words.extend(self.url.as_deref());
+        words
+            .iter()
+            .any(|word| word.to_ascii_lowercase().contains("github"))
+    }
+
+    /// The name the backend gives its tool `tool`: `<name>__<tool>`.
+    pub fn tool(&self, tool: &str) -> String {
+        format!("{}__{tool}", self.name)
+    }
+}
+
+/// The first GitHub server among `servers` ([`McpServer::is_github`]).
+pub fn github_server(servers: &[McpServer]) -> Option<&McpServer> {
+    servers.iter().find(|server| server.is_github())
+}
+
 /// What [`Backend::providers`] answers: every provider the backend knows,
 /// and the user's provider order, best first.
 pub type Providers = (Vec<ProviderInfo>, Vec<String>);
@@ -260,11 +302,56 @@ pub trait Backend: Send + Sync {
         &self,
         graph: serde_json::Value,
     ) -> BoxFuture<'_, Result<Vec<String>, BackendError>>;
+    /// The MCP servers the backend has configured, whose tools a
+    /// specialist's stage can be granted by name. A server whose settings
+    /// do not resolve is left out.
+    fn mcp_servers(&self) -> BoxFuture<'_, Result<Vec<McpServer>, BackendError>>;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn server(name: &str) -> McpServer {
+        McpServer {
+            name: name.to_string(),
+            ..McpServer::default()
+        }
+    }
+
+    #[test]
+    fn a_github_server_is_found_by_its_name_command_line_or_url() {
+        let by_args = McpServer {
+            command: Some("npx".to_string()),
+            args: vec![
+                "-y".to_string(),
+                "@modelcontextprotocol/server-GitHub".to_string(),
+            ],
+            ..server("issues")
+        };
+        let by_command = McpServer {
+            command: Some("/opt/github-mcp-server".to_string()),
+            ..server("tracker")
+        };
+        let by_url = McpServer {
+            url: Some("https://api.githubcopilot.com/mcp/".to_string()),
+            ..server("remote")
+        };
+        for found in [server("GitHub"), by_args, by_command, by_url] {
+            assert!(found.is_github(), "{found:?}");
+        }
+        let other = McpServer {
+            command: Some("npx".to_string()),
+            args: vec!["@modelcontextprotocol/server-filesystem".to_string()],
+            url: Some("https://mcp.example.com".to_string()),
+            ..server("files")
+        };
+        assert!(!other.is_github());
+        let servers = [other, server("gh-work"), server("github")];
+        assert_eq!(github_server(&servers), Some(&servers[2]));
+        assert_eq!(github_server(&servers[..2]), None);
+        assert_eq!(servers[2].tool("create_issue"), "github__create_issue");
+    }
 
     #[test]
     fn errors_say_what_went_wrong() {

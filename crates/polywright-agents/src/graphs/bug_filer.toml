@@ -1,0 +1,154 @@
+# PolyWright's bug filer: files a bug report the user confirmed on
+# PolyWright's GitHub repository, through a GitHub MCP server the user set up
+# in Leviath, sent to Leviath as an inline run graph, and hands back the
+# issue's address as JSON.
+#
+# file -> report
+#
+# It runs only after the user confirmed the exact title and body in the
+# Report dialog. `issue_title` and `issue_body` are those, word for word;
+# `gist_files` holds the report's text files, redacted; `task` says how the
+# body ends, with a gist or without one. Nothing from the user's conversation
+# with the Project Agent reaches this run unless they chose to include it.
+#
+# The GitHub tools are not in this file. A GitHub MCP server's tools are
+# named `<server>__<tool>`, and the server's name is the user's choice, so
+# PolyWright adds them to the `file` stage's `tools` when it starts the run,
+# by name: the tools that create an issue (`create_issue`, or `issue_write`
+# on newer servers) and a gist (`create_gist`). Naming tools rather than
+# granting the whole server (`connectors`) keeps every other GitHub tool out
+# of reach; an `<server>__<tool>` name the server does not offer grants
+# nothing, and Leviath never refuses one. MCP tools ask by default and a
+# graph cannot lift that, so PolyWright allows exactly these in the spawn's
+# `launch`: the user already approved what they send.
+#
+# No file tools and no shell: every tool that writes or runs anything on
+# the machine is denied for the whole graph. The report stage's output
+# `schema` is set by PolyWright from the `BugFiled` type it parses the
+# answer into.
+#
+# Stages name models and never a provider, and there is no compaction model.
+
+[graph]
+title = "PolyWright bug filer"
+description = "Files a bug report the user confirmed on PolyWright's GitHub repository"
+entry = "file"
+
+tool_permissions = { write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", context_export = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+
+[[graph.inputs]]
+name = "task"
+type = { kind = "text", multiline = true }
+required = true
+description = "What to file, and the two ways the issue's body may end."
+binds = [{ region = "task" }]
+
+[[graph.inputs]]
+name = "issue_title"
+type = { kind = "text" }
+required = true
+description = "The issue's title, exactly as the user confirmed it."
+binds = [{ region = "issue_title" }]
+
+[[graph.inputs]]
+name = "issue_body"
+type = { kind = "text", multiline = true }
+required = true
+description = "The issue's body, exactly as the user confirmed it, before its closing line."
+binds = [{ region = "issue_body" }]
+
+[[graph.inputs]]
+name = "gist_files"
+type = { kind = "text", multiline = true }
+description = "The report's text files, redacted, each after a `--- file: <name> ---` line."
+binds = [{ region = "gist_files" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    { name = "task", kind = "pinned", budget = "2%", required = true, required_message = "The bug filer needs a task.", volatility = "stable" },
+    { name = "issue_title", kind = "pinned", budget = "1%", required = true, required_message = "The bug filer needs the issue's title.", volatility = "stable" },
+    { name = "issue_body", kind = "pinned", budget = "12%", required = true, required_message = "The bug filer needs the issue's body.", volatility = "stable" },
+    { name = "gist_files", kind = "pinned", budget = "30%", volatility = "stable" },
+    # What was created, one line each: `gist: <url>`, `issue: <url>`, or why
+    # it could not be. The report is written from this, and the edge into it
+    # waits until it holds something.
+    { name = "filed", kind = "pinned", budget = "1%", volatility = "grows" },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 30, eviction = { bulk = 10 } }, budget = "30%" },
+]
+
+# ─── Stage 1: File ───────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "file"
+description = "Make the gist, if a gist tool is here, then the issue"
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+tools = ["context_write", "context_append", "context_read"]
+max_iterations = 12
+max_revisits = 1
+tool_routing = { default_region = "conversation", keep_results = true }
+system_prompt = """
+You are PolyWright's bug filer. The user confirmed a bug report about
+PolyWright and asked for it to be filed on GitHub, in the repository
+GEMISIS/poly-wright (owner GEMISIS, repository poly-wright). Nobody is
+watching this run, so never wait for an answer.
+
+1. If one of your tools creates a gist, make exactly one secret gist
+   (public: false) holding the files in `gist_files`, each under the name on
+   its `--- file: <name> ---` line, with the issue's title as its
+   description. If the tool takes a single file, make one file named
+   polywright-report.md holding them all, each under a `## <name>` heading.
+   Record its address: context_append to `filed`, `gist: <url>`. If there is
+   no such tool, skip this step.
+2. Make exactly one issue in GEMISIS/poly-wright with the tool that creates
+   issues (for a tool that does several things, such as issue_write, its
+   create method). Its title is `issue_title`, exactly. Its body is
+   `issue_body`, exactly as written, then a blank line, then the closing
+   line `task` gives: the one with the gist's address when you made a gist,
+   the other when you did not. Set nothing else: no labels, no assignees, no
+   milestone. Record its address: context_append to `filed`,
+   `issue: <url>`.
+
+The user approved the title and the body word for word: never change,
+shorten, fix or add to them. Never touch another repository, never edit,
+comment on or close an issue, and never file twice. If a tool fails, record
+why in `filed` and stop. Then take the `report` edge."""
+
+[[graph.edges]]
+name = "report"
+from = "file"
+to = "report"
+hint = "You filed the issue, or it could not be filed"
+gate = { require_regions = ["filed"], max_attempts = 2, message = "Record the issue's address (or why it could not be filed) in `filed` (context_append) before reporting." }
+
+# A failed inference or a revisit-exhausted stage still reports.
+[[graph.edges]]
+name = "report_error"
+from = "file"
+to = "report"
+when = "error"
+
+[[graph.edges]]
+name = "report_dead_end"
+from = "file"
+to = "report"
+when = "dead_end"
+
+# ─── Final output ────────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "report"
+description = "Hand back the issue's address"
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+mode = "output"
+tools = ["submit_output"]
+max_iterations = 4
+allow_complete = true
+require_output = true
+output = { format = "json", instructions = "One JSON object: issue_url, and gist_url when a gist was made." }
+system_prompt = """
+Hand back what `filed` records, as one JSON object (submit_output):
+- issue_url: the issue's address, as the tool returned it, such as
+  https://github.com/GEMISIS/poly-wright/issues/123. When no issue was made,
+  an empty string.
+- gist_url: the gist's address, left out when no gist was made.
+Never invent an address: each one comes from a tool's result."""

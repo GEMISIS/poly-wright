@@ -24,16 +24,16 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use polywright_backend::{BackendError, Providers};
+use polywright_backend::{BackendError, McpServer, Providers};
 use polywright_core::Secret;
 use polywright_core::capability::{ConnectHow, ModelInfo, ProviderAuth, ProviderInfo};
 use serde_json::{Map, Value, json};
 
 use crate::catalog_ops::{
     AgentTools, AuthKind, CONFIG, ConfigData, ConfigShape, DELETE_SCRIPT, KIND_PROVIDER, KIND_TOOL,
-    MODELS, ModelRow, ModelsData, PROVIDER, ProviderData, ProviderRow, REFRESH, SIGN_IN,
-    SignInData, UPDATE_CONFIG, UPSERT_SCRIPT, UpsertData, VALIDATE, ValidateData, ValidateOutcome,
-    WEB_TOOLS, WebToolsData,
+    MCP_SERVERS, MODELS, McpServerRow, McpServersData, ModelRow, ModelsData, PROVIDER,
+    ProviderData, ProviderRow, REFRESH, SIGN_IN, SignInData, UPDATE_CONFIG, UPSERT_SCRIPT,
+    UpsertData, VALIDATE, ValidateData, ValidateOutcome, WEB_TOOLS, WebToolsData,
 };
 use crate::gql::{Client, backend_error, decode};
 use crate::ops::Issue;
@@ -41,6 +41,10 @@ use crate::ops::Issue;
 /// The most pages of models read: past it, a server whose cursor never ends
 /// cannot keep PolyWright reading.
 pub const MAX_MODEL_PAGES: usize = 50;
+
+/// The most pages of MCP servers read, for the same reason as
+/// [`MAX_MODEL_PAGES`].
+pub const MAX_MCP_PAGES: usize = 20;
 
 /// The tools [`plan_web_tools`] puts in Leviath's global tools directory.
 pub const WEB_TOOL_NAMES: [&str; 2] = ["web_search", "web_fetch"];
@@ -108,6 +112,42 @@ pub async fn models(client: &Client, timeout: Duration) -> Result<Vec<ModelInfo>
         }
     }
     Ok(models)
+}
+
+/// Every MCP server in the config whose settings resolve, read page by
+/// page. `mcpServers` reads the config alone and never connects to one.
+pub async fn mcp_servers(
+    client: &Client,
+    timeout: Duration,
+) -> Result<Vec<McpServer>, BackendError> {
+    let mut servers = Vec::new();
+    let mut after: Option<String> = None;
+    for _ in 0..MAX_MCP_PAGES {
+        let page: McpServersData =
+            ask(client, MCP_SERVERS, json!({ "after": after }), timeout).await?;
+        servers.extend(
+            page.mcp_servers
+                .results
+                .into_iter()
+                .filter(|row| row.config_error.is_none())
+                .map(mcp_server),
+        );
+        after = page.mcp_servers.cursor;
+        if after.is_none() {
+            break;
+        }
+    }
+    Ok(servers)
+}
+
+/// A config row as an [`McpServer`].
+fn mcp_server(row: McpServerRow) -> McpServer {
+    McpServer {
+        name: row.name,
+        command: row.command,
+        args: row.args,
+        url: row.url,
+    }
 }
 
 /// A catalog row as a [`ModelInfo`].

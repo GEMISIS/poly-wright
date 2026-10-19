@@ -22,13 +22,16 @@
 use polywright_backend::SpecialistDefinition;
 use serde_json::Value;
 
-use crate::{AGENT_CREATOR_ID, CODER_ID, INVESTIGATOR_ID, PROVIDER_SCOUT_ID, SCAFFOLDER_ID};
+use crate::{
+    AGENT_CREATOR_ID, BUG_FILER_ID, CODER_ID, INVESTIGATOR_ID, PROVIDER_SCOUT_ID, SCAFFOLDER_ID,
+};
 
 const CODER: &str = include_str!("graphs/coder.toml");
 const INVESTIGATOR: &str = include_str!("graphs/investigator.toml");
 const SCAFFOLDER: &str = include_str!("graphs/scaffolder.toml");
 const AGENT_CREATOR: &str = include_str!("graphs/agent_creator.toml");
 const PROVIDER_SCOUT: &str = include_str!("graphs/provider_scout.toml");
+const BUG_FILER: &str = include_str!("graphs/bug_filer.toml");
 
 /// The agent creator. Its `examples` region is seeded with the
 /// investigator's graph as JSON, and its output stage's schema is the
@@ -68,6 +71,23 @@ pub(crate) fn provider_scout() -> SpecialistDefinition {
         PROVIDER_SCOUT,
     );
     set_schema(&mut definition.graph, crate::tools::scout_report());
+    definition
+}
+
+/// The bug filer. Its output stage's schema is the `BugFiled` PolyWright
+/// parses its answer into; PolyWright adds the GitHub server's tools to its
+/// `file` stage when it starts it.
+pub(crate) fn bug_filer() -> SpecialistDefinition {
+    let mut definition = specialist(
+        BUG_FILER_ID,
+        "Bug filer",
+        "Files a bug report the user confirmed on PolyWright's GitHub repository, word for word, \
+         through the GitHub server the user set up in the task runner, with the report's files in \
+         a secret gist when it can make one, and hands back the issue's address.",
+        true,
+        BUG_FILER,
+    );
+    set_schema(&mut definition.graph, crate::tools::bug_filed());
     definition
 }
 

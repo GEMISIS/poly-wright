@@ -42,6 +42,7 @@ pub fn request(graph: Value) -> TaskRequest {
         metadata: BTreeMap::from([("polywright.project".to_string(), "todo".to_string())]),
         unattended: true,
         run_without_asking: false,
+        allow: Vec::new(),
     }
 }
 
@@ -127,6 +128,30 @@ fn a_spawn_request_carries_graph_workdir_launch_and_metadata() {
     // Left out, never null: `@oneOf` refuses a null.
     assert_eq!(spawn.get("launch"), None);
     assert!(!spawn.to_string().contains("null"));
+}
+
+#[test]
+fn the_tools_a_request_allows_go_ahead_and_nothing_else_does() {
+    let mut req = request(coder());
+    req.allow = vec!["github__create_issue".into(), "github__create_gist".into()];
+    let spawn = spawn_request(&req, "w1");
+    assert_eq!(
+        spawn["launch"],
+        json!({ "allow": ["write_file", "edit_file", "github__create_issue", "github__create_gist"] })
+    );
+    req.unattended = false;
+    let spawn = spawn_request(&req, "w1");
+    assert_eq!(
+        spawn["launch"],
+        json!({ "allow": ["github__create_issue", "github__create_gist"] })
+    );
+    let variables = json!({ "request": spawn });
+    assert_eq!(check_spawn_variables(&variables), Ok(()), "{variables}");
+    req.run_without_asking = true;
+    assert_eq!(
+        spawn_request(&req, "w1")["launch"],
+        json!({ "unattended": { "all": true } })
+    );
 }
 
 #[test]
