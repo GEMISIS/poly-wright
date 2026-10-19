@@ -119,20 +119,67 @@ fn ready() -> BackendStatus {
     }
 }
 
-/// The keys given to Leviath, and whether Leviath takes them.
-#[derive(Default)]
+/// Leviath as the launcher sees it: the keys given to it and whether it
+/// takes them, where Meta stands in its preference, and whether it takes a
+/// change to that preference.
 struct Sharer {
     shared: Mutex<Vec<Secret>>,
     refuses: bool,
+    /// Where sharing a key leaves Meta.
+    after_share: ProviderPreference,
+    /// What reading the preference finds.
+    standing: ProviderPreference,
+    /// How many times the preference was read.
+    reads: Mutex<usize>,
+    /// What letting specialists use Meta answers.
+    preferring: Result<ProviderPreference, String>,
+    /// How many times it was asked to.
+    preferred: Mutex<usize>,
+}
+
+impl Default for Sharer {
+    fn default() -> Self {
+        Self {
+            shared: Mutex::new(Vec::new()),
+            refuses: false,
+            after_share: ProviderPreference::Unknown,
+            standing: ProviderPreference::Unknown,
+            reads: Mutex::new(0),
+            preferring: Ok(preferred()),
+            preferred: Mutex::new(0),
+        }
+    }
 }
 
 impl Sharer {
-    fn share(&self, key: &Secret) -> Result<(), String> {
+    fn share(&self, key: &Secret) -> Result<ProviderPreference, String> {
         self.shared.lock().unwrap().push(key.clone());
         match self.refuses {
             true => Err("lev is gone".to_string()),
-            false => Ok(()),
+            false => Ok(self.after_share.clone()),
         }
+    }
+
+    fn read(&self) -> ProviderPreference {
+        *self.reads.lock().unwrap() += 1;
+        self.standing.clone()
+    }
+
+    fn prefer(&self) -> Result<ProviderPreference, String> {
+        *self.preferred.lock().unwrap() += 1;
+        self.preferring.clone()
+    }
+}
+
+fn preferred() -> ProviderPreference {
+    ProviderPreference::Preferred {
+        made_default: false,
+    }
+}
+
+fn left_out() -> ProviderPreference {
+    ProviderPreference::LeftOut {
+        preference: vec!["anthropic".to_string()],
     }
 }
 
@@ -141,6 +188,17 @@ fn launcher(keys: Arc<Keys>, settings: Arc<dyn SettingsStore>) -> Launcher {
 }
 
 fn sharing(keys: Arc<Keys>, settings: Arc<dyn SettingsStore>, sharer: Arc<Sharer>) -> Launcher {
+    checking(keys, settings, sharer, ready)
+}
+
+fn checking(
+    keys: Arc<Keys>,
+    settings: Arc<dyn SettingsStore>,
+    sharer: Arc<Sharer>,
+    runner: fn() -> BackendStatus,
+) -> Launcher {
+    let reader = Arc::clone(&sharer);
+    let preferrer = Arc::clone(&sharer);
     Launcher::new(LauncherParts {
         recents: Arc::new(MemoryRecentsStore::default()),
         settings,
@@ -150,8 +208,10 @@ fn sharing(keys: Arc<Keys>, settings: Arc<dyn SettingsStore>, sharer: Arc<Sharer
         os: "linux",
         now: SystemTime::now,
         credentials: keys,
-        task_runner: Arc::new(ready),
+        task_runner: Arc::new(runner),
         share_key: Arc::new(move |key: &Secret| sharer.share(key)),
+        meta_preference: Arc::new(move || reader.read()),
+        prefer_meta: Arc::new(move || preferrer.prefer()),
         profile: polywright_core::profile::Profile::real(Default::default()),
     })
 }
@@ -201,6 +261,117 @@ fn the_user_s_setup_reports_the_key_the_settings_and_the_last_check() {
     assert_eq!(setup_of(&checked).task_runner, ready());
     let events = launcher.handle(LauncherCommand::LoadUserSetup);
     assert_eq!(setup_of(&events).task_runner, ready());
+}
+
+#[test]
+fn the_check_reads_where_meta_stands_and_every_report_keeps_it() {
+    let sharer = Arc::new(Sharer {
+        standing: left_out(),
+        ..Sharer::default()
+    });
+    let launcher = sharing(
+        Arc::new(Keys::in_leviath()),
+        Arc::new(MemorySettingsStore::default()),
+        Arc::clone(&sharer),
+    );
+    let before = launcher.handle(LauncherCommand::LoadUserSetup);
+    assert_eq!(
+        setup_of(&before).meta_preference,
+        ProviderPreference::Unknown
+    );
+    let checked = launcher.handle(LauncherCommand::CheckTaskRunner);
+    assert_eq!(setup_of(&checked).meta_preference, left_out());
+    let later = launcher.handle(LauncherCommand::LoadUserSetup);
+    assert_eq!(setup_of(&later).meta_preference, left_out());
+    assert_eq!(*sharer.reads.lock().unwrap(), 1);
+}
+
+fn not_installed() -> BackendStatus {
+    BackendStatus::NotInstalled {
+        hint: "install it".to_string(),
+    }
+}
+
+#[test]
+fn nothing_is_read_from_a_task_runner_that_is_not_installed() {
+    let sharer = Arc::new(Sharer {
+        standing: left_out(),
+        ..Sharer::default()
+    });
+    let launcher = checking(
+        Arc::new(Keys::in_leviath()),
+        Arc::new(MemorySettingsStore::default()),
+        Arc::clone(&sharer),
+        not_installed,
+    );
+    let checked = launcher.handle(LauncherCommand::CheckTaskRunner);
+    assert_eq!(
+        setup_of(&checked).meta_preference,
+        ProviderPreference::Unknown
+    );
+    assert_eq!(*sharer.reads.lock().unwrap(), 0);
+}
+
+#[test]
+fn a_key_that_fills_an_empty_preference_says_so() {
+    let made = ProviderPreference::Preferred { made_default: true };
+    let sharer = Arc::new(Sharer {
+        after_share: made.clone(),
+        ..Sharer::default()
+    });
+    let launcher = sharing(
+        Arc::new(Keys::default()),
+        Arc::new(MemorySettingsStore::default()),
+        sharer,
+    );
+    let events = launcher.handle(LauncherCommand::StoreApiKey {
+        key: Secret::new("k".repeat(20)),
+        share: true,
+    });
+    assert_eq!(setup_of(&events).meta_preference, made);
+}
+
+#[test]
+fn letting_specialists_use_meta_reports_where_it_stands() {
+    let sharer = Arc::new(Sharer {
+        standing: left_out(),
+        ..Sharer::default()
+    });
+    let launcher = sharing(
+        Arc::new(Keys::in_leviath()),
+        Arc::new(MemorySettingsStore::default()),
+        Arc::clone(&sharer),
+    );
+    launcher.handle(LauncherCommand::CheckTaskRunner);
+    let events = launcher.handle(LauncherCommand::LetSpecialistsUseMeta);
+    assert_eq!(events.len(), 1);
+    assert_eq!(setup_of(&events).meta_preference, preferred());
+    assert_eq!(*sharer.preferred.lock().unwrap(), 1);
+}
+
+#[test]
+fn a_change_leviath_refuses_is_said_and_the_preference_kept() {
+    let _trace = tracing_guard();
+    let sharer = Arc::new(Sharer {
+        standing: left_out(),
+        preferring: Err("lev is gone".to_string()),
+        ..Sharer::default()
+    });
+    let launcher = sharing(
+        Arc::new(Keys::in_leviath()),
+        Arc::new(MemorySettingsStore::default()),
+        sharer,
+    );
+    launcher.handle(LauncherCommand::CheckTaskRunner);
+    let events = launcher.handle(LauncherCommand::LetSpecialistsUseMeta);
+    assert_eq!(setup_of(&events).meta_preference, left_out());
+    assert_eq!(
+        events[1],
+        LauncherEvent::Refused {
+            about: LauncherSubject::MetaPreference,
+            message: NOT_PREFERRED.to_string(),
+        }
+    );
 }
 
 #[test]

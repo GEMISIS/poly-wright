@@ -105,6 +105,8 @@ pub(crate) enum Confirm {
     Discard(TaskId),
     /// Make the project a git repository.
     InitGit,
+    /// Add Meta to the end of Leviath's provider preference.
+    PreferMeta,
     /// Use this model, which trains on what the user sends it.
     ShareData(String),
 }

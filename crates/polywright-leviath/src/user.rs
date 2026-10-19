@@ -1,43 +1,44 @@
 //! What the user sets up in Leviath with no project open: sharing the model
-//! key with specialists, and stopping a sandbox profile's daemon.
+//! key with specialists, letting specialists use it, and stopping a sandbox
+//! profile's daemon.
 //!
 //! Sharing a key is the same passthrough a connected provider gets
-//! ([`crate::catalog::write_provider`] with [`ConnectHow::ApiKey`]): an
+//! ([`crate::catalog::write_provider`] with an API key): an
 //! [`AdminSession`] writes `updateConfig.providers[{provider, key}]`, so it
 //! works whichever credential store Leviath keeps its keys in. The key only
-//! travels as a [`Secret`], and is masked out of any error.
+//! travels as a [`Secret`], and is masked out of any error. In the same
+//! session an empty provider preference is filled with the provider (see
+//! [`crate::preference`]).
 
 use std::path::Path;
 
 use polywright_backend::BackendError;
 use polywright_core::Secret;
-use polywright_core::capability::ConnectHow;
+use polywright_core::setup::ProviderPreference;
 
 use crate::admin::AdminSession;
 use crate::preflight::{lev_command, tail};
-use crate::{LeviathParts, catalog, resolve};
+use crate::{LeviathParts, catalog, preference, resolve};
 
 /// The provider PolyWright's own key is for.
 pub const META_PROVIDER: &str = "meta";
 
 /// Give Leviath `key` for `provider` through a settings server, with `lev`
-/// (or the one found the way a window finds it) on `parts`.
+/// (or the one found the way a window finds it) on `parts`, then fill an
+/// empty preference with `provider` in the same session. Where `provider`
+/// stands afterwards.
 pub async fn share_key(
     lev: Option<&Path>,
     parts: &LeviathParts,
     provider: &str,
     key: &Secret,
-) -> Result<(), BackendError> {
-    let how = ConnectHow::ApiKey {
-        provider: provider.to_string(),
-        get_key_url: None,
-    };
+) -> Result<ProviderPreference, BackendError> {
+    let timeout = parts.timings.request;
     let shared = async {
         let session = AdminSession::open(lev, parts, "key").await?;
-        let written =
-            catalog::write_provider(session.client(), &how, Some(key), parts.timings.request).await;
+        let written = preference::share(session.client(), provider, key, timeout).await;
         session.close().await;
-        written.map(drop)
+        written
     };
     shared
         .await
@@ -46,8 +47,58 @@ pub async fn share_key(
 
 /// [`share_key`] for Meta's key, on a runtime of its own, for a caller that
 /// is not async. It waits for `lev`, so call it off the UI thread.
-pub fn share_key_now(parts: &LeviathParts, key: &Secret) -> Result<(), BackendError> {
+pub fn share_key_now(
+    parts: &LeviathParts,
+    key: &Secret,
+) -> Result<ProviderPreference, BackendError> {
     runtime().block_on(share_key(None, parts, META_PROVIDER, key))
+}
+
+/// Put `provider` at the end of Leviath's provider preference through a
+/// settings server (a one-way door the user confirmed), and say where it
+/// stands afterwards.
+pub async fn prefer_provider(
+    lev: Option<&Path>,
+    parts: &LeviathParts,
+    provider: &str,
+) -> Result<ProviderPreference, BackendError> {
+    let session = AdminSession::open(lev, parts, "prefer").await?;
+    let preferred = preference::prefer(session.client(), provider, parts.timings.request).await;
+    session.close().await;
+    preferred
+}
+
+/// [`prefer_provider`] for Meta, on a runtime of its own, for a caller that
+/// is not async. It waits for `lev`, so call it off the UI thread.
+pub fn prefer_meta_now(parts: &LeviathParts) -> Result<ProviderPreference, BackendError> {
+    runtime().block_on(prefer_provider(None, parts, META_PROVIDER))
+}
+
+/// Where `provider` stands in Leviath's provider preference, read with the
+/// `config` query on a settings server without admin rights. Reading starts
+/// no daemon, so with the daemon stopped, or anything else in the way, it
+/// is [`ProviderPreference::Unknown`].
+pub async fn read_preference(
+    lev: Option<&Path>,
+    parts: &LeviathParts,
+    provider: &str,
+) -> ProviderPreference {
+    let read = async {
+        let session = AdminSession::open_reader(lev, parts, "read").await?;
+        let found = preference::read(session.client(), provider, parts.timings.request).await;
+        session.close().await;
+        found
+    };
+    read.await.unwrap_or_else(|error| {
+        tracing::info!(%error, "Leviath's provider preference was not read");
+        ProviderPreference::Unknown
+    })
+}
+
+/// [`read_preference`] for Meta, on a runtime of its own, for a caller that
+/// is not async. It waits for `lev`, so call it off the UI thread.
+pub fn meta_preference_now(parts: &LeviathParts) -> ProviderPreference {
+    runtime().block_on(read_preference(None, parts, META_PROVIDER))
 }
 
 /// Stop the daemon of the Leviath home `parts` run in, with `lev daemon

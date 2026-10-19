@@ -32,7 +32,7 @@ use std::time::SystemTime;
 
 use polywright_backend::CredentialProvider;
 use polywright_core::profile::Profile;
-use polywright_core::setup::BackendStatus;
+use polywright_core::setup::{BackendStatus, ProviderPreference};
 
 use polywright_core::project::{Project, ProjectError};
 use polywright_core::recents::{
@@ -51,8 +51,8 @@ pub use system::{
     Invocation, NEW_PROJECT_FLAG, Spawner, SystemSpawner, reveal_invocation, window_args,
 };
 pub use user::{
-    KEY_NOT_FOUND, KEY_NOT_SAVED, KEY_NOT_SHARED, KeySharer, MIN_KEY_CHARS, NOT_READ, NOT_SAVED,
-    TaskRunnerCheck, key_problem,
+    KEY_NOT_FOUND, KEY_NOT_SAVED, KEY_NOT_SHARED, KeySharer, MIN_KEY_CHARS, MetaPreferrer,
+    NOT_PREFERRED, NOT_READ, NOT_SAVED, PreferenceReader, TaskRunnerCheck, key_problem,
 };
 
 /// Shows the system's folder picker. A seam: the binary passes one backed by
@@ -88,6 +88,10 @@ pub struct LauncherParts {
     pub task_runner: Arc<TaskRunnerCheck>,
     /// Gives a key to Leviath for specialists.
     pub share_key: Arc<KeySharer>,
+    /// Reads where Meta stands in Leviath's provider preference.
+    pub meta_preference: Arc<PreferenceReader>,
+    /// Puts Meta at the end of Leviath's provider preference.
+    pub prefer_meta: Arc<MetaPreferrer>,
     /// Where everything is kept: the default projects folder, and the
     /// sandbox profile new windows stay in.
     pub profile: Profile,
@@ -98,6 +102,9 @@ pub struct Launcher {
     parts: LauncherParts,
     /// What the task runner's last check said.
     task_runner: Mutex<BackendStatus>,
+    /// Where Meta stood in Leviath's provider preference when it was last
+    /// read or changed.
+    meta_preference: Mutex<ProviderPreference>,
 }
 
 impl Launcher {
@@ -106,6 +113,7 @@ impl Launcher {
         Self {
             parts,
             task_runner: Mutex::new(BackendStatus::Unknown),
+            meta_preference: Mutex::new(ProviderPreference::Unknown),
         }
     }
 
@@ -135,6 +143,7 @@ impl Launcher {
             LauncherCommand::StoreApiKey { key, share } => self.store_key(&key, share),
             LauncherCommand::SetAutonomy(level) => self.set_autonomy(level),
             LauncherCommand::SetOnboarding(version) => self.set_onboarding(version),
+            LauncherCommand::LetSpecialistsUseMeta => self.let_specialists_use_meta(),
         }
     }
 

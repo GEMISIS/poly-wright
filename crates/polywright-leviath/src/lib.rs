@@ -23,6 +23,7 @@ use polywright_backend::{
     TaskRequest, TaskSink,
 };
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
+use polywright_core::setup::ProviderPreference;
 use polywright_core::task::TaskStatus;
 use polywright_core::{Secret, TaskId};
 use serde_json::json;
@@ -41,6 +42,7 @@ mod events;
 mod gql;
 mod inputs;
 mod ops;
+mod preference;
 mod preflight;
 mod registry;
 mod resolve;
@@ -58,7 +60,10 @@ use crate::ws::Socket;
 
 pub use check::{check, check_now};
 pub use isolate::Isolation;
-pub use user::{META_PROVIDER, share_key, share_key_now, stop_daemon, stop_daemon_now};
+pub use user::{
+    META_PROVIDER, meta_preference_now, prefer_meta_now, prefer_provider, read_preference,
+    share_key, share_key_now, stop_daemon, stop_daemon_now,
+};
 
 /// How to reach Leviath for one project window.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -638,6 +643,24 @@ impl Backend for LeviathBackend {
             let connected = self.connect_provider(&how, key.as_ref()).await;
             connected.map_err(|error| catalog::mask(error, key.as_ref()))
         })
+    }
+
+    fn share_key(
+        &self,
+        provider: String,
+        key: Secret,
+    ) -> BoxFuture<'_, Result<ProviderPreference, BackendError>> {
+        Box::pin(async move {
+            let shared = self.share_provider_key(&provider, &key).await;
+            shared.map_err(|error| catalog::mask(error, Some(&key)))
+        })
+    }
+
+    fn prefer_provider(
+        &self,
+        provider: String,
+    ) -> BoxFuture<'_, Result<ProviderPreference, BackendError>> {
+        Box::pin(async move { self.prefer(&provider).await })
     }
 
     fn install_web_tools(

@@ -12,6 +12,11 @@
 //!
 //! Like a window's sidecar it is written down in PolyWright's sidecar registry
 //! while it runs, so one a crash left behind is stopped by the next start.
+//!
+//! The same kind of server, without `--allow-admin`, reads the settings when
+//! no project is open ([`AdminSession::open_reader`]). Reading starts
+//! nothing the user did not already have running: with the daemon stopped,
+//! it is refused rather than started.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -30,7 +35,12 @@ use crate::resolve;
 use crate::sidecar::{Tail, check, drain_stderr, drain_stdout, ready, serve_name};
 use crate::spawn::{ChildProcess, ProcessSpec};
 
-/// A `lev serve --allow-admin` that is up, for one act.
+/// Why the settings are not read with the daemon stopped.
+pub const DAEMON_STOPPED: &str =
+    "the Leviath daemon is not running, so PolyWright did not start one just to read its settings";
+
+/// A `lev serve --allow-admin` that is up, for one act, or a plain `lev
+/// serve` that reads the settings.
 ///
 /// Dropping it kills the server; [`AdminSession::close`] also waits for it
 /// to exit and takes its registry entry away.
@@ -52,6 +62,28 @@ impl AdminSession {
         parts: &LeviathParts,
         tag: &str,
     ) -> Result<Self, BackendError> {
+        Self::open_as(lev, parts, tag, true).await
+    }
+
+    /// Start one without admin rights, only to read the settings, named
+    /// `pw-read-<tag>`. Refused, with nothing started, when the daemon is
+    /// not running.
+    pub async fn open_reader(
+        lev: Option<&Path>,
+        parts: &LeviathParts,
+        tag: &str,
+    ) -> Result<Self, BackendError> {
+        Self::open_as(lev, parts, tag, false).await
+    }
+
+    /// [`AdminSession::open`], or with `admin` unset
+    /// [`AdminSession::open_reader`].
+    async fn open_as(
+        lev: Option<&Path>,
+        parts: &LeviathParts,
+        tag: &str,
+        admin: bool,
+    ) -> Result<Self, BackendError> {
         let host = parts.host.as_ref();
         let spawner = parts.spawner.as_ref();
         let timings = &parts.timings;
@@ -63,10 +95,12 @@ impl AdminSession {
         let found = preflight::serve_checks(&lev, host, spawner, timings.command)
             .await
             .map_err(unready)?;
-        if !found.daemon_running {
-            preflight::start_daemon(&lev, host, spawner, timings.ready)
+        match (found.daemon_running, admin) {
+            (true, _) => {}
+            (false, true) => preflight::start_daemon(&lev, host, spawner, timings.ready)
                 .await
-                .map_err(unready)?;
+                .map_err(unready)?,
+            (false, false) => return Err(BackendError::Unavailable(DAEMON_STOPPED.to_string())),
         }
         let token = new_token(host).map_err(|error| {
             unready(attention(
@@ -75,7 +109,7 @@ impl AdminSession {
             ))
         })?;
         let spawned = spawner
-            .spawn(&admin_spec(&lev, host, tag, &token))
+            .spawn(&serve_spec(&lev, host, tag, &token, admin))
             .map_err(|error| {
                 unready(attention(
                     format!("PolyWright could not start `lev serve`: {error}"),
@@ -103,9 +137,12 @@ impl AdminSession {
                 session.close().await;
                 // What it said before it gave up, for the message.
                 let _ = tokio::time::timeout(timings.grace, stderr).await;
+                let command = match admin {
+                    true => "lev serve --allow-admin",
+                    false => "lev serve",
+                };
                 return Err(BackendError::Unavailable(format!(
-                    "Leviath's API server for settings (lev serve --allow-admin) did not \
-                     start: {}",
+                    "Leviath's API server for settings ({command}) did not start: {}",
                     tail.text()
                 )));
             }
@@ -161,24 +198,32 @@ impl Drop for AdminSession {
     }
 }
 
-/// The `lev serve --allow-admin` command, named `pw-admin-<tag>`, with
-/// `token` in its environment only.
-pub fn admin_spec(lev: &Path, host: &dyn crate::host::Host, tag: &str, token: &str) -> ProcessSpec {
-    let name = serve_name(&format!("admin-{tag}"));
-    let mut spec = lev_command(
-        lev,
-        host,
-        &[
-            "serve",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            "0",
-            "--name",
-            &name,
-            "--allow-admin",
-        ],
-    );
+/// The `lev serve` command for a settings server, named `pw-admin-<tag>`
+/// with `--allow-admin` when `admin` is set and `pw-read-<tag>` without it,
+/// with `token` in its environment only.
+pub fn serve_spec(
+    lev: &Path,
+    host: &dyn crate::host::Host,
+    tag: &str,
+    token: &str,
+    admin: bool,
+) -> ProcessSpec {
+    let (kind, flag) = match admin {
+        true => ("admin", Some("--allow-admin")),
+        false => ("read", None),
+    };
+    let name = serve_name(&format!("{kind}-{tag}"));
+    let mut args = vec![
+        "serve",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "0",
+        "--name",
+        &name,
+    ];
+    args.extend(flag);
+    let mut spec = lev_command(lev, host, &args);
     spec.env.push(("LEVIATH_API_TOKEN".into(), token.into()));
     spec
 }

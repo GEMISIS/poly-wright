@@ -8,12 +8,15 @@
 //! a project's service uses, and the task runner is checked by the same
 //! preflight its backend runs, through [`TaskRunnerCheck`]. A key shared
 //! with specialists goes to Leviath through [`KeySharer`], Leviath's own
-//! settings. Every command answers with the whole [`UserSetup`]; a key
-//! travels only as a [`Secret`] and never reaches the log.
+//! settings, and where Meta stands in Leviath's provider preference is read
+//! with the check ([`PreferenceReader`]) and changed only once the user
+//! confirms it ([`MetaPreferrer`]). Every command answers with the whole
+//! [`UserSetup`]; a key travels only as a [`Secret`] and never reaches the
+//! log.
 
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::settings::UserSettings;
-use polywright_core::setup::BackendStatus;
+use polywright_core::setup::{BackendStatus, ProviderPreference};
 use polywright_core::{LauncherEvent, LauncherSubject, Secret, UserSetup};
 
 use super::{Launcher, refused};
@@ -24,11 +27,22 @@ use super::{Launcher, refused};
 /// command loop.
 pub type TaskRunnerCheck = dyn Fn() -> BackendStatus + Send + Sync;
 
-/// Gives the key to Leviath for specialists, or says why it could not. A
-/// seam: the binary passes Leviath's settings passthrough, which starts a
-/// short-lived `lev serve`, and tests a scripted answer. It runs programs,
-/// so a shared key is stored off the launcher's command loop.
-pub type KeySharer = dyn Fn(&Secret) -> Result<(), String> + Send + Sync;
+/// Gives the key to Leviath for specialists, filling an empty provider
+/// preference with Meta, and says where Meta stands afterwards, or why it
+/// could not. A seam: the binary passes Leviath's settings passthrough,
+/// which starts a short-lived `lev serve`, and tests a scripted answer. It
+/// runs programs, so a shared key is stored off the launcher's command loop.
+pub type KeySharer = dyn Fn(&Secret) -> Result<ProviderPreference, String> + Send + Sync;
+
+/// Reads where Meta stands in Leviath's provider preference, without
+/// changing anything. A seam like [`KeySharer`]; it runs programs, so the
+/// launcher calls it with the task runner's check, off its command loop.
+pub type PreferenceReader = dyn Fn() -> ProviderPreference + Send + Sync;
+
+/// Puts Meta at the end of Leviath's provider preference, once the user
+/// confirmed it, and says where it stands afterwards, or why it could not.
+/// A seam like [`KeySharer`].
+pub type MetaPreferrer = dyn Fn() -> Result<ProviderPreference, String> + Send + Sync;
 
 /// The fewest characters a pasted key can have and still be a key.
 pub const MIN_KEY_CHARS: usize = 12;
@@ -55,6 +69,9 @@ pub const KEY_NOT_SAVED: &str = "Couldn’t save your key — this computer’s 
 /// Why a saved key could not be given to specialists.
 pub const KEY_NOT_SHARED: &str = "Your key is saved for PolyWright, but Leviath didn’t take it, so specialists can’t use it yet. Check Leviath, then save the key again.";
 
+/// Why specialists still can't use the Meta key after the user asked.
+pub const NOT_PREFERRED: &str = "Leviath didn’t take the change, so specialists still can’t use your Meta key. Check Leviath, then try again.";
+
 /// Why a saved key still is not found.
 pub const KEY_NOT_FOUND: &str =
     "Your key was saved, but PolyWright couldn’t find it afterwards. Try again, or open Details.";
@@ -80,22 +97,60 @@ impl Launcher {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
+        let meta_preference = self
+            .meta_preference
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         UserSetup {
             credentials: self.parts.credentials.status(settings.credentials),
             task_runner,
             autonomy: settings.autonomy,
             onboarding: settings.onboarding,
+            meta_preference,
         }
     }
 
-    /// Check the task runner, remember what it said, and report.
+    /// Check the task runner, and, unless it is not installed, read where
+    /// Meta stands in its provider preference; remember both, and report.
     pub(super) fn check_task_runner(&self) -> Vec<LauncherEvent> {
         let status = (self.parts.task_runner)();
+        let standing = match status {
+            BackendStatus::NotInstalled { .. } => ProviderPreference::Unknown,
+            _ => (self.parts.meta_preference)(),
+        };
         *self
             .task_runner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = status;
+        self.remember_meta(standing);
         vec![self.user_setup()]
+    }
+
+    /// Remember where Meta stands in Leviath's provider preference.
+    fn remember_meta(&self, standing: ProviderPreference) {
+        *self
+            .meta_preference
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = standing;
+    }
+
+    /// The user confirmed letting specialists use their Meta key: put Meta
+    /// at the end of Leviath's provider preference, and report.
+    pub(super) fn let_specialists_use_meta(&self) -> Vec<LauncherEvent> {
+        match (self.parts.prefer_meta)() {
+            Ok(standing) => {
+                self.remember_meta(standing);
+                vec![self.user_setup()]
+            }
+            Err(error) => {
+                tracing::warn!(%error, "Leviath did not let specialists use the Meta key");
+                vec![
+                    self.user_setup(),
+                    refused(LauncherSubject::MetaPreference, NOT_PREFERRED),
+                ]
+            }
+        }
     }
 
     /// Store `key` as PolyWright's own, give it to Leviath for specialists
@@ -112,7 +167,7 @@ impl Launcher {
         }
         self.use_own_key();
         let shared = match share {
-            true => (self.parts.share_key)(&key),
+            true => (self.parts.share_key)(&key).map(|standing| self.remember_meta(standing)),
             false => Ok(()),
         };
         let setup = self.setup();

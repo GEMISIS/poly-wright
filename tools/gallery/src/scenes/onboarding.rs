@@ -3,10 +3,10 @@
 
 use eframe::egui::accesskit::Role;
 use polywright_core::launcher::{LauncherEvent, LauncherSubject, UserSetup};
-use polywright_core::setup::{BackendStatus, KeyOrigin};
+use polywright_core::setup::{BackendStatus, KeyOrigin, ProviderPreference};
 
 use super::{Launch, Scene};
-use crate::fixtures::{new_user, ready_user, runner_missing};
+use crate::fixtures::{self, new_user, ready_user, runner_missing};
 use crate::stage::Stage;
 
 /// First-run setup's scenes.
@@ -31,6 +31,9 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("onboarding-runner-missing", Launch::FirstRun, runner),
         Scene::app("onboarding-runner-checked", Launch::FirstRun, runner_checked),
         Scene::app("onboarding-done", Launch::FirstRun, done),
+        Scene::app("onboarding-meta-left-out", Launch::FirstRun, meta_left_out),
+        Scene::app("onboarding-meta-confirm", Launch::FirstRun, meta_confirm),
+        Scene::app("onboarding-meta-default", Launch::FirstRun, meta_default),
         Scene::app("gate-key", Launch::Returning, gate_key),
         Scene::app("gate-runner", Launch::Returning, gate_runner),
     ]
@@ -166,6 +169,35 @@ fn runner_checked(stage: &mut Stage) {
     runner(stage);
     stage.click("Check again");
     stage.launcher_says(LauncherEvent::UserSetup(with_key(ready_user().task_runner)));
+}
+
+/// "Get connected" with the key found and used, while the user's Leviath
+/// leaves Meta out of its provider preference.
+fn meta_left_out(stage: &mut Stage) {
+    let user = UserSetup {
+        meta_preference: fixtures::meta_left_out(),
+        ..with_key(ready_user().task_runner)
+    };
+    connect(stage, user);
+    walk(stage, &["Use it", "Details"]);
+}
+
+/// The same, asking to confirm "Let specialists use Meta".
+fn meta_confirm(stage: &mut Stage) {
+    meta_left_out(stage);
+    stage.click("Let specialists use Meta");
+}
+
+/// A key pasted and shared into a fresh Leviath, which made Meta the
+/// default provider.
+fn meta_default(stage: &mut Stage) {
+    key_paste(stage);
+    stage.type_into(Role::PasswordInput, "API key", "mai-4f9c2e7a1b3d5f80");
+    stage.click("Connect");
+    let mut user = with_key(ready_user().task_runner);
+    user.credentials.found = Some(KeyOrigin::PolyWrightKeychain);
+    user.meta_preference = ProviderPreference::Preferred { made_default: true };
+    stage.launcher_says(LauncherEvent::UserSetup(user));
 }
 
 fn done(stage: &mut Stage) {

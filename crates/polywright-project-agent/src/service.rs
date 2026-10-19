@@ -22,7 +22,7 @@ use polywright_core::conversation::{ConversationKind, CreatorMode};
 use polywright_core::decision::DecisionRecord;
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::{SettingsStore, UserSettings};
-use polywright_core::setup::BackendStatus;
+use polywright_core::setup::{BackendStatus, ProviderPreference};
 use polywright_core::store::{StateStore, StoreError, TranscriptRecord};
 use polywright_core::task::TaskRecord;
 use polywright_core::vcs::Vcs;
@@ -116,6 +116,9 @@ pub(crate) struct Service {
     pub(crate) resumed: AtomicBool,
     /// The backend's status at its last probe.
     pub(crate) backend_status: Mutex<BackendStatus>,
+    /// Where the user's Meta key stood in Leviath's provider preference when
+    /// it was last read or changed.
+    pub(crate) meta_preference: Mutex<ProviderPreference>,
     /// How often a browser sign-in is checked for, in milliseconds.
     pub(crate) sign_in_every_ms: AtomicU64,
     /// How many times a browser sign-in is checked for.
@@ -152,6 +155,7 @@ impl Service {
             closing: AtomicBool::new(false),
             resumed: AtomicBool::new(false),
             backend_status: Mutex::new(BackendStatus::Unknown),
+            meta_preference: Mutex::new(ProviderPreference::Unknown),
             sign_in_every_ms: AtomicU64::new(SIGN_IN_EVERY_MS),
             sign_in_tries: AtomicU32::new(SIGN_IN_TRIES),
             settings_warned: AtomicBool::new(false),
@@ -239,6 +243,7 @@ impl Service {
             }
             Command::InitProjectState => self.init_project_state(),
             Command::InitGit => self.init_git(),
+            Command::LetSpecialistsUseMeta => self.let_specialists_use_meta(),
             Command::SetCredentialSource(source) => {
                 self.change_settings(&mut |settings| settings.credentials = source);
             }

@@ -8,15 +8,19 @@ use polywright_audio::Cue;
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::launcher::{LauncherCommand, LauncherEvent, LauncherSubject, UserSetup};
 use polywright_core::settings::ONBOARDING_VERSION;
-use polywright_core::setup::BackendStatus;
+use polywright_core::setup::{BackendStatus, ProviderPreference};
 use polywright_core::{Event, Secret};
 use polywright_testkit::tracing_guard;
 
 use super::{LaunchConfig, Rig, Setup, config};
 use crate::detail::{AgentView, DetailLevel};
-use crate::tests::fixtures::{new_user, ready_user};
+use crate::tests::fixtures::{meta_left_out, new_user, ready_user};
 use crate::theme::Appearance;
-use crate::welcome::connect::{INSTALL_COMMAND, INSTALL_COMMAND_WINDOWS, KEY_URL, install_command};
+use crate::views::setup_checklist::{LET_SPECIALISTS_USE_META, META_CONFIRM};
+use crate::welcome::connect::{
+    INSTALL_COMMAND, INSTALL_COMMAND_WINDOWS, KEY_URL, META_ONLY, SPECIALISTS_TITLE,
+    install_command,
+};
 use crate::welcome::onboarding::Step;
 use crate::welcome::{Needs, Stage};
 
@@ -383,6 +387,84 @@ fn the_task_runner_is_installed_checked_or_set_aside() {
     rig.launcher_says(LauncherEvent::UserSetup(with_key(ready_user().task_runner)));
     assert!(rig.has_label("Task runner ready"));
     assert!(!rig.app().prefs.without_specialists);
+}
+
+/// A user with a key found whose Leviath prefers Anthropic, leaving Meta
+/// out.
+fn meta_left_out_user() -> UserSetup {
+    UserSetup {
+        meta_preference: meta_left_out(),
+        ..with_key(ready_user().task_runner)
+    }
+}
+
+/// The lowest "Let specialists use Meta" on screen: the popover's, once it
+/// is open.
+fn confirm_letting_specialists_use_meta(rig: &mut Rig) {
+    let mut buttons: Vec<_> = rig
+        .harness
+        .query_all_by_label(LET_SPECIALISTS_USE_META)
+        .filter(|node| node.accesskit_node().role() == Role::Button)
+        .collect();
+    assert_eq!(buttons.len(), 2, "the card's and the popover's");
+    buttons.sort_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+    buttons.pop().expect("the popover's button").click();
+    rig.harness.step();
+    rig.harness.step();
+}
+
+#[test]
+fn get_connected_lets_specialists_use_meta_once_the_user_confirms() {
+    let mut rig = window(Some(new_user()));
+    to_summary(&mut rig);
+    rig.launcher_says(LauncherEvent::UserSetup(meta_left_out_user()));
+    rig.click("Keep these settings");
+    rig.click("Use it");
+    assert!(rig.has_label(SPECIALISTS_TITLE));
+    rig.click("Details");
+    assert!(rig.has_label_containing("best first: anthropic."));
+    rig.launched_all();
+    rig.click(LET_SPECIALISTS_USE_META);
+    assert!(rig.has_label(META_CONFIRM));
+    assert!(rig.launched_all().is_empty(), "not before the confirmation");
+    confirm_letting_specialists_use_meta(&mut rig);
+    assert_eq!(rig.launched_all(), [LauncherCommand::LetSpecialistsUseMeta]);
+    assert!(rig.app().welcome.connect.preferring);
+    rig.launcher_says(LauncherEvent::UserSetup(meta_left_out_user()));
+    rig.launcher_says(LauncherEvent::Refused {
+        about: LauncherSubject::MetaPreference,
+        message: "Leviath didn’t take the change.".to_string(),
+    });
+    assert!(rig.has_label("Leviath didn’t take the change."));
+    assert!(!rig.app().welcome.connect.preferring);
+
+    rig.click(LET_SPECIALISTS_USE_META);
+    confirm_letting_specialists_use_meta(&mut rig);
+    assert_eq!(rig.app().welcome.connect.prefer_refusal, None);
+    let preferred = UserSetup {
+        meta_preference: ProviderPreference::Preferred {
+            made_default: false,
+        },
+        ..meta_left_out_user()
+    };
+    rig.launcher_says(LauncherEvent::UserSetup(preferred));
+    assert!(!rig.has_label(SPECIALISTS_TITLE));
+}
+
+#[test]
+fn a_key_that_made_meta_the_default_says_specialists_will_use_it() {
+    let mut rig = window(Some(new_user()));
+    to_summary(&mut rig);
+    rig.click("Keep these settings");
+    rig.type_into(Role::PasswordInput, "API key", "mai-0123456789abcdef");
+    rig.click("Connect");
+    let made = UserSetup {
+        meta_preference: ProviderPreference::Preferred { made_default: true },
+        ..with_key(ready_user().task_runner)
+    };
+    rig.launcher_says(LauncherEvent::UserSetup(made));
+    assert!(rig.has_label_containing(META_ONLY));
+    assert!(!rig.has_label(SPECIALISTS_TITLE));
 }
 
 #[test]

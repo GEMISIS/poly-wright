@@ -7,7 +7,7 @@ use polywright_core::Secret;
 use polywright_core::TaskId;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
 use polywright_core::settings::CredentialSource;
-use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin};
+use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin, ProviderPreference};
 
 use crate::{
     Backend, BackendError, BoxFuture, CredentialError, CredentialProvider, InteractionAnswer,
@@ -63,6 +63,15 @@ pub enum FakeBackendCall {
         /// The key.
         key: Option<Secret>,
     },
+    /// `share_key`, with what it was given.
+    ShareKey {
+        /// The provider.
+        provider: String,
+        /// The key.
+        key: Secret,
+    },
+    /// `prefer_provider`, with the provider.
+    PreferProvider(String),
     /// `install_web_tools`, with the Brave key it was given.
     InstallWebTools {
         /// The key.
@@ -78,10 +87,17 @@ pub type ModelsReply = Result<Vec<ModelInfo>, BackendError>;
 pub type ProvidersReply = Result<Providers, BackendError>;
 /// What `connect` answers.
 pub type ConnectReply = Result<ConnectOutcome, BackendError>;
+/// What `share_key` and `prefer_provider` answer.
+pub type PreferenceReply = Result<ProviderPreference, BackendError>;
 /// What `install_web_tools` answers.
 pub type DoneReply = Result<(), BackendError>;
 /// What `validate_graph` answers: the issues found.
 pub type IssuesReply = Result<Vec<String>, BackendError>;
+
+/// What `share_key` and `prefer_provider` answer when nothing was queued.
+const PREFERRED: ProviderPreference = ProviderPreference::Preferred {
+    made_default: false,
+};
 
 /// The scripted answers to the capability methods, each in order with the
 /// last one repeating.
@@ -90,6 +106,8 @@ struct Replies {
     models: VecDeque<ModelsReply>,
     providers: VecDeque<ProvidersReply>,
     connect: VecDeque<ConnectReply>,
+    share: VecDeque<PreferenceReply>,
+    prefer: VecDeque<PreferenceReply>,
     install: VecDeque<DoneReply>,
     validate: VecDeque<IssuesReply>,
 }
@@ -119,8 +137,9 @@ impl FakeBackend {
     ///
     /// The capability methods answer what the `on_*` methods queued, in
     /// order, with the last repeating. With nothing queued, `models`,
-    /// `providers` and `validate_graph` find nothing, and `connect` answers
-    /// [`ConnectOutcome::Done`] and `install_web_tools` succeeds.
+    /// `providers` and `validate_graph` find nothing, `connect` answers
+    /// [`ConnectOutcome::Done`], `share_key` and `prefer_provider` answer
+    /// that the provider is preferred, and `install_web_tools` succeeds.
     pub fn new(status: BackendStatus, scripts: Vec<FakeTaskScript>) -> Self {
         Self {
             status,
@@ -150,6 +169,18 @@ impl FakeBackend {
     /// Queue an answer to `connect`.
     pub fn on_connect(&self, reply: ConnectReply) -> &Self {
         self.replies().connect.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `share_key`.
+    pub fn on_share_key(&self, reply: PreferenceReply) -> &Self {
+        self.replies().share.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `prefer_provider`.
+    pub fn on_prefer_provider(&self, reply: PreferenceReply) -> &Self {
+        self.replies().prefer.push_back(reply);
         self
     }
 
@@ -282,6 +313,18 @@ impl Backend for FakeBackend {
     fn connect(&self, how: ConnectHow, key: Option<Secret>) -> BoxFuture<'_, ConnectReply> {
         self.record(FakeBackendCall::Connect { how, key });
         let reply = next(&mut self.replies().connect, Ok(ConnectOutcome::Done));
+        Box::pin(async move { reply })
+    }
+
+    fn share_key(&self, provider: String, key: Secret) -> BoxFuture<'_, PreferenceReply> {
+        self.record(FakeBackendCall::ShareKey { provider, key });
+        let reply = next(&mut self.replies().share, Ok(PREFERRED));
+        Box::pin(async move { reply })
+    }
+
+    fn prefer_provider(&self, provider: String) -> BoxFuture<'_, PreferenceReply> {
+        self.record(FakeBackendCall::PreferProvider(provider));
+        let reply = next(&mut self.replies().prefer, Ok(PREFERRED));
         Box::pin(async move { reply })
     }
 

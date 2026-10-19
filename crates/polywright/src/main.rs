@@ -152,10 +152,13 @@ impl FolderPicker for RfdPicker {
 /// The real launcher, in `profile`: its files in the profile's config
 /// folder, the system's folder dialog, this program for new windows, the OS
 /// credential store, Leviath's own preflight for the task runner, and
-/// Leviath's settings for a key shared with specialists.
+/// Leviath's settings for a key shared with specialists and for Meta's place
+/// in the provider preference.
 fn launcher_parts(profile: &Profile) -> LauncherParts {
     let checked = profile.clone();
     let shared = profile.clone();
+    let read = profile.clone();
+    let preferred = profile.clone();
     LauncherParts {
         recents: launcher::recents_store(profile.recents_path()),
         settings: launcher::settings_store(profile.settings_path()),
@@ -168,6 +171,13 @@ fn launcher_parts(profile: &Profile) -> LauncherParts {
         task_runner: Arc::new(move || polywright_leviath::check_now(&leviath_parts(&checked))),
         share_key: Arc::new(move |key| {
             polywright_leviath::share_key_now(&leviath_parts(&shared), key)
+                .map_err(|e| e.to_string())
+        }),
+        meta_preference: Arc::new(move || {
+            polywright_leviath::meta_preference_now(&leviath_parts(&read))
+        }),
+        prefer_meta: Arc::new(move || {
+            polywright_leviath::prefer_meta_now(&leviath_parts(&preferred))
                 .map_err(|e| e.to_string())
         }),
         profile: profile.clone(),

@@ -11,6 +11,11 @@
 //! - **Task runner.** When it is missing: what it is for in one sentence,
 //!   the command that installs it with a Copy button, Check again, and a
 //!   quiet way to carry on without specialists.
+//! - **Specialists and the Meta key.** Only while Leviath's provider
+//!   preference leaves Meta out: "Specialists can't use your Meta key yet",
+//!   and "Let specialists use Meta", confirmed first, which adds Meta at the
+//!   end of that preference. When sharing the key made Meta Leviath's
+//!   default (it was the only provider), the model's card says so instead.
 //!
 //! Technical details (where the key lives, the task runner's name and what
 //! its check said) stay in a collapsed Details.
@@ -18,14 +23,17 @@
 use eframe::egui::{self, Align, Key, Layout, Margin, OpenUrl, Rect, Ui, vec2};
 use polywright_core::Secret;
 use polywright_core::launcher::{LauncherCommand, UserSetup};
-use polywright_core::setup::BackendStatus;
+use polywright_core::setup::{BackendStatus, ProviderPreference};
 
 use crate::icons::{self, Icon};
 use crate::prefs::Prefs;
 use crate::screens::creator::frame::problem;
 use crate::theme::{Text, Tone, colors, radius, space};
 use crate::views::settings_view::model::origin_text;
-use crate::widgets::{Button, CardOpts, Size, card, checkbox, disclosure, link, secret_field};
+use crate::views::setup_checklist::{LET_SPECIALISTS_USE_META, META_CONFIRM};
+use crate::widgets::{
+    self, Button, CardOpts, Size, card, checkbox, disclosure, link, secret_field,
+};
 
 /// Where to get a Meta API key.
 pub(crate) const KEY_URL: &str = "https://dev.meta.ai";
@@ -75,6 +83,12 @@ pub(crate) struct ConnectUi {
     /// Whether the task runner's card showed while it was not ready, so
     /// it stays to say when it is.
     pub(crate) show_runner: bool,
+    /// Whether "Let specialists use Meta" is asking to be confirmed.
+    pub(crate) confirming_meta: bool,
+    /// Whether Meta is being added to Leviath's provider preference.
+    pub(crate) preferring: bool,
+    /// Why Leviath did not take that change.
+    pub(crate) prefer_refusal: Option<String>,
 }
 
 impl Default for ConnectUi {
@@ -90,6 +104,9 @@ impl Default for ConnectUi {
             checking: false,
             copied: None,
             show_runner: false,
+            confirming_meta: false,
+            preferring: false,
+            prefer_refusal: None,
         }
     }
 }
@@ -108,12 +125,19 @@ impl ConnectUi {
             }
         }
         self.checking = false;
+        self.preferring = false;
     }
 
     /// The key was not taken, for `message`.
     pub(crate) fn refused(&mut self, message: String) {
         self.saving = false;
         self.refusal = Some(message);
+    }
+
+    /// Leviath did not let specialists use Meta, for `message`.
+    pub(crate) fn prefer_refused(&mut self, message: String) {
+        self.preferring = false;
+        self.prefer_refusal = Some(message);
     }
 
     /// Whether the model is connected: a key is found and the user took it.
@@ -231,7 +255,8 @@ pub(crate) fn model_card(ui: &mut Ui, ctx: &mut ConnectCtx<'_>) {
     };
     let found = setup.credentials.found.is_some();
     if found && ctx.state.connected {
-        connected(ui, ctx.state.saved);
+        let made_default = setup.meta_preference == MADE_DEFAULT;
+        connected(ui, ctx.state.saved, made_default);
     } else if found && !ctx.state.replacing {
         found_key(ui, setup, ctx.state);
     } else {
@@ -239,14 +264,74 @@ pub(crate) fn model_card(ui: &mut Ui, ctx: &mut ConnectCtx<'_>) {
     }
 }
 
-/// The model is connected.
-fn connected(ui: &mut Ui, saved: bool) {
+/// The model is connected; `made_default` says sharing the key made Meta
+/// Leviath's default provider.
+fn connected(ui: &mut Ui, saved: bool, made_default: bool) {
     let body = if saved {
         "Your key is saved. The Project Agent is ready to talk with you."
     } else {
         "Using the key already on this computer. The Project Agent is ready to talk with you."
     };
-    plain(ui, Mark::Done, "Model connected", body);
+    let body = match made_default {
+        true => format!("{body} {META_ONLY}"),
+        false => body.to_string(),
+    };
+    plain(ui, Mark::Done, "Model connected", &body);
+}
+
+/// Where Meta stands once sharing the key made it Leviath's default.
+const MADE_DEFAULT: ProviderPreference = ProviderPreference::Preferred { made_default: true };
+
+/// What the user is told when sharing the key made Meta Leviath's default.
+pub(crate) const META_ONLY: &str = "Specialists will use Meta, your only provider.";
+
+/// What the specialists' card is called.
+pub(crate) const SPECIALISTS_TITLE: &str = "Specialists can’t use your Meta key yet";
+
+/// The specialists' card, while Leviath's provider preference leaves Meta
+/// out: what that means, and "Let specialists use Meta", confirmed first,
+/// since it changes the user's Leviath setup. Nothing otherwise.
+pub(crate) fn specialists_card(ui: &mut Ui, ctx: &mut ConnectCtx<'_>) {
+    let Some(preference) = ctx.setup.and_then(|setup| setup.meta_preference.left_out()) else {
+        return;
+    };
+    let body = "Leviath only runs specialists on the providers it prefers, and Meta isn’t one of \
+                them. Adding Meta at the end keeps your own order first.";
+    let details = format!(
+        "Leviath’s provider preference, best first: {}.",
+        preference.join(", ")
+    );
+    let state = &mut *ctx.state;
+    let mut send = false;
+    ui.add_space(space::S12);
+    item(ui, Mark::Attention, SPECIALISTS_TITLE, body, &mut |ui| {
+        if let Some(why) = &state.prefer_refusal {
+            problem(ui, why);
+            ui.add_space(space::S8);
+        }
+        let button = Button::primary(LET_SPECIALISTS_USE_META)
+            .loading(state.preferring)
+            .show(ui);
+        if button.clicked() {
+            state.confirming_meta = true;
+        }
+        let ask = widgets::Confirm {
+            title: "Let specialists use Meta?",
+            body: META_CONFIRM,
+            confirm: LET_SPECIALISTS_USE_META,
+            destructive: false,
+        };
+        send = widgets::confirm_popover(&button, &mut state.confirming_meta, ask) == Some(true);
+        disclosure(ui, "Details", |ui| {
+            let p = colors(ui);
+            ui.add(egui::Label::new(Text::Caption.color(&details, p.text_tertiary)).wrap());
+        });
+    });
+    if send {
+        ctx.launcher.push(LauncherCommand::LetSpecialistsUseMeta);
+        state.preferring = true;
+        state.prefer_refusal = None;
+    }
 }
 
 /// A key was found: use it, or paste another.

@@ -3,7 +3,7 @@
 
 use eframe::egui::accesskit::Role;
 use eframe::egui::os::OperatingSystem;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use polywright_core::Event;
 use polywright_core::settings::CredentialSource;
 use polywright_core::setup::{BackendStatus, SetupReport};
@@ -34,10 +34,14 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("settings-setup", Launch::Project, settings_setup),
         Scene::app("settings-setup-ready", Launch::Project, settings_setup_ready),
         Scene::app("settings-setup-loading", Launch::Project, settings_setup_loading),
+        Scene::app("settings-setup-meta", Launch::Project, settings_setup_meta),
+        Scene::app("settings-setup-meta-confirm", Launch::Project, settings_setup_meta_confirm),
+        Scene::app("settings-setup-meta-adding", Launch::Project, settings_setup_meta_adding),
         Scene::app("settings-advanced", Launch::Project, settings_advanced),
         Scene::app("checklist-compact-partial", Launch::Project, compact_partial),
         Scene::app("checklist-compact-ready", Launch::Project, compact_ready),
         Scene::app("checklist-compact-loading", Launch::Project, compact_loading),
+        Scene::app("checklist-compact-meta", Launch::Project, compact_meta),
     ]
 }
 
@@ -174,6 +178,52 @@ fn settings_setup_loading(stage: &mut Stage) {
     };
     project(stage, report);
     open(stage, SettingsSection::Setup);
+}
+
+/// Settings > Setup for a ready project whose Leviath leaves Meta out of
+/// its provider preference, with the row's Details open.
+fn settings_setup_meta(stage: &mut Stage) {
+    project(stage, fixtures::meta_left_out_report());
+    open(stage, SettingsSection::Setup);
+    stage.click("Details");
+}
+
+/// Click the button named `label` that is highest on screen, or with
+/// `lowest` the lowest: Settings' own rather than the compact checklist's
+/// link behind it, then the confirming popover's under it.
+fn press(stage: &mut Stage, label: &str, lowest: bool) {
+    let mut buttons: Vec<_> = stage
+        .harness
+        .query_all_by_label(label)
+        .filter(|node| node.accesskit_node().role() == Role::Button)
+        .collect();
+    buttons.sort_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+    let button = match lowest {
+        true => buttons.pop(),
+        false => buttons.into_iter().next(),
+    };
+    match button {
+        Some(node) => node.click(),
+        None => eprintln!("    (no button named {label:?})"),
+    }
+    stage.settle();
+}
+
+/// The same, asking to confirm "Let specialists use Meta".
+fn settings_setup_meta_confirm(stage: &mut Stage) {
+    project(stage, fixtures::meta_left_out_report());
+    open(stage, SettingsSection::Setup);
+    press(stage, "Let specialists use Meta", false);
+}
+
+/// The same, confirmed: Meta is being added.
+fn settings_setup_meta_adding(stage: &mut Stage) {
+    settings_setup_meta_confirm(stage);
+    press(stage, "Let specialists use Meta", true);
+}
+
+fn compact_meta(stage: &mut Stage) {
+    project(stage, fixtures::meta_left_out_report());
 }
 
 fn settings_advanced(stage: &mut Stage) {
