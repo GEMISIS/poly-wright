@@ -29,7 +29,7 @@ fn the_guide_states_the_real_limits() {
         format!("at most\n  {MAX_RENDERED_NODES} nodes"),
         format!("at most {MAX_SERIES} series"),
         "Text      text, variant".to_owned(),
-        "Choose the visualization:".to_owned(),
+        "Choose the visualization. Start from a panel recipe".to_owned(),
         "structure or flow                -> Diagram".to_owned(),
         r#"{"file": "docs/architecture.md"}"#.to_owned(),
     ] {

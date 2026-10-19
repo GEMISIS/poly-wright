@@ -315,7 +315,10 @@ fn every_full_example_fits_both() {
             parse(&document)
         );
     }
-    for document in guide_documents() {
+    let recipes = polywright_a2ui::recipes()
+        .iter()
+        .map(|recipe| serde_json::from_str(recipe.example).expect("JSON"));
+    for document in guide_documents().into_iter().chain(recipes) {
         assert_eq!(valid(&document), Ok(()), "{document}");
         assert!(parse(&document).is_ok(), "{document}");
     }

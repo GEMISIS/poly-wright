@@ -1,9 +1,13 @@
 //! A generated panel's visualizations: badges, progress, line and bar
-//! charts, a document with a diagram, and a table behind tabs.
+//! charts, a document with a diagram, and a table behind tabs; and the
+//! architecture and roadmap recipes filled from sample files.
+
+use std::collections::BTreeMap;
 
 use eframe::egui;
 use egui_kittest::kittest::Queryable;
 use polywright_core::workspace::WorkspaceManifest;
+use serde_json::Value;
 
 use super::common::{self, Startup};
 use super::{Launch, Scene};
@@ -15,8 +19,111 @@ pub fn scenes() -> Vec<Scene> {
     vec![
         Scene::app("components-viz", Launch::Project, components_viz),
         Scene::app("components-viz-doc", Launch::Project, components_viz_doc),
-        Scene::app("components-viz-table", Launch::Project, components_viz_table),
+        Scene::app(
+            "components-viz-table",
+            Launch::Project,
+            components_viz_table,
+        ),
+        Scene::app("recipe-architecture", Launch::Project, recipe_architecture),
+        Scene::app("recipe-roadmap", Launch::Project, recipe_roadmap),
     ]
+}
+
+/// What the architecture recipe's file holds in the scenes.
+const ARCHITECTURE_MD: &str = "# How Northstar fits together\n\nNorthstar is a desktop app for \
+    planning with a team. Every edit lands in a **local store** first, so the app works \
+    offline; the *sync relay* forwards changes between teammates.\n\n```mermaid\nflowchart LR\n  \
+    client[Desktop client<br/>Tauri + TypeScript] -->|edits| store[(Local store<br/>SQLite)]\n  \
+    store -->|changes| relay[Sync relay<br/>Rust]\n  click client \"src/\"\n  click store \
+    \"src-tauri/src/store.rs\"\n```\n\n## Desktop client\n\nPlans, boards and the quick-add bar, \
+    in `src/`.\n\n## Local store\n\nA CRDT log in SQLite, in `src-tauri/src/store.rs`. Conflicts \
+    resolve per field, newest edit first.\n\n## Sync relay\n\nForwards changes over a WebSocket; \
+    it keeps nothing.";
+
+/// What the roadmap recipe's file holds in the scenes.
+const ROADMAP_JSON: &str = r#"{"status": "On track", "release": "Release 0.4", "progress": 0.45,
+ "milestones": [
+  {"title": "Offline editing for every plan", "due": "Oct 3", "status": "Done", "progress": "100%"},
+  {"title": "Share a plan with a link", "due": "Oct 24", "status": "In progress", "progress": "60%"},
+  {"title": "Keyboard-first quick add", "due": "Nov 7", "status": "In progress", "progress": "30%"},
+  {"title": "Comments on goals", "due": "Nov 21", "status": "Not started", "progress": "0%"}
+ ]}"#;
+
+/// `document` with each `{"file"}` binding replaced by what `files` hold
+/// there, the way the app resolves it once it reads the project's files.
+fn inline(document: Value, files: &BTreeMap<&str, &str>) -> Value {
+    match document {
+        Value::Object(fields) => {
+            if let Some(Value::String(file)) = fields.get("file") {
+                let text = files.get(file.as_str()).copied().unwrap_or_default();
+                return match fields.get("path").and_then(Value::as_str) {
+                    Some(pointer) => serde_json::from_str::<Value>(text)
+                        .ok()
+                        .and_then(|json| json.pointer(pointer).cloned())
+                        .unwrap_or(Value::Null),
+                    None => Value::String(text.to_owned()),
+                };
+            }
+            Value::Object(
+                fields
+                    .into_iter()
+                    .map(|(key, value)| (key, inline(value, files)))
+                    .collect(),
+            )
+        }
+        Value::Array(items) => {
+            Value::Array(items.into_iter().map(|item| inline(item, files)).collect())
+        }
+        other => other,
+    }
+}
+
+/// Northstar with the recipe `id` as its first panel, filled from `files`.
+fn recipe(stage: &mut Stage, id: &str, description: &str, files: &[(&str, &str)]) {
+    let recipe = polywright_a2ui::recipes()
+        .iter()
+        .find(|recipe| recipe.id == id)
+        .expect("a recipe");
+    let files: BTreeMap<&str, &str> = files.iter().copied().collect();
+    let document = inline(serde_json::from_str(recipe.example).expect("JSON"), &files);
+    let mut workspace = fixtures::workspace();
+    // Northstar already has panels with these ids: the recipe takes its place.
+    let at = workspace
+        .views
+        .iter()
+        .position(|view| view.id == id)
+        .unwrap_or(0);
+    workspace.views[at] =
+        fixtures::view(id, recipe.title, description, &document.to_string(), true);
+    common::answer(
+        stage,
+        Startup {
+            workspace,
+            ..Startup::default()
+        },
+    );
+    stage.click("Close the Project Agent");
+    stage.click(recipe.title);
+}
+
+/// The architecture recipe over docs/architecture.md.
+fn recipe_architecture(stage: &mut Stage) {
+    recipe(
+        stage,
+        "architecture",
+        "How the desktop client, local store and sync relay fit together.",
+        &[("docs/architecture.md", ARCHITECTURE_MD)],
+    );
+}
+
+/// The roadmap recipe over its roadmap.json.
+fn recipe_roadmap(stage: &mut Stage) {
+    recipe(
+        stage,
+        "roadmap",
+        "What ships next, and how far along it is.",
+        &[(".polywright/panels/roadmap/roadmap.json", ROADMAP_JSON)],
+    );
 }
 
 /// A release dashboard that uses every visualization.

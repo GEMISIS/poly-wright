@@ -23,8 +23,9 @@
 //! into a [`Node`] tree the UI draws, and [`render_with_files`] does the same
 //! with the text of the project files it binds ([`files`] lists them);
 //! [`set_value`] writes an edited value back. [`json_schema`] describes the
-//! document's shape for tools and structured outputs, and
-//! [`authoring_guide`] tells an agent how to write one.
+//! document's shape for tools and structured outputs,
+//! [`authoring_guide`] tells an agent how to write one, and [`recipes`]
+//! are proven panels to start from.
 //!
 //! The rules [`parse`] enforces, each failure worded so an agent can fix its
 //! document:
@@ -73,6 +74,7 @@ mod draw;
 mod files;
 mod guide;
 mod pointer;
+mod recipes;
 mod schema;
 mod tree;
 mod viz;
@@ -470,6 +472,21 @@ pub enum Node {
     },
 }
 
+/// A proven, polished panel layout a panel designer starts from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Recipe {
+    /// Its id, which is also the panel's id: `[a-z0-9-]{1,64}`.
+    pub id: &'static str,
+    /// The panel's title.
+    pub title: &'static str,
+    /// When it fits, finishing "use it when ...".
+    pub use_when: &'static str,
+    /// How to write the files it binds, and who keeps them current.
+    pub guide: &'static str,
+    /// A complete view document, as JSON text.
+    pub example: &'static str,
+}
+
 /// Why a document is not a valid view.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum A2uiError {
@@ -585,4 +602,17 @@ pub fn set_value(data: &mut Value, path: &str, value: Value) -> Result<(), A2uiE
 /// instructions.
 pub fn authoring_guide() -> &'static str {
     guide::GUIDE
+}
+
+/// Every panel recipe: `architecture`, `roadmap`, `test-health`,
+/// `api-surface`, `dependencies` and `decisions`. Each example binds its
+/// files and parses and renders with them.
+pub fn recipes() -> &'static [Recipe] {
+    &recipes::RECIPES
+}
+
+/// The recipes as a compact list for an agent: each one's id, title and
+/// when to use it, one per line.
+pub fn recipe_brief() -> String {
+    recipes::brief()
 }
