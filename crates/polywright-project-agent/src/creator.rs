@@ -221,7 +221,7 @@ impl Service {
                     acceptance: Vec::new(),
                 };
                 match self.begin_task(id, call, scaffold, Some(args.name.clone())) {
-                    Ok(()) => return Ok(()),
+                    Ok(_) => return Ok(()),
                     Err(problem) => problem,
                 }
             }

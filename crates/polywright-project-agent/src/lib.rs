@@ -56,6 +56,7 @@ mod resume;
 mod service;
 mod setup;
 mod specialists;
+mod task_tools;
 mod tasks;
 mod tools;
 mod turn;
@@ -139,7 +140,7 @@ pub fn run_service(parts: ServiceParts, endpoint: WorkerEndpoint) {
 fn urgent(command: &Command) -> bool {
     matches!(
         command,
-        Command::StopTurn(_) | Command::Cancel(_) | Command::CancelTask(_)
+        Command::StopTurn(_) | Command::Cancel(_) | Command::CancelTask(_) | Command::StopTask(_)
     )
 }
 

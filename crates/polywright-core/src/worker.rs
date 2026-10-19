@@ -132,6 +132,11 @@ pub enum Command {
     },
     /// Cancel a specialist task.
     CancelTask(TaskId),
+    /// Stop a running specialist task, as the user confirmed on its card or
+    /// asked the Project Agent: its run is cancelled and what it did so far
+    /// is discarded. The task's updated record follows, or a refusal with
+    /// [`Subject::Task`].
+    StopTask(TaskId),
     /// Read every task record; answers with [`Event::Tasks`].
     LoadTasks,
     /// Read a task's changes; answers with [`Event::Diff`].
