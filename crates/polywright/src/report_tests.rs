@@ -148,6 +148,7 @@ fn record(id: &str, run: Option<&str>, minutes: i64) -> TaskRecord {
         result: None,
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
+        auto_approved: Vec::new(),
     }
 }
 
