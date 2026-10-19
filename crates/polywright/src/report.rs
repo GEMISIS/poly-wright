@@ -6,16 +6,15 @@
 //!
 //! ```text
 //! polywright-report-20261019-143012.zip
-//!   polywright-report-20261019-143012/
-//!     README.md                 what is inside, what was left out, and why
-//!     system.md                 version, build, OS, architecture, display scale
-//!     logs/polywright.log       the last three days of the log (and .1.log)
-//!     crashes/<id>.json         each chosen crash report
-//!     settings/settings.toml    the user's settings
-//!     project/project.toml      the project's configuration (and workspace.toml)
-//!     leviath/setup/…           the task runner's own diagnostics (`lev rage`)
-//!     leviath/run-<id>/…        a chosen task's run (`lev rage --run <id> --no-blobs`)
-//!     conversations/<id>.jsonl  a conversation the user chose, one by one
+//!   README.md                 what is inside, what was left out, and why
+//!   system.md                 version, build, OS, architecture, display scale
+//!   logs/polywright.log       the last three days of the log (and .1.log)
+//!   crashes/<id>.json         each chosen crash report
+//!   settings/settings.toml    the user's settings
+//!   project/project.toml      the project's configuration (and workspace.toml)
+//!   leviath/setup/…           the task runner's own diagnostics (`lev rage`)
+//!   leviath/run-<id>/…        a chosen task's run (`lev rage --run <id> --no-blobs`)
+//!   conversations/<id>.jsonl  a conversation the user chose, one by one
 //! ```
 //!
 //! Every text file passes through the [`Redactor`] first, and the home
@@ -511,7 +510,9 @@ fn leviath(
         SCRATCH.fetch_add(1, Ordering::Relaxed)
     ));
     let unpacked = (parts.rage)(which, &zip).and_then(|()| {
-        archive::read(&zip).map_err(|error| format!("its bundle couldn’t be read: {error}"))
+        archive::read(&zip)
+            .map(archive::without_top_folder)
+            .map_err(|error| format!("its bundle couldn’t be read: {error}"))
     });
     let _ = fs::remove_file(&zip);
     let entries = unpacked?;
@@ -614,7 +615,7 @@ pub fn build(parts: &ReportParts, request: &BundleRequest) -> Result<BundleResul
     let summary_markdown = redactor.redact(&text::summary(&index, &excerpts));
     entries.extend(files);
     // The folder was just made, and the name is new in it.
-    let written = archive::write(&path, &name, &entries).ok();
+    let written = archive::write(&path, &entries).ok();
     written
         .map(|()| {
             let file = path.display();

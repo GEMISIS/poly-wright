@@ -157,6 +157,7 @@ impl StartScreen {
             | LauncherEvent::UserSetup(_)
             | LauncherEvent::BundleItems(_)
             | LauncherEvent::BundleBuilt(_)
+            | LauncherEvent::BundleFiles { .. }
             | LauncherEvent::Crashes(_) => {}
             LauncherEvent::Refused { about, message } => {
                 self.opening = false;

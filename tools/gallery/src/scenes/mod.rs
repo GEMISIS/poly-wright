@@ -12,6 +12,7 @@
 //! | `about.rs` | About and the menus | U4 |
 //! | `report.rs` | Report a problem and the crash prompt | bug reports |
 //! | `onboarding.rs` | first-run setup and the start-up check | onboarding |
+//! | `permissions.rs` | the permission dialog, single-line rows | permissions |
 //! | `components.rs` | the widgets library on its own | foundation |
 
 mod about;
@@ -21,6 +22,7 @@ mod components;
 mod creator;
 mod drawer;
 mod onboarding;
+mod permissions;
 mod project;
 mod report;
 mod settings;
@@ -90,6 +92,7 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(about::scenes());
     scenes.extend(report::scenes());
     scenes.extend(onboarding::scenes());
+    scenes.extend(permissions::scenes());
     scenes.extend(components::scenes());
     scenes
 }

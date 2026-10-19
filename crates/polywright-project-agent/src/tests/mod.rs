@@ -18,3 +18,4 @@ mod setup;
 mod specialists;
 pub(crate) mod support;
 mod tasks;
+mod unattended;

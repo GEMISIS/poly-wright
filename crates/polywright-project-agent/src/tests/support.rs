@@ -14,7 +14,7 @@ use polywright_backend::fake::{
 };
 use polywright_backend::{
     AgentCatalog, AgentDefinition, Backend, BackendError, BoxFuture, CredentialError,
-    CredentialProvider, InteractionAnswer, Providers, Reasoner, ReasonerError,
+    CredentialProvider, InteractionAnswer, McpServer, Providers, Reasoner, ReasonerError,
     SpecialistDefinition, StopReason, TaskRequest, TaskSink, ToolSpec, TurnEvent, TurnItem,
     TurnOutcome, TurnRequest, TurnSink, Usage,
 };
@@ -527,6 +527,9 @@ impl Backend for TestBackend {
     fn validate_graph(&self, graph: Value) -> BoxFuture<'_, Result<Vec<String>, BackendError>> {
         self.inner.validate_graph(graph)
     }
+    fn mcp_servers(&self) -> BoxFuture<'_, Result<Vec<McpServer>, BackendError>> {
+        self.inner.mcp_servers()
+    }
 }
 
 /// How a scripted turn waits before it answers.
@@ -755,6 +758,7 @@ pub(crate) fn catalog() -> AgentCatalog {
                 CREATE_SPECIALIST,
                 CHECK_CAPABILITY,
                 PROPOSE_VIEW,
+                REPORT_BUG,
                 MYSTERY_TOOL,
             ]
             .into_iter()
@@ -786,6 +790,13 @@ pub(crate) fn catalog() -> AgentCatalog {
         ],
         agent_creator: specialist("agent-creator", true),
         provider_scout: specialist("provider-scout", true),
+        bug_filer: SpecialistDefinition {
+            graph: json!({"stages": [
+                {"name": BUG_FILER_STAGE, "tools": ["context_append"]},
+                {"name": "report", "tools": ["submit_output"]},
+            ]}),
+            ..specialist("bug-filer", true)
+        },
     }
 }
 

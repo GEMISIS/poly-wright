@@ -206,19 +206,19 @@ fn the_tasks_block_lists_the_latest_ten() {
     assert_eq!(lines.len(), 10);
     assert_eq!(
         lines[0],
-        "- Task 5 (coder, succeeded; changes pending review): no files changed"
+        "- Task 5 [task_5] (coder, succeeded; changes pending review): no files changed"
     );
     assert_eq!(
         lines[7],
-        "- Task 12 (coder, running; changes pending review): changed a.js, b.js"
+        "- Task 12 [task_12] (coder, running; changes pending review): changed a.js, b.js"
     );
     assert_eq!(
         lines[8],
-        "- Task 13 (coder, cancelled; changes applied): no files changed"
+        "- Task 13 [task_13] (coder, cancelled; changes applied): no files changed"
     );
     assert_eq!(
         lines[9],
-        "- Task 14 (coder, queued; changes discarded): no files changed"
+        "- Task 14 [task_14] (coder, queued; changes discarded): no files changed"
     );
 }
 

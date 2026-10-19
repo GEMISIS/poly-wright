@@ -95,6 +95,85 @@ async fn models_are_read_page_by_page_and_marked_configured() {
     assert_eq!(pages, [json!({ "after": null }), json!({ "after": "c1" })]);
 }
 
+fn servers(cursor: Option<&str>, rows: Value) -> Reply {
+    data(json!({ "mcpServers": { "cursor": cursor, "results": rows } }))
+}
+
+#[tokio::test]
+async fn mcp_servers_are_read_page_by_page_without_the_broken_ones() {
+    let (mock, client) = mock().await;
+    mock.on(
+        "PolywrightMcpServers",
+        servers(
+            Some("c1"),
+            json!([
+                { "name": "files", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem"], "url": null, "configError": null },
+                { "name": "broken", "command": null, "args": [], "url": null, "configError": "names neither a command nor a URL" },
+            ]),
+        ),
+    )
+    .on(
+        "PolywrightMcpServers",
+        servers(
+            None,
+            json!([{ "name": "github", "command": null, "args": [], "url": "https://api.githubcopilot.com/mcp/", "configError": null }]),
+        ),
+    );
+    let found = mcp_servers(&client, T).await.expect("servers");
+    assert_eq!(
+        found,
+        vec![
+            McpServer {
+                name: "files".into(),
+                command: Some("npx".into()),
+                args: vec![
+                    "-y".into(),
+                    "@modelcontextprotocol/server-filesystem".into()
+                ],
+                url: None,
+            },
+            McpServer {
+                name: "github".into(),
+                command: None,
+                args: Vec::new(),
+                url: Some("https://api.githubcopilot.com/mcp/".into()),
+            },
+        ]
+    );
+    assert!(polywright_backend::github_server(&found).is_some_and(|s| s.name == "github"));
+    let pages: Vec<Value> = mock
+        .requests("PolywrightMcpServers")
+        .into_iter()
+        .map(|r| r.variables)
+        .collect();
+    assert_eq!(pages, [json!({ "after": null }), json!({ "after": "c1" })]);
+}
+
+#[tokio::test]
+async fn mcp_servers_stop_at_the_page_cap_and_report_a_failure() {
+    let (mock, client) = mock().await;
+    assert!(matches!(
+        mcp_servers(&client, T).await,
+        Err(BackendError::Unavailable(_))
+    ));
+    mock.on("PolywrightMcpServers", servers(Some("again"), json!([])));
+    assert_eq!(mcp_servers(&client, T).await, Ok(Vec::new()));
+    // One more: the first request, which nothing answered.
+    assert_eq!(
+        mock.requests("PolywrightMcpServers").len(),
+        MAX_MCP_PAGES + 1
+    );
+    let (mock, client) = self::mock().await;
+    mock.on(
+        "PolywrightMcpServers",
+        gql_error("BAD_USER_INPUT", "bad cursor"),
+    );
+    assert_eq!(
+        mcp_servers(&client, T).await,
+        Err(rejected("bad cursor (BAD_USER_INPUT)"))
+    );
+}
+
 #[tokio::test]
 async fn a_cursor_that_never_ends_stops_after_the_page_cap() {
     let (mock, client) = mock().await;

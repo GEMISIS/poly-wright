@@ -8,7 +8,11 @@
 //!
 //! Each question is one choice, made with a click, the arrow keys or a
 //! number, and Enter goes on. The summary says what each answer means in
-//! plain words, with Change beside each; Keep these settings saves them.
+//! plain words, with Change beside each, and flags a risky one (agents
+//! running commands without asking) in the warning tone; Keep these
+//! settings saves them. View all settings saves them too, without
+//! finishing, and opens Settings over setup to show and fine-tune exactly
+//! what they set; the summary reads back whatever was changed there.
 //! The look applies the moment it is picked, so the user sees it. The
 //! window's frame: a header with the progress, the step in a centered
 //! column, and Back and Continue at the foot.
@@ -32,6 +36,9 @@ pub(crate) const COLUMN: f32 = 760.0;
 
 /// The foot's height.
 const FOOT: f32 = 76.0;
+
+/// What the summary's button that opens Settings says.
+pub(crate) const VIEW_ALL: &str = "View all settings";
 
 /// A step of first-run setup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,12 +125,23 @@ pub(crate) struct Answers {
     pub(crate) desk: Option<DetailLevel>,
     /// How much the Project Agent checks with the user.
     pub(crate) hands: Option<AutonomyLevel>,
+    /// Whether agents run commands without asking: set with the hands-on
+    /// answer (on for Autonomous alone), or in Settings.
+    pub(crate) run_without_asking: Option<bool>,
     /// What to see while agents work.
     pub(crate) watch: Option<AgentView>,
     /// How PolyWright looks.
     pub(crate) look: Option<Appearance>,
     /// Whether the background chime plays.
     pub(crate) sound: Option<bool>,
+}
+
+impl Answers {
+    /// Whether agents will run commands without asking: off until an answer
+    /// turns it on.
+    pub(crate) fn runs_without_asking(&self) -> bool {
+        self.run_without_asking.unwrap_or_default()
+    }
 }
 
 /// First-run setup's state.
@@ -139,6 +157,9 @@ pub(crate) struct Onboarding {
     /// Whether this is the user's first time, rather than setup run again
     /// from Settings.
     pub(crate) first_run: bool,
+    /// Whether the user opened Settings from the summary, so the summary
+    /// reads the answers back from the settings until they move on.
+    pub(crate) reviewing: bool,
 }
 
 impl Onboarding {
@@ -149,23 +170,26 @@ impl Onboarding {
             answers: Answers::default(),
             changing: false,
             first_run: true,
+            reviewing: false,
         }
     }
 
     /// Setup run again from Settings: the user's current choices already
     /// picked, starting at the first question.
-    pub(crate) fn again(prefs: &Prefs, autonomy: Option<AutonomyLevel>) -> Self {
+    pub(crate) fn again(prefs: &Prefs, setup: Option<&UserSetup>) -> Self {
         Self {
             step: Step::Desk,
             answers: Answers {
                 desk: Some(prefs.detail),
-                hands: autonomy,
+                hands: setup.map(|setup| setup.autonomy),
+                run_without_asking: setup.map(|setup| setup.run_without_asking),
                 watch: Some(prefs.agents),
                 look: Some(prefs.appearance),
                 sound: Some(prefs.background_chime),
             },
             changing: false,
             first_run: false,
+            reviewing: false,
         }
     }
 
@@ -177,6 +201,7 @@ impl Onboarding {
             self.step.next()
         };
         self.changing = false;
+        self.reviewing = false;
     }
 
     /// Go back a step, if there is one.
@@ -184,6 +209,7 @@ impl Onboarding {
         if let Some(back) = self.step.back() {
             self.step = back;
             self.changing = false;
+            self.reviewing = false;
         }
     }
 
@@ -191,11 +217,21 @@ impl Onboarding {
     pub(crate) fn change(&mut self, step: Step) {
         self.step = step;
         self.changing = true;
+        self.reviewing = false;
     }
 
-    /// Keep the answers: the look, detail and sound in the preferences,
-    /// and the autonomy level and that setup is done through the launcher.
+    /// Keep the answers ([`Onboarding::apply`]), record that setup is done,
+    /// and go on.
     pub(crate) fn keep(&mut self, prefs: &mut Prefs, launcher: &mut Vec<LauncherCommand>) {
+        self.apply(prefs, launcher);
+        launcher.push(LauncherCommand::SetOnboarding(ONBOARDING_VERSION));
+        self.advance();
+    }
+
+    /// Save the answers without finishing: the look, detail and sound in
+    /// the preferences, and the autonomy level and whether agents run
+    /// commands without asking through the launcher.
+    pub(crate) fn apply(&self, prefs: &mut Prefs, launcher: &mut Vec<LauncherCommand>) {
         let answers = &self.answers;
         prefs.detail = answers.desk.unwrap_or_default();
         prefs.agents = answers.watch.unwrap_or_default();
@@ -204,8 +240,43 @@ impl Onboarding {
         launcher.push(LauncherCommand::SetAutonomy(
             answers.hands.unwrap_or_default(),
         ));
-        launcher.push(LauncherCommand::SetOnboarding(ONBOARDING_VERSION));
-        self.advance();
+        launcher.push(LauncherCommand::SetRunWithoutAsking(
+            answers.runs_without_asking(),
+        ));
+    }
+
+    /// View all settings: save the answers and show them in Settings. The
+    /// launcher's copy of the user's setup, `setup`, takes the answers at
+    /// once, so Settings shows them before the launcher replies.
+    pub(crate) fn review(
+        &mut self,
+        prefs: &mut Prefs,
+        launcher: &mut Vec<LauncherCommand>,
+        setup: Option<&mut UserSetup>,
+    ) {
+        self.apply(prefs, launcher);
+        if let Some(setup) = setup {
+            setup.autonomy = self.answers.hands.unwrap_or_default();
+            setup.run_without_asking = self.answers.runs_without_asking();
+        }
+        self.reviewing = true;
+    }
+
+    /// Read the answers back from the settings, as Settings left them,
+    /// while the user is reviewing them.
+    pub(crate) fn reread(&mut self, prefs: &Prefs, setup: Option<&UserSetup>) {
+        if !self.reviewing {
+            return;
+        }
+        let answers = &mut self.answers;
+        answers.desk = Some(prefs.detail);
+        answers.watch = Some(prefs.agents);
+        answers.look = Some(prefs.appearance);
+        answers.sound = Some(prefs.background_chime);
+        if let Some(setup) = setup {
+            answers.hands = Some(setup.autonomy);
+            answers.run_without_asking = Some(setup.run_without_asking);
+        }
     }
 }
 
@@ -223,6 +294,9 @@ pub(crate) struct Ctx<'a> {
     pub(crate) launcher: &'a mut Vec<LauncherCommand>,
     /// egui's input time, in seconds.
     pub(crate) now: f64,
+    /// Whether a dialog (Settings) is open over setup, which keeps the
+    /// keyboard to itself.
+    pub(crate) covered: bool,
 }
 
 /// What first-run setup asks of the shell this frame.
@@ -232,6 +306,8 @@ pub(crate) struct Out {
     pub(crate) finished: bool,
     /// Play the chime, as the sound question's preview.
     pub(crate) preview: bool,
+    /// Open Settings over setup: the user asked to view all settings.
+    pub(crate) view_settings: bool,
 }
 
 /// Whether the step's primary action can go ahead.
@@ -292,7 +368,7 @@ pub(crate) fn show(ui: &mut Ui, flow: &mut Onboarding, ctx: &mut Ctx<'_>) -> Out
 /// back. Only while no control has the keyboard, so typing and a focused
 /// button keep their keys.
 fn keys(ui: &Ui, flow: &mut Onboarding, ctx: &mut Ctx<'_>, out: &mut Out) {
-    if ui.memory(|memory| memory.focused().is_some()) {
+    if ctx.covered || ui.memory(|memory| memory.focused().is_some()) {
         return;
     }
     let count = steps::choices(flow.step);
@@ -405,6 +481,13 @@ fn foot(ui: &mut Ui, flow: &mut Onboarding, ctx: &mut Ctx<'_>, out: &mut Out) {
                 primary(flow, ctx, out);
             }
             ui.add_space(space::S12);
+            if flow.step == Step::Summary {
+                let view = Button::secondary(VIEW_ALL).size(Size::Large).show(ui);
+                if view.clicked() {
+                    out.view_settings = true;
+                }
+                return;
+            }
             let hint = if steps::choices(flow.step) > 0 {
                 "← → to choose · Enter to continue"
             } else {

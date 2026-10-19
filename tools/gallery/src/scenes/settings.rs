@@ -20,27 +20,87 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("settings", Launch::Project, settings),
         Scene::app("settings-mac-hover", Launch::Project, settings_mac_hover),
         Scene::app("settings-windows", Launch::Project, settings_windows),
-        Scene::app("settings-windows-hover", Launch::Project, settings_windows_hover),
+        Scene::app(
+            "settings-windows-hover",
+            Launch::Project,
+            settings_windows_hover,
+        ),
         Scene::app("settings-linux", Launch::Project, settings_linux),
         Scene::app("settings-start", Launch::Start, settings_start),
-        Scene::app("settings-start-advanced", Launch::Start, settings_start_advanced),
+        Scene::app(
+            "settings-start-advanced",
+            Launch::Start,
+            settings_start_advanced,
+        ),
         Scene::app("settings-model", Launch::Project, settings_model),
-        Scene::app("settings-model-missing", Launch::Project, settings_model_missing),
-        Scene::app("settings-model-saving", Launch::Project, settings_model_saving),
-        Scene::app("settings-model-saved", Launch::Project, settings_model_saved),
-        Scene::app("settings-model-contributor", Launch::Project, settings_contributor),
+        Scene::app(
+            "settings-model-missing",
+            Launch::Project,
+            settings_model_missing,
+        ),
+        Scene::app(
+            "settings-model-saving",
+            Launch::Project,
+            settings_model_saving,
+        ),
+        Scene::app(
+            "settings-model-saved",
+            Launch::Project,
+            settings_model_saved,
+        ),
+        Scene::app(
+            "settings-model-contributor",
+            Launch::Project,
+            settings_contributor,
+        ),
         Scene::app("settings-project", Launch::Project, settings_project),
         Scene::app("settings-decisions", Launch::Project, settings_decisions),
+        Scene::app("settings-unattended-off", Launch::Project, unattended_off),
+        Scene::app("settings-unattended-on", Launch::Project, unattended_on),
+        Scene::app(
+            "settings-unattended-confirm",
+            Launch::Project,
+            unattended_confirm,
+        ),
+        Scene::app(
+            "settings-start-decisions",
+            Launch::Start,
+            settings_start_decisions,
+        ),
         Scene::app("settings-setup", Launch::Project, settings_setup),
-        Scene::app("settings-setup-ready", Launch::Project, settings_setup_ready),
-        Scene::app("settings-setup-loading", Launch::Project, settings_setup_loading),
+        Scene::app(
+            "settings-setup-ready",
+            Launch::Project,
+            settings_setup_ready,
+        ),
+        Scene::app(
+            "settings-setup-loading",
+            Launch::Project,
+            settings_setup_loading,
+        ),
         Scene::app("settings-setup-meta", Launch::Project, settings_setup_meta),
-        Scene::app("settings-setup-meta-confirm", Launch::Project, settings_setup_meta_confirm),
-        Scene::app("settings-setup-meta-adding", Launch::Project, settings_setup_meta_adding),
+        Scene::app(
+            "settings-setup-meta-confirm",
+            Launch::Project,
+            settings_setup_meta_confirm,
+        ),
+        Scene::app(
+            "settings-setup-meta-adding",
+            Launch::Project,
+            settings_setup_meta_adding,
+        ),
         Scene::app("settings-advanced", Launch::Project, settings_advanced),
-        Scene::app("checklist-compact-partial", Launch::Project, compact_partial),
+        Scene::app(
+            "checklist-compact-partial",
+            Launch::Project,
+            compact_partial,
+        ),
         Scene::app("checklist-compact-ready", Launch::Project, compact_ready),
-        Scene::app("checklist-compact-loading", Launch::Project, compact_loading),
+        Scene::app(
+            "checklist-compact-loading",
+            Launch::Project,
+            compact_loading,
+        ),
         Scene::app("checklist-compact-meta", Launch::Project, compact_meta),
     ]
 }
@@ -154,6 +214,48 @@ fn settings_project(stage: &mut Stage) {
 
 fn settings_decisions(stage: &mut Stage) {
     project(stage, fixtures::ready_report());
+    open(stage, SettingsSection::Decisions);
+}
+
+/// Decisions & autonomy in a project window, scrolled to the switch for
+/// running commands without asking, which is `on` or not.
+fn unattended(stage: &mut Stage, on: bool) {
+    let report = SetupReport {
+        run_without_asking: on,
+        ..fixtures::ready_report()
+    };
+    project(stage, report);
+    open(stage, SettingsSection::Decisions);
+    reveal(stage, "Let agents run commands without asking");
+}
+
+/// Scroll the control named `label` into view.
+fn reveal(stage: &mut Stage, label: &str) {
+    let control = stage
+        .harness
+        .query_all_by_label(label)
+        .find(|node| node.accesskit_node().role() != Role::Label);
+    if let Some(node) = control {
+        node.scroll_to_me();
+    }
+    stage.settle();
+}
+
+fn unattended_off(stage: &mut Stage) {
+    unattended(stage, false);
+}
+
+fn unattended_on(stage: &mut Stage) {
+    unattended(stage, true);
+}
+
+fn unattended_confirm(stage: &mut Stage) {
+    unattended(stage, false);
+    stage.click("Let agents run commands without asking");
+}
+
+fn settings_start_decisions(stage: &mut Stage) {
+    stage.settle();
     open(stage, SettingsSection::Decisions);
 }
 

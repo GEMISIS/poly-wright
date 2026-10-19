@@ -319,7 +319,9 @@ pub(crate) fn approval(
     });
     ui.add_space(space::S4);
     let ask = tasks::ask(&request.prompt);
-    let approve = ask.approve.as_deref();
+    // Allow names its choice among options; a tool's whole command would
+    // not fit on a button.
+    let approve = ask.approve.as_deref().filter(|_| !ask.options.is_empty());
     if !ask.text.is_empty() {
         super::messages::markdown(ui, &ask.text);
     }

@@ -4,11 +4,11 @@
 use std::collections::BTreeSet;
 
 use polywright_backend::tools::{
-    ASK_USER, AskUserArgs, CHECK_CAPABILITY, CREATE_SPECIALIST, CheckCapabilityArgs,
-    CreateSpecialistArgs, DISPATCH_SPECIALIST, DispatchArgs, LIST_DIR, ListDirArgs,
-    PROPOSE_PROJECT, PROPOSE_VIEW, ProposeProjectArgs, ProposeViewArgs, READ_FILE,
-    RECORD_ASSUMPTION, ReadFileArgs, RecordAssumptionArgs, SEARCH_FILES, ScoutReport,
-    SearchFilesArgs, SpecialistDraft,
+    ASK_USER, AskUserArgs, BUG_FILER_STAGE, BugFiled, CHECK_CAPABILITY, CREATE_SPECIALIST,
+    CheckCapabilityArgs, CreateSpecialistArgs, DISPATCH_SPECIALIST, DispatchArgs, LIST_DIR,
+    ListDirArgs, PROPOSE_PROJECT, PROPOSE_VIEW, ProposeProjectArgs, ProposeViewArgs, READ_FILE,
+    RECORD_ASSUMPTION, REPORT_BUG, ReadFileArgs, RecordAssumptionArgs, ReportBugArgs, SEARCH_FILES,
+    ScoutReport, SearchFilesArgs, SpecialistDraft,
 };
 use polywright_backend::{AgentCatalog, SpecialistDefinition, ToolSpec};
 use polywright_core::capability::{ConnectHow, ContentNeed, Direction};
@@ -275,6 +275,19 @@ fn every_project_agent_tool_matches_its_argument_type() {
             }
         }),
     );
+    holds::<ReportBugArgs>(
+        &tools,
+        REPORT_BUG,
+        json!({
+            "title": "The drawer closes when a task finishes",
+            "description": "The Project Agent drawer closed by itself.",
+            "steps": ["Open the drawer", "Dispatch the coder", "Wait for it to finish"],
+            "expected": "The drawer stays open",
+            "actual": "It closed",
+            "include_conversation": false,
+            "runs": ["task_0192"]
+        }),
+    );
 }
 
 #[test]
@@ -454,7 +467,8 @@ fn the_agents_have_the_contracted_tools_in_order() {
             DISPATCH_SPECIALIST,
             CREATE_SPECIALIST,
             CHECK_CAPABILITY,
-            PROPOSE_VIEW
+            PROPOSE_VIEW,
+            REPORT_BUG
         ]
     );
     assert_eq!(
@@ -531,6 +545,14 @@ fn the_project_agent_names_every_one_way_category_and_tool() {
         "not allowed to assume",
         "2-4 options",
         "acceptance",
+        "# Bug reports about PolyWright",
+        "not one of these",
+        "one focused question",
+        "leave it false unless",
+        "their conversation would be included",
+        "exclude it in the Report dialog",
+        "never say a report was filed",
+        "id in brackets",
     ] {
         assert!(text.contains(phrase), "says {phrase:?}");
     }
@@ -922,11 +944,11 @@ fn every_name_shown_to_people_is_ascii() {
         texts.push(t.description.as_str());
         texts.extend(strings(&t.parameters));
     }
-    for s in catalog
-        .specialists
-        .iter()
-        .chain([&catalog.agent_creator, &catalog.provider_scout])
-    {
+    for s in catalog.specialists.iter().chain([
+        &catalog.agent_creator,
+        &catalog.provider_scout,
+        &catalog.bug_filer,
+    ]) {
         texts.push(s.name.as_str());
         texts.push(s.description.as_str());
     }
@@ -985,6 +1007,14 @@ fn the_answers_schemas_match_their_types() {
             "sources": ["https://openrouter.ai/models"]
         }),
     );
+    holds::<BugFiled>(
+        &output_spec("filed", tools::bug_filed()),
+        "filed",
+        json!({
+            "issue_url": "https://github.com/GEMISIS/poly-wright/issues/7",
+            "gist_url": "https://gist.github.com/someone/abc"
+        }),
+    );
 }
 
 #[test]
@@ -1026,6 +1056,9 @@ fn the_creator_and_the_scout_are_well_formed_and_answer_in_json() {
     let catalog = catalog();
     let creator = &catalog.agent_creator;
     let scout = &catalog.provider_scout;
+    let filer = &catalog.bug_filer;
+    assert_eq!(filer.id, BUG_FILER_ID);
+    assert_eq!(catalog.specialist(BUG_FILER_ID), None, "not dispatchable");
     assert_eq!(
         (creator.id.as_str(), scout.id.as_str()),
         (AGENT_CREATOR_ID, PROVIDER_SCOUT_ID)
@@ -1043,6 +1076,7 @@ fn the_creator_and_the_scout_are_well_formed_and_answer_in_json() {
     let answers = [
         (creator, tools::specialist_draft()),
         (scout, tools::scout_report()),
+        (filer, tools::bug_filed()),
     ];
     for (s, schema) in answers {
         let (id, graph) = (&s.id, &s.graph);
@@ -1204,4 +1238,53 @@ fn the_scout_searches_the_web_and_prefers_what_already_exists() {
     ] {
         assert!(report.contains(phrase), "says {phrase:?}");
     }
+}
+
+#[test]
+fn the_bug_filer_files_word_for_word_on_polywright_s_repository_only() {
+    let catalog = catalog();
+    let graph = &catalog.bug_filer.graph;
+    let file = &stages(graph)[0];
+    assert_eq!(graph["entry"], BUG_FILER_STAGE);
+    assert_eq!(file["name"], BUG_FILER_STAGE);
+    // The GitHub server's tools are added when it starts, by name: the
+    // graph itself grants no MCP tool, no group and no whole server.
+    for stage in stages(graph) {
+        assert!(stage.get("connectors").is_none());
+        for tool in tools_of(stage) {
+            assert!(!tool.contains("__") && !tool.starts_with('@'), "{tool}");
+        }
+    }
+    let inputs: Vec<(&str, bool)> = graph["inputs"]
+        .as_array()
+        .expect("inputs")
+        .iter()
+        .map(|i| (i["name"].as_str().expect("a name"), i["required"] == true))
+        .collect();
+    assert_eq!(
+        inputs,
+        [
+            ("task", true),
+            ("issue_title", true),
+            ("issue_body", true),
+            ("gist_files", false)
+        ]
+    );
+    let prompt = file["system_prompt"].as_str().expect("a prompt");
+    let prompt = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+    for phrase in [
+        "GEMISIS/poly-wright",
+        "secret gist (public: false)",
+        "Its title is `issue_title`, exactly",
+        "`issue_body`, exactly as written",
+        "never change, shorten, fix or add to them",
+        "never file twice",
+        "Never touch another repository",
+        "Nobody is watching",
+    ] {
+        assert!(prompt.contains(phrase), "says {phrase:?}");
+    }
+    let report = terminal(graph)["system_prompt"].as_str().expect("a prompt");
+    assert!(report.contains("Never invent an address"));
+    assert_eq!(graph["tool_permissions"]["context_export"], "deny");
 }

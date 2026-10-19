@@ -2,6 +2,7 @@
 //! check's sheet.
 
 use eframe::egui::accesskit::Role;
+use egui_kittest::kittest::{NodeT, Queryable};
 use polywright_core::launcher::{LauncherEvent, LauncherSubject, UserSetup};
 use polywright_core::setup::{BackendStatus, KeyOrigin, ProviderPreference};
 
@@ -24,12 +25,33 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("onboarding-sound", Launch::FirstRun, sound),
         Scene::app("onboarding-sound-chosen", Launch::FirstRun, sound_chosen),
         Scene::app("onboarding-summary", Launch::FirstRun, summary),
+        Scene::app(
+            "onboarding-hands-autonomous",
+            Launch::FirstRun,
+            hands_autonomous,
+        ),
+        Scene::app("onboarding-summary-risky", Launch::FirstRun, summary_risky),
+        Scene::app("onboarding-view-settings", Launch::FirstRun, view_settings),
+        Scene::app(
+            "onboarding-view-settings-decisions",
+            Launch::FirstRun,
+            view_decisions,
+        ),
+        Scene::app(
+            "onboarding-view-settings-commands",
+            Launch::FirstRun,
+            view_commands,
+        ),
         Scene::app("onboarding-key-found", Launch::FirstRun, key_found),
         Scene::app("onboarding-key-paste", Launch::FirstRun, key_paste),
         Scene::app("onboarding-key-invalid", Launch::FirstRun, key_invalid),
         Scene::app("onboarding-key-saved", Launch::FirstRun, key_saved),
         Scene::app("onboarding-runner-missing", Launch::FirstRun, runner),
-        Scene::app("onboarding-runner-checked", Launch::FirstRun, runner_checked),
+        Scene::app(
+            "onboarding-runner-checked",
+            Launch::FirstRun,
+            runner_checked,
+        ),
         Scene::app("onboarding-done", Launch::FirstRun, done),
         Scene::app("onboarding-meta-left-out", Launch::FirstRun, meta_left_out),
         Scene::app("onboarding-meta-confirm", Launch::FirstRun, meta_confirm),
@@ -109,6 +131,51 @@ fn sound_chosen(stage: &mut Stage) {
 
 fn summary(stage: &mut Stage) {
     answer(stage, 5);
+}
+
+fn hands_autonomous(stage: &mut Stage) {
+    answer(stage, 1);
+    stage.click("Just get it done, and show me what changed");
+}
+
+/// The summary, having answered Autonomous: the risky line shows.
+fn summary_risky(stage: &mut Stage) {
+    answer(stage, 1);
+    walk(
+        stage,
+        &[
+            "Just get it done, and show me what changed",
+            "Continue",
+            "Progress as it happens",
+            "Continue",
+            "Match my system",
+            "Continue",
+            "No, keep it silent",
+            "Continue",
+        ],
+    );
+}
+
+fn view_settings(stage: &mut Stage) {
+    summary_risky(stage);
+    stage.click("View all settings");
+}
+
+fn view_decisions(stage: &mut Stage) {
+    view_settings(stage);
+    stage.click("Decisions & autonomy");
+}
+
+fn view_commands(stage: &mut Stage) {
+    view_decisions(stage);
+    let switch = stage
+        .harness
+        .query_all_by_label("Let agents run commands without asking")
+        .find(|node| node.accesskit_node().role() == Role::Switch);
+    if let Some(node) = switch {
+        node.scroll_to_me();
+    }
+    stage.settle();
 }
 
 /// The user's setup with a key found and the task runner as `runner`.

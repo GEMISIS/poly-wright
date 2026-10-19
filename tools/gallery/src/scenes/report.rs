@@ -5,9 +5,11 @@ use std::path::PathBuf;
 
 use chrono::{Duration, Utc};
 use eframe::egui::accesskit::Role;
-use polywright_core::diagnostics::{BundleItem, BundleItemKind, BundleResult, CrashReport};
+use polywright_core::diagnostics::{
+    BugDraft, BundleFile, BundleItem, BundleItemKind, BundleResult, CrashReport,
+};
 use polywright_core::launcher::LauncherEvent;
-use polywright_core::{ConversationId, TaskId};
+use polywright_core::{ConversationId, Event, Subject, TaskId};
 
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -29,6 +31,12 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("report-failed", Launch::Project, report_failed),
         Scene::app("crash-prompt", Launch::Project, crash_prompt),
         Scene::app("crash-prompt-start", Launch::Start, crash_prompt_start),
+        Scene::app("report-drafted", Launch::Project, report_drafted),
+        Scene::app("report-drafted-excluded", Launch::Project, report_drafted_excluded),
+        Scene::app("report-review", Launch::Project, report_review),
+        Scene::app("report-filing", Launch::Project, report_filing),
+        Scene::app("report-filed", Launch::Project, report_filed),
+        Scene::app("report-not-filed", Launch::Project, report_not_filed),
     ]
 }
 
@@ -257,4 +265,86 @@ fn crash_prompt_start(stage: &mut Stage) {
     older.id = "20261018T200000.000Z".to_string();
     older.at = Utc::now() - Duration::days(1);
     stage.launcher_says(LauncherEvent::Crashes(vec![crash(), older]));
+}
+
+/// A draft from the Project Agent that proposes the conversation.
+fn report_drafted(stage: &mut Stage) {
+    northstar(stage);
+    stage.emit(Event::BugReportDraft(BugDraft {
+        title: "The release checklist doesn’t update".to_string(),
+        description: "Steps: tick the last item on the release checklist.\nExpected: it shows \
+                      done.\nActual: the window closed."
+            .to_string(),
+        include_conversation: true,
+        runs: vec![TaskId("task_2".to_string())],
+    }));
+    stage.settle();
+    stage.launcher_says(LauncherEvent::BundleItems(project_items()));
+}
+
+fn report_drafted_excluded(stage: &mut Stage) {
+    report_drafted(stage);
+    stage.click("Exclude conversation");
+}
+
+/// Report a problem where the task runner reaches GitHub, asked to file.
+fn asked_to_file(stage: &mut Stage) {
+    northstar(stage);
+    stage.emit(Event::Integrations { github_mcp: true });
+    stage.settle();
+    stage.harness.state_mut().open_report();
+    stage.settle();
+    stage.launcher_says(LauncherEvent::BundleItems(own_items(true)));
+    stage.type_into(
+        Role::MultilineTextInput,
+        "What happened?",
+        "I ticked the last item on the release checklist and the window closed.",
+    );
+    stage.click("File on GitHub");
+    stage.launcher_says(LauncherEvent::BundleBuilt(Ok(result())));
+    stage.launcher_says(LauncherEvent::BundleFiles {
+        path: result().path,
+        files: vec![
+            BundleFile {
+                name: "system.md".to_string(),
+                text: "# System info\n\n- Version: 0.1.0\n- Build: development build\n\
+                       - Operating system: macOS (macos)\n- Architecture: aarch64"
+                    .to_string(),
+            },
+            BundleFile {
+                name: "logs/polywright.log".to_string(),
+                text: "2026-10-19T08:12:07Z  WARN polywright_ui: index out of bounds".to_string(),
+            },
+        ],
+    });
+    stage.harness.hover_at(eframe::egui::pos2(5.0, 5.0));
+    stage.settle();
+}
+
+fn report_review(stage: &mut Stage) {
+    asked_to_file(stage);
+}
+
+fn report_filing(stage: &mut Stage) {
+    asked_to_file(stage);
+    stage.click("File on GitHub");
+}
+
+fn report_filed(stage: &mut Stage) {
+    report_filing(stage);
+    stage.emit(Event::BugReportFiled {
+        url: "https://github.com/GEMISIS/poly-wright/issues/42".to_string(),
+    });
+    stage.settle();
+}
+
+fn report_not_filed(stage: &mut Stage) {
+    report_filing(stage);
+    stage.emit(Event::Refused {
+        subject: Subject::BugReport,
+        message: "The task runner has no GitHub server set up, so PolyWright can’t file this \
+                  itself. Open the issue in your browser instead."
+            .to_string(),
+    });
+    stage.settle();
 }

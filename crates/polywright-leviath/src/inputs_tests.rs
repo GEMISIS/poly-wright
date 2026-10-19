@@ -41,6 +41,8 @@ pub fn request(graph: Value) -> TaskRequest {
         ],
         metadata: BTreeMap::from([("polywright.project".to_string(), "todo".to_string())]),
         unattended: true,
+        run_without_asking: false,
+        allow: Vec::new(),
     }
 }
 
@@ -126,6 +128,42 @@ fn a_spawn_request_carries_graph_workdir_launch_and_metadata() {
     // Left out, never null: `@oneOf` refuses a null.
     assert_eq!(spawn.get("launch"), None);
     assert!(!spawn.to_string().contains("null"));
+}
+
+#[test]
+fn the_tools_a_request_allows_go_ahead_and_nothing_else_does() {
+    let mut req = request(coder());
+    req.allow = vec!["github__create_issue".into(), "github__create_gist".into()];
+    let spawn = spawn_request(&req, "w1");
+    assert_eq!(
+        spawn["launch"],
+        json!({ "allow": ["write_file", "edit_file", "github__create_issue", "github__create_gist"] })
+    );
+    req.unattended = false;
+    let spawn = spawn_request(&req, "w1");
+    assert_eq!(
+        spawn["launch"],
+        json!({ "allow": ["github__create_issue", "github__create_gist"] })
+    );
+    let variables = json!({ "request": spawn });
+    assert_eq!(check_spawn_variables(&variables), Ok(()), "{variables}");
+    req.run_without_asking = true;
+    assert_eq!(
+        spawn_request(&req, "w1")["launch"],
+        json!({ "unattended": { "all": true } })
+    );
+}
+
+#[test]
+fn a_user_who_lets_agents_run_without_asking_waives_every_prompt() {
+    for unattended in [true, false] {
+        let mut req = request(coder());
+        req.unattended = unattended;
+        req.run_without_asking = true;
+        let spawn = spawn_request(&req, "w1");
+        assert_eq!(spawn["launch"], json!({ "unattended": { "all": true } }));
+        assert!(spawn["launch"].get("allow").is_none(), "{spawn}");
+    }
 }
 
 #[test]
@@ -281,9 +319,22 @@ fn spawn_requests_match_leviath_s_schema() {
     // `LaunchWrite.allow` is a list of tool names.
     let launch = schema.get_input_object("LaunchWrite").expect("LaunchWrite");
     assert_eq!(launch.fields["allow"].ty.to_string(), "[String!]");
-    for unattended in [true, false] {
+    // `LaunchWrite.unattended` is the `@oneOf` `UnattendedWrite`, whose
+    // `all` waives every prompt.
+    assert_eq!(
+        launch.fields["unattended"].ty.to_string(),
+        "UnattendedWrite"
+    );
+    let unattended = schema
+        .get_input_object("UnattendedWrite")
+        .expect("UnattendedWrite");
+    assert_eq!(unattended.fields["all"].ty.to_string(), "Boolean");
+    for (unattended, run_without_asking) in
+        [(true, false), (false, false), (true, true), (false, true)]
+    {
         let mut req = request(coder());
         req.unattended = unattended;
+        req.run_without_asking = run_without_asking;
         let variables = json!({ "request": spawn_request(&req, "w1") });
         assert_eq!(check_spawn_variables(&variables), Ok(()), "{variables}");
     }

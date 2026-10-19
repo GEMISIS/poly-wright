@@ -115,16 +115,147 @@ fn a_crash_report_opens_with_its_crash_chosen_and_a_draft_with_its_runs() {
         include_conversation: true,
         runs: vec![TaskId("t1".to_string())],
     };
-    let (mut report, list) = Report::drafted(None, draft);
+    let (mut report, list) = Report::drafted(None, draft.clone(), None);
+    report.exclude_conversation(true);
+    assert!(report.rows.is_none(), "nothing to exclude before the list");
     assert_eq!(list, LauncherCommand::ListBundleItems { project: None });
     assert_eq!(report.title, "Login fails");
     assert_eq!(report.description, "It spins forever.");
     report.listed(items());
     assert_eq!(
         chosen_labels(&report),
-        ["System info", "Add login"],
-        "a conversation is never chosen without the user confirming it"
+        ["System info", "Add login", "Planning"],
+        "the proposed conversation, the newest when the open one is unknown"
     );
+    assert!(report.conversation_included());
+    report.exclude_conversation(true);
+    assert!(!report.conversation_included());
+    report.exclude_conversation(false);
+    assert!(report.conversation_included());
+
+    // The open conversation, by its id; one not listed means none.
+    let mut two = items();
+    two.push(item(
+        BundleItemKind::Conversation {
+            id: ConversationId("conv_2".to_string()),
+            title: "Later".to_string(),
+        },
+        "Later",
+        None,
+        false,
+    ));
+    let open = Some(ConversationId("conv_2".to_string()));
+    let (mut report, _) = Report::drafted(None, draft.clone(), open);
+    report.listed(two.clone());
+    assert_eq!(
+        chosen_labels(&report),
+        ["System info", "Add login", "Later"]
+    );
+
+    // A draft that leaves the conversation out chooses none.
+    let left_out = BugDraft {
+        include_conversation: false,
+        ..draft
+    };
+    let (mut report, _) = Report::drafted(None, left_out, None);
+    report.listed(two);
+    assert!(!report.conversation_included());
+    assert_eq!(report.proposed, None);
+}
+
+#[test]
+fn a_report_to_file_is_reviewed_word_for_word_then_filed() {
+    let root = PathBuf::from("/work/northstar");
+    let (mut report, _) = Report::new(Some(root), Vec::new());
+    report.github = true;
+    assert!(report.files_on_github());
+    report.listed(items());
+    for row in report.rows.iter_mut().flatten() {
+        row.chosen |= row.item.label == "Add login" || row.item.label == "Old run";
+    }
+    report.description = "It broke.".to_string();
+    report.create("2".to_string());
+    let draft = report.draft.clone().expect("a draft to file");
+    assert_eq!(draft.title, "It broke.");
+    assert!(!draft.include_conversation);
+    assert_eq!(
+        draft.runs,
+        [TaskId("t1".to_string())],
+        "a run with no task names none"
+    );
+    report.files_read(&result().path, Vec::new());
+    assert_eq!(report.files, None, "not while it is being made");
+    report.built(Ok(result()));
+    assert_eq!(report.stage, Stage::Review(result()));
+    assert_eq!(report.preview(), None, "the files are not read yet");
+    assert_eq!(report.file(), None, "nothing is filed unseen");
+
+    // Files for another zip are not this report's.
+    report.files_read(std::path::Path::new("/elsewhere.zip"), Vec::new());
+    assert_eq!(report.files, None);
+    let files = vec![BundleFile {
+        name: "system.md".to_string(),
+        text: "- Version: 0.1.0".to_string(),
+    }];
+    report.files_read(&result().path, files.clone());
+    let (title, body) = report.preview().expect("a preview");
+    assert_eq!(title, "It broke.");
+    assert_eq!(body, issue_body(&draft, &result(), &files));
+
+    // The issue filed before this one never counts as this one's.
+    let old = "https://github.com/GEMISIS/poly-wright/issues/1".to_string();
+    report.filing_news(None, Some(&old));
+    assert_eq!(report.filed_before, Some(old.clone()));
+    let command = report.file().expect("filing");
+    assert_eq!(
+        command,
+        Command::FileBugReport {
+            draft: draft.clone(),
+            bundle: result()
+        }
+    );
+    assert_eq!(report.stage, Stage::Filing(result()));
+    report.filing_news(None, Some(&old));
+    assert_eq!(report.stage, Stage::Filing(result()));
+    let new = "https://github.com/GEMISIS/poly-wright/issues/2".to_string();
+    report.filing_news(None, Some(&new));
+    assert_eq!(report.stage, Stage::Filed(new));
+}
+
+#[test]
+fn a_refused_filing_falls_back_to_the_browser_with_a_note() {
+    let (mut report, _) = Report::new(Some(PathBuf::from("/p")), Vec::new());
+    report.github = true;
+    report.listed(items());
+    report.create("1".to_string());
+    report.built(Ok(result()));
+    report.files_read(&result().path, Vec::new());
+    report.file();
+    report.filing_news(Some(&"No GitHub server.".to_string()), None);
+    assert_eq!(report.stage, Stage::Done(result()));
+    assert_eq!(report.note.as_deref(), Some("No GitHub server."));
+    // Once in the browser flow, news about filing changes nothing.
+    report.filing_news(Some(&"again".to_string()), None);
+    assert_eq!(report.note.as_deref(), Some("No GitHub server."));
+    report.files_read(&result().path, Vec::new());
+    assert_eq!(report.files, Some(Vec::new()));
+
+    // The user may also choose the browser while reviewing.
+    let (mut report, _) = Report::new(Some(PathBuf::from("/p")), Vec::new());
+    report.github = true;
+    report.listed(items());
+    report.create("1".to_string());
+    report.built(Ok(result()));
+    report.in_browser(None);
+    assert_eq!(report.stage, Stage::Done(result()));
+    assert_eq!(report.note, None);
+    report.in_browser(Some("ignored".to_string()));
+    assert_eq!(report.note, None, "only from review or filing");
+
+    // Without a project there is no service to file with.
+    let (mut report, _) = Report::new(None, Vec::new());
+    report.github = true;
+    assert!(!report.files_on_github());
 }
 
 #[test]

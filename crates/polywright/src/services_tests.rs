@@ -123,6 +123,7 @@ fn the_project_agent_shuts_its_backend_down_before_join_returns() {
             specialists: Vec::new(),
             agent_creator: specialist("agent-creator"),
             provider_scout: specialist("provider-scout"),
+            bug_filer: specialist("bug-filer"),
         },
         validate_view: Arc::new(|_| Ok(())),
         project,

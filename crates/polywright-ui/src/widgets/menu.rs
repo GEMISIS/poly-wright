@@ -7,13 +7,14 @@
 //! });
 //! context_menu(&row, |ui| { menu_item(ui, None, "Move up", false); });
 //! let confirm = Confirm { title: "Discard these changes?", body: "…", confirm: "Discard", destructive: true };
+//! // `confirm_popover_end` lines it up with a control's right edge instead.
 //! match confirm_popover(&discard_button, &mut ui_state.confirming, confirm) {
 //!     Some(true) => { /* do it */ }
 //!     Some(false) | None => {}
 //! }
 //! ```
 
-use eframe::egui::{Align, Layout, PopupCloseBehavior, Response, Ui};
+use eframe::egui::{Align, Layout, PopupCloseBehavior, RectAlign, Response, Ui};
 
 use super::Size;
 use super::button::{Button, IconButton};
@@ -57,8 +58,32 @@ pub struct Confirm<'a> {
 /// frame they confirm and `Some(false)` the frame they cancel; either closes
 /// it, as does a click outside or Escape.
 pub fn confirm_popover(anchor: &Response, open: &mut bool, confirm: Confirm<'_>) -> Option<bool> {
+    popover(anchor, open, confirm, None)
+}
+
+/// [`confirm_popover`] lined up with `anchor`'s right edge rather than its
+/// left, for a control at the right of a row, such as a switch.
+pub fn confirm_popover_end(
+    anchor: &Response,
+    open: &mut bool,
+    confirm: Confirm<'_>,
+) -> Option<bool> {
+    popover(anchor, open, confirm, Some(RectAlign::BOTTOM_END))
+}
+
+/// A confirmation popover, lined up as `align` says, or egui's way.
+fn popover(
+    anchor: &Response,
+    open: &mut bool,
+    confirm: Confirm<'_>,
+    align: Option<RectAlign>,
+) -> Option<bool> {
     let mut answer = None;
-    eframe::egui::Popup::from_response(anchor)
+    let mut popup = eframe::egui::Popup::from_response(anchor);
+    if let Some(align) = align {
+        popup = popup.align(align);
+    }
+    popup
         .id(anchor.id.with("confirm"))
         .open_bool(open)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)

@@ -19,8 +19,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use polywright_backend::{
-    Backend, BackendError, BackendStatus, BoxFuture, InteractionAnswer, Providers, TaskEvent,
-    TaskRequest, TaskSink,
+    Backend, BackendError, BackendStatus, BoxFuture, InteractionAnswer, McpServer, Providers,
+    TaskEvent, TaskRequest, TaskSink,
 };
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
 use polywright_core::setup::ProviderPreference;
@@ -686,6 +686,13 @@ impl Backend for LeviathBackend {
             let live = self.live().await?;
             let timeout = self.sidecar.timings().request;
             catalog::validate(&live.client, graph, &self.workdir, timeout).await
+        })
+    }
+
+    fn mcp_servers(&self) -> BoxFuture<'_, Result<Vec<McpServer>, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            catalog::mcp_servers(&live.client, self.sidecar.timings().request).await
         })
     }
 }

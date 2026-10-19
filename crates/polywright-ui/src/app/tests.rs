@@ -13,8 +13,10 @@ mod checklist;
 mod conversation;
 mod decisions;
 mod drawer;
+mod filing;
 mod generated;
 mod menus;
+mod permissions;
 mod refusals;
 mod release;
 mod report;
@@ -22,6 +24,7 @@ mod screens;
 mod settings;
 mod start;
 mod tasks;
+mod unattended;
 mod welcome;
 mod workspace;
 

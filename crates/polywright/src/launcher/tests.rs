@@ -1055,10 +1055,40 @@ fn bug_reports_are_listed_and_built_from_the_reports_parts() {
         display_scale: None,
     };
     let events = launcher.handle(LauncherCommand::BuildBundle(request));
-    let [LauncherEvent::BundleBuilt(Ok(result))] = events.as_slice() else {
+    let [
+        LauncherEvent::BundleBuilt(Ok(result)),
+        LauncherEvent::BundleFiles { path, files },
+    ] = events.as_slice()
+    else {
         panic!("{events:?}");
     };
     assert!(result.path.exists());
+    assert_eq!(path, &result.path);
+    let names: Vec<&str> = files.iter().map(|file| file.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["README.md", "system.md"],
+        "as the bug filer reads them"
+    );
+
+    // A report that cannot be made has no files to show.
+    let failing = Launcher::new(LauncherParts {
+        report: crate::report::tests::idle(),
+        ..Rig::new().launcher.parts
+    });
+    let request = polywright_core::diagnostics::BundleRequest {
+        project: None,
+        items: Vec::new(),
+        title: String::new(),
+        description: String::new(),
+        display_scale: None,
+    };
+    assert!(matches!(
+        failing
+            .handle(LauncherCommand::BuildBundle(request))
+            .as_slice(),
+        [LauncherEvent::BundleBuilt(Err(_))]
+    ));
 }
 
 #[test]

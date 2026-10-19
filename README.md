@@ -25,6 +25,7 @@ An agentic environment that builds the workspace around your product.
   - There are three: `coder` (one bounded change, with tests), `investigator` (read-only questions about the code) and `scaffolder` (a new project's first structure).
   - They are sent to Leviath as inline graphs, so nothing is installed into your Leviath.
   - Each task works on its own git branch in its own worktree. It may edit files there without asking. **Every shell command it wants to run comes back to you** as an approval.
+  - **Run without asking** (off by default) lets specialists run commands and use tools without stopping for approval. It's fastest, but a mistaken command runs too. Answering "Just get it done" in first-run setup turns it on, and Settings > Decisions & autonomy has the switch, marked Risky, which asks you to confirm before turning it on. It applies to tasks started afterwards. One-way doors still come to you, and every task's changes still wait for you to apply them.
 - **Changes.**
   - Each finished task's diff is shown against the commit it started from.
   - **Apply** merges the branch into your current branch (`git merge --no-ff`; undo with `git revert -m 1 <merge>`). **Discard** throws the branch away.
@@ -142,7 +143,7 @@ PolyWright writes nothing to a project until you agree in the consent banner (or
 
 Tasks also create `polywright/<task>` branches. PolyWright's own commits on those branches skip your hooks and signing, so no prompt can stall a task. Apply's merge uses your normal git configuration.
 
-Per-user settings (autonomy default, credential source, model) live in your OS config directory, under `dev.polywright.app/settings.toml`.
+Per-user settings (autonomy default, run without asking, credential source, model) live in your OS config directory, under `dev.polywright.app/settings.toml`.
 
 Crash reports go in a `crashes/` folder beside the log file (`~/Library/Logs/PolyWright/crashes/` on macOS), and bug reports you create go to your Downloads folder. Nothing is ever uploaded for you.
 
@@ -167,6 +168,8 @@ Choose **Help > Report a Bug…**, or **Report a Bug** in About. The **Report a 
 - **Copy summary** copies the issue's text.
 
 The repository is private for now, so only collaborators can open its issues.
+
+**Filing from PolyWright.** When your task runner has a GitHub MCP server set up, a project window's dialog files the issue for you instead: **File on GitHub** makes the report, then shows the exact title and body that will be filed, and nothing is sent until you choose **File on GitHub** again. If PolyWright can't file it, the dialog says why and falls back to the browser. A report drafted by the Project Agent (Help > Report a Bug with the Project Agent…) opens in the same dialog; if it proposes your conversation, a warning says so, with a one-click **Exclude conversation**.
 
 Every text file in a report is redacted first: API keys and tokens (`sk-…`, `AKIA…`, `ghp_…`, `xoxb-…`, `AIza…`, `Bearer …`, JWTs, the sidecar's token), the value of any `*_KEY`, `*_TOKEN`, `*_SECRET` or password setting, and long random strings next to words like *key* or *token* become `[redacted]`. Your home folder is written as `~`, and other accounts' names in paths are removed too. Nothing is read from your system's password storage.
 

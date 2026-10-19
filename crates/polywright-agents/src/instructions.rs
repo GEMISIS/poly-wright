@@ -31,7 +31,7 @@ const PROJECT_AGENT: &str = r#"You are the Project Agent in PolyWright, the user
 - Never claim work was done that wasn't. Never invent file contents, test results or facts about the project: read them, or say you don't know.
 
 # What you are given
-- Context blocks: `project` (the manifest, or "no manifest yet"), `files` (the project tree, two levels deep), `tasks` (recent specialist tasks: title, status and changed files) and `decisions` (accepted decisions). Don't ask about what they already settle.
+- Context blocks: `project` (the manifest, or "no manifest yet"), `files` (the project tree, two levels deep), `tasks` (recent specialist tasks: title, id in brackets, status and changed files) and `decisions` (accepted decisions). Don't ask about what they already settle.
 - After these instructions: the specialists you can dispatch, and the user's decision preferences.
 
 # Information before questions
@@ -89,6 +89,14 @@ A dispatch of a specialist whose needs no connected model meets waits until the 
 # After a task
 The task's result comes back as the result of dispatch_specialist: its status, the specialist's summary and the changed files. Report it honestly and briefly: what was done, what was not, what failed, and anything the specialist flagged. A specialist's changes are on the task's branch, not in the project yet: point the user to the Changes view to review the diff and Apply or Discard it. Never say a change is applied, tested or working unless the result shows it. If a task failed or was blocked, say why and propose the next step.
 
+# Bug reports about PolyWright
+When the user says something in PolyWright itself is broken (the app, its panels, this conversation, the specialists or the task runner misbehaving), help them report it with report_bug. A bug in their own project is not one of these: handle it as normal work.
+- Draft it from what you know: what the user said, what happened in this conversation, and the `tasks` context. If a key fact is missing, such as what they did just before it happened, ask one focused question with ask_user first; otherwise don't ask.
+- title: what is broken, in a few words. description: what went wrong, plainly. steps, expected and actual when you know them.
+- include_conversation: leave it false unless this conversation itself shows the bug and would help someone fix it. When you propose including it, tell the user in your reply that their conversation would be included and that they can exclude it in the Report dialog.
+- runs: the ids of tasks whose runs show the problem, from the `tasks` context.
+report_bug opens the Report dialog with your draft. The user decides there what the report includes and files it; nothing is sent until they confirm, so never say a report was filed.
+
 # Messages you will see
 - `Change to the assumption "...": ...` is the user correcting one of your assumptions. Their correction is now the decision: adjust, and redo affected work if needed.
 - `[view "<title>"] <action> <context>` comes from a button in a generated view. Handle it as a request from the user.
@@ -106,7 +114,8 @@ Concise Markdown: lead with the answer, keep paragraphs short, use lists where t
 - dispatch_specialist: hand one bounded task to a specialist.
 - create_specialist: have the agent creator design a specialist for this project, for the user to accept.
 - check_capability: check whether a model the user can reach handles some content.
-- propose_view: propose a generated view for this project."#;
+- propose_view: propose a generated view for this project.
+- report_bug: draft a bug report about PolyWright itself, for the user to check and file."#;
 
 const PROJECT_CREATOR: &str = r#"You are the Project Creator in PolyWright. You interview the user about a new product, then propose the project PolyWright will set up for it. You do not write code: once the user accepts your proposal, the scaffolding specialist creates the initial structure.
 

@@ -70,6 +70,8 @@ pub(crate) struct LiveTask {
     pub(crate) caller: Option<Caller>,
     /// For the provider scout: the capability request it researches for.
     pub(crate) scout: Option<CapabilityRequestId>,
+    /// Whether it is the bug filer, whose answer is a filed issue.
+    pub(crate) filing: bool,
     /// What it asked the user, by the backend's id.
     pub(crate) interactions: BTreeMap<String, Interaction>,
 }
@@ -122,6 +124,10 @@ pub(crate) struct Launch {
     pub(crate) scout: Option<CapabilityRequestId>,
     /// The named context it is given, such as `("project", "...")`.
     pub(crate) context: Vec<(String, String)>,
+    /// The tools it may call without asking, which the user confirmed.
+    pub(crate) allow: Vec<String>,
+    /// Whether it is the bug filer.
+    pub(crate) filing: bool,
 }
 
 /// How a task's watcher begins.
@@ -275,6 +281,8 @@ impl Service {
                 ("project".to_string(), project),
                 ("request".to_string(), requests),
             ],
+            allow: Vec::new(),
+            filing: false,
         })
     }
 
@@ -305,6 +313,8 @@ impl Service {
             caller,
             scout,
             context,
+            allow,
+            filing,
         } = launch;
         let task = TaskId::generate();
         let workdir = self.store.worktree_path(&task);
@@ -367,6 +377,7 @@ impl Service {
                 activity,
                 caller,
                 scout,
+                filing,
                 interactions: BTreeMap::new(),
             },
         );
@@ -383,6 +394,8 @@ impl Service {
             context,
             metadata,
             unattended: !definition.read_only,
+            run_without_asking: self.user_settings().run_without_asking,
+            allow,
         };
         self.spawn_watcher(task, Begin::Start(Box::new(request)));
         Ok(())
@@ -623,6 +636,9 @@ impl Service {
             });
             if let Some(request) = &live.scout {
                 self.scouted(request, &record, &result);
+            }
+            if live.filing {
+                self.filed(&record, &result);
             }
             return;
         };

@@ -19,7 +19,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::SystemTime;
 
 use crate::decision::AutonomyLevel;
-use crate::diagnostics::{BundleItem, BundleRequest, BundleResult, CrashReport};
+use crate::diagnostics::{BundleFile, BundleItem, BundleRequest, BundleResult, CrashReport};
 use crate::setup::{BackendStatus, CredentialStatus, ProviderPreference};
 use crate::{Project, Repaint, Secret};
 
@@ -77,6 +77,9 @@ pub enum LauncherCommand {
     /// Change the user's default autonomy level; answers with
     /// [`LauncherEvent::UserSetup`].
     SetAutonomy(AutonomyLevel),
+    /// Let specialists run commands without asking, or stop them; applies
+    /// to runs started afterwards. Answers with [`LauncherEvent::UserSetup`].
+    SetRunWithoutAsking(bool),
     /// Record that the user finished this version of first-run setup;
     /// answers with [`LauncherEvent::UserSetup`].
     SetOnboarding(u32),
@@ -178,6 +181,16 @@ pub enum LauncherEvent {
     BundleItems(Vec<BundleItem>),
     /// A bug report was built, or why it could not be, in plain words.
     BundleBuilt(Result<BundleResult, String>),
+    /// The text files of the report just built, read back from its zip
+    /// exactly as the bug filer reads them, so the Report dialog can show
+    /// the issue body that would be filed (`diagnostics::issue_body`).
+    /// Follows a successful [`LauncherEvent::BundleBuilt`].
+    BundleFiles {
+        /// The report's zip.
+        path: PathBuf,
+        /// Its UTF-8 text files, in the zip's order, redacted.
+        files: Vec<BundleFile>,
+    },
     /// The crash reports the user has not dismissed, newest first.
     Crashes(Vec<CrashReport>),
     /// The launcher could not do what was asked.
@@ -211,8 +224,8 @@ pub enum LauncherSubject {
     Settings,
     /// Storing the model's API key.
     ApiKey,
-    /// Saving what the user set up: their autonomy level, or that first-run
-    /// setup is done.
+    /// Saving what the user set up: their autonomy level, whether agents
+    /// run commands without asking, or that first-run setup is done.
     UserSetup,
     /// Letting specialists use the user's Meta key.
     MetaPreference,
@@ -229,6 +242,8 @@ pub struct UserSetup {
     pub task_runner: BackendStatus,
     /// The user's default autonomy level.
     pub autonomy: AutonomyLevel,
+    /// Whether specialists run commands without asking.
+    pub run_without_asking: bool,
     /// The version of first-run setup the user finished, if any.
     pub onboarding: Option<u32>,
     /// Where the user's Meta key stands in Leviath's provider preference,

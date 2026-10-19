@@ -142,6 +142,14 @@ pub struct SetupReport {
     /// than the user's default.
     #[serde(default)]
     pub autonomy_from_project: bool,
+    /// The user's default autonomy level, which projects without their own
+    /// follow.
+    #[serde(default)]
+    pub default_autonomy: AutonomyLevel,
+    /// Whether specialists run commands without asking (see
+    /// [`UserSettings::run_without_asking`](crate::settings::UserSettings::run_without_asking)).
+    #[serde(default)]
+    pub run_without_asking: bool,
     /// Where the user's Meta key stands in Leviath's provider preference,
     /// which decides whether specialists can run on it.
     #[serde(default)]
@@ -168,6 +176,8 @@ mod tests {
             git_note: Some("inside the repository at /code/app".to_string()),
             autonomy: AutonomyLevel::GuideMe,
             autonomy_from_project: true,
+            default_autonomy: AutonomyLevel::Autonomous,
+            run_without_asking: true,
             meta_preference: ProviderPreference::LeftOut {
                 preference: vec!["anthropic".to_string()],
             },
@@ -202,6 +212,8 @@ mod tests {
             "git_note",
             "autonomy",
             "autonomy_from_project",
+            "default_autonomy",
+            "run_without_asking",
             "meta_preference",
         ] {
             fields.remove(field);
@@ -212,6 +224,8 @@ mod tests {
                 git_note: None,
                 autonomy: AutonomyLevel::Balanced,
                 autonomy_from_project: false,
+                default_autonomy: AutonomyLevel::Balanced,
+                run_without_asking: false,
                 meta_preference: ProviderPreference::Unknown,
                 ..report()
             }

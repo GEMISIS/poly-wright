@@ -13,10 +13,16 @@ use polywright_core::worker::{CreationProgress, CreationStep, StepState};
 
 use super::frame::{self, Heading};
 use super::{FlowKind, FlowOutcome, row_state};
+use polywright_core::task::TaskRecord;
+
 use crate::model::creation::{Creation, step_label};
+use crate::model::tasks::Tasks;
 use crate::screens::project::Ctx;
+use crate::screens::project::permission::PermissionUi;
 use crate::theme::{Text, Tone, colors, space};
-use crate::widgets::{Button, CardOpts, Size, card, disclosure, divider, progress_row};
+use crate::widgets::{
+    Button, CardOpts, ProgressRow, ProgressState, Size, card, disclosure, divider, progress_row,
+};
 
 /// What the subtitle says while a new project is set up.
 pub(crate) const NEW_BUILDING: &str = "The creator is turning the interview into a project model, \
@@ -121,6 +127,12 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
             format!("Building {name}’s workspace"),
         ),
     };
+    // Paused while an agent waits for the user's OK.
+    let (tag, tone) = if !finished && !ctx.model.tasks.needs_input.is_empty() {
+        ("waiting for you", Tone::Warning)
+    } else {
+        (tag, tone)
+    };
     let subtitle = match (finished, failed, kind) {
         (true, true, _) => SOME_FAILED,
         (true, false, _) => READY,
@@ -158,12 +170,15 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
         padding: space::S20,
         ..CardOpts::default()
     };
+    let tasks = &ctx.model.tasks;
+    let permission = &mut ctx.ui_state.permission;
     card(ui, opts, |ui| {
         for (index, progress) in rows.iter().enumerate() {
             if index > 0 {
                 divider(ui);
             }
-            if let Some(again) = row(ui, progress, finished) {
+            let waiting = waiting_on(progress, tasks);
+            if let Some(again) = row(ui, progress, finished, waiting, permission) {
                 chosen = Some(again);
             }
         }
@@ -179,15 +194,83 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
     outcome
 }
 
+/// The request a running step waits on the user for, by interaction id:
+/// one from the step's own task (the scaffolder's, for the scaffold), or
+/// any while the step says it waits for the user. None once the user has
+/// answered.
+pub(crate) fn waiting_on<'a>(progress: &CreationProgress, tasks: &'a Tasks) -> Option<&'a str> {
+    if progress.state != StepState::Running {
+        return None;
+    }
+    let says = says_waiting(progress);
+    tasks
+        .needs_input
+        .iter()
+        .filter(|(task, _)| !tasks.answering.contains(*task))
+        .find(|(task, _)| says || owns(progress.step, tasks.get(task)))
+        .map(|(_, request)| request.interaction.as_str())
+}
+
+/// Whether a step's own words say it waits for the user, as the project
+/// service writes them while a task's request is open.
+fn says_waiting(progress: &CreationProgress) -> bool {
+    progress
+        .detail
+        .as_deref()
+        .is_some_and(|detail| detail.starts_with(WAITING_PREFIX))
+}
+
+/// How the project service starts a step's detail while its task waits
+/// for the user.
+pub(crate) const WAITING_PREFIX: &str = "Waiting for you";
+
+/// What a step waiting for the user's OK says.
+pub(crate) const WAITING_OK: &str = "Waiting for your OK";
+
+/// What a step says once the user has answered its request, until it
+/// reports again.
+pub(crate) const ANSWERED: &str = "Carrying on with your answer";
+
+/// The link that opens the request a step waits on.
+pub(crate) const REVIEW: &str = "Review";
+
+/// Whether `record`'s task is the one `step` runs: the Project Creator's
+/// scaffolder runs the scaffold.
+fn owns(step: CreationStep, record: Option<&TaskRecord>) -> bool {
+    step == CreationStep::Scaffold && record.is_some_and(|record| record.specialist == SCAFFOLDER)
+}
+
+/// The specialist the Project Creator scaffolds a new project with.
+pub(crate) const SCAFFOLDER: &str = "scaffolder";
+
 /// One step's row: its progress, and when it failed, what happened, the
-/// details and Retry. Returns the retry the user chose.
-fn row(ui: &mut Ui, progress: &CreationProgress, finished: bool) -> Option<Retry> {
+/// details and Retry. While it waits on the user's OK for `waiting`, it
+/// says so and offers Review, which opens the permission dialog on it.
+/// Returns the retry the user chose.
+fn row(
+    ui: &mut Ui,
+    progress: &CreationProgress,
+    finished: bool,
+    waiting: Option<&str>,
+    permission: &mut PermissionUi,
+) -> Option<Retry> {
     let p = colors(ui);
     let (state, failure) = row_state(&progress.state);
     let label = step_label(progress.step);
+    if let Some(interaction) = waiting {
+        let shown = ProgressRow::new(label, ProgressState::Waiting)
+            .detail(Some(WAITING_OK))
+            .action(REVIEW)
+            .show(ui);
+        if shown.action.is_some_and(|link| link.clicked()) {
+            permission.review(Some(interaction));
+        }
+        return None;
+    }
     let detail = match (&progress.state, progress.detail.as_deref()) {
         (StepState::Failed(_), _) => Some("failed"),
         (StepState::Running, None) => Some(doing(progress.step)),
+        (StepState::Running, Some(_)) if says_waiting(progress) => Some(ANSWERED),
         (_, detail) => detail,
     };
     progress_row(ui, label, state, detail);

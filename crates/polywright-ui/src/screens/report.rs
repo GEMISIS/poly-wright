@@ -9,24 +9,33 @@
 //! open a prefilled GitHub issue (revealing the zip to drag in), to show the
 //! zip in the file manager, or to copy the summary.
 //!
+//! When the task runner can reach GitHub, a project window's dialog files
+//! the issue itself instead: it builds the report, shows the exact title
+//! and body that would be filed (filing is a one-way door), and only then
+//! sends `Command::FileBugReport`. A refusal falls back to the browser,
+//! with a plain note; a filed issue is shown with a link to it.
+//!
 //! Sensitive things are never chosen by default. A task's run is marked as
 //! holding the agent's work and messages; a conversation is drawn in the
-//! warning tone and needs a confirmation before it can be included.
-//! Unchecked always means left out.
+//! warning tone and needs a confirmation before it can be included. When
+//! the Project Agent's draft proposes the conversation, it starts chosen
+//! under a warning banner with a one-click way out. Unchecked always means
+//! left out.
 //!
-//! [`view`] draws the dialog, and [`crash`] the prompt a launch after a
-//! crash shows.
+//! [`view`] draws the dialog, [`filing`] its GitHub stages, and [`crash`]
+//! the prompt a launch after a crash shows.
 
 pub(crate) mod crash;
+pub(crate) mod filing;
 pub(crate) mod view;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use polywright_core::TaskId;
 use polywright_core::diagnostics::{
-    BugDraft, BundleItem, BundleItemKind, BundleRequest, BundleResult,
+    BugDraft, BundleFile, BundleItem, BundleItemKind, BundleRequest, BundleResult, issue_body,
 };
 use polywright_core::launcher::LauncherCommand;
+use polywright_core::{Command, ConversationId, TaskId};
 
 pub(crate) use view::show;
 
@@ -41,6 +50,9 @@ pub(crate) const TITLE: &str = "Report a problem";
 
 /// What the create button says.
 pub(crate) const CREATE: &str = "Create report";
+
+/// What the create button says when the report is filed from PolyWright.
+pub(crate) const FILE_ON_GITHUB: &str = "File on GitHub";
 
 /// What the issue button says.
 pub(crate) const OPEN_ISSUE: &str = "Open GitHub issue";
@@ -74,10 +86,17 @@ pub(crate) enum Stage {
     Choosing,
     /// The launcher is building the report.
     Building,
-    /// The report is ready.
+    /// The report is ready, to attach to an issue in the browser.
     Done(BundleResult),
     /// It could not be made, for this reason in plain words.
     Failed(String),
+    /// The report is ready to file from PolyWright: the user checks the
+    /// exact title and body first.
+    Review(BundleResult),
+    /// The report is being filed on GitHub.
+    Filing(BundleResult),
+    /// The issue was filed, at this address.
+    Filed(String),
 }
 
 /// The dialog's state, while it is open.
@@ -97,11 +116,27 @@ pub(crate) struct Report {
     crashes: Vec<String>,
     /// The tasks whose runs to choose once the list arrives.
     runs: Vec<TaskId>,
+    /// The conversation the Project Agent proposed including, when it did:
+    /// its id, or `None` for the newest one listed.
+    pub(crate) proposed: Option<Option<ConversationId>>,
     /// The conversation waiting for the user to confirm including it, by
     /// its row.
     pub(crate) confirming: Option<usize>,
     /// Whether the summary was copied, which the button says.
     pub(crate) copied: bool,
+    /// Whether the task runner can reach GitHub, so the report is filed
+    /// from PolyWright. The shell keeps it current.
+    pub(crate) github: bool,
+    /// What is filed: set as the report is made to be filed.
+    pub(crate) draft: Option<BugDraft>,
+    /// The built report's text files, as the bug filer reads them.
+    pub(crate) files: Option<Vec<BundleFile>>,
+    /// Why filing from PolyWright did not happen, shown over the browser
+    /// way.
+    pub(crate) note: Option<String>,
+    /// The last issue filed before this one was sent, so only a new one
+    /// counts as this report's.
+    pub(crate) filed_before: Option<String>,
 }
 
 impl Report {
@@ -119,25 +154,37 @@ impl Report {
             stage: Stage::Choosing,
             crashes,
             runs: Vec::new(),
+            proposed: None,
             confirming: None,
             copied: false,
+            github: false,
+            draft: None,
+            files: None,
+            note: None,
+            filed_before: None,
         };
         (report, list)
     }
 
     /// The dialog with the Project Agent's `draft` filled in: its title and
-    /// description, and its tasks' runs chosen.
-    pub(crate) fn drafted(project: Option<PathBuf>, draft: BugDraft) -> (Self, LauncherCommand) {
+    /// description, its tasks' runs chosen, and, when it proposes the
+    /// conversation, `conversation` (the open one) chosen under a warning.
+    pub(crate) fn drafted(
+        project: Option<PathBuf>,
+        draft: BugDraft,
+        conversation: Option<ConversationId>,
+    ) -> (Self, LauncherCommand) {
         let (mut report, list) = Self::new(project, Vec::new());
         report.title = draft.title;
         report.description = draft.description;
         report.runs = draft.runs;
+        report.proposed = draft.include_conversation.then_some(conversation);
         (report, list)
     }
 
     /// The launcher listed what can go in: start from its defaults, plus
-    /// what the dialog was opened to include. A conversation is never
-    /// chosen here.
+    /// what the dialog was opened to include. A conversation is chosen here
+    /// only when the Project Agent proposed it.
     pub(crate) fn listed(&mut self, items: Vec<BundleItem>) {
         let rows = items
             .into_iter()
@@ -154,6 +201,41 @@ impl Report {
             })
             .collect();
         self.rows = Some(rows);
+        self.exclude_conversation(false);
+    }
+
+    /// The row of the conversation the Project Agent proposed, if it did:
+    /// the one it named, else the newest listed.
+    fn proposed_row(&self) -> Option<usize> {
+        let wanted = self.proposed.as_ref()?;
+        let rows = self.rows.as_ref()?;
+        let id_of = |row: &Row| match &row.item.kind {
+            BundleItemKind::Conversation { id, .. } => Some(id.clone()),
+            _ => None,
+        };
+        let named = wanted.as_ref().and_then(|wanted| {
+            rows.iter()
+                .position(|row| id_of(row).as_ref() == Some(wanted))
+        });
+        named.or_else(|| rows.iter().position(|row| id_of(row).is_some()))
+    }
+
+    /// Leave the proposed conversation out (`exclude`), or put it back in:
+    /// the banner's toggle. Excluding leaves every conversation out.
+    pub(crate) fn exclude_conversation(&mut self, exclude: bool) {
+        let proposed = self.proposed_row();
+        for (index, row) in self.rows.iter_mut().flatten().enumerate() {
+            if row.item.kind.is_conversation() {
+                row.chosen = !exclude && proposed == Some(index);
+            }
+        }
+    }
+
+    /// Whether any conversation goes in.
+    pub(crate) fn conversation_included(&self) -> bool {
+        self.chosen()
+            .iter()
+            .any(|row| row.item.kind.is_conversation())
     }
 
     /// The rows chosen, in order.
@@ -180,16 +262,36 @@ impl Report {
         !self.chosen().is_empty() && matches!(self.stage, Stage::Choosing | Stage::Failed(_))
     }
 
+    /// Whether the report will be filed from PolyWright rather than in the
+    /// browser: the task runner can reach GitHub, and a project is open.
+    pub(crate) fn files_on_github(&self) -> bool {
+        self.github && self.project.is_some()
+    }
+
     /// Start making the report, at the window's `display_scale`: the
-    /// command for the launcher.
+    /// command for the launcher. A report to be filed keeps its draft:
+    /// exactly what the user chose.
     pub(crate) fn create(&mut self, display_scale: String) -> LauncherCommand {
         self.stage = Stage::Building;
         self.confirming = None;
-        let items = self
-            .chosen()
+        self.note = None;
+        self.files = None;
+        let chosen = self.chosen();
+        let items = chosen.iter().map(|row| row.item.kind.clone()).collect();
+        let runs = chosen
             .iter()
-            .map(|row| row.item.kind.clone())
+            .filter_map(|row| match &row.item.kind {
+                BundleItemKind::Run { task, .. } => task.clone(),
+                _ => None,
+            })
             .collect();
+        let draft = BugDraft {
+            title: self.issue_title(),
+            description: self.description.trim().to_string(),
+            include_conversation: self.conversation_included(),
+            runs,
+        };
+        self.draft = self.files_on_github().then_some(draft);
         LauncherCommand::BuildBundle(BundleRequest {
             project: self.project.clone(),
             items,
@@ -214,13 +316,77 @@ impl Report {
                         _ => None,
                     })
                     .collect();
-                self.stage = Stage::Done(result);
+                self.stage = match self.draft {
+                    Some(_) => Stage::Review(result),
+                    None => Stage::Done(result),
+                };
                 dismissed
             }
             Err(message) => {
                 self.stage = Stage::Failed(message);
                 Vec::new()
             }
+        }
+    }
+
+    /// The launcher read back the text files of the report at `path`.
+    pub(crate) fn files_read(&mut self, path: &Path, files: Vec<BundleFile>) {
+        let ours = match &self.stage {
+            Stage::Review(bundle) | Stage::Done(bundle) => bundle.path == path,
+            _ => false,
+        };
+        if ours {
+            self.files = Some(files);
+        }
+    }
+
+    /// The exact title and body that would be filed, once the report's
+    /// files are in: `diagnostics::issue_body`, as the filer makes it.
+    pub(crate) fn preview(&self) -> Option<(String, String)> {
+        let (Stage::Review(bundle), Some(draft), Some(files)) =
+            (&self.stage, &self.draft, &self.files)
+        else {
+            return None;
+        };
+        Some((draft.title.clone(), issue_body(draft, bundle, files)))
+    }
+
+    /// The user confirmed what they saw: the command that files it.
+    pub(crate) fn file(&mut self) -> Option<Command> {
+        let (Stage::Review(bundle), Some(draft), Some(_)) = (&self.stage, &self.draft, &self.files)
+        else {
+            return None;
+        };
+        let command = Command::FileBugReport {
+            draft: draft.clone(),
+            bundle: bundle.clone(),
+        };
+        self.stage = Stage::Filing(bundle.clone());
+        Some(command)
+    }
+
+    /// Attach the report in the browser instead of filing it here, with
+    /// `note` saying why, when PolyWright could not.
+    pub(crate) fn in_browser(&mut self, note: Option<String>) {
+        if let Stage::Review(bundle) | Stage::Filing(bundle) = &self.stage {
+            self.stage = Stage::Done(bundle.clone());
+            self.note = note;
+        }
+    }
+
+    /// What the project's model says about filing, applied while this
+    /// report is being filed: a refusal falls back to the browser, and a
+    /// newly filed issue is this report's. Otherwise, the issue filed last
+    /// is remembered, so an old one never counts as this report's.
+    pub(crate) fn filing_news(&mut self, refusal: Option<&String>, filed: Option<&String>) {
+        if !matches!(self.stage, Stage::Filing(_)) {
+            self.filed_before = filed.cloned();
+            return;
+        }
+        if let Some(message) = refusal {
+            self.in_browser(Some(message.clone()));
+        } else if let Some(url) = filed.filter(|url| self.filed_before.as_ref() != Some(*url)) {
+            self.stage = Stage::Filed(url.clone());
         }
     }
 

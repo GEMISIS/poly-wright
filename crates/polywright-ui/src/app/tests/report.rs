@@ -270,6 +270,10 @@ fn answers_with_no_dialog_open_are_ignored() {
     rig.launched_by_screen();
     rig.launcher.emit(LauncherEvent::BundleItems(items()));
     rig.launcher.emit(LauncherEvent::BundleBuilt(Ok(result())));
+    rig.launcher.emit(LauncherEvent::BundleFiles {
+        path: result().path,
+        files: Vec::new(),
+    });
     rig.harness.run();
     assert!(!rig.app().report_open());
     assert!(rig.launched_by_screen().is_empty());

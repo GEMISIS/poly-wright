@@ -539,6 +539,8 @@ impl Service {
             caller: None,
             scout: Some(request.clone()),
             context: vec![("catalog".to_string(), catalog)],
+            allow: Vec::new(),
+            filing: false,
         })
     }
 

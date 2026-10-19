@@ -42,7 +42,9 @@ pub(crate) fn show(ui: &mut Ui, user: &mut UserCtx<'_>) {
     detail(ui, user);
     sound(ui, user);
     projects_folder(ui, user);
-    setup(ui, user);
+    if !user.onboarding {
+        setup(ui, user);
+    }
 }
 
 /// How much the window shows, and what shows while agents work: the

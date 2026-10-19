@@ -299,6 +299,7 @@ impl Model {
         match command {
             Command::SetCredentialSource(_)
             | Command::SetAutonomy(_)
+            | Command::SetRunWithoutAsking(_)
             | Command::SetProjectAutonomy(_)
             | Command::SetModel { .. }
             | Command::StoreApiKey { .. }
@@ -363,6 +364,7 @@ impl Model {
             Command::LetSpecialistsUseMeta => self.setup.preferring_meta = true,
             Command::SetCredentialSource(_)
             | Command::SetAutonomy(_)
+            | Command::SetRunWithoutAsking(_)
             | Command::SetProjectAutonomy(_)
             | Command::SetModel { .. }
             | Command::SaveProjectConfig(_) => {

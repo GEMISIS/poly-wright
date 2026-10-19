@@ -1,7 +1,7 @@
 //! The service's shared state and its command handlers, apart from setup and
 //! settings ([`crate::setup`]), the conversation loop ([`crate::turn`]),
-//! specialist tasks ([`crate::tasks`], [`crate::restart`]) and the Project
-//! Creator ([`crate::creator`]).
+//! specialist tasks ([`crate::tasks`], [`crate::restart`]), the Project
+//! Creator ([`crate::creator`]) and bug reports ([`crate::bugs`]).
 //!
 //! Everything here runs on tokio's blocking pool or on the thread that waits
 //! for the UI's commands: the command dispatcher is one long-lived blocking
@@ -46,10 +46,6 @@ use crate::tasks::LiveTask;
 use crate::{ServiceParts, ViewValidator};
 
 /// Work for a blocking thread.
-/// Why the Project Agent cannot file a bug report yet.
-pub(crate) const FILING_NOT_AVAILABLE: &str = "Filing a bug report from here isn’t available yet. \
-    Create a report from Help › Report a Bug, then open a GitHub issue with it.";
-
 pub(crate) type Job = Box<dyn FnOnce(&Arc<Service>) + Send>;
 
 /// What a cancellable activity stands for.
@@ -258,6 +254,9 @@ impl Service {
             Command::SetAutonomy(level) => {
                 self.change_settings(&mut |settings| settings.autonomy = level);
             }
+            Command::SetRunWithoutAsking(on) => {
+                self.change_settings(&mut |settings| settings.run_without_asking = on);
+            }
             Command::SetProjectAutonomy(level) => self.set_project_autonomy(level),
             Command::SetModel {
                 model,
@@ -333,10 +332,7 @@ impl Service {
             } => self.allow_web_research(request, allow, brave_key),
             Command::ApproveScript { request, approve } => self.approve_script(request, approve),
             Command::DismissCapability(request) => self.dismiss_capability(&request),
-            Command::FileBugReport { .. } => self.emit(Event::Refused {
-                subject: Subject::BugReport,
-                message: FILING_NOT_AVAILABLE.to_string(),
-            }),
+            Command::FileBugReport { draft, bundle } => self.file_bug_report(draft, bundle),
         }
     }
 

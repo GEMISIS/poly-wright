@@ -8,7 +8,7 @@
 use polywright_backend::ToolSpec;
 use polywright_backend::tools::{
     ASK_USER, CHECK_CAPABILITY, CREATE_SPECIALIST, DISPATCH_SPECIALIST, LIST_DIR, PROPOSE_PROJECT,
-    PROPOSE_VIEW, READ_FILE, RECORD_ASSUMPTION, SEARCH_FILES,
+    PROPOSE_VIEW, READ_FILE, RECORD_ASSUMPTION, REPORT_BUG, SEARCH_FILES,
 };
 use serde_json::{Value, json};
 
@@ -65,6 +65,7 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         create_specialist(),
         check_capability(),
         propose_view(),
+        report_bug(),
     ]
 }
 
@@ -481,6 +482,60 @@ fn check_capability() -> ToolSpec {
             "additionalProperties": false
         }),
     )
+}
+
+fn report_bug() -> ToolSpec {
+    let text = |description: &str| json!({"type": "string", "description": description});
+    spec(
+        REPORT_BUG,
+        "Draft a bug report about PolyWright itself, never about the user's project, and open \
+         the Report dialog with it. The user checks the draft and chooses exactly what the report \
+         includes there; nothing is sent until they confirm. The result says the dialog is open.",
+        json!({
+            "type": "object",
+            "properties": {
+                "title": text("The issue's title: what is broken, in a few words, such as \"The drawer closes when a task finishes\"."),
+                "description": text("What went wrong, plainly, in a few sentences: what the user was doing and what PolyWright did."),
+                "steps": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "How to make it happen, one step each, in order. Leave it out when nobody knows."
+                },
+                "expected": text("What the user expected to happen."),
+                "actual": text("What happened instead, with any error message word for word."),
+                "include_conversation": {
+                    "type": "boolean",
+                    "description": "Propose including this conversation in the report: true only when it shows the bug and would help someone fix it. Defaults to false. When true, tell the user in your reply that their conversation would be included, and that they can exclude it in the dialog."
+                },
+                "runs": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "The ids of tasks whose runs show the problem, as the tasks context lists them in brackets, such as task_0192. Their runs hold the specialists' work and messages."
+                }
+            },
+            "required": ["title", "description"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+/// The bug filer's answer: a `BugFiled`.
+pub(crate) fn bug_filed() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "issue_url": {
+                "type": "string",
+                "description": "The issue's address as the tool returned it; empty when no issue was made."
+            },
+            "gist_url": {
+                "type": "string",
+                "description": "The secret gist's address; left out when no gist was made."
+            }
+        },
+        "required": ["issue_url"],
+        "additionalProperties": false
+    })
 }
 
 /// The agent creator's answer: a `SpecialistDraft`.

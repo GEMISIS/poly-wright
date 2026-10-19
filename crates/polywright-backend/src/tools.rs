@@ -28,6 +28,8 @@ pub const PROPOSE_PROJECT: &str = "propose_project";
 pub const CREATE_SPECIALIST: &str = "create_specialist";
 /// Check whether a model the user can reach handles some content.
 pub const CHECK_CAPABILITY: &str = "check_capability";
+/// Draft a bug report about PolyWright itself, for the user to check.
+pub const REPORT_BUG: &str = "report_bug";
 
 /// Arguments of [`READ_FILE`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -224,6 +226,45 @@ pub struct ScoutReport {
     pub sources: Vec<String>,
 }
 
+/// The stage of the bug filer's graph that the service adds the GitHub
+/// server's tools to, by name, when it starts it.
+pub const BUG_FILER_STAGE: &str = "file";
+
+/// Arguments of [`REPORT_BUG`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportBugArgs {
+    /// The issue's title.
+    pub title: String,
+    /// What went wrong, in a few sentences.
+    pub description: String,
+    /// How to make it happen, one step each.
+    #[serde(default)]
+    pub steps: Vec<String>,
+    /// What the user expected.
+    #[serde(default)]
+    pub expected: Option<String>,
+    /// What happened instead.
+    #[serde(default)]
+    pub actual: Option<String>,
+    /// Whether to propose including this conversation.
+    #[serde(default)]
+    pub include_conversation: bool,
+    /// The tasks whose runs to propose including, by id.
+    #[serde(default)]
+    pub runs: Vec<String>,
+}
+
+/// What the bug filer hands back: the issue it filed, and the gist it made
+/// for the report's files, if it made one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BugFiled {
+    /// The issue's address.
+    pub issue_url: String,
+    /// The secret gist's address.
+    #[serde(default)]
+    pub gist_url: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use polywright_core::capability::Direction;
@@ -245,6 +286,7 @@ mod tests {
                 PROPOSE_PROJECT,
                 CREATE_SPECIALIST,
                 CHECK_CAPABILITY,
+                REPORT_BUG,
             ],
             [
                 "read_file",
@@ -257,6 +299,7 @@ mod tests {
                 "propose_project",
                 "create_specialist",
                 "check_capability",
+                "report_bug",
             ]
         );
     }
@@ -487,6 +530,31 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(args.scaffold, "");
+    }
+
+    #[test]
+    fn a_bug_report_needs_only_a_title_and_a_description() {
+        let args: ReportBugArgs = serde_json::from_value(json!({
+            "title": "Crash on open",
+            "description": "PolyWright quit when I opened a project.",
+        }))
+        .unwrap();
+        assert_eq!(
+            args,
+            ReportBugArgs {
+                title: "Crash on open".to_string(),
+                description: "PolyWright quit when I opened a project.".to_string(),
+                steps: Vec::new(),
+                expected: None,
+                actual: None,
+                include_conversation: false,
+                runs: Vec::new(),
+            }
+        );
+        let filed: BugFiled =
+            serde_json::from_value(json!({"issue_url": "https://github.com/o/r/issues/1"}))
+                .unwrap();
+        assert_eq!(filed.gist_url, None);
     }
 
     #[test]

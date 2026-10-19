@@ -5,12 +5,13 @@
 use eframe::egui::{
     self, Align, Id, Layout, Margin, OpenUrl, Response, ScrollArea, Stroke, Ui, vec2,
 };
+use polywright_core::Command;
 use polywright_core::diagnostics::{BundleItemKind, BundleResult, issue_url};
 use polywright_core::launcher::LauncherCommand;
 
 use super::{
-    CLOSE, COPIED, COPY_SUMMARY, CREATE, OPEN_ISSUE, Report, Row, Stage, TITLE, WIDTH, scale_text,
-    size_text,
+    CLOSE, COPIED, COPY_SUMMARY, CREATE, FILE_ON_GITHUB, OPEN_ISSUE, Report, Row, Stage, TITLE,
+    WIDTH, filing, scale_text, size_text,
 };
 use crate::icons::{self, Icon};
 use crate::theme::{Text, Tone, colors, radius, space};
@@ -53,9 +54,18 @@ pub(crate) const INCLUDE: &str = "Include";
 /// How far a row's detail is indented, to line up with its label.
 const INDENT: f32 = 24.0;
 
-/// Show the dialog while `open` holds it, queueing what it asks of the
-/// launcher on `launcher`. Closing it clears `open`.
-pub(crate) fn show(ui: &Ui, open: &mut Option<Report>, launcher: &mut Vec<LauncherCommand>) {
+/// What the dialog asks for this frame: of the launcher, and of the
+/// project's service.
+pub(crate) struct Outs<'a> {
+    /// Commands for the launcher.
+    pub(crate) launcher: &'a mut Vec<LauncherCommand>,
+    /// Commands for the project's service: filing the report.
+    pub(crate) commands: &'a mut Vec<Command>,
+}
+
+/// Show the dialog while `open` holds it, queueing what it asks on `out`.
+/// Closing it clears `open`.
+pub(crate) fn show(ui: &Ui, open: &mut Option<Report>, out: &mut Outs<'_>) {
     let Some(report) = open.as_mut() else {
         return;
     };
@@ -93,7 +103,7 @@ pub(crate) fn show(ui: &Ui, open: &mut Option<Report>, launcher: &mut Vec<Launch
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.spacing_mut().item_spacing.y = space::S4;
-                            body(ui, report, launcher);
+                            body(ui, report, out);
                         });
                 });
             // Once the body scrolls under the header, a hairline keeps them
@@ -105,7 +115,7 @@ pub(crate) fn show(ui: &Ui, open: &mut Option<Report>, launcher: &mut Vec<Launch
                 edge.top(),
                 Stroke::new(1.0, colors(ui).hairline.gamma_multiply(under)),
             );
-            close = footer(ui, report, launcher);
+            close = footer(ui, report, out);
             close |= dialog_close(ui, ui.min_rect(), CLOSE).clicked();
         });
     if close || response.should_close() {
@@ -117,7 +127,7 @@ pub(crate) fn show(ui: &Ui, open: &mut Option<Report>, launcher: &mut Vec<Launch
 const FOOTER_HEIGHT: f32 = 76.0;
 
 /// The icon in a soft tile of `tone`, `side` points square.
-fn tile(ui: &mut Ui, icon: Icon, tone: Tone, side: f32) {
+pub(crate) fn tile(ui: &mut Ui, icon: Icon, tone: Tone, side: f32) {
     let p = colors(ui);
     let (rect, _) = ui.allocate_exact_size(vec2(side, side), egui::Sense::hover());
     ui.painter()
@@ -141,6 +151,9 @@ fn header(ui: &mut Ui, stage: &Stage) {
         }
         Stage::Building => "Gathering what you chose, and removing anything secret.",
         Stage::Done(_) => "Saved on your computer, ready to attach to an issue.",
+        Stage::Review(_) => "Check exactly what will be filed before it’s sent.",
+        Stage::Filing(_) => "Filing it on GitHub with your task runner’s GitHub tools.",
+        Stage::Filed(_) => "Filed on GitHub.",
     };
     egui::Frame::NONE
         .inner_margin(Margin {
@@ -166,7 +179,7 @@ fn header(ui: &mut Ui, stage: &Stage) {
 }
 
 /// The body for where the dialog stands.
-fn body(ui: &mut Ui, report: &mut Report, launcher: &mut Vec<LauncherCommand>) {
+fn body(ui: &mut Ui, report: &mut Report, out: &mut Outs<'_>) {
     match &report.stage {
         Stage::Choosing => choosing(ui, report),
         Stage::Failed(message) => {
@@ -177,7 +190,17 @@ fn body(ui: &mut Ui, report: &mut Report, launcher: &mut Vec<LauncherCommand>) {
         Stage::Building => building(ui, report),
         Stage::Done(result) => {
             let result = result.clone();
-            done(ui, report, &result, launcher);
+            if let Some(note) = report.note.clone() {
+                filing::fallback_note(ui, &note);
+                ui.add_space(space::S16);
+            }
+            done(ui, report, &result, out.launcher);
+        }
+        Stage::Review(_) => filing::review(ui, report),
+        Stage::Filing(_) => filing::filing(ui),
+        Stage::Filed(url) => {
+            let url = url.clone();
+            filing::filed(ui, &url);
         }
     }
 }
@@ -211,6 +234,10 @@ fn choosing(ui: &mut Ui, report: &mut Report) {
     ui.add_space(space::S4);
     text_field(ui, &mut report.title, "Title", TITLE_HINT);
     ui.add_space(space::S24);
+    if report.proposed.is_some() {
+        filing::conversation_banner(ui, report);
+        ui.add_space(space::S20);
+    }
     checklist(ui, report);
     ui.add_space(space::S16);
     details(ui, None);
@@ -308,7 +335,7 @@ fn checklist(ui: &mut Ui, report: &mut Report) {
 }
 
 /// A card that holds checklist rows.
-fn plain_card() -> CardOpts<'static> {
+pub(crate) fn plain_card() -> CardOpts<'static> {
     CardOpts {
         padding: space::S8,
         ..CardOpts::default()
@@ -529,7 +556,7 @@ fn done(
 }
 
 /// The footer's actions. Returns whether the dialog should close.
-fn footer(ui: &mut Ui, report: &mut Report, launcher: &mut Vec<LauncherCommand>) -> bool {
+fn footer(ui: &mut Ui, report: &mut Report, out: &mut Outs<'_>) -> bool {
     let p = colors(ui);
     let rect = ui.available_rect_before_wrap();
     ui.painter()
@@ -545,13 +572,19 @@ fn footer(ui: &mut Ui, report: &mut Report, launcher: &mut Vec<LauncherCommand>)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                if !matches!(report.stage, Stage::Done(_)) {
-                    let note = "Saved to your Downloads folder. Nothing is uploaded.";
+                if matches!(
+                    report.stage,
+                    Stage::Choosing | Stage::Building | Stage::Failed(_)
+                ) {
+                    let note = match report.files_on_github() {
+                        true => "You’ll see exactly what’s filed before it’s sent.",
+                        false => "Saved to your Downloads folder. Nothing is uploaded.",
+                    };
                     ui.label(Text::Caption.color(note, p.text_tertiary));
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = space::S8;
-                    close = actions(ui, report, launcher);
+                    close = actions(ui, report, out);
                 });
             });
         });
@@ -559,19 +592,23 @@ fn footer(ui: &mut Ui, report: &mut Report, launcher: &mut Vec<LauncherCommand>)
 }
 
 /// The footer's buttons, right to left. Returns whether one closes.
-fn actions(ui: &mut Ui, report: &mut Report, launcher: &mut Vec<LauncherCommand>) -> bool {
-    if matches!(report.stage, Stage::Done(_)) {
-        return Button::primary("Done").show(ui).clicked();
+fn actions(ui: &mut Ui, report: &mut Report, out: &mut Outs<'_>) -> bool {
+    match report.stage {
+        Stage::Done(_) | Stage::Filed(_) => return Button::primary("Done").show(ui).clicked(),
+        Stage::Review(_) | Stage::Filing(_) => return filing::actions(ui, report, out.commands),
+        Stage::Choosing | Stage::Building | Stage::Failed(_) => {}
     }
-    let label = match report.stage {
-        Stage::Failed(_) => "Try again",
-        _ => CREATE,
+    let label = match (&report.stage, report.files_on_github()) {
+        (Stage::Failed(_), _) => "Try again",
+        (_, true) => FILE_ON_GITHUB,
+        (_, false) => CREATE,
     };
     let create = Button::primary(label)
         .loading(report.stage == Stage::Building)
         .enabled(report.can_create());
     if create.show(ui).clicked() {
-        launcher.push(report.create(scale_text(ui.ctx().pixels_per_point())));
+        out.launcher
+            .push(report.create(scale_text(ui.ctx().pixels_per_point())));
     }
     Button::ghost("Cancel").show(ui).clicked()
 }

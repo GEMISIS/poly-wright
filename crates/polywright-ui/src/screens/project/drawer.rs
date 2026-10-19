@@ -19,8 +19,8 @@ use crate::icons::Icon;
 use crate::model::tasks::Tasks;
 use crate::theme::{Text, colors, motion, shell, space};
 use crate::views::messages::agent_name;
-use crate::views::{DrawerTab, Out, conversation};
-use crate::widgets::{IconButton, menu_item, more_menu, segmented};
+use crate::views::{DrawerTab, Out, common, conversation};
+use crate::widgets::{IconButton, link, menu_item, more_menu, segmented};
 
 /// What the drawer's close button is called.
 pub(crate) const CLOSE: &str = "Close the Project Agent";
@@ -76,7 +76,10 @@ pub(crate) fn overlay(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     let p = colors(ui);
     let key = ctx.project_key();
     let id = Id::unique(("polywright-drawer-sheet", &key));
-    if ctx.ui_state.drawer_open && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+    // Escape belongs to the permission dialog while it is up.
+    let dialog = ctx.ui_state.permission.open;
+    if ctx.ui_state.drawer_open && !dialog && ui.input(|input| input.key_pressed(egui::Key::Escape))
+    {
         ctx.ui_state.drawer_open = false;
     }
     let t = openness(ui, id, ctx.ui_state.drawer_open);
@@ -138,11 +141,53 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     ui.add_space(space::S4);
     match ctx.ui_state.drawer_tab {
         DrawerTab::Chat => {
+            filed(ui, ctx);
             let mut out = Out { outbox: ctx.outbox };
             conversation::show(ui, ctx.model, ctx.ui_state, &mut out, ctx.wall);
         }
         DrawerTab::Tasks => tasks::show(ui, ctx),
     }
+}
+
+/// What the card for a filed bug report says.
+pub(crate) const FILED: &str = "Bug report filed";
+
+/// What the card for a filed bug report adds.
+pub(crate) const FILED_DETAIL: &str = "Thanks. It's on GitHub now, where you can follow it.";
+
+/// The filed card's link to the issue.
+pub(crate) const OPEN_ISSUE: &str = "Open on GitHub";
+
+/// The filed card's dismiss button.
+pub(crate) const DISMISS_FILED: &str = "Dismiss";
+
+/// A calm card for the bug report just filed, with a link to its issue,
+/// until the user dismisses it.
+fn filed(ui: &mut Ui, ctx: &mut Ctx<'_>) {
+    let Some(url) = ctx.model.bug_report.filed.clone() else {
+        return;
+    };
+    let p = colors(ui);
+    let mut dismissed = false;
+    common::card(ui, &mut |ui| {
+        ui.horizontal(|ui| {
+            ui.label(Text::Headline.color(FILED, p.text));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                dismissed = IconButton::new(Icon::Close, DISMISS_FILED)
+                    .show(ui)
+                    .clicked();
+            });
+        });
+        ui.label(Text::Callout.color(FILED_DETAIL, p.text_secondary));
+        ui.add_space(space::S4);
+        if link(ui, OPEN_ISSUE).on_hover_text(&url).clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(&url));
+        }
+    });
+    if dismissed {
+        ctx.model.bug_report.filed = None;
+    }
+    ui.add_space(space::S12);
 }
 
 /// A hairline across the whole drawer, out to its edges past the margins.
