@@ -31,6 +31,17 @@ pub(super) const MAX_ZOOM: f32 = 3.0;
 /// How much one press of a zoom button zooms.
 const STEP: f32 = 1.25;
 
+/// The most fitting enlarges a small diagram.
+pub(super) const MAX_FIT: f32 = 1.25;
+
+/// The zoom a tall diagram's canvas grows toward, so its text stays easy
+/// to read, and how far past the view it may grow for that.
+const READABLE: f32 = 0.85;
+const GROW: f32 = 1.5;
+
+/// The tallest a canvas gets.
+const MAX_HEIGHT: f32 = 1200.0;
+
 /// The grid's spacing at 100%, and the closest and farthest its dots may
 /// be on screen before it halves or doubles.
 const GRID: f32 = 20.0;
@@ -74,22 +85,28 @@ impl Transform {
     }
 }
 
-/// How tall a canvas `width` wide is for a diagram of `size`: tall enough
-/// to show it fitted to the width with `margin` around it, but no shorter
-/// than `min` and no taller than the `available` height (or `min`).
-pub(super) fn height(size: Size, width: f32, available: f32, margin: f32, min: f32) -> f32 {
-    let scale = ((width - 2.0 * margin) / size.width).min(1.0);
+/// How tall a canvas `width` wide is for a diagram of `size`, with
+/// `margin` around it, when the view it sits in is `room` tall.
+///
+/// As tall as the diagram fitted to the width (at most [`MAX_FIT`]), so a
+/// fitted diagram fills its canvas. That is no shorter than `min`, and no
+/// taller than the view, except that a tall diagram may grow past it, up
+/// to half again, as far as it takes to show its text at [`READABLE`].
+pub(super) fn height(size: Size, width: f32, room: f32, margin: f32, min: f32) -> f32 {
+    let scale = ((width - 2.0 * margin) / size.width).min(MAX_FIT);
     let natural = size.height * scale + 2.0 * margin;
-    natural.clamp(min, available.max(min))
+    let readable = size.height * READABLE.min(scale) + 2.0 * margin;
+    let most = room.max(readable.min(room * GROW)).clamp(min, MAX_HEIGHT);
+    natural.clamp(min, most)
 }
 
 /// The view that shows all of a diagram of `size` on `canvas`, with
-/// `margin` around it, centered, and never larger than 100%.
+/// `margin` around it, centered, and enlarged no more than [`MAX_FIT`].
 pub(super) fn fit(canvas: Rect, size: Size, margin: f32) -> View {
     let room = canvas.size() - Vec2::splat(2.0 * margin);
     let zoom = (room.x / size.width)
         .min(room.y / size.height)
-        .min(1.0)
+        .min(MAX_FIT)
         .clamp(MIN_ZOOM, MAX_ZOOM);
     View {
         zoom,
@@ -191,12 +208,18 @@ pub(super) fn border(painter: &Painter, canvas: Rect, p: &Palette) {
     );
 }
 
-/// The zoom controls at the canvas's bottom right: zoom out, the zoom, zoom
-/// in, and Fit. They change `view`, which is `None` while fitted to `fit`.
+/// The zoom controls at the bottom right of the canvas's visible part: zoom
+/// out, the zoom, zoom in, and Fit. They change `view`, which is `None`
+/// while fitted to `fit`.
 pub(super) fn controls(ui: &mut Ui, canvas: Rect, view: &mut Option<View>, fit: View) {
     let p = colors(ui);
     let size = vec2(CONTROLS_WIDTH, control::SMALL + space::S8);
-    let bar = Rect::from_min_size(canvas.max - size - Vec2::splat(space::S12), size);
+    let lowest = canvas.top() + size.y + 2.0 * space::S12;
+    let bottom = canvas.bottom().min(ui.clip_rect().bottom()).max(lowest);
+    let bar = Rect::from_min_size(
+        pos2(canvas.right(), bottom) - size - Vec2::splat(space::S12),
+        size,
+    );
     let corner = CornerRadius::same(radius::CONTROL + 2);
     let shadow = Shadow {
         offset: [0, 2],

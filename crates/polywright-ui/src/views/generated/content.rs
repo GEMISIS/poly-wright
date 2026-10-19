@@ -5,23 +5,17 @@
 use std::collections::BTreeMap;
 
 use eframe::egui::{
-    self, Align2, CornerRadius, Id, Margin, Rect, Role, Sense, Shape, Stroke, StrokeKind, Ui,
-    WidgetInfo, pos2, vec2,
+    self, Align2, CornerRadius, Id, Margin, Rect, Role, Sense, Stroke, Ui, WidgetInfo, pos2, vec2,
 };
 use polywright_a2ui::{BadgeTone, Node, NodeDetail};
 
 use super::{TreeCtx, node};
 use crate::icons::{self, Icon};
-use crate::theme::{Text, Tone, Weight, colors, font, radius, space};
+use crate::theme::{Text, Tone, colors, radius, space};
+use crate::views::diagram::{self, DiagramState};
 use crate::views::messages::{self, Prose};
 use crate::widgets::{fit, segmented, tag};
 
-/// What a diagram's card is called until the diagram view draws it.
-pub(crate) const DIAGRAM: &str = "Diagram";
-/// The height of a diagram's card.
-const DIAGRAM_HEIGHT: f32 = 112.0;
-/// The spacing of the dots behind a diagram.
-const GRID: f32 = 16.0;
 /// A progress bar's thickness.
 const BAR: f32 = 6.0;
 
@@ -46,8 +40,9 @@ pub(crate) fn markdown(ui: &mut Ui, id: &str, text: &str, ctx: &mut TreeCtx<'_, 
 
 /// A diagram, `id`, from its Mermaid `source`, with `details` about its
 /// nodes. The one place a Diagram node or a document's mermaid block is
-/// drawn: until the diagram view arrives, a tidy card on a dotted canvas
-/// that names it and shows the source's first line.
+/// drawn. Its pan, zoom and selection live in `ui`'s memory, per panel and
+/// diagram; what the user asks of it goes to the panel container through
+/// `ctx`.
 pub(crate) fn diagram(
     ui: &mut Ui,
     id: &str,
@@ -55,77 +50,11 @@ pub(crate) fn diagram(
     details: &BTreeMap<String, NodeDetail>,
     ctx: &mut TreeCtx<'_, '_>,
 ) {
-    ui.push_id(id, |ui| placeholder(ui, source, details, ctx));
-}
-
-/// The diagram card [`diagram`] draws for now. `details` and `ctx` are what
-/// the diagram view needs when it takes over.
-fn placeholder(
-    ui: &mut Ui,
-    source: &str,
-    _details: &BTreeMap<String, NodeDetail>,
-    _ctx: &mut TreeCtx<'_, '_>,
-) {
-    let p = colors(ui);
-    let first = source
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or_default();
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), DIAGRAM_HEIGHT), Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(Role::Image, true, format!("{DIAGRAM}: {first}")));
-    let corner = CornerRadius::same(radius::CARD);
-    ui.painter().rect(
-        rect,
-        corner,
-        p.inset,
-        Stroke::new(1.0, p.hairline),
-        StrokeKind::Inside,
-    );
-    let inner = rect.shrink(GRID / 2.0);
-    let columns = (inner.width() / GRID).floor() as usize;
-    let rows = (inner.height() / GRID).floor() as usize;
-    let dots = (0..=rows).flat_map(|row| {
-        (0..=columns).map(move |column| {
-            let at = inner.min + vec2(column as f32, row as f32) * GRID;
-            Shape::circle_filled(at, 0.9, p.border)
-        })
-    });
-    ui.painter().extend(dots);
-    let card = Rect::from_center_size(rect.center(), vec2(rect.width().min(320.0), 64.0));
-    ui.painter().rect(
-        card,
-        CornerRadius::same(radius::CONTROL),
-        p.raised,
-        Stroke::new(1.0, p.border),
-        StrokeKind::Inside,
-    );
-    let top = Rect::from_min_size(card.min, vec2(card.width(), 3.0));
-    ui.painter().rect_filled(
-        top,
-        CornerRadius {
-            nw: radius::CONTROL,
-            ne: radius::CONTROL,
-            sw: 0,
-            se: 0,
-        },
-        p.info,
-    );
-    ui.painter().text(
-        pos2(card.left() + space::S16, card.top() + 22.0),
-        Align2::LEFT_CENTER,
-        DIAGRAM,
-        font(Text::BodyStrong.size(), Weight::SemiBold),
-        p.text,
-    );
-    let room = card.width() - 2.0 * space::S16;
-    let (galley, _) = fit::line(ui, first, Text::Mono.font(), room);
-    ui.painter().galley(
-        pos2(card.left() + space::S16, card.top() + 34.0),
-        galley,
-        p.text_tertiary,
-    );
+    let key = Id::unique(("polywright-diagram-state", ctx.view, id));
+    let mut state: DiagramState = ui.data_mut(|data| data.get_temp(key)).unwrap_or_default();
+    let action = diagram::show(ui, id, source, details, &mut state);
+    ui.data_mut(|data| data.insert_temp(key, state));
+    ctx.requests.extend(action);
 }
 
 /// A progress bar: its label and percentage over a thin, rounded bar, in

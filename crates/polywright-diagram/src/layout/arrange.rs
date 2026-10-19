@@ -595,8 +595,10 @@ fn isotonic(targets: &[(f32, f32)], offsets: &[f32]) -> Vec<f32> {
 }
 
 /// Each layer's center line, and the height from the first occupied
-/// layer's top to the last one's bottom.
+/// layer's top to the last one's bottom. A port row sits half a gap from
+/// the row it joins: the frame's padding around it adds the rest.
 fn rows(graph: &Graph) -> (Vec<f32>, f32) {
+    let last = graph.layers.len() - 1;
     let heights: Vec<f32> = graph
         .layers
         .iter()
@@ -607,16 +609,24 @@ fn rows(graph: &Graph) -> (Vec<f32>, f32) {
                 .fold(0.0, f32::max)
         })
         .collect();
-    let occupied: Vec<usize> = (0..graph.layers.len())
+    let occupied: Vec<usize> = (0..=last)
         .filter(|&l| !graph.layers[l].is_empty())
         .collect();
     let mut centers = vec![0.0; graph.layers.len()];
     let mut top = 0.0;
-    for &layer in &occupied {
+    for (i, &layer) in occupied.iter().enumerate() {
+        if i > 0 {
+            let ports = occupied[i - 1] == 0 || layer == last;
+            top += if ports {
+                graph.gaps.row / 2.0
+            } else {
+                graph.gaps.row
+            };
+        }
         centers[layer] = top + heights[layer] / 2.0;
-        top += heights[layer] + graph.gaps.row;
+        top += heights[layer];
     }
-    (centers, (top - graph.gaps.row).max(0.0))
+    (centers, top)
 }
 
 #[cfg(test)]

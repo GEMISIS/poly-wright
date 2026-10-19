@@ -43,16 +43,9 @@ use crate::widgets::disclosure;
 use canvas::{Transform, View};
 
 /// What a panel says about one of its diagram's nodes, by Mermaid id,
-/// beyond the node's label.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct NodeDetail {
-    /// A sentence or two about it.
-    pub(crate) text: Option<String>,
-    /// The project file that implements it.
-    pub(crate) file: Option<String>,
-    /// The panel that shows more of it.
-    pub(crate) panel: Option<String>,
-}
+/// beyond the node's label: a description, the file behind it, and the
+/// panel that shows more.
+pub(crate) use polywright_a2ui::NodeDetail;
 
 /// What the user asked a diagram to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,7 +82,7 @@ struct Prepared {
 }
 
 /// The shortest a canvas is.
-const MIN_HEIGHT: f32 = 400.0;
+const MIN_HEIGHT: f32 = 300.0;
 
 /// The space around a fitted diagram.
 const MARGIN: f32 = 24.0;
@@ -175,18 +168,13 @@ fn draw(
     state: &mut DiagramState,
 ) -> Option<DiagramAction> {
     let width = ui.available_width();
-    let height = canvas::height(
-        layout.size,
-        width,
-        ui.available_height(),
-        MARGIN,
-        MIN_HEIGHT,
-    );
+    let room = ui.clip_rect().height();
+    let height = canvas::height(layout.size, width, room, MARGIN, MIN_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
     let summary = format!(
-        "Diagram, {} nodes and {} edges",
-        chart.nodes.len(),
-        chart.edges.len()
+        "Diagram, {} and {}",
+        count(chart.nodes.len(), "node"),
+        count(chart.edges.len(), "edge")
     );
     response.widget_info(|| WidgetInfo::labeled(Role::Canvas, true, &summary));
     if response.hovered() {
@@ -289,6 +277,12 @@ fn draw(
         }
         popover::Outcome::Act(action) => Some(action),
     }
+}
+
+/// `number` of `noun`s, such as "1 node" or "3 edges".
+fn count(number: usize, noun: &str) -> String {
+    let plural = if number == 1 { "" } else { "s" };
+    format!("{number} {noun}{plural}")
 }
 
 /// A source that doesn't parse: a calm note naming the line, and the

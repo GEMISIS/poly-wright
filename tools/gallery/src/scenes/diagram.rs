@@ -1,13 +1,17 @@
 //! Native Mermaid diagrams, as a panel shows them: an architecture across
-//! subgraphs, a left-to-right flow, a source with an error, and a node
-//! selected with its details open.
+//! subgraphs, a left-to-right flow, a source with an error, a node
+//! selected with its details open, and a Markdown panel whose mermaid
+//! block draws as a diagram in the real app.
 
-use eframe::egui::{Margin, Ui};
+use eframe::egui::{self, Margin, Ui};
 use polywright_ui::diagram_preview;
 use polywright_ui::theme::{Tone, space};
 use polywright_ui::widgets::{Header, page_header, tag};
 
-use super::{Kind, Scene};
+use super::common::{self, Startup};
+use super::{Kind, Launch, Scene};
+use crate::fixtures;
+use crate::stage::Stage;
 
 /// The diagram scenes.
 pub fn scenes() -> Vec<Scene> {
@@ -28,6 +32,7 @@ pub fn scenes() -> Vec<Scene> {
             name: "diagram-selected",
             kind: Kind::Ui(selected),
         },
+        Scene::app("diagram-markdown", Launch::Project, markdown),
     ]
 }
 
@@ -108,7 +113,10 @@ fn panel(ui: &mut Ui, title: &str, subtitle: &str, add: impl FnOnce(&mut Ui)) {
                 },
             );
             ui.add_space(space::S20);
-            add(ui);
+            // The panel container scrolls a panel's body, as here.
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, add);
         });
 }
 
@@ -146,4 +154,61 @@ fn selected(ui: &mut Ui) {
         "How requests travel from the clients to the data, and what runs in the background.",
         |ui| diagram_preview(ui, ARCHITECTURE, Some("api")),
     );
+}
+
+/// The architecture document a panel binds, as an agent would write
+/// `docs/architecture.md`: prose around a mermaid block.
+const DOCUMENT: &str = r#"# How Northstar fits together
+
+Northstar is a desktop app for planning with a team. Every edit lands in a **local store** first, so the app works offline, and the *sync relay* forwards changes between teammates.
+
+```mermaid
+flowchart LR
+  subgraph desktop [Desktop app]
+    ui["Planner UI<br/>tauri · typescript"] -->|edits| store[("Local store<br/>sqlite · crdt")]
+  end
+  subgraph cloud [Cloud]
+    relay["Sync relay<br/>rust · websocket"]
+    auth("Accounts<br/>oauth")
+  end
+  store <-->|changes| relay
+  ui -.->|sign in| auth
+  click ui "src/App.tsx" "The planning boards, the quick-add bar and settings."
+  click store "src-tauri/src/store.rs" "A CRDT log in SQLite. Conflicts resolve per field, newest edit first."
+  click relay "relay/src/main.rs" "Forwards changes over a WebSocket. It keeps nothing."
+```
+
+## Local store
+
+A CRDT log in SQLite, in `src-tauri/src/store.rs`. Conflicts resolve per field, newest edit first.
+"#;
+
+/// Northstar's Architecture panel as a Markdown document with a diagram.
+fn markdown(stage: &mut Stage) {
+    let mut workspace = fixtures::workspace();
+    let document = serde_json::json!({
+        "components": [{"id": "root", "component": "Markdown", "text": DOCUMENT}],
+        "data": {}
+    });
+    let at = workspace
+        .views
+        .iter()
+        .position(|view| view.id == "architecture")
+        .unwrap_or(0);
+    workspace.views[at] = fixtures::view(
+        "architecture",
+        "Architecture",
+        "How the desktop app, its local store and the sync relay fit together.",
+        &document.to_string(),
+        true,
+    );
+    common::answer(
+        stage,
+        Startup {
+            workspace,
+            ..Startup::default()
+        },
+    );
+    stage.click("Close the Project Agent");
+    stage.click("Architecture");
 }
