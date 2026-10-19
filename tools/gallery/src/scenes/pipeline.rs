@@ -96,7 +96,6 @@ fn creation_countdown(stage: &mut Stage) {
         stage,
         vec![
             (CreationStep::SaveConfig, StepState::Done, None),
-            (CreationStep::VersionControl, StepState::Done, None),
             (CreationStep::Scaffold, StepState::Done, None),
             (
                 CreationStep::Panels,

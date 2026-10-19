@@ -52,7 +52,7 @@ pub(crate) const BUILD_TASK: &str =
 pub(crate) const PLAN_REGION: &str = "plan";
 
 /// The stage a panel designer task shows between its plan and its builder.
-pub(crate) const PLANNED_STAGE: &str = "Planned: waiting for the scaffold to land";
+pub(crate) const PLANNED_STAGE: &str = "Planned: waiting for the starting setup to land";
 
 /// Why a panel designer task ended when its builder could not start.
 pub(crate) const NO_BUILDER: &str = "The panel builder couldn't start: ";

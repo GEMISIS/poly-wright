@@ -34,24 +34,24 @@ fn card(name: &str, path: &str, minutes_ago: u64, status: CardStatus) -> Project
         last_opened: ago(minutes_ago),
         description: String::new(),
         kind: None,
-        stack: Vec::new(),
+        tools: Vec::new(),
         panels: 0,
         status,
     }
 }
 
-/// `card` described: what it is, its kind, its stack and its panels.
+/// `card` described: what it is, its kind, its tools and its panels.
 fn about(
     card: ProjectCard,
     description: &str,
     kind: &str,
-    stack: &[&str],
+    tools: &[&str],
     panels: usize,
 ) -> ProjectCard {
     ProjectCard {
         description: description.to_string(),
         kind: Some(kind.to_string()),
-        stack: stack.iter().map(|part| part.to_string()).collect(),
+        tools: tools.iter().map(|part| part.to_string()).collect(),
         panels,
         ..card
     }

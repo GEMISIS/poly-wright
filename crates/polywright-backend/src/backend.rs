@@ -68,12 +68,21 @@ pub enum TaskEvent {
         /// The new status.
         status: TaskStatus,
     },
-    /// It is doing something worth showing, such as calling a tool.
+    /// It is doing something worth showing, in a sentence, such as a tool
+    /// call that failed.
     Activity {
         /// The task.
         task: TaskId,
         /// What, in a few words.
         detail: String,
+    },
+    /// It called a tool. The name is the tool's own, such as `write_file`;
+    /// the UI words it (see [`polywright_core::progress`]).
+    Tool {
+        /// The task.
+        task: TaskId,
+        /// The tool's name.
+        tool: String,
     },
     /// How many of its sub-agents are running now: the runs below its own,
     /// at any depth. Sent when that number changes.

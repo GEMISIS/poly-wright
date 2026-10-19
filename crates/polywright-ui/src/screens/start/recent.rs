@@ -20,7 +20,7 @@ use crate::theme::{Text, Tone, colors, motion, space};
 use crate::widgets::indicator::initials;
 use crate::widgets::{
     Button, CardOpts, Size, card, context_menu, divider, menu_item, monogram, more_menu,
-    status_dot, tag,
+    progress_ring, status_dot, tag,
 };
 
 /// A recent project card's height, so a row of them lines up.
@@ -146,14 +146,26 @@ pub(crate) enum CardAction {
     Locate(PathBuf),
 }
 
+/// A project still being set up in this window's background: what its
+/// card's footer says, and how far it has come.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Busy {
+    /// Such as "Setting up · Starting setup".
+    pub(crate) text: String,
+    /// How far setting up has come, from 0 to 1.
+    pub(crate) fraction: f32,
+}
+
 /// What a card shows besides its project.
-pub(crate) struct CardCtx {
+pub(crate) struct CardCtx<'a> {
     /// The wall clock, for "opened today".
     pub(crate) now: SystemTime,
     /// The platform, which names the file manager.
     pub(crate) os: OperatingSystem,
     /// The card's slot.
     pub(crate) slot: Rect,
+    /// How setting it up stands, while it runs in the background.
+    pub(crate) busy: Option<&'a Busy>,
 }
 
 /// Draw `recent`'s card in its slot. Returns the card, and what the user
@@ -161,7 +173,7 @@ pub(crate) struct CardCtx {
 pub(crate) fn show(
     ui: &mut Ui,
     recent: &ProjectCard,
-    cx: &CardCtx,
+    cx: &CardCtx<'_>,
 ) -> (Response, Option<CardAction>) {
     let (cue, words, tone) = card_status(&recent.status);
     let name = format!("Open {}", recent.name);
@@ -186,8 +198,9 @@ pub(crate) fn show(
                 }
                 description(ui, recent);
                 let inner = CARD_HEIGHT - 2.0 * space::S20;
-                card_footer(ui, top, inner, &mut |ui| {
-                    footer(ui, recent, cx.now, (cue, words, tone));
+                card_footer(ui, top, inner, &mut |ui| match cx.busy {
+                    Some(busy) => busy_footer(ui, busy),
+                    None => footer(ui, recent, cx.now, (cue, words, tone)),
                 });
             })
         })
@@ -226,10 +239,10 @@ fn header(ui: &mut Ui, recent: &ProjectCard, cue: Cue, hovered: bool) -> Option<
             ui.spacing_mut().item_spacing.y = space::S2;
             ui.add_space(space::S2);
             ui.label(Text::Headline.color(&recent.name, p.text));
-            let stack = if recent.stack.is_empty() {
+            let stack = if recent.tools.is_empty() {
                 home_relative(&recent.path)
             } else {
-                recent.stack.join(" · ")
+                recent.tools.join(" · ")
             };
             ui.label(Text::Mono.color(stack, p.text_tertiary));
         });
@@ -309,6 +322,14 @@ fn description(ui: &mut Ui, recent: &ProjectCard) {
     if elided {
         label.on_hover_text(text);
     }
+}
+
+/// The footer of a project being set up in the background: a small ring
+/// for how far it has come, and the step it is on.
+fn busy_footer(ui: &mut Ui, busy: &Busy) {
+    let p = colors(ui);
+    progress_ring(ui, busy.fraction, 14.0);
+    ui.label(Text::Callout.color(&busy.text, p.text_secondary));
 }
 
 /// The footer's line: how the project stands on the left, and when it was

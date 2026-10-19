@@ -32,7 +32,7 @@ pub fn card_for(entry: &RecentEntry) -> ProjectCard {
         last_opened: entry.last_opened.into(),
         description: String::new(),
         kind: None,
-        stack: Vec::new(),
+        tools: Vec::new(),
         panels: 0,
         status: CardStatus::Missing,
     };
@@ -77,7 +77,7 @@ fn read_project(path: &Path, card: &mut ProjectCard) -> CardStatus {
     }
     card.description = manifest.description;
     card.kind = manifest.kind;
-    card.stack = manifest.stack;
+    card.tools = manifest.tools;
     card.panels = workspace.views.len();
     CardStatus::Ready
 }

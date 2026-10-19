@@ -19,6 +19,7 @@ use std::time::SystemTime;
 
 use polywright::audio_out::{self, PlayerSlot};
 use polywright::launcher::{self, FolderPicker, LauncherParts, SystemSpawner};
+use polywright::notify::OsNotifier;
 use polywright::parts::{self, Makers};
 use polywright::profile::{SandboxTools, leviath_isolation};
 use polywright::report::{ReportParts, SystemFacts};
@@ -26,6 +27,7 @@ use polywright::{
     Doorbell, Host, POLL_INTERVAL, SHUTDOWN_TIMEOUT, ServiceRequest, ServiceThreads, SystemEnv,
     crash, detach, logging, run_from,
 };
+use polywright_core::evidence::Surroundings;
 use polywright_core::profile::{BaseDirs, Profile};
 use polywright_core::settings::FileSettingsStore;
 use polywright_core::store::FsStateStore;
@@ -36,7 +38,8 @@ use polywright_leviath::{LeviathBackend, LeviathParts};
 use polywright_llm::{KeyScope, KeyringCredentials, MetaReasoner};
 use polywright_project_agent::{BoundFiles, ServiceParts, ViewValidator};
 use polywright_ui::{
-    APP_NAME, LaunchConfig, NativeMenu, PolyWrightApp, Services, WebPanels, native_options,
+    APP_ID, APP_NAME, LaunchConfig, NativeMenu, Notification, Notifier, PolyWrightApp, Services,
+    WebPanels, native_options,
 };
 
 fn main() -> ExitCode {
@@ -154,6 +157,13 @@ fn service_parts(project: Project, profile: &Profile) -> ServiceParts {
         catalog: &polywright_agents::catalog,
         validate_view,
         bound_files,
+        surroundings: Surroundings {
+            home: dirs::home_dir(),
+            projects: profile.projects_folder(),
+            path: std::env::var_os("PATH")
+                .map(|path| std::env::split_paths(&path).collect())
+                .unwrap_or_default(),
+        },
     };
     parts::build(project, &SystemEnv, makers)
 }
@@ -279,12 +289,86 @@ fn launch_gui(cfg: LaunchConfig, services: Arc<ServiceThreads>) -> anyhow::Resul
             open_project,
             native_menu: native_menu(&cc.egui_ctx),
             web_panels: web_panels(),
+            notifier: Some(notifier(&cc.egui_ctx)),
         };
         let app = PolyWrightApp::new(&cc.egui_ctx, cc.storage, cfg, services, cues);
         Ok(Box::new(app))
     });
     // `eframe::Error` is neither Send nor Sync, so it is carried as text.
     eframe::run_native(APP_NAME, options, app).map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+/// Desktop notifications through the system's own service, each on a thread
+/// of its own, waking the window when one is clicked.
+fn notifier(ctx: &eframe::egui::Context) -> Box<dyn Notifier> {
+    let ctx = ctx.clone();
+    let repaint: Repaint = Arc::new(move || ctx.request_repaint());
+    Box::new(OsNotifier::new(Arc::new(show_notification), repaint))
+}
+
+/// Show `note` through notify-rust, and wait until it is clicked or goes
+/// away; returns whether it was clicked. Notification Center on macOS
+/// ([`attribute_notifications`]), the freedesktop notification service on
+/// Linux (a click is its "default" action, which most servers support),
+/// and a toast on Windows, under PowerShell's name, since PolyWright
+/// registers no app id of its own with the Start menu yet.
+fn show_notification(note: &Notification) -> bool {
+    attribute_notifications();
+    let shown = notify_rust::Notification::new()
+        .appname(APP_NAME)
+        .summary(&note.title)
+        .body(&note.body)
+        .action("default", "Open")
+        .show();
+    let handle = match shown {
+        Ok(handle) => handle,
+        Err(e) => {
+            tracing::warn!("could not show a notification: {e}");
+            return false;
+        }
+    };
+    let mut clicked = false;
+    let waited = handle.wait_for_response(|response: &notify_rust::NotificationResponse| {
+        clicked = matches!(
+            response,
+            notify_rust::NotificationResponse::Default
+                | notify_rust::NotificationResponse::Action(_)
+        );
+    });
+    if let Err(e) = waited {
+        tracing::debug!("lost track of a notification: {e}");
+    }
+    clicked
+}
+
+/// macOS names the app a notification comes from by its bundle id, which an
+/// unbundled `cargo run` binary does not have. The bundled app uses its own
+/// (its icon, and a click brings it forward); an unbundled one borrows
+/// Terminal's, so its notifications show under Terminal's name and a click
+/// brings Terminal forward too, just before PolyWright's window. Set once,
+/// before the first notification, so mac-notification-sys never looks one
+/// up itself.
+#[cfg(target_os = "macos")]
+fn attribute_notifications() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let bundled = std::env::current_exe()
+            .is_ok_and(|exe| exe.to_string_lossy().contains(".app/Contents/MacOS/"));
+        let app = if bundled {
+            APP_ID
+        } else {
+            "com.apple.Terminal"
+        };
+        if let Err(e) = notify_rust::set_application(app) {
+            tracing::warn!("notifications may show under another app's name: {e}");
+        }
+    });
+}
+
+/// Only macOS names an app by a bundle id.
+#[cfg(not(target_os = "macos"))]
+fn attribute_notifications() {
+    let _ = APP_ID;
 }
 
 /// Web views' host: the system webview (WKWebView, WebView2) as children of

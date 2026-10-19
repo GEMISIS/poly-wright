@@ -31,6 +31,25 @@ pub const CREATE_SPECIALIST: &str = "create_specialist";
 pub const CHECK_CAPABILITY: &str = "check_capability";
 /// Draft a bug report about PolyWright itself, for the user to check.
 pub const REPORT_BUG: &str = "report_bug";
+/// Project Creator: look at what the user's machine and their other
+/// projects say about how they work, before recommending anything.
+pub const CHECK_ENVIRONMENT: &str = "check_environment";
+/// Project Creator: ask the user whether to make the folder a git
+/// repository, once the evidence says the project needs version control.
+pub const PROPOSE_VERSION_CONTROL: &str = "propose_version_control";
+
+/// Arguments of [`CHECK_ENVIRONMENT`]: none.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckEnvironmentArgs {}
+
+/// Arguments of [`PROPOSE_VERSION_CONTROL`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProposeVersionControlArgs {
+    /// Why this project needs version control, from the evidence, in one
+    /// sentence the user reads, such as "Your other projects use git, and
+    /// this one is code."
+    pub reason: String,
+}
 /// Read where one specialist task stands, or every task.
 pub const TASK_STATUS: &str = "task_status";
 /// Stop a running specialist task.
@@ -212,25 +231,29 @@ pub struct ProposeViewArgs {
 /// Arguments of [`PROPOSE_PROJECT`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProposeProjectArgs {
-    /// The product's name.
+    /// The project's name.
     pub name: String,
     /// What it is.
     pub description: String,
-    /// What kind of product, such as "static web app".
+    /// What the project is, in the user's own words, such as "a weekly
+    /// YouTube channel" or "static web app".
     pub kind: String,
-    /// The technology to build it with.
-    #[serde(default)]
-    pub stack: Vec<String>,
-    /// Why this stack suits the product and agents building it.
+    /// The tools its workflow uses: apps, services and languages. Called
+    /// `stack` before, which still reads.
+    #[serde(default, alias = "stack")]
+    pub tools: Vec<String>,
+    /// Why these tools and this setup suit the project, and the evidence
+    /// behind them.
     pub rationale: String,
     /// How much the user wants to be consulted.
     #[serde(default)]
     pub autonomy: Option<AutonomyLevel>,
-    /// What the scaffolding specialist should create. Empty means there is
-    /// nothing to scaffold, as for a codebase that already exists: the
-    /// scaffolder is skipped.
-    #[serde(default)]
-    pub scaffold: String,
+    /// What the project setup specialist should create: the smallest useful
+    /// starting setup for this kind of project. Empty means there is
+    /// nothing to set up, as for a project that already exists: the
+    /// specialist is skipped. Called `scaffold` before, which still reads.
+    #[serde(default, alias = "scaffold")]
+    pub starting_setup: String,
 }
 
 /// Arguments of [`CREATE_SPECIALIST`].
@@ -419,6 +442,8 @@ mod tests {
                 CREATE_SPECIALIST,
                 CHECK_CAPABILITY,
                 REPORT_BUG,
+                CHECK_ENVIRONMENT,
+                PROPOSE_VERSION_CONTROL,
                 TASK_STATUS,
                 STOP_TASK,
                 FOLLOW_UP_TASK,
@@ -436,12 +461,24 @@ mod tests {
                 "create_specialist",
                 "check_capability",
                 "report_bug",
+                "check_environment",
+                "propose_version_control",
                 "task_status",
                 "stop_task",
                 "follow_up_task",
                 "message_task",
             ]
         );
+    }
+
+    #[test]
+    fn the_environment_takes_nothing_and_version_control_a_reason() {
+        let none: CheckEnvironmentArgs = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(none, CheckEnvironmentArgs::default());
+        let args: ProposeVersionControlArgs =
+            serde_json::from_value(json!({"reason": "Your other projects use git."})).unwrap();
+        assert_eq!(args.reason, "Your other projects use git.");
+        assert!(serde_json::from_value::<ProposeVersionControlArgs>(json!({})).is_err());
     }
 
     #[test]
@@ -680,29 +717,42 @@ mod tests {
     }
 
     #[test]
-    fn propose_project_has_no_stack_or_autonomy_by_default() {
+    fn propose_project_has_no_tools_or_autonomy_by_default() {
         let args: ProposeProjectArgs = serde_json::from_value(json!({
             "name": "todo-web",
             "description": "A todo list",
             "kind": "static web app",
             "rationale": "Nothing to install",
-            "scaffold": "index.html, app.js and styles.css",
+            "starting_setup": "index.html, app.js and styles.css",
         }))
         .unwrap();
-        assert_eq!(args.stack, Vec::<String>::new());
+        assert_eq!(args.tools, Vec::<String>::new());
         assert_eq!(args.autonomy, None);
+
+        // The words a proposal used before still read.
+        let older: ProposeProjectArgs = serde_json::from_value(json!({
+            "name": "n",
+            "description": "d",
+            "kind": "k",
+            "stack": ["Rust"],
+            "rationale": "r",
+            "scaffold": "Cargo.toml and src/main.rs",
+        }))
+        .unwrap();
+        assert_eq!(older.tools, ["Rust"]);
+        assert_eq!(older.starting_setup, "Cargo.toml and src/main.rs");
 
         let args: ProposeProjectArgs = serde_json::from_value(json!({
             "name": "n",
             "description": "d",
             "kind": "k",
-            "stack": ["html"],
+            "tools": ["html"],
             "rationale": "r",
             "autonomy": "guide_me",
-            "scaffold": "s",
+            "starting_setup": "s",
         }))
         .unwrap();
-        assert_eq!(args.stack, ["html"]);
+        assert_eq!(args.tools, ["html"]);
         assert_eq!(args.autonomy, Some(AutonomyLevel::GuideMe));
     }
 
@@ -715,7 +765,7 @@ mod tests {
             "rationale": "r",
         }))
         .unwrap();
-        assert_eq!(args.scaffold, "");
+        assert_eq!(args.starting_setup, "");
     }
 
     #[test]

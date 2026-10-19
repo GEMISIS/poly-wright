@@ -17,13 +17,13 @@ use super::creator::{
     start_creator, step, view,
 };
 use super::support::*;
-use crate::creator::{GIT_NOT_AGREED, NO_SCAFFOLD, READ_FIRST, SET_UP};
+use crate::creator::{NO_SCAFFOLD, READ_FIRST, SET_UP};
 use crate::generate::{NEEDS_MODEL, NO_PANELS, PANELS_STOPPED};
 
 /// What the existing-project creator proposes: no scaffold.
 fn existing_proposal() -> Value {
     let mut proposal = proposal();
-    proposal["scaffold"] = json!("");
+    proposal["starting_setup"] = json!("");
     proposal["rationale"] = json!("It already has a headless test runner.");
     proposal
 }
@@ -92,10 +92,10 @@ fn the_existing_creator_reads_first_and_sets_up_without_a_scaffold() {
     let question = h.question();
     assert_eq!(
         question.prompt,
-        "Set up \"Todo\"?\n\nA tiny todo list.\n\nKind: static web app\nStack: html, javascript\n\
+        "Set up \"Todo\"?\n\nA tiny todo list.\n\nKind: static web app\nTools: html, javascript\n\
          Why: It already has a headless test runner.\n\nThis saves PolyWright's configuration \
-         with your code, so its panels and preferences travel with it. Nothing else in your \
-         project changes."
+         with your project, so its panels and preferences travel with it. Nothing else in \
+         your project changes."
     );
     let labels: Vec<&str> = question.options.iter().map(|o| o.label.as_str()).collect();
     assert_eq!(labels, ["Set it up", "Change something"]);
@@ -120,7 +120,6 @@ fn the_existing_creator_reads_first_and_sets_up_without_a_scaffold() {
         [
             step(CreationStep::SaveConfig, StepState::Running, None),
             step(CreationStep::SaveConfig, StepState::Done, None),
-            step(CreationStep::VersionControl, StepState::Skipped, None),
             step(CreationStep::Scaffold, StepState::Skipped, None),
             step(CreationStep::Panels, StepState::Running, None),
             step(CreationStep::Panels, StepState::Done, Some("2 panels")),
@@ -160,19 +159,16 @@ fn the_existing_creator_reads_first_and_sets_up_without_a_scaffold() {
 }
 
 #[test]
-fn an_existing_folder_without_git_says_so_and_becomes_a_repository() {
+fn setting_up_a_folder_without_git_never_makes_it_a_repository() {
     let rig = existing_rig(Vec::new());
     rig.vcs.repo.store(false, Ordering::SeqCst);
     let mut h = rig.start();
     let creator = start_creator(&mut h, CreatorMode::ExistingProject);
     answer_first(&mut h, &creator);
     let question = h.question();
+    assert!(!question.prompt.contains("git"), "{}", question.prompt);
     assert!(
-        question.prompt.ends_with(
-            "This saves PolyWright's configuration with your code and makes this folder a git \
-             repository, with what is here now as its first commit, so every change a \
-             specialist makes can be reviewed and undone. Nothing else in your project changes."
-        ),
+        question.prompt.ends_with(crate::creator::EXISTING_EFFECT),
         "{}",
         question.prompt
     );
@@ -183,42 +179,17 @@ fn an_existing_folder_without_git_says_so_and_becomes_a_repository() {
     });
     finished(&mut h);
     let all = h.all();
-    assert_eq!(
-        progress(&all)[2..4],
+    let steps: Vec<CreationStep> = progress(&all).iter().map(|p| p.step).collect();
+    assert!(steps.iter().all(|step| {
         [
-            step(CreationStep::VersionControl, StepState::Running, None),
-            step(CreationStep::VersionControl, StepState::Done, None),
+            CreationStep::SaveConfig,
+            CreationStep::Scaffold,
+            CreationStep::Panels,
         ]
-    );
-    assert_eq!(h.rig.vcs.calls(), ["init"]);
-    h.stop();
-}
-
-#[test]
-fn git_is_never_set_up_unless_the_accepted_proposal_said_so() {
-    let mut h = existing_rig(Vec::new()).start();
-    let creator = start_creator(&mut h, CreatorMode::ExistingProject);
-    answer_first(&mut h, &creator);
-    let question = h.question();
-    assert!(!question.prompt.contains("git"), "{}", question.prompt);
-    // The repository goes away before the user accepts.
-    h.rig.vcs.repo.store(false, Ordering::SeqCst);
-    h.send(Command::AnswerQuestion {
-        conversation: creator,
-        question: question.id,
-        answer: polywright_core::conversation::Answer::Option(0),
-    });
-    finished(&mut h);
-    let all = h.all();
-    assert_eq!(
-        progress(&all)[2],
-        step(
-            CreationStep::VersionControl,
-            StepState::Skipped,
-            Some(GIT_NOT_AGREED)
-        )
-    );
-    assert!(h.rig.vcs.calls().is_empty());
+        .contains(step)
+    }));
+    assert!(h.rig.vcs.calls().is_empty(), "{:?}", h.rig.vcs.calls());
+    assert!(!h.rig.vcs.repo.load(Ordering::SeqCst));
     h.stop();
 }
 

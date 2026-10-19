@@ -20,7 +20,9 @@ use std::time::Instant;
 
 use polywright_backend::{AgentCatalog, AgentDefinition, Backend, CredentialProvider, Reasoner};
 use polywright_core::conversation::{ConversationKind, CreatorMode};
+use polywright_core::creation::CreationRecord;
 use polywright_core::decision::DecisionRecord;
+use polywright_core::evidence::Surroundings;
 use polywright_core::landing::Lander;
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::{SettingsStore, UserSettings};
@@ -143,6 +145,11 @@ pub(crate) struct Service {
     pub(crate) panels: Watch,
     /// How often the panels' watcher looks, in milliseconds.
     pub(crate) panel_poll_ms: AtomicU64,
+    /// Where to look for evidence of how the user works.
+    pub(crate) surroundings: Surroundings,
+    /// Setting the project up, while it runs: kept apart from [`State`] so
+    /// a step can be recorded with the state's lock held.
+    pub(crate) record: Mutex<Option<CreationRecord>>,
     /// The files open in the editor.
     pub(crate) editor: Editor,
     /// How a task's changes land in the project, if there is a landing
@@ -193,6 +200,8 @@ impl Service {
             sign_in_tries: AtomicU32::new(SIGN_IN_TRIES),
             panels: Watch::default(),
             panel_poll_ms: AtomicU64::new(POLL_EVERY_MS),
+            surroundings: parts.surroundings,
+            record: Mutex::new(None),
             editor: Editor::default(),
             lander: parts.lander,
             builders_poll_ms: AtomicU64::new(BUILDERS_EVERY_MS),
@@ -431,15 +440,17 @@ impl Service {
         }
     }
 
-    /// Report a step of setting the project up, and log how long it took
-    /// once it is over.
+    /// Report a step of setting the project up, record it, and log how
+    /// long it took once it is over.
     pub(crate) fn progress(&self, step: CreationStep, state: StepState, detail: Option<String>) {
         self.time_step(step, &state);
-        self.emit(Event::CreationProgress(CreationProgress {
+        let progress = CreationProgress {
             step,
             state,
             detail,
-        }));
+        };
+        self.change_record(&mut |record| record.progressed(progress.clone()));
+        self.emit(Event::CreationProgress(progress));
     }
 
     /// Note when `step` started running, and once it is over, log how long

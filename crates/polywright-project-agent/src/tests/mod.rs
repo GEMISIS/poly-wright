@@ -1,6 +1,7 @@
 //! Shared test support and the end-to-end tests, which drive the service
 //! through the UI's channel with fakes for every seam.
 
+mod any_kind;
 mod approvals;
 mod bug_report;
 mod capabilities;
@@ -12,12 +13,14 @@ mod decisions;
 pub(crate) mod designer;
 mod editor;
 mod errors;
+mod evidence;
 mod existing;
 mod flow;
 pub(crate) mod lander;
 mod panel_files;
 mod panels;
 mod restart;
+mod resume;
 pub(crate) mod routing;
 mod setup;
 mod specialists;

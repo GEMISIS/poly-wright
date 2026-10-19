@@ -106,9 +106,16 @@ fn render(scene: &Scene, args: &Args) -> Result<usize> {
         for &theme in &args.themes {
             let size = (w as f32, h as f32);
             let image = match &scene.kind {
-                Kind::App { launch, run } => {
-                    let mut stage =
-                        Stage::new(*launch, MemoryStorage::default(), size, theme, args.scale);
+                Kind::App { launch, prefs, run } => {
+                    let mut storage = MemoryStorage::default();
+                    if let Some(prefs) = prefs {
+                        eframe::Storage::set_string(
+                            &mut storage,
+                            "polywright.prefs",
+                            prefs.to_string(),
+                        );
+                    }
+                    let mut stage = Stage::new(*launch, storage, size, theme, args.scale);
                     run(&mut stage);
                     stage.render()?
                 }

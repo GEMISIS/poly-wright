@@ -7,6 +7,7 @@
 mod about;
 mod agents;
 mod attention;
+mod background;
 mod banners;
 mod capability;
 mod changes;
@@ -136,6 +137,41 @@ impl NativeMenu for FakeMenu {
     }
 }
 
+/// What the fake notifier was asked to show, and the clicks it reports
+/// next.
+#[derive(Clone, Default)]
+pub(crate) struct NotifyLog {
+    /// Every notification shown, oldest first.
+    pub(crate) shown: Arc<Mutex<Vec<crate::notify::Notification>>>,
+    /// The clicks it reports at the next frame.
+    pub(crate) clicks: Arc<Mutex<Vec<crate::notify::NotificationTarget>>>,
+}
+
+impl NotifyLog {
+    /// Every notification shown so far.
+    pub(crate) fn shown(&self) -> Vec<crate::notify::Notification> {
+        self.shown.lock().expect("shown").clone()
+    }
+
+    /// Say the user clicked a notification that opens `target`.
+    pub(crate) fn click(&self, target: crate::notify::NotificationTarget) {
+        self.clicks.lock().expect("clicks").push(target);
+    }
+}
+
+/// A notifier that records what it shows.
+struct FakeNotifier(NotifyLog);
+
+impl crate::notify::Notifier for FakeNotifier {
+    fn notify(&mut self, notification: crate::notify::Notification) {
+        self.0.shown.lock().expect("shown").push(notification);
+    }
+
+    fn clicked(&mut self) -> Vec<crate::notify::NotificationTarget> {
+        std::mem::take(&mut *self.0.clicks.lock().expect("clicks"))
+    }
+}
+
 /// What the fake web host was told, and what it says next.
 #[derive(Clone, Default)]
 pub(crate) struct WebLog {
@@ -231,6 +267,8 @@ pub(crate) struct Rig {
     pub(crate) launcher: LauncherEndpoint,
     /// What the fake web host was told, when the setup gave it one.
     pub(crate) web: WebLog,
+    /// What the fake notifier showed, when the setup gave it one.
+    pub(crate) notes: NotifyLog,
 }
 
 pub(crate) struct Setup {
@@ -255,6 +293,8 @@ pub(crate) struct Setup {
     pub(crate) user: Option<UserSetup>,
     /// Whether the window has a (fake) web host.
     pub(crate) web: bool,
+    /// Whether the system can show desktop notifications.
+    pub(crate) notifier: bool,
 }
 
 impl Default for Setup {
@@ -272,6 +312,7 @@ impl Default for Setup {
             os: OperatingSystem::Nix,
             user: Some(ready_user()),
             web: false,
+            notifier: true,
         }
     }
 }
@@ -306,6 +347,10 @@ impl Setup {
         let web_panels = self
             .web
             .then(|| Box::new(FakeWeb(web.clone())) as Box<dyn crate::web::WebPanels>);
+        let notes = NotifyLog::default();
+        let notifier = self
+            .notifier
+            .then(|| Box::new(FakeNotifier(notes.clone())) as Box<dyn crate::notify::Notifier>);
         let cues = Recorder::new();
         let sink_cues = cues.clone();
         let sink: CueSink = Box::new(move |cue, volume| sink_cues.push((cue, volume)));
@@ -329,6 +374,7 @@ impl Setup {
                     open_project,
                     native_menu,
                     web_panels,
+                    notifier,
                 };
                 PolyWrightApp::new(&cc.egui_ctx, storage, config, services, sink)
             });
@@ -341,6 +387,7 @@ impl Setup {
             synced,
             launcher,
             web,
+            notes,
         }
     }
 }

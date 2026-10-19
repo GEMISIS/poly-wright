@@ -230,7 +230,7 @@ fn right(ui: &mut Ui) {
         step_list(
             &mut columns[0],
             &[
-                "Describe the product",
+                "Describe the project",
                 "Shape the approach",
                 "Generate workspace",
             ],
@@ -238,7 +238,7 @@ fn right(ui: &mut Ui) {
         );
         let ui = &mut columns[1];
         progress_row(ui, "Save configuration", ProgressState::Done, None);
-        progress_row(ui, "Scaffold", ProgressState::Running, Some("npm install"));
+        progress_row(ui, "Set up", ProgressState::Running, Some("npm install"));
         progress_row(ui, "Panels", ProgressState::Failed, Some("timed out"));
         progress_row(ui, "Git", ProgressState::Skipped, None);
         progress_row(ui, "Publish", ProgressState::Pending, None);

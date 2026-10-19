@@ -55,7 +55,9 @@ pub fn text(role: Role, text: &str, minutes_ago: u64) -> Message {
 pub fn stack_question() -> Question {
     Question {
         id: QuestionId("q_sync".to_string()),
-        prompt: "How should Northstar sync plans between teammates?".to_string(),
+        prompt: "How should Northstar sync plans between teammates? You said plans must work \
+                 offline, so local-first fits best."
+            .to_string(),
         options: vec![
             QuestionOption {
                 label: "Local-first with CRDTs".to_string(),
@@ -278,7 +280,7 @@ pub fn config() -> polywright_core::manifest::ProjectManifest {
     polywright_core::manifest::ProjectManifest {
         description: "A local-first planning app for small product teams.".to_string(),
         kind: Some("desktop app".to_string()),
-        stack: vec!["Tauri".to_string(), "TypeScript".to_string()],
+        tools: vec!["Tauri".to_string(), "TypeScript".to_string()],
         ..polywright_core::manifest::ProjectManifest::named("Northstar")
     }
 }

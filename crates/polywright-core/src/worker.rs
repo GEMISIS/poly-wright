@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
+use serde::{Deserialize, Serialize};
+
 use crate::activity::{ActivityIds, ActivityKind, ActivityOutcome};
 use crate::capability::{CapabilityStatus, ConnectHow, ContentNeed, ModelRoute, ScoutFinding};
 use crate::conversation::{Answer, ConversationKind, CreatorMode, FileContext, Message};
@@ -17,6 +19,7 @@ use crate::decision::{AutonomyLevel, DecisionRecord, Door};
 use crate::diagnostics::{BugDraft, BundleResult};
 use crate::manifest::ProjectManifest;
 use crate::panel::PanelStorage;
+use crate::progress::Doing;
 use crate::project_file::FileContent;
 use crate::secret::Secret;
 use crate::settings::CredentialSource;
@@ -323,12 +326,14 @@ pub enum Command {
 
 /// One step of setting a project up after the user accepts the Project
 /// Creator's proposal, in the order they run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+///
+/// Version control is not one of them: the Project Creator asks about it
+/// during the interview, and only when the evidence says it is needed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CreationStep {
     /// Saving the project's configuration with its code.
     SaveConfig,
-    /// Making the folder a git repository, when it is not one.
-    VersionControl,
     /// The scaffolder creating a new project's first files.
     Scaffold,
     /// The Project Agent choosing the workspace's first panels.
@@ -336,7 +341,8 @@ pub enum CreationStep {
 }
 
 /// Where a [`CreationStep`] stands.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum StepState {
     /// Not started yet.
     Pending,
@@ -351,7 +357,7 @@ pub enum StepState {
 }
 
 /// News about one step of setting a project up.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CreationProgress {
     /// The step.
     pub step: CreationStep,
@@ -420,6 +426,17 @@ pub enum Event {
         /// What it is doing now, in a few words.
         detail: String,
     },
+    /// The agent behind a running activity moved on: a new stage, or a tool
+    /// call. The UI words it as the user chose to watch agents work, and
+    /// never shows the raw names.
+    ActivityDoing {
+        /// The activity.
+        id: ActivityId,
+        /// The task the activity runs, when it is one.
+        task: Option<TaskId>,
+        /// What its agent is doing now.
+        doing: Doing,
+    },
     /// How many things agents did since the last of these: each Project
     /// Agent tool call, and each tool call, stage change and sub-agent spawn a
     /// specialist's backend reported. Never 0, and coalesced to a few a
@@ -443,6 +460,22 @@ pub enum Event {
     },
     /// A step of setting the project up moved on.
     CreationProgress(CreationProgress),
+    /// The agent behind a running step of setting the project up moved on.
+    CreationDoing {
+        /// The step.
+        step: CreationStep,
+        /// What its agent is doing now.
+        doing: Doing,
+    },
+    /// Setting the project up was under way when PolyWright last closed, and
+    /// carries on now: these are its steps so far. The window shows its
+    /// progress until [`Event::CreationFinished`].
+    CreationResumed {
+        /// Which Project Creator set it up.
+        mode: CreatorMode,
+        /// Each step's latest news, in the order they run.
+        steps: Vec<CreationProgress>,
+    },
     /// Setting the project up is over: the Project Agent's conversation is
     /// open and the workspace is ready, even if a step failed.
     CreationFinished {
@@ -1173,7 +1206,6 @@ mod tests {
     fn creation_progress_reaches_the_ui_step_by_step() {
         let steps = [
             CreationStep::SaveConfig,
-            CreationStep::VersionControl,
             CreationStep::Scaffold,
             CreationStep::Panels,
         ];
@@ -1196,6 +1228,19 @@ mod tests {
         let distinct: std::collections::HashSet<CreationProgress> =
             progress.iter().cloned().collect();
         assert_eq!(distinct.len(), steps.len());
+        let json = serde_json::to_string(&progress).unwrap();
+        assert!(
+            json.contains(r#""step":"save_config","state":"pending""#),
+            "{json}"
+        );
+        assert_eq!(
+            serde_json::from_str::<Vec<CreationProgress>>(&json).unwrap(),
+            progress
+        );
+        let failed = serde_json::to_string(&StepState::Failed("no".to_string())).unwrap();
+        assert_eq!(failed, r#"{"failed":"no"}"#);
+        assert!(CreationStep::SaveConfig < CreationStep::Scaffold);
+        assert!(CreationStep::Scaffold < CreationStep::Panels);
         assert_eq!(
             states
                 .iter()
@@ -1220,9 +1265,33 @@ mod tests {
             .collect();
         expected.push(Event::CreationFinished { conversation });
         assert_eq!(link.drain(), expected);
+
+        let doing = Doing {
+            stage: Some("build".to_string()),
+            tool: Some("write_file".to_string()),
+        };
+        let news = [
+            Event::ActivityDoing {
+                id: ActivityId(4),
+                task: Some(TaskId("task_1".to_string())),
+                doing: doing.clone(),
+            },
+            Event::CreationDoing {
+                step: CreationStep::Scaffold,
+                doing,
+            },
+            Event::CreationResumed {
+                mode: CreatorMode::NewProject,
+                steps: progress.clone(),
+            },
+        ];
+        for event in &news {
+            endpoint.emit(event.clone());
+        }
+        assert_eq!(link.drain(), news);
         assert_eq!(
-            format!("{:?}", expected[3]),
-            r#"CreationProgress(CreationProgress { step: Panels, state: Failed("Couldn't save"), detail: Some("Panels") })"#
+            format!("{:?}", expected[2]),
+            r#"CreationProgress(CreationProgress { step: Panels, state: Done, detail: Some("Panels") })"#
         );
     }
 

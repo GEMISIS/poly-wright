@@ -32,6 +32,7 @@ use polywright_core::decision::{AutonomyLevel, Preferences};
 use polywright_core::manifest::ProjectManifest;
 
 use crate::a2ui_bridge::EditValue;
+use crate::detail::AgentView;
 use crate::screens::settings::SettingsSection;
 
 /// A page the panel container can show: a built-in page or a generated
@@ -210,6 +211,9 @@ pub(crate) struct UiState {
     /// opening a file or a panel, or asking the Project Agent. The panel
     /// container carries them out.
     pub(crate) diagram_requests: Vec<diagram::DiagramAction>,
+    /// How the user watches agents work, from their preferences, kept in
+    /// step every frame: it decides how much a progress line says.
+    pub(crate) watch: AgentView,
     /// The part of a file the next message from the composer is about, as
     /// "Chat with agent about this" attached it.
     pub(crate) attached: Option<FileContext>,
@@ -263,14 +267,14 @@ impl UiState {
 pub(crate) struct ConfigDraft {
     /// The configuration the edit started from.
     pub(crate) base: ProjectManifest,
-    /// The product's name.
+    /// The project's name.
     pub(crate) name: String,
     /// What it is, in a sentence or two.
     pub(crate) description: String,
-    /// What kind of product it is.
+    /// What the project is, in the user's own words.
     pub(crate) kind: String,
-    /// What it is built with, comma-separated.
-    pub(crate) stack: String,
+    /// The tools its workflow uses, comma-separated.
+    pub(crate) tools: String,
     /// The project's own autonomy level, or `None` to follow the user's
     /// default.
     pub(crate) autonomy: Option<AutonomyLevel>,
@@ -284,7 +288,7 @@ impl ConfigDraft {
             name: base.name.clone(),
             description: base.description.clone(),
             kind: base.kind.clone().unwrap_or_default(),
-            stack: base.stack.join(", "),
+            tools: base.tools.join(", "),
             autonomy: base.preferences.autonomy,
         }
     }
@@ -297,8 +301,8 @@ impl ConfigDraft {
             name: self.name.trim().to_string(),
             description: self.description.trim().to_string(),
             kind: (!kind.is_empty()).then(|| kind.to_string()),
-            stack: self
-                .stack
+            tools: self
+                .tools
                 .split(',')
                 .map(str::trim)
                 .filter(|part| !part.is_empty())

@@ -177,9 +177,9 @@ async fn a_run_is_followed_over_its_subscription_to_the_end() {
                 status: TaskStatus::Starting
             },
             running("plan"),
-            TaskEvent::Activity {
+            TaskEvent::Tool {
                 task: task(),
-                detail: "running read_file".into()
+                tool: "read_file".into()
             },
             TaskEvent::Actions {
                 task: task(),

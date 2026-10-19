@@ -8,6 +8,30 @@ use polywright_core::task::{ChangedFile, FileChange};
 use super::*;
 
 #[test]
+fn only_a_waiting_or_ended_task_says_a_sentence_on_its_activity() {
+    for quiet in [
+        TaskStatus::Queued,
+        TaskStatus::Starting,
+        TaskStatus::Running {
+            stage: Some("build".to_string()),
+        },
+    ] {
+        assert_eq!(status_detail(&quiet), None, "{quiet:?}");
+    }
+    assert_eq!(
+        status_detail(&TaskStatus::NeedsAttention {
+            reason: "an approval".to_string()
+        })
+        .as_deref(),
+        Some("needs attention: an approval")
+    );
+    assert_eq!(
+        status_detail(&TaskStatus::Succeeded).as_deref(),
+        Some("succeeded")
+    );
+}
+
+#[test]
 fn only_a_ready_backend_runs_specialists() {
     assert_eq!(
         backend_problem(&BackendStatus::Ready {

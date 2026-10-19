@@ -351,15 +351,15 @@ impl Service {
     }
 }
 
-/// `manifest` with its text fields trimmed: no blank kind, no blank stack
+/// `manifest` with its text fields trimmed: no blank kind, no blank tool
 /// entries. The schema version and preferences are kept as they are.
 fn tidy(manifest: ProjectManifest) -> ProjectManifest {
     let kind = manifest
         .kind
         .map(|kind| kind.trim().to_string())
         .filter(|kind| !kind.is_empty());
-    let stack = manifest
-        .stack
+    let tools = manifest
+        .tools
         .iter()
         .map(|entry| entry.trim().to_string())
         .filter(|entry| !entry.is_empty())
@@ -368,7 +368,7 @@ fn tidy(manifest: ProjectManifest) -> ProjectManifest {
         name: manifest.name.trim().to_string(),
         description: manifest.description.trim().to_string(),
         kind,
-        stack,
+        tools,
         ..manifest
     }
 }

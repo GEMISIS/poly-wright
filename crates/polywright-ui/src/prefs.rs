@@ -71,6 +71,10 @@ pub(crate) struct Prefs {
     /// Whether the user chose to carry on without the task runner, so the
     /// start-up check does not ask for it. Cleared once it is ready.
     pub(crate) without_specialists: bool,
+    /// Whether a desktop notification says when setting a project up
+    /// finishes, or a task finishes, fails or needs the user, while
+    /// PolyWright is in the background. On until the user turns it off.
+    pub(crate) notify: bool,
 }
 
 impl Default for Prefs {
@@ -85,6 +89,7 @@ impl Default for Prefs {
             detail: DetailLevel::default(),
             agents: AgentView::default(),
             without_specialists: false,
+            notify: true,
         }
     }
 }
