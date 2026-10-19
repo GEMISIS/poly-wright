@@ -52,7 +52,7 @@ fn running_without_asking_leaves_one_way_doors_and_apply_to_the_user() {
                 call("oneway", RECORD_ASSUMPTION, architecture),
                 call("work", DISPATCH_SPECIALIST, dispatch_args("coder")),
             ]),
-            reply("Done. Review it in Changes."),
+            reply("Started. Review it in Changes once it is done."),
         ],
         vec![accepted()],
         BackendStatus::Ready {
@@ -85,11 +85,11 @@ fn running_without_asking_leaves_one_way_doors_and_apply_to_the_user() {
             }),
         },
     );
-    h.until("the report's turn", &|seen| {
-        seen.iter()
-            .filter(|e| matches!(e, Event::TurnFinished { .. }))
-            .count()
-            == 2
+    h.message("the task's card", &|c| {
+        matches!(
+            c,
+            polywright_core::conversation::MessageContent::TaskFinished { .. }
+        )
     });
     let tasks = h.rig.store.inner.load_tasks().unwrap();
     let record = tasks.iter().find(|record| record.id == task).unwrap();

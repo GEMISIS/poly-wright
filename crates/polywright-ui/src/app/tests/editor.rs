@@ -813,7 +813,7 @@ fn a_changed_file_in_a_task_or_its_changes_opens_unless_it_was_removed() {
     screen(&mut rig).ui_state.page = Page::ProjectStart;
     screen(&mut rig).ui_state.drawer_open = true;
     rig.harness.run();
-    let tab = crate::screens::project::drawer::tasks_label(&rig.project_screen().model.tasks);
+    let tab = super::tasks::tasks_tab(&rig);
     rig.click(&tab);
     rig.click("Add a footer");
     assert!(rig.has_label("old.css"));

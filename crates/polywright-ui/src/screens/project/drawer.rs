@@ -17,10 +17,12 @@ use polywright_core::Command;
 use super::Ctx;
 use crate::icons::Icon;
 use crate::model::tasks::Tasks;
-use crate::theme::{Text, colors, motion, shell, space};
+use crate::theme::{Text, Tone, colors, motion, shell, space};
 use crate::views::messages::agent_name;
 use crate::views::{DrawerTab, Out, common, conversation};
-use crate::widgets::{IconButton, link, menu_item, more_menu, segmented};
+use crate::widgets::{
+    IconButton, Segment, SegmentNote, link, menu_item, more_menu, segmented_with,
+};
 
 /// What the drawer's close button is called.
 pub(crate) const CLOSE: &str = "Close the Project Agent";
@@ -123,13 +125,23 @@ pub(crate) fn overlay(ui: &mut Ui, ctx: &mut Ctx<'_>) {
 fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     header(ui, ctx);
     ui.add_space(space::S12);
-    let tasks_label = tasks_label(&ctx.model.tasks);
+    let note = tasks_note(&ctx.model.tasks);
+    let segments = [
+        Segment {
+            label: CHAT,
+            note: None,
+        },
+        Segment {
+            label: TASKS,
+            note: note.as_ref().map(TasksNote::segment),
+        },
+    ];
     let mut tab = match ctx.ui_state.drawer_tab {
         DrawerTab::Chat => 0,
         DrawerTab::Tasks => 1,
     };
     ui.vertical_centered(|ui| {
-        segmented(ui, &mut tab, &["Chat", &tasks_label], "Drawer tab");
+        segmented_with(ui, &mut tab, &segments, "Drawer tab");
     });
     ctx.ui_state.drawer_tab = if tab == 0 {
         DrawerTab::Chat
@@ -237,16 +249,57 @@ fn header(ui: &mut Ui, ctx: &mut Ctx<'_>) {
 /// The menu item that keeps a turn's reasoning open.
 pub(crate) const SHOW_REASONING: &str = "Show reasoning";
 
-/// The Tasks tab's label: with the count of tasks still going, if any.
-pub(crate) fn tasks_label(tasks: &Tasks) -> String {
-    let active = tasks
-        .records
-        .iter()
-        .filter(|record| !record.status.is_terminal())
-        .count();
-    if active > 0 {
-        format!("Tasks {active}")
-    } else {
-        "Tasks".to_string()
+/// The Chat tab's label.
+pub(crate) const CHAT: &str = "Chat";
+
+/// The Tasks tab's label.
+pub(crate) const TASKS: &str = "Tasks";
+
+/// What the Tasks tab notes after its label while tasks are going.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TasksNote {
+    /// The words, such as `1 running` or `1 needs you`.
+    pub(crate) text: String,
+    /// Warning while a task waits for the user; info while tasks run.
+    pub(crate) tone: Tone,
+    /// Whether its dot breathes: while tasks run, not while one waits.
+    pub(crate) pulsing: bool,
+}
+
+impl TasksNote {
+    /// The note, as the tab's segment draws it.
+    fn segment(&self) -> SegmentNote<'_> {
+        SegmentNote {
+            text: &self.text,
+            tone: self.tone,
+            pulsing: self.pulsing,
+        }
     }
+}
+
+/// What the Tasks tab notes: how many tasks wait for the user, in the
+/// warning tone, when any do; otherwise how many are running, with a quiet
+/// pulsing dot; nothing while every task has ended.
+pub(crate) fn tasks_note(tasks: &Tasks) -> Option<TasksNote> {
+    let (mut waiting, mut running) = (0, 0);
+    for record in &tasks.records {
+        match tasks::group(record, tasks) {
+            0 => waiting += 1,
+            1 => running += 1,
+            _ => {}
+        }
+    }
+    if waiting > 0 {
+        let verb = if waiting == 1 { "needs" } else { "need" };
+        return Some(TasksNote {
+            text: format!("{waiting} {verb} you"),
+            tone: Tone::Warning,
+            pulsing: false,
+        });
+    }
+    (running > 0).then(|| TasksNote {
+        text: format!("{running} running"),
+        tone: Tone::Info,
+        pulsing: true,
+    })
 }

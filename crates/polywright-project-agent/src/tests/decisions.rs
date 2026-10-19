@@ -264,6 +264,17 @@ fn guide_me_asks_before_dispatching_and_runs_it_on_yes() {
         &|e| matches!(e, Event::ActivityStarted { label, .. } if label == "coder: Make it blue"),
     );
     let task = h.task_started();
+    // Once it starts, the turn goes on with the news, while the task works.
+    h.message("the reply", &|c| {
+        *c == MessageContent::Text {
+            text: "Started.".to_string(),
+        }
+    });
+    let request = &h.requests(2)[1];
+    assert_eq!(
+        result_of(request, "d"),
+        (format!("Started “Make it blue” (task {})", task.0), false)
+    );
     h.rig.backend.emit(
         &task,
         TaskEvent::Finished {
@@ -272,18 +283,17 @@ fn guide_me_asks_before_dispatching_and_runs_it_on_yes() {
             result: None,
         },
     );
-    h.message("the reply", &|c| {
-        *c == MessageContent::Text {
-            text: "Started.".to_string(),
-        }
+    h.message("the task's card", &|c| {
+        matches!(
+            c,
+            MessageContent::TaskFinished {
+                status: TaskStatus::Succeeded,
+                ..
+            }
+        )
     });
-    let request = &h.requests(2)[1];
-    let (report, is_error) = result_of(request, "d");
-    assert!(!is_error);
-    assert!(
-        report.contains("Summary: (the specialist gave no summary)"),
-        "{report}"
-    );
+    h.sync();
+    assert_eq!(h.rig.reasoner.request_count(), 2, "no turn of its own");
     h.stop();
 }
 

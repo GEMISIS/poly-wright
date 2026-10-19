@@ -485,7 +485,8 @@ fn answering_in_the_drawer_settles_the_dialog() {
     rig.click(CLOSE);
     rig.harness.run();
     rig.commands();
-    rig.click("Tasks 1");
+    let tab = super::tasks::tasks_tab(&rig);
+    rig.click(&tab);
     rig.click("Add a footer");
     rig.click("Allow");
     assert_eq!(rig.commands(), [answer("t1", true, None)]);

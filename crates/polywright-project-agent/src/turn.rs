@@ -2,13 +2,15 @@
 //! back to the user.
 //!
 //! A conversation is in one of four places: idle; running a turn; paused on
-//! questions for the user; or waiting for a specialist task. Every change of
-//! place is decided by [`Service::decide`] under the state lock, so a task
-//! that finishes while its turn is still running, or a message that arrives
-//! mid-turn, is picked up exactly once. What the user sends while the
-//! conversation is busy is queued and handled when the current work yields;
-//! a message that arrives while questions wait answers them in the user's own
-//! words.
+//! questions for the user; or waiting on work a call needs before it can go
+//! on (the agent creator's design, or a dispatch held for a model). Every
+//! change of place is decided by [`Service::decide`] under the state lock,
+//! so work that finishes while its turn is still running, or a message that
+//! arrives mid-turn, is picked up exactly once. Turns are one at a time: what
+//! the user sends during a turn is queued and handled when it ends, and a
+//! message that arrives while questions wait answers them in the user's own
+//! words. The specialist tasks the Project Agent dispatches run on their own
+//! ([`crate::tasks`]), so a message sent while they work is answered at once.
 
 use std::sync::Arc;
 
@@ -192,9 +194,7 @@ impl Service {
                 // Creating its worktree runs git: not on the dispatcher.
                 let (id, call) = (id.clone(), call.to_string());
                 self.spawn(Box::new(move |service| {
-                    if let Err(problem) = service.begin_task(&id, &call, args, None) {
-                        service.complete(&id, &call, problem, true);
-                    }
+                    service.dispatch_confirmed(&id, &call, args);
                 }));
             }
             Purpose::Dispatch(_) => {

@@ -15,7 +15,7 @@ use polywright_core::{ActivityOutcome, Command, Event, Subject, TaskAnswer, Task
 use polywright_testkit::wait_until;
 
 use super::support::*;
-use crate::tasks::LOST_CONTACT;
+use crate::tasks::{LOST_CONTACT, task_report};
 
 fn ready() -> BackendStatus {
     BackendStatus::Ready {
@@ -27,7 +27,7 @@ fn dispatching(scripts: Vec<FakeTaskScript>) -> Rig {
     Rig::with(
         vec![
             calls(vec![call("d", DISPATCH_SPECIALIST, dispatch_args("coder"))]),
-            reply("Reported."),
+            reply("Started it."),
         ],
         scripts,
         ready(),
@@ -43,13 +43,38 @@ fn started(rig: Rig) -> (Harness, TaskId) {
     (h, task)
 }
 
+/// What the Project Agent can learn of the task once it has ended (its
+/// report, as task_status gives it), and whether it failed. The dispatch
+/// itself was answered when the task started, and the task's end starts no
+/// turn: its card is posted instead.
 fn report(h: &mut Harness) -> (String, bool) {
-    h.message("the reply", &|c| {
-        *c == MessageContent::Text {
-            text: "Reported.".to_string(),
-        }
+    let shown = |seen: &[Event], want: &dyn Fn(&MessageContent) -> bool| {
+        seen.iter()
+            .any(|e| matches!(e, Event::MessageAdded { message, .. } if want(&message.content)))
+    };
+    h.until("the dispatch's answer and the task's card", &|seen| {
+        let said = |c: &MessageContent| matches!(c, MessageContent::Text { text } if text == "Started it.");
+        let card = |c: &MessageContent| matches!(c, MessageContent::TaskFinished { .. });
+        shown(seen, &said) && shown(seen, &card)
     });
-    result_of(&h.requests(2)[1], "d")
+    let (started, is_error) = result_of(&h.requests(2)[1], "d");
+    assert!(
+        started.starts_with("Started “Make it blue” (task "),
+        "{started}"
+    );
+    assert!(!is_error);
+    h.sync();
+    assert_eq!(h.rig.reasoner.request_count(), 2, "no turn of its own");
+    let tasks = h.rig.store.inner.load_tasks().unwrap();
+    let record = tasks
+        .into_iter()
+        .find(|task| task.status.is_terminal())
+        .unwrap();
+    let result = record.result.clone().unwrap_or_default();
+    (
+        task_report(&record, &result),
+        record.status != TaskStatus::Succeeded,
+    )
 }
 
 fn finish(h: &Harness, task: &TaskId, status: TaskStatus) {
@@ -275,19 +300,32 @@ fn task_records_that_cannot_be_saved_are_reported() {
     assert!(h.notice().starts_with("Could not save to .polywright/: "));
     finish(&h, &task, TaskStatus::Succeeded);
     assert!(h.notice().starts_with("Could not save to .polywright/: "));
-    report(&mut h);
+    // Its end is still shown, though its record could not be saved.
+    h.message("the task's card", &|c| {
+        matches!(
+            c,
+            MessageContent::TaskFinished {
+                status: TaskStatus::Succeeded,
+                ..
+            }
+        )
+    });
     h.stop();
 }
 
+/// Replaces `a_round_with_two_tasks_waits_for_both`: a round's dispatches no
+/// longer hold the turn until every task is done. Each starts, the turn goes
+/// on, both run at once, and each posts its own card when it ends, in
+/// whatever order, with no turn of its own.
 #[test]
-fn a_round_with_two_tasks_waits_for_both() {
+fn two_independent_tasks_run_at_once() {
     let rig = Rig::with(
         vec![
             calls(vec![
                 call("d1", DISPATCH_SPECIALIST, dispatch_args("coder")),
                 call("d2", DISPATCH_SPECIALIST, dispatch_args("investigator")),
             ]),
-            reply("Both done."),
+            reply("Both are running."),
         ],
         Vec::new(),
         ready(),
@@ -297,6 +335,17 @@ fn a_round_with_two_tasks_waits_for_both() {
     h.say(&conversation, "Do both");
     let first = h.task_started();
     let second = h.task_started();
+    h.message("the reply", &|c| {
+        *c == MessageContent::Text {
+            text: "Both are running.".to_string(),
+        }
+    });
+    h.turn_finished();
+    let request = &h.requests(2)[1];
+    let started = |task: &TaskId| (format!("Started “Make it blue” (task {})", task.0), false);
+    assert_eq!(result_of(request, "d1"), started(&first));
+    assert_eq!(result_of(request, "d2"), started(&second));
+    // Both are on the backend at once, and neither has ended.
     let requests = h.rig.backend.wait_started(2);
     assert_eq!(requests.len(), 2);
     // The two dispatches start concurrently, so the backend may see either first.
@@ -305,24 +354,28 @@ fn a_round_with_two_tasks_waits_for_both() {
         .find(|r| r.specialist == "investigator")
         .expect("the investigator was dispatched");
     assert!(!investigator.unattended, "the investigator only reads");
-    finish(&h, &first, TaskStatus::Succeeded);
-    h.message("the first end", &|c| {
-        matches!(c, MessageContent::TaskFinished { .. })
-    });
-    assert_eq!(h.rig.reasoner.request_count(), 1);
+    let saved = h.rig.store.inner.load_tasks().unwrap();
+    assert_eq!(saved.len(), 2);
+    assert!(saved.iter().all(|task| !task.status.is_terminal()));
+    // The second ends first; each posts its card, and no turn follows.
     finish(&h, &second, TaskStatus::Succeeded);
-    h.message("the reply", &|c| {
-        *c == MessageContent::Text {
-            text: "Both done.".to_string(),
-        }
-    });
-    let request = &h.requests(2)[1];
-    assert!(!result_of(request, "d1").1);
-    assert!(
-        result_of(request, "d2")
-            .0
-            .starts_with("The investigator task")
+    h.message(
+        "the second card",
+        &|c| matches!(c, MessageContent::TaskFinished { task, .. } if *task == second),
     );
+    finish(
+        &h,
+        &first,
+        TaskStatus::Failed {
+            message: "tests fail".to_string(),
+        },
+    );
+    h.message(
+        "the first card",
+        &|c| matches!(c, MessageContent::TaskFinished { task, .. } if *task == first),
+    );
+    h.sync();
+    assert_eq!(h.rig.reasoner.request_count(), 2);
     h.stop();
 }
 

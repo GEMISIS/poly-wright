@@ -163,13 +163,16 @@ fn dispatch_may_name_the_projects_own_specialists() {
     let tools = vec![
         tool(DISPATCH_SPECIALIST, schema.clone()),
         tool("read_file", schema.clone()),
+        tool(FOLLOW_UP_TASK, schema.clone()),
     ];
     let ids = vec!["mesh-checker".to_string()];
     let out = dispatchable(&tools, &ids);
-    assert_eq!(
-        out[0].parameters["properties"]["specialist"]["enum"],
-        json!(["coder", "mesh-checker"])
-    );
+    for at in [0, 2] {
+        assert_eq!(
+            out[at].parameters["properties"]["specialist"]["enum"],
+            json!(["coder", "mesh-checker"])
+        );
+    }
     assert_eq!(out[1], tools[1]);
     // A dispatch tool without a list of names is left as it is.
     let loose = vec![tool(DISPATCH_SPECIALIST, json!({"type": "object"}))];
@@ -222,6 +225,53 @@ fn the_tasks_block_lists_the_latest_ten() {
         lines[9],
         "- Task 14 [task_14] (coder, queued; changes discarded): no files changed"
     );
+}
+
+#[test]
+fn the_tasks_block_keeps_every_task_still_going_and_each_result() {
+    let summarized = |n: usize, summary: &str| TaskRecord {
+        result: Some(TaskResult {
+            summary: summary.to_string(),
+            ..TaskResult::default()
+        }),
+        ..task(n, TaskStatus::Succeeded, &[])
+    };
+    // The oldest is still running: it stays however many tasks follow.
+    let mut tasks = vec![task(
+        1,
+        TaskStatus::Running {
+            stage: Some("build".to_string()),
+        },
+        &[],
+    )];
+    tasks.push(summarized(2, "Too old to show."));
+    tasks.extend((3..=11).map(|n| task(n, TaskStatus::Succeeded, &[])));
+    tasks.push(summarized(
+        12,
+        "Added the panel.\n\n  It shows   the preview.",
+    ));
+    tasks.push(summarized(13, "   "));
+    tasks.push(summarized(14, &"x".repeat(TASK_SUMMARY_BYTES + 10)));
+    let text = tasks_block(&tasks);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines[0],
+        "- Task 1 [task_1] (coder, running: build; changes pending review): no files changed"
+    );
+    assert!(!text.contains("Too old to show."), "{text}");
+    assert!(
+        text.contains(
+            "- Task 12 [task_12] (coder, succeeded; changes pending review): no files changed\n  \
+             Result: Added the panel. It shows the preview.\n- Task 13 [task_13]"
+        ),
+        "{text}"
+    );
+    assert_eq!(
+        lines.last(),
+        Some(&format!("  Result: {}{CUT}", "x".repeat(TASK_SUMMARY_BYTES)).as_str())
+    );
+    // Every task, as task_status lists them.
+    assert_eq!(tasks_list(&tasks, 100).matches("\n- ").count(), 13);
 }
 
 #[test]

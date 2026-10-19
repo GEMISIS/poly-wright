@@ -103,7 +103,7 @@ impl Service {
         };
         let after = After::Design(Box::new(args));
         self.begin_call(id, call, task, after, creator)
-            .map(|()| None)
+            .map(|_| None)
     }
 
     /// The agent creator's task finished: check and route its design, then

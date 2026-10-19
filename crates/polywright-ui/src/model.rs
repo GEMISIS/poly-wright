@@ -364,6 +364,7 @@ impl Model {
             }
             Command::AnswerTask { task, .. }
             | Command::CancelTask(task)
+            | Command::StopTask(task)
             | Command::LoadDiff(task)
             | Command::ApplyTask(task)
             | Command::DiscardTask(task) => {
@@ -444,7 +445,7 @@ impl Model {
             Command::AnswerTask { task, .. } => {
                 self.tasks.answering.insert(task.clone());
             }
-            Command::CancelTask(task) => {
+            Command::CancelTask(task) | Command::StopTask(task) => {
                 self.tasks.cancelling.insert(task.clone());
             }
             Command::LoadTasks => self.tasks.loading = true,

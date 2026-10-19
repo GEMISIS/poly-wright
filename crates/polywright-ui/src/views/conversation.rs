@@ -58,8 +58,8 @@ pub(crate) struct ChatUi {
     pub(crate) show_reasoning: bool,
     /// The task the Tasks tab shows in detail, if one.
     pub(crate) task: Option<TaskId>,
-    /// Whether Cancel task waits for its confirmation.
-    pub(crate) confirm_cancel: bool,
+    /// The running task whose Stop waits for its confirmation, if one.
+    pub(crate) confirm_stop: Option<TaskId>,
 }
 
 /// Draw the conversation: the list, and the composer under it.

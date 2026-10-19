@@ -18,12 +18,12 @@
 //! | [`button`] | [`Button`], [`icon_button`], [`IconButton`], [`link`], [`text_link`], [`menu_item`], [`menu_item_keys`] |
 //! | [`code`] | [`CodeEditor`] |
 //! | [`field`] | [`text_field`], [`secret_field`], [`search_field`], [`text_area`], [`TextArea`] |
-//! | [`choice`] | [`toggle`], [`switch`], [`checkbox`], [`segmented`], [`chip`], [`slider`] |
+//! | [`choice`] | [`toggle`], [`switch`], [`checkbox`], [`segmented`], [`segmented_with`], [`chip`], [`slider`] |
 //! | [`indicator`] | [`tag`], [`status_dot`], [`status_pill`], [`spinner`], [`skeleton`], [`monogram`], [`progress_row`], [`ProgressRow`], [`step_list`] |
 //! | [`layout`] | [`card`], [`section_label`], [`page_header`], [`key_value`], [`empty_state`], [`breadcrumb`], [`disclosure`], [`divider`] |
 //! | [`nav`] | [`nav_row`] |
 //! | [`live`] | [`agent_pill`], [`sparkline`], [`add_tile`] |
-//! | [`menu`] | [`more_menu`], [`context_menu`], [`confirm_popover`], [`confirm_popover_end`] |
+//! | [`menu`] | [`more_menu`], [`context_menu`], [`confirm_popover`], [`confirm_popover_end`], [`confirm_popover_keep`] |
 //! | [`option`] | [`option_row`], [`warned_option_row`] |
 //! | [`picture`] | [`picture_choice`] |
 //! | [`menu_bar`](mod@menu_bar) | [`menu_bar()`], [`menu_title`], [`menu_entry`], [`submenu`] |
@@ -53,7 +53,9 @@ use crate::theme::{colors, control, motion};
 pub use button::{
     Button, IconButton, Variant, icon_button, link, menu_item, menu_item_keys, text_link,
 };
-pub use choice::{checkbox, chip, segmented, slider, switch, toggle};
+pub use choice::{
+    Segment, SegmentNote, checkbox, chip, segmented, segmented_with, slider, switch, toggle,
+};
 pub use close::{CloseStyle, dialog_close};
 pub use code::{CodeEditor, CodeOutput};
 pub use field::{TextArea, TextAreaOutput, search_field, secret_field, text_area, text_field};
@@ -66,7 +68,9 @@ pub use layout::{
     section_label,
 };
 pub use live::{AgentPill, add_tile, agent_pill, sparkline};
-pub use menu::{Confirm, confirm_popover, confirm_popover_end, context_menu, more_menu};
+pub use menu::{
+    Confirm, confirm_popover, confirm_popover_end, confirm_popover_keep, context_menu, more_menu,
+};
 pub use menu_bar::{MenuEntry, menu_bar, menu_entry, menu_title, submenu};
 pub use nav::{NavItem, NavState, nav_row};
 pub use option::{option_row, warned_option_row};

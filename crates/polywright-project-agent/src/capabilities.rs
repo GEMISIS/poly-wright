@@ -44,6 +44,7 @@ use polywright_core::{CapabilityRequestId, ConversationId, Secret};
 use crate::conversation::Outstanding;
 use crate::service::Service;
 use crate::specialists::{as_definition, describe_needs, user_decision};
+use crate::task_tools::started;
 use crate::tasks::{After, Launch};
 use crate::turn::conversation;
 
@@ -387,9 +388,15 @@ impl Service {
                     specialist,
                 } = held;
                 let definition = as_definition(&specialist, Some(&route));
-                if let Err(problem) = service.begin_call(&id, &call, args, after, definition) {
-                    service.complete(&id, &call, problem, true);
-                }
+                let title = args.title.clone();
+                // Only the Project Agent's dispatches are held, and each runs
+                // on its own once it starts: its call hears that it started.
+                let (output, failed) = match service.begin_call(&id, &call, args, after, definition)
+                {
+                    Ok(task) => (started(&title, &task), false),
+                    Err(problem) => (problem, true),
+                };
+                service.complete(&id, &call, output, failed);
             }));
         }
     }
