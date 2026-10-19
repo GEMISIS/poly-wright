@@ -20,6 +20,7 @@ pub(crate) mod workspace;
 use polywright_audio::Cue;
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::{Command, Event, ProjectSummary, Subject};
+use polywright_webview::PanelReply;
 
 use crate::activity::Activities;
 use crate::pace::Pace;
@@ -80,6 +81,8 @@ pub(crate) struct Model {
     follow_ups: Vec<Command>,
     /// The cues events have queued since the shell last took them.
     cues: Vec<Cue>,
+    /// Replies to web views' requests, for the web host.
+    web_replies: Vec<PanelReply>,
 }
 
 /// What the shell says when the worker has gone away.
@@ -105,6 +108,7 @@ impl Default for Model {
             worker_stopped: false,
             follow_ups: Vec::new(),
             cues: Vec::new(),
+            web_replies: Vec::new(),
         }
     }
 }
@@ -234,7 +238,21 @@ impl Model {
             Event::BugReportDraft(draft) => self.bug_report.drafted(draft),
             Event::BugReportFiled { url } => self.bug_report.filed(url),
             Event::Integrations { github_mcp } => self.bug_report.github_mcp = github_mcp,
+            Event::WebPanelReply {
+                instance,
+                request,
+                result,
+            } => self.web_replies.push(PanelReply {
+                key: instance,
+                id: request,
+                result,
+            }),
         }
+    }
+
+    /// The replies to web views' requests that arrived since the last call.
+    pub(crate) fn take_web_replies(&mut self) -> Vec<PanelReply> {
+        std::mem::take(&mut self.web_replies)
     }
 
     /// A command was refused: clear exactly the pending state shown for
@@ -350,6 +368,7 @@ impl Model {
             | Command::ApproveScript { .. }
             | Command::DismissCapability(_) => {}
             Command::FileBugReport { .. } => self.bug_report.refusal = None,
+            Command::WebPanel { .. } => {}
         }
     }
 
@@ -428,6 +447,8 @@ impl Model {
                     .sent_actions
                     .insert(view.clone(), action.clone());
             }
+            // A web view's page waits on its own reply.
+            Command::WebPanel { .. } => {}
         }
     }
 

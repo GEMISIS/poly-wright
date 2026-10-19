@@ -26,6 +26,7 @@ mod settings;
 mod start;
 mod tasks;
 mod unattended;
+mod web;
 mod welcome;
 mod workspace;
 
@@ -132,6 +133,85 @@ impl NativeMenu for FakeMenu {
     }
 }
 
+/// What the fake web host was told, and what it says next.
+#[derive(Clone, Default)]
+pub(crate) struct WebLog {
+    /// Every frame it was sent, oldest first.
+    pub(crate) frames: Arc<Mutex<Vec<polywright_webview::WebFrame>>>,
+    /// The requests it hands the shell next.
+    pub(crate) requests: Arc<Mutex<Vec<polywright_webview::PanelRequest>>>,
+    /// Every reply the shell gave it, oldest first.
+    pub(crate) replies: Arc<Mutex<Vec<polywright_webview::PanelReply>>>,
+    /// The view it says has the keyboard.
+    pub(crate) focused: Arc<Mutex<Option<String>>>,
+    /// The views it says it could not make, at the next sync.
+    pub(crate) failures: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+impl WebLog {
+    /// The last frame it was sent.
+    pub(crate) fn last(&self) -> polywright_webview::WebFrame {
+        self.frames
+            .lock()
+            .expect("frames")
+            .last()
+            .cloned()
+            .expect("a frame")
+    }
+
+    /// Every reply since the last call.
+    pub(crate) fn take_replies(&self) -> Vec<polywright_webview::PanelReply> {
+        std::mem::take(&mut *self.replies.lock().expect("replies"))
+    }
+
+    /// Every frame it was sent, oldest first.
+    pub(crate) fn all_frames(&self) -> Vec<polywright_webview::WebFrame> {
+        self.frames.lock().expect("frames").clone()
+    }
+
+    /// Hand the shell `request` at the next frame.
+    pub(crate) fn push_request(&self, request: polywright_webview::PanelRequest) {
+        self.requests.lock().expect("requests").push(request);
+    }
+
+    /// Say the view `key` has the keyboard, or none does.
+    pub(crate) fn focus(&self, key: Option<&str>) {
+        *self.focused.lock().expect("focused") = key.map(str::to_owned);
+    }
+
+    /// Say the views `keys` could not be made, for `why`, at the next sync.
+    pub(crate) fn fail(&self, keys: &[&str], why: &str) {
+        let failures = keys.iter().map(|key| ((*key).to_owned(), why.to_owned()));
+        self.failures.lock().expect("failures").extend(failures);
+    }
+}
+
+/// A web host that records what the shell tells it.
+pub(crate) struct FakeWeb(pub(crate) WebLog);
+
+impl crate::web::WebPanels for FakeWeb {
+    fn sync(
+        &mut self,
+        _window: &eframe::Frame,
+        frame: &polywright_webview::WebFrame,
+    ) -> Vec<(String, String)> {
+        self.0.frames.lock().expect("frames").push(frame.clone());
+        std::mem::take(&mut *self.0.failures.lock().expect("failures"))
+    }
+
+    fn take_requests(&mut self) -> Vec<polywright_webview::PanelRequest> {
+        std::mem::take(&mut *self.0.requests.lock().expect("requests"))
+    }
+
+    fn respond(&mut self, reply: &polywright_webview::PanelReply) {
+        self.0.replies.lock().expect("replies").push(reply.clone());
+    }
+
+    fn focused(&self) -> Option<String> {
+        self.0.focused.lock().expect("focused").clone()
+    }
+}
+
 /// The shell under test, its fake project services, and what it played.
 pub(crate) struct Rig {
     pub(crate) harness: Harness<'static, PolyWrightApp>,
@@ -146,6 +226,8 @@ pub(crate) struct Rig {
     pub(crate) synced: Arc<Mutex<Vec<Vec<Menu>>>>,
     /// The fake launcher.
     pub(crate) launcher: LauncherEndpoint,
+    /// What the fake web host was told, when the setup gave it one.
+    pub(crate) web: WebLog,
 }
 
 pub(crate) struct Setup {
@@ -168,6 +250,8 @@ pub(crate) struct Setup {
     /// What the launcher says the user has set up before the first frame,
     /// or nothing, to script the welcome.
     pub(crate) user: Option<UserSetup>,
+    /// Whether the window has a (fake) web host.
+    pub(crate) web: bool,
 }
 
 impl Default for Setup {
@@ -184,6 +268,7 @@ impl Default for Setup {
             tofu: false,
             os: OperatingSystem::Nix,
             user: Some(ready_user()),
+            web: false,
         }
     }
 }
@@ -214,6 +299,10 @@ impl Setup {
                 synced: Arc::clone(&synced),
             }) as Box<dyn NativeMenu>
         });
+        let web = WebLog::default();
+        let web_panels = self
+            .web
+            .then(|| Box::new(FakeWeb(web.clone())) as Box<dyn crate::web::WebPanels>);
         let cues = Recorder::new();
         let sink_cues = cues.clone();
         let sink: CueSink = Box::new(move |cue, volume| sink_cues.push((cue, volume)));
@@ -236,6 +325,7 @@ impl Setup {
                     launcher: launcher_link,
                     open_project,
                     native_menu,
+                    web_panels,
                 };
                 PolyWrightApp::new(&cc.egui_ctx, storage, config, services, sink)
             });
@@ -247,6 +337,7 @@ impl Setup {
             menu,
             synced,
             launcher,
+            web,
         }
     }
 }

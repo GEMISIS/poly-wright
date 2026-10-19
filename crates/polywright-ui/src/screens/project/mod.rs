@@ -20,6 +20,7 @@ pub(crate) mod panel;
 pub(crate) mod permission;
 pub(crate) mod status_bar;
 pub(crate) mod toolbar;
+pub(crate) mod web;
 
 use std::time::SystemTime;
 
@@ -211,6 +212,7 @@ impl ProjectScreen {
 
     /// Draw the window.
     pub(crate) fn show(&mut self, ui: &mut Ui, shell: &mut ShellCtx<'_>) {
+        web::before(ui.ctx(), self, shell.prefs);
         let mut ctx = Ctx {
             project: &self.project,
             model: &mut self.model,
@@ -232,6 +234,7 @@ impl ProjectScreen {
         };
         // An agent's request for the user's OK, over whichever mode.
         permission::show(ui, &mut ctx);
+        web::after(ui.ctx(), &mut ctx);
         for url in ctx.model.agents.take_urls() {
             // A sign-in the worker started finishes in the browser.
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));

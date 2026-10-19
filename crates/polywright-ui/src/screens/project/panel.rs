@@ -18,13 +18,16 @@ use eframe::egui::{self, Align, Id, Layout, Margin, Stroke, Ui};
 use polywright_core::{Command, Project};
 
 use super::{Ctx, nav};
+use crate::icons::Icon;
 use crate::model::workspace::Workspace;
 use crate::theme::{Text, Tone, colors, radius, shell, space};
 use crate::views::{
     Out, Page, Unsent, agents, changes, decisions, generated, notices, project_start,
 };
 use crate::widgets::indicator::initials;
-use crate::widgets::{Button, Size, TextArea, menu_item, monogram, more_menu, page_header, tag};
+use crate::widgets::{
+    Button, IconButton, Size, TextArea, menu_item, monogram, more_menu, page_header, tag,
+};
 
 /// What a page's frame holds.
 #[derive(Debug, Clone, PartialEq)]
@@ -41,6 +44,9 @@ pub(crate) struct PageFrame {
     pub(crate) ask_about: Option<String>,
     /// How wide the body reads at most.
     pub(crate) max_width: f32,
+    /// Why the panel's web views are web views, for its "Web panel" tag:
+    /// empty when it has none.
+    pub(crate) web_notes: Vec<String>,
 }
 
 /// What Changes says about itself.
@@ -65,6 +71,7 @@ pub(crate) fn page_frame(page: &Page, project: &Project, workspace: &Workspace) 
         panel: None,
         ask_about: None,
         max_width,
+        web_notes: Vec::new(),
     };
     match page {
         Page::ProjectStart => PageFrame {
@@ -74,6 +81,7 @@ pub(crate) fn page_frame(page: &Page, project: &Project, workspace: &Workspace) 
             panel: None,
             ask_about: Some(project.name.clone()),
             max_width: shell::GRID_WIDTH,
+            web_notes: Vec::new(),
         },
         Page::Changes => built_in("Changes", CHANGES_ABOUT, f32::INFINITY),
         Page::Decisions => built_in("Decisions", decisions::INTRO, shell::READING_WIDTH),
@@ -86,6 +94,11 @@ pub(crate) fn page_frame(page: &Page, project: &Project, workspace: &Workspace) 
                 panel: Some(id.clone()),
                 ask_about: Some(view.spec.title.clone()),
                 max_width: shell::GRID_WIDTH,
+                web_notes: view
+                    .drawn
+                    .as_ref()
+                    .map(|drawn| generated::web::notes(&drawn.tree))
+                    .unwrap_or_default(),
             },
             None if workspace.loading => PageFrame {
                 title: None,
@@ -94,6 +107,7 @@ pub(crate) fn page_frame(page: &Page, project: &Project, workspace: &Workspace) 
                 panel: None,
                 ask_about: None,
                 max_width: shell::GRID_WIDTH,
+                web_notes: Vec::new(),
             },
             None => PageFrame {
                 title: Some("Panel".to_string()),
@@ -102,6 +116,7 @@ pub(crate) fn page_frame(page: &Page, project: &Project, workspace: &Workspace) 
                 panel: None,
                 ask_about: None,
                 max_width: shell::READING_WIDTH,
+                web_notes: Vec::new(),
             },
         },
     }
@@ -219,6 +234,9 @@ fn header(ui: &mut Ui, ctx: &mut Ctx<'_>, frame: &PageFrame) {
         if let Some((text, tone)) = frame.tag {
             tag(ui, text, tone);
         }
+        if !frame.web_notes.is_empty() {
+            web_tag(ui, &frame.web_notes);
+        }
         if let Some(panel) = &frame.panel {
             updated_tag(ui, panel, now);
         }
@@ -233,6 +251,30 @@ fn header(ui: &mut Ui, ctx: &mut Ctx<'_>, frame: &PageFrame) {
         },
     );
     ui.add_space(space::S20);
+}
+
+/// What the tag on a panel with web views says.
+pub(crate) const WEB_PANEL: &str = "Web panel";
+
+/// The quiet "Web panel" tag, and an info button whose popover says why
+/// each web view is one: the agent's note, which asks for a native
+/// component.
+fn web_tag(ui: &mut Ui, notes: &[String]) {
+    let info = IconButton::new(Icon::Info, "Why this is a web panel")
+        .size(Size::Small)
+        .show(ui);
+    egui::Popup::menu(&info).width(300.0).show(|ui| {
+        let p = colors(ui);
+        ui.label(Text::BodyStrong.color("Why this is a web panel", p.text));
+        ui.add_space(space::S4);
+        for note in notes {
+            ui.add(egui::Label::new(Text::Callout.color(note, p.text_secondary)).wrap());
+        }
+        ui.add_space(space::S4);
+        let later = "Until PolyWright draws this natively, it shows as a web page.";
+        ui.add(egui::Label::new(Text::Caption.color(later, p.text_tertiary)).wrap());
+    });
+    tag(ui, WEB_PANEL, Tone::Secondary);
 }
 
 /// The fading "Updated just now" tag, while the change is fresh.
