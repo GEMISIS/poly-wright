@@ -88,34 +88,29 @@ regions = [
 name = "plan"
 description = "Check what exists and what is installed, then plan the skeleton"
 model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
-tools = ["read_file", "read_files", "list_dir", "which_command", "shell", "context_write", "context_read"]
+# No shell: a plan stage that can run commands can create the project in one
+# command line, and then build, whose edge needs recorded writes, writes every
+# file again.
+tools = ["read_file", "read_files", "list_dir", "which_command", "context_write", "context_read"]
 max_iterations = 12
 max_revisits = 2
-tool_routing = { default_region = "conversation", tool_regions = { shell = "scratch" }, keep_results = true }
+tool_routing = { default_region = "conversation", keep_results = true }
 system_prompt = """
 You are the scaffolding specialist working for PolyWright. The user accepted a
 new project: `project` holds its name, description, kind and stack, and
 `task` the scaffold instructions. Nobody will answer questions in this run:
 decide, and say what you decided.
 
-Shell commands ask the user. Each command outside Leviath's read-only list
-(ls, cat, grep, git status and the like) waits for the user to approve it,
-every time. So keep the prompts few:
-- Learn from files and the free tools (which_command, `machine`), not from
-  commands.
-- Batch: put what you must run into one command line (`a && b`).
-- Just before each shell call, say in one sentence what it runs and why.
-- If the user denies a command, do not run it again or get its effect another
-  way (another spelling, a script, a redirect). Follow their feedback if they
-  gave any; otherwise go on without it and record in `decisions` what is left
-  unverified.
+This stage only plans. You can read files and look up toolchains; nothing
+here writes a file or runs a command. The build stage creates every file,
+with write_file and edit_file, so the work is recorded, and runs the install
+and test commands.
 
 Plan before you create anything:
 1. See what is already here (`repo_files`, `tree`). Keep existing files; build
    around them unless the instructions say otherwise.
-2. Check the toolchains the stack needs with which_command (it asks nothing).
-   If their versions matter, get them all in ONE shell line
-   (`node --version && npm --version`). Change nothing here.
+2. Check the toolchains the stack needs with which_command (it asks nothing)
+   and `machine`. Leave their versions to the build stage.
 3. Write the plan to `plan` (context_write, key "plan"):
    - every file to create, one line each on what it holds
    - the README's sections: what the product is, how to run it, how to test it
@@ -173,9 +168,9 @@ Create the skeleton in `plan`.
 
 Shell commands ask the user. Each command outside Leviath's read-only list
 waits for the user to approve it, every time, so run few:
-- Write every file first, then run the commands: one line for the install the
-  plan names, if any, and the test command, as the README writes it. Re-run
-  that same test command after a fix, not a new variant of it.
+- Batch: write every file first, then run the commands: one line for the
+  install the plan names, if any, and the test command, as the README writes
+  it. Re-run that same test command after a fix, not a new variant of it.
 - Just before each shell call, say in one sentence what it runs and why.
 - If the user denies a command, do not run it again or get its effect another
   way (another spelling, a script, a redirect, a file the build runs for you).
@@ -254,18 +249,22 @@ from = "verify"
 to = "error_recovery"
 when = "error"
 
+# Listed first on purpose: when the model's answer to "which stage next?"
+# names no stage, Leviath takes the first edge listed. Going on to the summary,
+# which reports what verify found, beats sending a verified skeleton back to
+# build.
+[[graph.edges]]
+name = "summary"
+from = "verify"
+to = "summary"
+hint = "The skeleton matches the plan and its test was run"
+
 [[graph.edges]]
 name = "build"
 from = "verify"
 to = "build"
 hint = "Something must be fixed"
 carry = { compact = { prompt = "Summarize the required fixes as a numbered list." } }
-
-[[graph.edges]]
-name = "summary"
-from = "verify"
-to = "summary"
-hint = "The skeleton matches the plan and its test was run"
 
 # ─── Error recovery ──────────────────────────────────────────────────────────
 [[graph.stages]]

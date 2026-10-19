@@ -351,6 +351,17 @@ from = "implement"
 to = "error_recovery"
 when = "error"
 
+# Listed first on purpose: when the model's answer to "which stage next?"
+# names no stage, Leviath takes the first edge listed, and going forward beats
+# looping back.
+[[graph.edges]]
+name = "review"
+from = "implement"
+to = "review"
+hint = "Implementation complete, ready for review"
+carry = { compact = {} }
+gate = { require_modifications = true, region = "implementation" }
+
 # Going back to planning with nothing written is sometimes right, so this
 # asks only once before letting a genuinely stuck agent through.
 [[graph.edges]]
@@ -375,14 +386,6 @@ carry = ["discovery", "workflow", "task", "constraints", "acceptance", "project"
 compact = ["conversation"]
 clear = ["scratch"]
 compact_prompt = "Summarize what was attempted in this stage: which files were edited and how often, which tests were run and their outcome, and the last point at which anything demonstrably worked."
-
-[[graph.edges]]
-name = "review"
-from = "implement"
-to = "review"
-hint = "Implementation complete, ready for review"
-carry = { compact = {} }
-gate = { require_modifications = true, region = "implementation" }
 
 [[graph.edges]]
 name = "summary"
@@ -438,6 +441,15 @@ from = "review"
 to = "error_recovery"
 when = "error"
 
+# Listed first on purpose: when the model's answer to "which stage next?"
+# names no stage, Leviath takes the first edge listed, and going forward beats
+# looping back.
+[[graph.edges]]
+name = "summary"
+from = "review"
+to = "summary"
+hint = "The change is done and reviewed"
+
 [[graph.edges]]
 name = "implement"
 from = "review"
@@ -449,12 +461,6 @@ carry = ["task", "constraints", "acceptance", "project", "request", "architectur
 compact = ["conversation"]
 clear = ["scratch", "test_results"]
 compact_prompt = "Summarize the review findings as a numbered list of required fixes."
-
-[[graph.edges]]
-name = "summary"
-from = "review"
-to = "summary"
-hint = "The change is done and reviewed"
 
 # ─── Stage 4b: Reassess ──────────────────────────────────────────────────────
 # Reached only through a `stuck` edge. No write tools on purpose.
