@@ -152,6 +152,7 @@ impl PolyWrightApp {
             measured_frame: None,
         };
         app.shell.launcher.extend(Welcome::FIRST_COMMANDS);
+        app.shell.launcher.extend(shell::FIRST_COMMANDS);
         if let Some(project) = config.project {
             app.open_project(project, config.creator);
         }
@@ -336,6 +337,24 @@ impl PolyWrightApp {
     }
 }
 
+/// Put the window in front of the user for a request that needs them, when
+/// it is in the background or minimized: un-minimize it, focus it, and ask
+/// for their attention (the Dock bounces, or the taskbar flashes). A window
+/// the user is looking at is left alone.
+pub(crate) fn bring_forward(ctx: &egui::Context) {
+    let (focused, minimized) = ctx.input(|input| {
+        let viewport = input.viewport();
+        (viewport.focused, viewport.minimized)
+    });
+    if focused == Some(false) || minimized == Some(true) {
+        ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(ViewportCommand::Focus);
+        ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
+            egui::UserAttentionType::Critical,
+        ));
+    }
+}
+
 impl eframe::App for PolyWrightApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -369,6 +388,9 @@ impl eframe::App for PolyWrightApp {
             Screen::Start(_) => {}
             Screen::Project(project) => {
                 project.update(now);
+                if project.wants_attention() {
+                    bring_forward(&ctx);
+                }
                 if !covered {
                     project.show(ui, &mut shell);
                 }

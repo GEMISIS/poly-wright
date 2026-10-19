@@ -19,6 +19,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::SystemTime;
 
 use crate::decision::AutonomyLevel;
+use crate::diagnostics::{BundleFile, BundleItem, BundleRequest, BundleResult, CrashReport};
 use crate::setup::{BackendStatus, CredentialStatus, ProviderPreference};
 use crate::{Project, Repaint, Secret};
 
@@ -76,6 +77,9 @@ pub enum LauncherCommand {
     /// Change the user's default autonomy level; answers with
     /// [`LauncherEvent::UserSetup`].
     SetAutonomy(AutonomyLevel),
+    /// Let specialists run commands without asking, or stop them; applies
+    /// to runs started afterwards. Answers with [`LauncherEvent::UserSetup`].
+    SetRunWithoutAsking(bool),
     /// Record that the user finished this version of first-run setup;
     /// answers with [`LauncherEvent::UserSetup`].
     SetOnboarding(u32),
@@ -85,6 +89,24 @@ pub enum LauncherCommand {
     /// and a refusal about [`LauncherSubject::MetaPreference`] when Leviath
     /// did not take it.
     LetSpecialistsUseMeta,
+    /// List what a bug report can hold, with sizes: the system info, the
+    /// logs, each crash report, the settings, and, for a project, its
+    /// configuration, its tasks' runs and its conversations. Answers with
+    /// [`LauncherEvent::BundleItems`].
+    ListBundleItems {
+        /// The project the report is about, if a project window asked.
+        project: Option<PathBuf>,
+    },
+    /// Build a bug report with what the user chose, redacted, as a zip in
+    /// their Downloads folder. Off the launcher's command loop, since it
+    /// runs the task runner. Answers with [`LauncherEvent::BundleBuilt`].
+    BuildBundle(BundleRequest),
+    /// Read the crash reports the user has not dismissed, newest first;
+    /// answers with [`LauncherEvent::Crashes`].
+    LoadCrashes,
+    /// Stop offering to report this crash, by its id. The report itself is
+    /// kept, so a later bug report can still include it. Answers nothing.
+    DismissCrash(String),
 }
 
 impl LauncherCommand {
@@ -93,13 +115,15 @@ impl LauncherCommand {
     ///
     /// The task runner's check runs programs, and so do storing a key
     /// shared with specialists and letting them use it, which both reach
-    /// Leviath.
+    /// Leviath, and building a bug report, which asks the task runner for
+    /// its diagnostics.
     pub fn is_slow(&self) -> bool {
         matches!(
             self,
             Self::CheckTaskRunner
                 | Self::StoreApiKey { share: true, .. }
                 | Self::LetSpecialistsUseMeta
+                | Self::BuildBundle(_)
         )
     }
 }
@@ -153,6 +177,22 @@ pub enum LauncherEvent {
     },
     /// What the user has set up, beyond any one project.
     UserSetup(UserSetup),
+    /// What a bug report can hold, in the order the list shows it.
+    BundleItems(Vec<BundleItem>),
+    /// A bug report was built, or why it could not be, in plain words.
+    BundleBuilt(Result<BundleResult, String>),
+    /// The text files of the report just built, read back from its zip
+    /// exactly as the bug filer reads them, so the Report dialog can show
+    /// the issue body that would be filed (`diagnostics::issue_body`).
+    /// Follows a successful [`LauncherEvent::BundleBuilt`].
+    BundleFiles {
+        /// The report's zip.
+        path: PathBuf,
+        /// Its UTF-8 text files, in the zip's order, redacted.
+        files: Vec<BundleFile>,
+    },
+    /// The crash reports the user has not dismissed, newest first.
+    Crashes(Vec<CrashReport>),
     /// The launcher could not do what was asked.
     Refused {
         /// What it was asked to do.
@@ -184,8 +224,8 @@ pub enum LauncherSubject {
     Settings,
     /// Storing the model's API key.
     ApiKey,
-    /// Saving what the user set up: their autonomy level, or that first-run
-    /// setup is done.
+    /// Saving what the user set up: their autonomy level, whether agents
+    /// run commands without asking, or that first-run setup is done.
     UserSetup,
     /// Letting specialists use the user's Meta key.
     MetaPreference,
@@ -202,6 +242,8 @@ pub struct UserSetup {
     pub task_runner: BackendStatus,
     /// The user's default autonomy level.
     pub autonomy: AutonomyLevel,
+    /// Whether specialists run commands without asking.
+    pub run_without_asking: bool,
     /// The version of first-run setup the user finished, if any.
     pub onboarding: Option<u32>,
     /// Where the user's Meta key stands in Leviath's provider preference,

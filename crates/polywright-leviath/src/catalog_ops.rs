@@ -82,6 +82,14 @@ fragment webTools on BlueprintOutput {
   scripts(filter: $own) { results { name content } }
 }";
 
+/// One page of the MCP servers in the config.
+pub const MCP_SERVERS: &str = "query PolywrightMcpServers($after: Cursor) {
+  mcpServers(first: 50, after: $after) {
+    cursor
+    results { name command args url configError }
+  }
+}";
+
 /// The script kind of a tool.
 pub const KIND_TOOL: &str = "TOOL";
 /// The script kind of a model provider.
@@ -119,6 +127,40 @@ pub struct ModelPage {
 pub struct ModelsData {
     /// The page.
     pub models: ModelPage,
+}
+
+/// One MCP server, as [`MCP_SERVERS`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpServerRow {
+    /// Its name.
+    pub name: String,
+    /// The program a stdio server runs.
+    pub command: Option<String>,
+    /// The program's arguments.
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Where an HTTP server is.
+    pub url: Option<String>,
+    /// Why its settings do not resolve, when they do not.
+    pub config_error: Option<String>,
+}
+
+/// One page of MCP servers.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct McpServerPage {
+    /// Where the next page starts; `None` on the last.
+    pub cursor: Option<String>,
+    /// The servers.
+    pub results: Vec<McpServerRow>,
+}
+
+/// `{ mcpServers }` from [`MCP_SERVERS`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpServersData {
+    /// The page.
+    pub mcp_servers: McpServerPage,
 }
 
 /// How a bare model name is routed.

@@ -11,6 +11,7 @@ use eframe::egui::{
     WidgetInfo, WidgetText, pos2, vec2,
 };
 
+use super::fit;
 use super::indicator::paint_spinning;
 use super::{blend, ease, focus_ring, hand};
 use crate::icons::{self, Icon};
@@ -81,7 +82,9 @@ fn state_tag(ui: &Ui, row: Rect, right: f32, text: &str, tone: Tone) -> f32 {
 }
 
 /// One row of the nav, 34 points tall. The selected row is raised and
-/// outlined; others take a faint fill under the pointer.
+/// outlined; others take a faint fill under the pointer. The label and the
+/// badge share one line: either is cut with "…" when they don't both fit,
+/// and the tooltip says what was cut.
 pub fn nav_row(ui: &mut Ui, item: NavItem<'_>) -> Response {
     let p = colors(ui);
     let width = ui.available_width();
@@ -155,10 +158,13 @@ pub fn nav_row(ui: &mut Ui, item: NavItem<'_>) -> Response {
             right -= 7.0 + 8.0;
         }
     }
+    let mut badge_cut = false;
     if let Some(badge) = item.badge {
-        let galley =
-            ui.painter()
-                .layout_no_wrap(badge.to_string(), Text::MonoSmall.font(), p.text_tertiary);
+        let lead = fit::natural(ui, item.label, font(14.0, weight));
+        let trail = fit::natural(ui, badge, Text::MonoSmall.font());
+        let (_, room) = fit::share(right - x, lead, trail, 8.0);
+        let (galley, cut) = fit::line(ui, badge, Text::MonoSmall.font(), room);
+        badge_cut = cut;
         let at = pos2(
             right - galley.size().x,
             rect.center().y - galley.size().y / 2.0,
@@ -181,9 +187,11 @@ pub fn nav_row(ui: &mut Ui, item: NavItem<'_>) -> Response {
         text_color,
     );
     let response = hand(ui, response);
-    if elided {
-        response.on_hover_text(item.label)
-    } else {
-        response
+    match (item.badge, elided || badge_cut) {
+        (Some(badge), true) if badge_cut => {
+            response.on_hover_text(format!("{} · {badge}", item.label))
+        }
+        (_, true) => response.on_hover_text(item.label),
+        (_, false) => response,
     }
 }

@@ -186,13 +186,39 @@ fn help_opens_the_bug_form_the_repository_and_the_release_notes() {
     let _trace = tracing_guard();
     let mut rig = native();
     rig.choose(MenuAction::ReportBug);
-    assert_eq!(rig.urls_opened(), [crate::menu::REPORT_BUG_URL]);
+    assert!(
+        rig.app().report_open(),
+        "Report a Bug… opens Report a problem"
+    );
+    rig.harness.key_press(egui::Key::Escape);
+    rig.harness.run();
+    assert!(!rig.app().report_open());
     rig.choose(MenuAction::OpenGitHub);
     assert_eq!(rig.urls_opened(), [crate::menu::REPOSITORY_URL]);
     rig.choose(MenuAction::ReleaseNotes);
     assert_eq!(rig.urls_opened(), [crate::menu::RELEASE_NOTES_URL]);
     rig.choose(MenuAction::About);
     assert!(rig.app().about_open());
+}
+
+#[test]
+fn reporting_a_bug_with_the_project_agent_starts_the_message() {
+    let _trace = tracing_guard();
+    let mut rig = native();
+    rig.click(crate::screens::project::drawer::CLOSE);
+    rig.harness.run();
+    rig.choose(MenuAction::ReportBugWithAgent);
+    let ui_state = &rig.project_screen().ui_state;
+    assert!(ui_state.drawer_open);
+    assert_eq!(ui_state.drawer_tab, crate::views::DrawerTab::Chat);
+    assert_eq!(
+        ui_state.composer,
+        crate::views::conversation::REPORT_BUG_PROMPT
+    );
+    // Nothing to start on the start page, and nothing breaks.
+    let mut rig = native_start();
+    rig.choose(MenuAction::ReportBugWithAgent);
+    assert!(rig.urls_opened().is_empty());
 }
 
 #[test]

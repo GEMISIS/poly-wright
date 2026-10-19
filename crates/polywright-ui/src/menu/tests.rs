@@ -96,9 +96,26 @@ fn macos_has_an_app_menu_and_a_window_menu() {
     assert_eq!(labels(&menus[3]), ["Minimize", "Zoom"]);
     assert_eq!(
         labels(&menus[4]),
-        ["Report a Bug…", "PolyWright on GitHub", "Release Notes"]
+        [
+            "Report a Bug…",
+            REPORT_WITH_AGENT,
+            "PolyWright on GitHub",
+            "Release Notes"
+        ]
     );
     assert!(!labels(&menus[1]).contains(&"Exit".to_string()));
+}
+
+#[test]
+fn reporting_with_the_project_agent_needs_a_project() {
+    let start = menu_model(&MenuState::default());
+    assert!(enabled(&start, "Report a Bug…"));
+    assert!(!enabled(&start, REPORT_WITH_AGENT), "no Project Agent here");
+    let in_project = menu_model(&MenuState {
+        project: Some(project()),
+        ..MenuState::default()
+    });
+    assert!(enabled(&in_project, REPORT_WITH_AGENT));
 }
 
 #[test]

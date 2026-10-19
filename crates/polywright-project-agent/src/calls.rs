@@ -12,7 +12,7 @@ use chrono::Utc;
 use polywright_backend::tools::{
     ASK_USER, AskUserArgs, CHECK_CAPABILITY, CREATE_SPECIALIST, DISPATCH_SPECIALIST, DispatchArgs,
     LIST_DIR, PROPOSE_PROJECT, PROPOSE_VIEW, ProposeViewArgs, READ_FILE, RECORD_ASSUMPTION,
-    RecordAssumptionArgs, SEARCH_FILES,
+    REPORT_BUG, RecordAssumptionArgs, SEARCH_FILES,
 };
 use polywright_backend::{AgentDefinition, TurnItem};
 use polywright_core::conversation::{
@@ -117,6 +117,9 @@ impl Service {
                 .map(Some),
             PROPOSE_PROJECT => tools::parse(name, args, schema)
                 .and_then(|args| self.propose_project(id, &call.id, args)),
+            REPORT_BUG => tools::parse(name, args, schema)
+                .and_then(|args| self.report_bug(args))
+                .map(Some),
             _ => Err(unknown_tool(name, agent)),
         }
     }

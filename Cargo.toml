@@ -128,6 +128,11 @@ keyring-core = "1"
 # Validates every GraphQL document PolyWright sends against Leviath's schema.
 apollo-compiler = "1"
 
+# Bug-report bundles: writing the report's zip, and reading the zips
+# `lev rage` makes so their files can be redacted into it. Deflate only,
+# through flate2's pure-Rust zlib-rs backend: no C, no other codecs.
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
 # `std::fs::canonicalize` returns `\\?\C:\...` paths on Windows; dunce returns
 # the ordinary form wherever that is lossless.
 dunce = "1"

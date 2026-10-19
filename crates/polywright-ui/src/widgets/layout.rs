@@ -21,6 +21,7 @@ use eframe::egui::{
 };
 
 use super::button::Button;
+use super::fit;
 use super::indicator::tag;
 use super::{blend, ease, focus_ring, hand};
 use crate::icons::{self, Icon};
@@ -179,33 +180,38 @@ pub fn page_header(ui: &mut Ui, header: Header<'_>) {
 }
 
 /// One row of keys and values: `key` on the left, `value` on the right in
-/// mono and in `tone`'s color.
+/// mono and in `tone`'s color. It stays on one line: when the two don't
+/// fit, they are cut with "…" and the tooltip says them in full.
 pub fn key_value(ui: &mut Ui, key: &str, value: &str, tone: Tone) -> Response {
     let p = colors(ui);
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
     let name = format!("{key}: {value}");
     response.widget_info(|| WidgetInfo::labeled(Role::Row, true, &name));
+    let lead = fit::natural(ui, key, Text::Callout.font());
+    let trail = fit::natural(ui, value, Text::Mono.font());
+    let (lead, trail) = fit::share(width, lead, trail, space::S16);
+    let (key_line, key_cut) = fit::line(ui, key, Text::Callout.font(), lead);
+    let (value_line, value_cut) = fit::line(ui, value, Text::Mono.font(), trail);
+    let middle = rect.center().y;
     let painter = ui.painter();
-    painter.text(
-        pos2(rect.left(), rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        key,
-        Text::Callout.font(),
-        p.text_secondary,
-    );
+    let at = pos2(rect.left(), middle - key_line.size().y / 2.0);
+    painter.galley(at, key_line, p.text_secondary);
     let color = match tone {
         Tone::Neutral => p.text,
         other => p.tone(other),
     };
-    painter.text(
-        pos2(rect.right(), rect.center().y),
-        egui::Align2::RIGHT_CENTER,
-        value,
-        Text::Mono.font(),
+    let size = value_line.size();
+    painter.galley(
+        pos2(rect.right() - size.x, middle - size.y / 2.0),
+        value_line,
         color,
     );
-    response
+    if key_cut || value_cut {
+        response.on_hover_text(name)
+    } else {
+        response
+    }
 }
 
 /// A hairline across the available width, with a little space around it.

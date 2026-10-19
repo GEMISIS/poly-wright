@@ -12,7 +12,7 @@ use polywright_core::settings::DEFAULT_MODEL;
 use polywright_core::setup::BackendStatus;
 use polywright_core::store::{StateStore, TranscriptRecord};
 use polywright_core::task::{TaskResult, TaskStatus};
-use polywright_core::{ActivityKind, ActivityOutcome, Command, Event, TaskId};
+use polywright_core::{ActivityKind, ActivityOutcome, Command, Event, TaskAnswer, TaskId};
 use polywright_testkit::wait_until;
 
 use super::support::*;
@@ -149,6 +149,10 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
     assert_eq!(request.acceptance, vec!["the tests pass".to_string()]);
     assert_eq!(request.workdir, h.rig.store.worktree_path(&task));
     assert!(request.unattended);
+    assert!(
+        !request.run_without_asking,
+        "off unless the user turns it on"
+    );
     assert_eq!(request.graph, serde_json::json!({"stages": ["coder"]}));
     assert_eq!(request.context[0].0, "project");
     assert!(
@@ -200,6 +204,7 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
                 prompt: "Run the tests?".to_string(),
                 options: Vec::new(),
                 tool: Some("shell: npm test".to_string()),
+                answer_options: scopes(),
             },
         },
     );
@@ -214,6 +219,7 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
             prompt: "Run the tests?\nshell: npm test\nApprove runs \"shell: npm test\" once"
                 .to_string(),
             door: Door::OneWay,
+            options: scopes(),
         }
     );
     h.next("the waiting status", &|e| {
@@ -222,14 +228,16 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
     h.send(Command::AnswerTask {
         task: task.clone(),
         interaction: "i1".to_string(),
-        approve: true,
-        note: None,
+        answer: TaskAnswer::Allow { note: None },
     });
     let backend = h.rig.backend.clone();
     let answered = FakeBackendCall::Answer {
         task: task.clone(),
         interaction: "i1".to_string(),
-        answer: InteractionAnswer::Approve,
+        answer: InteractionAnswer::Option {
+            id: "allow".to_string(),
+            feedback: None,
+        },
     };
     wait_until("the answer to reach the backend", &mut || {
         backend.calls().contains(&answered)
@@ -296,9 +304,11 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
          - modified index.html\n- added dark.css\nThe changes are on the task's branch; the user \
          reviews them in Changes."
     );
-    assert!(block(third, "tasks").contains(
-        "Make it blue (coder, succeeded; changes pending review): changed index.html, dark.css"
-    ));
+    assert!(block(third, "tasks").contains(&format!(
+        "Make it blue [{}] (coder, succeeded; changes pending review): changed index.html, \
+         dark.css",
+        task.0
+    )));
     assert_eq!(block(third, "decisions"), "- Which accent colour?: Blue");
     let branch = format!("polywright/{}", task.0);
     assert_eq!(

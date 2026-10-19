@@ -16,8 +16,8 @@ use std::sync::mpsc::Receiver;
 use chrono::Utc;
 use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs};
 use polywright_backend::{
-    BackendStatus, Interaction, InteractionAnswer, InteractionKind, SpecialistDefinition,
-    TaskEvent, TaskRequest, TaskSink,
+    BackendStatus, Interaction, InteractionKind, SpecialistDefinition, TaskEvent, TaskRequest,
+    TaskSink,
 };
 use polywright_core::capability::CapabilityStatus;
 use polywright_core::conversation::{MessageContent, Question, QuestionOption, Role};
@@ -70,6 +70,8 @@ pub(crate) struct LiveTask {
     pub(crate) caller: Option<Caller>,
     /// For the provider scout: the capability request it researches for.
     pub(crate) scout: Option<CapabilityRequestId>,
+    /// Whether it is the bug filer, whose answer is a filed issue.
+    pub(crate) filing: bool,
     /// What it asked the user, by the backend's id.
     pub(crate) interactions: BTreeMap<String, Interaction>,
 }
@@ -122,6 +124,10 @@ pub(crate) struct Launch {
     pub(crate) scout: Option<CapabilityRequestId>,
     /// The named context it is given, such as `("project", "...")`.
     pub(crate) context: Vec<(String, String)>,
+    /// The tools it may call without asking, which the user confirmed.
+    pub(crate) allow: Vec<String>,
+    /// Whether it is the bug filer.
+    pub(crate) filing: bool,
 }
 
 /// How a task's watcher begins.
@@ -275,6 +281,8 @@ impl Service {
                 ("project".to_string(), project),
                 ("request".to_string(), requests),
             ],
+            allow: Vec::new(),
+            filing: false,
         })
     }
 
@@ -305,6 +313,8 @@ impl Service {
             caller,
             scout,
             context,
+            allow,
+            filing,
         } = launch;
         let task = TaskId::generate();
         let workdir = self.store.worktree_path(&task);
@@ -328,6 +338,7 @@ impl Service {
             result: None,
             disposition: TaskDisposition::Pending,
             sub_agents: 0,
+            auto_approved: Vec::new(),
         };
         if let Err(error) = self.store.save_task(&record) {
             return Err(self.abandon(&branch.name, &workdir, &error));
@@ -367,6 +378,7 @@ impl Service {
                 activity,
                 caller,
                 scout,
+                filing,
                 interactions: BTreeMap::new(),
             },
         );
@@ -383,6 +395,8 @@ impl Service {
             context,
             metadata,
             unattended: !definition.read_only,
+            run_without_asking: self.user_settings().run_without_asking,
+            allow,
         };
         self.spawn_watcher(task, Begin::Start(Box::new(request)));
         Ok(())
@@ -534,28 +548,6 @@ impl Service {
         }
     }
 
-    /// The specialist needs the user: always a one-way door.
-    fn needs_input(&self, task: &TaskId, interaction: Interaction) {
-        let asked = match &interaction.tool {
-            Some(tool) => format!("{}\n{tool}", interaction.prompt),
-            None => interaction.prompt.clone(),
-        };
-        self.emit(Event::TaskNeedsInput {
-            task: task.clone(),
-            interaction: interaction.id.clone(),
-            prompt: format!("{asked}{}", answer_help(&interaction)),
-            door: policy::interaction_door(),
-        });
-        self.update_task(task, &mut |live| {
-            live.interactions
-                .insert(interaction.id.clone(), interaction.clone());
-            live.record.status = TaskStatus::NeedsAttention {
-                reason: asked.clone(),
-            };
-            Some(format!("Waiting for you: {asked}"))
-        });
-    }
-
     /// Stop following `task`, which is no longer live.
     fn take_live(&self, task: &TaskId) -> LiveTask {
         let mut state = self.state();
@@ -623,6 +615,9 @@ impl Service {
             });
             if let Some(request) = &live.scout {
                 self.scouted(request, &record, &result);
+            }
+            if live.filing {
+                self.filed(&record, &result);
             }
             return;
         };
@@ -702,43 +697,6 @@ impl Service {
         self.save_task(&record);
         self.emit(Event::TaskUpdated(Box::new(record.clone())));
         (record, result)
-    }
-
-    /// AnswerTask: pass the user's answer to the backend; the task is then
-    /// running again.
-    pub(crate) fn answer_task(
-        self: &Arc<Self>,
-        task: TaskId,
-        interaction: String,
-        approve: bool,
-        note: Option<String>,
-    ) {
-        let known = self
-            .state()
-            .tasks
-            .get(&task)
-            .map(|live| live.interactions.get(&interaction).cloned());
-        let Some(asked) = known else {
-            let subject = Subject::Task(task);
-            return self.refuse_with(NoticeLevel::Warning, subject, NOT_RUNNING.to_string());
-        };
-        let answer = interaction_answer(asked.as_ref(), approve, note);
-        self.spawn(Box::new(move |service| {
-            let answered =
-                service
-                    .runtime
-                    .block_on(service.backend.answer(task.clone(), interaction, answer));
-            match answered {
-                Ok(()) => service.update_task(&task, &mut |live| {
-                    live.record.status = TaskStatus::Running { stage: None };
-                    Some(context::status_label(&live.record.status))
-                }),
-                Err(error) => {
-                    let message = format!("Could not pass your answer to the task: {error}");
-                    service.refuse_with(NoticeLevel::Error, Subject::Task(task), message);
-                }
-            }
-        }));
     }
 
     /// CancelTask, or Cancel of a task's activity (`subject` says which): ask
@@ -923,26 +881,6 @@ pub(crate) fn answer_help(interaction: &Interaction) -> String {
         (InteractionKind::Confirm, _, _) => "\nApprove answers \"yes\"".to_string(),
         (InteractionKind::ToolApproval, _, Some(tool)) => format!("\nApprove runs \"{tool}\" once"),
         _ => String::new(),
-    }
-}
-
-/// The user's answer to a specialist's request. Approving picks the first
-/// option of a choice, and passes the note (or "Yes") for a free-text question.
-pub(crate) fn interaction_answer(
-    interaction: Option<&Interaction>,
-    approve: bool,
-    note: Option<String>,
-) -> InteractionAnswer {
-    if !approve {
-        return InteractionAnswer::Deny { feedback: note };
-    }
-    let kind = interaction.map(|asked| (asked.kind, asked.options.first().cloned()));
-    match kind {
-        Some((InteractionKind::Choice, Some(first))) => InteractionAnswer::Choice(first),
-        Some((InteractionKind::FreeText, _)) => {
-            InteractionAnswer::Text(note.unwrap_or_else(|| "Yes".to_string()))
-        }
-        _ => InteractionAnswer::Approve,
     }
 }
 

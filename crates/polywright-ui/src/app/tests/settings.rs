@@ -247,6 +247,7 @@ fn the_default_level_is_explained_sent_and_shown_saved_once_the_report_says_so()
 
     rig.emit(Event::Setup(SetupReport {
         autonomy: AutonomyLevel::GuideMe,
+        default_autonomy: AutonomyLevel::GuideMe,
         ..ready_report()
     }));
     rig.harness.run();
@@ -264,10 +265,9 @@ fn a_project_with_its_own_level_says_so_and_links_to_it() {
     );
     assert!(rig.has_label("In effect: Autonomous (set for this project)"));
     assert!(rig.has_label_containing("This project has its own level, Autonomous."));
-    assert!(
-        !chosen(&rig, "Your default: Balanced"),
-        "hidden by the project's"
-    );
+    // The user's default still shows chosen: it applies to other projects.
+    assert!(chosen(&rig, "Your default: Balanced"));
+    assert!(!chosen(&rig, "Your default: Autonomous"));
     rig.reveal_and_click(PROJECT_LINK);
     rig.harness.run();
     assert_eq!(rig.app().settings_section(), Some(SettingsSection::Project));

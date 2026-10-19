@@ -213,6 +213,7 @@ fn checking(
         meta_preference: Arc::new(move || reader.read()),
         prefer_meta: Arc::new(move || preferrer.prefer()),
         profile: polywright_core::profile::Profile::real(Default::default()),
+        report: crate::report::tests::idle(),
     })
 }
 
@@ -531,9 +532,16 @@ fn the_default_autonomy_and_onboarding_are_saved_and_reported() {
     assert_eq!(setup_of(&events).autonomy, AutonomyLevel::GuideMe);
     let events = launcher.handle(LauncherCommand::SetOnboarding(1));
     assert_eq!(setup_of(&events).onboarding, Some(1));
+    assert!(!setup_of(&events).run_without_asking);
+    let events = launcher.handle(LauncherCommand::SetRunWithoutAsking(true));
+    assert!(setup_of(&events).run_without_asking);
     let saved = settings.load().unwrap();
     assert_eq!(saved.autonomy, AutonomyLevel::GuideMe);
     assert_eq!(saved.onboarding, Some(1));
+    assert!(saved.run_without_asking);
+    let events = launcher.handle(LauncherCommand::SetRunWithoutAsking(false));
+    assert!(!setup_of(&events).run_without_asking);
+    assert!(!settings.load().unwrap().run_without_asking);
 }
 
 #[test]

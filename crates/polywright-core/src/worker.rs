@@ -14,12 +14,13 @@ use crate::activity::{ActivityIds, ActivityKind, ActivityOutcome};
 use crate::capability::{CapabilityStatus, ConnectHow, ContentNeed, ModelRoute, ScoutFinding};
 use crate::conversation::{Answer, ConversationKind, CreatorMode, Message};
 use crate::decision::{AutonomyLevel, DecisionRecord, Door};
+use crate::diagnostics::{BugDraft, BundleResult};
 use crate::manifest::ProjectManifest;
 use crate::secret::Secret;
 use crate::settings::CredentialSource;
 use crate::setup::SetupReport;
 use crate::specialist::{AgentSummary, ProjectSpecialist};
-use crate::task::TaskRecord;
+use crate::task::{AnswerChoice, TaskAnswer, TaskRecord};
 use crate::workspace::WorkspaceManifest;
 use crate::{
     ActivityId, CapabilityRequestId, ConversationId, DecisionId, Project, ProjectSummary,
@@ -61,6 +62,13 @@ pub enum Command {
     LetSpecialistsUseMeta,
     /// Change the default autonomy level.
     SetAutonomy(AutonomyLevel),
+    /// Let specialists run commands without asking, or stop them: a user
+    /// setting that applies to runs started afterwards. Turning it on also
+    /// allows, for the rest of their task, the tool approvals running tasks
+    /// are waiting on, and those they ask for later, without showing them;
+    /// questions and the Project Agent's own decisions still go to the
+    /// user. Answers with [`Event::Setup`].
+    SetRunWithoutAsking(bool),
     /// Change the Project Agent's model. A `-contributor` model lets Meta
     /// train on what is sent (a one-way door), so the service refuses one
     /// unless `allow_data_sharing` records the user's explicit consent.
@@ -114,10 +122,8 @@ pub enum Command {
         task: TaskId,
         /// The backend's id for the request.
         interaction: String,
-        /// Approve (or choose the first option) when `true`; deny when `false`.
-        approve: bool,
-        /// Optional words to pass along, such as why it was denied.
-        note: Option<String>,
+        /// The answer.
+        answer: TaskAnswer,
     },
     /// Cancel a specialist task.
     CancelTask(TaskId),
@@ -212,6 +218,15 @@ pub enum Command {
     },
     /// Stop pursuing a capability request.
     DismissCapability(CapabilityRequestId),
+    /// File the report the user confirmed, exactly as shown to them, on
+    /// GitHub through the task runner's GitHub tools. Answers with
+    /// [`Event::BugReportFiled`], or a refusal about [`Subject::BugReport`].
+    FileBugReport {
+        /// The report's title and description, as the user confirmed them.
+        draft: BugDraft,
+        /// The bundle built for it, whose summary is the issue's body.
+        bundle: BundleResult,
+    },
 }
 
 /// One step of setting a project up after the user accepts the Project
@@ -288,6 +303,8 @@ pub enum Subject {
     Capability(CapabilityRequestId),
     /// A proposed project specialist: accepting or declining it.
     Specialist(SpecialistProposalId),
+    /// Filing a bug report.
+    BugReport,
 }
 
 /// Something the worker reports back to the UI.
@@ -392,6 +409,10 @@ pub enum Event {
         prompt: String,
         /// The decision class behind it, from the decision policy.
         door: Door,
+        /// The answers it offers, in the backend's order; empty for a
+        /// request answered in words, or by a backend that does not list
+        /// them.
+        options: Vec<AnswerChoice>,
     },
     /// A task's changes as a unified diff, or why they could not be read.
     Diff {
@@ -484,6 +505,20 @@ pub enum Event {
         request: CapabilityRequestId,
         /// The model.
         route: ModelRoute,
+    },
+    /// The Project Agent drafted a bug report: open the Report dialog with
+    /// it, for the user to check before anything is filed.
+    BugReportDraft(BugDraft),
+    /// A bug report was filed.
+    BugReportFiled {
+        /// The issue's address.
+        url: String,
+    },
+    /// What the user's task runner can reach beyond running specialists.
+    Integrations {
+        /// Whether it has a GitHub MCP server configured, so the Project
+        /// Agent can file a bug report itself.
+        github_mcp: bool,
     },
 }
 

@@ -14,7 +14,7 @@ use polywright_backend::fake::{
 };
 use polywright_backend::{
     AgentCatalog, AgentDefinition, Backend, BackendError, BoxFuture, CredentialError,
-    CredentialProvider, InteractionAnswer, Providers, Reasoner, ReasonerError,
+    CredentialProvider, InteractionAnswer, McpServer, Providers, Reasoner, ReasonerError,
     SpecialistDefinition, StopReason, TaskRequest, TaskSink, ToolSpec, TurnEvent, TurnItem,
     TurnOutcome, TurnRequest, TurnSink, Usage,
 };
@@ -127,6 +127,9 @@ impl StateStore for TestStore {
     }
     fn latest_conversation(&self) -> Result<Option<ConversationId>, StoreError> {
         self.inner.latest_conversation()
+    }
+    fn list_conversations(&self) -> Result<Vec<ConversationId>, StoreError> {
+        self.inner.list_conversations()
     }
     fn save_task(&self, record: &TaskRecord) -> Result<(), StoreError> {
         self.check("save_task")?;
@@ -524,6 +527,9 @@ impl Backend for TestBackend {
     fn validate_graph(&self, graph: Value) -> BoxFuture<'_, Result<Vec<String>, BackendError>> {
         self.inner.validate_graph(graph)
     }
+    fn mcp_servers(&self) -> BoxFuture<'_, Result<Vec<McpServer>, BackendError>> {
+        self.inner.mcp_servers()
+    }
 }
 
 /// How a scripted turn waits before it answers.
@@ -648,6 +654,20 @@ pub(crate) fn reply(text: &str) -> Step {
     }
 }
 
+/// Every answer Leviath lists for a tool approval, in its order.
+pub(crate) fn scopes() -> Vec<polywright_core::AnswerChoice> {
+    [
+        ("allow", "Allow once"),
+        ("allow-stage", "Allow for the rest of this stage"),
+        ("allow-run", "Allow for the rest of the run"),
+        ("deny", "Deny"),
+        ("deny-feedback", "Deny, and say why"),
+    ]
+    .iter()
+    .map(|(id, label)| polywright_core::AnswerChoice::new(id, label))
+    .collect()
+}
+
 /// A tool call item.
 pub(crate) fn call(id: &str, name: &str, arguments: Value) -> TurnItem {
     TurnItem::ToolCall {
@@ -752,6 +772,7 @@ pub(crate) fn catalog() -> AgentCatalog {
                 CREATE_SPECIALIST,
                 CHECK_CAPABILITY,
                 PROPOSE_VIEW,
+                REPORT_BUG,
                 MYSTERY_TOOL,
             ]
             .into_iter()
@@ -783,6 +804,13 @@ pub(crate) fn catalog() -> AgentCatalog {
         ],
         agent_creator: specialist("agent-creator", true),
         provider_scout: specialist("provider-scout", true),
+        bug_filer: SpecialistDefinition {
+            graph: json!({"stages": [
+                {"name": BUG_FILER_STAGE, "tools": ["context_append"]},
+                {"name": "report", "tools": ["submit_output"]},
+            ]}),
+            ..specialist("bug-filer", true)
+        },
     }
 }
 

@@ -50,6 +50,10 @@ pub struct AgentCatalog {
     /// The provider scout: researches the web for a model that handles some
     /// content, once the user agrees. Not dispatchable itself.
     pub provider_scout: SpecialistDefinition,
+    /// The bug filer: files a bug report the user confirmed on PolyWright's
+    /// repository, through the task runner's GitHub tools. Not dispatchable
+    /// itself; `Command::FileBugReport` starts it.
+    pub bug_filer: SpecialistDefinition,
 }
 
 impl AgentCatalog {
@@ -90,6 +94,7 @@ mod tests {
             specialists: vec![specialist("coder", false), specialist("investigator", true)],
             agent_creator: specialist("agent-creator", true),
             provider_scout: specialist("provider-scout", true),
+            bug_filer: specialist("bug-filer", true),
         }
     }
 
@@ -118,5 +123,6 @@ mod tests {
         assert_eq!(catalog.agent_creator.id, "agent-creator");
         assert_eq!(catalog.specialist("agent-creator"), None);
         assert_eq!(catalog.specialist("provider-scout"), None);
+        assert_eq!(catalog.specialist("bug-filer"), None);
     }
 }

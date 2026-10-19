@@ -32,6 +32,7 @@ fn every_document_is_valid_against_leviath_s_schema() {
         ("sign in", catalog_ops::SIGN_IN),
         ("provider", catalog_ops::PROVIDER),
         ("web tools", catalog_ops::WEB_TOOLS),
+        ("mcp servers", catalog_ops::MCP_SERVERS),
     ] {
         if let Err(errors) = ExecutableDocument::parse_and_validate(&schema, document, name) {
             panic!("{name} does not match Leviath's schema:\n{errors}");

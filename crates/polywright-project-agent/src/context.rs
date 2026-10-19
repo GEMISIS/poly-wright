@@ -190,8 +190,9 @@ fn task_line(task: &TaskRecord) -> String {
         format!("changed {}", changed.join(", "))
     };
     format!(
-        "- {} ({}, {}; changes {}): {files}",
+        "- {} [{}] ({}, {}; changes {}): {files}",
         task.title,
+        task.id.0,
         task.specialist,
         status_label(&task.status),
         disposition_label(task.disposition)

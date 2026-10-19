@@ -9,19 +9,24 @@
 //! skeleton(ui, vec2(240.0, 14.0));
 //! monogram(ui, "NO", "Northstar", 28.0);
 //! progress_row(ui, "Scaffold the project", ProgressState::Running, Some("Installing packages"));
+//! let row = ProgressRow::new("Scaffold the project", ProgressState::Waiting)
+//!     .detail(Some("Waiting for your OK"))
+//!     .action("Review")
+//!     .show(ui);
 //! step_list(ui, &["Describe the product", "Shape the approach", "Generate workspace"], 1);
 //! ```
 
 use std::f32::consts::TAU;
 
 use eframe::egui::{
-    Align2, Color32, CornerRadius, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, Vec2,
-    WidgetInfo, WidgetText, pos2, vec2,
+    Align, Align2, Color32, CornerRadius, Layout, Rect, Response, Role, Sense, Stroke, StrokeKind,
+    Ui, UiBuilder, Vec2, WidgetInfo, WidgetText, pos2, vec2,
 };
 
+use super::fit;
 use crate::icons::{self, Icon};
 use crate::theme::palette::monogram_colors;
-use crate::theme::{Text, Tone, Weight, colors, font, motion, radius};
+use crate::theme::{Text, Tone, Weight, colors, font, motion, radius, space};
 
 /// How often an animation asks for its next frame, in seconds: about 60
 /// frames a second, and only while it is on screen.
@@ -35,16 +40,14 @@ fn next_frame(ui: &Ui) {
 
 /// A small tinted label in mono type, such as `web app` or `proposed`. A
 /// danger tag carries the x icon, since the danger red sits close to the
-/// accent and a failure is never told by color alone.
+/// accent and a failure is never told by color alone. It stays on one line
+/// and never grows wider than the space it is in: longer text is cut with
+/// "…" and said in full in its tooltip.
 pub fn tag(ui: &mut Ui, text: &str, tone: Tone) -> Response {
     let p = colors(ui);
-    let galley = WidgetText::from(Text::Mono.rich(text)).into_galley(
-        ui,
-        Some(eframe::egui::TextWrapMode::Extend),
-        f32::INFINITY,
-        Text::Mono.font(),
-    );
     let icon = if tone == Tone::Danger { 14.0 } else { 0.0 };
+    let room = ui.max_rect().width() - 16.0 - icon;
+    let (galley, cut) = fit::line(ui, text, Text::Mono.font(), room);
     let size = vec2(galley.size().x + 16.0 + icon, 20.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
@@ -65,7 +68,11 @@ pub fn tag(ui: &mut Ui, text: &str, tone: Tone) -> Response {
         galley,
         text_color,
     );
-    response
+    if cut {
+        response.on_hover_text(text)
+    } else {
+        response
+    }
 }
 
 /// The opacity of a pulsing dot at `time` seconds: from 0.45 to 1 and back
@@ -253,6 +260,9 @@ pub enum ProgressState {
     Pending,
     /// Under way.
     Running,
+    /// Paused until the user answers something, such as an agent asking
+    /// for their OK.
+    Waiting,
     /// Finished.
     Done,
     /// Failed.
@@ -261,33 +271,168 @@ pub enum ProgressState {
     Skipped,
 }
 
-/// One row of a progress checklist: an indicator, the step, and on the
-/// right `detail` (what it is doing, or why it failed) or "done".
-pub fn progress_row(
-    ui: &mut Ui,
-    label: &str,
+impl ProgressState {
+    /// The state in a word or two, as screen readers hear it.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Running => "running",
+            Self::Waiting => "waiting for you",
+            Self::Done => "done",
+            Self::Failed => "failed",
+            Self::Skipped => "skipped",
+        }
+    }
+}
+
+/// One row of a progress checklist, with an optional link at its end.
+///
+/// ```ignore
+/// let row = ProgressRow::new("Scaffold the project", ProgressState::Waiting)
+///     .detail(Some("Waiting for your OK"))
+///     .action("Review")
+///     .show(ui);
+/// if row.action.is_some_and(|link| link.clicked()) { .. }
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProgressRow<'a> {
+    label: &'a str,
     state: ProgressState,
-    detail: Option<&str>,
-) -> Response {
+    detail: Option<&'a str>,
+    action: Option<&'a str>,
+}
+
+/// What a [`ProgressRow`] answered.
+pub struct ProgressOutput {
+    /// The row.
+    pub row: Response,
+    /// Its link, when it has one.
+    pub action: Option<Response>,
+}
+
+/// The height of a progress row.
+pub const PROGRESS_ROW: f32 = 40.0;
+
+/// Where a progress row's text starts, past its mark.
+const PROGRESS_TEXT: f32 = 34.0;
+
+/// How wide a tooltip holding long text grows before it wraps.
+pub const TOOLTIP_WIDTH: f32 = 420.0;
+
+impl<'a> ProgressRow<'a> {
+    /// A row for the step `label`, in `state`.
+    pub fn new(label: &'a str, state: ProgressState) -> Self {
+        Self {
+            label,
+            state,
+            detail: None,
+            action: None,
+        }
+    }
+
+    /// What it is doing, why it failed, or what it waits for, on the right.
+    pub fn detail(mut self, detail: Option<&'a str>) -> Self {
+        self.detail = detail;
+        self
+    }
+
+    /// A link at the row's end, such as "Review".
+    pub fn action(mut self, text: &'a str) -> Self {
+        self.action = Some(text);
+        self
+    }
+
+    /// Draw it: an indicator, the step, and on the right the detail (or
+    /// "done" or "skipped") in mono, then the link. Everything stays on one
+    /// line, whatever the text: the step and the detail are cut with "…"
+    /// to the room there is, and the row's tooltip says them in full.
+    pub fn show(self, ui: &mut Ui) -> ProgressOutput {
+        let p = colors(ui);
+        let width = ui.available_width();
+        let (rect, response) = ui.allocate_exact_size(vec2(width, PROGRESS_ROW), Sense::hover());
+        let state = self.state;
+        let name = format!("{}: {}", self.label, state.words());
+        let (right_text, right_color) = match (state, self.detail) {
+            (ProgressState::Done, _) => (Some("done"), p.text_tertiary),
+            (ProgressState::Skipped, _) => (Some("skipped"), p.text_tertiary),
+            (ProgressState::Failed, detail) => (detail, p.danger),
+            (ProgressState::Waiting, detail) => (detail, p.tone(Tone::Warning)),
+            (_, detail) => (detail, p.text_tertiary),
+        };
+        let value = right_text.map(fit::one_line);
+        response.widget_info(|| WidgetInfo {
+            current_text_value: value.clone(),
+            ..WidgetInfo::labeled(Role::ListItem, true, &name)
+        });
+        paint_progress_mark(ui, rect, state);
+        let mut right = rect.right();
+        let action = self.action.map(|text| {
+            let size = vec2(fit::natural(ui, text, Text::Callout.font()), PROGRESS_ROW);
+            let at = Rect::from_min_size(pos2(right - size.x, rect.top()), size);
+            right = at.left() - space::S12;
+            let mut child = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(at)
+                    .layout(Layout::left_to_right(Align::Center)),
+            );
+            super::link(&mut child, text)
+        });
+        let text_left = rect.left() + PROGRESS_TEXT;
+        let label_font = Text::Body.font();
+        let lead = fit::natural(ui, self.label, label_font.clone());
+        let trail = right_text.map_or(0.0, |text| fit::natural(ui, text, Text::Mono.font()));
+        let (lead, trail) = fit::share(right - text_left, lead, trail, space::S16);
+        let label_color = match state {
+            ProgressState::Pending | ProgressState::Skipped => p.text_secondary,
+            _ => p.text,
+        };
+        let (label, mut cut) = fit::line(ui, self.label, label_font, lead);
+        let middle = rect.center().y;
+        ui.painter().galley(
+            pos2(text_left, middle - label.size().y / 2.0),
+            label,
+            label_color,
+        );
+        if let Some(text) = right_text {
+            let (detail, detail_cut) = fit::line(ui, text, Text::Mono.font(), trail);
+            cut |= detail_cut;
+            let at = pos2(right - detail.size().x, middle - detail.size().y / 2.0);
+            ui.painter().galley(at, detail, right_color);
+        }
+        let row = if cut {
+            let (label, detail) = (self.label, right_text);
+            response.on_hover_ui(|ui| progress_tooltip(ui, label, detail))
+        } else {
+            response
+        };
+        ProgressOutput { row, action }
+    }
+}
+
+/// A progress row's tooltip: the step, and the detail in full, wrapped.
+fn progress_tooltip(ui: &mut Ui, label: &str, detail: Option<&str>) {
     let p = colors(ui);
-    let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 40.0), Sense::hover());
-    let words = match state {
-        ProgressState::Pending => "pending",
-        ProgressState::Running => "running",
-        ProgressState::Done => "done",
-        ProgressState::Failed => "failed",
-        ProgressState::Skipped => "skipped",
-    };
-    let name = format!("{label}: {words}");
-    response.widget_info(|| WidgetInfo::labeled(Role::ListItem, true, &name));
-    let mark = Rect::from_center_size(pos2(rect.left() + 11.0, rect.center().y), Vec2::splat(20.0));
+    ui.set_max_width(TOOLTIP_WIDTH);
+    ui.label(Text::BodyStrong.color(label, p.text));
+    if let Some(detail) = detail {
+        ui.add(eframe::egui::Label::new(Text::Mono.color(detail, p.text_secondary)).wrap());
+    }
+}
+
+/// Paint a progress row's indicator for `state`, at the start of `row`.
+fn paint_progress_mark(ui: &Ui, row: Rect, state: ProgressState) {
+    let p = colors(ui);
+    let mark = Rect::from_center_size(pos2(row.left() + 11.0, row.center().y), Vec2::splat(20.0));
     let painter = ui.painter();
     match state {
         ProgressState::Pending => {
             painter.circle_stroke(mark.center(), 8.0, Stroke::new(1.5, p.border_strong));
         }
         ProgressState::Running => paint_spinning(ui, mark.shrink(2.0), p.accent),
+        ProgressState::Waiting => {
+            painter.circle_filled(mark.center(), 10.0, p.tone_subtle(Tone::Warning));
+            painter.circle_filled(mark.center(), 4.0, p.tone_dot(Tone::Warning));
+        }
         ProgressState::Done => {
             painter.circle_filled(mark.center(), 10.0, p.success_subtle);
             icons::paint(painter, mark.shrink(4.0), Icon::Check, p.success);
@@ -304,34 +449,18 @@ pub fn progress_row(
             );
         }
     }
-    let label_color = match state {
-        ProgressState::Pending | ProgressState::Skipped => p.text_secondary,
-        _ => p.text,
-    };
-    let text_left = rect.left() + 34.0;
-    ui.painter().text(
-        pos2(text_left, rect.center().y),
-        Align2::LEFT_CENTER,
-        label,
-        Text::Body.font(),
-        label_color,
-    );
-    let (right, right_color) = match (state, detail) {
-        (ProgressState::Done, _) => (Some("done"), p.text_tertiary),
-        (ProgressState::Skipped, _) => (Some("skipped"), p.text_tertiary),
-        (ProgressState::Failed, Some(detail)) => (Some(detail), p.danger),
-        (_, detail) => (detail, p.text_tertiary),
-    };
-    if let Some(right) = right {
-        ui.painter().text(
-            pos2(rect.right(), rect.center().y),
-            Align2::RIGHT_CENTER,
-            right,
-            Text::Mono.font(),
-            right_color,
-        );
-    }
-    response
+}
+
+/// One row of a progress checklist: an indicator, the step, and on the
+/// right `detail` (what it is doing, or why it failed) or "done". It stays
+/// on its line whatever the text; see [`ProgressRow::show`].
+pub fn progress_row(
+    ui: &mut Ui,
+    label: &str,
+    state: ProgressState,
+    detail: Option<&str>,
+) -> Response {
+    ProgressRow::new(label, state).detail(detail).show(ui).row
 }
 
 /// The creator's rail: numbered steps, the ones before `current` done

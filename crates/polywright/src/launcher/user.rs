@@ -1,6 +1,6 @@
 //! What the user sets up once, beyond any one project: the model's API
-//! key, the task runner, the default autonomy level and whether first-run
-//! setup is done.
+//! key, the task runner, the default autonomy level, whether agents run
+//! commands without asking, and whether first-run setup is done.
 //!
 //! These are the launcher's because they are needed before a project
 //! opens: first-run setup and the start-up check run on the start page.
@@ -106,6 +106,7 @@ impl Launcher {
             credentials: self.parts.credentials.status(settings.credentials),
             task_runner,
             autonomy: settings.autonomy,
+            run_without_asking: settings.run_without_asking,
             onboarding: settings.onboarding,
             meta_preference,
         }
@@ -202,6 +203,11 @@ impl Launcher {
     /// Change the user's default autonomy level.
     pub(super) fn set_autonomy(&self, level: AutonomyLevel) -> Vec<LauncherEvent> {
         self.change_settings(&mut |settings| settings.autonomy = level)
+    }
+
+    /// Let specialists run commands without asking, or stop them.
+    pub(super) fn set_run_without_asking(&self, on: bool) -> Vec<LauncherEvent> {
+        self.change_settings(&mut |settings| settings.run_without_asking = on)
     }
 
     /// Record that first-run setup `version` is done.

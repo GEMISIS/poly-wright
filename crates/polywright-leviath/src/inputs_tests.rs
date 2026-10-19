@@ -41,6 +41,8 @@ pub fn request(graph: Value) -> TaskRequest {
         ],
         metadata: BTreeMap::from([("polywright.project".to_string(), "todo".to_string())]),
         unattended: true,
+        run_without_asking: false,
+        allow: Vec::new(),
     }
 }
 
@@ -129,6 +131,42 @@ fn a_spawn_request_carries_graph_workdir_launch_and_metadata() {
 }
 
 #[test]
+fn the_tools_a_request_allows_go_ahead_and_nothing_else_does() {
+    let mut req = request(coder());
+    req.allow = vec!["github__create_issue".into(), "github__create_gist".into()];
+    let spawn = spawn_request(&req, "w1");
+    assert_eq!(
+        spawn["launch"],
+        json!({ "allow": ["write_file", "edit_file", "github__create_issue", "github__create_gist"] })
+    );
+    req.unattended = false;
+    let spawn = spawn_request(&req, "w1");
+    assert_eq!(
+        spawn["launch"],
+        json!({ "allow": ["github__create_issue", "github__create_gist"] })
+    );
+    let variables = json!({ "request": spawn });
+    assert_eq!(check_spawn_variables(&variables), Ok(()), "{variables}");
+    req.run_without_asking = true;
+    assert_eq!(
+        spawn_request(&req, "w1")["launch"],
+        json!({ "unattended": { "all": true } })
+    );
+}
+
+#[test]
+fn a_user_who_lets_agents_run_without_asking_waives_every_prompt() {
+    for unattended in [true, false] {
+        let mut req = request(coder());
+        req.unattended = unattended;
+        req.run_without_asking = true;
+        let spawn = spawn_request(&req, "w1");
+        assert_eq!(spawn["launch"], json!({ "unattended": { "all": true } }));
+        assert!(spawn["launch"].get("allow").is_none(), "{spawn}");
+    }
+}
+
+#[test]
 fn the_task_filter_names_the_task_and_widens_on_status() {
     let task = TaskId("task_9".into());
     let named = json!({
@@ -201,6 +239,71 @@ fn answers_are_one_of_member() {
         answer_write(&InteractionAnswer::Text("blue".into()), &[]),
         Ok(json!({ "text": "blue" }))
     );
+}
+
+/// An option answer, as Leviath takes it.
+fn option(id: &str, feedback: Option<&str>) -> InteractionAnswer {
+    InteractionAnswer::Option {
+        id: id.to_string(),
+        feedback: feedback.map(str::to_string),
+    }
+}
+
+#[test]
+fn options_go_by_their_word_with_feedback_only_on_a_refusal() {
+    for id in ["allow", "allow-stage", "allow-run", "deny"] {
+        assert_eq!(
+            answer_write(&option(id, None), &[]),
+            Ok(json!({ "option": { "id": id } }))
+        );
+    }
+    assert_eq!(
+        answer_write(
+            &option("deny-feedback", Some("run the unit tests only")),
+            &[]
+        ),
+        Ok(json!({ "option": { "id": "deny-feedback", "feedback": "run the unit tests only" } }))
+    );
+}
+
+#[test]
+fn every_answer_matches_leviath_s_schema() {
+    let answers = [
+        InteractionAnswer::Approve,
+        InteractionAnswer::Deny { feedback: None },
+        InteractionAnswer::Text("blue".into()),
+        option("allow", None),
+        option("allow-stage", None),
+        option("allow-run", None),
+        option("deny", None),
+        option("deny-feedback", Some("not the network")),
+    ];
+    for answer in answers {
+        let write = answer_write(&answer, &[]).unwrap();
+        let variables = json!({ "request": { "interactionId": "i1", "answer": write } });
+        assert_eq!(
+            check_variables(crate::ops::ANSWER, &variables),
+            Ok(()),
+            "{variables}"
+        );
+    }
+    // The schema names the option's word and its feedback as PolyWright
+    // writes them.
+    let schema = Schema::parse_and_validate(SDL, "leviath.graphql").expect("the SDL is valid");
+    let option = schema
+        .get_input_object("AnswerOptionWrite")
+        .expect("AnswerOptionWrite");
+    assert_eq!(option.fields["id"].ty.to_string(), "ID!");
+    assert_eq!(option.fields["feedback"].ty.to_string(), "String");
+    // The check bites: two answers at once are refused.
+    let both = json!({
+        "request": {
+            "interactionId": "i1",
+            "answer": { "option": { "id": "allow" }, "approve": {} },
+        },
+    });
+    let error = check_variables(crate::ops::ANSWER, &both).expect_err("refused");
+    assert!(error.contains("@oneOf InteractionAnswerWrite"), "{error}");
 }
 
 /// Every `@oneOf` input object in `value`, read as `ty`, sets exactly one
@@ -281,9 +384,22 @@ fn spawn_requests_match_leviath_s_schema() {
     // `LaunchWrite.allow` is a list of tool names.
     let launch = schema.get_input_object("LaunchWrite").expect("LaunchWrite");
     assert_eq!(launch.fields["allow"].ty.to_string(), "[String!]");
-    for unattended in [true, false] {
+    // `LaunchWrite.unattended` is the `@oneOf` `UnattendedWrite`, whose
+    // `all` waives every prompt.
+    assert_eq!(
+        launch.fields["unattended"].ty.to_string(),
+        "UnattendedWrite"
+    );
+    let unattended = schema
+        .get_input_object("UnattendedWrite")
+        .expect("UnattendedWrite");
+    assert_eq!(unattended.fields["all"].ty.to_string(), "Boolean");
+    for (unattended, run_without_asking) in
+        [(true, false), (false, false), (true, true), (false, true)]
+    {
         let mut req = request(coder());
         req.unattended = unattended;
+        req.run_without_asking = run_without_asking;
         let variables = json!({ "request": spawn_request(&req, "w1") });
         assert_eq!(check_spawn_variables(&variables), Ok(()), "{variables}");
     }

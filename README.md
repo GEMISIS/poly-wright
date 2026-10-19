@@ -25,6 +25,7 @@ An agentic environment that builds the workspace around your product.
   - There are three: `coder` (one bounded change, with tests), `investigator` (read-only questions about the code) and `scaffolder` (a new project's first structure).
   - They are sent to Leviath as inline graphs, so nothing is installed into your Leviath.
   - Each task works on its own git branch in its own worktree. It may edit files there without asking. **Every shell command it wants to run comes back to you** as an approval.
+  - **Run without asking** (off by default) lets specialists run commands and use tools without stopping for approval. It's fastest, but a mistaken command runs too. Answering "Just get it done" in first-run setup turns it on, and Settings > Decisions & autonomy has the switch, marked Risky, which asks you to confirm before turning it on. It applies to tasks started afterwards. One-way doors still come to you, and every task's changes still wait for you to apply them.
 - **Changes.**
   - Each finished task's diff is shown against the commit it started from.
   - **Apply** merges the branch into your current branch (`git merge --no-ff`; undo with `git revert -m 1 <merge>`). **Discard** throws the branch away.
@@ -109,7 +110,7 @@ One binary, `polywright`, is both the GUI and the CLI.
 | `polywright open [DIR]` | Open a project in a window (the current directory by default) |
 | `polywright new <DIR>` | Create `DIR` if needed and open the Project Creator's interview |
 | `polywright … --foreground` | Any of the three above, holding the terminal until the window closes (alias `--wait`) |
-| `polywright chat [DIR]` | Talk to the Project Agent in the terminal. Commands include `/answer N`, `/approve`, `/deny`, `/apply`, `/discard`, `/tasks`, `/stop`, `/keep` (consent to `.polywright/`) and `/quit`; `/help` lists them all. |
+| `polywright chat [DIR]` | Talk to the Project Agent in the terminal. Commands include `/answer N`, `/approve` (once, or `step`, `task` or `all`), `/deny`, `/apply`, `/discard`, `/tasks`, `/stop`, `/keep` (consent to `.polywright/`) and `/quit`; `/help` lists them all. |
 | `polywright setup [DIR] [--json]` | What is ready and what is missing: key, Leviath, git, project state, autonomy |
 | `polywright key [--share]` | Store a key read from stdin |
 | `polywright info [DIR] [--json]` | A project summary, with no window and no services |
@@ -142,7 +143,39 @@ PolyWright writes nothing to a project until you agree in the consent banner (or
 
 Tasks also create `polywright/<task>` branches. PolyWright's own commits on those branches skip your hooks and signing, so no prompt can stall a task. Apply's merge uses your normal git configuration.
 
-Per-user settings (autonomy default, credential source, model) live in your OS config directory, under `dev.polywright.app/settings.toml`.
+Per-user settings (autonomy default, run without asking, credential source, model) live in your OS config directory, under `dev.polywright.app/settings.toml`.
+
+Crash reports go in a `crashes/` folder beside the log file (`~/Library/Logs/PolyWright/crashes/` on macOS), and bug reports you create go to your Downloads folder. Nothing is ever uploaded for you.
+
+## Reporting a problem
+
+Choose **Help > Report a Bug…**, or **Report a Bug** in About. The **Report a problem** dialog asks what happened and lists exactly what can go in the report, with sizes:
+
+| Item | Starts | |
+|---|---|---|
+| System info: version, build, OS, architecture, display scale | on | |
+| PolyWright logs, the last 3 days | on | |
+| Crash reports | on | the newest few, when there are any |
+| PolyWright settings | on | keys are never stored there |
+| This project's configuration (`.polywright/project.toml`, `workspace.toml`) | off | |
+| Task runner diagnostics (`lev rage --about setup`) | off | |
+| Recent tasks' runs (`lev rage --run <id> --no-blobs`) | off | each holds the agent's work and messages |
+| Conversations with the Project Agent | **always off** | each needs a confirmation before it goes in |
+
+**Create report** saves `polywright-report-<time>.zip` to your Downloads folder (or PolyWright's data folder if there is none), with a `README.md` saying what is inside and what was left out. Then:
+- **Open GitHub issue** opens a prefilled issue in your browser and shows the zip, ready to drag in;
+- **Show in Finder** (Explorer, Files) shows the zip;
+- **Copy summary** copies the issue's text.
+
+The repository is private for now, so only collaborators can open its issues.
+
+**Filing from PolyWright.** When your task runner has a GitHub MCP server set up, a project window's dialog files the issue for you instead: **File on GitHub** makes the report, then shows the exact title and body that will be filed, and nothing is sent until you choose **File on GitHub** again. If PolyWright can't file it, the dialog says why and falls back to the browser. A report drafted by the Project Agent (Help > Report a Bug with the Project Agent…) opens in the same dialog; if it proposes your conversation, a warning says so, with a one-click **Exclude conversation**.
+
+Every text file in a report is redacted first: API keys and tokens (`sk-…`, `AKIA…`, `ghp_…`, `xoxb-…`, `AIza…`, `Bearer …`, JWTs, the sidecar's token), the value of any `*_KEY`, `*_TOKEN`, `*_SECRET` or password setting, and long random strings next to words like *key* or *token* become `[redacted]`. Your home folder is written as `~`, and other accounts' names in paths are removed too. Nothing is read from your system's password storage.
+
+**After a crash**, the next launch asks whether to report it: **Create crash report** opens the dialog with the crash chosen and conversations left out, **Not now** asks again next time, and **Don't ask for this crash** stops asking. A panic writes its report at once, with the message, the thread, a backtrace and the log's last 200 lines; a window that ends without a clean exit (killed, aborted) is noticed on the next launch and recorded as "PolyWright closed unexpectedly".
+
+To try crash capture in a development build: `POLYWRIGHT_TEST_CRASH=1 cargo run -p polywright -- --sandbox` panics as the window opens, and the next sandbox launch offers the report.
 
 ## Running from source
 

@@ -10,6 +10,10 @@ fn request() -> NeedsInput {
         interaction: "i1".to_string(),
         prompt: "Run it?".to_string(),
         door: Door::OneWay,
+        options: vec![polywright_core::AnswerChoice::new(
+            "allow-run",
+            "Allow for the run",
+        )],
     }
 }
 

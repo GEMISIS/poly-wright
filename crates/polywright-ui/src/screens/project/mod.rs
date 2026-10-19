@@ -17,6 +17,7 @@
 pub(crate) mod drawer;
 pub(crate) mod nav;
 pub(crate) mod panel;
+pub(crate) mod permission;
 pub(crate) mod status_bar;
 pub(crate) mod toolbar;
 
@@ -171,6 +172,20 @@ impl ProjectScreen {
         self.check_setup();
     }
 
+    /// Whether the window should come forward for a request that arrived
+    /// since the last call: once per new request, and never while the user
+    /// lets agents run commands without asking.
+    pub(crate) fn wants_attention(&mut self) -> bool {
+        let arrived = self.model.tasks.take_arrived();
+        let unattended = self
+            .model
+            .setup
+            .report
+            .as_ref()
+            .is_some_and(|report| report.run_without_asking);
+        arrived && !unattended
+    }
+
     /// Move between modes as setup reports come in: a folder without
     /// `.polywright/` is set up first, once, with the Project Creator
     /// reading the existing code; skipping the interview opens the workspace
@@ -215,6 +230,8 @@ impl ProjectScreen {
                 None
             }
         };
+        // An agent's request for the user's OK, over whichever mode.
+        permission::show(ui, &mut ctx);
         for url in ctx.model.agents.take_urls() {
             // A sign-in the worker started finishes in the browser.
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));

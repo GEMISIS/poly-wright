@@ -7,19 +7,23 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, OpenUrl, Ui, ViewportCommand};
 use polywright_audio::Cue;
+use polywright_core::diagnostics::CrashReport;
 use polywright_core::launcher::{
     LauncherCommand, LauncherEvent, LauncherSubject, PickPurpose, WindowRequest,
 };
 
 use super::PolyWrightApp;
 use crate::menu::{
-    self, MenuAction, MenuState, PanelItem, ProjectMenu, RELEASE_NOTES_URL, REPORT_BUG_URL,
-    REPOSITORY_URL, RecentItem, menu_model,
+    self, MenuAction, MenuState, PanelItem, ProjectMenu, RELEASE_NOTES_URL, REPOSITORY_URL,
+    RecentItem, menu_model,
 };
 use crate::screens::Screen;
 use crate::screens::about::{self, About};
 use crate::screens::project::ProjectMode;
+use crate::screens::report::crash::{self as crash_prompt, Choice};
+use crate::screens::report::{self, Report};
 use crate::screens::settings::{self, SettingsSection};
+use crate::views::conversation::REPORT_BUG_PROMPT;
 use crate::views::settings_view::{
     FolderState, Locations, ProjectCtx, UserCtx, project_section, user_section,
 };
@@ -44,7 +48,20 @@ pub(crate) struct Shell {
     pub(crate) menus: Vec<menu::Menu>,
     /// Commands for the launcher, sent after the frame.
     pub(crate) launcher: Vec<LauncherCommand>,
+    /// The Report a problem dialog, while it is open.
+    pub(crate) report: Option<Report>,
+    /// The crash reports the user has not dismissed, newest first.
+    pub(crate) crashes: Vec<CrashReport>,
+    /// Whether the crash prompt was answered in this window, so it does not
+    /// ask again until the next launch.
+    pub(crate) crash_answered: bool,
+    /// Whether the crash prompt has shown in this window.
+    pub(crate) crash_offered: bool,
 }
+
+/// What the shell asks the launcher as a window opens, beside the
+/// welcome's own first requests.
+pub(crate) const FIRST_COMMANDS: [LauncherCommand; 1] = [LauncherCommand::LoadCrashes];
 
 impl Shell {
     /// The shell of a new window, knowing where this system stores things.
@@ -56,6 +73,10 @@ impl Shell {
             recents: Vec::new(),
             menus: Vec::new(),
             launcher: Vec::new(),
+            report: None,
+            crashes: Vec::new(),
+            crash_answered: false,
+            crash_offered: false,
         }
     }
 }
@@ -69,6 +90,104 @@ impl PolyWrightApp {
     /// Whether the About dialog is open.
     pub fn about_open(&self) -> bool {
         self.shell.about.is_some()
+    }
+
+    /// Open the Report a problem dialog, about this window's project if it
+    /// shows one. Help > Report a Bug… and About call this.
+    pub fn open_report(&mut self) {
+        self.open_report_with(Vec::new());
+    }
+
+    /// Open the Report a problem dialog with the crash reports `crashes`
+    /// chosen.
+    fn open_report_with(&mut self, crashes: Vec<String>) {
+        let (report, list) = Report::new(self.project_root(), crashes);
+        self.shell.report = Some(report);
+        self.shell.launcher.push(list);
+    }
+
+    /// Whether the Report a problem dialog is open.
+    pub fn report_open(&self) -> bool {
+        self.shell.report.is_some()
+    }
+
+    /// Whether the crash prompt shows: there are crashes to report, the
+    /// user has not answered it, and nothing else is in front. It waits for
+    /// first-run setup, and shows over the setup sheet.
+    pub fn crash_prompt_open(&self) -> bool {
+        !self.shell.crashes.is_empty()
+            && !self.shell.crash_answered
+            && self.shell.report.is_none()
+            && self.shell.about.is_none()
+            && self.settings.is_none()
+            && !self.welcome.covers_screen()
+    }
+
+    /// The folder of the project this window shows, if any.
+    fn project_root(&self) -> Option<PathBuf> {
+        match &self.screen {
+            Screen::Start(_) => None,
+            Screen::Project(project) => Some(project.project.root.clone()),
+        }
+    }
+
+    /// Open the Report dialog with a draft the Project Agent sent, if one
+    /// is waiting and no report is open.
+    fn take_draft(&mut self) {
+        let root = self.project_root();
+        let Screen::Project(project) = &mut self.screen else {
+            return;
+        };
+        if self.shell.report.is_some() {
+            return;
+        }
+        if let Some(draft) = project.model.bug_report.draft.take() {
+            let conversation = project.model.conversation.id.clone();
+            let (report, list) = Report::drafted(root, draft, conversation);
+            self.shell.report = Some(report);
+            self.shell.launcher.push(list);
+        }
+    }
+
+    /// Keep the Report dialog in step with the project's service: whether
+    /// the task runner can reach GitHub, and how filing went.
+    fn sync_report(&mut self) {
+        let Some(report) = self.shell.report.as_mut() else {
+            return;
+        };
+        let news = match &self.screen {
+            Screen::Project(project) => Some(&project.model.bug_report),
+            Screen::Start(_) => None,
+        };
+        report.github = news.is_some_and(|news| news.github_mcp);
+        let refusal = news.and_then(|news| news.refusal.as_ref());
+        let filed = news.and_then(|news| news.filed.as_ref());
+        report.filing_news(refusal, filed);
+    }
+
+    /// The user answered the crash prompt.
+    fn crash_chosen(&mut self, choice: Choice) {
+        self.shell.crash_answered = true;
+        match choice {
+            Choice::Create => {
+                let ids = self
+                    .shell
+                    .crashes
+                    .iter()
+                    .map(|crash| crash.id.clone())
+                    .collect();
+                self.open_report_with(ids);
+            }
+            Choice::NotNow => {}
+            Choice::Dismiss => {
+                let dismissals = self
+                    .shell
+                    .crashes
+                    .iter()
+                    .map(|crash| LauncherCommand::DismissCrash(crash.id.clone()));
+                self.shell.launcher.extend(dismissals);
+            }
+        }
     }
 
     /// Everything the menus depend on now.
@@ -187,7 +306,10 @@ impl PolyWrightApp {
                 let zoomed = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
                 ctx.send_viewport_cmd(ViewportCommand::Maximized(!zoomed));
             }
-            MenuAction::ReportBug => ctx.open_url(OpenUrl::new_tab(REPORT_BUG_URL)),
+            MenuAction::ReportBug => self.open_report(),
+            MenuAction::ReportBugWithAgent => self.on_project(Box::new(|ui| {
+                ui.ask_agent(Some(REPORT_BUG_PROMPT));
+            })),
             MenuAction::OpenGitHub => ctx.open_url(OpenUrl::new_tab(REPOSITORY_URL)),
             MenuAction::ReleaseNotes => ctx.open_url(OpenUrl::new_tab(RELEASE_NOTES_URL)),
             MenuAction::ToggleDrawer => {
@@ -294,6 +416,32 @@ impl PolyWrightApp {
                 folder.refused(message.clone());
                 return None;
             }
+            LauncherEvent::BundleItems(items) => {
+                if let Some(report) = self.shell.report.as_mut() {
+                    report.listed(items.clone());
+                }
+                return None;
+            }
+            LauncherEvent::BundleBuilt(result) => {
+                if let Some(report) = self.shell.report.as_mut() {
+                    let follow = report.built(result.clone());
+                    self.shell.launcher.extend(follow);
+                }
+                return None;
+            }
+            LauncherEvent::BundleFiles { path, files } => {
+                if let Some(report) = self.shell.report.as_mut() {
+                    report.files_read(path, files.clone());
+                }
+                return None;
+            }
+            LauncherEvent::Crashes(crashes) => {
+                // Fields are plain identifiers: see `polywright_core::store`.
+                let count = crashes.len();
+                tracing::info!(count, "crash reports to offer");
+                self.shell.crashes = crashes.clone();
+                return None;
+            }
             LauncherEvent::Refused {
                 about: LauncherSubject::Picker,
                 message,
@@ -318,9 +466,36 @@ impl PolyWrightApp {
     /// Draw the About and Settings dialogs when they are open, returning the
     /// cues auditioned in Settings.
     pub(super) fn dialogs(&mut self, ui: &mut Ui, now: f64) -> Vec<Cue> {
-        about::show(ui, &mut self.shell.about);
+        if about::show(ui, &mut self.shell.about) {
+            self.open_report();
+        }
+        self.take_draft();
+        self.sync_report();
+        let mut commands = Vec::new();
+        let mut out = report::view::Outs {
+            launcher: &mut self.shell.launcher,
+            commands: &mut commands,
+        };
+        report::show(ui, &mut self.shell.report, &mut out);
+        if let Screen::Project(project) = &mut self.screen {
+            project.outbox.extend(commands);
+        }
+        let offering = self.crash_prompt_open();
+        if offering && !self.shell.crash_offered {
+            tracing::info!("offering to report a crash");
+        }
+        self.shell.crash_offered |= offering;
+        if offering
+            && let Some(choice) =
+                crash_prompt::show(ui, &self.shell.crashes, std::time::SystemTime::now())
+        {
+            self.crash_chosen(choice);
+        }
         let mut auditioned = Vec::new();
         let mut again = false;
+        // Over first-run setup, Settings shows the user's own sections, as
+        // the start page does, whichever screen is behind it.
+        let onboarding = self.welcome.covers_screen();
         let mut user = UserCtx {
             prefs: &mut self.prefs,
             folder: &mut self.shell.folder,
@@ -331,19 +506,11 @@ impl PolyWrightApp {
             locations: &self.shell.locations,
             now,
             setup_again: &mut again,
+            setup: self.welcome.setup.as_mut(),
+            onboarding,
         };
         match &mut self.screen {
-            Screen::Start(_) => {
-                settings::show(
-                    ui,
-                    &mut self.settings,
-                    &SettingsSection::USER,
-                    &mut |ui, section| {
-                        user_section(ui, section, &mut user);
-                    },
-                );
-            }
-            Screen::Project(project) => {
+            Screen::Project(project) if !onboarding => {
                 let screen = &mut **project;
                 let mut out = Out {
                     outbox: &mut screen.outbox,
@@ -360,6 +527,16 @@ impl PolyWrightApp {
                     &SettingsSection::ALL,
                     &mut |ui, section| {
                         project_section(ui, section, &mut user, &mut ctx);
+                    },
+                );
+            }
+            Screen::Start(_) | Screen::Project(_) => {
+                settings::show(
+                    ui,
+                    &mut self.settings,
+                    &SettingsSection::USER,
+                    &mut |ui, section| {
+                        user_section(ui, section, &mut user);
                     },
                 );
             }

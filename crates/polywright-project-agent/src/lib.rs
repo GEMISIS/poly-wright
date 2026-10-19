@@ -34,6 +34,8 @@ use polywright_core::{Command, Project, Repaint, WorkerEndpoint, WorkerLink};
 use crate::service::Service;
 
 mod actions;
+mod approvals;
+mod bugs;
 mod calls;
 mod capabilities;
 mod context;
@@ -49,6 +51,7 @@ mod tasks;
 mod tools;
 mod turn;
 
+pub use bugs::{MAX_ENTRY, read_bundle};
 pub use turn::MAX_TOOL_ROUNDS;
 
 /// Everything the service runs on.

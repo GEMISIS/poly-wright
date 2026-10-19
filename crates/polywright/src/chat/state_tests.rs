@@ -4,7 +4,7 @@ use polywright_core::setup::BackendStatus;
 use polywright_core::task::TaskResult;
 use polywright_core::{ActivityId, DecisionId, TurnId};
 
-use super::super::input::Input;
+use super::super::input::{Input, Scope};
 use super::*;
 use crate::fakes::{bare_report, message, question_with, ready_report, record, text};
 
@@ -82,6 +82,7 @@ fn needs_input(task: &str) -> Event {
         interaction: "int_1".to_string(),
         prompt: "run `npm install`?".to_string(),
         door: Door::OneWay,
+        options: Vec::new(),
     }
 }
 
@@ -536,8 +537,9 @@ fn a_task_asking_for_input_needs_the_user() {
             command: Command::AnswerTask {
                 task: TaskId("task_abc123".to_string()),
                 interaction: "int_1".to_string(),
-                approve: true,
-                note: Some("fine".to_string()),
+                answer: TaskAnswer::Allow {
+                    note: Some("fine".to_string())
+                },
             },
             wait: Wait::Task(TaskId("task_abc123".to_string())),
         }
@@ -552,6 +554,120 @@ fn a_task_asking_for_input_needs_the_user() {
     );
 }
 
+/// A tool approval from `task`, as `interaction`, offering `scopes` beside
+/// allow and deny.
+fn approval(task: &str, interaction: &str, scopes: &[&str]) -> Event {
+    let mut options = vec![polywright_core::AnswerChoice::new("allow", "Allow once")];
+    options.extend(
+        scopes
+            .iter()
+            .map(|id| polywright_core::AnswerChoice::new(id, id)),
+    );
+    options.push(polywright_core::AnswerChoice::new("deny", "Deny"));
+    Event::TaskNeedsInput {
+        task: TaskId(task.to_string()),
+        interaction: interaction.to_string(),
+        prompt: "shell: npm test".to_string(),
+        door: Door::OneWay,
+        options,
+    }
+}
+
+fn answered(task: &str, interaction: &str, answer: TaskAnswer) -> Request {
+    Request {
+        command: Command::AnswerTask {
+            task: TaskId(task.to_string()),
+            interaction: interaction.to_string(),
+            answer,
+        },
+        wait: Wait::Task(TaskId(task.to_string())),
+    }
+}
+
+#[test]
+fn a_tool_approval_can_be_allowed_for_the_step_or_the_task() {
+    let mut state = open();
+    let printed = state.apply(approval("task_abc123", "i1", &["allow-stage", "allow-run"]));
+    assert_eq!(
+        printed,
+        "task #abc123 needs your input (a one-way door: hard to undo): shell: npm test\n  \
+         /approve [NOTE] lets it go ahead once; /deny [NOTE] refuses.\n  \
+         For longer: /approve step, /approve task, /approve all.\n"
+    );
+    assert_eq!(
+        sent(state.plan(Input::ApproveFor(Scope::Step))),
+        answered("task_abc123", "i1", TaskAnswer::option("allow-stage"))
+    );
+    state.apply(approval("task_abc123", "i2", &["allow-stage", "allow-run"]));
+    assert_eq!(
+        sent(state.plan(Input::ApproveFor(Scope::Task))),
+        answered("task_abc123", "i2", TaskAnswer::option("allow-run"))
+    );
+    // A scope the request does not offer is not sent, and it still waits.
+    let printed = state.apply(approval("task_abc123", "i3", &[]));
+    assert!(printed.contains("For longer: /approve all."), "{printed}");
+    assert_eq!(
+        state.plan(Input::ApproveFor(Scope::Step)),
+        Plan::Say(
+            "This request can't be allowed for the rest of the step; /approve allows it once.\n"
+                .to_string()
+        )
+    );
+    assert_eq!(
+        sent(state.plan(Input::Approve(None))),
+        answered("task_abc123", "i3", TaskAnswer::Allow { note: None })
+    );
+    assert_eq!(
+        state.plan(Input::ApproveFor(Scope::Task)),
+        Plan::Say(NO_TASK_INPUT.to_string())
+    );
+}
+
+#[test]
+fn approve_all_asks_first_then_lets_agents_run_without_asking() {
+    let mut state = open();
+    state.apply(approval("task_abc123", "i1", &["allow-run"]));
+    state.apply(needs_input("task_other1"));
+    assert_eq!(
+        state.plan(Input::ApproveFor(Scope::All)),
+        Plan::Say(CONFIRM_ALL.to_string())
+    );
+    // Anything but yes leaves it off, and says so.
+    assert_eq!(
+        state.plan(Input::Message("hmm".to_string())),
+        Plan::Say(LEFT_OFF.to_string())
+    );
+    assert_eq!(
+        state.plan(Input::ApproveFor(Scope::All)),
+        Plan::Say(CONFIRM_ALL.to_string())
+    );
+    assert_eq!(state.plan(Input::Tasks), Plan::Say(LEFT_OFF.to_string()));
+    state.plan(Input::ApproveFor(Scope::All));
+    let request = sent(state.plan(Input::Message("Yes".to_string())));
+    assert_eq!(
+        request,
+        Request {
+            command: Command::SetRunWithoutAsking(true),
+            wait: Wait::Reply(Reply::Setup),
+        }
+    );
+    // The tool approval waiting is allowed by the service; the question is
+    // still the user's.
+    let left = sent(state.plan(Input::Deny(None)));
+    assert_eq!(
+        left.command,
+        Command::AnswerTask {
+            task: TaskId("task_other1".to_string()),
+            interaction: "int_1".to_string(),
+            answer: TaskAnswer::Deny { note: None },
+        }
+    );
+    assert_eq!(
+        state.plan(Input::Deny(None)),
+        Plan::Say(NO_TASK_INPUT.to_string())
+    );
+}
+
 #[test]
 fn a_two_way_request_says_no_door_and_a_finished_task_drops_its_requests() {
     let mut state = open();
@@ -560,6 +676,7 @@ fn a_two_way_request_says_no_door_and_a_finished_task_drops_its_requests() {
         interaction: "int_2".to_string(),
         prompt: "continue?".to_string(),
         door: Door::TwoWay,
+        options: Vec::new(),
     });
     assert!(
         text.starts_with("task #abc123 needs your input: continue?\n"),
@@ -578,8 +695,7 @@ fn a_two_way_request_says_no_door_and_a_finished_task_drops_its_requests() {
         Command::AnswerTask {
             task: TaskId("task_other1".to_string()),
             interaction: "int_1".to_string(),
-            approve: false,
-            note: None,
+            answer: TaskAnswer::Deny { note: None },
         }
     );
     assert_eq!(

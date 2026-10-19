@@ -6,6 +6,7 @@
 //! bar) are in [`crate::screens::project`]; these are their contents.
 
 pub(crate) mod agents;
+pub(crate) mod answers;
 pub(crate) mod banners;
 pub(crate) mod changes;
 pub(crate) mod common;
@@ -155,6 +156,9 @@ pub(crate) struct UiState {
     pub(crate) assumption_edit: Option<(DecisionId, String)>,
     /// Notes being written for a specialist's request, by task.
     pub(crate) task_notes: BTreeMap<TaskId, String>,
+    /// Which task cards have their note for Deny open, and which is
+    /// confirming "Allow everything from now on".
+    pub(crate) answers: answers::AnswersUi,
     /// The task the Changes page shows.
     pub(crate) selected_task: Option<TaskId>,
     /// The step waiting for its confirmation.
@@ -184,6 +188,9 @@ pub(crate) struct UiState {
     pub(crate) chat: conversation::ChatUi,
     /// What the agents' cards keep between frames: keys being entered.
     pub(crate) agents: agents::AgentsUi,
+    /// What the permission dialog keeps between frames: whether it is up,
+    /// the request shown, and the notes being written.
+    pub(crate) permission: crate::screens::project::permission::PermissionUi,
 }
 
 impl UiState {

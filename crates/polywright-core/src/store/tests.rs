@@ -91,6 +91,7 @@ fn task(id: &str, created: i64) -> TaskRecord {
         result: None,
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
+        auto_approved: Vec::new(),
     }
 }
 
@@ -559,6 +560,7 @@ fn an_unreadable_conversations_directory_is_an_io_error() {
     std::fs::remove_dir(&dir).unwrap();
     std::fs::write(&dir, "").unwrap();
     assert_eq!(variant(&store.latest_conversation().unwrap_err()), "Io");
+    assert_eq!(variant(&store.list_conversations().unwrap_err()), "Io");
 }
 
 #[test]
@@ -1012,4 +1014,34 @@ fn memory_specialists_are_listed_by_id_and_survive_a_poisoned_lock() {
     store.remove_specialist("a").unwrap();
     store.remove_specialist("missing").unwrap();
     assert_eq!(store.load_specialists().unwrap(), vec![specialist("b")]);
+}
+
+#[test]
+fn conversations_are_listed_oldest_first_on_disk_and_in_memory() {
+    let (_temp, store) = initialized();
+    assert_eq!(store.list_conversations().unwrap(), vec![]);
+    for id in ["conv_b", "conv_a"] {
+        store
+            .append_transcript(&ConversationId(id.to_string()), &message("hi"))
+            .unwrap();
+    }
+    std::fs::write(store.dir().join(CONVERSATIONS_DIR).join("notes.txt"), "").unwrap();
+    let ids = |list: Vec<ConversationId>| list.into_iter().map(|id| id.0).collect::<Vec<_>>();
+    assert_eq!(
+        ids(store.list_conversations().unwrap()),
+        ["conv_a", "conv_b"]
+    );
+
+    let temp = tempfile::tempdir().unwrap();
+    let memory = MemoryStateStore::new(temp.path());
+    memory.init(&manifest()).unwrap();
+    for id in ["conv_b", "conv_a"] {
+        memory
+            .append_transcript(&ConversationId(id.to_string()), &message("hi"))
+            .unwrap();
+    }
+    assert_eq!(
+        ids(memory.list_conversations().unwrap()),
+        ["conv_a", "conv_b"]
+    );
 }

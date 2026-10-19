@@ -92,6 +92,7 @@ fn catalog() -> AgentCatalog {
         specialists: Vec::new(),
         agent_creator: specialist("agent-creator"),
         provider_scout: specialist("provider-scout"),
+        bug_filer: specialist("bug-filer"),
     }
 }
 

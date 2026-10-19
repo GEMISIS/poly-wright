@@ -367,8 +367,11 @@ fn task_approval(stage: &mut Stage) {
         interaction: "i1".to_string(),
         prompt: "Add the `hotkeys-js` package so N focuses the quick-add bar?".to_string(),
         door: Door::OneWay,
+        options: Vec::new(),
     });
     stage.settle();
+    // The request opens the permission dialog; set aside, it waits here.
+    stage.click("Decide later");
 }
 
 fn task_done(stage: &mut Stage) {

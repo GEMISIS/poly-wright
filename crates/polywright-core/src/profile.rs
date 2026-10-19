@@ -56,6 +56,9 @@ pub const LEVIATH_DIR: &str = "leviath";
 pub const PROJECTS_DIR: &str = "Projects";
 /// A sandbox's record of the `lev serve` processes it started.
 pub const SIDECARS_DIR: &str = "sidecars";
+/// Where bug reports go, in PolyWright's data folder, when the system has
+/// no Downloads folder.
+pub const REPORTS_DIR: &str = "reports";
 
 /// eframe's storage file inside [`STORAGE_DIR`].
 pub const STORAGE_FILE_NAME: &str = "app.ron";
@@ -84,6 +87,9 @@ pub struct BaseDirs {
     pub data_local: Option<PathBuf>,
     /// Where per-user caches go (`dirs::cache_dir`).
     pub cache: Option<PathBuf>,
+    /// The user's Downloads folder (`dirs::download_dir`), where bug
+    /// reports are saved.
+    pub downloads: Option<PathBuf>,
 }
 
 impl BaseDirs {
@@ -95,6 +101,7 @@ impl BaseDirs {
             data: dirs::data_dir(),
             data_local: dirs::data_local_dir(),
             cache: dirs::cache_dir(),
+            downloads: dirs::download_dir(),
         }
     }
 }
@@ -189,6 +196,24 @@ impl Profile {
         self.sandbox
             .as_ref()
             .map(|sandbox| sandbox.root.join(LOGS_DIR))
+    }
+
+    /// Where bug reports are saved: the user's Downloads folder, else
+    /// `reports` in PolyWright's data folder (the sandbox's own, in the
+    /// sandbox); `None` when the system has neither.
+    pub fn reports_dir(&self) -> Option<PathBuf> {
+        let data = match &self.sandbox {
+            Some(sandbox) => Some(sandbox.root.clone()),
+            None => self
+                .dirs
+                .data
+                .as_ref()
+                .map(|data| data.join(CONFIG_DIR_NAME)),
+        };
+        self.dirs
+            .downloads
+            .clone()
+            .or_else(|| data.map(|data| data.join(REPORTS_DIR)))
     }
 
     /// Where new projects go until the user chooses another folder:

@@ -6,6 +6,7 @@
 
 mod about;
 mod agents;
+mod attention;
 mod banners;
 mod capability;
 mod changes;
@@ -13,14 +14,18 @@ mod checklist;
 mod conversation;
 mod decisions;
 mod drawer;
+mod filing;
 mod generated;
 mod menus;
+mod permissions;
 mod refusals;
 mod release;
+mod report;
 mod screens;
 mod settings;
 mod start;
 mod tasks;
+mod unattended;
 mod welcome;
 mod workspace;
 
@@ -264,7 +269,10 @@ impl Rig {
     /// welcome's first requests, which every window makes.
     pub(crate) fn launched_by_screen(&self) -> Vec<LauncherCommand> {
         let mut commands = self.launched_all();
-        commands.retain(|command| !Welcome::FIRST_COMMANDS.contains(command));
+        commands.retain(|command| {
+            !Welcome::FIRST_COMMANDS.contains(command)
+                && !super::shell::FIRST_COMMANDS.contains(command)
+        });
         commands
     }
 

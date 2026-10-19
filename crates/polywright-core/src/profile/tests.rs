@@ -10,6 +10,7 @@ fn dirs_in(base: &Path) -> BaseDirs {
         data: Some(base.join("data")),
         data_local: Some(base.join("local")),
         cache: Some(base.join("cache")),
+        downloads: None,
     }
 }
 
@@ -35,6 +36,7 @@ fn the_system_folders_are_the_ones_dirs_reports() {
             data: dirs::data_dir(),
             data_local: dirs::data_local_dir(),
             cache: dirs::cache_dir(),
+            downloads: dirs::download_dir(),
         }
     );
 }
@@ -287,4 +289,30 @@ fn a_root_that_cannot_be_removed_fails() {
     std::fs::create_dir_all(sandbox.root().parent().unwrap()).unwrap();
     std::fs::write(sandbox.root(), b"x").unwrap();
     assert!(sandbox.remove("windows").is_err());
+}
+
+#[test]
+fn reports_go_to_downloads_else_the_data_folder() {
+    let base = PathBuf::from("/base");
+    let with_downloads = BaseDirs {
+        downloads: Some(base.join("Downloads")),
+        ..dirs_in(&base)
+    };
+    assert_eq!(
+        Profile::real(with_downloads.clone()).reports_dir(),
+        Some(base.join("Downloads"))
+    );
+    assert_eq!(
+        Profile::sandbox(with_downloads).unwrap().reports_dir(),
+        Some(base.join("Downloads"))
+    );
+    assert_eq!(
+        Profile::real(dirs_in(&base)).reports_dir(),
+        Some(base.join("data/dev.polywright.app/reports"))
+    );
+    assert_eq!(
+        sandbox(&base).reports_dir(),
+        Some(base.join("data/dev.polywright.app/profiles/sandbox/reports"))
+    );
+    assert_eq!(Profile::real(BaseDirs::default()).reports_dir(), None);
 }

@@ -19,8 +19,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use polywright_backend::{
-    Backend, BackendError, BackendStatus, BoxFuture, InteractionAnswer, Providers, TaskEvent,
-    TaskRequest, TaskSink,
+    Backend, BackendError, BackendStatus, BoxFuture, InteractionAnswer, McpServer, Providers,
+    TaskEvent, TaskRequest, TaskSink,
 };
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
 use polywright_core::setup::ProviderPreference;
@@ -32,6 +32,7 @@ use tokio::task::JoinHandle;
 pub mod admin;
 pub mod host;
 pub mod isolate;
+pub mod rage;
 pub mod spawn;
 
 mod capability;
@@ -60,6 +61,7 @@ use crate::ws::Socket;
 
 pub use check::{check, check_now};
 pub use isolate::Isolation;
+pub use rage::{Rage, rage, rage_now};
 pub use user::{
     META_PROVIDER, meta_preference_now, prefer_meta_now, prefer_provider, read_preference,
     share_key, share_key_now, stop_daemon, stop_daemon_now,
@@ -684,6 +686,13 @@ impl Backend for LeviathBackend {
             let live = self.live().await?;
             let timeout = self.sidecar.timings().request;
             catalog::validate(&live.client, graph, &self.workdir, timeout).await
+        })
+    }
+
+    fn mcp_servers(&self) -> BoxFuture<'_, Result<Vec<McpServer>, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            catalog::mcp_servers(&live.client, self.sidecar.timings().request).await
         })
     }
 }

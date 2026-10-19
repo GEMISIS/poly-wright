@@ -54,7 +54,8 @@ pub(crate) const NO_PROJECT_STATE: &str = "This project's own autonomy level is 
 
 impl Service {
     /// LoadSetup: report at once with what is cheap to check, the backend as
-    /// not checked yet, then probe the backend and report again.
+    /// not checked yet, then probe the backend and report again, then say
+    /// whether it has a GitHub MCP server.
     pub(crate) fn load_setup(self: &Arc<Self>) {
         self.spawn(Box::new(|service| {
             let report = service.setup_report(BackendStatus::Unknown);
@@ -62,10 +63,11 @@ impl Service {
             let backend = service.probe_backend();
             let meta_preference = service.read_meta_preference(&backend);
             service.emit(Event::Setup(SetupReport {
-                backend,
+                backend: backend.clone(),
                 meta_preference,
                 ..report
             }));
+            service.report_integrations(&backend);
         }));
     }
 
@@ -170,6 +172,8 @@ impl Service {
             git_note,
             autonomy: project_level.unwrap_or(settings.autonomy),
             autonomy_from_project: project_level.is_some(),
+            default_autonomy: settings.autonomy,
+            run_without_asking: settings.run_without_asking,
             meta_preference: self.last_meta(),
         }
     }

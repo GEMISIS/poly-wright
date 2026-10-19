@@ -1,7 +1,7 @@
 //! The service's shared state and its command handlers, apart from setup and
 //! settings ([`crate::setup`]), the conversation loop ([`crate::turn`]),
-//! specialist tasks ([`crate::tasks`], [`crate::restart`]) and the Project
-//! Creator ([`crate::creator`]).
+//! specialist tasks ([`crate::tasks`], [`crate::restart`]), the Project
+//! Creator ([`crate::creator`]) and bug reports ([`crate::bugs`]).
 //!
 //! Everything here runs on tokio's blocking pool or on the thread that waits
 //! for the UI's commands: the command dispatcher is one long-lived blocking
@@ -254,6 +254,12 @@ impl Service {
             Command::SetAutonomy(level) => {
                 self.change_settings(&mut |settings| settings.autonomy = level);
             }
+            Command::SetRunWithoutAsking(on) => {
+                let saved = self.change_settings(&mut |settings| settings.run_without_asking = on);
+                if saved && on {
+                    self.allow_waiting();
+                }
+            }
             Command::SetProjectAutonomy(level) => self.set_project_autonomy(level),
             Command::SetModel {
                 model,
@@ -286,9 +292,8 @@ impl Service {
             Command::AnswerTask {
                 task,
                 interaction,
-                approve,
-                note,
-            } => self.answer_task(task, interaction, approve, note),
+                answer,
+            } => self.answer_task(task, interaction, answer),
             Command::CancelTask(task) => self.cancel_task(&task, Subject::Task(task.clone())),
             Command::LoadTasks => self.load_tasks(),
             Command::LoadDiff(task) => self.load_diff(task),
@@ -329,6 +334,7 @@ impl Service {
             } => self.allow_web_research(request, allow, brave_key),
             Command::ApproveScript { request, approve } => self.approve_script(request, approve),
             Command::DismissCapability(request) => self.dismiss_capability(&request),
+            Command::FileBugReport { draft, bundle } => self.file_bug_report(draft, bundle),
         }
     }
 

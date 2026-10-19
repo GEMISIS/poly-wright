@@ -12,7 +12,9 @@ use polywright_core::conversation::{ConversationKind, MessageContent, Role};
 use polywright_core::store::{StateStore, TranscriptRecord};
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult, TaskStatus};
 use polywright_core::worker::NoticeLevel;
-use polywright_core::{ActivityId, ActivityOutcome, Command, ConversationId, Event, TaskId};
+use polywright_core::{
+    ActivityId, ActivityOutcome, Command, ConversationId, Event, TaskAnswer, TaskId,
+};
 use polywright_testkit::wait_until;
 
 use super::support::*;
@@ -41,6 +43,7 @@ fn record(
         result: None,
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
+        auto_approved: Vec::new(),
     }
 }
 
@@ -161,6 +164,7 @@ fn tasks_left_running_are_followed_again_when_the_project_opens() {
                 prompt: "Keep going?".to_string(),
                 options: Vec::new(),
                 tool: None,
+                answer_options: Vec::new(),
             },
         },
     );
@@ -171,8 +175,7 @@ fn tasks_left_running_are_followed_again_when_the_project_opens() {
     h.send(Command::AnswerTask {
         task: id("a"),
         interaction: "i1".to_string(),
-        approve: true,
-        note: None,
+        answer: TaskAnswer::Allow { note: None },
     });
     updated(&mut h, "the task running again", &|r| {
         r.id == id("a") && r.status == running()
@@ -325,6 +328,7 @@ fn a_task_already_followed_is_not_picked_up_again() {
             activity: ActivityId(7),
             caller: None,
             scout: None,
+            filing: false,
             interactions: BTreeMap::new(),
         },
     );
@@ -346,6 +350,7 @@ fn closing_leaves_a_task_whose_backend_lets_go_as_it_is() {
             activity: ActivityId(7),
             caller: None,
             scout: None,
+            filing: false,
             interactions: BTreeMap::new(),
         },
     );

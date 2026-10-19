@@ -84,6 +84,7 @@ pub fn interaction(ask: &Ask) -> Interaction {
         prompt: ask.prompt.clone(),
         options: ask.options.clone(),
         tool,
+        answer_options: ask.answer_options.clone(),
     }
 }
 

@@ -80,6 +80,12 @@ async fn reads_go_to_the_window_s_own_sidecar() {
             data(json!({ "validateSpawn": { "__typename": "SpawnRejectedOutput", "issues": [
                 { "path": "graph", "code": "INVALID", "message": "no stages", "hint": null },
             ] } })),
+        )
+        .on(
+            "PolywrightMcpServers",
+            data(json!({ "mcpServers": { "cursor": null, "results": [
+                { "name": "github", "command": "docker", "args": ["run", "ghcr.io/github/github-mcp-server"], "url": null, "configError": null },
+            ] } })),
         );
     let backend = backend(&rig, fast());
     let models = backend.models().await.expect("models");
@@ -94,6 +100,9 @@ async fn reads_go_to_the_window_s_own_sidecar() {
         rig.mock.requests("PolywrightValidateSpawn")[0].variables["request"]["workdir"],
         "/p"
     );
+    let servers = backend.mcp_servers().await.expect("servers");
+    assert_eq!(servers.len(), 1);
+    assert!(servers[0].is_github());
     assert_eq!(serve_args(&rig).len(), 1, "no settings server for reads");
     backend.shutdown().await;
 }
@@ -117,6 +126,7 @@ async fn nothing_is_asked_of_a_leviath_that_is_not_ready() {
     unavailable(backend.models().await.map(drop));
     unavailable(backend.providers().await.map(drop));
     unavailable(backend.validate_graph(json!({})).await.map(drop));
+    unavailable(backend.mcp_servers().await.map(drop));
     unavailable(backend.connect(api_key(), Some(key())).await.map(drop));
     unavailable(backend.install_web_tools(None).await);
     unavailable(backend.share_key("meta".into(), key()).await.map(drop));

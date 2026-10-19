@@ -1,5 +1,6 @@
 //! Tests for mapping Leviath's frames and records to task events.
 
+use polywright_core::AnswerChoice;
 use serde_json::json;
 
 use super::*;
@@ -23,6 +24,11 @@ fn ask(kind: AskKind) -> Ask {
         kind,
         prompt: "May I?".into(),
         options: vec!["Yes".into(), "No".into()],
+        answer_options: vec![
+            AnswerChoice::new("allow", "Allow once"),
+            AnswerChoice::new("allow-run", "Allow for the rest of the run"),
+            AnswerChoice::new("deny", "Deny"),
+        ],
         tool_name: Some("shell".into()),
         tool_call: Some(ToolCallData {
             tool_name: "shell".into(),
@@ -127,6 +133,11 @@ fn questions_become_interactions() {
             prompt: "May I?".into(),
             options: vec!["Yes".into(), "No".into()],
             tool: Some("shell: npm install left-pad".into()),
+            answer_options: vec![
+                AnswerChoice::new("allow", "Allow once"),
+                AnswerChoice::new("allow-run", "Allow for the rest of the run"),
+                AnswerChoice::new("deny", "Deny"),
+            ],
         }
     );
     for (kind, expected) in [

@@ -56,6 +56,13 @@ pub struct UserSettings {
     /// they have (see [`ONBOARDING_VERSION`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub onboarding: Option<u32>,
+    /// Whether specialists run commands, and use every other tool, without
+    /// asking first: fastest, but a mistaken command runs too. Off by
+    /// default. It applies to runs started after it changes; the Project
+    /// Agent's one-way doors still ask, and every task's changes still wait
+    /// for the user to apply them.
+    #[serde(default)]
+    pub run_without_asking: bool,
 }
 
 fn default_model() -> String {
@@ -75,6 +82,7 @@ impl Default for UserSettings {
             effort: default_effort(),
             projects_folder: None,
             onboarding: None,
+            run_without_asking: false,
         }
     }
 }

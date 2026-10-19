@@ -11,7 +11,7 @@ use polywright_core::setup::BackendStatus;
 use polywright_core::store::StateStore;
 use polywright_core::task::{TaskResult, TaskStatus};
 use polywright_core::worker::NoticeLevel;
-use polywright_core::{ActivityOutcome, Command, Event, Subject, TaskId};
+use polywright_core::{ActivityOutcome, Command, Event, Subject, TaskAnswer, TaskId};
 use polywright_testkit::wait_until;
 
 use super::support::*;
@@ -181,6 +181,7 @@ fn progress_requests_and_answers_are_shown_and_passed_on() {
         prompt: "Which file?".to_string(),
         options: vec!["a.js".to_string(), "b.js".to_string()],
         tool: None,
+        answer_options: Vec::new(),
     };
     h.rig.backend.emit(
         &task,
@@ -200,8 +201,7 @@ fn progress_requests_and_answers_are_shown_and_passed_on() {
     h.send(Command::AnswerTask {
         task: task.clone(),
         interaction: "pick".to_string(),
-        approve: true,
-        note: None,
+        answer: TaskAnswer::Allow { note: None },
     });
     // Answered: the task is running again.
     h.next(
@@ -211,8 +211,9 @@ fn progress_requests_and_answers_are_shown_and_passed_on() {
     h.send(Command::AnswerTask {
         task: task.clone(),
         interaction: "other".to_string(),
-        approve: false,
-        note: Some("no".to_string()),
+        answer: TaskAnswer::Deny {
+            note: Some("no".to_string()),
+        },
     });
     let backend = h.rig.backend.clone();
     let (picked, denied) = (
@@ -237,8 +238,7 @@ fn progress_requests_and_answers_are_shown_and_passed_on() {
     h.send(Command::AnswerTask {
         task: task.clone(),
         interaction: "pick".to_string(),
-        approve: true,
-        note: None,
+        answer: TaskAnswer::Allow { note: None },
     });
     assert_eq!(
         h.notice(),

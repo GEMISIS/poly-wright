@@ -102,6 +102,7 @@ pub fn task(
         result: None,
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
+        auto_approved: Vec::new(),
     }
 }
 
@@ -247,6 +248,8 @@ pub fn ready_report() -> SetupReport {
         git_note: None,
         autonomy: AutonomyLevel::Balanced,
         autonomy_from_project: false,
+        default_autonomy: AutonomyLevel::Balanced,
+        run_without_asking: false,
         meta_preference: ProviderPreference::Preferred {
             made_default: false,
         },
@@ -368,6 +371,7 @@ pub fn ready_user() -> polywright_core::launcher::UserSetup {
         credentials: report.credentials,
         task_runner: report.backend,
         autonomy: AutonomyLevel::Balanced,
+        run_without_asking: false,
         onboarding: Some(polywright_core::settings::ONBOARDING_VERSION),
         meta_preference: report.meta_preference,
     }
@@ -396,4 +400,39 @@ pub fn runner_missing() -> BackendStatus {
                check again."
             .to_string(),
     }
+}
+
+/// The command the scaffolder asked to run when the permission bug was
+/// found: long enough to overflow any single line.
+pub const SCAFFOLD_COMMAND: &str = "npm pkg set devDependencies.vite=^5.4.10 \
+    devDependencies.@vitejs/plugin-react=^4.3.3 devDependencies.vitest=^2.1.4 && npm install \
+    --no-audit --no-fund && npm test -- --run && npm run build && npx playwright install \
+    --with-deps chromium";
+
+/// What the project service sends for the task runner's request to use
+/// `tool` with `arguments`: the runner's own question (its copy cut
+/// short), the tool line, and what Allow does.
+pub fn tool_prompt(tool: &str, arguments: &str) -> String {
+    let short: String = arguments.chars().take(72).collect();
+    let line = format!("{tool}: {arguments}");
+    format!("Allow tool call: `{tool}` - `{short}…`?\n{line}\nApprove runs \"{line}\" once")
+}
+
+/// Every answer Leviath lists for a tool approval, in its order.
+pub fn approval_options() -> Vec<polywright_core::AnswerChoice> {
+    [
+        ("allow", "Allow once"),
+        ("allow-stage", "Allow for the rest of this stage"),
+        ("allow-run", "Allow for the rest of the run"),
+        ("deny", "Deny"),
+        ("deny-feedback", "Deny, and say why"),
+    ]
+    .iter()
+    .map(|(id, label)| polywright_core::AnswerChoice::new(id, label))
+    .collect()
+}
+
+/// [`tool_prompt`] for the shell.
+pub fn shell_prompt(command: &str) -> String {
+    tool_prompt("shell", command)
 }

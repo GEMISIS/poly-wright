@@ -116,8 +116,11 @@ fn a_refused_answer_to_a_specialist_opens_the_request_again() {
         interaction: "i1".to_string(),
         prompt: "Run npm test?".to_string(),
         door: Door::OneWay,
+        options: Vec::new(),
     });
     rig.harness.run();
+    // Answered in the drawer, not the permission dialog it opened.
+    rig.click(crate::screens::project::permission::CLOSE);
     rig.click("Allow");
     rig.commands();
     assert!(rig.has_label("Answer sent. Waiting for the specialist…"));

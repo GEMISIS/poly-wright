@@ -22,10 +22,11 @@ use crate::welcome::connect::{
     install_command,
 };
 use crate::welcome::onboarding::Step;
+use crate::welcome::steps::{RISKY_LINE, RISKY_MEANING};
 use crate::welcome::{Needs, Stage};
 
 /// A window on the start page, after the launcher said `user`.
-fn window(user: Option<UserSetup>) -> Rig {
+pub(super) fn window(user: Option<UserSetup>) -> Rig {
     let mut rig = Setup {
         config: LaunchConfig {
             project: None,
@@ -42,12 +43,12 @@ fn window(user: Option<UserSetup>) -> Rig {
 
 impl Rig {
     /// Where the welcome stands.
-    fn stage(&self) -> &Stage {
+    pub(super) fn stage(&self) -> &Stage {
         &self.app().welcome.stage
     }
 
     /// The step first-run setup shows.
-    fn step(&self) -> Step {
+    pub(super) fn step(&self) -> Step {
         match self.stage() {
             Stage::Onboarding(flow) => flow.step,
             other => panic!("not in first-run setup: {other:?}"),
@@ -55,14 +56,14 @@ impl Rig {
     }
 
     /// Say `event` as the launcher, and draw it.
-    fn launcher_says(&mut self, event: LauncherEvent) {
+    pub(super) fn launcher_says(&mut self, event: LauncherEvent) {
         assert!(self.launcher.emit(event));
         self.harness.step();
         self.harness.step();
     }
 
     /// Press `key` with nothing focused.
-    fn key(&mut self, key: Key) {
+    pub(super) fn key(&mut self, key: Key) {
         self.harness.key_press(key);
         self.harness.step();
     }
@@ -120,7 +121,7 @@ fn missing() -> BackendStatus {
 }
 
 /// Answer every question with a click and Continue, to the summary.
-fn to_summary(rig: &mut Rig) {
+pub(super) fn to_summary(rig: &mut Rig) {
     rig.click("Get started");
     for answer in [
         "Clean and simple",
@@ -144,6 +145,7 @@ fn the_window_asks_the_launcher_first_and_waits_for_its_answer() {
         [
             LauncherCommand::LoadUserSetup,
             LauncherCommand::CheckTaskRunner,
+            LauncherCommand::LoadCrashes,
             LauncherCommand::LoadRecents
         ]
     );
@@ -167,6 +169,9 @@ fn first_run_setup_asks_each_question_and_keeps_the_answers() {
     to_summary(&mut rig);
     assert!(rig.has_label("Here’s your PolyWright"));
     assert!(rig.has_label("Command center") || rig.has_label("Clean and simple"));
+    // Autonomous lets agents run commands without asking, flagged.
+    assert!(rig.has_label(RISKY_LINE));
+    assert!(rig.has_label(RISKY_MEANING));
     assert_eq!(
         rig.app().prefs.appearance,
         Appearance::Dark,
@@ -179,6 +184,7 @@ fn first_run_setup_asks_each_question_and_keeps_the_answers() {
         rig.launched_all(),
         [
             LauncherCommand::SetAutonomy(AutonomyLevel::Autonomous),
+            LauncherCommand::SetRunWithoutAsking(true),
             LauncherCommand::SetOnboarding(ONBOARDING_VERSION),
         ]
     );
@@ -272,8 +278,8 @@ fn change_goes_back_to_one_question_and_returns_to_the_summary() {
     let change = rig
         .harness
         .query_all_by_label("Change")
-        .nth(3)
-        .expect("the look's Change");
+        .nth(4)
+        .expect("the look's Change, after the risky line's");
     change.click();
     rig.harness.step();
     rig.harness.step();

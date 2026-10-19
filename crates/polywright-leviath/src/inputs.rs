@@ -104,12 +104,31 @@ pub fn spawn_request(request: &TaskRequest, window: &str) -> Value {
         "workdir".into(),
         Value::String(request.workdir.to_string_lossy().into_owned()),
     );
-    // Never `launch.unattended`: that waives every prompt, shell included.
-    if request.unattended {
-        spawn.insert("launch".into(), json!({ "allow": UNATTENDED_TOOLS }));
+    if let Some(launch) = launch(request) {
+        spawn.insert("launch".into(), launch);
     }
     spawn.insert("delivery".into(), json!({ "metadata": metadata }));
     Value::Object(spawn)
+}
+
+/// The `launch` of a spawn: how much of the run goes ahead without the
+/// user, or `None` (left out, never null) when they answer everything.
+///
+/// Only a user who chose to let agents run commands without asking gets
+/// `unattended: { all: true }`, which waives every prompt, the shell's
+/// included. Otherwise an unattended task allows just the file writers
+/// ([`UNATTENDED_TOOLS`]), and any task the tools its request names in
+/// `allow`, which the user already confirmed.
+pub fn launch(request: &TaskRequest) -> Option<Value> {
+    if request.run_without_asking {
+        return Some(json!({ "unattended": { "all": true } }));
+    }
+    let mut allow: Vec<&str> = Vec::new();
+    if request.unattended {
+        allow.extend(UNATTENDED_TOOLS);
+    }
+    allow.extend(request.allow.iter().map(String::as_str));
+    (!allow.is_empty()).then(|| json!({ "allow": allow }))
 }
 
 /// The run filter that names `task`'s runs.
@@ -157,9 +176,16 @@ pub fn events_variables(task: &TaskId, run: Option<&str>) -> Value {
 
 /// The `answer` of `answerInteraction`. A choice is sent as its zero-based
 /// place in `options`, the question's own list; one that is not in it is
-/// refused here.
+/// refused here. An option goes by its word (`allow`, `allow-stage`,
+/// `allow-run`, `deny`, `deny-feedback`), with its feedback only when it
+/// has some: Leviath takes feedback beside a refusal alone.
 pub fn answer_write(answer: &InteractionAnswer, options: &[String]) -> Result<Value, String> {
     match answer {
+        InteractionAnswer::Option { id, feedback: None } => Ok(json!({ "option": { "id": id } })),
+        InteractionAnswer::Option {
+            id,
+            feedback: Some(feedback),
+        } => Ok(json!({ "option": { "id": id, "feedback": feedback } })),
         InteractionAnswer::Approve => Ok(json!({ "approve": { "scope": "ONCE" } })),
         InteractionAnswer::Deny { feedback: None } => Ok(json!({ "deny": {} })),
         InteractionAnswer::Deny {
