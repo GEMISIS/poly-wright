@@ -186,7 +186,13 @@ fn help_opens_the_bug_form_the_repository_and_the_release_notes() {
     let _trace = tracing_guard();
     let mut rig = native();
     rig.choose(MenuAction::ReportBug);
-    assert_eq!(rig.urls_opened(), [crate::menu::REPORT_BUG_URL]);
+    assert!(
+        rig.app().report_open(),
+        "Report a Bug… opens Report a problem"
+    );
+    rig.harness.key_press(egui::Key::Escape);
+    rig.harness.run();
+    assert!(!rig.app().report_open());
     rig.choose(MenuAction::OpenGitHub);
     assert_eq!(rig.urls_opened(), [crate::menu::REPOSITORY_URL]);
     rig.choose(MenuAction::ReleaseNotes);

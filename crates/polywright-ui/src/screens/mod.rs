@@ -13,6 +13,7 @@
 pub(crate) mod about;
 pub(crate) mod creator;
 pub(crate) mod project;
+pub(crate) mod report;
 pub(crate) mod settings;
 pub(crate) mod start;
 

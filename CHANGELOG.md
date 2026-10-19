@@ -8,6 +8,11 @@ Release binaries ship through the alpha, beta and stable channels described in [
 
 ### Added
 
+- **Bug reports and crash reports.**
+  - **Report a problem** (Help > Report a Bug…, or About > Report a Bug) lists exactly what can go in a report, with sizes: system info, the last 3 days of logs, crash reports and settings start chosen; the project's configuration, the task runner's diagnostics and recent tasks' runs are there to add. Conversations are never chosen for you: each is marked, and needs a confirmation before it goes in.
+  - **Create report** saves a zip to your Downloads folder with an index of what's inside and what was left out, then offers a prefilled GitHub issue (with the zip shown, ready to drag in), Show in Finder, and Copy summary.
+  - **Redaction is always on.** API keys and tokens, `*_KEY`/`*_TOKEN`/`*_SECRET`/password values and long random strings beside key words become `[redacted]`, your home folder becomes `~`, and keychain items are never read.
+  - **Crash capture.** A panic writes a crash report (message, thread, backtrace, the log's last 200 lines, redacted) beside the log; a window that didn't exit cleanly is noticed on the next launch. That launch asks to report it: Create crash report, Not now, or Don't ask for this crash. Nothing is uploaded for you.
 - **Installers.** Each release now carries an installer for every platform beside the bare binaries. The installers are unsigned for now; README's Install section has the first-launch steps.
   - **macOS:** a `.dmg` per architecture, holding `PolyWright.app` and an Applications link.
   - **Windows:** a per-user `.msi`. It installs to `%LOCALAPPDATA%\Programs\PolyWright`, adds a Start Menu shortcut and the user PATH entry, and uninstalls from Settings > Apps.
