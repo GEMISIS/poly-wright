@@ -199,7 +199,7 @@ fn describe(kind: &BundleItemKind) -> (&'static str, &'static str) {
         ),
         BundleItemKind::ProjectConfig => (
             "This project’s PolyWright configuration",
-            "Its name, description, stack and panels.",
+            "Its name, description, tools and panels.",
         ),
         BundleItemKind::LeviathDiagnostics => (
             "Task runner diagnostics",

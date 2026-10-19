@@ -40,7 +40,7 @@ fn card(name: &str, path: &str, minutes_ago: u64, status: CardStatus) -> Project
     }
 }
 
-/// `card` described: what it is, its kind, its stack and its panels.
+/// `card` described: what it is, its kind, its tools and its panels.
 fn about(
     card: ProjectCard,
     description: &str,
@@ -51,7 +51,7 @@ fn about(
     ProjectCard {
         description: description.to_string(),
         kind: Some(kind.to_string()),
-        tools: stack.iter().map(|part| part.to_string()).collect(),
+        tools: tools.iter().map(|part| part.to_string()).collect(),
         panels,
         ..card
     }

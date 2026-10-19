@@ -112,7 +112,7 @@ fn leaving_while_setting_up_keeps_it_going_and_says_so() {
     // Its service still runs: the link was not dropped.
     rig.emit(progress(CreationStep::Scaffold, StepState::Running, None));
     rig.with_card();
-    assert!(rig.has_label("Setting up · Project setup"));
+    assert!(rig.has_label("Setting up · Starting setup"));
     assert!(rig.has_label("50% done"));
     rig.emit(progress(CreationStep::Scaffold, StepState::Done, None));
     rig.emit(progress(

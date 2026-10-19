@@ -150,7 +150,7 @@ pub(crate) enum CardAction {
 /// card's footer says, and how far it has come.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Busy {
-    /// Such as "Setting up · Project setup".
+    /// Such as "Setting up · Starting setup".
     pub(crate) text: String,
     /// How far setting up has come, from 0 to 1.
     pub(crate) fraction: f32,

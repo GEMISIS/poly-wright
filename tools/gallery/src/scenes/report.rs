@@ -87,7 +87,7 @@ fn own_items(project: bool) -> Vec<BundleItem> {
         items.push(item(
             BundleItemKind::ProjectConfig,
             "This project’s PolyWright configuration",
-            "Its name, description, stack and panels.",
+            "Its name, description, tools and panels.",
             Some(2_900),
             false,
         ));

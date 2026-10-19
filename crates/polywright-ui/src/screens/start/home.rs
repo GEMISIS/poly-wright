@@ -293,7 +293,7 @@ fn primary(ui: &mut Ui, new: bool) -> egui::Response {
         (
             "Open a folder",
             OPEN_BODY,
-            "existing code",
+            "existing folder",
             "choose folder →",
         )
     };

@@ -40,11 +40,11 @@ pub(crate) fn step_label(step: CreationStep) -> &'static str {
 }
 
 /// What `step` is called while it runs, in a word or two, as Recent says
-/// it: "Setting up · Project setup".
+/// it: "Setting up · Starting setup".
 pub(crate) fn step_now(step: CreationStep) -> &'static str {
     match step {
         CreationStep::SaveConfig => "Saving",
-        CreationStep::Scaffold => "Project setup",
+        CreationStep::Scaffold => "Starting setup",
         CreationStep::Panels => "Building panels",
     }
 }
@@ -177,7 +177,7 @@ mod tests {
             labels,
             [
                 ("Save project configuration", "Saving"),
-                ("Set up the project", "Project setup"),
+                ("Set up the project", "Starting setup"),
                 ("Generate the workspace panels", "Building panels"),
             ]
         );
