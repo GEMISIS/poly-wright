@@ -142,6 +142,7 @@ impl Launcher {
             LauncherCommand::CheckTaskRunner => self.check_task_runner(),
             LauncherCommand::StoreApiKey { key, share } => self.store_key(&key, share),
             LauncherCommand::SetAutonomy(level) => self.set_autonomy(level),
+            LauncherCommand::SetRunWithoutAsking(on) => self.set_run_without_asking(on),
             LauncherCommand::SetOnboarding(version) => self.set_onboarding(version),
             LauncherCommand::LetSpecialistsUseMeta => self.let_specialists_use_meta(),
         }

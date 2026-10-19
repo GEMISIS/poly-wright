@@ -41,6 +41,7 @@ fn request(task: &str) -> TaskRequest {
         context: vec![("project".to_string(), "name = \"p\"".to_string())],
         metadata: [("polywright.task".to_string(), task.to_string())].into(),
         unattended: true,
+        run_without_asking: false,
     }
 }
 

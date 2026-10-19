@@ -247,6 +247,8 @@ pub fn ready_report() -> SetupReport {
         git_note: None,
         autonomy: AutonomyLevel::Balanced,
         autonomy_from_project: false,
+        default_autonomy: AutonomyLevel::Balanced,
+        run_without_asking: false,
         meta_preference: ProviderPreference::Preferred {
             made_default: false,
         },
@@ -368,6 +370,7 @@ pub fn ready_user() -> polywright_core::launcher::UserSetup {
         credentials: report.credentials,
         task_runner: report.backend,
         autonomy: AutonomyLevel::Balanced,
+        run_without_asking: false,
         onboarding: Some(polywright_core::settings::ONBOARDING_VERSION),
         meta_preference: report.meta_preference,
     }

@@ -104,12 +104,28 @@ pub fn spawn_request(request: &TaskRequest, window: &str) -> Value {
         "workdir".into(),
         Value::String(request.workdir.to_string_lossy().into_owned()),
     );
-    // Never `launch.unattended`: that waives every prompt, shell included.
-    if request.unattended {
-        spawn.insert("launch".into(), json!({ "allow": UNATTENDED_TOOLS }));
+    if let Some(launch) = launch(request) {
+        spawn.insert("launch".into(), launch);
     }
     spawn.insert("delivery".into(), json!({ "metadata": metadata }));
     Value::Object(spawn)
+}
+
+/// The `launch` of a spawn: how much of the run goes ahead without the
+/// user, or `None` (left out, never null) when they answer everything.
+///
+/// Only a user who chose to let agents run commands without asking gets
+/// `unattended: { all: true }`, which waives every prompt, the shell's
+/// included. Otherwise an unattended task allows just the file writers
+/// ([`UNATTENDED_TOOLS`]).
+pub fn launch(request: &TaskRequest) -> Option<Value> {
+    if request.run_without_asking {
+        Some(json!({ "unattended": { "all": true } }))
+    } else if request.unattended {
+        Some(json!({ "allow": UNATTENDED_TOOLS }))
+    } else {
+        None
+    }
 }
 
 /// The run filter that names `task`'s runs.

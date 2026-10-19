@@ -170,6 +170,8 @@ impl Service {
             git_note,
             autonomy: project_level.unwrap_or(settings.autonomy),
             autonomy_from_project: project_level.is_some(),
+            default_autonomy: settings.autonomy,
+            run_without_asking: settings.run_without_asking,
             meta_preference: self.last_meta(),
         }
     }

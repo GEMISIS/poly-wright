@@ -40,6 +40,11 @@ pub struct TaskRequest {
     /// [`TaskEvent::NeedsInput`] for the user: a command can reach beyond the
     /// task's branch, so it is a one-way door.
     pub unattended: bool,
+    /// Whether the user lets agents run commands without asking: when set,
+    /// nothing comes back for approval, commands included, whatever
+    /// `unattended` says. The user's own setting, read when the task starts;
+    /// the task's changes still wait for the user to apply them.
+    pub run_without_asking: bool,
 }
 
 /// Something that happened to a running task.

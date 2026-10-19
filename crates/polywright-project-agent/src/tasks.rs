@@ -383,6 +383,7 @@ impl Service {
             context,
             metadata,
             unattended: !definition.read_only,
+            run_without_asking: self.user_settings().run_without_asking,
         };
         self.spawn_watcher(task, Begin::Start(Box::new(request)));
         Ok(())

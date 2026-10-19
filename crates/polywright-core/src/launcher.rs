@@ -76,6 +76,9 @@ pub enum LauncherCommand {
     /// Change the user's default autonomy level; answers with
     /// [`LauncherEvent::UserSetup`].
     SetAutonomy(AutonomyLevel),
+    /// Let specialists run commands without asking, or stop them; applies
+    /// to runs started afterwards. Answers with [`LauncherEvent::UserSetup`].
+    SetRunWithoutAsking(bool),
     /// Record that the user finished this version of first-run setup;
     /// answers with [`LauncherEvent::UserSetup`].
     SetOnboarding(u32),
@@ -184,8 +187,8 @@ pub enum LauncherSubject {
     Settings,
     /// Storing the model's API key.
     ApiKey,
-    /// Saving what the user set up: their autonomy level, or that first-run
-    /// setup is done.
+    /// Saving what the user set up: their autonomy level, whether agents
+    /// run commands without asking, or that first-run setup is done.
     UserSetup,
     /// Letting specialists use the user's Meta key.
     MetaPreference,
@@ -202,6 +205,8 @@ pub struct UserSetup {
     pub task_runner: BackendStatus,
     /// The user's default autonomy level.
     pub autonomy: AutonomyLevel,
+    /// Whether specialists run commands without asking.
+    pub run_without_asking: bool,
     /// The version of first-run setup the user finished, if any.
     pub onboarding: Option<u32>,
     /// Where the user's Meta key stands in Leviath's provider preference,

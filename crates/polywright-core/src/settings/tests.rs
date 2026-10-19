@@ -21,6 +21,7 @@ fn custom() -> UserSettings {
         effort: "high".to_string(),
         projects_folder: Some(PathBuf::from("/work/projects")),
         onboarding: Some(ONBOARDING_VERSION),
+        run_without_asking: true,
     }
 }
 
@@ -36,6 +37,7 @@ fn the_defaults_are_balanced_leviath_and_the_default_model() {
             effort: "low".to_string(),
             projects_folder: None,
             onboarding: None,
+            run_without_asking: false,
         }
     );
 }
@@ -121,6 +123,10 @@ fn missing_fields_take_their_defaults() {
     let settings: UserSettings = toml::from_str("autonomy = \"guide_me\"").unwrap();
     assert_eq!(settings.autonomy, AutonomyLevel::GuideMe);
     assert_eq!(settings.model, DEFAULT_MODEL);
+    assert!(
+        !settings.run_without_asking,
+        "off unless the user turns it on"
+    );
 }
 
 #[test]
@@ -128,6 +134,7 @@ fn settings_serialize_in_snake_case() {
     let text = toml::to_string(&custom()).unwrap();
     assert!(text.contains("autonomy = \"autonomous\""), "{text}");
     assert!(text.contains("credentials = \"poly_wright\""), "{text}");
+    assert!(text.contains("run_without_asking = true"), "{text}");
 }
 
 #[test]

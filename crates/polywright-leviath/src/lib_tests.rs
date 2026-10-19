@@ -33,6 +33,7 @@ fn request(task: &str) -> TaskRequest {
         context: Vec::new(),
         metadata: BTreeMap::new(),
         unattended: false,
+        run_without_asking: false,
     }
 }
 
@@ -233,6 +234,35 @@ async fn a_task_is_polled_when_the_sidecar_has_no_subscriptions() {
         json!({ "allow": ["write_file", "edit_file"] })
     );
     assert!(rig.mock.ws_headers().is_empty());
+}
+
+#[tokio::test]
+async fn a_user_who_lets_agents_run_without_asking_spawns_unattended() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let backend = backend(&rig);
+    rig.mock
+        .on("PolywrightSpawn", spawned("r1"))
+        .on("PolywrightRun", run_reply(run("r1", "COMPLETE")))
+        .on("PolywrightResult", result_reply("r1", "COMPLETE", "Did it"));
+    let (sink, events) = recorder();
+    let mut req = request("t1");
+    req.run_without_asking = true;
+    backend.start(req, sink).await.expect("started");
+    wait_finished(&events).await;
+    let spawn = rig.mock.requests("PolywrightSpawn");
+    assert_eq!(
+        spawn[0].variables["request"]["launch"],
+        json!({ "unattended": { "all": true } })
+    );
+    // PolyWright's own `lev serve` never refuses it: it is not started
+    // with `--no-remote-yolo`.
+    let calls = rig.spawner.args();
+    assert!(
+        calls.iter().any(|args| args.starts_with("serve ")),
+        "{calls:?}"
+    );
+    assert!(!calls.iter().any(|args| args.contains("yolo")), "{calls:?}");
 }
 
 #[tokio::test]

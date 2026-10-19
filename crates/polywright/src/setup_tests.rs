@@ -109,6 +109,8 @@ fn the_json_report_has_the_documented_fields() {
             "git_repo": false,
             "autonomy": "balanced",
             "autonomy_from_project": false,
+            "default_autonomy": "balanced",
+            "run_without_asking": false,
             "meta_preference": { "state": "unknown" },
             "polywright_version": env!("CARGO_PKG_VERSION"),
         })
@@ -329,6 +331,21 @@ fn the_autonomy_level_says_where_it_comes_from() {
         lines(&report)
     );
     assert_eq!(autonomy_name(AutonomyLevel::Autonomous), "Autonomous");
+}
+
+#[test]
+fn running_commands_without_asking_is_flagged_only_when_on() {
+    let mut report = ready_report();
+    assert!(!lines(&report).contains("Commands:"));
+    report.run_without_asking = true;
+    assert!(
+        lines(&report).ends_with(
+            "  Commands: run without asking (risky: a mistaken command runs too; turn it off \
+             in Settings > Decisions & autonomy)\n"
+        ),
+        "{}",
+        lines(&report)
+    );
 }
 
 #[test]

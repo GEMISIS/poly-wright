@@ -61,6 +61,10 @@ pub enum Command {
     LetSpecialistsUseMeta,
     /// Change the default autonomy level.
     SetAutonomy(AutonomyLevel),
+    /// Let specialists run commands without asking, or stop them: a user
+    /// setting that applies to runs started afterwards. Answers with
+    /// [`Event::Setup`].
+    SetRunWithoutAsking(bool),
     /// Change the Project Agent's model. A `-contributor` model lets Meta
     /// train on what is sent (a one-way door), so the service refuses one
     /// unless `allow_data_sharing` records the user's explicit consent.
