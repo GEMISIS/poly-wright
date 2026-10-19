@@ -36,6 +36,22 @@ An agentic environment that builds the workspace around your product.
 - **Project Creator.** `polywright new <dir>` interviews you about the product and the technology, and pushes back on choices that are hard for agents to build, run or debug. It then sets up the project and has the scaffolder create it.
 - **A responsive, pleasant native shell.** It is egui on wgpu. The UI thread never blocks: all I/O runs on a background worker. Every control responds in the same frame. Clicks make no sound; an optional chime, off by default, plays when long work finishes while the window is in the background. The theme follows the system, or you can choose one in Settings.
 
+## Install
+
+Download the installer for your machine from the [releases](https://github.com/GEMISIS/poly-wright/releases) (`latest` is the stable channel; `beta` and `alpha` are newer):
+
+| OS | Installer | What it does |
+|---|---|---|
+| macOS | `polywright-macos-arm64.dmg` (Apple silicon) or `polywright-macos-x64.dmg` (Intel) | Open it and drag PolyWright to Applications. |
+| Windows | `polywright-windows-x64.msi` | Installs for you alone in `%LOCALAPPDATA%\Programs\PolyWright`, with no administrator prompt. Adds PolyWright to the Start Menu and `polywright` to your PATH. Uninstall it from Settings > Apps. |
+| Linux | `polywright-linux-x64.AppImage` or `polywright-linux-arm64.AppImage` | `chmod +x` it and run it. |
+
+The installers aren't signed yet, so the first launch asks you once:
+- **macOS** says Apple can't check PolyWright for malicious software. Right-click PolyWright in Applications and choose **Open**, or open it once and then choose **Open Anyway** in System Settings > Privacy & Security.
+- **Windows** SmartScreen says it protected your PC. Choose **More info**, then **Run anyway**.
+
+Opened from Finder, the Start Menu or a desktop entry, PolyWright opens its start page. On macOS, `polywright` isn't on your PATH yet after a `.dmg` install. Link it yourself with `ln -s /Applications/PolyWright.app/Contents/MacOS/polywright ~/.local/bin/polywright`, or install from source (below), which does it for you. Each release also carries the bare `polywright` binary as an archive, for the command line alone, and a `SHA256SUMS` to check any download with.
+
 ## Requirements
 
 - [rustup](https://rustup.rs). `rust-toolchain.toml` pins the compiler. On Linux, see [Linux](#linux).
@@ -56,7 +72,7 @@ cargo xtask demo                                  # a fresh, committed copy of s
 cargo run -p polywright -- open /path/it/printed  # or: chat /path/it/printed
 ```
 
-Like `code .`, a window command returns to the shell at once and the window carries on by itself. Add `--foreground` (or `--wait`) to keep it attached to the terminal until it closes.
+Like `code .`, a window command returns to the shell at once and the window carries on by itself. Add `--foreground` (or `--wait`) to keep it attached to the terminal until it closes. Started with no terminal, from Finder, the Start Menu or a desktop entry, PolyWright opens its window in the same process and logs to its log file.
 
 Then:
 1. Set the folder up when PolyWright offers to. The Project Creator reads the code and saves PolyWright's configuration with it (or choose Skip the interview).
@@ -135,6 +151,17 @@ cargo xtask install                          # install from source, as the insta
 ```
 
 The sandbox keeps its own settings, key, projects folder and Leviath daemon, ignores API keys in your environment, never touches your installed copy or Leviath, and says "Sandbox" in the window. It keeps its state between runs until you reset it. `POLYWRIGHT_SANDBOX=1` works like `--sandbox`. Release builds accept both too, but don't list them in `--help`.
+
+### Installing from source
+
+`cargo xtask install` builds a release and installs it exactly where the installer would. It replaces an installer-made copy, and prints what went where:
+- **macOS:** `/Applications/PolyWright.app`, or `~/Applications` if `/Applications` isn't writable. It also links `polywright` into `/usr/local/bin` if that is writable, otherwise into `~/.local/bin`, and says so if that folder isn't on your PATH.
+- **Windows:** `%LOCALAPPDATA%\Programs\PolyWright`, a Start Menu shortcut, and the folder on your user PATH, as the `.msi` does.
+- **Linux:** `~/.local/bin/polywright`, its desktop entry and its icons under `~/.local/share`.
+
+`cargo xtask install --dest <dir>` installs under `<dir>` instead, treating it as both `/` and your home folder, and changes no PATH. Tests and smoke runs use it. `cargo xtask package` builds this machine's installer into `target/package/`.
+
+The app icon is rendered from the logo mark that the app itself draws. `cargo xtask icons` regenerates `packaging/icons/` through the gallery (the `.icns` only on a Mac). The icons are committed, so packaging needs no GPU.
 
 ## Debugging
 
