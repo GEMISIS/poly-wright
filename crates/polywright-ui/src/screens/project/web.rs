@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 
 use super::{Ctx, ProjectScreen};
 use crate::prefs::Prefs;
-use crate::screens::ShellRequest;
 use crate::views::{DrawerTab, Page, Unsent};
 use crate::web::{self, WebAction};
 
@@ -70,9 +69,7 @@ pub(crate) fn after(egui: &Context, ctx: &mut Ctx<'_>) {
                 });
                 open_drawer(ctx.ui_state);
             }
-            WebAction::OpenFile(path) => ctx
-                .requests
-                .push(ShellRequest::Reveal(ctx.project.root.join(path))),
+            WebAction::OpenFile(path) => ctx.ui_state.open_file(&path),
             WebAction::OpenPanel(id) => ctx.ui_state.page = Page::Panel(id),
         }
     }
@@ -86,14 +83,13 @@ fn open_drawer(ui_state: &mut crate::views::UiState) {
 
 impl ProjectScreen {
     /// Carry out the pages' `requests`: a question goes to the Project
-    /// Agent, an open to the file manager or the panel, a selection to the
-    /// view's chrome, and a read or write of files to the service, which
-    /// answers later. Returns the replies there are now.
+    /// Agent, an open to the editor or the panel, a selection to the view's
+    /// chrome, and a read or write of files to the service, which answers
+    /// later. Returns the replies there are now.
     pub(crate) fn web_requests(
         &mut self,
         egui: &Context,
         requests: Vec<PanelRequest>,
-        shell: &mut Vec<ShellRequest>,
     ) -> Vec<PanelReply> {
         let mut replies = Vec::new();
         for request in requests {
@@ -111,7 +107,7 @@ impl ProjectScreen {
                     Some(done)
                 }
                 PanelCall::OpenFile(path) => {
-                    shell.push(ShellRequest::Reveal(self.project.root.join(path)));
+                    self.ui_state.open_file(path);
                     Some(done)
                 }
                 PanelCall::OpenPanel(id) => Some(match self.model.workspace.get(id) {
@@ -169,7 +165,11 @@ impl ProjectScreen {
                 text,
                 panel,
             }),
-            None => self.ui_state.unsent.push(Unsent { text, panel }),
+            None => self.ui_state.unsent.push(Unsent {
+                text,
+                panel,
+                file: None,
+            }),
         }
     }
 }

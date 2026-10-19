@@ -62,7 +62,7 @@ pub(crate) enum WebAction {
         /// What the panel says about it.
         detail: Option<String>,
     },
-    /// Show a project file in the file manager.
+    /// Open a project file in the editor.
     OpenFile(String),
     /// Show a panel.
     OpenPanel(String),

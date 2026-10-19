@@ -73,6 +73,7 @@ fn message(role: Role, content: MessageContent) -> TranscriptRecord {
             role,
             author: None,
             panel: None,
+            file: None,
             at: Utc::now(),
             content,
         },

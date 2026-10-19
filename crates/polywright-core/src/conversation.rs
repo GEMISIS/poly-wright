@@ -68,10 +68,72 @@ pub struct Message {
     /// else, and for transcripts saved before panels could be asked about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panel: Option<String>,
+    /// The part of a project file a user message is about, when the user
+    /// asked from the editor, so the Project Agent knows what they were
+    /// looking at. `None` for everything else. Boxed, as few messages have
+    /// one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<Box<FileContext>>,
     /// When it was written.
     pub at: DateTime<Utc>,
     /// What it says.
     pub content: MessageContent,
+}
+
+/// The part of a project file a message is about: the file, and the lines
+/// the user selected in the editor, if they selected any.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct FileContext {
+    /// The file, relative to the project root, with `/` separators.
+    pub path: String,
+    /// The first and last lines selected, counting from 1, or `None` when
+    /// the message is about the whole file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<(usize, usize)>,
+    /// The text selected, at most [`MAX_SELECTION`] bytes of it; empty for
+    /// the whole file.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub selection: String,
+}
+
+/// The most of a selection a message carries, in bytes.
+pub const MAX_SELECTION: usize = 16 * 1024;
+
+impl FileContext {
+    /// A message about the lines `first` to `last` of `path`, which hold
+    /// `selection`, cut to [`MAX_SELECTION`] bytes at a character boundary.
+    pub fn selected(path: &str, (first, last): (usize, usize), selection: &str) -> Self {
+        let end = selection.floor_char_boundary(MAX_SELECTION);
+        Self {
+            path: path.to_owned(),
+            lines: Some((first, last)),
+            selection: selection.get(..end).unwrap_or_default().to_owned(),
+        }
+    }
+
+    /// A message about the whole of `path`.
+    pub fn whole(path: &str) -> Self {
+        Self {
+            path: path.to_owned(),
+            lines: None,
+            selection: String::new(),
+        }
+    }
+
+    /// The file's name, the last part of its path.
+    pub fn name(&self) -> &str {
+        self.path.rsplit('/').next().unwrap_or(&self.path)
+    }
+
+    /// What a message about it is labelled, such as `App.tsx · lines 12–18`,
+    /// `App.tsx · line 3`, or `App.tsx`.
+    pub fn label(&self) -> String {
+        match self.lines {
+            Some((first, last)) if first == last => format!("{} · line {first}", self.name()),
+            Some((first, last)) => format!("{} · lines {first}–{last}", self.name()),
+            None => self.name().to_owned(),
+        }
+    }
 }
 
 /// What a message carries.
@@ -266,6 +328,7 @@ mod tests {
                 role: [Role::User, Role::Agent, Role::System][index % 3],
                 author: (index == 0).then(|| "ada".to_string()),
                 panel: (index % 2 == 1).then(|| "open-todos".to_string()),
+                file: None,
                 at,
                 content,
             };
@@ -393,6 +456,7 @@ mod tests {
             role: Role::User,
             author: None,
             panel: None,
+            file: None,
             at: DateTime::from_timestamp(0, 0).unwrap(),
             content: MessageContent::Text {
                 text: "hi".to_string(),
@@ -409,6 +473,7 @@ mod tests {
             role: Role::User,
             author: None,
             panel: Some("roadmap".to_string()),
+            file: None,
             at: DateTime::from_timestamp(0, 0).unwrap(),
             content: MessageContent::Text {
                 text: "hi".to_string(),
@@ -428,5 +493,54 @@ mod tests {
         assert_eq!(message.panel, None);
         let json = serde_json::to_value(&message).unwrap();
         assert_eq!(json.get("panel"), None);
+    }
+
+    #[test]
+    fn a_message_about_a_file_keeps_the_file_and_lines() {
+        let message = Message {
+            id: MessageId("msg_1".to_string()),
+            role: Role::User,
+            author: None,
+            panel: None,
+            file: Some(Box::new(FileContext::selected(
+                "src/App.tsx",
+                (12, 18),
+                "const a = 1;",
+            ))),
+            at: DateTime::from_timestamp(0, 0).unwrap(),
+            content: MessageContent::Text {
+                text: "why?".to_string(),
+            },
+        };
+        let json = serde_json::to_value(&message).unwrap();
+        assert_eq!(json["file"]["path"], "src/App.tsx");
+        assert_eq!(json["file"]["lines"], serde_json::json!([12, 18]));
+        let back: Message = serde_json::from_value(json).unwrap();
+        assert_eq!(back, message);
+        let whole = serde_json::to_value(FileContext::whole("README.md")).unwrap();
+        assert_eq!(whole, serde_json::json!({"path": "README.md"}));
+    }
+
+    #[test]
+    fn a_file_context_is_labelled_by_its_name_and_lines() {
+        assert_eq!(
+            FileContext::selected("src/App.tsx", (12, 18), "x").label(),
+            "App.tsx · lines 12–18"
+        );
+        assert_eq!(
+            FileContext::selected("src/App.tsx", (3, 3), "x").label(),
+            "App.tsx · line 3"
+        );
+        assert_eq!(FileContext::whole("README.md").label(), "README.md");
+        assert_eq!(FileContext::whole("a/b/c.rs").name(), "c.rs");
+    }
+
+    #[test]
+    fn a_long_selection_is_cut_at_a_character_boundary() {
+        let long = "é".repeat(MAX_SELECTION);
+        let context = FileContext::selected("a.txt", (1, 1), &long);
+        assert!(context.selection.len() <= MAX_SELECTION);
+        assert!(context.selection.len() >= MAX_SELECTION - 1);
+        assert!(context.selection.chars().all(|c| c == 'é'));
     }
 }

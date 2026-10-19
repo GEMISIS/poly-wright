@@ -10,6 +10,7 @@ mod conversations;
 mod creator;
 mod decisions;
 mod designer;
+mod editor;
 mod errors;
 mod existing;
 mod flow;

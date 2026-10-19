@@ -189,6 +189,7 @@ pub(crate) fn composer(ui: &mut Ui, model: &Model, ui_state: &mut UiState, out: 
         connect(ui, ui_state);
         return;
     }
+    crate::views::editor::attached(ui, ui_state);
     let focus = std::mem::take(&mut ui_state.focus_composer);
     // Only a running turn of an open conversation can be stopped.
     let stoppable = conversation.turn.as_ref().and(conversation.id.as_ref());

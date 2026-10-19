@@ -146,6 +146,11 @@ apollo-compiler = "1"
 # through flate2's pure-Rust zlib-rs backend: no C, no other codecs.
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
+# Line diffs: the editor's Compare, from the user's unsaved text to a newer
+# version on disk. Pure Rust, no default features; its one dependency,
+# hashbrown, is already in the tree.
+diffy = "0.5"
+
 # `std::fs::canonicalize` returns `\\?\C:\...` paths on Windows; dunce returns
 # the ordinary form wherever that is lossless.
 dunce = "1"

@@ -17,7 +17,9 @@ use std::sync::Arc;
 use chrono::Utc;
 use polywright_backend::CancelToken;
 use polywright_backend::{ReasonerError, StopReason, TurnEvent, TurnItem, TurnSink};
-use polywright_core::conversation::{Answer, Message, MessageContent, NoticeTone, Question, Role};
+use polywright_core::conversation::{
+    Answer, FileContext, Message, MessageContent, NoticeTone, Question, Role,
+};
 use polywright_core::decision::{DecidedBy, DecisionRecord, DecisionStatus, Door};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{
@@ -94,12 +96,14 @@ pub(crate) enum End {
 
 impl Service {
     /// SendMessage: show the user's message, marked with the panel they wrote
-    /// it from if any, and queue it for the loop.
+    /// it from if any, or the part of a file it is about (AskAboutFile),
+    /// and queue it for the loop.
     pub(crate) fn send_message(
         self: &Arc<Self>,
         id: &ConversationId,
         text: String,
         panel: Option<String>,
+        file: Option<FileContext>,
     ) {
         let next = {
             let mut state = self.state();
@@ -107,12 +111,14 @@ impl Service {
                 let subject = Subject::Conversation(id.clone());
                 return self.refuse_with(NoticeLevel::Warning, subject, NOT_OPEN.to_string());
             };
+            let asked = crate::editor::with_file(&text, file.as_ref());
             let message = Message {
                 panel,
-                ..new_message(Role::User, MessageContent::Text { text: text.clone() })
+                file: file.map(Box::new),
+                ..new_message(Role::User, MessageContent::Text { text })
             };
             self.post_message(id, conversation, message);
-            conversation.queue.push_back(text);
+            conversation.queue.push_back(asked);
             self.decide(&mut state, id)
         };
         self.resume(id, next);
@@ -310,6 +316,7 @@ impl Service {
             id,
             format!("Change to the assumption \"{assumption}\": {correction}"),
             None,
+            None,
         );
     }
 
@@ -325,7 +332,8 @@ impl Service {
         let current = self.state().current.clone();
         match current {
             Some(id) => {
-                self.send_message(&id, format!("[view \"{title}\"] {action} {context}"), None);
+                let text = format!("[view \"{title}\"] {action} {context}");
+                self.send_message(&id, text, None, None);
             }
             None => self.refuse_with(
                 NoticeLevel::Warning,

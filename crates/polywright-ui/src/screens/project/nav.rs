@@ -204,6 +204,7 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
                 .as_ref()
                 .map(|list| list.len().to_string());
             page_row(ui, ctx, Page::Agents, Icon::Sparkle, agents.as_deref());
+            crate::views::editor::nav_group(ui, ctx);
         });
 }
 

@@ -5,7 +5,7 @@
 //! these, so each one takes only what it shows:
 //!
 //! ```ignore
-//! user_message(ui, "Add a footer", UserMeta { panel: Some("Roadmap"), state: None });
+//! user_message(ui, "Add a footer", UserMeta { panel: Some("Roadmap"), ..UserMeta::default() });
 //! agent_message(ui, "Project Agent", &mut |ui| markdown(ui, reply));
 //! thinking(ui, "Reading the store…");
 //! question(ui, &question, QuestionCard { conversation, id, ui_state }, &mut out);
@@ -20,11 +20,12 @@ use eframe::egui::{
     self, Align, Color32, CornerRadius, Layout, Margin, OpenUrl, Rect, RichText, Role, Sense,
     Stroke, Ui, Vec2, WidgetInfo, WidgetText, text::LayoutJob, vec2,
 };
-use polywright_core::conversation::{Answer, ConversationKind, NoticeTone, Question};
+use polywright_core::conversation::{Answer, ConversationKind, FileContext, NoticeTone, Question};
 use polywright_core::decision::{Door, Impact};
 use polywright_core::{Command, ConversationId, DecisionId};
 
 use super::common::{self, door_badge};
+use super::editor::file_link;
 use super::{Out, UiState};
 use crate::icons::{self, Icon};
 use crate::markdown::{self, Block, Span};
@@ -54,6 +55,8 @@ pub(crate) fn agent_name(kind: ConversationKind) -> &'static str {
 pub(crate) struct UserMeta<'a> {
     /// The title of the panel it was asked from, if it was.
     pub(crate) panel: Option<&'a str>,
+    /// The part of a file it is about, if it is about one.
+    pub(crate) file: Option<&'a FileContext>,
     /// Where it is when it has not arrived yet, such as `Queued`.
     pub(crate) state: Option<&'a str>,
 }
@@ -71,6 +74,10 @@ pub(crate) fn user_message(ui: &mut Ui, text: &str, meta: UserMeta<'_>) {
                 if let Some(panel) = meta.panel {
                     ui.add_space(space::S4);
                     tag(ui, &format!("from {panel}"), Tone::Info);
+                }
+                if let Some(file) = meta.file {
+                    ui.add_space(space::S4);
+                    file_chip(ui, file);
                 }
             });
         });
@@ -91,6 +98,21 @@ pub(crate) fn user_message(ui: &mut Ui, text: &str, meta: UserMeta<'_>) {
                 });
             });
     });
+}
+
+/// The part of a file a message is about, such as `App.tsx · lines 12–18`,
+/// which opens the file.
+fn file_chip(ui: &mut Ui, file: &FileContext) {
+    let label = file.label();
+    let open = Button::ghost(&label)
+        .icon(Icon::File)
+        .size(Size::Small)
+        .name(format!("Open {label}"))
+        .show(ui)
+        .on_hover_text(file.path.as_str());
+    if open.clicked() {
+        super::editor::open_later(ui.ctx(), &file.path);
+    }
 }
 
 /// A message from the agent, `who`: its name over `add`'s contents, unboxed,
@@ -257,9 +279,9 @@ fn item(ui: &mut Ui, number: Option<&str>, spans: &[Span]) {
 /// One wrapped block of runs in `style` and `color`. A block with links
 /// lays its runs out in a wrapping row, so each link can be clicked.
 fn runs(ui: &mut Ui, spans: &[Span], style: Text, color: Color32) {
-    let has_link = spans
-        .iter()
-        .any(|span| matches!(span, Span::Link { url, .. } if safe_url(url)));
+    let has_link = spans.iter().any(
+        |span| matches!(span, Span::Link { url, .. } if safe_url(url) || file_link(url).is_some()),
+    );
     if !has_link {
         ui.add(
             egui::Label::new(job(ui, spans, style, color))
@@ -281,6 +303,17 @@ fn runs(ui: &mut Ui, spans: &[Span], style: Text, color: Color32) {
                     let response = text_link(ui, text, style).on_hover_text(url.as_str());
                     if response.clicked() {
                         ui.ctx().open_url(OpenUrl::new_tab(url));
+                    }
+                }
+                Span::Link { text, url } if file_link(url).is_some() => {
+                    let path = file_link(url).unwrap_or_default();
+                    if !pending.is_empty() {
+                        let run = job(ui, &std::mem::take(&mut pending), style, color);
+                        ui.add(egui::Label::new(run).selectable(true).wrap());
+                    }
+                    let response = text_link(ui, text, style).on_hover_text(path);
+                    if response.clicked() {
+                        super::editor::open_later(ui.ctx(), path);
                     }
                 }
                 other => pending.push(other.clone()),

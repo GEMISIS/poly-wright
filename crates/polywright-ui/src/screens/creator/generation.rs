@@ -312,7 +312,9 @@ fn ask(ctx: &mut Ctx<'_>, step: CreationStep, name: &str) {
         _ => RETRY_PANELS.to_string(),
     };
     ctx.ui_state.ask_agent(None);
-    ctx.ui_state
-        .unsent
-        .push(crate::views::Unsent { text, panel: None });
+    ctx.ui_state.unsent.push(crate::views::Unsent {
+        text,
+        panel: None,
+        file: None,
+    });
 }

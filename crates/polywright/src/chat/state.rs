@@ -336,7 +336,11 @@ impl ChatState {
             | Event::BugReportFiled { .. }
             | Event::Integrations { .. }
             | Event::WebPanelReply { .. }
-            | Event::TaskTakesMessages { .. } => String::new(),
+            | Event::TaskTakesMessages { .. }
+            | Event::FileOpened { .. }
+            | Event::FileChanged { .. }
+            | Event::FileSaved { .. }
+            | Event::FileCompared { .. } => String::new(),
         }
     }
 
@@ -411,7 +415,8 @@ impl ChatState {
             | Subject::Activity(_)
             | Subject::Capability(_)
             | Subject::Specialist(_)
-            | Subject::BugReport => {}
+            | Subject::BugReport
+            | Subject::File(_) => {}
         }
         let repeat = Some(Alert::Notice(message.clone()));
         if self.last_alert.replace(Alert::Refusal(message.clone())) == repeat {
