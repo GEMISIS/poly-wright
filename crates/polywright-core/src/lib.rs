@@ -7,6 +7,7 @@
 //! freeze a frame.
 
 pub mod activity;
+pub mod capability;
 pub mod conversation;
 pub mod decision;
 mod files;
@@ -19,6 +20,7 @@ pub mod recents;
 pub mod secret;
 pub mod settings;
 pub mod setup;
+pub mod specialist;
 pub mod store;
 pub mod task;
 pub mod vcs;
@@ -26,7 +28,10 @@ pub mod worker;
 pub mod workspace;
 
 pub use activity::{ActivityId, ActivityIds, ActivityKind, ActivityOutcome};
-pub use ids::{ConversationId, DecisionId, MessageId, QuestionId, TaskId, TurnId, new_id};
+pub use ids::{
+    CapabilityRequestId, ConversationId, DecisionId, MessageId, QuestionId, SpecialistProposalId,
+    TaskId, TurnId, new_id,
+};
 pub use launcher::{
     CardStatus, LauncherCommand, LauncherEndpoint, LauncherEvent, LauncherLink, LauncherSubject,
     PickPurpose, ProjectCard, WindowRequest, launcher_channel,

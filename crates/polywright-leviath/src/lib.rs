@@ -19,11 +19,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use polywright_backend::{
-    Backend, BackendError, BackendStatus, BoxFuture, InteractionAnswer, TaskEvent, TaskRequest,
-    TaskSink,
+    Backend, BackendError, BackendStatus, BoxFuture, InteractionAnswer, Providers, TaskEvent,
+    TaskRequest, TaskSink,
 };
-use polywright_core::TaskId;
+use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
 use polywright_core::task::TaskStatus;
+use polywright_core::{Secret, TaskId};
 use serde_json::json;
 use tokio::task::JoinHandle;
 
@@ -574,6 +575,44 @@ impl Backend for LeviathBackend {
             self.sidecar.shutdown().await;
         })
     }
+
+    fn models(&self) -> BoxFuture<'_, Result<Vec<ModelInfo>, BackendError>> {
+        Box::pin(async { Err(not_yet("Listing models")) })
+    }
+
+    fn providers(&self) -> BoxFuture<'_, Result<Providers, BackendError>> {
+        Box::pin(async { Err(not_yet("Listing providers")) })
+    }
+
+    fn connect(
+        &self,
+        how: ConnectHow,
+        key: Option<Secret>,
+    ) -> BoxFuture<'_, Result<ConnectOutcome, BackendError>> {
+        drop((how, key));
+        Box::pin(async { Err(not_yet("Connecting a provider")) })
+    }
+
+    fn install_web_tools(
+        &self,
+        brave_key: Option<Secret>,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        drop(brave_key);
+        Box::pin(async { Err(not_yet("Installing web tools")) })
+    }
+
+    fn validate_graph(
+        &self,
+        graph: serde_json::Value,
+    ) -> BoxFuture<'_, Result<Vec<String>, BackendError>> {
+        drop(graph);
+        Box::pin(async { Err(not_yet("Validating a graph")) })
+    }
+}
+
+/// The refusal for what this adapter does not do yet.
+fn not_yet(what: &str) -> BackendError {
+    BackendError::Rejected(format!("{what} through Leviath is not supported yet"))
 }
 
 #[cfg(test)]

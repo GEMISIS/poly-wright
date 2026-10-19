@@ -2,6 +2,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use polywright_core::capability::ProviderInfo;
 use polywright_core::task::{TaskResult, TaskStatus};
 use polywright_testkit::{Recorder, with_silenced_panics};
 
@@ -328,6 +329,115 @@ async fn the_fake_backend_survives_poisoned_locks() {
     assert!(backend.emit(&TaskId("task_2".to_string()), finished("task_2")));
     assert_eq!(seen.take(), vec![finished("task_2")]);
     assert_eq!(backend.calls().len(), 3);
+}
+
+fn signed_in() -> ConnectOutcome {
+    ConnectOutcome::OpenInBrowser {
+        url: "http://127.0.0.1:1455/auth".to_string(),
+    }
+}
+
+fn mesh_model() -> ModelInfo {
+    ModelInfo {
+        provider: "acme".to_string(),
+        model: "mesh-1".to_string(),
+        display_name: Some("Mesh 1".to_string()),
+        input_types: vec!["model/*".to_string()],
+        output_types: vec!["text/*".to_string()],
+        supports_tools: true,
+        configured: true,
+    }
+}
+
+fn acme() -> ProviderInfo {
+    ProviderInfo {
+        id: "acme".to_string(),
+        name: "Acme".to_string(),
+        auth: polywright_core::capability::ProviderAuth::ApiKey,
+        configured: false,
+    }
+}
+
+#[tokio::test]
+async fn capability_methods_find_nothing_and_succeed_until_scripted() {
+    let backend = FakeBackend::new(ready(), vec![]);
+    let how = ConnectHow::ApiKey {
+        provider: "acme".to_string(),
+        get_key_url: None,
+    };
+    let key = Some(Secret::new("sk-acme".to_string()));
+    let graph = serde_json::json!({"entry": "a"});
+    assert_eq!(backend.models().await, Ok(vec![]));
+    assert_eq!(backend.providers().await, Ok((vec![], vec![])));
+    assert_eq!(
+        backend.connect(how.clone(), key.clone()).await,
+        Ok(ConnectOutcome::Done)
+    );
+    assert_eq!(backend.install_web_tools(None).await, Ok(()));
+    assert_eq!(backend.validate_graph(graph.clone()).await, Ok(vec![]));
+    assert_eq!(
+        backend.calls(),
+        vec![
+            FakeBackendCall::Models,
+            FakeBackendCall::Providers,
+            FakeBackendCall::Connect { how, key },
+            FakeBackendCall::InstallWebTools { brave_key: None },
+            FakeBackendCall::ValidateGraph(graph),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn capability_answers_play_in_order_and_the_last_repeats() {
+    let backend = FakeBackend::new(ready(), vec![]);
+    let down = BackendError::Unavailable("lev is not running".to_string());
+    let refused = BackendError::Rejected("it does not compile".to_string());
+    backend
+        .on_models(Err(down.clone()))
+        .on_models(Ok(vec![mesh_model()]))
+        .on_providers(Err(down.clone()))
+        .on_providers(Ok((vec![acme()], vec!["acme".to_string()])))
+        .on_connect(Err(refused.clone()))
+        .on_connect(Ok(signed_in()))
+        .on_install_web_tools(Err(refused.clone()))
+        .on_install_web_tools(Ok(()))
+        .on_validate_graph(Err(down.clone()))
+        .on_validate_graph(Ok(vec!["stages: missing".to_string()]));
+    let how = ConnectHow::SignIn {
+        provider: "acme".to_string(),
+    };
+    let graph = serde_json::json!({});
+    for round in 0..3 {
+        let first = round == 0;
+        let models = backend.models().await;
+        let providers = backend.providers().await;
+        let connected = backend.connect(how.clone(), None).await;
+        let brave = Some(Secret::new("brave".to_string()));
+        let installed = backend.install_web_tools(brave).await;
+        let validated = backend.validate_graph(graph.clone()).await;
+        if first {
+            assert_eq!(models, Err(down.clone()));
+            assert_eq!(providers, Err(down.clone()));
+            assert_eq!(connected, Err(refused.clone()));
+            assert_eq!(installed, Err(refused.clone()));
+            assert_eq!(validated, Err(down.clone()));
+        } else {
+            assert_eq!(models, Ok(vec![mesh_model()]));
+            assert_eq!(providers, Ok((vec![acme()], vec!["acme".to_string()])));
+            assert_eq!(connected, Ok(signed_in()));
+            assert_eq!(installed, Ok(()));
+            assert_eq!(validated, Ok(vec!["stages: missing".to_string()]));
+        }
+    }
+    assert_eq!(backend.calls().len(), 15);
+}
+
+#[tokio::test]
+async fn capability_answers_survive_a_poisoned_lock() {
+    let backend = FakeBackend::new(ready(), vec![]);
+    poison(&backend.replies);
+    backend.on_models(Ok(vec![mesh_model()]));
+    assert_eq!(backend.models().await, Ok(vec![mesh_model()]));
 }
 
 #[tokio::test]

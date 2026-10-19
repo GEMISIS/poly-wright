@@ -35,6 +35,15 @@ pub struct DecisionId(pub String);
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct TurnId(pub String);
 
+/// Identifies one request for a model that can handle some content: the
+/// capability check, and the connecting or scouting that follows it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct CapabilityRequestId(pub String);
+
+/// Identifies one project specialist the agent creator proposed.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct SpecialistProposalId(pub String);
+
 impl ConversationId {
     /// A new conversation id.
     pub fn generate() -> Self {
@@ -77,6 +86,20 @@ impl TurnId {
     }
 }
 
+impl CapabilityRequestId {
+    /// A new capability request id.
+    pub fn generate() -> Self {
+        Self(new_id("cap"))
+    }
+}
+
+impl SpecialistProposalId {
+    /// A new specialist proposal id.
+    pub fn generate() -> Self {
+        Self(new_id("prop"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -102,6 +125,8 @@ mod tests {
         assert_prefixed(&QuestionId::generate().0, "q_");
         assert_prefixed(&DecisionId::generate().0, "dec_");
         assert_prefixed(&TurnId::generate().0, "turn_");
+        assert_prefixed(&CapabilityRequestId::generate().0, "cap_");
+        assert_prefixed(&SpecialistProposalId::generate().0, "prop_");
     }
 
     #[test]

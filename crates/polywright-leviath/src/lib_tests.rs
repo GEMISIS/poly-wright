@@ -846,3 +846,37 @@ async fn a_shutdown_during_spawns_leaves_nothing_following() {
     tokio::time::sleep(Duration::from_millis(20)).await;
     assert!(rig.mock.requests("PolywrightRun").is_empty());
 }
+
+#[tokio::test]
+async fn the_capability_methods_are_not_supported_yet() {
+    let backend = LeviathBackend::new(config());
+    let refused = |what: &str| {
+        Err::<(), _>(BackendError::Rejected(format!(
+            "{what} through Leviath is not supported yet"
+        )))
+    };
+    assert_eq!(backend.models().await.map(drop), refused("Listing models"));
+    assert_eq!(
+        backend.providers().await.map(drop),
+        refused("Listing providers")
+    );
+    let how = ConnectHow::SignIn {
+        provider: "codex".into(),
+    };
+    assert_eq!(
+        backend.connect(how, None).await.map(drop),
+        refused("Connecting a provider")
+    );
+    assert_eq!(
+        backend.install_web_tools(None).await,
+        refused("Installing web tools")
+    );
+    assert_eq!(
+        backend.validate_graph(json!({})).await.map(drop),
+        refused("Validating a graph")
+    );
+    assert!(
+        matches!(backend.sidecar.phase(), Phase::Idle),
+        "nothing started"
+    );
+}
