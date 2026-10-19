@@ -1,29 +1,28 @@
 //! The panel designer's panels: from its builders' answers to panel files in
-//! its task's worktree.
+//! its task's workspace, and what the task's summary says about them.
 //!
-//! The designer fans out, one builder per panel, and each builder's final
-//! output is the panel as its file holds it. When a designer task finishes,
-//! PolyWright reads those answers through the backend (the runs directly
-//! below the task's run), checks each panel with polywright-a2ui against the
-//! worktree's own files, and writes the valid ones there with
-//! [`polywright_core::panel::write_panel`], before it commits the task, so
-//! the panels arrive with the rest of the task's changes. A panel that cannot
-//! be used is reported in the task's summary, for the Project Agent to fix
-//! with propose_view.
+//! The panel builder fans out, one builder per panel, and each builder's
+//! final output is the panel as its file holds it. PolyWright reads those
+//! answers through the backend (the runs directly below the builder's run)
+//! while it works ([`crate::pipeline`]), checks each panel with
+//! polywright-a2ui against the workspace's own files, and writes the valid
+//! ones there with [`polywright_core::panel::write_panel`]. When the task
+//! finishes, its summary says what was added. A panel that cannot be used is
+//! reported there, for the Project Agent to fix with propose_view.
 //!
 //! Each run is boxed in ([`crate::fence`]): a panel outside its scope is not
-//! added, and its worktree keeps only docs and the panel files it may write.
+//! added, and its workspace keeps only docs and the panel files it may
+//! write.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
-use polywright_backend::WorkerOutput;
-use polywright_backend::tools::{PANEL_BUILDER_STAGE, PanelsDesigned};
+use polywright_backend::tools::{PanelsDesigned, PanelsPlanned};
 use polywright_core::panel::{self, PanelFile, PanelStorage};
-use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
+use polywright_core::task::{TaskRecord, TaskResult};
 use serde_json::Value;
 
-use crate::fence::Scope;
+use crate::pipeline::Phase;
 use crate::service::Service;
 
 /// The panel designer's id.
@@ -80,67 +79,22 @@ pub(crate) struct Gathered {
 }
 
 impl Service {
-    /// For a panel designer task: write its builders' valid panels inside
-    /// its scope into its worktree, in `storage`, unless it was cancelled or
-    /// never got a run, then fence the worktree. `None` for any other task.
-    pub(crate) fn gather_panels(
-        &self,
-        record: &TaskRecord,
-        status: &TaskStatus,
-        storage: PanelStorage,
-    ) -> Option<Gathered> {
+    /// For a panel designer task that ended: what its builder built, read
+    /// as it worked ([`crate::pipeline`]), with its workspace fenced. `None`
+    /// for any other task.
+    pub(crate) fn gather_panels(&self, record: &TaskRecord) -> Option<Gathered> {
         if record.specialist != PANEL_DESIGNER {
             return None;
         }
-        let scope = self.scope_of(record);
-        let run = record.run_id.clone();
-        let run = run.filter(|_| *status != TaskStatus::Cancelled);
-        let outputs = run.map(|run| self.runtime.block_on(self.backend.worker_outputs(run)));
-        let mut gathered = match outputs {
-            Some(Ok(outputs)) => write_panels(&record.workdir, storage, &outputs, &scope),
-            Some(Err(error)) => Gathered {
-                unread: Some(error.to_string()),
-                ..Gathered::default()
-            },
-            None => Gathered::default(),
+        let known = self.state().panel_tasks.remove(&record.id);
+        let mut gathered = match known.map(|known| known.phase) {
+            Some(Phase::Building(building)) => building.gathered(),
+            _ => Gathered::default(),
         };
         self.fence(record, &mut gathered);
         self.designer_gathered(record, &gathered);
         Some(gathered)
     }
-}
-
-/// Check each builder's answer among `outputs` against `scope`, and write
-/// the panels inside it that can be drawn into the project at `root`, in
-/// `storage`. A later panel with the same id replaces an earlier one.
-pub(crate) fn write_panels(
-    root: &Path,
-    storage: PanelStorage,
-    outputs: &[WorkerOutput],
-    scope: &Scope,
-) -> Gathered {
-    let mut gathered = Gathered {
-        owned: scope.panels.clone(),
-        ..Gathered::default()
-    };
-    let answers = outputs
-        .iter()
-        .filter(|output| output.stage == PANEL_BUILDER_STAGE);
-    for output in answers {
-        let id = answer_id(&output.content);
-        if let Some(why) = scope.refuses(&id, &mut gathered.owned) {
-            gathered.outside.push((id, why));
-            continue;
-        }
-        match checked(root, &output.content).and_then(|panel| write(root, storage, panel)) {
-            Ok(panel) => {
-                gathered.added.retain(|(id, _)| *id != panel.id);
-                gathered.added.push((panel.id, panel.title));
-            }
-            Err(refused) => gathered.refused.push(refused),
-        }
-    }
-    gathered
 }
 
 /// The panel in a builder's answer `content`, when it is a panel whose view
@@ -159,7 +113,7 @@ pub(crate) fn checked(root: &Path, content: &str) -> Result<PanelFile, (String, 
 }
 
 /// The id an answer gives, when it is JSON with one; [`UNNAMED`] otherwise.
-fn answer_id(content: &str) -> String {
+pub(crate) fn answer_id(content: &str) -> String {
     serde_json::from_str::<Value>(content.trim())
         .ok()
         .and_then(|answer| answer.get("id")?.as_str().map(str::to_string))
@@ -167,7 +121,7 @@ fn answer_id(content: &str) -> String {
 }
 
 /// Write `panel`'s file under `root`, or say why it could not be.
-fn write(
+pub(crate) fn write(
     root: &Path,
     storage: PanelStorage,
     panel: PanelFile,
@@ -210,13 +164,15 @@ fn inside(path: &str) -> bool {
 
 impl Gathered {
     /// Say in the task's summary what was added and what was not, after
-    /// what the designer said: its answer, when it is a `PanelsDesigned`,
-    /// becomes readable text.
+    /// what the designer said: its answer, when it is a `PanelsDesigned`
+    /// (or a plan, for a task that ended before it built), becomes readable
+    /// text.
     pub(crate) fn report(&self, result: &mut TaskResult) {
         let summary = result.summary.trim();
         let designed = serde_json::from_str::<PanelsDesigned>(summary).ok();
+        let planned = serde_json::from_str::<PanelsPlanned>(summary).ok();
         let mut parts = Vec::new();
-        if designed.is_none() && !summary.is_empty() {
+        if designed.is_none() && planned.is_none() && !summary.is_empty() {
             parts.push(summary.to_string());
         }
         let titles: Vec<&str> = self.added.iter().map(|(_, title)| title.as_str()).collect();
@@ -267,7 +223,9 @@ impl Gathered {
         if let Some(error) = &self.unfenced {
             result.notes.push(format!("{UNFENCED}{error}"));
         }
-        let notes = designed.map(|designed| designed.notes);
+        let notes = designed
+            .map(|designed| designed.notes)
+            .or(planned.map(|planned| planned.notes));
         parts.extend(notes.filter(|notes| !notes.trim().is_empty()));
         result.summary = parts.join("\n\n");
     }

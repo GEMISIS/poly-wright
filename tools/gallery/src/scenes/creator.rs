@@ -142,7 +142,7 @@ fn propose(stage: &mut Stage, new: bool) {
     stage.settle();
 }
 
-fn proposal(stage: &mut Stage) {
+pub(super) fn proposal(stage: &mut Stage) {
     interview(stage, CreatorMode::NewProject);
     propose(stage, true);
 }
@@ -152,7 +152,7 @@ fn change(stage: &mut Stage) {
     stage.click("Change something");
 }
 
-fn progress(stage: &mut Stage, steps: Vec<(CreationStep, StepState, Option<&str>)>) {
+pub(super) fn progress(stage: &mut Stage, steps: Vec<(CreationStep, StepState, Option<&str>)>) {
     for (step, state, detail) in steps {
         stage.emit(Event::CreationProgress(CreationProgress {
             step,

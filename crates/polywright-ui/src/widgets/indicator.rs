@@ -8,8 +8,8 @@
 //! spinner(ui, 16.0);
 //! skeleton(ui, vec2(240.0, 14.0));
 //! monogram(ui, "NO", "Northstar", 28.0);
-//! progress_row(ui, "Scaffold the project", ProgressState::Running, Some("Installing packages"));
-//! let row = ProgressRow::new("Scaffold the project", ProgressState::Waiting)
+//! progress_row(ui, "Set up the project", ProgressState::Running, Some("Installing packages"));
+//! let row = ProgressRow::new("Set up the project", ProgressState::Waiting)
 //!     .detail(Some("Waiting for your OK"))
 //!     .action("Review")
 //!     .show(ui);
@@ -329,7 +329,7 @@ impl ProgressState {
 /// One row of a progress checklist, with an optional link at its end.
 ///
 /// ```ignore
-/// let row = ProgressRow::new("Scaffold the project", ProgressState::Waiting)
+/// let row = ProgressRow::new("Set up the project", ProgressState::Waiting)
 ///     .detail(Some("Waiting for your OK"))
 ///     .action("Review")
 ///     .show(ui);

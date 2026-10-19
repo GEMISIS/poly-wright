@@ -101,6 +101,9 @@ pub(crate) struct Workspace {
     pub(crate) refusals: BTreeMap<String, String>,
     /// Views whose content changed since the user last looked at them.
     pub(crate) changed: BTreeSet<String>,
+    /// Views new to the workspace since the user last looked at them:
+    /// landed by a task, or arrived from the project's files.
+    pub(crate) fresh: BTreeSet<String>,
     /// The project files each view binds, by view id.
     pub(crate) files: BTreeMap<String, ViewFiles>,
     /// The versions finished tasks waiting in Changes would leave, by view
@@ -135,21 +138,27 @@ impl Workspace {
     }
 
     /// The workspace arrived. A view whose spec is unchanged keeps its local
-    /// data, so edits survive a reload. A view whose content is new since
-    /// the last workspace (not just renamed, moved or kept) is marked
-    /// changed until the user looks at it. Previews follow the views they
-    /// preview.
+    /// data, so edits survive a reload. A view new since the last workspace
+    /// is marked new, and one whose content changed (not just renamed, moved
+    /// or kept) is marked changed, until the user looks at it. Previews
+    /// follow the views they preview.
     pub(crate) fn loaded(&mut self, manifest: WorkspaceManifest) {
         let mut old = std::mem::take(&mut self.views);
         for spec in &manifest.views {
             let before = old.iter().find(|view| view.spec.id == spec.id);
-            let new_content = before.map_or(self.seen, |view| view.spec.a2ui != spec.a2ui);
-            if new_content {
-                self.changed.insert(spec.id.clone());
+            match before {
+                None if self.seen => {
+                    self.fresh.insert(spec.id.clone());
+                }
+                Some(view) if view.spec.a2ui != spec.a2ui => {
+                    self.changed.insert(spec.id.clone());
+                }
+                _ => {}
             }
         }
-        self.changed
-            .retain(|id| manifest.views.iter().any(|spec| &spec.id == id));
+        let shown = |id: &String| manifest.views.iter().any(|spec| &spec.id == id);
+        self.changed.retain(shown);
+        self.fresh.retain(shown);
         self.files
             .retain(|id, _| manifest.views.iter().any(|spec| &spec.id == id));
         self.seen = true;
@@ -174,6 +183,12 @@ impl Workspace {
         for (id, task) in previewed {
             self.preview(&id, &task);
         }
+    }
+
+    /// A task landed the panels `views`: they are new until the user looks
+    /// at them.
+    pub(crate) fn arrived(&mut self, views: &[String]) {
+        self.fresh.extend(views.iter().cloned());
     }
 
     /// The worker read the files the view `id` binds: draw it again with

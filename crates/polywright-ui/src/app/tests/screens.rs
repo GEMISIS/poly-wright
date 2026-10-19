@@ -624,3 +624,43 @@ fn a_set_up_project_never_enters_the_creator() {
     let rig = Rig::new().loaded();
     assert_eq!(rig.project_screen().mode, ProjectMode::Workspace);
 }
+
+#[test]
+fn a_new_project_opens_once_its_scaffold_lands_while_its_panels_count_down() {
+    use crate::screens::creator::generation::{EARLY_NOTE, OPEN_EARLY, open_early};
+    let _trace = tracing_guard();
+    let mut rig = creating();
+    rig.emit(progress(CreationStep::SaveConfig, StepState::Done, None));
+    rig.emit(progress(CreationStep::Scaffold, StepState::Running, None));
+    rig.emit(progress(
+        CreationStep::Panels,
+        StepState::Running,
+        Some("4 panels planned"),
+    ));
+    rig.harness.run();
+    assert!(!rig.has_label(OPEN_EARLY), "not before the scaffold lands");
+    rig.emit(progress(CreationStep::Scaffold, StepState::Done, None));
+    rig.emit(progress(
+        CreationStep::Panels,
+        StepState::Running,
+        Some("Building panels · 2 of 4 left"),
+    ));
+    rig.harness.run();
+    assert!(rig.has_label(EARLY_NOTE));
+    let row = rig
+        .harness
+        .get_by_label("Generate the workspace panels: running");
+    assert_eq!(
+        row.value().as_deref(),
+        Some("Building panels · 2 of 4 left")
+    );
+    rig.click(OPEN_EARLY);
+    rig.harness.run();
+    assert_eq!(rig.project_screen().mode, ProjectMode::Workspace);
+    // Setting up goes on: once it is over, the early way in is gone.
+    let creation = &rig.project_screen().model.creation;
+    assert!(open_early(creation));
+    let mut over = creation.clone();
+    over.finished = true;
+    assert!(!open_early(&over));
+}

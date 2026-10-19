@@ -107,19 +107,27 @@ fn new_content_from_a_later_workspace_is_marked_changed_until_seen() {
     workspace.loaded(manifest(vec![view("todos", "Renamed", TODO_VIEW, false)]));
     assert!(workspace.changed.is_empty());
 
-    // New content, and a new panel, are.
+    // New content is a change; a new panel is new.
     let other = r#"{"components": [{"id": "root", "component": "Text", "text": "Hi"}]}"#;
     workspace.loaded(manifest(vec![
         view("todos", "Renamed", other, true),
         view("ideas", "Ideas", TODO_VIEW, true),
     ]));
-    let changed: Vec<&str> = workspace.changed.iter().map(String::as_str).collect();
-    assert_eq!(changed, ["ideas", "todos"]);
+    let ids =
+        |set: &std::collections::BTreeSet<String>| -> Vec<String> { set.iter().cloned().collect() };
+    assert_eq!(ids(&workspace.changed), ["todos"]);
+    assert_eq!(ids(&workspace.fresh), ["ideas"]);
 
     // A panel that leaves takes its mark with it.
     workspace.loaded(manifest(vec![view("ideas", "Ideas", TODO_VIEW, true)]));
-    let changed: Vec<&str> = workspace.changed.iter().map(String::as_str).collect();
-    assert_eq!(changed, ["ideas"]);
+    assert!(workspace.changed.is_empty());
+    assert_eq!(ids(&workspace.fresh), ["ideas"]);
+    workspace.loaded(manifest(Vec::new()));
+    assert!(workspace.fresh.is_empty());
+
+    // A panel a task landed is new, even before the workspace shows it.
+    workspace.arrived(&["roadmap".to_string()]);
+    assert_eq!(ids(&workspace.fresh), ["roadmap"]);
 }
 
 // ── Bound files and the versions tasks would leave ──────────────────────

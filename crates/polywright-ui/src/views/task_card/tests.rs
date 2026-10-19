@@ -84,6 +84,20 @@ fn a_running_task_s_line_is_worded_as_the_user_watches() {
     let idle = task_at("u", "Idle", TaskStatus::Running { stage: None }, 0);
     tasks.loaded(vec![idle.clone()]);
     assert_eq!(task_detail(&tasks, &idle, AgentView::Progress), None);
+    // A stage PolyWright put in words is said as it is.
+    let said = "Planned: waiting for the starting setup to land";
+    let planned = TaskStatus::Running {
+        stage: Some(said.to_string()),
+    };
+    let waiting = task_at("w", "Design the starting panels", planned, 0);
+    for view in [AgentView::Progress, AgentView::Everything] {
+        assert_eq!(
+            task_detail(&tasks, &waiting, view).as_deref(),
+            Some(said),
+            "{view:?}"
+        );
+    }
+    assert_eq!(task_detail(&tasks, &waiting, AgentView::Results), None);
     let failed = task_at(
         "v",
         "Broke",

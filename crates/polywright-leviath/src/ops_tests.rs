@@ -34,6 +34,8 @@ fn every_document_is_valid_against_leviath_s_schema() {
         ("web tools", catalog_ops::WEB_TOOLS),
         ("mcp servers", catalog_ops::MCP_SERVERS),
         ("workers", crate::workers::WORKERS),
+        ("region", crate::inspect::REGION),
+        ("stage times", crate::inspect::STAGE_TIMES),
         ("send message", crate::messages::SEND),
         ("run status", crate::messages::STATUS),
         ("progress", crate::messages::PROGRESS),

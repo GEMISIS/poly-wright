@@ -322,6 +322,7 @@ impl ChatState {
             | Event::Workspace(_)
             | Event::PanelFiles { .. }
             | Event::PanelPending { .. }
+            | Event::PanelsBuilding { .. }
             | Event::ProjectConfig(_)
             | Event::ActivityStarted { .. }
             | Event::ActivityFinished { .. }

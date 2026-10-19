@@ -50,6 +50,27 @@ pub(crate) const DETAILS: &str = "Details";
 /// What the button to a finished task's changes says.
 pub(crate) const REVIEW: &str = "Review changes";
 
+/// What the button to the one panel a task the user asked for landed says.
+pub(crate) const OPEN_PANEL: &str = "Open panel";
+
+/// The panels the user asked `task` for that have landed, as their id and
+/// what the button to each says: "Open panel" for one, "Open Roadmap" for
+/// each of several.
+pub(crate) fn open_panels(tasks: &Tasks, task: &TaskId) -> Vec<(String, String)> {
+    let landed = tasks.panels.get(task).filter(|panels| panels.asked);
+    let landed = landed.map_or(&[][..], |panels| panels.landed.as_slice());
+    landed
+        .iter()
+        .map(|(id, title)| {
+            let label = match landed.len() {
+                1 => OPEN_PANEL.to_string(),
+                _ => format!("Open {title}"),
+            };
+            (id.clone(), label)
+        })
+        .collect()
+}
+
 /// Draw the card for one task.
 pub(crate) fn show(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut Out<'_>) {
     common::card(ui, &mut |ui| contents(ui, card, ui_state, out));
@@ -126,6 +147,18 @@ fn contents(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut 
             }
         }
         auto_approved(ui, record);
+        let panels = open_panels(card.tasks, card.task);
+        if !panels.is_empty() {
+            ui.add_space(space::S8);
+            ui.horizontal_wrapped(|ui| {
+                for (view, label) in panels {
+                    let open = Button::secondary(label).icon(Icon::Panel).size(Size::Small);
+                    if open.show(ui).clicked() {
+                        ui_state.page = super::Page::Panel(view);
+                    }
+                }
+            });
+        }
     });
 }
 

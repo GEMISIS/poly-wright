@@ -20,6 +20,7 @@
 //! | `web.rs` | a panel's web views and 3D models, as placeholders | web views |
 //! | `setup.rs` | setting up in the background, progress detail, notifications | round 5 |
 //! | `editor.rs` | the in-app editor: a file, its menu, a newer version, a preview | editor |
+//! | `pipeline.rs` | panels arriving as they're built | panels pipeline |
 
 mod about;
 mod agents;
@@ -32,6 +33,7 @@ mod editor;
 mod onboarding;
 mod panels;
 mod permissions;
+mod pipeline;
 mod project;
 mod report;
 mod settings;
@@ -137,5 +139,6 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(web::scenes());
     scenes.extend(setup::scenes());
     scenes.extend(editor::scenes());
+    scenes.extend(pipeline::scenes());
     scenes
 }

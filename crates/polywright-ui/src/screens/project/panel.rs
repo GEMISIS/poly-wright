@@ -148,10 +148,12 @@ pub(crate) fn updated_opacity(age: f64) -> f32 {
 pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     let p = colors(ui);
     let frame = page_frame(&ctx.ui_state.page, ctx.project, &ctx.model.workspace);
-    if let Page::Panel(id) = &ctx.ui_state.page
-        && ctx.model.workspace.changed.remove(id)
-    {
-        ui.data_mut(|data| data.insert_temp(updated_key(id), ctx.now));
+    if let Page::Panel(id) = &ctx.ui_state.page {
+        // Seen: new no more.
+        ctx.model.workspace.fresh.remove(id);
+        if ctx.model.workspace.changed.remove(id) {
+            ui.data_mut(|data| data.insert_temp(updated_key(id), ctx.now));
+        }
     }
     let content = egui::Frame::NONE.fill(p.base);
     egui::CentralPanel::default().frame(content).show(ui, |ui| {

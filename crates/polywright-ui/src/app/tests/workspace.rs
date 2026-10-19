@@ -299,7 +299,11 @@ fn a_panel_s_header_menu_moves_and_renames_it() {
 fn new_content_is_marked_in_the_nav_and_said_in_the_header() {
     let _trace = tracing_guard();
     let mut rig = with_views(three());
+    // Panels that arrived after the first workspace are new until seen.
+    assert_eq!(rig.nav_value("B"), "new");
+    rig.show("B");
     rig.show("A");
+    assert_eq!(rig.nav_value("B"), "", "seen");
     let mut views = three();
     views[0].a2ui = OTHER.parse().expect("json");
     views[1].a2ui = OTHER.parse().expect("json");

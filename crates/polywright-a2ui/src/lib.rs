@@ -595,6 +595,10 @@ pub struct Recipe {
     pub guide: &'static str,
     /// A complete view document, as JSON text.
     pub example: &'static str,
+    /// Whether it fits only a project that is software (code with builds,
+    /// tests or an API). The others fit any kind of project: a video
+    /// channel, social media, a book.
+    pub software: bool,
 }
 
 /// Why a document is not a valid view.
@@ -714,9 +718,11 @@ pub fn authoring_guide() -> &'static str {
     guide::GUIDE
 }
 
-/// Every panel recipe: `architecture`, `roadmap`, `test-health`,
-/// `api-surface`, `dependencies` and `decisions`. Each example binds its
-/// files and parses and renders with them.
+/// Every panel recipe: for any kind of project `pipeline`, `calendar`,
+/// `assets`, `checklist`, `metrics`, `roadmap`, `decisions` and
+/// `model-viewer`, and for software only `architecture`, `test-health`,
+/// `api-surface` and `dependencies`. Each example binds its files and
+/// parses and renders with them.
 pub fn recipes() -> &'static [Recipe] {
     &recipes::RECIPES
 }

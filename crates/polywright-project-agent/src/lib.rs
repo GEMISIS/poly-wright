@@ -28,6 +28,7 @@ use std::sync::Arc;
 
 use polywright_backend::{AgentCatalog, Backend, CredentialProvider, Reasoner};
 use polywright_core::evidence::Surroundings;
+use polywright_core::landing::Lander;
 use polywright_core::settings::SettingsStore;
 use polywright_core::store::StateStore;
 use polywright_core::vcs::Vcs;
@@ -50,6 +51,7 @@ mod generate;
 mod land;
 mod panel_watch;
 mod panels;
+mod pipeline;
 pub mod policy;
 mod record;
 mod restart;
@@ -93,6 +95,10 @@ pub struct ServiceParts {
     /// Where the Project Creator looks for evidence of how the user works:
     /// their home, their projects folder and their `PATH`.
     pub surroundings: Surroundings,
+    /// How a task's changes land in the project, when the composition root
+    /// has a landing engine. With one, a panel designer's panels land one by
+    /// one as its builders finish; without, they arrive with its task.
+    pub lander: Option<Arc<dyn Lander>>,
 }
 
 /// Checks an A2UI view document: `Ok` when it can be drawn, otherwise a
