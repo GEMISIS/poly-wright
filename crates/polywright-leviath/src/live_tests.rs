@@ -13,6 +13,9 @@
 //! An isolated home has no provider, so `lev doctor --offline` fails there
 //! and the full preflight would stop. The test runs each step itself instead,
 //! and never configures a key (a dummy key makes `lev` call the provider).
+//! It also refuses to run with any `*_API_KEY` in its environment, which
+//! `lev serve` would inherit and use: prefix the command with `env -u NAME`
+//! for each one it names.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -36,6 +39,17 @@ fn isolated_home() -> PathBuf {
     assert!(
         name.starts_with("/tmp/pwl.") || name.starts_with("/private/tmp/pwl."),
         "refusing to touch a Leviath home that is not a throwaway /tmp/pwl.* directory: {name}"
+    );
+    // `lev serve` inherits this environment, and a provider reads its key
+    // from it: a real key here would be used (the catalog reads Meshy's with
+    // one). Run the test with `env -u NAME` for each of these.
+    let keys: Vec<String> = std::env::vars_os()
+        .filter_map(|(name, _)| name.into_string().ok())
+        .filter(|name| name.ends_with("_API_KEY"))
+        .collect();
+    assert!(
+        keys.is_empty(),
+        "refusing to run with provider keys in the environment: unset {keys:?}"
     );
     home
 }
@@ -171,6 +185,35 @@ async fn live_sidecar_probe_validate_and_subscribe() {
         .expect("runs by metadata");
     println!("find: {found}");
     assert_eq!(found["runs"]["results"], json!([]));
+
+    // The capability reads, against the live schema. This home has no key,
+    // so whatever `models` lists, every provider this build knows is in
+    // `providers`, configured or not.
+    let models = crate::catalog::models(&client, t).await;
+    println!("models: {models:?}");
+    assert!(models.is_ok());
+    let (providers, order) = crate::catalog::providers(&client, t)
+        .await
+        .expect("providers");
+    println!("providers: {providers:?}\norder: {order:?}");
+    assert!(providers.iter().any(|p| p.id == "openai" && !p.configured));
+    let coder: Value =
+        serde_json::from_str(include_str!("../tests/fixtures/coder-graph.json")).expect("graph");
+    let workdir = std::env::temp_dir().to_string_lossy().into_owned();
+    let issues = crate::catalog::validate(&client, coder, &workdir, t)
+        .await
+        .expect("validateSpawn answers");
+    println!("coder graph issues: {issues:?}");
+    let plan = crate::catalog::plan_web_tools(&client, t).await;
+    println!("web tools plan: {:?}", plan.as_ref().map(|p| p.len()));
+    assert!(
+        plan.is_ok()
+            || plan
+                == Err(polywright_backend::BackendError::Rejected(
+                    crate::catalog::NO_WEB_TOOLS.into()
+                )),
+        "{plan:?}"
+    );
 
     // The subscription opens with the task filter.
     let endpoint = Endpoint {
