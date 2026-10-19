@@ -22,9 +22,9 @@ use polywright_core::{Secret, TaskId};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::catalog_ops::VALIDATE as VALIDATE_SPAWN;
 use crate::host::SystemHost;
 use crate::inputs::{spawn_request, task_filter};
-use crate::mock_tests::VALIDATE_SPAWN;
 use crate::ops::{FIND, RUN};
 use crate::spawn::ProcessSpawner;
 
