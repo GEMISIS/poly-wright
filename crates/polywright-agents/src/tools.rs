@@ -351,11 +351,15 @@ fn propose_view() -> ToolSpec {
 /// A view document's schema, from [`polywright_a2ui::json_schema`], as a
 /// parameter: without the `$schema` that belongs only at a document's root.
 fn view_schema() -> Value {
-    let mut schema = polywright_a2ui::json_schema();
-    if let Some(fields) = schema.as_object_mut() {
-        fields.remove("$schema");
-    }
-    schema
+    let schema = polywright_a2ui::json_schema();
+    let fields = schema
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| *key != "$schema")
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    Value::Object(fields)
 }
 
 fn propose_project() -> ToolSpec {
