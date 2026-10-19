@@ -321,6 +321,9 @@ impl PolyWrightApp {
         about::show(ui, &mut self.shell.about);
         let mut auditioned = Vec::new();
         let mut again = false;
+        // Over first-run setup, Settings shows the user's own sections, as
+        // the start page does, whichever screen is behind it.
+        let onboarding = self.welcome.covers_screen();
         let mut user = UserCtx {
             prefs: &mut self.prefs,
             folder: &mut self.shell.folder,
@@ -331,19 +334,11 @@ impl PolyWrightApp {
             locations: &self.shell.locations,
             now,
             setup_again: &mut again,
+            setup: self.welcome.setup.as_mut(),
+            onboarding,
         };
         match &mut self.screen {
-            Screen::Start(_) => {
-                settings::show(
-                    ui,
-                    &mut self.settings,
-                    &SettingsSection::USER,
-                    &mut |ui, section| {
-                        user_section(ui, section, &mut user);
-                    },
-                );
-            }
-            Screen::Project(project) => {
+            Screen::Project(project) if !onboarding => {
                 let screen = &mut **project;
                 let mut out = Out {
                     outbox: &mut screen.outbox,
@@ -360,6 +355,16 @@ impl PolyWrightApp {
                     &SettingsSection::ALL,
                     &mut |ui, section| {
                         project_section(ui, section, &mut user, &mut ctx);
+                    },
+                );
+            }
+            Screen::Start(_) | Screen::Project(_) => {
+                settings::show(
+                    ui,
+                    &mut self.settings,
+                    &SettingsSection::USER,
+                    &mut |ui, section| {
+                        user_section(ui, section, &mut user);
                     },
                 );
             }

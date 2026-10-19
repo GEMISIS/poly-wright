@@ -21,6 +21,7 @@ mod screens;
 mod settings;
 mod start;
 mod tasks;
+mod unattended;
 mod welcome;
 mod workspace;
 

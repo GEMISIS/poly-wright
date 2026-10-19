@@ -4,6 +4,8 @@
 //!
 //! ```ignore
 //! if option_row(ui, "Balanced", "Asks about decisions that matter…", chosen, "Your default: Balanced").clicked() { .. }
+//! let risky = "Agents also run commands without asking.";
+//! if warned_option_row(ui, "Autonomous", "Works on its own…", risky, chosen, "Autonomous").clicked() { .. }
 //! ```
 
 use eframe::egui::{
@@ -12,12 +14,38 @@ use eframe::egui::{
 };
 
 use super::{blend, ease, focus_ring, hand};
-use crate::theme::{Text, colors, radius, space};
+use crate::icons::{self, Icon};
+use crate::theme::{Text, Tone, colors, radius, space};
 
 /// One option: a radio mark, `title` and `body`, outlined in the accent
 /// when `selected`. `name` is what screen readers call it. Clicking it
 /// returns a clicked response; the caller decides what that changes.
 pub fn option_row(ui: &mut Ui, title: &str, body: &str, selected: bool, name: &str) -> Response {
+    row(ui, title, body, None, selected, name)
+}
+
+/// [`option_row`] with a line under `body` that warns of a risk the option
+/// takes, beside a small warning mark, in the warning tone.
+pub fn warned_option_row(
+    ui: &mut Ui,
+    title: &str,
+    body: &str,
+    warning: &str,
+    selected: bool,
+    name: &str,
+) -> Response {
+    row(ui, title, body, Some(warning), selected, name)
+}
+
+/// An option row, with its warning when it has one.
+fn row(
+    ui: &mut Ui,
+    title: &str,
+    body: &str,
+    warning: Option<&str>,
+    selected: bool,
+    name: &str,
+) -> Response {
     let p = colors(ui);
     let fill_slot = ui.painter().add(egui::Shape::Noop);
     let mark = 18.0;
@@ -40,6 +68,10 @@ pub fn option_row(ui: &mut Ui, title: &str, body: &str, selected: bool, name: &s
                     ui.spacing_mut().item_spacing.y = space::S2;
                     ui.label(Text::BodyStrong.color(title, p.text));
                     ui.add(egui::Label::new(Text::Callout.color(body, p.text_secondary)).wrap());
+                    if let Some(warning) = warning {
+                        ui.add_space(space::S4);
+                        warning_line(ui, warning);
+                    }
                 });
         })
         .response;
@@ -78,4 +110,14 @@ pub fn option_row(ui: &mut Ui, title: &str, body: &str, selected: bool, name: &s
     }
     focus_ring(ui, &response, rect, corner);
     hand(ui, response)
+}
+
+/// A warning mark and `text`, wrapping beside it, in the warning tone.
+fn warning_line(ui: &mut Ui, text: &str) {
+    let tone = colors(ui).tone(Tone::Warning);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = space::S4;
+        icons::show(ui, Icon::Warning, 14.0, tone);
+        ui.add(egui::Label::new(Text::Callout.color(text, tone)).wrap());
+    });
 }

@@ -22,8 +22,8 @@
 //! | [`layout`] | [`card`], [`section_label`], [`page_header`], [`key_value`], [`empty_state`], [`breadcrumb`], [`disclosure`], [`divider`] |
 //! | [`nav`] | [`nav_row`] |
 //! | [`live`] | [`agent_pill`], [`sparkline`], [`add_tile`] |
-//! | [`menu`] | [`more_menu`], [`context_menu`], [`confirm_popover`] |
-//! | [`option`] | [`option_row`] |
+//! | [`menu`] | [`more_menu`], [`context_menu`], [`confirm_popover`], [`confirm_popover_end`] |
+//! | [`option`] | [`option_row`], [`warned_option_row`] |
 //! | [`picture`] | [`picture_choice`] |
 //! | [`menu_bar`](mod@menu_bar) | [`menu_bar()`], [`menu_title`], [`menu_entry`], [`submenu`] |
 //! | [`close`] | [`dialog_close`], [`CloseStyle`] |
@@ -58,10 +58,10 @@ pub use layout::{
     section_label,
 };
 pub use live::{AgentPill, add_tile, agent_pill, sparkline};
-pub use menu::{Confirm, confirm_popover, context_menu, more_menu};
+pub use menu::{Confirm, confirm_popover, confirm_popover_end, context_menu, more_menu};
 pub use menu_bar::{MenuEntry, menu_bar, menu_entry, menu_title, submenu};
 pub use nav::{NavItem, NavState, nav_row};
-pub use option::option_row;
+pub use option::{option_row, warned_option_row};
 pub use picture::{Picture, picture_choice};
 
 /// How big a control is. Everything in a row lines up on one of these
