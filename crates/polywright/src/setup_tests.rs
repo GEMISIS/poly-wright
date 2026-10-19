@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use polywright_core::decision::AutonomyLevel;
+use polywright_core::setup::ProviderPreference;
 
 use super::*;
 use crate::fakes::{ClosedPipe, FakeService, Step, bare_report, ready_report};
@@ -66,6 +67,27 @@ fn the_human_report_says_what_is_ready() {
 }
 
 #[test]
+fn the_human_report_says_when_specialists_cannot_use_the_meta_key() {
+    let report = SetupReport {
+        meta_preference: ProviderPreference::LeftOut {
+            preference: vec!["anthropic".to_string(), "openai".to_string()],
+        },
+        ..ready_report()
+    };
+    let outcome = run_on(&answering(report), false);
+    outcome.result.unwrap();
+    assert!(
+        outcome.out.contains(
+            "  Leviath:  ready (lev 0.6.4)\n  Meta:     specialists can't use your key yet; \
+             Leviath sends them to anthropic, openai (the window can add Meta after them)\n  \
+             Model:"
+        ),
+        "{}",
+        outcome.out
+    );
+}
+
+#[test]
 fn the_json_report_has_the_documented_fields() {
     let outcome = run_on(&answering(bare_report()), true);
     outcome.result.unwrap();
@@ -87,6 +109,7 @@ fn the_json_report_has_the_documented_fields() {
             "git_repo": false,
             "autonomy": "balanced",
             "autonomy_from_project": false,
+            "meta_preference": { "state": "unknown" },
             "polywright_version": env!("CARGO_PKG_VERSION"),
         })
     );

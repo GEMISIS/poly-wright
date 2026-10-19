@@ -179,6 +179,44 @@ async fn a_server_that_never_gets_ready_says_why() {
 }
 
 #[tokio::test]
+async fn a_reading_server_has_no_admin_rights_and_needs_the_daemon_running() {
+    let rig = Rig::new(false).await;
+    let handle = rig.serve();
+    let session = AdminSession::open_reader(lev(), &parts(&rig), "w")
+        .await
+        .map_err(|e| format!("{e:?}"))
+        .expect("open");
+    let calls = rig.spawner.calls.lock().expect("calls").clone();
+    assert_eq!(
+        args_of(calls.last().expect("serve")),
+        "serve --host 127.0.0.1 --port 0 --name pw-read-w"
+    );
+    session.close().await;
+    assert!(handle.child.killed());
+
+    let (script, mut handle) = process(&["not ready"], &["Error: no"]);
+    rig.spawner.spawn_next(script);
+    handle.exit("exit status: 2");
+    let text = unavailable(AdminSession::open_reader(lev(), &parts(&rig), "w").await);
+    assert_eq!(
+        text,
+        "Leviath's API server for settings (lev serve) did not start: Error: no"
+    );
+
+    let spawner = Arc::new(FakeSpawner::default());
+    spawner
+        .on("--version", ok("lev 0.6.4"))
+        .on("daemon status", ok("daemon not running"));
+    let stopped = Rig {
+        mock: rig.mock,
+        spawner,
+    };
+    let text = unavailable(AdminSession::open_reader(lev(), &parts(&stopped), "w").await);
+    assert_eq!(text, DAEMON_STOPPED);
+    assert_eq!(stopped.spawner.args().len(), 2, "nothing was started");
+}
+
+#[tokio::test]
 async fn a_server_whose_probe_fails_is_closed() {
     let rig = Rig::new(false).await;
     let mock = crate::mock_tests::Mock::start().await;

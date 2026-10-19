@@ -19,6 +19,8 @@ pub(crate) struct SetupState {
     pub(crate) initializing_state: bool,
     /// Whether the project is being made a git repository.
     pub(crate) initializing_git: bool,
+    /// Whether Meta is being added to Leviath's provider preference.
+    pub(crate) preferring_meta: bool,
     /// Why the last settings or setup command was refused, until the user
     /// sends another.
     pub(crate) refusal: Option<String>,
@@ -57,6 +59,7 @@ impl SetupState {
         self.saving_key = false;
         self.initializing_state = false;
         self.initializing_git = false;
+        self.preferring_meta = false;
         self.refusal = Some(message);
     }
 

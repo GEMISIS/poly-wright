@@ -44,6 +44,7 @@ Release binaries ship through the alpha, beta and stable channels described in [
 - **One API key.**
   - PolyWright shares Leviath's Meta key through the OS credential store by default, or keeps its own.
   - A key you store is PolyWright's own; sharing it gives it to Leviath through Leviath's own settings (`updateConfig`), which works in both of Leviath's credential stores, instead of writing Leviath's keychain item.
+  - Sharing the key into a Leviath with no other provider set up, no provider order and no usable default makes Meta its default provider, so specialists run on it ("Specialists will use Meta, your only provider"). A provider preference you already have is never changed: while it leaves Meta out, the setup checklist and first-run setup say "Specialists can't use your Meta key yet" and offer **Let specialists use Meta**, which, once you confirm, adds Meta at the end of your provider order so your own order still comes first.
   - Keys are read off the UI thread and never logged or written to project files.
   - `-contributor` models need explicit consent to data sharing.
 - **Project state.** It lives in `.polywright/`, created only after you agree: the manifest, views and decision ledger are meant to be committed; transcripts, task records and worktrees are git-ignored.

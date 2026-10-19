@@ -25,7 +25,7 @@ use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::{
     CredentialSource, MemorySettingsStore, SettingsError, SettingsStore, UserSettings,
 };
-use polywright_core::setup::{BackendStatus, CredentialStatus, SetupReport};
+use polywright_core::setup::{BackendStatus, CredentialStatus, ProviderPreference, SetupReport};
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::store::{MemoryStateStore, StateStore, StoreError, TranscriptRecord};
 use polywright_core::task::{ChangedFile, FileChange, TaskRecord};
@@ -501,6 +501,19 @@ impl Backend for TestBackend {
         key: Option<Secret>,
     ) -> BoxFuture<'_, Result<ConnectOutcome, BackendError>> {
         self.inner.connect(how, key)
+    }
+    fn share_key(
+        &self,
+        provider: String,
+        key: Secret,
+    ) -> BoxFuture<'_, Result<ProviderPreference, BackendError>> {
+        self.inner.share_key(provider, key)
+    }
+    fn prefer_provider(
+        &self,
+        provider: String,
+    ) -> BoxFuture<'_, Result<ProviderPreference, BackendError>> {
+        self.inner.prefer_provider(provider)
     }
     fn install_web_tools(
         &self,

@@ -189,6 +189,7 @@ pub(crate) fn ready_report() -> SetupReport {
         git_note: None,
         autonomy: AutonomyLevel::Balanced,
         autonomy_from_project: false,
+        meta_preference: polywright_core::setup::ProviderPreference::Unknown,
     }
 }
 
@@ -209,6 +210,7 @@ pub(crate) fn bare_report() -> SetupReport {
         git_note: None,
         autonomy: AutonomyLevel::Balanced,
         autonomy_from_project: false,
+        meta_preference: polywright_core::setup::ProviderPreference::Unknown,
     }
 }
 

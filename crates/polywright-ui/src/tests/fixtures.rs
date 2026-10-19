@@ -10,7 +10,9 @@ use polywright_core::decision::{
 };
 use polywright_core::launcher::UserSetup;
 use polywright_core::settings::{CredentialSource, ONBOARDING_VERSION};
-use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin, SetupReport};
+use polywright_core::setup::{
+    BackendStatus, CredentialStatus, KeyOrigin, ProviderPreference, SetupReport,
+};
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult};
 use polywright_core::workspace::ViewSpec;
 use polywright_core::{ConversationId, DecisionId, MessageId, QuestionId, TaskId, TaskStatus};
@@ -152,6 +154,9 @@ pub(crate) fn ready_report() -> SetupReport {
         git_note: None,
         autonomy: AutonomyLevel::Balanced,
         autonomy_from_project: false,
+        meta_preference: ProviderPreference::Preferred {
+            made_default: false,
+        },
     }
 }
 
@@ -164,6 +169,14 @@ pub(crate) fn ready_user() -> UserSetup {
         task_runner: report.backend,
         autonomy: AutonomyLevel::Balanced,
         onboarding: Some(ONBOARDING_VERSION),
+        meta_preference: report.meta_preference,
+    }
+}
+
+/// Where Meta stands when Leviath prefers Anthropic and leaves Meta out.
+pub(crate) fn meta_left_out() -> ProviderPreference {
+    ProviderPreference::LeftOut {
+        preference: vec!["anthropic".to_string()],
     }
 }
 
@@ -195,6 +208,7 @@ pub(crate) fn missing_report() -> SetupReport {
         git_note: None,
         autonomy: AutonomyLevel::Balanced,
         autonomy_from_project: false,
+        meta_preference: ProviderPreference::Unknown,
     }
 }
 

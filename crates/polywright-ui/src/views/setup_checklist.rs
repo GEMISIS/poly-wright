@@ -8,6 +8,7 @@
 //! | Task runner | Ready | Specialists need the task runner… | Learn how (leviath.dev) |
 //! | Version control | Ready | This folder isn't a git repository yet… | Make it a repository (confirmed) |
 //! | Project configuration | Saved with the project | PolyWright keeps panels and preferences… | Set up project |
+//! | Specialist models (only while Leviath's preference leaves Meta out) | — | Specialists can't use your Meta key yet… | Let specialists use Meta (confirmed) |
 //!
 //! A one-line summary leads ("2 of 4 ready — connect a model to start
 //! talking with the Project Agent."). Only the first row that is not ready
@@ -52,6 +53,14 @@ pub(crate) const ALL_SET: &str = "All set — everything this project needs is r
 pub(crate) const GIT_CONFIRM: &str = "This turns the folder into a git repository and records \
     everything in it as the first commit. It can’t be undone from PolyWright.";
 
+/// What letting specialists use Meta asks first.
+pub(crate) const META_CONFIRM: &str = "This adds Meta to the end of your Leviath provider \
+    preference, so the providers you already put first still come first wherever they serve a \
+    model. It changes your Leviath setup, which PolyWright can’t undo for you.";
+
+/// The action that lets specialists use Meta, and its confirmation.
+pub(crate) const LET_SPECIALISTS_USE_META: &str = "Let specialists use Meta";
+
 /// Which checklist to draw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Variant {
@@ -89,10 +98,13 @@ pub(crate) enum Item {
     VersionControl,
     /// The project's own configuration, kept with its code.
     ProjectConfig,
+    /// Whether specialists can run on the user's Meta key: listed only while
+    /// Leviath's provider preference leaves Meta out.
+    Specialists,
 }
 
 impl Item {
-    /// Every item, in the order to fix them.
+    /// Every item always listed, in the order to fix them.
     pub(crate) const ALL: [Self; 4] = [
         Self::Model,
         Self::TaskRunner,
@@ -107,6 +119,7 @@ impl Item {
             Self::TaskRunner => "Task runner",
             Self::VersionControl => "Version control",
             Self::ProjectConfig => "Project configuration",
+            Self::Specialists => "Specialist models",
         }
     }
 
@@ -122,6 +135,10 @@ impl Item {
             Self::ProjectConfig => {
                 "PolyWright keeps panels and preferences with your code so they travel with it."
             }
+            Self::Specialists => {
+                "Specialists can’t use your Meta key yet: Leviath only runs them on the \
+                 providers it prefers, and Meta isn’t one of them."
+            }
         }
     }
 
@@ -132,6 +149,7 @@ impl Item {
             Self::TaskRunner => "Learn how",
             Self::VersionControl => "Make it a repository",
             Self::ProjectConfig => "Set up project",
+            Self::Specialists => LET_SPECIALISTS_USE_META,
         }
     }
 
@@ -146,6 +164,33 @@ impl Item {
             Self::ProjectConfig => {
                 "set up the project so its panels and preferences travel with it."
             }
+            Self::Specialists => "let specialists use your Meta key.",
+        }
+    }
+
+    /// What its action asks first, for a one-way door: the confirmation it
+    /// waits on, and the words of the question.
+    fn confirmation(self) -> Option<(Confirm, widgets::Confirm<'static>)> {
+        match self {
+            Self::VersionControl => Some((
+                Confirm::InitGit,
+                widgets::Confirm {
+                    title: "Make this folder a repository?",
+                    body: GIT_CONFIRM,
+                    confirm: "Make it a repository",
+                    destructive: false,
+                },
+            )),
+            Self::Specialists => Some((
+                Confirm::PreferMeta,
+                widgets::Confirm {
+                    title: "Let specialists use Meta?",
+                    body: META_CONFIRM,
+                    confirm: LET_SPECIALISTS_USE_META,
+                    destructive: false,
+                },
+            )),
+            Self::Model | Self::TaskRunner | Self::ProjectConfig => None,
         }
     }
 }
@@ -190,12 +235,34 @@ pub(crate) fn rows(setup: &SetupState) -> Vec<Row> {
             })
             .collect();
     };
-    vec![
+    let mut rows = vec![
         model_row(report, setup.saving_key),
         runner_row(&report.backend),
         git_row(report, setup.initializing_git),
         config_row(report.project_state, setup.initializing_state),
-    ]
+    ];
+    rows.extend(specialists_row(report, setup.preferring_meta));
+    rows
+}
+
+/// The specialists' row, while Leviath's provider preference leaves Meta
+/// out.
+fn specialists_row(report: &SetupReport, preferring: bool) -> Option<Row> {
+    let preference = report.meta_preference.left_out()?;
+    let (state, value) = match preferring {
+        true => (RowState::Working, "Adding Meta…"),
+        false => (RowState::NotReady, "Can’t use Meta yet"),
+    };
+    Some(Row {
+        item: Item::Specialists,
+        state,
+        value,
+        details: format!(
+            "Leviath runs a specialist’s model on the first of these providers that serves it: \
+             {}. Meta goes at the end, so your own order still comes first.",
+            preference.join(", ")
+        ),
+    })
 }
 
 /// The model connection's row.
@@ -327,6 +394,7 @@ pub(crate) fn show(
         Some(Item::TaskRunner) => ui.ctx().open_url(OpenUrl::new_tab(RUNNER_URL)),
         Some(Item::VersionControl) => out.outbox.push(Command::InitGit),
         Some(Item::ProjectConfig) => out.outbox.push(Command::InitProjectState),
+        Some(Item::Specialists) => out.outbox.push(Command::LetSpecialistsUseMeta),
         None => {}
     }
 }
@@ -486,32 +554,27 @@ fn row_action(
     act(&response, row.item, ui_state, chosen);
 }
 
-/// Take `item`'s action when `response` was clicked: making the folder a
-/// repository asks first, in a popover under the control.
+/// Take `item`'s action when `response` was clicked: a one-way door
+/// (making the folder a repository, letting specialists use Meta) asks
+/// first, in a popover under the control.
 fn act(response: &Response, item: Item, ui_state: &mut UiState, chosen: &mut Option<Item>) {
-    if item != Item::VersionControl {
+    let Some((step, ask)) = item.confirmation() else {
         if response.clicked() {
             *chosen = Some(item);
         }
         return;
-    }
+    };
     // Only the control that asked shows the question, though Project start
     // and Settings can both offer it at once.
-    let anchor = egui::Id::unique(GIT_CONFIRM);
+    let anchor = egui::Id::unique(ask.body);
     if response.clicked() {
-        ui_state.confirm = Some(Confirm::InitGit);
+        ui_state.confirm = Some(step.clone());
         response
             .ctx
             .data_mut(|data| data.insert_temp(anchor, response.id));
     }
     let asker = response.ctx.data(|data| data.get_temp::<egui::Id>(anchor));
-    let mut open = ui_state.confirm == Some(Confirm::InitGit) && asker == Some(response.id);
-    let ask = widgets::Confirm {
-        title: "Make this folder a repository?",
-        body: GIT_CONFIRM,
-        confirm: "Make it a repository",
-        destructive: false,
-    };
+    let mut open = ui_state.confirm == Some(step) && asker == Some(response.id);
     let was_open = open;
     if widgets::confirm_popover(response, &mut open, ask) == Some(true) {
         *chosen = Some(item);

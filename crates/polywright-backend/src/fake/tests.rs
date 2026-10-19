@@ -373,6 +373,17 @@ async fn capability_methods_find_nothing_and_succeed_until_scripted() {
         backend.connect(how.clone(), key.clone()).await,
         Ok(ConnectOutcome::Done)
     );
+    let preferred = Ok(ProviderPreference::Preferred {
+        made_default: false,
+    });
+    let meta_key = Secret::new("sk-meta".to_string());
+    assert_eq!(
+        backend
+            .share_key("meta".to_string(), meta_key.clone())
+            .await,
+        preferred
+    );
+    assert_eq!(backend.prefer_provider("meta".to_string()).await, preferred);
     assert_eq!(backend.install_web_tools(None).await, Ok(()));
     assert_eq!(backend.validate_graph(graph.clone()).await, Ok(vec![]));
     assert_eq!(
@@ -381,6 +392,11 @@ async fn capability_methods_find_nothing_and_succeed_until_scripted() {
             FakeBackendCall::Models,
             FakeBackendCall::Providers,
             FakeBackendCall::Connect { how, key },
+            FakeBackendCall::ShareKey {
+                provider: "meta".to_string(),
+                key: meta_key,
+            },
+            FakeBackendCall::PreferProvider("meta".to_string()),
             FakeBackendCall::InstallWebTools { brave_key: None },
             FakeBackendCall::ValidateGraph(graph),
         ]
@@ -399,6 +415,10 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
         .on_providers(Ok((vec![acme()], vec!["acme".to_string()])))
         .on_connect(Err(refused.clone()))
         .on_connect(Ok(signed_in()))
+        .on_share_key(Err(down.clone()))
+        .on_share_key(Ok(made_default()))
+        .on_prefer_provider(Err(refused.clone()))
+        .on_prefer_provider(Ok(ProviderPreference::NotSetUp))
         .on_install_web_tools(Err(refused.clone()))
         .on_install_web_tools(Ok(()))
         .on_validate_graph(Err(down.clone()))
@@ -412,6 +432,10 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
         let models = backend.models().await;
         let providers = backend.providers().await;
         let connected = backend.connect(how.clone(), None).await;
+        let shared = backend
+            .share_key("meta".to_string(), Secret::new("sk".to_string()))
+            .await;
+        let preferred = backend.prefer_provider("meta".to_string()).await;
         let brave = Some(Secret::new("brave".to_string()));
         let installed = backend.install_web_tools(brave).await;
         let validated = backend.validate_graph(graph.clone()).await;
@@ -419,17 +443,25 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
             assert_eq!(models, Err(down.clone()));
             assert_eq!(providers, Err(down.clone()));
             assert_eq!(connected, Err(refused.clone()));
+            assert_eq!(shared, Err(down.clone()));
+            assert_eq!(preferred, Err(refused.clone()));
             assert_eq!(installed, Err(refused.clone()));
             assert_eq!(validated, Err(down.clone()));
         } else {
             assert_eq!(models, Ok(vec![mesh_model()]));
             assert_eq!(providers, Ok((vec![acme()], vec!["acme".to_string()])));
             assert_eq!(connected, Ok(signed_in()));
+            assert_eq!(shared, Ok(made_default()));
+            assert_eq!(preferred, Ok(ProviderPreference::NotSetUp));
             assert_eq!(installed, Ok(()));
             assert_eq!(validated, Ok(vec!["stages: missing".to_string()]));
         }
     }
-    assert_eq!(backend.calls().len(), 15);
+    assert_eq!(backend.calls().len(), 21);
+}
+
+fn made_default() -> ProviderPreference {
+    ProviderPreference::Preferred { made_default: true }
 }
 
 #[tokio::test]

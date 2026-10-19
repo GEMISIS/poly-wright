@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, OutputCommand};
 use egui_kittest::kittest::{NodeT, Queryable};
-use polywright_core::setup::{BackendStatus, SetupReport};
+use polywright_core::setup::{BackendStatus, ProviderPreference, SetupReport};
 use polywright_core::{Command, Event, Subject};
 use polywright_testkit::tracing_guard;
 
@@ -11,10 +11,10 @@ use super::banners::set_up_but_missing;
 use super::settings::settings_with;
 use crate::model::setup::SetupState;
 use crate::screens::settings::SettingsSection;
-use crate::tests::fixtures::{missing_report, ready_report};
+use crate::tests::fixtures::{meta_left_out, missing_report, ready_report};
 use crate::views::setup_checklist::{
-    ALL_SET, CHECKING, FULL_FROM, GIT_CONFIRM, Item, RUNNER_URL, RowState, Variant, rows, show,
-    summary,
+    ALL_SET, CHECKING, FULL_FROM, GIT_CONFIRM, Item, LET_SPECIALISTS_USE_META, META_CONFIRM,
+    RUNNER_URL, RowState, Variant, rows, show, summary,
 };
 use crate::views::{Confirm, Out, UiState};
 
@@ -256,4 +256,104 @@ fn the_compact_checklist_links_each_missing_item_to_its_action() {
     checking.run();
     assert!(checking.query_by_label(CHECKING).is_some());
     assert_eq!(rows(&SetupState::default())[0].state, RowState::Loading);
+}
+
+/// A ready project whose Leviath prefers Anthropic and leaves Meta out.
+fn meta_left_out_report() -> SetupReport {
+    SetupReport {
+        meta_preference: meta_left_out(),
+        ..ready_report()
+    }
+}
+
+/// Settings' "Let specialists use Meta" button, or with `popover` the one
+/// that confirms it, the lowest on screen.
+fn let_specialists_use_meta(rig: &Rig, popover: bool) -> egui_kittest::Node<'_> {
+    let mut buttons: Vec<_> = rig
+        .harness
+        .query_all_by_label(LET_SPECIALISTS_USE_META)
+        .filter(|node| node.accesskit_node().role() == egui::accesskit::Role::Button)
+        .collect();
+    buttons.sort_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+    if popover {
+        buttons.pop().expect("the popover's button")
+    } else {
+        buttons.remove(0)
+    }
+}
+
+#[test]
+fn specialists_are_let_use_meta_only_once_the_user_confirms() {
+    let _trace = tracing_guard();
+    let mut rig = settings_with(meta_left_out_report(), SettingsSection::Setup);
+    assert!(rig.has_label("4 of 5 ready — let specialists use your Meta key."));
+    assert!(rig.has_label(Item::Specialists.why()));
+    assert!(rig.has_label("Can’t use Meta yet"));
+    rig.click("Details");
+    rig.harness.run();
+    assert!(rig.has_label_containing("that serves it: anthropic. Meta goes at the end"));
+
+    let_specialists_use_meta(&rig, false).click_accesskit();
+    rig.harness.run();
+    assert_eq!(rig.label_count(META_CONFIRM), 1);
+    assert!(rig.commands().is_empty(), "not before the confirmation");
+    rig.reveal_and_click("Cancel");
+    rig.harness.run();
+    assert!(!rig.has_label(META_CONFIRM));
+    assert_eq!(rig.project_screen().ui_state.confirm, None);
+
+    let_specialists_use_meta(&rig, false).click_accesskit();
+    rig.harness.run();
+    let_specialists_use_meta(&rig, true).click();
+    rig.harness.step();
+    rig.harness.step();
+    assert_eq!(rig.commands(), [Command::LetSpecialistsUseMeta]);
+    rig.harness.run();
+    assert!(rig.has_label("Adding Meta…"));
+    rig.emit(Event::Refused {
+        subject: Subject::Settings,
+        message: "Leviath didn’t take the change.".to_string(),
+    });
+    rig.harness.run();
+    assert!(rig.has_label("Leviath didn’t take the change."));
+    assert!(rig.has_label("Can’t use Meta yet"));
+}
+
+#[test]
+fn the_specialists_row_shows_only_while_meta_is_left_out() {
+    let _trace = tracing_guard();
+    for preference in [
+        ProviderPreference::Unknown,
+        ProviderPreference::NotSetUp,
+        ProviderPreference::Preferred { made_default: true },
+    ] {
+        let setup = loaded(SetupReport {
+            meta_preference: preference,
+            ..ready_report()
+        });
+        assert_eq!(rows(&setup).len(), 4);
+        assert_eq!(summary(&rows(&setup)), ALL_SET);
+    }
+    let mut rig = settings_with(meta_left_out_report(), SettingsSection::Setup);
+    rig.emit(Event::Setup(ready_report()));
+    rig.harness.run();
+    assert!(rig.has_label(ALL_SET));
+    assert!(!rig.has_label(Item::Specialists.title()));
+}
+
+#[test]
+fn the_compact_checklist_asks_before_letting_specialists_use_meta() {
+    let _trace = tracing_guard();
+    let mut harness = compact(loaded(meta_left_out_report()));
+    harness.run();
+    assert!(
+        harness
+            .query_by_label("Specialist models: Can’t use Meta yet")
+            .is_some()
+    );
+    harness.get_by_label(LET_SPECIALISTS_USE_META).click();
+    harness.run();
+    assert_eq!(harness.state().1.confirm, Some(Confirm::PreferMeta));
+    assert!(harness.query_by_label(META_CONFIRM).is_some());
+    assert!(harness.state().2.is_empty());
 }

@@ -19,7 +19,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::SystemTime;
 
 use crate::decision::AutonomyLevel;
-use crate::setup::{BackendStatus, CredentialStatus};
+use crate::setup::{BackendStatus, CredentialStatus, ProviderPreference};
 use crate::{Project, Repaint, Secret};
 
 /// A request from the start page, a menu or a project window to the launcher.
@@ -79,18 +79,27 @@ pub enum LauncherCommand {
     /// Record that the user finished this version of first-run setup;
     /// answers with [`LauncherEvent::UserSetup`].
     SetOnboarding(u32),
+    /// The user confirmed letting specialists use their Meta key: add Meta
+    /// to the end of Leviath's provider preference, a one-way door that
+    /// changes their Leviath setup. Answers with [`LauncherEvent::UserSetup`],
+    /// and a refusal about [`LauncherSubject::MetaPreference`] when Leviath
+    /// did not take it.
+    LetSpecialistsUseMeta,
 }
 
 impl LauncherCommand {
     /// Whether the command can take long enough that it must not hold up
     /// the commands queued behind it.
     ///
-    /// The task runner's check runs programs, and so does storing a key
-    /// shared with specialists, which hands it to Leviath.
+    /// The task runner's check runs programs, and so do storing a key
+    /// shared with specialists and letting them use it, which both reach
+    /// Leviath.
     pub fn is_slow(&self) -> bool {
         matches!(
             self,
-            Self::CheckTaskRunner | Self::StoreApiKey { share: true, .. }
+            Self::CheckTaskRunner
+                | Self::StoreApiKey { share: true, .. }
+                | Self::LetSpecialistsUseMeta
         )
     }
 }
@@ -178,6 +187,8 @@ pub enum LauncherSubject {
     /// Saving what the user set up: their autonomy level, or that first-run
     /// setup is done.
     UserSetup,
+    /// Letting specialists use the user's Meta key.
+    MetaPreference,
 }
 
 /// What the user has set up, beyond any one project: what the start-up
@@ -193,6 +204,10 @@ pub struct UserSetup {
     pub autonomy: AutonomyLevel,
     /// The version of first-run setup the user finished, if any.
     pub onboarding: Option<u32>,
+    /// Where the user's Meta key stands in Leviath's provider preference,
+    /// which decides whether specialists can run on it;
+    /// [`ProviderPreference::Unknown`] until Leviath is asked.
+    pub meta_preference: ProviderPreference,
 }
 
 /// A recent project as the start page shows it.

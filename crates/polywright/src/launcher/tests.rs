@@ -19,8 +19,18 @@ fn real() -> Profile {
 }
 
 /// Leviath takes every key.
-fn shares(_key: &polywright_core::Secret) -> Result<(), String> {
-    Ok(())
+fn shares(_key: &polywright_core::Secret) -> Result<ProviderPreference, String> {
+    Ok(ProviderPreference::Unknown)
+}
+
+/// Leviath's preference is never read.
+fn unread() -> ProviderPreference {
+    ProviderPreference::Unknown
+}
+
+/// Leviath takes every change to its preference.
+fn prefers() -> Result<ProviderPreference, String> {
+    Ok(ProviderPreference::Unknown)
 }
 
 fn stamp() -> SystemTime {
@@ -175,6 +185,8 @@ impl Rig {
             credentials: Arc::new(FakeCredentials::new(None)),
             task_runner: Arc::new(unchecked),
             share_key: Arc::new(shares),
+            meta_preference: Arc::new(unread),
+            prefer_meta: Arc::new(prefers),
             profile: real(),
         });
         Self {
@@ -205,6 +217,8 @@ impl Rig {
             credentials: Arc::new(FakeCredentials::new(None)),
             task_runner: Arc::new(unchecked),
             share_key: Arc::new(shares),
+            meta_preference: Arc::new(unread),
+            prefer_meta: Arc::new(prefers),
             profile: real(),
         })
     }
@@ -918,6 +932,8 @@ fn the_service_answers_on_its_own_thread_until_the_link_is_dropped() {
         credentials: Arc::new(FakeCredentials::new(None)),
         task_runner: Arc::new(unchecked),
         share_key: Arc::new(shares),
+        meta_preference: Arc::new(unread),
+        prefer_meta: Arc::new(prefers),
         profile: real(),
     };
     let (link, endpoint) = launcher_channel(Arc::new(|| {}));

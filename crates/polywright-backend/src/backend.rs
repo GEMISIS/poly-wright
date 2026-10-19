@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo, ProviderInfo};
-use polywright_core::setup::BackendStatus;
+use polywright_core::setup::{BackendStatus, ProviderPreference};
 use polywright_core::task::{TaskResult, TaskStatus};
 use polywright_core::{Secret, TaskId};
 
@@ -221,6 +221,26 @@ pub trait Backend: Send + Sync {
         how: ConnectHow,
         key: Option<Secret>,
     ) -> BoxFuture<'_, Result<ConnectOutcome, BackendError>>;
+    /// Give the backend PolyWright's own key for `provider`, so specialists
+    /// can use it, the way [`Backend::connect`] passes a key through. In the
+    /// same settings session it then fills an empty preference: when
+    /// `provider` is the only provider set up, nothing is in the provider
+    /// order, and the default provider is not set up, `provider` becomes the
+    /// default. A preference the user has is never changed. Answers where
+    /// `provider` stands in the preference afterwards.
+    fn share_key(
+        &self,
+        provider: String,
+        key: Secret,
+    ) -> BoxFuture<'_, Result<ProviderPreference, BackendError>>;
+    /// Put `provider` at the end of the user's provider preference, after
+    /// every provider they already prefer (a one-way door the user
+    /// confirmed). A provider already preferred is left where it is.
+    /// Answers where it stands afterwards.
+    fn prefer_provider(
+        &self,
+        provider: String,
+    ) -> BoxFuture<'_, Result<ProviderPreference, BackendError>>;
     /// Make web search and fetch tools available to every agent (a one-way
     /// door the user consented to). A backend that cannot pass a Brave
     /// Search key on refuses one rather than dropping it.

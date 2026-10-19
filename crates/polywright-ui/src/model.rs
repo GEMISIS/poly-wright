@@ -295,7 +295,8 @@ impl Model {
             | Command::StoreApiKey { .. }
             | Command::InitProjectState
             | Command::SaveProjectConfig(_)
-            | Command::InitGit => self.setup.clear_refusal(),
+            | Command::InitGit
+            | Command::LetSpecialistsUseMeta => self.setup.clear_refusal(),
             Command::SendMessage { .. }
             | Command::StopTurn(_)
             | Command::NewConversation
@@ -349,6 +350,7 @@ impl Model {
             Command::LoadSetup => self.setup.loading = true,
             Command::InitProjectState => self.setup.initializing_state = true,
             Command::InitGit => self.setup.initializing_git = true,
+            Command::LetSpecialistsUseMeta => self.setup.preferring_meta = true,
             Command::SetCredentialSource(_)
             | Command::SetAutonomy(_)
             | Command::SetProjectAutonomy(_)

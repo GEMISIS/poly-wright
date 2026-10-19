@@ -55,6 +55,10 @@ pub enum Command {
         /// Store it where Leviath reads it too.
         share_with_leviath: bool,
     },
+    /// The user confirmed letting specialists use their Meta key: add Meta
+    /// to the end of Leviath's provider preference (a one-way door that
+    /// changes their Leviath setup), then answer with [`Event::Setup`].
+    LetSpecialistsUseMeta,
     /// Change the default autonomy level.
     SetAutonomy(AutonomyLevel),
     /// Change the Project Agent's model. A `-contributor` model lets Meta
