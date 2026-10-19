@@ -42,6 +42,10 @@ const GROW: f32 = 1.5;
 /// The tallest a canvas gets.
 const MAX_HEIGHT: f32 = 1200.0;
 
+/// The room kept under a fitted diagram, beyond its margin, so the zoom
+/// controls never cover it.
+pub(super) const CONTROLS_ROOM: f32 = 24.0;
+
 /// The grid's spacing at 100%, and the closest and farthest its dots may
 /// be on screen before it halves or doubles.
 const GRID: f32 = 20.0;
@@ -94,23 +98,25 @@ impl Transform {
 /// to half again, as far as it takes to show its text at [`READABLE`].
 pub(super) fn height(size: Size, width: f32, room: f32, margin: f32, min: f32) -> f32 {
     let scale = ((width - 2.0 * margin) / size.width).min(MAX_FIT);
-    let natural = size.height * scale + 2.0 * margin;
-    let readable = size.height * READABLE.min(scale) + 2.0 * margin;
+    let natural = size.height * scale + 2.0 * margin + CONTROLS_ROOM;
+    let readable = size.height * READABLE.min(scale) + 2.0 * margin + CONTROLS_ROOM;
     let most = room.max(readable.min(room * GROW)).clamp(min, MAX_HEIGHT);
     natural.clamp(min, most)
 }
 
 /// The view that shows all of a diagram of `size` on `canvas`, with
-/// `margin` around it, centered, and enlarged no more than [`MAX_FIT`].
+/// `margin` around it and the zoom controls' room below, centered, and
+/// enlarged no more than [`MAX_FIT`].
 pub(super) fn fit(canvas: Rect, size: Size, margin: f32) -> View {
-    let room = canvas.size() - Vec2::splat(2.0 * margin);
+    let area = canvas.size() - vec2(0.0, CONTROLS_ROOM);
+    let room = area - Vec2::splat(2.0 * margin);
     let zoom = (room.x / size.width)
         .min(room.y / size.height)
         .min(MAX_FIT)
         .clamp(MIN_ZOOM, MAX_ZOOM);
     View {
         zoom,
-        pan: (canvas.size() - vec2(size.width, size.height) * zoom) / 2.0,
+        pan: (area - vec2(size.width, size.height) * zoom) / 2.0,
     }
 }
 

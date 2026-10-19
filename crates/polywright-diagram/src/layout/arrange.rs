@@ -16,6 +16,8 @@ pub(super) struct Gaps {
     pub(super) node: f32,
     /// Between an edge and anything else in a row.
     pub(super) edge: f32,
+    /// Between two edges, or an edge and a label, side by side.
+    pub(super) bend: f32,
     /// Between one row and the next.
     pub(super) row: f32,
 }
@@ -42,6 +44,8 @@ pub(super) struct EdgeSpec {
     pub(super) label: Option<Size>,
     /// Where it meets each end, across from the end's center.
     pub(super) offsets: [f32; 2],
+    /// Its order among edges that tie for a place in a row.
+    pub(super) key: f32,
 }
 
 /// A port: where an edge leaves the level through its top or bottom side,
@@ -54,6 +58,8 @@ pub(super) struct PortSpec {
     pub(super) item: usize,
     /// Where it meets the item, across from the item's center.
     pub(super) offset: f32,
+    /// Its edge's order among edges that tie for a place in a row.
+    pub(super) key: f32,
     /// Where the edge goes outside, across the level, as an earlier pass
     /// found it. Ports with one keep its order.
     pub(super) anchor: Option<f32>,
@@ -109,6 +115,8 @@ struct Slot {
     size: Size,
     kind: Kind,
     extra: f32,
+    /// Its order among slots that tie for a place in their row.
+    key: f32,
 }
 
 /// The part of an edge between two neighboring rows.
@@ -139,6 +147,8 @@ struct Graph {
     anchors: Vec<Option<f32>>,
     /// Each slot's index in its row, while ordering.
     position: Vec<usize>,
+    /// The key the next slots added take: their edge's.
+    key: f32,
     gaps: Gaps,
 }
 
@@ -215,6 +225,7 @@ fn build(spec: &Spec) -> Graph {
                 size: item.size,
                 kind: Kind::Item,
                 extra: item.extra,
+                key: 0.0,
             })
             .collect(),
         segments: Vec::new(),
@@ -225,6 +236,7 @@ fn build(spec: &Spec) -> Graph {
         pinned: Vec::new(),
         anchors: Vec::new(),
         position: Vec::new(),
+        key: 0.0,
         gaps: spec.gaps,
     };
     for edge in &spec.edges {
@@ -236,6 +248,7 @@ fn build(spec: &Spec) -> Graph {
         // above the middle when the middle is an item's row.
         let middle = (from + to) / 2;
         let label_layer = middle - usize::from((middle - from) % 2 == 0);
+        graph.key = edge.key;
         let mut chain = vec![edge.upper];
         for layer in from + 1..to {
             let label = edge.label.filter(|_| layer == label_layer);
@@ -250,6 +263,7 @@ fn build(spec: &Spec) -> Graph {
     }
     // Ports' chains follow the edges' in `chains`.
     for port in &spec.ports {
+        graph.key = port.key;
         let layer = spec.items[port.item].row + 1;
         let (chain, offsets) = if port.top {
             let mut chain = vec![graph.add(0, Size::default(), Kind::Port)];
@@ -333,6 +347,7 @@ impl Graph {
             size,
             kind,
             extra: 0.0,
+            key: self.key,
         });
         self.slots.len() - 1
     }
@@ -364,7 +379,7 @@ impl Graph {
         let (a, b) = (self.slots[a], self.slots[b]);
         let gap = match (a.kind, b.kind) {
             (Kind::Item, Kind::Item) => self.gaps.node,
-            (Kind::Bend | Kind::Label, Kind::Bend | Kind::Label) => self.gaps.edge * 0.75,
+            (Kind::Bend | Kind::Label, Kind::Bend | Kind::Label) => self.gaps.bend,
             _ => self.gaps.edge,
         };
         (a.size.width + b.size.width) / 2.0 + a.extra + gap
@@ -439,7 +454,11 @@ fn reorder(graph: &mut Graph, layer: usize, down: bool) {
         sum as f32 / links.len() as f32
     };
     let mut keyed: Vec<(f32, usize)> = graph.layers[layer].iter().map(|&s| (key(s), s)).collect();
-    keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let slots = &graph.slots;
+    keyed.sort_by(|a, b| {
+        a.0.total_cmp(&b.0)
+            .then(slots[a.1].key.total_cmp(&slots[b.1].key))
+    });
     graph.layers[layer] = keyed.into_iter().map(|(_, slot)| slot).collect();
     note(graph, layer);
 }

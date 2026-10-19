@@ -5,6 +5,7 @@ use super::*;
 const GAPS: Gaps = Gaps {
     node: 40.0,
     edge: 16.0,
+    bend: 20.0,
     row: 24.0,
 };
 
@@ -22,6 +23,7 @@ fn edge(upper: usize, lower: usize) -> EdgeSpec {
         lower,
         label: None,
         offsets: [0.0, 0.0],
+        key: 0.0,
     }
 }
 
@@ -117,12 +119,14 @@ fn ports_sit_on_the_sides_and_keep_clear_of_the_title() {
             top: true,
             item: 1,
             offset: 0.0,
+            key: 0.0,
             anchor: None,
         },
         PortSpec {
             top: false,
             item: 0,
             offset: 5.0,
+            key: 0.0,
             anchor: None,
         },
     ];
@@ -149,6 +153,7 @@ fn anchored_ports_keep_the_order_their_edges_go_outside() {
             top: true,
             item,
             offset: 0.0,
+            key: 0.0,
             anchor: Some(anchor),
         })
         .collect();

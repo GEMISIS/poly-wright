@@ -5,10 +5,18 @@
 
 use std::collections::BTreeMap;
 
-use crate::{Flowchart, Point, Rect, Shape, Size};
+use crate::{Direction, FLAG_NOTCH, Flowchart, Point, Rect, Shape, Size};
 
-/// How far apart edges meeting one side of a node are.
-const SPREAD: f32 = 14.0;
+/// How far apart edges meeting one side of a node are, at most.
+const SPREAD: f32 = 18.0;
+
+/// How far edges meeting a flat side keep from its corners, clear of the
+/// rounding the UI draws.
+const CORNER: f32 = 16.0;
+
+/// How much of a round or pointed side's half width the edges meeting it
+/// spread along, so they stay near its tip.
+const TIP: f32 = 0.15;
 
 /// How far a node's first loop to itself reaches past its side, and how
 /// much further each next one reaches.
@@ -53,8 +61,9 @@ pub(super) struct Edge {
 pub(super) struct Ends<'a> {
     /// The flowchart, for the nodes' shapes.
     pub(super) chart: &'a Flowchart,
-    /// Whether the diagram is turned: left to right or right to left.
-    pub(super) turned: bool,
+    /// Which way the diagram flows, which decides which side of a node
+    /// each row meets.
+    pub(super) direction: Direction,
     /// Each node's box.
     pub(super) nodes: &'a [Rect],
 }
@@ -141,47 +150,69 @@ fn attach(ends: &Ends<'_>, edges: &[Option<Edge>]) -> BTreeMap<EndKey, Point> {
     for ((node, bottom), mut list) in sides {
         list.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let rect = ends.nodes[node];
-        let shape = ends.chart.nodes[node].shape;
-        let half = rect.width() * spread_share(shape);
+        let side = side(ends.chart.nodes[node].shape, rect, ends.direction, bottom);
+        let room = match side {
+            Side::Flat(flat) => flat,
+            Side::Round(..) | Side::Pointed | Side::Notch => rect.width() / 2.0 * TIP,
+        };
         let count = list.len() as f32;
         let step = if count > 1.0 {
-            SPREAD.min(2.0 * half / (count - 1.0))
+            SPREAD.min(2.0 * room / (count - 1.0))
         } else {
             0.0
         };
         for (i, (_, key)) in list.into_iter().enumerate() {
             let dx = (i as f32 - (count - 1.0) / 2.0) * step;
-            attached.insert(key, side_point(shape, rect, dx, bottom, ends.turned));
+            attached.insert(key, side_point(side, rect, dx, bottom));
         }
     }
     attached
 }
 
-/// How much of a node's half width edges may spread along.
-fn spread_share(shape: Shape) -> f32 {
+/// The outline of the side of a node that a row meets.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Side {
+    /// Straight, this far either way from its center before its corners.
+    Flat(f32),
+    /// Part of an ellipse with these half axes, along the side and across.
+    Round(f32, f32),
+    /// Two edges meeting at a point: a diamond's.
+    Pointed,
+    /// A notch cut into it: a flag's left side.
+    Notch,
+}
+
+/// The outline of `rect`'s bottom side (`bottom`) or top side, for a node of
+/// `shape` in a diagram flowing in `direction`, in the laid-out axes.
+fn side(shape: Shape, rect: Rect, direction: Direction, bottom: bool) -> Side {
+    let (half_width, half_height) = (rect.width() / 2.0, rect.height() / 2.0);
+    let turned = !direction.is_vertical();
+    // A turned diagram's top side is drawn on the left, or for one flowing
+    // right to left, its bottom side is.
+    let left = turned && bottom == (direction == Direction::RightLeft);
     match shape {
-        Shape::Circle | Shape::Diamond => 0.18,
-        _ => 0.32,
+        Shape::Circle => Side::Round(half_width, half_height),
+        Shape::Diamond => Side::Pointed,
+        // A stadium's ends are round, and a turned diagram's rows meet them.
+        Shape::Stadium if turned => Side::Round(half_width, half_width),
+        Shape::Stadium => Side::Flat((half_width - half_height).max(0.0)),
+        Shape::Flag if left => Side::Notch,
+        _ => Side::Flat((half_width - CORNER).max(0.0)),
     }
 }
 
-/// The point on `rect`'s top or bottom side, `dx` across from its center,
-/// on the outline of `shape`.
-fn side_point(shape: Shape, rect: Rect, dx: f32, bottom: bool, turned: bool) -> Point {
-    let half_width = rect.width() / 2.0;
-    let half_height = rect.height() / 2.0;
-    let inset = match shape {
-        Shape::Circle => {
-            let across = (dx / half_width).clamp(-1.0, 1.0);
-            half_height * (1.0 - (1.0 - across * across).sqrt())
+/// The point on `rect`'s bottom side (`bottom`) or top side, `dx` across
+/// from its center, on the outline `side`.
+fn side_point(side: Side, rect: Rect, dx: f32, bottom: bool) -> Point {
+    let (half_width, half_height) = (rect.width() / 2.0, rect.height() / 2.0);
+    let inset = match side {
+        Side::Flat(_) => 0.0,
+        Side::Round(along, across) => {
+            let at = (dx / along).clamp(-1.0, 1.0);
+            across * (1.0 - (1.0 - at * at).sqrt())
         }
-        Shape::Diamond => half_height * (dx.abs() / half_width).min(1.0),
-        // A stadium's ends are round, and a turned diagram's rows meet them.
-        Shape::Stadium if turned => {
-            let radius = half_width;
-            radius - (radius * radius - dx * dx).max(0.0).sqrt()
-        }
-        _ => 0.0,
+        Side::Pointed => half_height * (dx.abs() / half_width).min(1.0),
+        Side::Notch => FLAG_NOTCH * (1.0 - dx.abs() / half_width).max(0.0),
     };
     let center = rect.center();
     let y = if bottom {
