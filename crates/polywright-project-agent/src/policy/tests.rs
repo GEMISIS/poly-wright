@@ -238,6 +238,26 @@ fn dispatch_and_views_follow_the_autonomy_level() {
 }
 
 #[test]
+fn a_specialist_that_changes_things_always_goes_to_the_user() {
+    for level in LEVELS {
+        for rule in RULES {
+            let prefs = preferences(level, DecisionCategory::Code, rule);
+            assert!(!accept_specialist(&prefs, true), "{level:?} {rule:?}");
+            let assumed = assumption(&prefs, DecisionCategory::Code, Door::TwoWay, Impact::Low);
+            assert_eq!(
+                accept_specialist(&prefs, false),
+                assumed == Verdict::Proceed,
+                "{level:?} {rule:?}"
+            );
+        }
+    }
+    let at = |level| preferences(level, DecisionCategory::Code, None);
+    assert!(!accept_specialist(&at(AutonomyLevel::GuideMe), false));
+    assert!(accept_specialist(&at(AutonomyLevel::Balanced), false));
+    assert!(accept_specialist(&at(AutonomyLevel::Autonomous), false));
+}
+
+#[test]
 fn reasons_and_categories_read_as_words() {
     let names: Vec<&str> = CATEGORIES.into_iter().map(category_name).collect();
     assert_eq!(

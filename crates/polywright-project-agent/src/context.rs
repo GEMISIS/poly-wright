@@ -3,18 +3,22 @@
 //! conversation's history, rebuilt verbatim from the transcript, with older
 //! tool results trimmed in the request only.
 
+use polywright_backend::tools::DISPATCH_SPECIALIST;
 use polywright_backend::{
-    AgentDefinition, CancelToken, ContextBlock, SpecialistDefinition, TurnItem, TurnRequest,
+    AgentDefinition, CancelToken, ContextBlock, SpecialistDefinition, ToolSpec, TurnItem,
+    TurnRequest,
 };
 use polywright_core::conversation::{Message, MessageContent, Role};
 use polywright_core::decision::{DecisionRecord, DecisionStatus};
 use polywright_core::manifest::ProjectManifest;
+use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::store::TranscriptRecord;
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskStatus};
 use polywright_core::workspace::WorkspaceManifest;
 
 use crate::policy::{self, EffectivePreferences};
 use crate::service::Service;
+use crate::specialists::describe_needs;
 use crate::tools::{self, LIMITS};
 
 /// The cap on each reply's length.
@@ -70,11 +74,16 @@ pub(crate) fn request(
         let workspace = service.store.load_workspace().unwrap_or_default();
         context.push(block("panel", panel_block(&panel, &workspace)));
     }
+    let mine = service.project_specialists();
+    let ids: Vec<String> = mine
+        .iter()
+        .map(|specialist| specialist.id.clone())
+        .collect();
     TurnRequest {
-        instructions: instructions(agent, &service.catalog.specialists, &preferences),
+        instructions: instructions(agent, &service.catalog.specialists, &mine, &preferences),
         context,
         history: trimmed(history(records)),
-        tools: agent.tools.clone(),
+        tools: dispatchable(&agent.tools, &ids),
         model: settings.model,
         effort: Some(settings.effort),
         max_output_tokens: Some(MAX_OUTPUT_TOKENS),
@@ -89,29 +98,65 @@ fn block(label: &str, text: String) -> ContextBlock {
     }
 }
 
-/// The agent's instructions, then the specialists it can dispatch, then the
+/// The agent's instructions, then the specialists it can dispatch (the
+/// built-in ones, then the project's own with their content needs), then the
 /// user's preferences in words.
 pub(crate) fn instructions(
     agent: &AgentDefinition,
     specialists: &[SpecialistDefinition],
+    mine: &[ProjectSpecialist],
     preferences: &EffectivePreferences,
 ) -> String {
     let mut text = agent.instructions.clone();
     text.push_str("\n\n# Specialists you can dispatch\n");
     for specialist in specialists {
-        let read_only = if specialist.read_only {
-            " (read-only)"
+        let line = specialist_line(
+            &specialist.id,
+            &specialist.description,
+            specialist.read_only,
+        );
+        text.push_str(&format!("{line}\n"));
+    }
+    for specialist in mine {
+        let line = specialist_line(
+            &specialist.id,
+            &specialist.description,
+            specialist.read_only,
+        );
+        let needs = if specialist.needs.is_empty() {
+            String::new()
         } else {
-            ""
+            format!("; its model must {}", describe_needs(&specialist.needs))
         };
-        text.push_str(&format!(
-            "- {}: {}{read_only}\n",
-            specialist.id, specialist.description
-        ));
+        text.push_str(&format!("{line} (designed for this project{needs})\n"));
     }
     text.push_str("\n# The user's decision preferences\n");
     text.push_str(&policy::describe(preferences));
     text
+}
+
+/// One specialist in the list, such as "- investigator: ... (read-only)".
+fn specialist_line(id: &str, description: &str, read_only: bool) -> String {
+    let read_only = if read_only { " (read-only)" } else { "" };
+    format!("- {id}: {description}{read_only}")
+}
+
+/// The agent's `tools`, with `ids` (the project's own specialists) added to
+/// what dispatch_specialist may name.
+pub(crate) fn dispatchable(tools: &[ToolSpec], ids: &[String]) -> Vec<ToolSpec> {
+    let mut tools = tools.to_vec();
+    let names = tools
+        .iter_mut()
+        .filter(|tool| tool.name == DISPATCH_SPECIALIST)
+        .filter_map(|tool| {
+            tool.parameters
+                .pointer_mut("/properties/specialist/enum")
+                .and_then(serde_json::Value::as_array_mut)
+        });
+    for names in names {
+        names.extend(ids.iter().map(|id| serde_json::Value::String(id.clone())));
+    }
+    tools
 }
 
 /// The `project` block: the manifest as TOML, or the folder's name.

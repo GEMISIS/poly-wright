@@ -4,6 +4,7 @@
 //! polywright-project-agent executes them. Both sides use the types here, so
 //! a schema and its handler cannot drift apart unnoticed.
 
+use polywright_core::capability::{ConnectHow, ContentNeed};
 use polywright_core::decision::{AutonomyLevel, DecisionCategory, Door, Impact};
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +24,10 @@ pub const DISPATCH_SPECIALIST: &str = "dispatch_specialist";
 pub const PROPOSE_VIEW: &str = "propose_view";
 /// Project Creator: propose the new project's definition.
 pub const PROPOSE_PROJECT: &str = "propose_project";
+/// Have the agent creator design a specialist for this project.
+pub const CREATE_SPECIALIST: &str = "create_specialist";
+/// Check whether a model the user can reach handles some content.
+pub const CHECK_CAPABILITY: &str = "check_capability";
 
 /// Arguments of [`READ_FILE`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,8 +172,61 @@ pub struct ProposeProjectArgs {
     pub scaffold: String,
 }
 
+/// Arguments of [`CREATE_SPECIALIST`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateSpecialistArgs {
+    /// What the specialist is for: the work no built-in one fits.
+    pub purpose: String,
+    /// The content types its model has to read or write.
+    #[serde(default)]
+    pub needs: Vec<ContentNeed>,
+    /// Whether it only reads, never changing files or running commands.
+    pub read_only: bool,
+}
+
+/// Arguments of [`CHECK_CAPABILITY`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckCapabilityArgs {
+    /// The content types a model has to read or write.
+    pub needs: Vec<ContentNeed>,
+}
+
+/// What the agent creator hands back: a project specialist's definition,
+/// before PolyWright validates it, routes it, and the user accepts it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpecialistDraft {
+    /// A kebab-case id, such as `mesh-checker`.
+    pub id: String,
+    /// The display name.
+    pub name: String,
+    /// What it is for, for the Project Agent to choose it by.
+    pub description: String,
+    /// Whether it only reads.
+    pub read_only: bool,
+    /// The content types its model has to read or write.
+    #[serde(default)]
+    pub needs: Vec<ContentNeed>,
+    /// Its Leviath inline run graph, in the built-in graphs' format.
+    pub graph: serde_json::Value,
+}
+
+/// What the provider scout hands back: what it found, and how to connect it
+/// when it found something.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScoutReport {
+    /// What it found, or why it found nothing, in a sentence or two.
+    pub summary: String,
+    /// How to connect what it found; `None` when it found nothing.
+    #[serde(default)]
+    pub how: Option<ConnectHow>,
+    /// The pages it read, as URLs.
+    #[serde(default)]
+    pub sources: Vec<String>,
+}
+
 #[cfg(test)]
 mod tests {
+    use polywright_core::capability::Direction;
     use serde_json::json;
 
     use super::*;
@@ -185,6 +243,8 @@ mod tests {
                 DISPATCH_SPECIALIST,
                 PROPOSE_VIEW,
                 PROPOSE_PROJECT,
+                CREATE_SPECIALIST,
+                CHECK_CAPABILITY,
             ],
             [
                 "read_file",
@@ -195,7 +255,71 @@ mod tests {
                 "dispatch_specialist",
                 "propose_view",
                 "propose_project",
+                "create_specialist",
+                "check_capability",
             ]
+        );
+    }
+
+    #[test]
+    fn create_specialist_has_no_needs_by_default() {
+        let args: CreateSpecialistArgs = serde_json::from_value(json!({
+            "purpose": "Check meshes for holes",
+            "read_only": true,
+        }))
+        .unwrap();
+        assert_eq!(
+            args,
+            CreateSpecialistArgs {
+                purpose: "Check meshes for holes".to_string(),
+                needs: vec![],
+                read_only: true,
+            }
+        );
+        let args: CheckCapabilityArgs = serde_json::from_value(json!({
+            "needs": [{"mime": "model/obj", "direction": "read"}],
+        }))
+        .unwrap();
+        assert_eq!(args.needs[0].direction, Direction::Read);
+        assert_eq!(args.needs[0].why, "");
+    }
+
+    #[test]
+    fn a_draft_and_a_scout_report_take_their_defaults() {
+        let draft: SpecialistDraft = serde_json::from_value(json!({
+            "id": "mesh-checker",
+            "name": "Mesh checker",
+            "description": "Checks meshes",
+            "read_only": true,
+            "graph": {"entry": "check"},
+        }))
+        .unwrap();
+        assert_eq!(draft.needs, vec![]);
+        assert_eq!(draft.graph, json!({"entry": "check"}));
+        let report: ScoutReport =
+            serde_json::from_value(json!({"summary": "Nothing fits"})).unwrap();
+        assert_eq!(
+            report,
+            ScoutReport {
+                summary: "Nothing fits".to_string(),
+                how: None,
+                sources: vec![],
+            }
+        );
+        let report: ScoutReport = serde_json::from_value(json!({
+            "summary": "OpenRouter serves one",
+            "how": {"kind": "endpoint", "name": "openrouter", "base_url": "https://openrouter.ai/api/v1"},
+            "sources": ["https://openrouter.ai/models"],
+        }))
+        .unwrap();
+        assert_eq!(
+            report.how,
+            Some(ConnectHow::Endpoint {
+                name: "openrouter".to_string(),
+                base_url: "https://openrouter.ai/api/v1".to_string(),
+                models: vec![],
+                needs_key: false,
+            })
         );
     }
 

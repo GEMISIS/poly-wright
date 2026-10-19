@@ -736,6 +736,8 @@ pub(crate) fn catalog() -> AgentCatalog {
                 ASK_USER,
                 RECORD_ASSUMPTION,
                 DISPATCH_SPECIALIST,
+                CREATE_SPECIALIST,
+                CHECK_CAPABILITY,
                 PROPOSE_VIEW,
                 MYSTERY_TOOL,
             ]
@@ -766,6 +768,8 @@ pub(crate) fn catalog() -> AgentCatalog {
             specialist("investigator", true),
             specialist("scaffolder", false),
         ],
+        agent_creator: specialist("agent-creator", true),
+        provider_scout: specialist("provider-scout", true),
     }
 }
 
@@ -922,7 +926,7 @@ impl Rig {
 pub(crate) struct Unit {
     pub(crate) rig: Rig,
     pub(crate) service: Arc<Service>,
-    link: WorkerLink,
+    pub(crate) link: WorkerLink,
     _runtime: tokio::runtime::Runtime,
     _trace: tracing::subscriber::DefaultGuard,
 }

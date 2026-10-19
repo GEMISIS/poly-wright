@@ -1,0 +1,870 @@
+//! Capability requests: content a model must handle, and getting the user a
+//! model that can.
+//!
+//! A request opens when `check_capability` finds no model the user has set
+//! up that handles some content, or when a dispatch of a project specialist
+//! with content needs finds none; that dispatch is held until the request is
+//! met or dismissed. The UI shows each request as [`Event::CapabilityNeeded`]
+//! and answers it:
+//!
+//! - **Connect a provider** ([`Command::ConnectProvider`]): passed straight
+//!   to the backend, the key only ever as a [`Secret`]. Then the catalog is
+//!   checked again; a browser sign-in is checked again every few seconds
+//!   until it lands, for a few minutes.
+//! - **Web research** ([`Command::AllowWebResearch`], a one-way door that
+//!   changes every agent's tools): installs the backend's web tools, then
+//!   runs the provider scout. A provider or an endpoint it finds becomes an
+//!   offer to connect; a provider script waits for the user to read and
+//!   approve it ([`Command::ApproveScript`], a one-way door: it is code that
+//!   runs on their machine).
+//! - **Dismiss** ([`Command::DismissCapability`]): the request is dropped,
+//!   and a held dispatch is told it did not run.
+//!
+//! [`Command::ConnectProvider`]: polywright_core::Command::ConnectProvider
+//! [`Command::AllowWebResearch`]: polywright_core::Command::AllowWebResearch
+//! [`Command::ApproveScript`]: polywright_core::Command::ApproveScript
+//! [`Command::DismissCapability`]: polywright_core::Command::DismissCapability
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use polywright_backend::BackendError;
+use polywright_backend::tools::{CheckCapabilityArgs, DispatchArgs, ScoutReport};
+use polywright_core::capability::{
+    self, CapabilityStatus, ConnectHow, ConnectOutcome, ContentNeed, Direction, ModelInfo,
+    ModelRoute, ProviderAuth, ProviderInfo, ProviderOffer, ScoutFinding,
+};
+use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
+use polywright_core::specialist::ProjectSpecialist;
+use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
+use polywright_core::worker::{Event, NoticeLevel, Subject};
+use polywright_core::{CapabilityRequestId, ConversationId, Secret};
+
+use crate::conversation::Outstanding;
+use crate::service::Service;
+use crate::specialists::{as_definition, describe_needs, user_decision};
+use crate::tasks::{After, Launch};
+use crate::turn::conversation;
+
+/// An open capability request.
+#[derive(Debug, Clone)]
+pub(crate) struct Request {
+    /// What it is for, such as a specialist's name.
+    pub(crate) for_what: String,
+    /// The content a model must handle.
+    pub(crate) needs: Vec<ContentNeed>,
+    /// Where it stands.
+    pub(crate) status: CapabilityStatus,
+    /// The conversation it came from.
+    pub(crate) conversation: ConversationId,
+    /// The dispatch waiting for it, if any.
+    pub(crate) held: Option<Held>,
+    /// A provider script the scout found, waiting for the user's review.
+    pub(crate) script: Option<ConnectHow>,
+    /// The provider script the user approved, which takes a key: the
+    /// ConnectProvider that follows, with the key, connects it.
+    pub(crate) approved: Option<ConnectHow>,
+    /// Whether the user is signing in to a provider in their browser.
+    pub(crate) signing_in: bool,
+}
+
+/// A dispatch waiting for a model that handles its specialist's content.
+#[derive(Debug, Clone)]
+pub(crate) struct Held {
+    /// The conversation whose call waits.
+    pub(crate) conversation: ConversationId,
+    /// The dispatch_specialist call.
+    pub(crate) call: String,
+    /// What it asked for.
+    pub(crate) args: DispatchArgs,
+    /// What its result does.
+    pub(crate) after: After,
+    /// The specialist.
+    pub(crate) specialist: ProjectSpecialist,
+}
+
+/// What the backend reports: its models, its providers, and the user's
+/// provider order.
+pub(crate) type Snapshot = (Vec<ModelInfo>, Vec<ProviderInfo>, Vec<String>);
+
+/// How often a browser sign-in is checked for, in milliseconds.
+pub(crate) const SIGN_IN_EVERY_MS: u64 = 5_000;
+
+/// How many times a browser sign-in is checked for before PolyWright stops
+/// looking: ten minutes at [`SIGN_IN_EVERY_MS`], as long as the backend
+/// waits for one.
+pub(crate) const SIGN_IN_TRIES: u32 = 120;
+
+/// What `check_capability` with no needs is told.
+pub(crate) const NO_NEEDS: &str = "Name at least one content type in needs, such as {\"mime\": \"model/obj\", \"direction\": \"read\"}.";
+
+/// What a command about a request that is no longer open is told.
+pub(crate) const NO_REQUEST: &str = "That request is no longer open.";
+
+/// Why ConnectProvider refuses a provider script.
+pub(crate) const REVIEW_FIRST: &str =
+    "A provider script connects only after you have read and approved it.";
+
+/// What ApproveScript is told when no script waits.
+pub(crate) const NO_SCRIPT: &str = "There's no provider script waiting for your review.";
+
+/// What the user is told when connecting worked but still nothing fits.
+pub(crate) const STILL_UNMET: &str =
+    "That's connected, but none of its models can handle this yet.";
+
+/// What the user is told when the scout could not finish.
+pub(crate) const SCOUT_FAILED: &str =
+    "The web search for a model didn't finish. You can try again later.";
+
+/// What a held dispatch is told when the user dismissed its request.
+pub(crate) const DISMISSED: &str =
+    "the user dismissed the request for a model that handles its content.";
+
+/// What a held dispatch is told when the user declined web research.
+pub(crate) const NO_RESEARCH: &str =
+    "the user chose not to search the web for a model that handles its content.";
+
+/// What a held dispatch is told when the user declined the scout's script.
+pub(crate) const NO_SCRIPT_RUN: &str =
+    "the user declined the provider script that would have handled its content.";
+
+/// Whether the catalog meets a request's needs now.
+enum Recheck {
+    /// It does, and the request is resolved.
+    Resolved,
+    /// Not yet; this is where it stands.
+    Unmet(CapabilityStatus),
+}
+
+impl Service {
+    /// What the backend reports now, or why it could not be read.
+    pub(crate) fn snapshot(&self) -> Result<Snapshot, String> {
+        let models = self.runtime.block_on(self.backend.models());
+        let providers = self.runtime.block_on(self.backend.providers());
+        match (models, providers) {
+            (Ok(models), Ok((providers, order))) => Ok((models, providers, order)),
+            (Err(error), _) | (_, Err(error)) => Err(format!(
+                "Could not read which models the task runner can use ({error})."
+            )),
+        }
+    }
+
+    /// Whether a model handles `needs` now, for a specialist that uses
+    /// tools.
+    pub(crate) fn capability_status(
+        &self,
+        needs: &[ContentNeed],
+    ) -> Result<CapabilityStatus, String> {
+        let (models, providers, order) = self.snapshot()?;
+        Ok(capability::check(needs, &models, &providers, &order, true))
+    }
+
+    /// check_capability: the status in words. When no model the user set up
+    /// handles the needs, the user is asked to connect one.
+    pub(crate) fn check_capability(
+        &self,
+        id: &ConversationId,
+        args: CheckCapabilityArgs,
+    ) -> Result<String, String> {
+        if args.needs.is_empty() {
+            return Err(NO_NEEDS.to_string());
+        }
+        let status = self.capability_status(&args.needs)?;
+        let words = status_words(&args.needs, &status);
+        if let CapabilityStatus::Available { .. } = status {
+            return Ok(words);
+        }
+        let for_what = "The Project Agent".to_string();
+        self.raise(id, for_what, args.needs, status, None);
+        Ok(words)
+    }
+
+    /// Hold the dispatch of `specialist` for `call` until a model handles
+    /// its needs, and ask the user for one.
+    pub(crate) fn hold(
+        &self,
+        id: &ConversationId,
+        call: &str,
+        args: DispatchArgs,
+        after: After,
+        specialist: ProjectSpecialist,
+        status: CapabilityStatus,
+    ) {
+        {
+            let mut state = self.state();
+            let waiting = conversation(&mut state, id);
+            waiting.outstanding.retain(|known| known.call != call);
+            waiting.outstanding.push(Outstanding {
+                call: call.to_string(),
+                asked: None,
+            });
+        }
+        let (for_what, needs) = (specialist.name.clone(), specialist.needs.clone());
+        let held = Held {
+            conversation: id.clone(),
+            call: call.to_string(),
+            args,
+            after,
+            specialist,
+        };
+        self.raise(id, for_what, needs, status, Some(held));
+    }
+
+    /// Open a request and show it.
+    fn raise(
+        &self,
+        conversation: &ConversationId,
+        for_what: String,
+        needs: Vec<ContentNeed>,
+        status: CapabilityStatus,
+        held: Option<Held>,
+    ) {
+        let request = CapabilityRequestId::generate();
+        let known = Request {
+            for_what: for_what.clone(),
+            needs: needs.clone(),
+            status: status.clone(),
+            conversation: conversation.clone(),
+            held,
+            script: None,
+            approved: None,
+            signing_in: false,
+        };
+        self.state().capabilities.insert(request.clone(), known);
+        self.emit(Event::CapabilityNeeded {
+            request,
+            for_what,
+            needs,
+            status,
+        });
+    }
+
+    /// The open request `request`.
+    fn request(&self, request: &CapabilityRequestId) -> Option<Request> {
+        self.state().capabilities.get(request).cloned()
+    }
+
+    /// Change the open request `request` with `change`; nothing happens
+    /// once it has closed. Returns whether it was open.
+    pub(crate) fn update(
+        &self,
+        request: &CapabilityRequestId,
+        change: &mut dyn FnMut(&mut Request),
+    ) -> bool {
+        self.state()
+            .capabilities
+            .get_mut(request)
+            .map(change)
+            .is_some()
+    }
+
+    /// ConnectProvider: pass the connection to the backend, on its own
+    /// task. A provider script only connects through its review.
+    pub(crate) fn connect_provider(
+        self: &Arc<Self>,
+        request: CapabilityRequestId,
+        how: ConnectHow,
+        key: Option<Secret>,
+    ) {
+        let subject = Subject::Capability(request.clone());
+        let Some(known) = self.request(&request) else {
+            return self.refuse(subject, NO_REQUEST.to_string());
+        };
+        // A script connects only as the user approved it, whatever the
+        // command carries: its key is the one thing added here.
+        let how = match (how, &known.approved) {
+            (ConnectHow::Script { .. }, Some(approved)) => approved.clone(),
+            (ConnectHow::Script { .. }, None) => {
+                return self.refuse(subject, REVIEW_FIRST.to_string());
+            }
+            (how, _) => how,
+        };
+        self.spawn(Box::new(move |service| {
+            service.connect(&request, &known, how, key);
+        }));
+    }
+
+    /// Connect `how` for `request`, then check the catalog again, or wait
+    /// for a browser sign-in.
+    fn connect(
+        self: &Arc<Self>,
+        request: &CapabilityRequestId,
+        known: &Request,
+        how: ConnectHow,
+        key: Option<Secret>,
+    ) {
+        let subject = Subject::Capability(request.clone());
+        let name = connect_name(&how).to_string();
+        let outcome = match self.runtime.block_on(self.backend.connect(how, key)) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                let message = format!("Couldn't connect {name}: {}", plain(&error));
+                return self.refuse(subject, message);
+            }
+        };
+        let record = user_decision(
+            Some(&known.conversation),
+            format!("Connect {name} for {}", known.for_what),
+            format!("Connect {name}"),
+            (Door::OneWay, DecisionCategory::Environment, Impact::High),
+            DecisionStatus::Accepted,
+            None,
+        );
+        self.record_decision(&mut self.state(), record);
+        match outcome {
+            ConnectOutcome::Done => match self.recheck(request, &known.needs) {
+                Ok(Recheck::Resolved) => {}
+                Ok(Recheck::Unmet(status)) => {
+                    self.show_status(request, status);
+                    self.refuse(subject, STILL_UNMET.to_string());
+                }
+                Err(problem) => self.refuse(subject, problem),
+            },
+            ConnectOutcome::OpenInBrowser { url } => {
+                self.update(request, &mut |open| open.signing_in = true);
+                self.emit(Event::CapabilitySignIn {
+                    request: request.clone(),
+                    url,
+                    code: None,
+                });
+                self.watch_sign_in(request, &known.needs);
+            }
+        }
+    }
+
+    /// Check the catalog for `needs` again: resolve `request` when a model
+    /// handles them now.
+    fn recheck(
+        self: &Arc<Self>,
+        request: &CapabilityRequestId,
+        needs: &[ContentNeed],
+    ) -> Result<Recheck, String> {
+        match self.capability_status(needs)? {
+            CapabilityStatus::Available { route } => {
+                self.resolve(request, route);
+                Ok(Recheck::Resolved)
+            }
+            status => Ok(Recheck::Unmet(status)),
+        }
+    }
+
+    /// Show where an open request stands now.
+    fn show_status(&self, request: &CapabilityRequestId, status: CapabilityStatus) {
+        let shown = self.state().capabilities.get_mut(request).map(|open| {
+            open.status = status.clone();
+            (open.for_what.clone(), open.needs.clone())
+        });
+        if let Some((for_what, needs)) = shown {
+            self.emit(Event::CapabilityNeeded {
+                request: request.clone(),
+                for_what,
+                needs,
+                status,
+            });
+        }
+    }
+
+    /// The request is met: close it, and start the dispatch it held, routed
+    /// to `route`.
+    fn resolve(self: &Arc<Self>, request: &CapabilityRequestId, route: ModelRoute) {
+        let held = self
+            .state()
+            .capabilities
+            .remove(request)
+            .and_then(|closed| closed.held);
+        self.emit(Event::CapabilityResolved {
+            request: request.clone(),
+            route: route.clone(),
+        });
+        if let Some(held) = held {
+            self.spawn(Box::new(move |service| {
+                let Held {
+                    conversation: id,
+                    call,
+                    args,
+                    after,
+                    specialist,
+                } = held;
+                let definition = as_definition(&specialist, Some(&route));
+                if let Err(problem) = service.begin_call(&id, &call, args, after, definition) {
+                    service.complete(&id, &call, problem, true);
+                }
+            }));
+        }
+    }
+
+    /// Check for a browser sign-in every so often, until it lands, the
+    /// request closes, or PolyWright has looked for long enough.
+    fn watch_sign_in(self: &Arc<Self>, request: &CapabilityRequestId, needs: &[ContentNeed]) {
+        let service = Arc::clone(self);
+        let request = request.clone();
+        let needs = needs.to_vec();
+        self.runtime.spawn(async move {
+            let tries = service.sign_in_tries.load(Ordering::SeqCst);
+            for _ in 0..tries {
+                let every = service.sign_in_every_ms.load(Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(every)).await;
+                let (checker, request, needs) =
+                    (Arc::clone(&service), request.clone(), needs.clone());
+                let checked =
+                    tokio::task::spawn_blocking(move || checker.sign_in_tick(&request, &needs));
+                if !checked.await.unwrap_or(false) {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// One check for a browser sign-in; `true` while it is worth checking
+    /// again.
+    fn sign_in_tick(
+        self: &Arc<Self>,
+        request: &CapabilityRequestId,
+        needs: &[ContentNeed],
+    ) -> bool {
+        let waiting = self
+            .state()
+            .capabilities
+            .get(request)
+            .is_some_and(|open| open.signing_in);
+        if !waiting {
+            return false;
+        }
+        match self.recheck(request, needs) {
+            Ok(Recheck::Resolved) => false,
+            Ok(Recheck::Unmet(_)) | Err(_) => true,
+        }
+    }
+
+    /// AllowWebResearch: record the user's answer. Allowing it installs the
+    /// web tools and runs the scout, on its own task; not allowing it closes
+    /// the request.
+    pub(crate) fn allow_web_research(
+        self: &Arc<Self>,
+        request: CapabilityRequestId,
+        allow: bool,
+        brave_key: Option<Secret>,
+    ) {
+        let Some(known) = self.request(&request) else {
+            let subject = Subject::Capability(request);
+            return self.refuse(subject, NO_REQUEST.to_string());
+        };
+        let (choice, status) = if allow {
+            ("Allow it", DecisionStatus::Accepted)
+        } else {
+            ("Not now", DecisionStatus::Rejected)
+        };
+        let record = user_decision(
+            Some(&known.conversation),
+            "Install web search tools for every agent, and search the web for a model".to_string(),
+            choice.to_string(),
+            (Door::OneWay, DecisionCategory::Environment, Impact::High),
+            status,
+            None,
+        );
+        self.record_decision(&mut self.state(), record);
+        if !allow {
+            return self.release(&request, NO_RESEARCH);
+        }
+        self.spawn(Box::new(move |service| {
+            service.research(&request, &known, brave_key);
+        }));
+    }
+
+    /// Install the web tools, then start the scout.
+    fn research(
+        self: &Arc<Self>,
+        request: &CapabilityRequestId,
+        known: &Request,
+        brave_key: Option<Secret>,
+    ) {
+        let subject = Subject::Capability(request.clone());
+        let keyed = brave_key.is_some();
+        let mut installed = self
+            .runtime
+            .block_on(self.backend.install_web_tools(brave_key));
+        // A backend that cannot pass a Brave key on refuses it, and says
+        // how to set it by hand: tell the user, and go on without it.
+        if keyed && let Err(error) = &installed {
+            self.warn(plain(error));
+            installed = self.runtime.block_on(self.backend.install_web_tools(None));
+        }
+        if let Err(error) = installed {
+            let message = format!("Couldn't install the web search tools: {}", plain(&error));
+            return self.refuse(subject, message);
+        }
+        self.emit(Event::ScoutStarted {
+            request: request.clone(),
+        });
+        let started = match self.run_problem() {
+            Some(problem) => Err(problem),
+            None => self.start_scout(request, known),
+        };
+        if let Err(problem) = started {
+            self.emit(Event::ScoutFinished {
+                request: request.clone(),
+                finding: None,
+            });
+            let message = format!("The web search for a model couldn't start: {problem}");
+            self.refuse(subject, message);
+        }
+    }
+
+    /// Start the provider scout for `request`, with the catalog as it is.
+    fn start_scout(
+        self: &Arc<Self>,
+        request: &CapabilityRequestId,
+        known: &Request,
+    ) -> Result<(), String> {
+        let catalog = match self.snapshot() {
+            Ok(snapshot) => catalog_text(&snapshot),
+            Err(problem) => problem,
+        };
+        let scout = self.catalog.provider_scout.clone();
+        let needs = describe_needs(&known.needs);
+        self.launch(Launch {
+            args: DispatchArgs {
+                specialist: scout.id.clone(),
+                title: "Find a model for this content".to_string(),
+                task: format!(
+                    "Find a model this user can connect that can: {needs}.\nIt is for: {}.",
+                    known.for_what
+                ),
+                constraints: Vec::new(),
+                acceptance: Vec::new(),
+            },
+            definition: scout,
+            conversation: known.conversation.clone(),
+            caller: None,
+            scout: Some(request.clone()),
+            context: vec![("catalog".to_string(), catalog)],
+        })
+    }
+
+    /// The scout finished: show what it found. A provider or an endpoint
+    /// becomes an offer to connect; a script waits for the user's review.
+    pub(crate) fn scouted(
+        &self,
+        request: &CapabilityRequestId,
+        record: &TaskRecord,
+        result: &TaskResult,
+    ) {
+        let report = (record.status == TaskStatus::Succeeded)
+            .then(|| serde_json::from_str::<ScoutReport>(result.summary.trim()).ok())
+            .flatten();
+        let Some(report) = report else {
+            self.emit(Event::ScoutFinished {
+                request: request.clone(),
+                finding: None,
+            });
+            let subject = Subject::Capability(request.clone());
+            return self.refuse(subject, SCOUT_FAILED.to_string());
+        };
+        let finding = report.how.map(|how| ScoutFinding {
+            summary: report.summary,
+            how,
+            sources: report.sources,
+        });
+        self.emit(Event::ScoutFinished {
+            request: request.clone(),
+            finding: finding.clone(),
+        });
+        match finding.map(|found| found.how) {
+            Some(script @ ConnectHow::Script { .. }) => {
+                self.update(request, &mut |open| open.script = Some(script.clone()));
+            }
+            Some(how) => {
+                let providers = self
+                    .runtime
+                    .block_on(self.backend.providers())
+                    .map(|(providers, _)| providers)
+                    .unwrap_or_default();
+                let needs = self
+                    .request(request)
+                    .map(|open| open.needs)
+                    .unwrap_or_default();
+                let offer = offer_for(how, &providers, &needs);
+                self.show_status(request, CapabilityStatus::NeedsProvider { offer });
+            }
+            None => {}
+        }
+    }
+
+    /// ApproveScript: record the user's answer to the scout's script.
+    /// Approving a script that takes no key connects it, on its own task;
+    /// one that takes a key is connected by the ConnectProvider that brings
+    /// the key. Declining it closes the request.
+    pub(crate) fn approve_script(self: &Arc<Self>, request: CapabilityRequestId, approve: bool) {
+        let waiting = self
+            .request(&request)
+            .and_then(|known| known.script.clone().map(|script| (script, known)));
+        let Some((script, known)) = waiting else {
+            let subject = Subject::Capability(request);
+            return self.refuse(subject, NO_SCRIPT.to_string());
+        };
+        let (choice, status) = if approve {
+            ("Approve it", DecisionStatus::Accepted)
+        } else {
+            ("Decline it", DecisionStatus::Rejected)
+        };
+        let record = user_decision(
+            Some(&known.conversation),
+            format!(
+                "Run the provider script \"{}\" on this machine",
+                connect_name(&script)
+            ),
+            choice.to_string(),
+            (Door::OneWay, DecisionCategory::Environment, Impact::High),
+            status,
+            None,
+        );
+        self.record_decision(&mut self.state(), record);
+        if !approve {
+            return self.release(&request, NO_SCRIPT_RUN);
+        }
+        let needs_key = matches!(
+            script,
+            ConnectHow::Script {
+                needs_key: true,
+                ..
+            }
+        );
+        self.update(&request, &mut |open| {
+            open.script = None;
+            open.approved = needs_key.then(|| script.clone());
+        });
+        // A script that takes a key waits for the user's ConnectProvider,
+        // which brings it; one that takes none is connected now.
+        if !needs_key {
+            self.spawn(Box::new(move |service| {
+                service.connect(&request, &known, script, None);
+            }));
+        }
+    }
+
+    /// DismissCapability: close the request.
+    pub(crate) fn dismiss_capability(self: &Arc<Self>, request: &CapabilityRequestId) {
+        if self.request(request).is_none() {
+            let subject = Subject::Capability(request.clone());
+            return self.refuse(subject, NO_REQUEST.to_string());
+        }
+        self.release(request, DISMISSED);
+    }
+
+    /// Close `request` without a model: a dispatch it held did not run,
+    /// because of `why`, which the user is told in a notice and the Project
+    /// Agent in the call's result.
+    fn release(self: &Arc<Self>, request: &CapabilityRequestId, why: &str) {
+        let held = self
+            .state()
+            .capabilities
+            .remove(request)
+            .and_then(|closed| closed.held);
+        if let Some(held) = held {
+            let specialist = &held.specialist;
+            self.emit(Event::Notice {
+                level: NoticeLevel::Info,
+                text: format!(
+                    "{} didn't run: it needs a model that can {}.",
+                    specialist.name,
+                    describe_needs(&specialist.needs)
+                ),
+            });
+            let output = format!(
+                "Not run: {why} Tell the user plainly, and dispatch it again once they connect \
+                 a model that can."
+            );
+            self.complete(&held.conversation, &held.call, output, true);
+        }
+    }
+}
+
+/// `status` for `needs`, in words for the Project Agent.
+pub(crate) fn status_words(needs: &[ContentNeed], status: &CapabilityStatus) -> String {
+    let needs = describe_needs(needs);
+    match status {
+        CapabilityStatus::Available { route } => format!(
+            "A model the user has set up can {needs}: {}/{}. Nothing needs connecting.",
+            route.provider, route.model
+        ),
+        CapabilityStatus::NeedsProvider { offer } => {
+            let models: Vec<&str> = offer.models.iter().map(|m| m.model.as_str()).collect();
+            let models = if models.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", models.join(", "))
+            };
+            format!(
+                "No model the user has set up can {needs}, but {} has one{models}. PolyWright is \
+                 offering to connect it; carry on, and check again once the user has.",
+                offer.provider.name
+            )
+        }
+        CapabilityStatus::Unknown => format!(
+            "Nothing PolyWright knows of can {needs}. PolyWright is asking the user whether its \
+             provider scout may search the web for a model that can."
+        ),
+    }
+}
+
+/// The name a way to connect goes by: the provider, or the endpoint's or
+/// script's name.
+fn connect_name(how: &ConnectHow) -> &str {
+    match how {
+        ConnectHow::ApiKey { provider, .. } | ConnectHow::SignIn { provider } => provider,
+        ConnectHow::Endpoint { name, .. } | ConnectHow::Script { name, .. } => name,
+    }
+}
+
+/// A backend failure in words the user can act on: the backend's own
+/// explanation when it refused, else that it could not be reached.
+pub(crate) fn plain(error: &BackendError) -> String {
+    match error {
+        BackendError::Rejected(why) | BackendError::NotFound(why) => why.clone(),
+        BackendError::Unavailable(_) | BackendError::Transport(_) => {
+            "the task runner couldn't be reached. Make sure it's running, then try again."
+                .to_string()
+        }
+    }
+}
+
+/// An offer to connect what the scout found: a provider the backend knows,
+/// or an endpoint, whose models are taken to handle `needs`.
+pub(crate) fn offer_for(
+    how: ConnectHow,
+    providers: &[ProviderInfo],
+    needs: &[ContentNeed],
+) -> ProviderOffer {
+    let (provider, models) = match &how {
+        ConnectHow::ApiKey { provider, .. } => {
+            (known(providers, provider, ProviderAuth::ApiKey), Vec::new())
+        }
+        ConnectHow::SignIn { provider } => {
+            (known(providers, provider, ProviderAuth::SignIn), Vec::new())
+        }
+        ConnectHow::Endpoint {
+            name,
+            models,
+            needs_key,
+            ..
+        }
+        | ConnectHow::Script {
+            name,
+            models,
+            needs_key,
+            ..
+        } => {
+            let auth = if *needs_key {
+                ProviderAuth::ApiKey
+            } else {
+                ProviderAuth::None
+            };
+            let provider = ProviderInfo {
+                id: name.clone(),
+                name: name.clone(),
+                auth,
+                configured: false,
+            };
+            let models = models
+                .iter()
+                .map(|model| ModelInfo {
+                    provider: name.clone(),
+                    model: model.clone(),
+                    display_name: None,
+                    input_types: types(needs, Direction::Read),
+                    output_types: types(needs, Direction::Write),
+                    supports_tools: false,
+                    configured: false,
+                })
+                .collect();
+            (provider, models)
+        }
+    };
+    ProviderOffer {
+        provider,
+        models,
+        how,
+    }
+}
+
+/// The provider `id` as the backend knows it, or as the scout named it.
+fn known(providers: &[ProviderInfo], id: &str, auth: ProviderAuth) -> ProviderInfo {
+    providers
+        .iter()
+        .find(|provider| provider.id == id)
+        .cloned()
+        .unwrap_or_else(|| ProviderInfo {
+            id: id.to_string(),
+            name: id.to_string(),
+            auth,
+            configured: false,
+        })
+}
+
+/// The mime types of `needs` in `direction`.
+fn types(needs: &[ContentNeed], direction: Direction) -> Vec<String> {
+    needs
+        .iter()
+        .filter(|need| need.direction == direction)
+        .map(|need| need.mime.clone())
+        .collect()
+}
+
+/// The backend's catalog in words, for the scout.
+pub(crate) fn catalog_text((models, providers, order): &Snapshot) -> String {
+    let mut text = "Configured models:\n".to_string();
+    let configured: Vec<&ModelInfo> = models.iter().filter(|model| model.configured).collect();
+    if configured.is_empty() {
+        text.push_str("- none\n");
+    }
+    for model in configured {
+        let tools = if model.supports_tools {
+            "tool calls"
+        } else {
+            "no tool calls"
+        };
+        text.push_str(&format!(
+            "- {}/{}: takes {}; produces {}; {tools}\n",
+            model.provider,
+            model.model,
+            listed(&model.input_types),
+            listed(&model.output_types)
+        ));
+    }
+    text.push_str("Providers it knows:\n");
+    if providers.is_empty() {
+        text.push_str("- none\n");
+    }
+    for provider in providers {
+        let auth = match provider.auth {
+            ProviderAuth::ApiKey => "an API key",
+            ProviderAuth::SignIn => "a browser sign-in",
+            ProviderAuth::None => "nothing",
+            ProviderAuth::Other => "another way",
+        };
+        let set_up = if provider.configured {
+            "set up"
+        } else {
+            "not set up"
+        };
+        text.push_str(&format!(
+            "- {} ({}): connects with {auth}; {set_up}\n",
+            provider.id, provider.name
+        ));
+    }
+    text.push_str(&format!("Provider order: {}", listed(order)));
+    text
+}
+
+/// `items` joined with commas, or "none".
+fn listed(items: &[String]) -> String {
+    if items.is_empty() {
+        "none".to_string()
+    } else {
+        items.join(", ")
+    }
+}
+
+#[cfg(test)]
+mod tests;

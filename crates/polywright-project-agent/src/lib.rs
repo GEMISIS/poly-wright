@@ -35,6 +35,7 @@ use crate::service::Service;
 
 mod actions;
 mod calls;
+mod capabilities;
 mod context;
 mod conversation;
 mod creator;
@@ -43,6 +44,7 @@ pub mod policy;
 mod restart;
 mod service;
 mod setup;
+mod specialists;
 mod tasks;
 mod tools;
 mod turn;

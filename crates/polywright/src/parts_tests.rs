@@ -86,6 +86,18 @@ fn catalog() -> AgentCatalog {
         project_creator: agent("project-creator"),
         existing_project_creator: agent("project-creator"),
         specialists: Vec::new(),
+        agent_creator: specialist("agent-creator"),
+        provider_scout: specialist("provider-scout"),
+    }
+}
+
+fn specialist(id: &str) -> polywright_backend::SpecialistDefinition {
+    polywright_backend::SpecialistDefinition {
+        id: id.to_string(),
+        name: id.to_string(),
+        description: String::new(),
+        read_only: true,
+        graph: serde_json::Value::Null,
     }
 }
 

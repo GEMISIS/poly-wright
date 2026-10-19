@@ -22,11 +22,65 @@
 use polywright_backend::SpecialistDefinition;
 use serde_json::Value;
 
-use crate::{CODER_ID, INVESTIGATOR_ID, SCAFFOLDER_ID};
+use crate::{AGENT_CREATOR_ID, CODER_ID, INVESTIGATOR_ID, PROVIDER_SCOUT_ID, SCAFFOLDER_ID};
 
 const CODER: &str = include_str!("graphs/coder.toml");
 const INVESTIGATOR: &str = include_str!("graphs/investigator.toml");
 const SCAFFOLDER: &str = include_str!("graphs/scaffolder.toml");
+const AGENT_CREATOR: &str = include_str!("graphs/agent_creator.toml");
+const PROVIDER_SCOUT: &str = include_str!("graphs/provider_scout.toml");
+
+/// The agent creator. Its `examples` region is seeded with the
+/// investigator's graph as JSON, and its output stage's schema is the
+/// `SpecialistDraft` PolyWright parses its answer into.
+pub(crate) fn agent_creator() -> SpecialistDefinition {
+    let mut definition = specialist(
+        AGENT_CREATOR_ID,
+        "Agent creator",
+        "Designs a specialist for this project when no built-in one fits the work: reads the \
+         project, then hands back the specialist's definition and its run graph, in the \
+         built-in graphs' conventions.",
+        true,
+        AGENT_CREATOR,
+    );
+    let example = graph(INVESTIGATOR).to_string();
+    let examples = definition.graph["layout"]["regions"]
+        .as_array_mut()
+        .expect("the agent creator has regions")
+        .iter_mut()
+        .find(|region| region["name"] == "examples")
+        .expect("the agent creator has an examples region");
+    examples["seed"]["literal"] = Value::String(example);
+    set_schema(&mut definition.graph, crate::tools::specialist_draft());
+    definition
+}
+
+/// The provider scout. Its output stage's schema is the `ScoutReport`
+/// PolyWright parses its answer into.
+pub(crate) fn provider_scout() -> SpecialistDefinition {
+    let mut definition = specialist(
+        PROVIDER_SCOUT_ID,
+        "Provider scout",
+        "Researches the web, with the user's consent, for a model that handles some content, \
+         and hands back one way to connect it: a provider the task runner knows, an \
+         OpenAI-compatible endpoint, or as a last resort a provider script.",
+        true,
+        PROVIDER_SCOUT,
+    );
+    set_schema(&mut definition.graph, crate::tools::scout_report());
+    definition
+}
+
+/// Set the output schema of `graph`'s output stage.
+fn set_schema(graph: &mut Value, schema: Value) {
+    let output = graph["stages"]
+        .as_array_mut()
+        .expect("a graph has stages")
+        .iter_mut()
+        .find(|stage| stage["mode"] == "output")
+        .expect("a graph has an output stage");
+    output["output"]["schema"] = schema;
+}
 
 /// Every specialist, in the order the Project Agent sees them.
 pub(crate) fn all() -> Vec<SpecialistDefinition> {
