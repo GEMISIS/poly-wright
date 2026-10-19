@@ -383,6 +383,8 @@ fn view(id: &str, accepted: bool) -> ViewSpec {
         description: String::new(),
         a2ui: json!({"components": []}),
         accepted,
+        storage: Default::default(),
+        error: None,
     }
 }
 

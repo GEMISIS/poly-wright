@@ -192,6 +192,7 @@ pub(crate) fn ready_report() -> SetupReport {
         default_autonomy: AutonomyLevel::Balanced,
         run_without_asking: false,
         meta_preference: polywright_core::setup::ProviderPreference::Unknown,
+        panel_storage: Default::default(),
     }
 }
 
@@ -215,6 +216,7 @@ pub(crate) fn bare_report() -> SetupReport {
         default_autonomy: AutonomyLevel::Balanced,
         run_without_asking: false,
         meta_preference: polywright_core::setup::ProviderPreference::Unknown,
+        panel_storage: Default::default(),
     }
 }
 

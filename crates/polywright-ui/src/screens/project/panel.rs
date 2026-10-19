@@ -23,7 +23,7 @@ use crate::screens::ShellRequest;
 use crate::theme::{Text, Tone, colors, radius, shell, space};
 use crate::views::diagram::DiagramAction;
 use crate::views::{
-    Out, Page, Unsent, agents, changes, decisions, generated, notices, project_start,
+    Out, Page, Unsent, agents, changes, decisions, generated, notices, panel_frame, project_start,
 };
 use crate::widgets::indicator::initials;
 use crate::widgets::{Button, Size, TextArea, menu_item, monogram, more_menu, page_header, tag};
@@ -161,6 +161,7 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             fade(ui, area);
         }
     });
+    panel_frame::move_dialog(ui, ctx.ui_state, ctx.outbox);
 }
 
 /// Fade the bottom of `area` into the page, so content scrolling under
@@ -272,6 +273,8 @@ fn panel_menu(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &str, title: &str, confirm:
     if menu_item(ui, None, "Rename…", false).clicked() {
         ctx.ui_state.renaming = Some(nav::Renaming::of(panel, title));
     }
+    let workspace = &ctx.model.workspace;
+    panel_frame::storage_item(ui, workspace, panel, title, ctx.ui_state, ctx.outbox);
     ui.add_enabled_ui(index > 0, |ui| {
         if menu_item(ui, None, "Move up", false).clicked() {
             ctx.outbox.push(Command::MoveView {

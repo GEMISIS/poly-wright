@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::decision::AutonomyLevel;
 use crate::files;
+use crate::panel::PanelStorage;
 
 /// Where the API key comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -63,6 +64,11 @@ pub struct UserSettings {
     /// for the user to apply them.
     #[serde(default)]
     pub run_without_asking: bool,
+    /// Where new panels' files are kept: committed with the project (the
+    /// default), or on this machine only. A project can choose for itself
+    /// (see [`ProjectManifest::panel_storage`](crate::manifest::ProjectManifest::panel_storage)).
+    #[serde(default)]
+    pub panel_storage: PanelStorage,
 }
 
 fn default_model() -> String {
@@ -83,6 +89,7 @@ impl Default for UserSettings {
             projects_folder: None,
             onboarding: None,
             run_without_asking: false,
+            panel_storage: PanelStorage::Committed,
         }
     }
 }

@@ -9,6 +9,7 @@ use polywright_core::decision::{
     AutonomyLevel, DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
 use polywright_core::launcher::UserSetup;
+use polywright_core::panel::PanelStorage;
 use polywright_core::settings::{CredentialSource, ONBOARDING_VERSION};
 use polywright_core::setup::{
     BackendStatus, CredentialStatus, KeyOrigin, ProviderPreference, SetupReport,
@@ -160,6 +161,7 @@ pub(crate) fn ready_report() -> SetupReport {
         meta_preference: ProviderPreference::Preferred {
             made_default: false,
         },
+        panel_storage: PanelStorage::Committed,
     }
 }
 
@@ -215,6 +217,7 @@ pub(crate) fn missing_report() -> SetupReport {
         default_autonomy: AutonomyLevel::Balanced,
         run_without_asking: false,
         meta_preference: ProviderPreference::Unknown,
+        panel_storage: PanelStorage::Committed,
     }
 }
 
@@ -239,6 +242,8 @@ pub(crate) fn view(id: &str, title: &str, document: &str, accepted: bool) -> Vie
         description: "Made for tests".to_string(),
         a2ui: document.parse().expect("a JSON document"),
         accepted,
+        storage: PanelStorage::Committed,
+        error: None,
     }
 }
 

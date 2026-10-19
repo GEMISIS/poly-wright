@@ -9,6 +9,7 @@
 //! | General | appearance, the background chime, the projects folder |
 //! | Model | the API key, where it is kept, the model |
 //! | This project | name, description, kind, stack and the project's own autonomy |
+//! | Workspace | where panel files are kept: in the project, or on this Mac only |
 //! | Decisions & autonomy | the user's default autonomy level, explained, and whether agents run commands without asking |
 //! | Setup | the full setup checklist |
 //! | Advanced | the task runner and where things are stored; in a development build, the debug window, frame timing and sound cues first |
@@ -20,6 +21,7 @@ pub(crate) mod autonomy;
 pub(crate) mod general;
 pub(crate) mod model;
 pub(crate) mod project;
+pub(crate) mod workspace;
 
 use std::path::PathBuf;
 
@@ -59,6 +61,8 @@ pub(crate) enum Field {
     RunWithoutAsking,
     /// This project's configuration.
     ProjectConfig,
+    /// Where new panels' files are kept.
+    PanelStorage,
 }
 
 /// What the Settings sections remember between frames in a project window.
@@ -249,6 +253,7 @@ pub(crate) fn project_section(
         SettingsSection::Advanced => advanced::show(ui, user, Some(project)),
         SettingsSection::Model => model::show(ui, project, now),
         SettingsSection::Project => project::show(ui, project, now),
+        SettingsSection::Workspace => workspace::show(ui, project, now),
         SettingsSection::Decisions => autonomy::show(ui, project, now),
         SettingsSection::Setup => {
             setup_checklist::show(

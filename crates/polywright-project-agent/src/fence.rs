@@ -22,7 +22,7 @@ use std::collections::BTreeSet;
 use polywright_core::panel;
 use polywright_core::task::TaskRecord;
 
-use crate::generate::{DESIGN_TASK, PANEL_STORAGE, storage_word};
+use crate::generate::{DESIGN_TASK, storage_word};
 use crate::panels::{Gathered, PANEL_DESIGNER};
 use crate::service::Service;
 use crate::tasks::Launch;
@@ -238,7 +238,7 @@ impl Service {
             ("recipes".to_string(), recipe_brief()),
             (
                 "storage".to_string(),
-                storage_word(PANEL_STORAGE).to_string(),
+                storage_word(self.panel_storage()).to_string(),
             ),
         ]);
     }

@@ -35,8 +35,8 @@ use polywright_core::{
 use crate::calls::NO_STATE;
 use crate::context;
 use crate::conversation::{Outstanding, Purpose};
-use crate::generate::PANEL_STORAGE;
 use crate::land::FIRST_SCAFFOLD;
+use crate::panel_watch::MAINTAINED;
 use crate::policy;
 use crate::service::{Service, Target};
 use crate::specialists::as_definition;
@@ -269,6 +269,13 @@ impl Service {
     ) -> Result<(), String> {
         let requests = context::latest_requests(&conversation(&mut self.state(), id).records);
         let project = context::project_block(self.manifest().as_ref(), &self.project.name);
+        let mut context = vec![
+            ("project".to_string(), project),
+            ("request".to_string(), requests),
+        ];
+        // The files panels show, for the specialists that keep them current.
+        let maintained = self.maintained(&definition);
+        context.extend(maintained.map(|files| (MAINTAINED.to_string(), files)));
         self.launch(Launch {
             args,
             definition,
@@ -279,10 +286,7 @@ impl Service {
                 after,
             }),
             scout: None,
-            context: vec![
-                ("project".to_string(), project),
-                ("request".to_string(), requests),
-            ],
+            context,
             allow: Vec::new(),
             filing: false,
         })
@@ -680,8 +684,9 @@ impl Service {
         result: Option<TaskResult>,
     ) -> (TaskRecord, TaskResult) {
         let mut notes = Vec::new();
-        // The panel designer's panels go into its worktree before the commit.
-        let panels = self.gather_panels(&record, &status, PANEL_STORAGE);
+        // The panel designer's panels go into its worktree before the commit,
+        // kept where the project keeps panels.
+        let panels = self.gather_panels(&record, &status, self.panel_storage());
         let message = format!("polywright: {}", record.title);
         if let Err(error) = self.vcs.commit_task(&record.workdir, &message) {
             notes.push(format!(
@@ -800,6 +805,7 @@ impl Service {
         record.disposition = disposition;
         self.save_task(&record);
         if apply {
+            self.land_local_panels(&record);
             // The merge keeps the branch's history; the worktree is done.
             if let Err(error) = self.vcs.remove_worktree(&record.workdir) {
                 let title = &record.title;

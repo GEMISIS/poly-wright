@@ -20,6 +20,7 @@ use polywright_core::{Command, Event, Subject};
 use serde_json::{Value, json};
 
 use super::support::*;
+use crate::calls::BAD_VIEW_ID;
 use crate::turn::OPTIONS_ONLY;
 
 fn assumption(category: &str, impact: &str, revert: Option<&str>) -> Value {
@@ -415,10 +416,7 @@ fn proposed_views_wait_for_the_user_unless_autonomous() {
             true
         )
     );
-    assert_eq!(
-        result_of(request, "blank").0,
-        "A view needs an id, such as \"open-todos\"."
-    );
+    assert_eq!(result_of(request, "blank").0, BAD_VIEW_ID);
     let saved = h.rig.store.inner.load_workspace().unwrap();
     assert_eq!(saved.views.len(), 1);
     assert_eq!(saved.views[0].title, "Open todos");

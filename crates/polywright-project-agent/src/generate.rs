@@ -63,10 +63,6 @@ pub(crate) const DESIGN_TITLE: &str = "Design the starting panels";
 /// How the panel designer's `request` starts at creation.
 pub(crate) const STARTING_REQUEST: &str = "The starting panels for this new project.";
 
-/// Where the panel designer's panels are kept.
-// The user's panel storage setting (contract 16.4) chooses, once it exists.
-pub(crate) const PANEL_STORAGE: PanelStorage = PanelStorage::Committed;
-
 /// The Panels step while the designer surveys and plans.
 pub(crate) const DESIGNING: &str = "Designing panels";
 
