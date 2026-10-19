@@ -286,6 +286,16 @@ impl ChatState {
             }
             Event::TaskUpdated(record) => self.task_updated(*record),
             Event::Tasks(records) => self.tasks_listed(records),
+            Event::TaskMessaged {
+                task,
+                text,
+                delivery,
+            } => self.block(format!(
+                "task {} told: {text} ({})
+",
+                render::short_id(&task.0),
+                delivery.words().to_lowercase()
+            )),
             Event::TaskNeedsInput {
                 task,
                 interaction,
@@ -312,6 +322,7 @@ impl ChatState {
             | Event::Workspace(_)
             | Event::PanelFiles { .. }
             | Event::PanelPending { .. }
+            | Event::PanelsBuilding { .. }
             | Event::ProjectConfig(_)
             | Event::ActivityStarted { .. }
             | Event::ActivityFinished { .. }
@@ -328,7 +339,12 @@ impl ChatState {
             | Event::BugReportDraft(_)
             | Event::BugReportFiled { .. }
             | Event::Integrations { .. }
-            | Event::WebPanelReply { .. } => String::new(),
+            | Event::WebPanelReply { .. }
+            | Event::TaskTakesMessages { .. }
+            | Event::FileOpened { .. }
+            | Event::FileChanged { .. }
+            | Event::FileSaved { .. }
+            | Event::FileCompared { .. } => String::new(),
         }
     }
 
@@ -403,7 +419,8 @@ impl ChatState {
             | Subject::Activity(_)
             | Subject::Capability(_)
             | Subject::Specialist(_)
-            | Subject::BugReport => {}
+            | Subject::BugReport
+            | Subject::File(_) => {}
         }
         let repeat = Some(Alert::Notice(message.clone()));
         if self.last_alert.replace(Alert::Refusal(message.clone())) == repeat {

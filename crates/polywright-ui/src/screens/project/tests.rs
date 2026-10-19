@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use polywright_core::conversation::{MessageContent, Role};
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::workspace::WorkspaceManifest;
-use polywright_core::{ActivityId, ActivityKind, ActivityOutcome, Event, Project, Subject, TurnId};
+use polywright_core::{
+    ActivityId, ActivityKind, ActivityOutcome, Event, Project, Subject, TaskId, TurnId,
+};
 
 use polywright_core::TaskStatus;
 use polywright_core::task::TaskRecord;
@@ -16,6 +18,7 @@ use super::panel::{HISTORY_ABOUT, PANEL_GONE, UPDATED_SECS, page_frame, updated_
 use super::status_bar::{background, pace_text, summary};
 use super::toolbar::{Pill, agent_status, breakdown, caption, pill};
 use crate::model::Model;
+use crate::model::tasks::{PanelsProgress, Tasks};
 use crate::model::workspace::Workspace;
 use crate::tests::fixtures::{
     TODO_VIEW, conv, message, missing_report, question, ready_report, task, view,
@@ -297,18 +300,36 @@ fn the_pill_counts_agents_and_breathes_with_their_pace() {
 
 #[test]
 fn the_pill_s_tooltip_names_who_is_running() {
-    assert_eq!(breakdown(false, &[]), "No agents are running.");
-    let tasks = vec![
-        running("a", "coder", 2),
-        running("b", "investigator", 0),
-        running("c", "tester", 1),
-        task("d", "done", TaskStatus::Succeeded),
-    ];
+    let none = Tasks::default();
+    assert_eq!(breakdown(false, &none), "No agents are running.");
+    let mut tasks = Tasks {
+        records: vec![
+            running("a", "coder", 2),
+            running("b", "investigator", 0),
+            running("c", "tester", 1),
+            task("d", "done", TaskStatus::Succeeded),
+        ],
+        ..Tasks::default()
+    };
     assert_eq!(
         breakdown(true, &tasks),
         "Project Agent · coder (+2 sub-agents) · investigator · tester (+1 sub-agent)"
     );
-    assert_eq!(breakdown(true, &[]), "Project Agent");
+    assert_eq!(breakdown(true, &none), "Project Agent");
+    // A panel designer counts its panels down, while some are left.
+    let progress = |built: usize| PanelsProgress {
+        planned: 4,
+        built,
+        failed: 1,
+        ..PanelsProgress::default()
+    };
+    tasks.panels.insert(TaskId("a".to_string()), progress(1));
+    assert_eq!(
+        breakdown(false, &tasks),
+        "coder (+2 sub-agents), 2 of 4 panels left · investigator · tester (+1 sub-agent)"
+    );
+    tasks.panels.insert(TaskId("a".to_string()), progress(3));
+    assert!(breakdown(false, &tasks).starts_with("coder (+2 sub-agents) · "));
 }
 
 #[test]
@@ -386,4 +407,8 @@ fn every_panel_state_shows_in_the_nav_most_urgent_first() {
     assert_eq!(panel_state(&b, &workspace, false), NavState::Proposed);
     workspace.pending.insert("b".to_string());
     assert_eq!(panel_state(&b, &workspace, false), NavState::Generating);
+    // New comes before updated, until it is seen.
+    workspace.arrived(&["a".to_string()]);
+    assert_eq!(panel_state(&a, &workspace, false), NavState::New);
+    assert_eq!(panel_state(&a, &workspace, true), NavState::Idle);
 }

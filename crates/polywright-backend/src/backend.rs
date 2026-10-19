@@ -7,7 +7,7 @@ use std::sync::Arc;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo, ProviderInfo};
 use polywright_core::setup::{BackendStatus, ProviderPreference};
 use polywright_core::task::{TaskResult, TaskStatus};
-use polywright_core::{AnswerChoice, Secret, TaskId};
+use polywright_core::{AnswerChoice, MessageDelivery, Secret, TaskId};
 
 use crate::BoxFuture;
 
@@ -97,6 +97,15 @@ pub enum TaskEvent {
         task: TaskId,
         /// What it needs.
         interaction: Interaction,
+    },
+    /// Whether it takes messages ([`Backend::send_message`]) where it
+    /// stands now, as its current step decides; `None` when the backend
+    /// cannot say. Sent when that changes.
+    Messages {
+        /// The task.
+        task: TaskId,
+        /// Whether it takes them.
+        accepts: Option<bool>,
     },
     /// It ended. Always the last event for a task.
     Finished {
@@ -241,6 +250,24 @@ pub struct WorkerOutput {
     pub stage: String,
     /// The answer itself.
     pub content: String,
+    /// Whether the run is still going. A worker's answer is recorded when it
+    /// submits, so it can be read while the worker keeps working, or keeps
+    /// submitting again.
+    pub running: bool,
+}
+
+/// How long one stage of a run took, for the logs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StageTime {
+    /// The stage, such as `plan`.
+    pub stage: String,
+    /// From when the run first entered it to when it last left it, in
+    /// milliseconds; `None` while it is still in it.
+    pub wall_ms: Option<u64>,
+    /// How long its model calls took, in milliseconds, retries included.
+    pub model_ms: u64,
+    /// How many model calls it made.
+    pub calls: u32,
 }
 
 /// What [`Backend::providers`] answers: every provider the backend knows,
@@ -278,6 +305,18 @@ pub trait Backend: Send + Sync {
         interaction: String,
         answer: InteractionAnswer,
     ) -> BoxFuture<'_, Result<(), BackendError>>;
+    /// Tell a running task `text`, for its agents to read on their next
+    /// turn. Answers whether it got there: a step that does not take
+    /// messages, or a task that has finished, is an answer, not an error.
+    fn send_message(
+        &self,
+        task: TaskId,
+        text: String,
+    ) -> BoxFuture<'_, Result<MessageDelivery, BackendError>>;
+    /// What a running task's current step wrote lately, the end of its
+    /// output, for saying how it is going; empty when it has written
+    /// nothing.
+    fn progress(&self, task: TaskId) -> BoxFuture<'_, Result<String, BackendError>>;
     /// Release everything the backend started, such as its sidecar. Running
     /// tasks keep running in the backend itself.
     fn shutdown(&self) -> BoxFuture<'_, ()>;
@@ -344,6 +383,20 @@ pub trait Backend: Send + Sync {
         &self,
         run_id: String,
     ) -> BoxFuture<'_, Result<Vec<WorkerOutput>, BackendError>>;
+    /// Cancel the run `run_id` itself, such as a fan-out worker whose answer
+    /// is already in, rather than a task. Its task goes on.
+    fn cancel_run(&self, run_id: String) -> BoxFuture<'_, Result<(), BackendError>>;
+    /// The text the run `run_id`'s context region `region` holds now, such
+    /// as the scaffolder's `plan`; `None` when it has no such region, or it
+    /// is empty.
+    fn run_region(
+        &self,
+        run_id: String,
+        region: String,
+    ) -> BoxFuture<'_, Result<Option<String>, BackendError>>;
+    /// How long each stage of the run `run_id` took, and how much of that
+    /// was its model calls, in the order the run entered them.
+    fn stage_times(&self, run_id: String) -> BoxFuture<'_, Result<Vec<StageTime>, BackendError>>;
 }
 
 #[cfg(test)]

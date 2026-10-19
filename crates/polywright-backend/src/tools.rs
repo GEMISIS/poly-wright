@@ -37,6 +37,8 @@ pub const TASK_STATUS: &str = "task_status";
 pub const STOP_TASK: &str = "stop_task";
 /// Start a new specialist task from a finished one's result.
 pub const FOLLOW_UP_TASK: &str = "follow_up_task";
+/// Tell a running specialist task something, to adjust what it is doing.
+pub const MESSAGE_TASK: &str = "message_task";
 
 /// Arguments of [`READ_FILE`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +159,15 @@ pub struct TaskStatusArgs {
 pub struct StopTaskArgs {
     /// The task's id.
     pub task: String,
+}
+
+/// Arguments of [`MESSAGE_TASK`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageTaskArgs {
+    /// The task's id.
+    pub task: String,
+    /// What to tell it, in the user's words where they fit.
+    pub message: String,
 }
 
 /// Arguments of [`FOLLOW_UP_TASK`]: a dispatch that builds on what a
@@ -313,13 +324,48 @@ pub struct BugFiled {
     pub gist_url: Option<String>,
 }
 
-/// The stage of the panel designer's graph that builds one panel, run once
+/// The stage of the panel builder's graph that builds one panel, run once
 /// per panel by its fan-out. Each run's final output, submitted from this
 /// stage, is the panel as its file holds it
 /// ([`polywright_core::panel::PanelFile`]).
 pub const PANEL_BUILDER_STAGE: &str = "build_panel";
 
-/// What the panel designer hands back once its builders are done: what it
+/// What the panel planner hands back: the panels to build, each as a brief
+/// its builder works from alone. Nothing else in a planner's answer is
+/// allowed, which tells it apart from a [`PanelsDesigned`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelsPlanned {
+    /// The panels, in the order they should appear.
+    pub panels: Vec<PanelBrief>,
+    /// Anything the user should know about the plan, such as a panel left
+    /// out and why.
+    #[serde(default)]
+    pub notes: String,
+}
+
+/// One planned panel: what its builder is handed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelBrief {
+    /// Its id, which names its file.
+    pub id: String,
+    /// Its title.
+    pub title: String,
+    /// Everything its builder needs to know about it: its purpose, its
+    /// visualization, the files it writes and may read, its actions, and
+    /// where it is kept.
+    pub brief: String,
+    /// The facts about the project its builder needs: the product, the
+    /// parts and their files, the commands.
+    #[serde(default)]
+    pub facts: String,
+    /// The recipe it starts from, by id; empty when none fits.
+    #[serde(default)]
+    pub recipe: String,
+}
+
+/// What the panel builder hands back once its builders are done: what it
 /// says was built and what was not. PolyWright reads the panels themselves
 /// from the builders' outputs.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -414,6 +460,7 @@ mod tests {
                 TASK_STATUS,
                 STOP_TASK,
                 FOLLOW_UP_TASK,
+                MESSAGE_TASK,
             ],
             [
                 "read_file",
@@ -430,6 +477,7 @@ mod tests {
                 "task_status",
                 "stop_task",
                 "follow_up_task",
+                "message_task",
             ]
         );
     }
@@ -448,6 +496,10 @@ mod tests {
             }
         );
         assert!(serde_json::from_value::<StopTaskArgs>(json!({})).is_err());
+        let told: MessageTaskArgs =
+            serde_json::from_value(json!({"task": "task_1", "message": "use port 3000"})).unwrap();
+        assert_eq!(told.message, "use port 3000");
+        assert!(serde_json::from_value::<MessageTaskArgs>(json!({"task": "task_1"})).is_err());
         let follow: FollowUpTaskArgs = serde_json::from_value(json!({
             "from": "task_1",
             "title": "Fix the preview path",
@@ -727,6 +779,29 @@ mod tests {
             serde_json::from_value(json!({"issue_url": "https://github.com/o/r/issues/1"}))
                 .unwrap();
         assert_eq!(filed.gist_url, None);
+    }
+
+    #[test]
+    fn a_plan_reads_only_as_a_plan() {
+        let planned: PanelsPlanned = serde_json::from_value(json!({
+            "panels": [{"id": "roadmap", "title": "Roadmap", "brief": "Goals and progress."}],
+        }))
+        .unwrap();
+        assert_eq!(
+            planned.panels,
+            [PanelBrief {
+                id: "roadmap".to_string(),
+                title: "Roadmap".to_string(),
+                brief: "Goals and progress.".to_string(),
+                ..PanelBrief::default()
+            }]
+        );
+        assert_eq!(planned.notes, "");
+        // What a builder reports is no plan, even with no panels in it.
+        let report = json!({"panels": [], "failed": [], "notes": ""});
+        assert!(serde_json::from_value::<PanelsPlanned>(report).is_err());
+        let named = json!({"panels": [{"id": "roadmap", "title": "Roadmap"}]});
+        assert!(serde_json::from_value::<PanelsPlanned>(named).is_err());
     }
 
     #[test]

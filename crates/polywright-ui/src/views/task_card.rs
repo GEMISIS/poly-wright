@@ -1,7 +1,9 @@
 //! A specialist task: the card the conversation shows for it, and the
 //! pieces the drawer's Tasks tab shares with it (the status pill, the
-//! specialist's icon, its request for the user, where its changes stand:
-//! [`super::landing`]).
+//! specialist's icon, its request for the user, where its changes stand
+//! ([`super::landing`]), and telling it something ([`tell`])).
+
+pub(crate) mod tell;
 
 use std::time::SystemTime;
 
@@ -43,6 +45,27 @@ pub(crate) const TILE: f32 = 32.0;
 
 /// What a task card's way to its details says.
 pub(crate) const DETAILS: &str = "Details";
+
+/// What the button to the one panel a task the user asked for landed says.
+pub(crate) const OPEN_PANEL: &str = "Open panel";
+
+/// The panels the user asked `task` for that have landed, as their id and
+/// what the button to each says: "Open panel" for one, "Open Roadmap" for
+/// each of several.
+pub(crate) fn open_panels(tasks: &Tasks, task: &TaskId) -> Vec<(String, String)> {
+    let landed = tasks.panels.get(task).filter(|panels| panels.asked);
+    let landed = landed.map_or(&[][..], |panels| panels.landed.as_slice());
+    landed
+        .iter()
+        .map(|(id, title)| {
+            let label = match landed.len() {
+                1 => OPEN_PANEL.to_string(),
+                _ => format!("Open {title}"),
+            };
+            (id.clone(), label)
+        })
+        .collect()
+}
 
 /// Draw the card for one task.
 pub(crate) fn show(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut Out<'_>) {
@@ -92,24 +115,48 @@ fn contents(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut 
         let line = Text::Callout.color(detail, p.text_secondary);
         ui.add(egui::Label::new(line).truncate());
     };
+    let can_tell = tell::can_tell(record, card.tasks);
     indented(ui, &mut |ui| {
         if record.status.is_terminal() {
             // What went wrong, if anything, then where its changes stand.
             detail.iter().for_each(|detail| line(ui, detail));
             super::landing::card_line(ui, record, card.tasks, ui_state, out);
+            tell::sent(ui, card.task, card.tasks, true);
         } else {
-            // Stop keeps the row's right edge; what the task is doing fills
-            // the rest.
+            // Stop and the ⋯ menu keep the row's right edge; what the task
+            // is doing fills the rest.
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     stop(ui, record, card.tasks, ui_state, out);
+                    if can_tell {
+                        tell::menu(ui, record, ui_state);
+                    }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         detail.iter().for_each(|detail| line(ui, detail));
                     });
                 });
             });
+            tell::sent(ui, card.task, card.tasks, true);
+            if can_tell && ui_state.chat.telling.as_ref() == Some(card.task) {
+                ui.add_space(space::S4);
+                if tell::field(ui, record, ui_state, out, true) {
+                    ui_state.chat.telling = None;
+                }
+            }
         }
         auto_approved(ui, record);
+        let panels = open_panels(card.tasks, card.task);
+        if !panels.is_empty() {
+            ui.add_space(space::S8);
+            ui.horizontal_wrapped(|ui| {
+                for (view, label) in panels {
+                    let open = Button::secondary(label).icon(Icon::Panel).size(Size::Small);
+                    if open.show(ui).clicked() {
+                        ui_state.page = super::Page::Panel(view);
+                    }
+                }
+            });
+        }
     });
 }
 

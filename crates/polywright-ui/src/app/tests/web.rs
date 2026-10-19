@@ -5,7 +5,6 @@
 use std::path::PathBuf;
 
 use egui_kittest::kittest::Queryable;
-use polywright_core::launcher::LauncherCommand;
 use polywright_core::web_panel::WebCall;
 use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
 use polywright_core::{Command, Event};
@@ -356,9 +355,12 @@ fn questions_opens_and_selections_are_carried_out_at_once() {
         2,
         PanelCall::OpenFile("cad/arm.step".into()),
     );
-    assert!(rig.launched_by_screen().contains(&LauncherCommand::Reveal(
-        PathBuf::from(ROOT).join("cad/arm.step")
-    )));
+    assert_eq!(
+        rig.project_screen().ui_state.page,
+        Page::File("cad/arm.step".to_owned()),
+        "the file opens in the editor"
+    );
+    rig.show("Parts");
     ask(
         &mut rig,
         "parts:map",
@@ -461,9 +463,11 @@ fn a_parts_details_ask_open_and_clear() {
     assert!(rig.project_screen().ui_state.drawer_open);
     rig.click(crate::screens::project::drawer::CLOSE);
     rig.reveal_and_click("Open file");
-    assert!(rig.launched_by_screen().contains(&LauncherCommand::Reveal(
-        PathBuf::from(ROOT).join("cad/arm.step")
-    )));
+    assert_eq!(
+        rig.project_screen().ui_state.page,
+        Page::File("cad/arm.step".to_owned())
+    );
+    rig.show("Parts");
     rig.reveal_and_click("Clear the selection");
     assert!(!rig.has_label("The arm lifts"));
     ask(

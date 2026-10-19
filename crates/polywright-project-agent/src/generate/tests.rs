@@ -135,23 +135,11 @@ fn a_generation_waits_while_its_designer_is_to_start_or_working() {
 
 #[test]
 fn the_designer_s_progress_reads_as_its_steps() {
-    let at = |stage: Option<&str>, builders: u32| {
-        Progress {
-            stage: stage.map(str::to_string),
-            builders,
-            ..Progress::default()
-        }
-        .detail()
-    };
-    assert_eq!(at(None, 0), DESIGNING);
-    assert_eq!(at(Some("survey"), 0), DESIGNING);
-    assert_eq!(at(Some("plan"), 0), DESIGNING);
-    assert_eq!(at(Some("build"), 0), BUILDING);
-    assert_eq!(at(Some("build"), 1), "Building 1 panel");
-    assert_eq!(at(Some(PANEL_BUILDER_STAGE), 3), "Building 3 panels");
-    for stage in ["check", "error_recovery", "summary"] {
-        assert_eq!(at(Some(stage), 3), CHECKING);
-    }
+    assert_eq!(PLANNING, "Planning panels");
+    assert_eq!(planned_label(1), "1 panel planned");
+    assert_eq!(planned_label(4), "4 panels planned");
+    assert_eq!(countdown(2, 4), "Building panels · 2 of 4 left");
+    assert_eq!(CHECKING, "Checking");
 }
 
 fn designer_task(conversation: Option<&str>, specialist: &str) -> TaskRecord {

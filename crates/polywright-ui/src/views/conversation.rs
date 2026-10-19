@@ -60,6 +60,10 @@ pub(crate) struct ChatUi {
     pub(crate) task: Option<TaskId>,
     /// The running task whose Stop waits for its confirmation, if one.
     pub(crate) confirm_stop: Option<TaskId>,
+    /// The running task whose card shows "Tell this task…", if one.
+    pub(crate) telling: Option<TaskId>,
+    /// What the user is writing to tell each task, until it is sent.
+    pub(crate) tell: BTreeMap<TaskId, String>,
 }
 
 /// Draw the conversation: the list, and the composer under it.
@@ -260,6 +264,7 @@ fn one(ui: &mut Ui, shown: &Shown<'_>, model: &Model, ui_state: &mut UiState, ou
         (MessageContent::Text { text }, Role::User) => {
             let meta = UserMeta {
                 panel: panel_title(model, message.panel.as_deref()),
+                file: message.file.as_deref(),
                 state: None,
             };
             messages::user_message(ui, text, meta);
@@ -432,8 +437,8 @@ fn pending(ui: &mut Ui, model: &Model, ui_state: &UiState) {
             ui,
             text,
             UserMeta {
-                panel: None,
                 state: Some(state),
+                ..UserMeta::default()
             },
         );
     }
@@ -441,21 +446,46 @@ fn pending(ui: &mut Ui, model: &Model, ui_state: &UiState) {
         ui.add_space(space::S20);
         let meta = UserMeta {
             panel: panel_title(model, unsent.panel.as_deref()),
+            file: unsent.file.as_ref(),
             state: Some(WAITING_TO_OPEN),
         };
         messages::user_message(ui, &unsent.text, meta);
     }
 }
 
-/// Send `text` in the open conversation, or keep it until one opens.
+/// Send `text` in the open conversation, about the part of a file
+/// attached to it if one is, or keep it until a conversation opens.
 pub(crate) fn send(model: &Model, ui_state: &mut UiState, out: &mut Out<'_>, text: String) {
+    let file = ui_state.attached.take();
     match &model.conversation.id {
-        Some(id) => out.outbox.push(Command::SendMessage {
-            conversation: id.clone(),
+        Some(id) => out.outbox.push(message(id, text, None, file)),
+        None => ui_state.unsent.push(Unsent {
             text,
             panel: None,
+            file,
         }),
-        None => ui_state.unsent.push(Unsent { text, panel: None }),
+    }
+}
+
+/// The command that sends `text` in the conversation `id`: from the panel
+/// `panel`, or about `file`, or neither.
+fn message(
+    id: &ConversationId,
+    text: String,
+    panel: Option<String>,
+    file: Option<polywright_core::conversation::FileContext>,
+) -> Command {
+    match file {
+        Some(file) => Command::AskAboutFile {
+            conversation: id.clone(),
+            text,
+            file,
+        },
+        None => Command::SendMessage {
+            conversation: id.clone(),
+            text,
+            panel,
+        },
     }
 }
 
@@ -477,11 +507,7 @@ pub(crate) fn return_refused(conversation: &mut Conversation, ui_state: &mut UiS
 pub(crate) fn flush_unsent(model: &Model, ui_state: &mut UiState, outbox: &mut Vec<Command>) {
     if let Some(id) = &model.conversation.id {
         for unsent in ui_state.unsent.drain(..) {
-            outbox.push(Command::SendMessage {
-                conversation: id.clone(),
-                text: unsent.text,
-                panel: unsent.panel,
-            });
+            outbox.push(message(id, unsent.text, unsent.panel, unsent.file));
         }
     }
 }

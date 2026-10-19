@@ -15,8 +15,8 @@ use polywright_backend::fake::{
 use polywright_backend::{
     AgentCatalog, AgentDefinition, Backend, BackendError, BoxFuture, CredentialError,
     CredentialProvider, InteractionAnswer, McpServer, Providers, Reasoner, ReasonerError,
-    SpecialistDefinition, StopReason, TaskRequest, TaskSink, ToolSpec, TurnEvent, TurnItem,
-    TurnOutcome, TurnRequest, TurnSink, Usage, WorkerOutput,
+    SpecialistDefinition, StageTime, StopReason, TaskRequest, TaskSink, ToolSpec, TurnEvent,
+    TurnItem, TurnOutcome, TurnRequest, TurnSink, Usage, WorkerOutput,
 };
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
 use polywright_core::conversation::{Message, MessageContent, Question};
@@ -38,6 +38,7 @@ use polywright_core::{
 use polywright_testkit::{TempProject, tracing_guard, wait_until};
 use serde_json::{Value, json};
 
+use super::lander::FsLander;
 use crate::service::Service;
 use crate::{BoundFiles, ServiceParts, ViewValidator, run_service};
 
@@ -499,6 +500,16 @@ impl Backend for TestBackend {
             }
         })
     }
+    fn send_message(
+        &self,
+        task: TaskId,
+        text: String,
+    ) -> BoxFuture<'_, Result<polywright_core::MessageDelivery, BackendError>> {
+        self.inner.send_message(task, text)
+    }
+    fn progress(&self, task: TaskId) -> BoxFuture<'_, Result<String, BackendError>> {
+        self.inner.progress(task)
+    }
     fn shutdown(&self) -> BoxFuture<'_, ()> {
         self.held.lock().unwrap().clear();
         self.inner.shutdown()
@@ -546,6 +557,19 @@ impl Backend for TestBackend {
         run_id: String,
     ) -> BoxFuture<'_, Result<Vec<WorkerOutput>, BackendError>> {
         self.inner.worker_outputs(run_id)
+    }
+    fn cancel_run(&self, run_id: String) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.inner.cancel_run(run_id)
+    }
+    fn run_region(
+        &self,
+        run_id: String,
+        region: String,
+    ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
+        self.inner.run_region(run_id, region)
+    }
+    fn stage_times(&self, run_id: String) -> BoxFuture<'_, Result<Vec<StageTime>, BackendError>> {
+        self.inner.stage_times(run_id)
     }
 }
 
@@ -789,6 +813,7 @@ pub(crate) fn catalog() -> AgentCatalog {
                 FOLLOW_UP_TASK,
                 TASK_STATUS,
                 STOP_TASK,
+                MESSAGE_TASK,
                 CREATE_SPECIALIST,
                 CHECK_CAPABILITY,
                 PROPOSE_VIEW,
@@ -837,6 +862,7 @@ pub(crate) fn catalog() -> AgentCatalog {
             ]}),
             ..specialist("conflict_resolver", false)
         },
+        panel_builder: specialist("panel_builder", false),
     }
 }
 
@@ -889,6 +915,9 @@ pub(crate) struct Rig {
     pub(crate) backend: Arc<TestBackend>,
     pub(crate) reasoner: Arc<TestReasoner>,
     pub(crate) catalog: AgentCatalog,
+    /// A file-system landing engine that lands in the project, when the
+    /// rig has one ([`Rig::with_lander`]); it replaces [`Rig::lander`].
+    pub(crate) fs_lander: Option<Arc<FsLander>>,
 }
 
 impl Rig {
@@ -950,7 +979,16 @@ impl Rig {
             }),
             reasoner: Arc::new(TestReasoner::new(steps)),
             catalog: catalog(),
+            fs_lander: None,
         }
+    }
+
+    /// With a landing engine that copies files between real folders.
+    pub(crate) fn with_lander(mut self) -> Self {
+        let lander = Arc::new(FsLander::new(&self.project.root));
+        self.real_lander = Some(lander.clone());
+        self.fs_lander = Some(lander);
+        self
     }
 
     /// Without `.polywright/`.

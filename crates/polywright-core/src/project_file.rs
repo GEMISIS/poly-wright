@@ -1,0 +1,220 @@
+//! A project file as PolyWright's editor opens, saves and watches it, on the
+//! worker (contract §17.5).
+//!
+//! Only the project's own files open: a path is relative, made of plain
+//! names, never inside `.git`, and stays inside the project once symbolic
+//! links are followed. A file of at most [`MAX_EDIT_BYTES`] that is UTF-8
+//! text opens to edit. A larger one opens read-only, showing its first
+//! [`HEAD_BYTES`]; one that is not text opens as a note. Text is handed to
+//! the editor with `\n` line ends; a file that used `\r\n` is written back
+//! with them.
+
+use std::io::{self, Read};
+use std::path::{Component, Path, PathBuf};
+use std::time::SystemTime;
+
+use crate::files::write_atomic;
+
+/// The largest file the editor changes, in bytes.
+pub const MAX_EDIT_BYTES: u64 = 2 * 1024 * 1024;
+
+/// How much of a file too large to edit the editor shows, read-only, in
+/// bytes.
+pub const HEAD_BYTES: usize = 256 * 1024;
+
+/// How much of a file's start is looked at to tell text from binary.
+const SNIFF_BYTES: usize = 8 * 1024;
+
+/// What a project file holds, as the editor shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum FileContent {
+    /// Text the editor can change, with `\n` line ends.
+    Text(String),
+    /// Text too large to change here: its size in bytes, and its first part,
+    /// shown read-only.
+    TooLarge {
+        /// Its size, in bytes.
+        size: u64,
+        /// Its first [`HEAD_BYTES`] at most, cut at a line end.
+        head: String,
+    },
+    /// Not text, such as an image: its size in bytes.
+    Binary {
+        /// Its size, in bytes.
+        size: u64,
+    },
+    /// Not there: removed since it was opened.
+    Missing,
+}
+
+/// A file as it was read: what it holds, and whether its lines ended in
+/// `\r\n`, so a save writes them back that way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opened {
+    /// What it holds.
+    pub content: FileContent,
+    /// Whether its lines end in `\r\n`.
+    pub crlf: bool,
+}
+
+/// A file's modification time (where the system keeps one) and size, or
+/// `None` when it is not there. Two looks with the same stamp read the same
+/// file, so a watcher reads only what changed.
+pub type Stamp = Option<(Option<SystemTime>, u64)>;
+
+/// Why `path` is not a project file the editor opens, or `None` when it is:
+/// relative, `/`-separated plain names, and none of them `.git`.
+pub fn refusal(path: &str) -> Option<String> {
+    if path.trim().is_empty() {
+        return Some("No file was named.".to_owned());
+    }
+    let relative = Path::new(path);
+    if !relative
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)))
+        || path.contains('\\')
+    {
+        return Some(format!("{path} isn't a file inside the project."));
+    }
+    if relative.components().any(|part| part.as_os_str() == ".git") {
+        return Some(format!(
+            "{path} is inside .git, which belongs to version control."
+        ));
+    }
+    None
+}
+
+/// Read `path` in the project at `root` for the editor.
+///
+/// # Errors
+///
+/// Why it can't be opened, in words the user can act on: a path the editor
+/// refuses ([`refusal`]), one that leads outside the project, a folder, or
+/// a file that can't be read. A file that is not there is not an error: it
+/// reads as [`FileContent::Missing`].
+pub fn read(root: &Path, path: &str) -> Result<Opened, String> {
+    let full = located(root, path)?;
+    let size = match std::fs::metadata(&full) {
+        Ok(metadata) => metadata.len(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(Opened {
+                content: FileContent::Missing,
+                crlf: false,
+            });
+        }
+        Err(error) => return Err(cannot_read(path, &error)),
+    };
+    let limit = match size > MAX_EDIT_BYTES {
+        true => HEAD_BYTES as u64,
+        false => MAX_EDIT_BYTES,
+    };
+    let mut bytes = Vec::new();
+    std::fs::File::open(&full)
+        .and_then(|file| file.take(limit).read_to_end(&mut bytes))
+        .map_err(|error| cannot_read(path, &error))?;
+    Ok(content(bytes, size))
+}
+
+/// What `bytes`, the start of a file `size` bytes long (all of it when it
+/// is at most [`MAX_EDIT_BYTES`]), hold.
+fn content(mut bytes: Vec<u8>, size: u64) -> Opened {
+    let sniffed = bytes.get(..SNIFF_BYTES.min(bytes.len())).unwrap_or(&[]);
+    if sniffed.contains(&0) {
+        return binary(size);
+    }
+    if size > MAX_EDIT_BYTES {
+        bytes.truncate(HEAD_BYTES);
+        let end = bytes
+            .iter()
+            .rposition(|byte| *byte == b'\n')
+            .map_or(bytes.len(), |at| at + 1);
+        bytes.truncate(end);
+        let head = String::from_utf8_lossy(&bytes);
+        let crlf = head.contains("\r\n");
+        return Opened {
+            content: FileContent::TooLarge {
+                size,
+                head: head.replace("\r\n", "\n"),
+            },
+            crlf,
+        };
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => Opened {
+            crlf: text.contains("\r\n"),
+            content: FileContent::Text(text.replace("\r\n", "\n")),
+        },
+        Err(_) => binary(size),
+    }
+}
+
+/// A file that is not text.
+fn binary(size: u64) -> Opened {
+    Opened {
+        content: FileContent::Binary { size },
+        crlf: false,
+    }
+}
+
+/// Write `text` to `path` in the project at `root`, all at once, with
+/// `\r\n` line ends when `crlf`. A file that is a link inside the project is
+/// written where it leads.
+///
+/// # Errors
+///
+/// Why it couldn't be saved: a path the editor refuses, one that leads
+/// outside the project, or a write that failed.
+pub fn write(root: &Path, path: &str, text: &str, crlf: bool) -> Result<(), String> {
+    let full = located(root, path)?;
+    let contents = match crlf {
+        true => text.replace('\n', "\r\n"),
+        false => text.to_owned(),
+    };
+    write_atomic(&full, contents.as_bytes())
+        .map_err(|error| format!("Couldn't save {path}: {error}."))
+}
+
+/// The stamp of `path` in the project at `root`.
+pub fn stamp(root: &Path, path: &str) -> Stamp {
+    let metadata = std::fs::metadata(root.join(path)).ok()?;
+    Some((metadata.modified().ok(), metadata.len()))
+}
+
+/// Where `path` is in the project at `root`, following links, when it is a
+/// file the editor opens there: its real path, or, for a file that isn't
+/// there, the path it would have under the real folder that would hold it.
+fn located(root: &Path, path: &str) -> Result<PathBuf, String> {
+    if let Some(why) = refusal(path) {
+        return Err(why);
+    }
+    let root = dunce::canonicalize(root).map_err(|e| format!("The project can't be read: {e}."))?;
+    let joined = root.join(path);
+    // The deepest part of the path that is there, followed through links,
+    // then the rest of it as named.
+    let mut existing = joined.as_path();
+    let mut rest = Vec::new();
+    let real = loop {
+        match dunce::canonicalize(existing) {
+            Ok(real) => break real,
+            Err(_) => {
+                rest.push(existing.file_name().unwrap_or_default().to_owned());
+                existing = existing.parent().unwrap_or(&root);
+            }
+        }
+    };
+    if !real.starts_with(&root) {
+        return Err(format!("{path} leads outside the project."));
+    }
+    if rest.is_empty() && real.is_dir() {
+        return Err(format!("{path} is a folder."));
+    }
+    Ok(rest.iter().rev().fold(real, |path, part| path.join(part)))
+}
+
+/// Why `path` couldn't be read.
+fn cannot_read(path: &str, error: &io::Error) -> String {
+    format!("Couldn't read {path}: {error}.")
+}
+
+#[cfg(test)]
+mod tests;

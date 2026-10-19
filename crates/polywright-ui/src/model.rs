@@ -11,6 +11,7 @@ pub(crate) mod agents;
 pub(crate) mod bug_report;
 pub(crate) mod conversation;
 pub(crate) mod creation;
+pub(crate) mod files;
 pub(crate) mod ledger;
 pub(crate) mod notices;
 pub(crate) mod setup;
@@ -28,10 +29,11 @@ use agents::{Agents, Proposal, ProposalState, Step};
 use bug_report::BugReport;
 use conversation::Conversation;
 use creation::Creation;
+use files::Files;
 use ledger::Ledger;
 use notices::Notices;
 use setup::SetupState;
-use tasks::{DiffState, NeedsInput, TaskAction, Tasks};
+use tasks::{DiffState, NeedsInput, PanelsProgress, TaskAction, Tasks};
 use workspace::Workspace;
 
 /// Where the project summary is.
@@ -74,11 +76,16 @@ pub(crate) struct Model {
     pub(crate) agents: Agents,
     /// A bug report the Project Agent drafted or filed.
     pub(crate) bug_report: BugReport,
+    /// The files open in the editor.
+    pub(crate) files: Files,
     /// Whether a command could not be sent because the worker has stopped.
     pub(crate) worker_stopped: bool,
     /// Commands an event calls for, such as a fresh summary once
     /// `.polywright/` exists, which the shell sends with the frame's own.
     follow_ups: Vec<Command>,
+    /// A panel the user asked for that just landed, for the window to open
+    /// unless the user is in the middle of something.
+    open_panel: Option<String>,
     /// The cues events have queued since the shell last took them.
     cues: Vec<Cue>,
     /// Replies to web views' requests, for the web host.
@@ -105,8 +112,10 @@ impl Default for Model {
             creation: Creation::default(),
             agents: Agents::default(),
             bug_report: BugReport::default(),
+            files: Files::default(),
             worker_stopped: false,
             follow_ups: Vec::new(),
+            open_panel: None,
             cues: Vec::new(),
             web_replies: Vec::new(),
         }
@@ -177,6 +186,14 @@ impl Model {
             }
             Event::Tasks(records) => self.tasks.loaded(records),
             Event::History(records) => self.tasks.landed(records),
+            Event::TaskMessaged {
+                task,
+                text,
+                delivery,
+            } => self.tasks.messaged(task, text, delivery),
+            Event::TaskTakesMessages { task, accepts } => {
+                self.tasks.takes_messages(task, accepts);
+            }
             Event::TaskNeedsInput {
                 task,
                 interaction,
@@ -207,6 +224,23 @@ impl Model {
                 title,
                 files,
             } => self.workspace.task_version(view, task, title, files),
+            Event::PanelsBuilding {
+                task,
+                planned,
+                built,
+                landed,
+                failed,
+                asked,
+            } => self.panels_building(
+                task,
+                PanelsProgress {
+                    planned,
+                    built,
+                    failed,
+                    landed,
+                    asked,
+                },
+            ),
             Event::ProjectConfig(config) => self.project_config = config,
             Event::Notice { level, text } => {
                 self.notices.push(level, text);
@@ -259,6 +293,12 @@ impl Model {
                 id: request,
                 result,
             }),
+            Event::FileOpened { path, content } => self.files.opened(&path, content),
+            Event::FileChanged { path, content, by } => {
+                self.files.changed(&path, content, by, now);
+            }
+            Event::FileSaved { path, text } => self.files.saved(&path, text, now),
+            Event::FileCompared { path, diff } => self.files.compared(&path, &diff),
         }
     }
 
@@ -285,6 +325,7 @@ impl Model {
             Subject::Capability(request) => self.agents.request_refused(&request, message),
             Subject::Specialist(proposal) => self.agents.proposal_refused(&proposal, message),
             Subject::BugReport => self.bug_report.refused(message),
+            Subject::File(path) => self.files.refused(&path, message),
         }
     }
 
@@ -301,6 +342,23 @@ impl Model {
     /// The commands events have called for since the last call.
     pub(crate) fn take_follow_ups(&mut self) -> Vec<Command> {
         std::mem::take(&mut self.follow_ups)
+    }
+
+    /// A panel designer task's panels moved on: the ones that landed are
+    /// new in the workspace, and the last of them opens when the user asked
+    /// for it in this session.
+    fn panels_building(&mut self, task: polywright_core::TaskId, progress: PanelsProgress) {
+        let asked = progress.asked;
+        let landed = self.tasks.panels_building(task, progress);
+        self.workspace.arrived(&landed);
+        if asked && let Some(last) = landed.last() {
+            self.open_panel = Some(last.clone());
+        }
+    }
+
+    /// The panel to open now, once.
+    pub(crate) fn take_open_panel(&mut self) -> Option<String> {
+        self.open_panel.take()
     }
 
     /// The cues events have queued since the last call, each once, in the
@@ -342,6 +400,7 @@ impl Model {
             | Command::InitGit
             | Command::LetSpecialistsUseMeta => self.setup.clear_refusal(),
             Command::SendMessage { .. }
+            | Command::AskAboutFile { .. }
             | Command::StopTurn(_)
             | Command::NewConversation
             | Command::StartCreator(_) => self.conversation.refusal = None,
@@ -354,6 +413,7 @@ impl Model {
             Command::AnswerTask { task, .. }
             | Command::CancelTask(task)
             | Command::StopTask(task)
+            | Command::MessageTask { task, .. }
             | Command::LoadDiff(task)
             | Command::LandTask(task)
             | Command::UndoTask(task)
@@ -386,7 +446,12 @@ impl Model {
             | Command::ApproveScript { .. }
             | Command::DismissCapability(_) => {}
             Command::FileBugReport { .. } => self.bug_report.refusal = None,
-            Command::WebPanel { .. } => {}
+            // A file's own pending state clears its refusal.
+            Command::WebPanel { .. }
+            | Command::OpenFile(_)
+            | Command::CloseFile(_)
+            | Command::SaveFile { .. }
+            | Command::CompareFile { .. } => {}
         }
     }
 
@@ -415,7 +480,9 @@ impl Model {
             Command::OpenConversation | Command::NewConversation | Command::StartCreator(_) => {
                 self.conversation.opening = true;
             }
-            Command::SendMessage { text, .. } => self.conversation.outgoing.push(text.clone()),
+            Command::SendMessage { text, .. } | Command::AskAboutFile { text, .. } => {
+                self.conversation.outgoing.push(text.clone());
+            }
             Command::AnswerQuestion {
                 question, answer, ..
             } => {
@@ -433,6 +500,7 @@ impl Model {
             Command::CancelTask(task) | Command::StopTask(task) => {
                 self.tasks.cancelling.insert(task.clone());
             }
+            Command::MessageTask { task, text } => self.tasks.sending(task, text),
             Command::LoadTasks => self.tasks.loading = true,
             Command::LoadHistory => self.tasks.history_loading = true,
             Command::LoadDiff(task) => {
@@ -474,6 +542,10 @@ impl Model {
             }
             // A web view's page waits on its own reply.
             Command::WebPanel { .. } => {}
+            Command::OpenFile(path) => self.files.opening(path),
+            Command::CloseFile(path) => self.files.closed(path),
+            Command::SaveFile { path, text, .. } => self.files.saving(path, text),
+            Command::CompareFile { path, .. } => self.files.comparing(path),
         }
     }
 
@@ -492,6 +564,7 @@ impl Model {
         self.workspace.worker_stopped();
         self.agents.worker_stopped();
         self.bug_report.filing = false;
+        self.files.worker_stopped(WORKER_STOPPED);
     }
 }
 

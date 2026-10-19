@@ -22,21 +22,13 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("approval-rest", Launch::Project, shell),
         Scene::app("approval-allow-menu", Launch::Project, allow_menu),
         Scene::app("approval-deny-note", Launch::Project, deny_note),
-        Scene::app(
-            "approval-allow-all-confirm",
-            Launch::Project,
-            allow_all_confirm,
-        ),
+        Scene::app("approval-allow-all-confirm", Launch::Project, allow_all_confirm),
         Scene::app("approval-sending", Launch::Project, sent),
         Scene::app("approval-queue", Launch::Project, queue),
         Scene::app("approval-one-way", Launch::Project, one_way),
         Scene::app("permission-write", Launch::Project, write),
         Scene::app("taskcard-approval", Launch::Project, card_approval),
-        Scene::app(
-            "taskcard-auto-approved",
-            Launch::Project,
-            card_auto_approved,
-        ),
+        Scene::app("taskcard-auto-approved", Launch::Project, card_auto_approved),
         Scene {
             name: "progress-long-detail",
             kind: Kind::Ui(long_rows),
@@ -190,11 +182,7 @@ fn drawer_messages() -> Vec<polywright_core::conversation::Message> {
     use polywright_core::conversation::{MessageContent, Role};
     vec![
         fixtures::text(Role::User, "Add a quick-add bar to the roadmap.", 10),
-        fixtures::text(
-            Role::Agent,
-            "I’ve handed the quick-add bar to the coder.",
-            9,
-        ),
+        fixtures::text(Role::Agent, "I’ve handed the quick-add bar to the coder.", 9),
         fixtures::message(
             Role::System,
             MessageContent::TaskStarted {

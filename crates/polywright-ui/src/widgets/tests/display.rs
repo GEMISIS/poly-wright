@@ -33,6 +33,7 @@ fn structure(ui: &mut Ui, shelf: &mut Shelf) {
         for (label, state, selected, subtle) in [
             ("Project start", NavState::Idle, true, false),
             ("Roadmap", NavState::Updated, false, false),
+            ("Tests", NavState::New, false, false),
             ("Architecture", NavState::Generating, false, false),
             ("Release checklist", NavState::Proposed, false, false),
             ("Telemetry", NavState::Failed, false, false),

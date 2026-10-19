@@ -20,12 +20,12 @@ use std::time::Duration;
 
 use polywright_backend::{
     Backend, BackendError, BackendStatus, BoxFuture, InteractionAnswer, McpServer, Providers,
-    TaskEvent, TaskRequest, TaskSink, WorkerOutput,
+    StageTime, TaskEvent, TaskRequest, TaskSink, WorkerOutput,
 };
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
 use polywright_core::setup::ProviderPreference;
 use polywright_core::task::TaskStatus;
-use polywright_core::{Secret, TaskId};
+use polywright_core::{MessageDelivery, Secret, TaskId};
 use serde_json::json;
 use tokio::task::JoinHandle;
 
@@ -42,6 +42,8 @@ mod check;
 mod events;
 mod gql;
 mod inputs;
+mod inspect;
+mod messages;
 mod ops;
 mod preference;
 mod preflight;
@@ -618,6 +620,27 @@ impl Backend for LeviathBackend {
         })
     }
 
+    fn send_message(
+        &self,
+        task: TaskId,
+        text: String,
+    ) -> BoxFuture<'_, Result<MessageDelivery, BackendError>> {
+        Box::pin(async move {
+            let run_id = self.run_id(&task)?;
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            messages::send(&live.client, &run_id, &text, timeout).await
+        })
+    }
+
+    fn progress(&self, task: TaskId) -> BoxFuture<'_, Result<String, BackendError>> {
+        Box::pin(async move {
+            let run_id = self.run_id(&task)?;
+            let live = self.live().await?;
+            messages::progress(&live.client, &run_id, self.sidecar.timings().request).await
+        })
+    }
+
     fn shutdown(&self) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             self.forget_tasks();
@@ -707,6 +730,38 @@ impl Backend for LeviathBackend {
             let live = self.live().await?;
             let timeout = self.sidecar.timings().request;
             workers::worker_outputs(&live.client, &run_id, timeout).await
+        })
+    }
+
+    fn cancel_run(&self, run_id: String) -> BoxFuture<'_, Result<(), BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            live.client
+                .request(CANCEL, json!({ "id": run_id }), timeout)
+                .await
+                .map(drop)
+                .map_err(backend_error)
+        })
+    }
+
+    fn run_region(
+        &self,
+        run_id: String,
+        region: String,
+    ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            inspect::region(&live.client, &run_id, &region, timeout).await
+        })
+    }
+
+    fn stage_times(&self, run_id: String) -> BoxFuture<'_, Result<Vec<StageTime>, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            inspect::stage_times(&live.client, &run_id, timeout).await
         })
     }
 }

@@ -36,6 +36,7 @@ pub(crate) fn message_at(role: Role, content: MessageContent, secs: u64) -> Mess
         role,
         author: None,
         panel: None,
+        file: None,
         at: time(secs).into(),
         content,
     }

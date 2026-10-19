@@ -154,6 +154,7 @@ impl Service {
                     filing: false,
                     interactions: BTreeMap::new(),
                     stopping: false,
+                    accepts: None,
                 },
             );
         }

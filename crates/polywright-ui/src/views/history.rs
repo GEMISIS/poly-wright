@@ -380,13 +380,25 @@ pub(crate) fn changed_letter(file: &ChangedFile) -> (&'static str, Tone) {
     }
 }
 
-/// One changed file: its letter in a small tinted square, then its path.
+/// One changed file: its letter in a small tinted square, then its path,
+/// which opens the file in the editor unless it was removed.
 fn file_row(ui: &mut Ui, (letter, tone): (&str, Tone), path: &str) {
     let p = colors(ui);
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), 22.0), egui::Sense::hover());
+    let opens = letter != "D";
+    let (sense, role) = match opens {
+        true => (egui::Sense::click(), egui::Role::Link),
+        false => (egui::Sense::hover(), egui::Role::Label),
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), sense);
     let text = format!("{letter} {path}");
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &text));
+    response.widget_info(|| egui::WidgetInfo::labeled(role, true, &text));
+    if response.clicked() {
+        super::editor::open_later(ui.ctx(), path);
+    }
+    let path_color = match opens && crate::widgets::hand(ui, response).hovered() {
+        true => p.accent_text,
+        false => p.text_secondary,
+    };
     let badge = Rect::from_min_size(pos2(rect.left(), rect.center().y - 8.0), vec2(16.0, 16.0));
     ui.painter()
         .rect_filled(badge, radius::TAG / 2, p.tone_subtle(tone));
@@ -402,6 +414,6 @@ fn file_row(ui: &mut Ui, (letter, tone): (&str, Tone), path: &str) {
         Align2::LEFT_CENTER,
         path,
         Text::Mono.font(),
-        p.text_secondary,
+        path_color,
     );
 }

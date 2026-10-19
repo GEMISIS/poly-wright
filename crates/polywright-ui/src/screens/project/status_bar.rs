@@ -151,7 +151,7 @@ pub(crate) fn activity_list(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         "Running and recent work".to_string()
     } else {
         let model = &*ctx.model;
-        toolbar::breakdown(model.conversation.turn.is_some(), &model.tasks.records)
+        toolbar::breakdown(model.conversation.turn.is_some(), &model.tasks)
     };
     ui.add(egui::Label::new(Text::Caption.color(caption, p.text_tertiary)).wrap());
     ui.add_space(space::S8);

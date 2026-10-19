@@ -63,7 +63,8 @@ pub(crate) struct Dragged(pub(crate) usize);
 
 /// The nav state of a generated panel, most urgent first: failed when it
 /// cannot be drawn, a spinner while a change to it is being saved, proposed
-/// until kept, and updated while its new content is unseen.
+/// until kept, new until the user first looks at it, and updated while its
+/// new content is unseen.
 pub(crate) fn panel_state(view: &GeneratedView, workspace: &Workspace, selected: bool) -> NavState {
     let id = &view.spec.id;
     if view.drawn.is_err() {
@@ -72,6 +73,8 @@ pub(crate) fn panel_state(view: &GeneratedView, workspace: &Workspace, selected:
         NavState::Generating
     } else if !view.spec.accepted {
         NavState::Proposed
+    } else if !selected && workspace.fresh.contains(id) {
+        NavState::New
     } else if !selected && workspace.changed.contains(id) {
         NavState::Updated
     } else {
@@ -202,6 +205,7 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
                 .as_ref()
                 .map(|list| list.len().to_string());
             page_row(ui, ctx, Page::Agents, Icon::Sparkle, agents.as_deref());
+            crate::views::editor::nav_group(ui, ctx);
         });
 }
 

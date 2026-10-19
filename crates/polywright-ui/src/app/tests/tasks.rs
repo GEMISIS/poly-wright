@@ -3,6 +3,7 @@
 //! drawer's Tasks tab (its label, the grouped list, one task in detail), and
 //! stopping a task from its card or its details.
 
+use eframe::egui;
 use eframe::egui::accesskit::Role;
 use polywright_audio::Cue;
 use polywright_core::conversation::{Message, MessageContent, Role as Who};
@@ -850,4 +851,81 @@ fn a_task_that_disappears_returns_to_the_list() {
     assert!(!rig.has_label(BACK));
     assert!(rig.has_label(NO_TASKS));
     assert_eq!(rig.project_screen().ui_state.chat.task, None);
+}
+
+/// `t1`'s panels, `landed` in the project so far, two planned, asked for in
+/// this session.
+fn panels_landed(landed: &[(&str, &str)]) -> Event {
+    Event::PanelsBuilding {
+        task: id(),
+        planned: 2,
+        built: landed.len(),
+        landed: landed
+            .iter()
+            .map(|(id, title)| (id.to_string(), title.to_string()))
+            .collect(),
+        failed: 0,
+        asked: true,
+    }
+}
+
+#[test]
+fn a_panel_the_user_asked_for_opens_as_it_lands_and_its_card_leads_to_it() {
+    use crate::tests::fixtures::{TODO_VIEW, view};
+    use crate::views::task_card::OPEN_PANEL;
+    use polywright_core::workspace::WorkspaceManifest;
+    let _trace = tracing_guard();
+    let mut rig = rig_with(vec![started()]);
+    update(
+        &mut rig,
+        task(
+            "t1",
+            "Make a panel",
+            TaskStatus::Running {
+                stage: Some("build".to_string()),
+            },
+        ),
+    );
+    rig.emit(Event::Workspace(WorkspaceManifest {
+        views: vec![
+            view("tests", "Tests", TODO_VIEW, true),
+            view("notes", "Notes", TODO_VIEW, true),
+        ],
+    }));
+    settle(&mut rig);
+    assert!(!rig.has_label(OPEN_PANEL), "nothing landed yet");
+
+    // While the user types, a panel that lands does not take the page; the
+    // nav marks it, and the card leads to it.
+    rig.type_into(
+        egui::accesskit::Role::MultilineTextInput,
+        "Question about todo-web",
+        "Hi",
+    );
+    rig.emit(panels_landed(&[("tests", "Tests")]));
+    settle(&mut rig);
+    assert_eq!(rig.project_screen().ui_state.page, Page::ProjectStart);
+    assert_eq!(rig.nav_value("Tests"), "new");
+    rig.click(OPEN_PANEL);
+    assert_eq!(
+        rig.project_screen().ui_state.page,
+        Page::Panel("tests".to_string())
+    );
+    assert_eq!(rig.nav_value("Tests"), "", "seen");
+
+    // Otherwise the next one opens as it lands, and each has its own way
+    // there.
+    rig.emit(panels_landed(&[("tests", "Tests"), ("notes", "Notes")]));
+    settle(&mut rig);
+    assert_eq!(
+        rig.project_screen().ui_state.page,
+        Page::Panel("notes".to_string())
+    );
+    assert!(!rig.has_label(OPEN_PANEL));
+    rig.click("Open Tests");
+    assert_eq!(
+        rig.project_screen().ui_state.page,
+        Page::Panel("tests".to_string())
+    );
+    assert!(rig.has_label("Open Notes"));
 }

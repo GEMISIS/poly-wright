@@ -281,6 +281,7 @@ fn a_running_task_s_workspace_is_looked_at_every_time() {
             filing: false,
             interactions: BTreeMap::new(),
             stopping: false,
+            accepts: None,
         },
     );
     write(workspace.path(), "docs/a.md", "A, being changed");

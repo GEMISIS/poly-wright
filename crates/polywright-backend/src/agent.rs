@@ -58,6 +58,10 @@ pub struct AgentCatalog {
     /// project both changed in ways that did not merge. Not dispatchable
     /// itself; PolyWright starts it when a landing conflicts.
     pub conflict_resolver: SpecialistDefinition,
+    /// The panel builder: builds the panels the panel designer planned, one
+    /// builder per panel, in parallel. Not dispatchable itself; a panel
+    /// designer task runs it once its plan is in.
+    pub panel_builder: SpecialistDefinition,
 }
 
 impl AgentCatalog {
@@ -100,6 +104,7 @@ mod tests {
             provider_scout: specialist("provider-scout", true),
             bug_filer: specialist("bug-filer", true),
             conflict_resolver: specialist("conflict_resolver", false),
+            panel_builder: specialist("panel_builder", false),
         }
     }
 
@@ -131,5 +136,6 @@ mod tests {
         assert_eq!(catalog.specialist("bug-filer"), None);
         assert_eq!(catalog.conflict_resolver.id, "conflict_resolver");
         assert_eq!(catalog.specialist("conflict_resolver"), None);
+        assert_eq!(catalog.specialist("panel_builder"), None);
     }
 }

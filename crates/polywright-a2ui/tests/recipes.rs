@@ -12,6 +12,33 @@ use serde_json::Value;
 /// What a recipe's files might hold, by recipe id.
 fn samples(id: &str) -> BTreeMap<String, String> {
     let files: &[(&str, &str)] = match id {
+        "pipeline" => &[(
+            ".polywright/panels/pipeline/items.json",
+            r#"{"summary": "2 due this week", "progress": 0.25,
+                "stages": ["Footage", "Rough cut", "Final", "Published"], "counts": [2, 1, 0, 1],
+                "items": [{"title": "Episode 12", "stage": "Rough cut", "owner": "Sam", "due": "Oct 24", "next": "Color grade"}]}"#,
+        )],
+        "calendar" => &[(
+            ".polywright/panels/calendar/schedule.json",
+            r#"{"next": "Episode 12 publishes Fri Oct 24",
+                "upcoming": [{"date": "Fri Oct 24", "time": "9:00", "title": "Episode 12", "where": "YouTube", "status": "Scheduled"}],
+                "done": [{"date": "Fri Oct 17", "title": "Episode 11", "where": "YouTube", "status": "Published"}]}"#,
+        )],
+        "assets" => &[(
+            ".polywright/panels/assets/assets.json",
+            r#"{"summary": "48 files, 6 to review", "types": ["Footage", "Music", "Thumbnails"], "counts": [30, 8, 10],
+                "assets": [{"name": "ep12-a-roll.mov", "type": "Footage", "status": "To review", "where": "footage/ep12/", "updated": "Oct 18"}]}"#,
+        )],
+        "checklist" => &[(
+            ".polywright/panels/checklist/checklist.json",
+            r#"{"summary": "3 of 6 done", "progress": 0.5,
+                "items": [{"step": "Export the master", "done": "Yes", "who": "Sam", "notes": "ProRes"}]}"#,
+        )],
+        "metrics" => &[(
+            ".polywright/panels/metrics/metrics.json",
+            r#"{"summary": "Views up 12% this week", "periods": ["Wk 40", "Wk 41"], "views": [1200, 1344],
+                "subscribers": [20, 31], "latest": [{"metric": "Views", "value": "1,344", "change": "+12%"}]}"#,
+        )],
         "architecture" => &[(
             "docs/architecture.md",
             "# Architecture\n\nThe web client calls the API.\n\n```mermaid\nflowchart LR\n  \
@@ -78,20 +105,42 @@ fn nodes(tree: &Node) -> Vec<&Node> {
 }
 
 #[test]
-fn there_are_seven_recipes_with_unique_panel_ids() {
+fn there_are_twelve_recipes_with_unique_panel_ids_any_project_s_first() {
     let ids: Vec<&str> = recipes().iter().map(|recipe| recipe.id).collect();
     assert_eq!(
         ids,
         [
-            "architecture",
+            "pipeline",
+            "calendar",
+            "assets",
+            "checklist",
+            "metrics",
             "roadmap",
+            "decisions",
+            "model-viewer",
+            "architecture",
             "test-health",
             "api-surface",
             "dependencies",
-            "decisions",
-            "model-viewer"
         ]
     );
+    // Only these are for software: every other fits any kind of project.
+    let software: Vec<&str> = recipes()
+        .iter()
+        .filter(|recipe| recipe.software)
+        .map(|recipe| recipe.id)
+        .collect();
+    assert_eq!(
+        software,
+        ["architecture", "test-health", "api-surface", "dependencies"]
+    );
+    for recipe in recipes().iter().filter(|recipe| recipe.software) {
+        assert!(
+            recipe.use_when.starts_with("the project is software"),
+            "{}",
+            recipe.id
+        );
+    }
     let unique: BTreeSet<&str> = ids.iter().copied().collect();
     assert_eq!(unique.len(), ids.len());
     for id in ids {
@@ -155,10 +204,16 @@ fn every_example_binds_what_its_guide_names_and_renders_with_it() {
 #[test]
 fn the_brief_and_the_guide_name_every_recipe() {
     let brief = recipe_brief();
-    assert!(brief.starts_with("Panel recipes: start from the one that fits"));
+    assert!(brief.starts_with("Panel recipes: start from the one that fits what this project is"));
+    assert!(brief.contains("never use them for any other kind"));
     for recipe in recipes() {
+        let only = if recipe.software {
+            ", software only"
+        } else {
+            ""
+        };
         let line = format!(
-            "- {} ({}): when {}. Build: {}",
+            "- {} ({}{only}): when {}. Build: {}",
             recipe.id, recipe.title, recipe.use_when, recipe.guide
         );
         assert!(brief.contains(&line), "{line}");
@@ -194,4 +249,40 @@ fn the_roadmap_fills_its_table_progress_and_badges_from_its_file() {
             "100%".to_owned(),
         ]]
     )));
+}
+
+#[test]
+fn a_pipeline_counts_its_items_by_stage_and_metrics_chart_each_metric() {
+    let drawn = |id: &str| {
+        let recipe = recipes()
+            .iter()
+            .find(|recipe| recipe.id == id)
+            .expect("a recipe");
+        let surface = parse(&serde_json::from_str(recipe.example).expect("JSON")).expect("valid");
+        render_with_files(&surface, &samples(id)).expect("renders")
+    };
+    let pipeline = drawn("pipeline");
+    let chart = nodes(&pipeline).into_iter().find_map(|node| match node {
+        Node::Chart { labels, series, .. } => Some((labels.clone(), series.len())),
+        _ => None,
+    });
+    assert_eq!(
+        chart,
+        Some((
+            ["Footage", "Rough cut", "Final", "Published"]
+                .map(str::to_owned)
+                .to_vec(),
+            1
+        ))
+    );
+    assert!(nodes(&pipeline).iter().any(|node| matches!(
+        node,
+        Node::Table { rows, .. } if rows[0][0] == "Episode 12" && rows[0][1] == "Rough cut"
+    )));
+    let metrics = drawn("metrics");
+    let series = nodes(&metrics).into_iter().find_map(|node| match node {
+        Node::Chart { series, .. } => Some(series.len()),
+        _ => None,
+    });
+    assert_eq!(series, Some(2));
 }

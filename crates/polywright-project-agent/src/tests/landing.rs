@@ -896,6 +896,7 @@ fn a_running_task_that_is_stopped_ends_stopped_whatever_it_says() {
             filing: false,
             interactions: BTreeMap::new(),
             stopping: false,
+            accepts: None,
         },
     );
     // The backend cannot cancel it: the user hears why, and it runs on.

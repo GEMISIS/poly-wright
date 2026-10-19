@@ -157,8 +157,10 @@ tempfile = "3"
 # copy-on-write where the filesystem can (APFS, btrfs, XFS, ReFS) and a
 # plain copy otherwise; the copy leaves out what the project's ignore files
 # leave out, read the way git reads them; files both sides changed merge
-# three ways, line by line. Default features only for each: diffy's are
-# formatting extras PolyWright does not use.
+# three ways, line by line. diffy is also the editor's Compare, from the
+# user's unsaved text to a newer version on disk; pure Rust, its one
+# dependency, hashbrown, already in the tree. Default features only for
+# each.
 reflink-copy = "0.1.30"
 ignore = "0.4.33"
 diffy = "0.5.2"

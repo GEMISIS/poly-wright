@@ -128,6 +128,7 @@ fn the_project_agent_shuts_its_backend_down_before_join_returns() {
             provider_scout: specialist("provider-scout"),
             bug_filer: specialist("bug-filer"),
             conflict_resolver: specialist("conflict_resolver"),
+            panel_builder: specialist("panel_builder"),
         },
         validate_view: Arc::new(|_| Ok(())),
         bound_files: Arc::new(|_| Default::default()),

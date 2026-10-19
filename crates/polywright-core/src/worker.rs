@@ -12,17 +12,18 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use crate::activity::{ActivityIds, ActivityKind, ActivityOutcome};
 use crate::capability::{CapabilityStatus, ConnectHow, ContentNeed, ModelRoute, ScoutFinding};
-use crate::conversation::{Answer, ConversationKind, CreatorMode, Message};
+use crate::conversation::{Answer, ConversationKind, CreatorMode, FileContext, Message};
 use crate::decision::{AutonomyLevel, DecisionRecord, Door};
 use crate::diagnostics::{BugDraft, BundleResult};
 use crate::landing::LandRecord;
 use crate::manifest::ProjectManifest;
 use crate::panel::PanelStorage;
+use crate::project_file::FileContent;
 use crate::secret::Secret;
 use crate::settings::CredentialSource;
 use crate::setup::SetupReport;
 use crate::specialist::{AgentSummary, ProjectSpecialist};
-use crate::task::{AnswerChoice, ConflictChoice, TaskAnswer, TaskRecord};
+use crate::task::{AnswerChoice, ConflictChoice, MessageDelivery, TaskAnswer, TaskRecord};
 use crate::web_panel::WebCall;
 use crate::workspace::WorkspaceManifest;
 use crate::{
@@ -137,6 +138,16 @@ pub enum Command {
     /// The task's updated record follows, or a refusal with
     /// [`Subject::Task`].
     StopTask(TaskId),
+    /// Tell a running task something, such as "use port 3000 instead", for
+    /// its agents to read on their next turn. Answers with
+    /// [`Event::TaskMessaged`], or a refusal with [`Subject::Task`] when it
+    /// could not be sent.
+    MessageTask {
+        /// The task.
+        task: TaskId,
+        /// What to tell it.
+        text: String,
+    },
     /// Read every task record; answers with [`Event::Tasks`].
     LoadTasks,
     /// Read what a task changed; answers with [`Event::Diff`]: what its
@@ -292,6 +303,45 @@ pub enum Command {
         /// What it asked for.
         call: WebCall,
     },
+    /// Open a project file in the editor: read it, and watch it while it is
+    /// open. Answers with [`Event::FileOpened`], or refuses with
+    /// [`Subject::File`].
+    OpenFile(String),
+    /// The editor closed a file: stop watching it.
+    CloseFile(String),
+    /// Save the editor's text of a file. When the file on disk is no longer
+    /// `base`, nothing is written: the newer version arrives as
+    /// [`Event::FileChanged`], and the save is refused with
+    /// [`Subject::File`]. Answers with [`Event::FileSaved`].
+    SaveFile {
+        /// The file, relative to the project root.
+        path: String,
+        /// What to save.
+        text: String,
+        /// The file as the editor last read or saved it.
+        base: String,
+    },
+    /// Compare the editor's text of a file with a newer version of it;
+    /// answers with [`Event::FileCompared`].
+    CompareFile {
+        /// The file, relative to the project root.
+        path: String,
+        /// The editor's text.
+        mine: String,
+        /// The newer version.
+        theirs: String,
+    },
+    /// The user wrote to the Project Agent about part of a project file,
+    /// from the editor; the Project Agent is told which file, lines and
+    /// text.
+    AskAboutFile {
+        /// The conversation.
+        conversation: ConversationId,
+        /// What they wrote.
+        text: String,
+        /// What it is about.
+        file: FileContext,
+    },
 }
 
 /// One step of setting a project up after the user accepts the Project
@@ -392,6 +442,8 @@ pub enum Subject {
     Specialist(SpecialistProposalId),
     /// Filing a bug report.
     BugReport,
+    /// Opening or saving a project file in the editor, by its path.
+    File(String),
 }
 
 /// Something the worker reports back to the UI.
@@ -486,6 +538,25 @@ pub enum Event {
     TaskUpdated(Box<TaskRecord>),
     /// Every task record.
     Tasks(Vec<TaskRecord>),
+    /// A message went to a running task, from the user or the Project
+    /// Agent, and this became of it.
+    TaskMessaged {
+        /// The task.
+        task: TaskId,
+        /// What it was told.
+        text: String,
+        /// Whether it got there.
+        delivery: MessageDelivery,
+    },
+    /// Whether a running task takes messages where it stands now: its
+    /// current step decides. `None` when the backend cannot say, which is
+    /// not a no. Sent when it changes.
+    TaskTakesMessages {
+        /// The task.
+        task: TaskId,
+        /// Whether it takes them.
+        accepts: Option<bool>,
+    },
     /// A specialist needs the user: a tool approval or a question.
     TaskNeedsInput {
         /// The task.
@@ -544,6 +615,30 @@ pub enum Event {
         /// when the task changes it, under the committed panel file's path
         /// (`.polywright/panels/<id>.json`) wherever the panel is kept.
         files: BTreeMap<String, String>,
+    },
+    /// A panel designer task's panels as they are built: how many it
+    /// planned, and which have landed in the project so far. Sent when its
+    /// builders start, and again each time a panel lands or cannot be used,
+    /// so the UI can count down ("2 of 4 left") and show each panel as it
+    /// arrives.
+    PanelsBuilding {
+        /// The task.
+        task: TaskId,
+        /// How many panels it planned; 0 when that is not known (a task
+        /// picked up after a restart).
+        planned: usize,
+        /// How many of them are built so far.
+        built: usize,
+        /// The panels built that are in the project so far, as their id and
+        /// title, in the order they landed. Without a landing engine, built
+        /// panels arrive with their task instead.
+        landed: Vec<(String, String)>,
+        /// How many of the planned panels could not be built or used.
+        failed: usize,
+        /// Whether the user asked for them in this session (the Project
+        /// Agent dispatched the task), rather than PolyWright making a new
+        /// project's starting panels.
+        asked: bool,
     },
     /// Something the user should see, outside any conversation.
     Notice {
@@ -646,6 +741,38 @@ pub enum Event {
         request: u64,
         /// The value, or why there is none.
         result: Result<serde_json::Value, String>,
+    },
+    /// A file the editor opened, as it was read.
+    FileOpened {
+        /// The file, relative to the project root.
+        path: String,
+        /// What it holds.
+        content: FileContent,
+    },
+    /// A file open in the editor changed on disk.
+    FileChanged {
+        /// The file, relative to the project root.
+        path: String,
+        /// What it holds now.
+        content: FileContent,
+        /// The title of the task whose changes landed in it, such as "Add
+        /// auth", when a task's did.
+        by: Option<String>,
+    },
+    /// The editor's text of a file was saved.
+    FileSaved {
+        /// The file, relative to the project root.
+        path: String,
+        /// The text saved.
+        text: String,
+    },
+    /// The answer to a [`Command::CompareFile`]: a unified diff from the
+    /// editor's text to the newer version.
+    FileCompared {
+        /// The file, relative to the project root.
+        path: String,
+        /// The diff.
+        diff: String,
     },
 }
 
@@ -1062,6 +1189,7 @@ mod tests {
             Subject::Conversation(ConversationId("conv_1".to_string())),
             Subject::Capability(CapabilityRequestId("cap_1".to_string())),
             Subject::Specialist(SpecialistProposalId("prop_1".to_string())),
+            Subject::File("src/App.tsx".to_string()),
         ];
         let distinct: std::collections::HashSet<Subject> = subjects.iter().cloned().collect();
         assert_eq!(distinct.len(), subjects.len());
@@ -1160,6 +1288,14 @@ mod tests {
                 task: TaskId("task_1".to_string()),
                 title: "Add auth".to_string(),
                 files,
+            },
+            Event::PanelsBuilding {
+                task: TaskId("task_2".to_string()),
+                planned: 4,
+                built: 1,
+                landed: vec![("roadmap".to_string(), "Roadmap".to_string())],
+                failed: 1,
+                asked: true,
             },
         ];
         for event in &events {

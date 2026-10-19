@@ -1,0 +1,285 @@
+# PolyWright's panel planner: decides which workspace panels to make and how
+# each one works, and hands back one brief per panel. It only reads; the
+# panel builder (panel_builder.toml) builds the panels from its briefs.
+# Sent to Leviath as an inline run graph.
+#
+# survey -> plan -> summary
+#
+# A panel is an A2UI document PolyWright draws natively; its content comes
+# from files in the project (Markdown with Mermaid diagrams, JSON data), so it
+# stays current as the project changes. Planning apart from building lets a
+# new project's panels be planned while the scaffolder is still building it,
+# from the proposal and the scaffolder's own plan in `request`, and built as
+# soon as the scaffold lands.
+#
+# Its answer is a `PanelsPlanned`: each panel's id, title and whole brief,
+# the project facts its builder needs, and the recipe it starts from.
+# PolyWright keeps it, so it knows how many panels are coming, and hands each
+# brief to one builder. The schema cannot be written in TOML: PolyWright adds
+# it when it builds the catalog, with the A2UI guide in `guide`.
+#
+# Guardrails (contract 16.7): `scope` names the existing panels the run may
+# change and how many new ones it may create, and `recipes` the recipes it
+# starts each panel from. PolyWright holds the builder to both.
+#
+# Stages name models and never a provider, so Leviath starts each one on the
+# user's own provider preference. There is no compaction model: Leviath runs
+# one only on the provider it names, which would bypass that preference, and
+# no stage sets a provider's own parameters (such as a reasoning effort),
+# which would bind it to that provider too.
+
+[graph]
+title = "PolyWright panel planner"
+description = "Plans a project's workspace panels: which to make, and a brief for each one's builder"
+entry = "survey"
+
+# It only reads: nothing here writes a file or runs a command.
+tool_permissions = { read_file = "allow", read_files = "allow", list_dir = "allow", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+
+[[graph.inputs]]
+name = "task"
+type = { kind = "text", multiline = true }
+required = true
+description = "What to plan: the starting panels for a new project, or one panel."
+binds = [{ region = "task" }]
+
+[[graph.inputs]]
+name = "constraints"
+type = { kind = "text", multiline = true }
+description = "What the panels must not do, one per line."
+binds = [{ region = "constraints" }]
+
+[[graph.inputs]]
+name = "acceptance"
+type = { kind = "text", multiline = true }
+description = "How to tell the panels are done, one criterion per line."
+binds = [{ region = "acceptance" }]
+
+[[graph.inputs]]
+name = "project"
+type = { kind = "text", multiline = true }
+description = "The PolyWright project manifest (TOML)."
+binds = [{ region = "project" }]
+
+[[graph.inputs]]
+name = "request"
+type = { kind = "text", multiline = true }
+description = "What the user or PolyWright asked for; for a new project, the proposal the user accepted and the scaffolder's plan."
+binds = [{ region = "request" }]
+
+[[graph.inputs]]
+name = "storage"
+type = { kind = "text" }
+default = { text = "committed" }
+description = "Where the panels are kept: committed (with the project) or local (on this machine only)."
+binds = [{ region = "storage" }]
+
+[[graph.inputs]]
+name = "scope"
+type = { kind = "text", multiline = true }
+description = "The existing panels this run may change, and how many new panels it may create."
+binds = [{ region = "scope" }]
+
+[[graph.inputs]]
+name = "recipes"
+type = { kind = "text", multiline = true }
+description = "The recipes panels start from."
+binds = [{ region = "recipes" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    { name = "task", kind = "pinned", budget = "3%", required = true, required_message = "This panel planner needs a task: what to plan.", volatility = "stable" },
+    { name = "constraints", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "acceptance", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "project", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "request", kind = "pinned", budget = "5%", volatility = "stable" },
+    { name = "storage", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "scope", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "recipes", kind = "pinned", budget = "4%", volatility = "stable" },
+    # The panel format, from polywright-a2ui: PolyWright fills it in.
+    { name = "guide", kind = "pinned", budget = "6%", volatility = "stable", seed = { literal = "" } },
+    # Loaded at spawn from the working copy. Missing files are skipped.
+    { name = "docs", kind = "pinned", budget = "4%", volatility = "stable", seed = { files = ["README.md", "docs/architecture.md", "docs/ARCHITECTURE.md", "ARCHITECTURE.md", ".polywright/project.toml", "package.json", "Cargo.toml", "pyproject.toml", "go.mod"] } },
+    { name = "tree", kind = "pinned", budget = "1%", volatility = "stable", seed = { tools = { calls = [{ tool = "list_dir", args = { path = "." } }] } } },
+    { name = "survey", kind = "pinned", budget = "5%", volatility = "grows" },
+    { name = "plan", kind = "pinned", budget = "5%" },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    { name = "reading", kind = "clearable", budget = "21%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "30%" },
+]
+
+# ─── Stage 1: Survey ─────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "survey"
+description = "Read the project and what is already written about it"
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+tools = ["read_file", "read_files", "list_dir", "context_write", "context_read"]
+max_iterations = 12
+tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
+system_prompt = """
+You are the panel planner working for PolyWright. PolyWright's workspace
+shows panels beside the code: live views of the project, each an A2UI
+document drawn natively, whose content can come from files in the project.
+`guide` describes the format. `task` says what was asked: usually the
+starting panels for a new project, sometimes one panel the user wants.
+`request` says it in the user's or PolyWright's words; for a new project it
+holds the proposal the user accepted and the scaffolder's plan, since the
+scaffolder may still be building while you plan. `project` is the manifest.
+`scope` says which existing panels may change and how many new ones may be
+made: every other panel is read-only context. Nobody will answer questions
+in this run: decide, and say what you decided. You only read: builders make
+the panels from your briefs.
+
+This stage only reads. Find out what the panels should show, in a few
+batched reads (read_files takes several paths at once):
+1. What the project is: `project` and `request` say its kind, its tools and
+   its workflow. It may be any kind of work: a weekly video channel, a
+   bakery's social media, a book, research, or software. Never assume it is
+   code.
+2. The tree (`tree`) and what is written about the project already
+   (`docs`): its folders, its files (footage, drafts, images, data, code)
+   and how they are kept.
+3. Its workflow: the stages its work moves through, what is scheduled, the
+   files it keeps, the numbers it watches, the steps it repeats. Only for
+   software: the manifests (package.json, Cargo.toml, pyproject.toml, go.mod
+   and the like), the main parts and the files that implement each, and the
+   test command.
+4. What exists already: `.polywright/project.toml`, and the panels in
+   `.polywright/panels/` (one JSON file each), so you add to them rather than
+   repeat them.
+A new project may hold little more than its starting setup: then the
+proposal and the setup plan in `request` are the source of truth for what
+is planned, and you need not look for files that are not there yet.
+
+Write what you found to `survey` (context_write, key "survey"): what the
+project is in two sentences and whether it is software, its workflow's
+stages, its tools, its files and how they are kept (planned or there), its
+commands if it has any, what is planned but not there yet, and the panels
+that exist."""
+
+[[graph.edges]]
+name = "plan"
+from = "survey"
+to = "plan"
+hint = "The survey is written to `survey`"
+gate = { require_regions = ["survey"], message = "Write what you found to the `survey` region (context_write, key \"survey\") before planning." }
+
+[[graph.edges]]
+name = "summary_after_error"
+from = "survey"
+to = "summary"
+when = "error"
+
+[[graph.edges]]
+name = "summary"
+from = "survey"
+to = "summary"
+when = "dead_end"
+
+# ─── Stage 2: Plan ───────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "plan"
+description = "Decide which panels to make, and how each one works"
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-opus-5-5" }, { model = "gpt-5.5" }, { model = "gemini-3.1-pro-preview" }] }
+tools = ["read_file", "list_dir", "context_write", "context_read"]
+max_iterations = 8
+tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", list_dir = "reading" }, keep_results = true }
+system_prompt = """
+Plan the panels from `survey`. Prefer a few excellent panels to many thin
+ones: 2-4 for a new project, and one when `task` asks for one panel. Each
+should be a view the user will reach for while doing this project's work.
+
+Choose by what the project is, never assuming code. For a video channel or
+a social media account that is where each item stands (pipeline), what is
+scheduled (calendar) and the files it keeps (assets); for a routine, a
+checklist; for numbers it watches, metrics. The recipes marked software only
+(architecture, test-health, api-surface, dependencies) fit only a project
+that is software: never plan them for any other kind.
+
+Stay inside `scope`: change only the existing panels it names, and create
+no more new panels than it allows. Every other panel is read-only context:
+don't plan changes to it or to the files it binds. PolyWright drops a panel
+outside the scope, and puts back any file outside docs/ and the panel files.
+
+Start each panel from a recipe in `recipes`. Compose a panel freely only
+when no recipe fits, and then say in its plan entry why none did.
+
+For each panel decide, in a few lines:
+- its id (lowercase letters, digits and dashes; it names the panel's file),
+  its title in a word or two, and its purpose in a sentence;
+- its recipe, or none and why;
+- the visualization, as "Choose the visualization" in `guide` says;
+- the files it binds and what each holds. Prose and diagrams go in Markdown
+  under docs/; a panel's own data and assets go in its folder,
+  .polywright/panels/<id>/. Each file belongs to one panel, so builders
+  working at once never write the same file;
+- its actions: buttons whose events ask the Project Agent to do something,
+  and links to files.
+
+For software, the Architecture panel binds docs/architecture.md: a short
+overview in prose, then a Mermaid flowchart of the parts in a mermaid fence,
+with a `click` line for each node that links it to the file implementing
+that part. Keep Mermaid
+to the subset `guide` names. Bind only files the panel's builder will write
+or that exist (or that the scaffolder's plan creates), and never one under
+.git/ or .polywright/worktrees/.
+
+Prefer the native components. A 3D model file in the project goes in a
+Model3D, from the model-viewer recipe. If nothing native can show what a panel
+needs (a map, a custom canvas), plan a WebView: an .html page in the panel's
+own folder, .polywright/panels/<id>/, that reads only the files it declares.
+A panel with a WebView always gets a note saying why nothing native fit: that
+note is a request for a component PolyWright does not have yet.
+
+Write the plan to `plan` (context_write, key "plan"), one short section per
+panel. The next stage turns each into its builder's whole brief."""
+
+[[graph.edges]]
+name = "summary"
+from = "plan"
+to = "summary"
+hint = "The plan is written to `plan`"
+gate = { require_regions = ["plan"], message = "Write the plan to the `plan` region (context_write, key \"plan\") before handing it back." }
+
+[[graph.edges]]
+name = "summary_after_error"
+from = "plan"
+to = "summary"
+when = "error"
+
+[[graph.edges]]
+name = "summary_without_plan"
+from = "plan"
+to = "summary"
+when = "dead_end"
+
+# ─── Final output ────────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "summary"
+description = "Hand back a brief for each planned panel"
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+mode = "output"
+tools = ["submit_output"]
+max_iterations = 6
+allow_complete = true
+require_output = true
+output = { format = "json", instructions = "One JSON object: panels (each planned panel, in the order it should appear, as id, title, brief, facts and recipe) and notes (a sentence or two, or empty)." }
+system_prompt = """
+Hand back the panels in `plan`, for PolyWright, which gives each brief to
+one builder. A builder sees only its own brief, its facts and its recipe's
+guide, never this run, so each brief must stand alone:
+- id and title, as planned;
+- brief: the panel's purpose; its visualization; the files it writes, with
+  what each holds and its exact path; the files it may read; its actions;
+  its note, for a WebView; and where it is kept (`storage`);
+- facts: what its builder needs to know about the project: what it is in a
+  sentence, and whether it is software; its workflow, its files and how
+  they are kept; its commands, if it has any;
+- recipe: the id of the recipe it starts from, or "" when none fits.
+notes: a sentence or two the user should know, such as a panel you left out
+and why; empty when there is nothing. If `error_report` says a stage
+failed, hand back what was planned before it, and say what failed in notes.
+
+Call submit_output once. When it is accepted, you are done: end your turn
+with a short reply and no tool call. Never submit the same answer again."""

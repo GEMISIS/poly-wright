@@ -604,4 +604,7 @@ They will see the diff; what they cannot see is what you ran and decided.
 
 If `blockers` holds anything, lead with "Blocked:" and that decision instead,
 and say that you changed nothing, or what you did change. Never claim a test
-passed that you did not see pass. Do not paste the code."""
+passed that you did not see pass. Do not paste the code.
+
+Call submit_output once. When it is accepted, you are done: end your turn
+with a short reply and no tool call. Never submit the same answer again."""

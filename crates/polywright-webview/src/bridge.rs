@@ -14,7 +14,7 @@
 //! | `data` | none | none: the panel's own `data.json` |
 //! | `setData` | `value` | at most 1 MB as JSON |
 //! | `ask` | `text` | not blank, at most [`MAX_ASK`] characters, one per [`ASK_EVERY`] seconds |
-//! | `openFile` | `path` | a project path (it is shown in the file manager, never run) |
+//! | `openFile` | `path` | a project path (it opens in PolyWright's editor, never run) |
 //! | `openPanel` | `id` | a panel id |
 //! | `select` | `part` | a name of at most [`MAX_PART`] characters, or `null` |
 //!
@@ -58,7 +58,7 @@ pub enum PanelCall {
     SetData(Value),
     /// Ask the Project Agent, as the panel's ask bar does.
     Ask(String),
-    /// Show a project file in the file manager.
+    /// Open a project file in PolyWright's editor.
     OpenFile(String),
     /// Show another panel.
     OpenPanel(String),

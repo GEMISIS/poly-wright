@@ -11,7 +11,8 @@
 //! - **Write fence.** Before the task lands, every path its workspace
 //!   changed outside `docs/` and the panel folders is put back, through
 //!   [`Lander::revert`](polywright_core::landing::Lander::revert), and the
-//!   task's summary says so. A panel's own data lives in
+//!   task's summary says so. A panel landed while its siblings were
+//!   still being built only ever took its own files through the fence. A panel's own data lives in
 //!   `.polywright/panels/<id>/`, which only a panel the run may own may
 //!   change; its file, `.polywright/panels/<id>.json`, only PolyWright
 //!   writes, from a builder's checked panel.

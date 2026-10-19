@@ -1,0 +1,586 @@
+//! The panel designer's two runs, and its panels popping in, called on the
+//! service directly.
+
+use std::path::Path;
+
+use chrono::Utc;
+use polywright_backend::fake::FakeBackendCall;
+use polywright_backend::{BackendError, StageTime};
+use polywright_core::ActivityId;
+use polywright_core::panel::PanelStorage;
+use polywright_core::task::TaskDisposition;
+use serde_json::{Value, json};
+
+use super::*;
+use crate::tasks::LiveTask;
+use crate::tests::designer::{answer, built, put};
+use crate::tests::support::{Rig, Unit};
+
+fn brief(id: &str, recipe: &str) -> PanelBrief {
+    PanelBrief {
+        id: id.to_string(),
+        title: format!("The {id}"),
+        brief: format!("Show the {id}."),
+        facts: "A todo app.".to_string(),
+        recipe: recipe.to_string(),
+    }
+}
+
+#[test]
+fn each_brief_becomes_one_builder_s_inputs() {
+    let input = briefs_input(&[brief("architecture", "architecture"), brief("odd", "")]);
+    let items: Value = serde_json::from_str(&input).unwrap();
+    assert_eq!(items[0]["id"], "architecture");
+    assert_eq!(
+        items[0]["inputs"]["task"],
+        "The architecture (architecture)\n\nShow the architecture."
+    );
+    assert_eq!(items[0]["inputs"]["project"], "A todo app.");
+    let guide = items[0]["inputs"]["recipes"].as_str().unwrap();
+    assert!(
+        guide.starts_with("architecture (Architecture): "),
+        "{guide}"
+    );
+    assert!(
+        guide.contains("A complete view in this recipe:\n{"),
+        "{guide}"
+    );
+    // A panel with no recipe has no guide.
+    assert_eq!(items[1]["inputs"]["recipes"], "");
+    assert_eq!(recipe_guide("no-such-recipe"), "");
+}
+
+#[test]
+fn a_panel_s_file_is_named_where_it_is_kept() {
+    assert_eq!(
+        panel_file(PanelStorage::Committed, "roadmap"),
+        ".polywright/panels/roadmap.json"
+    );
+    assert_eq!(
+        panel_file(PanelStorage::Local, "roadmap"),
+        ".polywright/local/panels/roadmap.json"
+    );
+}
+
+#[test]
+fn the_count_down_leaves_out_what_is_built_and_what_failed_for_good() {
+    let mut building = Building::new(4, PanelStorage::Committed, Scope::default());
+    assert_eq!((building.left(), building.failed()), (4, 0));
+    building
+        .built
+        .push(("roadmap".to_string(), "Roadmap".to_string()));
+    let refused = |ended: bool| Answer::Refused {
+        content: "{}".to_string(),
+        id: "a panel".to_string(),
+        why: "not a panel".to_string(),
+        outside: false,
+        ended,
+    };
+    // Still going, a refused answer may be fixed.
+    building.workers.insert("run_a".to_string(), refused(false));
+    assert_eq!((building.left(), building.failed()), (3, 0));
+    building.workers.insert("run_a".to_string(), refused(true));
+    building.workers.insert("run_b".to_string(), Answer::Built);
+    assert_eq!((building.left(), building.failed()), (2, 1));
+    // More failures than panels left count only what is left.
+    building.planned = 1;
+    assert_eq!((building.left(), building.failed()), (0, 0));
+}
+
+#[test]
+fn news_adds_up() {
+    let mut news = News::default();
+    news.join(News {
+        changed: true,
+        landed: false,
+    });
+    news.join(News {
+        changed: false,
+        landed: true,
+    });
+    assert_eq!(
+        news,
+        News {
+            changed: true,
+            landed: true
+        }
+    );
+}
+
+// ── On the service ───────────────────────────────────────────────────────────
+
+fn task() -> TaskId {
+    TaskId("task_p".to_string())
+}
+
+fn record(workdir: &Path, run: Option<&str>) -> TaskRecord {
+    TaskRecord {
+        id: task(),
+        conversation: None,
+        specialist: PANEL_DESIGNER.to_string(),
+        title: "Make a panel".to_string(),
+        instructions: "One panel.".to_string(),
+        constraints: Vec::new(),
+        workdir: workdir.to_path_buf(),
+        branch: Some("polywright/task_p".to_string()),
+        base: Some("abc123".to_string()),
+        created_at: Utc::now(),
+        status: TaskStatus::Running { stage: None },
+        run_id: run.map(str::to_string),
+        result: None,
+        disposition: TaskDisposition::Pending,
+        sub_agents: 0,
+        auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
+    }
+}
+
+/// Make `record`'s task live in `unit`'s service, as activity 7.
+fn live(unit: &Unit, record: TaskRecord) {
+    unit.service.state().tasks.insert(
+        record.id.clone(),
+        LiveTask {
+            record,
+            activity: ActivityId(7),
+            caller: None,
+            scout: None,
+            filing: false,
+            interactions: BTreeMap::new(),
+            stopping: false,
+            accepts: None,
+        },
+    );
+}
+
+/// Track the task in `phase`.
+fn track(unit: &Unit, phase: Phase, hold: bool) {
+    unit.service.state().panel_tasks.insert(
+        task(),
+        PanelTask {
+            phase,
+            hold,
+            asked: true,
+        },
+    );
+}
+
+/// Building `planned` panels, with room for four new ones beside the
+/// existing `roadmap`.
+fn building(planned: usize) -> Phase {
+    let scope = Scope {
+        new: 4,
+        existing: ["roadmap".to_string()].into(),
+        ..Scope::default()
+    };
+    Phase::Building(Box::new(Building::new(
+        planned,
+        PanelStorage::Committed,
+        scope,
+    )))
+}
+
+/// What the task's builder has built so far.
+fn known(unit: &Unit) -> Building {
+    match &unit.service.state().panel_tasks[&task()].phase {
+        Phase::Building(building) => (**building).clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A view showing the file at `path`.
+fn showing(path: &str) -> Value {
+    json!({"components": [{"id": "root", "component": "Markdown", "text": {"file": path}}]})
+}
+
+/// The `PanelsBuilding` and `ActivityUpdated` events among `events`.
+fn told(events: &[Event]) -> Vec<Event> {
+    events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                Event::PanelsBuilding { .. } | Event::ActivityUpdated { .. }
+            )
+        })
+        .cloned()
+        .collect()
+}
+
+fn worker_reads(unit: &Unit) -> usize {
+    let calls = unit.rig.backend.calls();
+    calls
+        .iter()
+        .filter(|call| matches!(call, FakeBackendCall::WorkerOutputs(_)))
+        .count()
+}
+
+#[test]
+fn panels_land_as_they_are_built_and_their_builders_stop() {
+    let unit = Rig::new(Vec::new()).with_lander().unit();
+    let lander = unit.rig.fs_lander.clone().unwrap();
+    let workspace = lander.open(&task()).unwrap();
+    let dir = &workspace.dir;
+    put(dir, "docs/architecture.md", "# Parts\n");
+    put(dir, ".polywright/panels/architecture/data.json", "{}");
+    put(dir, "src/stray.ts", "stray");
+    live(&unit, record(dir, Some("run_build")));
+    track(&unit, building(3), false);
+    let broken = WorkerOutput {
+        run_id: "run_x".to_string(),
+        content: "not a panel".to_string(),
+        running: true,
+        ..built("x", "X")
+    };
+    let backend = &unit.rig.backend.inner;
+    backend.set_worker_outputs(Ok(vec![
+        answer(
+            "architecture",
+            "Architecture",
+            showing("docs/architecture.md"),
+            true,
+        ),
+        WorkerOutput {
+            stage: "summary".to_string(),
+            ..built("summary", "Summary")
+        },
+        broken.clone(),
+        // An existing panel this run may not change.
+        built("roadmap", "Roadmap v2"),
+    ]));
+    unit.service.pop_in(&task());
+    let root = &unit.rig.project.root;
+    for landed in [
+        ".polywright/panels/architecture.json",
+        ".polywright/panels/architecture/data.json",
+        "docs/architecture.md",
+    ] {
+        assert!(root.join(landed).exists(), "{landed}");
+    }
+    assert!(
+        !root.join("src/stray.ts").exists(),
+        "only the panel's own files"
+    );
+    assert!(
+        unit.rig
+            .backend
+            .calls()
+            .contains(&FakeBackendCall::CancelRun("run_architecture".to_string()))
+    );
+    let now = known(&unit);
+    let architecture = ("architecture".to_string(), "Architecture".to_string());
+    assert_eq!(now.built, std::slice::from_ref(&architecture));
+    assert_eq!(now.landed, std::slice::from_ref(&architecture));
+    assert!(matches!(
+        &now.workers["run_x"],
+        Answer::Refused {
+            ended: false,
+            outside: false,
+            ..
+        }
+    ));
+    assert!(matches!(
+        &now.workers["run_roadmap"],
+        Answer::Refused {
+            ended: true,
+            outside: true,
+            ..
+        }
+    ));
+    let events = unit.events();
+    assert!(events.iter().any(|e| matches!(e, Event::Workspace(_))));
+    assert_eq!(
+        told(&events),
+        [
+            Event::PanelsBuilding {
+                task: task(),
+                planned: 3,
+                built: 1,
+                landed: vec![architecture.clone()],
+                failed: 1,
+                asked: true,
+            },
+            Event::ActivityUpdated {
+                id: ActivityId(7),
+                detail: countdown(1, 3),
+            },
+        ]
+    );
+
+    // The broken answer's builder ends without fixing it: it is given up on,
+    // and nothing is left to build. Its stopped sibling is not stopped
+    // again.
+    backend.set_worker_outputs(Ok(vec![
+        answer(
+            "architecture",
+            "Architecture",
+            showing("docs/architecture.md"),
+            true,
+        ),
+        WorkerOutput {
+            running: false,
+            ..broken
+        },
+        built("roadmap", "Roadmap v2"),
+    ]));
+    unit.service.pop_in(&task());
+    let events = unit.events();
+    assert!(!events.iter().any(|e| matches!(e, Event::Workspace(_))));
+    assert_eq!(
+        told(&events),
+        [
+            Event::PanelsBuilding {
+                task: task(),
+                planned: 3,
+                built: 1,
+                landed: vec![architecture],
+                failed: 2,
+                asked: true,
+            },
+            Event::ActivityUpdated {
+                id: ActivityId(7),
+                detail: CHECKING.to_string(),
+            },
+        ]
+    );
+    let stops = unit
+        .rig
+        .backend
+        .calls()
+        .into_iter()
+        .filter(|call| matches!(call, FakeBackendCall::CancelRun(_)))
+        .count();
+    assert_eq!(stops, 1);
+    // Read again, nothing changed: nothing is said.
+    unit.service.pop_in(&task());
+    assert!(told(&unit.events()).is_empty());
+}
+
+#[test]
+fn a_panel_that_cannot_land_stays_in_the_workspace() {
+    let unit = Rig::new(Vec::new()).with_lander().unit();
+    let lander = unit.rig.fs_lander.clone().unwrap();
+    let workspace = lander.open(&task()).unwrap();
+    live(&unit, record(&workspace.dir, Some("run_build")));
+    track(&unit, building(4), false);
+    let backend = &unit.rig.backend.inner;
+    // Its file does not merge.
+    lander
+        .conflicts
+        .lock()
+        .unwrap()
+        .insert(".polywright/panels/one.json".to_string());
+    backend.set_worker_outputs(Ok(vec![built("one", "One")]));
+    unit.service.pop_in(&task());
+    // Its changes cannot be read.
+    lander.fail.set("changes");
+    backend.set_worker_outputs(Ok(vec![built("two", "Two")]));
+    unit.service.pop_in(&task());
+    lander.fail.clear("changes");
+    // It cannot land; and its builder, still going, cannot be stopped.
+    lander.fail.set("land");
+    backend
+        .set_worker_outputs(Ok(vec![answer(
+            "three",
+            "Three",
+            showing("docs/x.md"),
+            true,
+        )]))
+        .on_cancel_run(Err(BackendError::Transport("offline".to_string())));
+    unit.service.pop_in(&task());
+    let now = known(&unit);
+    let ids: Vec<&str> = now.built.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids, ["one", "two", "three"]);
+    assert!(now.landed.is_empty());
+    let root = &unit.rig.project.root;
+    assert!(!root.join(".polywright/panels/one.json").exists());
+    assert!(workspace.dir.join(".polywright/panels/one.json").exists());
+    let events = unit.events();
+    assert!(!events.iter().any(|e| matches!(e, Event::Workspace(_))));
+}
+
+#[test]
+fn nothing_is_read_for_a_task_that_is_not_building() {
+    let unit = Rig::new(Vec::new()).unit();
+    let dir = tempfile::tempdir().unwrap();
+    // Unknown.
+    unit.service.pop_in(&task());
+    // Planned, not building.
+    live(&unit, record(dir.path(), Some("run_build")));
+    track(&unit, Phase::Planned(vec![brief("tests", "")]), false);
+    unit.service.pop_in(&task());
+    // Building, before Leviath names its run.
+    track(&unit, building(1), false);
+    unit.service
+        .state()
+        .tasks
+        .get_mut(&task())
+        .unwrap()
+        .record
+        .run_id = None;
+    unit.service.pop_in(&task());
+    assert_eq!(worker_reads(&unit), 0);
+    // Building, but no longer live.
+    unit.service.state().tasks.clear();
+    unit.service.pop_in(&task());
+    assert_eq!(worker_reads(&unit), 0);
+}
+
+#[test]
+fn a_failed_read_is_kept_until_one_works() {
+    let unit = Rig::new(Vec::new()).unit();
+    let dir = tempfile::tempdir().unwrap();
+    live(&unit, record(dir.path(), Some("run_build")));
+    track(&unit, building(1), false);
+    let backend = &unit.rig.backend.inner;
+    backend.set_worker_outputs(Err(BackendError::Unavailable("lev is down".to_string())));
+    unit.service.pop_in(&task());
+    assert_eq!(
+        known(&unit).unread.as_deref(),
+        Some("the backend is unavailable: lev is down")
+    );
+    backend.set_worker_outputs(Ok(Vec::new()));
+    unit.service.pop_in(&task());
+    assert_eq!(known(&unit).unread, None);
+    assert!(told(&unit.events()).is_empty());
+}
+
+#[test]
+fn the_builder_is_read_until_it_is_done() {
+    let unit = Rig::new(Vec::new()).unit();
+    unit.service
+        .builders_poll_ms
+        .store(5, std::sync::atomic::Ordering::SeqCst);
+    let dir = tempfile::tempdir().unwrap();
+    live(&unit, record(dir.path(), Some("run_build")));
+    track(&unit, building(1), false);
+    unit.rig
+        .backend
+        .inner
+        .set_worker_outputs(Ok(vec![built("tests", "Tests")]));
+    unit.service.poll_builders(&task());
+    let service = Arc::clone(&unit.service);
+    polywright_testkit::wait_until("the panel", &mut || {
+        let state = service.state();
+        matches!(&state.panel_tasks[&task()].phase, Phase::Building(building) if building.built.len() == 1)
+    });
+    // Done building: the reads stop.
+    track(&unit, Phase::Planning, false);
+    std::thread::sleep(Duration::from_millis(100));
+    let reads = worker_reads(&unit);
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(worker_reads(&unit), reads);
+}
+
+#[test]
+fn a_builder_starts_in_a_fresh_copy_or_says_why_it_cannot() {
+    let unit = Rig::new(Vec::new()).with_lander().unit();
+    let lander = unit.rig.fs_lander.clone().unwrap();
+    let old = lander.open(&task()).unwrap();
+    live(&unit, record(&old.dir, Some("run_plan")));
+    let plan = || Phase::Planned(vec![brief("tests", "")]);
+    // Held, or still planning: not yet.
+    track(&unit, plan(), true);
+    assert_eq!(unit.service.prepare_builder(&task()), Ok(None));
+    track(&unit, Phase::Planning, false);
+    assert_eq!(unit.service.prepare_builder(&task()), Ok(None));
+    // The planner's workspace goes, even when it cannot be removed, and a
+    // new one is made.
+    track(&unit, plan(), false);
+    lander.fail.set("close");
+    let request = unit.service.prepare_builder(&task()).unwrap().unwrap();
+    assert_eq!(request.instructions, BUILD_TASK);
+    assert_eq!(request.metadata["polywright.conversation"], "");
+    assert_eq!(request.workdir, lander.find(&task()).unwrap().dir);
+    assert!(lander.calls().contains(&"close task_p".to_string()));
+    lander.fail.clear("close");
+    track(&unit, plan(), false);
+    let request = unit.service.prepare_builder(&task()).unwrap().unwrap();
+    assert!(request.workdir.exists());
+    // A copy that cannot be made says why.
+    track(&unit, plan(), false);
+    lander.fail.set("open");
+    let problem = unit.service.prepare_builder(&task()).unwrap_err();
+    assert!(problem.contains("a test failure"), "{problem}");
+    // A task that is gone: not at all.
+    unit.service.state().tasks.clear();
+    assert_eq!(unit.service.prepare_builder(&task()), Ok(None));
+}
+
+#[test]
+fn a_cancelled_builder_is_not_read_again() {
+    let unit = Rig::new(Vec::new()).unit();
+    let dir = tempfile::tempdir().unwrap();
+    live(&unit, record(dir.path(), Some("run_build")));
+    track(&unit, building(1), false);
+    unit.service
+        .builder_finished(&task(), &TaskStatus::Cancelled);
+    assert_eq!(worker_reads(&unit), 0);
+    unit.service
+        .builder_finished(&task(), &TaskStatus::Succeeded);
+    assert_eq!(worker_reads(&unit), 1);
+}
+
+#[test]
+fn each_stage_s_time_is_logged() {
+    let unit = Rig::new(Vec::new()).unit();
+    let dir = tempfile::tempdir().unwrap();
+    // No run, nothing to read.
+    live(&unit, record(dir.path(), None));
+    unit.service.log_stage_times(&task());
+    unit.events();
+    live(&unit, record(dir.path(), Some("run_build")));
+    let time = |wall_ms| StageTime {
+        stage: "check".to_string(),
+        wall_ms,
+        model_ms: 30_000,
+        calls: 3,
+    };
+    unit.rig
+        .backend
+        .inner
+        .on_stage_times(Ok(vec![time(Some(43_000)), time(None)]))
+        .on_stage_times(Err(BackendError::Unavailable("lev is down".to_string())));
+    unit.service.log_stage_times(&task());
+    unit.events();
+    unit.service.log_stage_times(&task());
+    unit.events();
+    let reads = unit
+        .rig
+        .backend
+        .calls()
+        .into_iter()
+        .filter(|call| *call == FakeBackendCall::StageTimes("run_build".to_string()))
+        .count();
+    assert_eq!(reads, 2);
+    assert_eq!(secs(1_500), 1.5);
+}
+
+#[test]
+fn a_fence_that_cannot_check_or_put_back_the_workspace_says_why() {
+    let unit = Rig::new(Vec::new()).with_lander().unit();
+    let lander = unit.rig.fs_lander.clone().unwrap();
+    let workspace = lander.open(&task()).unwrap();
+    put(&workspace.dir, "src/stray.ts", "stray");
+    let record = record(&workspace.dir, Some("run_build"));
+    lander.fail.set("changes");
+    let mut gathered = Gathered::default();
+    unit.service.fence(&record, &mut gathered);
+    assert_eq!(
+        gathered.unfenced.as_deref(),
+        Some("couldn't changes workspace: a test failure")
+    );
+    lander.fail.clear("changes");
+    lander.fail.set("revert");
+    let mut gathered = Gathered::default();
+    unit.service.fence(&record, &mut gathered);
+    assert_eq!(
+        gathered.unfenced.as_deref(),
+        Some("couldn't revert workspace: a test failure")
+    );
+    lander.fail.clear("revert");
+    let mut gathered = Gathered::default();
+    unit.service.fence(&record, &mut gathered);
+    assert_eq!(gathered.kept_out, ["src/stray.ts"]);
+    assert!(!workspace.dir.join("src/stray.ts").exists());
+}

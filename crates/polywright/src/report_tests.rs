@@ -161,6 +161,7 @@ fn said(role: Role, text: &str) -> TranscriptRecord {
             role,
             author: None,
             panel: None,
+            file: None,
             at: stamp(),
             content: MessageContent::Text {
                 text: text.to_string(),

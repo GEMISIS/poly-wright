@@ -32,11 +32,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("crash-prompt", Launch::Project, crash_prompt),
         Scene::app("crash-prompt-start", Launch::Start, crash_prompt_start),
         Scene::app("report-drafted", Launch::Project, report_drafted),
-        Scene::app(
-            "report-drafted-excluded",
-            Launch::Project,
-            report_drafted_excluded,
-        ),
+        Scene::app("report-drafted-excluded", Launch::Project, report_drafted_excluded),
         Scene::app("report-review", Launch::Project, report_review),
         Scene::app("report-filing", Launch::Project, report_filing),
         Scene::app("report-filed", Launch::Project, report_filed),
@@ -44,13 +40,7 @@ pub fn scenes() -> Vec<Scene> {
     ]
 }
 
-fn item(
-    kind: BundleItemKind,
-    label: &str,
-    detail: &str,
-    size: Option<u64>,
-    on: bool,
-) -> BundleItem {
+fn item(kind: BundleItemKind, label: &str, detail: &str, size: Option<u64>, on: bool) -> BundleItem {
     BundleItem {
         sensitive: kind.is_sensitive(),
         kind,
@@ -132,11 +122,7 @@ fn project_items() -> Vec<BundleItem> {
         ));
     }
     for (id, title, size) in [
-        (
-            "conv_2",
-            "“The release checklist panel doesn’t update after I tick…”",
-            48_200,
-        ),
+        ("conv_2", "“The release checklist panel doesn’t update after I tick…”", 48_200),
         ("conv_1", "Project Creator interview", 21_700),
     ] {
         items.push(item(
