@@ -333,6 +333,7 @@ impl ProjectScreen {
         // An agent's request for the user's OK, over whichever mode.
         permission::show(ui, &mut ctx);
         web::after(ui.ctx(), &mut ctx);
+        crate::views::editor::after_frame(ui.ctx(), &mut ctx);
         for url in ctx.model.agents.take_urls() {
             // A sign-in the worker started finishes in the browser.
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));

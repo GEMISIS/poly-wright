@@ -1,0 +1,289 @@
+//! Files open in PolyWright's editor (contract §17.5): read, saved and
+//! compared on the worker, and watched while they are open.
+//!
+//! The watcher is one loop on the async runtime, as the panels' is, each
+//! look on a blocking thread. It compares each open file's modification
+//! time and size with the last look's, so a look that finds nothing new
+//! reads no file, and it sends [`Event::FileChanged`] only when what the
+//! file holds differs from what the editor was last told: a save of the
+//! editor's own is never news. A change a task's landing made is credited
+//! to the task, by title, for [`CREDIT_SECS`] after the task's record says
+//! its changes landed in that file.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use polywright_core::conversation::FileContext;
+use polywright_core::project_file::{self, FileContent, Stamp};
+use polywright_core::task::{TaskDisposition, TaskRecord, TaskStatus};
+use polywright_core::worker::{Event, Subject};
+
+use crate::service::Service;
+
+/// How often the watcher looks, in milliseconds.
+pub(crate) const POLL_EVERY_MS: u64 = 1_000;
+
+/// How long after a task's changes land a change to one of its files is
+/// credited to it, in seconds.
+pub(crate) const CREDIT_SECS: u64 = 120;
+
+/// A file open in the editor, as the worker last saw it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Open {
+    /// Its stamp at the last look.
+    stamp: Stamp,
+    /// What the editor was last told it holds.
+    content: FileContent,
+    /// Whether its lines end in `\r\n`.
+    crlf: bool,
+}
+
+/// What the editor's side of the service keeps.
+#[derive(Debug)]
+pub(crate) struct Editor {
+    /// Whether the watcher has started.
+    started: AtomicBool,
+    /// How often the watcher looks, in milliseconds.
+    pub(crate) poll_ms: AtomicU64,
+    /// The open files, by path.
+    open: Mutex<BTreeMap<String, Open>>,
+    /// The files tasks' landings changed lately, by path: the task's title,
+    /// and when its record said so.
+    landed: Mutex<BTreeMap<String, (String, Instant)>>,
+}
+
+impl Default for Editor {
+    fn default() -> Self {
+        Self {
+            started: AtomicBool::new(false),
+            poll_ms: AtomicU64::new(POLL_EVERY_MS),
+            open: Mutex::default(),
+            landed: Mutex::default(),
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether `record`'s changes reached the project.
+pub(crate) fn landed(record: &TaskRecord) -> bool {
+    record.status == TaskStatus::Succeeded
+        && !matches!(
+            record.disposition,
+            TaskDisposition::Pending | TaskDisposition::Discarded
+        )
+}
+
+impl Editor {
+    /// Note what the UI is told that the editor must know: which files a
+    /// task's landing changed, and when.
+    pub(crate) fn observe(&self, event: &Event) {
+        let Event::TaskUpdated(record) = event else {
+            return;
+        };
+        if !landed(record) {
+            return;
+        }
+        let mut landed = lock(&self.landed);
+        for file in record
+            .result
+            .iter()
+            .flat_map(|result| &result.changed_files)
+        {
+            landed.insert(file.path.clone(), (record.title.clone(), Instant::now()));
+        }
+    }
+
+    /// The title of the task whose landing changed `path` lately, if one
+    /// did.
+    fn credit(&self, path: &str) -> Option<String> {
+        let landed = lock(&self.landed);
+        let (title, when) = landed.get(path)?;
+        (when.elapsed() < Duration::from_secs(CREDIT_SECS)).then(|| title.clone())
+    }
+}
+
+/// What the Project Agent reads for the user's `text`: the text alone, or,
+/// for a message about part of a file, which file and lines it is about
+/// and the text selected, then the text. The conversation shows the user's
+/// own words, with the file beside them.
+pub(crate) fn with_file(text: &str, file: Option<&FileContext>) -> String {
+    let Some(file) = file else {
+        return text.to_owned();
+    };
+    let path = &file.path;
+    match file.lines {
+        None => format!("About `{path}` (open in the editor):\n\n{text}"),
+        Some((first, last)) => {
+            let lines = match first == last {
+                true => format!("line {first}"),
+                false => format!("lines {first}-{last}"),
+            };
+            let fence = "`".repeat(longest_run(&file.selection, '`').max(2) + 1);
+            let selection = file.selection.trim_end_matches('\n');
+            format!(
+                "About `{path}`, {lines} (selected in the editor):\n{fence}\n{selection}\n{fence}\n\n{text}"
+            )
+        }
+    }
+}
+
+/// The longest run of `mark` in `text`.
+fn longest_run(text: &str, mark: char) -> usize {
+    let mut longest = 0;
+    let mut run = 0;
+    for char in text.chars() {
+        run = if char == mark { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    longest
+}
+
+/// Why a file that isn't there doesn't open.
+pub(crate) fn not_there(path: &str) -> String {
+    format!("{path} isn't in the project. It may have been moved or removed.")
+}
+
+/// Why a save waits for the user.
+pub(crate) fn changed_since(path: &str) -> String {
+    format!(
+        "{path} changed on disk since you opened it, so it wasn't saved. Choose which version to keep."
+    )
+}
+
+impl Service {
+    /// OpenFile: read `path`, tell the editor, and watch it.
+    pub(crate) fn open_file(self: &Arc<Self>, path: String) {
+        let root = &self.project.root;
+        let opened = match project_file::read(root, &path) {
+            Ok(opened) if opened.content == FileContent::Missing => Err(not_there(&path)),
+            Ok(opened) => Ok(opened),
+            Err(why) => Err(why),
+        };
+        let opened = match opened {
+            Ok(opened) => opened,
+            Err(why) => return self.refuse(Subject::File(path), why),
+        };
+        let open = Open {
+            stamp: project_file::stamp(root, &path),
+            content: opened.content.clone(),
+            crlf: opened.crlf,
+        };
+        lock(&self.editor.open).insert(path.clone(), open);
+        self.emit(Event::FileOpened {
+            path,
+            content: opened.content,
+        });
+        self.watch_files();
+    }
+
+    /// CloseFile: stop watching `path`.
+    pub(crate) fn close_file(&self, path: &str) {
+        lock(&self.editor.open).remove(path);
+    }
+
+    /// SaveFile: write `text` to `path`, unless the file on disk is no
+    /// longer `base`, the version the editor started from.
+    pub(crate) fn save_file(&self, path: String, text: String, base: &str) {
+        let root = &self.project.root;
+        let subject = Subject::File(path.clone());
+        let now = match project_file::read(root, &path) {
+            Ok(now) => now,
+            Err(why) => return self.refuse(subject, why),
+        };
+        let moved_on = match &now.content {
+            FileContent::Text(disk) => disk != base,
+            FileContent::Missing => false,
+            FileContent::TooLarge { .. } | FileContent::Binary { .. } => true,
+        };
+        if moved_on {
+            self.changed(&path, now.content.clone(), now.crlf);
+            return self.refuse(subject, changed_since(&path));
+        }
+        let crlf = lock(&self.editor.open)
+            .get(&path)
+            .map_or(now.crlf, |open| open.crlf);
+        if let Err(why) = project_file::write(root, &path, &text, crlf) {
+            return self.refuse(subject, why);
+        }
+        let open = Open {
+            stamp: project_file::stamp(root, &path),
+            content: FileContent::Text(text.clone()),
+            crlf,
+        };
+        lock(&self.editor.open).insert(path.clone(), open);
+        self.emit(Event::FileSaved { path, text });
+    }
+
+    /// CompareFile: the unified diff from `mine` to `theirs`, headed as
+    /// `path`'s.
+    pub(crate) fn compare_file(&self, path: String, mine: &str, theirs: &str) {
+        let patch = diffy::create_patch(mine, theirs);
+        let diff = format!("diff --git a/{path} b/{path}\n{patch}");
+        self.emit(Event::FileCompared { path, diff });
+    }
+
+    /// Tell the editor `path` now holds `content`, crediting the task that
+    /// changed it, if one did.
+    fn changed(&self, path: &str, content: FileContent, crlf: bool) {
+        lock(&self.editor.open)
+            .entry(path.to_owned())
+            .and_modify(|open| {
+                open.content = content.clone();
+                open.crlf = crlf;
+            });
+        self.emit(Event::FileChanged {
+            path: path.to_owned(),
+            content,
+            by: self.editor.credit(path),
+        });
+    }
+
+    /// Start watching the open files, once: a look every
+    /// [`POLL_EVERY_MS`] until PolyWright closes.
+    fn watch_files(self: &Arc<Self>) {
+        if self.editor.started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let service = Arc::clone(self);
+        self.runtime.spawn(async move {
+            while !service.closing.load(Ordering::SeqCst) {
+                let every = service.editor.poll_ms.load(Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(every)).await;
+                let looker = Arc::clone(&service);
+                let _ = tokio::task::spawn_blocking(move || looker.look_at_files()).await;
+            }
+        });
+    }
+
+    /// One look at every open file, telling the editor what changed.
+    pub(crate) fn look_at_files(&self) {
+        let root = &self.project.root;
+        let open: Vec<(String, Open)> = lock(&self.editor.open)
+            .iter()
+            .map(|(path, open)| (path.clone(), open.clone()))
+            .collect();
+        for (path, seen) in open {
+            let stamp = project_file::stamp(root, &path);
+            if stamp == seen.stamp {
+                continue;
+            }
+            lock(&self.editor.open)
+                .entry(path.clone())
+                .and_modify(|open| open.stamp = stamp);
+            let Ok(now) = project_file::read(root, &path) else {
+                continue;
+            };
+            if now.content != seen.content {
+                self.changed(&path, now.content, now.crlf);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

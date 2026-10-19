@@ -100,3 +100,43 @@ fn edges_land_on_whole_pixels_and_names_join_lines() {
     assert_eq!(font(Text::Body, 2.0).size, 28.0);
     assert_eq!(rounded(rect, 100.0).len(), 36);
 }
+
+#[test]
+fn a_diamond_shows_its_tone_as_a_tint_readable_in_both_themes() {
+    let warm = DARK.warning;
+    let (rest, outline) = tinted(&DARK, true, warm, false, false);
+    let (lit, _) = tinted(&DARK, true, warm, true, false);
+    assert_ne!(rest, DARK.raised, "tinted toward its tone");
+    assert_ne!(lit, rest, "stronger under the pointer");
+    assert_eq!(outline.width, 1.0);
+    assert_ne!(outline.color, DARK.border);
+    let (_, selected) = tinted(&LIGHT, false, LIGHT.warning, false, true);
+    assert_eq!(selected, Stroke::new(1.5, LIGHT.accent));
+    // The text stays the body color, so the tint must stay far from it.
+    for (p, dark) in [(&DARK, true), (&LIGHT, false)] {
+        for lit in [false, true] {
+            let (fill, _) = tinted(p, dark, p.warning, lit, false);
+            assert!(contrast(fill, p.text) >= 7.0, "{dark} {lit}");
+        }
+    }
+}
+
+/// The WCAG contrast ratio of two colors.
+fn contrast(a: Color32, b: Color32) -> f32 {
+    let luminance = |c: Color32| {
+        let channel = |v: u8| {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.040_45 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
+    };
+    let (hi, lo) = {
+        let (x, y) = (luminance(a), luminance(b));
+        (x.max(y), x.min(y))
+    };
+    (hi + 0.05) / (lo + 0.05)
+}

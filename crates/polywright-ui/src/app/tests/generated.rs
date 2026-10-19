@@ -3,7 +3,6 @@
 //! container.
 
 use eframe::egui::accesskit::Role;
-use polywright_core::launcher::LauncherCommand;
 use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
 use polywright_core::{Command, Event};
 use polywright_testkit::tracing_guard;
@@ -226,7 +225,7 @@ const DIAGRAM_VIEW: &str = r#"{"components": [
  ], "data": {}}"#;
 
 #[test]
-fn a_diagram_s_details_reveal_its_file_open_its_panel_and_ask_the_agent() {
+fn a_diagram_s_details_open_its_file_and_its_panel_and_ask_the_agent() {
     let _trace = tracing_guard();
     let mut rig = with_views(vec![
         view("todos", "Todos", TODO_VIEW, true),
@@ -237,8 +236,19 @@ fn a_diagram_s_details_reveal_its_file_open_its_panel_and_ask_the_agent() {
     rig.click("API");
     assert!(rig.has_label("Serves requests."));
     rig.click("Open file");
-    let file = std::path::PathBuf::from(super::ROOT).join("src/api.ts");
-    assert_eq!(rig.launched_all(), [LauncherCommand::Reveal(file)]);
+    assert_eq!(
+        rig.launched_all(),
+        [],
+        "nothing is revealed in the file manager"
+    );
+    assert_eq!(
+        rig.project_screen().ui_state.page,
+        Page::File("src/api.ts".to_string()),
+        "the file opens in the editor"
+    );
+    rig.show("Map");
+    rig.commands();
+    rig.click("API");
     rig.click("Ask the Project Agent about this");
     let commands = rig.commands();
     assert!(

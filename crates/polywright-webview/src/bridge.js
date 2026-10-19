@@ -107,7 +107,7 @@
     setData: (value) => call("setData", { value }),
     /** Ask the Project Agent about something in the panel. */
     ask: (text) => call("ask", { text }),
-    /** Show a project file in the file manager. */
+    /** Open a project file in PolyWright's editor. */
     openFile: (path) => call("openFile", { path }),
     /** Show another panel. */
     openPanel: (id) => call("openPanel", { id }),

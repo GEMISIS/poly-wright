@@ -1,4 +1,5 @@
-//! Text shortened to fit: labels lose their end, paths their middle.
+//! Text shortened to fit: labels lose their end, paths their middle; and
+//! sizes in words.
 
 /// The ellipsis shortened text ends or breaks with.
 pub(crate) const ELLIPSIS: char = '…';
@@ -28,9 +29,28 @@ pub(crate) fn truncate_middle(text: &str, max_chars: usize) -> String {
     format!("{start}{ELLIPSIS}{end}")
 }
 
+/// A file's size as people read it: `512 bytes`, `12 KB`, `2.3 MB`.
+pub(crate) fn bytes(size: u64) -> String {
+    const KB: f64 = 1024.0;
+    let size_f = size as f64;
+    match size {
+        0..1024 => format!("{size} bytes"),
+        1024..1_048_576 => format!("{:.0} KB", size_f / KB),
+        _ => format!("{:.1} MB", size_f / (KB * KB)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sizes_read_in_the_largest_unit_that_fits() {
+        assert_eq!(bytes(512), "512 bytes");
+        assert_eq!(bytes(12 * 1024), "12 KB");
+        assert_eq!(bytes(2 * 1024 * 1024), "2.0 MB");
+        assert_eq!(bytes(3_500_000), "3.3 MB");
+    }
 
     #[test]
     fn short_text_is_kept_whole() {

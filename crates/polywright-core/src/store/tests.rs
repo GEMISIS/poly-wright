@@ -60,6 +60,7 @@ fn message(text: &str) -> TranscriptRecord {
             role: Role::User,
             author: None,
             panel: None,
+            file: None,
             at: at(1),
             content: MessageContent::Text {
                 text: text.to_string(),

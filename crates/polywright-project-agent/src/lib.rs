@@ -43,6 +43,7 @@ mod capabilities;
 mod context;
 mod conversation;
 mod creator;
+mod editor;
 mod evidence;
 mod fence;
 mod generate;

@@ -209,7 +209,11 @@ fn send_brief(flow: &mut CreatorFlow, ctx: &mut Ctx<'_>) {
         && ctx.model.conversation.id.is_some()
         && let Some(text) = flow.brief.take()
     {
-        ctx.ui_state.unsent.push(Unsent { text, panel: None });
+        ctx.ui_state.unsent.push(Unsent {
+            text,
+            panel: None,
+            file: None,
+        });
     }
 }
 

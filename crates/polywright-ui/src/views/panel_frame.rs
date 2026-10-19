@@ -199,6 +199,7 @@ pub(crate) fn error(ui: &mut Ui, spec: &ViewSpec, message: &str, ui_state: &mut 
         ui_state.unsent.push(Unsent {
             text,
             panel: Some(spec.id.clone()),
+            file: None,
         });
         ui_state.ask_agent(None);
     }

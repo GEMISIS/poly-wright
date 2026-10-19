@@ -23,6 +23,7 @@ pub mod process;
 pub mod profile;
 pub mod progress;
 pub mod project;
+pub mod project_file;
 pub mod recents;
 pub mod secret;
 pub mod settings;

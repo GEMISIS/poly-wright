@@ -14,12 +14,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::activity::{ActivityIds, ActivityKind, ActivityOutcome};
 use crate::capability::{CapabilityStatus, ConnectHow, ContentNeed, ModelRoute, ScoutFinding};
-use crate::conversation::{Answer, ConversationKind, CreatorMode, Message};
+use crate::conversation::{Answer, ConversationKind, CreatorMode, FileContext, Message};
 use crate::decision::{AutonomyLevel, DecisionRecord, Door};
 use crate::diagnostics::{BugDraft, BundleResult};
 use crate::manifest::ProjectManifest;
 use crate::panel::PanelStorage;
 use crate::progress::Doing;
+use crate::project_file::FileContent;
 use crate::secret::Secret;
 use crate::settings::CredentialSource;
 use crate::setup::SetupReport;
@@ -282,6 +283,45 @@ pub enum Command {
         /// What it asked for.
         call: WebCall,
     },
+    /// Open a project file in the editor: read it, and watch it while it is
+    /// open. Answers with [`Event::FileOpened`], or refuses with
+    /// [`Subject::File`].
+    OpenFile(String),
+    /// The editor closed a file: stop watching it.
+    CloseFile(String),
+    /// Save the editor's text of a file. When the file on disk is no longer
+    /// `base`, nothing is written: the newer version arrives as
+    /// [`Event::FileChanged`], and the save is refused with
+    /// [`Subject::File`]. Answers with [`Event::FileSaved`].
+    SaveFile {
+        /// The file, relative to the project root.
+        path: String,
+        /// What to save.
+        text: String,
+        /// The file as the editor last read or saved it.
+        base: String,
+    },
+    /// Compare the editor's text of a file with a newer version of it;
+    /// answers with [`Event::FileCompared`].
+    CompareFile {
+        /// The file, relative to the project root.
+        path: String,
+        /// The editor's text.
+        mine: String,
+        /// The newer version.
+        theirs: String,
+    },
+    /// The user wrote to the Project Agent about part of a project file,
+    /// from the editor; the Project Agent is told which file, lines and
+    /// text.
+    AskAboutFile {
+        /// The conversation.
+        conversation: ConversationId,
+        /// What they wrote.
+        text: String,
+        /// What it is about.
+        file: FileContext,
+    },
 }
 
 /// One step of setting a project up after the user accepts the Project
@@ -363,6 +403,8 @@ pub enum Subject {
     Specialist(SpecialistProposalId),
     /// Filing a bug report.
     BugReport,
+    /// Opening or saving a project file in the editor, by its path.
+    File(String),
 }
 
 /// Something the worker reports back to the UI.
@@ -661,6 +703,38 @@ pub enum Event {
         request: u64,
         /// The value, or why there is none.
         result: Result<serde_json::Value, String>,
+    },
+    /// A file the editor opened, as it was read.
+    FileOpened {
+        /// The file, relative to the project root.
+        path: String,
+        /// What it holds.
+        content: FileContent,
+    },
+    /// A file open in the editor changed on disk.
+    FileChanged {
+        /// The file, relative to the project root.
+        path: String,
+        /// What it holds now.
+        content: FileContent,
+        /// The title of the task whose changes landed in it, such as "Add
+        /// auth", when a task's did.
+        by: Option<String>,
+    },
+    /// The editor's text of a file was saved.
+    FileSaved {
+        /// The file, relative to the project root.
+        path: String,
+        /// The text saved.
+        text: String,
+    },
+    /// The answer to a [`Command::CompareFile`]: a unified diff from the
+    /// editor's text to the newer version.
+    FileCompared {
+        /// The file, relative to the project root.
+        path: String,
+        /// The diff.
+        diff: String,
     },
 }
 
@@ -1077,6 +1151,7 @@ mod tests {
             Subject::Conversation(ConversationId("conv_1".to_string())),
             Subject::Capability(CapabilityRequestId("cap_1".to_string())),
             Subject::Specialist(SpecialistProposalId("prop_1".to_string())),
+            Subject::File("src/App.tsx".to_string()),
         ];
         let distinct: std::collections::HashSet<Subject> = subjects.iter().cloned().collect();
         assert_eq!(distinct.len(), subjects.len());

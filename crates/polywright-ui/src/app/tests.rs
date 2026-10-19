@@ -15,6 +15,7 @@ mod checklist;
 mod conversation;
 mod decisions;
 mod drawer;
+mod editor;
 mod filing;
 mod generated;
 mod menus;

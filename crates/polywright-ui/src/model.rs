@@ -12,6 +12,7 @@ pub(crate) mod alerts;
 pub(crate) mod bug_report;
 pub(crate) mod conversation;
 pub(crate) mod creation;
+pub(crate) mod files;
 pub(crate) mod ledger;
 pub(crate) mod notices;
 pub(crate) mod setup;
@@ -30,6 +31,7 @@ use alerts::Alert;
 use bug_report::BugReport;
 use conversation::Conversation;
 use creation::Creation;
+use files::Files;
 use ledger::Ledger;
 use notices::Notices;
 use setup::SetupState;
@@ -76,6 +78,8 @@ pub(crate) struct Model {
     pub(crate) agents: Agents,
     /// A bug report the Project Agent drafted or filed.
     pub(crate) bug_report: BugReport,
+    /// The files open in the editor.
+    pub(crate) files: Files,
     /// Whether a command could not be sent because the worker has stopped.
     pub(crate) worker_stopped: bool,
     /// Commands an event calls for, such as a fresh summary once
@@ -109,6 +113,7 @@ impl Default for Model {
             creation: Creation::default(),
             agents: Agents::default(),
             bug_report: BugReport::default(),
+            files: Files::default(),
             worker_stopped: false,
             follow_ups: Vec::new(),
             cues: Vec::new(),
@@ -296,6 +301,12 @@ impl Model {
                 id: request,
                 result,
             }),
+            Event::FileOpened { path, content } => self.files.opened(&path, content),
+            Event::FileChanged { path, content, by } => {
+                self.files.changed(&path, content, by, now);
+            }
+            Event::FileSaved { path, text } => self.files.saved(&path, text, now),
+            Event::FileCompared { path, diff } => self.files.compared(&path, &diff),
         }
     }
 
@@ -322,6 +333,7 @@ impl Model {
             Subject::Capability(request) => self.agents.request_refused(&request, message),
             Subject::Specialist(proposal) => self.agents.proposal_refused(&proposal, message),
             Subject::BugReport => self.bug_report.refused(message),
+            Subject::File(path) => self.files.refused(&path, message),
         }
     }
 
@@ -383,6 +395,7 @@ impl Model {
             | Command::InitGit
             | Command::LetSpecialistsUseMeta => self.setup.clear_refusal(),
             Command::SendMessage { .. }
+            | Command::AskAboutFile { .. }
             | Command::StopTurn(_)
             | Command::NewConversation
             | Command::StartCreator(_) => self.conversation.refusal = None,
@@ -426,7 +439,12 @@ impl Model {
             | Command::ApproveScript { .. }
             | Command::DismissCapability(_) => {}
             Command::FileBugReport { .. } => self.bug_report.refusal = None,
-            Command::WebPanel { .. } => {}
+            // A file's own pending state clears its refusal.
+            Command::WebPanel { .. }
+            | Command::OpenFile(_)
+            | Command::CloseFile(_)
+            | Command::SaveFile { .. }
+            | Command::CompareFile { .. } => {}
         }
     }
 
@@ -454,7 +472,9 @@ impl Model {
             Command::OpenConversation | Command::NewConversation | Command::StartCreator(_) => {
                 self.conversation.opening = true;
             }
-            Command::SendMessage { text, .. } => self.conversation.outgoing.push(text.clone()),
+            Command::SendMessage { text, .. } | Command::AskAboutFile { text, .. } => {
+                self.conversation.outgoing.push(text.clone());
+            }
             Command::AnswerQuestion {
                 question, answer, ..
             } => {
@@ -510,6 +530,10 @@ impl Model {
             }
             // A web view's page waits on its own reply.
             Command::WebPanel { .. } => {}
+            Command::OpenFile(path) => self.files.opening(path),
+            Command::CloseFile(path) => self.files.closed(path),
+            Command::SaveFile { path, text, .. } => self.files.saving(path, text),
+            Command::CompareFile { path, .. } => self.files.comparing(path),
         }
     }
 
@@ -528,6 +552,7 @@ impl Model {
         self.workspace.worker_stopped();
         self.agents.worker_stopped();
         self.bug_report.filing = false;
+        self.files.worker_stopped(WORKER_STOPPED);
     }
 }
 

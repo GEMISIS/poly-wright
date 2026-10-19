@@ -650,7 +650,7 @@ fn the_scout_researches_with_the_catalog_and_offers_a_provider_it_found() {
             FakeBackendCall::InstallWebTools { brave_key: None },
         ]
     );
-    let scout = &h.rig.backend.started()[0];
+    let scout = &h.rig.backend.wait_started(1)[0];
     assert_eq!(scout.specialist, "provider-scout");
     assert_eq!(scout.graph, catalog().provider_scout.graph);
     assert!(

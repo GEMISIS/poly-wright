@@ -250,14 +250,33 @@ pub(crate) fn change_letter(change: FileChange) -> (&'static str, Tone) {
     }
 }
 
-/// One changed file: its letter in a small tinted square, then its path.
+/// One changed file: its letter in a small tinted square, then its path,
+/// which opens the file in the editor unless the task removed it.
 fn changed_file_row(ui: &mut Ui, file: &ChangedFile) {
     let p = colors(ui);
     let (letter, tone) = change_letter(file.change);
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), 22.0), egui::Sense::hover());
+    let opens = file.change != FileChange::Deleted;
+    let sense = if opens {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), sense);
     let text = changed_file(file);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &text));
+    let role = if opens {
+        egui::Role::Link
+    } else {
+        egui::Role::Label
+    };
+    response.widget_info(|| egui::WidgetInfo::labeled(role, true, &text));
+    if response.clicked() {
+        super::editor::open_later(ui.ctx(), &file.path);
+    }
+    let path_color = if opens && crate::widgets::hand(ui, response).hovered() {
+        p.accent_text
+    } else {
+        p.text_secondary
+    };
     let badge = Rect::from_min_size(pos2(rect.left(), rect.center().y - 8.0), vec2(16.0, 16.0));
     ui.painter()
         .rect_filled(badge, radius::TAG / 2, p.tone_subtle(tone));
@@ -273,7 +292,7 @@ fn changed_file_row(ui: &mut Ui, file: &ChangedFile) {
         Align2::LEFT_CENTER,
         &file.path,
         Text::Mono.font(),
-        p.text_secondary,
+        path_color,
     );
 }
 
@@ -564,7 +583,7 @@ const ROW_HEIGHT: f32 = 22.0;
 const GUTTER: f32 = 44.0;
 
 /// The diff's rows, mono on the inset background.
-fn diff_lines(ui: &mut Ui, lines: &[DiffLine]) {
+pub(crate) fn diff_lines(ui: &mut Ui, lines: &[DiffLine]) {
     let p = colors(ui);
     let rows = rows(lines);
     let mono = Text::Mono.font();
