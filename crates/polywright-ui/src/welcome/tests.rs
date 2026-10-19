@@ -1,0 +1,230 @@
+//! The welcome's state, without drawing: what each launcher answer does.
+
+use polywright_core::launcher::{LauncherEvent, LauncherSubject, UserSetup};
+use polywright_core::setup::{BackendStatus, KeyOrigin};
+
+use super::*;
+use crate::detail::{AgentView, DetailLevel};
+use crate::tests::fixtures::{new_user, ready_user};
+use crate::theme::Appearance;
+use onboarding::Step;
+
+fn missing_runner() -> BackendStatus {
+    BackendStatus::NotInstalled {
+        hint: "Install it.".to_string(),
+    }
+}
+
+fn without_key(user: UserSetup) -> UserSetup {
+    let mut user = user;
+    user.credentials.found = None;
+    user
+}
+
+fn answered(welcome: &mut Welcome, user: UserSetup, prefs: &mut Prefs) {
+    assert_eq!(welcome.apply(LauncherEvent::UserSetup(user), prefs), None);
+}
+
+#[test]
+fn only_a_checked_runner_that_cannot_work_is_missing() {
+    assert!(runner_missing(&missing_runner()));
+    let attention = BackendStatus::NeedsAttention {
+        problem: "p".to_string(),
+        remedy: "r".to_string(),
+    };
+    assert!(runner_missing(&attention));
+    assert!(!runner_missing(&BackendStatus::Unknown));
+    assert!(!runner_missing(&ready_user().task_runner));
+}
+
+#[test]
+fn needs_leave_out_a_runner_the_user_set_aside() {
+    let user = UserSetup {
+        task_runner: missing_runner(),
+        ..without_key(ready_user())
+    };
+    assert_eq!(
+        Needs::of(&user, false),
+        Needs {
+            key: true,
+            runner: true
+        }
+    );
+    assert_eq!(
+        Needs::of(&user, true),
+        Needs {
+            key: true,
+            runner: false
+        }
+    );
+    assert!(!Needs::of(&ready_user(), false).any());
+}
+
+#[test]
+fn a_ready_user_goes_straight_to_the_screen() {
+    let mut welcome = Welcome::default();
+    assert!(welcome.covers_screen());
+    let mut prefs = Prefs::default();
+    answered(&mut welcome, ready_user(), &mut prefs);
+    assert_eq!(welcome.stage, Stage::Ready);
+    assert!(!welcome.covers_screen());
+    assert_eq!(welcome.tick(1.0), None);
+}
+
+#[test]
+fn a_new_user_starts_first_run_setup() {
+    let mut welcome = Welcome::default();
+    let mut prefs = Prefs::default();
+    answered(&mut welcome, new_user(), &mut prefs);
+    let Stage::Onboarding(flow) = &welcome.stage else {
+        panic!("expected first-run setup, got {:?}", welcome.stage);
+    };
+    assert_eq!(flow.step, Step::Welcome);
+    assert!(flow.first_run);
+    // A later answer leaves it where it is.
+    answered(&mut welcome, ready_user(), &mut prefs);
+    assert!(matches!(welcome.stage, Stage::Onboarding(_)));
+}
+
+#[test]
+fn a_missing_key_opens_the_sheet_and_a_missing_runner_joins_it() {
+    let mut welcome = Welcome::default();
+    let mut prefs = Prefs::default();
+    let user = UserSetup {
+        task_runner: BackendStatus::Unknown,
+        ..without_key(ready_user())
+    };
+    answered(&mut welcome, user.clone(), &mut prefs);
+    assert_eq!(
+        welcome.stage,
+        Stage::Gate(Needs {
+            key: true,
+            runner: false
+        })
+    );
+    let checked = UserSetup {
+        task_runner: missing_runner(),
+        ..user
+    };
+    answered(&mut welcome, checked, &mut prefs);
+    assert_eq!(
+        welcome.stage,
+        Stage::Gate(Needs {
+            key: true,
+            runner: true
+        })
+    );
+}
+
+#[test]
+fn a_runner_found_missing_later_opens_the_sheet_unless_set_aside() {
+    let mut welcome = Welcome::default();
+    let mut prefs = Prefs::default();
+    answered(&mut welcome, ready_user(), &mut prefs);
+    let broken = UserSetup {
+        task_runner: missing_runner(),
+        ..ready_user()
+    };
+    prefs.without_specialists = true;
+    answered(&mut welcome, broken.clone(), &mut prefs);
+    assert_eq!(welcome.stage, Stage::Ready);
+    prefs.without_specialists = false;
+    answered(&mut welcome, broken, &mut prefs);
+    assert_eq!(
+        welcome.stage,
+        Stage::Gate(Needs {
+            key: false,
+            runner: true
+        })
+    );
+}
+
+#[test]
+fn a_ready_runner_clears_setting_it_aside() {
+    let mut welcome = Welcome::default();
+    let mut prefs = Prefs {
+        without_specialists: true,
+        ..Prefs::default()
+    };
+    answered(&mut welcome, ready_user(), &mut prefs);
+    assert!(!prefs.without_specialists);
+}
+
+#[test]
+fn checking_gives_up_after_its_timeout() {
+    let _trace = polywright_testkit::tracing_guard();
+    let mut welcome = Welcome::default();
+    assert_eq!(welcome.tick(10.0), Some(CHECK_TIMEOUT));
+    assert_eq!(welcome.tick(11.0), Some(CHECK_TIMEOUT - 1.0));
+    assert_eq!(welcome.tick(10.0 + CHECK_TIMEOUT), None);
+    assert_eq!(welcome.stage, Stage::Ready);
+}
+
+#[test]
+fn refusals_about_the_key_and_settings_are_the_welcome_s() {
+    let mut welcome = Welcome::default();
+    let mut prefs = Prefs::default();
+    welcome.connect.saving = true;
+    let key = LauncherEvent::Refused {
+        about: LauncherSubject::ApiKey,
+        message: "Not a key.".to_string(),
+    };
+    assert_eq!(welcome.apply(key, &mut prefs), None);
+    assert!(!welcome.connect.saving);
+    assert_eq!(welcome.connect.refusal.as_deref(), Some("Not a key."));
+    let settings = LauncherEvent::Refused {
+        about: LauncherSubject::UserSetup,
+        message: "Couldn't save.".to_string(),
+    };
+    assert_eq!(welcome.apply(settings, &mut prefs), None);
+    assert_eq!(welcome.refusal.as_deref(), Some("Couldn't save."));
+    let other = LauncherEvent::Recents(Vec::new());
+    assert_eq!(welcome.apply(other.clone(), &mut prefs), Some(other));
+}
+
+#[test]
+fn a_stored_key_is_connected_once_it_is_found() {
+    let mut ui = ConnectUi {
+        saving: true,
+        replacing: true,
+        refusal: Some("old".to_string()),
+        checking: true,
+        ..ConnectUi::default()
+    };
+    ui.settle(&without_key(ready_user()));
+    assert!(!ui.saving && !ui.connected && !ui.checking);
+    ui.saving = true;
+    ui.settle(&ready_user());
+    assert!(ui.connected && ui.saved && !ui.replacing);
+    assert_eq!(ui.refusal, None);
+    assert!(ui.key_ready(Some(&ready_user())));
+    assert!(!ui.key_ready(None));
+    let mut found = ready_user();
+    found.credentials.found = Some(KeyOrigin::PolyWrightKeychain);
+    assert!(
+        ConnectUi::default().share,
+        "sharing with specialists is on at first"
+    );
+}
+
+#[test]
+fn setup_run_again_starts_from_the_current_choices() {
+    let mut welcome = Welcome::default();
+    let mut prefs = Prefs::default();
+    answered(&mut welcome, ready_user(), &mut prefs);
+    welcome.refusal = Some("old".to_string());
+    prefs.detail = DetailLevel::Everything;
+    prefs.agents = AgentView::Results;
+    prefs.appearance = Appearance::Dark;
+    welcome.run_again(&prefs);
+    let Stage::Onboarding(flow) = &welcome.stage else {
+        panic!("expected setup again, got {:?}", welcome.stage);
+    };
+    assert_eq!(flow.step, Step::Desk);
+    assert!(!flow.first_run);
+    assert_eq!(flow.answers.desk, Some(DetailLevel::Everything));
+    assert_eq!(flow.answers.watch, Some(AgentView::Results));
+    assert_eq!(flow.answers.look, Some(Appearance::Dark));
+    assert_eq!(flow.answers.sound, Some(false));
+    assert_eq!(welcome.refusal, None);
+}

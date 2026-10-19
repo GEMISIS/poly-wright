@@ -1,6 +1,10 @@
 //! The application: the window's screen, the shell around it, the frame
 //! loop and persistence.
 //!
+//! Before the screen comes the welcome (see [`crate::welcome`]): first-run
+//! setup over the whole window, or a sheet for whatever PolyWright needs
+//! that is missing.
+//!
 //! Each frame:
 //!
 //! 1. applies what the native menu and the keyboard asked for;
@@ -33,9 +37,11 @@ use crate::screens::start::{self, Created, StartScreen};
 use crate::screens::{Screen, ShellCtx, ShellRequest};
 use crate::theme;
 use crate::views::settings_view::Locations;
+use crate::welcome::Welcome;
 use shell::Shell;
 
 mod shell;
+mod welcome;
 
 /// How often eframe saves the preferences while the window is open.
 ///
@@ -75,6 +81,8 @@ pub struct PolyWrightApp {
     settings: Option<SettingsSection>,
     /// The menus, the dialogs, and what the launcher tells the shell.
     shell: Shell,
+    /// First-run setup and the start-up check, before the screen.
+    welcome: Welcome,
     services: Services,
     cues: CueSink,
     prefs: Prefs,
@@ -120,6 +128,7 @@ impl PolyWrightApp {
             screen: Screen::Start(StartScreen::new(new_project)),
             settings: None,
             shell: Shell::new(Locations::system()),
+            welcome: Welcome::default(),
             services,
             cues,
             saved: prefs.clone(),
@@ -133,6 +142,7 @@ impl PolyWrightApp {
             started: false,
             measured_frame: None,
         };
+        app.shell.launcher.extend(Welcome::FIRST_COMMANDS);
         if let Some(project) = config.project {
             app.open_project(project, config.creator);
         }
@@ -207,6 +217,9 @@ impl PolyWrightApp {
     /// start page; the rest is the start page's.
     fn launcher_events(&mut self, now: f64) {
         for event in self.services.launcher.drain() {
+            let Some(event) = self.welcome.apply(event, &mut self.prefs) else {
+                continue;
+            };
             let Some(event) = self.shell_event(event, now) else {
                 continue;
             };
@@ -272,6 +285,9 @@ impl PolyWrightApp {
 
     /// Ask for the next frame only when something needs it.
     fn schedule_repaint(&mut self, ctx: &egui::Context, frame: u64, now: f64) {
+        if let Some(secs) = self.welcome.tick(now) {
+            ctx.request_repaint_after_secs(secs as f32);
+        }
         if let Screen::Project(project) = &self.screen
             && let Some(secs) = project.next_expiry(now)
         {
@@ -334,14 +350,21 @@ impl eframe::App for PolyWrightApp {
             now,
             wall: SystemTime::now(),
         };
+        // The welcome takes the window first; behind it a project's
+        // service still runs and its events still arrive.
+        let covered = self.welcome.covers_screen();
         match &mut self.screen {
-            Screen::Start(screen) => start::show(ui, screen, &mut shell),
+            Screen::Start(screen) if !covered => start::show(ui, screen, &mut shell),
+            Screen::Start(_) => {}
             Screen::Project(project) => {
                 project.update(now);
-                project.show(ui, &mut shell);
+                if !covered {
+                    project.show(ui, &mut shell);
+                }
             }
         }
-        let auditioned = self.dialogs(ui, now);
+        let mut auditioned = self.welcome(ui, now);
+        auditioned.extend(self.dialogs(ui, now));
         let cues = match &mut self.screen {
             Screen::Start(_) => Vec::new(),
             Screen::Project(project) => {

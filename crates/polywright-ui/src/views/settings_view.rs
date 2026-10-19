@@ -193,6 +193,8 @@ pub(crate) struct UserCtx<'a> {
     pub(crate) locations: &'a Locations,
     /// egui's input time, in seconds.
     pub(crate) now: f64,
+    /// Set when the user asks to run first-run setup again.
+    pub(crate) setup_again: &'a mut bool,
 }
 
 /// What a project window's sections read and change.

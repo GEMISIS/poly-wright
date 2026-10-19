@@ -72,14 +72,26 @@ impl Stage {
             opened.lock().expect("endpoints").push(endpoint);
             link
         });
+        let on_project = matches!(launch, Launch::Project | Launch::Creator);
         let config = LaunchConfig {
-            project: (launch != Launch::Start).then(project),
+            project: on_project.then(project),
             debug_ui: false,
             exit_after_frames: None,
             launched_at: Instant::now(),
             creator: launch == Launch::Creator,
         };
         let (launcher, launcher_endpoint) = launcher_channel(Arc::new(|| {}));
+        // What the launcher says the user has set up, before the first frame.
+        let user = match launch {
+            Launch::FirstRun => Some(crate::fixtures::new_user()),
+            Launch::Returning => None,
+            Launch::Start | Launch::Project | Launch::Creator => {
+                Some(crate::fixtures::ready_user())
+            }
+        };
+        if let Some(user) = user {
+            launcher_endpoint.emit(polywright_core::launcher::LauncherEvent::UserSetup(user));
+        }
         let mut harness = Harness::builder()
             .with_size(egui::vec2(size.0, size.1))
             .with_pixels_per_point(scale)
@@ -138,6 +150,20 @@ impl Stage {
             Some(node) => node.click(),
             None => eprintln!("    (no control named {label:?})"),
         }
+        self.settle();
+    }
+
+    /// Type `text` into the field of `role` named `label`.
+    pub fn type_into(&mut self, role: Role, label: &str, text: &str) {
+        let field = self.harness.get_by_role_and_label(role, label);
+        field.focus();
+        field.type_text(text);
+        self.settle();
+    }
+
+    /// Send `event` as the launcher would, and let the app draw it.
+    pub fn launcher_says(&mut self, event: polywright_core::launcher::LauncherEvent) {
+        self.launcher.emit(event);
         self.settle();
     }
 
