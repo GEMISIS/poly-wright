@@ -8,6 +8,9 @@ repository.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 description = "PolyWright: an agentic environment that builds the workspace around your product"
+# Two binaries live here (the app and the Windows launcher); `cargo run -p
+# polywright` starts the app.
+default-run = "polywright"
 
 [lib]
 name = "polywright"
