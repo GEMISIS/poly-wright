@@ -107,7 +107,7 @@ rfd = "0.17"
 # window instead.
 muda = { version = "0.21", default-features = false }
 # Random bytes for the `lev serve` sidecar's bearer token.
-getrandom = "0.3"
+getrandom = "0.4"
 
 # The async runtime behind every network client. It lives on the worker side
 # only: `cargo xtask structure` keeps it out of polywright-ui.
