@@ -13,6 +13,7 @@ pub mod decision;
 pub mod diagnostics;
 mod files;
 pub mod ids;
+pub mod landing;
 pub mod launcher;
 pub mod manifest;
 pub mod panel;
