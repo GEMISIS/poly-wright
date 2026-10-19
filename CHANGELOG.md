@@ -29,6 +29,12 @@ Release binaries ship through the alpha, beta and stable channels described in [
   - The debug window, its shortcuts and `--debug-ui` are in development builds only.
   - A new look: the Watermelon palette in light and dark, the Building blocks mark, and Inter and JetBrains Mono, which are bundled.
 - **A dev sandbox for testing a clean install.** `polywright --sandbox` (or `POLYWRIGHT_SANDBOX=1`) runs PolyWright as a first install would, beside your real one: its settings, recents, onboarding state, window state, logs, default projects folder and Leviath home all live under `<data dir>/dev.polywright.app/profiles/sandbox/`, its key is its own keychain item, and it never reads Leviath's keychain item or keys in the environment. It keeps its state between runs, and its windows say "Sandbox". `polywright sandbox reset` starts it over: it stops the sandbox's Leviath daemon, deletes its key and removes its folders, and says what it removed. Without `--sandbox`, PolyWright uses your normal settings. A release build accepts both but doesn't list them in `--help`. Install from source with `cargo xtask install`.
+- **Run without asking.** A setting, off by default, that lets specialists run commands without stopping for your OK. It's fastest, but a mistaken command runs too, so it's flagged wherever it's on.
+  - First-run setup asks no new question: "Just get it done, and show me what changed" turns it on and says so with a warning, and the summary shows it as a warning row.
+  - Settings > Decisions & autonomy has the switch, tagged Risky. Turning it on asks you to confirm; turning it off doesn't. It's in the start page's Settings too.
+  - It applies to tasks started afterwards. The Project Agent still asks before any one-way door, and every task's changes still wait in Changes for Apply.
+- **View all settings in first-run setup.** The summary's View all settings saves your answers and opens Settings over setup, so you can see and fine-tune exactly how PolyWright will be set up before you continue. The summary picks up what you change there.
+- **Settings always shows what's set.** Decisions & autonomy shows your default level chosen wherever Settings opens (a project window, the start page or first-run setup), even when a project has its own level.
 - **Quieter.** Clicks and other everyday actions make no sound. An optional chime, off by default, plays when long work finishes while the window is in the background.
 
 - **The Project Agent.**

@@ -25,6 +25,7 @@ An agentic environment that builds the workspace around your product.
   - There are three: `coder` (one bounded change, with tests), `investigator` (read-only questions about the code) and `scaffolder` (a new project's first structure).
   - They are sent to Leviath as inline graphs, so nothing is installed into your Leviath.
   - Each task works on its own git branch in its own worktree. It may edit files there without asking. **Every shell command it wants to run comes back to you** as an approval.
+  - **Run without asking** (off by default) lets specialists run commands and use tools without stopping for approval. It's fastest, but a mistaken command runs too. Answering "Just get it done" in first-run setup turns it on, and Settings > Decisions & autonomy has the switch, marked Risky, which asks you to confirm before turning it on. It applies to tasks started afterwards. One-way doors still come to you, and every task's changes still wait for you to apply them.
 - **Changes.**
   - Each finished task's diff is shown against the commit it started from.
   - **Apply** merges the branch into your current branch (`git merge --no-ff`; undo with `git revert -m 1 <merge>`). **Discard** throws the branch away.
@@ -142,7 +143,7 @@ PolyWright writes nothing to a project until you agree in the consent banner (or
 
 Tasks also create `polywright/<task>` branches. PolyWright's own commits on those branches skip your hooks and signing, so no prompt can stall a task. Apply's merge uses your normal git configuration.
 
-Per-user settings (autonomy default, credential source, model) live in your OS config directory, under `dev.polywright.app/settings.toml`.
+Per-user settings (autonomy default, run without asking, credential source, model) live in your OS config directory, under `dev.polywright.app/settings.toml`.
 
 ## Running from source
 
