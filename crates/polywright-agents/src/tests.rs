@@ -1542,7 +1542,10 @@ fn the_panel_designer_surveys_plans_builds_checks_and_reports() {
         "Start each panel from a recipe in `recipes`",
         "say in its plan entry why none did",
         "a short note on why it looks the way it does",
-        "If nothing in the catalog",
+        "Prefer the native components",
+        "goes in a Model3D, from the model-viewer recipe",
+        "plan a WebView",
+        "always gets a note saying why nothing native fit",
         ".polywright/panels/<id>/",
     ] {
         assert!(plan.contains(phrase), "plan says {phrase:?}");

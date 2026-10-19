@@ -8,7 +8,7 @@
 use crate::Recipe;
 
 /// Every recipe, in the order agents see them.
-pub(crate) const RECIPES: [Recipe; 6] = [
+pub(crate) const RECIPES: [Recipe; 7] = [
     Recipe {
         id: "architecture",
         title: "Architecture",
@@ -68,6 +68,16 @@ pub(crate) const RECIPES: [Recipe; 6] = [
             \"decision\", \"why\", \"status\"}]}, newest first, and docs/decisions.md with the \
             longer reasoning, one section per decision.",
         example: DECISIONS,
+    },
+    Recipe {
+        id: "model-viewer",
+        title: "Model",
+        use_when: "the project has 3D model files (.glb, .gltf, .obj, .stl) worth looking at",
+        guide: "Point the Model3D's file at the project's own model, never a copy, and name its \
+            parts in details (mesh name -> text and the file that defines it). Write \
+            .polywright/panels/model-viewer/notes.md: what the model is, then a short section \
+            per part.",
+        example: MODEL_VIEWER,
     },
 ];
 
@@ -137,6 +147,15 @@ const DECISIONS: &str = r#"{"components": [
    "columns": [{"key": "date", "label": "Date"}, {"key": "decision", "label": "Decision"}, {"key": "why", "label": "Why"}, {"key": "status", "label": "Status"}],
    "rows": {"file": ".polywright/panels/decisions/decisions.json", "path": "/decisions"}},
   {"id": "doc", "component": "Markdown", "text": {"file": "docs/decisions.md"}}
+ ]}"#;
+
+/// The model-viewer recipe's view: the model, drawn by PolyWright's own 3D
+/// viewer, above notes on its parts.
+const MODEL_VIEWER: &str = r#"{"components": [
+  {"id": "root", "component": "Column", "children": ["model", "notes"]},
+  {"id": "model", "component": "Model3D", "file": "models/model.glb", "aspect": "16:9",
+   "details": {"base": {"text": "The base", "file": "cad/base.step"}}},
+  {"id": "notes", "component": "Markdown", "text": {"file": ".polywright/panels/model-viewer/notes.md"}}
  ]}"#;
 
 /// The recipes as a compact list for an agent; see [`crate::recipe_brief`].

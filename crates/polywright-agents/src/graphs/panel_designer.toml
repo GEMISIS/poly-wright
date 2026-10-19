@@ -216,9 +216,12 @@ for each node that links it to the file implementing that part. Keep Mermaid
 to the subset `guide` names. Bind only files the panel's builder will write
 or that exist, and never one under .git/ or .polywright/worktrees/.
 
-If nothing in the catalog `guide` describes can show what a panel needs (a 3D
-model, a map, a custom canvas), use the closest fit and say so in the panel's
-note: that note is a request for a component PolyWright does not have yet.
+Prefer the native components. A 3D model file in the project goes in a
+Model3D, from the model-viewer recipe. If nothing native can show what a panel
+needs (a map, a custom canvas), plan a WebView: an .html page in the panel's
+own folder, .polywright/panels/<id>/, that reads only the files it declares.
+A panel with a WebView always gets a note saying why nothing native fit: that
+note is a request for a component PolyWright does not have yet.
 
 Write the plan to `plan` (context_write, key "plan"), one section per panel,
 each a complete brief: a builder sees only its brief, its recipe's guide and

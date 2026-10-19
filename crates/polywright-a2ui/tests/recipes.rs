@@ -51,6 +51,10 @@ fn samples(id: &str) -> BTreeMap<String, String> {
                 "# Decisions\n\n## SQLite\n\nLocal first.",
             ),
         ],
+        "model-viewer" => &[(
+            ".polywright/panels/model-viewer/notes.md",
+            "# The arm\n\nA two-joint arm.\n\n## Base\n\nBolted down.",
+        )],
         other => panic!("no samples for {other}"),
     };
     files
@@ -74,7 +78,7 @@ fn nodes(tree: &Node) -> Vec<&Node> {
 }
 
 #[test]
-fn there_are_six_recipes_with_unique_panel_ids() {
+fn there_are_seven_recipes_with_unique_panel_ids() {
     let ids: Vec<&str> = recipes().iter().map(|recipe| recipe.id).collect();
     assert_eq!(
         ids,
@@ -84,7 +88,8 @@ fn there_are_six_recipes_with_unique_panel_ids() {
             "test-health",
             "api-surface",
             "dependencies",
-            "decisions"
+            "decisions",
+            "model-viewer"
         ]
     );
     let unique: BTreeSet<&str> = ids.iter().copied().collect();

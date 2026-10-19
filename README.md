@@ -244,6 +244,7 @@ Two live tests are opt-in and spend real tokens or start a real Leviath:
 | `polywright-leviath` | The `lev serve` sidecar and its GraphQL client |
 | `polywright-a2ui` | The validated A2UI subset for generated panels: its components, file bindings, JSON Schema and the panel recipes |
 | `polywright-diagram` | Mermaid flowcharts: parsing, and a deterministic layered layout (no I/O, no UI) |
+| `polywright-webview` | Web views in panels: the `polywright://` protocol, the content policy, the `window.polywright` bridge, and the bundled three.js and 3D viewer (notices in its `assets/THIRD-PARTY-NOTICES.txt`) |
 | `polywright-ui` | The egui shell |
 | `polywright-audio` | Sound cues synthesized in code |
 | `polywright` | The CLI and the binary; `main.rs` wires in the real implementations |
@@ -265,6 +266,8 @@ To run, PolyWright needs:
 - Vulkan or OpenGL drivers (Mesa on most systems);
 - libasound2 (ALSA) for sound;
 - a Secret Service (GNOME Keyring or KWallet) for keys, or `META_AI_API_KEY`.
+
+Web views and 3D models in panels aren't available on Linux yet: they show as a placeholder card naming the page or file.
 
 ## License
 
