@@ -446,9 +446,7 @@ fn link(target: &Path, at: &Path) -> io::Result<()> {
     if fs::read_link(at).is_ok_and(|to| to == target) {
         return Ok(());
     }
-    if let Some(parent) = at.parent() {
-        fs::create_dir_all(parent)?;
-    }
+    at.parent().map(fs::create_dir_all).transpose()?;
     if fs::symlink_metadata(at).is_ok() {
         fs::remove_file(at)?;
     }

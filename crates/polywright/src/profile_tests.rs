@@ -316,7 +316,6 @@ fn a_key_that_cannot_be_deleted_keeps_the_folders() {
     assert!(sandbox.root().exists());
 }
 
-#[cfg(unix)]
 #[test]
 fn a_root_that_cannot_be_removed_is_reported() {
     let temp = tempfile::tempdir().unwrap();

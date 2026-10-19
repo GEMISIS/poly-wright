@@ -346,15 +346,15 @@ mod links {
         assert!(sandbox.remove("macos").is_err());
         assert!(home.home.join("keep").exists());
     }
+}
 
-    #[test]
-    fn a_root_that_cannot_be_removed_fails() {
-        let temp = tempfile::tempdir().unwrap();
-        let profile = sandbox(temp.path(), "try");
-        let sandbox = profile.as_sandbox().unwrap();
-        // The root is a file: remove_dir_all refuses it.
-        std::fs::create_dir_all(sandbox.root().parent().unwrap()).unwrap();
-        std::fs::write(sandbox.root(), b"x").unwrap();
-        assert!(sandbox.remove("windows").is_err());
-    }
+#[test]
+fn a_root_that_cannot_be_removed_fails() {
+    let temp = tempfile::tempdir().unwrap();
+    let profile = sandbox(temp.path(), "try");
+    let sandbox = profile.as_sandbox().unwrap();
+    // The root is a file: removing it as a folder fails.
+    std::fs::create_dir_all(sandbox.root().parent().unwrap()).unwrap();
+    std::fs::write(sandbox.root(), b"x").unwrap();
+    assert!(sandbox.remove("windows").is_err());
 }
