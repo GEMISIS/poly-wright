@@ -1,0 +1,202 @@
+//! Looking into a run: what one of its context regions holds, and how long
+//! each of its stages took.
+//!
+//! The panel planner starts while the scaffolder is still building, from the
+//! plan the scaffolder wrote to its `plan` region: `context` on a run is its
+//! window as it stands, region by region. A stage's time is read from its
+//! record (when the run first entered it and last left it) and from the
+//! run's model calls, each tagged with the stage it served, so the logs can
+//! say where a run's minutes went.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use polywright_backend::{BackendError, StageTime};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::gql::{Client, backend_error, decode};
+
+/// A run's context window, region by region.
+pub const REGION: &str = "query PolywrightRegion($id: ID!) {
+  run(id: $id) { context { regions { name content } } }
+}";
+
+/// A run's stages, and a page of its model calls.
+pub const STAGE_TIMES: &str = "query PolywrightStageTimes($id: ID!, $after: Cursor) {
+  run(id: $id) {
+    stages(first: 50) { results { name startedAt endedAt } }
+    inferences(first: 100, after: $after) { cursor results { stage durationMs } }
+  }
+}";
+
+/// The most pages of model calls read: 2,000 calls.
+pub const MAX_CALL_PAGES: usize = 20;
+
+/// One region, as [`REGION`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Region {
+    /// Its name.
+    pub name: String,
+    /// What it holds.
+    pub content: String,
+}
+
+/// A run's window, as [`REGION`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Window {
+    /// Its regions, in layout order.
+    pub regions: Vec<Region>,
+}
+
+/// The run, with its window.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Windowed {
+    /// Its window; `None` before it has one.
+    pub context: Option<Window>,
+}
+
+/// `{ run }` from [`REGION`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RegionData {
+    /// The run, or `None` when there is no such run.
+    pub run: Option<Windowed>,
+}
+
+/// What `run`'s region `name` holds now: `None` when it has no such region,
+/// or it is empty.
+pub async fn region(
+    client: &Client,
+    run: &str,
+    name: &str,
+    timeout: Duration,
+) -> Result<Option<String>, BackendError> {
+    let data: RegionData = client
+        .request(REGION, json!({ "id": run }), timeout)
+        .await
+        .and_then(decode)
+        .map_err(backend_error)?;
+    let found = data.run.ok_or_else(|| no_run(run))?;
+    let regions = found
+        .context
+        .map(|window| window.regions)
+        .unwrap_or_default();
+    Ok(regions
+        .into_iter()
+        .find(|region| region.name == name)
+        .map(|region| region.content)
+        .filter(|content| !content.trim().is_empty()))
+}
+
+/// One stage's record, as [`STAGE_TIMES`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StageRecord {
+    /// The stage.
+    pub name: String,
+    /// When the run first entered it, in unix seconds.
+    pub started_at: Option<u64>,
+    /// When it last left it; `None` while it is in it.
+    pub ended_at: Option<u64>,
+}
+
+/// A page of stage records.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Stages {
+    /// The records.
+    pub results: Vec<StageRecord>,
+}
+
+/// One model call, as [`STAGE_TIMES`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Call {
+    /// The stage it served; empty for one that served none, such as the
+    /// call that titles a run.
+    pub stage: String,
+    /// How long it took, in milliseconds.
+    pub duration_ms: u64,
+}
+
+/// A page of model calls.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Calls {
+    /// Where the next page starts; `None` on the last.
+    pub cursor: Option<String>,
+    /// The calls.
+    pub results: Vec<Call>,
+}
+
+/// The run, with its stages and a page of its calls.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Timed {
+    /// Its stages.
+    pub stages: Stages,
+    /// A page of its model calls.
+    pub inferences: Calls,
+}
+
+/// `{ run }` from [`STAGE_TIMES`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TimesData {
+    /// The run, or `None` when there is no such run.
+    pub run: Option<Timed>,
+}
+
+/// How long each stage `run` entered took, in the order it entered them,
+/// with the time and count of its model calls. Calls that served no stage
+/// are left out.
+pub async fn stage_times(
+    client: &Client,
+    run: &str,
+    timeout: Duration,
+) -> Result<Vec<StageTime>, BackendError> {
+    let mut stages: Option<Vec<StageRecord>> = None;
+    let mut calls: BTreeMap<String, (u64, u32)> = BTreeMap::new();
+    let mut after: Option<String> = None;
+    for _ in 0..MAX_CALL_PAGES {
+        let variables = json!({ "id": run, "after": after });
+        let page: TimesData = client
+            .request(STAGE_TIMES, variables, timeout)
+            .await
+            .and_then(decode)
+            .map_err(backend_error)?;
+        let timed = page.run.ok_or_else(|| no_run(run))?;
+        stages.get_or_insert(timed.stages.results);
+        for call in timed.inferences.results {
+            let spent = calls.entry(call.stage).or_default();
+            spent.0 += call.duration_ms;
+            spent.1 += 1;
+        }
+        after = timed.inferences.cursor;
+        if after.is_none() {
+            break;
+        }
+    }
+    let entered = stages.unwrap_or_default().into_iter();
+    Ok(entered
+        .filter(|stage| stage.started_at.is_some())
+        .map(|stage| {
+            let (model_ms, calls) = calls.get(&stage.name).copied().unwrap_or_default();
+            let wall_ms = stage
+                .started_at
+                .zip(stage.ended_at)
+                .map(|(start, end)| end.saturating_sub(start) * 1000);
+            StageTime {
+                stage: stage.name,
+                wall_ms,
+                model_ms,
+                calls,
+            }
+        })
+        .collect())
+}
+
+/// The error for a run Leviath does not have.
+fn no_run(run: &str) -> BackendError {
+    BackendError::NotFound(format!("no Leviath run {run}"))
+}
+
+#[cfg(test)]
+#[path = "inspect_tests.rs"]
+mod tests;

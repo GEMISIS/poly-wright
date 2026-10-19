@@ -14,9 +14,18 @@
 //! compaction model: Leviath runs one only on the provider it names, which
 //! would bypass that preference.
 //!
-//! The panel designer fans out: one worker per panel, each a stage of its
-//! own graph, so nothing has to be installed for it either. Its builders'
-//! answers are checked against the panel schema PolyWright adds here.
+//! The panel designer is two graphs: the planner, which only reads and
+//! hands back a brief per panel, and the builder, which fans out to one
+//! worker per brief, each a stage of its own graph, so nothing has to be
+//! installed for it either. Its builders' answers are checked against the
+//! panel schema PolyWright adds here.
+//!
+//! Every output stage submits once and then ends its turn without a tool
+//! call: a model that keeps calling `submit_output` would otherwise keep the
+//! stage going until its iterations run out (Leviath #990). No stage sets a
+//! provider's own parameters, such as a reasoning effort: every stage lists
+//! models from several vendors, and those parameters bind it to one
+//! (Leviath #991).
 //!
 //! An unattended task allows file writes and edits, never the shell, so every
 //! shell command a coder or scaffolder runs asks the user. Their stages say
@@ -28,7 +37,7 @@ use polywright_backend::tools::PANEL_BUILDER_STAGE;
 use serde_json::Value;
 
 use crate::{
-    AGENT_CREATOR_ID, BUG_FILER_ID, CODER_ID, INVESTIGATOR_ID, PANEL_DESIGNER_ID,
+    AGENT_CREATOR_ID, BUG_FILER_ID, CODER_ID, INVESTIGATOR_ID, PANEL_BUILDER_ID, PANEL_DESIGNER_ID,
     PROVIDER_SCOUT_ID, SCAFFOLDER_ID,
 };
 
@@ -38,7 +47,8 @@ const SCAFFOLDER: &str = include_str!("graphs/scaffolder.toml");
 const AGENT_CREATOR: &str = include_str!("graphs/agent_creator.toml");
 const PROVIDER_SCOUT: &str = include_str!("graphs/provider_scout.toml");
 const BUG_FILER: &str = include_str!("graphs/bug_filer.toml");
-const PANEL_DESIGNER: &str = include_str!("graphs/panel_designer.toml");
+const PANEL_PLANNER: &str = include_str!("graphs/panel_planner.toml");
+const PANEL_BUILDER: &str = include_str!("graphs/panel_builder.toml");
 
 /// The agent creator. Its `examples` region is seeded with the
 /// investigator's graph as JSON, and its output stage's schema is the
@@ -59,21 +69,40 @@ pub(crate) fn agent_creator() -> SpecialistDefinition {
     definition
 }
 
-/// The panel designer. Its `guide` region is seeded with polywright-a2ui's
-/// authoring guide; its builders answer with a panel file around
-/// [`polywright_a2ui::json_schema`], and its summary with a
-/// `PanelsDesigned`.
+/// The panel designer, as the Project Agent dispatches it: the panel
+/// planner's graph, which only reads and answers with a `PanelsPlanned`.
+/// Its task then runs the [`panel_builder`] on the plan. Its `guide` region
+/// is seeded with polywright-a2ui's authoring guide.
 fn panel_designer() -> SpecialistDefinition {
     let mut definition = specialist(
         PANEL_DESIGNER_ID,
         "Panel designer",
         "Designs this project's workspace panels and builds them in parallel, one builder per \
-         panel: decides which panels to make and how each works (diagrams, tables, charts, \
-         progress), writes the docs and data files each one shows, and reports the panels it \
-         added. Give it what to make: the starting panels, or one panel the user asked for, with \
-         what it should show. Its panels wait in Changes like any task's work.",
+         panel: plans which panels to make and how each works (diagrams, tables, charts, \
+         progress), then writes the docs and data files each one shows. Each panel joins the \
+         workspace as soon as it is built. Give it what to make: the starting panels, or one \
+         panel the user asked for, with what it should show.",
         false,
-        PANEL_DESIGNER,
+        PANEL_PLANNER,
+    );
+    let guide = polywright_a2ui::authoring_guide().to_string();
+    seed(&mut definition.graph, "guide", guide);
+    set_schema(&mut definition.graph, crate::panels::panels_planned());
+    definition
+}
+
+/// The panel builder, which a panel designer task runs on its plan. Its
+/// `guide` region is seeded with polywright-a2ui's authoring guide; its
+/// builders answer with a panel file around [`polywright_a2ui::json_schema`],
+/// and its summary with a `PanelsDesigned`.
+pub(crate) fn panel_builder() -> SpecialistDefinition {
+    let mut definition = specialist(
+        PANEL_BUILDER_ID,
+        "Panel builder",
+        "Builds the panels the panel designer planned, one builder per panel, all at once, and \
+         reports which were built.",
+        false,
+        PANEL_BUILDER,
     );
     let guide = polywright_a2ui::authoring_guide().to_string();
     seed(&mut definition.graph, "guide", guide);

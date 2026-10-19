@@ -29,6 +29,10 @@ pub enum NavState {
     Proposed,
     /// Its content changed since the user last looked: an accent dot.
     Updated,
+    /// It is new to the workspace, landed by a task or arrived from the
+    /// project's files, and the user has not looked at it yet: an accent dot
+    /// with "New".
+    New,
     /// It could not be made or drawn: a danger dot.
     Failed,
 }
@@ -95,6 +99,7 @@ pub fn nav_row(ui: &mut Ui, item: NavItem<'_>) -> Response {
         NavState::Generating => Some("generating"),
         NavState::Proposed => Some("proposed"),
         NavState::Updated => Some("updated"),
+        NavState::New => Some("new"),
         NavState::Failed => Some("failed"),
     };
     let value: Vec<&str> = item.badge.into_iter().chain(state).collect();
@@ -155,6 +160,20 @@ pub fn nav_row(ui: &mut Ui, item: NavItem<'_>) -> Response {
         NavState::Updated => {
             ui.painter()
                 .circle_filled(pos2(right - 3.5, rect.center().y), 3.5, p.secondary);
+            right -= 7.0 + 8.0;
+        }
+        NavState::New => {
+            let galley =
+                ui.painter()
+                    .layout_no_wrap("New".to_string(), Text::Caption.font(), p.accent);
+            let at = pos2(
+                right - galley.size().x,
+                rect.center().y - galley.size().y / 2.0,
+            );
+            right = at.x - 5.0;
+            ui.painter().galley(at, galley, p.accent);
+            ui.painter()
+                .circle_filled(pos2(right - 3.5, rect.center().y), 3.5, p.accent);
             right -= 7.0 + 8.0;
         }
     }

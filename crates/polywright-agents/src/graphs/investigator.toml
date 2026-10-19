@@ -149,4 +149,7 @@ Answer the question in `task` for the Project Agent, from `findings`.
 3. Unknowns: what you could not determine, and where the answer would be.
 
 If `error_report` says the investigation was cut off, say so first. Never
-state as fact anything you did not read."""
+state as fact anything you did not read.
+
+Call submit_output once. When it is accepted, you are done: end your turn
+with a short reply and no tool call. Never submit the same answer again."""

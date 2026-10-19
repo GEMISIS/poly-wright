@@ -355,6 +355,7 @@ impl Service {
             ("polywright.task".to_string(), task.0.clone()),
             ("polywright.conversation".to_string(), owner.0.clone()),
         ]);
+        let asked = caller.is_some();
         let mut state = self.state();
         state.targets.insert(activity, Target::Task(task.clone()));
         self.emit(Event::TaskUpdated(Box::new(record.clone())));
@@ -389,6 +390,7 @@ impl Service {
                 interactions: BTreeMap::new(),
             },
         );
+        self.track_designer(&mut state, &task, &args.specialist, &owner, asked);
         drop(state);
         let request = TaskRequest {
             task: task.clone(),
@@ -485,6 +487,7 @@ impl Service {
                 });
             }
             TaskEvent::Status { status, .. } => {
+                self.scaffold_moved_on(task, &status);
                 let detail = context::status_label(&status);
                 self.update_task(task, &mut |live| {
                     live.record.status = status.clone();
@@ -508,7 +511,12 @@ impl Service {
             TaskEvent::Actions { count, .. } => self.actions.add(count),
             TaskEvent::NeedsInput { interaction, .. } => self.needs_input(task, interaction),
             TaskEvent::Finished { status, result, .. } => {
-                self.task_finished(task, status, result);
+                self.log_stage_times(task);
+                // A panel designer's planner hands its task to the builder.
+                if !self.planner_finished(task, &status, result.as_ref()) {
+                    self.builder_finished(task, &status);
+                    self.task_finished(task, status, result);
+                }
                 return true;
             }
         }
@@ -590,7 +598,7 @@ impl Service {
 
     /// Commit the task's work, store its result, and return it to the call
     /// that dispatched it, if one waits.
-    fn task_finished(
+    pub(crate) fn task_finished(
         self: &Arc<Self>,
         task: &TaskId,
         status: TaskStatus,
@@ -684,9 +692,9 @@ impl Service {
         result: Option<TaskResult>,
     ) -> (TaskRecord, TaskResult) {
         let mut notes = Vec::new();
-        // The panel designer's panels go into its worktree before the commit,
-        // kept where the project keeps panels.
-        let panels = self.gather_panels(&record, &status, self.panel_storage());
+        // The panel designer's panels are in its worktree before the commit,
+        // and it is fenced.
+        let panels = self.gather_panels(&record);
         let message = format!("polywright: {}", record.title);
         if let Err(error) = self.vcs.commit_task(&record.workdir, &message) {
             notes.push(format!(
@@ -730,6 +738,9 @@ impl Service {
     pub(crate) fn cancel_task(self: &Arc<Self>, task: &TaskId, subject: Subject) {
         if !self.state().tasks.contains_key(task) {
             return self.refuse_with(NoticeLevel::Warning, subject, NOT_RUNNING.to_string());
+        }
+        if self.cancel_planned(task) {
+            return;
         }
         let task = task.clone();
         self.spawn(Box::new(move |service| {
@@ -824,7 +835,7 @@ pub(crate) const ORPHANED: &str = "PolyWright closed before the backend confirme
     started, so it could not be followed. Anything it changed is committed on its branch.";
 
 /// A failed status saying `message`.
-fn failed(message: String) -> TaskStatus {
+pub(crate) fn failed(message: String) -> TaskStatus {
     TaskStatus::Failed { message }
 }
 

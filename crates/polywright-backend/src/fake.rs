@@ -11,8 +11,8 @@ use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin, Provide
 
 use crate::{
     Backend, BackendError, BoxFuture, CredentialError, CredentialProvider, InteractionAnswer,
-    McpServer, Providers, Reasoner, ReasonerError, TaskEvent, TaskRequest, TaskSink, TurnEvent,
-    TurnOutcome, TurnRequest, TurnSink, WorkerOutput,
+    McpServer, Providers, Reasoner, ReasonerError, StageTime, TaskEvent, TaskRequest, TaskSink,
+    TurnEvent, TurnOutcome, TurnRequest, TurnSink, WorkerOutput,
 };
 
 /// What a [`FakeBackend`] does when a task starts.
@@ -83,6 +83,17 @@ pub enum FakeBackendCall {
     McpServers,
     /// `worker_outputs`, with the run it read below.
     WorkerOutputs(String),
+    /// `cancel_run`, with the run.
+    CancelRun(String),
+    /// `run_region`, with the run and the region.
+    RunRegion {
+        /// The run.
+        run_id: String,
+        /// The region.
+        region: String,
+    },
+    /// `stage_times`, with the run.
+    StageTimes(String),
 }
 
 /// What `models` answers.
@@ -101,6 +112,10 @@ pub type IssuesReply = Result<Vec<String>, BackendError>;
 pub type McpServersReply = Result<Vec<McpServer>, BackendError>;
 /// What `worker_outputs` answers.
 pub type WorkerOutputsReply = Result<Vec<WorkerOutput>, BackendError>;
+/// What `run_region` answers.
+pub type RegionReply = Result<Option<String>, BackendError>;
+/// What `stage_times` answers.
+pub type StageTimesReply = Result<Vec<StageTime>, BackendError>;
 
 /// What `share_key` and `prefer_provider` answer when nothing was queued.
 const PREFERRED: ProviderPreference = ProviderPreference::Preferred {
@@ -120,6 +135,9 @@ struct Replies {
     validate: VecDeque<IssuesReply>,
     mcp: VecDeque<McpServersReply>,
     workers: VecDeque<WorkerOutputsReply>,
+    cancel_run: VecDeque<DoneReply>,
+    regions: VecDeque<RegionReply>,
+    stage_times: VecDeque<StageTimesReply>,
 }
 
 /// The next of `queue`, keeping the last one to repeat; `default` when none
@@ -147,8 +165,9 @@ impl FakeBackend {
     ///
     /// The capability methods answer what the `on_*` methods queued, in
     /// order, with the last repeating. With nothing queued, `models`,
-    /// `providers`, `validate_graph`, `mcp_servers` and `worker_outputs`
-    /// find nothing, `connect` answers
+    /// `providers`, `validate_graph`, `mcp_servers`, `worker_outputs`,
+    /// `run_region` and `stage_times` find nothing, `cancel_run` succeeds,
+    /// `connect` answers
     /// [`ConnectOutcome::Done`], `share_key` and `prefer_provider` answer
     /// that the provider is preferred, and `install_web_tools` succeeds.
     pub fn new(status: BackendStatus, scripts: Vec<FakeTaskScript>) -> Self {
@@ -216,6 +235,34 @@ impl FakeBackend {
     /// Queue an answer to `worker_outputs`.
     pub fn on_worker_outputs(&self, reply: WorkerOutputsReply) -> &Self {
         self.replies().workers.push_back(reply);
+        self
+    }
+
+    /// Answer `worker_outputs` with `reply` from now on, dropping whatever
+    /// was queued before.
+    pub fn set_worker_outputs(&self, reply: WorkerOutputsReply) -> &Self {
+        let mut replies = self.replies();
+        replies.workers.clear();
+        replies.workers.push_back(reply);
+        drop(replies);
+        self
+    }
+
+    /// Queue an answer to `cancel_run`.
+    pub fn on_cancel_run(&self, reply: DoneReply) -> &Self {
+        self.replies().cancel_run.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `run_region`.
+    pub fn on_run_region(&self, reply: RegionReply) -> &Self {
+        self.replies().regions.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `stage_times`.
+    pub fn on_stage_times(&self, reply: StageTimesReply) -> &Self {
+        self.replies().stage_times.push_back(reply);
         self
     }
 
@@ -372,6 +419,24 @@ impl Backend for FakeBackend {
     fn worker_outputs(&self, run_id: String) -> BoxFuture<'_, WorkerOutputsReply> {
         self.record(FakeBackendCall::WorkerOutputs(run_id));
         let reply = next(&mut self.replies().workers, Ok(Vec::new()));
+        Box::pin(async move { reply })
+    }
+
+    fn cancel_run(&self, run_id: String) -> BoxFuture<'_, DoneReply> {
+        self.record(FakeBackendCall::CancelRun(run_id));
+        let reply = next(&mut self.replies().cancel_run, Ok(()));
+        Box::pin(async move { reply })
+    }
+
+    fn run_region(&self, run_id: String, region: String) -> BoxFuture<'_, RegionReply> {
+        self.record(FakeBackendCall::RunRegion { run_id, region });
+        let reply = next(&mut self.replies().regions, Ok(None));
+        Box::pin(async move { reply })
+    }
+
+    fn stage_times(&self, run_id: String) -> BoxFuture<'_, StageTimesReply> {
+        self.record(FakeBackendCall::StageTimes(run_id));
+        let reply = next(&mut self.replies().stage_times, Ok(Vec::new()));
         Box::pin(async move { reply })
     }
 }

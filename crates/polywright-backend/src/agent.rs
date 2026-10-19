@@ -54,6 +54,10 @@ pub struct AgentCatalog {
     /// repository, through the task runner's GitHub tools. Not dispatchable
     /// itself; `Command::FileBugReport` starts it.
     pub bug_filer: SpecialistDefinition,
+    /// The panel builder: builds the panels the panel designer planned, one
+    /// builder per panel, in parallel. Not dispatchable itself; a panel
+    /// designer task runs it once its plan is in.
+    pub panel_builder: SpecialistDefinition,
 }
 
 impl AgentCatalog {
@@ -95,6 +99,7 @@ mod tests {
             agent_creator: specialist("agent-creator", true),
             provider_scout: specialist("provider-scout", true),
             bug_filer: specialist("bug-filer", true),
+            panel_builder: specialist("panel_builder", false),
         }
     }
 
@@ -124,5 +129,6 @@ mod tests {
         assert_eq!(catalog.specialist("agent-creator"), None);
         assert_eq!(catalog.specialist("provider-scout"), None);
         assert_eq!(catalog.specialist("bug-filer"), None);
+        assert_eq!(catalog.specialist("panel_builder"), None);
     }
 }

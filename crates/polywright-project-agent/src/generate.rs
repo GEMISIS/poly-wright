@@ -1,14 +1,18 @@
 //! Workspace generation: the starting panels of a project the Project
 //! Creator just set up.
 //!
-//! For a new project, the panel designer makes them. When the interview
-//! ends, the service dispatches it directly, with the proposal the user
-//! accepted, and the fresh Project Agent conversation waits for it: its
-//! [`CreationStep::Panels`] reads "Designing panels", then "Building 3
-//! panels" while its builders run in parallel, then "Checking". Its task is
-//! applied at once, as the first scaffold is ([`crate::land`]), because the
-//! user accepted the project its panels are part of. The Project Agent's
-//! first turn then says what was added ([`summarize`]).
+//! For a new project, the panel designer makes them, as one task in two runs
+//! ([`crate::pipeline`]). Its planner starts as soon as the scaffolder has a
+//! plan, while the scaffolder builds, with the proposal the user accepted
+//! and the scaffolder's plan; with nothing to scaffold, when the interview
+//! ends. Its builder starts once the scaffold has landed, and each panel
+//! lands as soon as it is built. Its [`CreationStep::Panels`] reads
+//! "Planning panels", then "4 panels planned", then "Building panels · 2 of
+//! 4 left" while its builders run in parallel, then "Checking". The fresh
+//! Project Agent conversation waits for it. Its task is applied at once, as
+//! the first scaffold is ([`crate::land`]), because the user accepted the
+//! project its panels are part of. The Project Agent's first turn then says
+//! what was added ([`summarize`]).
 //!
 //! When the designer cannot run (Leviath is not ready, say), fails or makes
 //! no panels, and for a codebase that already exists (whose set-up promised
@@ -27,7 +31,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use polywright_backend::tools::{DispatchArgs, PANEL_BUILDER_STAGE, ProposeProjectArgs};
+use polywright_backend::tools::{DispatchArgs, ProposeProjectArgs};
 use polywright_backend::{ReasonerError, TaskEvent};
 use polywright_core::panel::PanelStorage;
 use polywright_core::task::{TaskRecord, TaskStatus};
@@ -38,7 +42,7 @@ use crate::context;
 use crate::conversation::Conversation;
 use crate::land::STARTING_PANELS;
 use crate::panels::{Gathered, PANEL_DESIGNER, join};
-use crate::service::{Service, State};
+use crate::service::Service;
 use crate::tasks::Launch;
 use crate::turn::{End, conversation};
 
@@ -64,13 +68,13 @@ pub(crate) const DESIGN_TITLE: &str = "Design the starting panels";
 pub(crate) const STARTING_REQUEST: &str = "The starting panels for this new project.";
 
 /// The Panels step while the designer surveys and plans.
-pub(crate) const DESIGNING: &str = "Designing panels";
-
-/// The Panels step while the designer's builders start.
-pub(crate) const BUILDING: &str = "Building the panels";
+pub(crate) const PLANNING: &str = "Planning panels";
 
 /// The Panels step while the designer checks its builders' work.
 pub(crate) const CHECKING: &str = "Checking";
+
+/// The stages in which the panel builder checks its builders' work.
+const CHECKING_STAGES: [&str; 2] = ["check", "summary"];
 
 /// Why the designer did not start, when it is not in the catalog.
 pub(crate) const NO_DESIGNER: &str = "There is no panel designer in this build.";
@@ -135,31 +139,33 @@ pub(crate) enum Designer {
     },
 }
 
+/// What starting a generation's panel designer comes to.
+enum Next {
+    /// Start it, with this request.
+    Launch(String),
+    /// Its planner started early: let it build.
+    Release(TaskId),
+    /// Nothing: it has no part, or is done.
+    Nothing,
+}
+
 /// What the panel designer's task has done so far.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Progress {
-    /// The stage its run is in.
-    pub(crate) stage: Option<String>,
-    /// The most builders seen running at once: one per panel.
-    pub(crate) builders: u32,
-    /// What the Panels step last said.
-    pub(crate) reported: String,
-    /// The panels written into its worktree, as their id and title.
+    /// The panels written into its workspace, as their id and title.
     pub(crate) added: Vec<(String, String)>,
 }
 
-impl Progress {
-    /// What the Panels step says now.
-    fn detail(&self) -> String {
-        match (self.stage.as_deref(), self.builders) {
-            (Some("build" | PANEL_BUILDER_STAGE), 0) => BUILDING.to_string(),
-            (Some("build" | PANEL_BUILDER_STAGE), builders) => {
-                format!("Building {}", panels_label(builders as usize))
-            }
-            (Some("check" | "error_recovery" | "summary"), _) => CHECKING.to_string(),
-            _ => DESIGNING.to_string(),
-        }
-    }
+/// What the Panels step says while `left` of `planned` panels are still
+/// being built: "Building panels · 2 of 4 left".
+pub(crate) fn countdown(left: usize, planned: usize) -> String {
+    format!("Building panels · {left} of {planned} left")
+}
+
+/// What the Panels step says once `count` panels are planned: "4 panels
+/// planned".
+pub(crate) fn planned_label(count: usize) -> String {
+    format!("{} planned", panels_label(count))
 }
 
 impl Service {
@@ -214,28 +220,69 @@ impl Service {
     }
 
     /// Start the panel designer for the conversation `id`'s generation,
-    /// when it waits to. When it cannot start, the Project Agent's turn
-    /// makes the panels instead.
+    /// when it waits to; when its planner started early, while the
+    /// scaffolder built, let it build now. When it cannot start, the
+    /// Project Agent's turn makes the panels instead.
     pub(crate) fn start_designer(self: &Arc<Self>, id: &ConversationId) {
-        let request = {
+        let next = {
             let mut state = self.state();
+            let starting = state.starting_task.clone();
             let Some(generation) = conversation(&mut state, id).generation.as_mut() else {
                 return;
             };
-            let Designer::Waiting(request) = &generation.designer else {
-                return;
-            };
-            let request = request.clone();
-            generation.designer = Designer::Working(Progress {
-                reported: DESIGNING.to_string(),
-                ..Progress::default()
-            });
-            request
+            match &generation.designer {
+                Designer::Waiting(request) => {
+                    let request = request.clone();
+                    generation.designer = Designer::Working(Progress::default());
+                    Next::Launch(request)
+                }
+                Designer::Working(_) => starting.map_or(Next::Nothing, Next::Release),
+                Designer::Off | Designer::Built { .. } => Next::Nothing,
+            }
         };
-        if let Err(problem) = self.launch_designer(id, request) {
-            tracing::info!(%problem, "the panel designer could not start");
-            self.fall_back(id);
+        match next {
+            Next::Launch(request) => {
+                if let Err(problem) = self.launch_designer(id, request) {
+                    tracing::info!(%problem, "the panel designer could not start");
+                    self.fall_back(id);
+                }
+            }
+            Next::Release(task) => self.release_panels(&task),
+            Next::Nothing => {}
         }
+    }
+
+    /// The scaffolder `task` of a new project is now at `status`: once it
+    /// has moved past its plan, start the panel designer's planner on the
+    /// proposal and that plan, while it builds.
+    pub(crate) fn scaffold_moved_on(self: &Arc<Self>, task: &TaskId, status: &TaskStatus) {
+        let TaskStatus::Running { stage: Some(stage) } = status else {
+            return;
+        };
+        let start = {
+            let mut state = self.state();
+            let scaffolder = state.tasks.get(task).filter(|live| live.scaffolds());
+            let found = scaffolder.and_then(|live| {
+                let creator = live
+                    .caller
+                    .as_ref()
+                    .map(|caller| caller.conversation.clone());
+                creator.zip(Some(live.record.run_id.clone()))
+            });
+            match found.filter(|_| stage != "plan") {
+                Some(found) => state.starting_panels.take().map(|request| (found, request)),
+                None => None,
+            }
+        };
+        let Some(((creator, run), request)) = start else {
+            return;
+        };
+        self.spawn(Box::new(move |service| {
+            let request = service.with_scaffold_plan(request, run);
+            if let Err(problem) = service.launch_designer(&creator, request) {
+                tracing::info!(%problem, "the panel designer could not start early");
+            }
+        }));
     }
 
     /// Dispatch the panel designer in the conversation `id`, with no call
@@ -250,7 +297,7 @@ impl Service {
         if let Some(problem) = self.run_problem() {
             return Err(problem);
         }
-        let detail = Some(DESIGNING.to_string());
+        let detail = Some(PLANNING.to_string());
         self.progress(CreationStep::Panels, StepState::Running, detail);
         let project = context::project_block(self.manifest().as_ref(), &self.project.name);
         self.launch(Launch {
@@ -285,12 +332,22 @@ impl Service {
         self.resume(id, next);
     }
 
-    /// Show on the Panels step what the generation's designer task `task`
-    /// is doing, after `event`.
+    /// Show on the Panels step when the new project's panel designer task
+    /// `task` checks its builders' work, after `event`.
     pub(crate) fn designer_progress(&self, task: &TaskId, event: &TaskEvent) {
-        let detail = progress_detail(&mut self.state(), task, event);
-        if let Some(detail) = detail {
-            self.progress(CreationStep::Panels, StepState::Running, Some(detail));
+        let TaskEvent::Status {
+            status: TaskStatus::Running { stage: Some(stage) },
+            ..
+        } = event
+        else {
+            return;
+        };
+        let checking = CHECKING_STAGES.contains(&stage.as_str())
+            && self.state().starting_task.as_ref() == Some(task)
+            && self.building(task);
+        if checking {
+            let detail = Some(CHECKING.to_string());
+            self.progress(CreationStep::Panels, StepState::Running, detail);
         }
     }
 
@@ -304,14 +361,21 @@ impl Service {
 
     /// A generation's designer task ended: apply its panels and have the
     /// Project Agent say what was added, or, when it made none, have the
-    /// Project Agent make them.
+    /// Project Agent make them. One that ended before the Project Agent's
+    /// conversation opened leaves the panels to that conversation.
     pub(crate) fn designer_finished(self: &Arc<Self>, record: &TaskRecord) {
-        let found = working(&mut self.state().conversations, record)
-            .map(|(id, progress)| (id, std::mem::take(&mut progress.added)));
+        let found = {
+            let mut state = self.state();
+            if state.starting_task.as_ref() == Some(&record.id) {
+                state.starting_task = None;
+            }
+            working(&mut state.conversations, record)
+                .map(|(id, progress)| (id, std::mem::take(&mut progress.added)))
+        };
         let Some((id, added)) = found else {
             return;
         };
-        if record.status != TaskStatus::Succeeded || added.is_empty() {
+        if added.is_empty() {
             return self.fall_back(&id);
         }
         let mut landed = record.clone();
@@ -332,30 +396,6 @@ impl Service {
         };
         self.resume(&id, next);
     }
-}
-
-/// The Panels step's new detail after `event` for the live task `task`,
-/// when it is a generation's designer and the detail changed.
-fn progress_detail(state: &mut State, task: &TaskId, event: &TaskEvent) -> Option<String> {
-    let State {
-        tasks,
-        conversations,
-        ..
-    } = state;
-    let (_, progress) = working(conversations, &tasks[task].record)?;
-    match event {
-        TaskEvent::Status {
-            status: TaskStatus::Running { stage },
-            ..
-        } => progress.stage.clone_from(stage),
-        TaskEvent::SubAgents { running, .. } => progress.builders = progress.builders.max(*running),
-        _ => return None,
-    }
-    let detail = progress.detail();
-    (detail != progress.reported).then(|| {
-        progress.reported.clone_from(&detail);
-        detail
-    })
 }
 
 /// The conversation whose generation the panel designer task `record` is

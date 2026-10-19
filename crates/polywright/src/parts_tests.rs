@@ -99,6 +99,7 @@ fn catalog() -> AgentCatalog {
         agent_creator: specialist("agent-creator"),
         provider_scout: specialist("provider-scout"),
         bug_filer: specialist("bug-filer"),
+        panel_builder: specialist("panel_builder"),
     }
 }
 
