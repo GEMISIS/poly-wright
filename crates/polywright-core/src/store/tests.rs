@@ -59,6 +59,7 @@ fn message(text: &str) -> TranscriptRecord {
             id: MessageId(format!("msg_{}", text.len())),
             role: Role::User,
             author: None,
+            panel: None,
             at: at(1),
             content: MessageContent::Text {
                 text: text.to_string(),
@@ -89,6 +90,7 @@ fn task(id: &str, created: i64) -> TaskRecord {
         run_id: None,
         result: None,
         disposition: TaskDisposition::Pending,
+        sub_agents: 0,
     }
 }
 
@@ -707,26 +709,50 @@ fn transcript_records_are_tagged() {
 }
 
 #[test]
-fn an_opened_record_says_whether_it_is_the_creator_s() {
-    for creator in [true, false] {
-        let record = TranscriptRecord::Opened { creator };
-        let json = serde_json::to_string(&record).unwrap();
-        assert_eq!(
-            json,
-            format!(r#"{{"record":"opened","creator":{creator}}}"#)
-        );
-        assert_eq!(
-            serde_json::from_str::<TranscriptRecord>(&json).unwrap(),
-            record
-        );
+fn an_opened_record_says_which_kind_of_conversation_it_starts() {
+    let kinds = [
+        (
+            ConversationKind::ProjectAgent,
+            r#"{"record":"opened","creator":false}"#,
+        ),
+        (
+            ConversationKind::Creator(CreatorMode::NewProject),
+            r#"{"record":"opened","creator":true,"mode":"new_project"}"#,
+        ),
+        (
+            ConversationKind::Creator(CreatorMode::ExistingProject),
+            r#"{"record":"opened","creator":true,"mode":"existing_project"}"#,
+        ),
+    ];
+    for (kind, json) in kinds {
+        let record = TranscriptRecord::opened(kind);
+        assert_eq!(serde_json::to_string(&record).unwrap(), json);
+        let back = serde_json::from_str::<TranscriptRecord>(json).unwrap();
+        assert_eq!(back, record);
+        assert_eq!(back.kind(), Some(kind));
     }
+}
+
+#[test]
+fn an_opened_record_from_before_modes_still_loads() {
+    let old: TranscriptRecord =
+        serde_json::from_str(r#"{"record":"opened","creator":true}"#).unwrap();
+    assert_eq!(
+        old.kind(),
+        Some(ConversationKind::Creator(CreatorMode::NewProject))
+    );
+    let old: TranscriptRecord =
+        serde_json::from_str(r#"{"record":"opened","creator":false}"#).unwrap();
+    assert_eq!(old.kind(), Some(ConversationKind::ProjectAgent));
+    assert_eq!(message("hi").kind(), None);
+    assert_eq!(items().kind(), None);
 }
 
 #[test]
 fn a_transcript_opens_with_its_opened_record() {
     let (_temp, store) = initialized();
     let conversation = ConversationId("conv_a".to_string());
-    let opened = TranscriptRecord::Opened { creator: true };
+    let opened = TranscriptRecord::opened(ConversationKind::Creator(CreatorMode::NewProject));
     store.append_transcript(&conversation, &opened).unwrap();
     store
         .append_transcript(&conversation, &message("hello"))
@@ -857,4 +883,133 @@ fn memory_state_survives_a_poisoned_lock() {
     assert_eq!(store.load_tasks().unwrap().len(), 1);
     store.save_workspace(&workspace()).unwrap();
     assert_eq!(store.load_workspace().unwrap(), workspace());
+}
+
+// ─── Project specialists ─────────────────────────────────────────────────────
+
+fn specialist(id: &str) -> ProjectSpecialist {
+    use crate::capability::{ContentNeed, Direction, ModelRoute};
+    ProjectSpecialist {
+        schema: crate::specialist::SPECIALIST_SCHEMA,
+        id: id.to_string(),
+        name: format!("The {id}"),
+        description: "Checks meshes".to_string(),
+        read_only: true,
+        needs: vec![ContentNeed {
+            mime: "model/obj".to_string(),
+            direction: Direction::Read,
+            why: "it reads meshes".to_string(),
+        }],
+        route: Some(ModelRoute {
+            provider: "acme".to_string(),
+            model: "mesh-1".to_string(),
+        }),
+        graph: serde_json::json!({"entry": "check", "stages": [{"name": "check"}], "n": null}),
+        created_at: at(5),
+    }
+}
+
+#[test]
+fn specialists_are_saved_replaced_listed_by_id_and_removed() {
+    let (_temp, store) = initialized();
+    assert_eq!(store.load_specialists().unwrap(), vec![]);
+    store.save_specialist(&specialist("zeta")).unwrap();
+    store.save_specialist(&specialist("alpha")).unwrap();
+    let mut renamed = specialist("zeta");
+    renamed.name = "Zeta, renamed".to_string();
+    store.save_specialist(&renamed).unwrap();
+    assert_eq!(
+        store.load_specialists().unwrap(),
+        vec![specialist("alpha"), renamed]
+    );
+
+    let file = store.dir().join("agents").join("alpha.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("id = \"alpha\""), "{text}");
+    assert!(text.contains("graph = "), "the graph is JSON text: {text}");
+
+    store.remove_specialist("alpha").unwrap();
+    assert!(!file.exists());
+    store.remove_specialist("alpha").unwrap();
+    assert_eq!(store.load_specialists().unwrap().len(), 1);
+}
+
+#[test]
+fn specialists_are_not_ignored_by_git() {
+    assert!(!GITIGNORE.contains(AGENTS_DIR));
+}
+
+#[test]
+fn specialists_wait_for_project_state() {
+    let temp = TempProject::new();
+    let store = FsStateStore::new(temp.path());
+    assert_eq!(store.load_specialists().unwrap(), vec![]);
+    for err in [
+        store.save_specialist(&specialist("a")).unwrap_err(),
+        store.remove_specialist("a").unwrap_err(),
+    ] {
+        assert_eq!(variant(&err), "NotInitialized");
+    }
+    assert!(!store.dir().exists(), "nothing was written");
+}
+
+#[test]
+fn a_specialist_id_that_could_escape_is_refused() {
+    let (_temp, store) = initialized();
+    for err in [
+        store.save_specialist(&specialist("../evil")).unwrap_err(),
+        store.remove_specialist("a/b").unwrap_err(),
+        store.remove_specialist("").unwrap_err(),
+    ] {
+        assert_eq!(variant(&err), "Invalid");
+    }
+}
+
+#[test]
+fn specialist_files_that_do_not_parse_are_skipped() {
+    let _trace = tracing_guard();
+    let (_temp, store) = initialized();
+    store.save_specialist(&specialist("good")).unwrap();
+    let dir = store.dir().join("agents");
+    std::fs::write(dir.join("broken.toml"), "schema = ").unwrap();
+    std::fs::write(dir.join("notes.md"), "not a specialist").unwrap();
+    assert_eq!(store.load_specialists().unwrap(), vec![specialist("good")]);
+}
+
+#[test]
+fn an_unusable_specialist_file_is_an_io_error() {
+    let (_temp, store) = initialized();
+    let file = store.dir().join("agents").join("a.toml");
+    replace_with_dir(&file);
+    std::fs::write(file.join("inside"), "").unwrap();
+    assert_eq!(variant(&store.load_specialists().unwrap_err()), "Io");
+    assert_eq!(
+        variant(&store.save_specialist(&specialist("a")).unwrap_err()),
+        "Io"
+    );
+    assert_eq!(variant(&store.remove_specialist("a").unwrap_err()), "Io");
+}
+
+#[test]
+fn an_unreadable_agents_directory_is_an_io_error() {
+    let (_temp, store) = initialized();
+    std::fs::write(store.dir().join("agents"), "").unwrap();
+    assert_eq!(variant(&store.load_specialists().unwrap_err()), "Io");
+}
+
+#[test]
+fn memory_specialists_are_listed_by_id_and_survive_a_poisoned_lock() {
+    let temp = TempProject::new();
+    let store = MemoryStateStore::new(temp.path());
+    poison(&store.state);
+    store.save_specialist(&specialist("b")).unwrap();
+    store.save_specialist(&specialist("a")).unwrap();
+    store.save_specialist(&specialist("b")).unwrap();
+    assert_eq!(
+        store.load_specialists().unwrap(),
+        vec![specialist("a"), specialist("b")]
+    );
+    store.remove_specialist("a").unwrap();
+    store.remove_specialist("missing").unwrap();
+    assert_eq!(store.load_specialists().unwrap(), vec![specialist("b")]);
 }

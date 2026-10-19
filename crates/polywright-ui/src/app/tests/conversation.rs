@@ -1,22 +1,33 @@
-//! The Conversation view: messages, Markdown, the streaming turn, the
-//! composer, questions and assumptions.
+//! The conversation in the drawer: the empty chat, messages and their
+//! Markdown, the streaming turn, the composer, questions and assumptions.
 
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Key, Modifiers};
-use egui_kittest::kittest::Queryable;
-use polywright_audio::Cue;
-use polywright_core::conversation::{Answer, MessageContent, Role as Who};
+use eframe::egui::{Key, Modifiers, OutputCommand};
+use egui_kittest::kittest::NodeT;
+use polywright_core::conversation::{
+    Answer, ConversationKind, CreatorMode, MessageContent, Role as Who,
+};
 use polywright_core::decision::{DecisionStatus, Door, Impact};
-use polywright_core::{Command, ConversationId, DecisionId, Event, QuestionId, TurnId};
+use polywright_core::manifest::ProjectManifest;
+use polywright_core::workspace::WorkspaceManifest;
+use polywright_core::{
+    Command, ConversationId, DecisionId, Event, QuestionId, Subject, TaskId, TaskStatus, TurnId,
+};
 use polywright_testkit::tracing_guard;
 
 use super::{Rig, startup_commands, summary};
-use crate::tests::fixtures::{conv, decision, message, question, ready_report, text};
-use crate::views::ViewId;
-use crate::views::conversation::{EMPTY_TEXT, HISTORY_PAGE};
+use crate::screens::project::drawer::SHOW_REASONING;
+use crate::screens::settings::SettingsSection;
+use crate::tests::fixtures::{
+    TODO_VIEW, conv, decision, message, missing_report, question, ready_report, task, text, view,
+};
+use crate::views::conversation::composer::{COMPOSER_KEYS, CONNECT, CONNECT_TEXT};
+use crate::views::conversation::empty::{HELP_LINES, STARTERS};
+use crate::views::conversation::{HISTORY_PAGE, NOT_SENT, QUEUED, SENDING, WAITING_TO_OPEN};
+use crate::views::messages::{ANSWER, CHANGE_SENT};
 
 /// A rig whose conversation opened with `messages`.
-fn rig_with(messages: Vec<polywright_core::conversation::Message>) -> Rig {
+pub(crate) fn rig_with(messages: Vec<polywright_core::conversation::Message>) -> Rig {
     let mut rig = Rig::new();
     assert_eq!(rig.commands(), startup_commands(false));
     rig.answer_startup(ready_report(), messages);
@@ -33,42 +44,182 @@ fn send(text: &str) -> Command {
     Command::SendMessage {
         conversation: conv(),
         text: text.to_string(),
+        panel: None,
     }
 }
 
 impl Rig {
-    fn compose(&mut self, text: &str) {
+    pub(crate) fn compose(&mut self, text: &str) {
         self.type_into(Role::MultilineTextInput, "Message", text);
+    }
+
+    /// The links the last frame asked the platform to open.
+    fn opened_urls(&self) -> Vec<String> {
+        self.harness
+            .output()
+            .platform_output
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+                _ => None,
+            })
+            .collect()
     }
 }
 
 #[test]
-fn an_empty_conversation_invites_a_first_message() {
+fn an_empty_conversation_shows_the_project_and_what_to_ask() {
     let _trace = tracing_guard();
-    let rig = rig_with(Vec::new());
-    assert!(rig.has_label("Project Agent"));
-    assert!(rig.has_label(EMPTY_TEXT));
-    assert!(rig.has_label("New conversation"));
+    let mut rig = rig_with(Vec::new());
+    assert!(rig.has_label("todo-web"));
+    assert!(rig.has_label("project conversation"), "no kind or stack");
+    assert!(rig.has_label("WHAT I CAN HELP WITH"));
+    for (_, line) in HELP_LINES {
+        assert!(rig.has_label(line));
+    }
+    assert!(rig.has_label(COMPOSER_KEYS));
     assert!(!rig.has_label("Stop"));
+    assert!(
+        rig.control("Send").accesskit_node().is_disabled(),
+        "nothing to send"
+    );
+    rig.click(STARTERS[0]);
+    assert_eq!(rig.commands(), [send(STARTERS[0])]);
+    assert!(rig.has_label(SENDING));
 }
 
 #[test]
-fn messages_draw_as_bubbles_with_markdown() {
+fn the_empty_chat_shows_the_project_s_kind_stack_and_description() {
     let _trace = tracing_guard();
-    let reply = "# Plan\nI read `app.js` and **styles.css**.\n\n- add variables\n1. toggle\n\n```\nlet x = 1;\n```";
+    let rig = rig_with(Vec::new());
+    rig.emit(Event::ProjectConfig(Some(ProjectManifest {
+        description: "A small todo app.".to_string(),
+        kind: Some("web app".to_string()),
+        stack: vec!["HTML".to_string(), "CSS".to_string()],
+        ..ProjectManifest::named("Todos")
+    })));
+    let mut rig = rig;
+    rig.harness.run();
+    assert!(rig.has_label("Todos"));
+    assert!(rig.has_label("web app · HTML, CSS"));
+    assert!(rig.has_label("A small todo app."));
+}
+
+#[test]
+fn the_empty_chat_names_the_folder_until_the_project_is_known() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new();
+    rig.commands();
+    rig.answer_startup(ready_report(), Vec::new());
+    rig.emit(Event::ProjectConfig(None));
+    rig.harness.run();
+    assert!(
+        !rig.has_label("project conversation"),
+        "nothing to show yet"
+    );
+    rig.emit(Event::SummaryLoaded(Ok(summary(Vec::new(), false))));
+    rig.harness.run();
+    assert!(rig.has_label("todo-web"));
+    assert!(rig.has_label("project conversation"));
+}
+
+#[test]
+fn without_a_model_the_composer_offers_to_connect_one() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new();
+    rig.commands();
+    rig.answer_startup(
+        polywright_core::setup::SetupReport {
+            project_state: true,
+            ..missing_report()
+        },
+        Vec::new(),
+    );
+    rig.harness.run();
+    assert!(rig.has_label(CONNECT_TEXT));
+    assert!(!rig.has_label("Message"), "no composer");
+    assert!(!rig.has_label(STARTERS[0]), "nothing to send yet");
+    rig.click(CONNECT);
+    rig.harness.run();
+    assert_eq!(rig.app().settings_section(), Some(SettingsSection::Model));
+}
+
+#[test]
+fn messages_draw_with_markdown() {
+    let _trace = tracing_guard();
+    let reply = "# Plan\nI read `app.js` and **styles.css**.\n\n- add variables\n1. toggle\n\n\
+                 ### Then\n```\nlet x = 1;\n```";
     let rig = rig_with(vec![
         text(Who::User, "Add a dark mode."),
         text(Who::Agent, reply),
         text(Who::System, "Conversation resumed."),
     ]);
     assert!(rig.has_label("Add a dark mode."));
+    assert!(rig.has_label("You"));
     assert!(rig.has_label("Plan"));
     assert!(rig.has_label("I read app.js and styles.css."));
-    assert!(rig.has_label("- add variables"));
-    assert!(rig.has_label("1. toggle"));
+    assert!(rig.has_label("add variables"));
+    assert!(rig.has_label("toggle"));
+    assert!(rig.has_label("Then"));
     assert!(rig.has_label("let x = 1;"));
     assert!(rig.has_label("Conversation resumed."));
-    assert!(!rig.has_label(EMPTY_TEXT));
+    assert!(!rig.has_label(HELP_LINES[0].1), "not empty any more");
+}
+
+#[test]
+fn replies_in_a_row_carry_the_agent_s_name_once() {
+    let _trace = tracing_guard();
+    let names = |messages| rig_with(messages).label_count("Project Agent");
+    let one = names(vec![text(Who::Agent, "First.")]);
+    let run = names(vec![
+        text(Who::Agent, "First."),
+        text(Who::Agent, "Second."),
+    ]);
+    assert_eq!(run, one, "a run of replies is named once");
+    let split = names(vec![
+        text(Who::Agent, "First."),
+        text(Who::User, "Ok."),
+        text(Who::Agent, "Third."),
+    ]);
+    assert_eq!(split, one + 1, "each run is named");
+}
+
+#[test]
+fn web_links_open_and_other_links_stay_text() {
+    let _trace = tracing_guard();
+    let reply = "See [the docs](https://example.com/docs) or [a file](file:///etc/hosts).";
+    let mut rig = rig_with(vec![text(Who::Agent, reply)]);
+    assert!(rig.has_label("See "));
+    assert!(rig.has_label(" or a file."), "an unsafe link is plain text");
+    rig.control("the docs").click();
+    rig.harness.step();
+    assert_eq!(rig.opened_urls(), ["https://example.com/docs"]);
+    let only_unsafe = rig_with(vec![text(Who::Agent, "[x](javascript:alert)")]);
+    assert!(only_unsafe.has_label("x"));
+    let ends = rig_with(vec![text(
+        Who::Agent,
+        "[first](https://a.example) then [last](mailto:sam@example.com)",
+    )]);
+    assert!(ends.has_label("first"));
+    assert!(ends.has_label(" then "));
+    assert!(ends.has_label("last"));
+}
+
+#[test]
+fn a_message_asked_from_a_panel_says_which() {
+    let _trace = tracing_guard();
+    let mut asked = text(Who::User, "Is this done?");
+    asked.panel = Some("todos".to_string());
+    let mut gone = text(Who::User, "And this?");
+    gone.panel = Some("old".to_string());
+    let mut rig = rig_with(vec![asked, gone]);
+    rig.emit(Event::Workspace(WorkspaceManifest {
+        views: vec![view("todos", "Todos", TODO_VIEW, true)],
+    }));
+    rig.harness.run();
+    assert!(rig.has_label("from Todos"));
+    assert!(rig.has_label("from old"), "a removed panel by its id");
 }
 
 #[test]
@@ -80,17 +231,16 @@ fn enter_sends_shows_it_pending_and_the_echo_settles_it() {
     rig.harness.step();
     rig.harness.step();
     assert_eq!(rig.commands(), [send("Add a footer")]);
-    assert_eq!(rig.played(), [Cue::Click]);
-    assert!(rig.has_label("Sending..."));
-    assert!(rig.has_label("Add a footer"));
-    assert_eq!(rig.app().ui_state.composer, "");
+    assert!(rig.played().is_empty(), "sending is silent");
+    assert!(rig.has_label(SENDING));
+    assert_eq!(rig.project_screen().ui_state.composer, "");
 
     rig.emit(Event::MessageAdded {
         conversation: conv(),
         message: text(Who::User, "Add a footer"),
     });
     rig.harness.run();
-    assert!(!rig.has_label("Sending..."));
+    assert!(!rig.has_label(SENDING));
     assert!(rig.has_label("Add a footer"));
 }
 
@@ -115,21 +265,20 @@ fn an_empty_message_is_not_sent() {
     rig.compose("   ");
     rig.harness.key_press(Key::Enter);
     rig.harness.run();
-    rig.click("Send");
     assert!(rig.commands().is_empty());
 }
 
 #[test]
 fn a_turn_shows_its_thinking_streams_its_reply_and_can_be_stopped() {
     let _trace = tracing_guard();
-    let mut rig = rig_with(Vec::new());
+    let mut rig = rig_with(vec![text(Who::User, "Add a footer")]);
     rig.emit(Event::TurnStarted {
         conversation: conv(),
         turn: turn(),
     });
     rig.harness.step();
-    assert!(rig.has_label("Thinking..."));
-    assert!(!rig.has_label("Reasoning"), "nothing to show yet");
+    assert!(rig.has_label("Thinking…"));
+    assert!(!rig.has_label("Show reasoning"), "nothing to show yet");
 
     rig.emit(Event::ThinkingDelta {
         conversation: conv(),
@@ -145,7 +294,7 @@ fn a_turn_shows_its_thinking_streams_its_reply_and_can_be_stopped() {
     rig.harness.step();
     assert!(rig.has_label("Checking the header"));
     assert!(rig.has_label("While the coder works"));
-    rig.click("Reasoning");
+    rig.click("Show reasoning");
     assert!(rig.has_label("Reading app.js\nChecking the header"));
 
     // Writing during a turn queues the message.
@@ -153,16 +302,13 @@ fn a_turn_shows_its_thinking_streams_its_reply_and_can_be_stopped() {
     rig.harness.key_press(Key::Enter);
     rig.harness.step();
     rig.harness.step();
-    assert!(rig.has_label("Queued: sent when the Project Agent is ready"));
+    assert!(rig.has_label(QUEUED));
 
     rig.click("Stop");
     let commands = rig.commands();
     assert_eq!(commands, [send("And a footer"), Command::StopTurn(conv())]);
-    assert_eq!(
-        rig.label_count("Stopping..."),
-        2,
-        "in the list and the composer"
-    );
+    assert!(rig.has_label("Stopping…"), "the thinking line says so");
+    assert!(!rig.has_label("Stop"), "a spinner in its place");
 
     rig.emit(Event::MessageAdded {
         conversation: conv(),
@@ -179,50 +325,101 @@ fn a_turn_shows_its_thinking_streams_its_reply_and_can_be_stopped() {
 }
 
 #[test]
+fn a_turn_after_a_reply_continues_under_its_name() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(vec![text(Who::Agent, "Looking.")]);
+    let before = rig.label_count("Project Agent");
+    rig.emit(Event::TurnStarted {
+        conversation: conv(),
+        turn: turn(),
+    });
+    rig.harness.step();
+    rig.harness.step();
+    assert!(rig.has_label("Thinking…"));
+    assert_eq!(rig.label_count("Project Agent"), before);
+}
+
+#[test]
+fn the_drawer_menu_keeps_the_reasoning_open() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(Vec::new());
+    rig.click("Conversation actions");
+    rig.click(SHOW_REASONING);
+    assert!(rig.project_screen().ui_state.chat.show_reasoning);
+    rig.emit(Event::ThinkingDelta {
+        conversation: conv(),
+        turn: turn(),
+        text: "Reading app.js".to_string(),
+    });
+    rig.harness.step();
+    rig.harness.step();
+    assert!(rig.has_label("Reading app.js"));
+    assert!(
+        !rig.has_label("Show reasoning"),
+        "open, without a disclosure"
+    );
+    rig.click("Conversation actions");
+    rig.click(SHOW_REASONING);
+    assert!(!rig.project_screen().ui_state.chat.show_reasoning);
+}
+
+#[test]
 fn messages_written_before_the_conversation_opens_are_sent_when_it_does() {
     let _trace = tracing_guard();
     let mut rig = Rig::new();
     assert_eq!(rig.commands(), startup_commands(false));
-    assert!(rig.has_label("Opening the conversation..."));
+    assert!(rig.has_label("Opening the conversation…"));
     rig.compose("Hello");
     rig.click("Send");
-    assert!(rig.has_label("Waiting for the conversation to open"));
+    assert!(rig.has_label(WAITING_TO_OPEN));
     assert!(rig.commands().is_empty());
 
     rig.answer_startup(ready_report(), Vec::new());
     rig.harness.step();
     rig.harness.step();
     assert_eq!(rig.commands(), [send("Hello")]);
-    assert!(rig.has_label("Sending..."));
+    assert!(rig.has_label(SENDING));
 }
 
 #[test]
-fn a_new_conversation_can_be_started() {
+fn a_new_conversation_can_be_started_from_the_drawer_menu() {
     let _trace = tracing_guard();
     let mut rig = rig_with(vec![text(Who::User, "old")]);
+    rig.click("Conversation actions");
     rig.click("New conversation");
     assert_eq!(rig.commands(), [Command::NewConversation]);
     rig.emit(Event::ConversationOpened {
         conversation: ConversationId("conv_2".to_string()),
         messages: Vec::new(),
-        creator: false,
+        kind: ConversationKind::ProjectAgent,
     });
     rig.harness.run();
     assert!(!rig.has_label("old"));
 }
 
 #[test]
-fn the_project_creator_has_its_own_title_and_no_restart() {
+fn the_project_creator_has_its_own_title_and_a_quiet_start() {
     let _trace = tracing_guard();
     let mut rig = rig_with(Vec::new());
     rig.emit(Event::ConversationOpened {
         conversation: conv(),
-        messages: Vec::new(),
-        creator: true,
+        messages: vec![text(Who::Agent, "What are you building?")],
+        kind: ConversationKind::Creator(CreatorMode::NewProject),
     });
     rig.harness.run();
     assert!(rig.has_label("Project Creator"));
-    assert!(!rig.has_label("New conversation"));
+    rig.emit(Event::ConversationOpened {
+        conversation: conv(),
+        messages: Vec::new(),
+        kind: ConversationKind::Creator(CreatorMode::NewProject),
+    });
+    rig.harness.run();
+    assert!(
+        !rig.has_label(HELP_LINES[0].1),
+        "the interview starts itself"
+    );
+    let field = rig.control("Message").accesskit_node();
+    assert_eq!(field.placeholder(), Some("Reply to the Project Creator…"));
 }
 
 #[test]
@@ -237,7 +434,7 @@ fn a_long_history_shows_its_latest_page_first() {
     rig.reveal_and_click("Show earlier messages");
     rig.harness.run();
     assert!(!rig.has_label("Show earlier messages"));
-    assert_eq!(rig.app().ui_state.history, 1);
+    assert_eq!(rig.project_screen().ui_state.history, 1);
 }
 
 #[test]
@@ -260,11 +457,21 @@ fn notices_in_the_conversation_can_open_settings() {
     assert!(rig.has_label("Stopped after 24 steps; say 'continue' to keep going"));
     assert_eq!(rig.label_count("Open Settings"), 1);
     rig.click("Open Settings");
-    assert_eq!(rig.app().ui_state.view, ViewId::Settings);
+    rig.harness.run();
+    assert_eq!(rig.app().settings_section(), Some(SettingsSection::Model));
+}
+
+/// The command answering question `q1` with `answer`.
+fn answering(id: &str, answer: Answer) -> Command {
+    Command::AnswerQuestion {
+        conversation: conv(),
+        question: QuestionId(id.to_string()),
+        answer,
+    }
 }
 
 #[test]
-fn a_question_offers_its_options_with_the_recommendation_marked() {
+fn a_question_s_option_is_chosen_then_sent_with_answer() {
     let _trace = tracing_guard();
     let asked = question("q1");
     let mut rig = rig_with(vec![message(
@@ -272,28 +479,31 @@ fn a_question_offers_its_options_with_the_recommendation_marked() {
         MessageContent::Question(asked.clone()),
     )]);
     assert!(rig.has_label("Which theme should it follow?"));
-    assert!(rig.has_label("One-way door"));
-    assert!(rig.has_label("High impact"));
-    assert!(rig.has_label("Design"));
-    assert!(rig.has_label("Follow the system (recommended)"));
-    rig.harness
-        .get_by_label("Follow the system (recommended)")
-        .hover();
+    assert!(rig.has_label("one-way door"));
+    assert!(rig.has_label("high impact"));
+    assert!(rig.has_label("design"));
+    assert!(rig.has_label("recommended"));
+    assert!(rig.control(ANSWER).accesskit_node().is_disabled());
+    rig.control("Follow the system").hover();
     rig.harness.run_steps(4);
     assert!(rig.has_label("Uses the OS setting"), "the description");
 
-    rig.click("Follow the system (recommended)");
-    assert_eq!(
-        rig.commands(),
-        [Command::AnswerQuestion {
-            conversation: conv(),
-            question: asked.id.clone(),
-            answer: Answer::Option(0),
-        }]
+    rig.click("Follow the system");
+    assert!(rig.commands().is_empty(), "choosing is not answering");
+    let chosen = rig.project_screen().ui_state.chat.choices.get(&asked.id);
+    assert_eq!(chosen, Some(&0));
+    assert!(rig.has_label("Uses the OS setting"), "what it means, shown");
+    rig.click("Follow the system");
+    assert!(
+        rig.control(ANSWER).accesskit_node().is_disabled(),
+        "unchosen"
     );
-    assert_eq!(rig.played(), [Cue::Confirm]);
-    assert!(rig.has_label("Sending your answer: Follow the system"));
-    assert!(!rig.has_label("Own toggle"));
+
+    rig.click("Own toggle");
+    rig.click(ANSWER);
+    assert_eq!(rig.commands(), [answering("q1", Answer::Option(1))]);
+    assert!(rig.has_label("Sending your answer: Own toggle"));
+    assert!(rig.project_screen().ui_state.chat.choices.is_empty());
 
     rig.emit(Event::MessageAdded {
         conversation: conv(),
@@ -301,13 +511,14 @@ fn a_question_offers_its_options_with_the_recommendation_marked() {
             Who::User,
             MessageContent::Answer {
                 question: asked.id.clone(),
-                answer: Answer::Option(0),
+                answer: Answer::Option(1),
             },
         ),
     });
     rig.harness.run();
-    assert!(rig.has_label("Answered"));
-    assert!(rig.has_label("Follow the system"));
+    assert!(rig.has_label("Own toggle"), "folded to the answer");
+    assert!(!rig.has_label("recommended"));
+    assert!(!rig.has_label("You"), "no second bubble for the answer");
 }
 
 #[test]
@@ -321,31 +532,53 @@ fn a_question_takes_an_answer_in_the_user_s_own_words() {
         Who::Agent,
         MessageContent::Question(quiet.clone()),
     )]);
-    assert!(!rig.has_label("One-way door"));
-    assert!(!rig.has_label("High impact"));
-    assert!(rig.has_label("Follow the system"));
+    assert!(!rig.has_label("one-way door"));
+    assert!(!rig.has_label("high impact"));
+    assert!(!rig.has_label("recommended"));
+    assert!(rig.has_label("Waiting for you"), "the toolbar's pill");
+    rig.click("Own toggle");
     rig.type_into(Role::TextInput, "Your answer", " Match the logo ");
-    rig.click("Send answer");
+    assert!(
+        rig.project_screen().ui_state.chat.choices.is_empty(),
+        "writing replaces the chosen option"
+    );
+    rig.click(ANSWER);
     assert_eq!(
         rig.commands(),
-        [Command::AnswerQuestion {
-            conversation: conv(),
-            question: QuestionId("q2".to_string()),
-            answer: Answer::Text("Match the logo".to_string()),
-        }]
+        [answering("q2", Answer::Text("Match the logo".to_string()))]
     );
     assert!(rig.has_label("Sending your answer: Match the logo"));
-    assert!(rig.app().ui_state.answer_drafts.is_empty());
+    assert!(rig.project_screen().ui_state.answer_drafts.is_empty());
 }
 
 #[test]
-fn a_question_without_free_text_offers_only_its_options() {
+fn a_question_without_free_text_or_options_offers_only_what_it_has() {
     let _trace = tracing_guard();
     let mut closed = question("q3");
     closed.allow_free_text = false;
-    let rig = rig_with(vec![message(Who::Agent, MessageContent::Question(closed))]);
+    let mut open = question("q4");
+    open.options.clear();
+    open.prompt = "Anything else?".to_string();
+    let rig = rig_with(vec![
+        message(Who::Agent, MessageContent::Question(closed)),
+        message(Who::Agent, MessageContent::Question(open)),
+    ]);
     assert!(rig.has_label("Own toggle"));
-    assert!(!rig.has_label("Send answer"));
+    assert_eq!(rig.label_count("Your answer"), 1, "only the open question");
+}
+
+#[test]
+fn an_answer_to_a_question_not_shown_reads_as_a_message() {
+    let _trace = tracing_guard();
+    let rig = rig_with(vec![message(
+        Who::User,
+        MessageContent::Answer {
+            question: QuestionId("gone".to_string()),
+            answer: Answer::Option(2),
+        },
+    )]);
+    assert!(rig.has_label("Option 3"));
+    assert!(rig.has_label("You"));
 }
 
 #[test]
@@ -362,7 +595,7 @@ fn an_assumption_can_be_changed_inline() {
     rig.click("Change");
     assert!(!rig.has_label("Change"));
     rig.click("Cancel");
-    assert_eq!(rig.app().ui_state.assumption_edit, None);
+    assert_eq!(rig.project_screen().ui_state.assumption_edit, None);
 
     rig.click("Change");
     rig.type_into(Role::TextInput, "Correction", "Use orange");
@@ -375,22 +608,76 @@ fn an_assumption_can_be_changed_inline() {
             correction: "Use orange".to_string(),
         }]
     );
-    assert!(rig.has_label("Change sent"));
+    assert!(rig.has_label(CHANGE_SENT));
 
     let mut superseded = decision("d1", "Accent", 1);
     superseded.status = DecisionStatus::Superseded;
     rig.emit(Event::DecisionRecorded(superseded));
     rig.harness.run();
-    assert!(rig.has_label("(changed)"));
+    assert!(rig.has_label("changed"));
 }
 
 #[test]
 fn messages_the_worker_never_got_say_so() {
     let _trace = tracing_guard();
     let mut rig = rig_with(Vec::new());
-    rig.endpoint = None;
+    rig.endpoint().clear();
     rig.compose("Hello?");
     rig.click("Send");
-    assert!(rig.has_label("Not sent: PolyWright's background worker has stopped"));
+    assert!(rig.has_label(NOT_SENT));
     assert!(rig.has_label(crate::views::notices::WORKER_GONE));
+}
+
+/// A task's result, posted in the conversation.
+fn finished(status: TaskStatus) -> polywright_core::conversation::Message {
+    message(
+        Who::System,
+        MessageContent::TaskFinished {
+            task: TaskId("t1".to_string()),
+            status,
+            summary: "Added the footer.".to_string(),
+        },
+    )
+}
+
+#[test]
+fn a_task_finishing_posts_how_it_ended_and_its_summary() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(vec![finished(TaskStatus::Succeeded)]);
+    assert!(rig.has_label("Done: A task"), "before its record arrives");
+    assert!(rig.has_label("Added the footer."));
+    rig.emit(Event::Tasks(vec![task(
+        "t1",
+        "Add a footer",
+        TaskStatus::Succeeded,
+    )]));
+    rig.harness.run();
+    assert!(rig.has_label("Done: Add a footer"));
+
+    let failed = TaskStatus::Failed {
+        message: "tests fail".to_string(),
+    };
+    let rig = rig_with(vec![finished(failed), finished(TaskStatus::Cancelled)]);
+    assert!(rig.has_label("Failed: A task"));
+    assert!(rig.has_label("Cancelled: A task"));
+    let mut quiet = finished(TaskStatus::Succeeded);
+    quiet.content = MessageContent::TaskFinished {
+        task: TaskId("t1".to_string()),
+        status: TaskStatus::Succeeded,
+        summary: "  ".to_string(),
+    };
+    let rig = rig_with(vec![quiet]);
+    assert!(rig.has_label("Done: A task"));
+}
+
+#[test]
+fn a_refused_conversation_command_shows_with_its_mark() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(Vec::new());
+    rig.emit(Event::Refused {
+        subject: Subject::Conversation(conv()),
+        message: "That conversation is not open.".to_string(),
+    });
+    rig.harness.run();
+    assert!(rig.has_label("That conversation is not open."));
 }

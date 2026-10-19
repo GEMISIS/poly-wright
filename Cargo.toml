@@ -14,6 +14,10 @@ members = [
     "crates/polywright-testkit",
     "xtask",
 ]
+# The screenshot gallery renders through egui_kittest's `wgpu` feature, which
+# needs a GPU; it is its own workspace so that feature never unifies into the
+# headless UI tests here. Run it with `cargo xtask gallery`.
+exclude = ["tools/gallery"]
 
 [workspace.package]
 version = "0.1.0"
@@ -95,6 +99,13 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v7", "serde"] }
 # The per-user settings file's location.
 dirs = "7"
+# Native open-folder dialogs. Defaults only: the xdg-desktop-portal backend on
+# Linux (no gtk), Wayland support, and the system dialogs on macOS and Windows.
+rfd = "0.17"
+# The macOS menu bar (NSMenu), driven from the app's menu model. macOS only,
+# so its gtk default feature is off: Windows and Linux draw the menus in the
+# window instead.
+muda = { version = "0.21", default-features = false }
 # Random bytes for the `lev serve` sidecar's bearer token.
 getrandom = "0.3"
 

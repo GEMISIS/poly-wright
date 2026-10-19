@@ -1,85 +1,104 @@
-//! The banners at the top of the conversation: consent to keep state in
-//! `.polywright/`, and what setup is missing.
+//! The setup notice at the top of an empty conversation: what is missing
+//! before the Project Agent and its specialists can work, with the
+//! technical detail behind a disclosure.
+//!
+//! It is one calm card, never stacked banners, and it shows only before
+//! the conversation starts. Keeping state in `.polywright/` is asked by the
+//! set-up flow, not here.
 
-use eframe::egui::{self, Margin, RichText, Stroke, Ui};
-use polywright_audio::Cue;
-use polywright_core::Command;
+use eframe::egui::{self, Margin, Stroke, Ui};
 
-use super::{Out, UiState, ViewId, common};
-use crate::model::setup::{CHECKING_LEVIATH, SetupState, checking_backend, missing};
-use crate::theme;
-use crate::widgets;
+use super::UiState;
+use super::messages::icon_tile;
+use crate::icons::Icon;
+use crate::model::setup::{CHECKING_BACKEND, SetupState, checking_backend, missing};
+use crate::screens::settings::SettingsSection;
+use crate::theme::{Text, Tone, colors, radius, space};
+use crate::widgets::{Button, Size, disclosure};
 
-/// What the consent banner asks.
-pub(crate) const CONSENT_TEXT: &str = "Keep this project's PolyWright state in .polywright/ \
-    (conversations and task records are git-ignored)";
+/// The notice's title.
+pub(crate) const SETUP_TITLE: &str = "Finish setting up";
 
-/// What the consent banner says happens without consent.
-pub(crate) const CONSENT_NOTE: &str =
-    "Until you do, this conversation is kept in memory only and specialists cannot run.";
-
-/// Draw the banners that apply.
-pub(crate) fn show(ui: &mut Ui, setup: &SetupState, ui_state: &mut UiState, out: &mut Out<'_>) {
+/// Draw the setup notice, if anything is missing.
+pub(crate) fn show(ui: &mut Ui, setup: &SetupState, ui_state: &mut UiState) {
+    let p = colors(ui);
     let Some(report) = &setup.report else {
         if setup.loading {
-            ui.label(RichText::new("Checking setup...").small().weak());
+            ui.label(Text::Caption.color("Checking setup…", p.text_tertiary));
+            ui.add_space(space::S8);
         }
         return;
     };
-    if !report.project_state && !ui_state.consent_dismissed {
-        consent(ui, setup, ui_state, out);
-    }
     if checking_backend(report) {
-        ui.label(RichText::new(CHECKING_LEVIATH).small().weak());
+        ui.label(Text::Caption.color(CHECKING_BACKEND, p.text_tertiary));
+        ui.add_space(space::S8);
     }
     let missing = missing(report);
-    if !missing.is_empty() {
-        let warn = theme::palette(ui.visuals()).warn;
-        banner(ui, warn, &mut |ui| {
-            ui.label(RichText::new("Setup needed").strong().color(warn));
+    if missing.is_empty() {
+        return;
+    }
+    egui::Frame::NONE
+        .fill(p.raised)
+        .stroke(Stroke::new(1.0, p.hairline))
+        .corner_radius(radius::CARD)
+        .inner_margin(Margin::same(space::S16 as i8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = space::S12;
+                icon_tile(ui, Icon::Warning, 28.0, Tone::Warning);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.label(Text::BodyStrong.color(SETUP_TITLE, p.text));
+                    let count = summary(missing.len());
+                    ui.label(Text::Caption.color(count, p.text_tertiary));
+                });
+            });
+            ui.add_space(space::S12);
             for item in &missing {
-                ui.label(format!("- {}: {}", item.what, item.detail));
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::S8;
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(12.0, 18.0), egui::Sense::hover());
+                    ui.painter()
+                        .circle_stroke(rect.center(), 3.5, Stroke::new(1.5, p.warning));
+                    let what = Text::Callout.color(item.what, p.text_secondary);
+                    ui.add(egui::Label::new(what).wrap());
+                });
+                ui.add_space(space::S4);
             }
-            if widgets::button(ui, out.feedback, "Open Settings").clicked() {
-                ui_state.view = ViewId::Settings;
+            disclosure(ui, "Details", |ui| {
+                for item in &missing {
+                    let detail = Text::Caption.color(&item.detail, p.text_tertiary);
+                    ui.add(egui::Label::new(detail).wrap());
+                }
+            });
+            ui.add_space(space::S8);
+            let open = Button::secondary("Open Settings")
+                .size(Size::Small)
+                .show(ui);
+            if open.clicked() {
+                ui_state.open_settings = Some(SettingsSection::Setup);
             }
         });
+    ui.add_space(space::S12);
+}
+
+/// How many things are left to set up, in words.
+pub(crate) fn summary(missing: usize) -> String {
+    match missing {
+        1 => "One thing to do before everything works".to_string(),
+        many => format!("{many} things to do before everything works"),
     }
 }
 
-/// Ask to keep state in `.polywright/`.
-fn consent(ui: &mut Ui, setup: &SetupState, ui_state: &mut UiState, out: &mut Out<'_>) {
-    let accent = theme::palette(ui.visuals()).accent;
-    banner(ui, accent, &mut |ui| {
-        ui.label(CONSENT_TEXT);
-        ui.label(RichText::new(CONSENT_NOTE).small().weak());
-        if let Some(refusal) = setup.refusal.as_ref().filter(|_| setup.state_refused) {
-            common::refusal(ui, refusal);
-        }
-        if setup.initializing_state {
-            ui.label(RichText::new("Setting up .polywright/...").weak());
-            return;
-        }
-        ui.horizontal(|ui| {
-            if widgets::primary_button(ui, out.feedback, "Keep state here", Cue::Click).clicked() {
-                out.outbox.push(Command::InitProjectState);
-            }
-            if widgets::button(ui, out.feedback, "Not now").clicked() {
-                ui_state.consent_dismissed = true;
-            }
-        });
-    });
-}
+#[cfg(test)]
+mod tests {
+    use super::summary;
 
-/// A full-width banner outlined in `color`.
-fn banner(ui: &mut Ui, color: egui::Color32, add: &mut dyn FnMut(&mut Ui)) {
-    egui::Frame::new()
-        .stroke(Stroke::new(1.0, color))
-        .corner_radius(theme::CORNER_RADIUS)
-        .inner_margin(Margin::symmetric(12, 8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui);
-        });
-    ui.add_space(6.0);
+    #[test]
+    fn the_summary_counts_what_is_left() {
+        assert_eq!(summary(1), "One thing to do before everything works");
+        assert_eq!(summary(3), "3 things to do before everything works");
+    }
 }

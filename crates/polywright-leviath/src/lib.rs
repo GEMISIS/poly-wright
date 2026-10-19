@@ -19,17 +19,22 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use polywright_backend::{
-    Backend, BackendError, BackendStatus, BoxFuture, InteractionAnswer, TaskEvent, TaskRequest,
-    TaskSink,
+    Backend, BackendError, BackendStatus, BoxFuture, InteractionAnswer, Providers, TaskEvent,
+    TaskRequest, TaskSink,
 };
-use polywright_core::TaskId;
+use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
 use polywright_core::task::TaskStatus;
+use polywright_core::{Secret, TaskId};
 use serde_json::json;
 use tokio::task::JoinHandle;
 
+pub mod admin;
 pub mod host;
 pub mod spawn;
 
+mod capability;
+mod catalog;
+mod catalog_ops;
 mod events;
 mod gql;
 mod inputs;
@@ -98,6 +103,11 @@ pub struct Timings {
     pub stable_after: Duration,
     /// The longest [`Backend::shutdown`] waits for the sidecar to exit.
     pub shutdown: Duration,
+    /// How long a browser sign-in may take the user, before its settings
+    /// server is closed.
+    pub sign_in: Duration,
+    /// Between checks of whether a browser sign-in has finished.
+    pub sign_in_poll: Duration,
 }
 
 impl Default for Timings {
@@ -118,6 +128,8 @@ impl Default for Timings {
             restart_max: Duration::from_secs(30),
             stable_after: Duration::from_secs(60),
             shutdown: Duration::from_secs(3),
+            sign_in: Duration::from_secs(600),
+            sign_in_poll: Duration::from_secs(2),
         }
     }
 }
@@ -162,6 +174,14 @@ pub struct LeviathBackend {
     window: String,
     tasks: Mutex<HashMap<TaskId, Running>>,
     serials: AtomicU64,
+    /// The `lev` the user configured, for a settings server.
+    lev: Option<PathBuf>,
+    /// What a settings server runs on.
+    parts: LeviathParts,
+    /// The project root, as a spawn's workdir.
+    workdir: String,
+    /// The settings servers kept up while a browser sign-in finishes.
+    sign_ins: Mutex<Vec<JoinHandle<()>>>,
 }
 
 impl LeviathBackend {
@@ -173,6 +193,13 @@ impl LeviathBackend {
     /// A backend for `config` running on `parts`.
     pub fn with_parts(config: LeviathConfig, parts: LeviathParts) -> Self {
         let window = config.window.clone();
+        let workdir = config.project_root.to_string_lossy().into_owned();
+        let lev = config.lev.clone();
+        let admin = LeviathParts {
+            host: Arc::clone(&parts.host),
+            spawner: Arc::clone(&parts.spawner),
+            timings: parts.timings.clone(),
+        };
         let sidecar = Sidecar::new(Ctx {
             project_root: config.project_root,
             lev: config.lev,
@@ -186,6 +213,10 @@ impl LeviathBackend {
             window,
             tasks: Mutex::new(HashMap::new()),
             serials: AtomicU64::new(0),
+            lev,
+            parts: admin,
+            workdir,
+            sign_ins: Mutex::new(Vec::new()),
         }
     }
 
@@ -289,13 +320,14 @@ impl LeviathBackend {
         Ok(running.run_id.clone())
     }
 
-    /// A subscription to `task`'s runs, opened before its spawn so no frame
-    /// is missed; `None` when the sidecar has none or it will not open (the
-    /// watcher then tries again, reading the run meanwhile).
-    async fn subscribe(&self, live: &Live, task: &TaskId) -> Option<Socket> {
+    /// A subscription to `task`'s runs and the runs below them, opened before
+    /// its spawn so no frame is missed, or before following `run`; `None`
+    /// when the sidecar has none or it will not open (the watcher then tries
+    /// again, reading the run meanwhile).
+    async fn subscribe(&self, live: &Live, task: &TaskId, run: Option<&str>) -> Option<Socket> {
         let endpoint = live.client.endpoint();
         match endpoint.subscriptions {
-            true => open(endpoint, task, self.sidecar.timings().ws)
+            true => open(endpoint, task, run, self.sidecar.timings().ws)
                 .await
                 .inspect_err(|error| {
                     tracing::warn!(%error, "could not subscribe before the spawn");
@@ -314,7 +346,7 @@ impl LeviathBackend {
     ) -> Result<(), BackendError> {
         let task = &request.task;
         let live = self.live().await?;
-        let socket = self.subscribe(&live, task).await;
+        let socket = self.subscribe(&live, task, None).await;
         if self.cancelled(task, serial) {
             // Cancelled before anything was sent: nothing runs in Leviath.
             self.withdraw(task, serial);
@@ -382,12 +414,14 @@ impl LeviathBackend {
         }
     }
 
-    /// Stop every watcher. Runs keep going in Leviath.
+    /// Stop every watcher, and close every settings server a sign-in kept
+    /// up. Runs keep going in Leviath.
     fn forget_tasks(&self) {
         let tasks: Vec<Running> = self.tasks().drain().map(|(_, running)| running).collect();
         for watcher in tasks.into_iter().filter_map(|running| running.watcher) {
             watcher.abort();
         }
+        self.forget_sign_ins();
     }
 }
 
@@ -455,7 +489,8 @@ async fn open_options(
     let run = read_run(client, run_id, timeout)
         .await
         .map_err(backend_error)?;
-    run.and_then(|run| run.open_interaction)
+    run.run
+        .and_then(|run| run.open_interaction)
         .filter(|ask| ask.id == interaction)
         .map(|ask| ask.options)
         .ok_or_else(|| BackendError::NotFound("that question is no longer open".to_string()))
@@ -508,7 +543,7 @@ impl Backend for LeviathBackend {
                     return Err(error);
                 }
             };
-            let socket = self.subscribe(&live, &task).await;
+            let socket = self.subscribe(&live, &task, Some(&run_id)).await;
             self.watch(&task, serial, run_id, sink, socket);
             Ok(())
         })
@@ -570,6 +605,55 @@ impl Backend for LeviathBackend {
         Box::pin(async move {
             self.forget_tasks();
             self.sidecar.shutdown().await;
+        })
+    }
+
+    fn models(&self) -> BoxFuture<'_, Result<Vec<ModelInfo>, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            catalog::models(&live.client, self.sidecar.timings().request).await
+        })
+    }
+
+    fn providers(&self) -> BoxFuture<'_, Result<Providers, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            catalog::providers(&live.client, self.sidecar.timings().request).await
+        })
+    }
+
+    fn connect(
+        &self,
+        how: ConnectHow,
+        key: Option<Secret>,
+    ) -> BoxFuture<'_, Result<ConnectOutcome, BackendError>> {
+        Box::pin(async move {
+            let connected = self.connect_provider(&how, key.as_ref()).await;
+            connected.map_err(|error| catalog::mask(error, key.as_ref()))
+        })
+    }
+
+    fn install_web_tools(
+        &self,
+        brave_key: Option<Secret>,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        Box::pin(async move {
+            self.web_tools().await?;
+            match brave_key {
+                Some(_) => Err(BackendError::Rejected(catalog::NO_BRAVE_KEY.to_string())),
+                None => Ok(()),
+            }
+        })
+    }
+
+    fn validate_graph(
+        &self,
+        graph: serde_json::Value,
+    ) -> BoxFuture<'_, Result<Vec<String>, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            catalog::validate(&live.client, graph, &self.workdir, timeout).await
         })
     }
 }

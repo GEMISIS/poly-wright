@@ -1,0 +1,285 @@
+//! One project's window: its state, its modes, and the layout of its
+//! regions.
+//!
+//! ```text
+//! ┌ toolbar ───────────────────────────────────────────────────────────┐
+//! ├ nav ─────────┬ panel container ───────────────────┬ drawer ────────┤
+//! │              │ header · body · ask bar            │ Project Agent  │
+//! ├ status bar ──┴────────────────────────────────────┴────────────────┤
+//! ```
+//!
+//! Each region is its own module with one entry function taking the
+//! frame's [`Ctx`]: [`toolbar::show`], [`nav::show`], [`panel::show`],
+//! [`drawer::docked`] / [`drawer::overlay`] and [`status_bar::show`]. The
+//! drawer docks beside the content in a window at least
+//! [`shell::DOCK_DRAWER_FROM`] wide, and floats over it in a narrower one.
+
+pub(crate) mod drawer;
+pub(crate) mod nav;
+pub(crate) mod panel;
+pub(crate) mod status_bar;
+pub(crate) mod toolbar;
+
+use std::time::SystemTime;
+
+use eframe::egui::Ui;
+use polywright_audio::Cue;
+use polywright_core::conversation::CreatorMode;
+use polywright_core::{Command, Project, WorkerLink};
+
+use super::creator::{self, CreatorFlow, FlowOutcome};
+use super::{ShellCtx, ShellRequest};
+use crate::model::Model;
+use crate::prefs::Prefs;
+use crate::theme::shell;
+use crate::views::{Page, UiState, conversation};
+
+/// Which part of its life the project window is in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ProjectMode {
+    /// A new project's interview and generation.
+    Creating(CreatorFlow),
+    /// Setting up a folder that has no `.polywright/` yet.
+    SettingUp(CreatorFlow),
+    /// The normal project window.
+    Workspace,
+}
+
+/// One open project: its service link, what the shell knows, and what the
+/// window remembers.
+pub(crate) struct ProjectScreen {
+    /// The project.
+    pub(crate) project: Project,
+    /// The link to the project's service. Dropping it stops the service.
+    worker: WorkerLink,
+    /// Which part of its life the window is in.
+    pub(crate) mode: ProjectMode,
+    /// What the shell knows.
+    pub(crate) model: Model,
+    /// What the window remembers.
+    pub(crate) ui_state: UiState,
+    /// Commands to send at the end of the frame.
+    pub(crate) outbox: Vec<Command>,
+    /// Whether the first frame's requests were sent.
+    started: bool,
+    /// Whether the first setup report was checked for a missing
+    /// `.polywright/`.
+    setup_checked: bool,
+}
+
+/// Everything a region of the project window reads and changes this frame.
+pub(crate) struct Ctx<'a> {
+    /// The project.
+    pub(crate) project: &'a Project,
+    /// What the shell knows.
+    pub(crate) model: &'a mut Model,
+    /// What the window remembers.
+    pub(crate) ui_state: &'a mut UiState,
+    /// Commands to send at the end of the frame.
+    pub(crate) outbox: &'a mut Vec<Command>,
+    /// The user's preferences.
+    pub(crate) prefs: &'a mut Prefs,
+    /// What the window asks the shell to do after the frame.
+    pub(crate) requests: &'a mut Vec<ShellRequest>,
+    /// egui's input time, in seconds.
+    pub(crate) now: f64,
+    /// The wall clock.
+    pub(crate) wall: SystemTime,
+}
+
+impl Ctx<'_> {
+    /// The key the project's preferences are kept under: its path.
+    pub(crate) fn project_key(&self) -> String {
+        self.project.root.display().to_string()
+    }
+}
+
+/// What the first frame asks for after the summary: setup, the project's
+/// configuration, the conversation (the Project Creator's interview for a
+/// new project), tasks, the ledger and the generated workspace.
+pub(crate) fn first_commands(creator: Option<CreatorMode>) -> [Command; 6] {
+    let conversation = match creator {
+        Some(mode) => Command::StartCreator(mode),
+        None => Command::OpenConversation,
+    };
+    [
+        Command::LoadSetup,
+        Command::LoadProjectConfig,
+        conversation,
+        Command::LoadTasks,
+        Command::LoadDecisions,
+        Command::LoadWorkspace,
+    ]
+}
+
+impl ProjectScreen {
+    /// A window on `project` through `worker`, starting on the Project
+    /// Creator when it is `new`, and restoring how it was left from `prefs`.
+    pub(crate) fn new(project: Project, worker: WorkerLink, new: bool, prefs: &mut Prefs) -> Self {
+        let key = project.root.display().to_string();
+        let remembered = prefs.project(&key).clone();
+        let ui_state = UiState {
+            page: remembered
+                .last_page
+                .as_deref()
+                .map(Page::from_key)
+                .unwrap_or_default(),
+            drawer_open: remembered.drawer_open,
+            ..UiState::default()
+        };
+        let mode = if new {
+            ProjectMode::Creating(CreatorFlow::new_project())
+        } else {
+            ProjectMode::Workspace
+        };
+        Self {
+            project,
+            worker,
+            mode,
+            model: Model::default(),
+            ui_state,
+            outbox: Vec::new(),
+            started: false,
+            setup_checked: false,
+        }
+    }
+
+    /// The window title: `<Project> — PolyWright`.
+    pub(crate) fn title(&self) -> String {
+        format!("{} — {}", self.project.name, crate::APP_NAME)
+    }
+
+    /// Apply what the worker sent since the last frame, and on the first
+    /// frame ask for everything.
+    pub(crate) fn update(&mut self, now: f64) {
+        for event in self.worker.drain() {
+            self.model.apply(event, now);
+        }
+        self.outbox.extend(self.model.take_follow_ups());
+        conversation::return_refused(&mut self.model.conversation, &mut self.ui_state);
+        if !self.started {
+            self.started = true;
+            let creator =
+                matches!(self.mode, ProjectMode::Creating(_)).then_some(CreatorMode::NewProject);
+            tracing::info!(project = %self.project.name, "opening the project");
+            self.outbox.push(Command::LoadSummary);
+            self.outbox.extend(first_commands(creator));
+        }
+        self.model.activities.prune(now);
+        self.check_setup();
+    }
+
+    /// Move between modes as setup reports come in: a folder without
+    /// `.polywright/` is set up first, once, with the Project Creator
+    /// reading the existing code; skipping the interview opens the workspace
+    /// as soon as the basic configuration is saved.
+    fn check_setup(&mut self) {
+        let Some(report) = &self.model.setup.report else {
+            return;
+        };
+        let state = report.project_state;
+        if !self.setup_checked {
+            self.setup_checked = true;
+            if !state && self.mode == ProjectMode::Workspace {
+                self.mode = ProjectMode::SettingUp(CreatorFlow::existing_folder());
+                self.outbox
+                    .push(Command::StartCreator(CreatorMode::ExistingProject));
+            }
+        }
+        let skipped = self.ui_state.skip_setup;
+        if state && skipped && matches!(self.mode, ProjectMode::SettingUp(_)) {
+            self.mode = ProjectMode::Workspace;
+        }
+    }
+
+    /// Draw the window.
+    pub(crate) fn show(&mut self, ui: &mut Ui, shell: &mut ShellCtx<'_>) {
+        let mut ctx = Ctx {
+            project: &self.project,
+            model: &mut self.model,
+            ui_state: &mut self.ui_state,
+            outbox: &mut self.outbox,
+            prefs: shell.prefs,
+            requests: shell.requests,
+            now: shell.now,
+            wall: shell.wall,
+        };
+        let outcome = match &mut self.mode {
+            ProjectMode::Creating(flow) | ProjectMode::SettingUp(flow) => {
+                creator::show(ui, flow, &mut ctx)
+            }
+            ProjectMode::Workspace => {
+                workspace(ui, &mut ctx);
+                None
+            }
+        };
+        if let Some(section) = ctx.ui_state.open_settings.take() {
+            *shell.settings = Some(section);
+        }
+        remember(&mut ctx);
+        if outcome == Some(FlowOutcome::OpenWorkspace) {
+            self.mode = ProjectMode::Workspace;
+        }
+    }
+
+    /// Send the frame's commands, showing their pending state at once, or
+    /// undoing it if the worker has stopped; then write the edits made in
+    /// generated panels.
+    pub(crate) fn finish_frame(&mut self) {
+        conversation::flush_unsent(&self.model, &mut self.ui_state, &mut self.outbox);
+        for command in std::mem::take(&mut self.outbox) {
+            self.model.sent(&command);
+            if !self.worker.send(command.clone()) {
+                tracing::warn!(?command, "the project service has stopped");
+                self.model.send_failed();
+            }
+        }
+        for edit in std::mem::take(&mut self.ui_state.edits) {
+            self.model
+                .workspace
+                .apply_edit(&edit.view, &edit.path, edit.value);
+        }
+    }
+
+    /// The cues the frame's events queued.
+    pub(crate) fn take_cues(&mut self) -> Vec<Cue> {
+        self.model.take_cues()
+    }
+
+    /// Seconds until a lingering activity should disappear, if one is.
+    pub(crate) fn next_expiry(&self, now: f64) -> Option<f64> {
+        self.model.activities.next_expiry(now)
+    }
+}
+
+/// Lay out the workspace's regions.
+fn workspace(ui: &mut Ui, ctx: &mut Ctx<'_>) {
+    toolbar::show(ui, ctx);
+    status_bar::show(ui, ctx);
+    if !ctx.ui_state.nav_hidden {
+        nav::show(ui, ctx);
+    }
+    let docked = ui.ctx().content_rect().width() >= shell::DOCK_DRAWER_FROM;
+    if docked {
+        drawer::docked(ui, ctx);
+    }
+    panel::show(ui, ctx);
+    if !docked {
+        drawer::overlay(ui, ctx);
+    }
+}
+
+/// Keep how the window is left in the preferences: the page and whether
+/// the drawer is open. The drawer's and the nav's widths are kept as they
+/// are dragged.
+fn remember(ctx: &mut Ctx<'_>) {
+    let key = ctx.project_key();
+    let page = ctx.ui_state.page.key();
+    let open = ctx.ui_state.drawer_open;
+    let remembered = ctx.prefs.project(&key);
+    remembered.last_page = Some(page);
+    remembered.drawer_open = open;
+}
+
+#[cfg(test)]
+mod tests;

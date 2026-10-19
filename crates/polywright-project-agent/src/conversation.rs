@@ -4,21 +4,25 @@
 //! user and the model history are both derived from them, and every record is
 //! appended to the store when the project has state, so a reopened
 //! conversation replays exactly what the model saw. The first record says
-//! whether it is the Project Creator's interview, so reopening one restores
-//! it.
+//! which agent it is with (the Project Creator's interview, in which mode),
+//! so reopening one restores it.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
 
 use chrono::Utc;
-use polywright_backend::tools::{DispatchArgs, ProposeProjectArgs};
+use polywright_backend::tools::DispatchArgs;
 use polywright_backend::{CancelToken, TurnItem};
-use polywright_core::conversation::{Message, MessageContent, Question, Role};
+use polywright_core::conversation::{
+    ConversationKind, CreatorMode, Message, MessageContent, Question, Role,
+};
 use polywright_core::store::TranscriptRecord;
 use polywright_core::worker::{Event, Subject};
 use polywright_core::{ActivityId, ConversationId, MessageId, QuestionId, TurnId};
 
 use crate::context;
+use crate::creator::{Proposal, READ_FIRST};
+use crate::generate::Generation;
 use crate::service::{Service, State};
 
 /// A running turn: one contiguous run of the loop, from TurnStarted to
@@ -41,7 +45,7 @@ pub(crate) enum Purpose {
     /// Guide me's confirmation before a dispatch.
     Dispatch(DispatchArgs),
     /// The Project Creator's proposal.
-    Create(ProposeProjectArgs),
+    Create(Proposal),
 }
 
 /// A question waiting for the user.
@@ -65,8 +69,11 @@ pub(crate) struct Outstanding {
 /// One conversation.
 #[derive(Debug, Default)]
 pub(crate) struct Conversation {
-    /// Whether this is the Project Creator's interview.
-    pub(crate) creator: bool,
+    /// Which agent it is with.
+    pub(crate) kind: ConversationKind,
+    /// The workspace generation this conversation runs right after the
+    /// project was set up, until its turn ends.
+    pub(crate) generation: Option<Generation>,
     /// The transcript, in order.
     pub(crate) records: Vec<TranscriptRecord>,
     /// The turn running now, if any.
@@ -91,7 +98,10 @@ impl Conversation {
     /// Creator's when its first record says so.
     pub(crate) fn reopened(records: Vec<TranscriptRecord>) -> Self {
         Self {
-            creator: records.first() == Some(&TranscriptRecord::Opened { creator: true }),
+            kind: records
+                .first()
+                .and_then(TranscriptRecord::kind)
+                .unwrap_or_default(),
             records,
             ..Self::default()
         }
@@ -131,6 +141,7 @@ pub(crate) fn new_message(role: Role, content: MessageContent) -> Message {
         id: MessageId::generate(),
         role,
         author: None,
+        panel: None,
         at: Utc::now(),
         content,
     }
@@ -168,7 +179,16 @@ impl Service {
         role: Role,
         content: MessageContent,
     ) {
-        let message = new_message(role, content);
+        self.post_message(id, conversation, new_message(role, content));
+    }
+
+    /// Add a ready-made `message` to a conversation and show it.
+    pub(crate) fn post_message(
+        &self,
+        id: &ConversationId,
+        conversation: &mut Conversation,
+        message: Message,
+    ) {
         self.record(
             id,
             conversation,
@@ -200,12 +220,12 @@ impl Service {
     }
 
     /// A new conversation `id`, starting with its [`TranscriptRecord::Opened`].
-    pub(crate) fn fresh(&self, id: &ConversationId, creator: bool) -> Conversation {
+    pub(crate) fn fresh(&self, id: &ConversationId, kind: ConversationKind) -> Conversation {
         let mut conversation = Conversation {
-            creator,
+            kind,
             ..Conversation::default()
         };
-        self.record(id, &mut conversation, TranscriptRecord::Opened { creator });
+        self.record(id, &mut conversation, TranscriptRecord::opened(kind));
         conversation
     }
 
@@ -215,7 +235,7 @@ impl Service {
         self.emit(Event::ConversationOpened {
             conversation: id.clone(),
             messages: context::messages(&conversation.records),
-            creator: conversation.creator,
+            kind: conversation.kind,
         });
     }
 
@@ -248,16 +268,16 @@ impl Service {
             }
         }
         let id = ConversationId::generate();
-        let conversation = self.fresh(&id, false);
+        let conversation = self.fresh(&id, ConversationKind::ProjectAgent);
         (id, conversation)
     }
 
     /// NewConversation, and StartCreator's interview: a fresh conversation,
     /// now the open one. Returns its id.
-    pub(crate) fn new_conversation(&self, creator: bool) -> ConversationId {
+    pub(crate) fn new_conversation(&self, kind: ConversationKind) -> ConversationId {
         let mut state = self.state();
         let id = ConversationId::generate();
-        let conversation = self.fresh(&id, creator);
+        let conversation = self.fresh(&id, kind);
         state.conversations.insert(id.clone(), conversation);
         state.current = Some(id.clone());
         self.opened(&state, &id);
@@ -266,12 +286,24 @@ impl Service {
 
     /// StartCreator: the interview for a folder without project state. Once
     /// the project is set up it is refused, and the Project Agent's
-    /// conversation opens instead.
-    pub(crate) fn start_creator(self: &Arc<Self>) {
+    /// conversation opens instead. For a codebase that already exists, the
+    /// creator starts at once by reading it: its first turn is asked for
+    /// with [`READ_FIRST`], which the model sees and the transcript does not
+    /// show, so the user's first sight of the interview is the summary.
+    pub(crate) fn start_creator(self: &Arc<Self>, mode: CreatorMode) {
         if self.store.exists() {
             let id = self.open_conversation();
             return self.refuse(Subject::Conversation(id), ALREADY_SET_UP.to_string());
         }
-        self.new_conversation(true);
+        let id = self.new_conversation(ConversationKind::Creator(mode));
+        if mode == CreatorMode::ExistingProject {
+            let next = {
+                let mut state = self.state();
+                let interview = crate::turn::conversation(&mut state, &id);
+                interview.queue.push_back(READ_FIRST.to_string());
+                self.decide(&mut state, &id)
+            };
+            self.resume(&id, next);
+        }
     }
 }

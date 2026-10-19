@@ -14,10 +14,11 @@ use polywright_backend::fake::{
 };
 use polywright_backend::{
     AgentCatalog, AgentDefinition, Backend, BackendError, BoxFuture, CredentialError,
-    CredentialProvider, InteractionAnswer, Reasoner, ReasonerError, SpecialistDefinition,
-    StopReason, TaskRequest, TaskSink, ToolSpec, TurnEvent, TurnItem, TurnOutcome, TurnRequest,
-    TurnSink, Usage,
+    CredentialProvider, InteractionAnswer, Providers, Reasoner, ReasonerError,
+    SpecialistDefinition, StopReason, TaskRequest, TaskSink, ToolSpec, TurnEvent, TurnItem,
+    TurnOutcome, TurnRequest, TurnSink, Usage,
 };
+use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
 use polywright_core::conversation::{Message, MessageContent, Question};
 use polywright_core::decision::DecisionRecord;
 use polywright_core::manifest::ProjectManifest;
@@ -25,6 +26,7 @@ use polywright_core::settings::{
     CredentialSource, MemorySettingsStore, SettingsError, SettingsStore, UserSettings,
 };
 use polywright_core::setup::{BackendStatus, CredentialStatus, SetupReport};
+use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::store::{MemoryStateStore, StateStore, StoreError, TranscriptRecord};
 use polywright_core::task::{ChangedFile, FileChange, TaskRecord};
 use polywright_core::vcs::{TaskBranch, Vcs, VcsError};
@@ -144,6 +146,18 @@ impl StateStore for TestStore {
     }
     fn worktree_path(&self, task: &TaskId) -> std::path::PathBuf {
         self.inner.worktree_path(task)
+    }
+    fn load_specialists(&self) -> Result<Vec<ProjectSpecialist>, StoreError> {
+        self.check("load_specialists")?;
+        self.inner.load_specialists()
+    }
+    fn save_specialist(&self, specialist: &ProjectSpecialist) -> Result<(), StoreError> {
+        self.check("save_specialist")?;
+        self.inner.save_specialist(specialist)
+    }
+    fn remove_specialist(&self, id: &str) -> Result<(), StoreError> {
+        self.check("remove_specialist")?;
+        self.inner.remove_specialist(id)
     }
 }
 
@@ -475,6 +489,28 @@ impl Backend for TestBackend {
         self.held.lock().unwrap().clear();
         self.inner.shutdown()
     }
+    fn models(&self) -> BoxFuture<'_, Result<Vec<ModelInfo>, BackendError>> {
+        self.inner.models()
+    }
+    fn providers(&self) -> BoxFuture<'_, Result<Providers, BackendError>> {
+        self.inner.providers()
+    }
+    fn connect(
+        &self,
+        how: ConnectHow,
+        key: Option<Secret>,
+    ) -> BoxFuture<'_, Result<ConnectOutcome, BackendError>> {
+        self.inner.connect(how, key)
+    }
+    fn install_web_tools(
+        &self,
+        brave_key: Option<Secret>,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.inner.install_web_tools(brave_key)
+    }
+    fn validate_graph(&self, graph: Value) -> BoxFuture<'_, Result<Vec<String>, BackendError>> {
+        self.inner.validate_graph(graph)
+    }
 }
 
 /// How a scripted turn waits before it answers.
@@ -712,6 +748,15 @@ pub(crate) fn catalog() -> AgentCatalog {
             name: "Project Creator".to_string(),
             instructions: "You are the Project Creator.".to_string(),
             tools: [ASK_USER, PROPOSE_PROJECT, READ_FILE, LIST_DIR]
+                .into_iter()
+                .map(tool)
+                .collect(),
+        },
+        existing_project_creator: AgentDefinition {
+            id: "project-creator".to_string(),
+            name: "Project Creator".to_string(),
+            instructions: "You are the Project Creator, for an existing project.".to_string(),
+            tools: [READ_FILE, LIST_DIR, SEARCH_FILES, ASK_USER, PROPOSE_PROJECT]
                 .into_iter()
                 .map(tool)
                 .collect(),
@@ -956,6 +1001,16 @@ impl Harness {
         self.send(Command::SendMessage {
             conversation: conversation.clone(),
             text: text.to_string(),
+            panel: None,
+        });
+    }
+
+    /// Say `text` from the panel `panel`.
+    pub(crate) fn say_from(&self, conversation: &ConversationId, text: &str, panel: &str) {
+        self.send(Command::SendMessage {
+            conversation: conversation.clone(),
+            text: text.to_string(),
+            panel: Some(panel.to_string()),
         });
     }
 

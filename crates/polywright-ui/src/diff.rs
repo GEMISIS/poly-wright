@@ -102,13 +102,12 @@ pub(crate) fn stats(lines: &[DiffLine]) -> DiffStats {
     stats
 }
 
-/// `stats` in words, such as `2 files, +10 -3`.
-pub(crate) fn stats_text(stats: DiffStats) -> String {
-    let files = match stats.files {
-        1 => "1 file".to_string(),
-        n => format!("{n} files"),
-    };
-    format!("{files}, +{} -{}", stats.added, stats.removed)
+/// How many files `stats` touched, in words, such as `2 files changed`.
+pub(crate) fn files_text(stats: DiffStats) -> String {
+    match stats.files {
+        1 => "1 file changed".to_string(),
+        n => format!("{n} files changed"),
+    }
 }
 
 #[cfg(test)]

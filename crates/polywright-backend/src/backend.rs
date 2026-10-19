@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use polywright_core::TaskId;
+use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo, ProviderInfo};
 use polywright_core::setup::BackendStatus;
 use polywright_core::task::{TaskResult, TaskStatus};
+use polywright_core::{Secret, TaskId};
 
 use crate::BoxFuture;
 
@@ -64,6 +65,22 @@ pub enum TaskEvent {
         task: TaskId,
         /// What, in a few words.
         detail: String,
+    },
+    /// How many of its sub-agents are running now: the runs below its own,
+    /// at any depth. Sent when that number changes.
+    SubAgents {
+        /// The task.
+        task: TaskId,
+        /// How many are running.
+        running: u32,
+    },
+    /// It did `count` things since its last report: tool calls, stage
+    /// changes and sub-agent spawns, its sub-agents' included.
+    Actions {
+        /// The task.
+        task: TaskId,
+        /// How many; never 0.
+        count: u32,
     },
     /// It needs the user.
     NeedsInput {
@@ -148,6 +165,10 @@ pub enum BackendError {
     Transport(String),
 }
 
+/// What [`Backend::providers`] answers: every provider the backend knows,
+/// and the user's provider order, best first.
+pub type Providers = (Vec<ProviderInfo>, Vec<String>);
+
 /// Runs specialist tasks.
 pub trait Backend: Send + Sync {
     /// Check whether the backend is installed and ready, starting whatever it
@@ -182,6 +203,38 @@ pub trait Backend: Send + Sync {
     /// Release everything the backend started, such as its sidecar. Running
     /// tasks keep running in the backend itself.
     fn shutdown(&self) -> BoxFuture<'_, ()>;
+    /// Every model the backend can route to, with what each takes and
+    /// produces, and whether its provider is set up.
+    fn models(&self) -> BoxFuture<'_, Result<Vec<ModelInfo>, BackendError>>;
+    /// Every provider the backend knows, set up or not, and the user's
+    /// provider order (best first) for a bare model name.
+    fn providers(&self) -> BoxFuture<'_, Result<Providers, BackendError>>;
+    /// Connect a provider as `how` says, with `key` when it takes one, then
+    /// refresh the model catalog. The key is passed straight through: it is
+    /// never logged, stored by PolyWright, or repeated in an error.
+    ///
+    /// A browser sign-in answers [`ConnectOutcome::OpenInBrowser`] at once;
+    /// the provider is connected (and the catalog refreshed) once the user
+    /// finishes there.
+    fn connect(
+        &self,
+        how: ConnectHow,
+        key: Option<Secret>,
+    ) -> BoxFuture<'_, Result<ConnectOutcome, BackendError>>;
+    /// Make web search and fetch tools available to every agent (a one-way
+    /// door the user consented to). A backend that cannot pass a Brave
+    /// Search key on refuses one rather than dropping it.
+    fn install_web_tools(
+        &self,
+        brave_key: Option<Secret>,
+    ) -> BoxFuture<'_, Result<(), BackendError>>;
+    /// Check a specialist's run graph without starting anything: the
+    /// problems a spawn of it would be refused for, in plain words; empty
+    /// when it is valid.
+    fn validate_graph(
+        &self,
+        graph: serde_json::Value,
+    ) -> BoxFuture<'_, Result<Vec<String>, BackendError>>;
 }
 
 #[cfg(test)]

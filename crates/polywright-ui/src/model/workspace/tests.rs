@@ -91,3 +91,31 @@ fn a_stopped_worker_clears_what_was_waiting() {
     workspace.worker_stopped();
     assert!(!workspace.loading && workspace.pending.is_empty());
 }
+
+#[test]
+fn new_content_from_a_later_workspace_is_marked_changed_until_seen() {
+    let mut workspace = Workspace::default();
+    workspace.loaded(manifest(vec![view("todos", "Todos", TODO_VIEW, true)]));
+    assert!(
+        workspace.changed.is_empty(),
+        "the first workspace is not news"
+    );
+
+    // Renamed, kept or moved: the same content, not a change.
+    workspace.loaded(manifest(vec![view("todos", "Renamed", TODO_VIEW, false)]));
+    assert!(workspace.changed.is_empty());
+
+    // New content, and a new panel, are.
+    let other = r#"{"components": [{"id": "root", "component": "Text", "text": "Hi"}]}"#;
+    workspace.loaded(manifest(vec![
+        view("todos", "Renamed", other, true),
+        view("ideas", "Ideas", TODO_VIEW, true),
+    ]));
+    let changed: Vec<&str> = workspace.changed.iter().map(String::as_str).collect();
+    assert_eq!(changed, ["ideas", "todos"]);
+
+    // A panel that leaves takes its mark with it.
+    workspace.loaded(manifest(vec![view("ideas", "Ideas", TODO_VIEW, true)]));
+    let changed: Vec<&str> = workspace.changed.iter().map(String::as_str).collect();
+    assert_eq!(changed, ["ideas"]);
+}

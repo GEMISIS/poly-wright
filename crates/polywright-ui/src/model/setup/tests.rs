@@ -64,9 +64,9 @@ fn everything_missing_is_listed_in_the_order_to_fix_it() {
     assert_eq!(
         whats,
         [
-            "No API key",
-            "Leviath is not installed",
-            "Not a git repository"
+            "Connect a model so the Project Agent can talk with you.",
+            "Install the task runner so specialists can make changes.",
+            "Make this folder a git repository so every change stays reversible.",
         ]
     );
     let attention = SetupReport {
@@ -79,7 +79,7 @@ fn everything_missing_is_listed_in_the_order_to_fix_it() {
     assert_eq!(
         missing(&attention),
         [Missing {
-            what: "Leviath needs attention",
+            what: "The task runner needs attention before specialists can work.",
             detail: "Old daemon. Restart it.".to_string(),
         }]
     );

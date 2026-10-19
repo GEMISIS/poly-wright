@@ -35,7 +35,7 @@ fn cues_mark_success_failure_and_applying() {
     assert_eq!(change_cue(Some(&running), &failed), Some(Cue::Error));
     assert_eq!(change_cue(Some(&running), &running), None);
     assert_eq!(change_cue(Some(&done), &done), None);
-    assert_eq!(change_cue(Some(&done), &applied), Some(Cue::Confirm));
+    assert_eq!(change_cue(Some(&done), &applied), None);
     assert_eq!(change_cue(Some(&done), &discarded), None);
     assert_eq!(change_cue(Some(&applied), &applied), None);
 }
@@ -43,7 +43,7 @@ fn cues_mark_success_failure_and_applying() {
 #[test]
 fn an_update_replaces_the_record_and_settles_what_it_answers() {
     let mut tasks = Tasks::default();
-    let mut feedback = Feedback::default();
+    let mut cues = Vec::new();
     tasks.loaded(vec![task(
         "t",
         "T",
@@ -64,24 +64,21 @@ fn an_update_replaces_the_record_and_settles_what_it_answers() {
             reason: "approval".to_string(),
         },
     );
-    tasks.updated(still, &mut feedback);
+    cues.extend(tasks.updated(still));
     assert!(tasks.needs_input.contains_key(&id("t")));
     assert!(tasks.answering.contains(&id("t")));
 
     // Moving on clears the request; finishing clears the cancel; deciding
     // clears the action.
-    tasks.updated(
-        task("t", "T", TaskStatus::Running { stage: None }),
-        &mut feedback,
-    );
+    cues.extend(tasks.updated(task("t", "T", TaskStatus::Running { stage: None })));
     assert!(tasks.needs_input.is_empty() && tasks.answering.is_empty());
     assert!(tasks.cancelling.contains(&id("t")));
-    tasks.updated(task("t", "T", TaskStatus::Cancelled), &mut feedback);
+    cues.extend(tasks.updated(task("t", "T", TaskStatus::Cancelled)));
     assert!(tasks.cancelling.is_empty());
     assert!(tasks.acting.contains_key(&id("t")));
     let mut discarded = task("t", "T", TaskStatus::Cancelled);
     discarded.disposition = TaskDisposition::Discarded;
-    tasks.updated(discarded.clone(), &mut feedback);
+    cues.extend(tasks.updated(discarded.clone()));
     assert!(tasks.acting.is_empty());
     assert_eq!(tasks.records, [discarded]);
     assert_eq!(
@@ -89,7 +86,7 @@ fn an_update_replaces_the_record_and_settles_what_it_answers() {
         Some(TaskStatus::Cancelled)
     );
     assert_eq!(tasks.get(&id("nope")), None);
-    assert!(feedback.cues().is_empty());
+    assert!(cues.is_empty());
 }
 
 #[test]
@@ -102,11 +99,10 @@ fn a_new_request_supersedes_an_answered_one() {
 }
 
 #[test]
-fn diffs_load_or_fail_with_an_error_cue() {
+fn diffs_load_or_fail() {
     let mut tasks = Tasks::default();
-    let mut feedback = Feedback::default();
-    tasks.diff(id("a"), Ok(String::new()), &mut feedback);
-    tasks.diff(id("b"), Err("gone".to_string()), &mut feedback);
+    tasks.diff(id("a"), Ok(String::new()));
+    tasks.diff(id("b"), Err("gone".to_string()));
     assert_eq!(
         tasks.diffs.get(&id("a")),
         Some(&DiffState::Loaded(Vec::new()))
@@ -115,7 +111,6 @@ fn diffs_load_or_fail_with_an_error_cue() {
         tasks.diffs.get(&id("b")),
         Some(&DiffState::Failed("gone".to_string()))
     );
-    assert_eq!(feedback.take(), [Cue::Error]);
 }
 
 #[test]

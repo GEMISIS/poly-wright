@@ -1,14 +1,11 @@
 use super::*;
 
 #[test]
-fn notices_queue_with_ids_and_errors_sound() {
+fn notices_queue_with_ids() {
     let mut notices = Notices::default();
-    let mut feedback = Feedback::default();
-    notices.push(NoticeLevel::Info, "a".to_string(), &mut feedback);
-    notices.push(NoticeLevel::Warning, "b".to_string(), &mut feedback);
-    assert!(feedback.cues().is_empty());
-    notices.push(NoticeLevel::Error, "c".to_string(), &mut feedback);
-    assert_eq!(feedback.take(), [Cue::Error]);
+    notices.push(NoticeLevel::Info, "a".to_string());
+    notices.push(NoticeLevel::Warning, "b".to_string());
+    notices.push(NoticeLevel::Error, "c".to_string());
     let ids: Vec<u64> = notices.items().iter().map(|notice| notice.id).collect();
     assert_eq!(ids, [1, 2, 3]);
 
@@ -20,9 +17,8 @@ fn notices_queue_with_ids_and_errors_sound() {
 #[test]
 fn only_the_newest_notices_stay() {
     let mut notices = Notices::default();
-    let mut feedback = Feedback::default();
     for n in 0..6 {
-        notices.push(NoticeLevel::Info, n.to_string(), &mut feedback);
+        notices.push(NoticeLevel::Info, n.to_string());
     }
     let texts: Vec<&str> = notices.items().iter().map(|n| n.text.as_str()).collect();
     assert_eq!(texts.len(), MAX_NOTICES);

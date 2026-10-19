@@ -10,7 +10,6 @@ use polywright_core::decision::Door;
 use polywright_core::task::{TaskDisposition, TaskRecord};
 
 use crate::diff::{self, DiffLine};
-use crate::widgets::Feedback;
 
 /// A specialist's request for the user, such as a tool approval.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,15 +77,12 @@ impl Tasks {
         self.loading = false;
     }
 
-    /// A record changed, queueing the cue the change deserves: Done when a
-    /// task succeeds, Error when one fails, and Confirm when its changes
-    /// were applied.
-    pub(crate) fn updated(&mut self, record: TaskRecord, feedback: &mut Feedback) {
+    /// A record changed. Returns the cue the change deserves: Done when a
+    /// task succeeds, Error when one fails.
+    pub(crate) fn updated(&mut self, record: TaskRecord) -> Option<Cue> {
         let index = self.records.iter().position(|old| old.id == record.id);
         let old = index.and_then(|index| self.records.get(index));
-        if let Some(cue) = change_cue(old, &record) {
-            feedback.push(cue);
-        }
+        let cue = change_cue(old, &record);
         let id = record.id.clone();
         if !matches!(record.status, TaskStatus::NeedsAttention { .. }) {
             self.needs_input.remove(&id);
@@ -102,6 +98,7 @@ impl Tasks {
             Some(index) => self.records[index] = record,
             None => self.records.push(record),
         }
+        cue
     }
 
     /// A specialist asked the user something.
@@ -110,20 +107,11 @@ impl Tasks {
         self.needs_input.insert(task, request);
     }
 
-    /// A diff arrived, or the reason it could not be read, which sounds an
-    /// error.
-    pub(crate) fn diff(
-        &mut self,
-        task: TaskId,
-        diff: Result<String, String>,
-        feedback: &mut Feedback,
-    ) {
+    /// A diff arrived, or the reason it could not be read.
+    pub(crate) fn diff(&mut self, task: TaskId, diff: Result<String, String>) {
         let state = match diff {
             Ok(text) => DiffState::Loaded(diff::parse(&text)),
-            Err(message) => {
-                feedback.push(Cue::Error);
-                DiffState::Failed(message)
-            }
+            Err(message) => DiffState::Failed(message),
         };
         self.diffs.insert(task, state);
     }
@@ -170,15 +158,12 @@ impl Tasks {
     }
 }
 
-/// The cue a change from `old` to `new` deserves, if any: Done when it
-/// succeeds, Error when it fails, and Confirm when its changes are applied.
+/// The cue a change from `old` to `new` deserves, if any: Done when the
+/// task succeeds, Error when it fails. Applying its changes is the user's
+/// own doing, so it is silent.
 pub(crate) fn change_cue(old: Option<&TaskRecord>, new: &TaskRecord) -> Option<Cue> {
     match old {
-        Some(old) if old.status == new.status => {
-            let applied = old.disposition == TaskDisposition::Pending
-                && new.disposition == TaskDisposition::Applied;
-            applied.then_some(Cue::Confirm)
-        }
+        Some(old) if old.status == new.status => None,
         _ => match new.status {
             TaskStatus::Succeeded => Some(Cue::Done),
             TaskStatus::Failed { .. } => Some(Cue::Error),

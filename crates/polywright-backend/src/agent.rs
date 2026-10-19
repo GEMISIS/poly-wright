@@ -38,6 +38,9 @@ pub struct AgentCatalog {
     pub project_agent: AgentDefinition,
     /// The Project Creator: the interview that sets up a new project.
     pub project_creator: AgentDefinition,
+    /// The Project Creator for a codebase that already exists: it reads the
+    /// code first, and proposes PolyWright's configuration with no scaffold.
+    pub existing_project_creator: AgentDefinition,
     /// The specialists the Project Agent can dispatch.
     pub specialists: Vec<SpecialistDefinition>,
 }
@@ -76,6 +79,7 @@ mod tests {
         AgentCatalog {
             project_agent: agent("project-agent"),
             project_creator: agent("project-creator"),
+            existing_project_creator: agent("project-creator"),
             specialists: vec![specialist("coder", false), specialist("investigator", true)],
         }
     }

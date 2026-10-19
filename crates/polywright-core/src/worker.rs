@@ -11,15 +11,19 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use crate::activity::{ActivityIds, ActivityKind, ActivityOutcome};
-use crate::conversation::{Answer, Message};
+use crate::capability::{CapabilityStatus, ConnectHow, ContentNeed, ModelRoute, ScoutFinding};
+use crate::conversation::{Answer, ConversationKind, CreatorMode, Message};
 use crate::decision::{AutonomyLevel, DecisionRecord, Door};
+use crate::manifest::ProjectManifest;
 use crate::secret::Secret;
 use crate::settings::CredentialSource;
 use crate::setup::SetupReport;
+use crate::specialist::{AgentSummary, ProjectSpecialist};
 use crate::task::TaskRecord;
 use crate::workspace::WorkspaceManifest;
 use crate::{
-    ActivityId, ConversationId, DecisionId, Project, ProjectSummary, QuestionId, TaskId, TurnId,
+    ActivityId, CapabilityRequestId, ConversationId, DecisionId, Project, ProjectSummary,
+    QuestionId, SpecialistProposalId, TaskId, TurnId,
 };
 
 /// Wakes the UI so it repaints and drains new events.
@@ -76,6 +80,9 @@ pub enum Command {
         conversation: ConversationId,
         /// What they wrote.
         text: String,
+        /// The id of the panel they asked from, if they asked from one; the
+        /// Project Agent is told which panel it is.
+        panel: Option<String>,
     },
     /// The user answered a question.
     AnswerQuestion {
@@ -126,6 +133,28 @@ pub enum Command {
     AcceptView(String),
     /// Remove a view.
     RemoveView(String),
+    /// Give a view a new title.
+    RenameView {
+        /// The view.
+        view: String,
+        /// The new title: not blank, and at most 60 characters.
+        title: String,
+    },
+    /// Move a view to a place in the list. An index past the end moves it to
+    /// the end.
+    MoveView {
+        /// The view.
+        view: String,
+        /// Its new place, counting from 0.
+        index: usize,
+    },
+    /// Read the project's own configuration; answers with
+    /// [`Event::ProjectConfig`].
+    LoadProjectConfig,
+    /// Save the project's own configuration to `.polywright/project.toml`;
+    /// answers with [`Event::ProjectConfig`], or refuses with
+    /// [`Subject::Settings`].
+    SaveProjectConfig(ProjectManifest),
     /// A control in a generated view fired an action.
     ViewAction {
         /// The view.
@@ -135,8 +164,91 @@ pub enum Command {
         /// The action's context, with bindings resolved.
         context: serde_json::Value,
     },
-    /// Start the Project Creator interview for this (empty or new) folder.
-    StartCreator,
+    /// Start the Project Creator interview for this folder: a new product,
+    /// or a codebase that already exists. Refused once the project is set up.
+    StartCreator(CreatorMode),
+    /// List the built-in and project specialists; answers with
+    /// [`Event::Agents`].
+    LoadAgents,
+    /// Save a proposed project specialist to `.polywright/agents/<id>.toml`;
+    /// answers with [`Event::Agents`], or refuses with [`Subject::Specialist`].
+    AcceptSpecialist(SpecialistProposalId),
+    /// Drop a proposed project specialist.
+    DeclineSpecialist(SpecialistProposalId),
+    /// Remove a project specialist, by its id; answers with [`Event::Agents`].
+    RemoveSpecialist(String),
+    /// Connect a provider in Leviath, passing the key straight through:
+    /// PolyWright stores nothing. Refusals use [`Subject::Capability`].
+    ConnectProvider {
+        /// The request it answers.
+        request: CapabilityRequestId,
+        /// How to connect it.
+        how: ConnectHow,
+        /// Its key, for a provider that takes one.
+        key: Option<Secret>,
+    },
+    /// The user's answer to whether the provider scout may research the web.
+    /// Allowing it installs Leviath's web tools for every agent (a one-way
+    /// door).
+    AllowWebResearch {
+        /// The request it answers.
+        request: CapabilityRequestId,
+        /// Whether research may go ahead.
+        allow: bool,
+        /// A Brave Search key for Leviath's `web_search`, passed through.
+        brave_key: Option<Secret>,
+    },
+    /// The user's answer to a provider script the scout found, after reading
+    /// it whole: code that runs on their machine, so a one-way door.
+    ApproveScript {
+        /// The request it answers.
+        request: CapabilityRequestId,
+        /// Whether to connect it.
+        approve: bool,
+    },
+    /// Stop pursuing a capability request.
+    DismissCapability(CapabilityRequestId),
+}
+
+/// One step of setting a project up after the user accepts the Project
+/// Creator's proposal, in the order they run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CreationStep {
+    /// Saving the project's configuration with its code.
+    SaveConfig,
+    /// Making the folder a git repository, when it is not one.
+    VersionControl,
+    /// The scaffolder creating a new project's first files.
+    Scaffold,
+    /// The Project Agent choosing the workspace's first panels.
+    Panels,
+}
+
+/// Where a [`CreationStep`] stands.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum StepState {
+    /// Not started yet.
+    Pending,
+    /// Working now.
+    Running,
+    /// Finished.
+    Done,
+    /// It failed, for this reason in plain words.
+    Failed(String),
+    /// Not needed for this project.
+    Skipped,
+}
+
+/// News about one step of setting a project up.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CreationProgress {
+    /// The step.
+    pub step: CreationStep,
+    /// Where it stands.
+    pub state: StepState,
+    /// More about it: what a running step is doing now, what a finished one
+    /// came to (such as "3 panels"), or the technical detail behind a failure.
+    pub detail: Option<String>,
 }
 
 /// How prominent a notice is.
@@ -160,7 +272,7 @@ pub enum Subject {
     Question(QuestionId),
     /// A change to a recorded decision.
     Decision(DecisionId),
-    /// A view command: accept, remove, action.
+    /// A view command: accept, remove, rename, move, action.
     View(String),
     /// Cancelling an activity.
     Activity(ActivityId),
@@ -168,6 +280,10 @@ pub enum Subject {
     Settings,
     /// A message, stop, or other conversation command.
     Conversation(ConversationId),
+    /// A capability request: connecting, web research, a script approval.
+    Capability(CapabilityRequestId),
+    /// A proposed project specialist: accepting or declining it.
+    Specialist(SpecialistProposalId),
 }
 
 /// Something the worker reports back to the UI.
@@ -189,18 +305,34 @@ pub enum Event {
         /// What it is doing now, in a few words.
         detail: String,
     },
+    /// How many things agents did since the last of these: each Project
+    /// Agent tool call, and each tool call, stage change and sub-agent spawn a
+    /// specialist's backend reported. Never 0, and coalesced to a few a
+    /// second, so the UI can show the pace of work.
+    Actions(u32),
     /// What PolyWright needs, and what is missing.
     Setup(SetupReport),
     /// `.polywright/` now exists.
     ProjectStateReady,
+    /// The project's own configuration, or `None` when the project has no
+    /// `.polywright/` yet.
+    ProjectConfig(Option<ProjectManifest>),
     /// A conversation is open, with its history so far.
     ConversationOpened {
         /// The conversation.
         conversation: ConversationId,
         /// Its messages, oldest first.
         messages: Vec<Message>,
-        /// Whether this is the Project Creator's interview.
-        creator: bool,
+        /// Which agent it is with.
+        kind: ConversationKind,
+    },
+    /// A step of setting the project up moved on.
+    CreationProgress(CreationProgress),
+    /// Setting the project up is over: the Project Agent's conversation is
+    /// open and the workspace is ready, even if a step failed.
+    CreationFinished {
+        /// The Project Agent's conversation.
+        conversation: ConversationId,
     },
     /// A message was added to a conversation.
     MessageAdded {
@@ -297,6 +429,58 @@ pub enum Event {
     },
     /// The project summary was read, or the reason it could not be.
     SummaryLoaded(Result<ProjectSummary, String>),
+    /// Every specialist: the built-in ones, then the project's own.
+    Agents(Vec<AgentSummary>),
+    /// The agent creator designed a project specialist for the user to accept
+    /// or decline.
+    SpecialistProposed {
+        /// The proposal.
+        proposal: SpecialistProposalId,
+        /// The specialist it would save.
+        specialist: ProjectSpecialist,
+        /// What Leviath's validation of its graph found; empty when valid.
+        issues: Vec<String>,
+    },
+    /// A task needs a model that can handle some content, and this is where
+    /// that stands.
+    CapabilityNeeded {
+        /// The request.
+        request: CapabilityRequestId,
+        /// What it is for, such as "Mesh checker".
+        for_what: String,
+        /// The content types needed.
+        needs: Vec<ContentNeed>,
+        /// What the capability check found.
+        status: CapabilityStatus,
+    },
+    /// The provider scout started researching the web.
+    ScoutStarted {
+        /// The request.
+        request: CapabilityRequestId,
+    },
+    /// The provider scout finished: what it found, or `None` for nothing.
+    ScoutFinished {
+        /// The request.
+        request: CapabilityRequestId,
+        /// What it found.
+        finding: Option<ScoutFinding>,
+    },
+    /// Connecting a provider needs the user to sign in in their browser.
+    CapabilitySignIn {
+        /// The request.
+        request: CapabilityRequestId,
+        /// Where to send them.
+        url: String,
+        /// A code to enter there, for a provider that asks for one.
+        code: Option<String>,
+    },
+    /// A capability request is met: tasks route to this model.
+    CapabilityResolved {
+        /// The request.
+        request: CapabilityRequestId,
+        /// The model.
+        route: ModelRoute,
+    },
 }
 
 /// The UI's end of the worker channel. No method ever waits.
@@ -710,6 +894,8 @@ mod tests {
             Subject::Activity(ActivityId(7)),
             Subject::Settings,
             Subject::Conversation(ConversationId("conv_1".to_string())),
+            Subject::Capability(CapabilityRequestId("cap_1".to_string())),
+            Subject::Specialist(SpecialistProposalId("prop_1".to_string())),
         ];
         let distinct: std::collections::HashSet<Subject> = subjects.iter().cloned().collect();
         assert_eq!(distinct.len(), subjects.len());
@@ -734,6 +920,72 @@ mod tests {
             format!("{:?}", refused[5]),
             r#"Refused { subject: Settings, message: "not now" }"#
         );
+    }
+
+    #[test]
+    fn creation_progress_reaches_the_ui_step_by_step() {
+        let steps = [
+            CreationStep::SaveConfig,
+            CreationStep::VersionControl,
+            CreationStep::Scaffold,
+            CreationStep::Panels,
+        ];
+        let states = [
+            StepState::Pending,
+            StepState::Running,
+            StepState::Done,
+            StepState::Failed("Couldn't save".to_string()),
+            StepState::Skipped,
+        ];
+        let progress: Vec<CreationProgress> = steps
+            .iter()
+            .zip(&states)
+            .map(|(step, state)| CreationProgress {
+                step: *step,
+                state: state.clone(),
+                detail: Some(format!("{step:?}")),
+            })
+            .collect();
+        let distinct: std::collections::HashSet<CreationProgress> =
+            progress.iter().cloned().collect();
+        assert_eq!(distinct.len(), steps.len());
+        assert_eq!(
+            states
+                .iter()
+                .cloned()
+                .collect::<std::collections::HashSet<StepState>>()
+                .len(),
+            states.len()
+        );
+
+        let (link, endpoint) = channel(noop());
+        let conversation = ConversationId("conv_1".to_string());
+        for update in &progress {
+            endpoint.emit(Event::CreationProgress(update.clone()));
+        }
+        endpoint.emit(Event::CreationFinished {
+            conversation: conversation.clone(),
+        });
+        let mut expected: Vec<Event> = progress
+            .iter()
+            .cloned()
+            .map(Event::CreationProgress)
+            .collect();
+        expected.push(Event::CreationFinished { conversation });
+        assert_eq!(link.drain(), expected);
+        assert_eq!(
+            format!("{:?}", expected[3]),
+            r#"CreationProgress(CreationProgress { step: Panels, state: Failed("Couldn't save"), detail: Some("Panels") })"#
+        );
+    }
+
+    #[test]
+    fn the_creator_starts_in_either_mode() {
+        let (link, endpoint) = channel(noop());
+        for mode in [CreatorMode::NewProject, CreatorMode::ExistingProject] {
+            assert!(link.send(Command::StartCreator(mode)));
+            assert_eq!(endpoint.try_recv(), Some(Command::StartCreator(mode)));
+        }
     }
 
     #[test]

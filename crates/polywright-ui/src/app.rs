@@ -1,39 +1,43 @@
-//! The application: state, frame loop, and persistence.
+//! The application: the window's screen, the shell around it, the frame
+//! loop and persistence.
 //!
 //! Each frame:
 //!
-//! 1. applies every event the worker has sent since the last frame, through
-//!    the pure reducer in [`crate::model`], queueing any command an event
-//!    calls for and returning refused messages to the composer;
-//! 2. draws the top bar, the views list, the notices, the current view and
-//!    the debug window, collecting commands, edits and sound cues as controls
-//!    fire;
-//! 3. sends the commands, showing their pending state at once, and writes
-//!    the edits made in generated views;
-//! 4. schedules the next repaint only if something is animating, running,
-//!    about to expire or waiting to be saved, and plays the frame's cues
-//!    unless sound is muted.
+//! 1. applies what the native menu and the keyboard asked for;
+//! 2. on a project screen, applies every event its service has sent since
+//!    the last frame, through the pure reducer in [`crate::model`];
+//! 3. draws the screen and, in a development build, the debug window,
+//!    collecting commands and requests as controls fire;
+//! 4. sends the commands, showing their pending state at once, and applies
+//!    the requests (closing a project, opening one);
+//! 5. keeps the window title and theme in step, schedules the next repaint
+//!    only if something needs one, and plays the frame's chime only when the
+//!    user turned it on and the window is in the background.
 
 use std::time::{Duration, SystemTime};
 
 use eframe::egui::{self, ViewportCommand};
 use polywright_audio::Cue;
-use polywright_core::{Command, WorkerLink};
+use polywright_core::launcher::{LauncherCommand, LauncherEvent, LauncherLink};
+use polywright_core::{Project, WorkerLink};
 
 use crate::LaunchConfig;
-use crate::debug::{self, DebugState};
+use crate::debug::{self, DebugOut};
 use crate::frame_stats::FrameStats;
 use crate::launch::{BudgetStep, FrameBudget};
-use crate::model::Model;
-use crate::settings::Settings;
+use crate::menu::NativeMenu;
+use crate::prefs::Prefs;
+use crate::screens::project::{ProjectMode, ProjectScreen};
+use crate::screens::settings::SettingsSection;
+use crate::screens::start::{self, Created, StartScreen};
+use crate::screens::{Screen, ShellCtx, ShellRequest};
 use crate::theme;
-use crate::views::{
-    Out, UiState, ViewId, changes, conversation, decisions, generated, nav, notices, overview,
-    settings_view, top_bar,
-};
-use crate::widgets::Feedback;
+use crate::views::settings_view::Locations;
+use shell::Shell;
 
-/// How often eframe saves the settings while the window is open.
+mod shell;
+
+/// How often eframe saves the preferences while the window is open.
 ///
 /// eframe's default is 30 seconds, and a process stopped with Ctrl-C never
 /// gets the save eframe makes on a clean close, so a change could be lost.
@@ -43,30 +47,54 @@ pub(crate) const AUTO_SAVE_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Where the shell sends sound cues, with the volume to play them at.
 ///
-/// The shell never calls it while sound is muted. The binary wires it to the
-/// audio device; tests record what it receives.
+/// The shell calls it only for the background chime (and for auditioning
+/// cues in the debug window). The binary wires it to the audio device;
+/// tests record what it receives.
 pub type CueSink = Box<dyn Fn(Cue, f32) + Send>;
+
+/// Starts a project's service on a background thread and returns the link
+/// to it. Dropping the link stops the service.
+pub type OpenProject = Box<dyn Fn(Project) -> WorkerLink>;
+
+/// What the shell needs from the outside world.
+pub struct Services {
+    /// The launcher: recent projects, the folder picker, opening and
+    /// creating projects. Always present.
+    pub launcher: LauncherLink,
+    /// Starts a project's service.
+    pub open_project: OpenProject,
+    /// The platform's menu bar, on macOS; `None` elsewhere and in tests.
+    pub native_menu: Option<Box<dyn NativeMenu>>,
+}
 
 /// The PolyWright shell.
 pub struct PolyWrightApp {
-    config: LaunchConfig,
-    worker: WorkerLink,
+    /// What the window shows.
+    screen: Screen,
+    /// The Settings dialog's section, while it is open.
+    settings: Option<SettingsSection>,
+    /// The menus, the dialogs, and what the launcher tells the shell.
+    shell: Shell,
+    services: Services,
     cues: CueSink,
-    settings: Settings,
-    /// The settings as last saved, or as loaded.
-    saved: Settings,
-    /// Whether eframe has storage to save settings in.
+    prefs: Prefs,
+    /// The preferences as last saved, or as loaded.
+    saved: Prefs,
+    /// Whether eframe has storage to save preferences in.
     persistent: bool,
-    model: Model,
-    /// What the views remember that the worker does not know, including
-    /// which view is shown.
-    ui_state: UiState,
-    debug: DebugState,
+    /// The appearance last applied to the context.
+    appearance: theme::Appearance,
+    /// The window title last sent.
+    title: String,
     stats: FrameStats,
     budget: FrameBudget,
-    feedback: Feedback,
-    outbox: Vec<Command>,
+    /// When the process started, for the time-to-first-frame log line.
+    launched_at: std::time::Instant,
+    /// Whether the first frame was logged.
     started: bool,
+    /// Whether this is a development build, the only kind that offers the
+    /// debug window.
+    dev_build: bool,
     /// The last frame whose timing was recorded. egui can run the ui twice
     /// in one frame, and a frame must be measured once.
     measured_frame: Option<u64>,
@@ -76,107 +104,150 @@ impl PolyWrightApp {
     /// Build the shell.
     ///
     /// `ctx` is the window's egui context, used to install the theme;
-    /// `storage` holds settings from the last run, if any.
+    /// `storage` holds preferences from the last run, if any. With a project
+    /// in `config` the window opens on it, otherwise on the start page.
     pub fn new(
         ctx: &egui::Context,
         storage: Option<&dyn eframe::Storage>,
         config: LaunchConfig,
-        worker: WorkerLink,
+        services: Services,
         cues: CueSink,
     ) -> Self {
-        theme::install(ctx);
-        let debug = DebugState {
-            open: config.debug_ui,
-        };
-        let budget = FrameBudget::new(config.exit_after_frames);
-        let settings = Settings::load(storage);
-        Self {
-            config,
-            worker,
+        let mut prefs = Prefs::load(storage);
+        if config.debug_ui && config.dev_build {
+            prefs.debug_window = true;
+        }
+        theme::install(ctx, prefs.appearance);
+        let new_project = config.creator && config.project.is_none();
+        let mut app = Self {
+            screen: Screen::Start(StartScreen::new(new_project)),
+            settings: None,
+            shell: Shell::new(Locations::system()),
+            services,
             cues,
-            settings,
-            saved: settings,
+            saved: prefs.clone(),
+            appearance: prefs.appearance,
+            prefs,
             persistent: storage.is_some(),
-            model: Model::default(),
-            ui_state: UiState::default(),
-            debug,
+            title: crate::APP_NAME.to_string(),
             stats: FrameStats::default(),
-            budget,
-            feedback: Feedback::default(),
-            outbox: Vec::new(),
+            budget: FrameBudget::new(config.exit_after_frames),
+            launched_at: config.launched_at,
             started: false,
+            dev_build: config.dev_build,
             measured_frame: None,
-        }
-    }
-
-    /// The one-off work of the first frame: report how long start-up took
-    /// and ask for the project summary.
-    fn first_frame(&mut self) {
-        let ms = self.config.launched_at.elapsed().as_secs_f64() * 1000.0;
-        let project = &self.config.project.name;
-        tracing::info!(ms, %project, "time to first frame");
-        self.outbox.push(Command::LoadSummary);
-        self.outbox.extend(first_commands(self.config.creator));
-    }
-
-    /// Send every queued command, showing its pending state at once, or
-    /// undoing it if the worker has stopped.
-    fn send_commands(&mut self) {
-        for command in std::mem::take(&mut self.outbox) {
-            self.model.sent(&command);
-            if !self.worker.send(command.clone()) {
-                tracing::warn!(?command, "the background worker has stopped");
-                self.model.send_failed();
-            }
-        }
-    }
-
-    /// Write the edits made in generated views this frame, drawing each
-    /// view again.
-    fn apply_edits(&mut self) {
-        for edit in std::mem::take(&mut self.ui_state.edits) {
-            self.model
-                .workspace
-                .apply_edit(&edit.view, &edit.path, edit.value);
-        }
-    }
-
-    /// Draw the view the central area shows.
-    fn central(&mut self, ui: &mut egui::Ui) {
-        let mut out = Out {
-            feedback: &mut self.feedback,
-            outbox: &mut self.outbox,
         };
-        notices::show(
-            ui,
-            &mut self.model.notices,
-            self.model.worker_stopped,
-            out.feedback,
-        );
-        let wall = SystemTime::now();
-        match self.ui_state.view.clone() {
-            ViewId::Conversation => {
-                conversation::show(ui, &self.model, &mut self.ui_state, &mut out, wall);
+        if let Some(project) = config.project {
+            app.open_project(project, config.creator);
+        }
+        app
+    }
+
+    /// Open `project` in this window, replacing whatever it showed: on the
+    /// Project Creator when it was just created (`new`), otherwise on its
+    /// workspace, or on setting it up when it has no `.polywright/` yet.
+    pub fn open_project(&mut self, project: Project, new: bool) {
+        // The recents change as a project opens, and File > Open Recent
+        // lists them in a project window too.
+        self.shell.launcher.push(LauncherCommand::LoadRecents);
+        let link = (self.services.open_project)(project.clone());
+        let screen = ProjectScreen::new(project, link, new, &mut self.prefs);
+        self.screen = Screen::Project(Box::new(screen));
+    }
+
+    /// Open `project`, which the start page's New project page may have
+    /// just `created`: under the name the user gave it, with their brief
+    /// waiting to start the interview.
+    fn open_created(&mut self, mut project: Project, new: bool, created: Option<Created>) {
+        let brief = created.and_then(|created| {
+            if !created.name.is_empty() {
+                project.name = created.name;
             }
-            ViewId::Overview => overview::show(
-                ui,
-                &self.config.project,
-                &self.model.summary,
-                out.feedback,
-                out.outbox,
-            ),
-            ViewId::Changes => changes::show(ui, &self.model.tasks, &mut self.ui_state, &mut out),
-            ViewId::Decisions => decisions::show(ui, &self.model.ledger),
-            ViewId::Settings => {
-                settings_view::show(ui, &self.model.setup, &mut self.ui_state, &mut out);
+            created.brief
+        });
+        self.open_project(project, new);
+        if let Screen::Project(screen) = &mut self.screen
+            && let ProjectMode::Creating(flow) = &mut screen.mode
+        {
+            flow.brief = brief;
+        }
+    }
+
+    /// Close the project, which stops its service, and show the start page.
+    pub fn close_project(&mut self) {
+        self.screen = Screen::Start(StartScreen::new(false));
+    }
+
+    /// Open the Settings dialog, at `section` or where it was left (General
+    /// at first). Menus and links call this.
+    pub fn open_settings(&mut self, section: Option<SettingsSection>) {
+        self.settings = Some(section.or(self.settings).unwrap_or_default());
+    }
+
+    /// The Settings section shown, while the dialog is open.
+    pub fn settings_section(&self) -> Option<SettingsSection> {
+        self.settings
+    }
+
+    /// The window title for what the window shows: `<Project> — PolyWright`,
+    /// or `PolyWright` on the start page.
+    pub fn title(&self) -> String {
+        match &self.screen {
+            Screen::Start(start) => start.title(),
+            Screen::Project(project) => project.title(),
+        }
+    }
+
+    /// The one-off work of the first frame: report how long start-up took.
+    fn first_frame(&mut self) {
+        if !self.started {
+            self.started = true;
+            let ms = self.launched_at.elapsed().as_secs_f64() * 1000.0;
+            tracing::info!(ms, "time to first frame");
+        }
+    }
+
+    /// Apply what the launcher answered: an opened project replaces the
+    /// start page; the rest is the start page's.
+    fn launcher_events(&mut self, now: f64) {
+        for event in self.services.launcher.drain() {
+            let Some(event) = self.shell_event(event, now) else {
+                continue;
+            };
+            match (event, &mut self.screen) {
+                (LauncherEvent::ProjectOpened { project, new }, screen) => {
+                    let created = match screen {
+                        Screen::Start(start) if new => start.take_created(),
+                        _ => None,
+                    };
+                    self.open_created(project, new, created);
+                }
+                (event, Screen::Start(start)) => start.apply(event),
+                (event, Screen::Project(_)) => {
+                    tracing::debug!(?event, "a launcher answer for a window showing a project");
+                }
             }
-            ViewId::Generated(id) => generated::show(
-                ui,
-                &id,
-                &self.model.workspace,
-                &mut self.ui_state.edits,
-                &mut out,
-            ),
+        }
+    }
+
+    /// Send what the shell and the start page queued for the launcher.
+    fn send_launcher_commands(&mut self) {
+        self.send_shell_commands();
+        if let Screen::Start(start) = &mut self.screen {
+            for command in std::mem::take(&mut start.outbox) {
+                if !self.services.launcher.send(command) {
+                    tracing::warn!("the launcher has stopped");
+                }
+            }
+        }
+    }
+
+    /// Apply what the screen asked for this frame.
+    fn apply_requests(&mut self, requests: Vec<ShellRequest>) {
+        for request in requests {
+            match request {
+                ShellRequest::CloseProject => self.close_project(),
+            }
         }
     }
 
@@ -189,14 +260,30 @@ impl PolyWrightApp {
         }
     }
 
+    /// Keep the theme and the window title in step with the preferences and
+    /// the screen.
+    fn sync_window(&mut self, ctx: &egui::Context) {
+        if self.prefs.appearance != self.appearance {
+            self.appearance = self.prefs.appearance;
+            ctx.set_theme(self.appearance.preference());
+        }
+        let title = self.title();
+        if title != self.title {
+            ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
+    }
+
     /// Ask for the next frame only when something needs it.
     fn schedule_repaint(&mut self, ctx: &egui::Context, frame: u64, now: f64) {
-        if let Some(secs) = self.model.activities.next_expiry(now) {
+        if let Screen::Project(project) = &self.screen
+            && let Some(secs) = project.next_expiry(now)
+        {
             ctx.request_repaint_after_secs(secs as f32);
         }
-        // eframe saves only from a frame, so a changed setting asks for one
-        // after the save interval, in case nothing else draws one.
-        if self.persistent && self.settings != self.saved {
+        // eframe saves only from a frame, so a changed preference asks for
+        // one after the save interval, in case nothing else draws one.
+        if self.persistent && self.prefs != self.saved {
             ctx.request_repaint_after(AUTO_SAVE_INTERVAL);
         }
         match self.budget.step(frame) {
@@ -209,46 +296,21 @@ impl PolyWrightApp {
         }
     }
 
-    /// Play the frame's cues, unless sound is muted. A cue queued twice in
-    /// one frame plays once, so two reports of one finish (a task's record
-    /// and its activity) chime once.
-    fn flush_cues(&mut self) {
-        let cues = distinct(self.feedback.take());
-        if self.settings.sound_enabled {
+    /// Play the frame's background chime: only when the user turned it on
+    /// and the window is not focused, since a sound for something the user
+    /// is watching is noise. Cues auditioned in the debug window always
+    /// play.
+    fn play(&mut self, ctx: &egui::Context, cues: Vec<Cue>, auditioned: Vec<Cue>) {
+        let unfocused = ctx.input(|input| input.viewport().focused) == Some(false);
+        if self.prefs.background_chime && unfocused {
             for cue in cues {
-                (self.cues)(cue, self.settings.volume);
+                (self.cues)(cue, self.prefs.volume);
             }
         }
-    }
-}
-
-/// What the first frame asks for after the summary: setup, the conversation
-/// (the Project Creator's interview for a new project), tasks, the ledger and
-/// the generated workspace.
-pub(crate) fn first_commands(creator: bool) -> [Command; 5] {
-    let conversation = if creator {
-        Command::StartCreator
-    } else {
-        Command::OpenConversation
-    };
-    [
-        Command::LoadSetup,
-        conversation,
-        Command::LoadTasks,
-        Command::LoadDecisions,
-        Command::LoadWorkspace,
-    ]
-}
-
-/// `cues` with repeats removed, in first-queued order.
-pub(crate) fn distinct(cues: Vec<Cue>) -> Vec<Cue> {
-    let mut seen = Vec::with_capacity(cues.len());
-    for cue in cues {
-        if !seen.contains(&cue) {
-            seen.push(cue);
+        for cue in auditioned {
+            (self.cues)(cue, self.prefs.volume);
         }
     }
-    seen
 }
 
 impl eframe::App for PolyWrightApp {
@@ -257,53 +319,57 @@ impl eframe::App for PolyWrightApp {
         let now = ctx.input(|input| input.time);
         // Counting the first frame as 1; a second pass of a frame repeats it.
         let frame_number = ctx.cumulative_frame_nr() + 1;
-        for event in self.worker.drain() {
-            self.model.apply(event, now, &mut self.feedback);
-        }
-        self.outbox.extend(self.model.take_follow_ups());
-        conversation::return_refused(&mut self.model.conversation, &mut self.ui_state);
-        if !self.started {
-            self.started = true;
-            self.first_frame();
-        }
+        self.first_frame();
         self.measure(frame_number, frame.info().cpu_usage);
-        self.model.activities.prune(now);
+        self.launcher_events(now);
+        let menus = self.menus(&ctx);
+        for action in self.commands(&ctx, &menus) {
+            self.apply_action(&ctx, action);
+        }
+        if let Some(action) = self.strip(ui, &menus) {
+            self.apply_action(&ctx, action);
+        }
 
-        top_bar::show(
-            ui,
-            top_bar::TopBar {
-                project: &self.config.project,
-                activities: &self.model.activities,
-                now,
-                settings: &mut self.settings,
-                debug_open: &mut self.debug.open,
-                feedback: &mut self.feedback,
-                outbox: &mut self.outbox,
-            },
-        );
-        nav::show(
-            ui,
-            &mut self.ui_state.view,
-            &self.model.workspace,
-            &mut self.feedback,
-        );
-        let content =
-            egui::Frame::central_panel(ui.style()).inner_margin(egui::Margin::symmetric(20, 14));
-        egui::CentralPanel::default()
-            .frame(content)
-            .show(ui, |ui| self.central(ui));
-        debug::window(&ctx, &mut self.debug, &self.stats, &mut self.feedback);
+        let mut requests = Vec::new();
+        let mut shell = ShellCtx {
+            prefs: &mut self.prefs,
+            settings: &mut self.settings,
+            requests: &mut requests,
+            now,
+            wall: SystemTime::now(),
+        };
+        match &mut self.screen {
+            Screen::Start(screen) => start::show(ui, screen, &mut shell),
+            Screen::Project(project) => {
+                project.update(now);
+                project.show(ui, &mut shell);
+            }
+        }
+        let auditioned = self.dialogs(ui, now);
+        let cues = match &mut self.screen {
+            Screen::Start(_) => Vec::new(),
+            Screen::Project(project) => {
+                project.finish_frame();
+                project.take_cues()
+            }
+        };
+        let mut debug_out = DebugOut::default();
+        if self.dev_build {
+            debug::window(&ctx, &mut self.prefs, &self.stats, &mut debug_out);
+        }
+        debug_out.auditioned.extend(auditioned);
 
-        conversation::flush_unsent(&self.model, &mut self.ui_state, &mut self.outbox);
-        self.send_commands();
-        self.apply_edits();
+        self.apply_requests(requests);
+        self.send_launcher_commands();
+        self.sync_window(&ctx);
+        self.sync_menus(&ctx);
         self.schedule_repaint(&ctx, frame_number, now);
-        self.flush_cues();
+        self.play(&ctx, cues, debug_out.auditioned);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        self.settings.save(storage);
-        self.saved = self.settings;
+        self.prefs.save(storage);
+        self.saved = self.prefs.clone();
     }
 
     fn auto_save_interval(&self) -> Duration {

@@ -4,30 +4,30 @@ use crate::tests::fixtures::{task_at, time};
 #[test]
 fn task_states_read_naturally_with_their_tone() {
     let cases = [
-        (TaskStatus::Queued, "Queued", Tone::Agent),
-        (TaskStatus::Starting, "Starting", Tone::Agent),
+        (TaskStatus::Queued, "Queued", Tone::Info),
+        (TaskStatus::Starting, "Starting", Tone::Info),
         (
             TaskStatus::Running {
                 stage: Some("implement".to_string()),
             },
             "Running: implement",
-            Tone::Agent,
+            Tone::Info,
         ),
-        (TaskStatus::Running { stage: None }, "Running", Tone::Agent),
+        (TaskStatus::Running { stage: None }, "Running", Tone::Info),
         (
             TaskStatus::NeedsAttention {
                 reason: "an approval".to_string(),
             },
             "Needs your input: an approval",
-            Tone::Warn,
+            Tone::Warning,
         ),
-        (TaskStatus::Succeeded, "Succeeded", Tone::Good),
+        (TaskStatus::Succeeded, "Succeeded", Tone::Success),
         (
             TaskStatus::Failed {
                 message: "tests fail".to_string(),
             },
             "Failed: tests fail",
-            Tone::Bad,
+            Tone::Danger,
         ),
         (TaskStatus::Cancelled, "Cancelled", Tone::Neutral),
     ];
@@ -102,15 +102,15 @@ fn who_decided_and_where_it_stands_read_naturally() {
     );
     assert_eq!(
         decision_status(DecisionStatus::Pending),
-        ("Pending", Tone::Warn)
+        ("Pending", Tone::Warning)
     );
     assert_eq!(
         decision_status(DecisionStatus::Accepted),
-        ("Accepted", Tone::Good)
+        ("Accepted", Tone::Success)
     );
     assert_eq!(
         decision_status(DecisionStatus::Rejected),
-        ("Rejected", Tone::Bad)
+        ("Rejected", Tone::Danger)
     );
     assert_eq!(
         decision_status(DecisionStatus::Superseded),

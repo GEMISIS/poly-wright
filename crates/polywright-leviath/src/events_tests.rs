@@ -221,6 +221,13 @@ fn costs_parse_to_micros() {
     assert_eq!(cost_micros("inf"), None);
 }
 
+fn acted(count: u32) -> TaskEvent {
+    TaskEvent::Actions {
+        task: task(),
+        count,
+    }
+}
+
 fn status_frame(run: &str, status: RunStatus, stage: &str) -> Frame {
     Frame::RunStatusChangedEvent {
         run_id: run.into(),
@@ -260,6 +267,7 @@ fn a_tracker_reports_each_change_once() {
                     stage: Some("implement".into())
                 }
             },
+            acted(1),
         ]
     );
 }
@@ -317,6 +325,7 @@ fn a_tracker_reports_tools_and_questions() {
                 task: task(),
                 detail: "running shell".into()
             },
+            acted(1),
             TaskEvent::Activity {
                 task: task(),
                 detail: "shell failed: exit 1".into()
@@ -329,6 +338,7 @@ fn a_tracker_reports_tools_and_questions() {
                 task: task(),
                 status: TaskStatus::Running { stage: None }
             },
+            acted(1),
         ]
     );
 }
@@ -380,11 +390,11 @@ fn a_snapshot_reports_status_and_the_open_question() {
     let mut tracker = Tracker::new(task(), "r1".into());
     let mut out = Vec::new();
     assert_eq!(
-        tracker.snapshot(&record(RunStatus::WaitingInput), &mut out),
+        tracker.snapshot(&record(RunStatus::WaitingInput), None, &mut out),
         Next::Continue
     );
     assert_eq!(
-        tracker.snapshot(&record(RunStatus::WaitingInput), &mut out),
+        tracker.snapshot(&record(RunStatus::WaitingInput), None, &mut out),
         Next::Continue
     );
     assert_eq!(out.len(), 2);
@@ -401,7 +411,7 @@ fn a_snapshot_reports_status_and_the_open_question() {
     quiet.open_interaction = None;
     quiet.current_stage = None;
     out.clear();
-    assert_eq!(tracker.snapshot(&quiet, &mut out), Next::Continue);
+    assert_eq!(tracker.snapshot(&quiet, None, &mut out), Next::Continue);
     assert_eq!(
         out,
         vec![TaskEvent::Status {
@@ -410,7 +420,7 @@ fn a_snapshot_reports_status_and_the_open_question() {
         }]
     );
     assert_eq!(
-        tracker.snapshot(&record(RunStatus::Complete), &mut out),
+        tracker.snapshot(&record(RunStatus::Complete), None, &mut out),
         Next::Complete
     );
 }
@@ -424,7 +434,7 @@ fn a_lost_event_stream_shows_on_a_moving_run_only() {
         let mut run = record(status);
         run.open_interaction = None;
         let mut out = Vec::new();
-        tracker.snapshot(&run, &mut out);
+        tracker.snapshot(&run, None, &mut out);
         out
     };
     let mut tracker = Tracker::new(task(), "r1".into());
@@ -480,4 +490,153 @@ fn the_last_event_is_terminal() {
             result: None,
         }
     );
+}
+
+fn spawn(run: &str, parent: Option<&str>) -> Frame {
+    Frame::RunSpawnedEvent {
+        run_id: run.into(),
+        parent_id: parent.map(str::to_string),
+    }
+}
+
+fn sub_agents(running: u32) -> TaskEvent {
+    TaskEvent::SubAgents {
+        task: task(),
+        running,
+    }
+}
+
+fn completed(run: &str) -> Frame {
+    Frame::RunCompletedEvent {
+        run_id: run.into(),
+        status: RunStatus::Complete,
+        error: None,
+    }
+}
+
+/// Feed `frames` to `tracker` and return what it reported.
+fn feed(tracker: &mut Tracker, frames: &[Frame]) -> Vec<TaskEvent> {
+    let mut out = Vec::new();
+    for frame in frames {
+        assert_eq!(tracker.frame(frame, &mut out), Next::Continue, "{frame:?}");
+    }
+    out
+}
+
+#[test]
+fn sub_agents_are_counted_at_any_depth_as_they_spawn_and_end() {
+    let mut tracker = Tracker::new(task(), "r1".into());
+    let spawned = feed(
+        &mut tracker,
+        &[
+            // The task's own spawn says nothing new.
+            spawn("r1", None),
+            spawn("r2", Some("r1")),
+            spawn("r3", Some("r2")),
+        ],
+    );
+    assert_eq!(
+        spawned,
+        vec![sub_agents(1), acted(1), sub_agents(2), acted(1)]
+    );
+    let working = feed(
+        &mut tracker,
+        &[
+            Frame::ToolCallStartedEvent {
+                run_id: "r3".into(),
+                tool: "read_file".into(),
+            },
+            Frame::StageTransitionedEvent {
+                run_id: "r2".into(),
+                from: "plan".into(),
+                to: "work".into(),
+            },
+            // Says nothing about the count, and is no new action.
+            Frame::ToolCallFinishedEvent {
+                run_id: "r3".into(),
+                tool: "read_file".into(),
+                ok: false,
+                summary: "missing".into(),
+            },
+            status_frame("r3", RunStatus::Running, "work"),
+        ],
+    );
+    assert_eq!(working, vec![acted(1), acted(1)]);
+    let ended = feed(
+        &mut tracker,
+        &[
+            status_frame("r3", RunStatus::Error, "work"),
+            completed("r2"),
+            completed("r2"),
+        ],
+    );
+    assert_eq!(ended, vec![sub_agents(1), sub_agents(0)]);
+    // A sub-agent that takes messages again is counted again.
+    let again = feed(&mut tracker, &[status_frame("r2", RunStatus::Running, "")]);
+    assert_eq!(again, vec![sub_agents(1)]);
+}
+
+#[test]
+fn runs_that_are_not_below_the_task_s_are_left_out() {
+    let mut tracker = Tracker::new(task(), "r1".into());
+    let out = feed(
+        &mut tracker,
+        &[
+            spawn("x1", None),
+            spawn("x2", Some("elsewhere")),
+            status_frame("x2", RunStatus::Running, "plan"),
+            completed("x2"),
+            Frame::ToolCallStartedEvent {
+                run_id: "x2".into(),
+                tool: "shell".into(),
+            },
+        ],
+    );
+    assert_eq!(out, Vec::new());
+}
+
+fn listing(total: u32, ids: &[&str]) -> Below {
+    Below {
+        total,
+        results: ids
+            .iter()
+            .map(|id| crate::ops::RunId { id: id.to_string() })
+            .collect(),
+    }
+}
+
+#[test]
+fn a_re_read_replaces_the_running_sub_agents() {
+    let mut tracker = Tracker::new(task(), "r1".into());
+    let mut run = record(RunStatus::Running);
+    run.open_interaction = None;
+    run.wait_reason = None;
+    let mut out = Vec::new();
+    tracker.snapshot(&run, Some(&listing(2, &["r2", "r3"])), &mut out);
+    assert_eq!(
+        out,
+        vec![
+            TaskEvent::Status {
+                task: task(),
+                status: TaskStatus::Running {
+                    stage: Some("review".into())
+                }
+            },
+            sub_agents(2),
+        ]
+    );
+    // The same count again says nothing; a listing cut short by its page
+    // still counts the runs past it.
+    out.clear();
+    tracker.snapshot(&run, Some(&listing(2, &["r2", "r3"])), &mut out);
+    tracker.snapshot(&run, Some(&listing(5, &["r3"])), &mut out);
+    assert_eq!(out, vec![sub_agents(5)]);
+    // A run the re-read listed is below the task's: its end is heard.
+    out.clear();
+    tracker.frame(&completed("r3"), &mut out);
+    assert_eq!(out, vec![sub_agents(4)]);
+    // A read without the listing leaves the count as it is.
+    out.clear();
+    tracker.snapshot(&run, None, &mut out);
+    assert_eq!(out, Vec::new());
 }

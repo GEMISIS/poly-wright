@@ -1,15 +1,19 @@
 use std::path::PathBuf;
 
 use polywright_audio::Cue;
-use polywright_core::conversation::{Answer, Role};
+use polywright_core::capability::{CapabilityStatus, ConnectHow, ModelRoute};
+use polywright_core::conversation::{Answer, ConversationKind, CreatorMode, Role};
 use polywright_core::decision::{AutonomyLevel, Door};
+use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::CredentialSource;
+use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::task::TaskDisposition;
 use polywright_core::worker::NoticeLevel;
 use polywright_core::workspace::WorkspaceManifest;
 use polywright_core::{
-    ActivityId, ActivityKind, ActivityOutcome, DecisionId, Entry, EntryKind, QuestionId, Secret,
-    TaskId, TaskStatus, TurnId,
+    ActivityId, ActivityKind, ActivityOutcome, CapabilityRequestId, CreationProgress, CreationStep,
+    DecisionId, Entry, EntryKind, QuestionId, Secret, SpecialistProposalId, StepState, TaskId,
+    TaskStatus, TurnId,
 };
 use polywright_testkit::tracing_guard;
 
@@ -48,11 +52,20 @@ fn finished(id: u64, outcome: ActivityOutcome) -> Event {
 
 /// Apply `events` to `model`, returning the cues they queued.
 fn apply_all(model: &mut Model, events: Vec<Event>) -> Vec<Cue> {
-    let mut feedback = Feedback::default();
     for event in events {
-        model.apply(event, 1.0, &mut feedback);
+        model.apply(event, 1.0);
     }
-    feedback.take()
+    model.take_cues()
+}
+
+/// How many of `model`'s activities are still running.
+fn running(model: &Model) -> usize {
+    model
+        .activities
+        .items()
+        .iter()
+        .filter(|item| item.finished.is_none())
+        .count()
 }
 
 #[test]
@@ -93,7 +106,8 @@ fn activities_start_update_and_finish_with_the_cue_policy() {
         vec![
             started(1, ActivityKind::Background),
             started(2, ActivityKind::Agent),
-            started(3, ActivityKind::Background),
+            started(3, ActivityKind::Agent),
+            started(4, ActivityKind::Background),
             Event::ActivityUpdated {
                 id: ActivityId(2),
                 detail: "implement".to_string(),
@@ -101,7 +115,7 @@ fn activities_start_update_and_finish_with_the_cue_policy() {
         ],
     );
     assert!(cues.is_empty());
-    assert_eq!(model.activities.running(), 3);
+    assert_eq!(running(&model), 4);
     assert_eq!(
         model.activities.items()[1].detail.as_deref(),
         Some("implement")
@@ -112,11 +126,16 @@ fn activities_start_update_and_finish_with_the_cue_policy() {
         vec![
             finished(1, ActivityOutcome::Succeeded),
             finished(2, ActivityOutcome::Succeeded),
-            finished(3, failure),
+            finished(3, failure.clone()),
+            finished(4, failure),
         ],
     );
-    assert_eq!(cues, [Cue::Done, Cue::Error], "background success is quiet");
-    assert_eq!(model.activities.running(), 0);
+    assert_eq!(
+        cues,
+        [Cue::Done, Cue::Error],
+        "only an agent's work chimes, once per kind"
+    );
+    assert_eq!(running(&model), 0);
 }
 
 #[test]
@@ -133,7 +152,15 @@ fn every_event_reaches_its_part_of_the_model() {
             Event::ConversationOpened {
                 conversation: conv(),
                 messages: vec![text(Role::User, "hi")],
-                creator: true,
+                kind: ConversationKind::Creator(CreatorMode::NewProject),
+            },
+            Event::CreationProgress(CreationProgress {
+                step: CreationStep::Panels,
+                state: StepState::Running,
+                detail: None,
+            }),
+            Event::CreationFinished {
+                conversation: conv(),
             },
             Event::MessageAdded {
                 conversation: conv(),
@@ -176,7 +203,7 @@ fn every_event_reaches_its_part_of_the_model() {
     );
     assert!(cues.is_empty());
     assert_eq!(model.setup.report, Some(ready_report()));
-    assert!(model.conversation.creator);
+    assert!(model.conversation.kind.is_creator());
     assert_eq!(model.conversation.messages.len(), 2);
     let streamed = model.conversation.turn.as_ref().expect("a turn");
     assert_eq!(
@@ -230,7 +257,7 @@ fn a_notice_ends_a_pending_apply() {
             text: "Conflicts".to_string(),
         }],
     );
-    assert_eq!(cues, [Cue::Error]);
+    assert!(cues.is_empty(), "a notice is silent");
     assert!(model.tasks.acting.is_empty());
 }
 
@@ -256,10 +283,11 @@ fn every_command() -> Vec<Command> {
         Command::SetProjectAutonomy(None),
         Command::OpenConversation,
         Command::NewConversation,
-        Command::StartCreator,
+        Command::StartCreator(CreatorMode::NewProject),
         Command::SendMessage {
             conversation: conv(),
             text: "hi".to_string(),
+            panel: None,
         },
         Command::AnswerQuestion {
             conversation: conv(),
@@ -287,12 +315,112 @@ fn every_command() -> Vec<Command> {
         Command::LoadWorkspace,
         Command::AcceptView("a".to_string()),
         Command::RemoveView("r".to_string()),
+        Command::RenameView {
+            view: "n".to_string(),
+            title: "New".to_string(),
+        },
+        Command::MoveView {
+            view: "m".to_string(),
+            index: 0,
+        },
+        Command::LoadProjectConfig,
+        Command::SaveProjectConfig(ProjectManifest::named("demo")),
         Command::ViewAction {
             view: "a".to_string(),
             action: "plan".to_string(),
             context: "{}".parse().expect("json"),
         },
+        Command::LoadAgents,
+        Command::AcceptSpecialist(proposal()),
+        Command::DeclineSpecialist(proposal()),
+        Command::RemoveSpecialist("mesh".to_string()),
+        Command::ConnectProvider {
+            request: capability(),
+            how: ConnectHow::SignIn {
+                provider: "codex".to_string(),
+            },
+            key: None,
+        },
+        Command::AllowWebResearch {
+            request: capability(),
+            allow: true,
+            brave_key: None,
+        },
+        Command::ApproveScript {
+            request: capability(),
+            approve: true,
+        },
+        Command::DismissCapability(capability()),
     ]
+}
+
+fn proposal() -> SpecialistProposalId {
+    SpecialistProposalId("prop_1".to_string())
+}
+
+fn capability() -> CapabilityRequestId {
+    CapabilityRequestId("cap_1".to_string())
+}
+
+#[test]
+fn agent_and_capability_news_leaves_the_model_as_it_was_for_now() {
+    let mut model = Model::default();
+    let before = format!("{:?}", model.conversation);
+    let route = ModelRoute {
+        provider: "acme".to_string(),
+        model: "mesh-1".to_string(),
+    };
+    let events = vec![
+        Event::Agents(vec![]),
+        Event::SpecialistProposed {
+            proposal: proposal(),
+            specialist: ProjectSpecialist {
+                schema: 1,
+                id: "mesh".to_string(),
+                name: "Mesh".to_string(),
+                description: String::new(),
+                read_only: true,
+                needs: vec![],
+                route: None,
+                graph: "null".parse().expect("json"),
+                created_at: "2026-10-18T09:00:00Z".parse().expect("time"),
+            },
+            issues: vec![],
+        },
+        Event::CapabilityNeeded {
+            request: capability(),
+            for_what: "Mesh".to_string(),
+            needs: vec![],
+            status: CapabilityStatus::Unknown,
+        },
+        Event::ScoutStarted {
+            request: capability(),
+        },
+        Event::ScoutFinished {
+            request: capability(),
+            finding: None,
+        },
+        Event::CapabilitySignIn {
+            request: capability(),
+            url: "http://127.0.0.1:1455/auth".to_string(),
+            code: None,
+        },
+        Event::CapabilityResolved {
+            request: capability(),
+            route,
+        },
+        Event::Refused {
+            subject: Subject::Capability(capability()),
+            message: "No.".to_string(),
+        },
+        Event::Refused {
+            subject: Subject::Specialist(proposal()),
+            message: "No.".to_string(),
+        },
+    ];
+    assert!(apply_all(&mut model, events).is_empty());
+    assert_eq!(format!("{:?}", model.conversation), before);
+    assert!(model.notices.items().is_empty());
 }
 
 #[test]
@@ -336,7 +464,7 @@ fn sending_shows_every_pending_state_at_once() {
     );
     assert!(model.ledger.loading && model.workspace.loading);
     let pending: Vec<&str> = model.workspace.pending.iter().map(String::as_str).collect();
-    assert_eq!(pending, ["a", "r"]);
+    assert_eq!(pending, ["a", "m", "n", "r"]);
     assert_eq!(
         model.workspace.sent_actions.get("a").map(String::as_str),
         Some("plan")
@@ -379,7 +507,7 @@ fn refusals_settle_every_pending_state_with_an_error_each() {
             Event::ConversationOpened {
                 conversation: conv(),
                 messages: Vec::new(),
-                creator: false,
+                kind: ConversationKind::ProjectAgent,
             },
         ],
     );
@@ -394,6 +522,8 @@ fn refusals_settle_every_pending_state_with_an_error_each() {
         Subject::Decision(DecisionId("d1".to_string())),
         Subject::View("a".to_string()),
         Subject::View("r".to_string()),
+        Subject::View("n".to_string()),
+        Subject::View("m".to_string()),
         Subject::Activity(ActivityId(7)),
         Subject::Settings,
         Subject::Conversation(conv()),
@@ -407,7 +537,11 @@ fn refusals_settle_every_pending_state_with_an_error_each() {
             message: "No.".to_string(),
         })
         .collect();
-    assert_eq!(apply_all(&mut model, events), vec![Cue::Error; count]);
+    assert_eq!(count, 12);
+    assert!(
+        apply_all(&mut model, events).is_empty(),
+        "refusals are silent"
+    );
 
     assert!(!model.activities.items()[0].cancel_requested);
     let setup = &model.setup;
@@ -446,6 +580,20 @@ fn refusals_settle_every_pending_state_with_an_error_each() {
 }
 
 #[test]
+fn the_project_config_is_kept_as_the_worker_sends_it() {
+    let mut model = Model::default();
+    assert_eq!(model.project_config, None);
+    let manifest = ProjectManifest::named("demo");
+    apply_all(
+        &mut model,
+        vec![Event::ProjectConfig(Some(manifest.clone()))],
+    );
+    assert_eq!(model.project_config, Some(manifest));
+    apply_all(&mut model, vec![Event::ProjectConfig(None)]);
+    assert_eq!(model.project_config, None);
+}
+
+#[test]
 fn project_state_ready_asks_for_a_fresh_summary() {
     let mut model = Model::default();
     apply_all(&mut model, vec![Event::ProjectStateReady]);
@@ -469,10 +617,19 @@ fn task_cues_follow_the_record() {
     assert_eq!(cues, [Cue::Done]);
     done.disposition = TaskDisposition::Applied;
     let cues = apply_all(&mut model, vec![Event::TaskUpdated(Box::new(done))]);
-    assert_eq!(cues, [Cue::Confirm]);
+    assert!(cues.is_empty(), "applying is the user's own doing");
     let failed = Event::Diff {
         task: TaskId("t1".to_string()),
         diff: Err("no branch".to_string()),
     };
-    assert_eq!(apply_all(&mut model, vec![failed]), [Cue::Error]);
+    assert!(apply_all(&mut model, vec![failed]).is_empty());
+    let broke = task(
+        "t2",
+        "Break",
+        TaskStatus::Failed {
+            message: "x".to_string(),
+        },
+    );
+    let cues = apply_all(&mut model, vec![Event::TaskUpdated(Box::new(broke))]);
+    assert_eq!(cues, [Cue::Error]);
 }

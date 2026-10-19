@@ -8,6 +8,21 @@ Release binaries ship through the alpha, beta and stable channels described in [
 
 ### Added
 
+- **A redesigned app.**
+  - PolyWright opens on a start page: start a new project with the Project Creator, open a folder, or pick a recent project.
+  - Opening a folder with no PolyWright configuration sets it up in place. The Project Creator reads the code, proposes the project's details, and saves them in `.polywright/` to commit with the code. Nothing else in the project changes.
+  - New projects and set-up folders get their first panels generated, and show each step's progress as it runs.
+  - The project window shows the project's own panels, which you can rename, reorder and remove. Each panel has an "Ask the agent" bar, and the Project Agent lives in a drawer beside any panel, with Chat and Tasks tabs.
+  - The toolbar counts the agents at work, specialists' sub-agents included, and the status bar shows actions per minute.
+  - Settings is a dialog, opened from the menu bar. It includes the project's own settings, saved with the code.
+  - Setup is one plain-language checklist, with technical details tucked away.
+  - A native macOS menu bar, and a menu strip on Windows and Linux. An About dialog with a Report a Bug button.
+  - About and Settings close with the platform's own close control: the traffic lights on macOS, the title bar's × on Windows, and GNOME's round button on Linux.
+  - Opening a window from the terminal (`polywright`, `open`, `new`) returns at once, like `code .`, and the window logs to a file. `--foreground` (or `--wait`) keeps it attached instead.
+  - The debug window, its shortcuts and `--debug-ui` are in development builds only.
+  - A new look: the Watermelon palette in light and dark, the Building blocks mark, and Inter and JetBrains Mono, which are bundled.
+- **Quieter.** Clicks and other everyday actions make no sound. An optional chime, off by default, plays when long work finishes while the window is in the background.
+
 - **The Project Agent.**
   - A conversation that understands the project and streams its replies from Meta's Model API.
   - It reads, lists and searches the project itself: confined to the folder, never `.git/` or `.polywright/`.

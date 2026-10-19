@@ -89,24 +89,24 @@ pub(crate) fn missing(report: &SetupReport) -> Vec<Missing> {
     let mut missing = Vec::new();
     if report.credentials.found.is_none() {
         missing.push(Missing {
-            what: "No API key",
+            what: "Connect a model so the Project Agent can talk with you.",
             detail: report.credentials.detail.clone(),
         });
     }
     match &report.backend {
         BackendStatus::NotInstalled { hint } => missing.push(Missing {
-            what: "Leviath is not installed",
+            what: "Install the task runner so specialists can make changes.",
             detail: hint.clone(),
         }),
         BackendStatus::NeedsAttention { problem, remedy } => missing.push(Missing {
-            what: "Leviath needs attention",
+            what: "The task runner needs attention before specialists can work.",
             detail: format!("{problem} {remedy}"),
         }),
         BackendStatus::Unknown | BackendStatus::Ready { .. } => {}
     }
     if !report.git_repo {
         missing.push(Missing {
-            what: "Not a git repository",
+            what: "Make this folder a git repository so every change stays reversible.",
             detail: git_detail(report),
         });
     }
@@ -125,11 +125,11 @@ pub(crate) fn git_detail(report: &SetupReport) -> String {
 /// Why a folder that is not a repository needs one.
 pub(crate) const GIT_NEEDED: &str = "Specialists work on task branches, so the folder needs git.";
 
-/// What setup says while Leviath has not been checked yet.
-pub(crate) const CHECKING_LEVIATH: &str = "Checking Leviath...";
+/// What setup says while the task runner has not been checked yet.
+pub(crate) const CHECKING_BACKEND: &str = "Checking the task runner…";
 
-/// Whether the report still waits for Leviath to be checked: the worker
-/// reports the cheap checks at once and Leviath's state after it.
+/// Whether the report still waits for the task runner to be checked: the
+/// worker reports the cheap checks at once and the runner's state after it.
 pub(crate) fn checking_backend(report: &SetupReport) -> bool {
     report.backend == BackendStatus::Unknown
 }

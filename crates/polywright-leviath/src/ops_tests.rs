@@ -5,7 +5,7 @@ use apollo_compiler::{ExecutableDocument, Schema};
 use serde_json::json;
 
 use super::*;
-use crate::mock_tests::VALIDATE_SPAWN;
+use crate::catalog_ops::{self, VALIDATE as VALIDATE_SPAWN};
 
 /// Leviath's SDL, copied from `../leviath/docs/schema/leviath.graphql`.
 const SDL: &str = include_str!("../tests/fixtures/leviath.graphql");
@@ -23,6 +23,15 @@ fn every_document_is_valid_against_leviath_s_schema() {
         ("answer", ANSWER),
         ("events", EVENTS),
         ("validate", VALIDATE_SPAWN),
+        ("models", catalog_ops::MODELS),
+        ("config", catalog_ops::CONFIG),
+        ("update config", catalog_ops::UPDATE_CONFIG),
+        ("upsert script", catalog_ops::UPSERT_SCRIPT),
+        ("delete script", catalog_ops::DELETE_SCRIPT),
+        ("refresh", catalog_ops::REFRESH),
+        ("sign in", catalog_ops::SIGN_IN),
+        ("provider", catalog_ops::PROVIDER),
+        ("web tools", catalog_ops::WEB_TOOLS),
     ] {
         if let Err(errors) = ExecutableDocument::parse_and_validate(&schema, document, name) {
             panic!("{name} does not match Leviath's schema:\n{errors}");
@@ -77,6 +86,8 @@ fn a_run_record_reads() {
         },
     } }))
     .expect("run");
+    // An answer without the runs below reads as not knowing them.
+    assert_eq!(run.below, None);
     let run = run.run.expect("some");
     assert_eq!(run.current_stage.expect("stage").name, "implement");
     assert!(run.wait_reason.expect("wait").needs_a_person);
@@ -89,6 +100,23 @@ fn a_run_record_reads() {
     let kind = |s: &str| serde_json::from_value::<AskKind>(json!(s)).expect("kind");
     assert_eq!(kind("EDIT_TEXT"), AskKind::EditText);
     assert_eq!(kind("DRAWING"), AskKind::Unknown);
+}
+
+#[test]
+fn the_runs_below_a_run_read_with_it() {
+    let read: RunData = serde_json::from_value(json!({
+        "run": null,
+        "below": { "total": 3, "results": [{ "id": "r2" }, { "id": "r3" }] },
+    }))
+    .expect("read");
+    assert_eq!(read.run, None);
+    assert_eq!(
+        read.below,
+        Some(Below {
+            total: 3,
+            results: vec![RunId { id: "r2".into() }, RunId { id: "r3".into() }],
+        })
+    );
 }
 
 #[test]
@@ -143,6 +171,20 @@ fn frames_read_by_their_typename() {
     assert_eq!(
         read(json!({ "__typename": "SubscriptionOpenedEvent", "seq": 3, "serverInstance": "s" })),
         Frame::SubscriptionOpenedEvent {}
+    );
+    assert_eq!(
+        read(json!({ "__typename": "RunSpawnedEvent", "runId": "r2", "parentId": "r1" })),
+        Frame::RunSpawnedEvent {
+            run_id: "r2".into(),
+            parent_id: Some("r1".into())
+        }
+    );
+    assert_eq!(
+        read(json!({ "__typename": "RunSpawnedEvent", "runId": "r1", "parentId": null })),
+        Frame::RunSpawnedEvent {
+            run_id: "r1".into(),
+            parent_id: None
+        }
     );
     assert_eq!(
         read(

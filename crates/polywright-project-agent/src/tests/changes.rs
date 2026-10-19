@@ -29,6 +29,7 @@ fn record(id: &str, status: TaskStatus, disposition: TaskDisposition) -> TaskRec
         run_id: None,
         result: None,
         disposition,
+        sub_agents: 0,
     }
 }
 

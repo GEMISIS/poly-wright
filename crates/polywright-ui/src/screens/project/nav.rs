@@ -1,0 +1,367 @@
+//! The nav: the project's own panels, then its tools.
+//!
+//! "NORTHSTAR PANELS" (the project's name), Project start, the generated
+//! panels in workspace order and "New panel"; then a quieter group with
+//! Changes and Decisions, each with its count. Settings is not here: it is
+//! a dialog the menu bar opens. The nav is resizable, and its width is
+//! remembered.
+//!
+//! A panel's row shows its state (proposed, being saved, updated since the
+//! user last looked, failed), and its context menu renames it in place,
+//! moves it, or removes it after a confirmation. Rows can be dragged to
+//! reorder them too.
+
+use eframe::egui::{
+    self, Id, LayerId, Margin, Order, Pos2, Rect, Response, Sense, Stroke, Ui, pos2, vec2,
+};
+use polywright_core::task::TaskDisposition;
+use polywright_core::{Command, TaskStatus};
+
+use super::Ctx;
+use crate::icons::Icon;
+use crate::model::workspace::{GeneratedView, Workspace};
+use crate::theme::{Text, colors, control, radius, shell, space};
+use crate::views::Page;
+use crate::widgets::{
+    Confirm, NavItem, NavState, confirm_popover, context_menu, divider, menu_item, nav_row,
+    section_label, text_field,
+};
+
+/// How wide a panel's menus are.
+pub(crate) const MENU_WIDTH: f32 = 220.0;
+
+/// What "New panel" puts in the composer.
+pub(crate) const NEW_PANEL_PROMPT: &str = "Make a panel for ";
+
+/// A panel being renamed in place: which, and the name being written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Renaming {
+    /// The panel's view id.
+    pub(crate) view: String,
+    /// The name as typed so far.
+    pub(crate) draft: String,
+    /// Whether the field has been given the keyboard yet.
+    pub(crate) focused: bool,
+}
+
+impl Renaming {
+    /// Start renaming `view`, whose name is `title`.
+    pub(crate) fn of(view: &str, title: &str) -> Self {
+        Self {
+            view: view.to_string(),
+            draft: title.to_string(),
+            focused: false,
+        }
+    }
+}
+
+/// What a panel row being dragged carries: its place in the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Dragged(pub(crate) usize);
+
+/// The nav state of a generated panel, most urgent first: failed when it
+/// cannot be drawn, a spinner while a change to it is being saved, proposed
+/// until kept, and updated while its new content is unseen.
+pub(crate) fn panel_state(view: &GeneratedView, workspace: &Workspace, selected: bool) -> NavState {
+    let id = &view.spec.id;
+    if view.drawn.is_err() {
+        NavState::Failed
+    } else if workspace.pending.contains(id) {
+        NavState::Generating
+    } else if !view.spec.accepted {
+        NavState::Proposed
+    } else if !selected && workspace.changed.contains(id) {
+        NavState::Updated
+    } else {
+        NavState::Idle
+    }
+}
+
+/// How many tasks' changes wait for review.
+pub(crate) fn waiting_for_review(ctx: &Ctx<'_>) -> usize {
+    ctx.model
+        .tasks
+        .records
+        .iter()
+        .filter(|record| {
+            record.disposition == TaskDisposition::Pending && record.status == TaskStatus::Succeeded
+        })
+        .count()
+}
+
+/// Where a row dragged from `from` lands when dropped on the row at `on`,
+/// in its upper half when `above`: the index to move it to once it has
+/// left its old place, or `None` when it would not move.
+pub(crate) fn drop_index(from: usize, on: usize, above: bool) -> Option<usize> {
+    let before = if above { on } else { on + 1 };
+    let to = if before > from { before - 1 } else { before };
+    (to != from).then_some(to)
+}
+
+/// How the removal of a panel called `title` is confirmed.
+pub(crate) fn remove_confirm(title: &str) -> (String, Confirm<'static>) {
+    (
+        format!("Remove “{title}”?"),
+        Confirm {
+            title: "",
+            body: REMOVE_NOTE,
+            confirm: "Remove panel",
+            destructive: true,
+        },
+    )
+}
+
+/// What removing a panel does, as its confirmation says.
+pub(crate) const REMOVE_NOTE: &str =
+    "It leaves your workspace. You can ask the Project Agent to make it again.";
+
+/// Ask, next to `anchor`, whether to remove the panel `view` called
+/// `title`, while the confirmation kept under `key` is open; send the
+/// removal once the user agrees.
+pub(crate) fn confirm_removal(
+    ui: &Ui,
+    anchor: &Response,
+    key: Id,
+    view: &str,
+    title: &str,
+    outbox: &mut Vec<Command>,
+) {
+    let mut open = ui.data(|data| data.get_temp::<bool>(key)).unwrap_or(false);
+    if !open {
+        return;
+    }
+    let (question, confirm) = remove_confirm(title);
+    let confirm = Confirm {
+        title: &question,
+        ..confirm
+    };
+    if confirm_popover(anchor, &mut open, confirm) == Some(true) {
+        outbox.push(Command::RemoveView(view.to_string()));
+    }
+    ui.data_mut(|data| data.insert_temp(key, open));
+}
+
+/// Open the removal confirmation kept under `key`.
+pub(crate) fn ask_removal(ui: &Ui, key: Id) {
+    ui.data_mut(|data| data.insert_temp(key, true));
+}
+
+/// Draw the nav.
+pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>) {
+    let p = colors(ui);
+    let frame = egui::Frame::NONE
+        .fill(p.sidebar)
+        .inner_margin(Margin::symmetric(space::S12 as i8, space::S16 as i8));
+    let response = egui::Panel::left("polywright-nav")
+        .frame(frame)
+        .resizable(true)
+        .default_size(ctx.prefs.nav_width)
+        .size_range(shell::NAV_MIN..=shell::NAV_MAX)
+        .show(ui, |ui| contents(ui, ctx));
+    ctx.prefs.nav_width = response.response.rect.width().round();
+}
+
+fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
+    ui.spacing_mut().item_spacing.y = 2.0;
+    let label = format!("{} panels", ctx.project.name);
+    egui::ScrollArea::vertical()
+        .id_salt("polywright-nav-list")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.add_space(space::S4);
+            section_label(ui, &label);
+            ui.add_space(space::S8);
+            page_row(ui, ctx, Page::ProjectStart, Icon::Home, None);
+            let count = ctx.model.workspace.views.len();
+            for index in 0..count {
+                panel_row(ui, ctx, index, count);
+            }
+            let new_panel = NavItem {
+                label: "New panel",
+                icon: Some(Icon::Plus),
+                subtle: true,
+                ..NavItem::default()
+            };
+            if nav_row(ui, new_panel).clicked() {
+                ctx.ui_state.ask_agent(Some(NEW_PANEL_PROMPT));
+            }
+            ui.add_space(space::S12);
+            divider(ui);
+            ui.add_space(space::S12);
+            let waiting = waiting_for_review(ctx);
+            let waiting = (waiting > 0).then(|| waiting.to_string());
+            page_row(ui, ctx, Page::Changes, Icon::Diff, waiting.as_deref());
+            let decisions = ctx.model.ledger.records.len();
+            let decisions = (decisions > 0).then(|| decisions.to_string());
+            page_row(ui, ctx, Page::Decisions, Icon::Book, decisions.as_deref());
+        });
+}
+
+/// A row for a built-in page.
+fn page_row(ui: &mut Ui, ctx: &mut Ctx<'_>, page: Page, icon: Icon, badge: Option<&str>) {
+    let item = NavItem {
+        label: page.label(),
+        badge,
+        selected: ctx.ui_state.page == page,
+        icon: Some(icon),
+        ..NavItem::default()
+    };
+    if nav_row(ui, item).clicked() {
+        ctx.ui_state.page = page;
+    }
+}
+
+/// The row of the panel at `index` of `count`: a field while it is being
+/// renamed, otherwise a draggable row with its context menu.
+fn panel_row(ui: &mut Ui, ctx: &mut Ctx<'_>, index: usize, count: usize) {
+    let view = &ctx.model.workspace.views[index];
+    let id = view.spec.id.clone();
+    let title = view.spec.title.clone();
+    if let Some(renaming) = ctx
+        .ui_state
+        .renaming
+        .take_if(|renaming| renaming.view == id)
+    {
+        rename_field(ui, ctx, renaming, &title);
+        return;
+    }
+    let page = Page::Panel(id.clone());
+    let selected = ctx.ui_state.page == page;
+    let item = NavItem {
+        label: &title,
+        selected,
+        state: panel_state(view, &ctx.model.workspace, selected),
+        icon: Some(Icon::Panel),
+        ..NavItem::default()
+    };
+    // The drag handle lies under the row, so the row still takes clicks
+    // and the handle takes drags.
+    let rect = Rect::from_min_size(
+        ui.cursor().min,
+        vec2(ui.available_width(), control::NAV_ROW),
+    );
+    let handle = ui.interact(
+        rect,
+        Id::unique(("polywright-nav-drag", &id)),
+        Sense::drag(),
+    );
+    handle.dnd_set_drag_payload(Dragged(index));
+    let response = nav_row(ui, item);
+    if handle.dragged()
+        && let Some(pointer) = handle.interact_pointer_pos()
+    {
+        ghost(ui, &title, pointer);
+    }
+    if response.clicked() {
+        ctx.ui_state.page = page;
+    }
+    drop_target(ui, ctx, &response, index);
+    let confirm = Id::unique(("polywright-remove-from-nav", &id));
+    context_menu(&response, |ui| {
+        ui.set_max_width(MENU_WIDTH);
+        if menu_item(ui, None, "Rename…", false).clicked() {
+            ctx.ui_state.renaming = Some(Renaming::of(&id, &title));
+        }
+        ui.add_enabled_ui(index > 0, |ui| {
+            if menu_item(ui, None, "Move up", false).clicked() {
+                ctx.outbox.push(Command::MoveView {
+                    view: id.clone(),
+                    index: index - 1,
+                });
+            }
+        });
+        ui.add_enabled_ui(index + 1 < count, |ui| {
+            if menu_item(ui, None, "Move down", false).clicked() {
+                ctx.outbox.push(Command::MoveView {
+                    view: id.clone(),
+                    index: index + 1,
+                });
+            }
+        });
+        if menu_item(ui, None, "Remove panel", true).clicked() {
+            ask_removal(ui, confirm);
+        }
+    });
+    confirm_removal(ui, &response, confirm, &id, &title, ctx.outbox);
+}
+
+/// The row being dragged, drawn small beside the pointer.
+fn ghost(ui: &Ui, title: &str, pointer: Pos2) {
+    let p = colors(ui);
+    let painter = ui.ctx().layer_painter(LayerId::new(
+        Order::Tooltip,
+        Id::unique("polywright-nav-ghost"),
+    ));
+    let galley = painter.layout_no_wrap(title.to_string(), Text::Body.font(), p.text);
+    let rect = Rect::from_min_size(
+        pos2(pointer.x + space::S12, pointer.y - control::SMALL / 2.0),
+        vec2(galley.size().x + space::S24, control::SMALL),
+    );
+    painter.rect(
+        rect,
+        radius::CONTROL,
+        p.overlay,
+        Stroke::new(1.0, p.border),
+        egui::StrokeKind::Inside,
+    );
+    let at = pos2(
+        rect.left() + space::S12,
+        rect.center().y - galley.size().y / 2.0,
+    );
+    painter.galley(at, galley, p.text);
+}
+
+/// While a panel row is dragged over the row at `index`, mark where it
+/// would land; when it is dropped there, move it.
+fn drop_target(ui: &mut Ui, ctx: &mut Ctx<'_>, row: &Response, index: usize) {
+    let Some(dragged) = row.dnd_hover_payload::<Dragged>() else {
+        return;
+    };
+    let pointer = ui.ctx().pointer_interact_pos().unwrap_or(row.rect.center());
+    let above = pointer.y < row.rect.center().y;
+    let Some(to) = drop_index(dragged.0, index, above) else {
+        return;
+    };
+    let y = if above {
+        row.rect.top() - 1.0
+    } else {
+        row.rect.bottom() + 1.0
+    };
+    let accent = colors(ui).accent;
+    ui.painter().line_segment(
+        [
+            pos2(row.rect.left() + 6.0, y),
+            pos2(row.rect.right() - 6.0, y),
+        ],
+        Stroke::new(2.0, accent),
+    );
+    if row.dnd_release_payload::<Dragged>().is_some() {
+        let view = ctx.model.workspace.views[dragged.0].spec.id.clone();
+        ctx.outbox.push(Command::MoveView { view, index: to });
+    }
+}
+
+/// The field a panel is renamed in: Enter or clicking away saves the new
+/// name, Escape keeps the old one.
+fn rename_field(ui: &mut Ui, ctx: &mut Ctx<'_>, mut renaming: Renaming, title: &str) {
+    let name = format!("Rename {title}");
+    let field = ui
+        .allocate_ui(egui::vec2(ui.available_width(), control::NAV_ROW), |ui| {
+            text_field(ui, &mut renaming.draft, &name, title)
+        })
+        .inner;
+    if !renaming.focused || !field.lost_focus() {
+        if !renaming.focused {
+            renaming.focused = true;
+            field.request_focus();
+        }
+        ctx.ui_state.renaming = Some(renaming);
+        return;
+    }
+    let cancelled = ui.input(|input| input.key_pressed(egui::Key::Escape));
+    let draft = renaming.draft.trim().to_string();
+    let view = renaming.view;
+    if !cancelled && !draft.is_empty() && draft != title {
+        ctx.outbox.push(Command::RenameView { view, title: draft });
+    }
+}

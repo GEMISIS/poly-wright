@@ -84,6 +84,7 @@ fn catalog() -> AgentCatalog {
     AgentCatalog {
         project_agent: agent("project-agent"),
         project_creator: agent("project-creator"),
+        existing_project_creator: agent("project-creator"),
         specialists: Vec::new(),
     }
 }

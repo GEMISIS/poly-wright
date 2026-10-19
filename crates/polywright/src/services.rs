@@ -19,8 +19,10 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use polywright_core::{Repaint, WorkerEndpoint, WorkerLink};
+use polywright_core::{LauncherLink, Repaint, WorkerEndpoint, WorkerLink, launcher_channel};
 use polywright_project_agent::{ServiceParts, run_service};
+
+use crate::launcher::{LauncherParts, run_launcher};
 
 /// The longest [`ServiceThreads::join`] waits in the binary, for every
 /// service together.
@@ -51,20 +53,37 @@ impl ServiceThreads {
     /// channel, and return the UI's link.
     pub fn spawn_with(&self, serve: Serve, repaint: Repaint) -> WorkerLink {
         let (link, endpoint) = polywright_core::channel(repaint);
+        self.track("polywright-agent", move || serve(endpoint));
+        link
+    }
+
+    /// Start the launcher service on `parts`, on a thread of its own, and
+    /// return the UI's link. `repaint` is called after every event. The thread
+    /// stops once the link is gone, like a project's service.
+    pub fn spawn_launcher(&self, parts: LauncherParts, repaint: Repaint) -> LauncherLink {
+        let (link, endpoint) = launcher_channel(repaint);
+        self.track("polywright-launcher", move || {
+            run_launcher(parts, &endpoint);
+        });
+        link
+    }
+
+    /// Run `run` on a thread called `name`, and remember it so
+    /// [`ServiceThreads::join`] can wait for it.
+    fn track(&self, name: &str, run: impl FnOnce() + Send + 'static) {
         let (finished, done) = mpsc::channel::<()>();
         std::thread::Builder::new()
-            .name("polywright-agent".to_string())
+            .name(name.to_string())
             .spawn(move || {
-                // Dropped when `serve` returns, or unwinds.
+                // Dropped when `run` returns, or unwinds.
                 let _finished = finished;
-                serve(endpoint);
+                run();
             })
-            .expect("the OS refused to start the Project Agent's thread");
+            .expect("the OS refused to start a PolyWright service thread");
         self.running
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(done);
-        link
     }
 
     /// Wait until every service started so far has finished, for at most

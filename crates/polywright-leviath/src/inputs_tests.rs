@@ -131,14 +131,40 @@ fn a_spawn_request_carries_graph_workdir_launch_and_metadata() {
 #[test]
 fn the_task_filter_names_the_task_and_widens_on_status() {
     let task = TaskId("task_9".into());
+    let named = json!({
+        "metadata": { "some": { "key": { "eq": "polywright.task" }, "value": { "eq": "task_9" } } },
+        "status": { "isNull": false },
+    });
+    let types = json!([
+        "RUN_SPAWNED",
+        "RUN_STATUS_CHANGED",
+        "STAGE_TRANSITIONED",
+        "TOOL_CALL_STARTED",
+        "TOOL_CALL_FINISHED",
+        "INTERACTION_OPENED",
+        "RUN_COMPLETED"
+    ]);
     assert_eq!(
-        events_variables(&task),
+        events_variables(&task, None),
+        json!({ "filter": named, "types": types })
+    );
+    // Once the run is known, the runs already below it are named too.
+    assert_eq!(
+        events_variables(&task, Some("r1")),
         json!({
-            "filter": {
-                "metadata": { "some": { "key": { "eq": "polywright.task" }, "value": { "eq": "task_9" } } },
-                "status": { "isNull": false },
-            },
-            "types": ["RUN_STATUS_CHANGED", "STAGE_TRANSITIONED", "TOOL_CALL_STARTED", "TOOL_CALL_FINISHED", "INTERACTION_OPENED", "RUN_COMPLETED"],
+            "filter": { "or": [named, { "ancestorIds": { "has": "r1" } }] },
+            "types": types,
+        })
+    );
+}
+
+#[test]
+fn the_runs_below_a_run_still_going_are_named_by_ancestry_and_status() {
+    assert_eq!(
+        running_below("r1"),
+        json!({
+            "ancestorIds": { "has": "r1" },
+            "status": { "notIn": ["COMPLETE", "COMPLETE_INTERACTIVE", "ERROR", "CANCELLED"] },
         })
     );
 }
@@ -211,9 +237,15 @@ fn one_of_holds(schema: &Schema, ty: &Type, value: &Value, at: &str) -> Result<(
 /// (the input coercion a GraphQL server runs on variables), and every
 /// `@oneOf`.
 fn check_spawn_variables(variables: &Value) -> Result<(), String> {
+    check_variables(SPAWN, variables)
+}
+
+/// Hold `variables` of `document` to Leviath's schema, as
+/// [`check_spawn_variables`] does.
+fn check_variables(document: &str, variables: &Value) -> Result<(), String> {
     let schema = Schema::parse_and_validate(SDL, "leviath.graphql").expect("the SDL is valid");
-    let document = ExecutableDocument::parse_and_validate(&schema, SPAWN, "spawn")
-        .expect("the spawn document is valid");
+    let document = ExecutableDocument::parse_and_validate(&schema, document, "document")
+        .expect("the document is valid");
     let operation = document.operations.get(None).expect("one operation");
     let map: JsonMap = serde_json::from_value(variables.clone()).expect("an object");
     apollo_compiler::request::coerce_variable_values(&schema, operation, &map)
@@ -223,6 +255,24 @@ fn check_spawn_variables(variables: &Value) -> Result<(), String> {
         one_of_holds(&schema, &variable.ty, &variables[name], name)?;
     }
     Ok(())
+}
+
+#[test]
+fn the_filters_for_runs_below_match_leviath_s_schema() {
+    let task = TaskId("task_9".into());
+    for run in [None, Some("r1")] {
+        let variables = events_variables(&task, run);
+        assert_eq!(
+            check_variables(crate::ops::EVENTS, &variables),
+            Ok(()),
+            "{variables}"
+        );
+    }
+    let read = json!({ "id": "r1", "below": running_below("r1") });
+    assert_eq!(check_variables(crate::ops::RUN, &read), Ok(()), "{read}");
+    // The check bites here too.
+    let bad = json!({ "id": "r1", "below": { "ancestorIds": { "contains": "r1" } } });
+    assert!(check_variables(crate::ops::RUN, &bad).is_err());
 }
 
 #[test]

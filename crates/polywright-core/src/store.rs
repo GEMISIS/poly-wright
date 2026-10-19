@@ -5,6 +5,7 @@
 //!   project.toml          the manifest (commit it)
 //!   workspace.toml        generated views (commit it)
 //!   decisions.jsonl       the decision ledger, append-only (commit it)
+//!   agents/               one TOML file per project specialist (commit it)
 //!   .gitignore            ignores the three entries below
 //!   conversations/        transcripts, append-only JSONL (may hold sensitive text)
 //!   tasks/                one JSON record per task
@@ -21,10 +22,11 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use crate::conversation::Message;
+use crate::conversation::{ConversationKind, CreatorMode, Message};
 use crate::decision::DecisionRecord;
 use crate::files;
 use crate::manifest::ProjectManifest;
+use crate::specialist::ProjectSpecialist;
 use crate::task::TaskRecord;
 use crate::workspace::WorkspaceManifest;
 use crate::{ConversationId, MARKER_DIR, TaskId};
@@ -33,10 +35,16 @@ use crate::{ConversationId, MARKER_DIR, TaskId};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "record")]
 pub enum TranscriptRecord {
-    /// The conversation started. Always the first record.
+    /// The conversation started. Always the first record. Build it with
+    /// [`TranscriptRecord::opened`] and read it with
+    /// [`TranscriptRecord::kind`].
     Opened {
         /// Whether it is the Project Creator's interview.
         creator: bool,
+        /// The creator's mode, for its interview. Transcripts written before
+        /// there were modes have none: they are new projects.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<CreatorMode>,
     },
     /// A message shown in the conversation.
     Message {
@@ -49,6 +57,35 @@ pub enum TranscriptRecord {
         /// The provider's items, verbatim.
         items: Vec<serde_json::Value>,
     },
+}
+
+impl TranscriptRecord {
+    /// The first record of a conversation of `kind`.
+    pub fn opened(kind: ConversationKind) -> Self {
+        match kind {
+            ConversationKind::ProjectAgent => Self::Opened {
+                creator: false,
+                mode: None,
+            },
+            ConversationKind::Creator(mode) => Self::Opened {
+                creator: true,
+                mode: Some(mode),
+            },
+        }
+    }
+
+    /// The kind of conversation an [`TranscriptRecord::Opened`] record
+    /// starts; `None` for any other record.
+    pub fn kind(&self) -> Option<ConversationKind> {
+        match self {
+            Self::Opened { creator: false, .. } => Some(ConversationKind::ProjectAgent),
+            Self::Opened {
+                creator: true,
+                mode,
+            } => Some(ConversationKind::Creator(mode.unwrap_or_default())),
+            Self::Message { .. } | Self::ModelItems { .. } => None,
+        }
+    }
 }
 
 /// Why project state could not be read or written.
@@ -116,6 +153,13 @@ pub trait StateStore: Send + Sync {
     fn save_workspace(&self, workspace: &WorkspaceManifest) -> Result<(), StoreError>;
     /// Where a task's git worktree lives.
     fn worktree_path(&self, task: &TaskId) -> PathBuf;
+    /// The project's own specialists, by id; none before any is saved.
+    fn load_specialists(&self) -> Result<Vec<ProjectSpecialist>, StoreError>;
+    /// Write or replace a project specialist, keyed by its id.
+    fn save_specialist(&self, specialist: &ProjectSpecialist) -> Result<(), StoreError>;
+    /// Remove the project specialist with `id`. Removing one that is not
+    /// there is not an error.
+    fn remove_specialist(&self, id: &str) -> Result<(), StoreError>;
 }
 
 /// The manifest's file name in `.polywright/`.
@@ -132,6 +176,9 @@ pub const CONVERSATIONS_DIR: &str = "conversations";
 pub const TASKS_DIR: &str = "tasks";
 /// The task worktrees' directory in `.polywright/`.
 pub const WORKTREES_DIR: &str = "worktrees";
+/// The project specialists' directory in `.polywright/`, committed with the
+/// project's code.
+pub const AGENTS_DIR: &str = "agents";
 /// What [`GITIGNORE_FILE`] holds: transcripts may carry sensitive text, and
 /// task records and worktrees are local to this machine.
 pub const GITIGNORE: &str = "conversations/\ntasks/\nworktrees/\n";
@@ -140,6 +187,8 @@ pub const GITIGNORE: &str = "conversations/\ntasks/\nworktrees/\n";
 const TRANSCRIPT_EXTENSION: &str = "jsonl";
 /// A task record's file extension.
 const TASK_EXTENSION: &str = "json";
+/// A project specialist's file extension.
+const SPECIALIST_EXTENSION: &str = "toml";
 
 /// State in a project's `.polywright/` directory.
 ///
@@ -325,6 +374,43 @@ impl StateStore for FsStateStore {
     fn worktree_path(&self, task: &TaskId) -> PathBuf {
         self.dir().join(WORKTREES_DIR).join(&task.0)
     }
+
+    /// Every project specialist, sorted by id. A file that does not parse is
+    /// skipped with a warning.
+    fn load_specialists(&self) -> Result<Vec<ProjectSpecialist>, StoreError> {
+        let mut specialists = Vec::new();
+        for path in list_files(&self.file(AGENTS_DIR), SPECIALIST_EXTENSION)? {
+            let text = std::fs::read_to_string(&path).map_err(io(&path))?;
+            match toml::from_str::<ProjectSpecialist>(&text) {
+                Ok(specialist) => specialists.push(specialist),
+                Err(error) => {
+                    let file = path.display();
+                    tracing::warn!(%file, %error, "skipped a specialist that does not parse");
+                }
+            }
+        }
+        specialists.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(specialists)
+    }
+
+    fn save_specialist(&self, specialist: &ProjectSpecialist) -> Result<(), StoreError> {
+        self.require()?;
+        let path = self.record_path(AGENTS_DIR, &specialist.id, SPECIALIST_EXTENSION)?;
+        // Strings, bools, a timestamp and lists of plain tables; the graph is
+        // stored as JSON text. Nothing in it can fail to serialize.
+        let text = toml::to_string_pretty(specialist)
+            .expect("a project specialist holds only TOML-representable values");
+        files::write_atomic(&path, text.as_bytes()).map_err(io(&path))
+    }
+
+    fn remove_specialist(&self, id: &str) -> Result<(), StoreError> {
+        self.require()?;
+        let path = self.record_path(AGENTS_DIR, id, SPECIALIST_EXTENSION)?;
+        match std::fs::remove_file(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(io(&path)(error)),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// Whether `id` is safe as a file name: ASCII letters, digits, `-` and `_`,
@@ -413,6 +499,7 @@ struct Memory {
     latest: Option<ConversationId>,
     tasks: Vec<TaskRecord>,
     workspace: WorkspaceManifest,
+    specialists: BTreeMap<String, ProjectSpecialist>,
 }
 
 /// State held in memory: for tests, and for a session the user chose not to
@@ -504,6 +591,20 @@ impl StateStore for MemoryStateStore {
     }
     fn worktree_path(&self, task: &TaskId) -> PathBuf {
         self.root.join(MARKER_DIR).join(WORKTREES_DIR).join(&task.0)
+    }
+    fn load_specialists(&self) -> Result<Vec<ProjectSpecialist>, StoreError> {
+        Ok(self.with(|m| m.specialists.values().cloned().collect()))
+    }
+    fn save_specialist(&self, specialist: &ProjectSpecialist) -> Result<(), StoreError> {
+        self.with(|m| {
+            m.specialists
+                .insert(specialist.id.clone(), specialist.clone())
+        });
+        Ok(())
+    }
+    fn remove_specialist(&self, id: &str) -> Result<(), StoreError> {
+        self.with(|m| m.specialists.remove(id));
+        Ok(())
     }
 }
 

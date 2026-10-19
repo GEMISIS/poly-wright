@@ -2,6 +2,15 @@
 //!
 //! Pure: a [`Tracker`] turns frames and re-read records into [`TaskEvent`]s,
 //! leaving out repeats, and says when the run needs re-reading or has ended.
+//!
+//! It also follows the runs below the task's run, its specialist's
+//! sub-agents. A spawn frame whose parent is the task's run, or a run already
+//! known to be below it, adds a run below; a terminal status frame, or a
+//! completion frame, says one of them ended; and each re-read replaces the
+//! running ones with the list Leviath gives, which mends anything a dropped
+//! frame or a reconnect missed. The running count goes out as a
+//! [`TaskEvent::SubAgents`] whenever it changes, and the tool calls, stage
+//! changes and spawns of the whole tree as [`TaskEvent::Actions`].
 
 use std::collections::BTreeSet;
 
@@ -10,7 +19,7 @@ use polywright_core::TaskId;
 use polywright_core::task::{TaskResult, TaskStatus};
 use serde_json::Value;
 
-use crate::ops::{Ask, AskKind, Frame, RunResult, RunState, RunStatus, WaitReason};
+use crate::ops::{Ask, AskKind, Below, Frame, RunResult, RunState, RunStatus, WaitReason};
 
 /// The arguments a tool approval is summarised by, in order of preference.
 const SUMMARY_KEYS: [&str; 5] = ["command", "cmd", "path", "url", "query"];
@@ -146,7 +155,8 @@ pub enum Next {
 /// The run a frame is about, for the frames that are about one.
 fn frame_run(frame: &Frame) -> Option<&str> {
     match frame {
-        Frame::RunStatusChangedEvent { run_id, .. }
+        Frame::RunSpawnedEvent { run_id, .. }
+        | Frame::RunStatusChangedEvent { run_id, .. }
         | Frame::StageTransitionedEvent { run_id, .. }
         | Frame::ToolCallStartedEvent { run_id, .. }
         | Frame::ToolCallFinishedEvent { run_id, .. }
@@ -168,6 +178,15 @@ pub struct Tracker {
     last: Option<TaskStatus>,
     asked: BTreeSet<String>,
     stream_lost: bool,
+    /// Every run known to be below the task's run, ended or not.
+    below: BTreeSet<String>,
+    /// The ones of them still going.
+    running: BTreeSet<String>,
+    /// Runs still going below the task's that the last re-read counted but
+    /// did not list, past the page it reads.
+    unlisted: u32,
+    /// The sub-agent count reported last.
+    reported: u32,
 }
 
 impl Tracker {
@@ -179,6 +198,10 @@ impl Tracker {
             last: None,
             asked: BTreeSet::new(),
             stream_lost: false,
+            below: BTreeSet::new(),
+            running: BTreeSet::new(),
+            unlisted: 0,
+            reported: 0,
         }
     }
 
@@ -229,9 +252,76 @@ impl Tracker {
         });
     }
 
+    /// Report `count` actions.
+    fn acted(&self, count: u32, out: &mut Vec<TaskEvent>) {
+        out.push(TaskEvent::Actions {
+            task: self.task.clone(),
+            count,
+        });
+    }
+
+    /// Report how many runs below the task's are going, unless that is the
+    /// number reported last.
+    fn count(&mut self, out: &mut Vec<TaskEvent>) {
+        let running = u32::try_from(self.running.len())
+            .unwrap_or(u32::MAX)
+            .saturating_add(self.unlisted);
+        if running != self.reported {
+            self.reported = running;
+            out.push(TaskEvent::SubAgents {
+                task: self.task.clone(),
+                running,
+            });
+        }
+    }
+
+    /// Note whether `run`, a run below the task's, is still going.
+    fn going(&mut self, run: &str, going: bool, out: &mut Vec<TaskEvent>) {
+        match going {
+            true => self.running.insert(run.to_string()),
+            false => self.running.remove(run),
+        };
+        self.count(out);
+    }
+
+    /// Take in a frame about `run`, which is not the task's own run: one of
+    /// its sub-agents, or a run that has nothing to do with the task.
+    fn descendant(&mut self, run: &str, frame: &Frame, out: &mut Vec<TaskEvent>) {
+        match frame {
+            Frame::RunSpawnedEvent {
+                parent_id: Some(parent),
+                ..
+            } if *parent == self.run_id || self.below.contains(parent) => {
+                self.below.insert(run.to_string());
+                self.going(run, true, out);
+                self.acted(1, out);
+            }
+            _ if !self.below.contains(run) => {}
+            Frame::RunStatusChangedEvent { status, .. } => {
+                self.going(run, !status.is_terminal(), out);
+            }
+            Frame::RunCompletedEvent { .. } => self.going(run, false, out),
+            Frame::StageTransitionedEvent { .. } | Frame::ToolCallStartedEvent { .. } => {
+                self.acted(1, out);
+            }
+            _ => {}
+        }
+    }
+
+    /// Take in the runs below the task's still going, as a re-read listed
+    /// them.
+    fn listed(&mut self, below: &Below, out: &mut Vec<TaskEvent>) {
+        self.running = below.results.iter().map(|run| run.id.clone()).collect();
+        self.below.extend(self.running.iter().cloned());
+        let listed = u32::try_from(below.results.len()).unwrap_or(u32::MAX);
+        self.unlisted = below.total.saturating_sub(listed);
+        self.count(out);
+    }
+
     /// Take in one frame.
     pub fn frame(&mut self, frame: &Frame, out: &mut Vec<TaskEvent>) -> Next {
-        if frame_run(frame).is_some_and(|run| run != self.run_id) {
+        if let Some(run) = frame_run(frame).filter(|run| *run != self.run_id) {
+            self.descendant(run, frame, out);
             return Next::Continue;
         }
         match frame {
@@ -251,10 +341,12 @@ impl Tracker {
             Frame::StageTransitionedEvent { to, .. } => {
                 let stage = Some(to.clone()).filter(|s| !s.is_empty());
                 self.status(TaskStatus::Running { stage }, out);
+                self.acted(1, out);
                 Next::Continue
             }
             Frame::ToolCallStartedEvent { tool, .. } => {
                 self.activity(format!("running {tool}"), out);
+                self.acted(1, out);
                 Next::Continue
             }
             Frame::ToolCallFinishedEvent {
@@ -278,12 +370,21 @@ impl Tracker {
             | Frame::DaemonLinkChangedEvent { .. }
             | Frame::EventsDroppedEvent { .. } => Next::Reread,
             Frame::RunCompletedEvent { .. } => Next::Complete,
-            Frame::SubscriptionOpenedEvent {} | Frame::Other => Next::Continue,
+            // The task's own spawn says nothing its status frames do not.
+            Frame::RunSpawnedEvent { .. } | Frame::SubscriptionOpenedEvent {} | Frame::Other => {
+                Next::Continue
+            }
         }
     }
 
-    /// Take in the run as it was just read.
-    pub fn snapshot(&mut self, run: &RunState, out: &mut Vec<TaskEvent>) -> Next {
+    /// Take in the run as it was just read, with the runs below it still
+    /// going when the read listed them.
+    pub fn snapshot(
+        &mut self,
+        run: &RunState,
+        below: Option<&Below>,
+        out: &mut Vec<TaskEvent>,
+    ) -> Next {
         if run.status.is_terminal() {
             return Next::Complete;
         }
@@ -305,6 +406,9 @@ impl Tracker {
         self.status(status, out);
         if let Some(ask) = &run.open_interaction {
             self.ask(ask, out);
+        }
+        if let Some(below) = below {
+            self.listed(below, out);
         }
         Next::Continue
     }

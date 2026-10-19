@@ -8,6 +8,7 @@ use polywright_backend::{
 };
 use polywright_core::conversation::MessageContent;
 use polywright_core::setup::BackendStatus;
+use polywright_core::store::StateStore;
 use polywright_core::task::{TaskResult, TaskStatus};
 use polywright_core::worker::NoticeLevel;
 use polywright_core::{ActivityOutcome, Command, Event, Subject, TaskId};
@@ -321,6 +322,61 @@ fn a_round_with_two_tasks_waits_for_both() {
         result_of(request, "d2")
             .0
             .starts_with("The investigator task")
+    );
+    h.stop();
+}
+
+/// Every action reported so far, added up.
+fn actions(events: &[Event]) -> u32 {
+    events
+        .iter()
+        .map(|event| match event {
+            Event::Actions(count) => *count,
+            _ => 0,
+        })
+        .sum()
+}
+
+#[test]
+fn sub_agents_and_actions_are_reported_and_end_with_the_task() {
+    let rig = dispatching(Vec::new());
+    let (mut h, task) = started(rig);
+    h.rig.backend.emit(
+        &task,
+        TaskEvent::SubAgents {
+            task: task.clone(),
+            running: 2,
+        },
+    );
+    h.next(
+        "the record with its sub-agents",
+        &|e| matches!(e, Event::TaskUpdated(r) if r.sub_agents == 2),
+    );
+    let saved = h.rig.store.load_tasks().unwrap();
+    assert_eq!(saved[0].sub_agents, 2);
+    h.rig.backend.emit(
+        &task,
+        TaskEvent::Actions {
+            task: task.clone(),
+            count: 3,
+        },
+    );
+    // The Project Agent's dispatch, and the specialist's three.
+    h.until("every action reported", &|seen| actions(seen) == 4);
+    finish(&h, &task, TaskStatus::Succeeded);
+    let record = match h.next(
+        "the finished record",
+        &|e| matches!(e, Event::TaskUpdated(r) if r.status.is_terminal()),
+    ) {
+        Event::TaskUpdated(record) => *record,
+        other => unreachable!("{other:?}"),
+    };
+    assert_eq!(record.sub_agents, 0);
+    report(&mut h);
+    let seen = h.all();
+    assert!(
+        seen.iter().all(|e| *e != Event::Actions(0)),
+        "never a report of nothing"
     );
     h.stop();
 }

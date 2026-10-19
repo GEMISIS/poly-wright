@@ -1,0 +1,338 @@
+//! What a task needs a model to handle, and which model can.
+//!
+//! A specialist may need a model that reads or writes a content type, such as
+//! a 3D model (`model/obj`) or a picture (`image/png`). [`check`] answers
+//! from what Leviath reports, its model catalog and its providers, whether a
+//! configured model fits ([`CapabilityStatus::Available`]), whether a known
+//! provider the user has not set up would ([`CapabilityStatus::NeedsProvider`]),
+//! or neither ([`CapabilityStatus::Unknown`]).
+//!
+//! Connecting a provider is passed straight through to Leviath: PolyWright
+//! stores nothing about it, and a key only ever travels as a
+//! [`crate::Secret`].
+
+use serde::{Deserialize, Serialize};
+
+/// Whether a model has to take a content type in or hand it back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    /// The model has to read it: the type is an input.
+    Read,
+    /// The model has to write it: the type is an output.
+    Write,
+}
+
+/// One content type a task needs a model to handle.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ContentNeed {
+    /// The mime type, lowercase `type/subtype`, such as `model/obj`.
+    pub mime: String,
+    /// Whether the model reads it or writes it.
+    pub direction: Direction,
+    /// Why the task needs it, in a few words the user can read.
+    #[serde(default)]
+    pub why: String,
+}
+
+/// One model Leviath can route to, as PolyWright reads its catalog.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ModelInfo {
+    /// The provider that serves it, as a blueprint names it (`anthropic`).
+    pub provider: String,
+    /// The model id, as the provider names it.
+    pub model: String,
+    /// The name to show, when the provider gives one.
+    #[serde(default)]
+    pub display_name: Option<String>,
+    /// The mime type patterns it takes, such as `image/*`.
+    #[serde(default)]
+    pub input_types: Vec<String>,
+    /// The mime type patterns it produces.
+    #[serde(default)]
+    pub output_types: Vec<String>,
+    /// Whether it takes tool definitions.
+    #[serde(default)]
+    pub supports_tools: bool,
+    /// Whether its provider is set up, so a run can use it now.
+    #[serde(default)]
+    pub configured: bool,
+}
+
+/// How a provider proves who the user is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderAuth {
+    /// An API key.
+    ApiKey,
+    /// A browser sign-in to a subscription.
+    SignIn,
+    /// Nothing: a server on this machine, or one that asks for nothing.
+    None,
+    /// A way this build has no name for.
+    Other,
+}
+
+/// One provider Leviath knows, set up or not.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ProviderInfo {
+    /// The id a blueprint and a config write name it by, such as `openai`.
+    pub id: String,
+    /// The name to show.
+    pub name: String,
+    /// How it proves who the user is.
+    pub auth: ProviderAuth,
+    /// Whether it is set up, so a run may route to it.
+    pub configured: bool,
+}
+
+/// One model on one provider: what a stage's model list names first.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ModelRoute {
+    /// The provider.
+    pub provider: String,
+    /// The model id on that provider.
+    pub model: String,
+}
+
+/// How to connect a provider, passed straight through to Leviath.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum ConnectHow {
+    /// A provider Leviath supports, which takes an API key.
+    ApiKey {
+        /// The provider's id.
+        provider: String,
+        /// Where the user gets a key, when PolyWright knows.
+        #[serde(default)]
+        get_key_url: Option<String>,
+    },
+    /// A provider Leviath supports, which takes a browser sign-in.
+    SignIn {
+        /// The provider's id.
+        provider: String,
+    },
+    /// An OpenAI-compatible endpoint, such as a gateway like OpenRouter.
+    Endpoint {
+        /// The name stages will route to it by.
+        name: String,
+        /// Where it lives, such as `https://openrouter.ai/api/v1`.
+        base_url: String,
+        /// The model ids it serves, for when it cannot be asked.
+        #[serde(default)]
+        models: Vec<String>,
+        /// Whether it takes an API key.
+        #[serde(default)]
+        needs_key: bool,
+    },
+    /// A Rhai provider script: code that runs on the user's machine, so it is
+    /// connected only once the user has read and approved `source`.
+    Script {
+        /// The provider's name, which is also the script's.
+        name: String,
+        /// The script's full source.
+        source: String,
+        /// Where the API it talks to lives, when the script takes one.
+        #[serde(default)]
+        base_url: Option<String>,
+        /// The model ids it serves.
+        #[serde(default)]
+        models: Vec<String>,
+        /// Whether it takes an API key.
+        #[serde(default)]
+        needs_key: bool,
+    },
+}
+
+/// What connecting a provider came to.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "outcome")]
+pub enum ConnectOutcome {
+    /// It is connected.
+    Done,
+    /// The user finishes signing in in their browser, at `url`; the provider
+    /// is connected once they do.
+    OpenInBrowser {
+        /// Where to send them.
+        url: String,
+    },
+}
+
+/// A provider the user could connect, and what it would bring.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ProviderOffer {
+    /// The provider.
+    pub provider: ProviderInfo,
+    /// Its models that fit the need, best first.
+    pub models: Vec<ModelInfo>,
+    /// How to connect it.
+    pub how: ConnectHow,
+}
+
+/// Whether some model can handle what a task needs.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "status")]
+pub enum CapabilityStatus {
+    /// A configured model fits: route to it.
+    Available {
+        /// The model to route to.
+        route: ModelRoute,
+    },
+    /// No configured model fits, but a provider the user has not set up has
+    /// one that does.
+    NeedsProvider {
+        /// What to offer the user.
+        offer: ProviderOffer,
+    },
+    /// Nothing PolyWright knows of fits.
+    Unknown,
+}
+
+/// What the provider scout found on the web.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ScoutFinding {
+    /// What it found, in a sentence or two.
+    pub summary: String,
+    /// How to connect it.
+    pub how: ConnectHow,
+    /// The pages it read, as URLs.
+    #[serde(default)]
+    pub sources: Vec<String>,
+}
+
+/// Whether the mime type pattern `pattern` covers `mime`.
+///
+/// `*/*` (or `*`) covers every type, `model/*` covers every `model/...`
+/// type, and anything else must be the same type. Case and any parameters
+/// (`; charset=utf-8`) are ignored, and an empty pattern covers nothing.
+pub fn matches(pattern: &str, mime: &str) -> bool {
+    let pattern = essence(pattern);
+    let mime = essence(mime);
+    if pattern.is_empty() || mime.is_empty() {
+        return false;
+    }
+    if pattern == "*" || pattern == "*/*" {
+        return true;
+    }
+    match pattern.split_once('/') {
+        Some((kind, "*")) => mime
+            .split_once('/')
+            .is_some_and(|(mime_kind, _)| mime_kind == kind),
+        _ => pattern == mime,
+    }
+}
+
+/// `mime` without parameters or surrounding space, in lowercase.
+fn essence(mime: &str) -> String {
+    let bare = mime.split(';').next().unwrap_or_default();
+    bare.trim().to_ascii_lowercase()
+}
+
+/// Whether `model` can handle every one of `needs`.
+fn fits(model: &ModelInfo, needs: &[ContentNeed]) -> bool {
+    needs.iter().all(|need| {
+        let patterns = match need.direction {
+            Direction::Read => &model.input_types,
+            Direction::Write => &model.output_types,
+        };
+        patterns.iter().any(|pattern| matches(pattern, &need.mime))
+    })
+}
+
+/// How good a fitting model is: lower is better. A model without tools comes
+/// after every one with them when the specialist uses tools, then the user's
+/// provider order decides, with providers it does not name last.
+fn rank(model: &ModelInfo, provider_order: &[String], uses_tools: bool) -> (bool, usize) {
+    let lacks_tools = uses_tools && !model.supports_tools;
+    let place = provider_order
+        .iter()
+        .position(|provider| *provider == model.provider)
+        .unwrap_or(provider_order.len());
+    (lacks_tools, place)
+}
+
+/// The models of `models` that `keep` accepts and that fit `needs`, best
+/// first; equally good ones keep the catalog's order.
+fn ranked<'a>(
+    models: &'a [ModelInfo],
+    needs: &[ContentNeed],
+    provider_order: &[String],
+    uses_tools: bool,
+    keep: &dyn Fn(&ModelInfo) -> bool,
+) -> Vec<&'a ModelInfo> {
+    let mut fitting: Vec<&ModelInfo> = models
+        .iter()
+        .filter(|model| keep(model) && fits(model, needs))
+        .collect();
+    fitting.sort_by_key(|model| rank(model, provider_order, uses_tools));
+    fitting
+}
+
+/// How the user would connect `provider`, or `None` when it is not
+/// connected with a key or a sign-in, and so cannot be offered.
+fn connect_how(provider: &ProviderInfo) -> Option<ConnectHow> {
+    match provider.auth {
+        ProviderAuth::ApiKey => Some(ConnectHow::ApiKey {
+            provider: provider.id.clone(),
+            get_key_url: None,
+        }),
+        ProviderAuth::SignIn => Some(ConnectHow::SignIn {
+            provider: provider.id.clone(),
+        }),
+        ProviderAuth::None | ProviderAuth::Other => None,
+    }
+}
+
+/// Whether a model can handle `needs`, and which.
+///
+/// A configured model that fits comes first: one with tools when
+/// `uses_tools`, then the earliest provider in `provider_order` (the user's
+/// preference; a provider it leaves out comes after those it names), then
+/// the catalog's own order. Failing that, the best fitting model on a
+/// provider that is not set up but that `providers` lists as connected with a
+/// key or a sign-in is offered, with all of that provider's fitting models.
+/// Otherwise the answer is [`CapabilityStatus::Unknown`].
+pub fn check(
+    needs: &[ContentNeed],
+    models: &[ModelInfo],
+    providers: &[ProviderInfo],
+    provider_order: &[String],
+    uses_tools: bool,
+) -> CapabilityStatus {
+    let configured = ranked(models, needs, provider_order, uses_tools, &|m| m.configured);
+    if let Some(best) = configured.first() {
+        return CapabilityStatus::Available {
+            route: ModelRoute {
+                provider: best.provider.clone(),
+                model: best.model.clone(),
+            },
+        };
+    }
+    let unconfigured = ranked(models, needs, provider_order, uses_tools, &|m| {
+        !m.configured
+    });
+    for candidate in &unconfigured {
+        let Some(provider) = providers.iter().find(|p| p.id == candidate.provider) else {
+            continue;
+        };
+        let Some(how) = connect_how(provider) else {
+            continue;
+        };
+        let models = unconfigured
+            .iter()
+            .filter(|model| model.provider == provider.id)
+            .map(|model| (*model).clone())
+            .collect();
+        return CapabilityStatus::NeedsProvider {
+            offer: ProviderOffer {
+                provider: provider.clone(),
+                models,
+                how,
+            },
+        };
+    }
+    CapabilityStatus::Unknown
+}
+
+#[cfg(test)]
+mod tests;

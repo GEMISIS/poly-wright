@@ -1,4 +1,9 @@
-//! The shell's panels and the views its central area can show.
+//! What the project window's regions show: the pages the panel container
+//! holds and the conversation the drawer holds, with the state they keep
+//! between frames.
+//!
+//! The regions themselves (toolbar, nav, panel container, drawer, status
+//! bar) are in [`crate::screens::project`]; these are their contents.
 
 pub(crate) mod banners;
 pub(crate) mod changes;
@@ -7,61 +12,82 @@ pub(crate) mod conversation;
 pub(crate) mod decisions;
 pub(crate) mod generated;
 pub(crate) mod messages;
-pub(crate) mod nav;
 pub(crate) mod notices;
-pub(crate) mod overview;
+pub(crate) mod project_start;
 pub(crate) mod settings_view;
+pub(crate) mod setup_checklist;
 pub(crate) mod task_card;
-pub(crate) mod top_bar;
 
 use std::collections::BTreeMap;
 
 use polywright_core::{Command, DecisionId, QuestionId, TaskId};
 
-use crate::a2ui_bridge::EditValue;
-use crate::widgets::Feedback;
+use polywright_core::decision::{AutonomyLevel, Preferences};
+use polywright_core::manifest::ProjectManifest;
 
-/// A view the central area can show, listed in the left panel.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) enum ViewId {
-    /// The conversation with the Project Agent: the view a window opens on.
+use crate::a2ui_bridge::EditValue;
+use crate::screens::settings::SettingsSection;
+
+/// A page the panel container can show: a built-in page or a generated
+/// panel. The nav lists them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub(crate) enum Page {
+    /// The project at a glance: the first nav item, and where a window
+    /// opens.
     #[default]
-    Conversation,
-    /// The project at a glance.
-    Overview,
+    ProjectStart,
     /// The changes specialist tasks made, to review and apply.
     Changes,
     /// The decision ledger.
     Decisions,
-    /// Settings and setup.
-    Settings,
-    /// A generated view, by its id.
-    Generated(String),
+    /// A generated panel, by its view id.
+    Panel(String),
 }
 
-impl ViewId {
-    /// The built-in views, in the order the left panel lists them. Generated
-    /// views follow.
-    pub(crate) const BUILT_IN: [Self; 5] = [
-        Self::Conversation,
-        Self::Overview,
-        Self::Changes,
-        Self::Decisions,
-        Self::Settings,
-    ];
-
-    /// The name the left panel shows for a built-in view. A generated view
-    /// shows its own title.
+impl Page {
+    /// The name the nav and the panel header show for a built-in page. A
+    /// generated panel shows its own title.
     pub(crate) fn label(&self) -> &'static str {
         match self {
-            Self::Conversation => "Conversation",
-            Self::Overview => "Overview",
+            Self::ProjectStart => "Project start",
             Self::Changes => "Changes",
             Self::Decisions => "Decisions",
-            Self::Settings => "Settings",
-            Self::Generated(_) => "Generated view",
+            Self::Panel(_) => "Panel",
         }
     }
+
+    /// How the page is remembered between runs, such as `changes` or
+    /// `panel:roadmap`.
+    pub(crate) fn key(&self) -> String {
+        match self {
+            Self::ProjectStart => "start".to_string(),
+            Self::Changes => "changes".to_string(),
+            Self::Decisions => "decisions".to_string(),
+            Self::Panel(id) => format!("panel:{id}"),
+        }
+    }
+
+    /// The page remembered as `key`, or Project start for anything else.
+    pub(crate) fn from_key(key: &str) -> Self {
+        match key {
+            "changes" => Self::Changes,
+            "decisions" => Self::Decisions,
+            other => match other.strip_prefix("panel:") {
+                Some(id) => Self::Panel(id.to_string()),
+                None => Self::ProjectStart,
+            },
+        }
+    }
+}
+
+/// The drawer's tabs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub(crate) enum DrawerTab {
+    /// The conversation.
+    #[default]
+    Chat,
+    /// The project's tasks.
+    Tasks,
 }
 
 /// A step the user must confirm before it is taken.
@@ -89,60 +115,160 @@ pub(crate) struct ViewEdit {
     pub(crate) value: EditValue,
 }
 
-/// What the views remember between frames that the worker does not know:
-/// what is shown, typed and half-confirmed.
+/// What the project window remembers between frames that the worker does
+/// not know: what is shown, typed and half-confirmed.
 #[derive(Default)]
 pub(crate) struct UiState {
-    /// The view the central area shows.
-    pub(crate) view: ViewId,
+    /// The page the panel container shows.
+    pub(crate) page: Page,
+    /// Whether the Project Agent drawer is open.
+    pub(crate) drawer_open: bool,
+    /// The drawer's tab.
+    pub(crate) drawer_tab: DrawerTab,
+    /// Focus the composer on the next frame, as "Ask Project Agent" does.
+    pub(crate) focus_composer: bool,
+    /// Open the Settings dialog at this section after the frame, as an
+    /// "Open Settings" link asks.
+    pub(crate) open_settings: Option<SettingsSection>,
     /// The message being written.
     pub(crate) composer: String,
     /// Messages written before a conversation opened, sent once one does.
-    pub(crate) unsent: Vec<String>,
+    pub(crate) unsent: Vec<Unsent>,
     /// Whether the user said Not now to keeping state in `.polywright/`.
     pub(crate) consent_dismissed: bool,
+    /// Whether the user skipped the set-up interview, so the workspace
+    /// opens once the basic configuration is saved.
+    pub(crate) skip_setup: bool,
+    /// The project configuration being edited in Settings.
+    pub(crate) config_draft: Option<ConfigDraft>,
     /// Free-text answers being written, by question.
     pub(crate) answer_drafts: BTreeMap<QuestionId, String>,
     /// The assumption being changed, and the correction being written.
     pub(crate) assumption_edit: Option<(DecisionId, String)>,
     /// Notes being written for a specialist's request, by task.
     pub(crate) task_notes: BTreeMap<TaskId, String>,
-    /// The task the Changes view shows.
+    /// The task the Changes page shows.
     pub(crate) selected_task: Option<TaskId>,
     /// The step waiting for its confirmation.
     pub(crate) confirm: Option<Confirm>,
     /// The API key being entered. Sent as a `Secret` and cleared on save.
     pub(crate) api_key: String,
-    /// Whether the key is also to be stored where Leviath reads it.
+    /// Whether the key is also to be stored where the task runner reads it.
     pub(crate) share_key: bool,
     /// The model name being edited, once the user has changed it.
     pub(crate) model_draft: Option<String>,
     /// How many pages of earlier messages the user asked to see, beyond the
     /// latest page.
     pub(crate) history: usize,
+    /// What each panel's ask bar holds, by view id.
+    pub(crate) asks: BTreeMap<String, String>,
     /// Edits made in generated views this frame.
     pub(crate) edits: Vec<ViewEdit>,
+    /// Whether the user hid the nav, from View > Hide Panels.
+    pub(crate) nav_hidden: bool,
+    /// What the Settings sections remember: fields being saved, the key
+    /// form.
+    pub(crate) settings: settings_view::SettingsUi,
+    /// The panel being renamed in the nav, if one is.
+    pub(crate) renaming: Option<crate::screens::project::nav::Renaming>,
+    /// What the conversation and the drawer's Tasks tab keep between
+    /// frames: chosen options, the reasoning toggle, the task shown.
+    pub(crate) chat: conversation::ChatUi,
 }
 
 impl UiState {
-    /// Show the Changes view on `task`, asking for its diff.
+    /// Show the Changes page on `task`, asking for its diff.
     pub(crate) fn open_changes(&mut self, task: &TaskId, outbox: &mut Vec<Command>) {
-        self.view = ViewId::Changes;
+        self.page = Page::Changes;
         self.select_task(task, outbox);
     }
 
-    /// Show `task` in the Changes view, asking for its diff.
+    /// Show `task` on the Changes page, asking for its diff.
     pub(crate) fn select_task(&mut self, task: &TaskId, outbox: &mut Vec<Command>) {
         self.selected_task = Some(task.clone());
         self.confirm = None;
         outbox.push(Command::LoadDiff(task.clone()));
     }
+
+    /// Open the drawer on the conversation with the composer focused,
+    /// holding `text` if there is any, as "Ask Project Agent" and "New
+    /// panel" do.
+    pub(crate) fn ask_agent(&mut self, text: Option<&str>) {
+        self.drawer_open = true;
+        self.drawer_tab = DrawerTab::Chat;
+        self.focus_composer = true;
+        if let Some(text) = text {
+            self.composer = text.to_string();
+        }
+    }
 }
 
-/// Where views send what they do: sound cues and commands for the worker.
+/// The project configuration as Settings edits it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ConfigDraft {
+    /// The configuration the edit started from.
+    pub(crate) base: ProjectManifest,
+    /// The product's name.
+    pub(crate) name: String,
+    /// What it is, in a sentence or two.
+    pub(crate) description: String,
+    /// What kind of product it is.
+    pub(crate) kind: String,
+    /// What it is built with, comma-separated.
+    pub(crate) stack: String,
+    /// The project's own autonomy level, or `None` to follow the user's
+    /// default.
+    pub(crate) autonomy: Option<AutonomyLevel>,
+}
+
+impl ConfigDraft {
+    /// A draft of `base`, as it stands.
+    pub(crate) fn of(base: &ProjectManifest) -> Self {
+        Self {
+            base: base.clone(),
+            name: base.name.clone(),
+            description: base.description.clone(),
+            kind: base.kind.clone().unwrap_or_default(),
+            stack: base.stack.join(", "),
+            autonomy: base.preferences.autonomy,
+        }
+    }
+
+    /// The configuration the draft describes, keeping everything else of
+    /// its base.
+    pub(crate) fn manifest(&self) -> ProjectManifest {
+        let kind = self.kind.trim();
+        ProjectManifest {
+            name: self.name.trim().to_string(),
+            description: self.description.trim().to_string(),
+            kind: (!kind.is_empty()).then(|| kind.to_string()),
+            stack: self
+                .stack
+                .split(',')
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+                .map(str::to_string)
+                .collect(),
+            preferences: Preferences {
+                autonomy: self.autonomy,
+                ..self.base.preferences.clone()
+            },
+            ..self.base.clone()
+        }
+    }
+}
+
+/// A message written before a conversation opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Unsent {
+    /// What was written.
+    pub(crate) text: String,
+    /// The panel it was asked from, if any.
+    pub(crate) panel: Option<String>,
+}
+
+/// Where views send what they do: commands for the worker.
 pub(crate) struct Out<'a> {
-    /// Cues to play at the end of the frame.
-    pub(crate) feedback: &'a mut Feedback,
     /// Commands to send at the end of the frame.
     pub(crate) outbox: &'a mut Vec<Command>,
 }

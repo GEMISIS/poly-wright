@@ -33,12 +33,19 @@ polywright-project-agent = { workspace = true }
 polywright-a2ui = { workspace = true }
 eframe = { workspace = true }
 rodio = { workspace = true }
+rfd = { workspace = true }
 clap = { workspace = true }
 anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+# Where a window started from the terminal writes its log.
+dirs = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The system menu bar; Windows and Linux draw the same menus in the window.
+muda = { workspace = true }
 
 [dev-dependencies]
 polywright-testkit = { workspace = true }

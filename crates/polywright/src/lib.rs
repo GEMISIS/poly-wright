@@ -2,7 +2,8 @@
 //! `main.rs` wires together, kept here so it can be tested.
 //!
 //! [`run_from`] is the whole program: it parses the arguments, configures
-//! logging, and either opens the window, prints a project summary or a setup
+//! logging, and either opens the window (in a process of its own, so the
+//! terminal is free at once: see [`detach`]), prints a project summary or a setup
 //! report, stores an API key, or holds a conversation in the terminal. Every
 //! piece of real I/O it needs comes in through [`Host`], so tests drive it
 //! with in-memory streams, a fake environment, a recording GUI launcher and
@@ -15,10 +16,12 @@
 pub mod audio_out;
 pub mod chat;
 pub mod cli;
+pub mod detach;
 pub mod env;
 pub mod headless;
 pub mod info;
 pub mod key;
+pub mod launcher;
 pub mod logging;
 pub mod parts;
 mod run;

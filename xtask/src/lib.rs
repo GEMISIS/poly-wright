@@ -9,6 +9,7 @@
 //! | `debug [--batch] [--deps-debuginfo] [-- <args>]` | Build `polywright` and run it under `rust-lldb` ([`debug`]) |
 //! | `hooks [--check]` | Install, or check, the pre-commit hook where git runs it ([`hooks`]) |
 //! | `demo [--dir PATH]` | Copy `samples/todo-web` into a fresh git repository to try PolyWright on ([`demo`]) |
+//! | `gallery [--scene NAME] [--out DIR]` | Render the screenshot gallery of the real shell ([`gallery`]) |
 //!
 //! Every command parses its own arguments (`<Mode>::parse`), and
 //! [`dispatch_with`] takes the handlers as parameters, so routing is testable
@@ -19,6 +20,7 @@
 pub mod coverage;
 pub mod debug;
 pub mod demo;
+pub mod gallery;
 pub mod hooks;
 pub mod runner;
 pub mod structure;
@@ -30,6 +32,7 @@ use anyhow::Result;
 use coverage::CoverageMode;
 use debug::DebugMode;
 use demo::DemoMode;
+use gallery::GalleryMode;
 use hooks::HooksMode;
 use structure::StructureMode;
 use version::VersionMode;
@@ -53,20 +56,43 @@ Commands:
   hooks --check             Check the installed pre-commit hook is current
   demo [--dir PATH]         Copy samples/todo-web into a fresh git repository (default: a
                             new folder under the OS temp dir) and print how to open it
+  gallery [--scene NAME] [--out DIR] [--theme dark|light] [--size WxH] [--scale N] [--list]
+                            Render the screenshot gallery (tools/gallery) to PNGs, by
+                            default every scene into target/gallery/
   help                      Show this message
 ";
 
 /// Route the arguments (after the binary name) to the real handlers.
 pub fn dispatch(args: &[String]) -> Result<()> {
-    dispatch_with(
-        args,
-        coverage::run,
-        structure::run,
-        version::run,
-        debug::run,
-        hooks::run,
-        demo::run,
-    )
+    route(args, gallery::run, |args| {
+        dispatch_with(
+            args,
+            coverage::run,
+            structure::run,
+            version::run,
+            debug::run,
+            hooks::run,
+            demo::run,
+        )
+    })
+}
+
+/// Send `gallery` to `run_gallery` with its parsed mode, and every other
+/// command to `rest`.
+///
+/// The gallery is routed apart from [`dispatch_with`] so that function keeps
+/// one handler per core command within clippy's argument limit.
+pub fn route(
+    args: &[String],
+    run_gallery: impl FnOnce(GalleryMode) -> Result<()>,
+    rest: impl FnOnce(&[String]) -> Result<()>,
+) -> Result<()> {
+    match args.split_first() {
+        Some((command, gallery_args)) if command == "gallery" => {
+            run_gallery(GalleryMode::parse(gallery_args)?)
+        }
+        _ => rest(args),
+    }
 }
 
 /// Route the arguments to the given handlers.
@@ -146,7 +172,15 @@ mod tests {
             assert!(dispatch(&args(spelling)).is_ok(), "{spelling:?}");
         }
         assert!(HELP.contains("cargo xtask"));
-        for command in ["coverage", "structure", "version", "debug", "hooks", "demo"] {
+        for command in [
+            "coverage",
+            "structure",
+            "version",
+            "debug",
+            "hooks",
+            "demo",
+            "gallery",
+        ] {
             assert!(HELP.contains(command), "{command}");
         }
     }
@@ -285,6 +319,39 @@ mod tests {
                 dir: Some(std::path::PathBuf::from("/tmp/todo-demo")),
             })
         );
+    }
+
+    #[test]
+    fn gallery_gets_its_parsed_mode_and_everything_else_passes_on() {
+        let mut got = None;
+        route(
+            &args(&["gallery", "--scene", "drawer"]),
+            |mode| {
+                got = Some(mode);
+                Ok(())
+            },
+            |_| anyhow::bail!("not the gallery"),
+        )
+        .unwrap();
+        assert_eq!(
+            got,
+            Some(GalleryMode {
+                out: None,
+                flags: args(&["--scene", "drawer"]),
+            })
+        );
+        let mut passed = None;
+        route(
+            &args(&["demo"]),
+            |_| anyhow::bail!("not the demo"),
+            |rest| {
+                passed = Some(rest.to_vec());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(passed, Some(args(&["demo"])));
+        assert!(route(&args(&["gallery", "--bogus"]), |_| Ok(()), |_| Ok(())).is_err());
     }
 
     #[test]

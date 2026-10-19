@@ -160,7 +160,10 @@ pub struct ProposeProjectArgs {
     /// How much the user wants to be consulted.
     #[serde(default)]
     pub autonomy: Option<AutonomyLevel>,
-    /// What the scaffolding specialist should create.
+    /// What the scaffolding specialist should create. Empty means there is
+    /// nothing to scaffold, as for a codebase that already exists: the
+    /// scaffolder is skipped.
+    #[serde(default)]
     pub scaffold: String,
 }
 
@@ -348,6 +351,18 @@ mod tests {
         .unwrap();
         assert_eq!(args.stack, ["html"]);
         assert_eq!(args.autonomy, Some(AutonomyLevel::GuideMe));
+    }
+
+    #[test]
+    fn propose_project_may_leave_the_scaffold_out() {
+        let args: ProposeProjectArgs = serde_json::from_value(json!({
+            "name": "n",
+            "description": "d",
+            "kind": "k",
+            "rationale": "r",
+        }))
+        .unwrap();
+        assert_eq!(args.scaffold, "");
     }
 
     #[test]

@@ -29,12 +29,12 @@ An agentic environment that builds the workspace around your product.
   - Each finished task's diff is shown against the commit it started from.
   - **Apply** merges the branch into your current branch (`git merge --no-ff`; undo with `git revert -m 1 <merge>`). **Discard** throws the branch away.
   - Apply refuses to run mid-merge, mid-rebase or on a detached HEAD.
-- **Activity is always visible.** The top bar's Activity indicator shows every Project Agent turn, task and background operation while it runs, with Cancel where possible.
+- **You can always see what's running.** The toolbar counts the agents at work, specialists' sub-agents included. The status bar shows every Project Agent turn, task and background operation, and how many actions per minute they're taking, with Cancel where possible.
 - **Generated views.**
   - The Project Agent can propose project-specific views, written in a small subset of [A2UI](https://a2ui.org) and drawn natively.
   - You accept or remove them. Under Autonomous they are accepted, and the assumption is recorded.
 - **Project Creator.** `polywright new <dir>` interviews you about the product and the technology, and pushes back on choices that are hard for agents to build, run or debug. It then sets up the project and has the scaffolder create it.
-- **A responsive, pleasant native shell.** It is egui on wgpu. The UI thread never blocks: all I/O runs on a background worker. Every control animates and plays a short sound synthesized in code, and the theme follows the system.
+- **A responsive, pleasant native shell.** It is egui on wgpu. The UI thread never blocks: all I/O runs on a background worker. Every control responds in the same frame. Clicks make no sound; an optional chime, off by default, plays when long work finishes while the window is in the background. The theme follows the system, or you can choose one in Settings.
 
 ## Requirements
 
@@ -51,14 +51,17 @@ An agentic environment that builds the workspace around your product.
 ## Quick start
 
 ```bash
+cargo run -p polywright                           # the start page: a new project, a folder, or a recent one
 cargo xtask demo                                  # a fresh, committed copy of samples/todo-web
 cargo run -p polywright -- open /path/it/printed  # or: chat /path/it/printed
 ```
 
+Like `code .`, a window command returns to the shell at once and the window carries on by itself. Add `--foreground` (or `--wait`) to keep it attached to the terminal until it closes.
+
 Then:
-1. Open Settings and check the API key and Leviath.
-2. Agree to keep the project's state in `.polywright/`.
-3. Ask for something vague on purpose, such as "Let people clean up their list". Watch it ask, dispatch the `coder`, show the task in Activity, and report the diff in Changes.
+1. Set the folder up when PolyWright offers to. The Project Creator reads the code and saves PolyWright's configuration with it (or choose Skip the interview).
+2. If the toolbar says Needs setup, open Settings (⌘, on a Mac, Ctrl+, elsewhere) and follow Setup.
+3. Ask for something vague on purpose, such as "Let people clean up their list". Watch it ask, dispatch the `coder`, count the agents in the toolbar, and report the diff in Changes.
 
 ## The API key
 
@@ -83,17 +86,22 @@ One binary, `polywright`, is both the GUI and the CLI.
 
 | Command | What it does |
 |---|---|
-| `polywright`, `polywright open [DIR]` | Open a project in a window |
+| `polywright` | Open the start page: create a project, open a folder, or pick a recent one |
+| `polywright open [DIR]` | Open a project in a window (the current directory by default) |
 | `polywright new <DIR>` | Create `DIR` if needed and open the Project Creator's interview |
+| `polywright … --foreground` | Any of the three above, holding the terminal until the window closes (alias `--wait`) |
 | `polywright chat [DIR]` | Talk to the Project Agent in the terminal. Commands include `/answer N`, `/approve`, `/deny`, `/apply`, `/discard`, `/tasks`, `/stop`, `/keep` (consent to `.polywright/`) and `/quit`; `/help` lists them all. |
 | `polywright setup [DIR] [--json]` | What is ready and what is missing: key, Leviath, git, project state, autonomy |
 | `polywright key [--share]` | Store a key read from stdin |
 | `polywright info [DIR] [--json]` | A project summary, with no window and no services |
 | `polywright -V`, `polywright -h` | Version and help |
 
+The three window commands check their arguments in the terminal, so a missing folder or a bad flag is still reported there with its exit code. They then start the window as a process of its own and return, leaving the terminal free; closing the terminal or pressing Ctrl-C does not close the window.
+
 Options:
-- `--log <FILTER>` (or `POLYWRIGHT_LOG`): sets the log filter. Logs go to stderr from a background thread, so a stalled terminal never freezes the window.
-- `--debug-ui`: opens the debug window from the first frame.
+- `--foreground` (or `--wait`): keeps the window in this process, attached to the terminal, until it closes. `--exit-after-frames` and `cargo xtask debug` imply it.
+- `--log <FILTER>` (or `POLYWRIGHT_LOG`): sets the log filter. Logs go to stderr from a background thread, so a stalled terminal never freezes the window. A window running on its own appends them to `~/Library/Logs/PolyWright/polywright.log` on macOS, or `logs/polywright.log` in the `dev.polywright.app` folder of your local data directory elsewhere; the file starts over at 5 MB, keeping the last one as `polywright.1.log`.
+- `--debug-ui`: opens the debug window from the first frame. Development builds only; a release build refuses it.
 - `--exit-after-frames <N>`: closes the window by itself, for automation and the debugger.
 
 Exit codes: `0` success, `1` failure, `2` usage error.
@@ -126,7 +134,8 @@ POLYWRIGHT_LOG=debug cargo run -p polywright        # more log lines (or --log d
 ```
 
 - **`--batch`** is for scripts and agents. The program's stdout comes out untouched; lldb's transcript and the program's stderr go to stderr. A failing program makes the command fail.
-- **The debug window** opens with **F12** or **Cmd/Ctrl+Shift+D** (on a Mac with media keys, F12 needs `fn`). It shows frame timings and hitches, egui's inspector, and a button for each sound.
+- **`cargo xtask debug`** runs the program with `--foreground`, so the window stays in the process lldb started.
+- **The debug window** opens with **F12**, **⌥⌘I** (Ctrl+Alt+I elsewhere) or View > Show Debug Window (on a Mac with media keys, F12 needs `fn`). It shows frame timings and hitches, egui's inspector, and a button for each sound. It is in development builds only: a release build has none of it, nor its rows in Settings > Advanced.
 
 ## Testing
 

@@ -1,12 +1,15 @@
 //! The debug window: frame timing, build facts, egui's own inspectors, and a
-//! button per sound cue for tuning them by ear.
+//! button per sound cue for tuning them by ear. F12 or Cmd+Option+I shows
+//! and hides it.
 
-use eframe::egui::{self, RichText, Ui};
+use eframe::egui::{self, Ui};
 use polywright_audio::Cue;
 
 use crate::frame_stats::{FrameStats, HITCH_SECS, StatsSummary};
-use crate::views::overview::VERSION;
-use crate::widgets::{self, Feedback};
+use crate::prefs::Prefs;
+use crate::screens::project::status_bar::VERSION;
+use crate::theme::{Text, colors, space};
+use crate::widgets::{Button, Size, disclosure};
 
 /// The profile this binary was built with.
 #[cfg(debug_assertions)]
@@ -25,69 +28,61 @@ pub(crate) const ARCH: &str = std::env::consts::ARCH;
 #[cfg(not(debug_assertions))]
 pub(crate) const DEBUG_ON_HOVER_RELEASE: &str = "Debug on hover: debug builds only";
 
-/// The debug window's state.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct DebugState {
-    /// Whether the window is open.
-    pub(crate) open: bool,
+/// The window's title.
+pub(crate) const TITLE: &str = "Debug tools";
+
+/// What the debug window asks the shell to do.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct DebugOut {
+    /// Cues to play now, whatever the chime setting, to hear them.
+    pub(crate) auditioned: Vec<Cue>,
 }
 
-/// Show the debug window while `state.open` is set.
-///
-/// Closing it with its title bar's close button sounds the same as turning
-/// the Debug switch off. The window does not collapse: its title bar's only
-/// control is the close button.
+/// Show the debug window while the preference says it is open. Closing it
+/// with its title bar's button turns the preference off.
 pub(crate) fn window(
     ctx: &egui::Context,
-    state: &mut DebugState,
+    prefs: &mut Prefs,
     stats: &FrameStats,
-    feedback: &mut Feedback,
+    out: &mut DebugOut,
 ) {
-    let mut open = state.open;
-    // Start at the top right, below the top bar, so it does not cover the
+    let mut open = prefs.debug_window;
+    // Start at the top right, below the toolbar, so it does not cover the
     // view being debugged. It can be dragged anywhere.
     let corner = ctx.content_rect().right_top() + egui::vec2(-16.0, 64.0);
-    egui::Window::new("Debug tools")
+    egui::Window::new(TITLE)
         .open(&mut open)
         .collapsible(false)
         .pivot(egui::Align2::RIGHT_TOP)
         .default_pos(corner)
         .default_width(380.0)
-        .show(ctx, |ui| contents(ui, stats, feedback));
-    if state.open && !open {
-        feedback.push(Cue::ToggleOff);
-    }
-    state.open = open;
+        .show(ctx, |ui| contents(ui, stats, out));
+    prefs.debug_window = open;
 }
 
-fn contents(ui: &mut Ui, stats: &FrameStats, feedback: &mut Feedback) {
+fn contents(ui: &mut Ui, stats: &FrameStats, out: &mut DebugOut) {
+    let p = colors(ui);
     section(ui, "Frame timing");
-    ui.label(format!("First frame: {}", ms_or_dash(stats.first_frame())));
+    fact(ui, "First frame", &ms_or_dash(stats.first_frame()));
     match stats.snapshot() {
         Some(summary) => timing(ui, &summary),
         None => {
-            ui.label(
-                RichText::new(
-                    "No frame times yet. The renderer reports them from the second frame on.",
-                )
-                .weak(),
-            );
+            ui.label(Text::Callout.color(
+                "No frame times yet. The renderer reports them from the second frame on.",
+                p.text_secondary,
+            ));
         }
     }
 
     section(ui, "Build");
-    egui::Grid::new("polywright-debug-build")
-        .num_columns(2)
-        .show(ui, |ui| {
-            fact(ui, "Version", VERSION);
-            fact(ui, "Profile", BUILD_PROFILE);
-            fact(ui, "OS", OS);
-            fact(ui, "Arch", ARCH);
-        });
+    fact(ui, "Version", VERSION);
+    fact(ui, "Profile", BUILD_PROFILE);
+    fact(ui, "OS", OS);
+    fact(ui, "Arch", ARCH);
 
     section(ui, "Layout");
-    debug_on_hover(ui, feedback);
-    widgets::collapsing(ui, feedback, "egui inspection", &mut |ui| {
+    debug_on_hover(ui);
+    disclosure(ui, "egui inspection", |ui| {
         let ctx = ui.ctx().clone();
         ctx.inspection_ui(ui);
     });
@@ -95,33 +90,37 @@ fn contents(ui: &mut Ui, stats: &FrameStats, feedback: &mut Feedback) {
     section(ui, "Sound cues");
     ui.horizontal_wrapped(|ui| {
         for cue in Cue::ALL {
-            widgets::cue_button(ui, feedback, cue.label(), cue);
+            if Button::secondary(cue.label())
+                .size(Size::Small)
+                .show(ui)
+                .clicked()
+            {
+                out.auditioned.push(cue);
+            }
         }
     });
 }
 
 fn timing(ui: &mut Ui, summary: &StatsSummary) {
-    egui::Grid::new("polywright-debug-timing")
-        .num_columns(2)
-        .show(ui, |ui| {
-            fact(ui, "Frames sampled", &summary.frames.to_string());
-            fact(ui, "Median (p50)", &ms(summary.p50));
-            fact(ui, "p95", &ms(summary.p95));
-            fact(ui, "Slowest", &ms(summary.max));
-            let hitches = format!("Hitches over {}", ms(HITCH_SECS));
-            fact(ui, &hitches, &summary.hitches.to_string());
-        });
+    fact(ui, "Frames sampled", &summary.frames.to_string());
+    fact(ui, "Median (p50)", &ms(summary.p50));
+    fact(ui, "p95", &ms(summary.p95));
+    fact(ui, "Slowest", &ms(summary.max));
+    let hitches = format!("Hitches over {}", ms(HITCH_SECS));
+    fact(ui, &hitches, &summary.hitches.to_string());
 }
 
 fn section(ui: &mut Ui, title: &str) {
-    ui.add_space(6.0);
-    ui.label(RichText::new(title).strong());
+    ui.add_space(space::S8);
+    ui.label(Text::Label.color(title, colors(ui).text_tertiary));
 }
 
 fn fact(ui: &mut Ui, name: &str, value: &str) {
-    ui.label(RichText::new(name).weak());
-    ui.label(value);
-    ui.end_row();
+    let p = colors(ui);
+    ui.horizontal(|ui| {
+        ui.label(Text::Callout.color(name, p.text_secondary));
+        ui.label(Text::Mono.color(value, p.text));
+    });
 }
 
 /// `secs` in milliseconds, such as `4.2 ms`.
@@ -140,10 +139,10 @@ pub(crate) fn ms_or_dash(secs: Option<f32>) -> String {
 /// The Debug on hover switch, which turns egui's outlines and descriptions
 /// of the widget under the pointer on and off. egui keeps the setting.
 #[cfg(debug_assertions)]
-fn debug_on_hover(ui: &mut Ui, feedback: &mut Feedback) {
+fn debug_on_hover(ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     let mut on = ctx.debug_on_hover();
-    if widgets::toggle(ui, feedback, &mut on, "Debug on hover").changed() {
+    if crate::widgets::toggle(ui, &mut on, "Debug on hover").changed() {
         ctx.set_debug_on_hover(on);
     }
 }
@@ -151,8 +150,8 @@ fn debug_on_hover(ui: &mut Ui, feedback: &mut Feedback) {
 /// egui has debug-on-hover only in debug builds, so a release build says so
 /// instead of offering a switch that would do nothing.
 #[cfg(not(debug_assertions))]
-fn debug_on_hover(ui: &mut Ui, _feedback: &mut Feedback) {
-    ui.label(RichText::new(DEBUG_ON_HOVER_RELEASE).weak());
+fn debug_on_hover(ui: &mut Ui) {
+    ui.label(Text::Callout.color(DEBUG_ON_HOVER_RELEASE, colors(ui).text_secondary));
 }
 
 #[cfg(test)]

@@ -4,38 +4,35 @@ use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use polywright_a2ui::ResolvedAction;
-use polywright_audio::Cue;
 
 use super::*;
-use crate::widgets::Feedback;
+use crate::tests::themed;
 
 /// What the tree under test reads and writes.
 struct Bench {
     tree: Node,
-    feedback: Feedback,
     outbox: Vec<Command>,
     edits: Vec<ViewEdit>,
 }
 
 fn bench_ui(ui: &mut Ui, bench: &mut Bench) {
     let mut out = Out {
-        feedback: &mut bench.feedback,
         outbox: &mut bench.outbox,
     };
     let mut ctx = TreeCtx {
         view: "v",
         edits: &mut bench.edits,
         out: &mut out,
+        in_card: false,
     };
     node(ui, &bench.tree, &mut ctx);
 }
 
 fn harness(tree: Node) -> Harness<'static, Bench> {
-    Harness::new_ui_state(
+    themed(
         bench_ui,
         Bench {
             tree,
-            feedback: Feedback::default(),
             outbox: Vec::new(),
             edits: Vec::new(),
         },
@@ -163,7 +160,6 @@ fn buttons_with_an_action_send_it_and_inert_ones_do_nothing() {
             },
         ]
     );
-    assert_eq!(harness.state().feedback.cues(), [Cue::Click, Cue::Click]);
 }
 
 #[test]
@@ -199,6 +195,88 @@ fn bound_controls_queue_edits_and_unbound_ones_are_read_only() {
 
 #[test]
 fn text_sizes_follow_their_variant() {
-    assert_eq!(text_style("a", TextVariant::Body).text(), "a");
-    assert_eq!(text_style("a", TextVariant::H1).text(), "a");
+    for variant in [
+        TextVariant::H1,
+        TextVariant::H2,
+        TextVariant::Body,
+        TextVariant::Caption,
+    ] {
+        assert_eq!(text_style("a", variant).text(), "a");
+    }
+}
+
+fn card(child: Node) -> Node {
+    Node::Card(Box::new(child))
+}
+
+fn field(id: &str) -> Node {
+    Node::TextField {
+        id: id.to_string(),
+        label: id.to_string(),
+        value: String::new(),
+        path: None,
+    }
+}
+
+/// A row of three cards and two fields, then a card holding a list.
+fn blocks() -> Node {
+    Node::Column(vec![
+        text("Intro", TextVariant::Body),
+        text("Parts", TextVariant::H1),
+        Node::Row(vec![
+            card(text("One", TextVariant::H2)),
+            card(Node::Column(vec![text("Two", TextVariant::Body)])),
+            Node::List(vec![text("Three", TextVariant::Body)]),
+        ]),
+        Node::Row(vec![field("Version"), field("Owner")]),
+        card(Node::List(vec![
+            text("Inside", TextVariant::Body),
+            text("A card", TextVariant::Body),
+        ])),
+        Node::List(Vec::new()),
+    ])
+}
+
+#[test]
+fn rows_of_blocks_sit_side_by_side_when_there_is_room_and_stack_when_not() {
+    let wide = harness(blocks());
+    let one = wide.get_by_label("One").rect();
+    let two = wide.get_by_label("Two").rect();
+    assert!((one.top() - two.top()).abs() < 1.0, "side by side");
+    assert!(wide.query_by_label(EMPTY_LIST).is_some());
+    assert!(wide.query_by_label("Inside").is_some());
+
+    let mut narrow = harness(blocks());
+    narrow.set_size(egui::vec2(420.0, 768.0));
+    narrow.run();
+    let one = narrow.get_by_label("One").rect();
+    let two = narrow.get_by_label("Two").rect();
+    assert!(two.top() > one.bottom(), "stacked");
+}
+
+#[test]
+fn a_tree_is_empty_when_it_shows_nothing() {
+    assert!(is_empty(&text("  ", TextVariant::Body)));
+    assert!(!is_empty(&text("Hi", TextVariant::Body)));
+    assert!(is_empty(&Node::Column(vec![
+        Node::Divider,
+        Node::Row(Vec::new()),
+        Node::List(Vec::new()),
+        card(Node::Column(Vec::new())),
+    ])));
+    assert!(!is_empty(&card(field("f"))));
+    assert!(!is_empty(&Node::CheckBox {
+        id: "c".to_string(),
+        label: "c".to_string(),
+        checked: false,
+        path: None,
+    }));
+    assert!(!is_empty(&Node::Button {
+        id: "b".to_string(),
+        label: "b".to_string(),
+        primary: false,
+        action: None,
+    }));
+    assert!(is_block(&field("f")));
+    assert!(!is_block(&text("t", TextVariant::Body)));
 }

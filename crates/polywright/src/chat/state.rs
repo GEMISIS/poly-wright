@@ -236,8 +236,8 @@ impl ChatState {
             Event::ConversationOpened {
                 conversation,
                 messages,
-                creator,
-            } => self.opened(conversation, messages, creator),
+                kind,
+            } => self.opened(conversation, messages, kind.is_creator()),
             Event::MessageAdded { message, .. } => self.message(message, true),
             Event::TurnStarted { .. } => {
                 self.turn_running = true;
@@ -264,13 +264,24 @@ impl ChatState {
             Event::Decisions(records) => self.decisions_listed(&records),
             Event::Notice { level, text } => self.notice(level, &text),
             Event::ActivityUpdated { .. }
+            | Event::Actions(_)
             | Event::ThinkingDelta { .. }
             | Event::Diff { .. }
             | Event::DecisionRecorded(_)
             | Event::Workspace(_)
+            | Event::ProjectConfig(_)
             | Event::ActivityStarted { .. }
             | Event::ActivityFinished { .. }
-            | Event::SummaryLoaded(_) => String::new(),
+            | Event::CreationProgress(_)
+            | Event::CreationFinished { .. }
+            | Event::SummaryLoaded(_)
+            | Event::Agents(_)
+            | Event::SpecialistProposed { .. }
+            | Event::CapabilityNeeded { .. }
+            | Event::ScoutStarted { .. }
+            | Event::ScoutFinished { .. }
+            | Event::CapabilitySignIn { .. }
+            | Event::CapabilityResolved { .. } => String::new(),
         }
     }
 
@@ -340,7 +351,11 @@ impl ChatState {
                 self.reopen(&question);
             }
             Subject::Conversation(_) => self.awaiting_turn = false,
-            Subject::Decision(_) | Subject::View(_) | Subject::Activity(_) => {}
+            Subject::Decision(_)
+            | Subject::View(_)
+            | Subject::Activity(_)
+            | Subject::Capability(_)
+            | Subject::Specialist(_) => {}
         }
         let repeat = Some(Alert::Notice(message.clone()));
         if self.last_alert.replace(Alert::Refusal(message.clone())) == repeat {
@@ -596,7 +611,14 @@ impl ChatState {
             return Plan::Say(NO_CONVERSATION.to_string());
         };
         match self.questions.last() {
-            None => Plan::send(Command::SendMessage { conversation, text }, Wait::Turn),
+            None => Plan::send(
+                Command::SendMessage {
+                    conversation,
+                    text,
+                    panel: None,
+                },
+                Wait::Turn,
+            ),
             Some(question) if question.allow_free_text => {
                 let question = question.id.clone();
                 self.answer(conversation, question, Answer::Text(text))

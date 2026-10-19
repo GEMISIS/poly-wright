@@ -18,6 +18,40 @@ pub enum Role {
     System,
 }
 
+/// What the Project Creator is setting up.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CreatorMode {
+    /// A new product, in an empty or new folder: the interview ends in a
+    /// scaffolded project.
+    #[default]
+    NewProject,
+    /// A codebase that already exists: the creator reads it first, and
+    /// nothing in it changes apart from PolyWright's own configuration.
+    ExistingProject,
+}
+
+/// Which agent a conversation is with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConversationKind {
+    /// The Project Agent, the project's everyday conversation.
+    #[default]
+    ProjectAgent,
+    /// The Project Creator's interview, in this mode.
+    Creator(CreatorMode),
+}
+
+impl ConversationKind {
+    /// Whether this is the Project Creator's interview, in either mode.
+    pub fn is_creator(self) -> bool {
+        match self {
+            Self::ProjectAgent => false,
+            Self::Creator(_) => true,
+        }
+    }
+}
+
 /// One message in a conversation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
@@ -29,6 +63,11 @@ pub struct Message {
     /// exists so several people can share a project later.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<String>,
+    /// The id of the panel a user message was written from, so the Project
+    /// Agent knows what the person was looking at. `None` for everything
+    /// else, and for transcripts saved before panels could be asked about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel: Option<String>,
     /// When it was written.
     pub at: DateTime<Utc>,
     /// What it says.
@@ -197,6 +236,7 @@ mod tests {
                 id: MessageId(format!("msg_{index}")),
                 role: [Role::User, Role::Agent, Role::System][index % 3],
                 author: (index == 0).then(|| "ada".to_string()),
+                panel: (index % 2 == 1).then(|| "open-todos".to_string()),
                 at,
                 content,
             };
@@ -258,11 +298,43 @@ mod tests {
     }
 
     #[test]
+    fn conversation_kinds_serialize_in_snake_case() {
+        let kinds = [
+            (ConversationKind::ProjectAgent, r#""project_agent""#),
+            (
+                ConversationKind::Creator(CreatorMode::NewProject),
+                r#"{"creator":"new_project"}"#,
+            ),
+            (
+                ConversationKind::Creator(CreatorMode::ExistingProject),
+                r#"{"creator":"existing_project"}"#,
+            ),
+        ];
+        for (kind, json) in kinds {
+            assert_eq!(serde_json::to_string(&kind).unwrap(), json);
+            assert_eq!(
+                serde_json::from_str::<ConversationKind>(json).unwrap(),
+                kind
+            );
+        }
+        assert_eq!(ConversationKind::default(), ConversationKind::ProjectAgent);
+        assert_eq!(CreatorMode::default(), CreatorMode::NewProject);
+    }
+
+    #[test]
+    fn only_the_creator_s_conversations_are_the_creator_s() {
+        assert!(!ConversationKind::ProjectAgent.is_creator());
+        assert!(ConversationKind::Creator(CreatorMode::NewProject).is_creator());
+        assert!(ConversationKind::Creator(CreatorMode::ExistingProject).is_creator());
+    }
+
+    #[test]
     fn a_local_message_has_no_author() {
         let message = Message {
             id: MessageId("msg_1".to_string()),
             role: Role::User,
             author: None,
+            panel: None,
             at: DateTime::from_timestamp(0, 0).unwrap(),
             content: MessageContent::Text {
                 text: "hi".to_string(),
@@ -270,5 +342,33 @@ mod tests {
         };
         let json = serde_json::to_value(&message).unwrap();
         assert_eq!(json.get("author"), None);
+    }
+
+    #[test]
+    fn a_panel_scoped_message_keeps_its_panel() {
+        let message = Message {
+            id: MessageId("msg_1".to_string()),
+            role: Role::User,
+            author: None,
+            panel: Some("roadmap".to_string()),
+            at: DateTime::from_timestamp(0, 0).unwrap(),
+            content: MessageContent::Text {
+                text: "hi".to_string(),
+            },
+        };
+        let json = serde_json::to_value(&message).unwrap();
+        assert_eq!(json["panel"], "roadmap");
+        let back: Message = serde_json::from_value(json).unwrap();
+        assert_eq!(back, message);
+    }
+
+    #[test]
+    fn a_message_saved_before_panels_still_loads() {
+        let old = r#"{"id":"msg_1","role":"user","at":"1970-01-01T00:00:00Z",
+            "content":{"type":"text","text":"hi"}}"#;
+        let message: Message = serde_json::from_str(old).unwrap();
+        assert_eq!(message.panel, None);
+        let json = serde_json::to_value(&message).unwrap();
+        assert_eq!(json.get("panel"), None);
     }
 }

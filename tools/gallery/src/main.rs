@@ -1,0 +1,145 @@
+//! PolyWright's screenshot gallery: renders named scenes of the real shell to
+//! PNG, at two window sizes and in both themes, for visual review.
+//!
+//! ```text
+//! cargo xtask gallery                       every scene, into target/gallery/
+//! cargo xtask gallery --scene drawer-chat   one scene (or every scene whose
+//!                                           name starts with the argument)
+//! cargo xtask gallery --out DIR             somewhere else
+//! cargo xtask gallery --size 1280x800       one size only
+//! cargo xtask gallery --theme dark          one theme only
+//! cargo xtask gallery --scale 2             Retina-sharp images
+//! ```
+//!
+//! Each scene drives the public `PolyWrightApp` API through egui_kittest with
+//! its wgpu renderer, against scripted fake worker links: the gallery holds
+//! each [`polywright_core::WorkerEndpoint`] and emits the events a real
+//! service would. Files are named `<scene>-<w>x<h>-<theme>.png`.
+
+mod fixtures;
+mod scenes;
+mod stage;
+
+use std::path::PathBuf;
+
+use anyhow::{Context, Result, bail};
+use eframe::egui::Theme;
+
+use scenes::{Kind, Scene};
+use stage::{MemoryStorage, Stage};
+
+/// The window sizes every scene is rendered at, in points.
+const SIZES: [(u32, u32); 2] = [(1280, 800), (960, 620)];
+
+/// What the command line asked for.
+struct Args {
+    scene: Option<String>,
+    out: PathBuf,
+    sizes: Vec<(u32, u32)>,
+    themes: Vec<Theme>,
+    scale: f32,
+}
+
+fn parse(args: &[String]) -> Result<Args> {
+    let mut parsed = Args {
+        scene: None,
+        out: PathBuf::from("target/gallery"),
+        sizes: SIZES.to_vec(),
+        themes: vec![Theme::Dark, Theme::Light],
+        scale: 1.0,
+    };
+    let mut rest = args.iter();
+    while let Some(flag) = rest.next() {
+        let mut value = || {
+            rest.next()
+                .with_context(|| format!("`{flag}` needs a value"))
+                .cloned()
+        };
+        match flag.as_str() {
+            "--scene" => parsed.scene = Some(value()?),
+            "--out" => parsed.out = PathBuf::from(value()?),
+            "--scale" => parsed.scale = value()?.parse().context("`--scale` takes a number")?,
+            "--size" => {
+                let size = value()?;
+                let (w, h) = size
+                    .split_once('x')
+                    .with_context(|| format!("`--size {size}`: expected WxH"))?;
+                parsed.sizes = vec![(w.parse()?, h.parse()?)];
+            }
+            "--theme" => {
+                parsed.themes = match value()?.as_str() {
+                    "dark" => vec![Theme::Dark],
+                    "light" => vec![Theme::Light],
+                    other => bail!("unknown theme `{other}` (dark or light)"),
+                }
+            }
+            "--list" => {
+                for scene in scenes::all() {
+                    println!("{}", scene.name);
+                }
+                std::process::exit(0);
+            }
+            other => bail!("unknown argument `{other}`"),
+        }
+    }
+    Ok(parsed)
+}
+
+fn theme_name(theme: Theme) -> &'static str {
+    match theme {
+        Theme::Dark => "dark",
+        Theme::Light => "light",
+    }
+}
+
+fn render(scene: &Scene, args: &Args) -> Result<usize> {
+    let mut written = 0;
+    for &(w, h) in &args.sizes {
+        for &theme in &args.themes {
+            let size = (w as f32, h as f32);
+            let image = match &scene.kind {
+                Kind::App { launch, run } => {
+                    let mut stage =
+                        Stage::new(*launch, MemoryStorage::default(), size, theme, args.scale);
+                    run(&mut stage);
+                    stage.render()?
+                }
+                Kind::Ui(ui) => stage::render_ui(*ui, size, theme, args.scale)?,
+            };
+            let path = args
+                .out
+                .join(format!("{}-{w}x{h}-{}.png", scene.name, theme_name(theme)));
+            image
+                .save(&path)
+                .with_context(|| format!("writing {}", path.display()))?;
+            println!("  {}", path.display());
+            written += 1;
+        }
+    }
+    Ok(written)
+}
+
+fn main() -> Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args = parse(&args)?;
+    std::fs::create_dir_all(&args.out)
+        .with_context(|| format!("creating {}", args.out.display()))?;
+    let chosen: Vec<Scene> = scenes::all()
+        .into_iter()
+        .filter(|scene| {
+            args.scene
+                .as_deref()
+                .is_none_or(|wanted| scene.name.starts_with(wanted))
+        })
+        .collect();
+    if chosen.is_empty() {
+        bail!("no scene matches; run with --list to see them");
+    }
+    let mut written = 0;
+    for scene in &chosen {
+        println!("{}", scene.name);
+        written += render(scene, &args)?;
+    }
+    println!("wrote {written} images to {}", args.out.display());
+    Ok(())
+}

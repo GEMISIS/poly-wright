@@ -1,17 +1,18 @@
 //! Scripted implementations of every trait, for tests.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
 use polywright_core::Secret;
 use polywright_core::TaskId;
+use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
 use polywright_core::settings::CredentialSource;
 use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin};
 
 use crate::{
     Backend, BackendError, BoxFuture, CredentialError, CredentialProvider, InteractionAnswer,
-    Reasoner, ReasonerError, TaskEvent, TaskRequest, TaskSink, TurnEvent, TurnOutcome, TurnRequest,
-    TurnSink,
+    Providers, Reasoner, ReasonerError, TaskEvent, TaskRequest, TaskSink, TurnEvent, TurnOutcome,
+    TurnRequest, TurnSink,
 };
 
 /// What a [`FakeBackend`] does when a task starts.
@@ -51,6 +52,56 @@ pub enum FakeBackendCall {
     },
     /// `shutdown`.
     Shutdown,
+    /// `models`.
+    Models,
+    /// `providers`.
+    Providers,
+    /// `connect`, with what it was given.
+    Connect {
+        /// How to connect.
+        how: ConnectHow,
+        /// The key.
+        key: Option<Secret>,
+    },
+    /// `install_web_tools`, with the Brave key it was given.
+    InstallWebTools {
+        /// The key.
+        brave_key: Option<Secret>,
+    },
+    /// `validate_graph`, with the graph.
+    ValidateGraph(serde_json::Value),
+}
+
+/// What `models` answers.
+pub type ModelsReply = Result<Vec<ModelInfo>, BackendError>;
+/// What `providers` answers: the providers and the provider order.
+pub type ProvidersReply = Result<Providers, BackendError>;
+/// What `connect` answers.
+pub type ConnectReply = Result<ConnectOutcome, BackendError>;
+/// What `install_web_tools` answers.
+pub type DoneReply = Result<(), BackendError>;
+/// What `validate_graph` answers: the issues found.
+pub type IssuesReply = Result<Vec<String>, BackendError>;
+
+/// The scripted answers to the capability methods, each in order with the
+/// last one repeating.
+#[derive(Default)]
+struct Replies {
+    models: VecDeque<ModelsReply>,
+    providers: VecDeque<ProvidersReply>,
+    connect: VecDeque<ConnectReply>,
+    install: VecDeque<DoneReply>,
+    validate: VecDeque<IssuesReply>,
+}
+
+/// The next of `queue`, keeping the last one to repeat; `default` when none
+/// was ever queued.
+fn next<T: Clone>(queue: &mut VecDeque<T>, default: T) -> T {
+    match queue.len() {
+        0 => default,
+        1 => queue[0].clone(),
+        _ => queue.pop_front().unwrap_or(default),
+    }
 }
 
 /// A [`Backend`] that plays scripted events and records every call.
@@ -59,18 +110,59 @@ pub struct FakeBackend {
     scripts: Mutex<VecDeque<FakeTaskScript>>,
     calls: Mutex<Vec<FakeBackendCall>>,
     sinks: Mutex<BTreeMap<TaskId, TaskSink>>,
+    replies: Mutex<Replies>,
 }
 
 impl FakeBackend {
     /// A backend reporting `status` whose tasks follow `scripts`, one per
     /// start. A start with no script left is accepted and emits nothing.
+    ///
+    /// The capability methods answer what the `on_*` methods queued, in
+    /// order, with the last repeating. With nothing queued, `models`,
+    /// `providers` and `validate_graph` find nothing, and `connect` answers
+    /// [`ConnectOutcome::Done`] and `install_web_tools` succeeds.
     pub fn new(status: BackendStatus, scripts: Vec<FakeTaskScript>) -> Self {
         Self {
             status,
             scripts: Mutex::new(scripts.into()),
             calls: Mutex::new(Vec::new()),
             sinks: Mutex::new(BTreeMap::new()),
+            replies: Mutex::new(Replies::default()),
         }
+    }
+
+    fn replies(&self) -> std::sync::MutexGuard<'_, Replies> {
+        self.replies.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Queue an answer to `models`.
+    pub fn on_models(&self, reply: ModelsReply) -> &Self {
+        self.replies().models.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `providers`.
+    pub fn on_providers(&self, reply: ProvidersReply) -> &Self {
+        self.replies().providers.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `connect`.
+    pub fn on_connect(&self, reply: ConnectReply) -> &Self {
+        self.replies().connect.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `install_web_tools`.
+    pub fn on_install_web_tools(&self, reply: DoneReply) -> &Self {
+        self.replies().install.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `validate_graph`.
+    pub fn on_validate_graph(&self, reply: IssuesReply) -> &Self {
+        self.replies().validate.push_back(reply);
+        self
     }
 
     /// Every call so far.
@@ -173,6 +265,36 @@ impl Backend for FakeBackend {
     fn shutdown(&self) -> BoxFuture<'_, ()> {
         self.record(FakeBackendCall::Shutdown);
         Box::pin(async {})
+    }
+
+    fn models(&self) -> BoxFuture<'_, ModelsReply> {
+        self.record(FakeBackendCall::Models);
+        let reply = next(&mut self.replies().models, Ok(Vec::new()));
+        Box::pin(async move { reply })
+    }
+
+    fn providers(&self) -> BoxFuture<'_, ProvidersReply> {
+        self.record(FakeBackendCall::Providers);
+        let reply = next(&mut self.replies().providers, Ok((Vec::new(), Vec::new())));
+        Box::pin(async move { reply })
+    }
+
+    fn connect(&self, how: ConnectHow, key: Option<Secret>) -> BoxFuture<'_, ConnectReply> {
+        self.record(FakeBackendCall::Connect { how, key });
+        let reply = next(&mut self.replies().connect, Ok(ConnectOutcome::Done));
+        Box::pin(async move { reply })
+    }
+
+    fn install_web_tools(&self, brave_key: Option<Secret>) -> BoxFuture<'_, DoneReply> {
+        self.record(FakeBackendCall::InstallWebTools { brave_key });
+        let reply = next(&mut self.replies().install, Ok(()));
+        Box::pin(async move { reply })
+    }
+
+    fn validate_graph(&self, graph: serde_json::Value) -> BoxFuture<'_, IssuesReply> {
+        self.record(FakeBackendCall::ValidateGraph(graph));
+        let reply = next(&mut self.replies().validate, Ok(Vec::new()));
+        Box::pin(async move { reply })
     }
 }
 

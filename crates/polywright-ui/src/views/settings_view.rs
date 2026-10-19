@@ -1,418 +1,387 @@
-//! Settings: how much the Project Agent decides by itself, where the API key
-//! comes from, the model, and the state of Leviath, git and `.polywright/`.
+//! The Settings dialog's sections, laid out like a system settings pane:
+//! groups of rows on raised cards, each row a label (and a sentence when it
+//! needs one) with its control on the right. Changes apply at once; a
+//! change the project's service saves shows "Saving…" beside its field and
+//! then "Saved".
+//!
+//! | Section | What it holds |
+//! |---|---|
+//! | General | appearance, the background chime, the projects folder |
+//! | Model | the API key, where it is kept, the model |
+//! | This project | name, description, kind, stack and the project's own autonomy |
+//! | Decisions & autonomy | the user's default autonomy level, explained |
+//! | Setup | the full setup checklist |
+//! | Advanced | the task runner and where things are stored; in a development build, the debug window, frame timing and sound cues first |
+//!
+//! The dialog's frame is [`crate::screens::settings`].
 
-use eframe::egui::{self, RichText, Ui};
+pub(crate) mod advanced;
+pub(crate) mod autonomy;
+pub(crate) mod general;
+pub(crate) mod model;
+pub(crate) mod project;
+
+use std::path::PathBuf;
+
+use eframe::egui::{self, Margin, Ui, vec2};
 use polywright_audio::Cue;
-use polywright_core::decision::{AutonomyLevel, Door};
-use polywright_core::settings::CredentialSource;
-use polywright_core::setup::{BackendStatus, KeyOrigin, SetupReport};
-use polywright_core::{Command, Secret};
+use polywright_core::launcher::LauncherCommand;
+use polywright_core::manifest::ProjectManifest;
 
-use super::common::{self, door_badge, tone_color};
-use super::{Confirm, Out, UiState};
-use crate::activity::Tone;
-use crate::model::setup::{CHECKING_LEVIATH, SetupState};
-use crate::theme;
-use crate::widgets;
+use super::{Out, UiState, setup_checklist};
+use crate::frame_stats::FrameStats;
+use crate::icons::{self, Icon};
+use crate::model::setup::SetupState;
+use crate::prefs::Prefs;
+use crate::screens::settings::SettingsSection;
+use crate::theme::{Text, colors, radius, space};
+use crate::widgets::{CardOpts, card, section_label, spinner};
 
-/// The autonomy levels, each with the sentence that explains it.
-pub(crate) const AUTONOMY: [(AutonomyLevel, &str); 3] = [
-    (
-        AutonomyLevel::GuideMe,
-        "Asks before every decision, even ones that are easy to undo, and explains the options.",
-    ),
-    (
-        AutonomyLevel::Balanced,
-        "Asks about decisions that matter, and makes small, easily undone choices itself, \
-         showing each one as an assumption you can change.",
-    ),
-    (
-        AutonomyLevel::Autonomous,
-        "Makes every easily undone decision itself and shows each assumption. Decisions that are \
-         hard to undo are always yours.",
-    ),
-];
+/// What Settings says while the setup report is on its way.
+pub(crate) const WAITING: &str = "Checking your setup…";
 
-/// What sharing a key with Leviath does.
-pub(crate) const SHARE_NOTE: &str = "Also writes the key to Leviath's item in the OS credential \
-    store. This changes your Leviath setup: Leviath uses it when its [security] \
-    credential_store is \"keychain\".";
+/// How long a field says "Saved" after its change was saved, in seconds.
+pub(crate) const SAVED_FOR: f64 = 3.0;
 
-/// What the views list says while the setup report is on its way.
-pub(crate) const WAITING: &str = "Waiting for the setup report...";
+/// A field whose change the project's service saves, which shows its own
+/// pending and saved states.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Field {
+    /// The API key.
+    Key,
+    /// Where the key is kept.
+    KeySource,
+    /// The model.
+    Model,
+    /// The user's default autonomy level.
+    DefaultAutonomy,
+    /// This project's configuration.
+    ProjectConfig,
+}
 
-/// The group the project's own autonomy choices are named by.
-pub(crate) const PROJECT_GROUP: &str = "This project";
+/// What the Settings sections remember between frames in a project window.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct SettingsUi {
+    /// The field whose change is being saved.
+    pub(crate) pending: Option<Field>,
+    /// The field saved last, and when.
+    pub(crate) saved: Option<(Field, f64)>,
+    /// Whether the form for a new API key is open.
+    pub(crate) replacing_key: bool,
+}
 
-/// The group the user's default autonomy choices are named by.
-pub(crate) const DEFAULT_GROUP: &str = "Your default";
+impl SettingsUi {
+    /// `field`'s change was sent: it is saving.
+    pub(crate) fn sent(&mut self, field: Field) {
+        self.pending = Some(field);
+        self.saved = None;
+    }
 
-/// The project choice that follows the user's default.
-pub(crate) const USE_DEFAULT: &str = "Use my default";
+    /// Settle a pending field once the service has answered: saved, unless
+    /// it refused.
+    pub(crate) fn settle(&mut self, setup: &SetupState, now: f64) {
+        let waiting = setup.saving || setup.saving_key;
+        if let Some(field) = self.pending.filter(|_| !waiting) {
+            self.pending = None;
+            if setup.refusal.is_none() {
+                self.saved = Some((field, now));
+            }
+        }
+    }
 
-/// Why the project's own level cannot be set yet.
-pub(crate) const PROJECT_LEVEL_NEEDS_STATE: &str =
-    "Keep state in .polywright/ to give this project its own level.";
+    /// Where `field` stands, at `now`.
+    pub(crate) fn status(&self, field: Field, now: f64) -> FieldStatus {
+        if self.pending == Some(field) {
+            return FieldStatus::Saving;
+        }
+        match self.saved {
+            Some((saved, at)) if saved == field && now - at < SAVED_FOR => FieldStatus::Saved,
+            _ => FieldStatus::Idle,
+        }
+    }
+}
 
-/// What the user's default is for, while this project's own level hides it.
-pub(crate) const DEFAULT_HIDDEN: &str = "Projects without their own level use your default.";
+/// Where a field's change stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FieldStatus {
+    /// Nothing to say.
+    Idle,
+    /// Being saved.
+    Saving,
+    /// Saved a moment ago.
+    Saved,
+}
 
-/// The suffix of a model id whose provider may train on what is sent.
-pub(crate) const CONTRIBUTOR_SUFFIX: &str = "-contributor";
+/// Where the user's projects folder stands: the folder, and a change of it
+/// in flight.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct FolderState {
+    /// The folder, once the launcher has said.
+    pub(crate) path: Option<PathBuf>,
+    /// Whether the folder picker is open for it.
+    pub(crate) picking: bool,
+    /// Whether a new folder is being saved.
+    pub(crate) saving: bool,
+    /// When the last change was saved.
+    pub(crate) saved_at: Option<f64>,
+    /// Why the last change could not be made.
+    pub(crate) refusal: Option<String>,
+}
 
-/// What the data-sharing confirmation says.
-pub(crate) const DATA_SHARING_NOTE: &str = "Meta trains on what you send to this model.";
+impl FolderState {
+    /// The launcher said where the folder is: a change in flight is saved.
+    pub(crate) fn loaded(&mut self, path: PathBuf, now: f64) {
+        self.path = Some(path);
+        if self.saving {
+            self.saving = false;
+            self.saved_at = Some(now);
+        }
+    }
 
-/// The button that confirms sharing data with a contributor model.
-pub(crate) const SHARE_DATA: &str = "Use it and share my data";
+    /// The picker closed: with a folder chosen, the command that saves it.
+    pub(crate) fn picked(&mut self, path: Option<PathBuf>) -> Option<LauncherCommand> {
+        self.picking = false;
+        let path = path?;
+        self.saving = true;
+        Some(LauncherCommand::SetProjectsFolder(path))
+    }
 
-/// What the Git section says about a folder that is not a repository.
-pub(crate) const NOT_A_REPO: &str = "Not a git repository. Specialists make their changes on \
-    task branches you review, so they need one.";
+    /// The change could not be made: say why, until the next try.
+    pub(crate) fn refused(&mut self, message: String) {
+        self.picking = false;
+        self.saving = false;
+        self.refusal = Some(message);
+    }
+}
 
-/// Draw the Settings view.
-pub(crate) fn show(ui: &mut Ui, setup: &SetupState, ui_state: &mut UiState, out: &mut Out<'_>) {
-    egui::ScrollArea::vertical()
-        .id_salt("polywright-settings")
-        .auto_shrink([false, false])
+/// Where PolyWright keeps things, for Advanced.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Locations {
+    /// The user's settings file.
+    pub(crate) settings: Option<PathBuf>,
+    /// The recent projects file.
+    pub(crate) recents: Option<PathBuf>,
+    /// Where the window's preferences are kept.
+    pub(crate) window: Option<PathBuf>,
+}
+
+impl Locations {
+    /// The real places, as this system has them.
+    pub(crate) fn system() -> Self {
+        Self {
+            settings: polywright_core::settings::FileSettingsStore::default_path(),
+            recents: polywright_core::recents::FileRecentsStore::default_path(),
+            window: eframe::storage_dir(crate::APP_ID),
+        }
+    }
+}
+
+/// What the sections that are the user's own read and change, with or
+/// without a project.
+pub(crate) struct UserCtx<'a> {
+    /// The user's preferences.
+    pub(crate) prefs: &'a mut Prefs,
+    /// The projects folder.
+    pub(crate) folder: &'a mut FolderState,
+    /// Commands for the launcher, sent after the frame.
+    pub(crate) launcher: &'a mut Vec<LauncherCommand>,
+    /// Frame timing, for Advanced.
+    pub(crate) stats: &'a FrameStats,
+    /// Whether this is a development build, the only kind whose Advanced
+    /// offers the debug window, frame timing and the sound cues.
+    pub(crate) dev_build: bool,
+    /// Cues to play now, auditioned in Advanced.
+    pub(crate) auditioned: &'a mut Vec<Cue>,
+    /// Where things are stored.
+    pub(crate) locations: &'a Locations,
+    /// egui's input time, in seconds.
+    pub(crate) now: f64,
+}
+
+/// What a project window's sections read and change.
+pub(crate) struct ProjectCtx<'a, 'o> {
+    /// What the project needs, and the setup commands in flight.
+    pub(crate) setup: &'a SetupState,
+    /// The project's own configuration, once read; `None` when it has none.
+    pub(crate) config: Option<&'a ProjectManifest>,
+    /// What the window remembers.
+    pub(crate) ui_state: &'a mut UiState,
+    /// Commands for the project's service.
+    pub(crate) out: &'a mut Out<'o>,
+}
+
+/// Draw `section` with no project open: General or Advanced.
+pub(crate) fn user_section(ui: &mut Ui, section: SettingsSection, user: &mut UserCtx<'_>) {
+    if section == SettingsSection::Advanced {
+        advanced::show(ui, user, None);
+    } else {
+        general::show(ui, user);
+    }
+}
+
+/// Draw `section` in a project window.
+pub(crate) fn project_section(
+    ui: &mut Ui,
+    section: SettingsSection,
+    user: &mut UserCtx<'_>,
+    project: &mut ProjectCtx<'_, '_>,
+) {
+    let now = user.now;
+    project.ui_state.settings.settle(project.setup, now);
+    match section {
+        SettingsSection::General => general::show(ui, user),
+        SettingsSection::Advanced => advanced::show(ui, user, Some(project)),
+        SettingsSection::Model => model::show(ui, project, now),
+        SettingsSection::Project => project::show(ui, project, now),
+        SettingsSection::Decisions => autonomy::show(ui, project, now),
+        SettingsSection::Setup => {
+            setup_checklist::show(
+                ui,
+                setup_checklist::Variant::fitting(ui.available_width()),
+                project.setup,
+                project.ui_state,
+                project.out,
+            );
+        }
+    }
+}
+
+/// A group of rows: an optional small heading, then a card holding `add`'s
+/// rows, separated by [`row_divider`].
+pub(crate) fn group(ui: &mut Ui, title: Option<&str>, add: impl FnOnce(&mut Ui)) {
+    group_boxed(ui, title, Box::new(add));
+}
+
+/// [`group`], drawn once for every kind of contents.
+fn group_boxed(ui: &mut Ui, title: Option<&str>, add: Box<dyn FnOnce(&mut Ui) + '_>) {
+    if let Some(title) = title {
+        ui.add_space(space::S4);
+        egui::Frame::NONE
+            .inner_margin(Margin::symmetric(space::S4 as i8, 0))
+            .show(ui, |ui| section_label(ui, title));
+        ui.add_space(space::S8);
+    }
+    let opts = CardOpts {
+        padding: 0.0,
+        ..CardOpts::default()
+    };
+    card(ui, opts, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        add(ui);
+    });
+    ui.add_space(space::S20);
+}
+
+/// One row of a group: `label`, with `note` under it when there is one, and
+/// `control` on the right.
+pub(crate) fn row(ui: &mut Ui, label: &str, note: Option<&str>, control: impl FnOnce(&mut Ui)) {
+    row_boxed(ui, label, note, Box::new(control));
+}
+
+/// [`row`], drawn once for every kind of contents.
+fn row_boxed(ui: &mut Ui, label: &str, note: Option<&str>, control: Box<dyn FnOnce(&mut Ui) + '_>) {
+    let p = colors(ui);
+    egui::Frame::NONE
+        .inner_margin(Margin::symmetric(space::S16 as i8, space::S12 as i8))
         .show(ui, |ui| {
-            ui.heading("Settings");
-            if setup.saving {
-                ui.label(RichText::new("Saving...").weak());
-            }
-            if let Some(refusal) = &setup.refusal {
-                common::refusal(ui, refusal);
-            }
-            match &setup.report {
-                Some(report) => with_report(ui, report, setup, ui_state, out),
-                None => {
-                    ui.label(RichText::new(WAITING).weak());
-                }
-            }
+            ui.set_width(ui.available_width());
+            // The control takes the room it needs on the right; the words
+            // wrap in what is left.
+            egui::containers::Sides::new()
+                .shrink_left()
+                .wrap()
+                .height(28.0)
+                .spacing(space::S16)
+                .show(
+                    ui,
+                    |ui| {
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = space::S2;
+                            ui.label(Text::Body.color(label, p.text));
+                            if let Some(note) = note {
+                                let text = Text::Caption.color(note, p.text_tertiary);
+                                ui.add(egui::Label::new(text).wrap());
+                            }
+                        });
+                    },
+                    control,
+                );
         });
 }
 
-fn section(ui: &mut Ui, title: &str) {
-    ui.add_space(12.0);
-    ui.label(RichText::new(title).strong());
+/// A row that holds a whole-width control under its label, such as a text
+/// field.
+pub(crate) fn wide_row(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
+    wide_row_boxed(ui, label, Box::new(add));
 }
 
-fn with_report(
-    ui: &mut Ui,
-    report: &SetupReport,
-    setup: &SetupState,
-    ui_state: &mut UiState,
-    out: &mut Out<'_>,
-) {
-    autonomy(ui, report, out);
-    credentials(ui, report, setup, ui_state, out);
-    model(ui, report, ui_state, out);
-    leviath(ui, &report.backend, out);
-    git(ui, report, setup.initializing_git, ui_state, out);
-    project_state(ui, report.project_state, setup.initializing_state, out);
+/// [`wide_row`], drawn once for every kind of contents.
+fn wide_row_boxed(ui: &mut Ui, label: &str, add: Box<dyn FnOnce(&mut Ui) + '_>) {
+    let p = colors(ui);
+    egui::Frame::NONE
+        .inner_margin(Margin::symmetric(space::S16 as i8, space::S12 as i8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = space::S8;
+            ui.label(Text::Callout.color(label, p.text_secondary));
+            add(ui);
+        });
 }
 
-/// The name of `level`, as its choice shows it.
-pub(crate) fn level_name(level: AutonomyLevel) -> &'static str {
-    match level {
-        AutonomyLevel::GuideMe => "Guide me",
-        AutonomyLevel::Balanced => "Balanced",
-        AutonomyLevel::Autonomous => "Autonomous",
-    }
-}
-
-/// The autonomy level in effect and where it comes from, in words, such as
-/// `In effect: Balanced (your default)`.
-pub(crate) fn effective_text(report: &SetupReport) -> String {
-    let whose = if report.autonomy_from_project {
-        "this project's own level"
-    } else {
-        "your default"
-    };
-    format!("In effect: {} ({whose})", level_name(report.autonomy))
-}
-
-/// Autonomy: the level in effect and where it comes from, this project's own
-/// level (or the user's default), and the user's default, each explained.
-/// The worker's report is the only source of truth, so a choice shows as
-/// made once the report says it is.
-fn autonomy(ui: &mut Ui, report: &SetupReport, out: &mut Out<'_>) {
-    section(ui, "Autonomy");
-    ui.label(effective_text(report));
-    let own = report.autonomy_from_project.then_some(report.autonomy);
-    ui.label(RichText::new(PROJECT_GROUP).small().weak());
-    ui.add_enabled_ui(report.project_state, |ui| {
-        ui.horizontal_wrapped(|ui| project_levels(ui, own, out));
-    });
-    if !report.project_state {
-        ui.label(RichText::new(PROJECT_LEVEL_NEEDS_STATE).small().weak());
-    }
-    let default = (!report.autonomy_from_project).then_some(report.autonomy);
-    ui.label(RichText::new(DEFAULT_GROUP).small().weak());
-    ui.horizontal_wrapped(|ui| {
-        for (level, _) in AUTONOMY {
-            let selected = default == Some(level);
-            let name = level_name(level);
-            let clicked =
-                widgets::choice(ui, out.feedback, selected, name, DEFAULT_GROUP).clicked();
-            if clicked && !selected {
-                out.outbox.push(Command::SetAutonomy(level));
-            }
-        }
-    });
-    if default.is_none() {
-        ui.label(RichText::new(DEFAULT_HIDDEN).small().weak());
-    }
-    for (level, explanation) in AUTONOMY {
-        let name = level_name(level);
-        ui.label(
-            RichText::new(format!("{name}: {explanation}"))
-                .small()
-                .weak(),
-        );
-    }
-}
-
-/// The project's own level: the user's default, or one of the levels.
-fn project_levels(ui: &mut Ui, own: Option<AutonomyLevel>, out: &mut Out<'_>) {
-    let following = own.is_none();
-    let clicked =
-        widgets::choice(ui, out.feedback, following, USE_DEFAULT, PROJECT_GROUP).clicked();
-    if clicked && !following {
-        out.outbox.push(Command::SetProjectAutonomy(None));
-    }
-    for (level, _) in AUTONOMY {
-        let selected = own == Some(level);
-        let name = level_name(level);
-        let clicked = widgets::choice(ui, out.feedback, selected, name, PROJECT_GROUP).clicked();
-        if clicked && !selected {
-            out.outbox.push(Command::SetProjectAutonomy(Some(level)));
-        }
-    }
-}
-
-/// Where a key was found, in words.
-pub(crate) fn origin_text(found: Option<&KeyOrigin>) -> String {
-    match found {
-        Some(KeyOrigin::LeviathKeychain) => "Found in Leviath's credential store item".to_string(),
-        Some(KeyOrigin::PolyWrightKeychain) => {
-            "Found in PolyWright's credential store item".to_string()
-        }
-        Some(KeyOrigin::Environment(name)) => format!("Found in the environment variable {name}"),
-        None => "No key found".to_string(),
-    }
-}
-
-/// The API key: where it comes from, whether one was found, and a field to
-/// store one.
-fn credentials(
-    ui: &mut Ui,
-    report: &SetupReport,
-    setup: &SetupState,
-    ui_state: &mut UiState,
-    out: &mut Out<'_>,
-) {
-    section(ui, "API key");
-    let status = &report.credentials;
-    let palette = theme::palette(ui.visuals());
-    let color = if status.found.is_some() {
-        palette.good
-    } else {
-        palette.warn
-    };
-    ui.label(RichText::new(origin_text(status.found.as_ref())).color(color));
-    if !status.detail.is_empty() {
-        ui.label(RichText::new(&status.detail).small().weak());
-    }
-    ui.horizontal_wrapped(|ui| {
-        let sources = [
-            (CredentialSource::Leviath, "Shared with Leviath (default)"),
-            (CredentialSource::PolyWright, "Separate PolyWright key"),
-        ];
-        for (source, name) in sources {
-            let selected = status.source == source;
-            if widgets::selectable(ui, out.feedback, selected, name).clicked() && !selected {
-                out.outbox.push(Command::SetCredentialSource(source));
-            }
-        }
-    });
-    if setup.saving_key {
-        ui.label(RichText::new("Saving the key...").weak());
-        return;
-    }
-    widgets::secret_input(ui, &mut ui_state.api_key, "API key", "Paste a Meta API key");
-    widgets::toggle(
-        ui,
-        out.feedback,
-        &mut ui_state.share_key,
-        "Also share with Leviath",
+/// The hairline between two rows of a group, inset from the card's left.
+pub(crate) fn row_divider(ui: &mut Ui) {
+    let p = colors(ui);
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 1.0), egui::Sense::hover());
+    ui.painter().hline(
+        (rect.left() + space::S16)..=rect.right(),
+        rect.center().y,
+        egui::Stroke::new(1.0, p.hairline),
     );
-    ui.horizontal_wrapped(|ui| {
-        door_badge(ui, Door::OneWay);
-        ui.label(RichText::new(SHARE_NOTE).small().weak());
-    });
-    let ready = !ui_state.api_key.trim().is_empty();
-    let save = ui
-        .add_enabled_ui(ready, |ui| {
-            widgets::cue_button(ui, out.feedback, "Save key", Cue::Confirm)
-        })
-        .inner
-        .clicked();
-    if save {
-        let key = std::mem::take(&mut ui_state.api_key).trim().to_string();
-        out.outbox.push(Command::StoreApiKey {
-            key: Secret::new(key),
-            share_with_leviath: ui_state.share_key,
+}
+
+/// A sentence above or below a group, in the tertiary color.
+pub(crate) fn note(ui: &mut Ui, text: &str) {
+    let p = colors(ui);
+    egui::Frame::NONE
+        .inner_margin(Margin::symmetric(space::S4 as i8, 0))
+        .show(ui, |ui| {
+            ui.add(egui::Label::new(Text::Callout.color(text, p.text_secondary)).wrap());
         });
-        ui_state.share_key = false;
+}
+
+/// "Saving…" with a spinner, or "Saved" with a check, beside a field; and
+/// a frame later, when "Saved" should fade.
+pub(crate) fn field_status(ui: &mut Ui, status: FieldStatus) {
+    let p = colors(ui);
+    match status {
+        FieldStatus::Idle => {}
+        FieldStatus::Saving => {
+            ui.label(Text::Caption.color("Saving…", p.text_tertiary));
+            spinner(ui, 12.0);
+        }
+        FieldStatus::Saved => {
+            ui.label(Text::Caption.color("Saved", p.success));
+            icons::show(ui, Icon::Check, 12.0, p.success);
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(SAVED_FOR));
+        }
     }
 }
 
-/// Whether `model` lets its provider train on what is sent to it, which
-/// takes the user's explicit consent.
-pub(crate) fn shares_data(model: &str) -> bool {
-    model.ends_with(CONTRIBUTOR_SUFFIX)
-}
-
-/// The Project Agent's model. Saving one that lets its provider train on
-/// the user's data is a one-way door, confirmed first.
-fn model(ui: &mut Ui, report: &SetupReport, ui_state: &mut UiState, out: &mut Out<'_>) {
-    section(ui, "Model");
-    // The field shows the reported model until the user edits it, and the
-    // edit until the report catches up with it.
-    let mut draft = ui_state
-        .model_draft
-        .take()
-        .unwrap_or_else(|| report.model.clone());
-    widgets::text_input(ui, &mut draft, "Model", "Model name");
-    let name = draft.trim().to_string();
-    if ui_state.confirm == Some(Confirm::ShareData(name.clone())) {
-        confirm_sharing(ui, &name, ui_state, out);
-    } else {
-        let changed = !name.is_empty() && name != report.model;
-        let save = ui
-            .add_enabled_ui(changed, |ui| {
-                widgets::button(ui, out.feedback, "Save model")
-            })
-            .inner
-            .clicked();
-        if save && shares_data(&name) {
-            ui_state.confirm = Some(Confirm::ShareData(name));
-        } else if save {
-            out.outbox.push(Command::SetModel {
-                model: name,
-                allow_data_sharing: false,
+/// Why the last change was refused, in a calm red note with an x.
+pub(crate) fn refusal(ui: &mut Ui, text: &str) {
+    let p = colors(ui);
+    egui::Frame::NONE
+        .fill(p.danger_subtle)
+        .corner_radius(radius::CONTROL)
+        .inner_margin(Margin::symmetric(space::S12 as i8, space::S8 as i8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                icons::show(ui, Icon::Close, 14.0, p.danger);
+                ui.add(egui::Label::new(Text::Callout.color(text, p.text)).wrap());
             });
-        }
-    }
-    if draft != report.model {
-        ui_state.model_draft = Some(draft);
-    }
-}
-
-/// The confirmation, a one-way door, before the Project Agent uses `name`, a
-/// model that trains on what the user sends.
-fn confirm_sharing(ui: &mut Ui, name: &str, ui_state: &mut UiState, out: &mut Out<'_>) {
-    ui.horizontal_wrapped(|ui| {
-        door_badge(ui, Door::OneWay);
-        ui.label(RichText::new(DATA_SHARING_NOTE).small());
-    });
-    ui.horizontal(|ui| {
-        if widgets::primary_button(ui, out.feedback, SHARE_DATA, Cue::Confirm).clicked() {
-            out.outbox.push(Command::SetModel {
-                model: name.to_string(),
-                allow_data_sharing: true,
-            });
-            ui_state.confirm = None;
-        }
-        if widgets::button(ui, out.feedback, "Cancel").clicked() {
-            ui_state.confirm = None;
-        }
-    });
-}
-
-/// Leviath's state, in words, with its tone and what to do: ready, still
-/// being checked, or what is wrong.
-pub(crate) fn backend_text(backend: &BackendStatus) -> (String, Option<String>, Tone) {
-    match backend {
-        BackendStatus::Unknown => (CHECKING_LEVIATH.to_string(), None, Tone::Neutral),
-        BackendStatus::Ready { version } => (format!("Ready ({version})"), None, Tone::Good),
-        BackendStatus::NotInstalled { hint } => {
-            ("Not installed".to_string(), Some(hint.clone()), Tone::Warn)
-        }
-        BackendStatus::NeedsAttention { problem, remedy } => {
-            (problem.clone(), Some(remedy.clone()), Tone::Warn)
-        }
-    }
-}
-
-/// Leviath, which runs specialist tasks.
-fn leviath(ui: &mut Ui, backend: &BackendStatus, out: &mut Out<'_>) {
-    section(ui, "Leviath");
-    let (status, remedy, tone) = backend_text(backend);
-    ui.label(RichText::new(status).color(tone_color(ui, tone)));
-    if let Some(remedy) = remedy {
-        ui.label(remedy);
-    }
-    if widgets::button(ui, out.feedback, "Check again").clicked() {
-        out.outbox.push(Command::LoadSetup);
-    }
-}
-
-/// Git, which task branches need, with a confirmed "Initialize git".
-fn git(
-    ui: &mut Ui,
-    report: &SetupReport,
-    initializing: bool,
-    ui_state: &mut UiState,
-    out: &mut Out<'_>,
-) {
-    section(ui, "Git");
-    if report.git_repo {
-        ui.label("This folder is a git repository.");
-        return;
-    }
-    ui.label(NOT_A_REPO);
-    if let Some(note) = &report.git_note {
-        ui.label(note);
-    }
-    if initializing {
-        ui.label(RichText::new("Initializing git...").weak());
-        return;
-    }
-    if ui_state.confirm != Some(Confirm::InitGit) {
-        if widgets::button(ui, out.feedback, "Initialize git...").clicked() {
-            ui_state.confirm = Some(Confirm::InitGit);
-        }
-        return;
-    }
-    ui.horizontal_wrapped(|ui| {
-        door_badge(ui, Door::OneWay);
-        let what = "Runs git init here and commits everything in the folder.";
-        ui.label(RichText::new(what).small());
-    });
-    ui.horizontal(|ui| {
-        if widgets::primary_button(ui, out.feedback, "Confirm", Cue::Click).clicked() {
-            out.outbox.push(Command::InitGit);
-            ui_state.confirm = None;
-        }
-        if widgets::button(ui, out.feedback, "Cancel").clicked() {
-            ui_state.confirm = None;
-        }
-    });
-}
-
-/// Whether `.polywright/` exists, with a way to create it.
-fn project_state(ui: &mut Ui, present: bool, initializing: bool, out: &mut Out<'_>) {
-    section(ui, "Project state");
-    if present {
-        ui.label("PolyWright keeps this project's state in .polywright/.");
-    } else if initializing {
-        ui.label(RichText::new("Setting up .polywright/...").weak());
-    } else {
-        ui.label("No .polywright/ yet: conversations are kept in memory only.");
-        if widgets::button(ui, out.feedback, "Keep state here").clicked() {
-            out.outbox.push(Command::InitProjectState);
-        }
-    }
+        });
+    ui.add_space(space::S12);
 }
