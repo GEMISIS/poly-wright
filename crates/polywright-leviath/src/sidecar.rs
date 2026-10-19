@@ -522,6 +522,14 @@ pub fn serve_name(window: &str) -> String {
 }
 
 /// The `lev serve` command for `ctx`, with `token` in its environment only.
+///
+/// It is never started with `--no-remote-yolo`, which would refuse every
+/// spawn's `launch.allow` and `launch.unattended`, and so both the file
+/// writers an unattended task may use and the user's choice to let agents
+/// run commands without asking. That is safe: the sidecar listens on
+/// loopback only, for this window alone, behind a bearer token that lives
+/// in this process and the sidecar's environment, and PolyWright sets
+/// `launch` from the user's own setting.
 pub fn serve_spec(lev: &Path, ctx: &Ctx, token: &str) -> ProcessSpec {
     let name = serve_name(&ctx.window);
     let mut spec = lev_command(

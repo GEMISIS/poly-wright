@@ -149,6 +149,10 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
     assert_eq!(request.acceptance, vec!["the tests pass".to_string()]);
     assert_eq!(request.workdir, h.rig.store.worktree_path(&task));
     assert!(request.unattended);
+    assert!(
+        !request.run_without_asking,
+        "off unless the user turns it on"
+    );
     assert_eq!(request.graph, serde_json::json!({"stages": ["coder"]}));
     assert_eq!(request.context[0].0, "project");
     assert!(

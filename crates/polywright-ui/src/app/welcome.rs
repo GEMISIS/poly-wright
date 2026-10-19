@@ -1,5 +1,6 @@
 //! The shell's side of what comes before the screen: drawing first-run
-//! setup over the whole window, the setup sheet over the screen, or, for
+//! setup over the whole window (with Settings over it when the summary's
+//! View all settings opened it), the setup sheet over the screen, or, for
 //! the few frames before the launcher says what the user has set up,
 //! nothing but the canvas.
 
@@ -7,6 +8,7 @@ use eframe::egui::{self, Ui};
 use polywright_audio::Cue;
 
 use super::PolyWrightApp;
+use crate::screens::settings::SettingsSection;
 use crate::theme::colors;
 use crate::welcome::connect::ConnectCtx;
 use crate::welcome::{Stage, Welcome, gate, onboarding};
@@ -28,6 +30,7 @@ impl PolyWrightApp {
                 Vec::new()
             }
             Stage::Onboarding(flow) => {
+                flow.reread(&self.prefs, setup.as_ref());
                 let mut ctx = onboarding::Ctx {
                     setup: setup.as_ref(),
                     connect,
@@ -35,8 +38,13 @@ impl PolyWrightApp {
                     prefs: &mut self.prefs,
                     launcher: &mut self.shell.launcher,
                     now,
+                    covered: self.settings.is_some(),
                 };
                 let out = onboarding::show(ui, flow, &mut ctx);
+                if out.view_settings {
+                    flow.review(&mut self.prefs, &mut self.shell.launcher, setup.as_mut());
+                    self.settings = Some(SettingsSection::General);
+                }
                 if out.finished {
                     *stage = Stage::Ready;
                 }

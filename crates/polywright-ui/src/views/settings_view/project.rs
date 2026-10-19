@@ -76,9 +76,7 @@ pub(crate) fn show(ui: &mut Ui, project: &mut ProjectCtx<'_, '_>, now: f64) {
         wide_row(ui, "Stack", |ui| stack(ui, draft));
     });
     let report = project.setup.report.as_ref();
-    let default = report
-        .filter(|report| !report.autonomy_from_project)
-        .map(|report| report.autonomy);
+    let default = report.map(|report| report.default_autonomy);
     group(ui, Some("Autonomy"), |ui| {
         let hint = layer_hint(draft.autonomy, default);
         row(ui, "Level", Some(&hint), |ui| {

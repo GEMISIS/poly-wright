@@ -9,7 +9,7 @@
 //! | General | appearance, the background chime, the projects folder |
 //! | Model | the API key, where it is kept, the model |
 //! | This project | name, description, kind, stack and the project's own autonomy |
-//! | Decisions & autonomy | the user's default autonomy level, explained |
+//! | Decisions & autonomy | the user's default autonomy level, explained, and whether agents run commands without asking |
 //! | Setup | the full setup checklist |
 //! | Advanced | the task runner and where things are stored; in a development build, the debug window, frame timing and sound cues first |
 //!
@@ -25,7 +25,7 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, Margin, Ui, vec2};
 use polywright_audio::Cue;
-use polywright_core::launcher::LauncherCommand;
+use polywright_core::launcher::{LauncherCommand, UserSetup};
 use polywright_core::manifest::ProjectManifest;
 
 use super::{Out, UiState, setup_checklist};
@@ -55,6 +55,8 @@ pub(crate) enum Field {
     Model,
     /// The user's default autonomy level.
     DefaultAutonomy,
+    /// Whether agents run commands without asking.
+    RunWithoutAsking,
     /// This project's configuration.
     ProjectConfig,
 }
@@ -203,6 +205,12 @@ pub(crate) struct UserCtx<'a> {
     pub(crate) now: f64,
     /// Set when the user asks to run first-run setup again.
     pub(crate) setup_again: &'a mut bool,
+    /// What the launcher last said the user set up, or `None` before it
+    /// has; Decisions & autonomy reads it with no project open.
+    pub(crate) setup: Option<&'a mut UserSetup>,
+    /// Whether Settings is open over first-run setup, which leaves out
+    /// running setup again.
+    pub(crate) onboarding: bool,
 }
 
 /// What a project window's sections read and change.
@@ -217,12 +225,13 @@ pub(crate) struct ProjectCtx<'a, 'o> {
     pub(crate) out: &'a mut Out<'o>,
 }
 
-/// Draw `section` with no project open: General or Advanced.
+/// Draw `section` with no project open (or over first-run setup):
+/// General, Decisions & autonomy, or Advanced.
 pub(crate) fn user_section(ui: &mut Ui, section: SettingsSection, user: &mut UserCtx<'_>) {
-    if section == SettingsSection::Advanced {
-        advanced::show(ui, user, None);
-    } else {
-        general::show(ui, user);
+    match section {
+        SettingsSection::Advanced => advanced::show(ui, user, None),
+        SettingsSection::Decisions => autonomy::show_user(ui, user),
+        _ => general::show(ui, user),
     }
 }
 

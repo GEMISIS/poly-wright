@@ -22,7 +22,7 @@
 pub(crate) mod connect;
 pub(crate) mod gate;
 pub(crate) mod onboarding;
-mod steps;
+pub(crate) mod steps;
 
 use polywright_core::launcher::{LauncherCommand, LauncherEvent, LauncherSubject, UserSetup};
 use polywright_core::settings::onboarding_due;
@@ -211,10 +211,10 @@ impl Welcome {
     /// Run first-run setup again, from Settings, starting from the user's
     /// current choices.
     pub(crate) fn run_again(&mut self, prefs: &Prefs) {
-        let autonomy = self.setup.as_ref().map(|setup| setup.autonomy);
         self.connect = ConnectUi::default();
         self.refusal = None;
-        self.stage = Stage::Onboarding(Box::new(Onboarding::again(prefs, autonomy)));
+        let again = Onboarding::again(prefs, self.setup.as_ref());
+        self.stage = Stage::Onboarding(Box::new(again));
     }
 }
 

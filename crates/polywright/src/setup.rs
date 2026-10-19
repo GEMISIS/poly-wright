@@ -21,6 +21,8 @@
 //!   "git_note": "inside the repository at /home/me",
 //!   "autonomy": "balanced",
 //!   "autonomy_from_project": false,
+//!   "default_autonomy": "balanced",
+//!   "run_without_asking": false,
 //!   "meta_preference": { "state": "left_out", "preference": ["anthropic"] },
 //!   "polywright_version": "0.1.0"
 //! }
@@ -194,14 +196,26 @@ pub fn lines(report: &SetupReport) -> String {
     };
     format!(
         "{key}  Leviath:  {backend}\n{meta}  Model:    {model}\n  Git:      {git}\n  State:    \
-         {state}\n  Autonomy: {autonomy}\n",
+         {state}\n  Autonomy: {autonomy}\n{commands}",
         key = key_line(&report.credentials),
         backend = backend_text(&report.backend),
         meta = meta_line(report),
         model = report.model,
         git = git_text(report),
         autonomy = autonomy_text(report),
+        commands = commands_line(report),
     )
+}
+
+/// A line flagging that agents run commands without asking, when they do;
+/// nothing otherwise.
+fn commands_line(report: &SetupReport) -> &'static str {
+    if report.run_without_asking {
+        "  Commands: run without asking (risky: a mistaken command runs too; turn it off in \
+         Settings > Decisions & autonomy)\n"
+    } else {
+        ""
+    }
 }
 
 /// A line saying specialists can't use the Meta key, when Leviath's

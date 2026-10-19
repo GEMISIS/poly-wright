@@ -56,8 +56,9 @@ impl SettingsSection {
         Self::Advanced,
     ];
 
-    /// The sections that are the user's own, offered on the start page.
-    pub const USER: [Self; 2] = [Self::General, Self::Advanced];
+    /// The sections that are the user's own, offered on the start page and
+    /// over first-run setup.
+    pub const USER: [Self; 3] = [Self::General, Self::Decisions, Self::Advanced];
 
     /// What the list calls it.
     pub fn label(self) -> &'static str {

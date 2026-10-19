@@ -3,7 +3,7 @@
 //! | Step | Asks | Sets |
 //! |---|---|---|
 //! | Desk | Which desk feels most like yours? (three pictures) | the detail level |
-//! | Hands | How much should the Project Agent check with you before acting? | the default autonomy level |
+//! | Hands | How much should the Project Agent check with you before acting? | the default autonomy level, and whether agents run commands without asking (Autonomous alone) |
 //! | Watch | What do you want to see while agents work? | what shows while agents work |
 //! | Look | How should PolyWright look? (three windows) | the appearance, at once |
 //! | Sound | Play a soft sound when long work finishes in the background? | the background chime |
@@ -21,6 +21,7 @@ use crate::screens::creator::frame::problem;
 use crate::theme::{Appearance, Text, Tone, colors, radius, space};
 use crate::widgets::{
     Button, CardOpts, Picture, Size, card, link, option_row, picture_choice, section_label,
+    warned_option_row,
 };
 
 /// One answer to a question: its value, its picture if it has one, its
@@ -36,6 +37,9 @@ pub(crate) struct Choice<T> {
     pub(crate) caption: &'static str,
     /// What it means once chosen, for the summary.
     pub(crate) meaning: &'static str,
+    /// The risk it takes, if it takes one, shown under its caption beside a
+    /// warning mark.
+    pub(crate) warning: Option<&'static str>,
 }
 
 /// The desks.
@@ -47,6 +51,7 @@ pub(crate) const DESKS: [Choice<DetailLevel>; 3] = [
         caption: "Just what I’m working on.",
         meaning: "A calm window. The Project Agent opens when you ask, and only counts that \
                   need you show.",
+        warning: None,
     },
     Choice {
         value: DetailLevel::Balanced,
@@ -54,6 +59,7 @@ pub(crate) const DESKS: [Choice<DetailLevel>; 3] = [
         title: "One big screen",
         caption: "The essentials, close at hand.",
         meaning: "The Project Agent sits beside your work, with counts and a live activity line.",
+        warning: None,
     },
     Choice {
         value: DetailLevel::Everything,
@@ -61,8 +67,22 @@ pub(crate) const DESKS: [Choice<DetailLevel>; 3] = [
         title: "Command center",
         caption: "Every signal, all at once.",
         meaning: "Everything at a glance: who is working, how fast, and every count.",
+        warning: None,
     },
 ];
+
+/// What the Autonomous answer warns of: it lets agents run commands
+/// without asking too.
+pub(crate) const RUNS_WITHOUT_ASKING: &str =
+    "Agents also run commands without asking: fastest, but a mistaken command runs too.";
+
+/// What the summary calls the risky line, when agents run commands
+/// without asking.
+pub(crate) const RISKY_LINE: &str = "Agents run commands without asking";
+
+/// What the risky line says of the risk.
+pub(crate) const RISKY_MEANING: &str =
+    "Fastest, but a mistaken command runs too. Changes still wait for you to apply them.";
 
 /// How hands-on the user wants to be.
 pub(crate) const HANDS: [Choice<AutonomyLevel>; 3] = [
@@ -72,6 +92,7 @@ pub(crate) const HANDS: [Choice<AutonomyLevel>; 3] = [
         title: "Ask me before most changes",
         caption: "You approve each step and see the options. Good while you get to know it.",
         meaning: "The Project Agent checks with you before it changes things.",
+        warning: None,
     },
     Choice {
         value: AutonomyLevel::Balanced,
@@ -80,6 +101,7 @@ pub(crate) const HANDS: [Choice<AutonomyLevel>; 3] = [
         caption: "It handles routine choices and checks in on the ones that matter.",
         meaning: "The Project Agent makes small choices itself and asks about the ones that \
                   matter.",
+        warning: None,
     },
     Choice {
         value: AutonomyLevel::Autonomous,
@@ -88,6 +110,7 @@ pub(crate) const HANDS: [Choice<AutonomyLevel>; 3] = [
         caption: "It works on its own; you review the changes after. Decisions that are hard to \
                   undo are still yours.",
         meaning: "The Project Agent works on its own and shows you what changed.",
+        warning: Some(RUNS_WITHOUT_ASKING),
     },
 ];
 
@@ -99,6 +122,7 @@ pub(crate) const WATCH: [Choice<AgentView>; 3] = [
         title: "Just the results",
         caption: "A quiet window while agents work. You see what changed when they finish.",
         meaning: "Quiet while agents work; you see the results when they finish.",
+        warning: None,
     },
     Choice {
         value: AgentView::Progress,
@@ -106,6 +130,7 @@ pub(crate) const WATCH: [Choice<AgentView>; 3] = [
         title: "Progress as it happens",
         caption: "What is running, how far along it is, and how busy things are.",
         meaning: "You see what is running and how far along it is.",
+        warning: None,
     },
     Choice {
         value: AgentView::Everything,
@@ -114,6 +139,7 @@ pub(crate) const WATCH: [Choice<AgentView>; 3] = [
         caption: "Live progress, who is working, and the Project Agent’s thinking, open as it \
                   goes.",
         meaning: "Live progress, who is working, and the agent’s reasoning, open as it thinks.",
+        warning: None,
     },
 ];
 
@@ -125,6 +151,7 @@ pub(crate) const LOOKS: [Choice<Appearance>; 3] = [
         title: "Light",
         caption: "Bright and airy, day and night.",
         meaning: "PolyWright stays light.",
+        warning: None,
     },
     Choice {
         value: Appearance::Dark,
@@ -132,6 +159,7 @@ pub(crate) const LOOKS: [Choice<Appearance>; 3] = [
         title: "Dark",
         caption: "Easy on the eyes, day and night.",
         meaning: "PolyWright stays dark.",
+        warning: None,
     },
     Choice {
         value: Appearance::System,
@@ -139,6 +167,7 @@ pub(crate) const LOOKS: [Choice<Appearance>; 3] = [
         title: "Match my system",
         caption: "Light or dark, as your computer is.",
         meaning: "PolyWright follows your computer’s light or dark setting.",
+        warning: None,
     },
 ];
 
@@ -150,6 +179,7 @@ pub(crate) const SOUNDS: [Choice<bool>; 2] = [
         title: "No, keep it silent",
         caption: "PolyWright never makes a sound.",
         meaning: "Everything stays silent.",
+        warning: None,
     },
     Choice {
         value: true,
@@ -157,6 +187,7 @@ pub(crate) const SOUNDS: [Choice<bool>; 2] = [
         title: "Yes, play a soft chime",
         caption: "Only when long work finishes while PolyWright is in the background.",
         meaning: "A soft chime when long work finishes while PolyWright is in the background.",
+        warning: None,
     },
 ];
 
@@ -196,7 +227,11 @@ pub(crate) fn choose(flow: &mut Onboarding, prefs: &mut Prefs, index: usize) {
     let answers = &mut flow.answers;
     match flow.step {
         Step::Desk => answers.desk = Some(DESKS[index].value),
-        Step::Hands => answers.hands = Some(HANDS[index].value),
+        Step::Hands => {
+            let level = HANDS[index].value;
+            answers.hands = Some(level);
+            answers.run_without_asking = Some(level == AutonomyLevel::Autonomous);
+        }
         Step::Watch => answers.watch = Some(WATCH[index].value),
         Step::Look => {
             answers.look = Some(LOOKS[index].value);
@@ -375,7 +410,18 @@ fn rows<T>(ui: &mut Ui, choices: &[Choice<T>], selected: Option<usize>) -> Optio
     let mut clicked = None;
     for (index, choice) in choices.iter().enumerate() {
         let chosen = selected == Some(index);
-        if option_row(ui, choice.title, choice.caption, chosen, choice.title).clicked() {
+        let response = match choice.warning {
+            Some(warning) => warned_option_row(
+                ui,
+                choice.title,
+                choice.caption,
+                warning,
+                chosen,
+                choice.title,
+            ),
+            None => option_row(ui, choice.title, choice.caption, chosen, choice.title),
+        };
+        if response.clicked() {
             clicked = Some(index);
         }
         ui.add_space(space::S8);
@@ -392,8 +438,8 @@ struct Line {
     answer: &'static str,
     /// What it means.
     meaning: &'static str,
-    /// Its picture.
-    scene: Scene,
+    /// Its picture, or `None` for the risky line's warning mark.
+    scene: Option<Scene>,
     /// The question to go back to.
     step: Step,
 }
@@ -405,10 +451,10 @@ fn lines(flow: &Onboarding) -> Vec<Line> {
         about,
         answer: choice.0,
         meaning: choice.1,
-        scene: choice.2.unwrap_or(scene),
+        scene: Some(choice.2.unwrap_or(scene)),
         step,
     };
-    vec![
+    let mut lines = vec![
         line(
             "Your desk",
             Step::Desk,
@@ -439,7 +485,20 @@ fn lines(flow: &Onboarding) -> Vec<Line> {
             pick(&SOUNDS, answers.sound),
             Scene::Quiet,
         ),
-    ]
+    ];
+    if answers.runs_without_asking() {
+        lines.insert(
+            2,
+            Line {
+                about: "Commands",
+                answer: RISKY_LINE,
+                meaning: RISKY_MEANING,
+                scene: None,
+                step: Step::Hands,
+            },
+        );
+    }
+    lines
 }
 
 /// The chosen answer's name, meaning and picture; the default's when none
@@ -462,8 +521,8 @@ fn summary(ui: &mut Ui, flow: &mut Onboarding) {
         ui,
         "Make PolyWright yours",
         "Here’s your PolyWright",
-        "This is what your answers set up. Keep it, or change any part. Settings has all of it \
-         later too.",
+        "This is what your answers set up. Keep it, change any part, or view all settings to \
+         fine-tune it.",
     );
     let mut change = None;
     let opts = CardOpts {
@@ -491,29 +550,54 @@ fn summary(ui: &mut Ui, flow: &mut Onboarding) {
 fn summary_line(ui: &mut Ui, line: &Line) -> bool {
     let p = colors(ui);
     let mut change = false;
+    let risky = line.scene.is_none();
+    let fill = if risky {
+        p.warning_subtle
+    } else {
+        egui::Color32::TRANSPARENT
+    };
     egui::Frame::NONE
+        .fill(fill)
         .inner_margin(egui::Margin::symmetric(space::S16 as i8, space::S12 as i8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = space::S16;
                 let (rect, _) = ui.allocate_exact_size(vec2(80.0, 50.0), Sense::hover());
-                illustrations::paint(ui.painter(), rect, line.scene);
+                match line.scene {
+                    Some(scene) => illustrations::paint(ui.painter(), rect, scene),
+                    None => warning_mark(ui, rect),
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     change = link(ui, "Change")
                         .on_hover_text(format!("Change: {}", line.about))
                         .clicked();
                     ui.with_layout(Layout::top_down(Align::Min), |ui| {
                         ui.spacing_mut().item_spacing.y = space::S2;
-                        ui.label(Text::Label.color(line.about, p.text_tertiary));
+                        let (about, meaning) = if risky {
+                            (p.tone(Tone::Warning), p.text)
+                        } else {
+                            (p.text_tertiary, p.text_secondary)
+                        };
+                        ui.label(Text::Label.color(line.about, about));
                         ui.label(Text::BodyStrong.color(line.answer, p.text));
-                        let meaning = Text::Callout.color(line.meaning, p.text_secondary);
+                        let meaning = Text::Callout.color(line.meaning, meaning);
                         ui.add(egui::Label::new(meaning).wrap());
                     });
                 });
             });
         });
     change
+}
+
+/// The risky line's mark, in the place of a picture: a warning sign on a
+/// warm tile.
+fn warning_mark(ui: &Ui, rect: Rect) {
+    let p = colors(ui);
+    let tile = Rect::from_center_size(rect.center(), vec2(40.0, 40.0));
+    ui.painter().rect_filled(tile, radius::CARD, p.overlay);
+    let mark = Rect::from_center_size(rect.center(), vec2(22.0, 22.0));
+    icons::paint(ui.painter(), mark, Icon::Warning, p.tone(Tone::Warning));
 }
 
 /// "Get connected": the model's key, and the task runner when it needs

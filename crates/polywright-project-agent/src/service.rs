@@ -254,6 +254,9 @@ impl Service {
             Command::SetAutonomy(level) => {
                 self.change_settings(&mut |settings| settings.autonomy = level);
             }
+            Command::SetRunWithoutAsking(on) => {
+                self.change_settings(&mut |settings| settings.run_without_asking = on);
+            }
             Command::SetProjectAutonomy(level) => self.set_project_autonomy(level),
             Command::SetModel {
                 model,
