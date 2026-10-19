@@ -27,40 +27,53 @@ pub fn scenes() -> Vec<Scene> {
 /// The task the scenes follow.
 const TITLE: &str = "Fix app preview panel path";
 
-/// The conversation that handed `TITLE` to the coder, and its result when
-/// it has one.
-fn messages(finished: Option<TaskStatus>) -> Vec<Message> {
-    let task = TaskId("t1".to_string());
-    let mut messages = vec![
-        fixtures::text(
-            Role::User,
+/// What the user asked for, what the agent said, and the result, for the
+/// task titled `title`: `TITLE` or the conflict sheet's.
+fn script(title: &str) -> [&'static str; 3] {
+    match title {
+        TITLE => [
             "The app preview panel shows a blank page. Can you fix its path?",
-            14,
-        ),
-        fixtures::text(
-            Role::Agent,
             "It points at the old build folder. I’ve handed the fix to the coder.",
-            13,
-        ),
+            "Pointed the preview at dist/index.html and kept the old path as a fallback.",
+        ],
+        _ => [
+            "Can the header have a search field, and stay put when I scroll?",
+            "I’ve handed that to the coder.",
+            "Made the header sticky, with a search field that filters the roadmap.",
+        ],
+    }
+}
+
+/// The conversation that handed the task titled `title` to the coder, and
+/// its result when it has one.
+fn messages(title: &str, finished: Option<TaskStatus>) -> Vec<Message> {
+    let task = TaskId("t1".to_string());
+    let [asked, said, summary] = script(title);
+    let mut messages = vec![
+        fixtures::text(Role::User, asked, 14),
+        fixtures::text(Role::Agent, said, 13),
         fixtures::message(
             Role::System,
             MessageContent::TaskStarted {
                 task: task.clone(),
                 specialist: "coder".to_string(),
-                title: TITLE.to_string(),
+                title: title.to_string(),
             },
             13,
         ),
     ];
     if let Some(status) = finished {
+        // A stopped task has nothing to say for itself.
+        let summary = match status {
+            TaskStatus::Cancelled => "",
+            _ => summary,
+        };
         messages.push(fixtures::message(
             Role::System,
             MessageContent::TaskFinished {
                 task,
                 status,
-                summary: "Pointed the preview at dist/index.html and kept the old path as a \
-                          fallback."
-                    .to_string(),
+                summary: summary.to_string(),
             },
             2,
         ));
@@ -73,7 +86,7 @@ fn card(stage: &mut Stage, record: TaskRecord, finished: Option<TaskStatus>) {
     common::answer(
         stage,
         Startup {
-            messages: messages(finished),
+            messages: messages(&record.title, finished),
             tasks: vec![record],
             workspace: fixtures::workspace(),
             ..Startup::default()
