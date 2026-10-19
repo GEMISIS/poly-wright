@@ -228,3 +228,76 @@ fn setup_run_again_starts_from_the_current_choices() {
     assert_eq!(flow.answers.sound, Some(false));
     assert_eq!(welcome.refusal, None);
 }
+
+#[test]
+fn an_open_sheet_adds_what_goes_missing() {
+    let mut welcome = Welcome {
+        stage: Stage::Gate(Needs {
+            key: false,
+            runner: true,
+        }),
+        ..Welcome::default()
+    };
+    let mut prefs = Prefs::default();
+    answered(&mut welcome, without_key(ready_user()), &mut prefs);
+    assert_eq!(
+        welcome.stage,
+        Stage::Gate(Needs {
+            key: true,
+            runner: true
+        })
+    );
+}
+
+#[test]
+fn the_steps_go_on_and_back_in_order() {
+    let mut step = Step::Welcome;
+    let mut order = vec![step];
+    while step != Step::Done {
+        step = step.next();
+        order.push(step);
+    }
+    assert_eq!(Step::Done.next(), Step::Done);
+    // Every step but the last goes back to the one before it.
+    for pair in order[..order.len() - 1].windows(2) {
+        assert_eq!(pair[1].back(), Some(pair[0]));
+    }
+    assert_eq!(Step::Welcome.back(), None);
+    assert_eq!(Step::Done.back(), None);
+    assert_eq!(Step::Desk.back(), Some(Step::Welcome));
+    assert_eq!(Step::Welcome.progress(), None);
+    assert_eq!(Step::Connect.progress(), Some(6));
+}
+
+#[test]
+fn only_questions_have_choices() {
+    let mut flow = Onboarding::first_run();
+    let mut prefs = Prefs::default();
+    for step in [Step::Welcome, Step::Summary, Step::Connect, Step::Done] {
+        flow.step = step;
+        assert_eq!(steps::choices(step), 0);
+        steps::choose(&mut flow, &mut prefs, 0);
+        assert_eq!(steps::chosen(&flow.answers, step), None);
+    }
+    assert_eq!(flow.answers, onboarding::Answers::default());
+}
+
+#[test]
+fn a_disabled_picture_is_not_clickable() {
+    let harness = crate::tests::themed(
+        |ui, clicked: &mut bool| {
+            ui.add_enabled_ui(false, |ui| {
+                let picture = crate::widgets::Picture {
+                    title: "Command center",
+                    caption: "Every signal, all at once.",
+                    selected: false,
+                    name: "Command center",
+                };
+                let response = crate::widgets::picture_choice(ui, picture, 80.0, &|_, _| {});
+                *clicked |= response.clicked();
+            });
+        },
+        false,
+    );
+    assert!(!harness.state());
+}

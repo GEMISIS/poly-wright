@@ -50,7 +50,7 @@ pub(crate) fn show(ui: &mut Ui, user: &mut UserCtx<'_>) {
 fn detail(ui: &mut Ui, user: &mut UserCtx<'_>) {
     let prefs = &mut *user.prefs;
     group(ui, Some("Workspace"), |ui| {
-        let note = "Focused keeps the window calm; Everything shows every signal.";
+        let note = "How much the window shows at once.";
         row(ui, "How much to show", Some(note), |ui| {
             let mut chosen = DETAIL
                 .iter()
@@ -62,7 +62,7 @@ fn detail(ui: &mut Ui, user: &mut UserCtx<'_>) {
             }
         });
         row_divider(ui);
-        let note = "Everything opens the Project Agent’s reasoning as it thinks.";
+        let note = "Everything also opens the reasoning.";
         row(ui, "While agents work", Some(note), |ui| {
             let mut chosen = AGENTS
                 .iter()

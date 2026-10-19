@@ -101,10 +101,12 @@ impl Rig {
 
 /// A user with a key found and the task runner as `runner`.
 fn with_key(runner: BackendStatus) -> UserSetup {
-    UserSetup {
+    let mut user = UserSetup {
         task_runner: runner,
         ..ready_user()
-    }
+    };
+    user.credentials.detail = "Found in the keychain.".to_string();
+    user
 }
 
 fn missing() -> BackendStatus {
@@ -283,9 +285,11 @@ fn change_goes_back_to_one_question_and_returns_to_the_summary() {
 fn a_key_found_is_used_and_setup_finishes() {
     let mut rig = window(Some(new_user()));
     to_summary(&mut rig);
-    rig.launcher_says(LauncherEvent::UserSetup(with_key(ready_user().task_runner)));
+    rig.launcher_says(LauncherEvent::UserSetup(ready_user()));
     rig.click("Keep these settings");
     assert!(rig.has_label("We found your Meta API key"));
+    rig.click("Details");
+    assert!(rig.has_label_containing("password storage"));
     assert!(rig.control("Continue").accesskit_node().is_disabled());
     rig.click("Use it");
     assert!(rig.has_label("Model connected"));
@@ -355,6 +359,8 @@ fn the_task_runner_is_installed_checked_or_set_aside() {
     rig.click("Keep these settings");
     rig.click("Use it");
     assert!(rig.has_label("Install the task runner"));
+    rig.click("Details");
+    assert!(rig.has_label_containing("Specialists run on Leviath"));
     rig.press_once("Copy the install command");
     assert_eq!(rig.copied(), [INSTALL_COMMAND]);
     rig.harness.step();
@@ -456,6 +462,38 @@ fn setup_runs_again_from_settings() {
     assert!(rig.has_label("Your settings are saved."));
     rig.click("Done");
     assert_eq!(rig.stage(), &Stage::Ready);
+}
+
+#[test]
+fn setup_run_again_before_the_launcher_answered_waits_for_it() {
+    let _trace = tracing_guard();
+    let mut rig = window(None);
+    for _ in 0..10 {
+        rig.harness.step();
+    }
+    rig.harness.state_mut().run_setup_again();
+    rig.harness.step();
+    for _ in 0..5 {
+        rig.key(Key::Num1);
+        rig.click("Continue");
+    }
+    rig.click("Keep these settings");
+    assert!(rig.has_label("Looking for an API key on this computer…"));
+    assert!(rig.has_label("Checking the task runner"));
+}
+
+#[test]
+fn first_run_setup_covers_a_project_whose_service_still_runs() {
+    let mut rig = Setup {
+        user: Some(new_user()),
+        ..Setup::default()
+    }
+    .build();
+    rig.harness.step();
+    rig.harness.step();
+    assert!(rig.has_label("Welcome to PolyWright"));
+    assert!(!rig.commands().is_empty(), "the project service was asked");
+    assert!(!rig.has_label(crate::screens::project::toolbar::AGENT_BUTTON));
 }
 
 #[test]
