@@ -50,7 +50,7 @@ pub(crate) fn show(ui: &mut Ui, model: &Model, ui_state: &mut UiState, out: &mut
     }
 }
 
-/// The project at a glance: its monogram, name, kind and stack, and what
+/// The project at a glance: its monogram, name, kind and tools, and what
 /// it is.
 fn project(ui: &mut Ui, model: &Model) {
     let config = model.project_config.as_ref();
@@ -61,7 +61,7 @@ fn project(ui: &mut Ui, model: &Model) {
     };
     let kind = config.and_then(|config| config.kind.as_deref());
     let stack = config
-        .map(|config| config.stack.join(", "))
+        .map(|config| config.tools.join(", "))
         .unwrap_or_default();
     let meta: Vec<&str> = kind
         .into_iter()

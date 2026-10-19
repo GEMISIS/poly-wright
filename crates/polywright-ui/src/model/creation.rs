@@ -34,17 +34,17 @@ pub(crate) struct Creation {
 pub(crate) fn step_label(step: CreationStep) -> &'static str {
     match step {
         CreationStep::SaveConfig => "Save project configuration",
-        CreationStep::Scaffold => "Scaffold the project",
+        CreationStep::Scaffold => "Set up the project",
         CreationStep::Panels => "Generate the workspace panels",
     }
 }
 
 /// What `step` is called while it runs, in a word or two, as Recent says
-/// it: "Setting up · Scaffolding".
+/// it: "Setting up · Project setup".
 pub(crate) fn step_now(step: CreationStep) -> &'static str {
     match step {
         CreationStep::SaveConfig => "Saving",
-        CreationStep::Scaffold => "Scaffolding",
+        CreationStep::Scaffold => "Project setup",
         CreationStep::Panels => "Building panels",
     }
 }
@@ -177,7 +177,7 @@ mod tests {
             labels,
             [
                 ("Save project configuration", "Saving"),
-                ("Scaffold the project", "Scaffolding"),
+                ("Set up the project", "Project setup"),
                 ("Generate the workspace panels", "Building panels"),
             ]
         );

@@ -86,7 +86,7 @@ fn card(name: &str, status: CardStatus) -> ProjectCard {
         last_opened: SystemTime::now() - Duration::from_secs(120),
         description: String::new(),
         kind: Some("web app".to_string()),
-        stack: Vec::new(),
+        tools: Vec::new(),
         panels: 2,
         status,
     }
@@ -100,7 +100,7 @@ fn recents() -> Vec<ProjectCard> {
                           card has room for, so the card ends it with an ellipsis and keeps the \
                           whole of it for the tooltip, which is where the rest of it lives."
                 .to_string(),
-            stack: vec!["Rust".to_string(), "egui".to_string()],
+            tools: vec!["Rust".to_string(), "egui".to_string()],
             ..card("alpha", CardStatus::Ready)
         },
         card("beta", CardStatus::NotSetUp),
@@ -439,7 +439,7 @@ fn the_new_project_page_names_the_project_and_creates_its_folder() {
     rig.harness.run();
     assert!(rig.has_label(FINDING));
     assert!(rig.control("Continue").accesskit_node().is_disabled());
-    assert!(rig.has_label("Step 1: Describe the product (current)"));
+    assert!(rig.has_label("Step 1: Describe the project (current)"));
     rig.answer_launcher(LauncherEvent::Defaults {
         projects_folder: PathBuf::from("/Users/sam/Projects"),
     });

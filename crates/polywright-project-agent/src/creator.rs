@@ -52,22 +52,22 @@ pub(crate) const READ_FIRST: &str = "Set PolyWright up for the project in this f
 
 /// What the existing-project creator is told when it proposes a scaffold.
 pub(crate) const NO_SCAFFOLD: &str = "This project already exists, so there is nothing to \
-    scaffold: call propose_project again with scaffold left empty.";
+    set up: call propose_project again with starting_setup left empty.";
 
 /// The SaveConfig step's failure.
 pub(crate) const SAVE_FAILED: &str = "Couldn't save the project's configuration.";
 
 /// The Scaffold step's failure when the scaffolder could not start.
-pub(crate) const SCAFFOLD_NOT_STARTED: &str = "Couldn't start creating the project's first \
-    files. You can ask the Project Agent to try again.";
+pub(crate) const SCAFFOLD_NOT_STARTED: &str = "Couldn't start the project's starting setup. \
+    You can ask the Project Agent to try again.";
 
 /// How the Scaffold step's detail starts when the scaffold could not be
 /// applied.
-pub(crate) const SCAFFOLD_WAITING: &str = "The scaffold is waiting in Changes: ";
+pub(crate) const SCAFFOLD_WAITING: &str = "The starting setup is waiting in Changes: ";
 
 /// The Scaffold step's failure when the scaffolder finished without success.
-pub(crate) const SCAFFOLD_FAILED: &str = "The project's first files weren't all created. Ask the \
-    Project Agent what happened.";
+pub(crate) const SCAFFOLD_FAILED: &str = "The project's starting setup wasn't all \
+    created. Ask the Project Agent what happened.";
 
 /// What the creator's proposal call is told when there is nothing to
 /// scaffold: the interview is over.
@@ -86,7 +86,7 @@ pub(crate) struct Proposal {
 impl Proposal {
     /// Whether accepting runs the scaffolder.
     fn scaffolds(&self) -> bool {
-        self.mode == CreatorMode::NewProject && !self.args.scaffold.trim().is_empty()
+        self.mode == CreatorMode::NewProject && !self.args.starting_setup.trim().is_empty()
     }
 }
 
@@ -102,7 +102,7 @@ impl Service {
         let kind = conversation(&mut self.state(), id).kind;
         let proposal = match kind {
             ConversationKind::Creator(CreatorMode::ExistingProject) => {
-                if !args.scaffold.trim().is_empty() {
+                if !args.starting_setup.trim().is_empty() {
                     return Err(NO_SCAFFOLD.to_string());
                 }
                 Proposal {
@@ -175,7 +175,7 @@ impl Service {
             name: args.name.clone(),
             description: args.description.clone(),
             kind: Some(args.kind.clone()),
-            stack: args.stack.clone(),
+            tools: args.tools.clone(),
             preferences: Preferences {
                 autonomy: args.autonomy,
                 categories: BTreeMap::new(),
@@ -196,8 +196,8 @@ impl Service {
             self.state().starting_panels = Some(starting_request(&args));
         }
         self.refresh_setup();
-        let stack = args.stack.join(", ");
-        let choice = format!("{}: {} ({stack})", args.name, args.kind);
+        let tools = args.tools.join(", ");
+        let choice = format!("{}: {} ({tools})", args.name, args.kind);
         self.decided(id, question, &choice, DecisionStatus::Accepted);
         if !scaffolds {
             self.progress(CreationStep::Scaffold, StepState::Skipped, None);
@@ -215,8 +215,8 @@ impl Service {
             None => {
                 let scaffold = DispatchArgs {
                     specialist: SCAFFOLDER.to_string(),
-                    title: format!("Scaffold {}", args.name),
-                    task: args.scaffold,
+                    title: format!("Set up {}", args.name),
+                    task: args.starting_setup,
                     constraints: Vec::new(),
                     acceptance: Vec::new(),
                 };
@@ -229,12 +229,12 @@ impl Service {
         let failed = StepState::Failed(SCAFFOLD_NOT_STARTED.to_string());
         self.progress(CreationStep::Scaffold, failed, Some(problem.clone()));
         let notice = format!(
-            "{} is set up, but its first files couldn't be created because the scaffolder could \
-             not start. Ask the Project Agent to scaffold it when you're ready.",
+            "{} is set up, but its starting setup couldn't be created because project setup \
+             could not start. Ask the Project Agent to set it up when you're ready.",
             args.name
         );
         let result = format!(
-            "The project is set up ({MARKER_DIR}/), but the scaffolder could not start: {problem}"
+            "The project is set up ({MARKER_DIR}/), but project setup could not start: {problem}"
         );
         let notice = (notice, NoticeTone::Warning);
         self.close_interview(id, call, result, true, notice);
@@ -278,15 +278,15 @@ impl Service {
         let notice = match landed {
             Some(Ok(())) => {
                 self.progress(CreationStep::Scaffold, StepState::Done, None);
-                let notice = format!("{name} is set up. The scaffold is in your project.");
+                let notice = format!("{name} is set up. Its starting setup is in your project.");
                 (notice, NoticeTone::Success)
             }
             Some(Err(reason)) => {
                 let waiting = format!("{SCAFFOLD_WAITING}{reason}");
                 self.progress(CreationStep::Scaffold, StepState::Done, Some(waiting));
                 let notice = format!(
-                    "{name} is set up, but its scaffold is waiting in Changes: {reason}. Review \
-                     it there and apply it when you're ready."
+                    "{name} is set up, but its starting setup is waiting in Changes: {reason}. \
+                     Review it there and apply it when you're ready."
                 );
                 (notice, NoticeTone::Warning)
             }
@@ -298,8 +298,8 @@ impl Service {
                     Some(label.clone()),
                 );
                 let notice = format!(
-                    "{name} is set up; the scaffolder {label}. Tell the Project Agent what to \
-                     work on next."
+                    "{name} is set up; its project setup task {label}. Tell the Project Agent \
+                     what to work on next."
                 );
                 (notice, NoticeTone::Warning)
             }
@@ -366,11 +366,11 @@ impl Service {
 /// words what accepting it does.
 pub(crate) fn project_question(proposal: &Proposal) -> Question {
     let args = &proposal.args;
-    let stack = args.stack.join(", ");
+    let tools = args.tools.join(", ");
     let (title, effect, accept) = match proposal.mode {
         CreatorMode::NewProject => (
             "Create",
-            "This saves the project's configuration with the code, and starts setting it up.",
+            "This saves the project's configuration in its folder, and starts setting it up.",
             "Create it",
         ),
         CreatorMode::ExistingProject => ("Set up", EXISTING_EFFECT, "Set it up"),
@@ -378,7 +378,7 @@ pub(crate) fn project_question(proposal: &Proposal) -> Question {
     Question {
         id: QuestionId::generate(),
         prompt: format!(
-            "{title} \"{}\"?\n\n{}\n\nKind: {}\nStack: {stack}\nWhy: {}\n\n{effect}",
+            "{title} \"{}\"?\n\n{}\n\nKind: {}\nTools: {tools}\nWhy: {}\n\n{effect}",
             args.name, args.description, args.kind, args.rationale
         ),
         options: vec![
@@ -400,5 +400,5 @@ pub(crate) fn project_question(proposal: &Proposal) -> Question {
 }
 
 /// What setting up an existing project does.
-pub(crate) const EXISTING_EFFECT: &str = "This saves PolyWright's configuration with your code, \
-    so its panels and preferences travel with it. Nothing else in your project changes.";
+pub(crate) const EXISTING_EFFECT: &str = "This saves PolyWright's configuration with your \
+    project, so its panels and preferences travel with it. Nothing else in your project changes.";

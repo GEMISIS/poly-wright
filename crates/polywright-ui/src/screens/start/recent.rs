@@ -150,7 +150,7 @@ pub(crate) enum CardAction {
 /// card's footer says, and how far it has come.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Busy {
-    /// Such as "Setting up · Scaffolding".
+    /// Such as "Setting up · Project setup".
     pub(crate) text: String,
     /// How far setting up has come, from 0 to 1.
     pub(crate) fraction: f32,
@@ -239,10 +239,10 @@ fn header(ui: &mut Ui, recent: &ProjectCard, cue: Cue, hovered: bool) -> Option<
             ui.spacing_mut().item_spacing.y = space::S2;
             ui.add_space(space::S2);
             ui.label(Text::Headline.color(&recent.name, p.text));
-            let stack = if recent.stack.is_empty() {
+            let stack = if recent.tools.is_empty() {
                 home_relative(&recent.path)
             } else {
-                recent.stack.join(" · ")
+                recent.tools.join(" · ")
             };
             ui.label(Text::Mono.color(stack, p.text_tertiary));
         });

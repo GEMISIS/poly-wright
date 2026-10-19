@@ -181,10 +181,10 @@ fn dispatch_may_name_the_projects_own_specialists() {
 #[test]
 fn the_project_block_is_the_manifest_or_the_folder() {
     let mut manifest = ProjectManifest::named("todo");
-    manifest.stack = vec!["html".to_string()];
+    manifest.tools = vec!["html".to_string()];
     let text = project_block(Some(&manifest), "folder");
     assert!(text.contains("name = \"todo\""), "{text}");
-    assert!(text.contains("stack = [\"html\"]"), "{text}");
+    assert!(text.contains("tools = [\"html\"]"), "{text}");
     assert_eq!(project_block(None, "folder"), "folder (no manifest yet)");
 }
 

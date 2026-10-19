@@ -472,15 +472,15 @@ fn this_project_s_configuration_is_edited_and_saved_with_its_own_level() {
         "A todo app.",
     );
     rig.type_into(Role::TextInput, "Project kind", "web app");
-    rig.type_into(Role::TextInput, "Project stack", "html, , js");
-    assert!(rig.has_label("html"), "the stack as tags");
+    rig.type_into(Role::TextInput, "Project tools", "html, , js");
+    assert!(rig.has_label("html"), "the tools as tags");
     rig.reveal_and_click("Guide me");
     assert!(rig.has_label("Set for this project"));
     rig.reveal_and_click("Save");
     let mut saved = ProjectManifest {
         description: "A todo app.".to_string(),
         kind: Some("web app".to_string()),
-        stack: vec!["html".to_string(), "js".to_string()],
+        tools: vec!["html".to_string(), "js".to_string()],
         ..ProjectManifest::named("todo-web")
     };
     saved.preferences.autonomy = Some(AutonomyLevel::GuideMe);

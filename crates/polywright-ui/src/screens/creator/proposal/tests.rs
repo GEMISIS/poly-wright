@@ -24,7 +24,7 @@ pub(crate) fn proposal_question(prompt: &str) -> Question {
 }
 
 const NEW: &str = "Create \"Northstar\"?\n\nA local-first planning app.\n\nSecond line.\n\n\
-    Kind: desktop app\nStack: Tauri, TypeScript, \nWhy: Offline first.\n\nThis saves it.";
+    Kind: desktop app\nTools: Tauri, TypeScript, \nWhy: Offline first.\n\nThis saves it.";
 
 #[test]
 fn a_new_project_proposal_reads_back_its_facts() {
@@ -36,10 +36,27 @@ fn a_new_project_proposal_reads_back_its_facts() {
             name: "Northstar".to_string(),
             description: "A local-first planning app.\n\nSecond line.".to_string(),
             kind: "desktop app".to_string(),
-            stack: vec!["Tauri".to_string(), "TypeScript".to_string()],
+            tools: vec!["Tauri".to_string(), "TypeScript".to_string()],
             why: "Offline first.".to_string(),
             note: "This saves it.".to_string(),
         }
+    );
+}
+
+#[test]
+fn a_proposal_for_any_kind_of_project_reads_the_same_and_older_ones_still_read() {
+    let channel = "Create \"Cooking with Sam\"?\n\nA weekly cooking video.\n\nKind: a weekly \
+                   YouTube channel\nTools: DaVinci Resolve, YouTube Studio\nWhy: What you use \
+                   now.\n\nThis saves it.";
+    let proposal = parse(&proposal_question(channel)).expect("a proposal");
+    assert_eq!(proposal.kind, "a weekly YouTube channel");
+    assert_eq!(proposal.tools, ["DaVinci Resolve", "YouTube Studio"]);
+    let older = NEW.replace("Tools:", "Stack:");
+    let proposal = parse(&proposal_question(&older)).expect("a proposal");
+    assert_eq!(
+        proposal.tools,
+        ["Tauri", "TypeScript"],
+        "an older proposal's stack"
     );
 }
 
@@ -50,7 +67,7 @@ fn a_set_up_proposal_may_leave_facts_out() {
     assert_eq!(proposal.action, Action::SetUp);
     assert_eq!(proposal.name, "todo");
     assert!(proposal.description.is_empty());
-    assert!(proposal.stack.is_empty());
+    assert!(proposal.tools.is_empty());
     assert!(proposal.why.is_empty());
     assert_eq!(proposal.note, "Nothing else changes.");
 }

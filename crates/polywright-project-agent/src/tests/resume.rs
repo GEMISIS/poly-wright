@@ -165,7 +165,7 @@ fn a_scaffolder_still_running_lands_and_setting_up_carries_on() {
     assert_eq!(
         messages[0].content,
         MessageContent::Notice {
-            text: "Todo is set up. The scaffold is in your project.".to_string(),
+            text: "Todo is set up. Its starting setup is in your project.".to_string(),
             tone: NoticeTone::Success,
         }
     );

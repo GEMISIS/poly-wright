@@ -491,10 +491,10 @@ fn project_start_s_dashed_card_asks_for_a_new_panel_and_cards_say_what_changed()
 }
 
 #[test]
-fn the_meta_line_says_the_stack_then_the_place() {
+fn the_meta_line_says_the_tools_then_the_place() {
     use crate::views::project_start::meta_line;
     let project = super::project();
     assert_eq!(meta_line(&project, &[]).chars().count(), 48);
-    let stack = ["Rust".to_string(), "egui".to_string()];
-    assert!(meta_line(&project, &stack).starts_with("Rust, egui · /Users"));
+    let tools = ["Rust".to_string(), "egui".to_string()];
+    assert!(meta_line(&project, &tools).starts_with("Rust, egui · /Users"));
 }

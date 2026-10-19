@@ -228,7 +228,7 @@ fn rows(ui: &mut Ui) {
         ProgressState::Running,
         Some(&prompt),
     );
-    ProgressRow::new("Scaffold the project", ProgressState::Waiting)
+    ProgressRow::new("Set up the project", ProgressState::Waiting)
         .detail(Some("Waiting for your OK"))
         .action("Review")
         .show(ui);

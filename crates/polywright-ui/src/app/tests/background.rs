@@ -84,7 +84,7 @@ impl Rig {
             last_opened: SystemTime::now() - Duration::from_secs(60),
             description: String::new(),
             kind: None,
-            stack: Vec::new(),
+            tools: Vec::new(),
             panels: 0,
             status: CardStatus::Ready,
         }]));
@@ -112,7 +112,7 @@ fn leaving_while_setting_up_keeps_it_going_and_says_so() {
     // Its service still runs: the link was not dropped.
     rig.emit(progress(CreationStep::Scaffold, StepState::Running, None));
     rig.with_card();
-    assert!(rig.has_label("Setting up · Scaffolding"));
+    assert!(rig.has_label("Setting up · Project setup"));
     assert!(rig.has_label("50% done"));
     rig.emit(progress(CreationStep::Scaffold, StepState::Done, None));
     rig.emit(progress(
@@ -529,7 +529,7 @@ fn progress_rows_say_as_much_as_the_user_watches() {
             },
         });
         rig.harness.run();
-        let row = rig.harness.get_by_label("Scaffold the project: running");
+        let row = rig.harness.get_by_label("Set up the project: running");
         assert_eq!(row.value().as_deref(), Some(words), "{view:?}");
     }
 }

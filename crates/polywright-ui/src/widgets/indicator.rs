@@ -13,7 +13,7 @@
 //!     .detail(Some("Waiting for your OK"))
 //!     .action("Review")
 //!     .show(ui);
-//! step_list(ui, &["Describe the product", "Shape the approach", "Generate workspace"], 1);
+//! step_list(ui, &["Describe the project", "Shape the approach", "Generate workspace"], 1);
 //! ```
 
 use std::f32::consts::TAU;

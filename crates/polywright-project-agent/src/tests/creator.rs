@@ -35,10 +35,10 @@ pub(crate) fn proposal() -> Value {
         "name": "Todo",
         "description": "A tiny todo list.",
         "kind": "static web app",
-        "stack": ["html", "javascript"],
+        "tools": ["html", "javascript"],
         "rationale": "Plain files agents can read and test.",
         "autonomy": "guide_me",
-        "scaffold": "Create index.html, app.js and a node:test test."
+        "starting_setup": "Create index.html, app.js and a node:test test."
     })
 }
 
@@ -245,7 +245,7 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     assert_eq!(h.rig.vcs.calls(), ["init"]);
     let third = &h.requests(3)[2];
     let (report, _) = result_of(third, "env");
-    assert!(report.contains("- api: git; stack unknown"), "{report}");
+    assert!(report.contains("- api: git; tools unknown"), "{report}");
     assert_eq!(result_of(third, "vc"), (GIT_SET_UP.to_string(), false));
     assert_eq!(
         (
@@ -263,9 +263,9 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     );
     assert_eq!(
         question.prompt,
-        "Create \"Todo\"?\n\nA tiny todo list.\n\nKind: static web app\nStack: html, javascript\n\
+        "Create \"Todo\"?\n\nA tiny todo list.\n\nKind: static web app\nTools: html, javascript\n\
          Why: Plain files agents can read and test.\n\nThis saves the project's configuration \
-         with the code, and starts setting it up."
+         in its folder, and starts setting it up."
     );
     let labels: Vec<&str> = question.options.iter().map(|o| o.label.as_str()).collect();
     assert_eq!(labels, ["Create it", "Change something"]);
@@ -323,7 +323,7 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     assert_eq!(manifest.name, "Todo");
     assert_eq!(manifest.description, "A tiny todo list.");
     assert_eq!(manifest.kind.as_deref(), Some("static web app"));
-    assert_eq!(manifest.stack, ["html", "javascript"]);
+    assert_eq!(manifest.tools, ["html", "javascript"]);
     assert_eq!(manifest.preferences.autonomy, Some(AutonomyLevel::GuideMe));
     assert!(h.rig.vcs.repo.load(Ordering::SeqCst));
     let request = &h.rig.backend.wait_started(1)[0];
@@ -335,7 +335,7 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
         ),
         (
             "scaffolder",
-            "Scaffold Todo",
+            "Set up Todo",
             "Create index.html, app.js and a node:test test."
         )
     );
@@ -434,7 +434,7 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     assert_eq!(
         messages[0].content,
         MessageContent::Notice {
-            text: "Todo is set up. The scaffold is in your project.".to_string(),
+            text: "Todo is set up. Its starting setup is in your project.".to_string(),
             tone: NoticeTone::Success,
         }
     );
@@ -764,7 +764,7 @@ fn a_scaffolder_that_cannot_start_fails_its_step_and_the_project_still_opens() {
     assert_eq!(
         text,
         format!(
-            "The project is set up (.polywright/), but the scaffolder could not start: {problem}"
+            "The project is set up (.polywright/), but project setup could not start: {problem}"
         )
     );
     // It was already a repository: git was left alone.
@@ -795,9 +795,8 @@ fn a_scaffolder_that_cannot_start_fails_its_step_and_the_project_still_opens() {
     assert_eq!(
         shown[0].content,
         MessageContent::Notice {
-            text: "Todo is set up, but its first files couldn't be created because the \
-                   scaffolder could not start. Ask the Project Agent to scaffold it when you're \
-                   ready."
+            text: "Todo is set up, but its starting setup couldn't be created because project \
+                   setup could not start. Ask the Project Agent to set it up when you're ready."
                 .to_string(),
             tone: NoticeTone::Warning,
         }
@@ -838,9 +837,10 @@ fn a_scaffolder_that_fails_fails_its_step_and_the_project_still_opens() {
     assert_eq!(
         messages[0].content,
         MessageContent::Notice {
-            text: "Todo is set up; the scaffolder failed: npm is missing. Tell the Project Agent \
-                   what to work on next."
-                .to_string(),
+            text:
+                "Todo is set up; its project setup task failed: npm is missing. Tell the Project \
+                   Agent what to work on next."
+                    .to_string(),
             tone: NoticeTone::Warning,
         }
     );
@@ -857,7 +857,7 @@ fn a_scaffolder_that_fails_fails_its_step_and_the_project_still_opens() {
 #[test]
 fn a_new_project_with_nothing_to_scaffold_skips_the_scaffolder() {
     let mut empty = proposal();
-    empty["scaffold"] = json!("  ");
+    empty["starting_setup"] = json!("  ");
     let mut h = creator_rig(vec![
         calls(vec![call("p", PROPOSE_PROJECT, empty)]),
         calls(vec![call("v", PROPOSE_VIEW, view("roadmap"))]),

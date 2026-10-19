@@ -1,6 +1,7 @@
 //! Shared test support and the end-to-end tests, which drive the service
 //! through the UI's channel with fakes for every seam.
 
+mod any_kind;
 mod approvals;
 mod bug_report;
 mod capabilities;

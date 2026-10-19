@@ -77,7 +77,7 @@ fn proposal(new: bool) -> Question {
     Question {
         id: QuestionId("proposal".to_string()),
         prompt: format!(
-            "{verb} \"Northstar\"?\n\nA planning app.\n\nKind: desktop app\nStack: Tauri, \
+            "{verb} \"Northstar\"?\n\nA planning app.\n\nKind: desktop app\nTools: Tauri, \
              TypeScript\nWhy: Offline first.\n\nThis saves the configuration."
         ),
         options: vec![
@@ -269,7 +269,7 @@ fn a_new_project_generates_then_opens() {
         !rig.has_label("Set up version control: skipped"),
         "never a step"
     );
-    assert!(rig.has_label("Scaffold the project: running"));
+    assert!(rig.has_label("Set up the project: running"));
     assert!(rig.has_label("Generate the workspace panels: pending"));
     assert!(!rig.has_label("Open todo-web"), "not before it is ready");
 
@@ -336,7 +336,7 @@ fn the_flow_uses_the_configured_name_once_there_is_one() {
 #[test]
 fn running_steps_say_what_they_are_doing() {
     assert_eq!(doing(CreationStep::SaveConfig), "Writing the configuration");
-    assert_eq!(doing(CreationStep::Scaffold), "Starting the scaffolder");
+    assert_eq!(doing(CreationStep::Scaffold), "Starting the setup");
     assert_eq!(doing(CreationStep::Panels), "Choosing the panels");
 }
 
@@ -351,13 +351,13 @@ fn a_failed_save_goes_back_to_the_interview() {
     ));
     rig.emit(progress(
         CreationStep::Scaffold,
-        StepState::Failed("Couldn't start the scaffolder.".to_string()),
+        StepState::Failed("Couldn't start the project setup.".to_string()),
         None,
     ));
     rig.harness.run();
     assert!(rig.has_label("Couldn't save the configuration."));
     assert!(
-        !rig.has_label("Retry scaffold the project"),
+        !rig.has_label("Retry set up the project"),
         "no retry before the project opens"
     );
     rig.click("Details");
@@ -373,7 +373,7 @@ fn a_failed_save_goes_back_to_the_interview() {
 fn failed_steps_are_retried_by_the_project_agent_once_the_project_opens() {
     let _trace = tracing_guard();
     for (step, expected) in [
-        (CreationStep::Scaffold, "Scaffold todo-web as we planned."),
+        (CreationStep::Scaffold, "Set todo-web up as we planned."),
         (CreationStep::Panels, RETRY_PANELS),
     ] {
         let mut rig = creating();
@@ -546,7 +546,7 @@ fn a_proposal_without_its_facts_still_reads() {
     rig.harness.run();
     assert!(rig.has_label("Set up todo"));
     assert!(rig.has_label("Nothing else changes."));
-    assert!(!rig.has_label("Stack"));
+    assert!(!rig.has_label("Tools"));
 }
 
 #[test]
@@ -568,7 +568,7 @@ fn setting_up_shows_only_the_steps_it_needs() {
     rig.emit(progress(CreationStep::Scaffold, StepState::Skipped, None));
     rig.harness.run();
     assert!(rig.has_label("Save project configuration: running"));
-    assert!(!rig.has_label("Scaffold the project: skipped"));
+    assert!(!rig.has_label("Set up the project: skipped"));
     assert!(rig.has_label("Generate the workspace panels: pending"));
     assert!(
         !rig.has_label("Not now"),

@@ -471,8 +471,9 @@ fn view_schema() -> Value {
 fn propose_project() -> ToolSpec {
     spec(
         PROPOSE_PROJECT,
-        "Propose the project. The user confirms first: accepting creates .polywright/ and starts \
-         the scaffolding specialist with `scaffold` unless it is empty. It sets up no version \
+        "Propose the project, whatever kind it is: software, a video channel, a shop's social \
+         media, research. The user confirms first: accepting creates .polywright/ and starts the \
+         project setup specialist with `starting_setup` unless it is empty. It sets up no version \
          control: settle that first with propose_version_control, and only when the evidence \
          says this project needs it. If they want changes, ask what, then propose again.",
         json!({
@@ -480,7 +481,7 @@ fn propose_project() -> ToolSpec {
             "properties": {
                 "name": {
                     "type": "string",
-                    "description": "The product's name."
+                    "description": "The project's name."
                 },
                 "description": {
                     "type": "string",
@@ -488,25 +489,25 @@ fn propose_project() -> ToolSpec {
                 },
                 "kind": {
                     "type": "string",
-                    "description": "What kind of product, such as \"static web app\" or \"command-line tool\"."
+                    "description": "What the project is, in the user's own words, such as \"a weekly YouTube channel\", \"social media for a bakery\" or \"static web app\"."
                 },
-                "stack": {
+                "tools": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "The main languages, frameworks and tools, such as [\"html\", \"javascript\", \"node:test\"]."
+                    "description": "The tools the workflow uses: apps, services and languages, such as [\"DaVinci Resolve\", \"YouTube Studio\"] or [\"html\", \"javascript\"]. Only tools the user uses or agreed to, or the evidence shows."
                 },
                 "rationale": {
                     "type": "string",
-                    "description": "Why this stack suits the product and the agents building it."
+                    "description": "Why these tools and this setup suit the project and the agents working on it, and the evidence behind them."
                 },
                 "autonomy": {
                     "type": "string",
                     "enum": AUTONOMY_LEVELS,
                     "description": "How much the user wants to be consulted on decisions that are easy to undo: guide_me, balanced or autonomous."
                 },
-                "scaffold": {
+                "starting_setup": {
                     "type": "string",
-                    "description": "Precise instructions for the scaffolding specialist: the layout, the files and what each holds, the test runner and exact test command if the project has tests, a .gitignore only if the project uses git, and a README covering what it is, how to run it and how to test it. Leave it empty for a codebase that already exists: empty means nothing is scaffolded."
+                    "description": "Precise instructions for the project setup specialist: the smallest useful starting setup for this kind of project, such as folders, templates, checklists, scripts or configuration, what each holds, and a README when it helps. For software with tests, the test runner and exact test command; never a test command otherwise. A .gitignore only if the project uses git. Leave it empty for a project that already exists: empty means nothing is set up."
                 }
             },
             "required": ["name", "description", "kind", "rationale"],
@@ -519,10 +520,10 @@ fn check_environment() -> ToolSpec {
     spec(
         CHECK_ENVIRONMENT,
         "See what the user's own setup says about how they work, before you recommend version \
-         control, a stack, a package manager or a test runner: whether this folder or one around \
-         it is already under version control (git, Jujutsu, Mercurial, Subversion), what their \
-         other projects in their projects folder use, whether git has a global identity, and \
-         which toolchains and tools are installed. It reads, asks nothing and changes nothing.",
+         control or any tool: whether this folder or one around it is already under version \
+         control (git, Jujutsu, Mercurial, Subversion), what their other projects in their \
+         projects folder use, whether git has a global identity, and which toolchains and \
+         tools are installed. It reads, asks nothing and changes nothing.",
         json!({
             "type": "object",
             "properties": {},

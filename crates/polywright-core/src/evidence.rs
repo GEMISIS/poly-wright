@@ -2,11 +2,11 @@
 //! to work.
 //!
 //! PolyWright recommends nothing out of habit. Before the Project Creator
-//! proposes version control, a stack, a package manager or a test runner, it
-//! looks at the evidence: whether the folder already sits in a repository,
-//! what the user's other projects use, whether git knows who they are, and
-//! which tools are installed. Then it decides whether the thing is needed at
-//! all, and asks only when it is.
+//! proposes version control or any tool (and, for software, a stack, a
+//! package manager or a test runner), it looks at the evidence: whether the
+//! folder already sits in a repository, what the user's other projects use,
+//! whether git knows who they are, and which tools are installed. Then it
+//! decides whether the thing is needed at all, and asks only when it is.
 //!
 //! Everything here reads the disk, so it runs on the worker. It never runs
 //! a program: tools are found by looking along `PATH`, and the git identity
@@ -114,9 +114,9 @@ pub struct OtherProject {
     pub name: String,
     /// The version control it uses, if any.
     pub vcs: Vec<VcsKind>,
-    /// Its stack and package managers: its PolyWright configuration's stack
-    /// when it has one, and what its files give away.
-    pub stack: Vec<String>,
+    /// The tools it uses: its PolyWright configuration's tools when it has
+    /// one, and the languages and package managers its files give away.
+    pub tools: Vec<String>,
 }
 
 /// What was found.
@@ -180,7 +180,7 @@ fn others(root: &Path, projects: &Path) -> Vec<OtherProject> {
         .map(|dir| OtherProject {
             name: name_of(dir),
             vcs: kinds_in(dir),
-            stack: stack_of(dir),
+            tools: tools_of(dir),
         })
         .collect()
 }
@@ -198,21 +198,21 @@ fn name_of(path: &Path) -> String {
         .into_owned()
 }
 
-/// A project's stack: its PolyWright configuration's, then the words its
+/// A project's tools: its PolyWright configuration's, then the words its
 /// files give away that the configuration does not already say.
-fn stack_of(dir: &Path) -> Vec<String> {
+fn tools_of(dir: &Path) -> Vec<String> {
     let manifest = std::fs::read_to_string(dir.join(MARKER_DIR).join(MANIFEST_FILE)).ok();
-    let mut stack: Vec<String> = manifest
+    let mut tools: Vec<String> = manifest
         .and_then(|text| toml::from_str::<ProjectManifest>(&text).ok())
-        .map(|manifest| manifest.stack)
+        .map(|manifest| manifest.tools)
         .unwrap_or_default();
     for (file, word) in STACK_FILES {
-        let known = stack.iter().any(|item| item.eq_ignore_ascii_case(word));
+        let known = tools.iter().any(|item| item.eq_ignore_ascii_case(word));
         if !known && dir.join(file).is_file() {
-            stack.push(word.to_string());
+            tools.push(word.to_string());
         }
     }
-    stack
+    tools
 }
 
 /// Whether git's global configuration under `home` names the user.
@@ -279,16 +279,16 @@ impl Evidence {
             .count()
     }
 
-    /// Each stack word the other projects use, with how many use it, most
-    /// used first, then by name.
-    pub fn stacks(&self) -> Vec<(String, usize)> {
+    /// Each tool the other projects use, with how many use it, most used
+    /// first, then by name.
+    pub fn tool_counts(&self) -> Vec<(String, usize)> {
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-        for word in self.others.iter().flat_map(|other| &other.stack) {
+        for word in self.others.iter().flat_map(|other| &other.tools) {
             *counts.entry(word.clone()).or_default() += 1;
         }
-        let mut stacks: Vec<(String, usize)> = counts.into_iter().collect();
-        stacks.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        stacks
+        let mut tools: Vec<(String, usize)> = counts.into_iter().collect();
+        tools.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        tools
     }
 
     /// What was found about version control, one plain sentence per fact,
@@ -352,20 +352,20 @@ impl Evidence {
             } else {
                 vcs.join(", ")
             };
-            let stack = if other.stack.is_empty() {
-                "stack unknown".to_string()
+            let tools = if other.tools.is_empty() {
+                "tools unknown".to_string()
             } else {
-                other.stack.join(", ")
+                other.tools.join(", ")
             };
-            report.push_str(&format!("- {}: {vcs}; {stack}\n", other.name));
+            report.push_str(&format!("- {}: {vcs}; {tools}\n", other.name));
         }
-        let stacks: Vec<String> = self
-            .stacks()
+        let used: Vec<String> = self
+            .tool_counts()
             .iter()
             .map(|(word, count)| format!("{word} ({count})"))
             .collect();
-        if !stacks.is_empty() {
-            report.push_str(&format!("Across them: {}\n", stacks.join(", ")));
+        if !used.is_empty() {
+            report.push_str(&format!("Across them: {}\n", used.join(", ")));
         }
         let tools = if self.tools.is_empty() {
             "none of the common ones".to_string()

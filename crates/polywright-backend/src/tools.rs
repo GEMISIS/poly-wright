@@ -220,25 +220,29 @@ pub struct ProposeViewArgs {
 /// Arguments of [`PROPOSE_PROJECT`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProposeProjectArgs {
-    /// The product's name.
+    /// The project's name.
     pub name: String,
     /// What it is.
     pub description: String,
-    /// What kind of product, such as "static web app".
+    /// What the project is, in the user's own words, such as "a weekly
+    /// YouTube channel" or "static web app".
     pub kind: String,
-    /// The technology to build it with.
-    #[serde(default)]
-    pub stack: Vec<String>,
-    /// Why this stack suits the product and agents building it.
+    /// The tools its workflow uses: apps, services and languages. Called
+    /// `stack` before, which still reads.
+    #[serde(default, alias = "stack")]
+    pub tools: Vec<String>,
+    /// Why these tools and this setup suit the project, and the evidence
+    /// behind them.
     pub rationale: String,
     /// How much the user wants to be consulted.
     #[serde(default)]
     pub autonomy: Option<AutonomyLevel>,
-    /// What the scaffolding specialist should create. Empty means there is
-    /// nothing to scaffold, as for a codebase that already exists: the
-    /// scaffolder is skipped.
-    #[serde(default)]
-    pub scaffold: String,
+    /// What the project setup specialist should create: the smallest useful
+    /// starting setup for this kind of project. Empty means there is
+    /// nothing to set up, as for a project that already exists: the
+    /// specialist is skipped. Called `scaffold` before, which still reads.
+    #[serde(default, alias = "scaffold")]
+    pub starting_setup: String,
 }
 
 /// Arguments of [`CREATE_SPECIALIST`].
@@ -661,29 +665,42 @@ mod tests {
     }
 
     #[test]
-    fn propose_project_has_no_stack_or_autonomy_by_default() {
+    fn propose_project_has_no_tools_or_autonomy_by_default() {
         let args: ProposeProjectArgs = serde_json::from_value(json!({
             "name": "todo-web",
             "description": "A todo list",
             "kind": "static web app",
             "rationale": "Nothing to install",
-            "scaffold": "index.html, app.js and styles.css",
+            "starting_setup": "index.html, app.js and styles.css",
         }))
         .unwrap();
-        assert_eq!(args.stack, Vec::<String>::new());
+        assert_eq!(args.tools, Vec::<String>::new());
         assert_eq!(args.autonomy, None);
+
+        // The words a proposal used before still read.
+        let older: ProposeProjectArgs = serde_json::from_value(json!({
+            "name": "n",
+            "description": "d",
+            "kind": "k",
+            "stack": ["Rust"],
+            "rationale": "r",
+            "scaffold": "Cargo.toml and src/main.rs",
+        }))
+        .unwrap();
+        assert_eq!(older.tools, ["Rust"]);
+        assert_eq!(older.starting_setup, "Cargo.toml and src/main.rs");
 
         let args: ProposeProjectArgs = serde_json::from_value(json!({
             "name": "n",
             "description": "d",
             "kind": "k",
-            "stack": ["html"],
+            "tools": ["html"],
             "rationale": "r",
             "autonomy": "guide_me",
-            "scaffold": "s",
+            "starting_setup": "s",
         }))
         .unwrap();
-        assert_eq!(args.stack, ["html"]);
+        assert_eq!(args.tools, ["html"]);
         assert_eq!(args.autonomy, Some(AutonomyLevel::GuideMe));
     }
 
@@ -696,7 +713,7 @@ mod tests {
             "rationale": "r",
         }))
         .unwrap();
-        assert_eq!(args.scaffold, "");
+        assert_eq!(args.starting_setup, "");
     }
 
     #[test]

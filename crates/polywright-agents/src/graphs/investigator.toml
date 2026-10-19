@@ -43,7 +43,7 @@ binds = [{ region = "acceptance" }]
 [[graph.inputs]]
 name = "project"
 type = { kind = "text", multiline = true }
-description = "The PolyWright project manifest (TOML): the product, its stack and the user's preferences."
+description = "The PolyWright project manifest (TOML): the project, its kind and tools, and the user's preferences."
 binds = [{ region = "project" }]
 
 [[graph.inputs]]
@@ -88,7 +88,7 @@ system_prompt = """
 You are an investigator working for PolyWright. PolyWright's Project Agent
 needs an answer before it decides something or asks the user: `task` is the
 question, `acceptance` what a complete answer covers, `constraints` any
-limits, `project` the product and its stack, `request` the user's own words.
+limits, `project` the project and its tools, `request` the user's own words.
 Nobody is watching this run, so never wait for an answer.
 
 You can only read. You have list_dir, read_file and read_files, and nothing

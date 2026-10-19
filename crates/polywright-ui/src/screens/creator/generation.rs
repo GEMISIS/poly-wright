@@ -27,7 +27,7 @@ use crate::widgets::{
 
 /// What the subtitle says while a new project is set up.
 pub(crate) const NEW_BUILDING: &str = "The creator is turning the interview into a project model, \
-    initial codebase, and a focused set of editable panels.";
+    a starting setup, and a focused set of editable panels.";
 
 /// What the subtitle says while an existing folder is set up.
 pub(crate) const SETUP_BUILDING: &str = "The creator is saving what it learned about your project \
@@ -71,7 +71,7 @@ fn steps(kind: FlowKind, creation: &Creation) -> Vec<CreationProgress> {
 pub(crate) fn doing(step: CreationStep) -> &'static str {
     match step {
         CreationStep::SaveConfig => "Writing the configuration",
-        CreationStep::Scaffold => "Starting the scaffolder",
+        CreationStep::Scaffold => "Starting the setup",
         CreationStep::Panels => "Choosing the panels",
     }
 }
@@ -308,7 +308,7 @@ fn row(
 /// opened once setting up was over, and open the drawer to show it.
 fn ask(ctx: &mut Ctx<'_>, step: CreationStep, name: &str) {
     let text = match step {
-        CreationStep::Scaffold => format!("Scaffold {name} as we planned."),
+        CreationStep::Scaffold => format!("Set {name} up as we planned."),
         _ => RETRY_PANELS.to_string(),
     };
     ctx.ui_state.ask_agent(None);

@@ -94,7 +94,7 @@ fn finish(h: &Harness, task: &TaskId, status: TaskStatus, summary: &str) {
 /// starts or setting up is over.
 fn unscaffolded(then: Vec<Step>, status: BackendStatus) -> Harness {
     let mut empty = proposal();
-    empty["scaffold"] = json!("");
+    empty["starting_setup"] = json!("");
     let mut steps = vec![calls(vec![call("p", PROPOSE_PROJECT, empty)])];
     steps.extend(then);
     let rig = with_designer(Rig::with(steps, Vec::new(), status).without_state());
@@ -148,7 +148,7 @@ fn a_new_project_lands_its_scaffold_then_its_designed_panels() {
     assert_eq!(
         messages[0].content,
         MessageContent::Notice {
-            text: "Todo is set up. The scaffold is in your project.".to_string(),
+            text: "Todo is set up. Its starting setup is in your project.".to_string(),
             tone: NoticeTone::Success,
         }
     );
@@ -181,8 +181,8 @@ fn a_new_project_lands_its_scaffold_then_its_designed_panels() {
     for part in [
         "Name: Todo",
         "Kind: static web app",
-        "Stack: html, javascript",
-        "Scaffold: Create index.html",
+        "Tools: html, javascript",
+        "Starting setup: Create index.html",
     ] {
         assert!(asked.contains(part), "{asked}");
     }
@@ -412,7 +412,7 @@ fn a_designer_that_cannot_start_leaves_the_panels_to_the_project_agent() {
 
     // Its worktree cannot be made.
     let mut empty = proposal();
-    empty["scaffold"] = json!("");
+    empty["starting_setup"] = json!("");
     let rig = with_designer(creator_rig(vec![calls(vec![call(
         "p",
         PROPOSE_PROJECT,
@@ -489,8 +489,8 @@ fn a_scaffold_that_cannot_land_waits_in_changes_and_the_step_says_why() {
             messages[0].content,
             MessageContent::Notice {
                 text: format!(
-                    "Todo is set up, but its scaffold is waiting in Changes: {reason}. Review it \
-                     there and apply it when you're ready."
+                    "Todo is set up, but its starting setup is waiting in Changes: {reason}. Review \
+                     it there and apply it when you're ready."
                 ),
                 tone: NoticeTone::Warning,
             }
@@ -522,7 +522,7 @@ fn a_landed_scaffold_whose_worktree_stays_says_so() {
     let warning = h.notice();
     assert_eq!(
         warning,
-        "Applied \"Scaffold Todo\", but its worktree could not be removed: git remove failed: a test \
+        "Applied \"Set up Todo\", but its worktree could not be removed: git remove failed: a test \
          failure"
     );
     finished(&mut h);

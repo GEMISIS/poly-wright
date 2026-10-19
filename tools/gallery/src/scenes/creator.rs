@@ -100,7 +100,7 @@ fn proposal_question(new: bool) -> Question {
         prompt: format!(
             "{title} \"Northstar\"?\n\nA local-first planning app for small product teams, \
              with roadmaps everyone can edit offline and share with a link.\n\nKind: desktop \
-             app\nStack: Tauri, TypeScript, SQLite\nWhy: Offline editing is the heart of it, \
+             app\nTools: Tauri, TypeScript, SQLite\nWhy: Offline editing is the heart of it, \
              so plans live in a local database and sync when a connection is there.\n\n{effect}"
         ),
         options: vec![
@@ -185,7 +185,7 @@ fn permission(stage: &mut Stage) {
     generating(stage);
     let record = fixtures::task(
         "t_scaffold",
-        "Scaffold the project",
+        "Set up Northstar",
         "scaffolder",
         polywright_core::TaskStatus::NeedsAttention {
             reason: "Waiting for approval to run a tool".to_string(),
@@ -215,7 +215,7 @@ fn permission(stage: &mut Stage) {
     stage.settle();
 }
 
-/// The same, the dialog set aside: the Scaffold row waits for the user's
+/// The same, the dialog set aside: the Set up row waits for the user's
 /// OK, with Review to bring the request back.
 fn waiting(stage: &mut Stage) {
     permission(stage);
@@ -230,7 +230,7 @@ fn failed(stage: &mut Stage) {
             (
                 CreationStep::Scaffold,
                 StepState::Failed(
-                    "The scaffolder stopped before the first files were made.".to_string(),
+                    "Project setup stopped before the starting setup was made.".to_string(),
                 ),
                 Some("npm ERR! code ERESOLVE: unable to resolve dependency tree"),
             ),

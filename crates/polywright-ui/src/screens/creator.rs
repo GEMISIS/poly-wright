@@ -92,7 +92,7 @@ pub(crate) enum FlowOutcome {
 
 /// The new project flow's steps.
 pub(crate) const NEW_STEPS: [&str; 3] = [
-    "Describe the product",
+    "Describe the project",
     "Shape the approach",
     "Generate workspace",
 ];
@@ -112,8 +112,8 @@ pub(crate) const NEW_NOTE: &str = "Start with intent, not a template. The creato
     conversation into the initial project model, agents, and panels.";
 
 /// What setting up an existing folder does, in plain words.
-pub(crate) const SETUP_NOTE: &str = "PolyWright keeps a small configuration with your code, like \
-    an editor’s workspace settings, so the project’s panels and preferences travel with it. \
+pub(crate) const SETUP_NOTE: &str = "PolyWright keeps a small configuration with your project, \
+    like an editor’s workspace settings, so the project’s panels and preferences travel with it. \
     Nothing else in your project changes.";
 
 /// What the flow says when no model is connected.

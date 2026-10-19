@@ -9,7 +9,7 @@
 //! | General | appearance, the background chime, the projects folder |
 //! | Notifications | whether a desktop notification says when setup finishes or a task needs the user |
 //! | Model | the API key, where it is kept, the model |
-//! | This project | name, description, kind, stack and the project's own autonomy |
+//! | This project | name, description, kind, tools and the project's own autonomy |
 //! | Workspace | where panel files are kept: in the project, or on this Mac only |
 //! | Decisions & autonomy | the user's default autonomy level, explained, and whether agents run commands without asking |
 //! | Setup | the full setup checklist |

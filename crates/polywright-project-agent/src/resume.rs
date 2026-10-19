@@ -37,8 +37,8 @@ use crate::turn::conversation;
 
 /// The Scaffold step's failure when PolyWright stopped before the
 /// scaffolder started.
-pub(crate) const SCAFFOLD_STOPPED: &str = "PolyWright closed before the project's first files \
-    were started. Ask the Project Agent to scaffold it when you're ready.";
+pub(crate) const SCAFFOLD_STOPPED: &str = "PolyWright closed before the project's starting \
+    setup began. Ask the Project Agent to set it up when you're ready.";
 
 impl Service {
     /// Read the record of setting the project up and, when it was under
@@ -180,7 +180,7 @@ impl Service {
             CreatorMode::NewProject => (
                 StepState::Failed(SCAFFOLD_STOPPED.to_string()),
                 format!(
-                    "The project is set up, but its scaffold never started: {SCAFFOLD_STOPPED}"
+                    "The project is set up, but its starting setup never began: {SCAFFOLD_STOPPED}"
                 ),
                 true,
                 NoticeTone::Warning,

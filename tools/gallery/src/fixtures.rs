@@ -280,7 +280,7 @@ pub fn config() -> polywright_core::manifest::ProjectManifest {
     polywright_core::manifest::ProjectManifest {
         description: "A local-first planning app for small product teams.".to_string(),
         kind: Some("desktop app".to_string()),
-        stack: vec!["Tauri".to_string(), "TypeScript".to_string()],
+        tools: vec!["Tauri".to_string(), "TypeScript".to_string()],
         ..polywright_core::manifest::ProjectManifest::named("Northstar")
     }
 }

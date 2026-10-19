@@ -23,7 +23,7 @@ use crate::generate::{NEEDS_MODEL, NO_PANELS, PANELS_STOPPED};
 /// What the existing-project creator proposes: no scaffold.
 fn existing_proposal() -> Value {
     let mut proposal = proposal();
-    proposal["scaffold"] = json!("");
+    proposal["starting_setup"] = json!("");
     proposal["rationale"] = json!("It already has a headless test runner.");
     proposal
 }
@@ -92,10 +92,10 @@ fn the_existing_creator_reads_first_and_sets_up_without_a_scaffold() {
     let question = h.question();
     assert_eq!(
         question.prompt,
-        "Set up \"Todo\"?\n\nA tiny todo list.\n\nKind: static web app\nStack: html, javascript\n\
+        "Set up \"Todo\"?\n\nA tiny todo list.\n\nKind: static web app\nTools: html, javascript\n\
          Why: It already has a headless test runner.\n\nThis saves PolyWright's configuration \
-         with your code, so its panels and preferences travel with it. Nothing else in your \
-         project changes."
+         with your project, so its panels and preferences travel with it. Nothing else in \
+         your project changes."
     );
     let labels: Vec<&str> = question.options.iter().map(|o| o.label.as_str()).collect();
     assert_eq!(labels, ["Set it up", "Change something"]);

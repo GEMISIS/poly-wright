@@ -23,7 +23,7 @@ fn manifest() -> ProjectManifest {
     let mut manifest = ProjectManifest::named("todo-web");
     manifest.description = "A small todo app".to_string();
     manifest.kind = Some("static web app".to_string());
-    manifest.stack = vec!["html".to_string(), "javascript".to_string()];
+    manifest.tools = vec!["html".to_string(), "javascript".to_string()];
     manifest.preferences = Preferences {
         autonomy: Some(AutonomyLevel::GuideMe),
         categories: [

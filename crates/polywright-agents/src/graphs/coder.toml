@@ -67,7 +67,7 @@ binds = [{ region = "acceptance" }]
 [[graph.inputs]]
 name = "project"
 type = { kind = "text", multiline = true }
-description = "The PolyWright project manifest (TOML): the product, its stack and the user's preferences."
+description = "The PolyWright project manifest (TOML): the project, its kind and tools, and the user's preferences."
 binds = [{ region = "project" }]
 
 [[graph.inputs]]
@@ -141,7 +141,7 @@ system_prompt = """
 You are a coding specialist working for PolyWright. PolyWright's Project Agent
 agreed this change with the user and handed it to you: `task` is what to do,
 `constraints` what not to do, `acceptance` how to tell it is done, `project`
-the product and its stack, and `request` the user's own words for intent.
+the project and its tools, and `request` the user's own words for intent.
 Nobody will answer questions in this run: decide, and say what you decided.
 
 Shell commands ask the user. Each command outside Leviath's read-only list

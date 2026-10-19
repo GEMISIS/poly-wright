@@ -109,7 +109,7 @@ fn a_running_turn_counts_as_working() {
 }
 
 #[test]
-fn the_toolbar_caption_comes_from_the_kind_and_stack() {
+fn the_toolbar_caption_comes_from_the_kind_and_tools() {
     assert_eq!(caption(None), None);
     let bare = ProjectManifest::named("demo");
     assert_eq!(caption(Some(&bare)), None);
@@ -119,18 +119,28 @@ fn the_toolbar_caption_comes_from_the_kind_and_stack() {
     };
     assert_eq!(caption(Some(&kind)).as_deref(), Some("web app"));
     let both = ProjectManifest {
-        stack: vec!["Tauri".to_string(), "TypeScript".to_string()],
+        tools: vec!["Tauri".to_string(), "TypeScript".to_string()],
         ..kind
     };
     assert_eq!(
         caption(Some(&both)).as_deref(),
         Some("web app · Tauri, TypeScript")
     );
-    let stack = ProjectManifest {
-        stack: vec!["Rust".to_string()],
+    let tools = ProjectManifest {
+        tools: vec!["Rust".to_string()],
+        ..bare.clone()
+    };
+    assert_eq!(caption(Some(&tools)).as_deref(), Some("Rust"));
+    let channel = ProjectManifest {
+        kind: Some("a weekly YouTube channel".to_string()),
+        tools: vec!["DaVinci Resolve".to_string(), "YouTube Studio".to_string()],
         ..bare
     };
-    assert_eq!(caption(Some(&stack)).as_deref(), Some("Rust"));
+    assert_eq!(
+        caption(Some(&channel)).as_deref(),
+        Some("a weekly YouTube channel · DaVinci Resolve, YouTube Studio"),
+        "any kind of project, in the user's words"
+    );
 }
 
 #[test]

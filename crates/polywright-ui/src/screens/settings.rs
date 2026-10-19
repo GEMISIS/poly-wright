@@ -36,7 +36,7 @@ pub enum SettingsSection {
     Notifications,
     /// The model and its key.
     Model,
-    /// This project's own configuration: name, description, kind, stack.
+    /// This project's own configuration: name, description, kind, tools.
     Project,
     /// Where generated panels' files are kept.
     Workspace,

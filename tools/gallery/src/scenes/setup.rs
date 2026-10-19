@@ -80,7 +80,7 @@ fn setting_up(stage: &mut Stage) {
     interview(stage);
     let scaffolder = fixtures::task(
         "t_scaffold",
-        "Scaffold Northstar",
+        "Set up Northstar",
         "scaffolder",
         TaskStatus::Running {
             stage: Some("build".to_string()),
@@ -116,13 +116,13 @@ fn progress(stage: &mut Stage) {
 
 /// Recent projects, Northstar among them.
 fn recents() -> Vec<ProjectCard> {
-    let card = |name: &str, path: &str, minutes: u64, kind: &str, stack: &[&str]| ProjectCard {
+    let card = |name: &str, path: &str, minutes: u64, kind: &str, tools: &[&str]| ProjectCard {
         path: PathBuf::from(path),
         name: name.to_string(),
         last_opened: ago(minutes),
         description: format!("{name}, as its team keeps it."),
         kind: Some(kind.to_string()),
-        stack: stack.iter().map(|part| part.to_string()).collect(),
+        tools: tools.iter().map(|part| part.to_string()).collect(),
         panels: 4,
         status: CardStatus::Ready,
     };

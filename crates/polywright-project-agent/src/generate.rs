@@ -397,15 +397,15 @@ pub(crate) fn storage_word(storage: PanelStorage) -> &'static str {
 pub(crate) fn starting_request(args: &ProposeProjectArgs) -> String {
     let mut request = format!(
         "{STARTING_REQUEST}\n\nThe proposal the user accepted:\nName: {}\nDescription: {}\n\
-         Kind: {}\nStack: {}\nWhy: {}",
+         Kind: {}\nTools: {}\nWhy: {}",
         args.name,
         args.description,
         args.kind,
-        args.stack.join(", "),
+        args.tools.join(", "),
         args.rationale
     );
-    if !args.scaffold.trim().is_empty() {
-        request.push_str(&format!("\nScaffold: {}", args.scaffold.trim()));
+    if !args.starting_setup.trim().is_empty() {
+        request.push_str(&format!("\nStarting setup: {}", args.starting_setup.trim()));
     }
     request
 }

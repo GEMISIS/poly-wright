@@ -18,12 +18,15 @@ pub struct ProjectManifest {
     /// What the product is, in a sentence or two.
     #[serde(default)]
     pub description: String,
-    /// What kind of product it is, such as "static web app" or "native game".
+    /// What the project is, in the user's own words: "a weekly YouTube
+    /// channel", "social media for a bakery", "static web app".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    /// The technology it is built with, such as `["html", "javascript"]`.
-    #[serde(default)]
-    pub stack: Vec<String>,
+    /// The tools its workflow uses: apps, services and languages, such as
+    /// `["DaVinci Resolve", "ffmpeg"]` or `["html", "javascript"]`. Older
+    /// manifests call it `stack`, which reads the same.
+    #[serde(default, alias = "stack")]
+    pub tools: Vec<String>,
     /// The project's decision preferences, overriding the user's defaults.
     #[serde(default)]
     pub preferences: Preferences,
@@ -41,7 +44,7 @@ impl ProjectManifest {
             name: name.to_string(),
             description: String::new(),
             kind: None,
-            stack: Vec::new(),
+            tools: Vec::new(),
             preferences: Preferences::default(),
             panel_storage: None,
         }
@@ -60,7 +63,7 @@ mod tests {
         assert_eq!(manifest.name, "todo-web");
         assert_eq!(manifest.description, "");
         assert_eq!(manifest.kind, None);
-        assert_eq!(manifest.stack, Vec::<String>::new());
+        assert_eq!(manifest.tools, Vec::<String>::new());
         assert_eq!(manifest.preferences, Preferences::default());
         assert_eq!(manifest.panel_storage, None);
     }
@@ -72,7 +75,7 @@ mod tests {
             name: "todo-web".to_string(),
             description: "A todo list".to_string(),
             kind: Some("static web app".to_string()),
-            stack: vec!["html".to_string(), "css".to_string()],
+            tools: vec!["html".to_string(), "css".to_string()],
             preferences: Preferences {
                 autonomy: Some(AutonomyLevel::Balanced),
                 categories: [(DecisionCategory::Design, CategoryRule::AlwaysAsk)].into(),
@@ -87,6 +90,29 @@ mod tests {
         let json: ProjectManifest =
             serde_json::from_str(&serde_json::to_string(&manifest).unwrap()).unwrap();
         assert_eq!(json, manifest);
+    }
+
+    #[test]
+    fn an_older_manifest_s_stack_reads_as_its_tools_and_any_kind_is_words() {
+        let old: ProjectManifest = toml::from_str(
+            "schema = 1\nname = \"todo-web\"\nkind = \"static web app\"\nstack = [\"html\", \
+             \"javascript\"]\n",
+        )
+        .unwrap();
+        assert_eq!(old.tools, ["html", "javascript"], "nothing is lost");
+        let text = toml::to_string(&old).unwrap();
+        assert!(
+            text.contains("tools = [\"html\", \"javascript\"]"),
+            "{text}"
+        );
+        assert!(!text.contains("stack"), "{text}");
+        let channel: ProjectManifest = toml::from_str(
+            "schema = 1\nname = \"Cooking with Sam\"\nkind = \"a weekly YouTube channel\"\ntools \
+             = [\"DaVinci Resolve\", \"YouTube Studio\"]\n",
+        )
+        .unwrap();
+        assert_eq!(channel.kind.as_deref(), Some("a weekly YouTube channel"));
+        assert_eq!(channel.tools, ["DaVinci Resolve", "YouTube Studio"]);
     }
 
     #[test]

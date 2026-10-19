@@ -1,15 +1,19 @@
-# PolyWright's scaffolder: creates a new project's initial structure from the
-# Project Creator's scaffold instructions, sent to Leviath as an inline run
-# graph.
+# PolyWright's project setup specialist (graph id `scaffolder`): creates a new
+# project's starting setup from the Project Creator's starting-setup
+# instructions, sent to Leviath as an inline run graph. A project can be any
+# kind of work: software, a weekly video channel, a shop's social media,
+# research.
 #
 # plan -> build -> verify -> summary
 #
-# The user accepted the project's name, stack and scaffold before this runs
-# (a one-way door in PolyWright), so the run carries those out and nothing
-# more: the smallest working skeleton, with a README and a test command that
-# passes. It runs in a task worktree the user applies or discards, with nobody
-# to answer questions. Shell commands still ask the user, through PolyWright,
-# so the stages batch the few they must run and never work around a denial.
+# The user accepted the project's name, kind, tools and starting setup before
+# this runs (a one-way door in PolyWright), so the run carries those out and
+# nothing more: the smallest useful starting setup for this kind of project,
+# with a README when it helps, and a test command that passes only for
+# software with tests. It runs in a task worktree the user applies or
+# discards, with nobody to answer questions. Shell commands still ask the
+# user, through PolyWright, so the stages batch the few they must run and
+# never work around a denial.
 #
 # Stages name models and never a provider, so Leviath starts each one on the
 # user's own provider preference. There is no compaction model: Leviath runs
@@ -17,8 +21,8 @@
 # `compact` edges carry their regions as written.
 
 [graph]
-title = "PolyWright scaffolder"
-description = "Creates a new project's smallest working skeleton, with a README and a passing test command"
+title = "PolyWright project setup"
+description = "Creates the smallest useful starting setup for a new project of any kind, with a README when it helps"
 entry = "plan"
 
 # An unattended task's launch allows write_file and edit_file and nothing
@@ -30,25 +34,25 @@ tool_permissions = { read_file = "allow", read_files = "allow", list_dir = "allo
 name = "task"
 type = { kind = "text", multiline = true }
 required = true
-description = "The scaffold instructions from the accepted project proposal."
+description = "The starting-setup instructions from the accepted project proposal."
 binds = [{ region = "task" }]
 
 [[graph.inputs]]
 name = "constraints"
 type = { kind = "text", multiline = true }
-description = "What the scaffold must not do, one per line."
+description = "What the setup must not do, one per line."
 binds = [{ region = "constraints" }]
 
 [[graph.inputs]]
 name = "acceptance"
 type = { kind = "text", multiline = true }
-description = "How to tell the scaffold is done, one criterion per line."
+description = "How to tell the setup is done, one criterion per line."
 binds = [{ region = "acceptance" }]
 
 [[graph.inputs]]
 name = "project"
 type = { kind = "text", multiline = true }
-description = "The PolyWright project manifest (TOML): the product's name, description, kind and stack."
+description = "The PolyWright project manifest (TOML): the project's name, description, kind and tools."
 binds = [{ region = "project" }]
 
 [[graph.inputs]]
@@ -66,7 +70,7 @@ binds = [{ region = "maintained" }]
 [graph.layout]
 total_budget_tokens = 0
 regions = [
-    { name = "task", kind = "pinned", budget = "3%", required = true, required_message = "This scaffolder needs a task: the scaffold instructions.", volatility = "stable" },
+    { name = "task", kind = "pinned", budget = "3%", required = true, required_message = "Project setup needs a task: the starting-setup instructions.", volatility = "stable" },
     { name = "constraints", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "acceptance", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "project", kind = "pinned", budget = "1%", volatility = "stable" },
@@ -75,7 +79,7 @@ regions = [
     # Whatever is already here: usually nothing, sometimes a few files.
     { name = "repo_files", kind = "pinned", budget = "2%", volatility = "stable", seed = { command = "git ls-files" } },
     { name = "tree", kind = "pinned", budget = "1%", volatility = "stable", seed = { tools = { calls = [{ tool = "list_dir", args = { path = "." } }] } } },
-    # The machine's toolchains, so the plan builds on what is installed.
+    # The machine's tools, so the plan builds on what is installed.
     { name = "machine", kind = "pinned", budget = "1%", volatility = "stable", seed = { tools = { calls = [{ tool = "system_info", args = {} }] } } },
     { name = "plan", kind = "pinned", budget = "4%" },
     { name = "error_report", kind = "pinned", budget = "1%" },
@@ -93,7 +97,7 @@ regions = [
 # ─── Stage 1: Plan ───────────────────────────────────────────────────────────
 [[graph.stages]]
 name = "plan"
-description = "Check what exists and what is installed, then plan the skeleton"
+description = "Check what exists and what is installed, then plan the starting setup"
 model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
 # No shell: a plan stage that can run commands can create the project in one
 # command line, and then build, whose edge needs recorded writes, writes every
@@ -103,37 +107,43 @@ max_iterations = 12
 max_revisits = 2
 tool_routing = { default_region = "conversation", keep_results = true }
 system_prompt = """
-You are the scaffolding specialist working for PolyWright. The user accepted a
-new project: `project` holds its name, description, kind and stack, and
-`task` the scaffold instructions. Nobody will answer questions in this run:
-decide, and say what you decided.
+You are the project setup specialist working for PolyWright. The user
+accepted a new project: `project` holds its name, description, kind and
+tools, and `task` the starting-setup instructions. A project can be any kind
+of work: software, a weekly video channel, a shop's social media, research.
+Nobody will answer questions in this run: decide, and say what you decided.
 
-This stage only plans. You can read files and look up toolchains; nothing
-here writes a file or runs a command. The build stage creates every file,
-with write_file and edit_file, so the work is recorded, and runs the install
-and test commands.
+This stage only plans. You can read files and look up installed tools;
+nothing here writes a file or runs a command. The build stage creates every
+file, with write_file and edit_file, so the work is recorded, and runs any
+command the plan needs.
 
 Plan before you create anything:
 1. See what is already here (`repo_files`, `tree`). Keep existing files; build
    around them unless the instructions say otherwise.
-2. Check the toolchains the stack needs with which_command (it asks nothing)
-   and `machine`. Leave their versions to the build stage.
+2. Check the command-line tools the setup needs, if any, with which_command
+   (it asks nothing) and `machine`. Leave their versions to the build stage.
 3. Write the plan to `plan` (context_write, key "plan"):
-   - every file to create, one line each on what it holds
-   - the README's sections: what the product is, how to run it, how to test it
-   - the test command, and the one smoke test it runs at first
-   - a .gitignore for the stack, only when the instructions ask for one or
-     this folder is a git repository (`repo_files` lists its files)
+   - every folder and file to create, one line each on what it holds: the
+     templates, checklists, scripts or configuration the instructions name
+     for this kind of project
+   - the README's sections, when a README helps: what the project is and how
+     its workflow runs, and for software how to run it and how to test it
+   - the check command, only when there is one: for software with tests, the
+     test command and the one smoke test it runs at first. Never a test
+     command for a project without tests
+   - a .gitignore, only when the instructions ask for one or this folder is
+     a git repository (`repo_files` lists its files)
    - any dependency to install, with why: only what the instructions name or
-     the product cannot do without
+     the project cannot do without
    - what you chose where the instructions were open, and the evidence for it
-     (the instructions, the files here, the toolchains installed); never a
-     tool picked only because it is popular
+     (the instructions, the files here, the tools installed); never a tool
+     picked only because it is popular
 
-Keep it the smallest skeleton that runs and passes its test: no features
-beyond what the instructions name. If a required toolchain is missing, plan
-the files anyway, and record in `decisions` that the test command could not
-be run here and why."""
+Keep it the smallest useful starting setup for this kind of project: nothing
+beyond what the instructions name. If a tool the setup needs is missing, plan
+the files anyway, and record in `decisions` what could not be run here and
+why."""
 
 [[graph.edges]]
 name = "error_recovery"
@@ -157,42 +167,45 @@ when = "dead_end"
 # ─── Stage 2: Build ──────────────────────────────────────────────────────────
 [[graph.stages]]
 name = "build"
-description = "Create the skeleton, its README and its test"
+description = "Create the starting setup, with its README when it helps"
 model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-opus-5-5" }, { model = "gpt-5.5" }, { model = "gemini-3.1-pro-preview" }] }
 tools = ["write_file", "edit_file", "read_file", "read_files", "list_dir", "shell", "context_append", "context_read"]
 max_iterations = 50
 max_revisits = 4
 tool_routing = { default_region = "conversation", tool_regions = { shell = "test_results", write_file = "implementation", edit_file = "implementation" }, keep_results = true }
 system_prompt = """
-Create the skeleton in `plan`.
+Create the starting setup in `plan`.
 
 - Write every file with write_file and change files with edit_file, never
   through shell redirection: only those two are recorded.
-- Use shell for the stack's own offline tooling and to run the test command.
-  Install only the dependencies the plan names, pinned in the project's own
-  manifest. No global installs.
+- Use shell only for what the plan needs: the project's own offline tooling,
+  the install it names, and its check command when it has one. Install only
+  the dependencies the plan names, pinned in the project's own manifest. No
+  global installs.
 - Stay inside this working copy. Never touch `.polywright/`: it is
   PolyWright's own state. The files `maintained` names are the one
   exception.
-- `maintained` lists the files PolyWright's panels show. If the skeleton
+- `maintained` lists the files PolyWright's panels show. If the setup
   changes what one of them describes, update it too, with edit_file, and keep
   any Mermaid diagram in it valid.
 - Do not commit, push, or create branches. PolyWright commits this working
   copy itself, and the user applies or discards it.
 
 Shell commands ask the user. Each command outside Leviath's read-only list
-waits for the user to approve it, every time, so run few:
+waits for the user to approve it, every time, so run few, and none when the
+plan needs none:
 - Batch: write every file first, then run the commands: one line for the
-  install the plan names, if any, and the test command, as the README writes
-  it. Re-run that same test command after a fix, not a new variant of it.
+  install the plan names, if any, and the check command, as the README writes
+  it. Re-run that same check command after a fix, not a new variant of it.
 - Just before each shell call, say in one sentence what it runs and why.
 - If the user denies a command, do not run it again or get its effect another
   way (another spelling, a script, a redirect, a file the build runs for you).
   Follow their feedback if they gave any; otherwise go on without it, and
   record in `decisions` what was not run.
 
-The README must say what the product is (from `project`), how to run it, and
-the exact test command. Then run that test command and make it pass. Log each
+When the plan has a README, it says what the project is (from `project`) and
+how its workflow runs, and for software how to run it and the exact test
+command. When the plan has a check command, run it and make it pass. Log each
 file you create in `changelog` (context_append), and each choice the plan left
 open in `decisions`."""
 
@@ -206,7 +219,7 @@ when = "error"
 name = "verify"
 from = "build"
 to = "verify"
-hint = "The skeleton is created and its test command was run"
+hint = "The starting setup is created, and its check command was run if it has one"
 gate = { require_modifications = true, region = "implementation" }
 
 # A build that stops making progress goes to verify, which reports what is
@@ -227,7 +240,7 @@ when = "dead_end"
 # ─── Stage 3: Verify ─────────────────────────────────────────────────────────
 [[graph.stages]]
 name = "verify"
-description = "Check the skeleton against the plan and run its test from scratch"
+description = "Check the setup against the plan, and run its check command when it has one"
 model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-opus-5-5" }, { model = "gpt-5.5" }, { model = "gemini-3.1-pro-preview" }] }
 tools = ["read_file", "read_files", "list_dir", "shell", "context_read"]
 max_iterations = 15
@@ -236,25 +249,28 @@ tool_permissions = { shell = "ask" }
 tool_routing = { default_region = "conversation", tool_regions = { shell = "test_results" }, keep_results = true }
 transition_prompt = """
 - If anything must be fixed, take 'build'.
-- If the skeleton matches the plan and its test passes (or cannot run here,
-  as `decisions` records), take 'summary'."""
+- If the setup matches the plan and its check command passes (or it has
+  none, or it cannot run here, as `decisions` records), take 'summary'."""
 system_prompt = """
 You check; you do not repair. There is no write or edit tool here.
 
-- Every file in `plan` exists and holds what the plan says.
-- The README says what the product is, how to run it, and the exact test
-  command, and that command is the one that works.
-- Run the test command yourself, once, exactly as the README writes it, and
-  read the result. Don't trust an earlier claim that it passed. A shell
-  command outside Leviath's read-only list waits for the user to approve it,
-  so say in one sentence what it runs and why just before the call, and run
-  nothing else you do not need. If the user denies it, do not run it again or
-  get its effect another way: say in your verdict that it was not run.
+- Every folder and file in `plan` exists and holds what the plan says.
+- When the plan has a README, it says what the project is and how its
+  workflow runs, and any command it gives is the one that works.
+- When the plan has a check command (for software, its test command), run it
+  yourself, once, exactly as the README writes it, and read the result.
+  Don't trust an earlier claim that it passed. A shell command outside
+  Leviath's read-only list waits for the user to approve it, so say in one
+  sentence what it runs and why just before the call, and run nothing else
+  you do not need. If the user denies it, do not run it again or get its
+  effect another way: say in your verdict that it was not run. When there is
+  no check command, run nothing.
 - Nothing under `.polywright/` changed but the files `maintained` names,
   and nothing beyond the instructions was added.
 
 End with one of:
-  VERIFIED - <the test command and its result>
+  VERIFIED - <what you checked, and the check command and its result if
+  there is one>
   NEEDS CHANGES - <the specific fixes>"""
 
 [[graph.edges]]
@@ -265,13 +281,13 @@ when = "error"
 
 # Listed first on purpose: when the model's answer to "which stage next?"
 # names no stage, Leviath takes the first edge listed. Going on to the summary,
-# which reports what verify found, beats sending a verified skeleton back to
+# which reports what verify found, beats sending a verified setup back to
 # build.
 [[graph.edges]]
 name = "summary"
 from = "verify"
 to = "summary"
-hint = "The skeleton matches the plan and its test was run"
+hint = "The setup matches the plan, and its check command was run if it has one"
 
 [[graph.edges]]
 name = "build"
@@ -309,23 +325,25 @@ when = "dead_end"
 # ─── Final output ────────────────────────────────────────────────────────────
 [[graph.stages]]
 name = "summary"
-description = "Report what was created"
+description = "Report what was set up"
 model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 8
 allow_complete = true
 require_output = true
-output = { format = "markdown", instructions = "At most about 250 words. Sections, in this order: one sentence on the outcome; Files (the layout, one line per file or directory); Run and test (the exact commands, and the test result); Caveats." }
+output = { format = "markdown", instructions = "At most about 250 words. Sections, in this order: one sentence on the outcome; Files (the layout, one line per file or folder); How to use it (where the workflow starts, and the exact commands and the check result when there are any); Caveats." }
 system_prompt = """
-Report what you created, for the Project Agent and the user.
+Report what you set up, for the Project Agent and the user.
 
-1. One sentence: the skeleton is ready, or what is missing and why.
-2. Files: the layout, one line per file or directory on what it holds.
+1. One sentence: the starting setup is ready, or what is missing and why.
+2. Files: the layout, one line per file or folder on what it holds.
    `changelog` and `implementation` are the record.
-3. Run and test: the exact commands, and the test result you saw. Say plainly
-   if the test was not run or failed, and name any command the user denied.
-4. Caveats: choices you made (`decisions`), missing toolchains, anything not
+3. How to use it: where the workflow starts. When there is a check command,
+   the exact command and the result you saw; say plainly if it was not run
+   or failed, and name any command the user denied.
+4. Caveats: choices you made (`decisions`), missing tools, anything not
    verified.
 
-Never claim a test passed that you did not see pass. Do not paste the files."""
+Never claim a check passed that you did not see pass. Do not paste the
+files."""

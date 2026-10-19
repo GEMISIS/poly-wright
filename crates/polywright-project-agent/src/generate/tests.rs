@@ -215,20 +215,20 @@ fn the_designer_is_told_the_proposal_and_where_panels_are_kept() {
         name: "Todo".to_string(),
         description: "A tiny todo list.".to_string(),
         kind: "static web app".to_string(),
-        stack: vec!["html".to_string(), "javascript".to_string()],
+        tools: vec!["html".to_string(), "javascript".to_string()],
         rationale: "Plain files.".to_string(),
         autonomy: None,
-        scaffold: " index.html and a test ".to_string(),
+        starting_setup: " index.html and a test ".to_string(),
     };
     assert_eq!(
         starting_request(&args),
         format!(
             "{STARTING_REQUEST}\n\nThe proposal the user accepted:\nName: Todo\nDescription: A \
-             tiny todo list.\nKind: static web app\nStack: html, javascript\nWhy: Plain \
-             files.\nScaffold: index.html and a test"
+             tiny todo list.\nKind: static web app\nTools: html, javascript\nWhy: Plain \
+             files.\nStarting setup: index.html and a test"
         )
     );
-    args.scaffold = "  ".to_string();
+    args.starting_setup = "  ".to_string();
     assert!(starting_request(&args).ends_with("Why: Plain files."));
 }
 

@@ -90,8 +90,8 @@ fn built_in() -> Vec<AgentSummary> {
         ),
         agent(
             "scaffolder",
-            "Scaffolder",
-            "Creates a new project's first files and checks they build.",
+            "Project setup",
+            "Creates a new project's starting setup, for any kind of project.",
             false,
         ),
     ]

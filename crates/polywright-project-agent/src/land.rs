@@ -20,7 +20,7 @@ use crate::tasks::uncommitted;
 
 /// The ledger's summary for the first scaffold, applied at once.
 pub(crate) const FIRST_SCAFFOLD: &str =
-    "Applied the first scaffold, since you accepted the project";
+    "Applied the starting setup, since you accepted the project";
 
 /// The ledger's summary for the starting panels, applied at once.
 pub(crate) const STARTING_PANELS: &str =

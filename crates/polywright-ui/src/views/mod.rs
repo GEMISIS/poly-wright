@@ -241,14 +241,14 @@ impl UiState {
 pub(crate) struct ConfigDraft {
     /// The configuration the edit started from.
     pub(crate) base: ProjectManifest,
-    /// The product's name.
+    /// The project's name.
     pub(crate) name: String,
     /// What it is, in a sentence or two.
     pub(crate) description: String,
-    /// What kind of product it is.
+    /// What the project is, in the user's own words.
     pub(crate) kind: String,
-    /// What it is built with, comma-separated.
-    pub(crate) stack: String,
+    /// The tools its workflow uses, comma-separated.
+    pub(crate) tools: String,
     /// The project's own autonomy level, or `None` to follow the user's
     /// default.
     pub(crate) autonomy: Option<AutonomyLevel>,
@@ -262,7 +262,7 @@ impl ConfigDraft {
             name: base.name.clone(),
             description: base.description.clone(),
             kind: base.kind.clone().unwrap_or_default(),
-            stack: base.stack.join(", "),
+            tools: base.tools.join(", "),
             autonomy: base.preferences.autonomy,
         }
     }
@@ -275,8 +275,8 @@ impl ConfigDraft {
             name: self.name.trim().to_string(),
             description: self.description.trim().to_string(),
             kind: (!kind.is_empty()).then(|| kind.to_string()),
-            stack: self
-                .stack
+            tools: self
+                .tools
                 .split(',')
                 .map(str::trim)
                 .filter(|part| !part.is_empty())

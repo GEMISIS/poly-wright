@@ -151,7 +151,7 @@ fn a_folder_outside_any_repository_says_so() {
 }
 
 #[test]
-fn the_other_projects_are_read_for_their_version_control_and_stack() {
+fn the_other_projects_are_read_for_their_version_control_and_tools() {
     let world = world();
     world.project("api", &[".git"], &["Cargo.toml", "Makefile"]);
     world.project("site", &[".git"], &["package.json", "pnpm-lock.yaml"]);
@@ -175,20 +175,20 @@ fn the_other_projects_are_read_for_their_version_control_and_stack() {
     assert_eq!(names, ["api", "notes", "old", "planned", "site"]);
     let api = &evidence.others[0];
     assert_eq!(api.vcs, [VcsKind::Git]);
-    assert_eq!(api.stack, ["Rust"]);
+    assert_eq!(api.tools, ["Rust"]);
     let old = &evidence.others[2];
     assert_eq!(old.vcs, [VcsKind::Mercurial, VcsKind::Subversion]);
     let planned = &evidence.others[3];
     assert_eq!(
-        planned.stack,
+        planned.tools,
         ["javascript", "Svelte"],
-        "the configuration's stack, with package.json already said"
+        "the configuration's tools, with package.json already said"
     );
-    assert_eq!(evidence.others[4].stack, ["JavaScript", "pnpm"]);
+    assert_eq!(evidence.others[4].tools, ["JavaScript", "pnpm"]);
     assert_eq!(evidence.others_using(VcsKind::Git), 2);
     assert_eq!(evidence.others_without_vcs(), 1);
     assert_eq!(
-        evidence.stacks()[0],
+        evidence.tool_counts()[0],
         ("JavaScript".to_string(), 1),
         "ties by name"
     );
@@ -205,7 +205,7 @@ fn the_other_projects_are_read_for_their_version_control_and_stack() {
     let report = evidence.report(&world.projects);
     assert!(report.contains("- api: git; Rust\n"), "{report}");
     assert!(
-        report.contains("- notes: no version control; stack unknown\n"),
+        report.contains("- notes: no version control; tools unknown\n"),
         "{report}"
     );
     assert!(report.contains("Across them: "), "{report}");
@@ -216,7 +216,7 @@ fn every_or_no_other_project_using_git_reads_plainly() {
     let some = |vcs: Vec<VcsKind>| OtherProject {
         name: "x".to_string(),
         vcs,
-        stack: Vec::new(),
+        tools: Vec::new(),
     };
     let all = Evidence {
         others: vec![some(vec![VcsKind::Git]), some(vec![VcsKind::Git])],
@@ -237,25 +237,25 @@ fn every_or_no_other_project_using_git_reads_plainly() {
 }
 
 #[test]
-fn the_most_used_stacks_come_first() {
-    let with = |stack: &[&str]| OtherProject {
+fn the_most_used_tools_come_first() {
+    let with = |tools: &[&str]| OtherProject {
         name: "x".to_string(),
         vcs: Vec::new(),
-        stack: stack.iter().map(|word| word.to_string()).collect(),
+        tools: tools.iter().map(|word| word.to_string()).collect(),
     };
     let evidence = Evidence {
         others: vec![with(&["Rust"]), with(&["Go", "Rust"]), with(&["Go"])],
         ..Evidence::default()
     };
     assert_eq!(
-        evidence.stacks(),
+        evidence.tool_counts(),
         [("Go".to_string(), 2), ("Rust".to_string(), 2)]
     );
     let more = Evidence {
         others: vec![with(&["Rust"]), with(&["Go", "Rust"])],
         ..Evidence::default()
     };
-    assert_eq!(more.stacks()[0], ("Rust".to_string(), 2));
+    assert_eq!(more.tool_counts()[0], ("Rust".to_string(), 2));
 }
 
 #[test]

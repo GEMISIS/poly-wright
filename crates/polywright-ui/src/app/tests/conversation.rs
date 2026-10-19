@@ -90,13 +90,13 @@ fn an_empty_conversation_shows_the_project_and_what_to_ask() {
 }
 
 #[test]
-fn the_empty_chat_shows_the_project_s_kind_stack_and_description() {
+fn the_empty_chat_shows_the_project_s_kind_tools_and_description() {
     let _trace = tracing_guard();
     let rig = rig_with(Vec::new());
     rig.emit(Event::ProjectConfig(Some(ProjectManifest {
         description: "A small todo app.".to_string(),
         kind: Some("web app".to_string()),
-        stack: vec!["HTML".to_string(), "CSS".to_string()],
+        tools: vec!["HTML".to_string(), "CSS".to_string()],
         ..ProjectManifest::named("Todos")
     })));
     let mut rig = rig;
@@ -444,7 +444,7 @@ fn notices_in_the_conversation_can_open_settings() {
         message(
             Who::System,
             MessageContent::Notice {
-                text: "Todo is set up. The scaffold is in your project.".to_string(),
+                text: "Todo is set up. Its starting setup is in your project.".to_string(),
                 tone: NoticeTone::Success,
             },
         ),
@@ -463,7 +463,7 @@ fn notices_in_the_conversation_can_open_settings() {
             },
         ),
     ]);
-    assert!(rig.has_label("Todo is set up. The scaffold is in your project."));
+    assert!(rig.has_label("Todo is set up. Its starting setup is in your project."));
     assert!(rig.has_label("Stopped after 24 steps; say 'continue' to keep going"));
     assert_eq!(rig.label_count("Open Settings"), 1);
     rig.click("Open Settings");

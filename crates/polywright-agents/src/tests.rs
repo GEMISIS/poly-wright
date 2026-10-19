@@ -351,10 +351,10 @@ fn every_project_creator_tool_matches_its_argument_type() {
             "name": "Tally",
             "description": "A habit tracker for the browser.",
             "kind": "static web app",
-            "stack": ["html", "javascript", "node:test"],
+            "tools": ["html", "javascript", "node:test"],
             "rationale": "Plain files, a headless test runner, nothing to install.",
             "autonomy": "balanced",
-            "scaffold": "index.html, app.js, test/app.test.js, README.md; test with node --test."
+            "starting_setup": "index.html, app.js, test/app.test.js, README.md; test with node --test."
         }),
     );
     holds::<CheckEnvironmentArgs>(&tools, CHECK_ENVIRONMENT, json!({}));
@@ -387,10 +387,10 @@ fn every_existing_project_creator_tool_matches_its_argument_type() {
             "name": "Tally",
             "description": "A habit tracker for the browser.",
             "kind": "static web app",
-            "stack": ["html", "javascript", "node:test"],
+            "tools": ["html", "javascript", "node:test"],
             "rationale": "Plain files and a headless test runner already.",
             "autonomy": "balanced",
-            "scaffold": ""
+            "starting_setup": ""
         }),
     );
     holds::<CheckEnvironmentArgs>(&tools, CHECK_ENVIRONMENT, json!({}));
@@ -686,31 +686,55 @@ fn the_project_creator_covers_the_interview_and_names_its_tools() {
         "Guide me",
         "Balanced",
         "Autonomous",
-        "users",
-        "platform",
-        "Integrations",
+        "The outcome",
+        "The workflow",
+        "The tools they already use",
+        "Start from the evidence",
+        "What to automate",
         "Concerns",
+        "# Only for software",
+        "platform",
+        "integrations",
+        "Never ask about a stack, a package manager, a test runner or a platform for a project \
+         that isn't software",
+        "Never assume a project is software",
         "closed binary formats",
         "GUI-only toolchains",
         "no test runner",
         "heavy native SDKs without a command-line build",
-        "scaffold",
+        "When the project is software, push back",
+        "starting_setup",
+        "the smallest useful starting setup for this kind of project",
+        "templates, checklists, scripts or configuration",
+        "Never a test command for a project that isn't software with tests",
+        "\"a weekly YouTube channel\"",
+        "tools: the apps, services and languages",
         "Recommend nothing out of habit",
-        "Call check_environment once, before any question about technology",
+        "Call check_environment once, before any question about tools",
         "# Version control and other tools",
         "may not",
         "call propose_version_control with your reason, before propose_project",
         "If it isn't needed, don't ask",
-        "the package manager, the test runner and every other tool the same way",
+        "Treat every other tool the same way",
+        "for software the stack, the package manager and the test runner",
         "Never pick one because it is popular or usual",
-        "a .gitignore only if the project uses git",
+        "A .gitignore only if the project uses git",
         "it never sets up version control",
     ] {
         assert!(text.contains(phrase), "says {phrase:?}");
     }
-    for habit in ["right for most people", "a git repository if there is none"] {
+    for habit in [
+        "right for most people",
+        "a git repository if there is none",
+        "scaffold",
+        "stack:",
+        "new product",
+    ] {
         assert!(!text.contains(habit), "no longer says {habit:?}");
     }
+    let order = |phrase: &str| text.find(phrase).expect(phrase);
+    assert!(order("# The interview") < order("# Only for software"));
+    assert!(order("# Only for software") < order("Ask one question at a time"));
 }
 
 #[test]
@@ -771,7 +795,7 @@ fn no_agent_recommends_out_of_habit() {
 }
 
 #[test]
-fn the_existing_project_creator_reads_first_and_proposes_no_scaffold() {
+fn the_existing_project_creator_reads_first_and_proposes_no_starting_setup() {
     let catalog = catalog();
     let text = &catalog.existing_project_creator.instructions;
     assert_ne!(text, &catalog.project_creator.instructions);
@@ -780,14 +804,20 @@ fn the_existing_project_creator_reads_first_and_proposes_no_scaffold() {
     }
     for phrase in [
         "already exists",
-        "Read the code first",
+        "Read the project first",
+        "any other work kept in a folder",
+        "Never assume a project is software",
+        "When it is software, read the manifests too",
+        "What they want agents to do or help with",
+        "Never ask about a stack or a test runner for a project that isn't software",
+        "When the project is software, push back",
         "Before you say anything, read the project",
         "Summarize what you found",
         "plain language",
         "Ask only what you cannot infer",
         "How much they want to be consulted. Always ask this",
-        "What the product is for, only when",
-        "Don't ask about the stack",
+        "What the project is for and how its work flows, only when",
+        "Don't ask what the files answer",
         "Guide me",
         "Balanced",
         "Autonomous",
@@ -795,7 +825,7 @@ fn the_existing_project_creator_reads_first_and_proposes_no_scaffold() {
         "closed binary formats",
         "GUI-only toolchains",
         "no test runner",
-        "scaffold: leave it empty",
+        "starting_setup: leave it empty",
         "Call check_environment too",
         "recommending none of them",
         "only when the folder has none and the evidence says the project needs it",
@@ -808,7 +838,7 @@ fn the_existing_project_creator_reads_first_and_proposes_no_scaffold() {
         assert!(!text.contains(habit), "no longer says {habit:?}");
     }
     let order = |phrase: &str| text.find(phrase).expect(phrase);
-    assert!(order("# Read the code first") < order("# Summarize what you found"));
+    assert!(order("# Read the project first") < order("# Summarize what you found"));
     assert!(order("# Summarize what you found") < order("# Ask only what you cannot infer"));
     assert!(order("# Ask only what you cannot infer") < order("# Proposing the set-up"));
 }
@@ -885,7 +915,7 @@ fn the_specialists_are_the_contracted_four() {
         [
             (CODER_ID, "Coder", false),
             (INVESTIGATOR_ID, "Investigator", true),
-            (SCAFFOLDER_ID, "Scaffolder", false),
+            (SCAFFOLDER_ID, "Project setup", false),
             (PANEL_DESIGNER_ID, "Panel designer", false),
         ]
     );
@@ -1199,6 +1229,53 @@ fn the_scaffolder_plans_without_writing_or_running_anything() {
         .filter_map(|stage| stage["name"].as_str())
         .collect();
     assert_eq!(shell, BTreeSet::from(["build", "verify"]));
+}
+
+#[test]
+fn project_setup_sets_up_any_kind_of_project_and_tests_only_software() {
+    let catalog = catalog();
+    let setup = specialist(&catalog, SCAFFOLDER_ID);
+    assert_eq!(setup.id, "scaffolder", "the graph id stays");
+    assert_eq!(setup.name, "Project setup");
+    assert_eq!(setup.graph["title"], "PolyWright project setup");
+    assert!(setup.description.contains("for any kind of project"));
+    let prompt = |name: &str| {
+        stages(&setup.graph)
+            .iter()
+            .find(|stage| stage["name"] == name)
+            .and_then(|stage| stage["system_prompt"].as_str())
+            .unwrap_or_else(|| panic!("a {name} prompt"))
+            .to_string()
+    };
+    let plan = prompt("plan");
+    for phrase in [
+        "A project can be any kind",
+        "templates, checklists, scripts or configuration",
+        "when a README helps",
+        "the check command, only when there is one",
+        "Never a test",
+        "smallest useful starting setup for this kind of project",
+    ] {
+        assert!(plan.contains(phrase), "plan says {phrase:?}");
+    }
+    let verify = prompt("verify");
+    for phrase in [
+        "Every folder and file in `plan` exists",
+        "When the plan has a check command",
+        "no check command, run nothing",
+    ] {
+        assert!(verify.contains(phrase), "verify says {phrase:?}");
+    }
+    assert!(prompt("build").contains("none when the\nplan needs none"));
+    let words = serde_json::to_string(&setup.graph).unwrap();
+    for coding in [
+        "skeleton",
+        "scaffold instructions",
+        "and stack",
+        "the product",
+    ] {
+        assert!(!words.contains(coding), "no longer says {coding:?}");
+    }
 }
 
 #[test]
