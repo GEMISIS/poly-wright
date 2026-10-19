@@ -11,16 +11,19 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use crate::activity::{ActivityIds, ActivityKind, ActivityOutcome};
+use crate::capability::{CapabilityStatus, ConnectHow, ContentNeed, ModelRoute, ScoutFinding};
 use crate::conversation::{Answer, ConversationKind, CreatorMode, Message};
 use crate::decision::{AutonomyLevel, DecisionRecord, Door};
 use crate::manifest::ProjectManifest;
 use crate::secret::Secret;
 use crate::settings::CredentialSource;
 use crate::setup::SetupReport;
+use crate::specialist::{AgentSummary, ProjectSpecialist};
 use crate::task::TaskRecord;
 use crate::workspace::WorkspaceManifest;
 use crate::{
-    ActivityId, ConversationId, DecisionId, Project, ProjectSummary, QuestionId, TaskId, TurnId,
+    ActivityId, CapabilityRequestId, ConversationId, DecisionId, Project, ProjectSummary,
+    QuestionId, SpecialistProposalId, TaskId, TurnId,
 };
 
 /// Wakes the UI so it repaints and drains new events.
@@ -164,6 +167,47 @@ pub enum Command {
     /// Start the Project Creator interview for this folder: a new product,
     /// or a codebase that already exists. Refused once the project is set up.
     StartCreator(CreatorMode),
+    /// List the built-in and project specialists; answers with
+    /// [`Event::Agents`].
+    LoadAgents,
+    /// Save a proposed project specialist to `.polywright/agents/<id>.toml`;
+    /// answers with [`Event::Agents`], or refuses with [`Subject::Specialist`].
+    AcceptSpecialist(SpecialistProposalId),
+    /// Drop a proposed project specialist.
+    DeclineSpecialist(SpecialistProposalId),
+    /// Remove a project specialist, by its id; answers with [`Event::Agents`].
+    RemoveSpecialist(String),
+    /// Connect a provider in Leviath, passing the key straight through:
+    /// PolyWright stores nothing. Refusals use [`Subject::Capability`].
+    ConnectProvider {
+        /// The request it answers.
+        request: CapabilityRequestId,
+        /// How to connect it.
+        how: ConnectHow,
+        /// Its key, for a provider that takes one.
+        key: Option<Secret>,
+    },
+    /// The user's answer to whether the provider scout may research the web.
+    /// Allowing it installs Leviath's web tools for every agent (a one-way
+    /// door).
+    AllowWebResearch {
+        /// The request it answers.
+        request: CapabilityRequestId,
+        /// Whether research may go ahead.
+        allow: bool,
+        /// A Brave Search key for Leviath's `web_search`, passed through.
+        brave_key: Option<Secret>,
+    },
+    /// The user's answer to a provider script the scout found, after reading
+    /// it whole: code that runs on their machine, so a one-way door.
+    ApproveScript {
+        /// The request it answers.
+        request: CapabilityRequestId,
+        /// Whether to connect it.
+        approve: bool,
+    },
+    /// Stop pursuing a capability request.
+    DismissCapability(CapabilityRequestId),
 }
 
 /// One step of setting a project up after the user accepts the Project
@@ -236,6 +280,10 @@ pub enum Subject {
     Settings,
     /// A message, stop, or other conversation command.
     Conversation(ConversationId),
+    /// A capability request: connecting, web research, a script approval.
+    Capability(CapabilityRequestId),
+    /// A proposed project specialist: accepting or declining it.
+    Specialist(SpecialistProposalId),
 }
 
 /// Something the worker reports back to the UI.
@@ -381,6 +429,58 @@ pub enum Event {
     },
     /// The project summary was read, or the reason it could not be.
     SummaryLoaded(Result<ProjectSummary, String>),
+    /// Every specialist: the built-in ones, then the project's own.
+    Agents(Vec<AgentSummary>),
+    /// The agent creator designed a project specialist for the user to accept
+    /// or decline.
+    SpecialistProposed {
+        /// The proposal.
+        proposal: SpecialistProposalId,
+        /// The specialist it would save.
+        specialist: ProjectSpecialist,
+        /// What Leviath's validation of its graph found; empty when valid.
+        issues: Vec<String>,
+    },
+    /// A task needs a model that can handle some content, and this is where
+    /// that stands.
+    CapabilityNeeded {
+        /// The request.
+        request: CapabilityRequestId,
+        /// What it is for, such as "Mesh checker".
+        for_what: String,
+        /// The content types needed.
+        needs: Vec<ContentNeed>,
+        /// What the capability check found.
+        status: CapabilityStatus,
+    },
+    /// The provider scout started researching the web.
+    ScoutStarted {
+        /// The request.
+        request: CapabilityRequestId,
+    },
+    /// The provider scout finished: what it found, or `None` for nothing.
+    ScoutFinished {
+        /// The request.
+        request: CapabilityRequestId,
+        /// What it found.
+        finding: Option<ScoutFinding>,
+    },
+    /// Connecting a provider needs the user to sign in in their browser.
+    CapabilitySignIn {
+        /// The request.
+        request: CapabilityRequestId,
+        /// Where to send them.
+        url: String,
+        /// A code to enter there, for a provider that asks for one.
+        code: Option<String>,
+    },
+    /// A capability request is met: tasks route to this model.
+    CapabilityResolved {
+        /// The request.
+        request: CapabilityRequestId,
+        /// The model.
+        route: ModelRoute,
+    },
 }
 
 /// The UI's end of the worker channel. No method ever waits.
@@ -794,6 +894,8 @@ mod tests {
             Subject::Activity(ActivityId(7)),
             Subject::Settings,
             Subject::Conversation(ConversationId("conv_1".to_string())),
+            Subject::Capability(CapabilityRequestId("cap_1".to_string())),
+            Subject::Specialist(SpecialistProposalId("prop_1".to_string())),
         ];
         let distinct: std::collections::HashSet<Subject> = subjects.iter().cloned().collect();
         assert_eq!(distinct.len(), subjects.len());

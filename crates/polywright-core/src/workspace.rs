@@ -32,11 +32,16 @@ pub struct ViewSpec {
     pub accepted: bool,
 }
 
-fn json_text<S: Serializer>(value: &serde_json::Value, serializer: S) -> Result<S::Ok, S::Error> {
+/// Serialize a JSON value as JSON text, for a TOML file.
+pub(crate) fn json_text<S: Serializer>(
+    value: &serde_json::Value,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
     serializer.serialize_str(&value.to_string())
 }
 
-fn from_json_text<'de, D: Deserializer<'de>>(
+/// Read a JSON value stored as JSON text by [`json_text`].
+pub(crate) fn from_json_text<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<serde_json::Value, D::Error> {
     let text = String::deserialize(deserializer)?;

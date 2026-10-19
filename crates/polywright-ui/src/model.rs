@@ -181,6 +181,15 @@ impl Model {
                 self.notices.push(level, text);
                 self.tasks.notice();
             }
+            // The Agents page and the drawer's capability cards read these
+            // once they are built.
+            Event::Agents(_)
+            | Event::SpecialistProposed { .. }
+            | Event::CapabilityNeeded { .. }
+            | Event::ScoutStarted { .. }
+            | Event::ScoutFinished { .. }
+            | Event::CapabilitySignIn { .. }
+            | Event::CapabilityResolved { .. } => {}
         }
     }
 
@@ -198,6 +207,8 @@ impl Model {
             Subject::Conversation(conversation) => {
                 self.conversation.refused(&conversation, message);
             }
+            // Nothing is shown as pending for these until their views exist.
+            Subject::Capability(_) | Subject::Specialist(_) => {}
         }
     }
 
@@ -269,7 +280,15 @@ impl Model {
             | Command::OpenConversation
             | Command::LoadTasks
             | Command::LoadDecisions
-            | Command::LoadWorkspace => {}
+            | Command::LoadWorkspace
+            | Command::LoadAgents
+            | Command::AcceptSpecialist(_)
+            | Command::DeclineSpecialist(_)
+            | Command::RemoveSpecialist(_)
+            | Command::ConnectProvider { .. }
+            | Command::AllowWebResearch { .. }
+            | Command::ApproveScript { .. }
+            | Command::DismissCapability(_) => {}
         }
     }
 
@@ -324,7 +343,17 @@ impl Model {
             }
             Command::LoadDecisions => self.ledger.loading = true,
             Command::LoadWorkspace => self.workspace.loading = true,
-            Command::LoadProjectConfig => {}
+            // The agent creator's and capability routing's pending states
+            // come with their views.
+            Command::LoadProjectConfig
+            | Command::LoadAgents
+            | Command::AcceptSpecialist(_)
+            | Command::DeclineSpecialist(_)
+            | Command::RemoveSpecialist(_)
+            | Command::ConnectProvider { .. }
+            | Command::AllowWebResearch { .. }
+            | Command::ApproveScript { .. }
+            | Command::DismissCapability(_) => {}
             Command::AcceptView(view)
             | Command::RemoveView(view)
             | Command::RenameView { view, .. }

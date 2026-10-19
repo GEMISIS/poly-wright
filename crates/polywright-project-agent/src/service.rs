@@ -38,6 +38,9 @@ use polywright_core::{
 use tokio::runtime::Handle;
 
 use crate::actions::{Actions, REPORT_EVERY};
+
+/// What a command whose feature is not built yet is refused with.
+pub(crate) const NOT_YET: &str = "That is not available yet.";
 use crate::conversation::Conversation;
 use crate::policy::{self, EffectivePreferences};
 use crate::tasks::LiveTask;
@@ -294,7 +297,23 @@ impl Service {
                 context,
             } => self.view_action(&view, &action, &context),
             Command::StartCreator(mode) => self.start_creator(mode),
+            Command::LoadAgents | Command::RemoveSpecialist(_) => self.not_yet(Subject::Settings),
+            Command::AcceptSpecialist(proposal) | Command::DeclineSpecialist(proposal) => {
+                self.not_yet(Subject::Specialist(proposal));
+            }
+            Command::ConnectProvider { request, .. }
+            | Command::AllowWebResearch { request, .. }
+            | Command::ApproveScript { request, .. }
+            | Command::DismissCapability(request) => self.not_yet(Subject::Capability(request)),
         }
+    }
+
+    /// Refuse a command whose feature is not built yet.
+    fn not_yet(&self, subject: Subject) {
+        self.emit(Event::Refused {
+            subject,
+            message: NOT_YET.to_string(),
+        });
     }
 
     /// The agent a conversation of `kind` runs.

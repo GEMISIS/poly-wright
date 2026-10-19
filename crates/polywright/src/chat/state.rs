@@ -274,7 +274,14 @@ impl ChatState {
             | Event::ActivityFinished { .. }
             | Event::CreationProgress(_)
             | Event::CreationFinished { .. }
-            | Event::SummaryLoaded(_) => String::new(),
+            | Event::SummaryLoaded(_)
+            | Event::Agents(_)
+            | Event::SpecialistProposed { .. }
+            | Event::CapabilityNeeded { .. }
+            | Event::ScoutStarted { .. }
+            | Event::ScoutFinished { .. }
+            | Event::CapabilitySignIn { .. }
+            | Event::CapabilityResolved { .. } => String::new(),
         }
     }
 
@@ -344,7 +351,11 @@ impl ChatState {
                 self.reopen(&question);
             }
             Subject::Conversation(_) => self.awaiting_turn = false,
-            Subject::Decision(_) | Subject::View(_) | Subject::Activity(_) => {}
+            Subject::Decision(_)
+            | Subject::View(_)
+            | Subject::Activity(_)
+            | Subject::Capability(_)
+            | Subject::Specialist(_) => {}
         }
         let repeat = Some(Alert::Notice(message.clone()));
         if self.last_alert.replace(Alert::Refusal(message.clone())) == repeat {
