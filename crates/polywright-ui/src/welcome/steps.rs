@@ -540,6 +540,7 @@ fn connect(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         now: ctx.now,
     };
     connect::model_card(ui, &mut cards);
+    connect::specialists_card(ui, &mut cards);
     if runner {
         ui.add_space(space::S12);
         connect::runner_card(ui, &mut cards);

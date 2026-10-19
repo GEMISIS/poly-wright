@@ -9,7 +9,9 @@ use polywright_core::decision::{
     AutonomyLevel, DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
 use polywright_core::settings::CredentialSource;
-use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin, SetupReport};
+use polywright_core::setup::{
+    BackendStatus, CredentialStatus, KeyOrigin, ProviderPreference, SetupReport,
+};
 use polywright_core::task::{ChangedFile, FileChange, TaskDisposition, TaskRecord, TaskResult};
 use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
 use polywright_core::{ConversationId, DecisionId, MessageId, QuestionId, TaskId, TaskStatus};
@@ -245,6 +247,25 @@ pub fn ready_report() -> SetupReport {
         git_note: None,
         autonomy: AutonomyLevel::Balanced,
         autonomy_from_project: false,
+        meta_preference: ProviderPreference::Preferred {
+            made_default: false,
+        },
+    }
+}
+
+/// Where Meta stands when the user's Leviath prefers Anthropic and OpenAI,
+/// leaving Meta out.
+pub fn meta_left_out() -> ProviderPreference {
+    ProviderPreference::LeftOut {
+        preference: vec!["anthropic".to_string(), "openai".to_string()],
+    }
+}
+
+/// A ready project whose Leviath leaves Meta out of its preference.
+pub fn meta_left_out_report() -> SetupReport {
+    SetupReport {
+        meta_preference: meta_left_out(),
+        ..ready_report()
     }
 }
 
@@ -348,6 +369,7 @@ pub fn ready_user() -> polywright_core::launcher::UserSetup {
         task_runner: report.backend,
         autonomy: AutonomyLevel::Balanced,
         onboarding: Some(polywright_core::settings::ONBOARDING_VERSION),
+        meta_preference: report.meta_preference,
     }
 }
 

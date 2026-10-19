@@ -152,8 +152,8 @@ impl Welcome {
     }
 
     /// Take the launcher's event if it is the welcome's: the user's setup,
-    /// and refusals about the key or the user's settings. Anything else is
-    /// handed back.
+    /// and refusals about the key, the user's settings, or letting
+    /// specialists use Meta. Anything else is handed back.
     pub(crate) fn apply(
         &mut self,
         event: LauncherEvent,
@@ -176,6 +176,13 @@ impl Welcome {
                 message,
             } => {
                 self.refusal = Some(message);
+                None
+            }
+            LauncherEvent::Refused {
+                about: LauncherSubject::MetaPreference,
+                message,
+            } => {
+                self.connect.prefer_refused(message);
                 None
             }
             other => Some(other),
