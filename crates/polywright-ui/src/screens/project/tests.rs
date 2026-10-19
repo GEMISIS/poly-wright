@@ -407,4 +407,8 @@ fn every_panel_state_shows_in_the_nav_most_urgent_first() {
     assert_eq!(panel_state(&b, &workspace, false), NavState::Proposed);
     workspace.pending.insert("b".to_string());
     assert_eq!(panel_state(&b, &workspace, false), NavState::Generating);
+    // New comes before updated, until it is seen.
+    workspace.arrived(&["a".to_string()]);
+    assert_eq!(panel_state(&a, &workspace, false), NavState::New);
+    assert_eq!(panel_state(&a, &workspace, true), NavState::Idle);
 }

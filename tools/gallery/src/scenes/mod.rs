@@ -18,6 +18,7 @@
 //! | `panels.rs` | panels as files: pending tasks, broken files | panel files |
 //! | `viz.rs` | a generated panel's charts, tables, documents and tabs | components |
 //! | `web.rs` | a panel's web views and 3D models, as placeholders | web views |
+//! | `pipeline.rs` | panels arriving as they're built | panels pipeline |
 
 mod about;
 mod agents;
@@ -29,6 +30,7 @@ mod drawer;
 mod onboarding;
 mod panels;
 mod permissions;
+mod pipeline;
 mod project;
 mod report;
 mod settings;
@@ -106,5 +108,6 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(diagram::scenes());
     scenes.extend(viz::scenes());
     scenes.extend(web::scenes());
+    scenes.extend(pipeline::scenes());
     scenes
 }
