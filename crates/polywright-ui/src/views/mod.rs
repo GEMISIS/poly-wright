@@ -12,6 +12,7 @@ pub(crate) mod changes;
 pub(crate) mod common;
 pub(crate) mod conversation;
 pub(crate) mod decisions;
+pub(crate) mod diagram;
 pub(crate) mod generated;
 pub(crate) mod messages;
 pub(crate) mod notices;
@@ -191,6 +192,10 @@ pub(crate) struct UiState {
     /// What the permission dialog keeps between frames: whether it is up,
     /// the request shown, and the notes being written.
     pub(crate) permission: crate::screens::project::permission::PermissionUi,
+    /// What the user asked of the current panel's diagrams this frame:
+    /// opening a file or a panel, or asking the Project Agent. The panel
+    /// container carries them out.
+    pub(crate) diagram_requests: Vec<diagram::DiagramAction>,
 }
 
 impl UiState {

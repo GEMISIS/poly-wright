@@ -36,6 +36,8 @@ pub(crate) enum Screen {
 pub(crate) enum ShellRequest {
     /// Close the project and show the start page in this window.
     CloseProject,
+    /// Show this file in the system's file manager.
+    Reveal(std::path::PathBuf),
 }
 
 /// What every screen reads and changes this frame, beyond its own state.

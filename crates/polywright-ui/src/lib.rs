@@ -44,3 +44,4 @@ pub use app::{CueSink, OpenProject, PolyWrightApp, Services};
 pub use launch::{APP_ID, APP_NAME, LaunchConfig, native_options, window_title};
 pub use menu::{Menu, MenuAction, MenuItem, NativeMenu, StandardItem};
 pub use screens::settings::SettingsSection;
+pub use views::diagram::preview as diagram_preview;

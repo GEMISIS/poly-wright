@@ -3,6 +3,7 @@
 //! container.
 
 use eframe::egui::accesskit::Role;
+use polywright_core::launcher::LauncherCommand;
 use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
 use polywright_core::{Command, Event};
 use polywright_testkit::tracing_guard;
@@ -195,5 +196,46 @@ fn project_start_cards_say_how_each_panel_stands() {
             ("proposed", Tone::Warning),
             ("failed", Tone::Danger)
         ]
+    );
+}
+
+/// A panel holding a diagram whose API node knows its file and panel.
+const DIAGRAM_VIEW: &str = r#"{"components": [
+  {"id": "root", "component": "Diagram",
+   "source": "flowchart LR\n  api[API] --> db[(DB)]",
+   "details": {"api": {"text": "Serves requests.", "file": "src/api.ts", "panel": "todos"}}}
+ ], "data": {}}"#;
+
+#[test]
+fn a_diagram_s_details_reveal_its_file_open_its_panel_and_ask_the_agent() {
+    let _trace = tracing_guard();
+    let mut rig = with_views(vec![
+        view("todos", "Todos", TODO_VIEW, true),
+        view("map", "Map", DIAGRAM_VIEW, true),
+    ]);
+    rig.show("Map");
+    rig.launched_all();
+    rig.click("API");
+    assert!(rig.has_label("Serves requests."));
+    rig.click("Open file");
+    let file = std::path::PathBuf::from(super::ROOT).join("src/api.ts");
+    assert_eq!(rig.launched_all(), [LauncherCommand::Reveal(file)]);
+    rig.click("Ask the Project Agent about this");
+    let commands = rig.commands();
+    assert!(
+        matches!(
+            commands.as_slice(),
+            [Command::SendMessage { text, panel: Some(panel), .. }]
+                if text.contains("“API”") && panel == "map"
+        ),
+        "{commands:?}"
+    );
+    assert!(rig.project_screen().ui_state.drawer_open);
+    rig.click(crate::screens::project::drawer::CLOSE);
+    rig.click("API");
+    rig.click("Open panel");
+    assert_eq!(
+        rig.project_screen().ui_state.page,
+        Page::Panel("todos".to_string())
     );
 }

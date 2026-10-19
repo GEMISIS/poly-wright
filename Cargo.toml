@@ -11,6 +11,7 @@ members = [
     "crates/polywright-agents",
     "crates/polywright-project-agent",
     "crates/polywright-a2ui",
+    "crates/polywright-diagram",
     "crates/polywright-testkit",
     "xtask",
 ]
@@ -67,6 +68,7 @@ polywright-llm = { path = "crates/polywright-llm" }
 polywright-agents = { path = "crates/polywright-agents" }
 polywright-project-agent = { path = "crates/polywright-project-agent" }
 polywright-a2ui = { path = "crates/polywright-a2ui" }
+polywright-diagram = { path = "crates/polywright-diagram" }
 polywright-testkit = { path = "crates/polywright-testkit" }
 
 # The native shell. Default features (wgpu renderer, winit with X11 and Wayland

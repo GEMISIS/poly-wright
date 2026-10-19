@@ -17,6 +17,7 @@ use polywright_core::Command;
 use polywright_core::workspace::ViewSpec;
 
 use super::common;
+use super::diagram::DiagramAction;
 use super::{Out, UiState, ViewEdit};
 
 mod chart;
@@ -193,14 +194,17 @@ fn body(ui: &mut Ui, view: &GeneratedView, ui_state: &mut UiState, out: &mut Out
         }
         return;
     }
-    egui::ScrollArea::vertical()
+    let requests = egui::ScrollArea::vertical()
         .id_salt("polywright-generated")
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let mut tree = TreeCtx::new(&view.spec.id, &mut ui_state.edits, out);
             node(ui, &drawn.tree, &mut tree);
             ui.add_space(space::S24);
-        });
+            tree.requests
+        })
+        .inner;
+    ui_state.diagram_requests.extend(requests);
 }
 
 /// The danger card of a panel that cannot be drawn: what happened, what to
@@ -258,6 +262,8 @@ pub(crate) struct TreeCtx<'a, 'b> {
     fill: Option<f32>,
     /// How tall the last card's contents were, before any filling.
     took: f32,
+    /// What the tree's diagrams were asked to do, for the panel container.
+    pub(crate) requests: Vec<DiagramAction>,
 }
 
 impl<'a, 'b> TreeCtx<'a, 'b> {
@@ -271,6 +277,7 @@ impl<'a, 'b> TreeCtx<'a, 'b> {
             in_card: false,
             fill: None,
             took: 0.0,
+            requests: Vec::new(),
         }
     }
 }
