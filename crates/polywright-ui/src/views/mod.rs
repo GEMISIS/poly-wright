@@ -13,6 +13,7 @@ pub(crate) mod common;
 pub(crate) mod conversation;
 pub(crate) mod decisions;
 pub(crate) mod diagram;
+pub(crate) mod editor;
 pub(crate) mod generated;
 pub(crate) mod messages;
 pub(crate) mod notices;
@@ -24,6 +25,7 @@ pub(crate) mod task_card;
 
 use std::collections::BTreeMap;
 
+use polywright_core::conversation::FileContext;
 use polywright_core::{Command, DecisionId, QuestionId, TaskId};
 
 use polywright_core::decision::{AutonomyLevel, Preferences};
@@ -48,6 +50,8 @@ pub(crate) enum Page {
     Agents,
     /// A generated panel, by its view id.
     Panel(String),
+    /// A project file in the editor, by its path from the project root.
+    File(String),
 }
 
 impl Page {
@@ -60,6 +64,7 @@ impl Page {
             Self::Decisions => "Decisions",
             Self::Agents => "Agents",
             Self::Panel(_) => "Panel",
+            Self::File(_) => "File",
         }
     }
 
@@ -72,6 +77,7 @@ impl Page {
             Self::Decisions => "decisions".to_string(),
             Self::Agents => "agents".to_string(),
             Self::Panel(id) => format!("panel:{id}"),
+            Self::File(path) => format!("file:{path}"),
         }
     }
 
@@ -81,9 +87,10 @@ impl Page {
             "changes" => Self::Changes,
             "decisions" => Self::Decisions,
             "agents" => Self::Agents,
-            other => match other.strip_prefix("panel:") {
-                Some(id) => Self::Panel(id.to_string()),
-                None => Self::ProjectStart,
+            other => match (other.strip_prefix("panel:"), other.strip_prefix("file:")) {
+                (Some(id), _) => Self::Panel(id.to_string()),
+                (None, Some(path)) => Self::File(path.to_string()),
+                (None, None) => Self::ProjectStart,
             },
         }
     }
@@ -203,6 +210,12 @@ pub(crate) struct UiState {
     /// opening a file or a panel, or asking the Project Agent. The panel
     /// container carries them out.
     pub(crate) diagram_requests: Vec<diagram::DiagramAction>,
+    /// The part of a file the next message from the composer is about, as
+    /// "Chat with agent about this" attached it.
+    pub(crate) attached: Option<FileContext>,
+    /// What the editor keeps between frames: find, the preview, the file
+    /// shown.
+    pub(crate) editor: editor::EditorUi,
 }
 
 impl UiState {
@@ -217,6 +230,19 @@ impl UiState {
         self.selected_task = Some(task.clone());
         self.confirm = None;
         outbox.push(Command::LoadDiff(task.clone()));
+    }
+
+    /// Show the project file at `path` in the editor.
+    pub(crate) fn open_file(&mut self, path: &str) {
+        self.page = Page::File(path.to_owned());
+    }
+
+    /// Open the drawer on the conversation with the composer focused and
+    /// `file` attached to the next message, holding `text` if there is any,
+    /// as "Chat with agent about this" does.
+    pub(crate) fn ask_about(&mut self, file: FileContext, text: Option<&str>) {
+        self.attached = Some(file);
+        self.ask_agent(text);
     }
 
     /// Open the drawer on the conversation with the composer focused,
@@ -294,6 +320,8 @@ pub(crate) struct Unsent {
     pub(crate) text: String,
     /// The panel it was asked from, if any.
     pub(crate) panel: Option<String>,
+    /// The part of a file it is about, if any.
+    pub(crate) file: Option<FileContext>,
 }
 
 /// Where views send what they do: commands for the worker.

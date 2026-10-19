@@ -17,7 +17,7 @@ use crate::views::task_card::{self, Header, approval, elapsed_text, review, stag
 use crate::views::{Out, UiState};
 use crate::widgets::{
     Button, CardOpts, Confirm, IconButton, Size, card, confirm_popover, disclosure, empty_state,
-    section_label, skeleton,
+    section_label, skeleton, text_link,
 };
 
 /// What the back button of a task's details is called.
@@ -240,7 +240,11 @@ fn body(
             ui.add_space(space::S8);
             for file in &result.changed_files {
                 let path = crate::format::truncate_middle(&file.path, 48);
-                ui.label(Text::Mono.color(path, p.text_tertiary));
+                if file.change == polywright_core::task::FileChange::Deleted {
+                    ui.label(Text::Mono.color(path, p.text_tertiary));
+                } else if text_link(ui, &path, Text::Mono).clicked() {
+                    ui_state.open_file(&file.path);
+                }
             }
         }
         if !result.notes.is_empty() {

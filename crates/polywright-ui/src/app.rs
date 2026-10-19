@@ -283,13 +283,7 @@ impl PolyWrightApp {
     /// pages asked: the project window answers them, or, with no project
     /// open, they are told there is none. While a page has the keyboard,
     /// no egui text field keeps it.
-    fn web(
-        &mut self,
-        ctx: &egui::Context,
-        window: &eframe::Frame,
-        now: f64,
-        requests: &mut Vec<ShellRequest>,
-    ) {
+    fn web(&mut self, ctx: &egui::Context, window: &eframe::Frame, now: f64) {
         let Some(host) = self.services.web_panels.as_mut() else {
             return;
         };
@@ -301,7 +295,7 @@ impl PolyWrightApp {
         let asked = host.take_requests();
         let replies = match &mut self.screen {
             Screen::Project(project) => {
-                let mut replies = project.web_requests(ctx, asked, requests);
+                let mut replies = project.web_requests(ctx, asked);
                 replies.extend(project.model.take_web_replies());
                 replies
             }
@@ -445,7 +439,7 @@ impl eframe::App for PolyWrightApp {
         }
         let mut auditioned = self.welcome(ui, now);
         auditioned.extend(self.dialogs(ui, now));
-        self.web(&ctx, frame, now, &mut requests);
+        self.web(&ctx, frame, now);
         let cues = match &mut self.screen {
             Screen::Start(_) => Vec::new(),
             Screen::Project(project) => {

@@ -8,6 +8,7 @@
 //! - [`metrics`]: spacing, radii, control heights, the shell's measurements
 //!   and motion ([`space`], [`radius`], [`control`], [`shell`], [`motion`]).
 //! - [`mod@series`]: the colors of a chart's series ([`series()`]).
+//! - [`mod@syntax`]: the colors of highlighted code ([`syntax()`]).
 //!
 //! The shell follows the system's appearance by default; [`Appearance`]
 //! lets the user pin light or dark.
@@ -17,6 +18,7 @@ pub mod fonts;
 pub mod metrics;
 pub mod palette;
 pub mod series;
+pub mod syntax;
 pub mod text;
 
 use std::collections::BTreeMap;
@@ -32,6 +34,7 @@ pub use fonts::{Weight, family, font};
 pub use metrics::{control, motion, radius, shell, space};
 pub use palette::{DARK, LIGHT, Palette, Tone, colors, palette, palette_of};
 pub use series::series;
+pub use syntax::{Syntax, syntax};
 pub use text::Text;
 
 /// Which theme the shell shows.

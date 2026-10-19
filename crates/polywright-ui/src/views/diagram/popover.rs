@@ -112,7 +112,7 @@ pub(super) fn show(
                         ui.spacing_mut().item_spacing = vec2(space::S8, space::S8);
                         if let Some(file) = file
                             && Button::secondary("Open file")
-                                .icon(Icon::External)
+                                .icon(Icon::File)
                                 .size(Size::Small)
                                 .show(ui)
                                 .clicked()

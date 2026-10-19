@@ -501,6 +501,23 @@ pub fn text_link(ui: &mut Ui, text: &str, style: Text) -> Response {
 /// One action in a menu: as wide as the menu, highlighted under the
 /// pointer, optionally with an icon and in the danger color.
 pub fn menu_item(ui: &mut Ui, icon: Option<Icon>, text: &str, danger: bool) -> Response {
+    menu_row(ui, icon, text, danger, None)
+}
+
+/// A [`menu_item`] with its keyboard shortcut at the right, such as `⌘C`,
+/// in a quieter color.
+pub fn menu_item_keys(ui: &mut Ui, icon: Option<Icon>, text: &str, keys: &str) -> Response {
+    menu_row(ui, icon, text, false, Some(keys))
+}
+
+/// A menu item, with its shortcut when it has one.
+fn menu_row(
+    ui: &mut Ui,
+    icon: Option<Icon>,
+    text: &str,
+    danger: bool,
+    keys: Option<&str>,
+) -> Response {
     let p = colors(ui);
     let galley = WidgetText::from(Text::Body.rich(text)).into_galley(
         ui,
@@ -510,7 +527,16 @@ pub fn menu_item(ui: &mut Ui, icon: Option<Icon>, text: &str, danger: bool) -> R
     );
     let pad = 10.0;
     let icon_space = 16.0 + 8.0;
-    let width = (galley.size().x + 2.0 * pad + icon_space).max(ui.available_width());
+    let shortcut = keys.map(|keys| {
+        WidgetText::from(Text::Body.rich(keys)).into_galley(
+            ui,
+            Some(eframe::egui::TextWrapMode::Extend),
+            f32::INFINITY,
+            Text::Body.font(),
+        )
+    });
+    let keys_width = shortcut.as_ref().map_or(0.0, |keys| keys.size().x + 24.0);
+    let width = (galley.size().x + 2.0 * pad + icon_space + keys_width).max(ui.available_width());
     let (rect, response) = ui.allocate_exact_size(vec2(width, 30.0), Sense::click());
     let enabled = ui.is_enabled();
     response.widget_info(|| WidgetInfo::labeled(Role::MenuItem, enabled, text));
@@ -542,5 +568,17 @@ pub fn menu_item(ui: &mut Ui, icon: Option<Icon>, text: &str, danger: bool) -> R
         galley,
         color,
     );
+    if let Some(keys) = shortcut {
+        let quiet = if enabled {
+            p.text_tertiary
+        } else {
+            p.text_disabled
+        };
+        let at = pos2(
+            rect.right() - pad - keys.size().x,
+            rect.center().y - keys.size().y / 2.0,
+        );
+        ui.painter().galley(at, keys, quiet);
+    }
     hand(ui, response)
 }

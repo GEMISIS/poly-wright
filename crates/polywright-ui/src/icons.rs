@@ -80,11 +80,13 @@ pub enum Icon {
     Dot,
     /// A still frame of the spinner: an arc.
     Spinner,
+    /// A project file: a page with its corner folded.
+    File,
 }
 
 impl Icon {
     /// Every icon.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::ArrowLeft,
         Self::ArrowRight,
         Self::ArrowUp,
@@ -113,6 +115,7 @@ impl Icon {
         Self::Search,
         Self::Dot,
         Self::Spinner,
+        Self::File,
     ];
 }
 
@@ -370,6 +373,18 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         }
         Icon::Dot => g.disc(8.0, 8.0, 3.5),
         Icon::Spinner => paint_spinner(painter, rect, color, 0.0),
+        Icon::File => {
+            g.outline(&[
+                (3.5, 2.0),
+                (9.5, 2.0),
+                (12.5, 5.0),
+                (12.5, 14.0),
+                (3.5, 14.0),
+            ]);
+            g.line(&[(9.5, 2.0), (9.5, 5.0), (12.5, 5.0)]);
+            g.line(&[(6.0, 8.5), (10.0, 8.5)]);
+            g.line(&[(6.0, 11.0), (10.0, 11.0)]);
+        }
     }
 }
 

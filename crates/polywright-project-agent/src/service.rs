@@ -41,6 +41,7 @@ use tokio::runtime::Handle;
 use crate::actions::{Actions, REPORT_EVERY};
 use crate::capabilities::{Request, SIGN_IN_EVERY_MS, SIGN_IN_TRIES};
 use crate::conversation::Conversation;
+use crate::editor::Editor;
 use crate::panel_watch::{POLL_EVERY_MS, Watch};
 use crate::policy::{self, EffectivePreferences};
 use crate::specialists::Proposed;
@@ -133,6 +134,8 @@ pub(crate) struct Service {
     pub(crate) panels: Watch,
     /// How often the panels' watcher looks, in milliseconds.
     pub(crate) panel_poll_ms: AtomicU64,
+    /// The files open in the editor.
+    pub(crate) editor: Editor,
     settings_warned: AtomicBool,
     state: Mutex<State>,
 }
@@ -171,6 +174,7 @@ impl Service {
             sign_in_tries: AtomicU32::new(SIGN_IN_TRIES),
             panels: Watch::default(),
             panel_poll_ms: AtomicU64::new(POLL_EVERY_MS),
+            editor: Editor::default(),
             settings_warned: AtomicBool::new(false),
             state: Mutex::new(State::default()),
         })
@@ -197,6 +201,7 @@ impl Service {
     /// Send `event` to the UI.
     pub(crate) fn emit(&self, event: Event) {
         self.panels.observe(&event);
+        self.editor.observe(&event);
         self.events.emit(event);
     }
 
@@ -289,7 +294,7 @@ impl Service {
                 conversation,
                 text,
                 panel,
-            } => self.send_message(&conversation, text, panel),
+            } => self.send_message(&conversation, text, panel, None),
             Command::AnswerQuestion {
                 conversation,
                 question,
@@ -376,6 +381,15 @@ impl Service {
                     result,
                 });
             }
+            Command::OpenFile(path) => self.open_file(path),
+            Command::CloseFile(path) => self.close_file(&path),
+            Command::SaveFile { path, text, base } => self.save_file(path, text, &base),
+            Command::CompareFile { path, mine, theirs } => self.compare_file(path, &mine, &theirs),
+            Command::AskAboutFile {
+                conversation,
+                text,
+                file,
+            } => self.send_message(&conversation, text, None, Some(file)),
         }
     }
 
