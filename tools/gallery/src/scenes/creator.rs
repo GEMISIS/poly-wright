@@ -169,7 +169,6 @@ fn generating(stage: &mut Stage) {
         stage,
         vec![
             (CreationStep::SaveConfig, StepState::Done, None),
-            (CreationStep::VersionControl, StepState::Done, None),
             (
                 CreationStep::Scaffold,
                 StepState::Running,
@@ -272,7 +271,6 @@ fn creation_panels(stage: &mut Stage) {
         stage,
         vec![
             (CreationStep::SaveConfig, StepState::Done, None),
-            (CreationStep::VersionControl, StepState::Done, None),
             (CreationStep::Scaffold, StepState::Done, None),
             (
                 CreationStep::Panels,

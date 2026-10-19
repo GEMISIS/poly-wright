@@ -55,7 +55,9 @@ pub fn text(role: Role, text: &str, minutes_ago: u64) -> Message {
 pub fn stack_question() -> Question {
     Question {
         id: QuestionId("q_sync".to_string()),
-        prompt: "How should Northstar sync plans between teammates?".to_string(),
+        prompt: "How should Northstar sync plans between teammates? You said plans must work \
+                 offline, so local-first fits best."
+            .to_string(),
         options: vec![
             QuestionOption {
                 label: "Local-first with CRDTs".to_string(),

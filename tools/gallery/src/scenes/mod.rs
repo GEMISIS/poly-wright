@@ -18,6 +18,7 @@
 //! | `panels.rs` | panels as files: pending tasks, broken files | panel files |
 //! | `viz.rs` | a generated panel's charts, tables, documents and tabs | components |
 //! | `web.rs` | a panel's web views and 3D models, as placeholders | web views |
+//! | `setup.rs` | setting up in the background, progress detail, notifications | round 5 |
 
 mod about;
 mod agents;
@@ -32,6 +33,7 @@ mod permissions;
 mod project;
 mod report;
 mod settings;
+mod setup;
 mod start;
 mod viz;
 mod web;
@@ -62,6 +64,9 @@ pub enum Kind {
     App {
         /// How the window opens.
         launch: Launch,
+        /// The preferences the window starts with, as eframe keeps them
+        /// (RON), when not the defaults.
+        prefs: Option<&'static str>,
         /// Script the fake service and the user until the app shows the
         /// state.
         run: fn(&mut Stage),
@@ -83,7 +88,29 @@ impl Scene {
     pub const fn app(name: &'static str, launch: Launch, run: fn(&mut Stage)) -> Self {
         Self {
             name,
-            kind: Kind::App { launch, run },
+            kind: Kind::App {
+                launch,
+                prefs: None,
+                run,
+            },
+        }
+    }
+
+    /// A scene of the app opened as `launch` with the preferences `prefs`
+    /// (RON, as eframe keeps them), and scripted by `run`.
+    pub const fn app_with(
+        name: &'static str,
+        launch: Launch,
+        prefs: &'static str,
+        run: fn(&mut Stage),
+    ) -> Self {
+        Self {
+            name,
+            kind: Kind::App {
+                launch,
+                prefs: Some(prefs),
+                run,
+            },
         }
     }
 }
@@ -106,5 +133,6 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(diagram::scenes());
     scenes.extend(viz::scenes());
     scenes.extend(web::scenes());
+    scenes.extend(setup::scenes());
     scenes
 }
