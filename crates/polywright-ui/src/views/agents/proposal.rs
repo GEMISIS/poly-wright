@@ -28,7 +28,7 @@ use crate::views::common;
 use crate::views::messages::{icon_tile, refusal, trailing};
 use crate::views::task_card::{TILE, indented};
 use crate::views::{Out, Page, UiState};
-use crate::widgets::{Button, Size, disclosure, link, tag};
+use crate::widgets::{Button, Size, disclosure, tag};
 
 /// What the card's label says.
 pub(crate) const LABEL: &str = "New specialist";
@@ -38,20 +38,11 @@ pub(crate) fn show(ui: &mut Ui, proposal: &Proposal, ui_state: &mut UiState, out
     let name = &proposal.specialist.name;
     match proposal.state {
         ProposalState::Accepted => {
-            folded(
-                ui,
-                Icon::Check,
-                Tone::Success,
-                &format!("Added {name} to this project’s agents."),
-                None,
-            );
-            ui.horizontal(|ui| {
-                ui.add_space(space::S12 + 16.0 + space::S8);
-                if link(ui, "View agents").clicked() {
-                    ui_state.page = Page::Agents;
-                    out.outbox.push(Command::LoadAgents);
-                }
-            });
+            let text = format!("Added {name} to this project’s agents.");
+            if folded(ui, Icon::Check, Tone::Success, &text, Some("View agents")) {
+                ui_state.page = Page::Agents;
+                out.outbox.push(Command::LoadAgents);
+            }
         }
         ProposalState::Declined => {
             let text = format!("Declined the {name} specialist.");

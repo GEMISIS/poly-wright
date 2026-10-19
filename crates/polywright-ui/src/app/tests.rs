@@ -5,7 +5,9 @@
 //! and region's tests are in `tests/`.
 
 mod about;
+mod agents;
 mod banners;
+mod capability;
 mod changes;
 mod checklist;
 mod conversation;

@@ -2705,6 +2705,7 @@ dependencies = [
  "polywright-audio",
  "polywright-core",
  "serde",
+ "serde_json",
  "tracing",
 ]
 

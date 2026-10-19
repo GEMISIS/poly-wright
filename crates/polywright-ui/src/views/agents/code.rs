@@ -11,7 +11,7 @@ use crate::theme::{Text, colors, radius, space};
 pub(crate) const MAX_HEIGHT: f32 = 280.0;
 
 /// How tall a line of code is.
-const LINE: f32 = 18.0;
+const LINE: f32 = 17.0;
 
 /// The gutter's numbers for `source`: one per line, right-aligned to the
 /// widest.
@@ -35,19 +35,24 @@ pub(crate) fn code_view(ui: &mut Ui, source: &str, name: &str) {
         .inner_margin(Margin::symmetric(0, space::S8 as i8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            let lines = source.lines().count().max(1) as f32;
+            let height = (lines * LINE).min(MAX_HEIGHT);
             egui::ScrollArea::both()
                 .id_salt(("polywright-code", name))
                 .max_height(MAX_HEIGHT)
+                .min_scrolled_height(height)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = space::S12;
                         ui.add_space(space::S12);
-                        let numbers = Text::Mono
+                        let numbers = Text::MonoSmall
                             .color(gutter(source), p.text_tertiary)
                             .line_height(Some(LINE));
                         ui.add(egui::Label::new(numbers).extend().selectable(false));
-                        let code = Text::Mono.color(source, p.text).line_height(Some(LINE));
+                        let code = Text::MonoSmall
+                            .color(source, p.text)
+                            .line_height(Some(LINE));
                         ui.add(egui::Label::new(code).extend().selectable(true));
                         ui.add_space(space::S12);
                     });

@@ -251,5 +251,17 @@ pub(crate) fn host(url: &str) -> String {
     site.strip_prefix("www.").unwrap_or(site).to_string()
 }
 
+/// A source link's words: its site and the first part of its path, such
+/// as `openrouter.ai/models`, so two pages on one site read apart.
+pub(crate) fn source_label(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let path = rest.split(['?', '#']).next().unwrap_or(rest);
+    let section = path.split('/').nth(1).filter(|part| !part.is_empty());
+    match section {
+        Some(section) => format!("{}/{section}", host(url)),
+        None => host(url),
+    }
+}
+
 #[cfg(test)]
 mod tests;

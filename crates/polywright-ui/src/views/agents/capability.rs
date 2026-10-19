@@ -70,14 +70,16 @@ pub(crate) fn show(
     }
     match &request.step {
         Step::Available(route) => {
-            let text = format!("{} with {}", fits_line(request), route.model);
-            let service = words::service_name(&route.provider);
-            folded(ui, Icon::Check, Tone::Success, &text, Some(&service));
+            let text = format!("{} with {}.", fits_line(request), words::route_text(route));
+            folded(ui, Icon::Check, Tone::Success, &text, None);
         }
         Step::Connected(route) => {
-            let text = format!("Connected. {} with {}", fits_line(request), route.model);
-            let service = words::service_name(&route.provider);
-            folded(ui, Icon::Check, Tone::Success, &text, Some(&service));
+            let text = format!(
+                "Connected. {} with {}.",
+                fits_line(request),
+                words::route_text(route)
+            );
+            folded(ui, Icon::Check, Tone::Success, &text, None);
         }
         Step::Found(ScoutFinding {
             how: ConnectHow::Script { .. },
@@ -145,16 +147,32 @@ fn contents(
     out: &mut Out<'_>,
 ) {
     header(ui, request, out);
-    indented(ui, &mut |ui| {
+    let mut inner = |ui: &mut Ui| {
         ui.add_space(space::S4);
         if let Some(refused) = &request.refusal {
             failure(ui, refused);
             ui.add_space(space::S12);
         }
         body(ui, request, model, ui_state, out);
+    };
+    if reviewing(request) {
+        // A script reads best at the card's full width.
         ui.add_space(space::S8);
-        disclosure(ui, "Details", |ui| details(ui, request));
-    });
+        inner(ui);
+    } else {
+        indented(ui, &mut inner);
+    }
+}
+
+/// Whether `request` waits for the user to review a script.
+fn reviewing(request: &Request) -> bool {
+    matches!(
+        &request.step,
+        Step::Found(ScoutFinding {
+            how: ConnectHow::Script { .. },
+            ..
+        })
+    )
 }
 
 /// The header: an icon for the step, the title, what it is for, and
@@ -184,6 +202,8 @@ fn header(ui: &mut Ui, request: &Request, out: &mut Out<'_>) {
     };
     let tone = if request.refusal.is_some() {
         Tone::Danger
+    } else if request.sent.is_some() {
+        Tone::Info
     } else {
         tone
     };
@@ -248,31 +268,51 @@ fn body(ui: &mut Ui, request: &Request, model: &Model, ui_state: &mut UiState, o
                 offer.provider.name,
                 words::can_phrase(&request.needs)
             );
+            label(ui, &format!("Connect {}", offer.provider.name));
             callout(ui, &text);
             model_tags(ui, &offer.models);
-            ui.add_space(space::S12);
+            more(ui, request);
             connect(ui, request, &offer.how, &offer.provider.name, ui_state, out);
         }
         Step::Research => research(ui, request, ui_state, out),
         Step::Scouting { since } => scouting(ui, request, model, *since, out),
         Step::Found(finding) => found(ui, request, finding, ui_state, out),
-        Step::NothingFound => {
-            let text = format!(
-                "The search didn’t find a model that {}.",
-                words::files_phrase(&request.needs)
-            );
-            callout(ui, &text);
-            ui.add_space(space::S12);
-            trailing(ui, &mut |ui| {
-                let again = Button::secondary("Search again").size(Size::Small).show(ui);
-                if again.clicked() {
-                    out.outbox.push(allow(request, None));
-                }
-            });
-        }
         Step::SignIn { url, code } => sign_in(ui, request, url, code.as_deref(), out),
-        Step::Available(_) | Step::Connected(_) => {}
+        // A met request folds before its card is drawn.
+        Step::NothingFound | Step::Available(_) | Step::Connected(_) => {
+            nothing_found(ui, request, out);
+        }
     }
+}
+
+/// The search found nothing: say so, and offer to search again.
+fn nothing_found(ui: &mut Ui, request: &Request, out: &mut Out<'_>) {
+    let text = format!(
+        "The search didn’t find a model that {}.",
+        words::files_phrase(&request.needs)
+    );
+    callout(ui, &text);
+    more(ui, request);
+    trailing(ui, &mut |ui| {
+        let again = Button::secondary("Search again").size(Size::Small).show(ui);
+        if again.clicked() {
+            out.outbox.push(allow(request, None));
+        }
+    });
+}
+
+/// A small label in spaced capitals, over a part of the card.
+fn label(ui: &mut Ui, text: &str) {
+    let p = colors(ui);
+    ui.label(Text::Label.color(text, p.text_tertiary));
+    ui.add_space(space::S4);
+}
+
+/// The Details disclosure, with room around it, before a step's actions.
+fn more(ui: &mut Ui, request: &Request) {
+    ui.add_space(space::S4);
+    disclosure(ui, "Details", |ui| details(ui, request));
+    ui.add_space(space::S8);
 }
 
 /// Secondary text that wraps.
@@ -319,7 +359,7 @@ fn id_tags(ui: &mut Ui, ids: &[String]) {
 /// The key being entered for `request`, taken out to send: `None` when
 /// none was typed.
 fn take_key(ui_state: &mut UiState, request: &Request) -> Option<Secret> {
-    let key = ui_state.agents.keys.remove(&request.id)?;
+    let key = ui_state.agents.keys.remove(&request.id).unwrap_or_default();
     let key = key.trim();
     (!key.is_empty()).then(|| Secret::new(key.to_string()))
 }
@@ -408,7 +448,7 @@ fn connect(
         } => {
             fact(ui, "Connects to", &words::host(base_url));
             id_tags(ui, models);
-            ui.add_space(space::S12);
+            ui.add_space(space::S4);
             if *needs_key {
                 key_row(ui, request, how, service, ui_state, out);
             } else {
@@ -417,7 +457,23 @@ fn connect(
                 });
             }
         }
-        ConnectHow::Script { .. } => review(ui, request, how, service, ui_state, out),
+        ConnectHow::Script {
+            source,
+            base_url,
+            models,
+            needs_key,
+            ..
+        } => {
+            let script = Script {
+                how,
+                source,
+                base_url: base_url.as_deref(),
+                models,
+                needs_key: *needs_key,
+                service,
+            };
+            review(ui, request, &script, ui_state, out);
+        }
     }
     if request.sent == Some(Sent::Connecting) {
         ui.add_space(space::S8);
@@ -527,7 +583,7 @@ fn research(ui: &mut Ui, request: &Request, ui_state: &mut UiState, out: &mut Ou
     callout(ui, &none);
     ui.add_space(space::S12);
     egui::Frame::NONE
-        .fill(p.warning_subtle)
+        .stroke(Stroke::new(1.0, p.warning.gamma_multiply(0.45)))
         .corner_radius(radius::CONTROL)
         .inner_margin(Margin::same(space::S12 as i8))
         .show(ui, |ui| {
@@ -559,7 +615,8 @@ fn research(ui: &mut Ui, request: &Request, ui_state: &mut UiState, out: &mut Ou
     ui.add_space(space::S4);
     let note = "Optional. With a key, searches go through Brave Search.";
     ui.label(Text::Caption.color(note, p.text_tertiary));
-    ui.add_space(space::S12);
+    ui.add_space(space::S4);
+    more(ui, request);
     let mut answer = None;
     trailing(ui, &mut |ui| {
         let allow = Button::primary(action_label(request, "Allow"))
@@ -606,13 +663,13 @@ fn research(ui: &mut Ui, request: &Request, ui_state: &mut UiState, out: &mut Ou
 /// scout reads now, when it says.
 fn scouting(ui: &mut Ui, request: &Request, model: &Model, since: f64, out: &mut Out<'_>) {
     let p = colors(ui);
-    let line = format!(
-        "Searching the web for a model that {}…",
-        words::files_phrase(&request.needs)
-    );
-    thinking(ui, &line);
+    thinking(ui, "Searching the web…");
     let now = ui.input(|input| input.time);
-    let mut progress = format!("Searching for {}", elapsed_text(now - since));
+    let mut progress = format!(
+        "For a model that {} · {}",
+        words::files_phrase(&request.needs),
+        elapsed_text(now - since)
+    );
     let detail = model
         .activities
         .items()
@@ -626,8 +683,10 @@ fn scouting(ui: &mut Ui, request: &Request, model: &Model, since: f64, out: &mut
     ui.add_space(space::S4);
     ui.horizontal(|ui| {
         ui.add_space(16.0);
-        ui.add(egui::Label::new(Text::Caption.color(progress, p.text_tertiary)).truncate());
+        ui.add(egui::Label::new(Text::Caption.color(progress, p.text_tertiary)).wrap());
     });
+    ui.add_space(space::S4);
+    more(ui, request);
     if request.refusal.is_some() {
         ui.add_space(space::S12);
         trailing(ui, &mut |ui| {
@@ -657,13 +716,19 @@ fn found(
     }
     messages::markdown(ui, &finding.summary);
     sources(ui, &finding.sources);
-    ui.add_space(space::S12);
+    ui.add_space(space::S8);
     let service = match &finding.how {
         ConnectHow::ApiKey { provider, .. } | ConnectHow::SignIn { provider } => {
             words::service_name(provider)
         }
         ConnectHow::Endpoint { name, .. } | ConnectHow::Script { name, .. } => name.clone(),
     };
+    if !matches!(finding.how, ConnectHow::Script { .. }) {
+        more(ui, request);
+        crate::widgets::divider(ui);
+        ui.add_space(space::S12);
+        label(ui, &format!("Connect {service}"));
+    }
     connect(ui, request, &finding.how, &service, ui_state, out);
 }
 
@@ -682,7 +747,7 @@ fn sources(ui: &mut Ui, sources: &[String]) {
         ui.spacing_mut().item_spacing.x = space::S8;
         ui.label(Text::Caption.color("Sources", p.text_tertiary));
         for url in shown {
-            if link(ui, &words::host(url))
+            if link(ui, &words::source_label(url))
                 .on_hover_text(url.as_str())
                 .clicked()
             {
@@ -692,27 +757,41 @@ fn sources(ui: &mut Ui, sources: &[String]) {
     });
 }
 
+/// A provider script and what it connects.
+#[derive(Clone, Copy)]
+struct Script<'a> {
+    /// How it connects, whole, to pass through.
+    how: &'a ConnectHow,
+    /// Its full source.
+    source: &'a str,
+    /// Where the API it talks to lives, when it says.
+    base_url: Option<&'a str>,
+    /// The model ids it serves.
+    models: &'a [String],
+    /// Whether it takes a key.
+    needs_key: bool,
+    /// The service's name.
+    service: &'a str,
+}
+
 /// A found provider script, to read whole before approving: the one-way
 /// door, what it connects to and serves, its source with line numbers, its
 /// key when it takes one, and Approve or Decline.
 fn review(
     ui: &mut Ui,
     request: &Request,
-    how: &ConnectHow,
-    service: &str,
+    script: &Script<'_>,
     ui_state: &mut UiState,
     out: &mut Out<'_>,
 ) {
-    let ConnectHow::Script {
+    let Script {
+        how,
         source,
         base_url,
         models,
         needs_key,
-        ..
-    } = how
-    else {
-        return;
-    };
+        service,
+    } = *script;
     let p = colors(ui);
     ui.horizontal(|ui| {
         door_badge(ui, polywright_core::decision::Door::OneWay);
@@ -730,23 +809,22 @@ fn review(
     );
     ui.add(egui::Label::new(Text::Callout.color(text, p.text)).wrap());
     ui.add_space(space::S8);
-    let target = base_url
-        .as_deref()
-        .map_or_else(|| "Nothing stated".to_string(), words::host);
+    let target = base_url.map_or_else(|| "Nothing stated".to_string(), words::host);
     fact(ui, "Connects to", &target);
     if !models.is_empty() {
         fact(ui, "Models", &models.join(", "));
     }
     ui.add_space(space::S8);
     code_view(ui, source, &request.id.0);
-    if *needs_key {
-        ui.add_space(space::S12);
+    ui.add_space(space::S4);
+    more(ui, request);
+    if needs_key {
         ui.add_enabled_ui(request.sent.is_none(), |ui| {
             key_field(ui, request, service, ui_state);
         });
     }
     ui.add_space(space::S12);
-    let ready = !*needs_key || has_key(ui_state, request);
+    let ready = !needs_key || has_key(ui_state, request);
     let busy = request.sent.is_some();
     let mut answer = None;
     trailing(ui, &mut |ui| {
@@ -776,7 +854,7 @@ fn review(
         request: request.id.clone(),
         approve,
     });
-    if approve && *needs_key {
+    if approve && needs_key {
         let key = take_key(ui_state, request);
         out.outbox.push(Command::ConnectProvider {
             request: request.id.clone(),
@@ -835,6 +913,8 @@ fn sign_in(ui: &mut Ui, request: &Request, url: &str, code: Option<&str>, out: &
             });
         }
     });
+    ui.add_space(space::S4);
+    more(ui, request);
 }
 
 /// How a request will be connected, as Details says it.
@@ -873,6 +953,11 @@ fn details(ui: &mut Ui, request: &Request) {
             lines.extend(finding.sources.iter().cloned());
         }
         Step::SignIn { url, .. } => lines.push(format!("Sign-in page: {url}")),
+        Step::Research => lines.push(
+            "Allowing installs Leviath’s web_search and web_fetch tools in ~/.leviath/tools, \
+             for every agent."
+                .to_string(),
+        ),
         _ => {}
     }
     lines.push(

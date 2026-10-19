@@ -124,4 +124,10 @@ fn services_models_and_links_read_by_name() {
     assert_eq!(model_label(&model), "GPT-4o");
     assert_eq!(host("https://www.openrouter.ai/docs?x#y"), "openrouter.ai");
     assert_eq!(host("example.com/a"), "example.com");
+    assert_eq!(
+        source_label("https://www.openrouter.ai/models?input=obj"),
+        "openrouter.ai/models"
+    );
+    assert_eq!(source_label("https://meshwise.dev/"), "meshwise.dev");
+    assert_eq!(source_label("https://meshwise.dev"), "meshwise.dev");
 }

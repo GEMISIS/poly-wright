@@ -32,8 +32,8 @@ use crate::model::Model;
 use crate::model::agents::Agents;
 use crate::theme::{Text, Tone, colors, space};
 use crate::widgets::{
-    Button, CardOpts, Confirm, Size, card, confirm_popover, empty_state, section_label, skeleton,
-    spinner, tag,
+    Button, CardOpts, Confirm, Size, card, confirm_popover, empty_state, link, section_label,
+    skeleton, spinner, tag,
 };
 
 /// What "Make a new agent" puts in the composer.
@@ -124,12 +124,19 @@ pub(crate) fn fact(ui: &mut Ui, label: &str, value: &str) {
 }
 
 /// How wide a fact's label column is.
-pub(crate) const FACT_LABEL: f32 = 84.0;
+pub(crate) const FACT_LABEL: f32 = 72.0;
 
 /// A settled card, folded to one quiet line: `icon` in `tone`, then `text`,
-/// then an optional mono `note`.
-pub(crate) fn folded(ui: &mut Ui, icon: Icon, tone: Tone, text: &str, note: Option<&str>) {
+/// then an optional link `action`. Returns whether the link was clicked.
+pub(crate) fn folded(
+    ui: &mut Ui,
+    icon: Icon,
+    tone: Tone,
+    text: &str,
+    action: Option<&str>,
+) -> bool {
     let p = colors(ui);
+    let mut clicked = false;
     egui::Frame::NONE
         .stroke(egui::Stroke::new(1.0, p.hairline))
         .corner_radius(crate::theme::radius::CARD)
@@ -148,12 +155,13 @@ pub(crate) fn folded(ui: &mut Ui, icon: Icon, tone: Tone, text: &str, note: Opti
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = space::S8;
                     ui.add(egui::Label::new(Text::Callout.color(text, p.text_secondary)).wrap());
-                    if let Some(note) = note {
-                        ui.label(Text::Mono.color(note, p.text_tertiary));
+                    if let Some(action) = action {
+                        clicked = link(ui, action).clicked();
                     }
                 });
             });
         });
+    clicked
 }
 
 /// Draw the Agents page.
@@ -247,7 +255,6 @@ fn made_here(
 /// Whether an agent's model is ready, in words, with its tone.
 pub(crate) fn status_words(agent: &AgentSummary) -> (String, Tone) {
     match &agent.status {
-        None if agent.route.is_none() => ("Uses your default model".to_string(), Tone::Neutral),
         None | Some(CapabilityStatus::Available { .. }) => ("Ready".to_string(), Tone::Success),
         Some(CapabilityStatus::NeedsProvider { offer }) => (
             format!("Needs {} connected", offer.provider.name),
@@ -334,15 +341,9 @@ fn status_fact(ui: &mut Ui, agent: &AgentSummary) {
         );
         ui.spacing_mut().item_spacing.x = space::S8;
         let (dot, _) = ui.allocate_exact_size(vec2(8.0, 20.0), Sense::hover());
-        let color = match tone {
-            Tone::Neutral => p.text_tertiary,
-            other => p.tone_dot(other),
-        };
-        ui.painter().circle_filled(dot.center(), 3.5, color);
-        let words = match tone {
-            Tone::Neutral => p.text_secondary,
-            other => p.tone(other),
-        };
+        ui.painter()
+            .circle_filled(dot.center(), 3.5, p.tone_dot(tone));
+        let words = p.tone(tone);
         ui.add(egui::Label::new(Text::Callout.color(text, words)).wrap());
     });
 }
