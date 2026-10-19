@@ -21,6 +21,7 @@ use route::Ends;
 const VERTICAL: Gaps = Gaps {
     node: 40.0,
     edge: 16.0,
+    bend: 20.0,
     row: 24.0,
 };
 
@@ -28,8 +29,15 @@ const VERTICAL: Gaps = Gaps {
 const HORIZONTAL: Gaps = Gaps {
     node: 22.0,
     edge: 14.0,
+    bend: 16.0,
     row: 34.0,
 };
+
+/// How many times the layout is redone with what the last pass found:
+/// each subgraph's ports in the order their edges go outside, and edges
+/// that tie in a row in the order of their nodes. The second time, the
+/// two sides of a gap between subgraphs agree.
+const REFINE: usize = 2;
 
 /// A frame's padding around its content, below it and on its sides.
 const PAD: f32 = 14.0;
@@ -95,14 +103,17 @@ pub fn layout(chart: &Flowchart, measure: &dyn Fn(Measure<'_>) -> Size) -> Layou
     if world.levels.iter().any(|level| !level.ports.is_empty()) {
         // Again, with each subgraph's ports in the order their edges go
         // outside, so edges between subgraphs don't cross on the way.
-        let (_, frames, origins) = world.position();
-        world.anchors = world.outside(&world.pieces(&frames, &origins), &origins);
-        root = world.arrange();
+        for _ in 0..REFINE {
+            let (nodes, frames, origins) = world.position();
+            world.anchors = world.outside(&world.pieces(&frames, &origins), &origins);
+            world.keys = world.keys(&nodes);
+            root = world.arrange();
+        }
     }
     let (nodes, frames, origins) = world.position();
     let ends = Ends {
         chart,
-        turned: world.turned,
+        direction: chart.direction,
         nodes: &nodes,
     };
     let loops = route::loops(chart, &nodes, &world.label_sizes);
@@ -200,8 +211,11 @@ struct World<'a> {
     /// block's center.
     port_offsets: BTreeMap<(usize, usize), f32>,
     /// Where each edge goes just outside each subgraph it leaves, across
-    /// the subgraph's content, as the first pass found it.
+    /// the subgraph's content, as the last pass found it.
     anchors: BTreeMap<(usize, usize), f32>,
+    /// Each edge's place across, as the last pass found it, for breaking
+    /// ties in ordering; none before a pass has run.
+    keys: Vec<f32>,
 }
 
 impl<'a> World<'a> {
@@ -248,6 +262,7 @@ impl<'a> World<'a> {
             blocks: BTreeMap::new(),
             port_offsets: BTreeMap::new(),
             anchors: BTreeMap::new(),
+            keys: vec![0.0; chart.edges.len()],
         };
         for node in 0..chart.nodes.len() {
             let chain = world.chain(chart.nodes[node].subgraph);
@@ -426,6 +441,7 @@ impl<'a> World<'a> {
                     lower,
                     label: self.label_sizes[edge],
                     offsets: [offset(upper, edge), offset(lower, edge)],
+                    key: self.keys[edge],
                 }
             })
             .collect();
@@ -436,6 +452,7 @@ impl<'a> World<'a> {
                 top,
                 item,
                 offset: offset(item, edge),
+                key: self.keys[edge],
                 anchor: data
                     .subgraph
                     .and_then(|subgraph| self.anchors.get(&(subgraph, edge)).copied()),
@@ -645,6 +662,18 @@ impl<'a> World<'a> {
             }
         }
         anchors
+    }
+
+    /// Where each edge runs across, as the last pass placed its two nodes:
+    /// halfway between their centers. Edges that tie for a place in a row,
+    /// such as two from one node to the same subgraph, take the order of
+    /// these, so they neither cross each other nor swap on the way.
+    fn keys(&self, nodes: &[Rect]) -> Vec<f32> {
+        self.chart
+            .edges
+            .iter()
+            .map(|edge| (nodes[edge.from].center().x + nodes[edge.to].center().x) / 2.0)
+            .collect()
     }
 }
 

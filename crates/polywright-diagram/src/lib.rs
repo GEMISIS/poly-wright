@@ -133,11 +133,16 @@
 //!    weighted average of each slot's neighbors, each solved exactly under
 //!    the layer's spacing (isotonic regression), so long edges run straight
 //!    and parents sit over their children.
-//! 5. When edges leave subgraphs, everything is laid out once more with
-//!    each subgraph's ports in the order the first pass found their edges
-//!    going outside, so edges between subgraphs don't cross on the way.
+//! 5. When edges leave subgraphs, everything is laid out twice more, with
+//!    each subgraph's ports in the order their edges went outside last
+//!    time, and edges that tie for a place in a row (two from one node to
+//!    one subgraph) in the order of their ends, so the two sides of a gap
+//!    between subgraphs agree and edges don't cross on the way.
 //! 6. Edges become polylines through their bends, attached to their nodes'
-//!    sides and spread apart where several meet. The UI smooths them.
+//!    true outlines (a diamond's point, a circle's curve, a flag's notch)
+//!    and spread apart where several meet a flat side, ordered so they
+//!    don't cross. Side by side, edges keep a gap of their own. The UI
+//!    smooths them.
 //!
 //! Every coordinate is in points, from the top left of the whole diagram,
 //! whatever its direction.
@@ -156,6 +161,11 @@ pub const MAX_NODES: usize = 300;
 pub const MAX_EDGES: usize = 600;
 /// The most subgraphs a diagram may have.
 pub const MAX_SUBGRAPHS: usize = 300;
+
+/// How deep a flag's notch (`A>text]`) cuts into its left side, in points
+/// at 100%. The UI draws it this deep, and edges meeting that side meet the
+/// notch.
+pub const FLAG_NOTCH: f32 = 10.0;
 
 /// A parsed flowchart.
 #[derive(Debug, Clone, PartialEq, Eq)]

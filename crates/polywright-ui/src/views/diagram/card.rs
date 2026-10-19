@@ -16,7 +16,9 @@ use eframe::egui::{
     Color32, CornerRadius, FontId, Galley, Mesh, Painter, Pos2, Rect, RichText, Shadow, Shape,
     Stroke, StrokeKind, TextWrapMode, Ui, Vec2, WidgetText, epaint::PathShape, pos2, vec2,
 };
-use polywright_diagram::{Flowchart, Layout, Measure, Node, Shape as Outline, Size, Tone as Hue};
+use polywright_diagram::{
+    FLAG_NOTCH, Flowchart, Layout, Measure, Node, Shape as Outline, Size, Tone as Hue,
+};
 
 use super::canvas::Transform;
 use crate::theme::palette::MONOGRAM_HUES;
@@ -42,15 +44,13 @@ const WRAP: f32 = 200.0;
 /// The narrowest card.
 const MIN_WIDTH: f32 = 112.0;
 
-/// A stadium's dot, and the room it takes before the text.
-const DOT: f32 = 3.5;
-const DOT_ROOM: f32 = 14.0;
+/// How much of a diamond's and a circle's height their tone fills at the
+/// top: a point and a cap, the way a card's top border shows it.
+const DIAMOND_CAP: f32 = 0.14;
+const CIRCLE_CAP: f32 = 0.1;
 
 /// How far a subroutine's rails sit inside its sides.
 const RAIL: f32 = 7.0;
-
-/// How deep a flag's notch is.
-const NOTCH: f32 = 10.0;
 
 /// How far a database's lid curves down.
 const LID: f32 = 5.0;
@@ -156,10 +156,10 @@ fn box_size(shape: Outline, content: Vec2) -> Size {
         }
         Outline::Stadium => {
             let height = content.y + 2.0 * PAD_TOP;
-            Size::new(content.x + DOT_ROOM + 2.0 * PAD_X + height / 4.0, height)
+            Size::new(content.x + 2.0 * PAD_X + height / 2.0, height)
         }
         Outline::Subroutine => card(2.0 * RAIL, 0.0),
-        Outline::Flag => card(NOTCH, 0.0),
+        Outline::Flag => card(FLAG_NOTCH, 0.0),
         Outline::Cylinder => card(0.0, LID),
         Outline::Box | Outline::Rounded => card(0.0, 0.0),
     }
@@ -171,11 +171,11 @@ fn text_origin(shape: Outline, rect: Rect, size: Vec2, zoom: f32) -> Pos2 {
     match shape {
         Outline::Diamond | Outline::Circle => rect.center() - size / 2.0,
         Outline::Stadium => pos2(
-            rect.left() + (PAD_X + DOT_ROOM) * zoom,
+            rect.left() + PAD_X * zoom + rect.height() / 4.0,
             rect.center().y - size.y / 2.0,
         ),
         Outline::Subroutine => card(PAD_X + RAIL, 0.0),
-        Outline::Flag => card(PAD_X + NOTCH, 0.0),
+        Outline::Flag => card(PAD_X + FLAG_NOTCH, 0.0),
         Outline::Cylinder => card(PAD_X, LID),
         Outline::Box | Outline::Rounded => card(PAD_X, 0.0),
     }
@@ -214,7 +214,7 @@ fn outline(shape: Outline, rect: Rect, zoom: f32) -> Vec<Pos2> {
             rect.right_top(),
             rect.right_bottom(),
             rect.left_bottom(),
-            pos2(rect.left() + NOTCH * zoom, rect.center().y),
+            pos2(rect.left() + FLAG_NOTCH * zoom, rect.center().y),
         ],
         Outline::Stadium => rounded(rect, rect.height() / 2.0),
         Outline::Rounded => rounded(rect, 14.0 * zoom),
@@ -327,9 +327,10 @@ pub(super) fn paint(ui: &Ui, painter: &Painter, node: &Node, rect: Rect, zoom: f
     }
 }
 
-/// What tells a node's kind at a glance: the colored top border, or a
-/// stadium's dot, a decision's cap, a circle's arc; and a database's lid
-/// and a subroutine's rails.
+/// What tells a node's kind at a glance, the same way on every shape: the
+/// top of its outline filled in its tone, a band on a card or a pill, a
+/// cap on a circle and a point on a diamond; and a database's lid and a
+/// subroutine's rails.
 fn marks(
     painter: &Painter,
     shape: Outline,
@@ -339,53 +340,35 @@ fn marks(
     points: &[Pos2],
     p: &Palette,
 ) {
+    let depth = match shape {
+        Outline::Diamond => rect.height() * DIAMOND_CAP,
+        Outline::Circle => rect.height() * CIRCLE_CAP,
+        _ => (BAND * zoom).max(BAND_MIN),
+    };
+    let band = Rect::from_min_max(rect.min, pos2(rect.max.x, rect.min.y + depth));
+    let clipped = painter.with_clip_rect(band.intersect(painter.clip_rect()));
+    fill(&clipped, points, rect.center(), accent);
     let hairline = Stroke::new(1.0, p.border);
     match shape {
-        Outline::Stadium => {
-            let at = pos2(rect.left() + (PAD_X + DOT) * zoom, rect.center().y);
-            painter.circle_filled(at, DOT * zoom, accent);
-        }
-        Outline::Diamond => {
-            let cap = vec![points[3], points[0], points[1]];
-            painter.add(PathShape::line(cap, Stroke::new(2.0 * zoom, accent)));
-        }
-        Outline::Circle => {
-            let arc: Vec<Pos2> = points[28..=44].to_vec();
-            painter.add(PathShape::line(arc, Stroke::new(2.5 * zoom, accent)));
-        }
-        _ => {
-            // The top border is the outline itself, filled in the accent
-            // and cut off below the band.
-            let thickness = (BAND * zoom).max(BAND_MIN);
-            let band = Rect::from_min_max(rect.min, pos2(rect.max.x, rect.min.y + thickness));
-            fill(
-                &painter.with_clip_rect(band.intersect(painter.clip_rect())),
-                points,
-                rect.center(),
-                accent,
-            );
-            match shape {
-                Outline::Subroutine => {
-                    for x in [rect.left() + RAIL * zoom, rect.right() - RAIL * zoom] {
-                        painter.vline(x, (band.bottom())..=rect.bottom(), hairline);
-                    }
-                }
-                Outline::Cylinder => {
-                    let lid_top = rect.top() + 6.0 * zoom;
-                    let arc: Vec<Pos2> = (0..=24)
-                        .map(|i| {
-                            let angle = i as f32 / 24.0 * PI;
-                            pos2(
-                                rect.center().x - angle.cos() * (rect.width() / 2.0),
-                                lid_top + angle.sin() * LID * zoom,
-                            )
-                        })
-                        .collect();
-                    painter.add(PathShape::line(arc, hairline));
-                }
-                _ => {}
+        Outline::Subroutine => {
+            for x in [rect.left() + RAIL * zoom, rect.right() - RAIL * zoom] {
+                painter.vline(x, (band.bottom())..=rect.bottom(), hairline);
             }
         }
+        Outline::Cylinder => {
+            let lid_top = rect.top() + 6.0 * zoom;
+            let arc: Vec<Pos2> = (0..=24)
+                .map(|i| {
+                    let angle = i as f32 / 24.0 * PI;
+                    pos2(
+                        rect.center().x - angle.cos() * (rect.width() / 2.0),
+                        lid_top + angle.sin() * LID * zoom,
+                    )
+                })
+                .collect();
+            painter.add(PathShape::line(arc, hairline));
+        }
+        _ => {}
     }
 }
 
