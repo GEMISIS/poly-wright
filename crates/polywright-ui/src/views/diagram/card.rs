@@ -7,7 +7,8 @@
 //! source styled it. Shapes keep their meaning in the card's outline: a
 //! stadium is a pill with a colored dot, a decision a diamond, a circle a
 //! circle, a database a card with a lid, a subroutine a card with rails,
-//! and a flag a card with a notch.
+//! and a flag a card with a notch. A diamond has no top to band, so it
+//! shows its tone as a tint of its whole fill, outlined in the tone.
 
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
@@ -44,10 +45,20 @@ const WRAP: f32 = 200.0;
 /// The narrowest card.
 const MIN_WIDTH: f32 = 112.0;
 
-/// How much of a diamond's and a circle's height their tone fills at the
-/// top: a point and a cap, the way a card's top border shows it.
-const DIAMOND_CAP: f32 = 0.14;
+/// How much of a circle's height its tone fills at the top: a cap, the
+/// way a card's top border shows it.
 const CIRCLE_CAP: f32 = 0.1;
+
+/// How far a diamond's fill leans to its tone, in light and in dark, at
+/// rest; under the pointer it leans [`TINT_LIT`] further. Dark surfaces
+/// need more of the tone to show it; the text stays the body color either
+/// way, so it reads in both themes.
+const TINT_LIGHT: f32 = 0.13;
+const TINT_DARK: f32 = 0.16;
+const TINT_LIT: f32 = 0.06;
+
+/// How far a diamond's outline leans to its tone.
+const TINT_BORDER: f32 = 0.55;
 
 /// How far a subroutine's rails sit inside its sides.
 const RAIL: f32 = 7.0;
@@ -282,6 +293,10 @@ pub(super) fn paint(ui: &Ui, painter: &Painter, node: &Node, rect: Rect, zoom: f
         (false, true) => (p.raised_hover, Stroke::new(1.0, p.border_strong)),
         (false, false) => (p.raised, Stroke::new(1.0, p.border)),
     };
+    let (fill_color, border) = match node.shape {
+        Outline::Diamond => tinted(p, ui.visuals().dark_mode, accent, lit, state.selected),
+        _ => (fill_color, border),
+    };
     // In light, a whisper of shadow lifts the boxy shapes.
     if let Some(corner) = shadow_corner(node.shape, rect, zoom) {
         let shadow = Shadow {
@@ -327,10 +342,32 @@ pub(super) fn paint(ui: &Ui, painter: &Painter, node: &Node, rect: Rect, zoom: f
     }
 }
 
-/// What tells a node's kind at a glance, the same way on every shape: the
-/// top of its outline filled in its tone, a band on a card or a pill, a
-/// cap on a circle and a point on a diamond; and a database's lid and a
-/// subroutine's rails.
+/// A diamond's fill and outline: a tint of its tone over the card's
+/// surface, a little stronger under the pointer, outlined in the tone, or
+/// in the accent while it is selected.
+pub(super) fn tinted(
+    p: &Palette,
+    dark: bool,
+    tone: Color32,
+    lit: bool,
+    selected: bool,
+) -> (Color32, Stroke) {
+    let lean = match dark {
+        true => TINT_DARK,
+        false => TINT_LIGHT,
+    } + if lit { TINT_LIT } else { 0.0 };
+    let fill = p.raised.lerp_to_gamma(tone, lean);
+    let border = match selected {
+        true => Stroke::new(1.5, p.accent),
+        false => Stroke::new(1.0, p.border.lerp_to_gamma(tone, TINT_BORDER)),
+    };
+    (fill, border)
+}
+
+/// What tells a node's kind at a glance, the same way on every shape but
+/// the diamond, whose whole fill is tinted: the top of its outline filled
+/// in its tone, a band on a card or a pill and a cap on a circle; and a
+/// database's lid and a subroutine's rails.
 fn marks(
     painter: &Painter,
     shape: Outline,
@@ -341,13 +378,15 @@ fn marks(
     p: &Palette,
 ) {
     let depth = match shape {
-        Outline::Diamond => rect.height() * DIAMOND_CAP,
+        Outline::Diamond => 0.0,
         Outline::Circle => rect.height() * CIRCLE_CAP,
         _ => (BAND * zoom).max(BAND_MIN),
     };
     let band = Rect::from_min_max(rect.min, pos2(rect.max.x, rect.min.y + depth));
-    let clipped = painter.with_clip_rect(band.intersect(painter.clip_rect()));
-    fill(&clipped, points, rect.center(), accent);
+    if depth > 0.0 {
+        let clipped = painter.with_clip_rect(band.intersect(painter.clip_rect()));
+        fill(&clipped, points, rect.center(), accent);
+    }
     let hairline = Stroke::new(1.0, p.border);
     match shape {
         Outline::Subroutine => {
