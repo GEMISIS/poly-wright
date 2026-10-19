@@ -533,3 +533,30 @@ fn progress_rows_say_as_much_as_the_user_watches() {
         assert_eq!(row.value().as_deref(), Some(words), "{view:?}");
     }
 }
+
+#[test]
+fn leaving_an_existing_folder_s_interview_keeps_it_for_later_too() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new();
+    rig.commands();
+    rig.emit(Event::Setup(polywright_core::setup::SetupReport {
+        project_state: false,
+        ..ready_report()
+    }));
+    rig.emit(Event::ConversationOpened {
+        conversation: conv(),
+        messages: vec![text(Role::User, "Set it up.")],
+        kind: ConversationKind::Creator(CreatorMode::ExistingProject),
+    });
+    rig.harness.run();
+    assert!(matches!(
+        rig.project_screen().mode,
+        ProjectMode::SettingUp(_)
+    ));
+    rig.back();
+    assert!(rig.has_label(LEAVE_TITLE));
+    rig.click("Leave");
+    rig.harness.run();
+    assert!(rig.on_start_page());
+    assert_eq!(rig.kept(), 1, "the interview waits in the background");
+}

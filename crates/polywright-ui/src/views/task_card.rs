@@ -293,9 +293,9 @@ pub(crate) fn status_word(status: &TaskStatus) -> (&'static str, Tone) {
 /// now, worded for how the user watches agents work ([`crate::doing`]),
 /// what it waits for, or what went wrong.
 pub(crate) fn task_detail(tasks: &Tasks, record: &TaskRecord, view: AgentView) -> Option<String> {
-    match record.status {
-        TaskStatus::Running { .. } => tasks.running_words(&record.id, view),
-        _ => stage_detail(&record.status),
+    match &record.status {
+        TaskStatus::Running { stage } => tasks.running_words(&record.id, stage.as_ref(), view),
+        status => stage_detail(status),
     }
 }
 

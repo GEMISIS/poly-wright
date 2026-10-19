@@ -527,21 +527,15 @@ impl Service {
             TaskEvent::Status { status, .. } => {
                 let detail = status_detail(&status);
                 self.update_task(task, &mut |live| {
-                    if let TaskStatus::Running { stage } = &status {
-                        live.doing.stage.clone_from(stage);
-                    }
                     live.record.status = status.clone();
                     detail.clone()
                 });
-                if matches!(status, TaskStatus::Running { .. }) {
-                    self.report_doing(task);
+                if let TaskStatus::Running { stage } = &status {
+                    self.report_doing(task, |doing| doing.stage.clone_from(stage));
                 }
             }
             TaskEvent::Tool { tool, .. } => {
-                if let Some(live) = self.state().tasks.get_mut(task) {
-                    live.doing.tool = Some(tool);
-                }
-                self.report_doing(task);
+                self.report_doing(task, |doing| doing.tool = Some(tool));
             }
             TaskEvent::Activity { detail, .. } => {
                 let (id, scaffolding) = {
@@ -590,28 +584,30 @@ impl Service {
         }
     }
 
-    /// Show what the live task `task`'s agent is doing now: its stage and
-    /// its last tool, on its activity, and on the step of setting the
-    /// project up it runs, if it runs one.
-    fn report_doing(&self, task: &TaskId) {
-        let live = self
-            .state()
-            .tasks
-            .get(task)
-            .map(|live| (live.activity, live.doing.clone()));
-        if let Some((activity, doing)) = live {
-            if let Some(step) = self.creation_step_of(task) {
-                self.emit(Event::CreationDoing {
-                    step,
-                    doing: doing.clone(),
-                });
-            }
-            self.emit(Event::ActivityDoing {
-                id: activity,
-                task: Some(task.clone()),
-                doing,
+    /// `change` what the live task `task`'s agent is doing (its stage, or
+    /// its last tool), and show it: on its activity, and on the step of
+    /// setting the project up it runs, if it runs one.
+    fn report_doing(&self, task: &TaskId, change: impl FnOnce(&mut Doing)) {
+        let (activity, doing) = {
+            let mut state = self.state();
+            let live = state
+                .tasks
+                .get_mut(task)
+                .expect("a watched task stays live until it finishes");
+            change(&mut live.doing);
+            (live.activity, live.doing.clone())
+        };
+        if let Some(step) = self.creation_step_of(task) {
+            self.emit(Event::CreationDoing {
+                step,
+                doing: doing.clone(),
             });
         }
+        self.emit(Event::ActivityDoing {
+            id: activity,
+            task: Some(task.clone()),
+            doing,
+        });
     }
 
     /// Show what a task's `activity` is doing now; for the Project

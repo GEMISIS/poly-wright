@@ -211,6 +211,11 @@ mod tests {
         creation.progressed(progress(CreationStep::Scaffold, StepState::Done));
         creation.progressed(progress(CreationStep::Panels, StepState::Pending));
         assert_eq!(creation.current(), Some(CreationStep::Panels));
+        assert_eq!(
+            creation.fraction(),
+            2.0 / 3.0,
+            "a pending step counts nothing"
+        );
         creation.progressed(progress(
             CreationStep::Panels,
             StepState::Failed("no".to_string()),

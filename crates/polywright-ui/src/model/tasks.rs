@@ -162,17 +162,18 @@ impl Tasks {
     }
 
     /// What a running task is doing, worded for `view`: what its agent does
-    /// now, or the stage its record names.
-    pub(crate) fn running_words(&self, task: &TaskId, view: AgentView) -> Option<String> {
-        let staged = self.get(task).and_then(|record| match &record.status {
-            TaskStatus::Running { stage } => Some(Doing {
-                stage: stage.clone(),
-                tool: None,
-            }),
-            _ => None,
+    /// now, or else `stage`, the one its record names.
+    pub(crate) fn running_words(
+        &self,
+        task: &TaskId,
+        stage: Option<&String>,
+        view: AgentView,
+    ) -> Option<String> {
+        let doing = self.doing.get(task).cloned().unwrap_or(Doing {
+            stage: stage.cloned(),
+            tool: None,
         });
-        let doing = self.doing.get(task).cloned().or(staged);
-        crate::doing::detail_words(view, None, doing.as_ref())
+        crate::doing::detail_words(view, None, Some(&doing))
     }
 
     /// Whether a new request arrived since the last call.
