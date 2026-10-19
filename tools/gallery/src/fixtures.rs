@@ -400,3 +400,24 @@ pub fn runner_missing() -> BackendStatus {
             .to_string(),
     }
 }
+
+/// The command the scaffolder asked to run when the permission bug was
+/// found: long enough to overflow any single line.
+pub const SCAFFOLD_COMMAND: &str = "npm pkg set devDependencies.vite=^5.4.10 \
+    devDependencies.@vitejs/plugin-react=^4.3.3 devDependencies.vitest=^2.1.4 && npm install \
+    --no-audit --no-fund && npm test -- --run && npm run build && npx playwright install \
+    --with-deps chromium";
+
+/// What the project service sends for the task runner's request to use
+/// `tool` with `arguments`: the runner's own question (its copy cut
+/// short), the tool line, and what Allow does.
+pub fn tool_prompt(tool: &str, arguments: &str) -> String {
+    let short: String = arguments.chars().take(72).collect();
+    let line = format!("{tool}: {arguments}");
+    format!("Allow tool call: `{tool}` - `{short}…`?\n{line}\nApprove runs \"{line}\" once")
+}
+
+/// [`tool_prompt`] for the shell.
+pub fn shell_prompt(command: &str) -> String {
+    tool_prompt("shell", command)
+}

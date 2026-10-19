@@ -1,0 +1,609 @@
+//! The permission dialog: an agent asking for the user's OK, such as to run
+//! a command, over whatever the project window shows (the workspace, a new
+//! project's creator, or setting up a folder).
+//!
+//! ```text
+//! ┌ ● ● ●                                         1 of 3  ‹  › ┐
+//! │ [icon] An agent needs your OK                               │
+//! │        Scaffolder is working on “Scaffold the project”…     │
+//! │ ┌ Run a command in your project ───────────────────────────┐│
+//! │ │ COMMAND                                                  ││
+//! │ │ ┌ npm pkg set devDependencies.vite=^5 && npm install …  ┐││
+//! │ │ └───────────────────────────────────────────────────────┘││
+//! │ │ 📁 in ~/Projects/northstar                               ││
+//! │ │ [one-way door] This can't be undone automatically.       ││
+//! │ └──────────────────────────────────────────────────────────┘│
+//! │ › Details                                                   │
+//! │ Tell it why                                   [Deny] [Allow] │
+//! └─────────────────────────────────────────────────────────────┘
+//! ```
+//!
+//! It opens by itself when a request arrives that it has not shown yet.
+//! Dismissing it (the close control or Escape) leaves every request
+//! pending: the toolbar's "Waiting for you" pill and a creator step's
+//! Review link open it again. Allow and Deny send the same
+//! `Command::AnswerTask` the drawer's task cards send, and the model's
+//! pending state is shared, so answering in either place settles both.
+
+pub(crate) mod request;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use eframe::egui::{self, Align, Id, Key, Layout, Margin, Modifiers, Rect, Ui, vec2};
+use polywright_core::decision::Door;
+use polywright_core::specialist::AgentSummary;
+use polywright_core::{Command, TaskId};
+
+use super::Ctx;
+use crate::format::truncate_middle;
+use crate::icons::{self, Icon};
+use crate::model::tasks::NeedsInput;
+use crate::theme::{Text, Tone, colors, radius, space};
+use crate::views::common::door_badge;
+use crate::views::messages::{icon_tile, markdown, refusal};
+use crate::views::task_card::{approve_label, specialist_icon};
+use crate::widgets::{
+    Button, CloseStyle, IconButton, Size, TextArea, dialog_close, disclosure, link, spinner,
+};
+use request::Request;
+
+/// The dialog's width, in points.
+pub(crate) const WIDTH: f32 = 540.0;
+
+/// The dialog's title.
+pub(crate) const TITLE: &str = "An agent needs your OK";
+
+/// What the close control is called: closing it decides nothing.
+pub(crate) const CLOSE: &str = "Decide later";
+
+/// What the secondary button says.
+pub(crate) const DENY: &str = "Deny";
+
+/// The link that opens the note for Deny.
+pub(crate) const TELL: &str = "Tell it why";
+
+/// What the note field is called.
+pub(crate) const NOTE: &str = "Why not";
+
+/// The line above the note field.
+pub(crate) const NOTE_LABEL: &str =
+    "Why not? The agent reads this when you deny, and tries another way.";
+
+/// The note field's hint.
+pub(crate) const NOTE_HINT: &str = "For example: run the unit tests only";
+
+/// The line beside a one-way door.
+pub(crate) const ONE_WAY: &str = "This can’t be undone automatically.";
+
+/// What the dialog says once the answer is sent.
+pub(crate) const SENT: &str = "Answer sent. Waiting for the agent…";
+
+/// What the earlier request's button is called.
+pub(crate) const PREVIOUS: &str = "Previous request";
+
+/// What the later request's button is called.
+pub(crate) const NEXT: &str = "Next request";
+
+/// The most characters of the working folder the dialog shows; the full
+/// path is in its tooltip.
+pub(crate) const FOLDER_CHARS: usize = 56;
+
+/// The tallest the command's code block grows before it scrolls.
+pub(crate) const CODE_HEIGHT: f32 = 168.0;
+
+/// The space around the dialog's contents, but at the top, where the row
+/// of the close control and the pager sits.
+const MARGIN: f32 = space::S24;
+
+/// The height of the row the close control and the pager share, centered
+/// where the platform's close control is.
+const TOP_ROW: f32 = 24.0;
+
+/// What the dialog keeps between frames.
+#[derive(Debug, Default)]
+pub(crate) struct PermissionUi {
+    /// Whether it is shown. Dismissing it only hides it.
+    pub(crate) open: bool,
+    /// The request shown, by its interaction id.
+    pub(crate) shown: Option<String>,
+    /// Every request the dialog has opened for, so only a new one opens it
+    /// again.
+    seen: BTreeSet<String>,
+    /// The requests whose note for Deny is open.
+    telling: BTreeSet<String>,
+    /// The notes being written, by request.
+    notes: BTreeMap<String, String>,
+    /// Whether the note field takes keyboard focus on the next frame, as
+    /// it does when "Tell it why" opens it.
+    focus_note: bool,
+    /// What the user answered each request with (`true` for Allow), until
+    /// the agent moves on.
+    answered: BTreeMap<String, bool>,
+}
+
+impl PermissionUi {
+    /// Show the dialog again: on `interaction` when given, otherwise where
+    /// it was. The toolbar's pill and a creator step's Review link call
+    /// this.
+    pub(crate) fn review(&mut self, interaction: Option<&str>) {
+        self.open = true;
+        if let Some(interaction) = interaction {
+            self.shown = Some(interaction.to_string());
+        }
+    }
+
+    /// Bring the dialog up to date with the requests `pending`, by
+    /// interaction id: a request it has not opened for opens it on that
+    /// request, unless it is open already; with nothing pending it closes;
+    /// and it always shows a pending request.
+    pub(crate) fn sync(&mut self, pending: &[String]) {
+        for id in pending {
+            if self.seen.insert(id.clone()) && !self.open {
+                self.open = true;
+                self.shown = Some(id.clone());
+            }
+        }
+        let shown = self.shown.as_ref().filter(|id| pending.contains(id));
+        self.shown = shown.or(pending.first()).cloned();
+        self.open &= self.shown.is_some();
+        self.telling.retain(|id| pending.contains(id));
+        self.notes.retain(|id, _| pending.contains(id));
+        self.answered.retain(|id, _| pending.contains(id));
+    }
+}
+
+/// The agent's name as people say it: its display name from the agents
+/// list, or its id in words, such as `release-notes` as "Release notes".
+pub(crate) fn agent_name(specialist: &str, agents: Option<&[AgentSummary]>) -> String {
+    if let Some(agent) = agents
+        .unwrap_or_default()
+        .iter()
+        .find(|agent| agent.id == specialist)
+    {
+        return agent.name.clone();
+    }
+    let words = specialist.replace(['-', '_'], " ");
+    let words = words.trim();
+    let mut chars = words.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => "An agent".to_string(),
+    }
+}
+
+/// Who asks, in a sentence: the agent, its task and the project.
+pub(crate) fn who(agent: &str, title: Option<&str>, project: &str) -> String {
+    match title {
+        Some(title) => format!("{agent} is working on “{title}” in {project}."),
+        None => format!("{agent} is working in {project}."),
+    }
+}
+
+/// One request, as the dialog shows it.
+struct Shown<'a> {
+    task: &'a TaskId,
+    request: &'a NeedsInput,
+    read: Request,
+    /// The agent's name.
+    agent: String,
+    /// Who asks, in a sentence.
+    who: String,
+    /// The folder the agent works in, when known.
+    folder: Option<String>,
+    /// Which of the pending requests it is, from 0, and how many there are.
+    index: usize,
+    count: usize,
+    /// Whether the answer is on its way.
+    answering: bool,
+    /// What the user answered here, if they did.
+    answered: Option<bool>,
+    /// Why the last answer was refused.
+    refusal: Option<&'a str>,
+}
+
+/// What the user did in the dialog this frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Act {
+    /// Answered: Allow when `true`.
+    Answer(bool),
+    /// Moved to another request, by index.
+    Go(usize),
+    /// Closed it for now.
+    Dismiss,
+}
+
+/// Show the dialog while any task waits on the user and it is open.
+pub(crate) fn show(ui: &Ui, ctx: &mut Ctx<'_>) {
+    let tasks = &ctx.model.tasks;
+    let pending: Vec<String> = tasks
+        .needs_input
+        .values()
+        .map(|request| request.interaction.clone())
+        .collect();
+    let state = &mut ctx.ui_state.permission;
+    state.sync(&pending);
+    let Some(current) = state.shown.clone().filter(|_| state.open) else {
+        return;
+    };
+    let (index, (task, request)) = tasks
+        .needs_input
+        .iter()
+        .enumerate()
+        .find(|(_, (_, request))| request.interaction == current)
+        .expect("the dialog shows a pending request");
+    let record = tasks.get(task);
+    let agent = record.map_or_else(
+        || "An agent".to_string(),
+        |record| agent_name(&record.specialist, ctx.model.agents.list.as_deref()),
+    );
+    let shown = Shown {
+        task,
+        request,
+        read: request::read(&request.prompt),
+        who: who(
+            &agent,
+            record.map(|record| record.title.as_str()),
+            &ctx.project.name,
+        ),
+        agent,
+        folder: record
+            .map(|record| record.workdir.display().to_string())
+            .filter(|folder| !folder.is_empty()),
+        index,
+        count: pending.len(),
+        answering: tasks.answering.contains(task),
+        answered: state.answered.get(&current).copied(),
+        refusal: tasks.refusals.get(task).map(String::as_str),
+    };
+    let act = dialog(ui, &shown, state);
+    match act {
+        Some(Act::Answer(approve)) => {
+            let note = state.notes.remove(&current).unwrap_or_default();
+            let note = note.trim();
+            // Allow carries the note only where it is the answer itself: a
+            // question, not a tool.
+            let note = (!note.is_empty() && (!approve || shown.read.action.is_none()))
+                .then(|| note.to_string());
+            ctx.outbox.push(Command::AnswerTask {
+                task: task.clone(),
+                interaction: current.clone(),
+                approve,
+                note,
+            });
+            state.telling.remove(&current);
+            state.answered.insert(current.clone(), approve);
+            // On to the next request still waiting, if there is one.
+            let next = tasks.needs_input.iter().find(|(other, request)| {
+                request.interaction != current && !tasks.answering.contains(*other)
+            });
+            if let Some((_, next)) = next {
+                state.shown = Some(next.interaction.clone());
+            }
+        }
+        Some(Act::Go(index)) => state.shown = pending.get(index).cloned(),
+        Some(Act::Dismiss) => state.open = false,
+        None => {}
+    }
+}
+
+/// Draw the dialog for `shown`. Returns what the user did.
+fn dialog(ui: &Ui, shown: &Shown<'_>, state: &mut PermissionUi) -> Option<Act> {
+    let p = colors(ui);
+    let frame = egui::Frame::NONE
+        .fill(p.overlay)
+        .stroke(egui::Stroke::new(1.0, p.border))
+        .corner_radius(radius::DIALOG)
+        .shadow(ui.visuals().window_shadow)
+        .inner_margin(Margin {
+            left: MARGIN as i8,
+            right: MARGIN as i8,
+            top: space::S8 as i8,
+            bottom: MARGIN as i8,
+        });
+    let mut act = None;
+    let response = egui::Modal::new(Id::unique("polywright-permission"))
+        .frame(frame)
+        .backdrop_color(p.scrim)
+        .show(ui.ctx(), |ui| {
+            ui.set_width(WIDTH - 2.0 * MARGIN);
+            contents(ui, shown, state, &mut act);
+            let inner = ui.min_rect();
+            let dialog = Rect::from_min_max(
+                inner.min - vec2(MARGIN, space::S8),
+                inner.max + vec2(MARGIN, MARGIN),
+            );
+            if dialog_close(ui, dialog, CLOSE).clicked() {
+                act = Some(Act::Dismiss);
+            }
+        });
+    let escape = response.is_top_modal
+        && !response.any_popup_open
+        && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
+    if escape {
+        act = Some(Act::Dismiss);
+    }
+    act
+}
+
+/// The dialog's contents, top to bottom.
+fn contents(ui: &mut Ui, shown: &Shown<'_>, state: &mut PermissionUi, act: &mut Option<Act>) {
+    top_row(ui, shown, act);
+    header(ui, shown);
+    ui.add_space(space::S20);
+    // Everything between the header and the buttons scrolls, so the
+    // dialog fits a short window, its note too.
+    let telling = state.telling.contains(&shown.request.interaction) && !shown.answering;
+    let note = if telling { NOTE_ROOM } else { 0.0 };
+    let room = (ui.ctx().content_rect().height() - CHROME - note).max(MIN_BODY);
+    egui::ScrollArea::vertical()
+        .id_salt("polywright-permission-body")
+        .max_height(room)
+        .auto_shrink([false, true])
+        .show(ui, |ui| body(ui, shown));
+    ui.add_space(space::S16);
+    footer(ui, shown, state, act);
+}
+
+/// How much of the window the dialog's header, buttons and margins take,
+/// around its scrolling body, with room to spare above and below it.
+const CHROME: f32 = 330.0;
+
+/// How much more the open note for Deny takes: its line and its field.
+const NOTE_ROOM: f32 = 120.0;
+
+/// The least the body is given, however short the window.
+const MIN_BODY: f32 = 120.0;
+
+/// The row the close control sits in: the pager on the other side.
+fn top_row(ui: &mut Ui, shown: &Shown<'_>, act: &mut Option<Act>) {
+    let leading = CloseStyle::for_os(ui.ctx().os()).leading();
+    let layout = if leading {
+        Layout::right_to_left(Align::Center)
+    } else {
+        Layout::left_to_right(Align::Center)
+    };
+    let width = ui.available_width();
+    ui.allocate_ui_with_layout(vec2(width, TOP_ROW), layout, |ui| {
+        ui.set_min_height(TOP_ROW);
+        if shown.count > 1
+            && let Some(index) = pager(ui, shown, leading)
+        {
+            *act = Some(Act::Go(index));
+        }
+    });
+    ui.add_space(space::S8);
+}
+
+/// "1 of 3", with the earlier and later requests' buttons, in reading
+/// order whichever way the row is laid out (`reversed` for right to left).
+/// Returns the request to go to.
+fn pager(ui: &mut Ui, shown: &Shown<'_>, reversed: bool) -> Option<usize> {
+    ui.spacing_mut().item_spacing.x = space::S4;
+    let index = shown.index;
+    let back = |ui: &mut Ui| step(ui, Icon::ArrowLeft, PREVIOUS, index > 0).then(|| index - 1);
+    let ahead = |ui: &mut Ui| step(ui, Icon::ArrowRight, NEXT, index + 1 < shown.count);
+    if reversed {
+        let ahead = ahead(ui);
+        let back = back(ui);
+        position(ui, shown);
+        back.or(ahead.then_some(index + 1))
+    } else {
+        position(ui, shown);
+        let back = back(ui);
+        let ahead = ahead(ui);
+        back.or(ahead.then_some(index + 1))
+    }
+}
+
+/// Where the shown request is among those pending, such as "1 of 3".
+fn position(ui: &mut Ui, shown: &Shown<'_>) {
+    let p = colors(ui);
+    let position = format!("{} of {}", shown.index + 1, shown.count);
+    ui.label(Text::Mono.color(position, p.text_secondary));
+}
+
+/// One of the pager's buttons. Returns whether it was clicked.
+fn step(ui: &mut Ui, icon: Icon, name: &str, enabled: bool) -> bool {
+    IconButton::new(icon, name)
+        .size(Size::Small)
+        .enabled(enabled)
+        .show(ui)
+        .clicked()
+}
+
+/// The agent's icon, the title, and who asks.
+fn header(ui: &mut Ui, shown: &Shown<'_>) {
+    let p = colors(ui);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = space::S16;
+        icon_tile(ui, specialist_icon(&shown.agent), 44.0, Tone::Warning);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = space::S4;
+            ui.add(egui::Label::new(Text::Title.color(TITLE, p.text)).wrap());
+            ui.add(egui::Label::new(Text::Callout.color(&shown.who, p.text_secondary)).wrap());
+        });
+    });
+}
+
+/// What the agent would do, the exact command, where, how reversible, and
+/// the request as the task runner sent it.
+fn body(ui: &mut Ui, shown: &Shown<'_>) {
+    let p = colors(ui);
+    let read = &shown.read;
+    egui::Frame::NONE
+        .fill(p.raised)
+        .stroke(egui::Stroke::new(1.0, p.hairline))
+        .corner_radius(radius::CARD)
+        .inner_margin(Margin::same(space::S16 as i8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            match &read.action {
+                Some(action) => {
+                    ui.label(Text::Headline.color(&action.what, p.text));
+                    if !read.text.is_empty() {
+                        ui.add_space(space::S4);
+                        let said = Text::Callout.color(&read.text, p.text_secondary);
+                        ui.add(egui::Label::new(said).wrap());
+                    }
+                    if let Some(arguments) = &action.arguments {
+                        ui.add_space(space::S12);
+                        code(ui, action.kind.arguments_label(), arguments);
+                    }
+                }
+                None => markdown(ui, &read.text),
+            }
+            options(ui, read);
+            if let Some(folder) = &shown.folder {
+                ui.add_space(space::S8);
+                folder_line(ui, folder);
+            }
+            ui.add_space(space::S16);
+            door(ui, shown.request.door);
+        });
+    ui.add_space(space::S12);
+    disclosure(ui, "Details", |ui| details(ui, shown));
+}
+
+/// The exact command or arguments, in a mono block that wraps and scrolls.
+fn code(ui: &mut Ui, label: &str, text: &str) {
+    let p = colors(ui);
+    ui.label(Text::Label.color(label, p.text_tertiary));
+    ui.add_space(space::S4);
+    egui::Frame::NONE
+        .fill(p.inset)
+        .stroke(egui::Stroke::new(1.0, p.border))
+        .corner_radius(radius::CONTROL)
+        .inner_margin(Margin::symmetric(space::S12 as i8, space::S8 as i8))
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("polywright-permission-code")
+                .max_height(CODE_HEIGHT)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.add(egui::Label::new(Text::Mono.color(text, p.text)).wrap());
+                });
+        });
+}
+
+/// The options a question offers, the one Allow picks marked.
+fn options(ui: &mut Ui, read: &Request) {
+    let p = colors(ui);
+    for option in &read.options {
+        ui.add_space(space::S4);
+        compact_row(ui, &mut |ui| {
+            let chosen = read.approve.as_deref() == Some(option.as_str());
+            let (mark, color) = if chosen {
+                (Icon::Check, p.success)
+            } else {
+                (Icon::Dot, p.text_tertiary)
+            };
+            icons::show(ui, mark, 12.0, color);
+            ui.label(Text::Callout.color(option, p.text_secondary));
+            if chosen {
+                ui.label(Text::Caption.color("Allow picks this", p.text_tertiary));
+            }
+        });
+    }
+}
+
+/// Where the agent works, its middle cut short to fit.
+fn folder_line(ui: &mut Ui, folder: &str) {
+    let p = colors(ui);
+    compact_row(ui, &mut |ui| {
+        icons::show(ui, Icon::Folder, 14.0, p.text_tertiary);
+        let short = truncate_middle(folder, FOLDER_CHARS);
+        ui.label(Text::MonoSmall.color(short, p.text_secondary))
+            .on_hover_text(folder);
+    });
+}
+
+/// How reversible saying yes is: a one-way door in the warning tint, with
+/// a line saying so.
+fn door(ui: &mut Ui, door: Door) {
+    let p = colors(ui);
+    compact_row(ui, &mut |ui| {
+        door_badge(ui, door);
+        if door == Door::OneWay {
+            ui.label(Text::Callout.color(ONE_WAY, p.tone(Tone::Warning)));
+        }
+    });
+}
+
+/// A row as tall as what is in it, not a control's height, with a small
+/// gap between its pieces.
+fn compact_row(ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)) {
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = 0.0;
+        ui.spacing_mut().item_spacing.x = space::S8;
+        ui.horizontal(|ui| add(ui));
+    });
+}
+
+/// The technical details: which task runner asked, and its words as sent.
+fn details(ui: &mut Ui, shown: &Shown<'_>) {
+    let p = colors(ui);
+    let source = format!(
+        "Sent by Leviath, the task runner, as request {} for task {}:",
+        shown.request.interaction, shown.task.0
+    );
+    ui.add(egui::Label::new(Text::Caption.color(source, p.text_tertiary)).wrap());
+    ui.add_space(space::S4);
+    let raw = Text::MonoSmall.color(&shown.request.prompt, p.text_secondary);
+    ui.add(egui::Label::new(raw).wrap());
+}
+
+/// The note for Deny, why an answer was refused, and the buttons; or,
+/// once the answer is sent, that it is.
+fn footer(ui: &mut Ui, shown: &Shown<'_>, state: &mut PermissionUi, act: &mut Option<Act>) {
+    let p = colors(ui);
+    let id = &shown.request.interaction;
+    if let Some(refused) = shown.refusal {
+        refusal(ui, refused);
+        ui.add_space(space::S12);
+    }
+    let telling = state.telling.contains(id) && !shown.answering;
+    if telling {
+        ui.label(Text::Callout.color(NOTE_LABEL, p.text_secondary));
+        ui.add_space(space::S8);
+        let focus = std::mem::take(&mut state.focus_note);
+        let note = state.notes.entry(id.clone()).or_default();
+        TextArea::new(note, NOTE)
+            .placeholder(NOTE_HINT)
+            .rows(2, 4)
+            .focus(focus)
+            .show(ui);
+        ui.add_space(space::S16);
+    }
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = space::S8;
+        if shown.answering {
+            // The button pressed here turns; an answer sent from the drawer
+            // gets its own spinner.
+            if shown.answered.is_none() {
+                spinner(ui, 14.0);
+            }
+            ui.label(Text::Callout.color(SENT, p.text_secondary));
+        } else if !telling && link(ui, TELL).clicked() {
+            state.telling.insert(id.clone());
+            state.focus_note = true;
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let allow_label = approve_label(shown.read.approve.as_deref());
+            let allow = Button::primary(allow_label)
+                .loading(shown.answered == Some(true) && shown.answering)
+                .enabled(!shown.answering);
+            if allow.show(ui).clicked() {
+                *act = Some(Act::Answer(true));
+            }
+            let deny = Button::secondary(DENY)
+                .loading(shown.answered == Some(false) && shown.answering)
+                .enabled(!shown.answering);
+            if deny.show(ui).clicked() {
+                *act = Some(Act::Answer(false));
+            }
+        });
+    });
+}
+
+#[cfg(test)]
+mod tests;

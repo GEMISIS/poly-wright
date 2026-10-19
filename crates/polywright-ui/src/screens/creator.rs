@@ -229,6 +229,8 @@ pub(crate) fn show(ui: &mut Ui, flow: &mut CreatorFlow, ctx: &mut Ctx<'_>) -> Op
     let stage = stage(flow, ctx);
     let busy = ctx.model.conversation.turn.is_some();
     let finished = ctx.model.creation.finished;
+    // An agent waits for the user's OK before setting up can go on.
+    let waiting = !ctx.model.tasks.needs_input.is_empty();
     let (status, tone, working) = match (&stage, setup) {
         (Stage::Blocked, _) => ("needs a model", Tone::Warning, false),
         (Stage::Starting, false) => ("starting", Tone::Accent, true),
@@ -237,6 +239,7 @@ pub(crate) fn show(ui: &mut Ui, flow: &mut CreatorFlow, ctx: &mut Ctx<'_>) -> Op
         (Stage::Talking, _) => ("interview", Tone::Success, false),
         (Stage::Reviewing(..), _) => ("review", Tone::Warning, false),
         (Stage::Generating, _) if finished => ("workspace ready", Tone::Success, false),
+        (Stage::Generating, _) if waiting => ("waiting for you", Tone::Warning, false),
         (Stage::Generating, _) => ("generating", Tone::Accent, true),
     };
     let current = match (&stage, setup) {

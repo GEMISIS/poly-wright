@@ -15,6 +15,7 @@ mod decisions;
 mod drawer;
 mod generated;
 mod menus;
+mod permissions;
 mod refusals;
 mod release;
 mod screens;

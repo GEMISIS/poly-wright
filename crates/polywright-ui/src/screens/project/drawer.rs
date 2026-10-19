@@ -76,7 +76,10 @@ pub(crate) fn overlay(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     let p = colors(ui);
     let key = ctx.project_key();
     let id = Id::unique(("polywright-drawer-sheet", &key));
-    if ctx.ui_state.drawer_open && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+    // Escape belongs to the permission dialog while it is up.
+    let dialog = ctx.ui_state.permission.open;
+    if ctx.ui_state.drawer_open && !dialog && ui.input(|input| input.key_pressed(egui::Key::Escape))
+    {
         ctx.ui_state.drawer_open = false;
     }
     let t = openness(ui, id, ctx.ui_state.drawer_open);

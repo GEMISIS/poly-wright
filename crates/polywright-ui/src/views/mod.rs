@@ -184,6 +184,9 @@ pub(crate) struct UiState {
     pub(crate) chat: conversation::ChatUi,
     /// What the agents' cards keep between frames: keys being entered.
     pub(crate) agents: agents::AgentsUi,
+    /// What the permission dialog keeps between frames: whether it is up,
+    /// the request shown, and the notes being written.
+    pub(crate) permission: crate::screens::project::permission::PermissionUi,
 }
 
 impl UiState {
