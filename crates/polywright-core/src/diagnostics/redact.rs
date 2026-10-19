@@ -16,7 +16,9 @@
 //! - any exact string it was told about ([`Redactor::with_secret`]).
 //!
 //! It also writes the user's home folder as `~`, so a report does not carry
-//! their account name in every path.
+//! their account name in every path, and replaces the account name in any
+//! other home folder's path (`/Users/ann/…`, `/home/ann/…`,
+//! `C:\Users\ann\…`).
 //!
 //! It deliberately leaves alone what only looks like a secret to a careless
 //! pattern: ordinary words ("monkey", "the key to it"), counts
@@ -94,6 +96,7 @@ impl Redactor {
         bearer(&text, &mut spans);
         jwt(&text, &mut spans);
         hex_token(&text, &mut spans);
+        user_folders(&text, &mut spans);
         assignments(&text, &mut spans);
         near_key_words(&text, &mut spans);
         replace(&text, spans)
@@ -412,6 +415,36 @@ pub(super) fn is_harmless_value(value: &str) -> bool {
 /// Whether `byte` can be part of an assignment's name.
 fn is_name_byte(byte: u8) -> bool {
     is_word(byte) || byte == b'.'
+}
+
+/// The folders that hold users' homes, whose next folder is an account
+/// name.
+const USER_FOLDERS: &[&str] = &["/Users/", "/home/", "\\Users\\", "\\\\Users\\\\"];
+
+/// The folder in `/Users/` every account shares on macOS, which names no one.
+const SHARED: &str = "Shared";
+
+/// The account name in a path to someone's home folder (`/Users/ann/…`,
+/// `/home/ann/…`, `C:\Users\ann\…`) that is not the home folder written
+/// as `~`, such as the home of another account, or the real one when
+/// `HOME` points elsewhere.
+fn user_folders(text: &str, spans: &mut Vec<Range<usize>>) {
+    let bytes = text.as_bytes();
+    for folder in USER_FOLDERS {
+        for (at, _) in text.match_indices(folder) {
+            // A path starts here, not in the middle of a word or a URL; a
+            // drive letter's colon (`C:\Users\`) counts as a start.
+            let before = at.checked_sub(1).map(|at| bytes[at]);
+            let starts = before.is_none_or(|byte| !byte.is_ascii_alphanumeric() && byte != b'.');
+            let name = at + folder.len();
+            let end = run_end(bytes, name, |byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')
+            });
+            if starts && end > name && piece(text, name..end) != SHARED {
+                spans.push(name..end);
+            }
+        }
+    }
 }
 
 /// The values of assignments whose name names a secret: `NAME=value`,

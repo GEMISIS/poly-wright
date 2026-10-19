@@ -203,7 +203,9 @@ fn near_misses_are_left_alone() {
         "keys: [\"a\", \"b\"]",
         "password_hint = \"your pet\"",
         // Paths and URLs.
-        "/Users/someone/Library/Logs/PolyWright/polywright.log",
+        "/Users/Shared/PolyWright/polywright.log",
+        "/Users/ and /home/ on their own",
+        "https://example.com/home/feed and https://x.test/Users/list",
         "https://github.com/GEMISIS/poly-wright/issues/new",
     ];
     for text in corpus {
@@ -284,11 +286,27 @@ fn the_home_folder_is_written_as_a_tilde() {
         redactor.redact("log at /Users/ann/Library/Logs and \"/Users/ann\" and /Users/ann"),
         "log at ~/Library/Logs and \"~\" and ~"
     );
-    // Another user whose name starts the same is not this home.
+    // Another user whose name starts the same is not this home, but is
+    // someone's.
     assert_eq!(
         redactor.redact("/Users/anna/x and /Users/ann.old/y"),
-        "/Users/anna/x and /Users/ann.old/y"
+        "/Users/[redacted]/x and /Users/[redacted]/y"
     );
+}
+
+#[test]
+fn any_other_home_folder_loses_its_account_name() {
+    becomes(
+        "lev is at /Users/gem/.cargo/bin/lev",
+        "lev is at /Users/[redacted]/.cargo/bin/lev",
+    );
+    becomes("/home/runner/work", "/home/[redacted]/work");
+    becomes(r"C:\Users\Ann\AppData", r"C:\Users\[redacted]\AppData");
+    becomes(
+        r#"{"path": "C:\\Users\\Ann\\x"}"#,
+        r#"{"path": "C:\\Users\\[redacted]\\x"}"#,
+    );
+    becomes("(\"/Users/ann\")", "(\"/Users/[redacted]\")");
 }
 
 #[test]

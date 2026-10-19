@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use polywright_core::diagnostics::{BugDraft, BundleResult};
+use polywright_core::store::StateStore;
 use polywright_core::{Command, Subject};
 
 use super::support::*;
@@ -27,4 +28,13 @@ fn filing_a_bug_report_is_refused_for_now() {
     });
     assert_eq!(h.refused(&Subject::BugReport), FILING_NOT_AVAILABLE);
     h.stop();
+}
+
+#[test]
+fn the_test_store_lists_conversations_as_its_inner_store_does() {
+    let rig = Rig::new(Vec::new());
+    assert_eq!(
+        rig.store.list_conversations().unwrap(),
+        rig.store.inner.list_conversations().unwrap()
+    );
 }
