@@ -2,7 +2,7 @@
 //!
 //! "NORTHSTAR PANELS" (the project's name), Project start, the generated
 //! panels in workspace order and "New panel"; then a quieter group with
-//! Changes and Decisions, each with its count. Settings is not here: it is
+//! Changes, Decisions and Agents, each with its count. Settings is not here: it is
 //! a dialog the menu bar opens. The nav is resizable, and its width is
 //! remembered.
 //!
@@ -195,6 +195,13 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             let counted = decisions > 0 && ctx.prefs.detail().every_badge();
             let decisions = counted.then(|| decisions.to_string());
             page_row(ui, ctx, Page::Decisions, Icon::Book, decisions.as_deref());
+            let agents = ctx
+                .model
+                .agents
+                .list
+                .as_ref()
+                .map(|list| list.len().to_string());
+            page_row(ui, ctx, Page::Agents, Icon::Sparkle, agents.as_deref());
         });
 }
 
@@ -208,6 +215,10 @@ fn page_row(ui: &mut Ui, ctx: &mut Ctx<'_>, page: Page, icon: Icon, badge: Optio
         ..NavItem::default()
     };
     if nav_row(ui, item).clicked() {
+        if page == Page::Agents {
+            // The Agents page reads the list fresh each time it opens.
+            ctx.outbox.push(Command::LoadAgents);
+        }
         ctx.ui_state.page = page;
     }
 }

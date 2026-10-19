@@ -1,0 +1,133 @@
+use polywright_core::capability::{ContentNeed, Direction, ModelInfo, ModelRoute};
+use serde_json::json;
+
+use super::*;
+
+fn need(mime: &str, direction: Direction) -> ContentNeed {
+    ContentNeed {
+        mime: mime.to_string(),
+        direction,
+        why: String::new(),
+    }
+}
+
+#[test]
+fn content_types_read_as_what_they_are() {
+    let cases = [
+        ("model/obj", "3D models (.obj)"),
+        ("Model/OBJ; charset=x", "3D models (.obj)"),
+        ("model/gltf-binary", "3D models (.glb)"),
+        ("model/gltf+json", "3D models (.gltf)"),
+        ("image/png", "images (.png)"),
+        ("image/jpeg", "images (.jpg)"),
+        ("image/svg+xml", "images (.svg)"),
+        ("image/*", "images"),
+        ("audio/x-wav", "audio (.wav)"),
+        ("video/mp4", "video (.mp4)"),
+        ("text/plain", "text (.txt)"),
+        ("text/markdown", "text (.md)"),
+        ("font/woff2", "fonts (.woff2)"),
+        ("application/pdf", "PDF documents"),
+        ("application/vnd.ms-excel", "files (.ms-excel)"),
+        ("*/*", "any content"),
+        ("model", "3D models"),
+        ("application/", "files"),
+    ];
+    for (mime, name) in cases {
+        assert_eq!(content_name(mime), name, "{mime}");
+    }
+}
+
+#[test]
+fn needs_read_as_sentences() {
+    let obj = need("model/obj", Direction::Read);
+    let png = need("image/png", Direction::Write);
+    let images = need("image/*", Direction::Read);
+    assert_eq!(need_phrase(&obj), "Reads 3D models (.obj)");
+    assert_eq!(need_phrase(&png), "Makes images (.png)");
+    assert_eq!(
+        needs_title(&[obj.clone(), png.clone()]),
+        "Needs a model that can read 3D models (.obj) and make images (.png)"
+    );
+    assert_eq!(needs_title(&[]), "Needs a model for this task");
+    assert_eq!(
+        files_phrase(&[obj, png, images]),
+        "reads .obj files and makes .png files and reads images"
+    );
+    assert_eq!(files_phrase(&[]), "fits this task");
+    assert_eq!(
+        files_phrase(&[need("model", Direction::Read)]),
+        "reads 3D models"
+    );
+}
+
+#[test]
+fn tools_and_permissions_read_as_what_the_specialist_may_do() {
+    let coder = json!({
+        "tool_permissions": {"read_file": "allow", "edit_file": "ask", "shell": "ask", "bash": "deny"},
+        "stages": [
+            {"name": "plan", "tools": ["read_file", "list_dir", "context_read", "shell"]},
+            {"name": "build", "tools": ["edit_file", "write_file", "shell", "bash", "submit_output"],
+             "tool_permissions": {"write_file": "ask"}},
+            {"name": "look", "tools": ["web_search", "system_info", "mystery", 3]}
+        ]
+    });
+    assert_eq!(
+        tools(&coder)[..2],
+        [
+            ("read_file".to_string(), "allow".to_string()),
+            ("list_dir".to_string(), "allow".to_string()),
+        ]
+    );
+    assert_eq!(
+        abilities(&coder),
+        "Reads files · searches the web · checks your system · uses other tools · \
+         runs shell commands and edits files only with your approval"
+    );
+    // A phrase it may do freely through one tool is not also asked.
+    let mixed = json!({"stages": [{"tools": ["write_file"], "tool_permissions": {"write_file": "allow"}},
+                                  {"tools": ["edit_file"], "tool_permissions": {"edit_file": "ask"}}]});
+    assert_eq!(abilities(&mixed), "Edits files");
+    let asks = json!({"tool_permissions": {"shell": "ask"}, "stages": [{"tools": ["shell"]}]});
+    assert_eq!(
+        abilities(&asks),
+        "Runs shell commands only with your approval"
+    );
+    assert_eq!(abilities(&json!(null)), "Uses no tools");
+    assert_eq!(
+        abilities(&json!({"stages": [{"tools": ["submit_output"]}]})),
+        "Uses no tools"
+    );
+}
+
+#[test]
+fn services_models_and_links_read_by_name() {
+    assert_eq!(service_name("openai"), "OpenAI");
+    assert_eq!(service_name("gemini"), "Google");
+    assert_eq!(service_name("acme-mesh__ai"), "Acme Mesh Ai");
+    let route = ModelRoute {
+        provider: "anthropic".to_string(),
+        model: "claude-sonnet".to_string(),
+    };
+    assert_eq!(route_text(&route), "claude-sonnet · Anthropic");
+    let mut model = ModelInfo {
+        provider: "openai".to_string(),
+        model: "gpt-4o".to_string(),
+        display_name: None,
+        input_types: Vec::new(),
+        output_types: Vec::new(),
+        supports_tools: true,
+        configured: false,
+    };
+    assert_eq!(model_label(&model), "gpt-4o");
+    model.display_name = Some("GPT-4o".to_string());
+    assert_eq!(model_label(&model), "GPT-4o");
+    assert_eq!(host("https://www.openrouter.ai/docs?x#y"), "openrouter.ai");
+    assert_eq!(host("example.com/a"), "example.com");
+    assert_eq!(
+        source_label("https://www.openrouter.ai/models?input=obj"),
+        "openrouter.ai/models"
+    );
+    assert_eq!(source_label("https://meshwise.dev/"), "meshwise.dev");
+    assert_eq!(source_label("https://meshwise.dev"), "meshwise.dev");
+}

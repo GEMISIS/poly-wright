@@ -221,3 +221,57 @@ pub(crate) fn view(id: &str, title: &str, document: &str, accepted: bool) -> Vie
         accepted,
     }
 }
+
+/// A need to read 3D models in OBJ files.
+pub(crate) fn obj_need() -> polywright_core::capability::ContentNeed {
+    polywright_core::capability::ContentNeed {
+        mime: "model/obj".to_string(),
+        direction: polywright_core::capability::Direction::Read,
+        why: "it reads the meshes".to_string(),
+    }
+}
+
+/// The graph of the mesh checker the agent creator designs in tests: it
+/// reads files freely, and edits them and runs commands only with approval.
+pub(crate) const MESH_GRAPH: &str = r#"{
+  "entry": "check",
+  "tool_permissions": {"read_file": "allow", "edit_file": "ask", "shell": "ask"},
+  "stages": [
+    {"name": "check", "tools": ["read_file", "list_dir", "context_read"]},
+    {"name": "fix", "tools": ["edit_file", "shell", "submit_output"]}
+  ]
+}"#;
+
+/// The mesh checker the agent creator designs in tests, which needs a model
+/// that reads OBJ files.
+pub(crate) fn mesh_specialist() -> polywright_core::specialist::ProjectSpecialist {
+    polywright_core::specialist::ProjectSpecialist {
+        schema: polywright_core::specialist::SPECIALIST_SCHEMA,
+        id: "mesh-checker".to_string(),
+        name: "Mesh checker".to_string(),
+        description: "Checks 3D models for holes and flipped faces.".to_string(),
+        read_only: false,
+        needs: vec![obj_need()],
+        route: Some(polywright_core::capability::ModelRoute {
+            provider: "openai".to_string(),
+            model: "gpt-4o".to_string(),
+        }),
+        graph: MESH_GRAPH.parse().expect("a JSON graph"),
+        created_at: time(1_700_000_000).into(),
+    }
+}
+
+/// A project specialist as the Agents page lists it, with nothing to
+/// check.
+pub(crate) fn agent(id: &str, name: &str) -> polywright_core::specialist::AgentSummary {
+    polywright_core::specialist::AgentSummary {
+        id: id.to_string(),
+        name: name.to_string(),
+        description: format!("{name} does one thing well."),
+        built_in: false,
+        read_only: true,
+        needs: Vec::new(),
+        route: None,
+        status: None,
+    }
+}

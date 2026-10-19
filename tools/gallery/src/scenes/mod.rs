@@ -7,12 +7,14 @@
 //! | `creator.rs` | the new project and set-up flows | U1 |
 //! | `project.rs` | the project window: toolbar, nav, pages, status bar | U2 |
 //! | `drawer.rs` | the Project Agent drawer | U3 |
+//! | `agents.rs` | the Agents page, specialist proposals, model requests | agents UI |
 //! | `settings.rs` | Settings, the setup checklist | U4 |
 //! | `about.rs` | About and the menus | U4 |
 //! | `onboarding.rs` | first-run setup and the start-up check | onboarding |
 //! | `components.rs` | the widgets library on its own | foundation |
 
 mod about;
+mod agents;
 mod common;
 mod components;
 mod creator;
@@ -81,6 +83,7 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(creator::scenes());
     scenes.extend(project::scenes());
     scenes.extend(drawer::scenes());
+    scenes.extend(agents::scenes());
     scenes.extend(settings::scenes());
     scenes.extend(about::scenes());
     scenes.extend(onboarding::scenes());

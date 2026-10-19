@@ -5,7 +5,9 @@
 //! and region's tests are in `tests/`.
 
 mod about;
+mod agents;
 mod banners;
+mod capability;
 mod changes;
 mod checklist;
 mod conversation;
@@ -319,6 +321,7 @@ impl Rig {
         self.emit(Event::Tasks(Vec::new()));
         self.emit(Event::Decisions(Vec::new()));
         self.emit(Event::Workspace(WorkspaceManifest::default()));
+        self.emit(Event::Agents(Vec::new()));
     }
 
     /// Check the first frame's commands and answer them, but not the summary.

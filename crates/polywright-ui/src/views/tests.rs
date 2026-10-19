@@ -10,12 +10,16 @@ fn pages_have_labels_and_project_start_comes_first() {
         Page::ProjectStart,
         Page::Changes,
         Page::Decisions,
+        Page::Agents,
         Page::Panel("roadmap".to_string()),
     ]
     .iter()
     .map(Page::label)
     .collect();
-    assert_eq!(labels, ["Project start", "Changes", "Decisions", "Panel"]);
+    assert_eq!(
+        labels,
+        ["Project start", "Changes", "Decisions", "Agents", "Panel"]
+    );
 }
 
 #[test]
@@ -24,6 +28,7 @@ fn pages_are_remembered_by_key() {
         Page::ProjectStart,
         Page::Changes,
         Page::Decisions,
+        Page::Agents,
         Page::Panel("roadmap".to_string()),
     ] {
         assert_eq!(Page::from_key(&page.key()), page);
