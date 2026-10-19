@@ -103,6 +103,8 @@ pub struct PolyWrightApp {
     /// Whether this is a development build, the only kind that offers the
     /// debug window.
     dev_build: bool,
+    /// How a sandbox profile is marked, or `None` for the real installation.
+    sandbox: Option<String>,
     /// The last frame whose timing was recorded. egui can run the ui twice
     /// in one frame, and a frame must be measured once.
     measured_frame: Option<u64>,
@@ -126,11 +128,13 @@ impl PolyWrightApp {
             prefs.debug_window = true;
         }
         theme::install(ctx, prefs.appearance);
+        let sandbox = config.profile.label();
+        crate::launch::remember_sandbox(ctx, sandbox.as_deref());
         let new_project = config.creator && config.project.is_none();
         let mut app = Self {
             screen: Screen::Start(StartScreen::new(new_project)),
             settings: None,
-            shell: Shell::new(Locations::system()),
+            shell: Shell::new(Locations::for_profile(&config.profile)),
             welcome: Welcome::default(),
             services,
             cues,
@@ -138,12 +142,13 @@ impl PolyWrightApp {
             appearance: prefs.appearance,
             prefs,
             persistent: storage.is_some(),
-            title: crate::APP_NAME.to_string(),
+            title: crate::launch::window_title(None, &config.profile),
             stats: FrameStats::default(),
             budget: FrameBudget::new(config.exit_after_frames),
             launched_at: config.launched_at,
             started: false,
             dev_build: config.dev_build,
+            sandbox,
             measured_frame: None,
         };
         app.shell.launcher.extend(Welcome::FIRST_COMMANDS);
@@ -200,12 +205,14 @@ impl PolyWrightApp {
     }
 
     /// The window title for what the window shows: `<Project> — PolyWright`,
-    /// or `PolyWright` on the start page.
+    /// or `PolyWright` on the start page, with ` — Sandbox · <name>` after
+    /// it in a sandbox profile.
     pub fn title(&self) -> String {
-        match &self.screen {
+        let title = match &self.screen {
             Screen::Start(start) => start.title(),
             Screen::Project(project) => project.title(),
-        }
+        };
+        crate::launch::sandboxed(title, self.sandbox.as_deref())
     }
 
     /// The one-off work of the first frame: report how long start-up took.

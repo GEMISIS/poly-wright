@@ -48,13 +48,12 @@ fn first_run_setup_is_due_until_this_version_is_finished() {
 }
 
 #[test]
-fn a_key_kept_for_polywright_alone_moves_the_source_to_polywright() {
+fn a_stored_key_moves_the_source_to_polywright() {
     let mut settings = UserSettings::default();
-    assert!(!settings.follow_stored_key(true));
     assert_eq!(settings.credentials, CredentialSource::Leviath);
-    assert!(settings.follow_stored_key(false));
+    assert!(settings.use_own_key());
     assert_eq!(settings.credentials, CredentialSource::PolyWright);
-    assert!(!settings.follow_stored_key(false));
+    assert!(!settings.use_own_key());
 }
 
 #[test]
@@ -85,6 +84,15 @@ fn a_chosen_projects_folder_wins() {
     assert_eq!(
         custom().effective_projects_folder(),
         PathBuf::from("/work/projects")
+    );
+    let sandbox = PathBuf::from("/sandbox/Projects");
+    assert_eq!(
+        custom().projects_folder_or(sandbox.clone()),
+        PathBuf::from("/work/projects")
+    );
+    assert_eq!(
+        UserSettings::default().projects_folder_or(sandbox.clone()),
+        sandbox
     );
 }
 

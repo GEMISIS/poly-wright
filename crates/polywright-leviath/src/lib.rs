@@ -30,6 +30,7 @@ use tokio::task::JoinHandle;
 
 pub mod admin;
 pub mod host;
+pub mod isolate;
 pub mod spawn;
 
 mod capability;
@@ -44,6 +45,7 @@ mod preflight;
 mod registry;
 mod resolve;
 mod sidecar;
+mod user;
 mod watch;
 mod ws;
 
@@ -55,6 +57,8 @@ use crate::watch::{Watcher, open, read_run};
 use crate::ws::Socket;
 
 pub use check::{check, check_now};
+pub use isolate::Isolation;
+pub use user::{META_PROVIDER, share_key, share_key_now, stop_daemon, stop_daemon_now};
 
 /// How to reach Leviath for one project window.
 #[derive(Debug, Clone, PartialEq, Eq)]

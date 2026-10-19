@@ -40,6 +40,7 @@ use polywright_core::launcher::{
     LauncherCommand, LauncherEndpoint, LauncherEvent, UserSetup, launcher_channel,
 };
 use polywright_core::manifest::ProjectManifest;
+use polywright_core::profile::{BaseDirs, Profile, ProfileName};
 use polywright_core::setup::SetupReport;
 use polywright_core::workspace::WorkspaceManifest;
 use polywright_core::{
@@ -74,6 +75,7 @@ pub(crate) fn config() -> LaunchConfig {
         launched_at: Instant::now(),
         creator: false,
         dev_build: true,
+        profile: Profile::real(BaseDirs::system()),
     }
 }
 
@@ -510,6 +512,66 @@ fn a_new_project_opens_on_the_project_creator() {
     );
     assert!(rig.has_label("Create a project with an agent"));
     assert!(rig.has_label("Step 2: Shape the approach (current)"));
+}
+
+/// A sandbox profile named `try`.
+fn sandbox() -> Profile {
+    let dirs = BaseDirs {
+        data: Some(PathBuf::from("/data")),
+        ..BaseDirs::default()
+    };
+    Profile::sandbox(ProfileName::parse("try").unwrap(), false, dirs).unwrap()
+}
+
+#[test]
+fn a_sandbox_is_marked_in_the_title_on_the_start_page_and_in_the_toolbar() {
+    let _trace = tracing_guard();
+    let mut start = Setup {
+        config: LaunchConfig {
+            project: None,
+            profile: sandbox(),
+            ..config()
+        },
+        ..Setup::default()
+    }
+    .build();
+    start.harness.run();
+    assert!(start.has_label("Sandbox · try"));
+    assert_eq!(start.app().title(), "PolyWright — Sandbox · try");
+
+    let mut project = Setup {
+        config: LaunchConfig {
+            profile: sandbox(),
+            ..config()
+        },
+        ..Setup::default()
+    }
+    .build();
+    project.harness.run();
+    assert!(project.has_label("Sandbox · try"));
+    assert_eq!(
+        project.app().title(),
+        "todo-web — PolyWright — Sandbox · try"
+    );
+}
+
+#[test]
+fn the_real_installation_is_not_marked() {
+    let _trace = tracing_guard();
+    let mut rig = Setup::default().build();
+    rig.harness.run();
+    assert!(!rig.has_label_containing("Sandbox"));
+}
+
+#[test]
+fn a_sandbox_shows_its_own_locations() {
+    let locations = Locations::for_profile(&sandbox());
+    let root = PathBuf::from("/data/dev.polywright.app/profiles/try");
+    assert_eq!(locations.settings, Some(root.join("config/settings.toml")));
+    assert_eq!(locations.recents, Some(root.join("config/recents.toml")));
+    assert_eq!(locations.window, Some(root.join("storage")));
+    let real = Locations::for_profile(&Profile::real(BaseDirs::system()));
+    assert_eq!(real.window, eframe::storage_dir(crate::APP_ID));
 }
 
 #[test]

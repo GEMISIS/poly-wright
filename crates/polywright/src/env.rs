@@ -15,6 +15,10 @@ pub trait Env {
     /// The value of the environment variable `key`, or `None` if it is unset
     /// or not valid Unicode.
     fn var(&self, key: &str) -> Option<String>;
+
+    /// The names of every environment variable set, such as the API keys a
+    /// sandbox profile keeps away from Leviath.
+    fn names(&self) -> Vec<String>;
 }
 
 /// The real process environment.
@@ -28,6 +32,12 @@ impl Env for SystemEnv {
 
     fn var(&self, key: &str) -> Option<String> {
         std::env::var(key).ok()
+    }
+
+    fn names(&self) -> Vec<String> {
+        std::env::vars_os()
+            .filter_map(|(name, _)| name.into_string().ok())
+            .collect()
     }
 }
 
@@ -50,6 +60,18 @@ mod tests {
         });
         temp_env::with_var_unset("POLYWRIGHT_ENV_TEST", || {
             assert_eq!(SystemEnv.var("POLYWRIGHT_ENV_TEST"), None);
+            assert!(
+                !SystemEnv
+                    .names()
+                    .contains(&"POLYWRIGHT_ENV_TEST".to_string())
+            );
+        });
+        temp_env::with_var("POLYWRIGHT_ENV_TEST", Some("set"), || {
+            assert!(
+                SystemEnv
+                    .names()
+                    .contains(&"POLYWRIGHT_ENV_TEST".to_string())
+            );
         });
     }
 }

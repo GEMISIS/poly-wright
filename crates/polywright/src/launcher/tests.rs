@@ -13,6 +13,16 @@ use polywright_testkit::{TempProject, tracing_guard, wait_until};
 
 use super::*;
 
+/// The real installation, in this user's folders.
+fn real() -> Profile {
+    Profile::real(polywright_core::profile::BaseDirs::system())
+}
+
+/// Leviath takes every key.
+fn shares(_key: &polywright_core::Secret) -> Result<(), String> {
+    Ok(())
+}
+
 fn stamp() -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000)
 }
@@ -164,6 +174,8 @@ impl Rig {
             now: stamp,
             credentials: Arc::new(FakeCredentials::new(None)),
             task_runner: Arc::new(unchecked),
+            share_key: Arc::new(shares),
+            profile: real(),
         });
         Self {
             recents,
@@ -192,6 +204,8 @@ impl Rig {
             now: stamp,
             credentials: Arc::new(FakeCredentials::new(None)),
             task_runner: Arc::new(unchecked),
+            share_key: Arc::new(shares),
+            profile: real(),
         })
     }
 
@@ -276,6 +290,40 @@ fn loading_answers_with_cards_newest_first_then_the_defaults() {
 
 fn default_projects_folder_for_tests() -> PathBuf {
     UserSettings::default().effective_projects_folder()
+}
+
+#[test]
+fn a_sandbox_creates_projects_in_its_own_folder_and_its_windows_stay_in_it() {
+    let dirs = polywright_core::profile::BaseDirs {
+        data: Some(PathBuf::from("/data")),
+        ..Default::default()
+    };
+    let name = polywright_core::profile::ProfileName::parse("try").unwrap();
+    let rig = Rig::new();
+    let spawner = Arc::new(FakeSpawner {
+        fails: false,
+        started: Mutex::new(Vec::new()),
+    });
+    let launcher = Launcher::new(LauncherParts {
+        spawner: spawner.clone(),
+        profile: Profile::sandbox(name, false, dirs).unwrap(),
+        ..rig.launcher.parts
+    });
+    let events = launcher.handle(LauncherCommand::LoadRecents);
+    assert_eq!(
+        events[1],
+        LauncherEvent::Defaults {
+            projects_folder: PathBuf::from("/data/dev.polywright.app/profiles/try/Projects")
+        }
+    );
+    launcher.handle(LauncherCommand::OpenWindow(WindowRequest::Start));
+    assert_eq!(
+        spawner.started.lock().unwrap()[0].1,
+        vec![
+            OsString::from("--detached"),
+            OsString::from("--profile=try")
+        ]
+    );
 }
 
 #[test]
@@ -869,6 +917,8 @@ fn the_service_answers_on_its_own_thread_until_the_link_is_dropped() {
         now: stamp,
         credentials: Arc::new(FakeCredentials::new(None)),
         task_runner: Arc::new(unchecked),
+        share_key: Arc::new(shares),
+        profile: real(),
     };
     let (link, endpoint) = launcher_channel(Arc::new(|| {}));
     let thread = std::thread::spawn(move || run_launcher(parts, &endpoint));

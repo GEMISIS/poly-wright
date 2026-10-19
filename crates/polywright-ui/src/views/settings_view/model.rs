@@ -25,9 +25,8 @@ pub(crate) const REPLACE_KEY: &str = "Replace key…";
 pub(crate) const ADD_KEY: &str = "Add key…";
 
 /// What sharing a key with the task runner does, for the Details.
-pub(crate) const SHARE_NOTE: &str = "Also writes the key to Leviath's item in the OS credential \
-    store. This changes your Leviath setup: Leviath uses it when its [security] \
-    credential_store is \"keychain\".";
+pub(crate) const SHARE_NOTE: &str = "Also gives the key to Leviath through its own settings, \
+    so specialists can use it. This changes your Leviath setup.";
 
 /// The suffix of a model id whose provider may train on what is sent.
 pub(crate) const CONTRIBUTOR_SUFFIX: &str = "-contributor";

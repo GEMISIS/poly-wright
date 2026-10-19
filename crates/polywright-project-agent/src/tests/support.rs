@@ -339,11 +339,11 @@ impl CredentialProvider for TestCredentials {
     fn key(&self, source: CredentialSource) -> Result<Secret, CredentialError> {
         self.inner.key(source)
     }
-    fn store(&self, key: &Secret, share_with_leviath: bool) -> Result<(), CredentialError> {
+    fn store(&self, key: &Secret) -> Result<(), CredentialError> {
         if self.fail.has("store") {
             return Err(CredentialError::StoreUnavailable("locked".to_string()));
         }
-        self.inner.store(key, share_with_leviath)
+        self.inner.store(key)
     }
 }
 

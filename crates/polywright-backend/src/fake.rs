@@ -385,7 +385,7 @@ impl Reasoner for ScriptedReasoner {
 /// A [`CredentialProvider`] holding one key in memory.
 pub struct FakeCredentials {
     key: Mutex<Option<Secret>>,
-    stored: Mutex<Vec<(Secret, bool)>>,
+    stored: Mutex<Vec<Secret>>,
 }
 
 impl FakeCredentials {
@@ -397,8 +397,8 @@ impl FakeCredentials {
         }
     }
 
-    /// Every `store` call so far: the key and whether it was shared.
-    pub fn stored(&self) -> Vec<(Secret, bool)> {
+    /// Every key stored so far.
+    pub fn stored(&self) -> Vec<Secret> {
         self.stored
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -432,11 +432,11 @@ impl CredentialProvider for FakeCredentials {
             .ok_or_else(|| CredentialError::Missing("no fake key".to_string()))
     }
 
-    fn store(&self, key: &Secret, share_with_leviath: bool) -> Result<(), CredentialError> {
+    fn store(&self, key: &Secret) -> Result<(), CredentialError> {
         self.stored
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .push((key.clone(), share_with_leviath));
+            .push(key.clone());
         *self.key.lock().unwrap_or_else(|e| e.into_inner()) = Some(key.clone());
         Ok(())
     }

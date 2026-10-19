@@ -15,29 +15,32 @@ use polywright_testkit::tracing_guard;
 use super::*;
 use crate::launcher::{FolderPicker, LauncherParts, Spawner};
 
-/// Keys in memory, found only under the source they were stored for: a
-/// key kept for PolyWright alone is not found where Leviath looks.
+/// Keys in memory: a stored key is PolyWright's own, found only where
+/// PolyWright looks for its own; Leviath's item may hold one of its own.
 #[derive(Default)]
 struct Keys {
-    /// The key, and whether it was shared.
-    stored: Mutex<Option<(Secret, bool)>>,
+    /// PolyWright's own key.
+    stored: Mutex<Option<Secret>>,
+    /// Whether Leviath's item holds a key.
+    in_leviath: bool,
     /// Storing fails.
     broken: bool,
 }
 
 impl Keys {
-    fn holding(shared: bool) -> Self {
+    /// Leviath's item holds a key.
+    fn in_leviath() -> Self {
         Self {
-            stored: Mutex::new(Some((Secret::new("k".repeat(MIN_KEY_CHARS)), shared))),
-            broken: false,
+            in_leviath: true,
+            ..Self::default()
         }
     }
 
     fn found(&self, source: CredentialSource) -> bool {
-        let stored = self.stored.lock().unwrap();
-        stored
-            .as_ref()
-            .is_some_and(|(_, shared)| *shared || source == CredentialSource::PolyWright)
+        match source {
+            CredentialSource::Leviath => self.in_leviath,
+            CredentialSource::PolyWright => self.stored.lock().unwrap().is_some(),
+        }
     }
 }
 
@@ -54,16 +57,16 @@ impl CredentialProvider for Keys {
     fn key(&self, source: CredentialSource) -> Result<Secret, CredentialError> {
         let stored = self.stored.lock().unwrap().clone();
         match stored {
-            Some((key, _)) if self.found(source) => Ok(key),
+            Some(key) if self.found(source) => Ok(key),
             _ => Err(CredentialError::Missing("none".to_string())),
         }
     }
 
-    fn store(&self, key: &Secret, share: bool) -> Result<(), CredentialError> {
+    fn store(&self, key: &Secret) -> Result<(), CredentialError> {
         if self.broken {
             return Err(CredentialError::StoreUnavailable("locked".to_string()));
         }
-        *self.stored.lock().unwrap() = Some((key.clone(), share));
+        *self.stored.lock().unwrap() = Some(key.clone());
         Ok(())
     }
 }
@@ -116,7 +119,28 @@ fn ready() -> BackendStatus {
     }
 }
 
+/// The keys given to Leviath, and whether Leviath takes them.
+#[derive(Default)]
+struct Sharer {
+    shared: Mutex<Vec<Secret>>,
+    refuses: bool,
+}
+
+impl Sharer {
+    fn share(&self, key: &Secret) -> Result<(), String> {
+        self.shared.lock().unwrap().push(key.clone());
+        match self.refuses {
+            true => Err("lev is gone".to_string()),
+            false => Ok(()),
+        }
+    }
+}
+
 fn launcher(keys: Arc<Keys>, settings: Arc<dyn SettingsStore>) -> Launcher {
+    sharing(keys, settings, Arc::new(Sharer::default()))
+}
+
+fn sharing(keys: Arc<Keys>, settings: Arc<dyn SettingsStore>, sharer: Arc<Sharer>) -> Launcher {
     Launcher::new(LauncherParts {
         recents: Arc::new(MemoryRecentsStore::default()),
         settings,
@@ -127,6 +151,8 @@ fn launcher(keys: Arc<Keys>, settings: Arc<dyn SettingsStore>) -> Launcher {
         now: SystemTime::now,
         credentials: keys,
         task_runner: Arc::new(ready),
+        share_key: Arc::new(move |key: &Secret| sharer.share(key)),
+        profile: polywright_core::profile::Profile::real(Default::default()),
     })
 }
 
@@ -163,7 +189,7 @@ fn the_user_s_setup_reports_the_key_the_settings_and_the_last_check() {
         onboarding: Some(1),
         ..UserSettings::default()
     }));
-    let launcher = launcher(Arc::new(Keys::holding(true)), settings);
+    let launcher = launcher(Arc::new(Keys::in_leviath()), settings);
     let events = launcher.handle(LauncherCommand::LoadUserSetup);
     let setup = setup_of(&events);
     assert_eq!(setup.credentials.found, Some(KeyOrigin::LeviathKeychain));
@@ -191,14 +217,15 @@ fn a_key_that_is_not_a_key_is_refused_and_not_stored() {
         LauncherEvent::Refused { about: LauncherSubject::ApiKey, message } if message.contains("spaces")
     ));
     assert!(keys.stored.lock().unwrap().is_none());
-    assert!(keys.key(CredentialSource::Leviath).is_err());
+    assert!(keys.key(CredentialSource::PolyWright).is_err());
 }
 
 #[test]
-fn a_shared_key_is_stored_trimmed_and_found_where_it_was() {
+fn a_shared_key_is_stored_trimmed_given_to_leviath_and_found_where_it_was() {
     let keys = Arc::new(Keys::default());
     let settings = Arc::new(MemorySettingsStore::default());
-    let launcher = launcher(Arc::clone(&keys), settings.clone());
+    let sharer = Arc::new(Sharer::default());
+    let launcher = sharing(Arc::clone(&keys), settings.clone(), Arc::clone(&sharer));
     let pasted = format!("  {}\n", "k".repeat(20));
     let events = launcher.handle(LauncherCommand::StoreApiKey {
         key: Secret::new(pasted),
@@ -206,12 +233,50 @@ fn a_shared_key_is_stored_trimmed_and_found_where_it_was() {
     });
     assert_eq!(events.len(), 1);
     assert!(setup_of(&events).credentials.found.is_some());
-    let key = keys.key(CredentialSource::Leviath).unwrap();
+    let key = keys.key(CredentialSource::PolyWright).unwrap();
     assert_eq!(key.expose(), "k".repeat(20));
+    assert_eq!(*sharer.shared.lock().unwrap(), vec![key]);
     assert_eq!(
         settings.load().unwrap().credentials,
-        CredentialSource::Leviath
+        CredentialSource::PolyWright,
+        "Leviath keeps its copy where PolyWright does not read it"
     );
+}
+
+#[test]
+fn a_key_leviath_will_not_take_is_still_polywrights() {
+    let _trace = tracing_guard();
+    let sharer = Arc::new(Sharer {
+        refuses: true,
+        ..Sharer::default()
+    });
+    let launcher = sharing(
+        Arc::new(Keys::default()),
+        Arc::new(MemorySettingsStore::default()),
+        sharer,
+    );
+    let events = launcher.handle(LauncherCommand::StoreApiKey {
+        key: Secret::new("k".repeat(20)),
+        share: true,
+    });
+    assert_eq!(events.len(), 2);
+    assert!(setup_of(&events).credentials.found.is_some());
+    assert_eq!(events[1], api_key_refusal(KEY_NOT_SHARED));
+}
+
+#[test]
+fn a_key_kept_for_polywright_is_never_given_to_leviath() {
+    let sharer = Arc::new(Sharer::default());
+    let launcher = sharing(
+        Arc::new(Keys::default()),
+        Arc::new(MemorySettingsStore::default()),
+        Arc::clone(&sharer),
+    );
+    launcher.handle(LauncherCommand::StoreApiKey {
+        key: Secret::new("k".repeat(20)),
+        share: false,
+    });
+    assert!(sharer.shared.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -252,8 +317,8 @@ fn a_key_the_store_will_not_take_is_refused_in_plain_words() {
 #[test]
 fn a_key_stored_where_polywright_cannot_look_says_so() {
     let _trace = tracing_guard();
-    // The settings cannot be saved, so PolyWright keeps looking where
-    // specialists do, and the key kept for PolyWright alone is not there.
+    // The settings cannot be saved, so PolyWright keeps looking in Leviath's
+    // item, and the key PolyWright just stored is not there.
     let settings = Arc::new(Failing {
         loads: true,
         inner: MemorySettingsStore::default(),
@@ -275,13 +340,16 @@ fn unreadable_settings_still_store_the_key() {
         loads: false,
         inner: MemorySettingsStore::default(),
     });
-    let launcher = launcher(Arc::new(Keys::default()), settings);
+    let keys = Arc::new(Keys::default());
+    let launcher = launcher(Arc::clone(&keys), settings);
     let events = launcher.handle(LauncherCommand::StoreApiKey {
         key: Secret::new("k".repeat(20)),
         share: true,
     });
-    assert_eq!(events.len(), 1);
-    assert!(setup_of(&events).credentials.found.is_some());
+    assert!(keys.key(CredentialSource::PolyWright).is_ok(), "stored");
+    // Still looking in Leviath's item, which the settings could not change.
+    assert_eq!(setup_of(&events).credentials.found, None);
+    assert_eq!(events[1], api_key_refusal(KEY_NOT_FOUND));
 }
 
 #[test]

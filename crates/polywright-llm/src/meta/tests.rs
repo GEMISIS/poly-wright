@@ -304,7 +304,7 @@ impl CredentialProvider for Scripted {
         self.asked.lock().unwrap().push(source);
         self.answer.clone()
     }
-    fn store(&self, _: &Secret, _: bool) -> Result<(), CredentialError> {
+    fn store(&self, _: &Secret) -> Result<(), CredentialError> {
         Ok(())
     }
 }
@@ -319,7 +319,7 @@ impl CredentialProvider for Exploding {
     fn key(&self, _: CredentialSource) -> Result<Secret, CredentialError> {
         panic!("the keychain exploded")
     }
-    fn store(&self, _: &Secret, _: bool) -> Result<(), CredentialError> {
+    fn store(&self, _: &Secret) -> Result<(), CredentialError> {
         Ok(())
     }
 }
@@ -362,7 +362,7 @@ impl CredentialProvider for Unanswered {
             .recv_timeout(Duration::from_secs(10));
         Ok(Secret::new(KEY.to_string()))
     }
-    fn store(&self, _: &Secret, _: bool) -> Result<(), CredentialError> {
+    fn store(&self, _: &Secret) -> Result<(), CredentialError> {
         Ok(())
     }
 }
@@ -790,7 +790,7 @@ async fn a_stop_during_the_key_lookup_ends_the_turn_without_sending() {
     );
     let unanswered = Unanswered::new().0;
     assert_eq!(unanswered.status(CredentialSource::Leviath).found, None);
-    assert_eq!(unanswered.store(&Secret::new(String::new()), false), Ok(()));
+    assert_eq!(unanswered.store(&Secret::new(String::new())), Ok(()));
 }
 
 #[tokio::test]
@@ -1031,9 +1031,9 @@ fn a_lookup_that_panics_fails_the_turn_instead_of_the_worker() {
         "{error:?}"
     );
     assert_eq!(Exploding.status(CredentialSource::Leviath).found, None);
-    assert_eq!(Exploding.store(&Secret::new(String::new()), false), Ok(()));
+    assert_eq!(Exploding.store(&Secret::new(String::new())), Ok(()));
     let scripted = Scripted::new(Ok(Secret::new(String::new())));
-    assert_eq!(scripted.store(&Secret::new(String::new()), true), Ok(()));
+    assert_eq!(scripted.store(&Secret::new(String::new())), Ok(()));
     assert!(Unreadable.save(&UserSettings::default()).is_ok());
 }
 

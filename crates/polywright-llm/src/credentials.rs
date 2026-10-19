@@ -7,6 +7,11 @@
 //! - **PolyWright**: `POLYWRIGHT_META_AI_API_KEY`, then PolyWright's item
 //!   (`dev.polywright.app`, `provider/meta`).
 //!
+//! A sandbox profile ([`KeyScope::for_profile`]) never reads or writes
+//! Leviath's item, keeps its own key under `dev.polywright.app.profile.<name>`,
+//! and ignores keys in the environment unless it was started with
+//! `--profile-env`, so its first-run setup really starts clean.
+//!
 //! A *missing* item and an *unreadable* store are different answers. A locked
 //! keychain reported as "no key" would send the user to paste a key they
 //! already have; it is reported as [`CredentialError::StoreUnavailable`]
@@ -22,6 +27,7 @@ use std::sync::Arc;
 use keyring_core::CredentialStore;
 use polywright_backend::{CredentialError, CredentialProvider, CredentialStatus, KeyOrigin};
 use polywright_core::Secret;
+use polywright_core::profile::Profile;
 use polywright_core::settings::CredentialSource;
 
 use crate::{LEVIATH_SERVICE, META_ACCOUNT, OWN_KEY_ENV, POLYWRIGHT_SERVICE, SHARED_KEY_ENV};
@@ -43,19 +49,78 @@ const LEVIATH_KEEPS_FILES: &str = "Leviath keeps its keys in its own config file
 const LEVIATH_READS_KEYCHAIN: &str = "Leviath itself reads this item only when its \
      `[security] credential_store = \"keychain\"`; `lev auth migrate` moves its keys there.";
 
+/// Which items and variables a lookup may use: the real installation's, or
+/// a sandbox profile's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyScope {
+    /// The service PolyWright's own item is filed under.
+    own: String,
+    /// Leviath's item, which only the real installation reads.
+    leviath: Option<&'static str>,
+    /// Whether keys in the environment count.
+    env: bool,
+}
+
+impl KeyScope {
+    /// The real installation: PolyWright's item, Leviath's item and the
+    /// environment.
+    pub fn real() -> Self {
+        Self {
+            own: POLYWRIGHT_SERVICE.to_string(),
+            leviath: Some(LEVIATH_SERVICE),
+            env: true,
+        }
+    }
+
+    /// The places `profile` may use: [`KeyScope::real`] for the real
+    /// installation; for a sandbox, its own item
+    /// (`dev.polywright.app.profile.<name>`), never Leviath's, and the
+    /// environment only when the sandbox allows it.
+    pub fn for_profile(profile: &Profile) -> Self {
+        match profile.as_sandbox() {
+            None => Self::real(),
+            Some(sandbox) => Self {
+                own: format!("{POLYWRIGHT_SERVICE}.profile.{}", sandbox.name()),
+                leviath: None,
+                env: sandbox.allows_env(),
+            },
+        }
+    }
+
+    /// The service PolyWright's own item is filed under.
+    pub fn own_service(&self) -> &str {
+        &self.own
+    }
+
+    /// Every service a lookup in this scope may read: the only items it can
+    /// ever touch.
+    pub fn services(&self) -> Vec<&str> {
+        std::iter::once(self.own.as_str())
+            .chain(self.leviath)
+            .collect()
+    }
+}
+
 /// Credentials from the OS credential store and the environment.
 pub struct KeyringCredentials {
     open: StoreOpener,
     env: EnvReader,
+    scope: KeyScope,
 }
 
 impl KeyringCredentials {
-    /// Credentials read from the OS store and the process environment.
+    /// Credentials read from the OS store and the process environment, as
+    /// the real installation reads them.
     ///
     /// Nothing touches the OS store until a key is looked up or stored, so
     /// this is safe to build on any thread.
     pub fn system() -> Self {
-        Self::new(Box::new(platform_store), Box::new(process_env))
+        Self::system_in(KeyScope::real())
+    }
+
+    /// [`KeyringCredentials::system`], limited to `scope`.
+    pub fn system_in(scope: KeyScope) -> Self {
+        Self::new(Box::new(platform_store), Box::new(process_env)).in_scope(scope)
     }
 
     /// Credentials kept in `store`, such as keyring-core's mock store, with
@@ -65,15 +130,36 @@ impl KeyringCredentials {
     }
 
     /// Credentials in whatever store `open` opens, with environment variables
-    /// read through `env`.
+    /// read through `env`, as the real installation reads them.
     pub fn new(open: StoreOpener, env: EnvReader) -> Self {
-        Self { open, env }
+        Self {
+            open,
+            env,
+            scope: KeyScope::real(),
+        }
+    }
+
+    /// These credentials, using only what `scope` allows.
+    pub fn in_scope(self, scope: KeyScope) -> Self {
+        Self { scope, ..self }
+    }
+
+    /// Delete PolyWright's own item in this scope, for resetting a sandbox.
+    /// Answers whether there was one.
+    pub fn forget(&self) -> Result<bool, CredentialError> {
+        let service = self.scope.own_service();
+        let deleted = (self.open)().and_then(|store| delete_password(store.as_ref(), service));
+        deleted.map_err(|error| {
+            CredentialError::StoreUnavailable(format!(
+                "could not delete the key in the OS credential store ({service}, {META_ACCOUNT}): {error}"
+            ))
+        })
     }
 
     /// Look in each place `source` names, in order, stopping at the first key.
     fn lookup(&self, source: CredentialSource) -> Lookup {
         let mut store_error = None;
-        for place in places(source) {
+        for place in places(&self.scope, source) {
             match self.read(place) {
                 Ok(Some(found)) => {
                     return Lookup {
@@ -93,7 +179,7 @@ impl KeyringCredentials {
 
     /// The key at `place`, `None` when there is none, or why the store could
     /// not be read.
-    fn read(&self, place: Place) -> Result<Option<(Secret, KeyOrigin)>, String> {
+    fn read(&self, place: Place<'_>) -> Result<Option<(Secret, KeyOrigin)>, String> {
         match place {
             Place::Item(service, origin) => Ok(self.read_item(service)?.map(|key| (key, origin))),
             Place::Var(name) => {
@@ -113,14 +199,70 @@ impl KeyringCredentials {
         )
     }
 
-    /// File `key` under `service`, replacing what was there.
-    fn write_item(&self, service: &str, key: &str) -> Result<(), CredentialError> {
-        let saved = (self.open)().and_then(|store| set_password(store.as_ref(), service, key));
-        saved.map_err(|error| {
-            CredentialError::StoreUnavailable(format!(
-                "could not save the key in the OS credential store ({service}, {META_ACCOUNT}): {error}"
-            ))
-        })
+    /// What the Setup panel says about the key.
+    fn describe(
+        &self,
+        source: CredentialSource,
+        found: Option<&KeyOrigin>,
+        store_error: Option<&str>,
+    ) -> String {
+        let own = self.scope.own_service();
+        match (found, store_error) {
+            (Some(KeyOrigin::LeviathKeychain), _) => format!(
+                "Using Leviath's key from the OS credential store ({LEVIATH_SERVICE}, \
+                 {META_ACCOUNT}). {LEVIATH_READS_KEYCHAIN}"
+            ),
+            (Some(KeyOrigin::PolyWrightKeychain), _) => format!(
+                "Using PolyWright's own key from the OS credential store ({own}, {META_ACCOUNT})."
+            ),
+            (Some(KeyOrigin::Environment(name)), None) => format!("Using the key in {name}."),
+            (Some(KeyOrigin::Environment(name)), Some(error)) => format!(
+                "Using the key in {name}. The OS credential store could not be read ({error})."
+            ),
+            (None, error) => self.missing(source, error),
+        }
+    }
+
+    /// What to say when no key was found for `source`.
+    fn missing(&self, source: CredentialSource, store_error: Option<&str>) -> String {
+        let own = self.scope.own_service();
+        match (source, store_error, self.scope.leviath, self.scope.env) {
+            (CredentialSource::Leviath, None, Some(leviath), _) => format!(
+                "No API key found: there is no Leviath item in the OS credential store \
+                 ({leviath}, {META_ACCOUNT}) and {SHARED_KEY_ENV} is not set. \
+                 {LEVIATH_KEEPS_FILES} Or enter a key in Settings."
+            ),
+            (CredentialSource::Leviath, None, None, true) => format!(
+                "No API key found: a sandbox profile doesn't read Leviath's item in the OS \
+                 credential store, and {SHARED_KEY_ENV} is not set. Enter a key in Settings."
+            ),
+            (CredentialSource::Leviath, None, None, false) => {
+                "No API key found: a sandbox profile doesn't read Leviath's item in the OS \
+                 credential store or keys in the environment. Enter a key in Settings."
+                    .to_string()
+            }
+            (CredentialSource::Leviath, Some(error), _, _) => format!(
+                "The OS credential store could not be read ({error}), and {SHARED_KEY_ENV} is \
+                 not set. Unlock the credential store, or set {SHARED_KEY_ENV}."
+            ),
+            (CredentialSource::PolyWright, None, _, true) => format!(
+                "No API key found: {OWN_KEY_ENV} is not set and there is no PolyWright item in \
+                 the OS credential store ({own}, {META_ACCOUNT}). Enter a key in Settings, or \
+                 set {OWN_KEY_ENV}."
+            ),
+            (CredentialSource::PolyWright, None, _, false) => format!(
+                "No API key found: there is no PolyWright item for this sandbox profile in the \
+                 OS credential store ({own}, {META_ACCOUNT}). Enter a key in Settings."
+            ),
+            (CredentialSource::PolyWright, Some(error), _, true) => format!(
+                "{OWN_KEY_ENV} is not set, and the OS credential store could not be read \
+                 ({error}). Unlock the credential store, or set {OWN_KEY_ENV}."
+            ),
+            (CredentialSource::PolyWright, Some(error), _, false) => format!(
+                "The OS credential store could not be read ({error}). Unlock the credential \
+                 store."
+            ),
+        }
     }
 }
 
@@ -128,7 +270,7 @@ impl CredentialProvider for KeyringCredentials {
     fn status(&self, source: CredentialSource) -> CredentialStatus {
         let lookup = self.lookup(source);
         let found = lookup.found.map(|(_, origin)| origin);
-        let detail = describe(source, found.as_ref(), lookup.store_error.as_deref());
+        let detail = self.describe(source, found.as_ref(), lookup.store_error.as_deref());
         CredentialStatus {
             source,
             found,
@@ -141,32 +283,34 @@ impl CredentialProvider for KeyringCredentials {
         if let Some((key, _)) = found {
             return Ok(key);
         }
-        let detail = describe(source, None, store_error.as_deref());
+        let detail = self.describe(source, None, store_error.as_deref());
         Err(match store_error {
             Some(_) => CredentialError::StoreUnavailable(detail),
             None => CredentialError::Missing(detail),
         })
     }
 
-    fn store(&self, key: &Secret, share_with_leviath: bool) -> Result<(), CredentialError> {
+    fn store(&self, key: &Secret) -> Result<(), CredentialError> {
         let value = key.expose().trim();
         if value.is_empty() {
             return Err(CredentialError::Missing(
                 "the key is empty, so nothing was saved".to_string(),
             ));
         }
-        self.write_item(POLYWRIGHT_SERVICE, value)?;
-        if share_with_leviath {
-            self.write_item(LEVIATH_SERVICE, value)?;
-        }
-        Ok(())
+        let service = self.scope.own_service();
+        let saved = (self.open)().and_then(|store| set_password(store.as_ref(), service, value));
+        saved.map_err(|error| {
+            CredentialError::StoreUnavailable(format!(
+                "could not save the key in the OS credential store ({service}, {META_ACCOUNT}): {error}"
+            ))
+        })
     }
 }
 
 /// Where a key may be.
-enum Place {
+enum Place<'a> {
     /// An item in the OS credential store, under this service.
-    Item(&'static str, KeyOrigin),
+    Item(&'a str, KeyOrigin),
     /// An environment variable.
     Var(&'static str),
 }
@@ -179,17 +323,20 @@ struct Lookup {
     store_error: Option<String>,
 }
 
-/// Where `source` looks, in order.
-fn places(source: CredentialSource) -> [Place; 2] {
+/// Where `source` looks in `scope`, in order.
+fn places(scope: &KeyScope, source: CredentialSource) -> Vec<Place<'_>> {
+    let var = |name| scope.env.then_some(Place::Var(name));
     match source {
-        CredentialSource::Leviath => [
-            Place::Item(LEVIATH_SERVICE, KeyOrigin::LeviathKeychain),
-            Place::Var(SHARED_KEY_ENV),
-        ],
-        CredentialSource::PolyWright => [
-            Place::Var(OWN_KEY_ENV),
-            Place::Item(POLYWRIGHT_SERVICE, KeyOrigin::PolyWrightKeychain),
-        ],
+        CredentialSource::Leviath => scope
+            .leviath
+            .map(|service| Place::Item(service, KeyOrigin::LeviathKeychain))
+            .into_iter()
+            .chain(var(SHARED_KEY_ENV))
+            .collect(),
+        CredentialSource::PolyWright => var(OWN_KEY_ENV)
+            .into_iter()
+            .chain([Place::Item(&scope.own, KeyOrigin::PolyWrightKeychain)])
+            .collect(),
     }
 }
 
@@ -219,50 +366,15 @@ fn set_password(store: &CredentialStore, service: &str, key: &str) -> Result<(),
         .map_err(|error| error.to_string())
 }
 
-/// What the Setup panel says about the key.
-fn describe(
-    source: CredentialSource,
-    found: Option<&KeyOrigin>,
-    store_error: Option<&str>,
-) -> String {
-    match (found, store_error) {
-        (Some(KeyOrigin::LeviathKeychain), _) => format!(
-            "Using Leviath's key from the OS credential store ({LEVIATH_SERVICE}, {META_ACCOUNT}). \
-             {LEVIATH_READS_KEYCHAIN}"
-        ),
-        (Some(KeyOrigin::PolyWrightKeychain), _) => format!(
-            "Using PolyWright's own key from the OS credential store \
-             ({POLYWRIGHT_SERVICE}, {META_ACCOUNT})."
-        ),
-        (Some(KeyOrigin::Environment(name)), None) => format!("Using the key in {name}."),
-        (Some(KeyOrigin::Environment(name)), Some(error)) => {
-            format!("Using the key in {name}. The OS credential store could not be read ({error}).")
-        }
-        (None, error) => missing(source, error),
-    }
-}
-
-/// What to say when no key was found for `source`.
-fn missing(source: CredentialSource, store_error: Option<&str>) -> String {
-    match (source, store_error) {
-        (CredentialSource::Leviath, None) => format!(
-            "No API key found: there is no Leviath item in the OS credential store \
-             ({LEVIATH_SERVICE}, {META_ACCOUNT}) and {SHARED_KEY_ENV} is not set. \
-             {LEVIATH_KEEPS_FILES} Or enter a key in Settings."
-        ),
-        (CredentialSource::Leviath, Some(error)) => format!(
-            "The OS credential store could not be read ({error}), and {SHARED_KEY_ENV} is not \
-             set. Unlock the credential store, or set {SHARED_KEY_ENV}."
-        ),
-        (CredentialSource::PolyWright, None) => format!(
-            "No API key found: {OWN_KEY_ENV} is not set and there is no PolyWright item in the \
-             OS credential store ({POLYWRIGHT_SERVICE}, {META_ACCOUNT}). Enter a key in \
-             Settings, or set {OWN_KEY_ENV}."
-        ),
-        (CredentialSource::PolyWright, Some(error)) => format!(
-            "{OWN_KEY_ENV} is not set, and the OS credential store could not be read ({error}). \
-             Unlock the credential store, or set {OWN_KEY_ENV}."
-        ),
+/// Delete the item `service` names in `store`; whether there was one.
+fn delete_password(store: &CredentialStore, service: &str) -> Result<bool, String> {
+    let deleted = store
+        .build(service, META_ACCOUNT, None)
+        .and_then(|entry| entry.delete_credential());
+    match deleted {
+        Ok(()) => Ok(true),
+        Err(keyring_core::Error::NoEntry) => Ok(false),
+        Err(error) => Err(error.to_string()),
     }
 }
 

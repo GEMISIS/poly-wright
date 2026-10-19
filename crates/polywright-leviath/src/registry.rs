@@ -38,10 +38,14 @@ pub struct Entry {
     pub started_at: u64,
 }
 
-/// Where the entries live: `<local data dir>/dev.polywright.app/sidecars`,
-/// when the machine has a local data directory.
+/// Where the entries live: where the host says ([`Host::sidecars`], a
+/// sandbox profile's own folder), else `<local data dir>/dev.polywright.app/
+/// sidecars` when the machine has a local data directory.
 pub fn dir(host: &dyn Host) -> Option<PathBuf> {
-    data_local_dir(host).map(|dir| dir.join(CONFIG_DIR_NAME).join("sidecars"))
+    match host.sidecars() {
+        Some(dir) => Some(dir),
+        None => data_local_dir(host).map(|dir| dir.join(CONFIG_DIR_NAME).join("sidecars")),
+    }
 }
 
 /// Now, in seconds since the Unix epoch.

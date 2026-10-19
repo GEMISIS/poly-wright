@@ -44,8 +44,9 @@ pub struct AdminSession {
 impl AdminSession {
     /// Start one, with `lev` (or the `lev` found the way a window's sidecar
     /// finds it) on `parts`, named after `tag`. Preflight runs first, as it
-    /// does for a window's sidecar, and the daemon is started when it is not
-    /// running; the daemon itself is never stopped or replaced.
+    /// does for a window's sidecar but without `lev doctor`: a settings
+    /// server is how a Leviath with no provider gets one. The daemon is
+    /// started when it is not running; it is never stopped or replaced.
     pub async fn open(
         lev: Option<&Path>,
         parts: &LeviathParts,
@@ -59,7 +60,7 @@ impl AdminSession {
             registry::sweep(dir, host, spawner, timings.command).await;
         }
         let lev = resolve::lev_path(lev, host, spawner, timings.shell).await;
-        let found = preflight::run(&lev, host, spawner, timings.command)
+        let found = preflight::serve_checks(&lev, host, spawner, timings.command)
             .await
             .map_err(unready)?;
         if !found.daemon_running {

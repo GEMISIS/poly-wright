@@ -31,6 +31,7 @@ use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use polywright_backend::CredentialProvider;
+use polywright_core::profile::Profile;
 use polywright_core::setup::BackendStatus;
 
 use polywright_core::project::{Project, ProjectError};
@@ -50,7 +51,8 @@ pub use system::{
     Invocation, NEW_PROJECT_FLAG, Spawner, SystemSpawner, reveal_invocation, window_args,
 };
 pub use user::{
-    KEY_NOT_FOUND, KEY_NOT_SAVED, MIN_KEY_CHARS, NOT_READ, NOT_SAVED, TaskRunnerCheck, key_problem,
+    KEY_NOT_FOUND, KEY_NOT_SAVED, KEY_NOT_SHARED, KeySharer, MIN_KEY_CHARS, NOT_READ, NOT_SAVED,
+    TaskRunnerCheck, key_problem,
 };
 
 /// Shows the system's folder picker. A seam: the binary passes one backed by
@@ -84,6 +86,11 @@ pub struct LauncherParts {
     pub credentials: Arc<dyn CredentialProvider>,
     /// Checks the task runner, without starting anything.
     pub task_runner: Arc<TaskRunnerCheck>,
+    /// Gives a key to Leviath for specialists.
+    pub share_key: Arc<KeySharer>,
+    /// Where everything is kept: the default projects folder, and the
+    /// sandbox profile new windows stay in.
+    pub profile: Profile,
 }
 
 /// The launcher: turns each command into the events it produces.
@@ -139,9 +146,15 @@ impl Launcher {
         })
     }
 
+    /// Where new projects go: the user's choice, else the profile's default.
+    fn projects_folder(&self) -> PathBuf {
+        self.settings_or_default()
+            .projects_folder_or(self.parts.profile.projects_folder())
+    }
+
     fn defaults_event(&self) -> LauncherEvent {
         LauncherEvent::Defaults {
-            projects_folder: self.settings_or_default().effective_projects_folder(),
+            projects_folder: self.projects_folder(),
         }
     }
 
@@ -182,7 +195,7 @@ impl Launcher {
     }
 
     fn pick(&self, purpose: PickPurpose) -> LauncherEvent {
-        let start = self.settings_or_default().effective_projects_folder();
+        let start = self.projects_folder();
         let path = self.parts.picker.pick_folder(pick_title(purpose), &start);
         LauncherEvent::FolderPicked { purpose, path }
     }
@@ -221,7 +234,7 @@ impl Launcher {
             },
             other => other,
         };
-        let args = window_args(&request);
+        let args = window_args(&request, &self.parts.profile);
         match self.parts.spawner.spawn(self.parts.exe.as_os_str(), &args) {
             Ok(()) => Vec::new(),
             Err(error) => {

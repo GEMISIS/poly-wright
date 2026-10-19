@@ -20,15 +20,18 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::Context;
+use polywright_core::profile::Profile;
 use polywright_core::worker::NoticeLevel;
 use polywright_core::{ActivityId, Command, Event, Project, Repaint, WorkerLink};
 
 /// What a headless command asks the composition root for: the service,
-/// running on `project`.
+/// running on `project`, in `profile`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceRequest {
     /// The project the service works on.
     pub project: Project,
+    /// Where everything is kept: the real installation or a sandbox.
+    pub profile: Profile,
 }
 
 /// The longest a [`Doorbell`] wait in the binary lasts without an event: how

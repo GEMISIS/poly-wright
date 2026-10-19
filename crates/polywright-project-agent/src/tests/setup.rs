@@ -4,8 +4,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use polywright_backend::BackendError;
 use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::tools::RECORD_ASSUMPTION;
+use polywright_core::capability::ConnectHow;
 use polywright_core::conversation::ConversationKind;
 use polywright_core::decision::{
     AutonomyLevel, DecidedBy, DecisionCategory, DecisionStatus, Door, Impact,
@@ -295,7 +297,7 @@ fn a_key_or_source_change_refreshes_setup_exactly_once_without_a_probe() {
 }
 
 #[test]
-fn a_shared_key_keeps_the_leviath_source() {
+fn a_shared_key_is_polywrights_own_and_goes_to_leviath_through_its_settings() {
     let mut h = Rig::new(Vec::new()).start();
     h.send(Command::StoreApiKey {
         key: Secret::new("sk-new".to_string()),
@@ -304,13 +306,50 @@ fn a_shared_key_keeps_the_leviath_source() {
     h.setup();
     assert_eq!(
         h.rig.credentials.inner.stored(),
-        vec![(Secret::new("sk-new".to_string()), true)]
+        vec![Secret::new("sk-new".to_string())]
     );
+    assert!(h.rig.backend.calls().contains(&FakeBackendCall::Connect {
+        how: ConnectHow::ApiKey {
+            provider: "meta".to_string(),
+            get_key_url: None,
+        },
+        key: Some(Secret::new("sk-new".to_string())),
+    }));
     // The next turn reads the new key, not one kept from before.
     assert_eq!(h.rig.reasoner.forgotten(), 1);
     assert_eq!(
         h.rig.settings.inner.load().unwrap().credentials,
-        CredentialSource::Leviath
+        CredentialSource::PolyWright,
+        "Leviath keeps its copy where PolyWright does not read it"
+    );
+    h.stop();
+}
+
+#[test]
+fn a_key_leviath_refuses_is_still_polywrights() {
+    let mut h = Rig::new(Vec::new()).start();
+    h.rig
+        .backend
+        .inner
+        .on_connect(Err(BackendError::Unavailable("lev is gone".to_string())));
+    h.send(Command::StoreApiKey {
+        key: Secret::new("sk-new".to_string()),
+        share_with_leviath: true,
+    });
+    h.setup();
+    let notice = "Your key is saved for PolyWright, but Leviath didn't take it, so specialists \
+         can't use it yet: the backend is unavailable: lev is gone";
+    assert_eq!(
+        h.count(&|e| *e
+            == Event::Notice {
+                level: NoticeLevel::Warning,
+                text: notice.to_string(),
+            }),
+        1
+    );
+    assert_eq!(
+        h.rig.credentials.inner.stored(),
+        vec![Secret::new("sk-new".to_string())]
     );
     h.stop();
 }

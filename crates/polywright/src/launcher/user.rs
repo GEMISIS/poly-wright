@@ -6,9 +6,10 @@
 //! opens: first-run setup and the start-up check run on the start page.
 //! The key is stored and looked up through the same [`CredentialProvider`]
 //! a project's service uses, and the task runner is checked by the same
-//! preflight its backend runs, through [`TaskRunnerCheck`]. Every command
-//! answers with the whole [`UserSetup`]; a key travels only as a
-//! [`Secret`] and never reaches the log.
+//! preflight its backend runs, through [`TaskRunnerCheck`]. A key shared
+//! with specialists goes to Leviath through [`KeySharer`], Leviath's own
+//! settings. Every command answers with the whole [`UserSetup`]; a key
+//! travels only as a [`Secret`] and never reaches the log.
 
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::settings::UserSettings;
@@ -22,6 +23,12 @@ use super::{Launcher, refused};
 /// scripted answer. It runs programs, so the launcher calls it off its
 /// command loop.
 pub type TaskRunnerCheck = dyn Fn() -> BackendStatus + Send + Sync;
+
+/// Gives the key to Leviath for specialists, or says why it could not. A
+/// seam: the binary passes Leviath's settings passthrough, which starts a
+/// short-lived `lev serve`, and tests a scripted answer. It runs programs,
+/// so a shared key is stored off the launcher's command loop.
+pub type KeySharer = dyn Fn(&Secret) -> Result<(), String> + Send + Sync;
 
 /// The fewest characters a pasted key can have and still be a key.
 pub const MIN_KEY_CHARS: usize = 12;
@@ -44,6 +51,9 @@ pub fn key_problem(key: &str) -> Option<&'static str> {
 
 /// Why a key could not be saved, in plain words.
 pub const KEY_NOT_SAVED: &str = "Couldn’t save your key — this computer’s password storage didn’t answer. Unlock it and try again.";
+
+/// Why a saved key could not be given to specialists.
+pub const KEY_NOT_SHARED: &str = "Your key is saved for PolyWright, but Leviath didn’t take it, so specialists can’t use it yet. Check Leviath, then save the key again.";
 
 /// Why a saved key still is not found.
 pub const KEY_NOT_FOUND: &str =
@@ -88,37 +98,41 @@ impl Launcher {
         vec![self.user_setup()]
     }
 
-    /// Store `key` where PolyWright (and with `share`, specialists) read it,
-    /// look for it where it was put, and report.
+    /// Store `key` as PolyWright's own, give it to Leviath for specialists
+    /// with `share`, look for it where it was put, and report.
     pub(super) fn store_key(&self, key: &Secret, share: bool) -> Vec<LauncherEvent> {
         let text = key.expose().trim();
         if let Some(problem) = key_problem(text) {
             return vec![refused(LauncherSubject::ApiKey, problem)];
         }
-        if let Err(error) = self
-            .parts
-            .credentials
-            .store(&Secret::new(text.to_string()), share)
-        {
+        let key = Secret::new(text.to_string());
+        if let Err(error) = self.parts.credentials.store(&key) {
             tracing::warn!(%error, "the API key could not be stored");
             return vec![refused(LauncherSubject::ApiKey, KEY_NOT_SAVED)];
         }
-        self.follow_stored_key(share);
+        self.use_own_key();
+        let shared = match share {
+            true => (self.parts.share_key)(&key),
+            false => Ok(()),
+        };
         let setup = self.setup();
-        if setup.credentials.found.is_some() {
-            vec![LauncherEvent::UserSetup(setup)]
-        } else {
-            let refusal = refused(LauncherSubject::ApiKey, KEY_NOT_FOUND);
-            vec![LauncherEvent::UserSetup(setup), refusal]
+        let found = setup.credentials.found.is_some();
+        let mut events = vec![LauncherEvent::UserSetup(setup)];
+        if !found {
+            events.push(refused(LauncherSubject::ApiKey, KEY_NOT_FOUND));
+        } else if let Err(error) = shared {
+            tracing::warn!(%error, "the API key could not be given to Leviath");
+            events.push(refused(LauncherSubject::ApiKey, KEY_NOT_SHARED));
         }
+        events
     }
 
-    /// Point the settings at where the key just went. A failure is logged;
-    /// looking for the key afterwards tells the user.
-    fn follow_stored_key(&self, share: bool) {
+    /// Point the settings at PolyWright's own item, where the key just went.
+    /// A failure is logged; looking for the key afterwards tells the user.
+    fn use_own_key(&self) {
         match self.parts.settings.load() {
             Ok(mut settings) => {
-                if settings.follow_stored_key(share)
+                if settings.use_own_key()
                     && let Err(error) = self.parts.settings.save(&settings)
                 {
                     tracing::warn!(%error, "the key's new source could not be saved");
