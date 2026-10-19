@@ -17,6 +17,7 @@
 pub(crate) mod drawer;
 pub(crate) mod nav;
 pub(crate) mod panel;
+pub(crate) mod permission;
 pub(crate) mod status_bar;
 pub(crate) mod toolbar;
 
@@ -215,6 +216,8 @@ impl ProjectScreen {
                 None
             }
         };
+        // An agent's request for the user's OK, over whichever mode.
+        permission::show(ui, &mut ctx);
         for url in ctx.model.agents.take_urls() {
             // A sign-in the worker started finishes in the browser.
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));

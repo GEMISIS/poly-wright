@@ -12,6 +12,7 @@ use polywright_testkit::tracing_guard;
 
 use super::{Rig, startup_commands, summary};
 use crate::screens::project::drawer::tasks::{BACK, CANCEL, NO_TASKS};
+use crate::screens::project::permission::{CLOSE, TITLE};
 use crate::tests::fixtures::{finished_task, message, message_at, ready_report, task, task_at};
 use crate::views::task_card::{DETAILS, OTHER_OPTION_HINT, REVIEW};
 use crate::views::{DrawerTab, Page};
@@ -120,7 +121,17 @@ fn asking(prompt: &str, door: Door) -> Rig {
         door,
     });
     rig.harness.run();
+    decide_later(&mut rig);
     rig
+}
+
+/// Close the permission dialog the request opened, to answer it in the
+/// drawer instead.
+fn decide_later(rig: &mut Rig) {
+    assert!(rig.has_label(TITLE), "the request opens the dialog");
+    rig.click(CLOSE);
+    rig.harness.run();
+    assert!(!rig.has_label(TITLE));
 }
 
 fn answered(approve: bool, note: Option<&str>) -> Command {
@@ -324,6 +335,7 @@ fn the_tasks_tab_groups_tasks_by_what_they_need() {
         door: Door::TwoWay,
     });
     rig.harness.run();
+    decide_later(&mut rig);
     assert!(rig.has_label("Tasks 3"), "the tasks still going");
     let top = |label: &str| {
         let node = rig.harness.query_all_by_label(label).next();
@@ -412,6 +424,7 @@ fn a_task_s_details_take_its_request_and_say_how_many_help() {
         door: Door::OneWay,
     });
     rig.harness.run();
+    decide_later(&mut rig);
     rig.click("Tasks 1");
     rig.click("Add a footer");
     assert!(rig.has_label("3 sub-agents are helping with parts of this task."));

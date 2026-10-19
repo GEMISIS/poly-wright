@@ -20,6 +20,8 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("creator-proposal", Launch::Creator, proposal),
         Scene::app("creator-change", Launch::Creator, change),
         Scene::app("creator-generating", Launch::Creator, generating),
+        Scene::app("creator-permission", Launch::Creator, permission),
+        Scene::app("creator-waiting", Launch::Creator, waiting),
         Scene::app("creator-failed", Launch::Creator, failed),
         Scene::app("creator-finished", Launch::Creator, finished),
         Scene::app("setting-up-reading", Launch::Project, reading),
@@ -175,6 +177,48 @@ fn generating(stage: &mut Stage) {
             (CreationStep::Panels, StepState::Pending, None),
         ],
     );
+}
+
+/// Generating, the scaffolder asking to run a long command: the permission
+/// dialog over the progress rows.
+fn permission(stage: &mut Stage) {
+    generating(stage);
+    let record = fixtures::task(
+        "t_scaffold",
+        "Scaffold the project",
+        "scaffolder",
+        polywright_core::TaskStatus::NeedsAttention {
+            reason: "Waiting for approval to run a tool".to_string(),
+        },
+        1,
+    );
+    stage.emit(Event::TaskUpdated(Box::new(record)));
+    let prompt = fixtures::shell_prompt(fixtures::SCAFFOLD_COMMAND);
+    progress(
+        stage,
+        vec![(
+            CreationStep::Scaffold,
+            StepState::Running,
+            Some(&format!(
+                "Waiting for you: {}",
+                prompt.lines().next().unwrap_or_default()
+            )),
+        )],
+    );
+    stage.emit(Event::TaskNeedsInput {
+        task: polywright_core::TaskId("t_scaffold".to_string()),
+        interaction: "i_scaffold".to_string(),
+        prompt,
+        door: Door::OneWay,
+    });
+    stage.settle();
+}
+
+/// The same, the dialog set aside: the Scaffold row waits for the user's
+/// OK, with Review to bring the request back.
+fn waiting(stage: &mut Stage) {
+    permission(stage);
+    stage.click("Decide later");
 }
 
 fn failed(stage: &mut Stage) {

@@ -118,6 +118,8 @@ fn a_refused_answer_to_a_specialist_opens_the_request_again() {
         door: Door::OneWay,
     });
     rig.harness.run();
+    // Answered in the drawer, not the permission dialog it opened.
+    rig.click(crate::screens::project::permission::CLOSE);
     rig.click("Allow");
     rig.commands();
     assert!(rig.has_label("Answer sent. Waiting for the specialist…"));

@@ -11,6 +11,7 @@
 //! | `settings.rs` | Settings, the setup checklist | U4 |
 //! | `about.rs` | About and the menus | U4 |
 //! | `onboarding.rs` | first-run setup and the start-up check | onboarding |
+//! | `permissions.rs` | the permission dialog, single-line rows | permissions |
 //! | `components.rs` | the widgets library on its own | foundation |
 
 mod about;
@@ -20,6 +21,7 @@ mod components;
 mod creator;
 mod drawer;
 mod onboarding;
+mod permissions;
 mod project;
 mod settings;
 mod start;
@@ -87,6 +89,7 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(settings::scenes());
     scenes.extend(about::scenes());
     scenes.extend(onboarding::scenes());
+    scenes.extend(permissions::scenes());
     scenes.extend(components::scenes());
     scenes
 }

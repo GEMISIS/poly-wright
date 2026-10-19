@@ -5,7 +5,8 @@
 //! sub-agents included ("3 agents"), its dot breathing a little faster as
 //! they get busier; its tooltip says who they are, and a click opens the
 //! activity popover. Otherwise it says how the Project Agent stands:
-//! Ready, Waiting for you, Needs setup or Error.
+//! Ready, Waiting for you, Needs setup or Error. While an agent waits for
+//! the user's OK, a click on it opens the permission dialog again.
 
 use eframe::egui::{self, Align, Layout, Margin, PopupCloseBehavior, Ui};
 
@@ -219,6 +220,14 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             let line = truncate_end(&who, BREAKDOWN_CHARS);
             ui.label(Text::MonoSmall.color(line, p.text_tertiary))
                 .on_hover_text(&who);
+        }
+        // While an agent waits for the user's OK, the pill brings its
+        // request back; otherwise it opens the activity popover.
+        if !ctx.model.tasks.needs_input.is_empty() {
+            if response.clicked() {
+                ctx.ui_state.permission.review(None);
+            }
+            return;
         }
         egui::Popup::from_toggle_button_response(&response)
             .align(egui::RectAlign::BOTTOM_END)
