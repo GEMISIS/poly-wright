@@ -46,48 +46,8 @@ fn interaction(kind: InteractionKind, options: &[&str]) -> Interaction {
         prompt: "?".to_string(),
         options: options.iter().map(|o| o.to_string()).collect(),
         tool: None,
+        answer_options: Vec::new(),
     }
-}
-
-#[test]
-fn answers_fit_what_the_specialist_asked() {
-    let note = || Some("because".to_string());
-    assert_eq!(
-        interaction_answer(None, false, note()),
-        InteractionAnswer::Deny { feedback: note() }
-    );
-    assert_eq!(
-        interaction_answer(None, true, None),
-        InteractionAnswer::Approve
-    );
-    let approval = interaction(InteractionKind::ToolApproval, &[]);
-    assert_eq!(
-        interaction_answer(Some(&approval), true, None),
-        InteractionAnswer::Approve
-    );
-    let choice = interaction(InteractionKind::Choice, &["first", "second"]);
-    assert_eq!(
-        interaction_answer(Some(&choice), true, None),
-        InteractionAnswer::Choice("first".to_string())
-    );
-    let no_options = interaction(InteractionKind::Choice, &[]);
-    assert_eq!(
-        interaction_answer(Some(&no_options), true, None),
-        InteractionAnswer::Approve
-    );
-    let free = interaction(InteractionKind::FreeText, &[]);
-    assert_eq!(
-        interaction_answer(Some(&free), true, None),
-        InteractionAnswer::Text("Yes".to_string())
-    );
-    assert_eq!(
-        interaction_answer(Some(&free), true, note()),
-        InteractionAnswer::Text("because".to_string())
-    );
-    assert_eq!(
-        interaction_answer(Some(&choice), false, None),
-        InteractionAnswer::Deny { feedback: None }
-    );
 }
 
 #[test]
@@ -136,6 +96,7 @@ fn reports_say_what_happened() {
         result: None,
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
+        auto_approved: Vec::new(),
     };
     let empty = TaskResult {
         notes: vec!["git was busy".to_string()],
@@ -178,6 +139,7 @@ fn only_notes_keep_a_task_from_being_applied() {
         result: None,
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
+        auto_approved: Vec::new(),
     };
     assert_eq!(uncommitted(&record), None);
     record.result = Some(TaskResult::default());

@@ -241,6 +241,71 @@ fn answers_are_one_of_member() {
     );
 }
 
+/// An option answer, as Leviath takes it.
+fn option(id: &str, feedback: Option<&str>) -> InteractionAnswer {
+    InteractionAnswer::Option {
+        id: id.to_string(),
+        feedback: feedback.map(str::to_string),
+    }
+}
+
+#[test]
+fn options_go_by_their_word_with_feedback_only_on_a_refusal() {
+    for id in ["allow", "allow-stage", "allow-run", "deny"] {
+        assert_eq!(
+            answer_write(&option(id, None), &[]),
+            Ok(json!({ "option": { "id": id } }))
+        );
+    }
+    assert_eq!(
+        answer_write(
+            &option("deny-feedback", Some("run the unit tests only")),
+            &[]
+        ),
+        Ok(json!({ "option": { "id": "deny-feedback", "feedback": "run the unit tests only" } }))
+    );
+}
+
+#[test]
+fn every_answer_matches_leviath_s_schema() {
+    let answers = [
+        InteractionAnswer::Approve,
+        InteractionAnswer::Deny { feedback: None },
+        InteractionAnswer::Text("blue".into()),
+        option("allow", None),
+        option("allow-stage", None),
+        option("allow-run", None),
+        option("deny", None),
+        option("deny-feedback", Some("not the network")),
+    ];
+    for answer in answers {
+        let write = answer_write(&answer, &[]).unwrap();
+        let variables = json!({ "request": { "interactionId": "i1", "answer": write } });
+        assert_eq!(
+            check_variables(crate::ops::ANSWER, &variables),
+            Ok(()),
+            "{variables}"
+        );
+    }
+    // The schema names the option's word and its feedback as PolyWright
+    // writes them.
+    let schema = Schema::parse_and_validate(SDL, "leviath.graphql").expect("the SDL is valid");
+    let option = schema
+        .get_input_object("AnswerOptionWrite")
+        .expect("AnswerOptionWrite");
+    assert_eq!(option.fields["id"].ty.to_string(), "ID!");
+    assert_eq!(option.fields["feedback"].ty.to_string(), "String");
+    // The check bites: two answers at once are refused.
+    let both = json!({
+        "request": {
+            "interactionId": "i1",
+            "answer": { "option": { "id": "allow" }, "approve": {} },
+        },
+    });
+    let error = check_variables(crate::ops::ANSWER, &both).expect_err("refused");
+    assert!(error.contains("@oneOf InteractionAnswerWrite"), "{error}");
+}
+
 /// Every `@oneOf` input object in `value`, read as `ty`, sets exactly one
 /// member. apollo-compiler's coercion does not check `@oneOf`; Leviath does.
 fn one_of_holds(schema: &Schema, ty: &Type, value: &Value, at: &str) -> Result<(), String> {

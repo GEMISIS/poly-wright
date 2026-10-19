@@ -12,15 +12,18 @@ use polywright_core::setup::SetupReport;
 use polywright_core::specialist::AgentSummary;
 use polywright_core::task::TaskRecord;
 use polywright_core::worker::{CreationProgress, CreationStep, StepState};
-use polywright_core::{Command, Event, Subject, TaskId, TaskStatus};
+use polywright_core::{Command, Event, Subject, TaskAnswer, TaskId, TaskStatus};
 use polywright_testkit::tracing_guard;
 
 use super::{LaunchConfig, Rig, Setup, config, startup_commands, summary};
 use crate::screens::creator::generation::{ANSWERED, REVIEW, WAITING_OK};
 use crate::screens::project::permission::{
-    CLOSE, DENY, NEXT, NOTE, ONE_WAY, PREVIOUS, SENT, TELL, TITLE,
+    ANSWER, CANCEL, CLOSE, DENY, NEXT, NOTE, ONE_WAY, PREVIOUS, SENT, TITLE,
 };
 use crate::tests::fixtures::{conv, ready_report, task};
+use crate::views::answers::{
+    ALLOW_ALL, ALLOW_ONCE, DENY_WHY, FOR_STEP, FOR_TASK, MORE_ALLOW, MORE_DENY,
+};
 
 /// The command the scaffolder asked to run when the bug was found.
 const COMMAND: &str = "npm pkg set devDependencies.vite=^5.4.10 \
@@ -49,22 +52,45 @@ fn waiting_task(id: &str, title: &str, specialist: &str) -> TaskRecord {
 
 /// `task` asks `prompt`, as interaction `i<task>`.
 fn ask(rig: &mut Rig, task: &str, prompt: &str, door: Door) {
+    ask_offering(rig, task, prompt, door, &[]);
+}
+
+/// [`ask`], offering the answers `offers` by word.
+fn ask_offering(rig: &mut Rig, task: &str, prompt: &str, door: Door, offers: &[&str]) {
     rig.emit(Event::TaskNeedsInput {
         task: TaskId(task.to_string()),
         interaction: format!("i{task}"),
         prompt: prompt.to_string(),
         door,
+        options: offers
+            .iter()
+            .map(|id| polywright_core::AnswerChoice::new(id, id))
+            .collect(),
     });
     rig.harness.run();
 }
 
-fn answer(task: &str, approve: bool, note: Option<&str>) -> Command {
+/// Every answer Leviath lists for a tool approval.
+const SCOPES: [&str; 5] = ["allow", "allow-stage", "allow-run", "deny", "deny-feedback"];
+
+fn answered(task: &str, answer: TaskAnswer) -> Command {
     Command::AnswerTask {
         task: TaskId(task.to_string()),
         interaction: format!("i{task}"),
-        approve,
-        note: note.map(str::to_string),
+        answer,
     }
+}
+
+fn answer(task: &str, approve: bool, note: Option<&str>) -> Command {
+    let note = note.map(str::to_string);
+    answered(
+        task,
+        if approve {
+            TaskAnswer::Allow { note }
+        } else {
+            TaskAnswer::Deny { note }
+        },
+    )
 }
 
 /// The workspace, its tasks `records` known.
@@ -111,7 +137,7 @@ fn a_long_shell_request_reads_in_plain_words_with_its_command_in_full() {
     assert!(rig.has_label("COMMAND"));
     assert!(rig.has_label(COMMAND), "the whole command, wrapped");
     assert!(rig.has_label("/work/task"), "where it runs");
-    assert!(rig.has_label("one-way door"));
+    assert!(!rig.has_label("one-way door"), "said once, in words");
     assert!(rig.has_label(ONE_WAY));
     assert!(!rig.has_label("1 of 1"), "no pager for one request");
     assert!(
@@ -151,8 +177,9 @@ fn deny_carries_the_note_that_says_why() {
     let _trace = tracing_guard();
     let mut rig = shell_request();
     rig.commands();
-    rig.click(TELL);
-    assert!(!rig.has_label(TELL), "the note is open");
+    rig.click(MORE_DENY);
+    rig.click(DENY_WHY);
+    assert!(!rig.has_label(MORE_DENY), "the note is open");
     rig.type_into(Role::MultilineTextInput, NOTE, "  Skip the e2e install.  ");
     rig.click(DENY);
     assert_eq!(
@@ -168,11 +195,35 @@ fn allow_leaves_a_tool_s_note_behind_but_answers_a_question_with_it() {
     let _trace = tracing_guard();
     let mut rig = shell_request();
     rig.commands();
-    rig.click(TELL);
+    rig.click(MORE_DENY);
+    rig.click(DENY_WHY);
     rig.type_into(Role::MultilineTextInput, NOTE, "only once");
+    rig.click(CANCEL);
+    // The dialog shrinks back, and settles where it is centered.
+    rig.harness.run();
+    assert!(rig.has_label(MORE_DENY), "back to the buttons");
     rig.click("Allow");
     assert_eq!(rig.commands(), [answer("t1", true, None)]);
 
+    let mut rig = workspace_in(
+        Setup::default(),
+        vec![waiting_task("t2", "Name the branch", "investigator")],
+    );
+    let prompt = "What should the branch be called?\nApprove sends your note as the answer, or \
+                  \"Yes\" without one";
+    ask(&mut rig, "t2", prompt, Door::TwoWay);
+    rig.commands();
+    assert!(rig.has_label("What should the branch be called?"));
+    assert!(!rig.has_label(ONE_WAY));
+    assert!(!rig.has_label(ALLOW_ALL), "a question is not a command");
+    rig.type_into(Role::MultilineTextInput, ANSWER, "feature/footer");
+    rig.click("Allow");
+    assert_eq!(rig.commands(), [answer("t2", true, Some("feature/footer"))]);
+}
+
+#[test]
+fn a_choice_says_what_allow_picks() {
+    let _trace = tracing_guard();
     let mut rig = workspace_in(
         Setup::default(),
         vec![waiting_task("t2", "Pick a runner", "investigator")],
@@ -184,17 +235,139 @@ fn allow_leaves_a_tool_s_note_behind_but_answers_a_question_with_it() {
         Door::TwoWay,
     );
     rig.commands();
-    assert!(rig.has_label("Which test runner?"));
-    assert!(rig.has_label("two-way door"));
-    assert!(!rig.has_label(ONE_WAY));
     assert!(rig.has_label("Allow picks this"));
-    rig.click(TELL);
-    rig.type_into(Role::MultilineTextInput, NOTE, "prefer the faster one");
     rig.click("Allow: vitest");
+    assert_eq!(rig.commands(), [answer("t2", true, None)]);
+}
+
+#[test]
+fn allow_s_menu_offers_the_scopes_the_request_does() {
+    let _trace = tracing_guard();
+    let mut rig = workspace_in(Setup::default(), vec![waiting_task("t1", "One", "coder")]);
+    ask_offering(
+        &mut rig,
+        "t1",
+        &approval("shell", "npm test"),
+        Door::OneWay,
+        &SCOPES,
+    );
+    rig.commands();
+    assert!(!rig.has_label(FOR_STEP), "behind the chevron");
+    rig.click(MORE_ALLOW);
+    assert!(rig.has_label(FOR_STEP));
+    assert!(rig.has_label(FOR_TASK));
+    rig.click(FOR_TASK);
     assert_eq!(
         rig.commands(),
-        [answer("t2", true, Some("prefer the faster one"))]
+        [answered("t1", TaskAnswer::option("allow-run"))]
     );
+    assert!(rig.has_label(SENT));
+
+    let mut rig = workspace_in(Setup::default(), vec![waiting_task("t2", "Two", "coder")]);
+    let step_only = ["allow", "allow-stage", "deny"];
+    ask_offering(
+        &mut rig,
+        "t2",
+        &approval("shell", "npm i"),
+        Door::OneWay,
+        &step_only,
+    );
+    rig.commands();
+    rig.click(MORE_ALLOW);
+    assert!(!rig.has_label(FOR_TASK), "only what it offers");
+    rig.click(FOR_STEP);
+    assert_eq!(
+        rig.commands(),
+        [answered("t2", TaskAnswer::option("allow-stage"))]
+    );
+
+    // Once is the plain answer.
+    let mut rig = workspace_in(Setup::default(), vec![waiting_task("t3", "Three", "coder")]);
+    ask_offering(
+        &mut rig,
+        "t3",
+        &approval("shell", "ls"),
+        Door::OneWay,
+        &SCOPES,
+    );
+    rig.commands();
+    rig.click(ALLOW_ONCE);
+    assert_eq!(rig.commands(), [answer("t3", true, None)]);
+}
+
+#[test]
+fn allowing_everything_asks_first_then_turns_on_running_without_asking() {
+    let _trace = tracing_guard();
+    let mut rig = workspace_in(Setup::default(), vec![waiting_task("t1", "One", "coder")]);
+    ask_offering(
+        &mut rig,
+        "t1",
+        &approval("shell", "npm test"),
+        Door::OneWay,
+        &SCOPES,
+    );
+    rig.commands();
+    rig.click(ALLOW_ALL);
+    rig.harness.run();
+    assert!(rig.has_label("Run commands without asking?"));
+    assert!(
+        !rig.has_label(ALLOW_ONCE),
+        "the confirmation takes the buttons' place"
+    );
+    rig.click(CANCEL);
+    rig.harness.run();
+    assert!(rig.commands().is_empty());
+    assert!(rig.has_label(ALLOW_ONCE));
+
+    // Moving away leaves the confirmation behind.
+    rig.click(ALLOW_ALL);
+    rig.harness.run();
+    rig.click(CLOSE);
+    pill(&mut rig);
+    assert!(!rig.has_label("Run commands without asking?"));
+
+    rig.click(ALLOW_ALL);
+    rig.harness.run();
+    rig.click("Turn on");
+    assert_eq!(
+        rig.commands(),
+        [
+            answered("t1", TaskAnswer::option("allow-run")),
+            Command::SetRunWithoutAsking(true),
+        ]
+    );
+    assert!(rig.has_label(SENT));
+
+    // A backend that lists no answers: allowed as it can be.
+    let mut rig = workspace_in(Setup::default(), vec![waiting_task("t2", "Two", "coder")]);
+    ask(&mut rig, "t2", &approval("shell", "npm i"), Door::OneWay);
+    rig.commands();
+    rig.click(ALLOW_ALL);
+    rig.harness.run();
+    rig.click("Turn on");
+    assert_eq!(
+        rig.commands(),
+        [answer("t2", true, None), Command::SetRunWithoutAsking(true)]
+    );
+}
+
+#[test]
+fn allowing_everything_is_not_offered_once_it_is_on() {
+    let _trace = tracing_guard();
+    let mut rig = Setup::default().build();
+    rig.commands();
+    rig.answer_startup(
+        SetupReport {
+            run_without_asking: true,
+            ..ready_report()
+        },
+        Vec::new(),
+    );
+    rig.emit(Event::Tasks(vec![waiting_task("t1", "One", "coder")]));
+    rig.harness.run();
+    ask(&mut rig, "t1", &approval("shell", "npm test"), Door::OneWay);
+    assert!(rig.has_label(TITLE));
+    assert!(!rig.has_label(ALLOW_ALL));
 }
 
 #[test]
@@ -256,6 +429,7 @@ fn several_requests_page_one_of_three_and_answering_moves_on() {
             interaction: format!("i{id}"),
             prompt: approval("shell", &format!("echo {id}")),
             door: Door::OneWay,
+            options: Vec::new(),
         });
     }
     rig.harness.run();

@@ -42,7 +42,7 @@ pub use project::{
     Entry, EntryKind, MARKER_DIR, MAX_ENTRIES, Project, ProjectError, ProjectSummary,
 };
 pub use secret::Secret;
-pub use task::TaskStatus;
+pub use task::{AnswerChoice, TaskAnswer, TaskStatus};
 pub use worker::{
     Command, CommandReceiver, CreationProgress, CreationStep, Event, EventSender, Repaint,
     StepState, Subject, WorkerEndpoint, WorkerLink, channel, run_worker, spawn_worker,

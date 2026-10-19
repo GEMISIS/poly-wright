@@ -110,7 +110,7 @@ One binary, `polywright`, is both the GUI and the CLI.
 | `polywright open [DIR]` | Open a project in a window (the current directory by default) |
 | `polywright new <DIR>` | Create `DIR` if needed and open the Project Creator's interview |
 | `polywright … --foreground` | Any of the three above, holding the terminal until the window closes (alias `--wait`) |
-| `polywright chat [DIR]` | Talk to the Project Agent in the terminal. Commands include `/answer N`, `/approve`, `/deny`, `/apply`, `/discard`, `/tasks`, `/stop`, `/keep` (consent to `.polywright/`) and `/quit`; `/help` lists them all. |
+| `polywright chat [DIR]` | Talk to the Project Agent in the terminal. Commands include `/answer N`, `/approve` (once, or `step`, `task` or `all`), `/deny`, `/apply`, `/discard`, `/tasks`, `/stop`, `/keep` (consent to `.polywright/`) and `/quit`; `/help` lists them all. |
 | `polywright setup [DIR] [--json]` | What is ready and what is missing: key, Leviath, git, project state, autonomy |
 | `polywright key [--share]` | Store a key read from stdin |
 | `polywright info [DIR] [--json]` | A project summary, with no window and no services |

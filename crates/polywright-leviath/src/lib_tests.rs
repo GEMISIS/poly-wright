@@ -487,6 +487,52 @@ async fn answers_reach_the_run_s_question() {
 }
 
 #[tokio::test]
+async fn approvals_are_answered_by_the_word_of_the_option_chosen() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let backend = backend(&rig);
+    rig.mock
+        .on("PolywrightSpawn", spawned("r1"))
+        .on("PolywrightAnswer", answered("ACCEPTED"));
+    backend
+        .start(request("t1"), recorder().0)
+        .await
+        .expect("started");
+    let answers = [
+        (None, "allow-stage"),
+        (None, "allow-run"),
+        (Some("run the unit tests only"), "deny-feedback"),
+    ];
+    for (feedback, id) in answers {
+        let answer = InteractionAnswer::Option {
+            id: id.to_string(),
+            feedback: feedback.map(str::to_string),
+        };
+        assert_eq!(
+            backend
+                .answer(TaskId("t1".into()), "i1".into(), answer)
+                .await,
+            Ok(())
+        );
+    }
+    let sent: Vec<Value> = rig
+        .mock
+        .requests("PolywrightAnswer")
+        .into_iter()
+        .map(|request| request.variables["request"]["answer"].clone())
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            json!({ "option": { "id": "allow-stage" } }),
+            json!({ "option": { "id": "allow-run" } }),
+            json!({ "option": { "id": "deny-feedback", "feedback": "run the unit tests only" } }),
+        ]
+    );
+    backend.shutdown().await;
+}
+
+#[tokio::test]
 async fn answers_that_cannot_land_say_so() {
     let rig = Rig::new(false).await;
     let _serve = rig.serve();

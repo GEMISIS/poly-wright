@@ -5,7 +5,7 @@
 use eframe::egui::{self, Ui, accesskit::Role as A11y};
 use polywright_core::decision::Door;
 use polywright_core::task::TaskRecord;
-use polywright_core::{Event, TaskStatus};
+use polywright_core::{Event, TaskId, TaskStatus};
 use polywright_ui::theme::{Tone, space};
 use polywright_ui::widgets::{
     NavItem, NavState, ProgressRow, ProgressState, key_value, nav_row, progress_row, tag,
@@ -19,12 +19,16 @@ use crate::stage::Stage;
 /// The permission scenes.
 pub fn scenes() -> Vec<Scene> {
     vec![
-        Scene::app("permission-shell", Launch::Project, shell),
+        Scene::app("approval-rest", Launch::Project, shell),
+        Scene::app("approval-allow-menu", Launch::Project, allow_menu),
+        Scene::app("approval-deny-note", Launch::Project, deny_note),
+        Scene::app("approval-allow-all-confirm", Launch::Project, allow_all_confirm),
+        Scene::app("approval-sending", Launch::Project, sent),
+        Scene::app("approval-queue", Launch::Project, queue),
+        Scene::app("approval-one-way", Launch::Project, one_way),
         Scene::app("permission-write", Launch::Project, write),
-        Scene::app("permission-one-way", Launch::Project, one_way),
-        Scene::app("permission-queue", Launch::Project, queue),
-        Scene::app("permission-deny-note", Launch::Project, deny_note),
-        Scene::app("permission-sent", Launch::Project, sent),
+        Scene::app("taskcard-approval", Launch::Project, card_approval),
+        Scene::app("taskcard-auto-approved", Launch::Project, card_auto_approved),
         Scene {
             name: "progress-long-detail",
             kind: Kind::Ui(long_rows),
@@ -61,6 +65,7 @@ fn asking(stage: &mut Stage, requests: Vec<(TaskRecord, String, Door)>) {
             task: record.id,
             prompt,
             door,
+            options: fixtures::approval_options(),
         });
     }
     stage.settle();
@@ -110,9 +115,90 @@ fn queue(stage: &mut Stage) {
     );
 }
 
+fn allow_menu(stage: &mut Stage) {
+    shell(stage);
+    stage.click("More ways to allow");
+    stage.hover("Allow for the rest of this step");
+}
+
+fn allow_all_confirm(stage: &mut Stage) {
+    shell(stage);
+    stage.click("Allow everything from now on");
+}
+
+/// The drawer's card for a task asking to run a command, the dialog set
+/// aside.
+fn card_approval(stage: &mut Stage) {
+    let record = waiting("t1", "Add the quick-add bar", "coder");
+    common::answer(
+        stage,
+        Startup {
+            messages: drawer_messages(),
+            tasks: vec![record],
+            workspace: fixtures::workspace(),
+            ..Startup::default()
+        },
+    );
+    stage.emit(Event::TaskNeedsInput {
+        task: TaskId("t1".to_string()),
+        interaction: "i_t1".to_string(),
+        prompt: fixtures::shell_prompt("npm install hotkeys-js@3.13.7 --save-exact"),
+        door: Door::OneWay,
+        options: fixtures::approval_options(),
+    });
+    stage.settle();
+    stage.click("Decide later");
+}
+
+/// The drawer's card for a task whose calls were allowed without asking.
+fn card_auto_approved(stage: &mut Stage) {
+    let mut record = fixtures::task(
+        "t1",
+        "Add the quick-add bar",
+        "coder",
+        TaskStatus::Running {
+            stage: Some("Running the unit tests".to_string()),
+        },
+        6,
+    );
+    record.auto_approved = vec![
+        "shell: npm install hotkeys-js@3.13.7 --save-exact".to_string(),
+        "shell: npx vitest run src/roadmap".to_string(),
+        "shell: npm run build".to_string(),
+    ];
+    common::answer(
+        stage,
+        Startup {
+            messages: drawer_messages(),
+            tasks: vec![record],
+            workspace: fixtures::workspace(),
+            ..Startup::default()
+        },
+    );
+}
+
+/// The conversation that handed the quick-add bar to the coder.
+fn drawer_messages() -> Vec<polywright_core::conversation::Message> {
+    use polywright_core::conversation::{MessageContent, Role};
+    vec![
+        fixtures::text(Role::User, "Add a quick-add bar to the roadmap.", 10),
+        fixtures::text(Role::Agent, "I’ve handed the quick-add bar to the coder.", 9),
+        fixtures::message(
+            Role::System,
+            MessageContent::TaskStarted {
+                task: TaskId("t1".to_string()),
+                specialist: "coder".to_string(),
+                title: "Add the quick-add bar".to_string(),
+            },
+            9,
+        ),
+    ]
+}
+
 fn deny_note(stage: &mut Stage) {
     shell(stage);
-    stage.click("Tell it why");
+    stage.click("More ways to deny");
+    stage.click("Deny and tell it why");
     stage.type_into(
         A11y::MultilineTextInput,
         "Why not",
@@ -122,7 +208,7 @@ fn deny_note(stage: &mut Stage) {
 
 fn sent(stage: &mut Stage) {
     shell(stage);
-    stage.click("Allow");
+    stage.click("Allow once");
     stage.drain_commands();
 }
 

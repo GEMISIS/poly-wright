@@ -146,6 +146,89 @@ pub struct TaskRecord {
     /// task has ended.
     #[serde(default)]
     pub sub_agents: u32,
+    /// The calls PolyWright allowed for the task without asking, because the
+    /// user lets agents run commands without asking, oldest first, each in
+    /// a line such as `shell: npm test`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub auto_approved: Vec<String>,
+}
+
+/// The word of the answer that allows a tool call once.
+pub const ALLOW_ONCE: &str = "allow";
+/// The word of the answer that allows every later call the request covers,
+/// until the task leaves the step it asked in.
+pub const ALLOW_STEP: &str = "allow-stage";
+/// The word of the answer that allows every later call the request covers,
+/// for the rest of the task.
+pub const ALLOW_TASK: &str = "allow-run";
+/// The word of the answer that refuses a tool call.
+pub const DENY: &str = "deny";
+/// The word of the answer that refuses a tool call and tells the agent why.
+pub const DENY_WITH_NOTE: &str = "deny-feedback";
+
+/// One way a specialist's request can be answered, as the backend lists it:
+/// for a tool approval, [`ALLOW_ONCE`], [`ALLOW_STEP`], [`ALLOW_TASK`],
+/// [`DENY`] and [`DENY_WITH_NOTE`], each only when the request offers it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AnswerChoice {
+    /// The word that answers with it, such as `allow-stage`.
+    pub id: String,
+    /// The answer as the backend words it.
+    pub label: String,
+}
+
+impl AnswerChoice {
+    /// The choice with word `id`, labelled `label`.
+    pub fn new(id: &str, label: &str) -> Self {
+        Self {
+            id: id.to_string(),
+            label: label.to_string(),
+        }
+    }
+}
+
+/// The user's answer to a specialist's request.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskAnswer {
+    /// One of the answers the request offers, by its
+    /// [`AnswerChoice::id`]. The note goes with a refusal, as why.
+    Option {
+        /// The answer's word.
+        id: String,
+        /// Why, for a refusal.
+        note: Option<String>,
+    },
+    /// Yes: allow a tool call once, confirm, or choose the first option. For
+    /// a request that asks for words, the note is the answer.
+    Allow {
+        /// The answer in words, for a request that asks for them.
+        note: Option<String>,
+    },
+    /// No, optionally saying why.
+    Deny {
+        /// Why, passed to the agent.
+        note: Option<String>,
+    },
+}
+
+impl TaskAnswer {
+    /// The answer with word `id` and no note.
+    pub fn option(id: &str) -> Self {
+        Self::Option {
+            id: id.to_string(),
+            note: None,
+        }
+    }
+
+    /// Whether it lets the agent go ahead.
+    pub fn allows(&self) -> bool {
+        match self {
+            Self::Option { id, .. } => !id.starts_with(DENY),
+            Self::Allow { .. } => true,
+            Self::Deny { .. } => false,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -211,6 +294,7 @@ mod tests {
             }),
             disposition: TaskDisposition::Applied,
             sub_agents: 2,
+            auto_approved: vec!["shell: npm test".to_string()],
         }
     }
 
@@ -316,6 +400,47 @@ mod tests {
         old.as_object_mut().unwrap().remove("sub_agents");
         let loaded: TaskRecord = serde_json::from_value(old).unwrap();
         assert_eq!(loaded.sub_agents, 0);
+    }
+
+    #[test]
+    fn calls_allowed_without_asking_are_kept_and_left_out_when_there_are_none() {
+        let mut saved = serde_json::to_value(record()).unwrap();
+        assert_eq!(
+            saved["auto_approved"],
+            serde_json::json!(["shell: npm test"])
+        );
+        saved.as_object_mut().unwrap().remove("auto_approved");
+        let loaded: TaskRecord = serde_json::from_value(saved).unwrap();
+        assert!(loaded.auto_approved.is_empty());
+        let written = serde_json::to_value(&loaded).unwrap();
+        assert!(written.get("auto_approved").is_none());
+    }
+
+    #[test]
+    fn answers_say_whether_they_let_the_agent_go_ahead() {
+        let cases = [
+            (TaskAnswer::option(ALLOW_ONCE), true),
+            (TaskAnswer::option(ALLOW_STEP), true),
+            (TaskAnswer::option(ALLOW_TASK), true),
+            (TaskAnswer::option(DENY), false),
+            (
+                TaskAnswer::Option {
+                    id: DENY_WITH_NOTE.to_string(),
+                    note: Some("tests only".to_string()),
+                },
+                false,
+            ),
+            (TaskAnswer::Allow { note: None }, true),
+            (TaskAnswer::Deny { note: None }, false),
+        ];
+        for (answer, allows) in cases {
+            assert_eq!(answer.allows(), allows, "{answer:?}");
+            let json = serde_json::to_string(&answer).unwrap();
+            assert_eq!(serde_json::from_str::<TaskAnswer>(&json).unwrap(), answer);
+        }
+        let choice = AnswerChoice::new(ALLOW_STEP, "Allow for this stage");
+        assert_eq!(choice.id, "allow-stage");
+        assert_eq!(choice.label, "Allow for this stage");
     }
 
     #[test]

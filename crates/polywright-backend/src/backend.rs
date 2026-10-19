@@ -7,7 +7,7 @@ use std::sync::Arc;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo, ProviderInfo};
 use polywright_core::setup::{BackendStatus, ProviderPreference};
 use polywright_core::task::{TaskResult, TaskStatus};
-use polywright_core::{Secret, TaskId};
+use polywright_core::{AnswerChoice, Secret, TaskId};
 
 use crate::BoxFuture;
 
@@ -126,6 +126,17 @@ pub struct Interaction {
     /// For a tool approval: the tool and what it would do, such as
     /// `shell: npm install left-pad`.
     pub tool: Option<String>,
+    /// Every answer it offers, by word, in the backend's order, such as
+    /// `allow`, `allow-stage`, `allow-run`, `deny` and `deny-feedback` for a
+    /// tool approval; empty when the backend does not list them.
+    pub answer_options: Vec<AnswerChoice>,
+}
+
+impl Interaction {
+    /// Whether it offers the answer with word `id`.
+    pub fn offers(&self, id: &str) -> bool {
+        self.answer_options.iter().any(|option| option.id == id)
+    }
 }
 
 /// What kind of request an [`Interaction`] is.
@@ -153,6 +164,14 @@ pub enum InteractionAnswer {
     },
     /// The option with this label.
     Choice(String),
+    /// One of the answers the request offers, by its word, such as
+    /// `allow-run`; `feedback` goes with a refusal only.
+    Option {
+        /// The answer's word.
+        id: String,
+        /// Why, for a refusal.
+        feedback: Option<String>,
+    },
     /// An answer in words.
     Text(String),
 }
@@ -351,6 +370,23 @@ mod tests {
         assert_eq!(github_server(&servers), Some(&servers[2]));
         assert_eq!(github_server(&servers[..2]), None);
         assert_eq!(servers[2].tool("create_issue"), "github__create_issue");
+    }
+
+    #[test]
+    fn a_request_says_which_answers_it_offers() {
+        let request = Interaction {
+            id: "i1".to_string(),
+            kind: InteractionKind::ToolApproval,
+            prompt: "Allow tool call: `shell`?".to_string(),
+            options: Vec::new(),
+            tool: Some("shell: npm test".to_string()),
+            answer_options: vec![
+                AnswerChoice::new("allow", "Allow once"),
+                AnswerChoice::new("allow-run", "Allow for the rest of the run"),
+            ],
+        };
+        assert!(request.offers("allow-run"));
+        assert!(!request.offers("allow-stage"));
     }
 
     #[test]

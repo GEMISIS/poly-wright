@@ -96,6 +96,7 @@ pub(crate) fn task_at(id: &str, title: &str, status: TaskStatus, secs: u64) -> T
         result: None,
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
+        auto_approved: Vec::new(),
     }
 }
 

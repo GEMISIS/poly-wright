@@ -30,6 +30,7 @@ fn record(id: &str, status: TaskStatus, disposition: TaskDisposition) -> TaskRec
         result: None,
         disposition,
         sub_agents: 0,
+        auto_approved: Vec::new(),
     }
 }
 

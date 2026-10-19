@@ -102,6 +102,7 @@ pub fn task(
         result: None,
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
+        auto_approved: Vec::new(),
     }
 }
 
@@ -415,6 +416,20 @@ pub fn tool_prompt(tool: &str, arguments: &str) -> String {
     let short: String = arguments.chars().take(72).collect();
     let line = format!("{tool}: {arguments}");
     format!("Allow tool call: `{tool}` - `{short}…`?\n{line}\nApprove runs \"{line}\" once")
+}
+
+/// Every answer Leviath lists for a tool approval, in its order.
+pub fn approval_options() -> Vec<polywright_core::AnswerChoice> {
+    [
+        ("allow", "Allow once"),
+        ("allow-stage", "Allow for the rest of this stage"),
+        ("allow-run", "Allow for the rest of the run"),
+        ("deny", "Deny"),
+        ("deny-feedback", "Deny, and say why"),
+    ]
+    .iter()
+    .map(|(id, label)| polywright_core::AnswerChoice::new(id, label))
+    .collect()
 }
 
 /// [`tool_prompt`] for the shell.

@@ -12,7 +12,8 @@ use polywright_core::setup::BackendStatus;
 use polywright_core::store::{StateStore, TranscriptRecord};
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskStatus};
 use polywright_core::{
-    ActivityId, ActivityOutcome, Command, ConversationId, Event, Subject, TaskId, channel,
+    ActivityId, ActivityOutcome, Command, ConversationId, Event, Subject, TaskAnswer, TaskId,
+    channel,
 };
 use polywright_testkit::wait_until;
 use serde_json::json;
@@ -486,6 +487,7 @@ fn a_stop_reaches_the_turn_while_the_dispatcher_is_busy() {
             result: None,
             disposition: TaskDisposition::Pending,
             sub_agents: 0,
+            auto_approved: Vec::new(),
         })
         .unwrap();
     rig.vcs.fail.set("gate_apply");
@@ -531,8 +533,7 @@ fn stopping_or_cancelling_what_is_not_running_is_refused_but_an_unknown_activity
     h.send(Command::AnswerTask {
         task: task.clone(),
         interaction: "i".to_string(),
-        approve: true,
-        note: None,
+        answer: TaskAnswer::Allow { note: None },
     });
     assert_eq!(h.notice(), NOT_RUNNING);
     assert_eq!(h.refused(&Subject::Task(task)), NOT_RUNNING);

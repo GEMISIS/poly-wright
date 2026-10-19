@@ -255,7 +255,10 @@ impl Service {
                 self.change_settings(&mut |settings| settings.autonomy = level);
             }
             Command::SetRunWithoutAsking(on) => {
-                self.change_settings(&mut |settings| settings.run_without_asking = on);
+                let saved = self.change_settings(&mut |settings| settings.run_without_asking = on);
+                if saved && on {
+                    self.allow_waiting();
+                }
             }
             Command::SetProjectAutonomy(level) => self.set_project_autonomy(level),
             Command::SetModel {
@@ -289,9 +292,8 @@ impl Service {
             Command::AnswerTask {
                 task,
                 interaction,
-                approve,
-                note,
-            } => self.answer_task(task, interaction, approve, note),
+                answer,
+            } => self.answer_task(task, interaction, answer),
             Command::CancelTask(task) => self.cancel_task(&task, Subject::Task(task.clone())),
             Command::LoadTasks => self.load_tasks(),
             Command::LoadDiff(task) => self.load_diff(task),

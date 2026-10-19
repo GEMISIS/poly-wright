@@ -7,14 +7,17 @@ use polywright_audio::Cue;
 use polywright_core::conversation::{Message, MessageContent, Role as Who};
 use polywright_core::decision::Door;
 use polywright_core::task::{ChangedFile, FileChange, TaskDisposition, TaskResult};
-use polywright_core::{Command, Event, TaskId, TaskStatus};
+use polywright_core::{Command, Event, TaskAnswer, TaskId, TaskStatus};
 use polywright_testkit::tracing_guard;
 
 use super::{Rig, startup_commands, summary};
 use crate::screens::project::drawer::tasks::{BACK, CANCEL, NO_TASKS};
-use crate::screens::project::permission::{CLOSE, TITLE};
+use crate::screens::project::permission::{ANSWER, CLOSE, TITLE};
 use crate::tests::fixtures::{finished_task, message, message_at, ready_report, task, task_at};
-use crate::views::task_card::{DETAILS, OTHER_OPTION_HINT, REVIEW};
+use crate::views::answers::{
+    ALLOW_ALL, ALLOW_ONCE, DENY_WHY, FOR_STEP, FOR_TASK, MORE_ALLOW, MORE_DENY,
+};
+use crate::views::task_card::{DETAILS, NOTE_HINT, OTHER_OPTION_HINT, REVIEW, WHY_NOT};
 use crate::views::{DrawerTab, Page};
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -106,6 +109,11 @@ fn details_opens_the_task_in_the_tasks_tab() {
 
 /// A rig whose task `t1` waits for an answer to `prompt`.
 fn asking(prompt: &str, door: Door) -> Rig {
+    asking_offering(prompt, door, &[])
+}
+
+/// [`asking`], the request offering the answers `offers` by word.
+fn asking_offering(prompt: &str, door: Door, offers: &[&str]) -> Rig {
     let mut rig = rig_with(vec![started()]);
     rig.emit(Event::TaskUpdated(Box::new(task(
         "t1",
@@ -119,6 +127,10 @@ fn asking(prompt: &str, door: Door) -> Rig {
         interaction: "i3".to_string(),
         prompt: prompt.to_string(),
         door,
+        options: offers
+            .iter()
+            .map(|id| polywright_core::AnswerChoice::new(id, id))
+            .collect(),
     });
     rig.harness.run();
     decide_later(&mut rig);
@@ -134,25 +146,40 @@ fn decide_later(rig: &mut Rig) {
     assert!(!rig.has_label(TITLE));
 }
 
-fn answered(approve: bool, note: Option<&str>) -> Command {
+fn answered(answer: TaskAnswer) -> Command {
     Command::AnswerTask {
         task: id(),
         interaction: "i3".to_string(),
-        approve,
-        note: note.map(str::to_string),
+        answer,
     }
 }
 
+fn allow(note: Option<&str>) -> Command {
+    answered(TaskAnswer::Allow {
+        note: note.map(str::to_string),
+    })
+}
+
+fn deny(note: Option<&str>) -> Command {
+    answered(TaskAnswer::Deny {
+        note: note.map(str::to_string),
+    })
+}
+
+/// The prompt of a question asking for words.
+const NAME_IT: &str = "What should the branch be called?\nApprove sends your note as the \
+    answer, or \"Yes\" without one";
+
 #[test]
-fn a_specialist_s_request_is_allowed_with_a_note() {
+fn a_question_asking_for_words_is_answered_in_them() {
     let _trace = tracing_guard();
-    let mut rig = asking("Run `npm test`?", Door::OneWay);
+    let mut rig = asking(NAME_IT, Door::OneWay);
     assert!(rig.has_label("Waiting for you"));
-    assert!(rig.has_label("Run npm test?"));
-    assert!(rig.has_label("one-way door"));
-    rig.type_into(Role::TextInput, "Note (optional)", " only unit tests ");
+    assert!(rig.has_label("What should the branch be called?"));
+    assert!(!rig.has_label("one-way door"), "the card stays quiet");
+    rig.type_into(Role::TextInput, ANSWER, " feature/footer ");
     rig.click("Allow");
-    assert_eq!(rig.commands(), [answered(true, Some("only unit tests"))]);
+    assert_eq!(rig.commands(), [allow(Some("feature/footer"))]);
     assert!(rig.played().is_empty(), "answering is silent");
     assert!(rig.has_label("Answer sent. Waiting for the specialist…"));
 }
@@ -161,22 +188,19 @@ fn a_specialist_s_request_is_allowed_with_a_note() {
 fn a_specialist_s_request_is_denied_without_a_note() {
     let _trace = tracing_guard();
     let mut rig = asking("Delete the old file?", Door::TwoWay);
-    assert!(rig.has_label("two-way door"));
+    assert!(!rig.has_label(WHY_NOT), "the note waits behind Deny");
     rig.click("Deny");
-    assert_eq!(rig.commands(), [answered(false, None)]);
+    assert_eq!(rig.commands(), [deny(None)]);
 }
 
 #[test]
-fn a_specialist_s_options_are_listed_and_allow_says_what_it_chooses() {
+fn a_specialist_s_choice_says_what_allow_picks() {
     let _trace = tracing_guard();
     let prompt = "Which test runner should I use?\nOptions:\n- vitest\n- jest\nApprove \
         chooses \"vitest\"; Deny with a note to pick another.";
     let mut rig = asking(prompt, Door::OneWay);
-    assert!(rig.has_label("vitest"));
-    assert!(rig.has_label("jest"));
-    assert_eq!(rig.label_count("Allow picks this"), 1);
     rig.click("Allow: vitest");
-    assert_eq!(rig.commands(), [answered(true, None)]);
+    assert_eq!(rig.commands(), [allow(None)]);
 }
 
 #[test]
@@ -187,23 +211,113 @@ fn another_option_is_picked_by_denying_with_its_name() {
         rig.has_label("Allow: vitest"),
         "the first option by default"
     );
+    rig.click(MORE_DENY);
+    rig.click(DENY_WHY);
     let hint = rig
         .harness
-        .get_by_role_and_label(Role::TextInput, "Note (optional)")
+        .get_by_role_and_label(Role::TextInput, WHY_NOT)
         .accesskit_node()
         .placeholder()
         .map(str::to_string);
     assert_eq!(hint.as_deref(), Some(OTHER_OPTION_HINT));
-    rig.type_into(Role::TextInput, "Note (optional)", "jest");
+    // Cancel goes back to the buttons; the note is kept.
+    rig.type_into(Role::TextInput, WHY_NOT, "jest");
+    rig.click("Cancel");
+    assert!(!rig.has_label(WHY_NOT));
+    rig.click(MORE_DENY);
+    rig.click(DENY_WHY);
     rig.click("Deny");
-    assert_eq!(rig.commands(), [answered(false, Some("jest"))]);
+    assert_eq!(rig.commands(), [deny(Some("jest"))]);
+}
+
+#[test]
+fn a_tool_s_denial_note_says_why() {
+    let _trace = tracing_guard();
+    let mut rig = asking(&tool_prompt("npm test"), Door::OneWay);
+    assert!(rig.has_label("Run npm test"));
+    rig.click(MORE_DENY);
+    rig.click(DENY_WHY);
+    let hint = rig
+        .harness
+        .get_by_role_and_label(Role::TextInput, WHY_NOT)
+        .accesskit_node()
+        .placeholder()
+        .map(str::to_string);
+    assert_eq!(hint.as_deref(), Some(NOTE_HINT));
+    rig.type_into(Role::TextInput, WHY_NOT, "unit tests only");
+    rig.click("Deny");
+    assert_eq!(rig.commands(), [deny(Some("unit tests only"))]);
+}
+
+/// A tool approval's prompt, as the project service writes it.
+fn tool_prompt(command: &str) -> String {
+    let line = format!("shell: {command}");
+    format!("Allow tool call: `shell`?\n{line}\nApprove runs \"{line}\" once")
+}
+
+/// Every answer Leviath lists for a tool approval.
+const SCOPES: [&str; 5] = ["allow", "allow-stage", "allow-run", "deny", "deny-feedback"];
+
+#[test]
+fn a_card_offers_the_same_scopes_as_the_dialog() {
+    let _trace = tracing_guard();
+    let mut rig = asking_offering(&tool_prompt("npm test"), Door::OneWay, &SCOPES);
+    rig.click(MORE_ALLOW);
+    assert!(rig.has_label(FOR_TASK));
+    assert!(rig.has_label(ALLOW_ALL));
+    rig.click(FOR_STEP);
+    assert_eq!(
+        rig.commands(),
+        [answered(TaskAnswer::option("allow-stage"))]
+    );
+
+    let mut rig = asking_offering(&tool_prompt("npm i"), Door::OneWay, &SCOPES);
+    rig.click(ALLOW_ONCE);
+    assert_eq!(rig.commands(), [allow(None)]);
+}
+
+#[test]
+fn a_card_allows_everything_only_once_confirmed() {
+    let _trace = tracing_guard();
+    let mut rig = asking_offering(&tool_prompt("npm test"), Door::OneWay, &SCOPES);
+    rig.click(MORE_ALLOW);
+    rig.click(ALLOW_ALL);
+    rig.harness.run();
+    assert!(rig.has_label("Run commands without asking?"));
+    assert!(rig.commands().is_empty(), "not yet");
+    rig.click("Turn on");
+    assert_eq!(
+        rig.commands(),
+        [
+            answered(TaskAnswer::option("allow-run")),
+            Command::SetRunWithoutAsking(true),
+        ]
+    );
+    assert_eq!(rig.project_screen().ui_state.answers.confirming, None);
+}
+
+#[test]
+fn calls_allowed_without_asking_are_recorded_quietly() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(vec![started()]);
+    let mut record = task("t1", "Add a footer", TaskStatus::Running { stage: None });
+    record.auto_approved = vec!["shell: npm test".to_string()];
+    update(&mut rig, record.clone());
+    assert!(rig.has_label("1 call allowed without asking"));
+    record
+        .auto_approved
+        .push("shell: npm run build".to_string());
+    update(&mut rig, record);
+    assert!(rig.has_label("2 calls allowed without asking"));
+    rig.click(DETAILS);
+    assert!(rig.has_label("ALLOWED WITHOUT ASKING"));
+    assert!(rig.has_label("shell: npm run build"));
 }
 
 #[test]
 fn a_request_that_is_only_options_still_shows_them() {
     let _trace = tracing_guard();
     let rig = asking("Options: yes, no", Door::OneWay);
-    assert!(rig.has_label("yes"));
     assert!(rig.has_label("Allow: yes"));
 }
 
@@ -333,6 +447,7 @@ fn the_tasks_tab_groups_tasks_by_what_they_need() {
         interaction: "i9".to_string(),
         prompt: "Go?".to_string(),
         door: Door::TwoWay,
+        options: Vec::new(),
     });
     rig.harness.run();
     decide_later(&mut rig);
@@ -422,6 +537,7 @@ fn a_task_s_details_take_its_request_and_say_how_many_help() {
         interaction: "i3".to_string(),
         prompt: "Run tests?".to_string(),
         door: Door::OneWay,
+        options: Vec::new(),
     });
     rig.harness.run();
     decide_later(&mut rig);
@@ -429,7 +545,7 @@ fn a_task_s_details_take_its_request_and_say_how_many_help() {
     rig.click("Add a footer");
     assert!(rig.has_label("3 sub-agents are helping with parts of this task."));
     rig.click("Allow");
-    assert_eq!(rig.commands(), [answered(true, None)]);
+    assert_eq!(rig.commands(), [allow(None)]);
 }
 
 #[test]

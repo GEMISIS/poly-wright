@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use polywright_audio::Cue;
 use polywright_core::TaskId;
-use polywright_core::TaskStatus;
 use polywright_core::decision::Door;
 use polywright_core::task::{TaskDisposition, TaskRecord};
+use polywright_core::{AnswerChoice, TaskStatus};
 
 use crate::diff::{self, DiffLine};
 
@@ -20,6 +20,16 @@ pub(crate) struct NeedsInput {
     pub(crate) prompt: String,
     /// How reversible saying yes is.
     pub(crate) door: Door,
+    /// The answers it offers, by word, in the backend's order, such as
+    /// `allow-stage` for the rest of this step.
+    pub(crate) options: Vec<AnswerChoice>,
+}
+
+impl NeedsInput {
+    /// Whether it offers the answer with word `id`.
+    pub(crate) fn offers(&self, id: &str) -> bool {
+        self.options.iter().any(|option| option.id == id)
+    }
 }
 
 /// What the user asked to do with a finished task's changes.
@@ -63,6 +73,9 @@ pub(crate) struct Tasks {
     /// Why the last command about a task was refused, until the user sends
     /// another about it.
     pub(crate) refusals: BTreeMap<TaskId, String>,
+    /// Whether a request the shell had not seen arrived since it last
+    /// looked, so the window can come forward once for it.
+    pub(crate) arrived: bool,
 }
 
 impl Tasks {
@@ -101,10 +114,21 @@ impl Tasks {
         cue
     }
 
-    /// A specialist asked the user something.
+    /// A specialist asked the user something. A request the shell had not
+    /// seen is marked as arrived.
     pub(crate) fn needs(&mut self, task: TaskId, request: NeedsInput) {
         self.answering.remove(&task);
+        let known = self
+            .needs_input
+            .get(&task)
+            .is_some_and(|old| old.interaction == request.interaction);
+        self.arrived |= !known;
         self.needs_input.insert(task, request);
+    }
+
+    /// Whether a new request arrived since the last call.
+    pub(crate) fn take_arrived(&mut self) -> bool {
+        std::mem::take(&mut self.arrived)
     }
 
     /// A diff arrived, or the reason it could not be read.

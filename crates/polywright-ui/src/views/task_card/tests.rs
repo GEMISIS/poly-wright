@@ -67,3 +67,31 @@ fn allow_says_what_it_chooses() {
     assert_eq!(approve_label(None), "Allow");
     assert_eq!(approve_label(Some("vitest")), "Allow: vitest");
 }
+
+#[test]
+fn a_request_reads_in_one_short_line() {
+    let line = |prompt: &str| request_line(&request::read(prompt));
+    let tool = |name: &str, arguments: &str| {
+        format!(
+            "Allow tool call: `{name}`?\n{name}: {arguments}\nApprove runs \"{name}: \
+             {arguments}\" once"
+        )
+    };
+    assert_eq!(
+        line(&tool("shell", "npm  test --run")),
+        "Run npm test --run"
+    );
+    assert_eq!(line(&tool("write_file", "docs/a.md")), "Write docs/a.md");
+    assert_eq!(line(&tool("edit_file", "src/b.rs")), "Edit src/b.rs");
+    assert_eq!(
+        line(&tool("fetch", "https://example.com")),
+        "Use the fetch tool: https://example.com"
+    );
+    assert_eq!(
+        line("Allow tool call: `read_file`?"),
+        "Use the read_file tool"
+    );
+    assert_eq!(line("Which runner?\nMore words"), "Which runner?");
+    assert_eq!(auto_approved_text(1), "1 call allowed without asking");
+    assert_eq!(auto_approved_text(4), "4 calls allowed without asking");
+}
