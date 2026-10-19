@@ -377,7 +377,7 @@ mod tests {
     #[test]
     fn this_system_has_a_log_file() {
         let path = default_log_file().expect("a home or data folder");
-        assert!(path.ends_with(LOG_FILE_NAME), "{}", path.display());
+        assert_eq!(path.file_name(), Some(std::ffi::OsStr::new(LOG_FILE_NAME)));
     }
 
     #[test]

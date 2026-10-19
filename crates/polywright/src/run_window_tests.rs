@@ -175,6 +175,14 @@ fn a_release_build_refuses_debug_ui_wherever_it_is_given() {
 }
 
 #[test]
+fn a_release_build_runs_the_terminal_commands_as_before() {
+    let temp = TempProject::named("demo");
+    let outcome = run_as(&["info", path_arg(temp.path())], &release());
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    assert!(outcome.out.starts_with("demo\n"), "{}", outcome.out);
+}
+
+#[test]
 fn a_release_build_hides_debug_ui_from_help() {
     for list in [
         ["--help"].as_slice(),
