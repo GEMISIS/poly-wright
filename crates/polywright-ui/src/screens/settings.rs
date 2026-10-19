@@ -32,9 +32,11 @@ pub enum SettingsSection {
     /// Appearance, sound and the projects folder.
     #[default]
     General,
+    /// Desktop notifications while PolyWright is in the background.
+    Notifications,
     /// The model and its key.
     Model,
-    /// This project's own configuration: name, description, kind, stack.
+    /// This project's own configuration: name, description, kind, tools.
     Project,
     /// Where generated panels' files are kept.
     Workspace,
@@ -49,8 +51,9 @@ pub enum SettingsSection {
 
 impl SettingsSection {
     /// Every section, in the order the list shows them.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::General,
+        Self::Notifications,
         Self::Model,
         Self::Project,
         Self::Workspace,
@@ -61,12 +64,18 @@ impl SettingsSection {
 
     /// The sections that are the user's own, offered on the start page and
     /// over first-run setup.
-    pub const USER: [Self; 3] = [Self::General, Self::Decisions, Self::Advanced];
+    pub const USER: [Self; 4] = [
+        Self::General,
+        Self::Notifications,
+        Self::Decisions,
+        Self::Advanced,
+    ];
 
     /// What the list calls it.
     pub fn label(self) -> &'static str {
         match self {
             Self::General => "General",
+            Self::Notifications => "Notifications",
             Self::Model => "Model",
             Self::Project => "This project",
             Self::Workspace => "Workspace",
@@ -80,6 +89,7 @@ impl SettingsSection {
     fn icon(self) -> Icon {
         match self {
             Self::General => Icon::Gear,
+            Self::Notifications => Icon::Bell,
             Self::Model => Icon::Chat,
             Self::Project => Icon::Folder,
             Self::Workspace => Icon::Panel,

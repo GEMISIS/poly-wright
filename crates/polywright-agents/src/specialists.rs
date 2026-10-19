@@ -34,9 +34,10 @@
 //! settled each one, against schemas PolyWright adds here.
 //!
 //! An unattended task allows file writes and edits, never the shell, so every
-//! shell command a coder or scaffolder runs asks the user. Their stages say
-//! so: learn from files, batch the few commands they must run (one test
-//! command, reused), say why before each, and never work around a denial.
+//! shell command a coder or the project setup specialist runs asks the user.
+//! Their stages say so: learn from files, batch the few commands they must
+//! run (one test or check command, reused), say why before each, and never
+//! work around a denial.
 
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::{PANEL_BUILDER_STAGE, RESOLVE_FILE_STAGE};
@@ -229,12 +230,13 @@ pub(crate) fn all() -> Vec<SpecialistDefinition> {
         ),
         specialist(
             SCAFFOLDER_ID,
-            "Scaffolder",
-            "Creates a new project's initial structure from accepted scaffold instructions: the \
-             smallest working skeleton, with a README and a test command that passes, then \
-             reports what it created. Only for setting up a project, not for features. Each \
-             shell command it runs, such as an install or its test command, waits for the user \
-             to approve it.",
+            "Project setup",
+            "Creates a new project's starting setup from accepted starting-setup instructions, \
+             for any kind of project: the smallest useful setup, such as folders, templates, \
+             checklists, scripts or configuration, with a README when it helps and, for \
+             software with tests, a test command that passes. Then it reports what it set up. \
+             Only for setting up a project, not for later work. Each shell command it runs, \
+             such as an install or a check command, waits for the user to approve it.",
             false,
             SCAFFOLDER,
         ),

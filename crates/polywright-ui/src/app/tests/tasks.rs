@@ -104,7 +104,8 @@ fn a_running_task_shows_its_stage_time_and_sub_agents() {
     running.sub_agents = 2;
     update(&mut rig, running.clone());
     assert!(rig.has_label("Working"));
-    assert!(rig.has_label("implement"));
+    assert!(rig.has_label("Building"), "the stage, in a word");
+    assert!(!rig.has_label("implement"), "never its raw name");
     assert!(rig.has_label("+2 sub-agents"));
     assert!(rig.has_label_containing(" h "), "elapsed since 1970");
     assert!(!rig.has_label(SEE_CHANGES));
@@ -746,8 +747,8 @@ fn a_running_task_s_card_stops_it_once_confirmed() {
             },
         ),
     );
-    // Stop sits beside what the task is doing.
-    assert!(rig.has_label("implement"));
+    // Stop sits beside what the task is doing, in a word.
+    assert!(rig.has_label("Building"));
     let stop = stop_name("Add a footer");
     rig.reveal_and_click(&stop);
     assert_eq!(rig.project_screen().ui_state.chat.confirm_stop, Some(id()));

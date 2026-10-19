@@ -927,6 +927,19 @@ fn events_the_terminal_does_not_show_print_nothing() {
             id: ActivityId(1),
             detail: "implement".to_string(),
         },
+        Event::ActivityDoing {
+            id: ActivityId(1),
+            task: None,
+            doing: polywright_core::progress::Doing::default(),
+        },
+        Event::CreationDoing {
+            step: polywright_core::CreationStep::Scaffold,
+            doing: polywright_core::progress::Doing::default(),
+        },
+        Event::CreationResumed {
+            mode: polywright_core::conversation::CreatorMode::NewProject,
+            steps: Vec::new(),
+        },
         Event::Diff {
             task: TaskId("task_1".to_string()),
             diff: Ok(String::new()),

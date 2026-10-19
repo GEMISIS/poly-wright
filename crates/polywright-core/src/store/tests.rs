@@ -23,7 +23,7 @@ fn manifest() -> ProjectManifest {
     let mut manifest = ProjectManifest::named("todo-web");
     manifest.description = "A small todo app".to_string();
     manifest.kind = Some("static web app".to_string());
-    manifest.stack = vec!["html".to_string(), "javascript".to_string()];
+    manifest.tools = vec!["html".to_string(), "javascript".to_string()];
     manifest.preferences = Preferences {
         autonomy: Some(AutonomyLevel::GuideMe),
         categories: [
@@ -1049,4 +1049,57 @@ fn conversations_are_listed_oldest_first_on_disk_and_in_memory() {
         ids(memory.list_conversations().unwrap()),
         ["conv_a", "conv_b"]
     );
+}
+
+fn creation() -> CreationRecord {
+    let interview = ConversationId("conv_1".to_string());
+    let mut record =
+        CreationRecord::started(CreatorMode::NewProject, "web demo", &interview, "call_1");
+    record.progressed(crate::worker::CreationProgress {
+        step: crate::worker::CreationStep::SaveConfig,
+        state: crate::worker::StepState::Done,
+        detail: None,
+    });
+    record
+}
+
+#[test]
+fn setting_up_is_recorded_on_this_machine_only() {
+    let temp = TempProject::new();
+    let store = FsStateStore::new(temp.path());
+    assert_eq!(store.load_creation().unwrap(), None, "nothing yet");
+    assert_eq!(
+        variant(&store.save_creation(&creation()).unwrap_err()),
+        "NotInitialized"
+    );
+    store.init(&manifest()).unwrap();
+    store.save_creation(&creation()).unwrap();
+    assert_eq!(store.load_creation().unwrap(), Some(creation()));
+    assert!(store.dir().join(CREATION_FILE).is_file());
+    let ignored = std::fs::read_to_string(store.dir().join(GITIGNORE_FILE)).unwrap();
+    assert!(ignored.contains("local/"), "{ignored}");
+}
+
+#[test]
+fn a_creation_record_that_cannot_be_read_says_why() {
+    let (_temp, store) = initialized();
+    let path = store.dir().join(CREATION_FILE);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "{ not json").unwrap();
+    assert_eq!(variant(&store.load_creation().unwrap_err()), "Invalid");
+    replace_with_dir(&path);
+    assert_eq!(variant(&store.load_creation().unwrap_err()), "Io");
+    assert_eq!(
+        variant(&store.save_creation(&creation()).unwrap_err()),
+        "Io"
+    );
+}
+
+#[test]
+fn memory_keeps_the_creation_record_too() {
+    let temp = tempfile::tempdir().unwrap();
+    let memory = MemoryStateStore::new(temp.path());
+    assert_eq!(memory.load_creation().unwrap(), None);
+    memory.save_creation(&creation()).unwrap();
+    assert_eq!(memory.load_creation().unwrap(), Some(creation()));
 }

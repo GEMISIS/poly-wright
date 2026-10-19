@@ -8,6 +8,7 @@
 //! is in the background and the user turned the chime on.
 
 pub(crate) mod agents;
+pub(crate) mod alerts;
 pub(crate) mod bug_report;
 pub(crate) mod conversation;
 pub(crate) mod creation;
@@ -26,6 +27,7 @@ use polywright_webview::PanelReply;
 use crate::activity::Activities;
 use crate::pace::Pace;
 use agents::{Agents, Proposal, ProposalState, Step};
+use alerts::Alert;
 use bug_report::BugReport;
 use conversation::Conversation;
 use creation::Creation;
@@ -88,6 +90,8 @@ pub(crate) struct Model {
     open_panel: Option<String>,
     /// The cues events have queued since the shell last took them.
     cues: Vec<Cue>,
+    /// What deserves a desktop notification, since the shell last took them.
+    alerts: Vec<Alert>,
     /// Replies to web views' requests, for the web host.
     web_replies: Vec<PanelReply>,
 }
@@ -117,6 +121,7 @@ impl Default for Model {
             follow_ups: Vec::new(),
             open_panel: None,
             cues: Vec::new(),
+            alerts: Vec::new(),
             web_replies: Vec::new(),
         }
     }
@@ -135,6 +140,12 @@ impl Model {
                 cancellable,
             } => self.activities.start(id, label, kind, cancellable, now),
             Event::ActivityUpdated { id, detail } => self.activities.update(id, detail),
+            Event::ActivityDoing { id, task, doing } => {
+                if let Some(task) = task {
+                    self.tasks.doing_now(task, doing.clone());
+                }
+                self.activities.doing(id, doing);
+            }
             Event::Actions(count) => self.pace.add(count, now),
             Event::ActivityFinished { id, outcome } => {
                 if let Some(cue) = self.activities.finish(id, outcome, now) {
@@ -158,7 +169,12 @@ impl Model {
                 self.agents.reanchor(self.conversation.messages.len());
             }
             Event::CreationProgress(progress) => self.creation.progressed(progress),
-            Event::CreationFinished { .. } => self.creation.finished = true,
+            Event::CreationDoing { step, doing } => self.creation.doing_now(step, doing),
+            Event::CreationResumed { mode, steps } => self.creation.resumed(mode, steps),
+            Event::CreationFinished { .. } => {
+                self.creation.finished = true;
+                self.alerts.push(alerts::setup_finished(&self.creation));
+            }
             Event::MessageAdded {
                 conversation,
                 message,
@@ -180,6 +196,10 @@ impl Model {
                 self.conversation.turn_finished(&conversation, &turn);
             }
             Event::TaskUpdated(record) => {
+                // Setting up reports its own end; its tasks are part of it.
+                let alert = alerts::task_changed(self.tasks.get(&record.id), &record)
+                    .filter(|_| !self.creation.under_way());
+                self.alerts.extend(alert);
                 if let Some(cue) = self.tasks.updated(*record) {
                     self.cues.push(cue);
                 }
@@ -200,15 +220,25 @@ impl Model {
                 prompt,
                 door,
                 options,
-            } => self.tasks.needs(
-                task,
-                NeedsInput {
-                    interaction,
-                    prompt,
-                    door,
-                    options,
-                },
-            ),
+            } => {
+                let known = self.tasks.needs_input.get(&task);
+                if known.is_none_or(|old| old.interaction != interaction) {
+                    self.alerts.push(Alert::TaskNeedsYou {
+                        task: task.clone(),
+                        title: self.tasks.get(&task).map(|record| record.title.clone()),
+                        asks: alerts::first_line(&prompt),
+                    });
+                }
+                self.tasks.needs(
+                    task,
+                    NeedsInput {
+                        interaction,
+                        prompt,
+                        door,
+                        options,
+                    },
+                );
+            }
             Event::Diff { task, diff } => self.tasks.diff(task, diff),
             Event::Decisions(records) => self.ledger.loaded(records),
             Event::DecisionRecorded(record) => self.ledger.recorded(record),
@@ -372,6 +402,11 @@ impl Model {
             }
         }
         seen
+    }
+
+    /// What deserves a desktop notification since the last call.
+    pub(crate) fn take_alerts(&mut self) -> Vec<Alert> {
+        std::mem::take(&mut self.alerts)
     }
 
     /// Show the pending state of `command` at once, before the worker

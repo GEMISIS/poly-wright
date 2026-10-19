@@ -146,7 +146,7 @@ pub(crate) fn running_in(h: &Harness, task: &TaskId, run: &str, stage: &str) {
 /// starts or setting up is over.
 fn unscaffolded(then: Vec<Step>, status: BackendStatus) -> Harness {
     let mut empty = proposal();
-    empty["scaffold"] = json!("");
+    empty["starting_setup"] = json!("");
     let mut steps = vec![calls(vec![call("p", PROPOSE_PROJECT, empty)])];
     steps.extend(then);
     let rig = with_designer(Rig::with(steps, Vec::new(), status).without_state());
@@ -224,6 +224,10 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
         reply("Added Architecture and Roadmap. Ask for any other panel any time."),
     ]))
     .with_lander();
+    // A folder that is not a git repository: setting up never needs one.
+    rig.vcs
+        .repo
+        .store(false, std::sync::atomic::Ordering::SeqCst);
     let mut h = rig.start();
     let creator = start_creator(&mut h, CreatorMode::NewProject);
     h.say(&creator, "A todo app");
@@ -266,8 +270,8 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
     for part in [
         "Name: Todo",
         "Kind: static web app",
-        "Stack: html, javascript",
-        "Scaffold: Create index.html",
+        "Tools: html, javascript",
+        "Starting setup: Create index.html",
         "The scaffolder's plan:\n1. index.html\n2. app.js",
     ] {
         assert!(asked.contains(part), "{asked}");
@@ -304,12 +308,15 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
 
     // The scaffold lands: the Project Agent's conversation opens with the
     // designer's card, and the builder starts in a fresh copy.
+    let setup = h.rig.fs_lander.clone().unwrap();
+    let copy = polywright_core::landing::Lander::find(setup.as_ref(), &scaffold).unwrap();
+    put(&copy.dir, "index.html", "<h1>Todo</h1>\n");
     finish(&h, &scaffold, TaskStatus::Succeeded, "Scaffolded.");
     let (fresh, messages) = project_agent_opened(&mut h);
     assert_eq!(
         messages[0].content,
         MessageContent::Notice {
-            text: "Todo is set up. The scaffold is in your project.".to_string(),
+            text: "Todo is set up. Its starting setup is in your project.".to_string(),
             tone: NoticeTone::Success,
         }
     );
@@ -472,6 +479,12 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
         .collect();
     assert!(read.contains(&FakeBackendCall::StageTimes("run_plan".to_string())));
     assert!(read.contains(&FakeBackendCall::StageTimes("run_build".to_string())));
+    // The starting setup landed too, and git was never asked for anything.
+    assert_eq!(
+        std::fs::read_to_string(h.rig.project.root.join("index.html")).unwrap(),
+        "<h1>Todo</h1>\n"
+    );
+    assert!(h.rig.vcs.calls().is_empty(), "{:?}", h.rig.vcs.calls());
     h.stop();
 }
 
@@ -664,7 +677,7 @@ fn a_designer_that_cannot_start_leaves_the_panels_to_the_project_agent() {
 
     // Its workspace cannot be made.
     let mut empty = proposal();
-    empty["scaffold"] = json!("");
+    empty["starting_setup"] = json!("");
     let rig = with_designer(creator_rig(vec![calls(vec![call(
         "p",
         PROPOSE_PROJECT,
@@ -735,8 +748,9 @@ fn a_scaffold_that_cannot_land_says_why_on_its_step() {
         messages[0].content,
         MessageContent::Notice {
             text: format!(
-                "Todo is set up, but its scaffold hasn't fully landed yet: {reason}. Its card \
-                 shows what is left."
+                "Todo is set up, but its starting setup hasn't fully landed yet: {}. Its card \
+                 shows what is left.",
+                reason.trim_end_matches('.')
             ),
             tone: NoticeTone::Warning,
         }

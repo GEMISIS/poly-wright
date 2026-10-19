@@ -71,7 +71,8 @@ pub const PROJECT_CREATOR_ID: &str = "project-creator";
 pub const CODER_ID: &str = "coder";
 /// The investigator specialist's id: read-only answers about the codebase.
 pub const INVESTIGATOR_ID: &str = "investigator";
-/// The scaffolder specialist's id: a new project's initial structure.
+/// The project setup specialist's id: a new project's starting setup, for
+/// any kind of project.
 pub const SCAFFOLDER_ID: &str = "scaffolder";
 /// The panel designer's id: designs workspace panels and builds them in
 /// parallel. Its graph is the panel planner's.

@@ -32,6 +32,7 @@ use super::ShellRequest;
 use super::project::Ctx;
 use super::settings::SettingsSection;
 use crate::icons::{self, Icon};
+use crate::model::Model;
 use crate::theme::{Text, Tone, colors, space};
 use crate::views::{Out, Unsent, conversation, messages};
 use crate::widgets::{Button, CardOpts, Confirm, Size, card, confirm_popover, spinner};
@@ -91,7 +92,7 @@ pub(crate) enum FlowOutcome {
 
 /// The new project flow's steps.
 pub(crate) const NEW_STEPS: [&str; 3] = [
-    "Describe the product",
+    "Describe the project",
     "Shape the approach",
     "Generate workspace",
 ];
@@ -111,8 +112,8 @@ pub(crate) const NEW_NOTE: &str = "Start with intent, not a template. The creato
     conversation into the initial project model, agents, and panels.";
 
 /// What setting up an existing folder does, in plain words.
-pub(crate) const SETUP_NOTE: &str = "PolyWright keeps a small configuration with your code, like \
-    an editor’s workspace settings, so the project’s panels and preferences travel with it. \
+pub(crate) const SETUP_NOTE: &str = "PolyWright keeps a small configuration with your project, \
+    like an editor’s workspace settings, so the project’s panels and preferences travel with it. \
     Nothing else in your project changes.";
 
 /// What the flow says when no model is connected.
@@ -125,9 +126,9 @@ pub(crate) const CONNECT_BODY: &str = "The Project Creator talks with you throug
 /// What leaving the interview asks.
 pub(crate) const LEAVE_TITLE: &str = "Leave the interview?";
 
-/// What leaving it means.
-pub(crate) const LEAVE_BODY: &str = "The Project Creator stops here. The project folder stays, \
-    so you can set it up later from Recent.";
+/// What leaving it means: nothing is lost.
+pub(crate) const LEAVE_BODY: &str = "Your interview stays open in the background. Open the \
+    project from Recent to pick up where you left off.";
 
 /// A generation step's state as a progress row shows it, with the words
 /// beside it.
@@ -227,9 +228,10 @@ pub(crate) fn generating_status(agents: u32) -> String {
     }
 }
 
-/// Whether the interview has begun, so leaving it asks first.
-fn started(flow: &CreatorFlow, ctx: &Ctx<'_>) -> bool {
-    let conversation = &ctx.model.conversation;
+/// Whether the interview has begun, so leaving it asks first and keeps it
+/// running in the background.
+pub(crate) fn begun(flow: &CreatorFlow, model: &Model) -> bool {
+    let conversation = &model.conversation;
     flow.brief.is_some() || !conversation.messages.is_empty() || !conversation.outgoing.is_empty()
 }
 
@@ -315,11 +317,13 @@ pub(crate) fn show(ui: &mut Ui, flow: &mut CreatorFlow, ctx: &mut Ctx<'_>) -> Op
     outcome
 }
 
-/// Leave for the start page when the user goes back, asking first once the
-/// interview has begun.
+/// Leave for the start page when the user goes back. Setting up goes on in
+/// the background (the shell says so); an interview that has begun asks
+/// first, and stays open in the background too.
 fn back(bar: &frame::BarOut, flow: &mut CreatorFlow, ctx: &mut Ctx<'_>) {
     if bar.back_clicked {
-        if started(flow, ctx) && !ctx.model.creation.finished {
+        let creation = &ctx.model.creation;
+        if !creation.under_way() && !creation.finished && begun(flow, ctx.model) {
             flow.confirm_back = true;
         } else {
             ctx.requests.push(ShellRequest::CloseProject);

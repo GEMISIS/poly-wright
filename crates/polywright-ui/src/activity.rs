@@ -5,8 +5,11 @@
 //! clock. Times here are egui's input time, in seconds.
 
 use polywright_audio::Cue;
+use polywright_core::progress::Doing;
 use polywright_core::{ActivityId, ActivityKind, ActivityOutcome};
 
+use crate::detail::AgentView;
+use crate::doing;
 use crate::theme::Tone;
 
 /// How long a finished activity stays listed, in seconds.
@@ -29,9 +32,11 @@ pub(crate) struct Tracked {
     pub(crate) cancel_requested: bool,
     /// Why the worker refused to cancel it, until the user asks again.
     pub(crate) cancel_refusal: Option<String>,
-    /// What it is doing now, as the worker last reported, such as the stage
-    /// a specialist is in.
+    /// What it is doing now, as the worker last said it in a sentence.
     pub(crate) detail: Option<String>,
+    /// What its agent is doing now, by stage and tool, for
+    /// [`crate::doing`] to word.
+    pub(crate) doing: Option<Doing>,
     /// How and when it ended, once it has.
     pub(crate) finished: Option<Finished>,
 }
@@ -50,6 +55,16 @@ impl Tracked {
     pub(crate) fn elapsed(&self, now: f64) -> f64 {
         let end = self.finished.as_ref().map_or(now, |finished| finished.at);
         (end - self.started_at).max(0.0)
+    }
+
+    /// What it is doing now, worded for `view`: the worker's own sentence,
+    /// else its agent's stage and tool, while it runs.
+    pub(crate) fn detail_for(&self, view: AgentView) -> Option<String> {
+        match (&self.detail, view) {
+            (_, AgentView::Results) => None,
+            (Some(said), _) => Some(said.clone()),
+            (None, _) => doing::detail_words(view, None, self.doing.as_ref()),
+        }
     }
 
     /// Whether to offer a Cancel button for it.
@@ -172,15 +187,26 @@ impl Activities {
             cancel_requested: false,
             cancel_refusal: None,
             detail: None,
+            doing: None,
             finished: None,
         });
     }
 
-    /// Record what a running activity is doing now. An id the shell never
-    /// saw start is ignored.
+    /// Record what a running activity is doing now, in the worker's words.
+    /// An id the shell never saw start is ignored.
     pub(crate) fn update(&mut self, id: ActivityId, detail: String) {
         if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
             item.detail = Some(detail);
+            item.doing = None;
+        }
+    }
+
+    /// Record what a running activity's agent is doing now, by stage and
+    /// tool. An id the shell never saw start is ignored.
+    pub(crate) fn doing(&mut self, id: ActivityId, doing: Doing) {
+        if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
+            item.detail = None;
+            item.doing = Some(doing);
         }
     }
 

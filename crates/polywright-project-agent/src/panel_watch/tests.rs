@@ -280,6 +280,7 @@ fn a_running_task_s_workspace_is_looked_at_every_time() {
             scout: None,
             filing: false,
             interactions: BTreeMap::new(),
+            doing: Default::default(),
             stopping: false,
             accepts: None,
         },

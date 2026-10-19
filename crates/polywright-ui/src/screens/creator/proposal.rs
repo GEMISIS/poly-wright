@@ -10,13 +10,16 @@
 //! A local-first planning app for small product teams.
 //!
 //! Kind: desktop app
-//! Stack: Tauri, TypeScript
+//! Tools: Tauri, TypeScript
 //! Why: Offline first, and one binary per platform.
 //!
 //! This saves the project's configuration with the code, …
 //! ```
 //!
 //! with the options "Create it" (or "Set it up") and "Change something".
+//! A project of any kind reads the same way: `Kind: a weekly YouTube
+//! channel` and `Tools: DaVinci Resolve, YouTube Studio`. Proposals made
+//! before tools had their name said `Stack:`, which still reads.
 
 use eframe::egui::{self, Align, Layout, Ui};
 use polywright_core::conversation::{Answer, MessageContent, Question};
@@ -45,14 +48,14 @@ pub(crate) enum Action {
 pub(crate) struct Proposal {
     /// What accepting it does.
     pub(crate) action: Action,
-    /// The product's name.
+    /// The project's name.
     pub(crate) name: String,
     /// What it is, in a sentence or two.
     pub(crate) description: String,
-    /// What kind of product it is.
+    /// What the project is, in the user's own words.
     pub(crate) kind: String,
-    /// What it is built with.
-    pub(crate) stack: Vec<String>,
+    /// The tools its workflow uses: apps, services and languages.
+    pub(crate) tools: Vec<String>,
     /// Why the Project Creator proposes it this way.
     pub(crate) why: String,
     /// What accepting it changes, in plain words.
@@ -89,15 +92,15 @@ pub(crate) fn parse(question: &Question) -> Option<Proposal> {
         }
     }
     let facts = facts?;
-    let fact = |key: &str| {
+    let fact = |keys: &[&str]| {
         facts
             .lines()
-            .find_map(|line| line.strip_prefix(key))
+            .find_map(|line| keys.iter().find_map(|key| line.strip_prefix(key)))
             .unwrap_or_default()
             .trim()
             .to_string()
     };
-    let stack = fact("Stack:")
+    let tools = fact(&["Tools:", "Stack:"])
         .split(',')
         .map(str::trim)
         .filter(|part| !part.is_empty())
@@ -107,9 +110,9 @@ pub(crate) fn parse(question: &Question) -> Option<Proposal> {
         action,
         name,
         description: description.join("\n\n"),
-        kind: fact("Kind:"),
-        stack,
-        why: fact("Why:"),
+        kind: fact(&["Kind:"]),
+        tools,
+        why: fact(&["Why:"]),
         note: note.join("\n\n"),
     })
 }
@@ -199,7 +202,7 @@ pub(crate) fn show(
 }
 
 /// The proposal's facts: the monogram and name, the kind, the description,
-/// the stack and why.
+/// the tools and why.
 fn summary(ui: &mut Ui, proposal: &Proposal) {
     let p = colors(ui);
     ui.horizontal(|ui| {
@@ -220,13 +223,13 @@ fn summary(ui: &mut Ui, proposal: &Proposal) {
         ui.add_space(space::S16);
         ui.add(egui::Label::new(Text::Body.color(&proposal.description, p.text)).wrap());
     }
-    if !proposal.stack.is_empty() {
+    if !proposal.tools.is_empty() {
         ui.add_space(space::S16);
-        ui.label(Text::Label.color("Stack", p.text_tertiary));
+        ui.label(Text::Label.color("Tools", p.text_tertiary));
         ui.add_space(space::S8);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(space::S8, space::S8);
-            for part in &proposal.stack {
+            for part in &proposal.tools {
                 tag(ui, part, Tone::Secondary);
             }
         });

@@ -895,6 +895,7 @@ fn a_running_task_that_is_stopped_ends_stopped_whatever_it_says() {
             scout: None,
             filing: false,
             interactions: BTreeMap::new(),
+            doing: Default::default(),
             stopping: false,
             accepts: None,
         },

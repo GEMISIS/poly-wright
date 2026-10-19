@@ -3,7 +3,7 @@
 //! assumptions, task cards in each state, and the Tasks tab.
 
 use eframe::egui::accesskit::Role as A11y;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use polywright_core::conversation::{Answer, Message, MessageContent, Role};
 use polywright_core::decision::Door;
 use polywright_core::{DecisionId, Event, TaskId, TaskStatus, TurnId};

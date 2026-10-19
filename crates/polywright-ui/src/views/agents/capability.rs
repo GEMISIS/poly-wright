@@ -26,6 +26,7 @@ use polywright_core::{Command, Secret};
 
 use super::code::code_view;
 use super::{fact, folded, words};
+use crate::detail::AgentView;
 use crate::icons::{self, Icon};
 use crate::model::Model;
 use crate::model::agents::{Closed, Request, Sent, Step};
@@ -676,7 +677,7 @@ fn scouting(ui: &mut Ui, request: &Request, model: &Model, since: f64, out: &mut
         .iter()
         .filter(|activity| activity.finished.is_none())
         .filter(|activity| activity.label.to_lowercase().contains("scout"))
-        .find_map(|activity| activity.detail.clone());
+        .find_map(|activity| activity.detail_for(AgentView::Everything));
     if let Some(detail) = detail {
         progress = format!("{progress} · {detail}");
     }

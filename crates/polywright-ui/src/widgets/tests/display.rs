@@ -95,6 +95,9 @@ fn indicators(ui: &mut Ui, shelf: &mut Shelf) {
             status_pill(ui, status);
         }
         spinner(ui, 16.0);
+        for fraction in [0.25, 0.5, f32::NAN, 2.0] {
+            progress_ring(ui, fraction, 14.0);
+        }
         monogram(ui, "NO", "Northstar", 28.0);
         skeleton(ui, vec2(200.0, 14.0));
     });
@@ -207,6 +210,10 @@ fn every_indicator_draws_and_is_named() {
             "Step 1: Describe (done)",
             "Step 3: Generate (to do)",
             "Model connection: Connected",
+            "25% done",
+            "50% done",
+            "0% done",
+            "100% done",
         ] {
             assert!(harness.query_by_label(name).is_some(), "{name}");
         }

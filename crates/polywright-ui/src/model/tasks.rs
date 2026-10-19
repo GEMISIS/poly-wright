@@ -7,9 +7,11 @@ use polywright_audio::Cue;
 use polywright_core::TaskId;
 use polywright_core::decision::Door;
 use polywright_core::landing::LandRecord;
+use polywright_core::progress::Doing;
 use polywright_core::task::TaskRecord;
 use polywright_core::{AnswerChoice, MessageDelivery, TaskStatus};
 
+use crate::detail::AgentView;
 use crate::diff::{self, DiffLine};
 
 /// A specialist's request for the user, such as a tool approval.
@@ -132,6 +134,8 @@ pub(crate) struct Tasks {
     /// Whether a request the shell had not seen arrived since it last
     /// looked, so the window can come forward once for it.
     pub(crate) arrived: bool,
+    /// What each running task's agent is doing now, by stage and tool.
+    pub(crate) doing: BTreeMap<TaskId, Doing>,
     /// Each panel designer task's panels as they are built, by task.
     pub(crate) panels: BTreeMap<TaskId, PanelsProgress>,
     /// The messages sent to each task, oldest first.
@@ -192,6 +196,7 @@ impl Tasks {
         }
         if record.status.is_terminal() {
             self.cancelling.remove(&id);
+            self.doing.remove(&id);
         }
         if settled {
             self.acting.remove(&id);
@@ -213,6 +218,31 @@ impl Tasks {
             .is_some_and(|old| old.interaction == request.interaction);
         self.arrived |= !known;
         self.needs_input.insert(task, request);
+    }
+
+    /// What a running task's agent is doing now.
+    pub(crate) fn doing_now(&mut self, task: TaskId, doing: Doing) {
+        self.doing.insert(task, doing);
+    }
+
+    /// What a running task is doing, worded for `view`: what its agent does
+    /// now, or else `stage`, the one its record names. A stage in words
+    /// (PolyWright's own, such as "Planned: waiting for the starting setup
+    /// to land") is said as it is.
+    pub(crate) fn running_words(
+        &self,
+        task: &TaskId,
+        stage: Option<&String>,
+        view: AgentView,
+    ) -> Option<String> {
+        if let Some(said) = stage.filter(|stage| stage.contains(' ')) {
+            return crate::doing::detail_words(view, Some(said), None);
+        }
+        let doing = self.doing.get(task).cloned().unwrap_or(Doing {
+            stage: stage.cloned(),
+            tool: None,
+        });
+        crate::doing::detail_words(view, None, Some(&doing))
     }
 
     /// Whether a new request arrived since the last call.

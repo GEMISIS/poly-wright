@@ -147,16 +147,17 @@ pub(crate) fn pill(model: &Model, now: f64) -> Pill {
     }
 }
 
-/// The mono line under the project's name: its kind and stack from its
-/// configuration, such as `web app · Tauri, TypeScript`, or `None` when the
-/// configuration says neither.
+/// The mono line under the project's name: its kind and tools from its
+/// configuration, such as `a weekly YouTube channel · DaVinci Resolve` or
+/// `web app · Tauri, TypeScript`, or `None` when the configuration says
+/// neither.
 pub(crate) fn caption(config: Option<&ProjectManifest>) -> Option<String> {
     let config = config?;
     let parts: Vec<String> = config
         .kind
         .iter()
         .cloned()
-        .chain((!config.stack.is_empty()).then(|| config.stack.join(", ")))
+        .chain((!config.tools.is_empty()).then(|| config.tools.join(", ")))
         .collect();
     (!parts.is_empty()).then(|| parts.join(" · "))
 }

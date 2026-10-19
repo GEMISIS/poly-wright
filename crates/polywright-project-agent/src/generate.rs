@@ -203,6 +203,11 @@ impl Service {
             generation.panels.retain(|known| known != view);
             generation.panels.push(view.to_string());
         });
+        drop(state);
+        self.change_record(&mut |record| {
+            record.panels.retain(|known| known != view);
+            record.panels.push(view.to_string());
+        });
     }
 
     /// Report how the generation in `id` ended, then that setting the project
@@ -214,6 +219,7 @@ impl Service {
         detail: Option<String>,
     ) {
         self.progress(CreationStep::Panels, state, detail);
+        self.change_record(&mut |record| record.finished = true);
         self.emit(Event::CreationFinished {
             conversation: id.clone(),
         });
@@ -382,6 +388,8 @@ impl Service {
         let waiting = landing_outcome(record).err();
         if waiting.is_none() {
             self.load_workspace();
+            let ids: Vec<String> = added.iter().map(|(id, _)| id.clone()).collect();
+            self.change_record(&mut |record| record.panels.clone_from(&ids));
         }
         let next = {
             let mut state = self.state();
@@ -429,15 +437,15 @@ pub(crate) fn storage_word(storage: PanelStorage) -> &'static str {
 pub(crate) fn starting_request(args: &ProposeProjectArgs) -> String {
     let mut request = format!(
         "{STARTING_REQUEST}\n\nThe proposal the user accepted:\nName: {}\nDescription: {}\n\
-         Kind: {}\nStack: {}\nWhy: {}",
+         Kind: {}\nTools: {}\nWhy: {}",
         args.name,
         args.description,
         args.kind,
-        args.stack.join(", "),
+        args.tools.join(", "),
         args.rationale
     );
-    if !args.scaffold.trim().is_empty() {
-        request.push_str(&format!("\nScaffold: {}", args.scaffold.trim()));
+    if !args.starting_setup.trim().is_empty() {
+        request.push_str(&format!("\nStarting setup: {}", args.starting_setup.trim()));
     }
     request
 }

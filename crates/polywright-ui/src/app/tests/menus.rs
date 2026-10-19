@@ -100,7 +100,7 @@ fn card(name: &str) -> ProjectCard {
         last_opened: SystemTime::UNIX_EPOCH,
         description: String::new(),
         kind: None,
-        stack: Vec::new(),
+        tools: Vec::new(),
         panels: 0,
         status: CardStatus::Ready,
     }

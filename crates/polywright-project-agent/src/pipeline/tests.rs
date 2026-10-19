@@ -148,6 +148,7 @@ fn live(unit: &Unit, record: TaskRecord) {
             filing: false,
             interactions: BTreeMap::new(),
             stopping: false,
+            doing: Default::default(),
             accepts: None,
         },
     );

@@ -145,6 +145,34 @@ fn the_general_section_sets_the_appearance_and_the_chime() {
 }
 
 #[test]
+fn notifications_are_on_until_the_user_turns_them_off() {
+    use crate::views::settings_view::notifications::{NOTIFY, NOTIFY_NOTE};
+    let _trace = tracing_guard();
+    // In a project window.
+    let mut rig = settings_with(ready_report(), SettingsSection::Notifications);
+    assert!(rig.app().prefs.notify);
+    assert!(rig.has_label(NOTIFY_NOTE));
+    rig.click(NOTIFY);
+    assert!(!rig.app().prefs.notify);
+    // On the start page too: it is the user's own.
+    let mut rig = Setup {
+        config: LaunchConfig {
+            project: None,
+            ..config()
+        },
+        ..Setup::default()
+    }
+    .build();
+    rig.harness
+        .state_mut()
+        .open_settings(Some(SettingsSection::Notifications));
+    rig.harness.run();
+    assert!(rig.has_label(NOTIFY));
+    rig.click(NOTIFY);
+    assert!(!rig.app().prefs.notify);
+}
+
+#[test]
 fn the_advanced_section_shows_debugging_timing_cues_the_task_runner_and_storage() {
     let _trace = tracing_guard();
     let mut rig = Setup {
@@ -444,15 +472,15 @@ fn this_project_s_configuration_is_edited_and_saved_with_its_own_level() {
         "A todo app.",
     );
     rig.type_into(Role::TextInput, "Project kind", "web app");
-    rig.type_into(Role::TextInput, "Project stack", "html, , js");
-    assert!(rig.has_label("html"), "the stack as tags");
+    rig.type_into(Role::TextInput, "Project tools", "html, , js");
+    assert!(rig.has_label("html"), "the tools as tags");
     rig.reveal_and_click("Guide me");
     assert!(rig.has_label("Set for this project"));
     rig.reveal_and_click("Save");
     let mut saved = ProjectManifest {
         description: "A todo app.".to_string(),
         kind: Some("web app".to_string()),
-        stack: vec!["html".to_string(), "js".to_string()],
+        tools: vec!["html".to_string(), "js".to_string()],
         ..ProjectManifest::named("todo-web")
     };
     saved.preferences.autonomy = Some(AutonomyLevel::GuideMe);

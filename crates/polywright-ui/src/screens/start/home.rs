@@ -33,12 +33,12 @@ pub(crate) const MAX_RECENTS: usize = 12;
 const GAP: f32 = space::S16;
 
 /// What the New project card says.
-pub(crate) const NEW_BODY: &str = "Describe the product in plain language. The creator asks \
-    about the stack, risks, and integrations, then scaffolds a tailored project workspace.";
+pub(crate) const NEW_BODY: &str = "Describe the project in plain language. The creator asks \
+    what you want to make, how you work and the tools you use, then sets up a workspace for it.";
 
 /// What the Open a folder card says.
-pub(crate) const OPEN_BODY: &str = "Set up PolyWright in an existing codebase. Nothing in your \
-    project changes until you say so.";
+pub(crate) const OPEN_BODY: &str = "Set up PolyWright in a project you already have. Nothing \
+    in your project changes until you say so.";
 
 /// The note at the foot of the page.
 pub(crate) const FOOT: &str = "One project per window. The panels inside each window come from \
@@ -165,7 +165,13 @@ fn page(ui: &mut Ui, screen: &mut StartScreen) {
                 recent::CARD_HEIGHT,
                 recents.len(),
                 &mut |ui, index, slot| {
-                    let cx = CardCtx { now, os, slot };
+                    let busy = screen.busy.get(&recents[index].path);
+                    let cx = CardCtx {
+                        now,
+                        os,
+                        slot,
+                        busy,
+                    };
                     let (response, action) = recent::show(ui, &recents[index], &cx);
                     frame.actions.extend(action);
                     focus(ui, &response, index + 2, request, &mut frame.focused);
@@ -287,7 +293,7 @@ fn primary(ui: &mut Ui, new: bool) -> egui::Response {
         (
             "Open a folder",
             OPEN_BODY,
-            "existing code",
+            "existing folder",
             "choose folder →",
         )
     };

@@ -14,7 +14,7 @@ use crate::theme::{Text, colors, space};
 use crate::views::common::task_elapsed;
 use crate::views::landing::card_line;
 use crate::views::messages::{markdown, refusal};
-use crate::views::task_card::{self, Header, approval, elapsed_text, stage_detail, tell};
+use crate::views::task_card::{self, Header, approval, elapsed_text, task_detail, tell};
 use crate::views::{Out, UiState};
 use crate::widgets::{
     CardOpts, IconButton, card, disclosure, empty_state, section_label, skeleton, text_link,
@@ -181,7 +181,7 @@ fn detail(ui: &mut Ui, ctx: &mut Ctx<'_>, record: &TaskRecord) {
                         details: false,
                     },
                 );
-                if let Some(detail) = stage_detail(&record.status) {
+                if let Some(detail) = task_detail(&model.tasks, record, ui_state.watch) {
                     task_card::indented(ui, &mut |ui| {
                         let line = Text::Callout.color(&detail, p.text_secondary);
                         ui.add(egui::Label::new(line).wrap());

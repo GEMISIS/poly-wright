@@ -76,6 +76,8 @@ pub enum Icon {
     External,
     /// Search: a magnifier.
     Search,
+    /// A bell: notifications.
+    Bell,
     /// A filled dot.
     Dot,
     /// A still frame of the spinner: an arc.
@@ -86,7 +88,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::ArrowLeft,
         Self::ArrowRight,
         Self::ArrowUp,
@@ -113,6 +115,7 @@ impl Icon {
         Self::Warning,
         Self::External,
         Self::Search,
+        Self::Bell,
         Self::Dot,
         Self::Spinner,
         Self::File,
@@ -370,6 +373,21 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::Search => {
             g.ring(7.0, 7.0, 4.5);
             g.line(&[(10.5, 10.5), (13.5, 13.5)]);
+        }
+        Icon::Bell => {
+            g.outline(&[
+                (2.75, 11.75),
+                (4.25, 9.75),
+                (4.25, 6.75),
+                (5.25, 4.25),
+                (8.0, 3.0),
+                (10.75, 4.25),
+                (11.75, 6.75),
+                (11.75, 9.75),
+                (13.25, 11.75),
+            ]);
+            g.line(&[(8.0, 1.5), (8.0, 3.0)]);
+            g.line(&[(6.5, 14.0), (9.5, 14.0)]);
         }
         Icon::Dot => g.disc(8.0, 8.0, 3.5),
         Icon::Spinner => paint_spinner(painter, rect, color, 0.0),

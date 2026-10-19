@@ -132,6 +132,7 @@ fn the_project_agent_shuts_its_backend_down_before_join_returns() {
         },
         validate_view: Arc::new(|_| Ok(())),
         bound_files: Arc::new(|_| Default::default()),
+        surroundings: Default::default(),
         project,
     };
     let threads = ServiceThreads::default();

@@ -53,7 +53,7 @@ binds = [{ region = "acceptance" }]
 [[graph.inputs]]
 name = "project"
 type = { kind = "text", multiline = true }
-description = "The PolyWright project manifest (TOML): the product, its stack and the user's preferences."
+description = "The PolyWright project manifest (TOML): the project, its kind and tools, and the user's preferences."
 binds = [{ region = "project" }]
 
 [[graph.inputs]]

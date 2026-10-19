@@ -139,6 +139,78 @@ fn activities_start_update_and_finish_with_the_cue_policy() {
 }
 
 #[test]
+fn what_an_agent_does_reaches_its_activity_and_its_task() {
+    use crate::detail::AgentView;
+    use polywright_core::progress::Doing;
+    let mut model = Model::default();
+    let writing = Doing {
+        stage: Some("build".to_string()),
+        tool: Some("write_file".to_string()),
+    };
+    let task = polywright_core::TaskId("t1".to_string());
+    apply_all(
+        &mut model,
+        vec![
+            started(1, ActivityKind::Agent),
+            started(2, ActivityKind::Agent),
+            Event::ActivityDoing {
+                id: ActivityId(1),
+                task: Some(task.clone()),
+                doing: writing.clone(),
+            },
+            Event::ActivityDoing {
+                id: ActivityId(2),
+                task: None,
+                doing: Doing {
+                    stage: None,
+                    tool: Some("read_files".to_string()),
+                },
+            },
+        ],
+    );
+    assert_eq!(model.tasks.doing.get(&task), Some(&writing));
+    assert_eq!(model.tasks.doing.len(), 1, "only a task's agent");
+    let items = model.activities.items();
+    assert_eq!(
+        items[0].detail_for(AgentView::Everything).as_deref(),
+        Some("Building · writing files")
+    );
+    assert_eq!(
+        items[1].detail_for(AgentView::Everything).as_deref(),
+        Some("Reading the project")
+    );
+    assert_eq!(items[1].detail_for(AgentView::Progress), None);
+    assert_eq!(items[0].detail_for(AgentView::Results), None);
+    // A sentence of the worker's own takes over, until the agent moves on.
+    apply_all(
+        &mut model,
+        vec![Event::ActivityUpdated {
+            id: ActivityId(1),
+            detail: "Waiting for you: npm install".to_string(),
+        }],
+    );
+    assert_eq!(
+        model.activities.items()[0]
+            .detail_for(AgentView::Progress)
+            .as_deref(),
+        Some("Waiting for you: npm install")
+    );
+    apply_all(
+        &mut model,
+        vec![Event::ActivityDoing {
+            id: ActivityId(9),
+            task: None,
+            doing: Doing::default(),
+        }],
+    );
+    assert_eq!(
+        model.activities.items().len(),
+        2,
+        "an unknown id is ignored"
+    );
+}
+
+#[test]
 fn every_event_reaches_its_part_of_the_model() {
     let _trace = tracing_guard();
     let mut model = Model::default();

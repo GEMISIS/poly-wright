@@ -1,5 +1,5 @@
 //! This project: its own configuration, saved with its code (name,
-//! description, kind, stack, and its own autonomy level or the user's
+//! description, kind, tools, and its own autonomy level or the user's
 //! default), with Save.
 
 use eframe::egui::{self, Ui};
@@ -14,7 +14,7 @@ use crate::widgets::{Button, segmented, tag, text_area, text_field};
 
 /// What This project says before the project is set up.
 pub(crate) const NO_CONFIG: &str =
-    "Set up this project to give it its own name, description and stack.";
+    "Set up this project to give it its own name, description and tools.";
 
 /// What the project's own level choice calls following the user's default.
 pub(crate) const FOLLOW_DEFAULT: &str = "My default";
@@ -70,10 +70,15 @@ pub(crate) fn show(ui: &mut Ui, project: &mut ProjectCtx<'_, '_>, now: f64) {
         });
         row_divider(ui);
         wide_row(ui, "Kind", |ui| {
-            text_field(ui, &mut draft.kind, "Project kind", "web app");
+            text_field(
+                ui,
+                &mut draft.kind,
+                "Project kind",
+                "a weekly video channel",
+            );
         });
         row_divider(ui);
-        wide_row(ui, "Stack", |ui| stack(ui, draft));
+        wide_row(ui, "Tools", |ui| tools(ui, draft));
     });
     let report = project.setup.report.as_ref();
     let default = report.map(|report| report.default_autonomy);
@@ -117,11 +122,16 @@ pub(crate) fn show(ui: &mut Ui, project: &mut ProjectCtx<'_, '_>, now: f64) {
     }
 }
 
-/// The stack field, with each part shown as a tag under it.
-fn stack(ui: &mut Ui, draft: &mut ConfigDraft) {
+/// The tools field, with each part shown as a tag under it.
+fn tools(ui: &mut Ui, draft: &mut ConfigDraft) {
     let p = colors(ui);
-    text_field(ui, &mut draft.stack, "Project stack", "Tauri, TypeScript");
-    let parts = draft.manifest().stack;
+    text_field(
+        ui,
+        &mut draft.tools,
+        "Project tools",
+        "DaVinci Resolve, YouTube Studio",
+    );
+    let parts = draft.manifest().tools;
     if parts.is_empty() {
         ui.label(Text::Caption.color("Separate with commas.", p.text_tertiary));
         return;

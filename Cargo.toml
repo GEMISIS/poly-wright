@@ -121,6 +121,12 @@ wry = { version = "0.57", default-features = false }
 # SHA-256, for the content security policy's hash of the import map a web
 # panel's page is given.
 sha2 = "0.11"
+# Desktop notifications (contract §17.3), used by the binary's main.rs only:
+# Notification Center on macOS through NSUserNotificationCenter
+# (mac-notification-sys), which works from an unbundled `cargo run` binary as
+# well as the bundled app; the freedesktop notification service over D-Bus
+# (zbus, the default feature) on Linux; WinRT toasts on Windows.
+notify-rust = "4.18"
 # Random bytes for the `lev serve` sidecar's bearer token.
 getrandom = "0.4"
 

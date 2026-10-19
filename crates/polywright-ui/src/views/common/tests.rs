@@ -10,7 +10,7 @@ fn task_states_read_naturally_with_their_tone() {
             TaskStatus::Running {
                 stage: Some("implement".to_string()),
             },
-            "Running: implement",
+            "Running · Building",
             Tone::Info,
         ),
         (TaskStatus::Running { stage: None }, "Running", Tone::Info),

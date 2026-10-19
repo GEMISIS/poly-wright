@@ -7,9 +7,9 @@
 
 use polywright_backend::ToolSpec;
 use polywright_backend::tools::{
-    ASK_USER, CHECK_CAPABILITY, CREATE_SPECIALIST, DISPATCH_SPECIALIST, FOLLOW_UP_TASK, LIST_DIR,
-    MESSAGE_TASK, PROPOSE_PROJECT, PROPOSE_VIEW, READ_FILE, RECORD_ASSUMPTION, REPORT_BUG,
-    SEARCH_FILES, STOP_TASK, TASK_STATUS,
+    ASK_USER, CHECK_CAPABILITY, CHECK_ENVIRONMENT, CREATE_SPECIALIST, DISPATCH_SPECIALIST,
+    FOLLOW_UP_TASK, LIST_DIR, MESSAGE_TASK, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL, PROPOSE_VIEW,
+    READ_FILE, RECORD_ASSUMPTION, REPORT_BUG, SEARCH_FILES, STOP_TASK, TASK_STATUS,
 };
 use serde_json::{Value, json};
 
@@ -78,7 +78,14 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
 
 /// The Project Creator's tools.
 pub(crate) fn project_creator() -> Vec<ToolSpec> {
-    vec![ask_user(), propose_project(), read_file(), list_dir()]
+    vec![
+        ask_user(),
+        propose_project(),
+        read_file(),
+        list_dir(),
+        check_environment(),
+        propose_version_control(),
+    ]
 }
 
 /// The Project Creator's tools for a codebase that already exists: it reads
@@ -90,6 +97,8 @@ pub(crate) fn existing_project_creator() -> Vec<ToolSpec> {
         search_files(),
         ask_user(),
         propose_project(),
+        check_environment(),
+        propose_version_control(),
     ]
 }
 
@@ -184,15 +193,16 @@ fn ask_user() -> ToolSpec {
     spec(
         ASK_USER,
         "Ask the user one question and wait for the answer, which comes back as this tool's \
-         result. Every one-way door goes through here. Offer 2-4 options with a recommendation \
-         unless the answer is open, such as a name. Call it on its own, as the last call of your \
-         turn, and don't repeat the question in your reply.",
+         result. Every one-way door goes through here. Offer 2-4 options unless the answer is \
+         open, such as a name. Recommend one only when the user's own evidence (what they said, \
+         their files, check_environment) points to it, never out of habit. Call it on its own, \
+         as the last call of your turn, and don't repeat the question in your reply.",
         json!({
             "type": "object",
             "properties": {
                 "question": {
                     "type": "string",
-                    "description": "The question, in one or two sentences, saying why you recommend what you recommend."
+                    "description": "The question, in one or two sentences. When you recommend an option, say which evidence points to it."
                 },
                 "options": {
                     "type": "array",
@@ -217,7 +227,7 @@ fn ask_user() -> ToolSpec {
                 "recommended": {
                     "type": "integer",
                     "minimum": 0,
-                    "description": "The index in options of the one you recommend, starting at 0."
+                    "description": "The index in options, starting at 0, of the one the user's evidence points to. Leave it out when nothing they said or have points to one."
                 },
                 "allow_free_text": {
                     "type": "boolean",
@@ -264,7 +274,7 @@ fn record_assumption() -> ToolSpec {
                 },
                 "rationale": {
                     "type": "string",
-                    "description": "Why it is a reasonable default for this project."
+                    "description": "Why it fits this project, from what the user said or already has."
                 },
                 "category": {
                     "type": "string",
@@ -489,15 +499,17 @@ fn view_schema() -> Value {
 fn propose_project() -> ToolSpec {
     spec(
         PROPOSE_PROJECT,
-        "Propose the project. The user confirms first: accepting creates .polywright/, a git \
-         repository if there is none, and starts the scaffolding specialist with `scaffold` \
-         unless it is empty. If they want changes, ask what, then propose again.",
+        "Propose the project, whatever kind it is: software, a video channel, a shop's social \
+         media, research. The user confirms first: accepting creates .polywright/ and starts the \
+         project setup specialist with `starting_setup` unless it is empty. It sets up no version \
+         control: settle that first with propose_version_control, and only when the evidence \
+         says this project needs it. If they want changes, ask what, then propose again.",
         json!({
             "type": "object",
             "properties": {
                 "name": {
                     "type": "string",
-                    "description": "The product's name."
+                    "description": "The project's name."
                 },
                 "description": {
                     "type": "string",
@@ -505,28 +517,68 @@ fn propose_project() -> ToolSpec {
                 },
                 "kind": {
                     "type": "string",
-                    "description": "What kind of product, such as \"static web app\" or \"command-line tool\"."
+                    "description": "What the project is, in the user's own words, such as \"a weekly YouTube channel\", \"social media for a bakery\" or \"static web app\"."
                 },
-                "stack": {
+                "tools": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "The main languages, frameworks and tools, such as [\"html\", \"javascript\", \"node:test\"]."
+                    "description": "The tools the workflow uses: apps, services and languages, such as [\"DaVinci Resolve\", \"YouTube Studio\"] or [\"html\", \"javascript\"]. Only tools the user uses or agreed to, or the evidence shows."
                 },
                 "rationale": {
                     "type": "string",
-                    "description": "Why this stack suits the product and the agents building it."
+                    "description": "Why these tools and this setup suit the project and the agents working on it, and the evidence behind them."
                 },
                 "autonomy": {
                     "type": "string",
                     "enum": AUTONOMY_LEVELS,
                     "description": "How much the user wants to be consulted on decisions that are easy to undo: guide_me, balanced or autonomous."
                 },
-                "scaffold": {
+                "starting_setup": {
                     "type": "string",
-                    "description": "Precise instructions for the scaffolding specialist: the layout, the files and what each holds, the test runner and exact test command, a .gitignore, and a README covering what it is, how to run it and how to test it. Leave it empty for a codebase that already exists: empty means nothing is scaffolded."
+                    "description": "Precise instructions for the project setup specialist: the smallest useful starting setup for this kind of project, such as folders, templates, checklists, scripts or configuration, what each holds, and a README when it helps. For software with tests, the test runner and exact test command; never a test command otherwise. A .gitignore only if the project uses git. Leave it empty for a project that already exists: empty means nothing is set up."
                 }
             },
             "required": ["name", "description", "kind", "rationale"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+fn check_environment() -> ToolSpec {
+    spec(
+        CHECK_ENVIRONMENT,
+        "See what the user's own setup says about how they work, before you recommend version \
+         control or any tool: whether this folder or one around it is already under version \
+         control (git, Jujutsu, Mercurial, Subversion), what their other projects in their \
+         projects folder use, whether git has a global identity, and which toolchains and \
+         tools are installed. It reads, asks nothing and changes nothing.",
+        json!({
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+        }),
+    )
+}
+
+fn propose_version_control() -> ToolSpec {
+    spec(
+        PROPOSE_VERSION_CONTROL,
+        "Ask the user whether to make this folder a git repository, with what is in it now as \
+         the first commit. Call it only after check_environment, and only when the evidence says \
+         this project needs version control: a planning-only or writing project may not. \
+         PolyWright shows the user what check_environment found beside your reason; it is a \
+         one-way door, so it is theirs to decide. The answer comes back as this tool's result. \
+         Never for a folder that is already in a repository.",
+        json!({
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "type": "string",
+                    "description": "Why this project needs version control, from the evidence, in one sentence the user reads, such as \"Your other projects use git, and this one is code.\""
+                }
+            },
+            "required": ["reason"],
             "additionalProperties": false
         }),
     )

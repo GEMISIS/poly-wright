@@ -151,10 +151,10 @@ fn tasks_left_running_are_followed_again_when_the_project_opens() {
             },
         },
     );
-    h.next(
-        "the stage",
-        &|e| matches!(e, Event::ActivityUpdated { id, detail } if *id == a && detail == "running: test"),
-    );
+    h.next("the stage", &|e| {
+        matches!(e, Event::ActivityDoing { id, doing, .. }
+            if *id == a && doing.stage.as_deref() == Some("test"))
+    });
     h.rig.backend.emit(
         &id("a"),
         TaskEvent::NeedsInput {
@@ -332,6 +332,7 @@ fn a_task_already_followed_is_not_picked_up_again() {
             filing: false,
             interactions: BTreeMap::new(),
             stopping: false,
+            doing: Default::default(),
             accepts: None,
         },
     );
@@ -356,6 +357,7 @@ fn closing_leaves_a_task_whose_backend_lets_go_as_it_is() {
             filing: false,
             interactions: BTreeMap::new(),
             stopping: false,
+            doing: Default::default(),
             accepts: None,
         },
     );

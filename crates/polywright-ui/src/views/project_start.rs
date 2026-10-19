@@ -119,14 +119,14 @@ pub(crate) fn show(
         });
 }
 
-/// The mono line under the description: the stack, then where the project
-/// lives.
-pub(crate) fn meta_line(project: &Project, stack: &[String]) -> String {
+/// The mono line under the description: the tools the project's workflow
+/// uses, then where the project lives.
+pub(crate) fn meta_line(project: &Project, tools: &[String]) -> String {
     let path = truncate_middle(&project.root.display().to_string(), 48);
-    if stack.is_empty() {
+    if tools.is_empty() {
         path
     } else {
-        format!("{} · {path}", stack.join(", "))
+        format!("{} · {path}", tools.join(", "))
     }
 }
 
@@ -156,10 +156,10 @@ fn hero(ui: &mut Ui, project: &Project, model: &Model, ui_state: &mut UiState) {
             }
         }
         ui.add_space(space::S8);
-        let stack = config.map(|config| config.stack.as_slice()).unwrap_or(&[]);
+        let tools = config.map(|config| config.tools.as_slice()).unwrap_or(&[]);
         let path = project.root.display().to_string();
         ui.add(
-            egui::Label::new(Text::Mono.color(meta_line(project, stack), p.text_tertiary))
+            egui::Label::new(Text::Mono.color(meta_line(project, tools), p.text_tertiary))
                 .truncate(),
         )
         .on_hover_text(&path);

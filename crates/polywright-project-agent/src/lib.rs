@@ -29,6 +29,7 @@
 use std::sync::Arc;
 
 use polywright_backend::{AgentCatalog, Backend, CredentialProvider, Reasoner};
+use polywright_core::evidence::Surroundings;
 use polywright_core::landing::Lander;
 use polywright_core::settings::SettingsStore;
 use polywright_core::store::StateStore;
@@ -46,6 +47,7 @@ mod context;
 mod conversation;
 mod creator;
 mod editor;
+mod evidence;
 mod fence;
 mod generate;
 mod land;
@@ -54,8 +56,10 @@ mod panel_watch;
 mod panels;
 mod pipeline;
 pub mod policy;
+mod record;
 mod resolve;
 mod restart;
+mod resume;
 mod service;
 mod setup;
 mod specialists;
@@ -94,6 +98,9 @@ pub struct ServiceParts {
     /// The project files a view document binds. The composition root passes
     /// polywright-a2ui's `files`.
     pub bound_files: BoundFiles,
+    /// Where the Project Creator looks for evidence of how the user works:
+    /// their home, their projects folder and their `PATH`.
+    pub surroundings: Surroundings,
 }
 
 /// Checks an A2UI view document: `Ok` when it can be drawn, otherwise a

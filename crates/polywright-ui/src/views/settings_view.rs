@@ -7,8 +7,9 @@
 //! | Section | What it holds |
 //! |---|---|
 //! | General | appearance, the background chime, the projects folder |
+//! | Notifications | whether a desktop notification says when setup finishes or a task needs the user |
 //! | Model | the API key, where it is kept, the model |
-//! | This project | name, description, kind, stack and the project's own autonomy |
+//! | This project | name, description, kind, tools and the project's own autonomy |
 //! | Workspace | where panel files are kept: in the project, or on this Mac only; in a project that uses git, whether each landed task is committed |
 //! | Decisions & autonomy | the user's default autonomy level, explained, and whether agents run commands without asking |
 //! | Setup | the full setup checklist |
@@ -20,6 +21,7 @@ pub(crate) mod advanced;
 pub(crate) mod autonomy;
 pub(crate) mod general;
 pub(crate) mod model;
+pub(crate) mod notifications;
 pub(crate) mod project;
 pub(crate) mod workspace;
 
@@ -238,6 +240,7 @@ pub(crate) fn user_section(ui: &mut Ui, section: SettingsSection, user: &mut Use
     match section {
         SettingsSection::Advanced => advanced::show(ui, user, None),
         SettingsSection::Decisions => autonomy::show_user(ui, user),
+        SettingsSection::Notifications => notifications::show(ui, user),
         _ => general::show(ui, user),
     }
 }
@@ -253,6 +256,7 @@ pub(crate) fn project_section(
     project.ui_state.settings.settle(project.setup, now);
     match section {
         SettingsSection::General => general::show(ui, user),
+        SettingsSection::Notifications => notifications::show(ui, user),
         SettingsSection::Advanced => advanced::show(ui, user, Some(project)),
         SettingsSection::Model => model::show(ui, project, now),
         SettingsSection::Project => project::show(ui, project, now),

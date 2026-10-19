@@ -20,6 +20,7 @@ mod app;
 mod debug;
 mod detail;
 mod diff;
+mod doing;
 mod format;
 mod frame_stats;
 mod illustrations;
@@ -35,6 +36,7 @@ mod welcome;
 
 pub mod icons;
 pub mod menu;
+pub mod notify;
 pub mod theme;
 pub mod widgets;
 
@@ -44,6 +46,7 @@ mod tests;
 pub use app::{CueSink, OpenProject, PolyWrightApp, Services};
 pub use launch::{APP_ID, APP_NAME, LaunchConfig, native_options, window_title};
 pub use menu::{Menu, MenuAction, MenuItem, NativeMenu, StandardItem};
+pub use notify::{Notification, NotificationTarget, Notifier};
 pub use screens::settings::SettingsSection;
 pub use views::diagram::preview as diagram_preview;
 pub use web::WebPanels;

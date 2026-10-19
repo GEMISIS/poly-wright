@@ -20,6 +20,7 @@ pub(crate) mod home;
 pub(crate) mod new_project;
 pub(crate) mod recent;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use eframe::egui::{Key, KeyboardShortcut, Modifiers, Ui};
@@ -27,6 +28,7 @@ use polywright_core::launcher::{LauncherCommand, LauncherEvent, PickPurpose, Pro
 
 use super::ShellCtx;
 use new_project::NewProjectDraft;
+pub(crate) use recent::Busy;
 
 /// The page's title.
 pub(crate) const TITLE: &str = "What do you want to work on?";
@@ -89,6 +91,9 @@ pub(crate) struct StartScreen {
     pub(crate) focus: Option<usize>,
     /// Commands for the launcher, sent after the frame.
     pub(crate) outbox: Vec<LauncherCommand>,
+    /// The projects being set up in this window's background, by folder,
+    /// as their cards show them; the shell refreshes it every frame.
+    pub(crate) busy: BTreeMap<PathBuf, Busy>,
 }
 
 impl StartScreen {

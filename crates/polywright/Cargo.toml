@@ -57,6 +57,8 @@ dirs = { workspace = true }
 # Bug-report bundles and crash reports.
 zip = { workspace = true }
 chrono = { workspace = true }
+# Desktop notifications, shown by main.rs behind `notify::OsNotifier`.
+notify-rust = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The system menu bar; Windows and Linux draw the same menus in the window.

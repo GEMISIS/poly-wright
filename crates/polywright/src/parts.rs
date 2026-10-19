@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use polywright_backend::{AgentCatalog, Backend, CredentialProvider, Reasoner};
 use polywright_core::Project;
+use polywright_core::evidence::Surroundings;
 use polywright_core::landing::Lander;
 use polywright_core::settings::{MemorySettingsStore, SettingsStore};
 use polywright_core::store::StateStore;
@@ -62,6 +63,8 @@ pub struct Makers<'a> {
     pub validate_view: ViewValidator,
     /// The files a view binds.
     pub bound_files: BoundFiles,
+    /// Where the Project Creator looks for evidence of how the user works.
+    pub surroundings: Surroundings,
 }
 
 /// The landing folder's name in the system's temporary folder, when the
@@ -112,6 +115,7 @@ pub fn build(project: Project, env: &dyn Env, makers: Makers<'_>) -> ServicePart
         catalog: (makers.catalog)(),
         validate_view: makers.validate_view,
         bound_files: makers.bound_files,
+        surroundings: makers.surroundings,
     }
 }
 

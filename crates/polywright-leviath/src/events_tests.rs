@@ -334,14 +334,14 @@ fn a_tracker_reports_tools_and_questions() {
     assert_eq!(
         out,
         vec![
-            TaskEvent::Activity {
+            TaskEvent::Tool {
                 task: task(),
-                detail: "running shell".into()
+                tool: "shell".into()
             },
             acted(1),
             TaskEvent::Activity {
                 task: task(),
-                detail: "shell failed: exit 1".into()
+                detail: "Running a command failed: exit 1".into()
             },
             TaskEvent::NeedsInput {
                 task: task(),

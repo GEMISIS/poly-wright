@@ -481,9 +481,10 @@ fn project_start_offers_to_finish_setting_up() {
     report.git_repo = false;
     rig.answer_startup(report, Vec::new());
     rig.harness.run();
-    assert!(rig.has_label(
-        "3 of 4 ready — make this folder a repository so every change stays reversible."
-    ));
+    assert!(
+        rig.has_label(crate::views::setup_checklist::ALL_SET),
+        "version control is optional"
+    );
     rig.reveal_and_click("Make it a repository");
     rig.harness.run();
     assert!(rig.has_label(crate::views::setup_checklist::GIT_CONFIRM));
@@ -509,10 +510,10 @@ fn project_start_s_dashed_card_asks_for_a_new_panel_and_cards_say_what_changed()
 }
 
 #[test]
-fn the_meta_line_says_the_stack_then_the_place() {
+fn the_meta_line_says_the_tools_then_the_place() {
     use crate::views::project_start::meta_line;
     let project = super::project();
     assert_eq!(meta_line(&project, &[]).chars().count(), 48);
-    let stack = ["Rust".to_string(), "egui".to_string()];
-    assert!(meta_line(&project, &stack).starts_with("Rust, egui · /Users"));
+    let tools = ["Rust".to_string(), "egui".to_string()];
+    assert!(meta_line(&project, &tools).starts_with("Rust, egui · /Users"));
 }

@@ -84,7 +84,7 @@ fn saving_the_config_trims_it_and_reports_the_setup_again() {
         name: "  Todo App \n".to_string(),
         description: " A list of todos ".to_string(),
         kind: Some("  static web app ".to_string()),
-        stack: vec![" html ".to_string(), "   ".to_string(), "css".to_string()],
+        tools: vec![" html ".to_string(), "   ".to_string(), "css".to_string()],
         preferences: Preferences {
             autonomy: Some(AutonomyLevel::Autonomous),
             ..Preferences::default()
@@ -97,7 +97,7 @@ fn saving_the_config_trims_it_and_reports_the_setup_again() {
     assert_eq!(saved.name, "Todo App");
     assert_eq!(saved.description, "A list of todos");
     assert_eq!(saved.kind.as_deref(), Some("static web app"));
-    assert_eq!(saved.stack, ["html", "css"]);
+    assert_eq!(saved.tools, ["html", "css"]);
     assert_eq!(h.rig.store.inner.load_manifest().unwrap(), Some(saved));
     let report = h.setup();
     assert_eq!(
