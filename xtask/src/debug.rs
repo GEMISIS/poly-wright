@@ -31,6 +31,11 @@
 //! (older toolchains used a plain `rust_panic`), and the regex matches both
 //! without matching `__rust_panic_cleanup`.
 //!
+//! The program always runs with [`FOREGROUND`] first, so a window command
+//! opens its window in the process lldb launched instead of handing it to a
+//! process of its own, which the debugger would never see. The terminal
+//! commands ignore it.
+//!
 //! rustup does not ship `rust-lldb` for Windows, so there the command stops
 //! with a message instead.
 
@@ -45,6 +50,10 @@ pub const LLDB: &str = "rust-lldb";
 
 /// The package and binary that get debugged.
 pub const BINARY: &str = "polywright";
+
+/// The flag that keeps a `polywright` window in the process that was
+/// started, where the debugger is, rather than in a process of its own.
+pub const FOREGROUND: &str = "--foreground";
 
 /// Sets a breakpoint on every Rust panic that prints all threads' backtraces
 /// and then lets the panic carry on, so a panic a thread recovers from is
@@ -183,9 +192,10 @@ pub fn binary_path(meta: &serde_json::Value, exe_suffix: &str) -> Result<PathBuf
         .join(format!("{BINARY}{exe_suffix}")))
 }
 
-/// `rust-lldb` arguments for an interactive session.
+/// `rust-lldb` arguments for an interactive session: the program, with
+/// [`FOREGROUND`] before `args`.
 pub fn lldb_interactive_args(bin: &str, args: &[String]) -> Vec<String> {
-    let mut out = vec!["--".to_owned(), bin.to_owned()];
+    let mut out = vec!["--".to_owned(), bin.to_owned(), FOREGROUND.to_owned()];
     out.extend(args.iter().cloned());
     out
 }
@@ -193,7 +203,7 @@ pub fn lldb_interactive_args(bin: &str, args: &[String]) -> Vec<String> {
 /// `rust-lldb` arguments for a `--batch` run: break on panics and print every
 /// backtrace, launch with the program's output in `logs`, print every
 /// backtrace if the program crashes, and quit with the program's exit status
-/// (1 after a crash).
+/// (1 after a crash). The program gets [`FOREGROUND`] before `args`.
 pub fn lldb_batch_args(bin: &str, args: &[String], logs: &BatchLogs) -> Vec<String> {
     let mut out: Vec<String> = [
         "--batch",
@@ -209,6 +219,7 @@ pub fn lldb_batch_args(bin: &str, args: &[String], logs: &BatchLogs) -> Vec<Stri
         "quit 1",
         "--",
         bin,
+        FOREGROUND,
     ]
     .map(str::to_owned)
     .to_vec();
@@ -514,10 +525,10 @@ mod tests {
     }
 
     #[test]
-    fn interactive_args_pass_the_program_and_its_arguments() {
+    fn interactive_args_pass_the_program_and_its_arguments_in_the_foreground() {
         assert_eq!(
             lldb_interactive_args("/bin/pw", &args(&["open", "."])),
-            args(&["--", "/bin/pw", "open", "."])
+            args(&["--", "/bin/pw", "--foreground", "open", "."])
         );
     }
 
@@ -540,6 +551,7 @@ mod tests {
                 "quit 1",
                 "--",
                 "/bin/pw",
+                "--foreground",
                 "info",
                 ".",
             ])

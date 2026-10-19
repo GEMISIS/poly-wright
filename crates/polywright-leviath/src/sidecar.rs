@@ -553,7 +553,7 @@ pub fn parse_ready(line: &str) -> Option<String> {
 }
 
 /// Read stdout until the ready line. `Err` when it ends first.
-async fn ready(stdout: Pipe) -> Result<(String, Lines<BufReader<Pipe>>), ()> {
+pub(crate) async fn ready(stdout: Pipe) -> Result<(String, Lines<BufReader<Pipe>>), ()> {
     let mut lines = BufReader::new(stdout).lines();
     loop {
         match lines.next_line().await {
@@ -570,7 +570,7 @@ async fn ready(stdout: Pipe) -> Result<(String, Lines<BufReader<Pipe>>), ()> {
 
 /// Keep reading stdout after the ready line, so the sidecar never blocks on
 /// a full pipe.
-async fn drain_stdout(mut lines: Lines<BufReader<Pipe>>) {
+pub(crate) async fn drain_stdout(mut lines: Lines<BufReader<Pipe>>) {
     while let Ok(Some(line)) = lines.next_line().await {
         tracing::debug!(%line, "lev serve");
     }
@@ -578,7 +578,7 @@ async fn drain_stdout(mut lines: Lines<BufReader<Pipe>>) {
 
 /// Read stderr to its end: `leviath:` progress lines go to the log, and the
 /// last lines are kept for messages.
-async fn drain_stderr(stderr: Pipe, tail: Tail) {
+pub(crate) async fn drain_stderr(stderr: Pipe, tail: Tail) {
     let mut lines = BufReader::new(stderr).lines();
     while let Ok(Some(line)) = lines.next_line().await {
         if let Some(progress) = line.strip_prefix("leviath:") {

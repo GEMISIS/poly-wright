@@ -152,7 +152,10 @@ fn open_recent_lists_ten_projects_then_clear_menu() {
 
 #[test]
 fn the_start_page_disables_what_needs_a_project() {
-    let menus = menu_model(&MenuState::default());
+    let menus = menu_model(&MenuState {
+        dev_build: true,
+        ..MenuState::default()
+    });
     for label in [
         "Close Project",
         "Show Project Agent",
@@ -203,6 +206,7 @@ fn a_project_window_lists_its_panels_and_names_its_toggles_by_their_state() {
             nav_visible: false,
             ..project()
         }),
+        dev_build: true,
         debug_open: true,
         full_screen: true,
         ..MenuState::default()
@@ -265,6 +269,7 @@ fn shortcuts_with_more_modifiers_come_first_and_disabled_ones_are_left_out() {
 fn native_accelerators_spell_every_modifier_before_the_key() {
     let mac = menu_model(&MenuState {
         mac: true,
+        dev_build: true,
         project: Some(project()),
         ..MenuState::default()
     });
@@ -290,6 +295,46 @@ fn native_accelerators_spell_every_modifier_before_the_key() {
         accelerator(&KeyboardShortcut::new(Modifiers::NONE, Key::F12)),
         "F12"
     );
+}
+
+#[test]
+fn only_a_development_build_offers_the_debug_window() {
+    for mac in [false, true] {
+        let dev = menu_model(&MenuState {
+            mac,
+            dev_build: true,
+            ..MenuState::default()
+        });
+        let release = menu_model(&MenuState {
+            mac,
+            ..MenuState::default()
+        });
+        let view = |menus: &[Menu]| {
+            menus
+                .iter()
+                .find(|menu| menu.label == "View")
+                .map(labels)
+                .expect("a View menu")
+        };
+        assert!(view(&dev).contains(&"Show Debug Window".to_string()));
+        assert!(!view(&release).contains(&"Show Debug Window".to_string()));
+        assert!(
+            shortcuts(&release)
+                .iter()
+                .all(|(_, action)| *action != MenuAction::ToggleDebug),
+            "no shortcut either"
+        );
+        let last_two: Vec<&MenuItem> = release[usize::from(mac) + 1]
+            .items
+            .iter()
+            .rev()
+            .take(2)
+            .collect();
+        assert!(
+            matches!(last_two[1], MenuItem::Separator),
+            "full screen keeps its separator: {last_two:?}"
+        );
+    }
 }
 
 #[test]

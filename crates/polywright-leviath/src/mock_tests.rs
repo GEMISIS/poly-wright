@@ -28,16 +28,6 @@ use crate::Timings;
 use crate::host::Host;
 use crate::spawn::{ChildProcess, ProcessOutput, ProcessSpec, SpawnedChild, Spawner};
 
-/// `validateSpawn`, which PolyWright does not send but the live test does:
-/// held to the schema with the other documents.
-pub const VALIDATE_SPAWN: &str = "mutation PolywrightValidateSpawn($request: SpawnRunRequest!) {
-  validateSpawn(request: $request) {
-    __typename
-    ... on SpawnSummaryOutput { title entryStage workdir warnings { path message } }
-    ... on SpawnRejectedOutput { issues { path code message hint } }
-  }
-}";
-
 /// Lock, ignoring poison.
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -61,6 +51,8 @@ pub fn fast() -> Timings {
         restart_max: Duration::from_millis(40),
         stable_after: Duration::from_secs(600),
         shutdown: Duration::from_secs(3),
+        sign_in: Duration::from_secs(5),
+        sign_in_poll: Duration::from_millis(10),
     }
 }
 

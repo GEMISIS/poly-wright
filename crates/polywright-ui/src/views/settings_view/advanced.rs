@@ -1,5 +1,6 @@
-//! Advanced: the debug window, frame timing, the sound cues to audition,
-//! the task runner's details, and where everything is stored.
+//! Advanced: the task runner's details and where everything is stored. A
+//! development build shows the debug window's switch, frame timing and the
+//! sound cues to audition above them; a release build has none of the three.
 
 use std::path::Path;
 
@@ -51,11 +52,14 @@ pub(crate) fn runner_text(backend: &BackendStatus) -> (String, Option<String>, T
     }
 }
 
-/// Draw Advanced, with the task runner's details when a project is open.
+/// Draw Advanced, with the task runner's details when a project is open and
+/// the developer's tools in a development build.
 pub(crate) fn show(ui: &mut Ui, user: &mut UserCtx<'_>, project: Option<&mut ProjectCtx<'_, '_>>) {
-    debugging(ui, user);
-    timing(ui, user.stats);
-    cues(ui, user);
+    if user.dev_build {
+        debugging(ui, user);
+        timing(ui, user.stats);
+        cues(ui, user);
+    }
     task_runner(ui, project);
     storage(ui, user);
 }

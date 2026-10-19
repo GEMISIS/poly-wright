@@ -1,0 +1,653 @@
+//! Tests for the catalog and provider setup, against the mock sidecar.
+
+use serde_json::json;
+
+use super::*;
+use crate::gql::Endpoint;
+use crate::mock_tests::{Mock, Reply, data, gql_error};
+
+const T: Duration = Duration::from_secs(5);
+
+async fn mock() -> (Mock, Client) {
+    let mock = Mock::start().await;
+    let client = Client::new(Endpoint {
+        url: mock.url.clone(),
+        token: Secret::new("token".into()),
+        subscriptions: false,
+    });
+    (mock, client)
+}
+
+fn config_reply(order: &[&str], default: &str) -> Reply {
+    data(json!({ "config": {
+        "routing": { "defaultProvider": default, "providerOrder": order },
+        "providers": [
+            { "id": "openai", "name": "OpenAI", "auth": "API_KEY", "isEnabled": true },
+            { "id": "anthropic", "name": "Anthropic", "auth": "API_KEY", "isEnabled": false },
+            { "id": "codex", "name": "OpenAI Codex", "auth": "SIGN_IN", "isEnabled": false },
+            { "id": "ollama", "name": "Ollama", "auth": "NONE", "isEnabled": true },
+            { "id": "future", "name": "Future", "auth": "PASSKEY", "isEnabled": false },
+        ],
+        "gateways": [{ "name": "acme" }],
+    } }))
+}
+
+fn row(provider: &str, model: &str, inputs: &[&str]) -> Value {
+    json!({
+        "modelId": model, "providerName": provider, "displayName": null,
+        "supportsTools": true, "inputTypes": inputs, "outputTypes": ["text/*"],
+    })
+}
+
+fn page(cursor: Option<&str>, rows: Vec<Value>) -> Reply {
+    data(json!({ "models": { "cursor": cursor, "results": rows } }))
+}
+
+fn key() -> Secret {
+    Secret::new("sk-secret-123".into())
+}
+
+fn rejected(text: &str) -> BackendError {
+    BackendError::Rejected(text.into())
+}
+
+// ─── models and providers ────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn models_are_read_page_by_page_and_marked_configured() {
+    let (mock, client) = mock().await;
+    mock.on("PolywrightConfig", config_reply(&[], "openai"))
+        .on(
+            "PolywrightModels",
+            page(
+                Some("c1"),
+                vec![
+                    row("openai", "gpt", &["image/*"]),
+                    row("anthropic", "claude", &[]),
+                ],
+            ),
+        )
+        .on(
+            "PolywrightModels",
+            page(None, vec![row("acme", "mesh", &["model/*"])]),
+        );
+    let models = models(&client, T).await.expect("models");
+    let summary: Vec<(String, String, bool)> = models
+        .iter()
+        .map(|m| (m.provider.clone(), m.model.clone(), m.configured))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("openai".into(), "gpt".into(), true),
+            ("anthropic".into(), "claude".into(), false),
+            ("acme".into(), "mesh".into(), true),
+        ]
+    );
+    assert_eq!(models[0].input_types, ["image/*"]);
+    assert_eq!(models[0].output_types, ["text/*"]);
+    assert!(models[0].supports_tools);
+    let pages: Vec<Value> = mock
+        .requests("PolywrightModels")
+        .into_iter()
+        .map(|r| r.variables)
+        .collect();
+    assert_eq!(pages, [json!({ "after": null }), json!({ "after": "c1" })]);
+}
+
+#[tokio::test]
+async fn a_cursor_that_never_ends_stops_after_the_page_cap() {
+    let (mock, client) = mock().await;
+    mock.on("PolywrightConfig", config_reply(&[], "")).on(
+        "PolywrightModels",
+        page(Some("again"), vec![row("openai", "gpt", &[])]),
+    );
+    let models = models(&client, T).await.expect("models");
+    assert_eq!(models.len(), MAX_MODEL_PAGES);
+    assert_eq!(mock.requests("PolywrightModels").len(), MAX_MODEL_PAGES);
+}
+
+#[tokio::test]
+async fn models_fail_when_the_config_or_a_page_cannot_be_read() {
+    let (mock, client) = mock().await;
+    assert!(matches!(
+        models(&client, T).await,
+        Err(BackendError::Unavailable(_))
+    ));
+    mock.on("PolywrightConfig", config_reply(&[], "openai")).on(
+        "PolywrightModels",
+        gql_error("BAD_USER_INPUT", "bad cursor"),
+    );
+    assert_eq!(
+        models(&client, T).await,
+        Err(rejected("bad cursor (BAD_USER_INPUT)"))
+    );
+}
+
+#[tokio::test]
+async fn providers_list_the_config_s_providers_then_its_gateways() {
+    let (mock, client) = mock().await;
+    mock.on(
+        "PolywrightConfig",
+        config_reply(&["anthropic", "openai"], "openai"),
+    );
+    let (providers, order) = providers(&client, T).await.expect("providers");
+    let summary: Vec<(&str, ProviderAuth, bool)> = providers
+        .iter()
+        .map(|p| (p.id.as_str(), p.auth, p.configured))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("openai", ProviderAuth::ApiKey, true),
+            ("anthropic", ProviderAuth::ApiKey, false),
+            ("codex", ProviderAuth::SignIn, false),
+            ("ollama", ProviderAuth::None, true),
+            ("future", ProviderAuth::Other, false),
+            ("acme", ProviderAuth::Other, true),
+        ]
+    );
+    assert_eq!(providers[2].name, "OpenAI Codex");
+    assert_eq!(order, ["anthropic", "openai"]);
+}
+
+#[tokio::test]
+async fn an_empty_provider_order_falls_back_to_the_default_provider() {
+    let (mock, client) = mock().await;
+    mock.on("PolywrightConfig", config_reply(&[], "openai"))
+        .on("PolywrightConfig", config_reply(&[], ""));
+    assert_eq!(providers(&client, T).await.expect("first").1, ["openai"]);
+    assert_eq!(
+        providers(&client, T).await.expect("second").1,
+        Vec::<String>::new()
+    );
+}
+
+#[tokio::test]
+async fn providers_fail_when_the_config_cannot_be_read() {
+    let (_mock, client) = mock().await;
+    assert!(providers(&client, T).await.is_err());
+}
+
+// ─── connecting ──────────────────────────────────────────────────────────────
+
+fn api_key(provider: &str) -> ConnectHow {
+    ConnectHow::ApiKey {
+        provider: provider.into(),
+        get_key_url: None,
+    }
+}
+
+fn endpoint(needs_key: bool, models: &[&str]) -> ConnectHow {
+    ConnectHow::Endpoint {
+        name: "openrouter".into(),
+        base_url: "https://openrouter.ai/api/v1".into(),
+        models: models.iter().map(|m| m.to_string()).collect(),
+        needs_key,
+    }
+}
+
+fn script(base_url: Option<&str>) -> ConnectHow {
+    ConnectHow::Script {
+        name: "acme".into(),
+        source: "fn inference(state, request) { () }".into(),
+        base_url: base_url.map(str::to_string),
+        models: vec!["mesh-1".into()],
+        needs_key: false,
+    }
+}
+
+#[test]
+fn a_provider_that_needs_a_key_is_refused_without_one() {
+    let key = key();
+    assert_eq!(
+        check_key(&api_key("openai"), None),
+        Err(rejected("openai needs an API key to connect"))
+    );
+    assert_eq!(check_key(&api_key("openai"), Some(&key)), Ok(()));
+    assert_eq!(
+        check_key(&endpoint(true, &[]), None),
+        Err(rejected("openrouter needs an API key to connect"))
+    );
+    assert_eq!(check_key(&endpoint(false, &[]), None), Ok(()));
+    assert_eq!(check_key(&script(None), None), Ok(()));
+    let sign_in = ConnectHow::SignIn {
+        provider: "codex".into(),
+    };
+    assert_eq!(check_key(&sign_in, None), Ok(()));
+}
+
+fn updated() -> Reply {
+    data(json!({ "updateConfig": { "config": { "gateways": [] } } }))
+}
+
+fn upserted(compiles: Option<bool>, error: Option<&str>) -> Reply {
+    data(json!({ "upsertScript": { "script": {
+        "name": "acme", "compiles": compiles, "compileError": error,
+    } } }))
+}
+
+fn update_requests(mock: &Mock) -> Vec<Value> {
+    mock.requests("PolywrightUpdateConfig")
+        .into_iter()
+        .map(|r| r.variables["request"].clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn an_api_key_is_written_to_its_provider() {
+    let (mock, client) = mock().await;
+    mock.on("PolywrightUpdateConfig", updated());
+    let key = key();
+    let written = write_provider(&client, &api_key("openai"), Some(&key), T).await;
+    assert_eq!(
+        written,
+        Ok(Written::Connected {
+            provider: "openai".into()
+        })
+    );
+    assert_eq!(
+        update_requests(&mock),
+        [json!({ "providers": [{ "provider": "openai", "key": "sk-secret-123" }] })]
+    );
+}
+
+#[tokio::test]
+async fn an_endpoint_becomes_an_openai_compatible_gateway() {
+    let (mock, client) = mock().await;
+    mock.on("PolywrightUpdateConfig", updated());
+    let key = key();
+    write_provider(&client, &endpoint(true, &["mesh"]), Some(&key), T)
+        .await
+        .expect("with a key");
+    write_provider(&client, &endpoint(false, &[]), None, T)
+        .await
+        .expect("without one");
+    assert_eq!(
+        update_requests(&mock),
+        [
+            json!({ "upsertGateways": [{
+                "name": "openrouter", "kind": "OPENAI_COMPATIBLE",
+                "baseUrl": "https://openrouter.ai/api/v1", "apiKey": "sk-secret-123",
+                "models": ["mesh"],
+            }] }),
+            json!({ "upsertGateways": [{
+                "name": "openrouter", "kind": "OPENAI_COMPATIBLE",
+                "baseUrl": "https://openrouter.ai/api/v1",
+            }] }),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_script_is_written_then_served_by_a_script_gateway() {
+    let (mock, client) = mock().await;
+    mock.on("PolywrightUpsertScript", upserted(Some(true), None))
+        .on("PolywrightUpdateConfig", updated());
+    let written = write_provider(&client, &script(Some("https://api.acme.dev")), None, T).await;
+    assert_eq!(
+        written,
+        Ok(Written::Connected {
+            provider: "acme".into()
+        })
+    );
+    assert_eq!(
+        mock.requests("PolywrightUpsertScript")[0].variables,
+        json!({ "request": {
+            "script": { "kind": "PROVIDER", "name": "acme" },
+            "content": "fn inference(state, request) { () }",
+        } })
+    );
+    assert_eq!(
+        update_requests(&mock),
+        [json!({ "upsertGateways": [{
+            "name": "acme", "kind": "SCRIPT", "baseUrl": "https://api.acme.dev",
+            "script": "acme", "models": ["mesh-1"],
+        }] })]
+    );
+}
+
+#[tokio::test]
+async fn a_script_that_does_not_compile_is_taken_out_and_refused() {
+    let _t = polywright_testkit::tracing_guard();
+    let (mock, client) = mock().await;
+    mock.on(
+        "PolywrightUpsertScript",
+        upserted(Some(false), Some("line 1: oops")),
+    )
+    .on("PolywrightUpsertScript", upserted(None, None))
+    .on("PolywrightDeleteScript", gql_error("NOT_FOUND", "gone"))
+    .on(
+        "PolywrightDeleteScript",
+        data(json!({ "deleteScript": { "deletedId": "script:provider:acme" } })),
+    );
+    assert_eq!(
+        write_provider(&client, &script(None), None, T).await,
+        Err(rejected(
+            "The acme script does not compile, so it was not installed: line 1: oops"
+        ))
+    );
+    assert_eq!(
+        write_provider(&client, &script(None), None, T).await,
+        Err(rejected(
+            "The acme script does not compile, so it was not installed: Leviath did not say why"
+        ))
+    );
+    let removed = mock.requests("PolywrightDeleteScript");
+    assert_eq!(removed.len(), 2);
+    assert_eq!(
+        removed[0].variables,
+        json!({ "request": { "script": { "kind": "PROVIDER", "name": "acme" } } })
+    );
+    assert!(mock.requests("PolywrightUpdateConfig").is_empty());
+}
+
+#[tokio::test]
+async fn a_sign_in_answers_where_to_go() {
+    let (mock, client) = mock().await;
+    mock.on(
+        "PolywrightSignIn",
+        data(json!({ "signInProvider": { "authorizeUrl": "http://localhost:1455/auth" } })),
+    );
+    let how = ConnectHow::SignIn {
+        provider: "codex".into(),
+    };
+    assert_eq!(
+        write_provider(&client, &how, None, T).await,
+        Ok(Written::SignIn {
+            provider: "codex".into(),
+            url: "http://localhost:1455/auth".into(),
+        })
+    );
+    assert_eq!(
+        mock.requests("PolywrightSignIn")[0].variables,
+        json!({ "request": { "provider": "codex" } })
+    );
+}
+
+#[tokio::test]
+async fn every_write_reports_leviath_s_refusal() {
+    let (mock, client) = mock().await;
+    let key = key();
+    let sign_in = ConnectHow::SignIn {
+        provider: "codex".into(),
+    };
+    for how in [
+        api_key("openai"),
+        endpoint(false, &[]),
+        script(None),
+        sign_in,
+    ] {
+        let written = write_provider(&client, &how, Some(&key), T).await;
+        assert!(
+            matches!(written, Err(BackendError::Unavailable(_))),
+            "{how:?}"
+        );
+    }
+    // A script that compiles, whose gateway is refused.
+    mock.on("PolywrightUpsertScript", upserted(Some(true), None))
+        .on("PolywrightUpdateConfig", gql_error("BAD_USER_INPUT", "no"));
+    assert_eq!(
+        write_provider(&client, &script(None), None, T).await,
+        Err(rejected("no (BAD_USER_INPUT)"))
+    );
+}
+
+#[tokio::test]
+async fn a_refresh_asks_for_one_provider_and_says_when_it_fails() {
+    let (mock, client) = mock().await;
+    assert_eq!(
+        refresh(&client, "openai", T).await,
+        Err(BackendError::Unavailable(
+            "openai is connected, but Leviath could not list its models yet (the backend is \
+             unavailable: no reply for PolywrightRefreshModels (INTERNAL))"
+                .into()
+        ))
+    );
+    mock.on(
+        "PolywrightRefreshModels",
+        data(json!({ "refreshModels": { "models": [] } })),
+    );
+    assert_eq!(refresh(&client, "openai", T).await, Ok(()));
+    assert_eq!(
+        mock.requests("PolywrightRefreshModels")[1].variables,
+        json!({ "request": { "provider": "openai" } })
+    );
+}
+
+// ─── sign-in ─────────────────────────────────────────────────────────────────
+
+fn signed(enabled: bool, signed_in: bool) -> Reply {
+    data(json!({ "provider": { "enabled": enabled, "signedIn": signed_in } }))
+}
+
+const POLL: Duration = Duration::from_millis(5);
+
+#[tokio::test]
+async fn a_sign_in_is_waited_for() {
+    let (mock, client) = mock().await;
+    mock.on("PolywrightProvider", signed(true, false))
+        .on("PolywrightProvider", signed(true, true));
+    assert!(wait_for_sign_in(&client, "codex", POLL, T, T).await);
+    assert_eq!(mock.requests("PolywrightProvider").len(), 2);
+    assert!(mock.requests("PolywrightUpdateConfig").is_empty());
+}
+
+#[tokio::test]
+async fn a_provider_signed_in_but_off_is_turned_on() {
+    let (mock, client) = mock().await;
+    mock.on("PolywrightProvider", data(json!({ "provider": null })))
+        .on("PolywrightProvider", signed(false, true))
+        .on("PolywrightUpdateConfig", updated());
+    assert!(wait_for_sign_in(&client, "codex", POLL, T, T).await);
+    assert_eq!(
+        update_requests(&mock),
+        [json!({ "providers": [{ "provider": "codex", "isEnabled": true }] })]
+    );
+}
+
+#[tokio::test]
+async fn a_sign_in_that_fails_lapses_or_cannot_be_turned_on_comes_to_nothing() {
+    let _t = polywright_testkit::tracing_guard();
+    let (mock, client) = mock().await;
+    // The question itself fails.
+    assert!(!wait_for_sign_in(&client, "codex", POLL, T, T).await);
+    // Signed in, but it will not turn on.
+    mock.on("PolywrightProvider", signed(false, true));
+    assert!(!wait_for_sign_in(&client, "codex", POLL, T, T).await);
+    // Never signed in.
+    let (mock, client) = self::mock().await;
+    mock.on("PolywrightProvider", signed(true, false));
+    let within = Duration::from_millis(40);
+    assert!(!wait_for_sign_in(&client, "codex", POLL, within, T).await);
+}
+
+// ─── web tools ───────────────────────────────────────────────────────────────
+
+fn tools_reply(installed: Value, agents: Value) -> Reply {
+    let mut answer = json!({ "installed": { "results": installed } });
+    for agent in [
+        "researcher",
+        "deep_researcher",
+        "wide_researcher",
+        "data_analyst",
+    ] {
+        answer[agent] = agents.get(agent).cloned().unwrap_or(Value::Null);
+    }
+    data(answer)
+}
+
+fn shipping(tools: &[&str]) -> Value {
+    let results: Vec<Value> = tools
+        .iter()
+        .map(|t| json!({ "name": t, "content": format!("// @tool {t}") }))
+        .collect();
+    json!({ "scripts": { "results": results } })
+}
+
+#[tokio::test]
+async fn web_tools_are_copied_from_the_first_research_agent_that_ships_them() {
+    let (mock, client) = mock().await;
+    mock.on(
+        "PolywrightWebTools",
+        tools_reply(
+            json!([
+                { "name": "web_search", "compiles": true },
+                { "name": "web_fetch", "compiles": false },
+            ]),
+            json!({
+                "wide_researcher": shipping(&["web_search"]),
+                "data_analyst": shipping(&["web_search", "web_fetch"]),
+            }),
+        ),
+    );
+    let plan = plan_web_tools(&client, T).await.expect("plan");
+    assert_eq!(
+        plan,
+        [("web_fetch".to_string(), "// @tool web_fetch".to_string())]
+    );
+    let filter = |scope: &str| {
+        json!({
+            "kind": { "eq": "TOOL" }, "scope": { "eq": scope },
+            "name": { "in": ["web_search", "web_fetch"] },
+        })
+    };
+    assert_eq!(
+        mock.requests("PolywrightWebTools")[0].variables,
+        json!({ "global": filter("GLOBAL"), "own": filter("BLUEPRINT") })
+    );
+}
+
+#[tokio::test]
+async fn web_tools_already_installed_need_nothing_and_none_to_copy_is_refused() {
+    let (mock, client) = mock().await;
+    mock.on(
+        "PolywrightWebTools",
+        tools_reply(
+            json!([
+                { "name": "web_search", "compiles": true },
+                { "name": "web_fetch", "compiles": true },
+            ]),
+            json!({}),
+        ),
+    )
+    .on(
+        "PolywrightWebTools",
+        tools_reply(
+            json!([]),
+            json!({ "researcher": shipping(&["web_search"]) }),
+        ),
+    );
+    assert_eq!(plan_web_tools(&client, T).await, Ok(vec![]));
+    assert_eq!(
+        plan_web_tools(&client, T).await,
+        Err(rejected(NO_WEB_TOOLS))
+    );
+}
+
+#[tokio::test]
+async fn web_tools_cannot_be_planned_without_an_answer() {
+    let (_mock, client) = mock().await;
+    assert!(plan_web_tools(&client, T).await.is_err());
+}
+
+#[tokio::test]
+async fn planned_tools_are_written_for_every_agent() {
+    let (mock, client) = mock().await;
+    mock.on("PolywrightUpsertScript", upserted(Some(true), None));
+    let plan = vec![
+        ("web_search".to_string(), "a".to_string()),
+        ("web_fetch".to_string(), "b".to_string()),
+    ];
+    assert_eq!(write_tools(&client, &plan, T).await, Ok(()));
+    let written: Vec<Value> = mock
+        .requests("PolywrightUpsertScript")
+        .into_iter()
+        .map(|r| r.variables["request"]["script"].clone())
+        .collect();
+    assert_eq!(
+        written,
+        [
+            json!({ "kind": "TOOL", "name": "web_search" }),
+            json!({ "kind": "TOOL", "name": "web_fetch" }),
+        ]
+    );
+    let (_mock, client) = self::mock().await;
+    assert!(write_tools(&client, &plan, T).await.is_err());
+}
+
+// ─── validation ──────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn a_valid_graph_has_no_issues_and_an_invalid_one_says_why() {
+    let (mock, client) = mock().await;
+    mock.on(
+        "PolywrightValidateSpawn",
+        data(json!({ "validateSpawn": {
+            "__typename": "SpawnSummaryOutput", "title": "t", "entryStage": "a",
+            "workdir": "/p", "warnings": [],
+        } })),
+    )
+    .on(
+        "PolywrightValidateSpawn",
+        data(
+            json!({ "validateSpawn": { "__typename": "SpawnRejectedOutput", "issues": [
+            { "path": "inputs.task", "code": "REQUIRED", "message": "missing", "hint": null },
+            { "path": "inputs", "code": "REQUIRED", "message": "missing", "hint": null },
+            { "path": "graph.stages[0].model", "code": "UNKNOWN", "message": "no such model",
+              "hint": "configure a provider" },
+            { "path": "", "code": "INVALID", "message": "no entry stage", "hint": null },
+        ] } }),
+        ),
+    );
+    let graph = json!({ "entry": "a" });
+    assert_eq!(validate(&client, graph.clone(), "/p", T).await, Ok(vec![]));
+    assert_eq!(
+        validate(&client, graph.clone(), "/p", T).await,
+        Ok(vec![
+            "graph.stages[0].model: no such model (configure a provider)".to_string(),
+            "no entry stage".to_string(),
+        ])
+    );
+    assert_eq!(
+        mock.requests("PolywrightValidateSpawn")[0].variables,
+        json!({ "request": { "source": { "graph": graph }, "workdir": "/p" } })
+    );
+    let (_mock, client) = self::mock().await;
+    assert!(validate(&client, json!({}), "/p", T).await.is_err());
+}
+
+// ─── keys ────────────────────────────────────────────────────────────────────
+
+#[test]
+fn a_key_is_masked_out_of_every_kind_of_error() {
+    let key = key();
+    let said = "Leviath said sk-secret-123 is wrong";
+    let masked = "Leviath said *** is wrong".to_string();
+    let cases = [
+        (
+            BackendError::Unavailable(said.into()),
+            BackendError::Unavailable(masked.clone()),
+        ),
+        (
+            BackendError::Rejected(said.into()),
+            BackendError::Rejected(masked.clone()),
+        ),
+        (
+            BackendError::NotFound(said.into()),
+            BackendError::NotFound(masked.clone()),
+        ),
+        (
+            BackendError::Transport(said.into()),
+            BackendError::Transport(masked),
+        ),
+    ];
+    for (error, expected) in cases {
+        assert_eq!(mask(error.clone(), None), error);
+        assert_eq!(
+            mask(error.clone(), Some(&Secret::new(String::new()))),
+            error
+        );
+        assert_eq!(mask(error, Some(&key)), expected);
+    }
+}

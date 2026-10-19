@@ -1,0 +1,322 @@
+//! The GraphQL documents of the model catalog and provider setup, and the
+//! shapes of their answers.
+//!
+//! Hand-written and kept to the fields PolyWright reads, like
+//! [`crate::ops`], and validated against Leviath's committed SDL the same way.
+//! [`UPDATE_CONFIG`], [`UPSERT_SCRIPT`], [`DELETE_SCRIPT`] and [`SIGN_IN`]
+//! need `--allow-admin`, so they go to an [`crate::admin::AdminSession`]
+//! (and so does [`PROVIDER`] while a sign-in that session started is
+//! waiting); the rest go to a window's own sidecar.
+
+use serde::Deserialize;
+
+use crate::ops::Issue;
+
+/// One page of the model catalog.
+pub const MODELS: &str = "query PolywrightModels($after: Cursor) {
+  models(first: 200, after: $after) {
+    cursor
+    results { modelId providerName displayName supportsTools inputTypes outputTypes }
+  }
+}";
+
+/// The providers and gateways in the config, and how a bare model name is
+/// routed.
+pub const CONFIG: &str = "query PolywrightConfig {
+  config {
+    routing { defaultProvider providerOrder }
+    providers { id name auth isEnabled }
+    gateways { name }
+  }
+}";
+
+/// Change the config: a provider's key or switch, or a gateway.
+pub const UPDATE_CONFIG: &str = "mutation PolywrightUpdateConfig($request: UpdateConfigRequest!) {
+  updateConfig(request: $request) { config { gateways { name } } }
+}";
+
+/// Write a Rhai script, and say whether it compiles.
+pub const UPSERT_SCRIPT: &str = "mutation PolywrightUpsertScript($request: UpsertScriptRequest!) {
+  upsertScript(request: $request) { script { name compiles compileError } }
+}";
+
+/// Remove a Rhai script.
+pub const DELETE_SCRIPT: &str = "mutation PolywrightDeleteScript($request: DeleteScriptRequest!) {
+  deleteScript(request: $request) { deletedId }
+}";
+
+/// Ask the providers for their models again.
+pub const REFRESH: &str = "mutation PolywrightRefreshModels($request: RefreshModelsRequest!) {
+  refreshModels(request: $request) { models { id } }
+}";
+
+/// Start a browser sign-in to a subscription provider.
+pub const SIGN_IN: &str = "mutation PolywrightSignIn($request: SignInProviderRequest!) {
+  signInProvider(request: $request) { authorizeUrl }
+}";
+
+/// Whether a browser sign-in provider is signed in, and turned on.
+pub const PROVIDER: &str = "query PolywrightProvider($name: String!) {
+  provider(name: $name) { enabled signedIn }
+}";
+
+/// Check a spawn request without starting it.
+pub const VALIDATE: &str = "mutation PolywrightValidateSpawn($request: SpawnRunRequest!) {
+  validateSpawn(request: $request) {
+    __typename
+    ... on SpawnSummaryOutput { title entryStage workdir warnings { path message } }
+    ... on SpawnRejectedOutput { issues { path code message hint } }
+  }
+}";
+
+/// The web tools already installed for every agent, and the copies Leviath's
+/// bundled research agents ship, by `$tools`' names.
+pub const WEB_TOOLS: &str = "query PolywrightWebTools($global: ScriptInput!, $own: ScriptInput!) {
+  installed: scripts(filter: $global) { results { name compiles } }
+  researcher: blueprint(name: \"researcher\") { ...webTools }
+  deep_researcher: blueprint(name: \"deep-researcher\") { ...webTools }
+  wide_researcher: blueprint(name: \"wide-researcher\") { ...webTools }
+  data_analyst: blueprint(name: \"data-analyst\") { ...webTools }
+}
+fragment webTools on BlueprintOutput {
+  scripts(filter: $own) { results { name content } }
+}";
+
+/// The script kind of a tool.
+pub const KIND_TOOL: &str = "TOOL";
+/// The script kind of a model provider.
+pub const KIND_PROVIDER: &str = "PROVIDER";
+
+/// One model, as [`MODELS`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelRow {
+    /// The model id, as its provider names it.
+    pub model_id: String,
+    /// The provider's registry name.
+    pub provider_name: String,
+    /// The name to show.
+    pub display_name: Option<String>,
+    /// Whether it takes tools.
+    pub supports_tools: bool,
+    /// The mime patterns it takes.
+    pub input_types: Vec<String>,
+    /// The mime patterns it produces.
+    pub output_types: Vec<String>,
+}
+
+/// One page of models.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ModelPage {
+    /// Where the next page starts; `None` on the last.
+    pub cursor: Option<String>,
+    /// The models.
+    pub results: Vec<ModelRow>,
+}
+
+/// `{ models }` from [`MODELS`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ModelsData {
+    /// The page.
+    pub models: ModelPage,
+}
+
+/// How a bare model name is routed.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Routing {
+    /// The provider that decides when the order says nothing.
+    pub default_provider: String,
+    /// The providers allowed to serve a bare name, best first.
+    pub provider_order: Vec<String>,
+}
+
+/// How a provider proves who the user is, in Leviath's words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum AuthKind {
+    /// A key in the config.
+    ApiKey,
+    /// A browser sign-in.
+    SignIn,
+    /// Neither.
+    None,
+    /// A way this build has no name for.
+    #[serde(other)]
+    Unknown,
+}
+
+/// One provider in the config.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderRow {
+    /// Its id, which a config write names.
+    pub id: String,
+    /// The name to show.
+    pub name: String,
+    /// How it proves who the user is.
+    pub auth: AuthKind,
+    /// Whether a run may route to it.
+    pub is_enabled: bool,
+}
+
+/// A custom gateway, by name.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct GatewayRow {
+    /// Its name, which stages route to.
+    pub name: String,
+}
+
+/// `config` in [`CONFIG`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ConfigShape {
+    /// The routing.
+    pub routing: Routing,
+    /// Every provider this build knows.
+    pub providers: Vec<ProviderRow>,
+    /// The custom gateways.
+    pub gateways: Vec<GatewayRow>,
+}
+
+/// `{ config }` from [`CONFIG`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ConfigData {
+    /// The config.
+    pub config: ConfigShape,
+}
+
+/// A script as a write left it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WrittenScript {
+    /// Its name.
+    pub name: String,
+    /// Whether it compiles.
+    pub compiles: Option<bool>,
+    /// Why not, when it does not.
+    pub compile_error: Option<String>,
+}
+
+/// `upsertScript` in [`UPSERT_SCRIPT`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Upserted {
+    /// The script.
+    pub script: WrittenScript,
+}
+
+/// `{ upsertScript }`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertData {
+    /// The answer.
+    pub upsert_script: Upserted,
+}
+
+/// `signInProvider` in [`SIGN_IN`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignInStarted {
+    /// Where the person goes to sign in.
+    pub authorize_url: String,
+}
+
+/// `{ signInProvider }`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignInData {
+    /// The answer.
+    pub sign_in_provider: SignInStarted,
+}
+
+/// A sign-in provider's state, from [`PROVIDER`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignInState {
+    /// Whether the config has it turned on.
+    pub enabled: bool,
+    /// Whether a sign-in is stored.
+    pub signed_in: bool,
+}
+
+/// `{ provider }` from [`PROVIDER`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ProviderData {
+    /// The provider; `None` for one that is not signed in to by browser.
+    pub provider: Option<SignInState>,
+}
+
+/// What `validateSpawn` answered.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "__typename")]
+pub enum ValidateOutcome {
+    /// The request would start a run.
+    SpawnSummaryOutput {},
+    /// It would be refused.
+    SpawnRejectedOutput {
+        /// Why.
+        issues: Vec<Issue>,
+    },
+}
+
+/// `{ validateSpawn }`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ValidateData {
+    /// The answer.
+    pub validate_spawn: ValidateOutcome,
+}
+
+/// A global tool already installed.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct InstalledTool {
+    /// Its name.
+    pub name: String,
+    /// Whether it compiles.
+    pub compiles: Option<bool>,
+}
+
+/// The installed global tools.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct InstalledTools {
+    /// The tools.
+    pub results: Vec<InstalledTool>,
+}
+
+/// A tool's source, from a bundled agent.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ToolSource {
+    /// Its name.
+    pub name: String,
+    /// Its source.
+    pub content: String,
+}
+
+/// A page of tool sources.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ToolSources {
+    /// The sources.
+    pub results: Vec<ToolSource>,
+}
+
+/// One bundled agent's own tools.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct AgentTools {
+    /// Its scripts.
+    pub scripts: ToolSources,
+}
+
+/// What [`WEB_TOOLS`] answered. Each agent is `None` when it is not
+/// installed.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct WebToolsData {
+    /// The web tools every agent already has.
+    pub installed: InstalledTools,
+    /// `researcher`.
+    pub researcher: Option<AgentTools>,
+    /// `deep-researcher`.
+    pub deep_researcher: Option<AgentTools>,
+    /// `wide-researcher`.
+    pub wide_researcher: Option<AgentTools>,
+    /// `data-analyst`.
+    pub data_analyst: Option<AgentTools>,
+}

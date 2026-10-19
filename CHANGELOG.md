@@ -17,6 +17,9 @@ Release binaries ship through the alpha, beta and stable channels described in [
   - Settings is a dialog, opened from the menu bar. It includes the project's own settings, saved with the code.
   - Setup is one plain-language checklist, with technical details tucked away.
   - A native macOS menu bar, and a menu strip on Windows and Linux. An About dialog with a Report a Bug button.
+  - About and Settings close with the platform's own close control: the traffic lights on macOS, the title bar's × on Windows, and GNOME's round button on Linux.
+  - Opening a window from the terminal (`polywright`, `open`, `new`) returns at once, like `code .`, and the window logs to a file. `--foreground` (or `--wait`) keeps it attached instead.
+  - The debug window, its shortcuts and `--debug-ui` are in development builds only.
   - A new look: the Watermelon palette in light and dark, the Building blocks mark, and Inter and JetBrains Mono, which are bundled.
 - **Quieter.** Clicks and other everyday actions make no sound. An optional chime, off by default, plays when long work finishes while the window is in the background.
 
