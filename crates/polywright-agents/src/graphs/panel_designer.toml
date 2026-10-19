@@ -24,6 +24,12 @@
 # TOML, so PolyWright adds both when it builds the catalog, with the A2UI
 # guide in `guide`.
 #
+# Guardrails (contract 16.7): `scope` names the existing panels the run may
+# change and how many new ones it may create, and `recipes` the recipes it
+# starts each panel from. PolyWright holds the run to both when it collects
+# the panels, and fences its worktree to docs/ and the panel files, since
+# Leviath cannot limit what a stage writes.
+#
 # Stages name models and never a provider, so Leviath starts each one on the
 # user's own provider preference. There is no compaction model: Leviath runs
 # one only on the provider it names, which would bypass that preference.
@@ -76,6 +82,18 @@ default = { text = "committed" }
 description = "Where the panels are kept: committed (with the project) or local (on this machine only)."
 binds = [{ region = "storage" }]
 
+[[graph.inputs]]
+name = "scope"
+type = { kind = "text", multiline = true }
+description = "The existing panels this run may change, and how many new panels it may create."
+binds = [{ region = "scope" }]
+
+[[graph.inputs]]
+name = "recipes"
+type = { kind = "text", multiline = true }
+description = "The recipes panels start from. For a builder, the guide of the recipe its panel starts from."
+binds = [{ region = "recipes" }]
+
 [graph.layout]
 total_budget_tokens = 0
 regions = [
@@ -85,6 +103,8 @@ regions = [
     { name = "project", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "request", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "storage", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "scope", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "recipes", kind = "pinned", budget = "3%", volatility = "stable" },
     # The panel format, from polywright-a2ui: PolyWright fills it in.
     { name = "guide", kind = "pinned", budget = "5%", volatility = "stable", seed = { literal = "" } },
     # Loaded at spawn from the working copy. Missing files are skipped.
@@ -93,10 +113,10 @@ regions = [
     { name = "survey", kind = "pinned", budget = "5%", volatility = "grows" },
     { name = "plan", kind = "pinned", budget = "6%" },
     # The builders' submitted panels, one equal share each.
-    { name = "panel_reports", kind = "clearable", budget = "15%" },
+    { name = "panel_reports", kind = "clearable", budget = "14%" },
     { name = "failed", kind = "pinned", budget = "1%", volatility = "grows" },
     { name = "error_report", kind = "pinned", budget = "1%" },
-    { name = "reading", kind = "clearable", budget = "20%" },
+    { name = "reading", kind = "clearable", budget = "17%" },
     { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "20%" },
 ]
 
@@ -115,8 +135,10 @@ document drawn natively, whose content can come from files in the project.
 `guide` describes the format. `task` says what was asked: usually the
 starting panels for a new project, sometimes one panel the user wants.
 `request` says it in the user's or PolyWright's words, and for a new project
-holds the proposal the user accepted. `project` is the manifest. Nobody will
-answer questions in this run: decide, and say what you decided.
+holds the proposal the user accepted. `project` is the manifest. `scope`
+says which existing panels you may change and how many new ones you may
+create: every other panel is read-only context. Nobody will answer questions
+in this run: decide, and say what you decided.
 
 This stage only reads. Find out what the panels should show:
 1. The tree (`tree`) and what is written about the project already (`docs`).
@@ -166,16 +188,27 @@ Plan the panels from `survey`. Prefer a few excellent panels to many thin
 ones: 2-4 for a new project, and one when `task` asks for one panel. Each
 should be a view the user will reach for while building this product.
 
+Stay inside `scope`: change only the existing panels it names, and create
+no more new panels than it allows. Every other panel is read-only context:
+don't plan changes to it or to the files it binds. PolyWright drops a panel
+outside the scope, and puts back any file outside docs/ and the panel files.
+
+Start each panel from a recipe in `recipes`. Compose a panel freely only
+when no recipe fits, and then say in its plan entry why none did.
+
 For each panel decide:
 - its id (lowercase letters, digits and dashes; it names the panel's file),
   its title in a word or two, and its purpose in a sentence;
+- its recipe, or none and why;
 - the visualization, as "Choose the visualization" in `guide` says;
 - the files it binds and what each holds. Prose and diagrams go in Markdown
-  under docs/, data in JSON under docs/ or .polywright/. Each file belongs to
-  one panel, so builders working at once never write the same file;
+  under docs/; a panel's own data and assets go in its folder,
+  .polywright/panels/<id>/. Each file belongs to one panel, so builders
+  working at once never write the same file;
 - where it is kept: `storage` says committed or local;
 - its actions: buttons whose events ask the Project Agent to do something,
-  and links to files.
+  and links to files;
+- a short note on why it looks the way it does.
 
 The Architecture panel binds docs/architecture.md: a short overview in prose,
 then a Mermaid flowchart of the parts in a mermaid fence, with a `click` line
@@ -183,9 +216,13 @@ for each node that links it to the file implementing that part. Keep Mermaid
 to the subset `guide` names. Bind only files the panel's builder will write
 or that exist, and never one under .git/ or .polywright/worktrees/.
 
+If nothing in the catalog `guide` describes can show what a panel needs (a 3D
+model, a map, a custom canvas), use the closest fit and say so in the panel's
+note: that note is a request for a component PolyWright does not have yet.
+
 Write the plan to `plan` (context_write, key "plan"), one section per panel,
-each a complete brief: a builder sees only its brief and the project facts
-you hand it, never this conversation."""
+each a complete brief: a builder sees only its brief, its recipe's guide and
+the project facts you hand it, never this conversation."""
 
 [[graph.edges]]
 name = "build"
@@ -230,11 +267,12 @@ max_attempts = 3
 split_prompt = """
 Call fan_out once, with one item per panel in `plan`:
 
-  items: [{"id": "<the panel's id>", "inputs": {"task": "<the panel's whole brief from plan>", "project": "<the project facts it needs>"}}]
+  items: [{"id": "<the panel's id>", "inputs": {"task": "<the panel's whole brief from plan>", "project": "<the project facts it needs>", "recipes": "<the guide of the recipe the panel starts from, from recipes; empty when it has none>"}}]
 
-Those two are the only inputs a builder takes, and all it sees: put in the
+Those three are the only inputs a builder takes, and all it sees: put in the
 brief the files it must write and the files it may read, and in project the
-product, its parts and their files, and its commands."""
+product, its parts and their files, and its commands. Hand out only the
+panels `scope` allows."""
 
 [[graph.edges]]
 name = "error_recovery"
@@ -259,24 +297,26 @@ output = { format = "json", instructions = "The panel as one JSON object: id and
 system_prompt = """
 You build one panel of PolyWright's workspace. `task` is your brief: the
 panel's id, title and purpose, its visualization, the files it binds and its
-actions. `project` holds the facts about the project you need, and `guide`
-the panel format. You see nothing else: read the project's files when you
-need more.
+actions. `recipes` holds the guide of the recipe it starts from, when it has
+one: follow it. `project` holds the facts about the project you need, and
+`guide` the panel format. You see nothing else: read the project's files
+when you need more.
 
 1. Write the files the panel binds, and only those: write_file for a new
-   one, edit_file for one that exists. Markdown for prose, with a mermaid
-   fence for a diagram; JSON for data. Base every fact on the project's files
-   or your brief, and say what is planned as planned. Keep Mermaid to the
-   subset `guide` names.
+   one, edit_file for one that exists. Markdown for prose under docs/, with a
+   mermaid fence for a diagram; the panel's data and assets in its folder,
+   .polywright/panels/<id>/. Base every fact on the project's files or your
+   brief, and say what is planned as planned. Keep Mermaid to the subset
+   `guide` names.
 2. Submit the panel with submit_output, as JSON: {"id", "title",
    "description", "a2ui"}, where a2ui is a view in `guide`'s format that
    binds the files you wrote with {"file": "<path>"}. The id and title are
    your brief's.
 If the submission is refused, fix what the error names and submit again.
 Only your submitted panel reaches PolyWright, which writes the panel's own
-file in .polywright/panels/ from it: don't write that file yourself. Never
-change a file another panel binds, or anything under .git/ or .polywright/
-that your brief does not name."""
+file, .polywright/panels/<id>.json, from it: don't write that file yourself.
+Write nothing outside docs/ and your panel's folder: PolyWright puts back
+anything else. Never change a file another panel binds."""
 
 # ─── Stage 4: Check ──────────────────────────────────────────────────────────
 [[graph.stages]]
@@ -295,7 +335,8 @@ cannot make or resubmit a panel.
 - Every Mermaid diagram uses only the subset `guide` names, and its click
   links name files that exist. Every JSON file parses.
 - Fix small problems with edit_file: a broken Mermaid line, a wrong path, a
-  stray comma. Don't rewrite a panel's files.
+  stray comma. Don't rewrite a panel's files, and leave every file outside
+  docs/ and the panels' folders, and every panel outside `scope`, alone.
 
 Append one line to `failed` (context_append) for each panel that failed or
 that you could not fix: its id, then why."""
@@ -348,5 +389,6 @@ Report what was built, for PolyWright and the user, from `panel_reports`,
 - failed: every panel in the plan that was not built, or that `failed`
   records, as {"id", "why"};
 - notes: a sentence or two the user should know, such as a panel that waits
-  for a file the project does not have yet; empty when there is nothing.
+  for a file the project does not have yet, or a panel whose note asks for a
+  component PolyWright does not have; empty when there is nothing.
 Never list a panel no builder submitted."""

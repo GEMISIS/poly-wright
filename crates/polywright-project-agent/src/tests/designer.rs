@@ -21,12 +21,13 @@ use super::creator::{
 };
 use super::support::*;
 use crate::creator::SCAFFOLD_WAITING;
+use crate::fence::recipe_brief;
 use crate::generate::{
     BUILDING, CHECKING, DESIGN_TASK, DESIGN_TITLE, DESIGNING, GENERATE, PANELS_WAITING,
     STARTING_REQUEST, summarize,
 };
 use crate::land::STARTING_PANELS;
-use crate::panels::{FIX_THEM, PANEL_DESIGNER};
+use crate::panels::{FIX_THEM, KEPT_OUT, OUTSIDE, PANEL_DESIGNER};
 
 /// The catalog's panel designer, as the fakes run it.
 fn designer() -> SpecialistDefinition {
@@ -186,6 +187,15 @@ fn a_new_project_lands_its_scaffold_then_its_designed_panels() {
         assert!(asked.contains(part), "{asked}");
     }
     assert_eq!(context("storage"), "committed");
+    // Boxed in: new panels only, from the recipes.
+    assert!(
+        context("scope").starts_with(
+            "Existing panels you may change: none.\nNew panels you may create: at most 4."
+        ),
+        "{}",
+        context("scope")
+    );
+    assert_eq!(context("recipes"), recipe_brief());
     assert_eq!(record(&h, &task).conversation, Some(fresh.clone()));
     assert_eq!(h.rig.reasoner.request_count(), 1, "the agent waits");
 
@@ -225,6 +235,11 @@ fn a_new_project_lands_its_scaffold_then_its_designed_panels() {
             ..built("broken", "Broken")
         },
     ]));
+    // A builder strayed outside docs/ and the panel files.
+    *h.rig.vcs.dirty.lock().unwrap() = vec![
+        "docs/architecture.md".to_string(),
+        "src/App.tsx".to_string(),
+    ];
     finish(&h, &task, TaskStatus::Succeeded, &designed());
 
     // The Project Agent then says what was added, ahead of the carried
@@ -267,11 +282,12 @@ fn a_new_project_lands_its_scaffold_then_its_designed_panels() {
     );
     let calls = h.rig.vcs.calls();
     let branch = format!("polywright/{}", task.0);
-    let applied = calls.iter().position(|c| *c == format!("apply {branch}"));
-    let committed = calls
-        .iter()
-        .position(|c| *c == format!("commit polywright: {DESIGN_TITLE}"));
-    assert!(committed.unwrap() < applied.unwrap(), "{calls:?}");
+    let at = |call: &str| calls.iter().position(|c| c == call).unwrap();
+    // Fenced, then committed, then applied: the fenced result lands.
+    let fenced = at("revert src/App.tsx");
+    let committed = at(&format!("commit polywright: {DESIGN_TITLE}"));
+    assert!(fenced < committed, "{calls:?}");
+    assert!(committed < at(&format!("apply {branch}")), "{calls:?}");
     let landed = record(&h, &task);
     assert_eq!(landed.disposition, TaskDisposition::Applied);
     let summary = landed.result.unwrap().summary;
@@ -279,6 +295,10 @@ fn a_new_project_lands_its_scaffold_then_its_designed_panels() {
         summary.starts_with(&format!(
             "Added Architecture and Roadmap.\n\n{FIX_THEM}\n- a panel: "
         )),
+        "{summary}"
+    );
+    assert!(
+        summary.contains(&format!("Kept out: src/App.tsx. {KEPT_OUT}")),
         "{summary}"
     );
     assert!(
@@ -524,10 +544,26 @@ fn a_designer_the_project_agent_dispatches_waits_in_changes() {
         )]),
         reply("The panel is in Changes."),
     ]));
+    // An existing panel the task does not name stays as it is.
+    let roadmap = panel::PanelFile {
+        id: "roadmap".to_string(),
+        title: "Roadmap".to_string(),
+        description: String::new(),
+        a2ui: json!({"components": []}),
+    };
+    panel::write_panel(&rig.project.root, PanelStorage::Committed, &roadmap).unwrap();
     let mut h = rig.start();
     let conversation = h.open();
     h.say(&conversation, "Make a panel that shows the tests");
     let task = h.task_started();
+    let request = h.rig.backend.wait_started(1)[0].clone();
+    let scope = &request
+        .context
+        .iter()
+        .find(|(name, _)| name == "scope")
+        .unwrap()
+        .1;
+    assert!(scope.contains("read-only context: don't change their files: roadmap."));
     h.rig.backend.emit(
         &task,
         TaskEvent::Accepted {
@@ -544,10 +580,10 @@ fn a_designer_the_project_agent_dispatches_waits_in_changes() {
             },
         },
     );
-    h.rig
-        .backend
-        .inner
-        .on_worker_outputs(Ok(vec![built("tests", "Tests")]));
+    h.rig.backend.inner.on_worker_outputs(Ok(vec![
+        built("tests", "Tests"),
+        built("roadmap", "Roadmap v2"),
+    ]));
     finish(&h, &task, TaskStatus::Succeeded, "Built it.");
     h.message(
         "the reply",
@@ -556,7 +592,9 @@ fn a_designer_the_project_agent_dispatches_waits_in_changes() {
     let (report, is_error) = result_of(&h.requests(2)[1], "d");
     assert!(!is_error);
     assert!(
-        report.contains("Summary: Built it.\n\nAdded Tests.\n"),
+        report.contains(&format!(
+            "Summary: Built it.\n\nAdded Tests.\n\n{OUTSIDE}\n- roadmap: it is an existing panel"
+        )),
         "{report}"
     );
     assert!(

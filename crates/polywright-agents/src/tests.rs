@@ -557,6 +557,7 @@ fn the_project_agent_names_every_one_way_category_and_tool() {
         "id in brackets",
         "dispatch the `panel_designer`",
         "Make a panel that",
+        "name the panel's id in the task",
     ] {
         assert!(text.contains(phrase), "says {phrase:?}");
     }
@@ -766,7 +767,8 @@ fn every_graph_is_a_well_formed_inline_graph() {
         );
 
         // The same five inputs, `task` required and bound to its region; the
-        // panel designer takes where its panels are kept too.
+        // panel designer takes where its panels are kept, its scope and the
+        // recipes too.
         let inputs = graph["inputs"].as_array().expect("inputs");
         let input_names: Vec<&str> = inputs
             .iter()
@@ -774,7 +776,7 @@ fn every_graph_is_a_well_formed_inline_graph() {
             .collect();
         let mut expected = SPECIALIST_INPUTS.to_vec();
         if id == PANEL_DESIGNER_ID {
-            expected.push("storage");
+            expected.extend(["storage", "scope", "recipes"]);
         }
         assert_eq!(input_names, expected, "{id}: inputs");
         assert_eq!(inputs[0]["required"], true, "{id}: task is required");
@@ -1472,9 +1474,23 @@ fn the_panel_designer_surveys_plans_builds_checks_and_reports() {
         "Each file belongs to one panel",
         "`storage` says committed or local",
         "never this conversation",
+        // The guardrails: scope, recipes first, and a note per panel.
+        "Stay inside `scope`",
+        "Every other panel is read-only context",
+        "Start each panel from a recipe in `recipes`",
+        "say in its plan entry why none did",
+        "a short note on why it looks the way it does",
+        "If nothing in the catalog",
+        ".polywright/panels/<id>/",
     ] {
         assert!(plan.contains(phrase), "plan says {phrase:?}");
     }
+    let builder = designer_stage(graph, PANEL_BUILDER_STAGE)["system_prompt"]
+        .as_str()
+        .expect("a prompt");
+    let builder = builder.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(builder.contains("`recipes` holds the guide of the recipe"));
+    assert!(builder.contains("Write nothing outside docs/ and your panel's folder"));
 }
 
 #[test]
@@ -1516,8 +1532,11 @@ fn the_panel_designer_fans_out_to_its_own_builders_as_leviath_documents() {
     );
     assert_eq!(workers[0]["stage"], PANEL_BUILDER_STAGE);
     let split = fan_out["split_prompt"].as_str().expect("a split prompt");
-    assert!(split.contains(r#""inputs": {"task": "#), "{split}");
-    assert!(split.contains(r#""project": "#), "{split}");
+    for input in ["task", "project", "recipes"] {
+        assert!(split.contains(&format!(r#""{input}": "#)), "{split}");
+    }
+    let words = split.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(words.contains("only the panels `scope` allows"), "{split}");
 
     // The builder may be run as a worker, must answer, writes files, and
     // ends its own run: no edge leaves it.

@@ -291,7 +291,8 @@ impl Service {
     /// Show the task's activity at once, then set it up and start it. When
     /// it cannot start, its activity fails with the reason, which is
     /// returned.
-    pub(crate) fn launch(self: &Arc<Self>, launch: Launch) -> Result<(), String> {
+    pub(crate) fn launch(self: &Arc<Self>, mut launch: Launch) -> Result<(), String> {
+        self.designer_inputs(&mut launch);
         let label = task_label(&launch.args.specialist, &launch.args.title);
         let activity = self.announce(label, ActivityKind::Agent, true);
         let started = self.start_task(launch, activity);

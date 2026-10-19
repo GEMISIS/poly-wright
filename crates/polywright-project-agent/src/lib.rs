@@ -41,6 +41,7 @@ mod capabilities;
 mod context;
 mod conversation;
 mod creator;
+mod fence;
 mod generate;
 mod land;
 mod panels;

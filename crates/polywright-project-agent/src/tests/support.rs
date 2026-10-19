@@ -208,6 +208,8 @@ pub(crate) struct FakeVcs {
     pub(crate) enclosing: Mutex<Option<PathBuf>>,
     /// With "gate_apply" in `fail`, apply waits here.
     pub(crate) apply_gate: Latch,
+    /// What a task's worktree changed before its commit, for every worktree.
+    pub(crate) dirty: Mutex<Vec<String>>,
 }
 
 impl FakeVcs {
@@ -218,6 +220,7 @@ impl FakeVcs {
             fail: Failures::default(),
             enclosing: Mutex::new(None),
             apply_gate: Latch::default(),
+            dirty: Mutex::new(Vec::new()),
             changed: vec![
                 ChangedFile {
                     path: "index.html".to_string(),
@@ -299,6 +302,15 @@ impl Vcs for FakeVcs {
     }
     fn remove_worktree(&self, worktree: &Path) -> Result<(), VcsError> {
         self.run(format!("remove {}", worktree.display()), "remove")
+    }
+    fn worktree_changes(&self, worktree: &Path) -> Result<Vec<String>, VcsError> {
+        let _ = worktree;
+        self.run("status".to_string(), "status")?;
+        Ok(self.dirty.lock().unwrap().clone())
+    }
+    fn revert_paths(&self, worktree: &Path, paths: &[String]) -> Result<(), VcsError> {
+        let _ = worktree;
+        self.run(format!("revert {}", paths.join(" ")), "revert")
     }
 }
 

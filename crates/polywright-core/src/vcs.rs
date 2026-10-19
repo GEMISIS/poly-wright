@@ -1,6 +1,7 @@
 //! Git, which makes specialist work a two-way door: every task works on its
 //! own branch in its own worktree, so applying or discarding it is one step.
 
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -58,6 +59,12 @@ pub trait Vcs: Send + Sync {
     /// Remove the task's worktree, keeping its branch (after it is applied,
     /// the merge holds its history).
     fn remove_worktree(&self, worktree: &Path) -> Result<(), VcsError>;
+    /// The paths `worktree` changed since its last commit, relative to it:
+    /// edited, deleted, and new files one by one.
+    fn worktree_changes(&self, worktree: &Path) -> Result<Vec<String>, VcsError>;
+    /// Put `paths` in `worktree` back as its last commit has them: an edited
+    /// or deleted file is restored, and a new one removed.
+    fn revert_paths(&self, worktree: &Path, paths: &[String]) -> Result<(), VcsError>;
 }
 
 /// A task's branch and where it started.
@@ -243,6 +250,22 @@ impl GitVcs {
                 ])
                 .arg(message),
         )
+    }
+
+    /// Run git's `args` in `dir` on `paths`, unless there are none.
+    fn on_paths(
+        &self,
+        dir: &Path,
+        name: &str,
+        args: &[&str],
+        paths: &[&String],
+    ) -> Result<(), VcsError> {
+        match paths.is_empty() {
+            true => Ok(()),
+            false => self
+                .run(name, self.git(dir).args(args).args(paths))
+                .map(drop),
+        }
     }
 
     /// Ok when a merge into the project's current branch is safe to start:
@@ -456,6 +479,40 @@ impl Vcs for GitVcs {
         }
         self.run("worktree remove", &mut remove).map(drop)
     }
+
+    /// `git status --porcelain -z`, with new files listed one by one and a
+    /// rename as a deletion and a new file.
+    fn worktree_changes(&self, worktree: &Path) -> Result<Vec<String>, VcsError> {
+        self.run(
+            "status",
+            self.git(worktree).args([
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--untracked-files=all",
+                "--no-renames",
+            ]),
+        )
+        .map(|listing| parse_status(&listing))
+    }
+
+    /// `git checkout HEAD --` for the paths the last commit has, and
+    /// `git clean -f --` for the rest.
+    fn revert_paths(&self, worktree: &Path, paths: &[String]) -> Result<(), VcsError> {
+        let mut listed = self.git(worktree);
+        listed.args(["ls-tree", "-r", "-z", "--name-only", "HEAD", "--"]);
+        self.run("ls-tree", listed.args(paths))
+            .and_then(|committed| {
+                let committed: BTreeSet<&str> = committed.split('\0').collect();
+                let (tracked, new): (Vec<&String>, Vec<&String>) = paths
+                    .iter()
+                    .partition(|path| committed.contains(path.as_str()));
+                self.on_paths(worktree, "checkout", &["checkout", "HEAD", "--"], &tracked)
+                    .and_then(|()| {
+                        self.on_paths(worktree, "clean", &["clean", "-f", "-q", "--"], &new)
+                    })
+            })
+    }
 }
 
 /// The commits to compare: from the task's recorded `base` when there is one
@@ -525,6 +582,17 @@ fn parse_name_status(listing: &str) -> Vec<ChangedFile> {
         });
     }
     files
+}
+
+/// The paths in `git status --porcelain=v1 -z`: each entry is two status
+/// letters, a space, and the path.
+fn parse_status(listing: &str) -> Vec<String> {
+    listing
+        .split('\0')
+        .filter_map(|entry| entry.get(3..))
+        .filter(|path| !path.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 fn change_of(status: &str) -> FileChange {

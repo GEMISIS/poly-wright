@@ -10,6 +10,9 @@
 //! the panels arrive with the rest of the task's changes. A panel that cannot
 //! be used is reported in the task's summary, for the Project Agent to fix
 //! with propose_view.
+//!
+//! Each run is boxed in ([`crate::fence`]): a panel outside its scope is not
+//! added, and its worktree keeps only docs and the panel files it may write.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
@@ -20,6 +23,7 @@ use polywright_core::panel::{self, PanelFile, PanelStorage};
 use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
 use serde_json::Value;
 
+use crate::fence::Scope;
 use crate::service::Service;
 
 /// The panel designer's id.
@@ -31,6 +35,20 @@ pub(crate) const MAX_BOUND_BYTES: u64 = 1024 * 1024;
 
 /// What a panel is called in a report before PolyWright can tell its id.
 pub(crate) const UNNAMED: &str = "a panel";
+
+/// What the summary says about panels outside a run's scope.
+pub(crate) const OUTSIDE: &str = "Outside this run's scope, so not added:";
+
+/// What the summary says before the panel files it put back.
+pub(crate) const REVERTED: &str = "Put back panel files outside this run's scope, or not \
+    written from a builder's panel:";
+
+/// What the summary says after the files it kept out.
+pub(crate) const KEPT_OUT: &str = "Panel designers only write docs/ and panel files.";
+
+/// The note, which keeps a task from being applied, when its worktree could
+/// not be checked.
+pub(crate) const UNFENCED: &str = "PolyWright couldn't check what the panel designer wrote: ";
 
 /// What the summary says about panels that could not be added.
 pub(crate) const FIX_THEM: &str = "Not added (fix each with propose_view, or ask the panel \
@@ -46,47 +64,74 @@ pub(crate) struct Gathered {
     pub(crate) refused: Vec<(String, String)>,
     /// Why the builders' answers could not be read, when they could not.
     pub(crate) unread: Option<String>,
+    /// The builders' panels outside the run's scope: their id, and why.
+    pub(crate) outside: Vec<(String, String)>,
+    /// The panels the run may own: those in its scope, and the new ones it
+    /// had room for, built or not.
+    pub(crate) owned: BTreeSet<String>,
+    /// Panel files put back as they were: outside the scope, or not written
+    /// by PolyWright.
+    pub(crate) reverted: Vec<String>,
+    /// Other files put back: a panel designer writes only docs and panel
+    /// files.
+    pub(crate) kept_out: Vec<String>,
+    /// Why the worktree could not be checked, when it could not.
+    pub(crate) unfenced: Option<String>,
 }
 
 impl Service {
-    /// For a panel designer task that finished with a run, and was not
-    /// cancelled: write its builders' valid panels into its worktree, in
-    /// `storage`. `None` for any other task.
+    /// For a panel designer task: write its builders' valid panels inside
+    /// its scope into its worktree, in `storage`, unless it was cancelled or
+    /// never got a run, then fence the worktree. `None` for any other task.
     pub(crate) fn gather_panels(
         &self,
         record: &TaskRecord,
         status: &TaskStatus,
         storage: PanelStorage,
     ) -> Option<Gathered> {
-        if record.specialist != PANEL_DESIGNER || *status == TaskStatus::Cancelled {
+        if record.specialist != PANEL_DESIGNER {
             return None;
         }
-        let run = record.run_id.clone()?;
-        let gathered = match self.runtime.block_on(self.backend.worker_outputs(run)) {
-            Ok(outputs) => write_panels(&record.workdir, storage, &outputs),
-            Err(error) => Gathered {
+        let scope = self.scope_of(record);
+        let run = record.run_id.clone();
+        let run = run.filter(|_| *status != TaskStatus::Cancelled);
+        let outputs = run.map(|run| self.runtime.block_on(self.backend.worker_outputs(run)));
+        let mut gathered = match outputs {
+            Some(Ok(outputs)) => write_panels(&record.workdir, storage, &outputs, &scope),
+            Some(Err(error)) => Gathered {
                 unread: Some(error.to_string()),
                 ..Gathered::default()
             },
+            None => Gathered::default(),
         };
+        self.fence(record, &mut gathered);
         self.designer_gathered(record, &gathered);
         Some(gathered)
     }
 }
 
-/// Check each builder's answer among `outputs`, and write the panels that
-/// can be drawn into the project at `root`, in `storage`. A later panel with
-/// the same id replaces an earlier one.
+/// Check each builder's answer among `outputs` against `scope`, and write
+/// the panels inside it that can be drawn into the project at `root`, in
+/// `storage`. A later panel with the same id replaces an earlier one.
 pub(crate) fn write_panels(
     root: &Path,
     storage: PanelStorage,
     outputs: &[WorkerOutput],
+    scope: &Scope,
 ) -> Gathered {
-    let mut gathered = Gathered::default();
+    let mut gathered = Gathered {
+        owned: scope.panels.clone(),
+        ..Gathered::default()
+    };
     let answers = outputs
         .iter()
         .filter(|output| output.stage == PANEL_BUILDER_STAGE);
     for output in answers {
+        let id = answer_id(&output.content);
+        if let Some(why) = scope.refuses(&id, &mut gathered.owned) {
+            gathered.outside.push((id, why));
+            continue;
+        }
         match checked(root, &output.content).and_then(|panel| write(root, storage, panel)) {
             Ok(panel) => {
                 gathered.added.retain(|(id, _)| *id != panel.id);
@@ -197,10 +242,30 @@ impl Gathered {
         if !missing.is_empty() {
             parts.push(format!("{FIX_THEM}\n{}", missing.join("\n")));
         }
+        if !self.outside.is_empty() {
+            let outside: Vec<String> = self
+                .outside
+                .iter()
+                .map(|(id, why)| format!("- {id}: {why}"))
+                .collect();
+            parts.push(format!("{OUTSIDE}\n{}", outside.join("\n")));
+        }
+        if !self.reverted.is_empty() {
+            parts.push(format!("{REVERTED} {}.", self.reverted.join(", ")));
+        }
+        if !self.kept_out.is_empty() {
+            parts.push(format!(
+                "Kept out: {}. {KEPT_OUT}",
+                self.kept_out.join(", ")
+            ));
+        }
         if let Some(error) = &self.unread {
             parts.push(format!(
                 "PolyWright couldn't read the builders' panels: {error}"
             ));
+        }
+        if let Some(error) = &self.unfenced {
+            result.notes.push(format!("{UNFENCED}{error}"));
         }
         let notes = designed.map(|designed| designed.notes);
         parts.extend(notes.filter(|notes| !notes.trim().is_empty()));

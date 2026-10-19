@@ -9,6 +9,14 @@ use serde_json::{Value, json};
 use super::*;
 use crate::tests::support::Rig;
 
+/// A scope with room for every panel the tests build.
+fn open() -> Scope {
+    Scope {
+        new: 10,
+        ..Scope::default()
+    }
+}
+
 fn view() -> Value {
     json!({"components": [{"id": "root", "component": "Text", "text": "Hi"}]})
 }
@@ -57,7 +65,7 @@ fn valid_panels_are_written_and_the_rest_say_why() {
         // A later panel with the same id replaces the earlier one.
         built(answer("architecture", "Architecture v2", view())),
     ];
-    let gathered = write_panels(root, PanelStorage::Committed, &outputs);
+    let gathered = write_panels(root, PanelStorage::Committed, &outputs, &open());
     assert_eq!(
         gathered.added,
         [
@@ -96,7 +104,7 @@ fn a_panel_whose_file_cannot_be_written_says_so() {
     // `.polywright` is a file, so the panels folder cannot be made.
     std::fs::write(dir.path().join(".polywright"), "").unwrap();
     let outputs = [built(answer("architecture", "Architecture", view()))];
-    let gathered = write_panels(dir.path(), PanelStorage::Local, &outputs);
+    let gathered = write_panels(dir.path(), PanelStorage::Local, &outputs, &open());
     assert!(gathered.added.is_empty());
     let (id, why) = &gathered.refused[0];
     assert_eq!(id, "architecture");
@@ -165,7 +173,7 @@ fn the_summary_says_what_was_added_and_what_to_fix() {
             "huge".to_string(),
             "its view cannot be drawn: too big".to_string(),
         )],
-        unread: None,
+        ..Gathered::default()
     };
     let designed = json!({
         "panels": [{"id": "architecture", "title": "Architecture"}],
@@ -193,6 +201,26 @@ fn the_summary_says_what_was_added_and_what_to_fix() {
         "It stopped early.\n\nNo panels were added.\n\nPolyWright couldn't read the builders' \
          panels: Leviath is not running"
     );
+    // What the guardrails kept out, and a worktree that could not be
+    // checked, which keeps the task from being applied.
+    let fenced = Gathered {
+        outside: vec![("roadmap".to_string(), "it is an existing panel".to_string())],
+        reverted: vec![".polywright/panels/roadmap.json".to_string()],
+        kept_out: vec!["src/App.tsx".to_string(), "package.json".to_string()],
+        unfenced: Some("git status failed".to_string()),
+        ..Gathered::default()
+    };
+    let mut result = TaskResult::default();
+    fenced.report(&mut result);
+    assert_eq!(
+        result.summary,
+        format!(
+            "No panels were added.\n\n{OUTSIDE}\n- roadmap: it is an existing panel\n\n\
+             {REVERTED} .polywright/panels/roadmap.json.\n\nKept out: src/App.tsx, \
+             package.json. Panel designers only write docs/ and panel files."
+        )
+    );
+    assert_eq!(result.notes, [format!("{UNFENCED}git status failed")]);
     let quiet = json!({"panels": [], "failed": [], "notes": " "}).to_string();
     assert_eq!(
         summarized(&Gathered::default(), ""),
@@ -226,7 +254,37 @@ fn designer_task(workdir: &Path, run: Option<&str>) -> TaskRecord {
 }
 
 #[test]
-fn only_a_finished_designer_task_with_a_run_is_gathered() {
+fn panels_outside_the_scope_are_not_added() {
+    let dir = tempfile::tempdir().unwrap();
+    let scope = Scope {
+        panels: ["roadmap".to_string()].into(),
+        new: 1,
+        existing: ["roadmap".to_string(), "tests".to_string()].into(),
+    };
+    let outputs = [
+        built(answer("roadmap", "Roadmap", view())),
+        built(answer("tests", "Tests", view())),
+        built(answer("architecture", "Architecture", view())),
+        built(answer("notes", "Notes", view())),
+        // The same new panel again replaces it.
+        built(answer("architecture", "Architecture v2", view())),
+        // An answer with no id is checked, not counted as a new panel.
+        built("not json".to_string()),
+    ];
+    let gathered = write_panels(dir.path(), PanelStorage::Committed, &outputs, &scope);
+    let added: Vec<&str> = gathered.added.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(added, ["roadmap", "architecture"]);
+    let outside: Vec<&str> = gathered.outside.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(outside, ["tests", "notes"]);
+    assert_eq!(gathered.refused[0].0, UNNAMED);
+    assert_eq!(
+        gathered.owned,
+        ["architecture".to_string(), "roadmap".to_string()].into()
+    );
+}
+
+#[test]
+fn only_a_designer_task_with_a_run_that_was_not_cancelled_is_gathered() {
     let unit = Rig::new(Vec::new()).unit();
     let dir = tempfile::tempdir().unwrap();
     let backend = &unit.rig.backend.inner;
@@ -248,14 +306,15 @@ fn only_a_finished_designer_task_with_a_run_is_gathered() {
         service.gather_panels(&coder, &TaskStatus::Succeeded, storage),
         None
     );
+    // A cancelled one, or one with no run, is only fenced.
     assert_eq!(
         service.gather_panels(&record, &TaskStatus::Cancelled, storage),
-        None
+        Some(Gathered::default())
     );
     let unrun = designer_task(dir.path(), None);
     assert_eq!(
         service.gather_panels(&unrun, &TaskStatus::Succeeded, storage),
-        None
+        Some(Gathered::default())
     );
     let failed = TaskStatus::Failed {
         message: "check failed".to_string(),
