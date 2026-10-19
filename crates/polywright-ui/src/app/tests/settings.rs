@@ -93,6 +93,28 @@ fn the_dialog_lists_its_sections_and_closes() {
 }
 
 #[test]
+fn settings_close_with_their_own_control_on_every_platform() {
+    let _trace = tracing_guard();
+    for os in super::about::PLATFORMS {
+        let mut rig = super::about::rig_on(os);
+        rig.harness.state_mut().open_settings(None);
+        rig.harness.run();
+        assert!(rig.app().settings_section().is_some(), "{os:?}");
+        rig.control(CLOSE).click();
+        rig.harness.run();
+        assert_eq!(rig.app().settings_section(), None, "{os:?}");
+    }
+}
+
+#[test]
+fn a_click_outside_settings_closes_them() {
+    let _trace = tracing_guard();
+    let mut rig = settings_with(ready_report(), SettingsSection::General);
+    super::about::click_at(&mut rig, eframe::egui::pos2(20.0, 780.0));
+    assert_eq!(rig.app().settings_section(), None);
+}
+
+#[test]
 fn settings_wait_for_the_report() {
     let _trace = tracing_guard();
     let mut rig = Rig::new();

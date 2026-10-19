@@ -2,6 +2,7 @@
 //! and compact.
 
 use eframe::egui::accesskit::Role;
+use eframe::egui::os::OperatingSystem;
 use egui_kittest::kittest::Queryable;
 use polywright_core::Event;
 use polywright_core::settings::CredentialSource;
@@ -17,6 +18,10 @@ use crate::stage::Stage;
 pub fn scenes() -> Vec<Scene> {
     vec![
         Scene::app("settings", Launch::Project, settings),
+        Scene::app("settings-mac-hover", Launch::Project, settings_mac_hover),
+        Scene::app("settings-windows", Launch::Project, settings_windows),
+        Scene::app("settings-windows-hover", Launch::Project, settings_windows_hover),
+        Scene::app("settings-linux", Launch::Project, settings_linux),
         Scene::app("settings-start", Launch::Start, settings_start),
         Scene::app("settings-start-advanced", Launch::Start, settings_start_advanced),
         Scene::app("settings-model", Launch::Project, settings_model),
@@ -66,6 +71,31 @@ fn type_into(stage: &mut Stage, role: Role, name: &str, text: &str) {
 fn settings(stage: &mut Stage) {
     project(stage, fixtures::ready_report());
     open(stage, SettingsSection::General);
+}
+
+/// Settings on `os`, with the pointer over its close control when `hover`.
+fn settings_on(stage: &mut Stage, os: OperatingSystem, hover: bool) {
+    stage.harness.ctx.set_os(os);
+    settings(stage);
+    if hover {
+        stage.hover("Close Settings");
+    }
+}
+
+fn settings_mac_hover(stage: &mut Stage) {
+    settings_on(stage, OperatingSystem::Mac, true);
+}
+
+fn settings_windows(stage: &mut Stage) {
+    settings_on(stage, OperatingSystem::Windows, false);
+}
+
+fn settings_windows_hover(stage: &mut Stage) {
+    settings_on(stage, OperatingSystem::Windows, true);
+}
+
+fn settings_linux(stage: &mut Stage) {
+    settings_on(stage, OperatingSystem::Nix, false);
 }
 
 fn settings_start(stage: &mut Stage) {
