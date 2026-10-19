@@ -1,637 +1,335 @@
-//! The panels' watcher, pending versions, moving a panel and the files
-//! specialists keep current, called on the service directly.
-
-use std::sync::atomic::Ordering;
-use std::time::Duration;
+//! Reading, checking and writing the panel designer's panels.
 
 use chrono::Utc;
-use polywright_core::manifest::ProjectManifest;
-use polywright_core::settings::UserSettings;
-use polywright_core::store::StateStore;
-use polywright_core::task::{ChangedFile, TaskResult};
-use polywright_core::workspace::ViewSpec;
-use polywright_core::{Subject, TaskId};
-use polywright_testkit::{TempProject, wait_until};
-use serde_json::json;
+use polywright_backend::BackendError;
+use polywright_core::TaskId;
+use polywright_core::task::TaskDisposition;
+use serde_json::{Value, json};
 
 use super::*;
-use crate::tests::support::{Rig, Unit};
+use crate::tests::support::Rig;
 
-fn doc(files: &[&str]) -> Value {
-    let components: Vec<Value> = files
-        .iter()
-        .enumerate()
-        .map(|(n, file)| json!({"id": format!("c{n}"), "component": "Markdown", "text": {"file": file}}))
-        .collect();
-    json!({ "components": components })
-}
-
-fn view(id: &str, files: &[&str]) -> ViewSpec {
-    ViewSpec {
-        id: id.to_string(),
-        title: format!("{id} title"),
-        description: String::new(),
-        a2ui: doc(files),
-        accepted: true,
-        storage: PanelStorage::Committed,
-        error: None,
+/// A scope with room for every panel the tests build.
+fn open() -> Scope {
+    Scope {
+        new: 10,
+        ..Scope::default()
     }
 }
 
-fn unit() -> Unit {
-    Rig::new(Vec::new()).unit()
+fn view() -> Value {
+    json!({"components": [{"id": "root", "component": "Text", "text": "Hi"}]})
 }
 
-fn save(unit: &Unit, views: Vec<ViewSpec>) -> WorkspaceManifest {
-    let workspace = WorkspaceManifest { views };
-    unit.rig.store.inner.save_workspace(&workspace).unwrap();
-    workspace
+fn answer(id: &str, title: &str, a2ui: Value) -> String {
+    json!({"id": id, "title": title, "description": "What it shows", "a2ui": a2ui}).to_string()
 }
 
-fn write(root: &Path, path: &str, text: &str) {
-    let file = root.join(path);
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(file, text).unwrap();
+fn built(content: String) -> WorkerOutput {
+    WorkerOutput {
+        run_id: "run_w".to_string(),
+        stage: PANEL_BUILDER_STAGE.to_string(),
+        content,
+    }
 }
 
-fn files(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-    pairs
-        .iter()
-        .map(|(path, text)| (path.to_string(), text.to_string()))
-        .collect()
+/// A view whose templates draw more nodes than a view may.
+fn too_big() -> Value {
+    let items: Vec<u32> = (0..=polywright_a2ui::MAX_RENDERED_NODES as u32).collect();
+    json!({
+        "components": [
+            {"id": "root", "component": "List", "children": {"path": "/items", "componentId": "item"}},
+            {"id": "item", "component": "Text", "text": "One"}
+        ],
+        "data": {"items": items}
+    })
 }
 
-fn panel_files(view: &str, pairs: &[(&str, &str)], too_large: &[(&str, u64)]) -> Event {
-    Event::PanelFiles {
-        view: view.to_string(),
-        files: files(pairs),
-        too_large: too_large
+#[test]
+fn valid_panels_are_written_and_the_rest_say_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let outputs = [
+        built(answer("architecture", "Architecture", view())),
+        // Not a builder's answer: the designer's own, say.
+        WorkerOutput {
+            stage: "summary".to_string(),
+            ..built(answer("ignored", "Ignored", view()))
+        },
+        built("not json".to_string()),
+        built(json!({"title": "No id"}).to_string()),
+        built(answer("Bad Id", "Bad", view())),
+        built(answer("broken", "Broken", json!({"components": []}))),
+        built(answer("huge", "Huge", too_big())),
+        built(answer("roadmap", "Roadmap", view())),
+        // A later panel with the same id replaces the earlier one.
+        built(answer("architecture", "Architecture v2", view())),
+    ];
+    let gathered = write_panels(root, PanelStorage::Committed, &outputs, &open());
+    assert_eq!(
+        gathered.added,
+        [
+            ("roadmap".to_string(), "Roadmap".to_string()),
+            ("architecture".to_string(), "Architecture v2".to_string()),
+        ]
+    );
+    let refused: Vec<&str> = gathered.refused.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(refused, [UNNAMED, UNNAMED, "Bad Id", "broken", "huge"]);
+    let why = |id: &str| {
+        gathered
+            .refused
             .iter()
-            .map(|(path, size)| (path.to_string(), *size))
-            .collect(),
-    }
-}
-
-/// A look's events.
-fn look(unit: &Unit) -> Vec<Event> {
-    unit.service.look_at_panels();
-    unit.events()
-}
-
-#[test]
-fn a_look_sends_a_panels_files_once_and_again_when_they_change() {
-    let unit = unit();
-    let root = unit.rig.project.root.clone();
-    write(&root, "docs/a.md", "# A");
-    let workspace = save(&unit, vec![view("arch", &["docs/a.md", "docs/gone.md"])]);
-    assert_eq!(
-        look(&unit),
-        [
-            Event::Workspace(workspace.clone()),
-            panel_files("arch", &[("docs/a.md", "# A")], &[]),
-        ]
-    );
-    assert_eq!(look(&unit), [], "nothing changed");
-    write(&root, "docs/a.md", "# A, again");
-    assert_eq!(
-        look(&unit),
-        [panel_files("arch", &[("docs/a.md", "# A, again")], &[])]
-    );
-    let big = "x".repeat(usize::try_from(MAX_FILE_BYTES).unwrap() + 1);
-    write(&root, "docs/gone.md", &big);
-    assert_eq!(
-        look(&unit),
-        [panel_files(
-            "arch",
-            &[("docs/a.md", "# A, again")],
-            &[("docs/gone.md", MAX_FILE_BYTES + 1)]
-        )]
-    );
-    // Touched but the same: read again, and nothing to send.
-    std::fs::write(root.join("docs/a.md"), "# A, again").unwrap();
-    std::fs::File::options()
-        .write(true)
-        .open(root.join("docs/a.md"))
-        .unwrap()
-        .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_000))
-        .unwrap();
-    assert_eq!(look(&unit), []);
-}
-
-#[test]
-fn a_panel_that_binds_other_files_is_read_again() {
-    let unit = unit();
-    let root = unit.rig.project.root.clone();
-    write(&root, "docs/a.md", "A");
-    write(&root, "docs/b.md", "B");
-    save(&unit, vec![view("arch", &["docs/a.md"])]);
-    look(&unit);
-    let workspace = save(&unit, vec![view("arch", &["docs/b.md"])]);
-    assert_eq!(
-        look(&unit),
-        [
-            Event::Workspace(workspace),
-            panel_files("arch", &[("docs/b.md", "B")], &[]),
-        ]
-    );
-}
-
-#[test]
-fn the_workspace_is_sent_only_when_the_ui_has_not_seen_it() {
-    let unit = unit();
-    let workspace = save(&unit, vec![view("arch", &[])]);
-    unit.service.emit(Event::Workspace(workspace.clone()));
-    assert_eq!(unit.events(), [Event::Workspace(workspace)]);
-    assert_eq!(look(&unit), [], "the UI has it");
-    let changed = save(&unit, vec![view("arch", &[]), view("plan", &[])]);
-    assert_eq!(look(&unit), [Event::Workspace(changed)]);
-}
-
-#[test]
-fn broken_panels_and_unreadable_workspaces_send_nothing() {
-    let unit = unit();
-    let root = unit.rig.project.root.clone();
-    write(&root, "docs/a.md", "A");
-    let broken = ViewSpec {
-        error: Some("not a panel file".to_string()),
-        ..view("arch", &["docs/a.md"])
+            .find(|(known, _)| known == id)
+            .map(|(_, why)| why.clone())
+            .unwrap()
     };
-    let workspace = save(&unit, vec![broken]);
-    assert_eq!(look(&unit), [Event::Workspace(workspace)]);
-    unit.rig.store.fail.set("load_workspace");
-    write(&root, "docs/a.md", "changed");
-    assert_eq!(look(&unit), []);
+    assert!(why("Bad Id").contains("lowercase"), "{}", why("Bad Id"));
+    assert!(why("broken").starts_with("its view is not valid: "));
+    assert!(why("huge").starts_with("its view cannot be drawn: "));
+    assert_eq!(gathered.unread, None);
+    let read = panel::read_panels(root);
+    let ids: Vec<String> = read
+        .into_iter()
+        .map(|(storage, panel)| {
+            assert_eq!(storage, PanelStorage::Committed);
+            panel.unwrap().title
+        })
+        .collect();
+    assert_eq!(ids, ["Architecture v2", "Roadmap"]);
 }
 
 #[test]
-fn files_outside_the_project_are_never_read() {
-    let temp = TempProject::new().with_file("a.md", "A");
-    let root = temp.path();
-    assert_eq!(resolve(root, "../a.md"), None);
-    assert_eq!(resolve(root, "/etc/hosts"), None);
-    assert_eq!(resolve(root, "a.md"), Some(root.join("a.md")));
-    assert_eq!(stamp(root, "../a.md"), None);
-    assert_eq!(stamp(root, "missing.md"), None);
-    assert!(stamp(root, "a.md").is_some());
-    assert_eq!(read_text(root, "."), None, "a folder is not a file");
-    assert_eq!(read_text(root, "../a.md"), None);
-    std::fs::write(root.join("bytes.bin"), [0xff, b'a']).unwrap();
-    assert_eq!(read_text(root, "bytes.bin").as_deref(), Some("\u{fffd}a"));
+fn a_panel_whose_file_cannot_be_written_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    // `.polywright` is a file, so the panels folder cannot be made.
+    std::fs::write(dir.path().join(".polywright"), "").unwrap();
+    let outputs = [built(answer("architecture", "Architecture", view()))];
+    let gathered = write_panels(dir.path(), PanelStorage::Local, &outputs, &open());
+    assert!(gathered.added.is_empty());
+    let (id, why) = &gathered.refused[0];
+    assert_eq!(id, "architecture");
+    assert!(
+        why.starts_with("PolyWright couldn't write its file: "),
+        "{why}"
+    );
 }
 
-// ── Pending versions ────────────────────────────────────────────────────
+#[test]
+fn bound_files_are_read_only_inside_the_project_and_small() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("docs")).unwrap();
+    std::fs::write(root.join("docs/architecture.md"), "# Parts\n").unwrap();
+    std::fs::write(root.join("big.json"), "[1, 2, 3]").unwrap();
+    std::fs::write(root.join("binary.bin"), [0xff, 0xfe, 0x00]).unwrap();
+    let paths = [
+        "docs/architecture.md",
+        "missing.md",
+        "big.json",
+        "binary.bin",
+        "../outside.md",
+        "/etc/hosts",
+    ]
+    .map(str::to_string)
+    .into();
+    let read = read_bound(root, paths, 8);
+    assert_eq!(
+        read,
+        BTreeMap::from([("docs/architecture.md".to_string(), "# Parts\n".to_string())])
+    );
+}
 
-fn task(id: &str, workdir: &Path, changed: &[(&str, FileChange)]) -> TaskRecord {
+#[test]
+fn titles_read_as_a_sentence() {
+    assert_eq!(join(&[]), "");
+    assert_eq!(join(&["Architecture"]), "Architecture");
+    assert_eq!(
+        join(&["Architecture", "Roadmap"]),
+        "Architecture and Roadmap"
+    );
+    assert_eq!(
+        join(&["Architecture", "Roadmap", "Next steps"]),
+        "Architecture, Roadmap and Next steps"
+    );
+}
+
+fn summarized(gathered: &Gathered, summary: &str) -> String {
+    let mut result = TaskResult {
+        summary: summary.to_string(),
+        ..TaskResult::default()
+    };
+    gathered.report(&mut result);
+    result.summary
+}
+
+#[test]
+fn the_summary_says_what_was_added_and_what_to_fix() {
+    let gathered = Gathered {
+        added: vec![
+            ("architecture".to_string(), "Architecture".to_string()),
+            ("roadmap".to_string(), "Roadmap".to_string()),
+        ],
+        refused: vec![(
+            "huge".to_string(),
+            "its view cannot be drawn: too big".to_string(),
+        )],
+        ..Gathered::default()
+    };
+    let designed = json!({
+        "panels": [{"id": "architecture", "title": "Architecture"}],
+        "failed": [
+            {"id": "tests", "why": "There are no tests yet."},
+            // Built after all: not reported as missing.
+            {"id": "roadmap", "why": "It timed out."}
+        ],
+        "notes": "The roadmap waits for docs/roadmap.json."
+    });
+    assert_eq!(
+        summarized(&gathered, &designed.to_string()),
+        format!(
+            "Added Architecture and Roadmap.\n\n{FIX_THEM}\n- huge: its view cannot be drawn: too \
+             big\n- tests: There are no tests yet.\n\nThe roadmap waits for docs/roadmap.json."
+        )
+    );
+    // Words that are not the designer's JSON are kept, ahead of the rest.
+    let none = Gathered {
+        unread: Some("Leviath is not running".to_string()),
+        ..Gathered::default()
+    };
+    assert_eq!(
+        summarized(&none, "  It stopped early.  "),
+        "It stopped early.\n\nNo panels were added.\n\nPolyWright couldn't read the builders' \
+         panels: Leviath is not running"
+    );
+    // What the guardrails kept out, and a worktree that could not be
+    // checked, which keeps the task from being applied.
+    let fenced = Gathered {
+        outside: vec![("roadmap".to_string(), "it is an existing panel".to_string())],
+        reverted: vec![".polywright/panels/roadmap.json".to_string()],
+        kept_out: vec!["src/App.tsx".to_string(), "package.json".to_string()],
+        unfenced: Some("git status failed".to_string()),
+        ..Gathered::default()
+    };
+    let mut result = TaskResult::default();
+    fenced.report(&mut result);
+    assert_eq!(
+        result.summary,
+        format!(
+            "No panels were added.\n\n{OUTSIDE}\n- roadmap: it is an existing panel\n\n\
+             {REVERTED} .polywright/panels/roadmap.json.\n\nKept out: src/App.tsx, \
+             package.json. Panel designers only write docs/ and panel files."
+        )
+    );
+    assert_eq!(result.notes, [format!("{UNFENCED}git status failed")]);
+    let quiet = json!({"panels": [], "failed": [], "notes": " "}).to_string();
+    assert_eq!(
+        summarized(&Gathered::default(), ""),
+        "No panels were added."
+    );
+    assert_eq!(
+        summarized(&Gathered::default(), &quiet),
+        "No panels were added."
+    );
+}
+
+fn designer_task(workdir: &Path, run: Option<&str>) -> TaskRecord {
     TaskRecord {
-        id: TaskId(id.to_string()),
+        id: TaskId("task_d".to_string()),
         conversation: None,
-        specialist: "coder".to_string(),
-        title: format!("Task {id}"),
-        instructions: "Do it".to_string(),
+        specialist: PANEL_DESIGNER.to_string(),
+        title: "Design the starting panels".to_string(),
+        instructions: "Design them".to_string(),
         constraints: Vec::new(),
         workdir: workdir.to_path_buf(),
-        branch: Some(format!("polywright/{id}")),
-        base: None,
+        branch: Some("polywright/task_d".to_string()),
+        base: Some("abc123".to_string()),
         created_at: Utc::now(),
         status: TaskStatus::Succeeded,
-        run_id: None,
-        result: Some(TaskResult {
-            changed_files: changed
-                .iter()
-                .map(|(path, change)| ChangedFile {
-                    path: path.to_string(),
-                    change: *change,
-                })
-                .collect(),
-            ..TaskResult::default()
-        }),
+        run_id: run.map(str::to_string),
+        result: None,
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
         auto_approved: Vec::new(),
     }
 }
 
-fn pending(view: &str, task: &str, pairs: &[(&str, &str)]) -> Event {
-    Event::PanelPending {
-        view: view.to_string(),
-        task: TaskId(task.to_string()),
-        title: format!("Task {task}"),
-        files: files(pairs),
-    }
-}
-
-/// Only the pending versions among `events`.
-fn pendings(events: Vec<Event>) -> Vec<Event> {
-    events
-        .into_iter()
-        .filter(|event| matches!(event, Event::PanelPending { .. }))
-        .collect()
-}
-
 #[test]
-fn a_task_that_changes_a_bound_file_offers_its_version_until_it_is_settled() {
-    let unit = unit();
-    let root = unit.rig.project.root.clone();
-    let worktree = TempProject::new();
-    write(&root, "docs/a.md", "A now");
-    write(&root, "docs/b.md", "B now");
-    write(worktree.path(), "docs/a.md", "A by the task");
-    write(worktree.path(), "docs/b.md", "B from before");
-    let big = "x".repeat(usize::try_from(MAX_FILE_BYTES).unwrap() + 1);
-    write(worktree.path(), "docs/big.md", &big);
-    let bound = ["docs/a.md", "docs/b.md", "docs/big.md", "docs/none.md"];
-    save(&unit, vec![view("arch", &bound), view("other", &[])]);
-    let mut record = task(
-        "t1",
-        worktree.path(),
-        &[
-            ("docs/a.md", FileChange::Modified),
-            ("docs/big.md", FileChange::Modified),
-            ("src/x.rs", FileChange::Added),
-        ],
-    );
-    unit.rig.store.inner.save_task(&record).unwrap();
-    assert_eq!(
-        pendings(look(&unit)),
-        [pending(
-            "arch",
-            "t1",
-            &[("docs/a.md", "A by the task"), ("docs/b.md", "B now")]
-        )],
-        "the task's own files, and the project's for the rest; one too large \
-         to show or not there is left out"
-    );
-    unit.service
-        .panels
-        .observe(&Event::TaskUpdated(Box::new(record.clone())));
-    assert_eq!(look(&unit), [], "the same version is not sent again");
-    record.disposition = TaskDisposition::Applied;
-    unit.rig.store.inner.save_task(&record).unwrap();
-    unit.service.emit(Event::TaskUpdated(Box::new(record)));
-    unit.events();
-    assert_eq!(look(&unit), [pending("arch", "t1", &[])], "the pill goes");
-    assert_eq!(look(&unit), []);
-}
-
-#[test]
-fn a_task_that_changes_the_panel_itself_offers_the_panel_and_what_it_binds() {
-    let unit = unit();
-    let root = unit.rig.project.root.clone();
-    let worktree = TempProject::new();
-    write(&root, "docs/a.md", "A");
-    write(&root, "docs/c.md", "C");
-    save(&unit, vec![view("arch", &["docs/a.md"])]);
-    let theirs = panel::to_json(&view("arch", &["docs/c.md"]).panel_file());
-    write(worktree.path(), ".polywright/panels/arch.json", &theirs);
-    let record = task(
-        "t1",
-        worktree.path(),
-        &[(".polywright/panels/arch.json", FileChange::Modified)],
-    );
-    unit.rig.store.inner.save_task(&record).unwrap();
-    assert_eq!(
-        pendings(look(&unit)),
-        [pending(
-            "arch",
-            "t1",
-            &[
-                ("docs/c.md", "C"),
-                (".polywright/panels/arch.json", &theirs)
-            ]
-        )]
-    );
-}
-
-#[test]
-fn a_task_that_adds_a_panel_offers_it_too() {
-    let unit = unit();
-    let worktree = TempProject::new();
-    save(&unit, vec![view("arch", &[])]);
-    let added = panel::to_json(&view("new", &["docs/n.md"]).panel_file());
-    write(worktree.path(), ".polywright/panels/new.json", &added);
-    write(worktree.path(), "docs/n.md", "N");
-    write(worktree.path(), ".polywright/panels/broken.json", "{");
-    let record = task(
-        "t1",
-        worktree.path(),
-        &[
-            (".polywright/panels/new.json", FileChange::Added),
-            ("docs/n.md", FileChange::Added),
-            (".polywright/panels/broken.json", FileChange::Added),
-            (".polywright/panels/Bad Name.json", FileChange::Added),
-            (".polywright/panels/notes.md", FileChange::Added),
-            (".polywright/panels/arch.json", FileChange::Deleted),
-            (".polywright/agents/x.toml", FileChange::Added),
-        ],
-    );
-    unit.rig.store.inner.save_task(&record).unwrap();
-    assert_eq!(
-        pendings(look(&unit)),
-        [pending(
-            "new",
-            "t1",
-            &[("docs/n.md", "N"), (".polywright/panels/new.json", &added)]
-        )],
-        "a broken new panel, a name that is not an id and a deleted panel \
-         offer nothing"
-    );
-}
-
-#[test]
-fn only_finished_pending_tasks_offer_versions() {
-    let unit = unit();
-    let worktree = TempProject::new();
-    write(worktree.path(), "docs/a.md", "A by the task");
-    save(&unit, vec![view("arch", &["docs/a.md"])]);
-    let changed = [("docs/a.md", FileChange::Modified)];
-    let running = TaskRecord {
-        status: TaskStatus::Running { stage: None },
-        ..task("t1", worktree.path(), &changed)
+fn panels_outside_the_scope_are_not_added() {
+    let dir = tempfile::tempdir().unwrap();
+    let scope = Scope {
+        panels: ["roadmap".to_string()].into(),
+        new: 1,
+        existing: ["roadmap".to_string(), "tests".to_string()].into(),
     };
-    let discarded = TaskRecord {
-        disposition: TaskDisposition::Discarded,
-        ..task("t2", worktree.path(), &changed)
-    };
-    let unfinished = TaskRecord {
-        result: None,
-        ..task("t3", worktree.path(), &[])
-    };
-    for record in [running, discarded, unfinished] {
-        unit.rig.store.inner.save_task(&record).unwrap();
-    }
-    assert_eq!(pendings(look(&unit)), []);
-}
-
-#[test]
-fn tasks_that_cannot_be_read_offer_nothing() {
-    let unit = unit();
-    let worktree = TempProject::new();
-    write(worktree.path(), "docs/a.md", "A by the task");
-    save(&unit, vec![view("arch", &["docs/a.md"])]);
-    let record = task(
-        "t1",
-        worktree.path(),
-        &[("docs/a.md", FileChange::Modified)],
-    );
-    unit.rig.store.inner.save_task(&record).unwrap();
-    unit.rig.store.fail.set("load_tasks");
-    assert_eq!(pendings(look(&unit)), []);
-    unit.rig.store.fail.clear("load_tasks");
-    unit.service
-        .panels
-        .observe(&Event::TaskUpdated(Box::new(record)));
-    assert_eq!(
-        pendings(look(&unit)),
-        [pending("arch", "t1", &[("docs/a.md", "A by the task")])]
-    );
-}
-
-// ── The watcher ─────────────────────────────────────────────────────────
-
-#[test]
-fn the_watcher_looks_until_polywright_closes() {
-    let unit = unit();
-    let root = unit.rig.project.root.clone();
-    write(&root, "docs/a.md", "A");
-    save(&unit, vec![view("arch", &["docs/a.md"])]);
-    unit.service.panel_poll_ms.store(5, Ordering::SeqCst);
-    unit.service.watch_panels();
-    unit.service.watch_panels();
-    let mut seen = Vec::new();
-    wait_until("the watcher to read the panel's file", &mut || {
-        seen.extend(unit.link.drain());
-        seen.contains(&panel_files("arch", &[("docs/a.md", "A")], &[]))
-    });
-    write(&root, "docs/a.md", "A, changed");
-    wait_until("the watcher to see the change", &mut || {
-        seen.extend(unit.link.drain());
-        seen.contains(&panel_files("arch", &[("docs/a.md", "A, changed")], &[]))
-    });
-    unit.service.closing.store(true, Ordering::SeqCst);
-    std::thread::sleep(Duration::from_millis(60));
-    unit.link.drain();
-    write(&root, "docs/a.md", "A, after closing");
-    std::thread::sleep(Duration::from_millis(60));
-    assert_eq!(unit.link.drain(), [], "the watcher stopped");
-}
-
-// ── Moving a panel ──────────────────────────────────────────────────────
-
-fn moved(unit: &Unit) -> ViewSpec {
-    unit.rig.store.inner.load_workspace().unwrap().views[0].clone()
-}
-
-fn refusal(unit: &Unit) -> String {
-    unit.events()
-        .into_iter()
-        .find_map(|event| match event {
-            Event::Refused {
-                subject: Subject::View(_),
-                message,
-            } => Some(message),
-            _ => None,
-        })
-        .expect("a refusal")
-}
-
-#[test]
-fn a_panel_moves_to_this_machine_with_its_docs_and_back() {
-    let unit = unit();
-    let root = unit.rig.project.root.clone();
-    write(&root, "docs/a.md", "A");
-    write(&root, "README.md", "R");
-    save(&unit, vec![view("arch", &["docs/a.md", "README.md"])]);
-    unit.service
-        .move_panel("arch", PanelStorage::Local, &["docs/a.md".to_string()]);
-    let local = moved(&unit);
-    assert_eq!(local.storage, PanelStorage::Local);
-    assert_eq!(
-        local.a2ui,
-        doc(&[".polywright/local/docs/a.md", "README.md"])
-    );
-    assert!(!root.join("docs/a.md").exists());
-    assert!(root.join(".polywright/local/docs/a.md").is_file());
-    assert!(matches!(&unit.events()[..], [Event::Workspace(w)] if w.views[0] == local));
-    let back = [".polywright/local/docs/a.md".to_string()];
-    unit.service
-        .move_panel("arch", PanelStorage::Committed, &back);
-    assert_eq!(moved(&unit), view("arch", &["docs/a.md", "README.md"]));
-    assert_eq!(
-        std::fs::read_to_string(root.join("docs/a.md")).unwrap(),
-        "A"
-    );
-}
-
-#[test]
-fn a_panel_moves_alone_when_its_files_stay() {
-    let unit = unit();
-    save(&unit, vec![view("arch", &["docs/a.md"])]);
-    unit.service.move_panel("arch", PanelStorage::Local, &[]);
-    assert_eq!(moved(&unit).storage, PanelStorage::Local);
-    assert_eq!(moved(&unit).a2ui, doc(&["docs/a.md"]));
-}
-
-#[test]
-fn a_move_that_cannot_happen_says_why_and_changes_nothing() {
-    let unit = unit();
-    let root = unit.rig.project.root.clone();
-    write(&root, "docs/a.md", "A");
-    write(&root, "docs/b.md", "B");
-    write(&root, ".polywright/local/docs/b.md", "already");
-    write(&root, "src/c.md", "C");
-    let workspace = save(
-        &unit,
-        vec![view(
-            "arch",
-            &["docs/a.md", "docs/b.md", "src/c.md", "docs/none.md"],
-        )],
-    );
-    let refused = |files: &[&str]| {
-        let files: Vec<String> = files.iter().map(|file| file.to_string()).collect();
-        unit.service.move_panel("arch", PanelStorage::Local, &files);
-        refusal(&unit)
-    };
-    assert_eq!(
-        refused(&["index.html"]),
-        "index.html isn't one of this panel's files."
-    );
-    assert!(refused(&["src/c.md"]).starts_with("src/c.md stays where it is"));
-    assert_eq!(
-        refused(&["docs/none.md"]),
-        "docs/none.md isn't there to move."
-    );
-    assert_eq!(
-        refused(&["docs/b.md"]),
-        ".polywright/local/docs/b.md is there already. Move or remove it first."
-    );
-    unit.service.move_panel("gone", PanelStorage::Local, &[]);
-    assert_eq!(refusal(&unit), "There is no view called \"gone\".");
-    assert_eq!(unit.rig.store.inner.load_workspace().unwrap(), workspace);
-    assert!(root.join("docs/a.md").is_file());
-}
-
-#[test]
-fn a_broken_panel_does_not_move() {
-    let unit = unit();
-    let broken = ViewSpec {
-        error: Some("not a panel file".to_string()),
-        ..view("arch", &[])
-    };
-    save(&unit, vec![broken]);
-    unit.service.move_panel("arch", PanelStorage::Local, &[]);
-    assert_eq!(refusal(&unit), BROKEN_PANEL);
-}
-
-#[test]
-fn files_go_back_when_one_cannot_move_or_the_panel_cannot_be_saved() {
-    let unit = unit();
-    let root = unit.rig.project.root.clone();
-    write(&root, "docs/a.md", "A");
-    write(&root, ".polywright/data/r.json", "[]");
-    // `local/data` is a file, so nothing can go inside it.
-    write(&root, ".polywright/local/data", "");
-    save(
-        &unit,
-        vec![view("arch", &["docs/a.md", ".polywright/data/r.json"])],
-    );
-    let both = [
-        "docs/a.md".to_string(),
-        ".polywright/data/r.json".to_string(),
+    let outputs = [
+        built(answer("roadmap", "Roadmap", view())),
+        built(answer("tests", "Tests", view())),
+        built(answer("architecture", "Architecture", view())),
+        built(answer("notes", "Notes", view())),
+        // The same new panel again replaces it.
+        built(answer("architecture", "Architecture v2", view())),
+        // An answer with no id is checked, not counted as a new panel.
+        built("not json".to_string()),
     ];
-    unit.service.move_panel("arch", PanelStorage::Local, &both);
-    assert!(refusal(&unit).starts_with("Couldn't move .polywright/data/r.json: "));
-    assert!(root.join("docs/a.md").is_file(), "the first one is back");
-    assert!(!root.join(".polywright/local/docs/a.md").exists());
-    unit.rig.store.fail.set("save_workspace");
-    unit.service
-        .move_panel("arch", PanelStorage::Local, &both[..1]);
-    assert!(refusal(&unit).starts_with("Could not save the workspace"));
-    assert!(root.join("docs/a.md").is_file(), "moved back");
-    assert_eq!(moved(&unit).storage, PanelStorage::Committed);
-}
-
-#[test]
-fn rebinding_reaches_every_binding_of_the_file() {
-    let mut value = json!({
-        "components": [
-            {"id": "a", "text": {"file": "docs/a.md"}},
-            {"id": "b", "details": {"n": {"file": "docs/a.md", "text": "x"}}},
-            {"id": "c", "text": {"file": "docs/b.md"}},
-            {"id": "d", "text": "docs/a.md"}
-        ]
-    });
-    rebind(&mut value, "docs/a.md", "x.md");
+    let gathered = write_panels(dir.path(), PanelStorage::Committed, &outputs, &scope);
+    let added: Vec<&str> = gathered.added.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(added, ["roadmap", "architecture"]);
+    let outside: Vec<&str> = gathered.outside.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(outside, ["tests", "notes"]);
+    assert_eq!(gathered.refused[0].0, UNNAMED);
     assert_eq!(
-        value,
-        json!({
-            "components": [
-                {"id": "a", "text": {"file": "x.md"}},
-                {"id": "b", "details": {"n": {"file": "x.md", "text": "x"}}},
-                {"id": "c", "text": {"file": "docs/b.md"}},
-                {"id": "d", "text": "docs/a.md"}
-            ]
-        })
+        gathered.owned,
+        ["architecture".to_string(), "roadmap".to_string()].into()
     );
 }
 
-// ── Where panels go, and the files specialists keep current ─────────────
-
 #[test]
-fn new_panels_go_where_the_project_says_else_where_the_user_does() {
-    let rig = Rig::new(Vec::new()).settings(UserSettings {
-        panel_storage: PanelStorage::Local,
-        ..UserSettings::default()
-    });
-    let unit = rig.unit();
-    assert_eq!(unit.service.panel_storage(), PanelStorage::Local);
-    let mut manifest = ProjectManifest::named("demo");
-    manifest.panel_storage = Some(PanelStorage::Committed);
-    unit.rig.store.inner.save_manifest(&manifest).unwrap();
-    assert_eq!(unit.service.panel_storage(), PanelStorage::Committed);
-}
-
-fn takes_maintained() -> SpecialistDefinition {
-    SpecialistDefinition {
-        id: "coder".to_string(),
-        name: "Coder".to_string(),
-        description: "Changes code".to_string(),
-        read_only: false,
-        graph: json!({"inputs": [{"name": "task"}, {"name": MAINTAINED}]}),
-    }
-}
-
-#[test]
-fn specialists_that_take_it_learn_which_files_panels_show() {
-    let unit = unit();
+fn only_a_designer_task_with_a_run_that_was_not_cancelled_is_gathered() {
+    let unit = Rig::new(Vec::new()).unit();
+    let dir = tempfile::tempdir().unwrap();
+    let backend = &unit.rig.backend.inner;
+    backend
+        .on_worker_outputs(Err(BackendError::Unavailable("lev is down".to_string())))
+        .on_worker_outputs(Ok(vec![built(answer(
+            "architecture",
+            "Architecture",
+            view(),
+        ))]));
+    let service = &unit.service;
+    let record = designer_task(dir.path(), Some("run_1"));
+    let storage = PanelStorage::Committed;
+    let coder = TaskRecord {
+        specialist: "coder".to_string(),
+        ..record.clone()
+    };
     assert_eq!(
-        unit.service.maintained(&takes_maintained()),
-        None,
-        "no panels"
+        service.gather_panels(&coder, &TaskStatus::Succeeded, storage),
+        None
     );
-    let described = ViewSpec {
-        description: "How the parts fit".to_string(),
-        ..view("arch", &["docs/architecture.md", "docs/a.md"])
-    };
-    let broken = ViewSpec {
-        error: Some("broken".to_string()),
-        ..view("broken", &["docs/hidden.md"])
-    };
-    save(&unit, vec![described, view("plan", &["docs/a.md"]), broken]);
+    // A cancelled one, or one with no run, is only fenced.
     assert_eq!(
-        unit.service.maintained(&takes_maintained()).as_deref(),
-        Some(
-            "docs/a.md — the arch title panel: How the parts fit; the plan title panel\n\
-             docs/architecture.md — the arch title panel: How the parts fit"
-        )
+        service.gather_panels(&record, &TaskStatus::Cancelled, storage),
+        Some(Gathered::default())
     );
-    let other = SpecialistDefinition {
-        graph: json!({"inputs": [{"name": "task"}]}),
-        ..takes_maintained()
+    let unrun = designer_task(dir.path(), None);
+    assert_eq!(
+        service.gather_panels(&unrun, &TaskStatus::Succeeded, storage),
+        Some(Gathered::default())
+    );
+    let failed = TaskStatus::Failed {
+        message: "check failed".to_string(),
     };
-    assert_eq!(unit.service.maintained(&other), None);
-    let no_inputs = SpecialistDefinition {
-        graph: json!({}),
-        ..takes_maintained()
-    };
-    assert_eq!(unit.service.maintained(&no_inputs), None);
+    let down = service.gather_panels(&record, &failed, storage).unwrap();
+    assert_eq!(
+        down.unread.as_deref(),
+        Some("the backend is unavailable: lev is down")
+    );
+    let up = service
+        .gather_panels(&record, &TaskStatus::Succeeded, storage)
+        .unwrap();
+    assert_eq!(
+        up.added,
+        [("architecture".to_string(), "Architecture".to_string())]
+    );
+    assert!(panel::panel_path(dir.path(), storage, "architecture").exists());
 }

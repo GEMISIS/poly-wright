@@ -15,6 +15,7 @@
 //! | `permissions.rs` | the permission dialog, single-line rows | permissions |
 //! | `components.rs` | the widgets library on its own | foundation |
 //! | `panels.rs` | panels as files: pending tasks, broken files | panel files |
+//! | `viz.rs` | a generated panel's charts, tables, documents and tabs | components |
 
 mod about;
 mod agents;
@@ -29,6 +30,7 @@ mod project;
 mod report;
 mod settings;
 mod start;
+mod viz;
 
 use eframe::egui;
 
@@ -97,5 +99,6 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(permissions::scenes());
     scenes.extend(panels::scenes());
     scenes.extend(components::scenes());
+    scenes.extend(viz::scenes());
     scenes
 }

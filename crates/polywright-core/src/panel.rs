@@ -161,7 +161,9 @@ pub fn write_panel(root: &Path, storage: PanelStorage, panel: &PanelFile) -> io:
 
 /// The name of `path` without `.json`, when it is a `.json` file.
 fn json_stem(path: &Path) -> Option<String> {
-    let name = path.file_name()?.to_str()?;
+    // A name that is not UTF-8 reads lossily; it then fails as a bad id
+    // rather than going unseen.
+    let name = path.file_name()?.to_string_lossy();
     name.strip_suffix(".json").map(str::to_string)
 }
 
@@ -246,11 +248,12 @@ mod tests {
 
     #[test]
     fn a_file_that_is_not_a_panel_says_why() {
-        let format = "not a panel file: ";
-        assert!(from_json("{").unwrap_err().to_string().starts_with(format));
-        let missing = from_json(r#"{"id": "a", "title": "A"}"#).unwrap_err();
-        assert!(missing.to_string().starts_with(format), "{missing}");
-        assert!(missing.to_string().contains("a2ui"), "{missing}");
+        let broken = from_json("{").unwrap_err().to_string();
+        assert!(broken.starts_with("not a panel file: "), "{broken}");
+        assert!(matches!(
+            from_json(r#"{"id": "a", "title": "A"}"#),
+            Err(PanelError::Format(m)) if m.contains("a2ui")
+        ));
         assert_eq!(
             from_json(r#"{"id": "Bad Id", "title": "A", "a2ui": {}}"#),
             Err(PanelError::Id("Bad Id".to_string()))
@@ -304,9 +307,14 @@ mod tests {
             .into_iter()
             .map(|(_, p)| p.unwrap_err())
             .collect();
-        let format = errors[0].to_string();
-        assert!(format.starts_with("not a panel file: "), "{format}");
-        assert!(errors[1].to_string().contains("folder.json"), "{errors:?}");
+        assert!(
+            errors[0].to_string().starts_with("not a panel file: "),
+            "{errors:?}"
+        );
+        assert!(
+            matches!(&errors[1], PanelError::Read { path, .. } if path.ends_with("folder.json")),
+            "{errors:?}"
+        );
         assert_eq!(
             errors[2],
             PanelError::Mismatch {
@@ -336,21 +344,5 @@ mod tests {
         );
         assert_eq!(json_stem(Path::new("/x/arch.toml")), None);
         assert_eq!(json_stem(Path::new("/")), None);
-        assert_eq!(json_stem(&not_unicode()), None);
-    }
-
-    #[cfg(unix)]
-    fn not_unicode() -> PathBuf {
-        use std::os::unix::ffi::OsStrExt;
-        PathBuf::from(std::ffi::OsStr::from_bytes(b"/x/\xff.json"))
-    }
-
-    #[cfg(windows)]
-    fn not_unicode() -> PathBuf {
-        use std::os::windows::ffi::OsStringExt;
-        let mut name: Vec<u16> = "\\x\\".encode_utf16().collect();
-        name.push(0xD800);
-        name.extend(".json".encode_utf16());
-        PathBuf::from(std::ffi::OsString::from_wide(&name))
     }
 }

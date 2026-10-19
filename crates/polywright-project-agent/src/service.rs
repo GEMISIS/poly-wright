@@ -40,7 +40,7 @@ use tokio::runtime::Handle;
 use crate::actions::{Actions, REPORT_EVERY};
 use crate::capabilities::{Request, SIGN_IN_EVERY_MS, SIGN_IN_TRIES};
 use crate::conversation::Conversation;
-use crate::panels::{POLL_EVERY_MS, Watch};
+use crate::panel_watch::{POLL_EVERY_MS, Watch};
 use crate::policy::{self, EffectivePreferences};
 use crate::specialists::Proposed;
 use crate::tasks::LiveTask;
@@ -82,6 +82,9 @@ pub(crate) struct State {
     pub(crate) proposals: BTreeMap<SpecialistProposalId, Proposed>,
     /// Open capability requests.
     pub(crate) capabilities: BTreeMap<CapabilityRequestId, Request>,
+    /// What a new project's panel designer is to be asked, from the proposal
+    /// the user accepted, until the Project Agent's conversation opens.
+    pub(crate) starting_panels: Option<String>,
 }
 
 /// Counts work in flight; dropping it marks the work done.
@@ -487,7 +490,7 @@ impl Service {
         }
     }
 
-    fn load_workspace(&self) {
+    pub(crate) fn load_workspace(&self) {
         match self.store.load_workspace() {
             Ok(workspace) => self.emit(Event::Workspace(workspace)),
             Err(error) => self.warn(format!("Could not read the workspace: {error}")),

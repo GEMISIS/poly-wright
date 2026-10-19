@@ -30,8 +30,10 @@ use crate::widgets::{
 /// How wide a panel's menus are.
 pub(crate) const MENU_WIDTH: f32 = 220.0;
 
-/// What "New panel" puts in the composer.
-pub(crate) const NEW_PANEL_PROMPT: &str = "Make a panel for ";
+/// What "New panel" puts in the composer, for the user to finish: the
+/// Project Agent has the panel designer build it, or proposes a small one
+/// itself.
+pub(crate) const NEW_PANEL_PROMPT: &str = "Make a panel that ";
 
 /// A panel being renamed in place: which, and the name being written.
 #[derive(Debug, Clone, PartialEq, Eq)]

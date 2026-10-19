@@ -746,6 +746,76 @@ fn name_status_listings_parse_every_kind_of_change() {
 }
 
 #[test]
+fn a_worktree_s_changes_are_listed_and_put_back() {
+    let fixture = Fixture::repo();
+    let vcs = fixture.vcs();
+    let task = TaskId("task_fence".to_string());
+    let worktree = fixture.worktree(&task);
+    vcs.create_task_worktree(&task, &worktree).unwrap();
+    assert_eq!(
+        vcs.worktree_changes(&worktree).unwrap(),
+        Vec::<String>::new()
+    );
+    // Nothing to put back is fine.
+    vcs.revert_paths(&worktree, &[]).unwrap();
+
+    write(&worktree.join("a.txt"), "edited\n");
+    std::fs::remove_file(worktree.join("c.txt")).unwrap();
+    write(&worktree.join("docs/architecture.md"), "# Parts\n");
+    write(&worktree.join("src/app.js"), "new\n");
+    let mut changes = vcs.worktree_changes(&worktree).unwrap();
+    changes.sort();
+    assert_eq!(
+        changes,
+        ["a.txt", "c.txt", "docs/architecture.md", "src/app.js"]
+    );
+
+    // Tracked files alone, then new files alone.
+    let tracked = ["a.txt".to_string(), "c.txt".to_string()];
+    vcs.revert_paths(&worktree, &tracked).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(worktree.join("a.txt")).unwrap(),
+        "one\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(worktree.join("c.txt")).unwrap(),
+        "doomed\n"
+    );
+    vcs.revert_paths(&worktree, &["src/app.js".to_string()])
+        .unwrap();
+    assert!(!worktree.join("src/app.js").exists());
+    assert_eq!(
+        vcs.worktree_changes(&worktree).unwrap(),
+        ["docs/architecture.md"]
+    );
+
+    // A path git cannot put back is git's failure.
+    let err = vcs
+        .revert_paths(&fixture.root().join("nowhere"), &tracked)
+        .unwrap_err();
+    assert_eq!(command_of(&err), "ls-tree");
+    let missing = fixture.with_identity(GitVcs::with_program(
+        fixture.root(),
+        OsString::from("polywright-test-no-such-git"),
+    ));
+    assert_eq!(
+        command_of(&missing.worktree_changes(&worktree).unwrap_err()),
+        "<unavailable>"
+    );
+}
+
+#[test]
+fn status_listings_give_their_paths() {
+    let listing = " M a.txt\0 D gone.txt\0?? new dir/b.txt\0";
+    assert_eq!(
+        parse_status(listing),
+        ["a.txt", "gone.txt", "new dir/b.txt"]
+    );
+    assert_eq!(parse_status(""), Vec::<String>::new());
+    assert_eq!(parse_status("?? \0"), Vec::<String>::new(), "no path");
+}
+
+#[test]
 fn a_status_with_no_letter_is_another_change() {
     assert_eq!(change_of(""), FileChange::Other);
 }

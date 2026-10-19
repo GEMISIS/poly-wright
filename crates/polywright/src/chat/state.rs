@@ -512,7 +512,7 @@ impl ChatState {
                     render::status(&status)
                 ))
             }
-            MessageContent::Notice { text } => {
+            MessageContent::Notice { text, .. } => {
                 self.end_waits();
                 self.block(format!("notice: {text}\n"))
             }

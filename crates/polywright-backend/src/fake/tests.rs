@@ -390,6 +390,10 @@ async fn capability_methods_find_nothing_and_succeed_until_scripted() {
     assert_eq!(backend.validate_graph(graph.clone()).await, Ok(vec![]));
     assert_eq!(backend.mcp_servers().await, Ok(vec![]));
     assert_eq!(
+        backend.worker_outputs("run_1".to_string()).await,
+        Ok(vec![])
+    );
+    assert_eq!(
         backend.calls(),
         vec![
             FakeBackendCall::Models,
@@ -403,8 +407,17 @@ async fn capability_methods_find_nothing_and_succeed_until_scripted() {
             FakeBackendCall::InstallWebTools { brave_key: None },
             FakeBackendCall::ValidateGraph(graph),
             FakeBackendCall::McpServers,
+            FakeBackendCall::WorkerOutputs("run_1".to_string()),
         ]
     );
+}
+
+fn panel_output() -> WorkerOutput {
+    WorkerOutput {
+        run_id: "run_2".to_string(),
+        stage: "build_panel".to_string(),
+        content: "{}".to_string(),
+    }
 }
 
 fn github() -> McpServer {
@@ -436,7 +449,9 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
         .on_validate_graph(Err(down.clone()))
         .on_validate_graph(Ok(vec!["stages: missing".to_string()]))
         .on_mcp_servers(Err(down.clone()))
-        .on_mcp_servers(Ok(vec![github()]));
+        .on_mcp_servers(Ok(vec![github()]))
+        .on_worker_outputs(Err(down.clone()))
+        .on_worker_outputs(Ok(vec![panel_output()]));
     let how = ConnectHow::SignIn {
         provider: "acme".to_string(),
     };
@@ -454,6 +469,7 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
         let installed = backend.install_web_tools(brave).await;
         let validated = backend.validate_graph(graph.clone()).await;
         let servers = backend.mcp_servers().await;
+        let outputs = backend.worker_outputs("run_1".to_string()).await;
         if first {
             assert_eq!(models, Err(down.clone()));
             assert_eq!(providers, Err(down.clone()));
@@ -463,6 +479,7 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
             assert_eq!(installed, Err(refused.clone()));
             assert_eq!(validated, Err(down.clone()));
             assert_eq!(servers, Err(down.clone()));
+            assert_eq!(outputs, Err(down.clone()));
         } else {
             assert_eq!(models, Ok(vec![mesh_model()]));
             assert_eq!(providers, Ok((vec![acme()], vec!["acme".to_string()])));
@@ -472,9 +489,10 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
             assert_eq!(installed, Ok(()));
             assert_eq!(validated, Ok(vec!["stages: missing".to_string()]));
             assert_eq!(servers, Ok(vec![github()]));
+            assert_eq!(outputs, Ok(vec![panel_output()]));
         }
     }
-    assert_eq!(backend.calls().len(), 24);
+    assert_eq!(backend.calls().len(), 27);
 }
 
 fn made_default() -> ProviderPreference {

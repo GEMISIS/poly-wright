@@ -16,7 +16,7 @@ use polywright_core::{Command, Event};
 use serde_json::{Value, json};
 
 use super::support::*;
-use crate::panels::MAINTAINED;
+use crate::panel_watch::MAINTAINED;
 
 fn bound(files: &[&str]) -> Value {
     let components: Vec<Value> = files

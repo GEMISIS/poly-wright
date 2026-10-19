@@ -6,13 +6,15 @@ use std::collections::BTreeSet;
 use polywright_backend::tools::{
     ASK_USER, AskUserArgs, BUG_FILER_STAGE, BugFiled, CHECK_CAPABILITY, CREATE_SPECIALIST,
     CheckCapabilityArgs, CreateSpecialistArgs, DISPATCH_SPECIALIST, DispatchArgs, LIST_DIR,
-    ListDirArgs, PROPOSE_PROJECT, PROPOSE_VIEW, ProposeProjectArgs, ProposeViewArgs, READ_FILE,
-    RECORD_ASSUMPTION, REPORT_BUG, ReadFileArgs, RecordAssumptionArgs, ReportBugArgs, SEARCH_FILES,
-    ScoutReport, SearchFilesArgs, SpecialistDraft,
+    ListDirArgs, PANEL_BUILDER_STAGE, PROPOSE_PROJECT, PROPOSE_VIEW, PanelsDesigned,
+    ProposeProjectArgs, ProposeViewArgs, READ_FILE, RECORD_ASSUMPTION, REPORT_BUG, ReadFileArgs,
+    RecordAssumptionArgs, ReportBugArgs, SEARCH_FILES, ScoutReport, SearchFilesArgs,
+    SpecialistDraft,
 };
 use polywright_backend::{AgentCatalog, SpecialistDefinition, ToolSpec};
 use polywright_core::capability::{ConnectHow, ContentNeed, Direction};
 use polywright_core::decision::{AutonomyLevel, DecisionCategory, Door, Impact};
+use polywright_core::panel::PanelFile;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -292,6 +294,32 @@ fn every_project_agent_tool_matches_its_argument_type() {
 }
 
 #[test]
+fn propose_view_describes_the_view_with_the_a2ui_schema() {
+    let tools = catalog().project_agent.tools;
+    let a2ui = &tool(&tools, PROPOSE_VIEW).parameters["properties"]["a2ui"];
+    let mut whole = polywright_a2ui::json_schema();
+    let declared = whole
+        .as_object_mut()
+        .and_then(|fields| fields.remove("$schema"));
+    assert!(declared.is_some(), "the document schema declares its draft");
+    assert_eq!(a2ui, &whole);
+    assert!(a2ui.get("$schema").is_none(), "a parameter is not a root");
+    // A panel with the new components and a file binding fits it.
+    let panel = json!({
+        "components": [
+            {"id": "root", "component": "Column", "children": ["status", "doc", "runs"]},
+            {"id": "status", "component": "Badge", "text": "Current", "tone": "success"},
+            {"id": "doc", "component": "Markdown", "text": {"file": "docs/architecture.md"}},
+            {"id": "runs", "component": "Chart", "kind": "line", "labels": ["Mon", "Tue"],
+             "series": [{"name": "Passed", "values": {"file": "data/runs.json", "path": "/passed"}}]}
+        ]
+    });
+    assert_eq!(check(a2ui, &panel, "a2ui"), Ok(()));
+    assert!(polywright_a2ui::parse(&panel).is_ok());
+    assert!(check(a2ui, &json!({"data": {}}), "a2ui").is_err());
+}
+
+#[test]
 fn every_project_creator_tool_matches_its_argument_type() {
     let tools = catalog().project_creator.tools;
     holds::<AskUserArgs>(&tools, ASK_USER, ask_user_args());
@@ -554,6 +582,9 @@ fn the_project_agent_names_every_one_way_category_and_tool() {
         "exclude it in the Report dialog",
         "never say a report was filed",
         "id in brackets",
+        "dispatch the `panel_designer`",
+        "Make a panel that",
+        "name the panel's id in the task",
     ] {
         assert!(text.contains(phrase), "says {phrase:?}");
     }
@@ -681,7 +712,7 @@ fn strings(value: &Value) -> Vec<&str> {
 }
 
 #[test]
-fn the_specialists_are_the_contracted_three() {
+fn the_specialists_are_the_contracted_four() {
     let catalog = catalog();
     let found: Vec<(&str, &str, bool)> = catalog
         .specialists
@@ -694,6 +725,7 @@ fn the_specialists_are_the_contracted_three() {
             (CODER_ID, "Coder", false),
             (INVESTIGATOR_ID, "Investigator", true),
             (SCAFFOLDER_ID, "Scaffolder", false),
+            (PANEL_DESIGNER_ID, "Panel designer", false),
         ]
     );
     assert_eq!(catalog.specialist("nobody"), None);
@@ -733,9 +765,11 @@ fn every_graph_is_a_well_formed_inline_graph() {
         }
 
         // Exactly one stage ends the run, and it is an output stage that
-        // can submit and nothing else.
+        // can submit and nothing else. A fan-out worker's stage ends its own
+        // run, not this one.
         let terminal: Vec<&Value> = stages(graph)
             .iter()
+            .filter(|st| st["allow_as_worker"] != true)
             .filter(|st| !edges.iter().any(|e| e["from"] == st["name"]))
             .collect();
         assert_eq!(terminal.len(), 1, "{id}: one terminal stage");
@@ -748,13 +782,21 @@ fn every_graph_is_a_well_formed_inline_graph() {
             ["submit_output"],
             "{id}: output stage tools"
         );
+        // Every summary is Markdown, but the panel designer's, which
+        // PolyWright reads.
+        let format = match id.as_str() {
+            PANEL_DESIGNER_ID => "json",
+            _ => "markdown",
+        };
         assert_eq!(
-            terminal[0]["output"]["format"], "markdown",
-            "{id}: markdown summary"
+            terminal[0]["output"]["format"], format,
+            "{id}: summary format"
         );
 
-        // The same five inputs, `task` required and bound to its region,
-        // and the files panels show for the specialists that change them.
+        // The same five inputs, `task` required and bound to its region; the
+        // specialists that change code take the files panels show, and the
+        // panel designer where its panels are kept, its scope and the
+        // recipes.
         let inputs = graph["inputs"].as_array().expect("inputs");
         let input_names: Vec<&str> = inputs
             .iter()
@@ -763,6 +805,9 @@ fn every_graph_is_a_well_formed_inline_graph() {
         let mut expected = SPECIALIST_INPUTS.to_vec();
         if [CODER_ID, SCAFFOLDER_ID].contains(&id.as_str()) {
             expected.push(MAINTAINED_INPUT);
+        }
+        if id == PANEL_DESIGNER_ID {
+            expected.extend(["storage", "scope", "recipes"]);
         }
         assert_eq!(input_names, expected, "{id}: inputs");
         assert_eq!(inputs[0]["required"], true, "{id}: task is required");
@@ -784,14 +829,19 @@ fn every_graph_is_a_well_formed_inline_graph() {
         );
 
         // Nothing an inline graph cannot carry: no code or script by file,
-        // no seed from the blueprint's own directory.
-        for object in objects(graph) {
+        // no seed from the blueprint's own directory. An answer's schema may
+        // describe a file (a panel binds one); the graph never names one.
+        let mut routing = graph.clone();
+        for stage in routing["stages"].as_array_mut().expect("stages") {
+            stage["output"]["schema"].take();
+        }
+        for object in objects(&routing) {
             assert!(
                 !object.contains_key("file"),
                 "{id}: names a file: {object:?}"
             );
         }
-        for text in strings(graph) {
+        for text in strings(&routing) {
             assert!(!text.starts_with("blueprint:"), "{id}: {text}");
             assert!(text.is_ascii(), "{id}: ASCII only: {text}");
         }
@@ -814,7 +864,13 @@ fn every_graph_is_a_well_formed_inline_graph() {
                 stage["name"],
                 stage["model"]
             );
-            assert!(stage["max_iterations"].as_u64().is_some(), "{id}: capped");
+            // A fan-out stage is capped by how often it is asked to fan
+            // out; Leviath ignores its max_iterations.
+            let cap = match &stage["mode"]["fan_out"] {
+                Value::Null => &stage["max_iterations"],
+                fan_out => &fan_out["max_attempts"],
+            };
+            assert!(cap.as_u64().is_some(), "{id}: {} capped", stage["name"]);
         }
         // Leviath runs a compaction model only on the provider it names, so
         // there is none, and nothing anywhere names a provider.
@@ -1067,11 +1123,13 @@ fn output_spec(name: &str, schema: Value) -> Vec<ToolSpec> {
     }]
 }
 
-/// The one stage of `graph` that ends the run.
+/// The one stage of `graph` that ends the run (a fan-out worker's stage ends
+/// only its own).
 fn terminal(graph: &Value) -> &Value {
     let edges = graph["edges"].as_array().expect("edges");
     let ends: Vec<&Value> = stages(graph)
         .iter()
+        .filter(|st| st["allow_as_worker"] != true)
         .filter(|st| !edges.iter().any(|e| e["from"] == st["name"]))
         .collect();
     assert_eq!(ends.len(), 1, "one terminal stage");
@@ -1387,4 +1445,247 @@ fn the_bug_filer_files_word_for_word_on_polywright_s_repository_only() {
     let report = terminal(graph)["system_prompt"].as_str().expect("a prompt");
     assert!(report.contains("Never invent an address"));
     assert_eq!(graph["tool_permissions"]["context_export"], "deny");
+}
+
+// ── The panel designer ───────────────────────────────────────────────────────
+
+/// The panel designer's stage `name`.
+fn designer_stage<'a>(graph: &'a Value, name: &str) -> &'a Value {
+    stages(graph)
+        .iter()
+        .find(|stage| stage["name"] == name)
+        .unwrap_or_else(|| panic!("no stage {name}"))
+}
+
+/// The keys an object has.
+fn keys(value: &Value) -> BTreeSet<&str> {
+    value
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect()
+}
+
+#[test]
+fn the_panel_designer_surveys_plans_builds_checks_and_reports() {
+    let catalog = catalog();
+    let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
+    let order: Vec<&str> = stages(graph)
+        .iter()
+        .filter_map(|stage| stage["name"].as_str())
+        .collect();
+    assert_eq!(
+        order,
+        [
+            "survey",
+            "plan",
+            "build",
+            PANEL_BUILDER_STAGE,
+            "check",
+            "error_recovery",
+            "summary"
+        ]
+    );
+    assert_eq!(graph["entry"], "survey");
+    // Panels are files: writes ask (an unattended task allows them), and
+    // nothing can run a command.
+    let permissions = &graph["tool_permissions"];
+    for (tool, policy) in [
+        ("write_file", "ask"),
+        ("edit_file", "ask"),
+        ("shell", "deny"),
+        ("bash", "deny"),
+    ] {
+        assert_eq!(permissions[tool], policy, "{tool}");
+    }
+    for stage in stages(graph) {
+        for tool in tools_of(stage) {
+            assert!(!["shell", "bash"].contains(&tool), "{tool}");
+            assert!(!tool.starts_with('@'), "{tool}");
+        }
+        assert!(stage.get("tool_permissions").is_none());
+    }
+    // Survey and plan only read and take notes.
+    for name in ["survey", "plan"] {
+        for tool in tools_of(designer_stage(graph, name)) {
+            assert!(
+                !["write_file", "edit_file"].contains(&tool),
+                "{name}: {tool}"
+            );
+        }
+    }
+    let storage = &graph["inputs"].as_array().expect("inputs")[5];
+    assert_eq!(storage["default"], json!({"text": "committed"}));
+    // Its guide is polywright-a2ui's, word for word.
+    let guide = graph["layout"]["regions"]
+        .as_array()
+        .expect("regions")
+        .iter()
+        .find(|region| region["name"] == "guide")
+        .expect("a guide region");
+    assert_eq!(guide["seed"]["literal"], polywright_a2ui::authoring_guide());
+    let plan = designer_stage(graph, "plan")["system_prompt"]
+        .as_str()
+        .expect("a prompt");
+    let plan = plan.split_whitespace().collect::<Vec<_>>().join(" ");
+    for phrase in [
+        "2-4 for a new project",
+        "docs/architecture.md",
+        "`click` line",
+        "Each file belongs to one panel",
+        "`storage` says committed or local",
+        "never this conversation",
+        // The guardrails: scope, recipes first, and a note per panel.
+        "Stay inside `scope`",
+        "Every other panel is read-only context",
+        "Start each panel from a recipe in `recipes`",
+        "say in its plan entry why none did",
+        "a short note on why it looks the way it does",
+        "If nothing in the catalog",
+        ".polywright/panels/<id>/",
+    ] {
+        assert!(plan.contains(phrase), "plan says {phrase:?}");
+    }
+    let builder = designer_stage(graph, PANEL_BUILDER_STAGE)["system_prompt"]
+        .as_str()
+        .expect("a prompt");
+    let builder = builder.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(builder.contains("`recipes` holds the guide of the recipe"));
+    assert!(builder.contains("Write nothing outside docs/ and your panel's folder"));
+}
+
+#[test]
+fn the_panel_designer_fans_out_to_its_own_builders_as_leviath_documents() {
+    let catalog = catalog();
+    let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
+    let fan_out = &designer_stage(graph, "build")["mode"]["fan_out"];
+    // Every key is one of FanOutDef's, in Leviath's spawn-request schema.
+    let known = BTreeSet::from([
+        "stage",
+        "workers_available",
+        "merge_stage",
+        "results_region",
+        "max_items",
+        "max_workers",
+        "on_worker_failure",
+        "split_prompt",
+        "max_attempts",
+    ]);
+    assert!(keys(fan_out).is_subset(&known), "{fan_out}");
+    assert_eq!(fan_out["stage"], "build");
+    assert_eq!(fan_out["merge_stage"], "check");
+    assert_eq!(fan_out["max_items"], 6);
+    assert_eq!(fan_out["on_worker_failure"], "continue");
+    assert!(fan_out.get("max_workers").is_none(), "every panel at once");
+    let regions: BTreeSet<&str> = graph["layout"]["regions"]
+        .as_array()
+        .expect("regions")
+        .iter()
+        .filter_map(|region| region["name"].as_str())
+        .collect();
+    assert!(regions.contains(fan_out["results_region"].as_str().expect("a region")));
+    // One worker, a stage of this graph, with WorkerOption's keys.
+    let workers = fan_out["workers_available"].as_array().expect("workers");
+    assert_eq!(workers.len(), 1);
+    assert_eq!(
+        keys(&workers[0]),
+        BTreeSet::from(["name", "stage", "use_for"])
+    );
+    assert_eq!(workers[0]["stage"], PANEL_BUILDER_STAGE);
+    let split = fan_out["split_prompt"].as_str().expect("a split prompt");
+    for input in ["task", "project", "recipes"] {
+        assert!(split.contains(&format!(r#""{input}": "#)), "{split}");
+    }
+    let words = split.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(words.contains("only the panels `scope` allows"), "{split}");
+
+    // The builder may be run as a worker, must answer, writes files, and
+    // ends its own run: no edge leaves it.
+    let builder = designer_stage(graph, PANEL_BUILDER_STAGE);
+    assert_eq!(builder["allow_as_worker"], true);
+    assert_eq!(builder["require_output"], true);
+    let tools = tools_of(builder);
+    for tool in ["write_file", "edit_file", "submit_output"] {
+        assert!(tools.contains(&tool), "{tool}");
+    }
+    let edges = graph["edges"].as_array().expect("edges");
+    assert!(!edges.iter().any(|e| e["from"] == PANEL_BUILDER_STAGE));
+    assert!(!edges.iter().any(|e| e["to"] == PANEL_BUILDER_STAGE));
+    // Its answer is a panel file around polywright-a2ui's view schema; the
+    // summary's is PanelsDesigned.
+    assert_eq!(builder["output"]["format"], "json");
+    assert_eq!(
+        builder["output"]["schema"],
+        panels::panel_built(polywright_a2ui::json_schema())
+    );
+    assert_eq!(
+        terminal(graph)["output"]["schema"],
+        panels::panels_designed()
+    );
+    // Every working stage reports when it fails.
+    for name in ["survey", "plan", "build", "check"] {
+        assert!(
+            edges
+                .iter()
+                .any(|e| e["from"] == name && e["when"] == "error"),
+            "{name} has an error edge"
+        );
+    }
+}
+
+#[test]
+fn the_panel_designer_s_answers_match_their_types() {
+    holds::<PanelFile>(
+        &output_spec("panel", panels::panel_built(polywright_a2ui::json_schema())),
+        "panel",
+        json!({
+            "id": "architecture",
+            "title": "Architecture",
+            "description": "How the parts fit",
+            "a2ui": {
+                "components": [{"id": "root", "component": "Text", "text": "Hi"}],
+                "data": {}
+            }
+        }),
+    );
+    holds::<PanelsDesigned>(
+        &output_spec("designed", panels::panels_designed()),
+        "designed",
+        json!({
+            "panels": [{"id": "architecture", "title": "Architecture"}],
+            "failed": [{"id": "tests", "why": "There are no tests yet."}],
+            "notes": "The roadmap waits for docs/roadmap.json."
+        }),
+    );
+    let schema = panels::panels_designed();
+    for (list, second) in [("panels", "title"), ("failed", "why")] {
+        let item = &schema["properties"][list]["items"];
+        assert_eq!(check(item, &json!({"id": "a", second: "b"}), list), Ok(()));
+        assert!(check(item, &json!({"id": "a"}), list).is_err());
+        assert!(check(item, &json!({"id": "a", second: "b", "x": 1}), list).is_err());
+    }
+}
+
+#[test]
+fn a_view_schema_s_definitions_move_up_beside_the_panel() {
+    let view = json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$defs": {"bound": {"type": "string"}},
+        "type": "object",
+        "properties": {"text": {"$ref": "#/$defs/bound"}}
+    });
+    let panel = panels::panel_built(view);
+    assert_eq!(panel["$defs"], json!({"bound": {"type": "string"}}));
+    assert_eq!(
+        panel["$schema"],
+        "https://json-schema.org/draft/2020-12/schema"
+    );
+    let a2ui = &panel["properties"]["a2ui"];
+    assert!(a2ui.get("$schema").is_none() && a2ui.get("$defs").is_none());
+    assert_eq!(a2ui["properties"]["text"]["$ref"], "#/$defs/bound");
+    // A view schema without definitions adds none.
+    let plain = panels::panel_built(json!({"type": "object"}));
+    assert!(plain.get("$defs").is_none());
+    assert_eq!(plain["properties"]["a2ui"], json!({"type": "object"}));
 }

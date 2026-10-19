@@ -9,6 +9,7 @@ mod control;
 mod conversations;
 mod creator;
 mod decisions;
+mod designer;
 mod errors;
 mod existing;
 mod flow;

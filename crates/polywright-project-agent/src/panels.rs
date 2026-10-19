@@ -1,519 +1,284 @@
-//! Panels as the project changes: the project files each panel binds, read
-//! on the worker and watched about once a second while the project is open;
-//! the versions of them a finished task waiting in Changes would leave, for
-//! the panel to preview; moving a panel (and the docs it binds) between the
-//! project and this machine; and the list of those files specialists keep
-//! current.
+//! The panel designer's panels: from its builders' answers to panel files in
+//! its task's worktree.
 //!
-//! The watcher is one loop on the async runtime, each look on a blocking
-//! thread. It compares modification times and sizes, so a look that finds
-//! nothing new reads no file, and it sends an event only for what changed:
-//! [`Event::Workspace`] when the panels themselves did (an applied task, a
-//! `git pull`, an edit by hand), [`Event::PanelFiles`] when a panel's files
-//! did, and [`Event::PanelPending`] when a pending task's versions did.
+//! The designer fans out, one builder per panel, and each builder's final
+//! output is the panel as its file holds it. When a designer task finishes,
+//! PolyWright reads those answers through the backend (the runs directly
+//! below the task's run), checks each panel with polywright-a2ui against the
+//! worktree's own files, and writes the valid ones there with
+//! [`polywright_core::panel::write_panel`], before it commits the task, so
+//! the panels arrive with the rest of the task's changes. A panel that cannot
+//! be used is reported in the task's summary, for the Project Agent to fix
+//! with propose_view.
+//!
+//! Each run is boxed in ([`crate::fence`]): a panel outside its scope is not
+//! added, and its worktree keeps only docs and the panel files it may write.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, SystemTime};
+use std::path::{Component, Path};
 
-use polywright_backend::SpecialistDefinition;
-use polywright_core::panel::{self, PanelStorage};
-use polywright_core::task::{FileChange, TaskDisposition, TaskRecord, TaskStatus};
-use polywright_core::worker::Event;
-use polywright_core::workspace::{ViewSpec, WorkspaceManifest, moved_file, panel_file};
-use polywright_core::{MARKER_DIR, TaskId};
+use polywright_backend::WorkerOutput;
+use polywright_backend::tools::{PANEL_BUILDER_STAGE, PanelsDesigned};
+use polywright_core::panel::{self, PanelFile, PanelStorage};
+use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
 use serde_json::Value;
 
-use crate::service::{Service, no_such_view};
+use crate::fence::Scope;
+use crate::service::Service;
 
-/// How often the watcher looks, in milliseconds.
-pub(crate) const POLL_EVERY_MS: u64 = 1_000;
+/// The panel designer's id.
+pub(crate) const PANEL_DESIGNER: &str = "panel_designer";
 
-/// The largest file a panel shows, in bytes.
-pub(crate) const MAX_FILE_BYTES: u64 = 1024 * 1024;
+/// The largest bound file read to check a panel: a larger one draws as too
+/// large, so the panel is checked as if it were missing.
+pub(crate) const MAX_BOUND_BYTES: u64 = 1024 * 1024;
 
-/// The specialist input that lists the files panels show.
-pub(crate) const MAINTAINED: &str = "maintained";
+/// What a panel is called in a report before PolyWright can tell its id.
+pub(crate) const UNNAMED: &str = "a panel";
 
-/// The files a panel binds, as last read: their text, and the ones too
-/// large to show with their sizes.
+/// What the summary says about panels outside a run's scope.
+pub(crate) const OUTSIDE: &str = "Outside this run's scope, so not added:";
+
+/// What the summary says before the panel files it put back.
+pub(crate) const REVERTED: &str = "Put back panel files outside this run's scope, or not \
+    written from a builder's panel:";
+
+/// What the summary says after the files it kept out.
+pub(crate) const KEPT_OUT: &str = "Panel designers only write docs/ and panel files.";
+
+/// The note, which keeps a task from being applied, when its worktree could
+/// not be checked.
+pub(crate) const UNFENCED: &str = "PolyWright couldn't check what the panel designer wrote: ";
+
+/// What the summary says about panels that could not be added.
+pub(crate) const FIX_THEM: &str = "Not added (fix each with propose_view, or ask the panel \
+    designer again):";
+
+/// What a designer task's builders came to.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Files {
-    /// Each file's text, by path.
-    pub(crate) text: BTreeMap<String, String>,
-    /// The files too large to show, by path, with their sizes in bytes.
-    pub(crate) too_large: BTreeMap<String, u64>,
-}
-
-/// A file's modification time (when the system keeps one) and size, or
-/// `None` when it is not there.
-type Stamp = Option<(Option<SystemTime>, u64)>;
-
-/// What the watcher knows of one panel since its last look.
-#[derive(Debug, Clone)]
-struct Seen {
-    /// The panel's document, which says what it binds.
-    a2ui: Value,
-    /// The files it binds.
-    bound: BTreeSet<String>,
-    /// Their stamps, in the same order.
-    stamps: Vec<Stamp>,
-    /// What the UI was last sent.
-    sent: Files,
-}
-
-/// A pending task's version of a panel's files, as last sent: the task's
-/// title and the files.
-type Version = (String, BTreeMap<String, String>);
-
-/// What the watcher's looks keep between them.
-#[derive(Debug, Default)]
-struct Looks {
-    /// The workspace the last look saw.
-    workspace: Option<WorkspaceManifest>,
-    /// Each panel, by id.
-    panels: BTreeMap<String, Seen>,
-    /// The pending versions sent, by panel and task.
-    pending: BTreeMap<(String, TaskId), Version>,
-}
-
-/// The watcher's state, shared by the service.
-#[derive(Debug, Default)]
-pub(crate) struct Watch {
-    /// Whether the watcher has started.
-    started: AtomicBool,
-    /// Raised by every task update, so the next look checks the pending
-    /// tasks again.
-    tasks_changed: AtomicBool,
-    /// The workspace the UI was last sent, by the watcher or anyone else.
-    shown: Mutex<Option<WorkspaceManifest>>,
-    /// What the looks keep; only a look holds it.
-    looks: Mutex<Looks>,
-}
-
-impl Watch {
-    /// Note what the UI is told that the watcher must know: the workspace
-    /// it shows, and that a task changed.
-    pub(crate) fn observe(&self, event: &Event) {
-        match event {
-            Event::Workspace(workspace) => *lock(&self.shown) = Some(workspace.clone()),
-            Event::TaskUpdated(_) => self.tasks_changed.store(true, Ordering::SeqCst),
-            _ => {}
-        }
-    }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+pub(crate) struct Gathered {
+    /// The panels written into the worktree, as their id and title, in the
+    /// order the builders answered.
+    pub(crate) added: Vec<(String, String)>,
+    /// The panels that could not be used: their id (or [`UNNAMED`]), and why.
+    pub(crate) refused: Vec<(String, String)>,
+    /// Why the builders' answers could not be read, when they could not.
+    pub(crate) unread: Option<String>,
+    /// The builders' panels outside the run's scope: their id, and why.
+    pub(crate) outside: Vec<(String, String)>,
+    /// The panels the run may own: those in its scope, and the new ones it
+    /// had room for, built or not.
+    pub(crate) owned: BTreeSet<String>,
+    /// Panel files put back as they were: outside the scope, or not written
+    /// by PolyWright.
+    pub(crate) reverted: Vec<String>,
+    /// Other files put back: a panel designer writes only docs and panel
+    /// files.
+    pub(crate) kept_out: Vec<String>,
+    /// Why the worktree could not be checked, when it could not.
+    pub(crate) unfenced: Option<String>,
 }
 
 impl Service {
-    /// Start watching the panels' files, once: a look now, then one every
-    /// [`POLL_EVERY_MS`] until PolyWright closes.
-    pub(crate) fn watch_panels(self: &Arc<Self>) {
-        if self.panels.started.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        let service = Arc::clone(self);
-        self.runtime.spawn(async move {
-            while !service.closing.load(Ordering::SeqCst) {
-                let looker = Arc::clone(&service);
-                let _ = tokio::task::spawn_blocking(move || looker.look_at_panels()).await;
-                let every = service.panel_poll_ms.load(Ordering::SeqCst);
-                tokio::time::sleep(Duration::from_millis(every)).await;
-            }
-        });
-    }
-
-    /// One look: the workspace, each panel's files, and the pending tasks'
-    /// versions of them, sending what changed.
-    pub(crate) fn look_at_panels(&self) {
-        let workspace = match self.store.load_workspace() {
-            Ok(workspace) => workspace,
-            Err(error) => {
-                tracing::debug!(%error, "the panels' watcher could not read the workspace");
-                return;
-            }
-        };
-        let mut looks = lock(&self.panels.looks);
-        let shown = lock(&self.panels.shown).clone();
-        if shown.as_ref() != Some(&workspace) {
-            self.emit(Event::Workspace(workspace.clone()));
-        }
-        let mut again = looks.workspace.as_ref() != Some(&workspace);
-        looks.workspace = Some(workspace.clone());
-        let mut panels = BTreeMap::new();
-        for view in workspace.views.iter().filter(|view| view.error.is_none()) {
-            let seen = self.look_at(view, looks.panels.remove(&view.id));
-            again |= seen.1;
-            panels.insert(view.id.clone(), seen.0);
-        }
-        looks.panels = panels;
-        if again | self.panels.tasks_changed.swap(false, Ordering::SeqCst) {
-            self.pending_versions(&workspace, &mut looks);
-        }
-    }
-
-    /// Look at `view`'s files, given what was `seen` last time, and send
-    /// them when they changed. Returns what is seen now, and whether they
-    /// changed.
-    fn look_at(&self, view: &ViewSpec, seen: Option<Seen>) -> (Seen, bool) {
-        let root = &self.project.root;
-        let bound = match &seen {
-            Some(seen) if seen.a2ui == view.a2ui => seen.bound.clone(),
-            _ => (self.bound_files)(&view.a2ui),
-        };
-        let stamps: Vec<Stamp> = bound.iter().map(|path| stamp(root, path)).collect();
-        let (sent, same) = match seen {
-            Some(seen) => {
-                let same = seen.bound == bound && seen.stamps == stamps;
-                (seen.sent, same)
-            }
-            None => (Files::default(), false),
-        };
-        let files = if same {
-            sent.clone()
-        } else {
-            read_files(root, &bound)
-        };
-        let changed = files != sent;
-        if changed {
-            self.emit(Event::PanelFiles {
-                view: view.id.clone(),
-                files: files.text.clone(),
-                too_large: files.too_large.clone(),
-            });
-        }
-        let seen = Seen {
-            a2ui: view.a2ui.clone(),
-            bound,
-            stamps,
-            sent: files,
-        };
-        (seen, changed)
-    }
-
-    /// Send each pending task's version of the panels it changes or adds,
-    /// when that is new, and clear the versions no task has any more.
-    fn pending_versions(&self, workspace: &WorkspaceManifest, looks: &mut Looks) {
-        let tasks = match self.store.load_tasks() {
-            Ok(tasks) => tasks,
-            Err(error) => {
-                tracing::debug!(%error, "the panels' watcher could not read the tasks");
-                return;
-            }
-        };
-        let mut now: BTreeMap<(String, TaskId), Version> = BTreeMap::new();
-        for task in tasks.iter().filter(|task| waiting(task)) {
-            let changed = changed(task);
-            let panels = workspace
-                .views
-                .iter()
-                .filter(|view| view.error.is_none())
-                .map(|view| (view.id.clone(), Some(&view.a2ui)));
-            let added = changed
-                .keys()
-                .filter_map(|path| added_panel(path, workspace))
-                .map(|id| (id, None));
-            for (id, a2ui) in panels.chain(added).collect::<Vec<_>>() {
-                if let Some(files) = self.task_version(task, &changed, &id, a2ui) {
-                    now.insert((id, task.id.clone()), (task.title.clone(), files));
-                }
-            }
-        }
-        for ((view, task), (title, files)) in &now {
-            let key = (view.clone(), task.clone());
-            if looks.pending.get(&key).map(|(_, sent)| sent) != Some(files) {
-                self.emit(Event::PanelPending {
-                    view: view.clone(),
-                    task: task.clone(),
-                    title: title.clone(),
-                    files: files.clone(),
-                });
-            }
-        }
-        for ((view, task), (title, _)) in &looks.pending {
-            if !now.contains_key(&(view.clone(), task.clone())) {
-                self.emit(Event::PanelPending {
-                    view: view.clone(),
-                    task: task.clone(),
-                    title: title.clone(),
-                    files: BTreeMap::new(),
-                });
-            }
-        }
-        looks.pending = now;
-    }
-
-    /// The panel `id`'s files as `task`, which changed `changed`, would
-    /// leave them, when it changes the panel or one of them: what the task
-    /// changed from its worktree, the rest from the project. `a2ui` is the
-    /// panel's document now, or `None` for a panel the task adds.
-    fn task_version(
+    /// For a panel designer task: write its builders' valid panels inside
+    /// its scope into its worktree, in `storage`, unless it was cancelled or
+    /// never got a run, then fence the worktree. `None` for any other task.
+    pub(crate) fn gather_panels(
         &self,
-        task: &TaskRecord,
-        changed: &BTreeMap<String, FileChange>,
-        id: &str,
-        a2ui: Option<&Value>,
-    ) -> Option<BTreeMap<String, String>> {
-        let own = panel_file(id);
-        let text = changed
-            .contains_key(&own)
-            .then(|| read_text(&task.workdir, &own))
-            .flatten();
-        let theirs = text
-            .as_deref()
-            .and_then(|text| panel::from_json(text).ok())
-            .map(|panel| panel.a2ui);
-        let bound = (self.bound_files)(theirs.as_ref().or(a2ui)?);
-        if text.is_none() && !bound.iter().any(|path| changed.contains_key(path)) {
+        record: &TaskRecord,
+        status: &TaskStatus,
+        storage: PanelStorage,
+    ) -> Option<Gathered> {
+        if record.specialist != PANEL_DESIGNER {
             return None;
         }
-        let mut files = BTreeMap::new();
-        for path in bound {
-            let from = match changed.contains_key(&path) {
-                true => &task.workdir,
-                false => &self.project.root,
-            };
-            if let Some(text) = read_text(from, &path) {
-                files.insert(path, text);
-            }
-        }
-        if let Some(text) = text {
-            files.insert(own, text);
-        }
-        Some(files)
-    }
-
-    /// MovePanel: keep the panel `id`'s file in `storage`, moving the bound
-    /// `files` the user chose with it and binding them where they went.
-    /// Moved files are put back when the panel cannot be saved.
-    pub(crate) fn move_panel(&self, id: &str, storage: PanelStorage, files: &[String]) {
-        let root = self.project.root.clone();
-        let mut moved = Vec::new();
-        let saved = self.change_view(id, &mut |workspace| {
-            let view = workspace
-                .views
-                .iter_mut()
-                .find(|view| view.id == id)
-                .ok_or_else(|| no_such_view(id))?;
-            if view.error.is_some() {
-                return Err(BROKEN_PANEL.to_string());
-            }
-            let bound = (self.bound_files)(&view.a2ui);
-            let moves = plan_moves(&root, &bound, files, storage)?;
-            move_files(&root, &moves)?;
-            for (from, to) in &moves {
-                rebind(&mut view.a2ui, from, to);
-            }
-            view.storage = storage;
-            moved = moves;
-            Ok(())
-        });
-        if !saved {
-            let back: Vec<(String, String)> = moved
-                .into_iter()
-                .rev()
-                .map(|(from, to)| (to, from))
-                .collect();
-            // As far as it can: the refusal has told the user what failed.
-            let _ = move_files(&root, &back);
-        }
-    }
-
-    /// Where new panels' files go: the project's choice, else the user's.
-    pub(crate) fn panel_storage(&self) -> PanelStorage {
-        self.manifest()
-            .and_then(|manifest| manifest.panel_storage)
-            .unwrap_or_else(|| self.user_settings().panel_storage)
-    }
-
-    /// The [`MAINTAINED`] input for a task of `definition`, when its graph
-    /// takes one and a panel binds a file: each file, one per line, as
-    /// `path — what it shows`.
-    pub(crate) fn maintained(&self, definition: &SpecialistDefinition) -> Option<String> {
-        let takes = definition.graph["inputs"]
-            .as_array()
-            .is_some_and(|inputs| inputs.iter().any(|input| input["name"] == MAINTAINED));
-        if !takes {
-            return None;
-        }
-        let workspace = self.store.load_workspace().unwrap_or_default();
-        let mut shown: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for view in workspace.views.iter().filter(|view| view.error.is_none()) {
-            let what = match view.description.trim() {
-                "" => format!("the {} panel", view.title),
-                description => format!("the {} panel: {description}", view.title),
-            };
-            for path in (self.bound_files)(&view.a2ui) {
-                shown.entry(path).or_default().push(what.clone());
-            }
-        }
-        let lines: Vec<String> = shown
-            .into_iter()
-            .map(|(path, what)| format!("{path} — {}", what.join("; ")))
-            .collect();
-        (!lines.is_empty()).then(|| lines.join("\n"))
+        let scope = self.scope_of(record);
+        let run = record.run_id.clone();
+        let run = run.filter(|_| *status != TaskStatus::Cancelled);
+        let outputs = run.map(|run| self.runtime.block_on(self.backend.worker_outputs(run)));
+        let mut gathered = match outputs {
+            Some(Ok(outputs)) => write_panels(&record.workdir, storage, &outputs, &scope),
+            Some(Err(error)) => Gathered {
+                unread: Some(error.to_string()),
+                ..Gathered::default()
+            },
+            None => Gathered::default(),
+        };
+        self.fence(record, &mut gathered);
+        self.designer_gathered(record, &gathered);
+        Some(gathered)
     }
 }
 
-/// Why a panel whose file is broken does not move.
-pub(crate) const BROKEN_PANEL: &str =
-    "This panel's file has an error. Fix it, or ask the Project Agent to, before moving the panel.";
-
-/// Whether `task` finished and its changes wait in Changes.
-fn waiting(task: &TaskRecord) -> bool {
-    task.status == TaskStatus::Succeeded && task.disposition == TaskDisposition::Pending
-}
-
-/// The files `task` changed, by path.
-fn changed(task: &TaskRecord) -> BTreeMap<String, FileChange> {
-    task.result
+/// Check each builder's answer among `outputs` against `scope`, and write
+/// the panels inside it that can be drawn into the project at `root`, in
+/// `storage`. A later panel with the same id replaces an earlier one.
+pub(crate) fn write_panels(
+    root: &Path,
+    storage: PanelStorage,
+    outputs: &[WorkerOutput],
+    scope: &Scope,
+) -> Gathered {
+    let mut gathered = Gathered {
+        owned: scope.panels.clone(),
+        ..Gathered::default()
+    };
+    let answers = outputs
         .iter()
-        .flat_map(|result| &result.changed_files)
-        .map(|file| (file.path.clone(), file.change))
+        .filter(|output| output.stage == PANEL_BUILDER_STAGE);
+    for output in answers {
+        let id = answer_id(&output.content);
+        if let Some(why) = scope.refuses(&id, &mut gathered.owned) {
+            gathered.outside.push((id, why));
+            continue;
+        }
+        match checked(root, &output.content).and_then(|panel| write(root, storage, panel)) {
+            Ok(panel) => {
+                gathered.added.retain(|(id, _)| *id != panel.id);
+                gathered.added.push((panel.id, panel.title));
+            }
+            Err(refused) => gathered.refused.push(refused),
+        }
+    }
+    gathered
+}
+
+/// The panel in a builder's answer `content`, when it is a panel whose view
+/// can be drawn with the files under `root` it binds; otherwise its id and
+/// why not.
+pub(crate) fn checked(root: &Path, content: &str) -> Result<PanelFile, (String, String)> {
+    let named = |why: String| (answer_id(content), why);
+    let panel = panel::from_json(content.trim()).map_err(|error| named(error.to_string()))?;
+    let refuse = |why: String| (panel.id.clone(), why);
+    let surface = polywright_a2ui::parse(&panel.a2ui)
+        .map_err(|error| refuse(format!("its view is not valid: {error}")))?;
+    let files = read_bound(root, polywright_a2ui::files(&surface), MAX_BOUND_BYTES);
+    polywright_a2ui::render_with_files(&surface, &files)
+        .map_err(|error| refuse(format!("its view cannot be drawn: {error}")))?;
+    Ok(panel)
+}
+
+/// The id an answer gives, when it is JSON with one; [`UNNAMED`] otherwise.
+fn answer_id(content: &str) -> String {
+    serde_json::from_str::<Value>(content.trim())
+        .ok()
+        .and_then(|answer| answer.get("id")?.as_str().map(str::to_string))
+        .unwrap_or_else(|| UNNAMED.to_string())
+}
+
+/// Write `panel`'s file under `root`, or say why it could not be.
+fn write(
+    root: &Path,
+    storage: PanelStorage,
+    panel: PanelFile,
+) -> Result<PanelFile, (String, String)> {
+    match panel::write_panel(root, storage, &panel) {
+        Ok(_) => Ok(panel),
+        Err(error) => Err((
+            panel.id,
+            format!("PolyWright couldn't write its file: {error}"),
+        )),
+    }
+}
+
+/// The text of each of `paths` under `root` that can be read: a path inside
+/// `root`, to a UTF-8 file of at most `max_bytes`. Any other is left out,
+/// and its binding resolves as a missing file does.
+pub(crate) fn read_bound(
+    root: &Path,
+    paths: BTreeSet<String>,
+    max_bytes: u64,
+) -> BTreeMap<String, String> {
+    paths
+        .into_iter()
+        .filter(|path| inside(path))
+        .filter_map(|path| {
+            let file = root.join(&path);
+            let small = std::fs::metadata(&file).ok()?.len() <= max_bytes;
+            let text = small.then(|| std::fs::read_to_string(&file).ok())??;
+            Some((path, text))
+        })
         .collect()
 }
 
-/// The id of the panel a task adds with the file `path`, unless the
-/// workspace has it already or the task deletes it.
-fn added_panel(path: &str, workspace: &WorkspaceManifest) -> Option<String> {
-    let name = path
-        .strip_prefix(MARKER_DIR)?
-        .strip_prefix("/panels/")?
-        .strip_suffix(".json")?;
-    let new = panel::valid_panel_id(name) && !workspace.views.iter().any(|view| view.id == name);
-    new.then(|| name.to_string())
-}
-
-/// `path`, relative to `root`, when it names a file inside it: plain names
-/// only, no `..` and nothing absolute.
-fn resolve(root: &Path, path: &str) -> Option<PathBuf> {
-    let relative = Path::new(path);
-    relative
+/// Whether `path` names a file inside the project: relative, with no `..`.
+fn inside(path: &str) -> bool {
+    Path::new(path)
         .components()
         .all(|part| matches!(part, Component::Normal(_)))
-        .then(|| root.join(relative))
 }
 
-/// The modification time and size of `path` under `root`.
-fn stamp(root: &Path, path: &str) -> Stamp {
-    let metadata = std::fs::metadata(resolve(root, path)?).ok()?;
-    Some((metadata.modified().ok(), metadata.len()))
-}
-
-/// What reading `path` under `root` came to.
-enum Text {
-    /// Its text.
-    Read(String),
-    /// It is too large to show; its size.
-    TooLarge(u64),
-}
-
-/// Read `path` under `root`: `None` when it is not a file that can be read.
-fn read(root: &Path, path: &str) -> Option<Text> {
-    let file = resolve(root, path)?;
-    let metadata = std::fs::metadata(&file)
-        .ok()
-        .filter(|meta| meta.is_file())?;
-    if metadata.len() > MAX_FILE_BYTES {
-        return Some(Text::TooLarge(metadata.len()));
+impl Gathered {
+    /// Say in the task's summary what was added and what was not, after
+    /// what the designer said: its answer, when it is a `PanelsDesigned`,
+    /// becomes readable text.
+    pub(crate) fn report(&self, result: &mut TaskResult) {
+        let summary = result.summary.trim();
+        let designed = serde_json::from_str::<PanelsDesigned>(summary).ok();
+        let mut parts = Vec::new();
+        if designed.is_none() && !summary.is_empty() {
+            parts.push(summary.to_string());
+        }
+        let titles: Vec<&str> = self.added.iter().map(|(_, title)| title.as_str()).collect();
+        parts.push(match titles.as_slice() {
+            [] => "No panels were added.".to_string(),
+            titles => format!("Added {}.", join(titles)),
+        });
+        let mut missing: Vec<String> = self
+            .refused
+            .iter()
+            .map(|(id, why)| format!("- {id}: {why}"))
+            .collect();
+        if let Some(designed) = &designed {
+            let built: BTreeSet<&str> = self.added.iter().map(|(id, _)| id.as_str()).collect();
+            missing.extend(
+                designed
+                    .failed
+                    .iter()
+                    .filter(|failed| !built.contains(failed.id.as_str()))
+                    .map(|failed| format!("- {}: {}", failed.id, failed.why)),
+            );
+        }
+        if !missing.is_empty() {
+            parts.push(format!("{FIX_THEM}\n{}", missing.join("\n")));
+        }
+        if !self.outside.is_empty() {
+            let outside: Vec<String> = self
+                .outside
+                .iter()
+                .map(|(id, why)| format!("- {id}: {why}"))
+                .collect();
+            parts.push(format!("{OUTSIDE}\n{}", outside.join("\n")));
+        }
+        if !self.reverted.is_empty() {
+            parts.push(format!("{REVERTED} {}.", self.reverted.join(", ")));
+        }
+        if !self.kept_out.is_empty() {
+            parts.push(format!(
+                "Kept out: {}. {KEPT_OUT}",
+                self.kept_out.join(", ")
+            ));
+        }
+        if let Some(error) = &self.unread {
+            parts.push(format!(
+                "PolyWright couldn't read the builders' panels: {error}"
+            ));
+        }
+        if let Some(error) = &self.unfenced {
+            result.notes.push(format!("{UNFENCED}{error}"));
+        }
+        let notes = designed.map(|designed| designed.notes);
+        parts.extend(notes.filter(|notes| !notes.trim().is_empty()));
+        result.summary = parts.join("\n\n");
     }
-    let bytes = std::fs::read(&file).ok();
-    bytes.map(|bytes| Text::Read(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
-/// The text of `path` under `root`, when it can be shown.
-fn read_text(root: &Path, path: &str) -> Option<String> {
-    match read(root, path)? {
-        Text::Read(text) => Some(text),
-        Text::TooLarge(_) => None,
-    }
-}
-
-/// Read every file of `paths` under `root`.
-pub(crate) fn read_files(root: &Path, paths: &BTreeSet<String>) -> Files {
-    let mut files = Files::default();
-    for path in paths {
-        match read(root, path) {
-            Some(Text::Read(text)) => {
-                files.text.insert(path.clone(), text);
-            }
-            Some(Text::TooLarge(size)) => {
-                files.too_large.insert(path.clone(), size);
-            }
-            None => {}
-        }
-    }
-    files
-}
-
-/// Where each of `files` goes with a panel moving to `storage`: each must be
-/// one the panel binds (`bound`), one that moves, and there, and its new
-/// place free.
-fn plan_moves(
-    root: &Path,
-    bound: &BTreeSet<String>,
-    files: &[String],
-    storage: PanelStorage,
-) -> Result<Vec<(String, String)>, String> {
-    let mut moves = Vec::new();
-    for file in files {
-        if !bound.contains(file) {
-            return Err(format!("{file} isn't one of this panel's files."));
-        }
-        let to = moved_file(file, storage).ok_or_else(|| {
-            format!("{file} stays where it is: only files under docs/ or .polywright/ move with a panel.")
-        })?;
-        let source = resolve(root, file).filter(|path| path.is_file());
-        if source.is_none() {
-            return Err(format!("{file} isn't there to move."));
-        }
-        if resolve(root, &to).is_none_or(|path| path.exists()) {
-            return Err(format!("{to} is there already. Move or remove it first."));
-        }
-        moves.push((file.clone(), to));
-    }
-    Ok(moves)
-}
-
-/// Move each file of `moves` under `root`, making folders as needed. When
-/// one cannot move, the ones moved before it go back, and the error says
-/// which.
-fn move_files(root: &Path, moves: &[(String, String)]) -> Result<(), String> {
-    for (done, (from, to)) in moves.iter().enumerate() {
-        let target = root.join(to);
-        let moved = std::fs::create_dir_all(target.parent().unwrap_or(root))
-            .and_then(|()| std::fs::rename(root.join(from), &target));
-        if let Err(error) = moved {
-            for (back_from, back_to) in moves.iter().take(done).rev() {
-                let _ = std::fs::rename(root.join(back_to), root.join(back_from));
-            }
-            return Err(format!("Couldn't move {from}: {error}."));
-        }
-    }
-    Ok(())
-}
-
-/// Bind `to` wherever `value` binds the file `from`.
-pub(crate) fn rebind(value: &mut Value, from: &str, to: &str) {
-    match value {
-        Value::Object(map) => {
-            if map.get("file").and_then(Value::as_str) == Some(from) {
-                map.insert("file".to_string(), Value::String(to.to_string()));
-            }
-            for child in map.values_mut() {
-                rebind(child, from, to);
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                rebind(item, from, to);
-            }
-        }
-        _ => {}
+/// `items` in a sentence: "A", "A and B", "A, B and C".
+pub(crate) fn join(items: &[&str]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.to_string(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
 }
 

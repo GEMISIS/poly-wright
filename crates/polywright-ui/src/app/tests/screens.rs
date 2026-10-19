@@ -3,6 +3,7 @@
 
 use eframe::egui;
 use egui::accesskit::Role as AccessRole;
+use egui_kittest::kittest::Queryable;
 use polywright_core::conversation::{
     Answer, ConversationKind, CreatorMode, MessageContent, Question, QuestionOption, Role,
 };
@@ -16,7 +17,7 @@ use polywright_testkit::tracing_guard;
 use super::{LaunchConfig, Rig, Setup, config};
 use crate::screens::Screen;
 use crate::screens::creator::generation::{RETRY_PANELS, SOME_FAILED, doing};
-use crate::screens::creator::{CONNECT_TITLE, LEAVE_TITLE, row_state};
+use crate::screens::creator::{CONNECT_TITLE, LEAVE_TITLE, generating_status, row_state};
 use crate::screens::project::ProjectMode;
 use crate::screens::settings::SettingsSection;
 use crate::tests::fixtures::{conv, message, missing_report, question, ready_report, text};
@@ -238,6 +239,13 @@ fn enter_sends_the_change_too() {
 }
 
 #[test]
+fn the_bar_counts_the_agents_setting_up() {
+    assert_eq!(generating_status(0), "generating");
+    assert_eq!(generating_status(1), "generating · 1 agent");
+    assert_eq!(generating_status(4), "generating · 4 agents");
+}
+
+#[test]
 fn a_new_project_generates_then_opens() {
     let _trace = tracing_guard();
     let mut rig = creating();
@@ -267,7 +275,30 @@ fn a_new_project_generates_then_opens() {
     assert!(rig.has_label("Generate the workspace panels: pending"));
     assert!(!rig.has_label("Open todo-web"), "not before it is ready");
 
+    // The panel designer fans out: the bar counts it and its builders.
     rig.emit(progress(CreationStep::Scaffold, StepState::Done, None));
+    let mut designer = crate::tests::fixtures::task(
+        "t_panels",
+        "Design the starting panels",
+        polywright_core::TaskStatus::Running {
+            stage: Some("build".to_string()),
+        },
+    );
+    designer.specialist = "panel_designer".to_string();
+    designer.sub_agents = 3;
+    rig.emit(Event::TaskUpdated(Box::new(designer)));
+    rig.emit(progress(
+        CreationStep::Panels,
+        StepState::Running,
+        Some("Building 3 panels"),
+    ));
+    rig.harness.run();
+    assert!(rig.has_label("Project Creator · generating · 4 agents"));
+    let row = rig
+        .harness
+        .get_by_label("Generate the workspace panels: running");
+    assert_eq!(row.value().as_deref(), Some("Building 3 panels"));
+
     rig.emit(progress(
         CreationStep::Panels,
         StepState::Done,

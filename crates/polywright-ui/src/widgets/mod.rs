@@ -33,7 +33,7 @@ pub mod button;
 pub mod choice;
 pub mod close;
 pub mod field;
-mod fit;
+pub(crate) mod fit;
 pub mod indicator;
 pub mod layout;
 pub mod live;

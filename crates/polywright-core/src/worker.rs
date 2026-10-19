@@ -471,7 +471,8 @@ pub enum Event {
         /// The task's title, such as "Add auth".
         title: String,
         /// Each bound file's text, by path, and the panel file's own text
-        /// (under its path) when the task changes it.
+        /// when the task changes it, under the committed panel file's path
+        /// (`.polywright/panels/<id>.json`) wherever the panel is kept.
         files: BTreeMap<String, String>,
     },
     /// Something the user should see, outside any conversation.

@@ -73,6 +73,12 @@ impl Vcs for NoVcs {
     fn remove_worktree(&self, _worktree: &Path) -> Result<(), VcsError> {
         Err(VcsError::NotARepository)
     }
+    fn worktree_changes(&self, _worktree: &Path) -> Result<Vec<String>, VcsError> {
+        Err(VcsError::NotARepository)
+    }
+    fn revert_paths(&self, _worktree: &Path, _paths: &[String]) -> Result<(), VcsError> {
+        Err(VcsError::NotARepository)
+    }
 }
 
 fn agent(id: &str) -> AgentDefinition {

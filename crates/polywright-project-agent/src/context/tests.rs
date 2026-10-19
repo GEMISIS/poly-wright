@@ -331,6 +331,7 @@ fn a_specialist_gets_the_users_last_three_messages() {
             Role::System,
             MessageContent::Notice {
                 text: "note".to_string(),
+                tone: polywright_core::conversation::NoticeTone::Warning,
             },
         ),
         text(Role::User, "three"),

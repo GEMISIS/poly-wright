@@ -128,3 +128,145 @@ fn near_miss_links_stay_text() {
         assert_eq!(spans(written), [text(written)], "{written}");
     }
 }
+
+fn emphasis(s: &str) -> Span {
+    Span::Emphasis(s.to_string())
+}
+
+#[test]
+fn single_marks_are_italics_when_they_hug_their_words() {
+    assert_eq!(
+        spans("an *important* and _quiet_ note"),
+        [
+            text("an "),
+            emphasis("important"),
+            text(" and "),
+            emphasis("quiet"),
+            text(" note"),
+        ]
+    );
+    assert_eq!(spans("*all of it*"), [emphasis("all of it")]);
+    assert_eq!(
+        spans("**bold** then *it* and [a *b*](https://x.io)"),
+        [
+            strong("bold"),
+            text(" then "),
+            emphasis("it"),
+            text(" and "),
+            link("a *b*", "https://x.io"),
+        ]
+    );
+}
+
+#[test]
+fn marks_that_do_not_hug_a_word_stay_text() {
+    for written in [
+        "2 * 3 * 4",
+        "snake_case_names stay",
+        "a_b c_d",
+        "* not closed",
+        "*open only",
+        "trailing *",
+        "_",
+        "a __ b",
+        "x *y *",
+    ] {
+        assert_eq!(spans(written), [text(written)], "{written}");
+    }
+    assert_eq!(spans("é *ü* ö"), [text("é "), emphasis("ü"), text(" ö")]);
+}
+
+#[test]
+fn quotes_join_their_lines_and_a_bare_mark_splits_them() {
+    assert_eq!(
+        parse("intro\n> first\n>second\n>\n> again\nafter"),
+        [
+            Block::Paragraph(vec![text("intro")]),
+            Block::Quote(vec![text("first second")]),
+            Block::Quote(vec![text("again")]),
+            Block::Paragraph(vec![text("after")]),
+        ]
+    );
+    assert_eq!(parse("> **said**"), [Block::Quote(vec![strong("said")])]);
+}
+
+#[test]
+fn rules_are_three_or_more_of_one_mark() {
+    assert_eq!(
+        parse("a\n---\n***\n___\n--\n-*-"),
+        [
+            Block::Paragraph(vec![text("a")]),
+            Block::Rule,
+            Block::Rule,
+            Block::Rule,
+            Block::Paragraph(vec![text("-- -*-")]),
+        ]
+    );
+}
+
+#[test]
+fn tables_need_a_header_and_a_separator() {
+    assert_eq!(
+        parse("| Part | **Owner** |\n|---|:---:|\n| `api` | Sam |\n| web |\n|a|b|c|\nafter"),
+        [
+            Block::Table {
+                header: vec!["Part".to_string(), "Owner".to_string()],
+                rows: vec![
+                    vec!["api".to_string(), "Sam".to_string()],
+                    vec!["web".to_string(), String::new()],
+                    vec!["a".to_string(), "b".to_string()],
+                ],
+            },
+            Block::Paragraph(vec![text("after")]),
+        ]
+    );
+    assert_eq!(
+        parse("| a | b\n| - | -"),
+        [Block::Table {
+            header: vec!["a".to_string(), "b".to_string()],
+            rows: Vec::new(),
+        }]
+    );
+    // No separator, a bad one, or none at all: the lines stay text.
+    for written in [
+        "| a |\n| b |",
+        "| a |\n| x |",
+        "| a |\n|  |",
+        "| a |",
+        "a | b\n---|---",
+    ] {
+        let blocks = parse(written);
+        assert!(
+            !blocks
+                .iter()
+                .any(|block| matches!(block, Block::Table { .. })),
+            "{written}: {blocks:?}"
+        );
+    }
+}
+
+#[test]
+fn a_mermaid_fence_is_a_diagram() {
+    assert_eq!(
+        parse(
+            "```mermaid\nflowchart LR\n  a --> b\n```\n``` Mermaid \ngraph TD\n```\n```js\nx\n```"
+        ),
+        [
+            Block::Diagram("flowchart LR\n  a --> b".to_string()),
+            Block::Diagram("graph TD".to_string()),
+            Block::Code("x".to_string()),
+        ]
+    );
+    assert_eq!(
+        parse("```mermaid\ngraph TD"),
+        [Block::Diagram("graph TD".to_string())]
+    );
+}
+
+#[test]
+fn plain_text_drops_the_marks() {
+    assert_eq!(
+        plain(&spans("**a** `b` *c* [d](e) f")),
+        "a b c d f".to_string()
+    );
+}

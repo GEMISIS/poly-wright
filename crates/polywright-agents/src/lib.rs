@@ -1,8 +1,9 @@
 //! PolyWright's built-in agents.
 //!
 //! The Project Agent and the Project Creator run on PolyWright's own
-//! reasoner; the specialists (coder, investigator, scaffolder) are Leviath run
-//! graphs sent inline, so nothing is installed into the user's Leviath.
+//! reasoner; the specialists (coder, investigator, scaffolder, panel
+//! designer) are Leviath run graphs sent inline, so nothing is installed into
+//! the user's Leviath.
 //!
 //! # The conversational agents
 //!
@@ -23,6 +24,14 @@
 //! that submits a Markdown summary. Stages name models and never
 //! a provider, so they run on whichever provider the user prefers in Leviath.
 //!
+//! The panel designer is the one specialist with more: it also takes
+//! `storage`, where its panels are kept, and ends in JSON
+//! ([`polywright_backend::tools::PanelsDesigned`]). Its `build` stage fans
+//! out to [`polywright_backend::tools::PANEL_BUILDER_STAGE`], one worker per
+//! panel, and each worker's answer is a panel file
+//! ([`polywright_core::panel::PanelFile`]), checked by Leviath against the
+//! view schema of polywright-a2ui.
+//!
 //! Three more graphs are not dispatchable, and answer in JSON rather than
 //! Markdown, each against a schema written to match its type in
 //! [`polywright_backend::tools`]: the agent creator, which designs a project
@@ -39,6 +48,7 @@
 use polywright_backend::{AgentCatalog, AgentDefinition};
 
 mod instructions;
+mod panels;
 mod specialists;
 #[cfg(test)]
 mod tests;
@@ -54,6 +64,9 @@ pub const CODER_ID: &str = "coder";
 pub const INVESTIGATOR_ID: &str = "investigator";
 /// The scaffolder specialist's id: a new project's initial structure.
 pub const SCAFFOLDER_ID: &str = "scaffolder";
+/// The panel designer's id: designs workspace panels and builds them in
+/// parallel.
+pub const PANEL_DESIGNER_ID: &str = "panel_designer";
 /// The agent creator's id: designs a specialist for one project.
 pub const AGENT_CREATOR_ID: &str = "agent-creator";
 /// The provider scout's id: finds a model that handles some content.
@@ -70,6 +83,8 @@ pub const BUG_FILER_ID: &str = "bug-filer";
 /// - `acceptance`: the task's acceptance criteria, one per line.
 /// - `project`: the `project` context block (the manifest TOML).
 /// - `request`: the `request` context block (the user's latest messages).
+///
+/// The panel designer also takes `storage`, `committed` or `local`.
 pub const SPECIALIST_INPUTS: [&str; 5] =
     ["task", "constraints", "acceptance", "project", "request"];
 

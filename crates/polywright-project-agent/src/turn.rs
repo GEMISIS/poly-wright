@@ -15,7 +15,7 @@ use std::sync::Arc;
 use chrono::Utc;
 use polywright_backend::CancelToken;
 use polywright_backend::{ReasonerError, StopReason, TurnEvent, TurnItem, TurnSink};
-use polywright_core::conversation::{Answer, Message, MessageContent, Question, Role};
+use polywright_core::conversation::{Answer, Message, MessageContent, NoticeTone, Question, Role};
 use polywright_core::decision::{DecidedBy, DecisionRecord, DecisionStatus, Door};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{
@@ -548,7 +548,10 @@ impl Service {
                 id,
                 conversation,
                 Role::System,
-                MessageContent::Notice { text },
+                MessageContent::Notice {
+                    text,
+                    tone: NoticeTone::Warning,
+                },
             );
         }
         self.emit(Event::TurnFinished {
