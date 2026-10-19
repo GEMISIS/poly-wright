@@ -2690,6 +2690,7 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "image",
+ "polywright-a2ui",
  "polywright-audio",
  "polywright-core",
  "polywright-ui",

@@ -1,0 +1,304 @@
+//! The JSON Schema of a view document; see [`crate::json_schema`].
+//!
+//! It is built from small pieces so each bound value spells out its three
+//! forms in place: no `$ref`, so the schema still means the same thing when
+//! it is embedded in a tool's parameters or a structured output. It uses
+//! only `type`, `enum`, `const`, `properties`, `required`, `items`, `anyOf`,
+//! `additionalProperties`, `minItems`, `maxItems`, `minLength`, `pattern`,
+//! `minimum`, `maximum` and `description`, which every provider and
+//! validator PolyWright works with accepts.
+
+use serde_json::{Value, json};
+
+use crate::{MAX_COMPONENTS, MAX_SERIES};
+
+/// The whole document.
+pub(crate) fn document() -> Value {
+    json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "A2UI view",
+        "description": "A view: a flat list of components, one with the id \"root\", and the data their bindings read. A bound value is a literal, {\"path\": \"/json/pointer\"} into data, or {\"file\": \"docs/x.md\"} (optionally with \"path\" into the file read as JSON).",
+        "type": "object",
+        "required": ["components"],
+        "properties": {
+            "components": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": MAX_COMPONENTS,
+                "items": component()
+            },
+            "data": {"type": ["object", "null"]}
+        }
+    })
+}
+
+/// One component: an id, a supported type, and that type's properties.
+fn component() -> Value {
+    let types: Vec<&str> = TYPES.iter().map(|(name, _)| *name).collect();
+    let branches: Vec<Value> = TYPES
+        .iter()
+        .map(|(name, branch)| {
+            let mut branch = branch();
+            branch["properties"]["component"] = json!({"const": name});
+            branch
+        })
+        .collect();
+    json!({
+        "type": "object",
+        "required": ["id", "component"],
+        "properties": {
+            "id": {"type": "string", "minLength": 1, "pattern": "^[^#]+$"},
+            "component": {"enum": types}
+        },
+        "anyOf": branches
+    })
+}
+
+/// A component type's branch: its properties and the ones it requires.
+type Branch = fn() -> Value;
+
+/// Every component type, with its branch.
+const TYPES: [(&str, Branch); 16] = [
+    ("Text", text),
+    ("Button", button),
+    ("Row", container),
+    ("Column", container),
+    ("List", container),
+    ("Card", card),
+    ("Divider", divider),
+    ("CheckBox", checkbox),
+    ("TextField", text_field),
+    ("Markdown", markdown),
+    ("Diagram", diagram),
+    ("Table", table),
+    ("Chart", chart),
+    ("Progress", progress),
+    ("Badge", badge),
+    ("Tabs", tabs),
+];
+
+/// A component type's `properties`, requiring `required`.
+fn props(properties: Value, required: &[&str]) -> Value {
+    json!({"properties": properties, "required": required})
+}
+
+fn text() -> Value {
+    props(
+        json!({
+            "text": bound(json!({"type": ["string", "number", "boolean"]})),
+            "variant": {"enum": ["h1", "h2", "body", "caption"]}
+        }),
+        &["text"],
+    )
+}
+
+fn button() -> Value {
+    props(
+        json!({
+            "label": bound(json!({"type": ["string", "number", "boolean"]})),
+            "primary": {"type": "boolean"},
+            "action": {
+                "type": "object",
+                "required": ["event"],
+                "properties": {
+                    "event": {
+                        "type": "object",
+                        "required": ["name"],
+                        "properties": {
+                            "name": {"type": "string", "minLength": 1},
+                            "context": {"type": "object"}
+                        }
+                    }
+                }
+            }
+        }),
+        &["label"],
+    )
+}
+
+fn container() -> Value {
+    props(
+        json!({
+            "children": {
+                "anyOf": [
+                    {"type": "array", "items": {"type": "string"}},
+                    {
+                        "type": "object",
+                        "required": ["path", "componentId"],
+                        "properties": {
+                            "path": {"type": "string"},
+                            "componentId": {"type": "string"}
+                        }
+                    }
+                ]
+            }
+        }),
+        &["children"],
+    )
+}
+
+fn card() -> Value {
+    props(json!({"child": {"type": "string"}}), &["child"])
+}
+
+fn divider() -> Value {
+    props(json!({}), &[])
+}
+
+fn checkbox() -> Value {
+    props(
+        json!({
+            "label": bound(json!({"type": ["string", "number", "boolean"]})),
+            "value": bound(json!({"type": "boolean"}))
+        }),
+        &["label", "value"],
+    )
+}
+
+fn text_field() -> Value {
+    props(
+        json!({
+            "label": bound(json!({"type": ["string", "number", "boolean"]})),
+            "value": bound(json!({"type": "string"}))
+        }),
+        &["label", "value"],
+    )
+}
+
+fn markdown() -> Value {
+    props(json!({"text": bound(json!({"type": "string"}))}), &["text"])
+}
+
+fn diagram() -> Value {
+    props(
+        json!({
+            "source": bound(json!({"type": "string", "description": "A Mermaid flowchart."})),
+            "details": {
+                "type": "object",
+                "description": "More about each node, keyed by Mermaid node id.",
+                "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                        "text": {"type": "string"},
+                        "file": {"type": "string"},
+                        "panel": {"type": "string"}
+                    }
+                }
+            }
+        }),
+        &["source"],
+    )
+}
+
+fn table() -> Value {
+    props(
+        json!({
+            "columns": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                    "type": "object",
+                    "required": ["key", "label"],
+                    "properties": {
+                        "key": {"type": "string"},
+                        "label": {"type": "string"}
+                    }
+                }
+            },
+            "rows": bound(json!({"type": "array", "items": {"type": "object"}}))
+        }),
+        &["columns", "rows"],
+    )
+}
+
+fn chart() -> Value {
+    props(
+        json!({
+            "kind": {"enum": ["bar", "line"]},
+            "labels": bound(json!({
+                "type": "array",
+                "items": {"type": ["string", "number", "boolean"]}
+            })),
+            "series": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": MAX_SERIES,
+                "items": {
+                    "type": "object",
+                    "required": ["name", "values"],
+                    "properties": {
+                        "name": {"type": "string"},
+                        "values": bound(json!({
+                            "type": "array",
+                            "items": {"type": ["number", "null"]}
+                        }))
+                    }
+                }
+            }
+        }),
+        &["kind", "labels", "series"],
+    )
+}
+
+fn progress() -> Value {
+    props(
+        json!({
+            "value": bound(json!({"type": "number", "minimum": 0, "maximum": 1})),
+            "label": bound(json!({"type": ["string", "number", "boolean"]}))
+        }),
+        &["value"],
+    )
+}
+
+fn badge() -> Value {
+    props(
+        json!({
+            "text": bound(json!({"type": ["string", "number", "boolean"]})),
+            "tone": {"enum": ["neutral", "accent", "success", "warning", "danger"]}
+        }),
+        &["text"],
+    )
+}
+
+fn tabs() -> Value {
+    props(
+        json!({
+            "tabs": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                    "type": "object",
+                    "required": ["label", "child"],
+                    "properties": {
+                        "label": {"type": "string"},
+                        "child": {"type": "string"}
+                    }
+                }
+            }
+        }),
+        &["tabs"],
+    )
+}
+
+/// A bound value: the `literal` itself, a `{"path"}` binding into data, or a
+/// `{"file"}` binding to a project file.
+fn bound(literal: Value) -> Value {
+    json!({
+        "anyOf": [
+            literal,
+            {
+                "type": "object",
+                "required": ["path"],
+                "properties": {"path": {"type": "string"}}
+            },
+            {
+                "type": "object",
+                "required": ["file"],
+                "properties": {
+                    "file": {"type": "string", "minLength": 1},
+                    "path": {"type": "string"}
+                }
+            }
+        ]
+    })
+}
