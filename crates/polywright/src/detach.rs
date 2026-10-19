@@ -10,10 +10,18 @@
 //! The window stays attached to the terminal instead with `--foreground`,
 //! with `--exit-after-frames` (automation waits for it), and in the window's
 //! own process.
+//!
+//! Opened with no terminal at all, from Finder, the Start Menu or a desktop
+//! entry, PolyWright is already on its own: the window opens in this
+//! process, as in the window's own process ([`on_its_own`]). On Windows,
+//! `polywright.exe` is a console program, so the CLI's output reaches the
+//! terminal it was started from; the Start Menu therefore runs
+//! `polywright-app.exe`, a GUI program with no console, which starts
+//! `polywright.exe` with no console either ([`launch_app`]).
 
 use std::ffi::{OsStr, OsString};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub use crate::cli::DETACHED_FLAG;
 
@@ -32,6 +40,47 @@ pub fn child_args(args: &[OsString]) -> Vec<OsString> {
     std::iter::once(OsString::from(DETACHED_FLAG))
         .chain(args.iter().skip(1).cloned())
         .collect()
+}
+
+/// Whether PolyWright was started from a terminal: when any of stdin,
+/// stdout and stderr is one. Finder, the Start Menu and a desktop entry
+/// start it with none.
+pub fn from_terminal(stdin: bool, stdout: bool, stderr: bool) -> bool {
+    stdin || stdout || stderr
+}
+
+/// Whether this process is on its own, so a window opens right here and
+/// logs to the log file: the window's own process (`detached`), and a
+/// command that opens a window (`opens_window`) started with no terminal.
+pub fn on_its_own(detached: bool, from_terminal: bool, opens_window: bool) -> bool {
+    detached || (!from_terminal && opens_window)
+}
+
+/// `args` without the `-psn_…` process serial number that older macOS
+/// versions add when Finder opens an app.
+pub fn without_process_serial(args: Vec<OsString>) -> Vec<OsString> {
+    let mut args = args.into_iter();
+    let program = args.next();
+    program
+        .into_iter()
+        .chain(args.filter(|arg| !arg.to_string_lossy().starts_with("-psn_")))
+        .collect()
+}
+
+/// The app beside the Windows launcher at `launcher`: `polywright` with
+/// the platform's executable suffix (`exe_suffix`), in the same folder.
+pub fn app_beside(launcher: &Path, exe_suffix: &str) -> PathBuf {
+    launcher.with_file_name(format!("polywright{exe_suffix}"))
+}
+
+/// What the Windows launcher does: start the app beside it (`launcher`,
+/// its own path) as a window's own process, with no console, passing on
+/// `args`.
+pub fn launch_app(launcher: io::Result<PathBuf>, args: &[OsString]) -> io::Result<()> {
+    let app = app_beside(&launcher?, std::env::consts::EXE_SUFFIX);
+    let mut all = vec![OsString::from(DETACHED_FLAG)];
+    all.extend(args.iter().cloned());
+    spawn(&app, &all)
 }
 
 /// Start `program` with `args` as a process of its own, through
@@ -89,6 +138,56 @@ mod tests {
             child_args(&args(&["polywright", "open", "--", "-odd"])),
             args(&["--detached", "open", "--", "-odd"])
         );
+    }
+
+    #[test]
+    fn any_terminal_stream_means_a_terminal_started_it() {
+        assert!(!from_terminal(false, false, false));
+        assert!(from_terminal(true, false, false));
+        assert!(from_terminal(false, true, false));
+        assert!(from_terminal(false, false, true));
+    }
+
+    #[test]
+    fn a_window_with_no_terminal_is_on_its_own() {
+        assert!(on_its_own(true, true, true), "the window's own process");
+        assert!(on_its_own(false, false, true), "opened from the desktop");
+        assert!(
+            !on_its_own(false, false, false),
+            "a terminal command with its streams redirected"
+        );
+        assert!(!on_its_own(false, true, true), "opened from a terminal");
+    }
+
+    #[test]
+    fn finder_s_process_serial_number_is_dropped() {
+        assert_eq!(
+            without_process_serial(args(&["polywright", "-psn_0_12345", "--foreground"])),
+            args(&["polywright", "--foreground"])
+        );
+        assert_eq!(
+            without_process_serial(args(&["-psn_0_1"])),
+            args(&["-psn_0_1"]),
+            "the program name stays"
+        );
+        assert_eq!(without_process_serial(Vec::new()), args(&[]));
+    }
+
+    #[test]
+    fn the_launcher_starts_the_app_beside_it() {
+        assert_eq!(
+            app_beside(Path::new("/p/polywright-app.exe"), ".exe"),
+            Path::new("/p/polywright.exe")
+        );
+        assert_eq!(
+            app_beside(Path::new("/p/polywright-app"), ""),
+            Path::new("/p/polywright")
+        );
+        let missing = launch_app(Err(io::Error::other("no path")), &[]).unwrap_err();
+        assert_eq!(missing.to_string(), "no path");
+        let dir = std::env::temp_dir().join("polywright-no-such-dir");
+        let error = launch_app(Ok(dir.join("polywright-app")), &args(&["open"])).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
     }
 
     #[test]

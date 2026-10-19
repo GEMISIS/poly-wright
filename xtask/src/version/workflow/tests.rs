@@ -395,3 +395,92 @@ fn a_workflow_without_a_target_matrix_is_reported() {
         vec![".github/workflows/alpha.yml has no build matrix with `- target:` entries"]
     );
 }
+
+/// An alpha.yml whose build matrix names each target's installer.
+const INSTALLERS: &str = r#"env:
+  EXPECTED_INSTALLERS: "2" # one per target
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            installer: polywright-linux-x64.AppImage
+          - target: aarch64-apple-darwin # Apple silicon
+            installer: "polywright-macos-arm64.dmg"
+  release:
+    steps:
+      - run: echo
+"#;
+
+#[test]
+fn matrix_entries_pair_each_target_with_its_installer() {
+    let build = job(INSTALLERS, "build").unwrap();
+    assert_eq!(
+        matrix_entries(&build),
+        vec![
+            (
+                "x86_64-unknown-linux-gnu".to_owned(),
+                Some("polywright-linux-x64.AppImage".to_owned())
+            ),
+            (
+                "aarch64-apple-darwin".to_owned(),
+                Some("polywright-macos-arm64.dmg".to_owned())
+            ),
+        ]
+    );
+    assert_eq!(expected(INSTALLERS, "EXPECTED_INSTALLERS"), vec!["2"]);
+    // An `installer:` before any target belongs to none.
+    let stray = Job {
+        id: "x",
+        lines: vec!["installer: a.dmg", "- target: t"],
+    };
+    assert_eq!(matrix_entries(&stray), vec![("t".to_owned(), None)]);
+}
+
+#[test]
+fn installers_matching_the_packager_and_the_count_pass() {
+    assert!(installer_drift(INSTALLERS).is_empty());
+}
+
+#[test]
+fn a_wrong_missing_or_unknown_installer_is_reported() {
+    let wrong = INSTALLERS.replace("polywright-linux-x64.AppImage", "linux.AppImage");
+    assert_eq!(
+        installer_drift(&wrong),
+        vec![
+            ".github/workflows/alpha.yml's `x86_64-unknown-linux-gnu` installer is \
+             `linux.AppImage`, but `cargo xtask package` makes \
+             `polywright-linux-x64.AppImage`"
+        ]
+    );
+    let missing = INSTALLERS.replace("            installer: polywright-linux-x64.AppImage\n", "");
+    let found = installer_drift(&missing);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[0].contains("entry has no `installer:`"), "{found:?}");
+    assert!(
+        found[1].contains("lists 1 installer(s) but EXPECTED_INSTALLERS is 2"),
+        "{found:?}"
+    );
+    let unknown = INSTALLERS.replace("x86_64-unknown-linux-gnu", "riscv64gc-unknown-linux-gnu");
+    let found = installer_drift(&unknown);
+    assert!(
+        found[0].contains("no installer for `riscv64gc"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_missing_or_malformed_installer_count_is_reported() {
+    let none = INSTALLERS.replace("  EXPECTED_INSTALLERS: \"2\" # one per target\n", "");
+    assert_eq!(
+        installer_drift(&none),
+        vec![".github/workflows/alpha.yml has no `EXPECTED_INSTALLERS: \"N\"` line"]
+    );
+    let word = INSTALLERS.replace("\"2\"", "two");
+    assert_eq!(
+        installer_drift(&word),
+        vec![".github/workflows/alpha.yml's EXPECTED_INSTALLERS is `two`, not a number"]
+    );
+}

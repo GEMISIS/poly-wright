@@ -56,7 +56,7 @@ fn tree(files: &[(&str, &str)]) -> tempfile::TempDir {
 }
 
 const CI: &str = "jobs:\n  test:\n    runs-on: x\n  coverage:\n    strategy:\n      matrix:\n        package: [polywright-ui, polywright]\n  ci-success:\n    needs: [test, coverage]\n";
-const ALPHA: &str = "env:\n  EXPECTED_ARCHIVES: \"2\"\njobs:\n  build:\n    strategy:\n      matrix:\n        include:\n          - target: a\n          - target: b\n";
+const ALPHA: &str = "env:\n  EXPECTED_ARCHIVES: \"2\"\n  EXPECTED_INSTALLERS: '2'\njobs:\n  build:\n    strategy:\n      matrix:\n        include:\n          - target: x86_64-unknown-linux-gnu\n            installer: polywright-linux-x64.AppImage\n          - target: aarch64-apple-darwin\n            installer: polywright-macos-arm64.dmg\n";
 
 /// A workspace that passes every check.
 fn passing_tree() -> tempfile::TempDir {

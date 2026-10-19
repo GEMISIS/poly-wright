@@ -105,6 +105,9 @@ struct Seams {
     stdin: &'static [u8],
     /// Whether stdin is a terminal.
     terminal: bool,
+    /// Whether any of the standard streams is a terminal: false when
+    /// Finder, the Start Menu or a desktop entry started PolyWright.
+    from_terminal: bool,
     /// The service headless commands talk to. The default one says nothing,
     /// and panics if anything waits on it.
     service: FakeService,
@@ -123,6 +126,7 @@ impl Default for Seams {
             recents_fail: false,
             stdin: b"",
             terminal: false,
+            from_terminal: true,
             service: FakeService::silent(Vec::new()),
             dirs: BaseDirs::default(),
         }
@@ -217,6 +221,7 @@ fn run_seams(list: &[&str], env: &FakeEnv, seams: &Seams, out: &mut dyn Write) -
             err: &mut err,
             stdin: Box::new(seams.stdin),
             stdin_is_terminal: seams.terminal,
+            from_terminal: seams.from_terminal,
             env,
             dirs: seams.dirs.clone(),
             os: "linux",

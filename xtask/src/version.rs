@@ -15,7 +15,9 @@
 //! - (c) no internal `polywright-*` workspace dependency carries a version;
 //! - (d) ci.yml's coverage matrix lists exactly the gated packages;
 //! - (e) ci.yml's `ci-success` needs every other job;
-//! - (f) alpha.yml builds as many targets as its `EXPECTED_ARCHIVES` says.
+//! - (f) alpha.yml builds as many targets as its `EXPECTED_ARCHIVES` says;
+//! - (g) each of those targets names the installer `cargo xtask package`
+//!   makes for it, and there are as many as `EXPECTED_INSTALLERS` says.
 
 pub mod workflow;
 
@@ -234,7 +236,7 @@ pub fn internal_pins(root_manifest: &str) -> Result<Vec<String>> {
     Ok(out)
 }
 
-/// Checks (d) to (f): the workflow lists that must track the workspace. A
+/// Checks (d) to (g): the workflow lists that must track the workspace. A
 /// missing workflow is a problem, not a pass.
 pub fn workflow_problems(root: &Path, gated: &[String]) -> Vec<String> {
     let mut out = Vec::new();
@@ -250,7 +252,10 @@ pub fn workflow_problems(root: &Path, gated: &[String]) -> Vec<String> {
         )),
     }
     match std::fs::read_to_string(root.join(workflow::ALPHA_WORKFLOW)) {
-        Ok(alpha) => out.extend(workflow::archive_drift(&alpha)),
+        Ok(alpha) => {
+            out.extend(workflow::archive_drift(&alpha));
+            out.extend(workflow::installer_drift(&alpha));
+        }
         Err(e) => out.push(format!(
             "{} is missing or unreadable ({e}), so its archive count cannot be checked",
             workflow::ALPHA_WORKFLOW
@@ -292,7 +297,7 @@ pub fn run_with(runner: &dyn Runner, mode: VersionMode, root: &Path, date: &str)
             println!(
                 "version: one workspace version, inherited by every member; internal \
                  dependencies path-only; ci.yml's coverage matrix and ci-success needs \
-                 complete; alpha.yml's archive count matches its build matrix"
+                 complete; alpha.yml's archive and installer counts match its build matrix"
             );
             Ok(())
         }

@@ -69,6 +69,11 @@ pub struct Host<'a> {
     /// Whether stdin is a terminal: a typed key would be echoed there, and
     /// `chat` lets `/stop` and `/quit` act during a wait.
     pub stdin_is_terminal: bool,
+    /// Whether PolyWright was started from a terminal: any of stdin, stdout
+    /// and stderr is one ([`detach::from_terminal`]). Opened from Finder,
+    /// the Start Menu or a desktop entry, none is, and a window then opens in
+    /// this process, with no detaching, and logs to the log file.
+    pub from_terminal: bool,
     /// The working directory and environment variables.
     pub env: &'a dyn Env,
     /// The user's own folders, which every location is decided from
@@ -145,6 +150,7 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
         err,
         stdin,
         stdin_is_terminal,
+        from_terminal,
         env,
         dirs,
         os,
@@ -159,6 +165,7 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
         wait,
         wake,
     } = host;
+    let args = detach::without_process_serial(args);
     let child_args = detach::child_args(&args);
 
     let cli = match parse(args, dev_build) {
@@ -176,6 +183,9 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
         wait,
         profile: profile.clone(),
     };
+    // A window started with no terminal is on its own already, as the
+    // window's own process is: it opens here and logs to the file.
+    let alone = detach::on_its_own(cli.detached, from_terminal, cli.window_options().is_some());
     let gui = Gui {
         launched_at,
         launch: launch_gui,
@@ -183,11 +193,11 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
         detach: spawn_detached,
         child_args,
         foreground: cli.foreground,
-        detached: cli.detached,
+        detached: alone,
         dev_build,
         profile: profile.clone(),
     };
-    let target = match (cli.detached, log_file(&profile)) {
+    let target = match (alone, log_file(&profile)) {
         (true, Some(path)) => LogTarget::File(path),
         _ => LogTarget::Stderr,
     };
