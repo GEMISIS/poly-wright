@@ -11,6 +11,9 @@
 //! | `demo [--dir PATH]` | Copy `samples/todo-web` into a fresh git repository to try PolyWright on ([`demo`]) |
 //! | `gallery [--scene NAME] [--out DIR]` | Render the screenshot gallery of the real shell ([`gallery`]) |
 //! | `sandbox [--name NAME] [--reset] [-- <args>]` | Run `polywright` as a clean install in a sandbox profile ([`sandbox`]) |
+//! | `icons` | Regenerate the app icon from the logo mark ([`icons`]) |
+//! | `package [--target T] [--out DIR] [--no-build]` | Build this platform's installer ([`package`]) |
+//! | `install [--dest DIR]` | Build and install where the installer would ([`install`]) |
 //!
 //! Every command parses its own arguments (`<Mode>::parse`), and
 //! [`dispatch_with`] takes the handlers as parameters, so routing is testable
@@ -23,6 +26,9 @@ pub mod debug;
 pub mod demo;
 pub mod gallery;
 pub mod hooks;
+pub mod icons;
+pub mod install;
+pub mod package;
 pub mod runner;
 pub mod sandbox;
 pub mod structure;
@@ -36,6 +42,9 @@ use debug::DebugMode;
 use demo::DemoMode;
 use gallery::GalleryMode;
 use hooks::HooksMode;
+use icons::IconsMode;
+use install::InstallMode;
+use package::PackageMode;
 use sandbox::SandboxMode;
 use structure::StructureMode;
 use version::VersionMode;
@@ -68,22 +77,50 @@ Commands:
                             real one, without the shell's *_API_KEY and *_TOKEN
                             variables; --reset first stops the profile's Leviath daemon,
                             deletes its keychain item and removes its folders
+  icons                     Regenerate the app icon (packaging/icons) from the logo mark,
+                            through the gallery; the .icns only on macOS
+  package [--target T] [--out DIR] [--no-build]
+                            Build this platform's installer into target/package/: a .dmg
+                            on macOS, an .msi on Windows, an AppImage on Linux (with
+                            APPIMAGETOOL and APPIMAGE_RUNTIME set)
+  install [--dest DIR]      Build a release and install it where the installer would,
+                            replacing any copy there; --dest installs under DIR instead
   help                      Show this message
 ";
 
 /// Route the arguments (after the binary name) to the real handlers.
 pub fn dispatch(args: &[String]) -> Result<()> {
     route(args, gallery::run, sandbox::run, |args| {
-        dispatch_with(
-            args,
-            coverage::run,
-            structure::run,
-            version::run,
-            debug::run,
-            hooks::run,
-            demo::run,
-        )
+        route_release(args, icons::run, package::run, install::run, |args| {
+            dispatch_with(
+                args,
+                coverage::run,
+                structure::run,
+                version::run,
+                debug::run,
+                hooks::run,
+                demo::run,
+            )
+        })
     })
+}
+
+/// Send `icons`, `package` and `install`, the commands that make what a
+/// release ships, to their handlers with their parsed modes, and every other
+/// command to `rest`.
+pub fn route_release(
+    args: &[String],
+    run_icons: impl FnOnce(IconsMode) -> Result<()>,
+    run_package: impl FnOnce(PackageMode) -> Result<()>,
+    run_install: impl FnOnce(InstallMode) -> Result<()>,
+    rest: impl FnOnce(&[String]) -> Result<()>,
+) -> Result<()> {
+    match args.split_first() {
+        Some((command, more)) if command == "icons" => run_icons(IconsMode::parse(more)?),
+        Some((command, more)) if command == "package" => run_package(PackageMode::parse(more)?),
+        Some((command, more)) if command == "install" => run_install(InstallMode::parse(more)?),
+        _ => rest(args),
+    }
 }
 
 /// Send `gallery` to `run_gallery` and `sandbox` to `run_sandbox`, each with
@@ -194,6 +231,9 @@ mod tests {
             "demo",
             "gallery",
             "sandbox",
+            "icons",
+            "package",
+            "install",
         ] {
             assert!(HELP.contains(command), "{command}");
         }
@@ -382,6 +422,76 @@ mod tests {
         .unwrap();
         assert_eq!(sandbox.map(|mode| mode.name), Some("smoke".to_owned()));
         assert!(route(&args(&["sandbox", "--bogus"]), |_| Ok(()), |_| Ok(()), ok).is_err());
+    }
+
+    #[test]
+    fn the_release_commands_get_their_parsed_modes_and_everything_else_passes_on() {
+        let mut icons = None;
+        route_release(
+            &args(&["icons"]),
+            |mode| {
+                icons = Some(mode);
+                Ok(())
+            },
+            |_| anyhow::bail!("not package"),
+            |_| anyhow::bail!("not install"),
+            |_| anyhow::bail!("not the rest"),
+        )
+        .unwrap();
+        assert_eq!(icons, Some(IconsMode));
+        let mut package = None;
+        route_release(
+            &args(&["package", "--target", "x86_64-apple-darwin"]),
+            |_| anyhow::bail!("not icons"),
+            |mode| {
+                package = Some(mode);
+                Ok(())
+            },
+            |_| anyhow::bail!("not install"),
+            |_| anyhow::bail!("not the rest"),
+        )
+        .unwrap();
+        assert_eq!(
+            package.and_then(|mode| mode.target),
+            Some("x86_64-apple-darwin".to_owned())
+        );
+        let mut install = None;
+        route_release(
+            &args(&["install", "--dest", "/tmp/root"]),
+            |_| anyhow::bail!("not icons"),
+            |_| anyhow::bail!("not package"),
+            |mode| {
+                install = Some(mode);
+                Ok(())
+            },
+            |_| anyhow::bail!("not the rest"),
+        )
+        .unwrap();
+        assert_eq!(
+            install.and_then(|mode| mode.dest),
+            Some(std::path::PathBuf::from("/tmp/root"))
+        );
+        let mut rest = None;
+        route_release(
+            &args(&["demo"]),
+            |_| anyhow::bail!("not icons"),
+            |_| anyhow::bail!("not package"),
+            |_| anyhow::bail!("not install"),
+            |more| {
+                rest = Some(more.to_vec());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(rest, Some(args(&["demo"])));
+        for bad in [
+            &["icons", "x"][..],
+            &["package", "--bogus"],
+            &["install", "--bogus"],
+        ] {
+            let result = route_release(&args(bad), |_| Ok(()), |_| Ok(()), |_| Ok(()), |_| Ok(()));
+            assert!(result.is_err(), "{bad:?}");
+        }
     }
 
     #[test]
