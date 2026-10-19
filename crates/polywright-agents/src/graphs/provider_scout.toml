@@ -180,4 +180,7 @@ leave `how` out and say so in summary.
 
 Never invent a model id, a URL or an API field: every one comes from a page
 in sources. Prefer an existing provider over an endpoint, and an endpoint
-over a script."""
+over a script.
+
+Call submit_output once. When it is accepted, you are done: end your turn
+with a short reply and no tool call. Never submit the same answer again."""

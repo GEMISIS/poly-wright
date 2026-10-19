@@ -40,6 +40,28 @@ pub(crate) const READY: &str = "Everything the interview settled is saved with t
 pub(crate) const SOME_FAILED: &str = "Some steps didn’t finish. The project still opens, and the \
     Project Agent can pick them up from there.";
 
+/// What the way into the project says while its panels are still coming.
+pub(crate) const OPEN_EARLY: &str = "Open the project";
+
+/// What is said beside it.
+pub(crate) const EARLY_NOTE: &str =
+    "The panels keep arriving as they're built; the toolbar counts them down.";
+
+/// Whether the project can be opened before setting it up is over: its
+/// scaffold has landed (or it had none), and only its panels are still
+/// coming.
+pub(crate) fn open_early(creation: &Creation) -> bool {
+    let state = |step: CreationStep| {
+        let known = creation.steps.iter().find(|known| known.step == step);
+        known.map(|known| known.state.clone())
+    };
+    let scaffolded = matches!(
+        state(CreationStep::Scaffold),
+        Some(StepState::Done | StepState::Skipped)
+    );
+    !creation.finished && scaffolded && state(CreationStep::Panels) == Some(StepState::Running)
+}
+
 /// What the Project Agent is asked when the user retries the panels.
 pub(crate) const RETRY_PANELS: &str = "Suggest 2–4 starting panels for this project.";
 
@@ -149,6 +171,20 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
         },
     );
     let mut outcome = None;
+    if open_early(&ctx.model.creation) {
+        let p = colors(ui);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S16;
+            let open = Button::secondary(OPEN_EARLY)
+                .trailing_icon(crate::icons::Icon::ArrowRight)
+                .size(Size::Large);
+            if open.show(ui).clicked() {
+                outcome = Some(FlowOutcome::OpenWorkspace);
+            }
+            ui.label(Text::Callout.color(EARLY_NOTE, p.text_secondary));
+        });
+        ui.add_space(space::S24);
+    }
     if finished {
         let p = colors(ui);
         ui.horizontal(|ui| {

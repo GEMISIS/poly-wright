@@ -124,9 +124,11 @@ fn the_project_agent_shuts_its_backend_down_before_join_returns() {
             agent_creator: specialist("agent-creator"),
             provider_scout: specialist("provider-scout"),
             bug_filer: specialist("bug-filer"),
+            panel_builder: specialist("panel_builder"),
         },
         validate_view: Arc::new(|_| Ok(())),
         bound_files: Arc::new(|_| Default::default()),
+        lander: None,
         project,
     };
     let threads = ServiceThreads::default();

@@ -12,14 +12,16 @@
 //! the UI through the service's [`EventSender`], from whichever thread has
 //! them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use polywright_backend::{AgentCatalog, AgentDefinition, Backend, CredentialProvider, Reasoner};
 use polywright_core::conversation::{ConversationKind, CreatorMode};
 use polywright_core::decision::DecisionRecord;
+use polywright_core::landing::Lander;
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::{SettingsStore, UserSettings};
 use polywright_core::setup::{BackendStatus, ProviderPreference};
@@ -43,6 +45,7 @@ use crate::capabilities::{Request, SIGN_IN_EVERY_MS, SIGN_IN_TRIES};
 use crate::conversation::Conversation;
 use crate::editor::Editor;
 use crate::panel_watch::{POLL_EVERY_MS, Watch};
+use crate::pipeline::{BUILDERS_EVERY_MS, PanelTask};
 use crate::policy::{self, EffectivePreferences};
 use crate::specialists::Proposed;
 use crate::tasks::LiveTask;
@@ -85,8 +88,14 @@ pub(crate) struct State {
     /// Open capability requests.
     pub(crate) capabilities: BTreeMap<CapabilityRequestId, Request>,
     /// What a new project's panel designer is to be asked, from the proposal
-    /// the user accepted, until the Project Agent's conversation opens.
+    /// the user accepted, until its planner starts or the Project Agent's
+    /// conversation opens.
     pub(crate) starting_panels: Option<String>,
+    /// A new project's panel designer task, once its planner started while
+    /// the scaffolder builds, until the Project Agent's conversation opens.
+    pub(crate) starting_task: Option<TaskId>,
+    /// Each panel designer task's plan and panels, by task.
+    pub(crate) panel_tasks: BTreeMap<TaskId, PanelTask>,
 }
 
 /// Counts work in flight; dropping it marks the work done.
@@ -136,6 +145,16 @@ pub(crate) struct Service {
     pub(crate) panel_poll_ms: AtomicU64,
     /// The files open in the editor.
     pub(crate) editor: Editor,
+    /// How a task's changes land in the project, if there is a landing
+    /// engine.
+    pub(crate) lander: Option<Arc<dyn Lander>>,
+    /// How often a panel builder's workers are read, in milliseconds.
+    pub(crate) builders_poll_ms: AtomicU64,
+    /// Held while a panel builder's workers are read, so two reads never
+    /// land the same panel.
+    pub(crate) popping: Mutex<()>,
+    /// When each step of setting the project up started, for the logs.
+    pub(crate) step_clock: Mutex<HashMap<CreationStep, Instant>>,
     settings_warned: AtomicBool,
     state: Mutex<State>,
 }
@@ -175,6 +194,10 @@ impl Service {
             panels: Watch::default(),
             panel_poll_ms: AtomicU64::new(POLL_EVERY_MS),
             editor: Editor::default(),
+            lander: parts.lander,
+            builders_poll_ms: AtomicU64::new(BUILDERS_EVERY_MS),
+            popping: Mutex::new(()),
+            step_clock: Mutex::new(HashMap::new()),
             settings_warned: AtomicBool::new(false),
             state: Mutex::new(State::default()),
         })
@@ -408,13 +431,35 @@ impl Service {
         }
     }
 
-    /// Report a step of setting the project up.
+    /// Report a step of setting the project up, and log how long it took
+    /// once it is over.
     pub(crate) fn progress(&self, step: CreationStep, state: StepState, detail: Option<String>) {
+        self.time_step(step, &state);
         self.emit(Event::CreationProgress(CreationProgress {
             step,
             state,
             detail,
         }));
+    }
+
+    /// Note when `step` started running, and once it is over, log how long
+    /// it took.
+    fn time_step(&self, step: CreationStep, state: &StepState) {
+        let mut clock = self
+            .step_clock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if *state == StepState::Running {
+            clock.entry(step).or_insert_with(Instant::now);
+        } else if let Some(started) = clock.remove(&step) {
+            let secs = started.elapsed().as_secs_f64();
+            tracing::info!(
+                ?step,
+                ?state,
+                secs,
+                "a step of setting the project up ended"
+            );
+        }
     }
 
     /// The user's settings, or the defaults (with one warning) when they

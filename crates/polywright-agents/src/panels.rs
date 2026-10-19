@@ -1,9 +1,11 @@
 //! The panel designer's answers, as Leviath checks them.
 //!
-//! A builder submits one panel, shaped as its file
-//! ([`polywright_core::panel::PanelFile`]), with polywright-a2ui's schema for
-//! the view inside it, so Leviath refuses a malformed panel and the builder
-//! fixes it before PolyWright ever reads it. The designer ends with a
+//! The planner hands back a brief per panel
+//! ([`polywright_backend::tools::PanelsPlanned`]). A builder submits one
+//! panel, shaped as its file ([`polywright_core::panel::PanelFile`]), with
+//! polywright-a2ui's schema for the view inside it, so Leviath refuses a
+//! malformed panel and the builder fixes it before PolyWright ever reads it.
+//! The panel builder ends with a
 //! [`polywright_backend::tools::PanelsDesigned`].
 
 use serde_json::{Value, json};
@@ -45,7 +47,41 @@ pub(crate) fn panel_built(mut view: Value) -> Value {
     schema
 }
 
-/// The designer's answer: a `PanelsDesigned`.
+/// The planner's answer: a `PanelsPlanned`, a brief for each panel.
+pub(crate) fn panels_planned() -> Value {
+    let text = |description: &str| json!({"type": "string", "description": description});
+    json!({
+        "$schema": DIALECT,
+        "type": "object",
+        "properties": {
+            "panels": {
+                "type": "array",
+                "description": "Every planned panel, in the order it should appear.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9-]{1,64}$",
+                            "description": "1-64 lowercase letters, digits and dashes; it names the panel's file."
+                        },
+                        "title": text("The panel's title, in a word or two."),
+                        "brief": text("Everything its builder needs: purpose, visualization, the files it writes (with paths) and may read, actions, note, and where it is kept."),
+                        "facts": text("The project facts its builder needs: the product, the parts and their files, the commands."),
+                        "recipe": text("The id of the recipe it starts from, or empty when none fits.")
+                    },
+                    "required": ["id", "title", "brief"],
+                    "additionalProperties": false
+                }
+            },
+            "notes": text("What the user should know about the plan, in a sentence or two.")
+        },
+        "required": ["panels"],
+        "additionalProperties": false
+    })
+}
+
+/// The builder's answer: a `PanelsDesigned`.
 pub(crate) fn panels_designed() -> Value {
     let text = json!({"type": "string"});
     let entry = |second: &str| {

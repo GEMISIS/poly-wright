@@ -27,6 +27,7 @@
 use std::sync::Arc;
 
 use polywright_backend::{AgentCatalog, Backend, CredentialProvider, Reasoner};
+use polywright_core::landing::Lander;
 use polywright_core::settings::SettingsStore;
 use polywright_core::store::StateStore;
 use polywright_core::vcs::Vcs;
@@ -48,6 +49,7 @@ mod generate;
 mod land;
 mod panel_watch;
 mod panels;
+mod pipeline;
 pub mod policy;
 mod restart;
 mod service;
@@ -86,6 +88,10 @@ pub struct ServiceParts {
     /// The project files a view document binds. The composition root passes
     /// polywright-a2ui's `files`.
     pub bound_files: BoundFiles,
+    /// How a task's changes land in the project, when the composition root
+    /// has a landing engine. With one, a panel designer's panels land one by
+    /// one as its builders finish; without, they arrive with its task.
+    pub lander: Option<Arc<dyn Lander>>,
 }
 
 /// Checks an A2UI view document: `Ok` when it can be drawn, otherwise a

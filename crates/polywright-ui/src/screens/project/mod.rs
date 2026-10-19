@@ -212,6 +212,7 @@ impl ProjectScreen {
 
     /// Draw the window.
     pub(crate) fn show(&mut self, ui: &mut Ui, shell: &mut ShellCtx<'_>) {
+        self.open_landed_panel(ui.ctx());
         web::before(ui.ctx(), self, shell.prefs);
         let mut ctx = Ctx {
             project: &self.project,
@@ -246,6 +247,20 @@ impl ProjectScreen {
         remember(&mut ctx);
         if outcome == Some(FlowOutcome::OpenWorkspace) {
             self.mode = ProjectMode::Workspace;
+        }
+    }
+
+    /// Open the panel the user asked for that just landed, in the
+    /// workspace, unless they are in the middle of something: typing, or
+    /// renaming a panel. Then the nav's "New" and the chat card's "Open
+    /// panel" lead to it instead.
+    fn open_landed_panel(&mut self, ctx: &egui::Context) {
+        let Some(view) = self.model.take_open_panel() else {
+            return;
+        };
+        let busy = ctx.egui_wants_keyboard_input() || self.ui_state.renaming.is_some();
+        if self.mode == ProjectMode::Workspace && !busy {
+            self.ui_state.page = Page::Panel(view);
         }
     }
 

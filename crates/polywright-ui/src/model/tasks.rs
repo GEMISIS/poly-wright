@@ -32,6 +32,34 @@ impl NeedsInput {
     }
 }
 
+/// A panel designer task's panels as they are built.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct PanelsProgress {
+    /// How many panels it planned; 0 when that is not known.
+    pub(crate) planned: usize,
+    /// How many are built.
+    pub(crate) built: usize,
+    /// How many could not be built or used.
+    pub(crate) failed: usize,
+    /// The panels in the project so far, as their id and title.
+    pub(crate) landed: Vec<(String, String)>,
+    /// Whether the user asked for them in this session.
+    pub(crate) asked: bool,
+}
+
+impl PanelsProgress {
+    /// How many planned panels are still to come.
+    pub(crate) fn left(&self) -> usize {
+        self.planned.saturating_sub(self.built + self.failed)
+    }
+
+    /// "2 of 4 panels left", while some are.
+    pub(crate) fn countdown(&self) -> Option<String> {
+        let left = self.left();
+        (left > 0).then(|| format!("{left} of {} panels left", self.planned))
+    }
+}
+
 /// Where a message to a running task is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MessageState {
@@ -97,6 +125,8 @@ pub(crate) struct Tasks {
     /// Whether a request the shell had not seen arrived since it last
     /// looked, so the window can come forward once for it.
     pub(crate) arrived: bool,
+    /// Each panel designer task's panels as they are built, by task.
+    pub(crate) panels: BTreeMap<TaskId, PanelsProgress>,
     /// The messages sent to each task, oldest first.
     pub(crate) messages: BTreeMap<TaskId, Vec<SentMessage>>,
     /// Running tasks whose current step does not take messages.
@@ -107,6 +137,28 @@ impl Tasks {
     /// The record of `task`, if the shell has it.
     pub(crate) fn get(&self, task: &TaskId) -> Option<&TaskRecord> {
         self.records.iter().find(|record| &record.id == task)
+    }
+
+    /// How `task`'s panels stand: returns the ids of the panels that landed
+    /// since the last news.
+    pub(crate) fn panels_building(
+        &mut self,
+        task: TaskId,
+        progress: PanelsProgress,
+    ) -> Vec<String> {
+        let known = self.panels.get(&task);
+        let before: BTreeSet<&str> = known
+            .iter()
+            .flat_map(|known| known.landed.iter().map(|(id, _)| id.as_str()))
+            .collect();
+        let new: Vec<String> = progress
+            .landed
+            .iter()
+            .map(|(id, _)| id.clone())
+            .filter(|id| !before.contains(id.as_str()))
+            .collect();
+        self.panels.insert(task, progress);
+        new
     }
 
     /// Every record arrived at once.

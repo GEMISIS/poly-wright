@@ -51,8 +51,10 @@ pub(crate) const GUIDE: &str = r##"Views are A2UI v0.9 documents limited to a sm
   A file path is relative to the project root, uses "/", has no "." or ".." parts and no
   leading "/", and is never inside .git/ or .polywright/worktrees/. Until the file exists,
   a Markdown, Diagram, Table or Chart bound to it shows "Waiting for <file>".
-- Choose the visualization. Start from a panel recipe when one fits (architecture, roadmap,
-  test-health, api-surface, dependencies, decisions, model-viewer); otherwise:
+- Choose the visualization by what the project is: any kind of work, not only code. Start
+  from a panel recipe when one fits: for any project pipeline, calendar, assets, checklist,
+  metrics, roadmap, decisions and model-viewer; for software only architecture, test-health,
+  api-surface and dependencies. Otherwise:
   structure or flow                -> Diagram (a Mermaid flowchart)
   prose with diagrams              -> Markdown bound to a docs file
   items with attributes            -> Table

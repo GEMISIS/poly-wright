@@ -92,6 +92,8 @@ pub fn build(project: Project, env: &dyn Env, makers: Makers<'_>) -> ServicePart
         catalog: (makers.catalog)(),
         validate_view: makers.validate_view,
         bound_files: makers.bound_files,
+        // The landing engine (round 5, WP1) plugs in here.
+        lander: None,
     }
 }
 

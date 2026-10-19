@@ -3,7 +3,9 @@
 //! A worker that runs a stage of its parent's graph is a run of its own, a
 //! child of the parent's run, and its final output is what that stage
 //! submitted, with the stage's name beside it. `children` on a run lists
-//! exactly those runs, one level down, page by page.
+//! exactly those runs, one level down, page by page. An answer is recorded
+//! when it is submitted, so it can be read while its worker is still going:
+//! each comes with whether its run has ended.
 
 use std::time::Duration;
 
@@ -12,13 +14,14 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::gql::{Client, backend_error, decode};
+use crate::ops::RunStatus;
 
 /// One page of the runs directly below a run, with their answers.
 pub const WORKERS: &str = "query PolywrightWorkers($id: ID!, $after: Cursor) {
   run(id: $id) {
     children(first: 50, after: $after) {
       cursor
-      results { id finalOutput { content stage } }
+      results { id status finalOutput { content stage } }
     }
   }
 }";
@@ -41,6 +44,8 @@ pub struct Answer {
 pub struct Child {
     /// Its id.
     pub id: String,
+    /// Where it stands.
+    pub status: RunStatus,
     /// Its answer, when it gave one.
     pub final_output: Option<Answer>,
 }
@@ -93,6 +98,7 @@ pub async fn worker_outputs(
                 run_id: child.id,
                 stage: answer.stage,
                 content: answer.content,
+                running: !child.status.is_terminal(),
             })
         }));
         after = parent.children.cursor;
