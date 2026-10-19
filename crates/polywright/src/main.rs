@@ -24,7 +24,7 @@ use polywright_core::settings::FileSettingsStore;
 use polywright_core::store::FsStateStore;
 use polywright_core::vcs::GitVcs;
 use polywright_core::{Project, Repaint};
-use polywright_leviath::LeviathBackend;
+use polywright_leviath::{LeviathBackend, LeviathParts};
 use polywright_llm::{KeyringCredentials, MetaReasoner};
 use polywright_project_agent::{ServiceParts, ViewValidator};
 use polywright_ui::{APP_NAME, LaunchConfig, NativeMenu, PolyWrightApp, Services, native_options};
@@ -114,7 +114,8 @@ impl FolderPicker for RfdPicker {
 }
 
 /// The real launcher: its files in the user's config directory, the system's
-/// folder dialog, and this program for new windows.
+/// folder dialog, this program for new windows, the OS credential store, and
+/// Leviath's own preflight for the task runner.
 fn launcher_parts() -> LauncherParts {
     LauncherParts {
         recents: launcher::recents_store(FileRecentsStore::default_path()),
@@ -124,6 +125,8 @@ fn launcher_parts() -> LauncherParts {
         exe: launcher::program_path(std::env::current_exe()),
         os: std::env::consts::OS,
         now: SystemTime::now,
+        credentials: Arc::new(KeyringCredentials::system()),
+        task_runner: Arc::new(|| polywright_leviath::check_now(&LeviathParts::system())),
     }
 }
 

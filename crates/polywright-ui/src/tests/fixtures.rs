@@ -8,7 +8,8 @@ use polywright_core::conversation::{Message, MessageContent, Question, QuestionO
 use polywright_core::decision::{
     AutonomyLevel, DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
-use polywright_core::settings::CredentialSource;
+use polywright_core::launcher::UserSetup;
+use polywright_core::settings::{CredentialSource, ONBOARDING_VERSION};
 use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin, SetupReport};
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult};
 use polywright_core::workspace::ViewSpec;
@@ -151,6 +152,29 @@ pub(crate) fn ready_report() -> SetupReport {
         git_note: None,
         autonomy: AutonomyLevel::Balanced,
         autonomy_from_project: false,
+    }
+}
+
+/// What the user has set up when nothing is missing and first-run setup
+/// is done.
+pub(crate) fn ready_user() -> UserSetup {
+    let report = ready_report();
+    UserSetup {
+        credentials: report.credentials,
+        task_runner: report.backend,
+        autonomy: AutonomyLevel::Balanced,
+        onboarding: Some(ONBOARDING_VERSION),
+    }
+}
+
+/// What a new user has: no key, the task runner not checked, and first-run
+/// setup to do.
+pub(crate) fn new_user() -> UserSetup {
+    UserSetup {
+        credentials: missing_report().credentials,
+        task_runner: BackendStatus::Unknown,
+        onboarding: None,
+        ..ready_user()
     }
 }
 

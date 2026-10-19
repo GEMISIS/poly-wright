@@ -119,7 +119,7 @@ impl ProjectScreen {
     pub(crate) fn new(project: Project, worker: WorkerLink, new: bool, prefs: &mut Prefs) -> Self {
         let key = project.root.display().to_string();
         let remembered = prefs.project(&key).clone();
-        let ui_state = UiState {
+        let mut ui_state = UiState {
             page: remembered
                 .last_page
                 .as_deref()
@@ -128,6 +128,7 @@ impl ProjectScreen {
             drawer_open: remembered.drawer_open,
             ..UiState::default()
         };
+        ui_state.chat.show_reasoning = prefs.detail().reasoning_open();
         let mode = if new {
             ProjectMode::Creating(CreatorFlow::new_project())
         } else {

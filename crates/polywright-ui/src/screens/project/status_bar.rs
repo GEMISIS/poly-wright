@@ -126,7 +126,8 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         ui.label(Text::MonoSmall.color(format!("v{VERSION}"), p.text_disabled));
         let per_min = ctx.model.pace.actions_per_min(ctx.now);
-        if let Some(pace) = pace_text(per_min) {
+        let shown = ctx.prefs.detail().activity_pace();
+        if shown && let Some(pace) = pace_text(per_min) {
             ui.add_space(space::S8);
             ui.label(Text::MonoSmall.color(pace, p.text_tertiary));
             let counts = ctx.model.pace.recent_buckets(ctx.now);

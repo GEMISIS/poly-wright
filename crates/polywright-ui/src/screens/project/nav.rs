@@ -192,7 +192,8 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             let waiting = (waiting > 0).then(|| waiting.to_string());
             page_row(ui, ctx, Page::Changes, Icon::Diff, waiting.as_deref());
             let decisions = ctx.model.ledger.records.len();
-            let decisions = (decisions > 0).then(|| decisions.to_string());
+            let counted = decisions > 0 && ctx.prefs.detail().every_badge();
+            let decisions = counted.then(|| decisions.to_string());
             page_row(ui, ctx, Page::Decisions, Icon::Book, decisions.as_deref());
             let agents = ctx
                 .model

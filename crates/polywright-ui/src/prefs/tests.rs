@@ -122,3 +122,16 @@ fn non_finite_numbers_reset_to_their_defaults() {
     assert_eq!(prefs.nav_width, shell::NAV_WIDTH);
     assert_eq!(prefs.projects["/a"].drawer_width, shell::DRAWER_WIDTH);
 }
+
+#[test]
+fn a_focused_desk_opens_new_projects_with_the_drawer_closed() {
+    let mut prefs = Prefs {
+        detail: crate::detail::DetailLevel::Focused,
+        ..Prefs::default()
+    };
+    assert!(!prefs.project("/new").drawer_open);
+    // A project already remembered keeps how it was left.
+    prefs.detail = crate::detail::DetailLevel::Everything;
+    assert!(!prefs.project("/new").drawer_open);
+    assert!(prefs.project("/other").drawer_open);
+}

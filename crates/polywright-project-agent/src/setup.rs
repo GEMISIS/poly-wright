@@ -12,7 +12,7 @@ use polywright_core::decision::{
     AutonomyLevel, DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
 use polywright_core::manifest::ProjectManifest;
-use polywright_core::settings::{CredentialSource, UserSettings};
+use polywright_core::settings::UserSettings;
 use polywright_core::setup::{BackendStatus, SetupReport};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{DecisionId, MARKER_DIR, Secret};
@@ -210,8 +210,7 @@ impl Service {
     /// switch to PolyWright's own item, where the key just went.
     fn use_own_key(&self) {
         let mut settings = self.user_settings();
-        if settings.credentials == CredentialSource::Leviath {
-            settings.credentials = CredentialSource::PolyWright;
+        if settings.follow_stored_key(false) {
             self.save_settings(&settings);
         }
     }

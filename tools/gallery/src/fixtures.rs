@@ -338,3 +338,40 @@ pub fn workspace() -> WorkspaceManifest {
         ],
     }
 }
+
+/// What a user who finished first-run setup has: a key, the task runner,
+/// Balanced autonomy.
+pub fn ready_user() -> polywright_core::launcher::UserSetup {
+    let report = ready_report();
+    polywright_core::launcher::UserSetup {
+        credentials: report.credentials,
+        task_runner: report.backend,
+        autonomy: AutonomyLevel::Balanced,
+        onboarding: Some(polywright_core::settings::ONBOARDING_VERSION),
+    }
+}
+
+/// What a brand-new user has: no key found, the task runner not checked
+/// yet, and first-run setup to do.
+pub fn new_user() -> polywright_core::launcher::UserSetup {
+    polywright_core::launcher::UserSetup {
+        credentials: CredentialStatus {
+            source: CredentialSource::Leviath,
+            found: None,
+            detail: "No key in Leviath's credential store item, and META_AI_API_KEY is not set."
+                .to_string(),
+        },
+        task_runner: BackendStatus::Unknown,
+        onboarding: None,
+        ..ready_user()
+    }
+}
+
+/// The task runner as a machine without it reports it.
+pub fn runner_missing() -> BackendStatus {
+    BackendStatus::NotInstalled {
+        hint: "Install Leviath with `cargo install leviath-cli` (see https://leviath.dev), then \
+               check again."
+            .to_string(),
+    }
+}
