@@ -187,6 +187,7 @@ impl Service {
                 autonomy: args.autonomy,
                 categories: BTreeMap::new(),
             },
+            panel_storage: None,
         };
         self.progress(CreationStep::SaveConfig, StepState::Running, None);
         if let Err(error) = self

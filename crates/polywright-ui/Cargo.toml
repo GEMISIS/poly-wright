@@ -13,6 +13,7 @@ description = "PolyWright's native egui shell"
 polywright-core = { workspace = true }
 polywright-audio = { workspace = true }
 polywright-a2ui = { workspace = true }
+polywright-diagram = { workspace = true }
 # Web views' pages, checks and messages; never the webview itself, which is
 # the binary's.
 polywright-webview = { workspace = true }

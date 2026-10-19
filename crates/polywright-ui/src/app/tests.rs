@@ -17,6 +17,7 @@ mod drawer;
 mod filing;
 mod generated;
 mod menus;
+mod panel_files;
 mod permissions;
 mod refusals;
 mod release;

@@ -27,6 +27,8 @@ fn view(id: &str) -> ViewSpec {
         description: String::new(),
         a2ui: serde_json::json!({"components": []}),
         accepted: true,
+        storage: Default::default(),
+        error: None,
     }
 }
 

@@ -328,6 +328,11 @@ fn propose_view() -> ToolSpec {
         json!({
             "type": "object",
             "properties": {
+                "storage": {
+                    "type": "string",
+                    "enum": ["committed", "local"],
+                    "description": "Where the panel's file is kept: committed with the project, or local, on this machine only. Leave it out to use the project's choice, or to keep a panel you replace where it is."
+                },
                 "id": {
                     "type": "string",
                     "description": "A stable id in kebab-case, such as open-todos. Reusing an id replaces that view."

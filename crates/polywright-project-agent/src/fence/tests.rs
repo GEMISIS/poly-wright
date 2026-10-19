@@ -156,6 +156,8 @@ fn a_run_may_change_the_panels_its_task_names_and_starting_panels_none() {
         description: String::new(),
         a2ui: json!({"components": []}),
         accepted: true,
+        storage: PanelStorage::Committed,
+        error: None,
     });
     unit.rig.store.save_workspace(&workspace).unwrap();
     let service = &unit.service;
@@ -240,7 +242,7 @@ fn the_recipes_name_every_starting_recipe() {
         "dependencies",
         "decisions",
     ] {
-        assert!(brief.contains(&format!("- {recipe}: ")), "{recipe}");
+        assert!(brief.contains(&format!("- {recipe} (")), "{recipe}");
     }
     assert!(brief.contains("docs/architecture.md"));
     assert!(brief.is_ascii());

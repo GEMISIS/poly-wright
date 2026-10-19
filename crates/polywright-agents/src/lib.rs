@@ -19,8 +19,9 @@
 //! Each [`polywright_backend::SpecialistDefinition`]'s `graph` is the JSON
 //! form of a Leviath
 //! blueprint's `[graph]` table, embedded from `src/graphs/*.toml`. Every
-//! graph declares the same text inputs, [`SPECIALIST_INPUTS`], and ends in an
-//! output stage that submits a Markdown summary. Stages name models and never
+//! graph declares the same text inputs, [`SPECIALIST_INPUTS`] (the coder and
+//! the scaffolder also [`MAINTAINED_INPUT`]), and ends in an output stage
+//! that submits a Markdown summary. Stages name models and never
 //! a provider, so they run on whichever provider the user prefers in Leviath.
 //!
 //! The panel designer is the one specialist with more: it also takes
@@ -86,6 +87,12 @@ pub const BUG_FILER_ID: &str = "bug-filer";
 /// The panel designer also takes `storage`, `committed` or `local`.
 pub const SPECIALIST_INPUTS: [&str; 5] =
     ["task", "constraints", "acceptance", "project", "request"];
+
+/// One more input of the specialists that change the project (the coder
+/// and the scaffolder): the files PolyWright's panels show, one per line as
+/// `path — what it shows`, which a task that changes what one of them
+/// describes updates too.
+pub const MAINTAINED_INPUT: &str = "maintained";
 
 /// Every built-in agent.
 pub fn catalog() -> AgentCatalog {

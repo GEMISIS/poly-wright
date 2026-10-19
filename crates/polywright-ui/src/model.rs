@@ -195,6 +195,17 @@ impl Model {
             Event::Decisions(records) => self.ledger.loaded(records),
             Event::DecisionRecorded(record) => self.ledger.recorded(record),
             Event::Workspace(manifest) => self.workspace.loaded(manifest),
+            Event::PanelFiles {
+                view,
+                files,
+                too_large,
+            } => self.workspace.files_read(view, files, too_large),
+            Event::PanelPending {
+                view,
+                task,
+                title,
+                files,
+            } => self.workspace.task_version(view, task, title, files),
             Event::ProjectConfig(config) => self.project_config = config,
             Event::Notice { level, text } => {
                 self.notices.push(level, text);
@@ -320,6 +331,7 @@ impl Model {
             Command::SetCredentialSource(_)
             | Command::SetAutonomy(_)
             | Command::SetRunWithoutAsking(_)
+            | Command::SetPanelStorage(_)
             | Command::SetProjectAutonomy(_)
             | Command::SetModel { .. }
             | Command::StoreApiKey { .. }
@@ -348,6 +360,7 @@ impl Model {
             | Command::RemoveView(view)
             | Command::RenameView { view, .. }
             | Command::MoveView { view, .. }
+            | Command::MovePanel { view, .. }
             | Command::ViewAction { view, .. } => {
                 self.workspace.refusals.remove(view);
             }
@@ -386,6 +399,7 @@ impl Model {
             Command::SetCredentialSource(_)
             | Command::SetAutonomy(_)
             | Command::SetRunWithoutAsking(_)
+            | Command::SetPanelStorage(_)
             | Command::SetProjectAutonomy(_)
             | Command::SetModel { .. }
             | Command::SaveProjectConfig(_) => {
@@ -439,7 +453,8 @@ impl Model {
             Command::AcceptView(view)
             | Command::RemoveView(view)
             | Command::RenameView { view, .. }
-            | Command::MoveView { view, .. } => {
+            | Command::MoveView { view, .. }
+            | Command::MovePanel { view, .. } => {
                 self.workspace.pending.insert(view.clone());
             }
             Command::ViewAction { view, action, .. } => {

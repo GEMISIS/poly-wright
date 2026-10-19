@@ -1,12 +1,20 @@
 //! The generated workspace: each view's spec, its local data copy and the
-//! tree drawn from it.
+//! tree drawn from it with the project files it binds, and the versions of
+//! those files that finished tasks waiting in Changes would leave, which a
+//! view can preview in place of its own.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use polywright_a2ui::{Node, Surface};
-use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
+use polywright_core::TaskId;
+use polywright_core::panel::{self, PanelStorage};
+use polywright_core::workspace::{ViewSpec, WorkspaceManifest, panel_file};
 
 use crate::a2ui_bridge::{self, EditValue};
+
+/// No files: what a view that binds none, or whose files have not been
+/// read yet, draws with.
+static NO_FILES: BTreeMap<String, String> = BTreeMap::new();
 
 /// A view that drew: its data and its tree.
 #[derive(Debug, Clone, PartialEq)]
@@ -24,20 +32,56 @@ pub(crate) struct Drawn {
 pub(crate) struct GeneratedView {
     /// The view as the workspace stores it.
     pub(crate) spec: ViewSpec,
-    /// What to draw, or why it is not a valid view.
+    /// What to draw, or why it cannot be drawn: its file is broken, or its
+    /// document is not a valid view.
     pub(crate) drawn: Result<Drawn, String>,
 }
 
 impl GeneratedView {
-    /// Validate `spec` and draw it.
-    pub(crate) fn new(spec: ViewSpec) -> Self {
-        let drawn = a2ui_bridge::build(&spec).map(|(surface, tree)| Drawn {
-            surface,
-            tree,
-            edit_error: None,
-        });
+    /// Validate `spec` and draw it with the bound `files`.
+    pub(crate) fn new(spec: ViewSpec, files: &BTreeMap<String, String>) -> Self {
+        let drawn = match &spec.error {
+            Some(error) => Err(error.clone()),
+            None => a2ui_bridge::build(&spec, files).map(|(surface, tree)| Drawn {
+                surface,
+                tree,
+                edit_error: None,
+            }),
+        };
         Self { spec, drawn }
     }
+}
+
+/// The project files a view binds, as the worker last read them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ViewFiles {
+    /// Each file's text, by path.
+    pub(crate) text: BTreeMap<String, String>,
+    /// The files too large to show, by path, with their sizes in bytes.
+    pub(crate) too_large: BTreeMap<String, u64>,
+}
+
+/// A finished task's version of a view's files, waiting in Changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TaskVersion {
+    /// The task.
+    pub(crate) task: TaskId,
+    /// Its title, such as "Add auth".
+    pub(crate) title: String,
+    /// The view's files as the task would leave them, with the view's own
+    /// file when the task changes it.
+    pub(crate) files: BTreeMap<String, String>,
+}
+
+/// A view showing a task's version in place of its own.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Preview {
+    /// The task.
+    pub(crate) task: TaskId,
+    /// The view as the task's version draws it.
+    pub(crate) view: GeneratedView,
+    /// The files it draws with.
+    pub(crate) files: BTreeMap<String, String>,
 }
 
 /// What the shell knows about the generated workspace.
@@ -47,7 +91,8 @@ pub(crate) struct Workspace {
     pub(crate) views: Vec<GeneratedView>,
     /// Whether the workspace was asked for and has not arrived.
     pub(crate) loading: bool,
-    /// Views the user accepted or removed, until the workspace changes.
+    /// Views the user accepted, removed or moved, until the workspace
+    /// changes.
     pub(crate) pending: BTreeSet<String>,
     /// The last action each view sent to the Project Agent.
     pub(crate) sent_actions: BTreeMap<String, String>,
@@ -56,6 +101,14 @@ pub(crate) struct Workspace {
     pub(crate) refusals: BTreeMap<String, String>,
     /// Views whose content changed since the user last looked at them.
     pub(crate) changed: BTreeSet<String>,
+    /// The project files each view binds, by view id.
+    pub(crate) files: BTreeMap<String, ViewFiles>,
+    /// The versions finished tasks waiting in Changes would leave, by view
+    /// id, in the order they arrived. A view a task adds has versions
+    /// before it is in the workspace.
+    pub(crate) versions: BTreeMap<String, Vec<TaskVersion>>,
+    /// The views previewing a task's version, by view id.
+    pub(crate) previews: BTreeMap<String, Preview>,
     /// Whether a workspace has arrived before, so views new in a later one
     /// count as changed.
     seen: bool,
@@ -67,10 +120,25 @@ impl Workspace {
         self.views.iter().find(|view| view.spec.id == id)
     }
 
+    /// What the view `id` draws: the task's version it previews, else its
+    /// own.
+    pub(crate) fn shown(&self, id: &str) -> Option<&GeneratedView> {
+        match self.previews.get(id) {
+            Some(preview) => Some(&preview.view),
+            None => self.get(id),
+        }
+    }
+
+    /// The text of the files the view `id` binds.
+    fn text(&self, id: &str) -> &BTreeMap<String, String> {
+        self.files.get(id).map_or(&NO_FILES, |files| &files.text)
+    }
+
     /// The workspace arrived. A view whose spec is unchanged keeps its local
     /// data, so edits survive a reload. A view whose content is new since
     /// the last workspace (not just renamed, moved or kept) is marked
-    /// changed until the user looks at it.
+    /// changed until the user looks at it. Previews follow the views they
+    /// preview.
     pub(crate) fn loaded(&mut self, manifest: WorkspaceManifest) {
         let mut old = std::mem::take(&mut self.views);
         for spec in &manifest.views {
@@ -82,28 +150,133 @@ impl Workspace {
         }
         self.changed
             .retain(|id| manifest.views.iter().any(|spec| &spec.id == id));
+        self.files
+            .retain(|id, _| manifest.views.iter().any(|spec| &spec.id == id));
         self.seen = true;
-        self.views = manifest
-            .views
-            .into_iter()
-            .map(|spec| match old.iter().position(|view| view.spec == spec) {
+        let mut views = Vec::with_capacity(manifest.views.len());
+        for spec in manifest.views {
+            views.push(match old.iter().position(|view| view.spec == spec) {
                 Some(index) => old.swap_remove(index),
-                None => GeneratedView::new(spec),
-            })
-            .collect();
+                None => {
+                    let files = self.text(&spec.id);
+                    GeneratedView::new(spec, files)
+                }
+            });
+        }
+        self.views = views;
         self.loading = false;
         self.pending.clear();
+        let previewed: Vec<(String, TaskId)> = self
+            .previews
+            .iter()
+            .map(|(id, preview)| (id.clone(), preview.task.clone()))
+            .collect();
+        for (id, task) in previewed {
+            self.preview(&id, &task);
+        }
     }
 
-    /// Write `value` at `path` in the view `id`'s data and draw it again.
+    /// The worker read the files the view `id` binds: draw it again with
+    /// them, from its document, as a change of its content.
+    pub(crate) fn files_read(
+        &mut self,
+        id: String,
+        text: BTreeMap<String, String>,
+        too_large: BTreeMap<String, u64>,
+    ) {
+        if let Some(view) = self.views.iter_mut().find(|view| view.spec.id == id) {
+            *view = GeneratedView::new(view.spec.clone(), &text);
+        }
+        self.files.insert(id, ViewFiles { text, too_large });
+    }
+
+    /// A finished task's version of the view `id`'s files: kept, or with no
+    /// `files`, gone (the task was applied or discarded). A preview of it
+    /// shows the new version, or ends.
+    pub(crate) fn task_version(
+        &mut self,
+        id: String,
+        task: TaskId,
+        title: String,
+        files: BTreeMap<String, String>,
+    ) {
+        let versions = self.versions.entry(id.clone()).or_default();
+        versions.retain(|version| version.task != task);
+        if !files.is_empty() {
+            versions.push(TaskVersion {
+                task: task.clone(),
+                title,
+                files,
+            });
+        }
+        if versions.is_empty() {
+            self.versions.remove(&id);
+        }
+        if self
+            .previews
+            .get(&id)
+            .is_some_and(|preview| preview.task == task)
+        {
+            self.preview(&id, &task);
+        }
+    }
+
+    /// Show the version `task` would leave of the view `id`, in its place:
+    /// the task's own panel file when it changes it, else the view's, drawn
+    /// with the task's files. Without that version, the view shows its own.
+    pub(crate) fn preview(&mut self, id: &str, task: &TaskId) {
+        let version = self
+            .versions
+            .get(id)
+            .and_then(|versions| versions.iter().find(|version| &version.task == task));
+        let shown = version.and_then(|version| {
+            let view = self.drawn_from(id, version)?;
+            Some(Preview {
+                task: task.clone(),
+                view,
+                files: version.files.clone(),
+            })
+        });
+        match shown {
+            Some(preview) => self.previews.insert(id.to_string(), preview),
+            None => self.previews.remove(id),
+        };
+    }
+
+    /// Show the view `id`'s own version again.
+    pub(crate) fn back_to_current(&mut self, id: &str) {
+        self.previews.remove(id);
+    }
+
+    /// The view `id` as `version` draws it, kept where the view is kept; a
+    /// view the task adds is drawn from its file alone.
+    fn drawn_from(&self, id: &str, version: &TaskVersion) -> Option<GeneratedView> {
+        let current = self.get(id).map(|view| &view.spec);
+        let (accepted, storage) = current.map_or((true, PanelStorage::Committed), |spec| {
+            (spec.accepted, spec.storage)
+        });
+        let spec = match version.files.get(&panel_file(id)) {
+            Some(text) => match panel::from_json(text) {
+                Ok(panel) => ViewSpec::from_panel(panel, storage, accepted),
+                Err(error) => ViewSpec::broken(id, storage, &error, accepted),
+            },
+            None => current?.clone(),
+        };
+        Some(GeneratedView::new(spec, &version.files))
+    }
+
+    /// Write `value` at `path` in the data of what the view `id` shows, and
+    /// draw it again.
     pub(crate) fn apply_edit(&mut self, id: &str, path: &str, value: EditValue) {
-        let drawn = self
-            .views
-            .iter_mut()
-            .filter(|view| view.spec.id == id)
-            .find_map(|view| view.drawn.as_mut().ok());
-        if let Some(drawn) = drawn {
-            match a2ui_bridge::edit(&mut drawn.surface, path, value) {
+        let (view, files) = match self.previews.get_mut(id) {
+            Some(preview) => (Some(&mut preview.view), &preview.files),
+            None => (
+                self.views.iter_mut().find(|view| view.spec.id == id),
+                self.files.get(id).map_or(&NO_FILES, |files| &files.text),
+            ),
+        };
+        if let Some(drawn) = view.and_then(|view| view.drawn.as_mut().ok()) {
+            match a2ui_bridge::edit(&mut drawn.surface, path, value, files) {
                 Ok(tree) => {
                     drawn.tree = tree;
                     drawn.edit_error = None;
@@ -113,8 +286,8 @@ impl Workspace {
         }
     }
 
-    /// A command about the view `id` was refused: an accept or remove
-    /// waits no more, an action was not sent after all, and the reason
+    /// A command about the view `id` was refused: an accept, remove or
+    /// move waits no more, an action was not sent after all, and the reason
     /// shows instead.
     pub(crate) fn refused(&mut self, id: String, message: String) {
         self.pending.remove(&id);

@@ -20,9 +20,11 @@ use polywright_core::{Command, Project};
 use super::{Ctx, nav};
 use crate::icons::Icon;
 use crate::model::workspace::Workspace;
+use crate::screens::ShellRequest;
 use crate::theme::{Text, Tone, colors, radius, shell, space};
+use crate::views::diagram::DiagramAction;
 use crate::views::{
-    Out, Page, Unsent, agents, changes, decisions, generated, notices, project_start,
+    Out, Page, Unsent, agents, changes, decisions, generated, notices, panel_frame, project_start,
 };
 use crate::widgets::indicator::initials;
 use crate::widgets::{
@@ -174,6 +176,7 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             fade(ui, area);
         }
     });
+    panel_frame::move_dialog(ui, ctx.ui_state, ctx.outbox);
 }
 
 /// Fade the bottom of `area` into the page, so content scrolling under
@@ -312,6 +315,8 @@ fn panel_menu(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &str, title: &str, confirm:
     if menu_item(ui, None, "Rename…", false).clicked() {
         ctx.ui_state.renaming = Some(nav::Renaming::of(panel, title));
     }
+    let workspace = &ctx.model.workspace;
+    panel_frame::storage_item(ui, workspace, panel, title, ctx.ui_state, ctx.outbox);
     ui.add_enabled_ui(index > 0, |ui| {
         if menu_item(ui, None, "Move up", false).clicked() {
             ctx.outbox.push(Command::MoveView {
@@ -343,7 +348,29 @@ fn body(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         Page::Changes => changes::show(ui, &ctx.model.tasks, ctx.ui_state, &mut out),
         Page::Decisions => decisions::show(ui, &ctx.model.ledger, ctx.ui_state, ctx.wall),
         Page::Agents => agents::show(ui, &ctx.model.agents, ctx.ui_state, &mut out),
-        Page::Panel(id) => generated::show(ui, &id, &ctx.model.workspace, ctx.ui_state, &mut out),
+        Page::Panel(id) => {
+            generated::show(ui, &id, &ctx.model.workspace, ctx.ui_state, &mut out);
+            diagram_requests(ctx, &id);
+        }
+    }
+}
+
+/// Carry out what the user asked of panel `panel`'s diagrams: show a
+/// project file in the file manager (revealed, never run), show another
+/// panel, or ask the Project Agent as the ask bar does.
+fn diagram_requests(ctx: &mut Ctx<'_>, panel: &str) {
+    for request in std::mem::take(&mut ctx.ui_state.diagram_requests) {
+        match request {
+            DiagramAction::OpenFile(path) => {
+                let file = ctx.project.root.join(path);
+                ctx.requests.push(ShellRequest::Reveal(file));
+            }
+            DiagramAction::OpenPanel(id) => ctx.ui_state.page = Page::Panel(id),
+            DiagramAction::Ask(text) => {
+                ctx.ui_state.asks.insert(panel.to_string(), text);
+                ask(ctx, panel);
+            }
+        }
     }
 }
 

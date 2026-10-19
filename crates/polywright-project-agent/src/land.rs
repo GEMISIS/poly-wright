@@ -36,6 +36,7 @@ impl Service {
         }
         let branch = record.branch.clone().unwrap_or_default();
         self.vcs.apply(&branch).map_err(|error| error.to_string())?;
+        self.land_local_panels(record);
         record.disposition = TaskDisposition::Applied;
         self.save_task(record);
         if let Err(error) = self.vcs.remove_worktree(&record.workdir) {

@@ -307,6 +307,8 @@ impl ChatState {
             | Event::Diff { .. }
             | Event::DecisionRecorded(_)
             | Event::Workspace(_)
+            | Event::PanelFiles { .. }
+            | Event::PanelPending { .. }
             | Event::ProjectConfig(_)
             | Event::ActivityStarted { .. }
             | Event::ActivityFinished { .. }

@@ -57,6 +57,12 @@ type = { kind = "text", multiline = true }
 description = "The user's latest messages, for intent. The task says what to create."
 binds = [{ region = "request" }]
 
+[[graph.inputs]]
+name = "maintained"
+type = { kind = "text", multiline = true }
+description = "The files PolyWright's panels show, one per line as 'path - what it shows', kept current by the tasks that change what they describe."
+binds = [{ region = "maintained" }]
+
 [graph.layout]
 total_budget_tokens = 0
 regions = [
@@ -65,6 +71,7 @@ regions = [
     { name = "acceptance", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "project", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "request", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "maintained", kind = "pinned", budget = "1%", volatility = "stable" },
     # Whatever is already here: usually nothing, sometimes a few files.
     { name = "repo_files", kind = "pinned", budget = "2%", volatility = "stable", seed = { command = "git ls-files" } },
     { name = "tree", kind = "pinned", budget = "1%", volatility = "stable", seed = { tools = { calls = [{ tool = "list_dir", args = { path = "." } }] } } },
@@ -162,7 +169,11 @@ Create the skeleton in `plan`.
   Install only the dependencies the plan names, pinned in the project's own
   manifest. No global installs.
 - Stay inside this working copy. Never touch `.polywright/`: it is
-  PolyWright's own state.
+  PolyWright's own state. The files `maintained` names are the one
+  exception.
+- `maintained` lists the files PolyWright's panels show. If the skeleton
+  changes what one of them describes, update it too, with edit_file, and keep
+  any Mermaid diagram in it valid.
 - Do not commit, push, or create branches. PolyWright commits this working
   copy itself, and the user applies or discards it.
 
@@ -236,8 +247,8 @@ You check; you do not repair. There is no write or edit tool here.
   so say in one sentence what it runs and why just before the call, and run
   nothing else you do not need. If the user denies it, do not run it again or
   get its effect another way: say in your verdict that it was not run.
-- Nothing under `.polywright/` changed, and nothing beyond the instructions
-  was added.
+- Nothing under `.polywright/` changed but the files `maintained` names,
+  and nothing beyond the instructions was added.
 
 End with one of:
   VERIFIED - <the test command and its result>

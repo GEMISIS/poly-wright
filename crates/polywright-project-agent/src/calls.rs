@@ -21,6 +21,7 @@ use polywright_core::conversation::{
 use polywright_core::decision::{
     DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
+use polywright_core::panel::valid_panel_id;
 use polywright_core::worker::Event;
 use polywright_core::workspace::ViewSpec;
 use polywright_core::{ConversationId, DecisionId, MARKER_DIR, QuestionId};
@@ -36,6 +37,10 @@ use crate::turn::conversation;
 pub(crate) const NO_STATE: &str = "PolyWright has no project state here yet. Ask the user to \
     choose \"Keep state here\" in the banner above the conversation, which creates \
     .polywright/, then try again.";
+
+/// What the Project Agent is told about a view id that cannot name a file.
+pub(crate) const BAD_VIEW_ID: &str = "A view's id names its file: use 1 to 64 lowercase \
+    letters, digits and dashes, such as \"open-todos\".";
 
 /// How an assumption is undone when the agent does not say.
 pub(crate) const DEFAULT_REVERT: &str = "Tell the Project Agent to change it.";
@@ -214,15 +219,17 @@ impl Service {
         self.record_decision(&mut state, record);
     }
 
-    /// propose_view: validate and save the view. Autonomous accepts it, and
-    /// so does the workspace generation that follows the user's approval of
-    /// the project, which counts it as one of its panels.
+    /// propose_view: validate the view and save it to its panel file, kept
+    /// where the call says, else where the panel it replaces is, else where
+    /// the project keeps panels. Autonomous accepts it, and so does the
+    /// workspace generation that follows the user's approval of the
+    /// project, which counts it as one of its panels.
     fn propose_view(&self, id: &ConversationId, args: ProposeViewArgs) -> Result<String, String> {
         if !self.store.exists() {
             return Err(NO_STATE.to_string());
         }
-        if args.id.trim().is_empty() {
-            return Err("A view needs an id, such as \"open-todos\".".to_string());
+        if !valid_panel_id(&args.id) {
+            return Err(BAD_VIEW_ID.to_string());
         }
         (self.validate_view)(&args.a2ui).map_err(|message| {
             format!(
@@ -233,19 +240,26 @@ impl Service {
         let accepted = generating || policy::accept_view(&self.preferences());
         let title = args.title.clone();
         let view_id = args.id.clone();
+        let mut workspace = self
+            .store
+            .load_workspace()
+            .map_err(|error| format!("Could not read the workspace: {error}"))?;
+        let known = workspace.views.iter().position(|known| known.id == args.id);
+        let storage = args
+            .storage
+            .or_else(|| known.map(|at| workspace.views[at].storage))
+            .unwrap_or_else(|| self.panel_storage());
         let view = ViewSpec {
             id: args.id,
             title: args.title,
             description: args.description,
             a2ui: args.a2ui,
             accepted,
+            storage,
+            error: None,
         };
-        let mut workspace = self
-            .store
-            .load_workspace()
-            .map_err(|error| format!("Could not read the workspace: {error}"))?;
-        match workspace.views.iter_mut().find(|known| known.id == view.id) {
-            Some(known) => *known = view,
+        match known {
+            Some(at) => workspace.views[at] = view,
             None => workspace.views.push(view),
         }
         self.store

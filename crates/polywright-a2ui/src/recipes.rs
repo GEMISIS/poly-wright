@@ -147,8 +147,8 @@ pub(crate) fn brief() -> String {
     );
     for recipe in &RECIPES {
         brief.push_str(&format!(
-            "- {} ({}): when {}.\n",
-            recipe.id, recipe.title, recipe.use_when
+            "- {} ({}): when {}. Build: {}\n",
+            recipe.id, recipe.title, recipe.use_when, recipe.guide
         ));
     }
     brief

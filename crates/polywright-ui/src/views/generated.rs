@@ -8,16 +8,18 @@
 //! charts, progress, badges and tabs draw natively ([`content`], [`table`],
 //! [`chart`]), and content waiting for its file says so. A panel still
 //! loading shows skeleton rows, one with nothing in it an invitation to ask
-//! for content, and one that cannot be drawn says so with its details
-//! tucked away. The panel container draws its header.
+//! for content, and one that cannot be drawn its error (see
+//! [`super::panel_frame`], which also draws a pending task's pill and the
+//! preview's outline). The panel container draws its header.
 
 use eframe::egui::{self, Align, Layout, Margin, Stroke, Ui, vec2};
 use polywright_a2ui::{Node, TextVariant};
 use polywright_core::Command;
 use polywright_core::workspace::ViewSpec;
 
-use super::common;
+use super::diagram::DiagramAction;
 use super::{Out, UiState, ViewEdit};
+use super::{common, panel_frame};
 
 mod chart;
 mod content;
@@ -28,8 +30,7 @@ use crate::icons::{self, Icon};
 use crate::model::workspace::{GeneratedView, Workspace};
 use crate::theme::{Text, Tone, colors, radius, space};
 use crate::widgets::{
-    Button, CardOpts, Size, card, checkbox, disclosure, divider, empty_state, skeleton, spinner,
-    text_field,
+    Button, CardOpts, Size, card, checkbox, divider, empty_state, skeleton, spinner, text_field,
 };
 
 /// What a proposed panel says about itself.
@@ -37,9 +38,6 @@ pub(crate) const PROPOSED_NOTE: &str = "The Project Agent proposed this panel.";
 
 /// What a proposed panel says to do about it.
 pub(crate) const PROPOSED_HINT: &str = "Keep it to add it to your workspace, or remove it.";
-
-/// What a panel that cannot be drawn says.
-pub(crate) const FAILED: &str = "This panel couldn’t be shown.";
 
 /// What a panel with nothing in it says.
 pub(crate) const EMPTY: &str = "This panel has nothing in it yet. Ask the Project Agent to fill \
@@ -59,12 +57,13 @@ pub(crate) fn show(
     ui_state: &mut UiState,
     out: &mut Out<'_>,
 ) {
-    let Some(view) = workspace.get(id) else {
+    let Some(view) = workspace.shown(id) else {
         if workspace.loading {
             loading(ui);
         }
         return;
     };
+    panel_frame::notes(ui, id, workspace, ui_state, out);
     proposal(ui, &view.spec, workspace, out);
     let p = colors(ui);
     if let Some(action) = workspace.sent_actions.get(id) {
@@ -79,7 +78,8 @@ pub(crate) fn show(
         common::refusal(ui, refusal);
         ui.add_space(space::S8);
     }
-    body(ui, view, ui_state, out);
+    let previewing = workspace.previews.contains_key(id);
+    panel_frame::outlined(ui, previewing, |ui| body(ui, view, ui_state, out));
 }
 
 /// Skeleton rows while the workspace is on its way.
@@ -173,7 +173,7 @@ fn body(ui: &mut Ui, view: &GeneratedView, ui_state: &mut UiState, out: &mut Out
     let drawn = match &view.drawn {
         Ok(drawn) => drawn,
         Err(message) => {
-            failed(ui, &view.spec.title, message, ui_state);
+            panel_frame::error(ui, &view.spec, message, ui_state);
             return;
         }
     };
@@ -196,53 +196,17 @@ fn body(ui: &mut Ui, view: &GeneratedView, ui_state: &mut UiState, out: &mut Out
         }
         return;
     }
-    egui::ScrollArea::vertical()
+    let requests = egui::ScrollArea::vertical()
         .id_salt("polywright-generated")
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let mut tree = TreeCtx::new(&view.spec.id, &mut ui_state.edits, out);
             node(ui, &drawn.tree, &mut tree);
             ui.add_space(space::S24);
-        });
-}
-
-/// The danger card of a panel that cannot be drawn: what happened, what to
-/// do, and the technical reason under Details.
-fn failed(ui: &mut Ui, title: &str, message: &str, ui_state: &mut UiState) {
-    let p = colors(ui);
-    egui::Frame::NONE
-        .fill(p.danger_subtle)
-        .corner_radius(radius::CARD)
-        .inner_margin(Margin::same(space::S16 as i8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal_top(|ui| {
-                icons::show(ui, Icon::Close, 18.0, p.danger);
-                ui.add_space(space::S4);
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = space::S4;
-                    ui.label(Text::BodyStrong.color(FAILED, p.text));
-                    ui.label(Text::Callout.color(
-                        "Ask the Project Agent to fix it, or remove it.",
-                        p.text_secondary,
-                    ));
-                    ui.add_space(space::S4);
-                    if Button::secondary("Ask the agent to fix it")
-                        .icon(Icon::Sparkle)
-                        .size(Size::Small)
-                        .show(ui)
-                        .clicked()
-                    {
-                        let prompt = format!("The {title} panel couldn’t be shown. Fix it: ");
-                        ui_state.ask_agent(Some(&prompt));
-                    }
-                    ui.add_space(space::S4);
-                    disclosure(ui, "Details", |ui| {
-                        ui.add(egui::Label::new(Text::Mono.color(message, p.text_tertiary)).wrap());
-                    });
-                });
-            });
-        });
+            tree.requests
+        })
+        .inner;
+    ui_state.diagram_requests.extend(requests);
 }
 
 /// Where a tree's controls send what they do.
@@ -261,6 +225,8 @@ pub(crate) struct TreeCtx<'a, 'b> {
     fill: Option<f32>,
     /// How tall the last card's contents were, before any filling.
     took: f32,
+    /// What the tree's diagrams were asked to do, for the panel container.
+    pub(crate) requests: Vec<DiagramAction>,
 }
 
 impl<'a, 'b> TreeCtx<'a, 'b> {
@@ -274,6 +240,7 @@ impl<'a, 'b> TreeCtx<'a, 'b> {
             in_card: false,
             fill: None,
             took: 0.0,
+            requests: Vec::new(),
         }
     }
 }

@@ -4083,6 +4083,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "polywright-diagram"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "polywright-leviath"
 version = "0.1.0"
 dependencies = [
@@ -4160,6 +4167,7 @@ dependencies = [
  "polywright-a2ui",
  "polywright-audio",
  "polywright-core",
+ "polywright-diagram",
  "polywright-testkit",
  "polywright-webview",
  "serde",

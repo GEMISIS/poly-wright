@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::capability::ProviderInfo;
 use crate::decision::AutonomyLevel;
+use crate::panel::PanelStorage;
 use crate::settings::CredentialSource;
 
 /// Where an API key was found.
@@ -154,6 +155,10 @@ pub struct SetupReport {
     /// which decides whether specialists can run on it.
     #[serde(default)]
     pub meta_preference: ProviderPreference,
+    /// Where the user keeps new panels' files by default (see
+    /// [`UserSettings::panel_storage`](crate::settings::UserSettings::panel_storage)).
+    #[serde(default)]
+    pub panel_storage: PanelStorage,
 }
 
 #[cfg(test)]
@@ -181,6 +186,7 @@ mod tests {
             meta_preference: ProviderPreference::LeftOut {
                 preference: vec!["anthropic".to_string()],
             },
+            panel_storage: PanelStorage::Local,
         }
     }
 
@@ -215,6 +221,7 @@ mod tests {
             "default_autonomy",
             "run_without_asking",
             "meta_preference",
+            "panel_storage",
         ] {
             fields.remove(field);
         }
@@ -227,6 +234,7 @@ mod tests {
                 default_autonomy: AutonomyLevel::Balanced,
                 run_without_asking: false,
                 meta_preference: ProviderPreference::Unknown,
+                panel_storage: PanelStorage::Committed,
                 ..report()
             }
         );

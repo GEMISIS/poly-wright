@@ -292,10 +292,13 @@ fn allowing_everything_answers_the_approvals_running_tasks_wait_on_once() {
     assert!(h.setup().run_without_asking);
     reaches(&h, &answered(&task, "i1", option("allow-run")));
     reaches(&h, &answered(&task, "i2", option("allow-run")));
-    h.next(
-        "the record of the allowed call",
-        &|e| matches!(e, Event::TaskUpdated(r) if r.auto_approved == ["shell: npm run lint"]),
-    );
+    // Among every event so far: the record can come before the setup report
+    // read above, which moves `next` past it.
+    h.until("the record of the allowed call", &|seen| {
+        seen.iter().any(
+            |e| matches!(e, Event::TaskUpdated(r) if r.auto_approved == ["shell: npm run lint"]),
+        )
+    });
     h.sync();
     assert_eq!(answers_to(&h, "i1"), 1, "answered once");
     assert_eq!(answers_to(&h, "q1"), 0, "a question is still the user's");

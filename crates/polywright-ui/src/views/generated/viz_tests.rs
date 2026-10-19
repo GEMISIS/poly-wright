@@ -10,7 +10,7 @@ use egui_kittest::kittest::Queryable;
 use polywright_a2ui::{BadgeTone, ChartKind, NodeDetail, Series};
 
 use super::chart::{compact, full, scale, summary};
-use super::content::{DIAGRAM, waiting_title};
+use super::content::waiting_title;
 use super::table::{NO_ROWS, is_numeric, share};
 use super::*;
 use crate::tests::themed_in;
@@ -181,9 +181,12 @@ fn every_content_node_draws_in_both_themes() {
                 "{theme:?}: {label}"
             );
         }
+        // The document's mermaid block and the Diagram node, both drawn.
+        let diagrams = harness
+            .query_all_by_role_and_label(Role::Canvas, "Diagram, 2 nodes and 1 edge")
+            .count();
+        assert_eq!(diagrams, 2, "{theme:?}");
         for (role, label) in [
-            (Role::Image, "Diagram: flowchart LR"),
-            (Role::Image, "Diagram: graph TD"),
             (Role::Image, "Line chart of Passed, Failed"),
             (Role::Image, "Bar chart of Bugs, Tasks"),
             (Role::Image, "Line chart of Visits"),
@@ -355,11 +358,7 @@ fn chat_markdown_shows_a_diagram_as_its_source() {
     assert!(harness.query_by_label("graph TD").is_some());
     assert!(harness.query_by_label("quoted").is_some());
     assert!(harness.query_by_role_and_label(Role::Cell, "1").is_some());
-    assert!(
-        harness
-            .query_by_role_and_label(Role::Image, &format!("{DIAGRAM}: graph TD"))
-            .is_none()
-    );
+    assert!(harness.query_by_role(Role::Canvas).is_none());
 }
 
 #[test]

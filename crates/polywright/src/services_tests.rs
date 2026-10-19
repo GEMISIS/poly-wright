@@ -126,6 +126,7 @@ fn the_project_agent_shuts_its_backend_down_before_join_returns() {
             bug_filer: specialist("bug-filer"),
         },
         validate_view: Arc::new(|_| Ok(())),
+        bound_files: Arc::new(|_| Default::default()),
         project,
     };
     let threads = ServiceThreads::default();

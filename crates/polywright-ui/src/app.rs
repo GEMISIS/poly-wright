@@ -273,7 +273,7 @@ impl PolyWrightApp {
             match request {
                 ShellRequest::CloseProject => self.close_project(),
                 ShellRequest::Reveal(path) => {
-                    self.shell.launcher.push(LauncherCommand::Reveal(path))
+                    self.shell.launcher.push(LauncherCommand::Reveal(path));
                 }
             }
         }

@@ -265,6 +265,12 @@ impl ProjectScreen {
                 .workspace
                 .apply_edit(&edit.view, &edit.path, edit.value);
         }
+        for (view, task) in std::mem::take(&mut self.ui_state.preview_changes) {
+            match task {
+                Some(task) => self.model.workspace.preview(&view, &task),
+                None => self.model.workspace.back_to_current(&view),
+            }
+        }
     }
 
     /// The cues the frame's events queued.

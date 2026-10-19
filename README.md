@@ -133,13 +133,17 @@ PolyWright writes nothing to a project until you agree in the consent banner (or
 ```text
 .polywright/
   project.toml        the product, its stack and the project's preferences (commit it)
-  workspace.toml      generated views (commit it)
+  workspace.toml      the panels' order (commit it)
+  panels/             one file per panel, <id>.json, and a panel's own data in <id>/ (commit it)
   decisions.jsonl     the decision ledger (commit it)
-  .gitignore          ignores the three below
+  .gitignore          ignores the four below
+  local/panels/       panels you keep on this Mac only
   conversations/      transcripts, which may hold sensitive text
   tasks/              one record per task
   worktrees/          the tasks' git worktrees, removed after Apply or Discard
 ```
+
+Panels can also show files from the rest of the project, such as `docs/architecture.md`, and redraw when they change. A task that changes one of them shows its version on the panel as a preview until you apply or discard it. Settings > Workspace chooses whether new panels are committed or kept on this Mac, and each panel's ⋯ menu moves it.
 
 Tasks also create `polywright/<task>` branches. PolyWright's own commits on those branches skip your hooks and signing, so no prompt can stall a task. Apply's merge uses your normal git configuration.
 
@@ -238,7 +242,8 @@ Two live tests are opt-in and spend real tokens or start a real Leviath:
 | `polywright-agents` | The built-in agents' instructions, tools and Leviath graphs |
 | `polywright-llm` | Meta's Responses API with streaming, and the credential store |
 | `polywright-leviath` | The `lev serve` sidecar and its GraphQL client |
-| `polywright-a2ui` | The validated A2UI subset for generated views |
+| `polywright-a2ui` | The validated A2UI subset for generated panels: its components, file bindings, JSON Schema and the panel recipes |
+| `polywright-diagram` | Mermaid flowcharts: parsing, and a deterministic layered layout (no I/O, no UI) |
 | `polywright-ui` | The egui shell |
 | `polywright-audio` | Sound cues synthesized in code |
 | `polywright` | The CLI and the binary; `main.rs` wires in the real implementations |
