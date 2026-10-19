@@ -4,7 +4,9 @@
 //! ```ignore
 //! toggle(ui, &mut prefs.background_chime, "Play a sound when background work finishes");
 //! checkbox(ui, &mut share, "Also use this key for specialists");
-//! segmented(ui, &mut tab, &["Chat", "Tasks 2"], "Drawer tab");
+//! segmented(ui, &mut tab, &["Chat", "Tasks"], "Drawer tab");
+//! let running = SegmentNote { text: "2 running", tone: Tone::Info, pulsing: true };
+//! segmented_with(ui, &mut tab, &[Segment { label: "Tasks", note: Some(running) }], "Tab");
 //! if chip(ui, "Electron", chosen == 1, "Preferred stack: Electron").clicked() { .. }
 //! slider(ui, &mut prefs.volume, 0.0..=1.0, "Volume");
 //! ```
@@ -18,7 +20,7 @@ use eframe::egui::{
 
 use super::{Size, blend, ease, focus_ring, hand};
 use crate::icons::{self, Icon};
-use crate::theme::{Text, Weight, colors, font, motion, radius};
+use crate::theme::{Text, Tone, Weight, colors, font, motion, radius};
 
 /// The on/off switch's track.
 const TRACK: Vec2 = vec2(34.0, 20.0);
@@ -152,20 +154,80 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response {
 /// track, such as Chat | Tasks. Clicking a segment sets `selected` to its
 /// index. Each segment is named by its label; the group by `name`.
 pub fn segmented(ui: &mut Ui, selected: &mut usize, labels: &[&str], name: &str) -> Response {
+    let segments: Vec<Segment<'_>> = labels
+        .iter()
+        .map(|label| Segment { label, note: None })
+        .collect();
+    segmented_with(ui, selected, &segments, name)
+}
+
+/// One segment of [`segmented_with`]: its label, and a quiet note after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Segment<'a> {
+    /// The label, such as `Tasks`.
+    pub label: &'a str,
+    /// What it notes, if anything, such as how many tasks are running.
+    pub note: Option<SegmentNote<'a>>,
+}
+
+/// A segment's note: a small dot in its tone, then a few words. The words
+/// take the tone only when it asks for the user (warning or danger);
+/// otherwise they stay quiet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SegmentNote<'a> {
+    /// The words, such as `1 running`.
+    pub text: &'a str,
+    /// The dot's tone.
+    pub tone: Tone,
+    /// Whether the dot breathes, while something runs.
+    pub pulsing: bool,
+}
+
+/// The space between a segment's label and its note's dot.
+const NOTE_GAP: f32 = 8.0;
+/// The note's dot, across.
+const NOTE_DOT: f32 = 6.0;
+/// The space between the note's dot and its words.
+const NOTE_DOT_GAP: f32 = 5.0;
+
+/// [`segmented`] whose segments may carry a note after their label, such as
+/// Tasks with a pulsing dot and "1 running". A segment with a note is named
+/// its label and note, such as `Tasks, 1 running`, for screen readers and
+/// tests.
+pub fn segmented_with(
+    ui: &mut Ui,
+    selected: &mut usize,
+    segments: &[Segment<'_>],
+    name: &str,
+) -> Response {
     let p = colors(ui);
     let pad = 12.0;
-    let galleys: Vec<_> = labels
+    let galley = |ui: &Ui, text: &str, size: f32| {
+        WidgetText::from(text).into_galley(
+            ui,
+            Some(eframe::egui::TextWrapMode::Extend),
+            f32::INFINITY,
+            font(size, Weight::Medium),
+        )
+    };
+    let galleys: Vec<_> = segments
         .iter()
-        .map(|label| {
-            WidgetText::from(*label).into_galley(
-                ui,
-                Some(eframe::egui::TextWrapMode::Extend),
-                f32::INFINITY,
-                font(13.0, Weight::Medium),
-            )
+        .map(|segment| galley(ui, segment.label, 13.0))
+        .collect();
+    let notes: Vec<_> = segments
+        .iter()
+        .map(|segment| segment.note.map(|note| (note, galley(ui, note.text, 11.0))))
+        .collect();
+    let widths: Vec<f32> = galleys
+        .iter()
+        .zip(&notes)
+        .map(|(g, note)| {
+            let note = note.as_ref().map_or(0.0, |(_, words)| {
+                NOTE_GAP + NOTE_DOT + NOTE_DOT_GAP + words.size().x
+            });
+            g.size().x + note + 2.0 * pad
         })
         .collect();
-    let widths: Vec<f32> = galleys.iter().map(|g| g.size().x + 2.0 * pad).collect();
     let total = widths.iter().sum::<f32>() + 4.0;
     let (rect, mut group) =
         ui.allocate_exact_size(vec2(total, Size::Small.height()), Sense::hover());
@@ -180,16 +242,20 @@ pub fn segmented(ui: &mut Ui, selected: &mut usize, labels: &[&str], name: &str)
     );
     let mut x = rect.left() + 2.0;
     let enabled = ui.is_enabled();
-    for (index, (galley, width)) in galleys.into_iter().zip(widths).enumerate() {
+    let parts = galleys.into_iter().zip(notes).zip(widths);
+    for (index, ((galley, note), width)) in parts.enumerate() {
         let segment =
             Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(width, rect.height() - 4.0));
         x += width;
         let id = group.id.with(index);
         let response = ui.interact(segment, id, Sense::click());
         let is_selected = *selected == index;
-        let label = labels[index];
+        let label = match &note {
+            Some((note, _)) => format!("{}, {}", segments[index].label, note.text),
+            None => segments[index].label.to_string(),
+        };
         response
-            .widget_info(|| WidgetInfo::selected(Role::RadioButton, enabled, is_selected, label));
+            .widget_info(|| WidgetInfo::selected(Role::RadioButton, enabled, is_selected, &label));
         if response.clicked() && !is_selected {
             *selected = index;
             group.mark_changed();
@@ -219,8 +285,24 @@ pub fn segmented(ui: &mut Ui, selected: &mut usize, labels: &[&str], name: &str)
         } else {
             p.text_secondary
         };
-        ui.painter()
-            .galley(segment.center() - galley.size() / 2.0, galley, color);
+        let content = width - 2.0 * pad;
+        let left = segment.center().x - content / 2.0;
+        let top = segment.center().y - galley.size().y / 2.0;
+        let after = left + galley.size().x;
+        ui.painter().galley(pos2(left, top), galley, color);
+        if let Some((note, words)) = note {
+            let dot = pos2(after + NOTE_GAP + NOTE_DOT / 2.0, segment.center().y);
+            super::indicator::paint_dot(ui, dot, NOTE_DOT / 2.0, note.tone, note.pulsing);
+            let tone = match note.tone {
+                Tone::Warning | Tone::Danger => p.tone(note.tone),
+                _ => p.text_secondary,
+            };
+            let at = pos2(
+                after + NOTE_GAP + NOTE_DOT + NOTE_DOT_GAP,
+                segment.center().y - words.size().y / 2.0,
+            );
+            ui.painter().galley(at, words, tone);
+        }
         hand(ui, response);
     }
     group
