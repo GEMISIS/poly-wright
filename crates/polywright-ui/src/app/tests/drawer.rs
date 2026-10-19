@@ -229,3 +229,38 @@ fn a_question_asked_before_the_conversation_opens_waits_for_it() {
     rig.click("Ask about todo-web");
     assert!(rig.has_label("Waiting for the conversation to open"));
 }
+
+#[test]
+fn a_filed_bug_report_shows_a_card_that_opens_the_issue() {
+    use crate::screens::project::drawer::{DISMISS_FILED, FILED, FILED_DETAIL, OPEN_ISSUE};
+    let _trace = tracing_guard();
+    let mut rig = rig_at(1280.0);
+    assert!(!rig.has_label(FILED));
+    let url = "https://github.com/GEMISIS/poly-wright/issues/12";
+    rig.emit(Event::BugReportFiled {
+        url: url.to_string(),
+    });
+    rig.harness.run();
+    assert!(rig.has_label(FILED));
+    assert!(rig.has_label(FILED_DETAIL));
+    rig.control(OPEN_ISSUE).click();
+    rig.harness.step();
+    let opened: Vec<String> = rig
+        .harness
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            egui::OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, [url]);
+    rig.harness.run();
+    assert!(rig.has_label(FILED), "it stays until dismissed");
+    rig.click(DISMISS_FILED);
+    rig.harness.run();
+    assert!(!rig.has_label(FILED));
+    assert_eq!(rig.project_screen().model.bug_report.filed, None);
+}

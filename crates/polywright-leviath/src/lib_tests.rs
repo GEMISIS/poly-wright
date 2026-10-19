@@ -34,6 +34,7 @@ fn request(task: &str) -> TaskRequest {
         metadata: BTreeMap::new(),
         unattended: false,
         run_without_asking: false,
+        allow: Vec::new(),
     }
 }
 

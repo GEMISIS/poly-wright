@@ -27,8 +27,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::{ConversationId, TaskId};
 
+mod issue;
 mod redact;
 
+pub use issue::{
+    BundleFile, CONVERSATIONS_DIR, EXCERPT_CUT, GIST_LINE, GIST_URL, ISSUE_PREFIX, LOCAL_LINE,
+    MAX_EXCERPT, MAX_GIST, MAX_ISSUE_BODY, REPO_NAME, REPO_OWNER, closing_line, gist_files,
+    is_conversation_file, is_issue_url, issue_body,
+};
 pub use redact::{MIN_SECRET, REDACTED, Redactor};
 
 /// When something happened: the type every PolyWright record uses.

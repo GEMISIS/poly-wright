@@ -41,6 +41,10 @@ pub(crate) const QUEUED: &str = "Queued — sends when the Project Agent is read
 /// What a message says when the worker has stopped.
 pub(crate) const NOT_SENT: &str = "Not sent: PolyWright's background worker has stopped";
 
+/// What Help > Report a Bug with the Project Agent… starts the composer
+/// with, for the user to finish.
+pub(crate) const REPORT_BUG_PROMPT: &str = "I'd like to report a bug in PolyWright: ";
+
 /// What a message written before the conversation opened says.
 pub(crate) const WAITING_TO_OPEN: &str = "Waiting for the conversation to open";
 

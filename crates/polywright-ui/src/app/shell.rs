@@ -20,6 +20,7 @@ use crate::screens::Screen;
 use crate::screens::about::{self, About};
 use crate::screens::project::ProjectMode;
 use crate::screens::settings::{self, SettingsSection};
+use crate::views::conversation::REPORT_BUG_PROMPT;
 use crate::views::settings_view::{
     FolderState, Locations, ProjectCtx, UserCtx, project_section, user_section,
 };
@@ -188,6 +189,9 @@ impl PolyWrightApp {
                 ctx.send_viewport_cmd(ViewportCommand::Maximized(!zoomed));
             }
             MenuAction::ReportBug => ctx.open_url(OpenUrl::new_tab(REPORT_BUG_URL)),
+            MenuAction::ReportBugWithAgent => self.on_project(Box::new(|ui| {
+                ui.ask_agent(Some(REPORT_BUG_PROMPT));
+            })),
             MenuAction::OpenGitHub => ctx.open_url(OpenUrl::new_tab(REPOSITORY_URL)),
             MenuAction::ReleaseNotes => ctx.open_url(OpenUrl::new_tab(RELEASE_NOTES_URL)),
             MenuAction::ToggleDrawer => {

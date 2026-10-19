@@ -117,15 +117,18 @@ pub fn spawn_request(request: &TaskRequest, window: &str) -> Value {
 /// Only a user who chose to let agents run commands without asking gets
 /// `unattended: { all: true }`, which waives every prompt, the shell's
 /// included. Otherwise an unattended task allows just the file writers
-/// ([`UNATTENDED_TOOLS`]).
+/// ([`UNATTENDED_TOOLS`]), and any task the tools its request names in
+/// `allow`, which the user already confirmed.
 pub fn launch(request: &TaskRequest) -> Option<Value> {
     if request.run_without_asking {
-        Some(json!({ "unattended": { "all": true } }))
-    } else if request.unattended {
-        Some(json!({ "allow": UNATTENDED_TOOLS }))
-    } else {
-        None
+        return Some(json!({ "unattended": { "all": true } }));
     }
+    let mut allow: Vec<&str> = Vec::new();
+    if request.unattended {
+        allow.extend(UNATTENDED_TOOLS);
+    }
+    allow.extend(request.allow.iter().map(String::as_str));
+    (!allow.is_empty()).then(|| json!({ "allow": allow }))
 }
 
 /// The run filter that names `task`'s runs.
