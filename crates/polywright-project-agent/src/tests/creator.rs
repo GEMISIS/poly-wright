@@ -7,14 +7,14 @@ use std::sync::atomic::Ordering;
 use polywright_backend::tools::{ASK_USER, PROPOSE_PROJECT, PROPOSE_VIEW};
 use polywright_backend::{TaskEvent, TurnItem};
 use polywright_core::conversation::{
-    Answer, ConversationKind, CreatorMode, Message, MessageContent, Role,
+    Answer, ConversationKind, CreatorMode, Message, MessageContent, NoticeTone, Role,
 };
 use polywright_core::decision::{
     AutonomyLevel, DecidedBy, DecisionCategory, DecisionStatus, Door, Impact,
 };
 use polywright_core::setup::BackendStatus;
 use polywright_core::store::{StateStore, TranscriptRecord};
-use polywright_core::task::{TaskResult, TaskStatus};
+use polywright_core::task::{TaskDisposition, TaskResult, TaskStatus};
 use polywright_core::worker::{CreationProgress, CreationStep, StepState};
 use polywright_core::{ActivityKind, ActivityOutcome, Command, ConversationId, Event};
 use serde_json::{Value, json};
@@ -345,9 +345,8 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     assert_eq!(
         messages[0].content,
         MessageContent::Notice {
-            text: "Todo is set up; the scaffolder succeeded. Tell the Project Agent what to work \
-                   on next."
-                .to_string(),
+            text: "Todo is set up. The scaffold is in your project.".to_string(),
+            tone: NoticeTone::Success,
         }
     );
     assert_eq!(
@@ -461,6 +460,37 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     let (text, is_error) = saved_result(&h.rig, &creator, "p");
     assert!(!is_error);
     assert!(text.contains("Scaffolded."), "{text}");
+    assert!(
+        text.ends_with("PolyWright applied the changes to the project."),
+        "{text}"
+    );
+    // The scaffold landed at once, as Changes -> Apply would land it, and the
+    // ledger says why.
+    let branch = format!("polywright/{}", task.0);
+    let worktree = h.rig.store.worktree_path(&task);
+    assert!(
+        h.rig.vcs.calls().ends_with(&[
+            format!("apply {branch}"),
+            format!("remove {}", worktree.display())
+        ]),
+        "{:?}",
+        h.rig.vcs.calls()
+    );
+    let record = h.rig.store.inner.load_tasks().unwrap().remove(0);
+    assert_eq!(record.disposition, TaskDisposition::Applied);
+    let landed = all
+        .iter()
+        .find_map(|e| match e {
+            Event::DecisionRecorded(record) if record.task.as_ref() == Some(&task) => Some(record),
+            _ => None,
+        })
+        .expect("the scaffold's decision");
+    assert_eq!(landed.summary, crate::land::FIRST_SCAFFOLD);
+    assert_eq!(landed.choice, format!("Merge {branch} into the project"));
+    assert_eq!(
+        (landed.decided_by, landed.door, landed.revert.as_deref()),
+        (DecidedBy::User, Door::TwoWay, Some("git revert the merge"))
+    );
     h.stop();
 }
 
@@ -669,7 +699,8 @@ fn a_scaffolder_that_cannot_start_fails_its_step_and_the_project_still_opens() {
             text: "Todo is set up, but its first files couldn't be created because the \
                    scaffolder could not start. Ask the Project Agent to scaffold it when you're \
                    ready."
-                .to_string()
+                .to_string(),
+            tone: NoticeTone::Warning,
         }
     );
     h.stop();
@@ -710,7 +741,8 @@ fn a_scaffolder_that_fails_fails_its_step_and_the_project_still_opens() {
         MessageContent::Notice {
             text: "Todo is set up; the scaffolder failed: npm is missing. Tell the Project Agent \
                    what to work on next."
-                .to_string()
+                .to_string(),
+            tone: NoticeTone::Warning,
         }
     );
     finished(&mut h);
@@ -751,7 +783,8 @@ fn a_new_project_with_nothing_to_scaffold_skips_the_scaffolder() {
     assert_eq!(
         shown[0].content,
         MessageContent::Notice {
-            text: "Todo is set up. Tell the Project Agent what to work on next.".to_string()
+            text: "Todo is set up. Tell the Project Agent what to work on next.".to_string(),
+            tone: NoticeTone::Success,
         }
     );
     assert_eq!(

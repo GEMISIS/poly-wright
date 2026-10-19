@@ -3841,6 +3841,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "dunce",
+ "polywright-a2ui",
  "polywright-backend",
  "polywright-core",
  "polywright-testkit",

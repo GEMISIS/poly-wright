@@ -20,7 +20,7 @@ use eframe::egui::{
     self, Align, Color32, CornerRadius, Layout, Margin, OpenUrl, Rect, RichText, Role, Sense,
     Stroke, Ui, Vec2, WidgetInfo, WidgetText, text::LayoutJob, vec2,
 };
-use polywright_core::conversation::{Answer, ConversationKind, Question};
+use polywright_core::conversation::{Answer, ConversationKind, NoticeTone, Question};
 use polywright_core::decision::{Door, Impact};
 use polywright_core::{Command, ConversationId, DecisionId};
 
@@ -32,7 +32,7 @@ use crate::model::conversation::Conversation;
 use crate::model::ledger::Ledger;
 use crate::screens::settings::SettingsSection;
 use crate::theme::{Text, Tone, Weight, colors, font, radius, space};
-use crate::widgets::{Button, Size, chip, link, spinner, tag, text_field, text_link};
+use crate::widgets::{Button, Size, chip, divider, link, spinner, tag, text_field, text_link};
 
 /// How much of the width a user's message may take.
 const BUBBLE_SHARE: f32 = 0.86;
@@ -121,25 +121,76 @@ fn caption_strong(text: &str, color: Color32) -> RichText {
         .color(color)
 }
 
-/// Draw `text` as Markdown: paragraphs, headings, lists, code and links.
+/// Draw `text` as Markdown: paragraphs, headings, lists, quotes, tables,
+/// code and links. A diagram's source shows as code.
 pub(crate) fn markdown(ui: &mut Ui, text: &str) {
+    let mut diagram = |ui: &mut Ui, _: usize, source: &str| code_block(ui, source);
+    markdown_with(
+        ui,
+        text,
+        Prose {
+            heading: heading_style,
+            diagram: &mut diagram,
+        },
+    );
+}
+
+/// How a piece of Markdown is set where it is shown.
+pub(crate) struct Prose<'a> {
+    /// The style of a heading at each level.
+    pub(crate) heading: fn(u8) -> Text,
+    /// Draws a ```` ```mermaid ```` block, given its position among the
+    /// text's diagrams (from 0) and its source.
+    pub(crate) diagram: &'a mut dyn FnMut(&mut Ui, usize, &str),
+}
+
+/// Draw `text` as Markdown, set as `prose` says.
+pub(crate) fn markdown_with(ui: &mut Ui, text: &str, prose: Prose<'_>) {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
+        let p = colors(ui);
         let mut previous: Option<Block> = None;
+        let (mut diagrams, mut tables) = (0, 0);
         for block in markdown::parse(text) {
             if let Some(before) = &previous {
                 ui.add_space(gap(before, &block));
             }
             match &block {
-                Block::Paragraph(spans) => runs(ui, spans, Text::Body),
-                Block::Heading(level, spans) => runs(ui, spans, heading_style(*level)),
+                Block::Paragraph(spans) => runs(ui, spans, Text::Body, p.text),
+                Block::Heading(level, spans) => runs(ui, spans, (prose.heading)(*level), p.text),
                 Block::Bullet(spans) => item(ui, None, spans),
                 Block::Numbered(number, spans) => item(ui, Some(number), spans),
                 Block::Code(code) => code_block(ui, code),
+                Block::Diagram(source) => {
+                    (prose.diagram)(ui, diagrams, source);
+                    diagrams += 1;
+                }
+                Block::Quote(spans) => quote(ui, spans),
+                Block::Table { header, rows } => {
+                    let id = ui.scope_id().with(("markdown-table", tables));
+                    super::generated::table::show(ui, id, header, rows);
+                    tables += 1;
+                }
+                Block::Rule => divider(ui),
             }
             previous = Some(block);
         }
     });
+}
+
+/// A quote: its text in the secondary color, beside a soft bar.
+fn quote(ui: &mut Ui, spans: &[Span]) {
+    let p = colors(ui);
+    let shown = egui::Frame::NONE
+        .inner_margin(Margin {
+            left: space::S16 as i8,
+            ..Margin::ZERO
+        })
+        .show(ui, |ui| runs(ui, spans, Text::Body, p.text_secondary));
+    let rect = shown.response.rect;
+    let bar = Rect::from_min_size(rect.min, vec2(3.0, rect.height()));
+    ui.painter()
+        .rect_filled(bar, CornerRadius::same(2), p.border_strong);
 }
 
 /// The space between two blocks: list items sit close, a heading opens a
@@ -150,6 +201,8 @@ fn gap(before: &Block, block: &Block) -> f32 {
         space::S4
     } else if matches!(block, Block::Heading(..)) {
         space::S16
+    } else if matches!(before, Block::Heading(..)) {
+        space::S8
     } else {
         space::S8 + 2.0
     }
@@ -162,6 +215,16 @@ pub(crate) fn heading_style(level: u8) -> Text {
         Text::Headline
     } else {
         Text::BodyStrong
+    }
+}
+
+/// How a heading at `level` is set in a document a panel shows: the first
+/// as a title, the second as a headline, the rest as strong body text.
+pub(crate) fn document_heading(level: u8) -> Text {
+    match level {
+        1 => Text::Title,
+        2 => Text::Headline,
+        _ => Text::BodyStrong,
     }
 }
 
@@ -187,19 +250,19 @@ fn item(ui: &mut Ui, number: Option<&str>, spans: &[Span]) {
                 ui.painter().circle_filled(center, 2.5, p.text_tertiary);
             }
         }
-        runs(ui, spans, Text::Body);
+        runs(ui, spans, Text::Body, p.text);
     });
 }
 
-/// One wrapped block of runs in `style`. A block with links lays its runs
-/// out in a wrapping row, so each link can be clicked.
-fn runs(ui: &mut Ui, spans: &[Span], style: Text) {
+/// One wrapped block of runs in `style` and `color`. A block with links
+/// lays its runs out in a wrapping row, so each link can be clicked.
+fn runs(ui: &mut Ui, spans: &[Span], style: Text, color: Color32) {
     let has_link = spans
         .iter()
         .any(|span| matches!(span, Span::Link { url, .. } if safe_url(url)));
     if !has_link {
         ui.add(
-            egui::Label::new(job(ui, spans, style))
+            egui::Label::new(job(ui, spans, style, color))
                 .selectable(true)
                 .wrap(),
         );
@@ -212,7 +275,7 @@ fn runs(ui: &mut Ui, spans: &[Span], style: Text) {
             match span {
                 Span::Link { text, url } if safe_url(url) => {
                     if !pending.is_empty() {
-                        let run = job(ui, &std::mem::take(&mut pending), style);
+                        let run = job(ui, &std::mem::take(&mut pending), style, color);
                         ui.add(egui::Label::new(run).selectable(true).wrap());
                     }
                     let response = text_link(ui, text, style).on_hover_text(url.as_str());
@@ -225,7 +288,7 @@ fn runs(ui: &mut Ui, spans: &[Span], style: Text) {
         }
         if !pending.is_empty() {
             ui.add(
-                egui::Label::new(job(ui, &pending, style))
+                egui::Label::new(job(ui, &pending, style, color))
                     .selectable(true)
                     .wrap(),
             );
@@ -240,25 +303,27 @@ pub(crate) fn safe_url(url: &str) -> bool {
         .any(|scheme| url.starts_with(scheme))
 }
 
-/// The runs as one layout job in `style`: code in mono on a soft tint,
-/// bold in SemiBold, a link that cannot be opened as plain text.
-fn job(ui: &Ui, spans: &[Span], style: Text) -> LayoutJob {
+/// The runs as one layout job in `style` and `color`: code in mono on a
+/// soft tint, bold in SemiBold, italics slanted, a link that cannot be
+/// opened as plain text.
+fn job(ui: &Ui, spans: &[Span], style: Text, color: Color32) -> LayoutJob {
     let p = colors(ui);
     let mut job = LayoutJob::default();
     let base = ui.style().clone();
     let font = egui::FontSelection::FontId(style.font());
     for span in spans {
         let text = match span {
-            Span::Text(text) | Span::Link { text, .. } => style.color(text, p.text),
+            Span::Text(text) | Span::Link { text, .. } => style.color(text, color),
             Span::Code(code) => style
                 .rich(code)
                 .font(font_mono(style))
-                .color(p.text)
+                .color(color)
                 .background_color(p.hairline),
             Span::Strong(text) => style
                 .rich(text)
                 .font(crate::theme::font(style.size(), Weight::SemiBold))
-                .color(p.text),
+                .color(color),
+            Span::Emphasis(text) => style.color(text, color).italics(),
         };
         text.append_to(&mut job, &base, font.clone(), Align::Center);
     }
@@ -619,15 +684,22 @@ fn correction(ui: &mut Ui, text: &mut String) -> Option<Option<String>> {
 }
 
 /// A notice from PolyWright in the conversation, such as a turn that hit
-/// its step limit or a missing key: a calm inline row. One that mentions
-/// Settings offers to open them.
-pub(crate) fn notice(ui: &mut Ui, text: &str, ui_state: &mut UiState) {
+/// its step limit, a missing key or a project that is set up: a calm inline
+/// row with an icon for its tone. One that mentions Settings offers to open
+/// them.
+pub(crate) fn notice(ui: &mut Ui, text: &str, tone: NoticeTone, ui_state: &mut UiState) {
     let p = colors(ui);
+    // A check for news that something worked, such as a project that is set
+    // up; the warning triangle for everything else.
+    let (glyph, color) = match tone {
+        NoticeTone::Success => (Icon::Check, p.success),
+        NoticeTone::Warning => (Icon::Warning, p.warning),
+    };
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = space::S8;
         let (rect, _) = ui.allocate_exact_size(Vec2::new(14.0, 18.0), Sense::hover());
         let icon = Rect::from_center_size(rect.center(), Vec2::splat(14.0));
-        icons::paint(ui.painter(), icon, Icon::Warning, p.warning);
+        icons::paint(ui.painter(), icon, glyph, color);
         ui.vertical(|ui| {
             ui.add(egui::Label::new(Text::Callout.color(text, p.text_secondary)).wrap());
             if text.contains("Settings") && link(ui, "Open Settings").clicked() {

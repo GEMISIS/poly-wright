@@ -212,6 +212,17 @@ fn send_brief(flow: &mut CreatorFlow, ctx: &mut Ctx<'_>) {
     }
 }
 
+/// What the bar says while setting up runs: how many agents are at it, the
+/// specialists and their sub-agents, such as `generating · 4 agents` while
+/// the panel designer's three builders run.
+pub(crate) fn generating_status(agents: u32) -> String {
+    match agents {
+        0 => "generating".to_string(),
+        1 => "generating · 1 agent".to_string(),
+        agents => format!("generating · {agents} agents"),
+    }
+}
+
 /// Whether the interview has begun, so leaving it asks first.
 fn started(flow: &CreatorFlow, ctx: &Ctx<'_>) -> bool {
     let conversation = &ctx.model.conversation;
@@ -231,6 +242,7 @@ pub(crate) fn show(ui: &mut Ui, flow: &mut CreatorFlow, ctx: &mut Ctx<'_>) -> Op
     let finished = ctx.model.creation.finished;
     // An agent waits for the user's OK before setting up can go on.
     let waiting = !ctx.model.tasks.needs_input.is_empty();
+    let generating_now = generating_status(super::project::toolbar::agents(ctx.model));
     let (status, tone, working) = match (&stage, setup) {
         (Stage::Blocked, _) => ("needs a model", Tone::Warning, false),
         (Stage::Starting, false) => ("starting", Tone::Accent, true),
@@ -240,7 +252,7 @@ pub(crate) fn show(ui: &mut Ui, flow: &mut CreatorFlow, ctx: &mut Ctx<'_>) -> Op
         (Stage::Reviewing(..), _) => ("review", Tone::Warning, false),
         (Stage::Generating, _) if finished => ("workspace ready", Tone::Success, false),
         (Stage::Generating, _) if waiting => ("waiting for you", Tone::Warning, false),
-        (Stage::Generating, _) => ("generating", Tone::Accent, true),
+        (Stage::Generating, _) => (generating_now.as_str(), Tone::Accent, true),
     };
     let current = match (&stage, setup) {
         (Stage::Generating, _) if finished => 3,

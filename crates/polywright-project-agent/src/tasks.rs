@@ -35,6 +35,8 @@ use polywright_core::{
 use crate::calls::NO_STATE;
 use crate::context;
 use crate::conversation::{Outstanding, Purpose};
+use crate::generate::PANEL_STORAGE;
+use crate::land::FIRST_SCAFFOLD;
 use crate::policy;
 use crate::service::{Service, Target};
 use crate::specialists::as_definition;
@@ -289,7 +291,8 @@ impl Service {
     /// Show the task's activity at once, then set it up and start it. When
     /// it cannot start, its activity fails with the reason, which is
     /// returned.
-    pub(crate) fn launch(self: &Arc<Self>, launch: Launch) -> Result<(), String> {
+    pub(crate) fn launch(self: &Arc<Self>, mut launch: Launch) -> Result<(), String> {
+        self.designer_inputs(&mut launch);
         let label = task_label(&launch.args.specialist, &launch.args.title);
         let activity = self.announce(label, ActivityKind::Agent, true);
         let started = self.start_task(launch, activity);
@@ -469,6 +472,7 @@ impl Service {
 
     /// Handle one event; `true` once the task has finished.
     fn task_event(self: &Arc<Self>, task: &TaskId, event: TaskEvent) -> bool {
+        self.designer_progress(task, &event);
         match event {
             TaskEvent::Accepted { run_id, .. } => {
                 self.update_task(task, &mut |live| {
@@ -542,7 +546,7 @@ impl Service {
     }
 
     /// Save `record`, telling the user when that fails.
-    fn save_task(&self, record: &TaskRecord) {
+    pub(crate) fn save_task(&self, record: &TaskRecord) {
         if let Err(error) = self.store.save_task(record) {
             self.store_failed(&error);
         }
@@ -589,7 +593,7 @@ impl Service {
         result: Option<TaskResult>,
     ) {
         let live = self.take_live(task);
-        let (record, result) = self.collect(live.record, status, result);
+        let (mut record, result) = self.collect(live.record, status, result);
         let finished = MessageContent::TaskFinished {
             task: task.clone(),
             status: record.status.clone(),
@@ -619,6 +623,7 @@ impl Service {
             if live.filing {
                 self.filed(&record, &result);
             }
+            self.designer_finished(&record);
             return;
         };
         let id = &caller.conversation;
@@ -633,6 +638,14 @@ impl Service {
             });
             return self.designed(&caller, args, &record, &result);
         }
+        // A new project's first scaffold lands at once: the user accepted it
+        // with the project.
+        let landed = match &caller.after {
+            After::Scaffold(_) if record.status == TaskStatus::Succeeded => {
+                Some(self.land(&mut record, FIRST_SCAFFOLD))
+            }
+            _ => None,
+        };
         let (open, next) = {
             let mut state = self.state();
             self.post(id, conversation(&mut state, id), Role::System, finished);
@@ -644,13 +657,16 @@ impl Service {
             let report = task_report(&record, &result);
             self.complete_locked(&mut state, id, &caller.call, report, failed);
             let open = match &caller.after {
-                After::Scaffold(name) => self.scaffolded(&mut state, id, name, &record.status),
+                After::Scaffold(name) => {
+                    self.scaffolded(&mut state, id, name, &record.status, landed)
+                }
                 After::Report | After::Design(_) => id.clone(),
             };
             let next = self.decide(&mut state, &open);
             (open, next)
         };
         self.resume(&open, next);
+        self.start_designer(&open);
     }
 
     /// Commit the task's work on its branch and gather its result, with
@@ -664,6 +680,8 @@ impl Service {
         result: Option<TaskResult>,
     ) -> (TaskRecord, TaskResult) {
         let mut notes = Vec::new();
+        // The panel designer's panels go into its worktree before the commit.
+        let panels = self.gather_panels(&record, &status, PANEL_STORAGE);
         let message = format!("polywright: {}", record.title);
         if let Err(error) = self.vcs.commit_task(&record.workdir, &message) {
             notes.push(format!(
@@ -688,6 +706,9 @@ impl Service {
             ));
         }
         let mut result = result.unwrap_or_default();
+        if let Some(panels) = &panels {
+            panels.report(&mut result);
+        }
         result.changed_files = changed;
         result.notes.extend(notes);
         record.status = status;
@@ -808,7 +829,7 @@ pub(crate) fn task_label(specialist: &str, title: &str) -> String {
 
 /// The notes on a task's result, when PolyWright could not commit or list
 /// its changes.
-fn uncommitted(record: &TaskRecord) -> Option<String> {
+pub(crate) fn uncommitted(record: &TaskRecord) -> Option<String> {
     let notes = record.result.as_ref().map(|result| result.notes.join("; "));
     notes.filter(|notes| !notes.is_empty())
 }
@@ -920,7 +941,10 @@ pub(crate) fn task_report(record: &TaskRecord, result: &TaskResult) -> String {
     for note in &result.notes {
         report.push_str(&format!("Note: {note}\n"));
     }
-    report.push_str("The changes are on the task's branch; the user reviews them in Changes.");
+    report.push_str(match record.disposition {
+        TaskDisposition::Applied => "PolyWright applied the changes to the project.",
+        _ => "The changes are on the task's branch; the user reviews them in Changes.",
+    });
     report
 }
 
