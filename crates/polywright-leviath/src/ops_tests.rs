@@ -5,7 +5,7 @@ use apollo_compiler::{ExecutableDocument, Schema};
 use serde_json::json;
 
 use super::*;
-use crate::mock_tests::VALIDATE_SPAWN;
+use crate::catalog_ops::{self, VALIDATE as VALIDATE_SPAWN};
 
 /// Leviath's SDL, copied from `../leviath/docs/schema/leviath.graphql`.
 const SDL: &str = include_str!("../tests/fixtures/leviath.graphql");
@@ -23,6 +23,15 @@ fn every_document_is_valid_against_leviath_s_schema() {
         ("answer", ANSWER),
         ("events", EVENTS),
         ("validate", VALIDATE_SPAWN),
+        ("models", catalog_ops::MODELS),
+        ("config", catalog_ops::CONFIG),
+        ("update config", catalog_ops::UPDATE_CONFIG),
+        ("upsert script", catalog_ops::UPSERT_SCRIPT),
+        ("delete script", catalog_ops::DELETE_SCRIPT),
+        ("refresh", catalog_ops::REFRESH),
+        ("sign in", catalog_ops::SIGN_IN),
+        ("provider", catalog_ops::PROVIDER),
+        ("web tools", catalog_ops::WEB_TOOLS),
     ] {
         if let Err(errors) = ExecutableDocument::parse_and_validate(&schema, document, name) {
             panic!("{name} does not match Leviath's schema:\n{errors}");

@@ -8,16 +8,17 @@ use std::time::{Instant, SystemTime};
 
 use anyhow::Context;
 use clap::error::ErrorKind;
-use clap::{CommandFactory, Parser};
 use polywright_core::recents::{self, RecentsStore};
 use polywright_core::{Project, Repaint, WorkerLink};
 use polywright_ui::LaunchConfig;
 
 use crate::chat::{Session, StdinKeyboard};
-use crate::cli::{ChatArgs, Cli, CliCommand, InfoArgs, KeyArgs, NewArgs, SetupArgs, WindowArgs};
+use crate::cli::{
+    self, ChatArgs, Cli, CliCommand, InfoArgs, KeyArgs, NewArgs, SetupArgs, WindowArgs,
+};
 use crate::headless::ServiceRequest;
-use crate::logging::{self, LogSpec};
-use crate::{Env, headless, info, key, setup};
+use crate::logging::{self, LogSpec, LogTarget};
+use crate::{Env, detach, headless, info, key, setup};
 
 /// The exit code for success.
 pub const EXIT_OK: u8 = 0;
@@ -46,8 +47,8 @@ impl std::error::Error for UsageError {}
 /// Everything [`run_from`] needs from the outside world.
 ///
 /// The binary passes the real process streams, [`SystemEnv`](crate::SystemEnv),
-/// [`logging::install`], a launcher that opens the audio device and runs
-/// eframe, and a service starter backed by the real store, git, credentials,
+/// [`logging::install_for`], a launcher that opens the audio device and runs
+/// eframe, [`detach::spawn`] on this program, and a service starter backed by the real store, git, credentials,
 /// Leviath and Meta's API, each service on a thread of
 /// [`ServiceThreads`](crate::services::ServiceThreads) so the process can
 /// wait for it to shut down once `run_from` returns. Tests pass in-memory
@@ -66,11 +67,20 @@ pub struct Host<'a> {
     pub stdin_is_terminal: bool,
     /// The working directory and environment variables.
     pub env: &'a dyn Env,
-    /// Installs the process-wide log subscriber. Called once, before any
-    /// command runs.
-    pub install_logging: &'a dyn Fn(&LogSpec) -> anyhow::Result<()>,
+    /// Installs the process-wide log subscriber, writing where the target
+    /// says. Called once, before any command runs.
+    pub install_logging: &'a dyn Fn(&LogSpec, &LogTarget) -> anyhow::Result<()>,
+    /// Where the window's own process logs: [`logging::default_log_file`].
+    /// `None` keeps its log on stderr, which goes nowhere.
+    pub log_file: Option<PathBuf>,
     /// Opens the window and returns when it closes.
     pub launch_gui: &'a dyn Fn(LaunchConfig) -> anyhow::Result<()>,
+    /// Starts this program again with these arguments as a process of its
+    /// own, for a window that leaves the terminal free, and returns at once.
+    pub detach: &'a dyn Fn(&[OsString]) -> anyhow::Result<()>,
+    /// Whether this is a development build, which offers `--debug-ui` and
+    /// the debug window. The binary passes `cfg!(debug_assertions)`.
+    pub dev_build: bool,
     /// The recent projects: every project `open` and `new` open is recorded
     /// here, as it is when a window opens one from the start page.
     pub recents: &'a dyn RecentsStore,
@@ -120,7 +130,10 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
         stdin_is_terminal,
         env,
         install_logging,
+        log_file,
         launch_gui,
+        detach: spawn_detached,
+        dev_build,
         recents,
         run_service,
         wait,
@@ -130,15 +143,25 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
         run: run_service,
         wait,
     };
+    let child_args = detach::child_args(&args);
+
+    let cli = match parse(args, dev_build) {
+        Ok(cli) => cli,
+        Err(e) => return report_clap(&e, out, err),
+    };
     let gui = Gui {
         launched_at,
         launch: launch_gui,
         recents,
+        detach: spawn_detached,
+        child_args,
+        foreground: cli.foreground,
+        detached: cli.detached,
+        dev_build,
     };
-
-    let cli = match parse(args) {
-        Ok(cli) => cli,
-        Err(e) => return report_clap(&e, out, err),
+    let target = match (cli.detached, log_file) {
+        (true, Some(path)) => LogTarget::File(path),
+        _ => LogTarget::Stderr,
     };
     let spec = match logging::resolve(cli.log.as_deref(), env.var(logging::ENV_VAR)) {
         Ok(spec) => spec,
@@ -147,7 +170,7 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
             return EXIT_USAGE;
         }
     };
-    if let Err(e) = install_logging(&spec) {
+    if let Err(e) = install_logging(&spec, &target) {
         let _ = writeln!(err, "warning: logging is disabled: {e:#}");
     }
     // Field values are computed first: see CONTRIBUTING's note on tracing fields.
@@ -186,23 +209,32 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
     }
 }
 
-/// Parse `args`, refusing window options placed before a subcommand.
+/// Parse `args` as `dev_build`'s command line ([`cli::command`]), refusing
+/// window options placed before a subcommand, and `--debug-ui` in a release
+/// build.
 ///
 /// `--log` is global, so it works before or after a subcommand. clap's
 /// `args_conflicts_with_subcommands` would also reject `polywright --log debug
 /// info`, because it counts every argument; the check is therefore made here,
 /// for the window options only, and reported as clap's own conflict error.
-fn parse(args: Vec<OsString>) -> Result<Cli, clap::Error> {
-    let cli = Cli::try_parse_from(args)?;
+fn parse(args: Vec<OsString>, dev_build: bool) -> Result<Cli, clap::Error> {
+    let cli = Cli::parse_for(args, dev_build)?;
+    let command = || cli::command(dev_build);
     if cli.command.is_some() && cli.window.any() {
-        return Err(Cli::command().error(
+        return Err(command().error(
             ErrorKind::ArgumentConflict,
-            "--debug-ui and --exit-after-frames apply only to opening a window; \
+            "window options such as --exit-after-frames apply only to opening a window; \
              put them after `open` or `new`",
         ));
     }
+    if !dev_build && cli.window_options().is_some_and(|window| window.debug_ui) {
+        return Err(command().error(
+            ErrorKind::UnknownArgument,
+            "--debug-ui is only in development builds; this is a release build",
+        ));
+    }
     if cli.command.is_some() && cli.new_project {
-        return Err(Cli::command().error(
+        return Err(command().error(
             ErrorKind::ArgumentConflict,
             "--new-project applies only to opening the start page; leave out the command",
         ));
@@ -286,30 +318,61 @@ fn run_key(
 }
 
 /// What opening a window needs: when the process started, how to open the
-/// window, and where to record the project it opens.
+/// window here or in a process of its own, and where to record the project
+/// it opens.
 struct Gui<'a> {
     launched_at: Instant,
     launch: &'a dyn Fn(LaunchConfig) -> anyhow::Result<()>,
     recents: &'a dyn RecentsStore,
+    /// Starts the window's own process.
+    detach: &'a dyn Fn(&[OsString]) -> anyhow::Result<()>,
+    /// The arguments for the window's own process.
+    child_args: Vec<OsString>,
+    /// `--foreground`: hold the terminal until the window closes.
+    foreground: bool,
+    /// Whether this is the window's own process.
+    detached: bool,
+    /// Whether this is a development build.
+    dev_build: bool,
 }
 
 impl Gui<'_> {
-    fn launch(&self, config: LaunchConfig) -> anyhow::Result<()> {
-        (self.launch)(config).context("could not open the window")
+    /// Whether a window with `window`'s options opens in this process.
+    fn attached(&self, window: WindowArgs) -> bool {
+        detach::stays_attached(self.foreground, window.exit_after_frames, self.detached)
+    }
+
+    /// The window's configuration, from its options.
+    fn config(&self, project: Option<Project>, window: WindowArgs, creator: bool) -> LaunchConfig {
+        LaunchConfig {
+            project,
+            debug_ui: window.debug_ui,
+            exit_after_frames: window.exit_after_frames,
+            launched_at: self.launched_at,
+            creator,
+            dev_build: self.dev_build,
+        }
+    }
+
+    /// Open the window: here, returning when it closes, or in a process of
+    /// its own, returning at once.
+    fn open(&self, config: LaunchConfig, window: WindowArgs) -> anyhow::Result<()> {
+        if self.attached(window) {
+            (self.launch)(config).context("could not open the window")
+        } else {
+            tracing::debug!("starting the window in a process of its own");
+            (self.detach)(&self.child_args).context("could not open the window")
+        }
     }
 }
 
 /// The bare command: open the start page. `new_project` opens it with the
 /// New project form already showing.
 fn run_start(window: WindowArgs, new_project: bool, gui: &Gui<'_>) -> anyhow::Result<()> {
-    tracing::info!("opening the start page");
-    gui.launch(LaunchConfig {
-        project: None,
-        debug_ui: window.debug_ui,
-        exit_after_frames: window.exit_after_frames,
-        launched_at: gui.launched_at,
-        creator: new_project,
-    })
+    if gui.attached(window) {
+        tracing::info!("opening the start page");
+    }
+    gui.open(gui.config(None, window, new_project), window)
 }
 
 /// `new`: create the folder if it is missing, then open it on the Project
@@ -329,19 +392,16 @@ fn run_open(
 ) -> anyhow::Result<()> {
     let dir = project_dir(dir, env)?;
     let project = Project::open(&dir)?;
-    let root = project.root.display();
-    let name = &project.name;
-    tracing::info!(project = %name, %root, "opening the window");
-    if let Err(error) = recents::touch(gui.recents, &project, SystemTime::now()) {
-        tracing::warn!(%error, "the project could not be added to the recent projects");
+    // The window's own process records the project as it opens it.
+    if gui.attached(window) {
+        let root = project.root.display();
+        let name = &project.name;
+        tracing::info!(project = %name, %root, "opening the window");
+        if let Err(error) = recents::touch(gui.recents, &project, SystemTime::now()) {
+            tracing::warn!(%error, "the project could not be added to the recent projects");
+        }
     }
-    gui.launch(LaunchConfig {
-        project: Some(project),
-        debug_ui: window.debug_ui,
-        exit_after_frames: window.exit_after_frames,
-        launched_at: gui.launched_at,
-        creator,
-    })
+    gui.open(gui.config(Some(project), window, creator), window)
 }
 
 #[cfg(test)]

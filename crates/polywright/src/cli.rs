@@ -2,28 +2,50 @@
 //!
 //! | Command | Behaviour |
 //! |---|---|
-//! | `polywright [--debug-ui] [--exit-after-frames N]` | Open the start page, where you create a project or open a folder |
-//! | `polywright open [DIR] [--debug-ui] [--exit-after-frames N]` | Open `DIR` (the current directory by default) |
-//! | `polywright new <DIR> [--debug-ui] [--exit-after-frames N]` | Create `DIR` if needed and open it on the Project Creator |
+//! | `polywright [--foreground] [--debug-ui] [--exit-after-frames N]` | Open the start page, where you create a project or open a folder |
+//! | `polywright open [DIR] [--foreground] [--debug-ui] [--exit-after-frames N]` | Open `DIR` (the current directory by default) |
+//! | `polywright new <DIR> [--foreground] [--debug-ui] [--exit-after-frames N]` | Create `DIR` if needed and open it on the Project Creator |
 //! | `polywright chat [DIR]` | Talk to the Project Agent in the terminal ([`crate::chat`]) |
 //! | `polywright info [DIR] [--json]` | Print a project summary without a window |
 //! | `polywright setup [DIR] [--json]` | Print what PolyWright needs and what is missing ([`crate::setup`]) |
 //! | `polywright key [--share] < FILE` | Store the model API key read from stdin ([`crate::key`]) |
 //!
-//! `--log <FILTER>` is accepted anywhere. The window flags may also be given
+//! A window command returns at once, like `code .`: it checks its arguments,
+//! starts the window as a process of its own ([`crate::detach`]) and leaves
+//! the terminal free. `--foreground` (or `--wait`) keeps the window attached
+//! to the terminal until it closes instead, as `--exit-after-frames` does.
+//!
+//! `--log <FILTER>` and `--foreground` are accepted anywhere; the terminal
+//! commands always run in the foreground. The window flags may also be given
 //! with no command at all (`polywright --debug-ui`), but never alongside
-//! another command. A hidden `--new-project` flag, given with no command, opens
-//! the start page with its New project form showing; a running window uses it
-//! to start a window for File > New Project.
+//! another command. `--debug-ui` exists in development builds only: a release
+//! build hides it from `--help` and refuses it (see [`command`]).
+//!
+//! Two flags are hidden, for the windows PolyWright starts itself:
+//! `--new-project`, given with no command, opens the start page with its New
+//! project form showing (File > New Project in a project window), and
+//! [`DETACHED_FLAG`] marks the window's own process, which logs to a file and
+//! never detaches again.
 
 use std::path::PathBuf;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
+
+/// The hidden flag that marks a window's own process: the one a terminal
+/// command or a running window started. It opens its window in the
+/// foreground, since it is already on its own, and logs to the log file.
+pub const DETACHED_FLAG: &str = "--detached";
 
 /// Shown after the options in `--help`.
 const AFTER_HELP: &str = "\
 With no command, PolyWright opens its start page, where you create a project or
 open a folder. To open the current directory directly, run `polywright open`.
+
+A window opens on its own and the command returns at once, leaving the
+terminal free; the window writes its log to polywright.log in
+~/Library/Logs/PolyWright on macOS, and in the logs folder of PolyWright's data
+folder elsewhere. With --foreground (or --wait), the command waits for the
+window to close and logs here instead.
 
 The log filter is taken from --log, then the POLYWRIGHT_LOG environment
 variable, then a default that shows warnings and PolyWright's own info lines.";
@@ -47,6 +69,16 @@ pub struct Cli {
     #[arg(long, global = true, value_name = "FILTER", display_order = 100)]
     pub log: Option<String>,
 
+    /// Keep the window attached to this terminal until it closes, instead of
+    /// returning at once
+    #[arg(long, visible_alias = "wait", global = true, display_order = 101)]
+    pub foreground: bool,
+
+    /// Marks the window's own process; PolyWright passes it to the windows it
+    /// starts. Never detaches again, and logs to the log file.
+    #[arg(long = "detached", hide = true, global = true)]
+    pub detached: bool,
+
     /// Window options for opening the start page when no command is given.
     #[command(flatten)]
     pub window: WindowArgs,
@@ -59,6 +91,36 @@ pub struct Cli {
     /// What to do. With none, PolyWright opens the start page.
     #[command(subcommand)]
     pub command: Option<CliCommand>,
+}
+
+impl Cli {
+    /// The window options of the command given, or `None` for a command
+    /// that opens no window.
+    pub fn window_options(&self) -> Option<WindowArgs> {
+        match &self.command {
+            None => Some(self.window),
+            Some(CliCommand::Open(args)) => Some(args.window),
+            Some(CliCommand::New(args)) => Some(args.window),
+            Some(_) => None,
+        }
+    }
+
+    /// Parse `args` (the program name first) as [`command`] for
+    /// `dev_build` declares them.
+    pub fn parse_for(args: Vec<std::ffi::OsString>, dev_build: bool) -> Result<Self, clap::Error> {
+        let matches = command(dev_build).try_get_matches_from(args)?;
+        Ok(Self::from_arg_matches(&matches).expect("the matches come from this command"))
+    }
+}
+
+/// The command line as a build offers it: a development build (`dev_build`)
+/// lists `--debug-ui`, and a release build hides it, wherever it appears.
+pub fn command(dev_build: bool) -> clap::Command {
+    let hide = |arg: clap::Arg| arg.hide(!dev_build);
+    Cli::command()
+        .mut_arg("debug_ui", hide)
+        .mut_subcommand("open", |open| open.mut_arg("debug_ui", hide))
+        .mut_subcommand("new", |new| new.mut_arg("debug_ui", hide))
 }
 
 /// The subcommands.
@@ -86,7 +148,7 @@ pub enum CliCommand {
 /// (which opens the start page).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Args)]
 pub struct WindowArgs {
-    /// Show the debug window from the first frame
+    /// Show the debug window from the first frame (development builds only)
     #[arg(long)]
     pub debug_ui: bool,
 

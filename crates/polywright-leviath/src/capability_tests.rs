@@ -1,0 +1,364 @@
+//! Tests for connecting providers and installing the web tools through
+//! [`LeviathBackend`]: the window's sidecar and the settings server are both
+//! fake `lev serve` processes answering from one mock.
+
+use std::io::ErrorKind;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use polywright_backend::Backend;
+use serde_json::{Value, json};
+
+use super::*;
+use crate::mock_tests::{FakeSpawner, Rig, SpawnScript, data, eventually, failed, fast, gql_error};
+use crate::{LeviathConfig, Timings};
+
+fn backend(rig: &Rig, timings: Timings) -> LeviathBackend {
+    let config = LeviathConfig {
+        project_root: PathBuf::from("/p"),
+        lev: Some(PathBuf::from("/opt/lev")),
+        window: "w1".into(),
+    };
+    LeviathBackend::with_parts(config, rig.parts(timings))
+}
+
+fn key() -> Secret {
+    Secret::new("sk-secret-123".into())
+}
+
+fn api_key() -> ConnectHow {
+    ConnectHow::ApiKey {
+        provider: "openai".into(),
+        get_key_url: None,
+    }
+}
+
+fn sign_in() -> ConnectHow {
+    ConnectHow::SignIn {
+        provider: "codex".into(),
+    }
+}
+
+fn updated() -> crate::mock_tests::Reply {
+    data(json!({ "updateConfig": { "config": { "gateways": [] } } }))
+}
+
+fn refreshed() -> crate::mock_tests::Reply {
+    data(json!({ "refreshModels": { "models": [] } }))
+}
+
+fn serve_args(rig: &Rig) -> Vec<String> {
+    rig.spawner
+        .args()
+        .into_iter()
+        .filter(|args| args.starts_with("serve"))
+        .collect()
+}
+
+#[tokio::test]
+async fn reads_go_to_the_window_s_own_sidecar() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    rig.mock
+        .on(
+            "PolywrightConfig",
+            data(json!({ "config": {
+                "routing": { "defaultProvider": "openai", "providerOrder": [] },
+                "providers": [{ "id": "openai", "name": "OpenAI", "auth": "API_KEY", "isEnabled": true }],
+                "gateways": [],
+            } })),
+        )
+        .on(
+            "PolywrightModels",
+            data(json!({ "models": { "cursor": null, "results": [{
+                "modelId": "gpt", "providerName": "openai", "displayName": "GPT",
+                "supportsTools": true, "inputTypes": ["image/*"], "outputTypes": ["text/*"],
+            }] } })),
+        )
+        .on(
+            "PolywrightValidateSpawn",
+            data(json!({ "validateSpawn": { "__typename": "SpawnRejectedOutput", "issues": [
+                { "path": "graph", "code": "INVALID", "message": "no stages", "hint": null },
+            ] } })),
+        );
+    let backend = backend(&rig, fast());
+    let models = backend.models().await.expect("models");
+    assert_eq!(models[0].display_name.as_deref(), Some("GPT"));
+    let (providers, order) = backend.providers().await.expect("providers");
+    assert_eq!((providers.len(), order), (1, vec!["openai".to_string()]));
+    assert_eq!(
+        backend.validate_graph(json!({})).await,
+        Ok(vec!["graph: no stages".to_string()])
+    );
+    assert_eq!(
+        rig.mock.requests("PolywrightValidateSpawn")[0].variables["request"]["workdir"],
+        "/p"
+    );
+    assert_eq!(serve_args(&rig).len(), 1, "no settings server for reads");
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn nothing_is_asked_of_a_leviath_that_is_not_ready() {
+    let rig = Rig::new(false).await;
+    let spawner = Arc::new(FakeSpawner::default());
+    spawner.on("--version", failed("", "broken"));
+    let rig = Rig {
+        mock: rig.mock,
+        spawner,
+    };
+    let backend = backend(&rig, fast());
+    let unavailable = |result: Result<(), BackendError>| {
+        assert!(
+            matches!(result, Err(BackendError::Unavailable(_))),
+            "{result:?}"
+        );
+    };
+    unavailable(backend.models().await.map(drop));
+    unavailable(backend.providers().await.map(drop));
+    unavailable(backend.validate_graph(json!({})).await.map(drop));
+    unavailable(backend.connect(api_key(), Some(key())).await.map(drop));
+    unavailable(backend.install_web_tools(None).await);
+}
+
+#[tokio::test]
+async fn a_key_is_written_by_a_settings_server_and_the_catalog_refreshed() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let admin = rig.serve();
+    rig.mock
+        .on("PolywrightUpdateConfig", updated())
+        .on("PolywrightRefreshModels", refreshed());
+    let backend = backend(&rig, fast());
+    assert_eq!(
+        backend.connect(api_key(), Some(key())).await,
+        Ok(ConnectOutcome::Done)
+    );
+    assert!(admin.child.killed(), "the settings server is closed");
+    let serves = serve_args(&rig);
+    assert!(!serves[0].contains("--allow-admin"), "{serves:?}");
+    assert!(
+        serves[1].ends_with("--name pw-admin-w1 --allow-admin"),
+        "{serves:?}"
+    );
+    assert_eq!(
+        rig.mock.requests("PolywrightRefreshModels")[0].variables,
+        json!({ "request": { "provider": "openai" } })
+    );
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_missing_key_is_refused_before_anything_starts() {
+    let rig = Rig::new(false).await;
+    let backend = backend(&rig, fast());
+    assert_eq!(
+        backend.connect(api_key(), None).await,
+        Err(BackendError::Rejected(
+            "openai needs an API key to connect".into()
+        ))
+    );
+    assert!(rig.spawner.args().is_empty());
+}
+
+#[tokio::test]
+async fn a_refused_write_closes_its_server_and_never_repeats_the_key() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let admin = rig.serve();
+    rig.mock.on(
+        "PolywrightUpdateConfig",
+        gql_error("BAD_USER_INPUT", "sk-secret-123 is not a key openai takes"),
+    );
+    let backend = backend(&rig, fast());
+    assert_eq!(
+        backend.connect(api_key(), Some(key())).await,
+        Err(BackendError::Rejected(
+            "*** is not a key openai takes (BAD_USER_INPUT)".into()
+        ))
+    );
+    assert!(admin.child.killed());
+    assert!(rig.mock.requests("PolywrightRefreshModels").is_empty());
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_settings_server_that_will_not_start_or_a_refresh_that_fails_is_reported() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    rig.spawner
+        .spawn_next(SpawnScript::Fail(ErrorKind::PermissionDenied));
+    let backend = backend(&rig, fast());
+    let refused = backend.connect(api_key(), Some(key())).await;
+    assert!(
+        matches!(refused, Err(BackendError::Unavailable(_))),
+        "{refused:?}"
+    );
+
+    let _admin = rig.serve();
+    rig.mock.on("PolywrightUpdateConfig", updated());
+    let refreshed = backend.connect(api_key(), Some(key())).await;
+    assert!(
+        format!("{refreshed:?}").contains("could not list its models yet"),
+        "{refreshed:?}"
+    );
+    backend.shutdown().await;
+}
+
+fn sign_in_started() -> crate::mock_tests::Reply {
+    data(json!({ "signInProvider": { "authorizeUrl": "http://localhost:1455/auth" } }))
+}
+
+fn signed(signed_in: bool) -> crate::mock_tests::Reply {
+    data(json!({ "provider": { "enabled": true, "signedIn": signed_in } }))
+}
+
+#[tokio::test]
+async fn a_sign_in_keeps_its_server_up_until_the_user_finishes() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let admin = rig.serve();
+    let (gate, reply) = crate::mock_tests::held(signed(true));
+    rig.mock
+        .on("PolywrightSignIn", sign_in_started())
+        .on("PolywrightProvider", reply)
+        .on("PolywrightRefreshModels", refreshed());
+    let backend = backend(&rig, fast());
+    assert_eq!(
+        backend.connect(sign_in(), None).await,
+        Ok(ConnectOutcome::OpenInBrowser {
+            url: "http://localhost:1455/auth".into()
+        })
+    );
+    rig.mock.wait_for("PolywrightProvider", 1).await;
+    assert!(!admin.child.killed(), "the sign-in listens inside it");
+    gate.send_replace(true);
+    rig.mock.wait_for("PolywrightRefreshModels", 1).await;
+    eventually("the settings server to close", &mut || admin.child.killed()).await;
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_sign_in_that_lapses_or_whose_refresh_fails_ends_quietly() {
+    let _t = polywright_testkit::tracing_guard();
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let first = rig.serve();
+    let second = rig.serve();
+    rig.mock
+        .on("PolywrightSignIn", sign_in_started())
+        .on("PolywrightProvider", gql_error("INTERNAL", "lost"))
+        .on("PolywrightProvider", signed(true));
+    let backend = backend(&rig, fast());
+    // The first gives up at once: the question fails.
+    backend.connect(sign_in(), None).await.expect("first");
+    eventually("the first to close", &mut || first.child.killed()).await;
+    // The second signs in, but there is no refresh to be had.
+    backend.connect(sign_in(), None).await.expect("second");
+    eventually("the second to close", &mut || second.child.killed()).await;
+    rig.mock.wait_for("PolywrightRefreshModels", 1).await;
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn closing_the_window_stops_waiting_for_a_sign_in() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let admin = rig.serve();
+    rig.mock
+        .on("PolywrightSignIn", sign_in_started())
+        .on("PolywrightProvider", signed(false));
+    let backend = backend(&rig, fast());
+    backend.connect(sign_in(), None).await.expect("started");
+    rig.mock.wait_for("PolywrightProvider", 1).await;
+    backend.shutdown().await;
+    eventually("the settings server to close", &mut || admin.child.killed()).await;
+}
+
+fn tools(installed: Value, researcher: Value) -> crate::mock_tests::Reply {
+    data(json!({
+        "installed": { "results": installed },
+        "researcher": researcher,
+        "deep_researcher": null, "wide_researcher": null, "data_analyst": null,
+    }))
+}
+
+fn both_tools() -> Value {
+    json!({ "scripts": { "results": [
+        { "name": "web_search", "content": "// search" },
+        { "name": "web_fetch", "content": "// fetch" },
+    ] } })
+}
+
+fn upserted() -> crate::mock_tests::Reply {
+    data(json!({ "upsertScript": { "script": {
+        "name": "web_search", "compiles": true, "compileError": null,
+    } } }))
+}
+
+#[tokio::test]
+async fn web_tools_already_there_need_no_settings_server() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let ready = json!([
+        { "name": "web_search", "compiles": true },
+        { "name": "web_fetch", "compiles": true },
+    ]);
+    rig.mock.on("PolywrightWebTools", tools(ready, Value::Null));
+    let backend = backend(&rig, fast());
+    assert_eq!(backend.install_web_tools(None).await, Ok(()));
+    assert_eq!(serve_args(&rig).len(), 1);
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn web_tools_are_installed_and_a_brave_key_is_refused_plainly() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let first = rig.serve();
+    let second = rig.serve();
+    rig.mock
+        .on("PolywrightWebTools", tools(json!([]), both_tools()))
+        .on("PolywrightUpsertScript", upserted());
+    let backend = backend(&rig, fast());
+    assert_eq!(backend.install_web_tools(None).await, Ok(()));
+    assert!(first.child.killed());
+    assert_eq!(
+        backend
+            .install_web_tools(Some(Secret::new("brave-key".into())))
+            .await,
+        Err(BackendError::Rejected(catalog::NO_BRAVE_KEY.into()))
+    );
+    assert!(second.child.killed());
+    assert_eq!(rig.mock.requests("PolywrightUpsertScript").len(), 4);
+    let sent: String = rig
+        .mock
+        .requests("PolywrightUpsertScript")
+        .iter()
+        .map(|r| r.variables.to_string())
+        .collect();
+    assert!(!sent.contains("brave-key"), "the key is never sent");
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn web_tools_with_nothing_to_copy_or_no_settings_server_are_refused() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    rig.mock
+        .on("PolywrightWebTools", tools(json!([]), Value::Null))
+        .on("PolywrightWebTools", tools(json!([]), both_tools()));
+    let backend = backend(&rig, fast());
+    assert_eq!(
+        backend.install_web_tools(None).await,
+        Err(BackendError::Rejected(catalog::NO_WEB_TOOLS.into()))
+    );
+    rig.spawner
+        .spawn_next(SpawnScript::Fail(ErrorKind::PermissionDenied));
+    let refused = backend.install_web_tools(None).await;
+    assert!(
+        matches!(refused, Err(BackendError::Unavailable(_))),
+        "{refused:?}"
+    );
+    backend.shutdown().await;
+}

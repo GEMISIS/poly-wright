@@ -25,9 +25,11 @@
 //! | [`menu`] | [`more_menu`], [`context_menu`], [`confirm_popover`] |
 //! | [`option`] | [`option_row`] |
 //! | [`menu_bar`](mod@menu_bar) | [`menu_bar()`], [`menu_title`], [`menu_entry`], [`submenu`] |
+//! | [`close`] | [`dialog_close`], [`CloseStyle`] |
 
 pub mod button;
 pub mod choice;
+pub mod close;
 pub mod field;
 pub mod indicator;
 pub mod layout;
@@ -43,6 +45,7 @@ use crate::theme::{colors, control, motion};
 
 pub use button::{Button, IconButton, Variant, icon_button, link, menu_item, text_link};
 pub use choice::{checkbox, chip, segmented, slider, switch, toggle};
+pub use close::{CloseStyle, dialog_close};
 pub use field::{TextArea, TextAreaOutput, search_field, secret_field, text_area, text_field};
 pub use indicator::{
     AgentStatus, ProgressState, monogram, progress_row, skeleton, spinner, status_dot, status_pill,
