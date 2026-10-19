@@ -106,6 +106,8 @@ fn workspace() -> WorkspaceManifest {
                 "data": {"count": 3, "done": false, "tags": []},
             }),
             accepted: true,
+            storage: crate::panel::PanelStorage::Committed,
+            error: None,
         }],
     }
 }
@@ -214,7 +216,7 @@ fn init_lays_out_the_state_directory() {
     }
     assert_eq!(
         std::fs::read_to_string(store.dir().join(".gitignore")).unwrap(),
-        "conversations/\ntasks/\nworktrees/\n"
+        "conversations/\ntasks/\nworktrees/\nlocal/\n"
     );
     assert_eq!(store.load_manifest().unwrap(), Some(manifest()));
     assert_eq!(store.load_decisions().unwrap(), vec![]);

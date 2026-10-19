@@ -328,6 +328,11 @@ fn propose_view() -> ToolSpec {
         json!({
             "type": "object",
             "properties": {
+                "storage": {
+                    "type": "string",
+                    "enum": ["committed", "local"],
+                    "description": "Where the panel's file is kept: committed with the project, or local, on this machine only. Leave it out to use the project's choice, or to keep a panel you replace where it is."
+                },
                 "id": {
                     "type": "string",
                     "description": "A stable id in kebab-case, such as open-todos. Reusing an id replaces that view."
@@ -340,23 +345,26 @@ fn propose_view() -> ToolSpec {
                     "type": "string",
                     "description": "What the view is for, in one line."
                 },
-                "a2ui": {
-                    "type": "object",
-                    "description": "The view: {\"components\": [...], \"data\": {...}}.",
-                    "properties": {
-                        "components": {
-                            "type": "array",
-                            "items": { "type": "object" }
-                        },
-                        "data": { "type": "object" }
-                    },
-                    "required": ["components"]
-                }
+                "a2ui": view_schema()
             },
             "required": ["id", "title", "a2ui"],
             "additionalProperties": false
         }),
     )
+}
+
+/// A view document's schema, from [`polywright_a2ui::json_schema`], as a
+/// parameter: without the `$schema` that belongs only at a document's root.
+fn view_schema() -> Value {
+    let schema = polywright_a2ui::json_schema();
+    let fields = schema
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| *key != "$schema")
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    Value::Object(fields)
 }
 
 fn propose_project() -> ToolSpec {

@@ -60,6 +60,12 @@ chrono = { workspace = true }
 # The system menu bar; Windows and Linux draw the same menus in the window.
 muda = { workspace = true }
 
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+# Web views' child webviews, and the host that decides what they may do;
+# Linux draws their placeholders.
+wry = { workspace = true }
+polywright-webview = { workspace = true }
+
 [dev-dependencies]
 polywright-testkit = { workspace = true }
 tempfile = { workspace = true }

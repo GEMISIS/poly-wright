@@ -1,3 +1,5 @@
+use polywright_core::workspace::panel_file;
+
 use super::*;
 use crate::tests::fixtures::{TODO_VIEW, view};
 
@@ -118,4 +120,165 @@ fn new_content_from_a_later_workspace_is_marked_changed_until_seen() {
     workspace.loaded(manifest(vec![view("ideas", "Ideas", TODO_VIEW, true)]));
     let changed: Vec<&str> = workspace.changed.iter().map(String::as_str).collect();
     assert_eq!(changed, ["ideas"]);
+}
+
+// ── Bound files and the versions tasks would leave ──────────────────────
+
+fn files(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+    pairs
+        .iter()
+        .map(|(path, text)| (path.to_string(), text.to_string()))
+        .collect()
+}
+
+fn task(id: &str) -> TaskId {
+    TaskId(id.to_string())
+}
+
+/// The text of a panel file holding `spec`.
+fn panel_text(spec: &ViewSpec) -> String {
+    polywright_core::panel::to_json(&spec.panel_file())
+}
+
+/// Keep `version` as task `id`'s version of the view `view`.
+fn keep(workspace: &mut Workspace, view: &str, id: &str, version: BTreeMap<String, String>) {
+    let title = format!("Task {id}");
+    workspace.task_version(view.to_string(), task(id), title, version);
+}
+
+#[test]
+fn a_views_files_redraw_it_and_leave_with_it() {
+    let mut workspace = Workspace::default();
+    workspace.loaded(manifest(vec![view("todos", "Todos", TODO_VIEW, true)]));
+    workspace.apply_edit("todos", "/todos/0/done", EditValue::Bool(true));
+    let edited = tree_of(&workspace, "todos");
+    let read = files(&[("docs/a.md", "# A")]);
+    let large = BTreeMap::from([("docs/big.md".to_string(), 2_000_000)]);
+    workspace.files_read("todos".to_string(), read.clone(), large.clone());
+    assert_ne!(
+        tree_of(&workspace, "todos"),
+        edited,
+        "drawn again from its document"
+    );
+    assert_eq!(
+        workspace.files["todos"],
+        ViewFiles {
+            text: read,
+            too_large: large
+        }
+    );
+    // Files for a view not drawn yet are kept for when it is.
+    let later = files(&[("x.md", "X")]);
+    workspace.files_read("later".to_string(), later, BTreeMap::new());
+    workspace.loaded(manifest(vec![
+        view("todos", "Todos", TODO_VIEW, true),
+        view("later", "Later", TODO_VIEW, true),
+    ]));
+    assert!(workspace.get("later").expect("later").drawn.is_ok());
+    workspace.loaded(manifest(vec![view("later", "Later", TODO_VIEW, true)]));
+    assert_eq!(workspace.files.keys().collect::<Vec<_>>(), ["later"]);
+}
+
+#[test]
+fn a_panel_whose_file_is_broken_draws_its_error() {
+    let mut workspace = Workspace::default();
+    let broken = ViewSpec {
+        error: Some("not a panel file: EOF".to_string()),
+        ..view("arch", "Arch", TODO_VIEW, true)
+    };
+    workspace.loaded(manifest(vec![broken]));
+    let drawn = workspace.get("arch").expect("arch").drawn.clone();
+    assert_eq!(drawn, Err("not a panel file: EOF".to_string()));
+}
+
+#[test]
+fn task_versions_come_and_go() {
+    let mut workspace = Workspace::default();
+    let version = files(&[("docs/a.md", "by the task")]);
+    keep(&mut workspace, "arch", "t1", version.clone());
+    keep(&mut workspace, "arch", "t2", version.clone());
+    keep(&mut workspace, "arch", "t1", version);
+    let tasks: Vec<&str> = workspace.versions["arch"]
+        .iter()
+        .map(|version| version.task.0.as_str())
+        .collect();
+    assert_eq!(tasks, ["t2", "t1"], "a new version replaces the old one");
+    keep(&mut workspace, "arch", "t1", BTreeMap::new());
+    keep(&mut workspace, "arch", "t2", BTreeMap::new());
+    assert!(
+        workspace.versions.is_empty(),
+        "applied or discarded, they go"
+    );
+}
+
+#[test]
+fn a_preview_shows_the_tasks_version_until_the_user_goes_back() {
+    let mut workspace = Workspace::default();
+    workspace.loaded(manifest(vec![view("todos", "Todos", TODO_VIEW, false)]));
+    let theirs = view("todos", "Todos, by the task", TODO_VIEW, true);
+    let mut version = files(&[("docs/a.md", "A")]);
+    version.insert(panel_file("todos"), panel_text(&theirs));
+    keep(&mut workspace, "todos", "t1", version);
+    workspace.preview("todos", &task("t1"));
+    let shown = workspace.shown("todos").expect("shown");
+    assert_eq!(shown.spec.title, "Todos, by the task");
+    assert!(!shown.spec.accepted, "as accepted as the panel is");
+    assert_eq!(workspace.get("todos").expect("todos").spec.title, "Todos");
+    // Edits go to what is shown.
+    workspace.apply_edit("todos", "/todos/0/done", EditValue::Bool(true));
+    let previewed = workspace.previews["todos"]
+        .view
+        .drawn
+        .clone()
+        .expect("drew");
+    assert!(format!("{:?}", previewed.tree).contains("checked: true"));
+    assert!(!format!("{:?}", tree_of(&workspace, "todos")).contains("checked: true"));
+    // A reload keeps the preview; a new version of it shows at once.
+    workspace.loaded(manifest(vec![view("todos", "Todos", TODO_VIEW, true)]));
+    assert_eq!(workspace.previews["todos"].task, task("t1"));
+    let newer = BTreeMap::from([(panel_file("todos"), "{".to_string())]);
+    keep(&mut workspace, "todos", "t1", newer);
+    let broken = workspace.shown("todos").expect("shown").drawn.clone();
+    assert!(broken.expect_err("broken").starts_with("not a panel file"));
+    workspace.back_to_current("todos");
+    assert_eq!(workspace.shown("todos").expect("shown").spec.title, "Todos");
+}
+
+#[test]
+fn a_preview_ends_with_its_version() {
+    let mut workspace = Workspace::default();
+    workspace.loaded(manifest(vec![view("todos", "Todos", TODO_VIEW, true)]));
+    keep(&mut workspace, "todos", "t1", files(&[("docs/a.md", "A")]));
+    keep(&mut workspace, "todos", "t2", files(&[("docs/a.md", "B")]));
+    workspace.preview("todos", &task("t1"));
+    assert_eq!(
+        workspace.shown("todos").expect("shown").spec,
+        workspace.get("todos").expect("todos").spec,
+        "without its own panel file, the task's version is the panel's"
+    );
+    keep(&mut workspace, "todos", "t2", files(&[("docs/a.md", "C")]));
+    assert_eq!(
+        workspace.previews["todos"].task,
+        task("t1"),
+        "another task's news"
+    );
+    keep(&mut workspace, "todos", "t1", BTreeMap::new());
+    assert!(workspace.previews.is_empty(), "applied or discarded");
+    workspace.preview("todos", &task("t9"));
+    assert!(workspace.previews.is_empty(), "no such version");
+}
+
+#[test]
+fn a_panel_a_task_adds_previews_from_its_file_alone() {
+    let mut workspace = Workspace::default();
+    let added = view("new", "New", TODO_VIEW, false);
+    let version = BTreeMap::from([(panel_file("new"), panel_text(&added))]);
+    keep(&mut workspace, "new", "t1", version);
+    workspace.preview("new", &task("t1"));
+    let shown = workspace.shown("new").expect("shown");
+    assert_eq!(shown.spec.title, "New");
+    assert!(shown.spec.accepted);
+    keep(&mut workspace, "ghost", "t1", files(&[("docs/a.md", "A")]));
+    workspace.preview("ghost", &task("t1"));
+    assert_eq!(workspace.shown("ghost"), None, "nothing to draw it from");
 }

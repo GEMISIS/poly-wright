@@ -11,6 +11,8 @@ members = [
     "crates/polywright-agents",
     "crates/polywright-project-agent",
     "crates/polywright-a2ui",
+    "crates/polywright-diagram",
+    "crates/polywright-webview",
     "crates/polywright-testkit",
     "xtask",
 ]
@@ -67,6 +69,8 @@ polywright-llm = { path = "crates/polywright-llm" }
 polywright-agents = { path = "crates/polywright-agents" }
 polywright-project-agent = { path = "crates/polywright-project-agent" }
 polywright-a2ui = { path = "crates/polywright-a2ui" }
+polywright-diagram = { path = "crates/polywright-diagram" }
+polywright-webview = { path = "crates/polywright-webview" }
 polywright-testkit = { path = "crates/polywright-testkit" }
 
 # The native shell. Default features (wgpu renderer, winit with X11 and Wayland
@@ -106,6 +110,15 @@ rfd = "0.17"
 # so its gtk default feature is off: Windows and Linux draw the menus in the
 # window instead.
 muda = { version = "0.21", default-features = false }
+# Web panels (contract §16.8): the OS webview (WKWebView on macOS, WebView2
+# on Windows) as a child of the window, over a panel's rectangle. Default
+# features off: they are Linux's WebKitGTK and X11, which need GTK's event
+# loop beside winit's and the unmaintained gtk-rs GTK 3 bindings, so Linux
+# draws a web panel's placeholder instead for now.
+wry = { version = "0.57", default-features = false }
+# SHA-256, for the content security policy's hash of the import map a web
+# panel's page is given.
+sha2 = "0.11"
 # Random bytes for the `lev serve` sidecar's bearer token.
 getrandom = "0.4"
 

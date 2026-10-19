@@ -323,7 +323,7 @@ fn one(ui: &mut Ui, shown: &Shown<'_>, model: &Model, ui_state: &mut UiState, ou
                 finished(ui, title, status, summary);
             });
         }
-        (MessageContent::Notice { text }, _) => messages::notice(ui, text, ui_state),
+        (MessageContent::Notice { text, tone }, _) => messages::notice(ui, text, *tone, ui_state),
     }
 }
 

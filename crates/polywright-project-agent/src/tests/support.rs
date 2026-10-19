@@ -16,7 +16,7 @@ use polywright_backend::{
     AgentCatalog, AgentDefinition, Backend, BackendError, BoxFuture, CredentialError,
     CredentialProvider, InteractionAnswer, McpServer, Providers, Reasoner, ReasonerError,
     SpecialistDefinition, StopReason, TaskRequest, TaskSink, ToolSpec, TurnEvent, TurnItem,
-    TurnOutcome, TurnRequest, TurnSink, Usage,
+    TurnOutcome, TurnRequest, TurnSink, Usage, WorkerOutput,
 };
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
 use polywright_core::conversation::{Message, MessageContent, Question};
@@ -38,7 +38,7 @@ use polywright_testkit::{TempProject, tracing_guard, wait_until};
 use serde_json::{Value, json};
 
 use crate::service::Service;
-use crate::{ServiceParts, ViewValidator, run_service};
+use crate::{BoundFiles, ServiceParts, ViewValidator, run_service};
 
 // ── Fakes ───────────────────────────────────────────────────────────────
 
@@ -208,6 +208,8 @@ pub(crate) struct FakeVcs {
     pub(crate) enclosing: Mutex<Option<PathBuf>>,
     /// With "gate_apply" in `fail`, apply waits here.
     pub(crate) apply_gate: Latch,
+    /// What a task's worktree changed before its commit, for every worktree.
+    pub(crate) dirty: Mutex<Vec<String>>,
 }
 
 impl FakeVcs {
@@ -218,6 +220,7 @@ impl FakeVcs {
             fail: Failures::default(),
             enclosing: Mutex::new(None),
             apply_gate: Latch::default(),
+            dirty: Mutex::new(Vec::new()),
             changed: vec![
                 ChangedFile {
                     path: "index.html".to_string(),
@@ -299,6 +302,15 @@ impl Vcs for FakeVcs {
     }
     fn remove_worktree(&self, worktree: &Path) -> Result<(), VcsError> {
         self.run(format!("remove {}", worktree.display()), "remove")
+    }
+    fn worktree_changes(&self, worktree: &Path) -> Result<Vec<String>, VcsError> {
+        let _ = worktree;
+        self.run("status".to_string(), "status")?;
+        Ok(self.dirty.lock().unwrap().clone())
+    }
+    fn revert_paths(&self, worktree: &Path, paths: &[String]) -> Result<(), VcsError> {
+        let _ = worktree;
+        self.run(format!("revert {}", paths.join(" ")), "revert")
     }
 }
 
@@ -529,6 +541,12 @@ impl Backend for TestBackend {
     }
     fn mcp_servers(&self) -> BoxFuture<'_, Result<Vec<McpServer>, BackendError>> {
         self.inner.mcp_servers()
+    }
+    fn worker_outputs(
+        &self,
+        run_id: String,
+    ) -> BoxFuture<'_, Result<Vec<WorkerOutput>, BackendError>> {
+        self.inner.worker_outputs(run_id)
     }
 }
 
@@ -825,6 +843,28 @@ pub(crate) fn validator() -> ViewValidator {
     })
 }
 
+/// The files a document binds: every `{"file": ...}` object in it, the
+/// way polywright-a2ui's `files` finds them.
+pub(crate) fn bound_files() -> BoundFiles {
+    Arc::new(|document: &Value| {
+        let mut files = BTreeSet::new();
+        let mut stack = vec![document];
+        while let Some(value) = stack.pop() {
+            match value {
+                Value::Object(map) => {
+                    if let Some(Value::String(file)) = map.get("file") {
+                        files.insert(file.clone());
+                    }
+                    stack.extend(map.values());
+                }
+                Value::Array(items) => stack.extend(items),
+                _ => {}
+            }
+        }
+        files
+    })
+}
+
 // ── Rigs ────────────────────────────────────────────────────────────────
 
 /// Every fake, ready to become [`ServiceParts`].
@@ -924,6 +964,7 @@ impl Rig {
             reasoner: self.reasoner.clone(),
             catalog: self.catalog.clone(),
             validate_view: validator(),
+            bound_files: bound_files(),
         }
     }
 
@@ -1094,7 +1135,7 @@ impl Harness {
             .message("a notice", &|c| matches!(c, MessageContent::Notice { .. }))
             .content
         {
-            MessageContent::Notice { text } => text,
+            MessageContent::Notice { text, .. } => text,
             other => unreachable!("{other:?}"),
         }
     }

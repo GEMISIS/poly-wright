@@ -15,6 +15,7 @@ mod files;
 pub mod ids;
 pub mod launcher;
 pub mod manifest;
+pub mod panel;
 pub mod process;
 pub mod profile;
 pub mod project;
@@ -26,6 +27,7 @@ pub mod specialist;
 pub mod store;
 pub mod task;
 pub mod vcs;
+pub mod web_panel;
 pub mod worker;
 pub mod workspace;
 

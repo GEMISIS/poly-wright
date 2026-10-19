@@ -3,13 +3,15 @@
 //! ```text
 //! .polywright/
 //!   project.toml          the manifest (commit it)
-//!   workspace.toml        generated views (commit it)
+//!   workspace.toml        the panels' order, and which are accepted (commit it)
+//!   panels/               one JSON file per panel (commit it)
 //!   decisions.jsonl       the decision ledger, append-only (commit it)
 //!   agents/               one TOML file per project specialist (commit it)
-//!   .gitignore            ignores the three entries below
+//!   .gitignore            ignores the four entries below
 //!   conversations/        transcripts, append-only JSONL (may hold sensitive text)
 //!   tasks/                one JSON record per task
 //!   worktrees/            git worktrees where specialist tasks work
+//!   local/panels/         panels kept on this machine only
 //! ```
 //!
 //! Nothing writes here until the user agrees to [`StateStore::init`].
@@ -28,8 +30,10 @@ use crate::files;
 use crate::manifest::ProjectManifest;
 use crate::specialist::ProjectSpecialist;
 use crate::task::TaskRecord;
-use crate::workspace::WorkspaceManifest;
+use crate::workspace::{WorkspaceFile, WorkspaceManifest};
 use crate::{ConversationId, MARKER_DIR, TaskId};
+
+mod panels;
 
 /// One line of a conversation transcript.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,8 +187,8 @@ pub const WORKTREES_DIR: &str = "worktrees";
 /// project's code.
 pub const AGENTS_DIR: &str = "agents";
 /// What [`GITIGNORE_FILE`] holds: transcripts may carry sensitive text, and
-/// task records and worktrees are local to this machine.
-pub const GITIGNORE: &str = "conversations/\ntasks/\nworktrees/\n";
+/// task records, worktrees and local panels belong to this machine.
+pub const GITIGNORE: &str = "conversations/\ntasks/\nworktrees/\nlocal/\n";
 
 /// A transcript's file extension.
 const TRANSCRIPT_EXTENSION: &str = "jsonl";
@@ -364,22 +368,30 @@ impl StateStore for FsStateStore {
         Ok(tasks)
     }
 
+    /// `workspace.toml` and the panel files together; panels still inline
+    /// in an older `workspace.toml` are read as they are.
     fn load_workspace(&self) -> Result<WorkspaceManifest, StoreError> {
         let path = self.file(WORKSPACE_FILE);
-        match files::read_if_exists(&path).map_err(io(&path))? {
-            Some(text) => toml::from_str(&text).map_err(|e| invalid(&path, &e)),
-            None => Ok(WorkspaceManifest::default()),
-        }
+        let file: WorkspaceFile = match files::read_if_exists(&path).map_err(io(&path))? {
+            Some(text) => toml::from_str(&text).map_err(|e| invalid(&path, &e))?,
+            None => WorkspaceFile::default(),
+        };
+        Ok(file.assemble(panels::found(&self.root)?))
     }
 
+    /// `workspace.toml` first, then the panel files that changed, then the
+    /// removal of the ones the workspace no longer has, so inline panels
+    /// move to their files. Makes sure `.gitignore` keeps local panels out
+    /// of git.
     fn save_workspace(&self, workspace: &WorkspaceManifest) -> Result<(), StoreError> {
         self.require()?;
+        panels::ignore_local(&self.dir())?;
         let path = self.file(WORKSPACE_FILE);
-        // Every field is a string, a bool or a list of views; each A2UI
-        // document is stored as JSON text. Nothing in it can fail to serialize.
-        let text = toml::to_string_pretty(workspace)
-            .expect("a workspace holds only strings, bools and lists");
-        files::write_atomic(&path, text.as_bytes()).map_err(io(&path))
+        // Each panel is an id and a flag; nothing in it can fail to serialize.
+        let text = toml::to_string_pretty(&WorkspaceFile::of(workspace))
+            .expect("a workspace file holds only strings and bools");
+        files::write_atomic(&path, text.as_bytes()).map_err(io(&path))?;
+        panels::write(&self.root, workspace)
     }
 
     fn worktree_path(&self, task: &TaskId) -> PathBuf {

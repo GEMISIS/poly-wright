@@ -14,19 +14,27 @@
 //! | `onboarding.rs` | first-run setup and the start-up check | onboarding |
 //! | `permissions.rs` | the permission dialog, single-line rows | permissions |
 //! | `components.rs` | the widgets library on its own | foundation |
+//! | `diagram.rs` | native Mermaid diagrams | diagrams |
+//! | `panels.rs` | panels as files: pending tasks, broken files | panel files |
+//! | `viz.rs` | a generated panel's charts, tables, documents and tabs | components |
+//! | `web.rs` | a panel's web views and 3D models, as placeholders | web views |
 
 mod about;
 mod agents;
 mod common;
 mod components;
 mod creator;
+mod diagram;
 mod drawer;
 mod onboarding;
+mod panels;
 mod permissions;
 mod project;
 mod report;
 mod settings;
 mod start;
+mod viz;
+mod web;
 
 use eframe::egui;
 
@@ -93,6 +101,10 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(report::scenes());
     scenes.extend(onboarding::scenes());
     scenes.extend(permissions::scenes());
+    scenes.extend(panels::scenes());
     scenes.extend(components::scenes());
+    scenes.extend(diagram::scenes());
+    scenes.extend(viz::scenes());
+    scenes.extend(web::scenes());
     scenes
 }

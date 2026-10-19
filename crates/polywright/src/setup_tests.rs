@@ -112,6 +112,7 @@ fn the_json_report_has_the_documented_fields() {
             "default_autonomy": "balanced",
             "run_without_asking": false,
             "meta_preference": { "state": "unknown" },
+            "panel_storage": "committed",
             "polywright_version": env!("CARGO_PKG_VERSION"),
         })
     );

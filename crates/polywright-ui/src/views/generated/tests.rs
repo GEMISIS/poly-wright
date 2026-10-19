@@ -19,12 +19,7 @@ fn bench_ui(ui: &mut Ui, bench: &mut Bench) {
     let mut out = Out {
         outbox: &mut bench.outbox,
     };
-    let mut ctx = TreeCtx {
-        view: "v",
-        edits: &mut bench.edits,
-        out: &mut out,
-        in_card: false,
-    };
+    let mut ctx = TreeCtx::new("v", &mut bench.edits, &mut out);
     node(ui, &bench.tree, &mut ctx);
 }
 

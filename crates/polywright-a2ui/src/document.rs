@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 
 use crate::{
-    A2uiError, Action, Bound, Children, Component, ComponentKind, MAX_COMPONENTS, Surface,
-    TextVariant, pointer, tree,
+    A2uiError, Action, Bound, Children, Component, ComponentKind, MAX_COMPONENTS, SUPPORTED,
+    Surface, TextVariant, files, pointer, tree,
 };
 
 /// A document's shape, for messages.
@@ -17,22 +17,20 @@ const ACTION: &str = r#"{"event": {"name": "...", "context": {...}}}"#;
 /// A container's children, for messages.
 const CHILDREN: &str = r#"a list of component ids such as ["title", "items"], or a template {"path": "/array", "componentId": "item"}"#;
 /// A component reference, for messages.
-const ID: &str = "a component id string";
-/// The supported types, for messages.
-const SUPPORTED: &str = "Text, Button, Row, Column, List, Card, Divider, CheckBox, TextField";
+pub(crate) const ID: &str = "a component id string";
 /// How much of a wrong value a message quotes, in characters.
 const EXCERPT: usize = 60;
 
 /// What a bindable property accepts as a literal.
-struct Literal {
+pub(crate) struct Literal {
     /// What the property takes, for messages.
-    want: &'static str,
+    pub(crate) want: &'static str,
     /// Whether `value` is an acceptable literal.
-    accepts: fn(&Value) -> bool,
+    pub(crate) accepts: fn(&Value) -> bool,
 }
 
 /// Text and labels.
-const TEXT: Literal = Literal {
+pub(crate) const TEXT: Literal = Literal {
     want: r#"a string, number or boolean, or a binding {"path": "/pointer"}"#,
     accepts: is_scalar,
 };
@@ -53,7 +51,7 @@ const ANY: Literal = Literal {
 };
 
 /// Whether `value` is a string, number or boolean.
-fn is_scalar(value: &Value) -> bool {
+pub(crate) fn is_scalar(value: &Value) -> bool {
     matches!(value, Value::String(_) | Value::Number(_) | Value::Bool(_))
 }
 
@@ -190,6 +188,15 @@ fn component(index: usize, item: &Value) -> Result<Component, A2uiError> {
             label: props.bound("label", &TEXT)?,
             value: props.bound("value", &STRING)?,
         },
+        "Markdown" => props.markdown()?,
+        "Diagram" => props.diagram()?,
+        "Table" => props.table()?,
+        "Chart" => props.chart()?,
+        "Progress" => props.progress()?,
+        "Badge" => props.badge()?,
+        "Tabs" => props.tabs()?,
+        "WebView" => props.web_view()?,
+        "Model3D" => props.model_3d()?,
         _ => {
             return Err(A2uiError::Unsupported {
                 id: id.clone(),
@@ -204,18 +211,18 @@ fn component(index: usize, item: &Value) -> Result<Component, A2uiError> {
 }
 
 /// One component's fields, and what messages call it.
-struct Props<'a> {
+pub(crate) struct Props<'a> {
     /// Its id.
-    id: &'a str,
+    pub(crate) id: &'a str,
     /// Its `component` type.
-    type_name: &'a str,
+    pub(crate) type_name: &'a str,
     /// All of its fields.
-    fields: &'a Map<String, Value>,
+    pub(crate) fields: &'a Map<String, Value>,
 }
 
 impl<'a> Props<'a> {
     /// `prop` holds `got` where it should hold `want`.
-    fn wrong(&self, prop: &str, want: &str, got: &Value) -> A2uiError {
+    pub(crate) fn wrong(&self, prop: &str, want: &str, got: &Value) -> A2uiError {
         invalid(format!(
             "component {:?} ({}): {prop:?} must be {want}; got {}",
             self.id,
@@ -225,7 +232,7 @@ impl<'a> Props<'a> {
     }
 
     /// The required property `prop`, which takes `want`.
-    fn required(&self, prop: &str, want: &str) -> Result<&'a Value, A2uiError> {
+    pub(crate) fn required(&self, prop: &str, want: &str) -> Result<&'a Value, A2uiError> {
         self.fields.get(prop).ok_or_else(|| {
             invalid(format!(
                 "component {:?} ({}) needs {prop:?}: {want}",
@@ -235,13 +242,22 @@ impl<'a> Props<'a> {
     }
 
     /// The required bindable property `prop`.
-    fn bound(&self, prop: &str, literal: &Literal) -> Result<Bound, A2uiError> {
+    pub(crate) fn bound(&self, prop: &str, literal: &Literal) -> Result<Bound, A2uiError> {
         let value = self.required(prop, literal.want)?;
         self.binding(prop, value, literal)
     }
 
-    /// `value` as a `{"path"}` binding, or else as a literal of its kind.
-    fn binding(&self, prop: &str, value: &Value, literal: &Literal) -> Result<Bound, A2uiError> {
+    /// `value` as a `{"file"}` or `{"path"}` binding, or else as a literal of
+    /// its kind.
+    pub(crate) fn binding(
+        &self,
+        prop: &str,
+        value: &Value,
+        literal: &Literal,
+    ) -> Result<Bound, A2uiError> {
+        if let Some(file) = value.get("file") {
+            return self.file(prop, file, value.get("path"));
+        }
         match value.get("path") {
             Some(Value::String(path)) => {
                 self.path(prop, path)?;
@@ -259,8 +275,51 @@ impl<'a> Props<'a> {
         }
     }
 
+    /// A `{"file", "path"?}` binding in `prop`: `file` a project path, and
+    /// `pointer` an absolute JSON Pointer into the file, or `""`.
+    fn file(&self, prop: &str, file: &Value, pointer: Option<&Value>) -> Result<Bound, A2uiError> {
+        let Value::String(path) = file else {
+            return Err(invalid(format!(
+                "component {:?} ({}): {prop:?} binds a file, so its \"file\" must be a path \
+                 string such as \"docs/architecture.md\"; got {}",
+                self.id,
+                self.type_name,
+                describe(file)
+            )));
+        };
+        files::check(path).map_err(|why| {
+            invalid(format!(
+                "component {:?} ({}): {prop:?} binds the file {path:?}, but {why}; {}",
+                self.id,
+                self.type_name,
+                files::RULE
+            ))
+        })?;
+        let pointer = match pointer {
+            None => None,
+            Some(Value::String(pointer)) if pointer.is_empty() || pointer.starts_with('/') => {
+                self.path(prop, pointer)?;
+                Some(pointer.clone())
+            }
+            Some(other) => {
+                return Err(invalid(format!(
+                    "component {:?} ({}): {prop:?} binds the file {path:?}, so its \"path\" \
+                     must be a JSON Pointer into the file read as JSON, such as \"/items\" (or \
+                     \"\" for the whole file); got {}",
+                    self.id,
+                    self.type_name,
+                    describe(other)
+                )));
+            }
+        };
+        Ok(Bound::File {
+            path: path.clone(),
+            pointer,
+        })
+    }
+
     /// Checks the escapes of `path`, found in `prop`.
-    fn path(&self, prop: &str, path: &str) -> Result<(), A2uiError> {
+    pub(crate) fn path(&self, prop: &str, path: &str) -> Result<(), A2uiError> {
         pointer::check(path).map_err(|why| {
             A2uiError::Path(format!(
                 "{path:?} in component {:?} property {prop:?}: {why}",
@@ -394,12 +453,12 @@ impl<'a> Props<'a> {
 }
 
 /// An [`A2uiError::Invalid`] saying `why`.
-fn invalid(why: String) -> A2uiError {
+pub(crate) fn invalid(why: String) -> A2uiError {
     A2uiError::Invalid(why)
 }
 
 /// [`describe`]s a value that may be absent.
-fn got(value: Option<&Value>) -> String {
+pub(crate) fn got(value: Option<&Value>) -> String {
     value.map_or_else(|| "nothing".to_owned(), describe)
 }
 

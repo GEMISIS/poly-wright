@@ -12,9 +12,11 @@ pub(crate) mod changes;
 pub(crate) mod common;
 pub(crate) mod conversation;
 pub(crate) mod decisions;
+pub(crate) mod diagram;
 pub(crate) mod generated;
 pub(crate) mod messages;
 pub(crate) mod notices;
+pub(crate) mod panel_frame;
 pub(crate) mod project_start;
 pub(crate) mod settings_view;
 pub(crate) mod setup_checklist;
@@ -176,6 +178,12 @@ pub(crate) struct UiState {
     pub(crate) asks: BTreeMap<String, String>,
     /// Edits made in generated views this frame.
     pub(crate) edits: Vec<ViewEdit>,
+    /// Previews started (with the task whose version to show) or ended in
+    /// generated views this frame, by view id, applied after it.
+    pub(crate) preview_changes: Vec<(String, Option<TaskId>)>,
+    /// A panel's move waiting for the user to say whether its files go
+    /// with it.
+    pub(crate) panel_move: Option<panel_frame::PanelMove>,
     /// Whether the user hid the nav, from View > Hide Panels.
     pub(crate) nav_hidden: bool,
     /// What the Settings sections remember: fields being saved, the key
@@ -191,6 +199,10 @@ pub(crate) struct UiState {
     /// What the permission dialog keeps between frames: whether it is up,
     /// the request shown, and the notes being written.
     pub(crate) permission: crate::screens::project::permission::PermissionUi,
+    /// What the user asked of the current panel's diagrams this frame:
+    /// opening a file or a panel, or asking the Project Agent. The panel
+    /// container carries them out.
+    pub(crate) diagram_requests: Vec<diagram::DiagramAction>,
 }
 
 impl UiState {

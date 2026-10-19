@@ -4,25 +4,33 @@
 //!
 //! Buttons send their action to the Project Agent; checkboxes and text
 //! fields edit the panel's local data. A list is a grouped card of rows, a
-//! card is a raised card, headings use the type scale. A panel still
+//! card is a raised card, headings use the type scale. Documents, tables,
+//! charts, progress, badges and tabs draw natively ([`content`], [`table`],
+//! [`chart`]), and content waiting for its file says so. A panel still
 //! loading shows skeleton rows, one with nothing in it an invitation to ask
-//! for content, and one that cannot be drawn says so with its details
-//! tucked away. The panel container draws its header.
+//! for content, and one that cannot be drawn its error (see
+//! [`super::panel_frame`], which also draws a pending task's pill and the
+//! preview's outline). The panel container draws its header.
 
 use eframe::egui::{self, Align, Layout, Margin, Stroke, Ui, vec2};
 use polywright_a2ui::{Node, TextVariant};
 use polywright_core::Command;
 use polywright_core::workspace::ViewSpec;
 
-use super::common;
+use super::diagram::DiagramAction;
 use super::{Out, UiState, ViewEdit};
+use super::{common, panel_frame};
+
+mod chart;
+mod content;
+pub(crate) mod table;
+pub(crate) mod web;
 use crate::a2ui_bridge::EditValue;
 use crate::icons::{self, Icon};
 use crate::model::workspace::{GeneratedView, Workspace};
 use crate::theme::{Text, Tone, colors, radius, space};
 use crate::widgets::{
-    Button, CardOpts, Size, card, checkbox, disclosure, divider, empty_state, skeleton, spinner,
-    text_field,
+    Button, CardOpts, Size, card, checkbox, divider, empty_state, skeleton, spinner, text_field,
 };
 
 /// What a proposed panel says about itself.
@@ -30,9 +38,6 @@ pub(crate) const PROPOSED_NOTE: &str = "The Project Agent proposed this panel.";
 
 /// What a proposed panel says to do about it.
 pub(crate) const PROPOSED_HINT: &str = "Keep it to add it to your workspace, or remove it.";
-
-/// What a panel that cannot be drawn says.
-pub(crate) const FAILED: &str = "This panel couldn’t be shown.";
 
 /// What a panel with nothing in it says.
 pub(crate) const EMPTY: &str = "This panel has nothing in it yet. Ask the Project Agent to fill \
@@ -52,12 +57,13 @@ pub(crate) fn show(
     ui_state: &mut UiState,
     out: &mut Out<'_>,
 ) {
-    let Some(view) = workspace.get(id) else {
+    let Some(view) = workspace.shown(id) else {
         if workspace.loading {
             loading(ui);
         }
         return;
     };
+    panel_frame::notes(ui, id, workspace, ui_state, out);
     proposal(ui, &view.spec, workspace, out);
     let p = colors(ui);
     if let Some(action) = workspace.sent_actions.get(id) {
@@ -72,7 +78,8 @@ pub(crate) fn show(
         common::refusal(ui, refusal);
         ui.add_space(space::S8);
     }
-    body(ui, view, ui_state, out);
+    let previewing = workspace.previews.contains_key(id);
+    panel_frame::outlined(ui, previewing, |ui| body(ui, view, ui_state, out));
 }
 
 /// Skeleton rows while the workspace is on its way.
@@ -145,7 +152,18 @@ pub(crate) fn is_empty(tree: &Node) -> bool {
         }
         Node::Card(child) => is_empty(child),
         Node::Divider => true,
-        Node::Button { .. } | Node::CheckBox { .. } | Node::TextField { .. } => false,
+        Node::Markdown { text, .. } | Node::Badge { text, .. } => text.trim().is_empty(),
+        Node::Diagram { source, .. } => source.trim().is_empty(),
+        Node::Tabs { tabs, .. } => tabs.iter().all(|(_, child)| is_empty(child)),
+        Node::Button { .. }
+        | Node::CheckBox { .. }
+        | Node::TextField { .. }
+        | Node::Table { .. }
+        | Node::Chart { .. }
+        | Node::Progress { .. }
+        | Node::Waiting { .. }
+        | Node::WebView { .. }
+        | Node::Model3D { .. } => false,
     }
 }
 
@@ -155,7 +173,7 @@ fn body(ui: &mut Ui, view: &GeneratedView, ui_state: &mut UiState, out: &mut Out
     let drawn = match &view.drawn {
         Ok(drawn) => drawn,
         Err(message) => {
-            failed(ui, &view.spec.title, message, ui_state);
+            panel_frame::error(ui, &view.spec, message, ui_state);
             return;
         }
     };
@@ -178,58 +196,17 @@ fn body(ui: &mut Ui, view: &GeneratedView, ui_state: &mut UiState, out: &mut Out
         }
         return;
     }
-    egui::ScrollArea::vertical()
+    let requests = egui::ScrollArea::vertical()
         .id_salt("polywright-generated")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let mut tree = TreeCtx {
-                view: &view.spec.id,
-                edits: &mut ui_state.edits,
-                out,
-                in_card: false,
-            };
+            let mut tree = TreeCtx::new(&view.spec.id, &mut ui_state.edits, out);
             node(ui, &drawn.tree, &mut tree);
             ui.add_space(space::S24);
-        });
-}
-
-/// The danger card of a panel that cannot be drawn: what happened, what to
-/// do, and the technical reason under Details.
-fn failed(ui: &mut Ui, title: &str, message: &str, ui_state: &mut UiState) {
-    let p = colors(ui);
-    egui::Frame::NONE
-        .fill(p.danger_subtle)
-        .corner_radius(radius::CARD)
-        .inner_margin(Margin::same(space::S16 as i8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal_top(|ui| {
-                icons::show(ui, Icon::Close, 18.0, p.danger);
-                ui.add_space(space::S4);
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = space::S4;
-                    ui.label(Text::BodyStrong.color(FAILED, p.text));
-                    ui.label(Text::Callout.color(
-                        "Ask the Project Agent to fix it, or remove it.",
-                        p.text_secondary,
-                    ));
-                    ui.add_space(space::S4);
-                    if Button::secondary("Ask the agent to fix it")
-                        .icon(Icon::Sparkle)
-                        .size(Size::Small)
-                        .show(ui)
-                        .clicked()
-                    {
-                        let prompt = format!("The {title} panel couldn’t be shown. Fix it: ");
-                        ui_state.ask_agent(Some(&prompt));
-                    }
-                    ui.add_space(space::S4);
-                    disclosure(ui, "Details", |ui| {
-                        ui.add(egui::Label::new(Text::Mono.color(message, p.text_tertiary)).wrap());
-                    });
-                });
-            });
-        });
+            tree.requests
+        })
+        .inner;
+    ui_state.diagram_requests.extend(requests);
 }
 
 /// Where a tree's controls send what they do.
@@ -243,6 +220,29 @@ pub(crate) struct TreeCtx<'a, 'b> {
     /// Whether the node is inside a card, so a list in it needs no card of
     /// its own.
     pub(crate) in_card: bool,
+    /// The height a card placed straight in a row of blocks fills, so the
+    /// row's cards line up.
+    fill: Option<f32>,
+    /// How tall the last card's contents were, before any filling.
+    took: f32,
+    /// What the tree's diagrams were asked to do, for the panel container.
+    pub(crate) requests: Vec<DiagramAction>,
+}
+
+impl<'a, 'b> TreeCtx<'a, 'b> {
+    /// What the tree of `view` reads and writes: its `edits` and the `out`
+    /// of its commands.
+    pub(crate) fn new(view: &'a str, edits: &'a mut Vec<ViewEdit>, out: &'a mut Out<'b>) -> Self {
+        Self {
+            view,
+            edits,
+            out,
+            in_card: false,
+            fill: None,
+            took: 0.0,
+            requests: Vec::new(),
+        }
+    }
 }
 
 /// Draw one node and everything under it.
@@ -272,7 +272,15 @@ pub(crate) fn node(ui: &mut Ui, tree: &Node, ctx: &mut TreeCtx<'_, '_>) {
         Node::Card(child) => {
             let outer = ctx.in_card;
             ctx.in_card = true;
-            card(ui, CardOpts::default(), |ui| node(ui, child, ctx));
+            let fill = ctx.fill.take();
+            card(ui, CardOpts::default(), |ui| {
+                // Reserved from the top, before the contents are drawn.
+                if let Some(fill) = fill {
+                    ui.set_min_height(fill);
+                }
+                let took = ui.scope(|ui| node(ui, child, ctx)).response.rect.height();
+                ctx.took = took;
+            });
             ctx.in_card = outer;
         }
         Node::Divider => {
@@ -315,6 +323,40 @@ pub(crate) fn node(ui: &mut Ui, tree: &Node, ctx: &mut TreeCtx<'_, '_>) {
             let changed = text != *value;
             edit(ctx, path.as_deref(), changed, EditValue::Text(text));
         }
+        Node::Markdown { id, text } => content::markdown(ui, id, text, ctx),
+        Node::Diagram {
+            id,
+            source,
+            details,
+        } => content::diagram(ui, id, source, details, ctx),
+        Node::Table { id, columns, rows } => {
+            let key = egui::Id::unique(("polywright-table", ctx.view, id));
+            table::show(ui, key, columns, rows);
+        }
+        Node::Chart {
+            kind,
+            labels,
+            series,
+            ..
+        } => chart::show(ui, *kind, labels, series),
+        Node::Progress { value, label } => content::progress(ui, *value, label.as_deref()),
+        Node::Badge { text, tone } => content::badge(ui, text, *tone),
+        Node::Tabs { id, tabs } => content::tabs(ui, id, tabs, ctx),
+        Node::Waiting { file, problem, .. } => content::waiting(ui, file, problem.as_deref()),
+        Node::WebView {
+            id,
+            src,
+            note,
+            capabilities,
+            size,
+        } => web::web_view(ui, id, src, note, capabilities, *size, ctx),
+        Node::Model3D {
+            id,
+            file,
+            size,
+            toolbar,
+            details,
+        } => web::model_3d(ui, id, file, *size, *toolbar, details, ctx),
     }
 }
 
@@ -372,12 +414,25 @@ fn list(ui: &mut Ui, children: &[Node], ctx: &mut TreeCtx<'_, '_>) {
         });
 }
 
-/// Whether `node` fills the width it is given, as a card, a column, a list
-/// or a text field does, rather than sizing to its contents.
+/// Whether `node` fills the width it is given, as a card, a column, a list,
+/// a text field or any content but a badge does, rather than sizing to its
+/// contents.
 pub(crate) fn is_block(node: &Node) -> bool {
     matches!(
         node,
-        Node::Card(_) | Node::Column(_) | Node::List(_) | Node::TextField { .. }
+        Node::Card(_)
+            | Node::Column(_)
+            | Node::List(_)
+            | Node::TextField { .. }
+            | Node::Markdown { .. }
+            | Node::Diagram { .. }
+            | Node::Table { .. }
+            | Node::Chart { .. }
+            | Node::Progress { .. }
+            | Node::Tabs { .. }
+            | Node::WebView { .. }
+            | Node::Model3D { .. }
+            | Node::Waiting { .. }
     )
 }
 
@@ -385,7 +440,8 @@ pub(crate) fn is_block(node: &Node) -> bool {
 const COLUMN_MIN: f32 = 200.0;
 
 /// A row of blocks as equal columns side by side, or stacked when there is
-/// no room for them.
+/// no room for them. Cards side by side grow to the tallest one's height,
+/// measured the frame before.
 fn columns(ui: &mut Ui, children: &[Node], ctx: &mut TreeCtx<'_, '_>) {
     let gap = space::S16;
     let count = children.len() as f32;
@@ -397,15 +453,25 @@ fn columns(ui: &mut Ui, children: &[Node], ctx: &mut TreeCtx<'_, '_>) {
         });
         return;
     }
+    let key = ui.make_persistent_id("polywright-row-fill");
+    let fill = ui.data(|data| data.get_temp::<f32>(key));
+    let mut tallest: f32 = 0.0;
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         for child in children {
             ui.allocate_ui(vec2(width, 0.0), |ui| {
                 ui.set_width(width);
+                ctx.fill = fill.filter(|_| matches!(child, Node::Card(_)));
+                ctx.took = 0.0;
                 node(ui, child, ctx);
+                tallest = tallest.max(ctx.took);
             });
         }
     });
+    if fill != Some(tallest) {
+        ui.data_mut(|data| data.insert_temp(key, tallest));
+        ui.ctx().request_discard("the cards of a row line up");
+    }
 }
 
 fn children_of(ui: &mut Ui, children: &[Node], ctx: &mut TreeCtx<'_, '_>) {
@@ -477,3 +543,5 @@ pub(crate) fn state_tone(view: &GeneratedView) -> (&'static str, Tone) {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod viz_tests;

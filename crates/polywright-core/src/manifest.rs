@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::decision::Preferences;
+use crate::panel::PanelStorage;
 
 /// The manifest's current format version.
 pub const MANIFEST_SCHEMA: u32 = 1;
@@ -26,6 +27,10 @@ pub struct ProjectManifest {
     /// The project's decision preferences, overriding the user's defaults.
     #[serde(default)]
     pub preferences: Preferences,
+    /// Where this project keeps new panels' files, overriding the user's
+    /// default (`panel_storage = "local"` keeps them on this machine).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel_storage: Option<PanelStorage>,
 }
 
 impl ProjectManifest {
@@ -38,6 +43,7 @@ impl ProjectManifest {
             kind: None,
             stack: Vec::new(),
             preferences: Preferences::default(),
+            panel_storage: None,
         }
     }
 }
@@ -56,6 +62,7 @@ mod tests {
         assert_eq!(manifest.kind, None);
         assert_eq!(manifest.stack, Vec::<String>::new());
         assert_eq!(manifest.preferences, Preferences::default());
+        assert_eq!(manifest.panel_storage, None);
     }
 
     #[test]
@@ -70,9 +77,11 @@ mod tests {
                 autonomy: Some(AutonomyLevel::Balanced),
                 categories: [(DecisionCategory::Design, CategoryRule::AlwaysAsk)].into(),
             },
+            panel_storage: Some(PanelStorage::Local),
         };
         let text = toml::to_string_pretty(&manifest).unwrap();
         assert!(text.contains("kind = \"static web app\""), "{text}");
+        assert!(text.contains("panel_storage = \"local\""), "{text}");
         let back: ProjectManifest = toml::from_str(&text).unwrap();
         assert_eq!(back, manifest);
         let json: ProjectManifest =
@@ -86,5 +95,6 @@ mod tests {
         assert_eq!(manifest, ProjectManifest::named("x"));
         let text = toml::to_string(&ProjectManifest::named("x")).unwrap();
         assert!(!text.contains("kind"), "{text}");
+        assert!(!text.contains("panel_storage"), "{text}");
     }
 }

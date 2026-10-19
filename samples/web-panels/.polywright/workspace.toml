@@ -1,0 +1,13 @@
+[[views]]
+id = "parts"
+title = "Parts"
+description = "The robot arm, in 3D"
+a2ui = "{\"components\":[{\"id\":\"root\",\"component\":\"Column\",\"children\":[\"intro\",\"model\",\"notes\"]},{\"id\":\"intro\",\"component\":\"Text\",\"variant\":\"caption\",\"text\":\"The arm in models/robot.glb. Drag to orbit, scroll to zoom, click a part.\"},{\"id\":\"model\",\"component\":\"Model3D\",\"file\":\"models/robot.glb\",\"height\":440,\"details\":{\"Gripper left\":{\"text\":\"One of the two gripper fingers.\",\"file\":\"models/robot.glb\"},\"Shoulder\":{\"text\":\"The shoulder joint turns the lower arm.\",\"panel\":\"routes\"},\"Base\":{\"text\":\"The base is bolted to the floor.\"}}},{\"id\":\"notes\",\"component\":\"Card\",\"child\":\"notes-text\"},{\"id\":\"notes-text\",\"component\":\"Markdown\",\"text\":\"**Robot arm.** A sample Model3D: PolyWright's own viewer, lit by an environment, with Reset view, Wireframe and Background in its toolbar.\"}]}"
+accepted = true
+
+[[views]]
+id = "routes"
+title = "Routes"
+description = "Delivery routes, as a web view"
+a2ui = "{\"components\":[{\"id\":\"root\",\"component\":\"Column\",\"children\":[\"intro\",\"map\"]},{\"id\":\"intro\",\"component\":\"Text\",\"variant\":\"caption\",\"text\":\"Delivery routes, drawn by a web view from data/routes.json.\"},{\"id\":\"map\",\"component\":\"WebView\",\"src\":\".polywright/panels/routes/index.html\",\"note\":\"There's no native map or route view yet, so this panel draws the routes as SVG.\",\"aspect\":\"16:9\",\"capabilities\":{\"files\":[\"data/routes.json\"]}}]}"
+accepted = true

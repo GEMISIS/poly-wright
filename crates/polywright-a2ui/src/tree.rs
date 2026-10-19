@@ -72,11 +72,20 @@ fn references(kind: &ComponentKind) -> Vec<&str> {
             Children::Template { component, .. } => vec![component.as_str()],
         },
         ComponentKind::Card { child } => vec![child.as_str()],
+        ComponentKind::Tabs { tabs } => tabs.iter().map(|tab| tab.child.as_str()).collect(),
         ComponentKind::Text { .. }
         | ComponentKind::Button { .. }
         | ComponentKind::Divider
         | ComponentKind::CheckBox { .. }
-        | ComponentKind::TextField { .. } => Vec::new(),
+        | ComponentKind::TextField { .. }
+        | ComponentKind::Markdown { .. }
+        | ComponentKind::Diagram { .. }
+        | ComponentKind::Table { .. }
+        | ComponentKind::Chart { .. }
+        | ComponentKind::Progress { .. }
+        | ComponentKind::Badge { .. }
+        | ComponentKind::WebView { .. }
+        | ComponentKind::Model3D { .. } => Vec::new(),
     }
 }
 

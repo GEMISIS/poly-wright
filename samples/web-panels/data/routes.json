@@ -1,0 +1,17 @@
+{
+  "depot": { "name": "Depot", "x": 50, "y": 50 },
+  "stops": [
+    { "id": "a", "name": "Harbour", "x": 12, "y": 22 },
+    { "id": "b", "name": "Old town", "x": 30, "y": 12 },
+    { "id": "c", "name": "Market", "x": 70, "y": 18 },
+    { "id": "d", "name": "Station", "x": 88, "y": 40 },
+    { "id": "e", "name": "University", "x": 80, "y": 78 },
+    { "id": "f", "name": "Park", "x": 52, "y": 88 },
+    { "id": "g", "name": "Mill", "x": 18, "y": 70 }
+  ],
+  "routes": [
+    { "name": "North loop", "tone": "accent", "stops": ["a", "b", "c"] },
+    { "name": "East line", "tone": "info", "stops": ["d", "e"] },
+    { "name": "South loop", "tone": "success", "stops": ["f", "g"] }
+  ]
+}

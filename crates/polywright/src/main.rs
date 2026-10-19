@@ -34,8 +34,10 @@ use polywright_core::{Project, Repaint};
 use polywright_leviath::Rage;
 use polywright_leviath::{LeviathBackend, LeviathParts};
 use polywright_llm::{KeyScope, KeyringCredentials, MetaReasoner};
-use polywright_project_agent::{ServiceParts, ViewValidator};
-use polywright_ui::{APP_NAME, LaunchConfig, NativeMenu, PolyWrightApp, Services, native_options};
+use polywright_project_agent::{BoundFiles, ServiceParts, ViewValidator};
+use polywright_ui::{
+    APP_NAME, LaunchConfig, NativeMenu, PolyWrightApp, Services, WebPanels, native_options,
+};
 
 fn main() -> ExitCode {
     // Dropped last, once every service has shut down: queued log lines reach
@@ -134,6 +136,11 @@ fn service_parts(project: Project, profile: &Profile) -> ServiceParts {
             .and_then(|surface| polywright_a2ui::render(&surface).map(|_| ()))
             .map_err(|e| e.to_string())
     });
+    let bound_files: BoundFiles = Arc::new(|view| {
+        polywright_a2ui::parse(view)
+            .map(|surface| polywright_a2ui::files(&surface))
+            .unwrap_or_default()
+    });
     let makers = Makers {
         store: &|root| Arc::new(FsStateStore::new(root)),
         vcs: &|root| Arc::new(GitVcs::new(root)),
@@ -146,6 +153,7 @@ fn service_parts(project: Project, profile: &Profile) -> ServiceParts {
         },
         catalog: &polywright_agents::catalog,
         validate_view,
+        bound_files,
     };
     parts::build(project, &SystemEnv, makers)
 }
@@ -270,12 +278,28 @@ fn launch_gui(cfg: LaunchConfig, services: Arc<ServiceThreads>) -> anyhow::Resul
             launcher,
             open_project,
             native_menu: native_menu(&cc.egui_ctx),
+            web_panels: web_panels(),
         };
         let app = PolyWrightApp::new(&cc.egui_ctx, cc.storage, cfg, services, cues);
         Ok(Box::new(app))
     });
     // `eframe::Error` is neither Send nor Sync, so it is carried as text.
     eframe::run_native(APP_NAME, options, app).map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+/// Web views' host: the system webview (WKWebView, WebView2) as children of
+/// the window. Linux has none yet: its web views draw as placeholders.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn web_panels() -> Option<Box<dyn WebPanels>> {
+    Some(Box::new(web_host::WryPanels::new()))
+}
+
+/// Web views' host: Linux has none yet (WebKitGTK child webviews need GTK's
+/// event loop beside winit's, and X11), so its web views draw as
+/// placeholders.
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn web_panels() -> Option<Box<dyn WebPanels>> {
+    None
 }
 
 /// The system menu bar on macOS. Windows and Linux draw the menus in the
@@ -418,5 +442,171 @@ mod mac_menu {
     /// mnemonic marker.
     fn escape(text: &str) -> String {
         text.replace('&', "&&")
+    }
+}
+
+/// Web views' host on macOS and Windows, through `wry`: everything they may
+/// do is decided by `polywright_webview`; this only makes the webviews and
+/// carries messages.
+///
+/// Each view is a child webview of the window, made hidden and placed by
+/// the host. It is served only by the `polywright:` protocol, answered on
+/// a thread of its own so no read waits on the window; it may navigate only
+/// within its own folder, opens no windows, downloads nothing, gets no
+/// device permissions, and keeps no storage between runs.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod web_host {
+    use std::borrow::Cow;
+
+    use polywright_ui::WebPanels;
+    use polywright_webview::{
+        Host, Messenger, PanelReply, PanelRequest, PanelView, PixelRect, SCHEME, UrlStyle,
+        WebFrame, WebPage, serve,
+    };
+    use wry::dpi::{PhysicalPosition, PhysicalSize};
+    use wry::{NewWindowResponse, PermissionResponse, Rect, WebView, WebViewBuilder};
+
+    /// How this system's webview spells the protocol's addresses.
+    #[cfg(target_os = "macos")]
+    const STYLE: UrlStyle = UrlStyle::Custom;
+    /// How this system's webview spells the protocol's addresses.
+    #[cfg(target_os = "windows")]
+    const STYLE: UrlStyle = UrlStyle::Https;
+
+    /// The host, with `wry` webviews.
+    pub(crate) struct WryPanels {
+        host: Host<WryView>,
+    }
+
+    impl WryPanels {
+        pub(crate) fn new() -> Self {
+            Self {
+                host: Host::new(STYLE),
+            }
+        }
+    }
+
+    impl WebPanels for WryPanels {
+        fn sync(&mut self, window: &eframe::Frame, frame: &WebFrame) -> Vec<(String, String)> {
+            let messenger = self.host.messenger();
+            let failures = self.host.sync(frame, &mut |page, script| {
+                build(window, page, script, &messenger)
+            });
+            for (view, why) in &failures {
+                tracing::warn!(%view, %why, "a web view could not be made");
+            }
+            failures
+        }
+
+        fn take_requests(&mut self) -> Vec<PanelRequest> {
+            let requests = self.host.drain();
+            for ready in self.host.take_ready() {
+                tracing::info!(view = %ready.key, detail = %ready.detail, "a web view is ready");
+            }
+            requests
+        }
+
+        fn respond(&mut self, reply: &PanelReply) {
+            self.host.respond(reply);
+        }
+
+        fn focused(&self) -> Option<String> {
+            self.host.focused().map(str::to_owned)
+        }
+    }
+
+    /// One webview.
+    struct WryView(WebView);
+
+    impl PanelView for WryView {
+        fn set_bounds(&self, bounds: PixelRect) {
+            let rect = Rect {
+                position: PhysicalPosition::new(bounds.x, bounds.y).into(),
+                size: PhysicalSize::new(bounds.width, bounds.height).into(),
+            };
+            if let Err(e) = self.0.set_bounds(rect) {
+                tracing::warn!("a web view could not be moved: {e}");
+            }
+        }
+
+        fn set_visible(&self, visible: bool) {
+            if let Err(e) = self.0.set_visible(visible) {
+                tracing::warn!("a web view could not be shown or hidden: {e}");
+            }
+        }
+
+        fn evaluate(&self, script: &str) {
+            if let Err(e) = self.0.evaluate_script(script) {
+                tracing::warn!("a web view's page could not be told something: {e}");
+            }
+        }
+
+        fn focus_parent(&self) {
+            if let Err(e) = self.0.focus_parent() {
+                tracing::warn!("the keyboard could not be taken back from a web view: {e}");
+            }
+        }
+    }
+
+    /// Make `page`'s webview, hidden, as a child of `window`, running
+    /// `script` before the page and posting its messages to `messenger`.
+    fn build(
+        window: &eframe::Frame,
+        page: &WebPage,
+        script: String,
+        messenger: &Messenger,
+    ) -> Result<WryView, String> {
+        let served = page.clone();
+        let own = page.clone();
+        let key = page.key.clone();
+        let messenger = messenger.clone();
+        let builder = WebViewBuilder::new()
+            .with_initialization_script(script)
+            .with_asynchronous_custom_protocol(SCHEME.to_owned(), move |_, request, responder| {
+                let page = served.clone();
+                let method = request.method().to_string();
+                let uri = request.uri().to_string();
+                let answer = move || {
+                    let response = serve(&page, STYLE, &method, &uri);
+                    let mut http = wry::http::Response::builder().status(response.status);
+                    for (name, value) in &response.headers {
+                        http = http.header(*name, value.as_str());
+                    }
+                    match http.body(Cow::<'static, [u8]>::Owned(response.body)) {
+                        Ok(http) => responder.respond(http),
+                        Err(e) => tracing::warn!("a web view's response could not be made: {e}"),
+                    }
+                };
+                let thread = std::thread::Builder::new().name("polywright-web-serve".to_owned());
+                if let Err(e) = thread.spawn(answer) {
+                    tracing::warn!("a web view's request could not be answered: {e}");
+                }
+            })
+            .with_ipc_handler(move |request| {
+                let url = request.uri().to_string();
+                messenger.post(&key, &url, request.into_body());
+            })
+            .with_navigation_handler(move |url| STYLE.is_own(&url, &own))
+            .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+            .with_download_started_handler(|_, _| false)
+            .with_permission_handler(|_| PermissionResponse::Deny)
+            .with_incognito(true)
+            .with_transparent(true)
+            .with_visible(false)
+            .with_devtools(cfg!(debug_assertions))
+            .with_bounds(Rect {
+                position: PhysicalPosition::new(0, 0).into(),
+                size: PhysicalSize::new(1, 1).into(),
+            })
+            .with_url(STYLE.page_url(page));
+        #[cfg(target_os = "windows")]
+        let builder = {
+            use wry::WebViewBuilderExtWindows;
+            builder.with_https_scheme(true)
+        };
+        builder
+            .build_as_child(window)
+            .map(WryView)
+            .map_err(|e| e.to_string())
     }
 }

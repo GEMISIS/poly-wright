@@ -6,6 +6,7 @@
 
 use polywright_core::capability::{ConnectHow, ContentNeed};
 use polywright_core::decision::{AutonomyLevel, DecisionCategory, Door, Impact};
+use polywright_core::panel::PanelStorage;
 use serde::{Deserialize, Serialize};
 
 /// Read a file inside the project.
@@ -148,6 +149,10 @@ pub struct ProposeViewArgs {
     pub description: String,
     /// The view as an A2UI v0.9 subset document.
     pub a2ui: serde_json::Value,
+    /// Where its file is kept; by default where the project keeps panels,
+    /// or where the panel already is.
+    #[serde(default)]
+    pub storage: Option<PanelStorage>,
 }
 
 /// Arguments of [`PROPOSE_PROJECT`].
@@ -263,6 +268,44 @@ pub struct BugFiled {
     /// The secret gist's address.
     #[serde(default)]
     pub gist_url: Option<String>,
+}
+
+/// The stage of the panel designer's graph that builds one panel, run once
+/// per panel by its fan-out. Each run's final output, submitted from this
+/// stage, is the panel as its file holds it
+/// ([`polywright_core::panel::PanelFile`]).
+pub const PANEL_BUILDER_STAGE: &str = "build_panel";
+
+/// What the panel designer hands back once its builders are done: what it
+/// says was built and what was not. PolyWright reads the panels themselves
+/// from the builders' outputs.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PanelsDesigned {
+    /// The panels built, by id and title.
+    pub panels: Vec<PanelNamed>,
+    /// The panels that could not be built, and why.
+    pub failed: Vec<PanelFailed>,
+    /// Anything the user should know, such as a file a panel waits for.
+    #[serde(default)]
+    pub notes: String,
+}
+
+/// A panel the designer built.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PanelNamed {
+    /// Its id.
+    pub id: String,
+    /// Its title.
+    pub title: String,
+}
+
+/// A panel the designer could not build.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PanelFailed {
+    /// Its id.
+    pub id: String,
+    /// Why, in a sentence.
+    pub why: String,
 }
 
 #[cfg(test)]
@@ -491,6 +534,15 @@ mod tests {
         .unwrap();
         assert_eq!(args.description, "");
         assert_eq!(args.a2ui, json!({"components": []}));
+        assert_eq!(args.storage, None);
+        let local: ProposeViewArgs = serde_json::from_value(json!({
+            "id": "notes",
+            "title": "Notes",
+            "a2ui": {"components": []},
+            "storage": "local",
+        }))
+        .unwrap();
+        assert_eq!(local.storage, Some(PanelStorage::Local));
     }
 
     #[test]
@@ -555,6 +607,27 @@ mod tests {
             serde_json::from_value(json!({"issue_url": "https://github.com/o/r/issues/1"}))
                 .unwrap();
         assert_eq!(filed.gist_url, None);
+    }
+
+    #[test]
+    fn the_panel_designer_may_leave_out_its_notes() {
+        let designed: PanelsDesigned =
+            serde_json::from_value(json!({"panels": [], "failed": []})).unwrap();
+        assert_eq!(designed, PanelsDesigned::default());
+        let designed: PanelsDesigned = serde_json::from_value(json!({
+            "panels": [{"id": "architecture", "title": "Architecture"}],
+            "failed": [{"id": "tests", "why": "There are no tests yet."}],
+            "notes": "The roadmap waits for docs/roadmap.json.",
+        }))
+        .unwrap();
+        assert_eq!(
+            designed.panels,
+            [PanelNamed {
+                id: "architecture".to_string(),
+                title: "Architecture".to_string()
+            }]
+        );
+        assert_eq!(designed.failed[0].why, "There are no tests yet.");
     }
 
     #[test]

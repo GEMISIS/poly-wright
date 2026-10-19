@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::Path;
 
@@ -71,6 +71,12 @@ impl Vcs for NoVcs {
         Err(VcsError::NotARepository)
     }
     fn remove_worktree(&self, _worktree: &Path) -> Result<(), VcsError> {
+        Err(VcsError::NotARepository)
+    }
+    fn worktree_changes(&self, _worktree: &Path) -> Result<Vec<String>, VcsError> {
+        Err(VcsError::NotARepository)
+    }
+    fn revert_paths(&self, _worktree: &Path, _paths: &[String]) -> Result<(), VcsError> {
         Err(VcsError::NotARepository)
     }
 }
@@ -162,6 +168,7 @@ fn build_with(env: &dyn Env, settings_path: Option<PathBuf>) -> (ServiceParts, C
         Arc::new(ScriptedReasoner::new(Vec::new()))
     };
     let validate: ViewValidator = Arc::new(|_| Err("checked by the test validator".to_string()));
+    let bound: BoundFiles = Arc::new(|_| BTreeSet::from(["docs/a.md".to_string()]));
     let parts = build(
         project(),
         env,
@@ -175,6 +182,7 @@ fn build_with(env: &dyn Env, settings_path: Option<PathBuf>) -> (ServiceParts, C
             reasoner: &reasoner,
             catalog: &catalog,
             validate_view: validate,
+            bound_files: bound,
         },
     );
     (parts, calls.into_inner())
@@ -204,6 +212,10 @@ fn every_part_is_made_for_the_project_root() {
     assert_eq!(
         (parts.validate_view)(&serde_json::json!({})),
         Err("checked by the test validator".to_string())
+    );
+    assert_eq!(
+        (parts.bound_files)(&serde_json::json!({})),
+        BTreeSet::from(["docs/a.md".to_string()])
     );
     assert!(parts.credentials.key(CredentialSource::Leviath).is_ok());
     assert!(!parts.vcs.is_repo());

@@ -231,6 +231,18 @@ pub fn github_server(servers: &[McpServer]) -> Option<&McpServer> {
     servers.iter().find(|server| server.is_github())
 }
 
+/// What one run directly below a task's run handed back as its final output:
+/// a fan-out worker's answer, for one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerOutput {
+    /// The backend's id for the run.
+    pub run_id: String,
+    /// The stage that submitted the answer, such as `build_panel`.
+    pub stage: String,
+    /// The answer itself.
+    pub content: String,
+}
+
 /// What [`Backend::providers`] answers: every provider the backend knows,
 /// and the user's provider order, best first.
 pub type Providers = (Vec<ProviderInfo>, Vec<String>);
@@ -325,6 +337,13 @@ pub trait Backend: Send + Sync {
     /// specialist's stage can be granted by name. A server whose settings
     /// do not resolve is left out.
     fn mcp_servers(&self) -> BoxFuture<'_, Result<Vec<McpServer>, BackendError>>;
+    /// The final outputs of the runs directly below the run `run_id`, such
+    /// as a fan-out's workers, in the backend's order. A run below it that
+    /// handed back nothing is left out.
+    fn worker_outputs(
+        &self,
+        run_id: String,
+    ) -> BoxFuture<'_, Result<Vec<WorkerOutput>, BackendError>>;
 }
 
 #[cfg(test)]

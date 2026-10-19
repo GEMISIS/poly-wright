@@ -20,7 +20,7 @@ use polywright_core::store::StateStore;
 use polywright_core::vcs::Vcs;
 use polywright_leviath::LeviathConfig;
 use polywright_llm::{BASE_URL_ENV, DEFAULT_BASE_URL};
-use polywright_project_agent::{ServiceParts, ViewValidator};
+use polywright_project_agent::{BoundFiles, ServiceParts, ViewValidator};
 
 use crate::Env;
 
@@ -50,6 +50,8 @@ pub struct Makers<'a> {
     pub catalog: &'a dyn Fn() -> AgentCatalog,
     /// Checks a proposed view.
     pub validate_view: ViewValidator,
+    /// The files a view binds.
+    pub bound_files: BoundFiles,
 }
 
 /// What the log says when settings cannot be saved.
@@ -89,6 +91,7 @@ pub fn build(project: Project, env: &dyn Env, makers: Makers<'_>) -> ServicePart
         reasoner,
         catalog: (makers.catalog)(),
         validate_view: makers.validate_view,
+        bound_files: makers.bound_files,
     }
 }
 

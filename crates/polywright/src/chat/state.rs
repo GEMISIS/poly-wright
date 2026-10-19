@@ -307,6 +307,8 @@ impl ChatState {
             | Event::Diff { .. }
             | Event::DecisionRecorded(_)
             | Event::Workspace(_)
+            | Event::PanelFiles { .. }
+            | Event::PanelPending { .. }
             | Event::ProjectConfig(_)
             | Event::ActivityStarted { .. }
             | Event::ActivityFinished { .. }
@@ -322,7 +324,8 @@ impl ChatState {
             | Event::CapabilityResolved { .. }
             | Event::BugReportDraft(_)
             | Event::BugReportFiled { .. }
-            | Event::Integrations { .. } => String::new(),
+            | Event::Integrations { .. }
+            | Event::WebPanelReply { .. } => String::new(),
         }
     }
 
@@ -510,7 +513,7 @@ impl ChatState {
                     render::status(&status)
                 ))
             }
-            MessageContent::Notice { text } => {
+            MessageContent::Notice { text, .. } => {
                 self.end_waits();
                 self.block(format!("notice: {text}\n"))
             }

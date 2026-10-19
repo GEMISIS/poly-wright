@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 
 use polywright_backend::tools::{ASK_USER, LIST_DIR, PROPOSE_PROJECT, PROPOSE_VIEW, READ_FILE};
 use polywright_backend::{ReasonerError, TurnItem};
-use polywright_core::conversation::{CreatorMode, MessageContent, Role};
+use polywright_core::conversation::{CreatorMode, MessageContent, NoticeTone, Role};
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::store::StateStore;
 use polywright_core::worker::{CreationStep, StepState};
@@ -108,7 +108,8 @@ fn the_existing_creator_reads_first_and_sets_up_without_a_scaffold() {
     assert_eq!(
         messages[0].content,
         MessageContent::Notice {
-            text: "Todo is set up. Tell the Project Agent what to work on next.".to_string()
+            text: "Todo is set up. Tell the Project Agent what to work on next.".to_string(),
+            tone: NoticeTone::Success,
         }
     );
     assert_eq!(finished(&mut h), fresh);

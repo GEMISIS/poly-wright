@@ -7,9 +7,13 @@
 //! project's configuration in `.polywright/`, makes the folder a git
 //! repository when the question said so, and, for a new product with a
 //! scaffold, dispatches the scaffolder. Each step is reported as
-//! [`Event::CreationProgress`]. Once the scaffolder finishes (or at once,
-//! with nothing to scaffold) the interview ends and a fresh Project Agent
-//! conversation opens on its workspace generation ([`crate::generate`]).
+//! [`Event::CreationProgress`]. A scaffold that succeeds is applied at
+//! once ([`crate::land`]), since the user accepted it with the project; one
+//! that cannot be applied waits in Changes, and its step says why. Once the
+//! scaffolder finishes (or at once, with nothing to scaffold) the interview
+//! ends and a fresh Project Agent conversation opens on its workspace
+//! generation ([`crate::generate`]), with a notice that says how setting up
+//! went.
 //!
 //! A step that fails after the configuration is saved does not stop the
 //! rest: the project exists by then, so it still opens, with the failure
@@ -20,7 +24,7 @@ use std::sync::Arc;
 
 use polywright_backend::tools::{DispatchArgs, ProposeProjectArgs};
 use polywright_core::conversation::{
-    ConversationKind, CreatorMode, MessageContent, Question, QuestionOption, Role,
+    ConversationKind, CreatorMode, MessageContent, NoticeTone, Question, QuestionOption, Role,
 };
 use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact, Preferences};
 use polywright_core::manifest::{MANIFEST_SCHEMA, ProjectManifest};
@@ -31,7 +35,7 @@ use polywright_core::{ActivityKind, ActivityOutcome, ConversationId, MARKER_DIR,
 
 use crate::context;
 use crate::conversation::{Purpose, new_message};
-use crate::generate::Generation;
+use crate::generate::{Designer, Generation, starting_request};
 use crate::service::{Service, State};
 use crate::turn::conversation;
 
@@ -62,6 +66,10 @@ pub(crate) const GIT_NOT_AGREED: &str =
 /// The Scaffold step's failure when the scaffolder could not start.
 pub(crate) const SCAFFOLD_NOT_STARTED: &str = "Couldn't start creating the project's first \
     files. You can ask the Project Agent to try again.";
+
+/// How the Scaffold step's detail starts when the scaffold could not be
+/// applied.
+pub(crate) const SCAFFOLD_WAITING: &str = "The scaffold is waiting in Changes: ";
 
 /// The Scaffold step's failure when the scaffolder finished without success.
 pub(crate) const SCAFFOLD_FAILED: &str = "The project's first files weren't all created. Ask the \
@@ -179,6 +187,7 @@ impl Service {
                 autonomy: args.autonomy,
                 categories: BTreeMap::new(),
             },
+            panel_storage: None,
         };
         self.progress(CreationStep::SaveConfig, StepState::Running, None);
         if let Err(error) = self
@@ -190,6 +199,9 @@ impl Service {
             return Err(format!("Could not create {MARKER_DIR}/: {error}"));
         }
         self.progress(CreationStep::SaveConfig, StepState::Done, None);
+        if proposal.mode == CreatorMode::NewProject {
+            self.state().starting_panels = Some(starting_request(&args));
+        }
         self.version_control(proposal.init_git);
         self.refresh_setup();
         let stack = args.stack.join(", ");
@@ -201,6 +213,7 @@ impl Service {
                 "{} is set up. Tell the Project Agent what to work on next.",
                 args.name
             );
+            let notice = (notice, NoticeTone::Success);
             self.close_interview(id, call, SET_UP.to_string(), false, notice);
             return Ok(());
         }
@@ -231,6 +244,7 @@ impl Service {
         let result = format!(
             "The project is set up ({MARKER_DIR}/), but the scaffolder could not start: {problem}"
         );
+        let notice = (notice, NoticeTone::Warning);
         self.close_interview(id, call, result, true, notice);
         Ok(())
     }
@@ -257,15 +271,15 @@ impl Service {
     }
 
     /// End the interview without a scaffolder task: give the proposal call
-    /// its `result`, then open the Project Agent's conversation, which
-    /// starts generating the workspace.
+    /// its `result`, then open the Project Agent's conversation with
+    /// `notice`, which starts generating the workspace.
     fn close_interview(
         self: &Arc<Self>,
         creator: &ConversationId,
         call: &str,
         result: String,
         is_error: bool,
-        notice: String,
+        notice: (String, NoticeTone),
     ) {
         let (fresh, next) = {
             let mut state = self.state();
@@ -275,29 +289,50 @@ impl Service {
             (fresh, next)
         };
         self.resume(&fresh, next);
+        self.start_designer(&fresh);
     }
 
-    /// The scaffolder finished with `status`: report the Scaffold step, and
-    /// end the interview. Returns the Project Agent's conversation.
+    /// The scaffolder finished with `status`, and its changes were applied
+    /// or not (`landed`, for a scaffolder that succeeded): report the
+    /// Scaffold step, and end the interview. Returns the Project Agent's
+    /// conversation.
     pub(crate) fn scaffolded(
         &self,
         state: &mut State,
         creator: &ConversationId,
         name: &str,
         status: &TaskStatus,
+        landed: Option<Result<(), String>>,
     ) -> ConversationId {
-        let label = context::status_label(status);
-        match status {
-            TaskStatus::Succeeded => self.progress(CreationStep::Scaffold, StepState::Done, None),
-            _ => self.progress(
-                CreationStep::Scaffold,
-                StepState::Failed(SCAFFOLD_FAILED.to_string()),
-                Some(label.clone()),
-            ),
-        }
-        let notice = format!(
-            "{name} is set up; the scaffolder {label}. Tell the Project Agent what to work on next."
-        );
+        let notice = match landed {
+            Some(Ok(())) => {
+                self.progress(CreationStep::Scaffold, StepState::Done, None);
+                let notice = format!("{name} is set up. The scaffold is in your project.");
+                (notice, NoticeTone::Success)
+            }
+            Some(Err(reason)) => {
+                let waiting = format!("{SCAFFOLD_WAITING}{reason}");
+                self.progress(CreationStep::Scaffold, StepState::Done, Some(waiting));
+                let notice = format!(
+                    "{name} is set up, but its scaffold is waiting in Changes: {reason}. Review \
+                     it there and apply it when you're ready."
+                );
+                (notice, NoticeTone::Warning)
+            }
+            None => {
+                let label = context::status_label(status);
+                self.progress(
+                    CreationStep::Scaffold,
+                    StepState::Failed(SCAFFOLD_FAILED.to_string()),
+                    Some(label.clone()),
+                );
+                let notice = format!(
+                    "{name} is set up; the scaffolder {label}. Tell the Project Agent what to \
+                     work on next."
+                );
+                (notice, NoticeTone::Warning)
+            }
+        };
         self.end_creator(state, creator, notice)
     }
 
@@ -308,13 +343,14 @@ impl Service {
     }
 
     /// End the interview: carry over anything the user sent meanwhile, and
-    /// open a fresh Project Agent conversation that starts with `notice` and
-    /// generates the workspace on its first turn. Returns its id.
+    /// open a fresh Project Agent conversation that starts with `notice`, in
+    /// its tone, and generates the workspace: a new project's with the panel
+    /// designer, otherwise on its first turn. Returns its id.
     pub(crate) fn end_creator(
         &self,
         state: &mut State,
         creator: &ConversationId,
-        notice: String,
+        (notice, tone): (String, NoticeTone),
     ) -> ConversationId {
         let interview = conversation(state, creator);
         interview.resume = false;
@@ -325,7 +361,7 @@ impl Service {
             &id,
             &mut fresh,
             TranscriptRecord::Message {
-                message: new_message(Role::System, MessageContent::Notice { text: notice }),
+                message: new_message(Role::System, MessageContent::Notice { text: notice, tone }),
             },
         );
         for text in &carried {
@@ -339,7 +375,14 @@ impl Service {
             );
         }
         fresh.queue = carried;
-        fresh.generation = Some(Generation::default());
+        let designer = state
+            .starting_panels
+            .take()
+            .map_or(Designer::Off, Designer::Waiting);
+        fresh.generation = Some(Generation {
+            designer,
+            ..Generation::default()
+        });
         state.conversations.insert(id.clone(), fresh);
         state.current = Some(id.clone());
         self.opened(state, &id);

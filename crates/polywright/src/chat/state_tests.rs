@@ -840,6 +840,7 @@ fn any_notice_ends_a_wait() {
             Role::System,
             MessageContent::Notice {
                 text: "No API key: see Settings".to_string(),
+                tone: polywright_core::conversation::NoticeTone::Warning,
             },
         ))),
         "notice: No API key: see Settings\n"
