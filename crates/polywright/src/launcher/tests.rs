@@ -3,6 +3,7 @@ use std::io;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use polywright_backend::fake::FakeCredentials;
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::recents::{MAX_RECENTS, RecentsError};
 use polywright_core::settings::{DEFAULT_MODEL, SettingsError};
@@ -161,6 +162,8 @@ impl Rig {
             exe: PathBuf::from("/apps/polywright"),
             os,
             now: stamp,
+            credentials: Arc::new(FakeCredentials::new(None)),
+            task_runner: Arc::new(unchecked),
         });
         Self {
             recents,
@@ -187,6 +190,8 @@ impl Rig {
             exe: PathBuf::from("/apps/polywright"),
             os: "linux",
             now: stamp,
+            credentials: Arc::new(FakeCredentials::new(None)),
+            task_runner: Arc::new(unchecked),
         })
     }
 
@@ -858,6 +863,8 @@ fn the_service_answers_on_its_own_thread_until_the_link_is_dropped() {
         exe: PathBuf::from("/apps/polywright"),
         os: "linux",
         now: stamp,
+        credentials: Arc::new(FakeCredentials::new(None)),
+        task_runner: Arc::new(unchecked),
     };
     let (link, endpoint) = launcher_channel(Arc::new(|| {}));
     let thread = std::thread::spawn(move || run_launcher(parts, &endpoint));
@@ -869,8 +876,24 @@ fn the_service_answers_on_its_own_thread_until_the_link_is_dropped() {
     });
     assert!(matches!(got[0], LauncherEvent::Recents(_)));
     assert!(matches!(got[1], LauncherEvent::Defaults { .. }));
+    // The task runner's check answers from a thread of its own.
+    assert!(link.send(LauncherCommand::CheckTaskRunner));
+    let mut checked = Vec::new();
+    wait_until("the task runner's check", &mut || {
+        checked.extend(link.drain());
+        !checked.is_empty()
+    });
+    assert!(
+        matches!(&checked[0], LauncherEvent::UserSetup(setup) if setup.task_runner == BackendStatus::Unknown),
+        "{checked:?}"
+    );
     drop(link);
     thread.join().unwrap();
+}
+
+/// A task runner that has not been checked.
+fn unchecked() -> BackendStatus {
+    BackendStatus::Unknown
 }
 
 #[test]

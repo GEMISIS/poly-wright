@@ -30,6 +30,7 @@ use tokio::task::JoinHandle;
 pub mod host;
 pub mod spawn;
 
+mod check;
 mod events;
 mod gql;
 mod inputs;
@@ -47,6 +48,8 @@ use crate::ops::{ANSWER, AnswerData, CANCEL, FIND, FindData, SPAWN, SpawnData, S
 use crate::sidecar::{Ctx, Live, Phase, Sidecar};
 use crate::watch::{Watcher, open, read_run};
 use crate::ws::Socket;
+
+pub use check::{check, check_now};
 
 /// How to reach Leviath for one project window.
 #[derive(Debug, Clone, PartialEq, Eq)]

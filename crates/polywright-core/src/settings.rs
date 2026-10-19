@@ -29,6 +29,10 @@ pub const CONFIG_DIR_NAME: &str = "dev.polywright.app";
 /// The settings file's name inside [`CONFIG_DIR_NAME`].
 pub const SETTINGS_FILE_NAME: &str = "settings.toml";
 
+/// The version of first-run setup this build walks new users through. A user
+/// whose settings record an older version, or none, is shown it.
+pub const ONBOARDING_VERSION: u32 = 1;
+
 /// The user's settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserSettings {
@@ -48,6 +52,10 @@ pub struct UserSettings {
     /// `~/Projects` (see [`default_projects_folder`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub projects_folder: Option<PathBuf>,
+    /// The version of first-run setup the user finished, or `None` before
+    /// they have (see [`ONBOARDING_VERSION`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onboarding: Option<u32>,
 }
 
 fn default_model() -> String {
@@ -66,6 +74,7 @@ impl Default for UserSettings {
             model: default_model(),
             effort: default_effort(),
             projects_folder: None,
+            onboarding: None,
         }
     }
 }
@@ -78,6 +87,25 @@ impl UserSettings {
             .clone()
             .unwrap_or_else(default_projects_folder)
     }
+
+    /// Look for the key where it was just stored. A key stored for
+    /// PolyWright only is never read from Leviath's item, so the source
+    /// switches to PolyWright's own item; a shared key is found from either.
+    /// Returns whether the settings changed and need saving.
+    pub fn follow_stored_key(&mut self, shared: bool) -> bool {
+        let switch = !shared && self.credentials == CredentialSource::Leviath;
+        if switch {
+            self.credentials = CredentialSource::PolyWright;
+        }
+        switch
+    }
+}
+
+/// Whether first-run setup is still to do for a user who finished version
+/// `done` of it: never finished, or finished in an older version than
+/// [`ONBOARDING_VERSION`].
+pub fn onboarding_due(done: Option<u32>) -> bool {
+    done.is_none_or(|done| done < ONBOARDING_VERSION)
 }
 
 /// The folder new projects are created in until the user chooses another:
