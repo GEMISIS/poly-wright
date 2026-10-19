@@ -29,6 +29,11 @@ pub(crate) struct ProjectPrefs {
     pub(crate) drawer_width: f32,
     /// The page shown last, as [`crate::views::Page::key`] spells it.
     pub(crate) last_page: Option<String>,
+    /// What the user decided about the network origins web views
+    /// declared: by panel, each origin, allowed or not. Kept per project
+    /// and per user, never in the project, so a project cannot allow
+    /// itself.
+    pub(crate) web_origins: BTreeMap<String, BTreeMap<String, bool>>,
 }
 
 impl Default for ProjectPrefs {
@@ -37,6 +42,7 @@ impl Default for ProjectPrefs {
             drawer_open: true,
             drawer_width: shell::DRAWER_WIDTH,
             last_page: None,
+            web_origins: BTreeMap::new(),
         }
     }
 }

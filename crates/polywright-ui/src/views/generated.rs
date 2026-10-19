@@ -24,6 +24,7 @@ use super::{common, panel_frame};
 mod chart;
 mod content;
 pub(crate) mod table;
+pub(crate) mod web;
 use crate::a2ui_bridge::EditValue;
 use crate::icons::{self, Icon};
 use crate::model::workspace::{GeneratedView, Workspace};
@@ -160,7 +161,9 @@ pub(crate) fn is_empty(tree: &Node) -> bool {
         | Node::Table { .. }
         | Node::Chart { .. }
         | Node::Progress { .. }
-        | Node::Waiting { .. } => false,
+        | Node::Waiting { .. }
+        | Node::WebView { .. }
+        | Node::Model3D { .. } => false,
     }
 }
 
@@ -340,6 +343,20 @@ pub(crate) fn node(ui: &mut Ui, tree: &Node, ctx: &mut TreeCtx<'_, '_>) {
         Node::Badge { text, tone } => content::badge(ui, text, *tone),
         Node::Tabs { id, tabs } => content::tabs(ui, id, tabs, ctx),
         Node::Waiting { file, problem, .. } => content::waiting(ui, file, problem.as_deref()),
+        Node::WebView {
+            id,
+            src,
+            note,
+            capabilities,
+            size,
+        } => web::web_view(ui, id, src, note, capabilities, *size, ctx),
+        Node::Model3D {
+            id,
+            file,
+            size,
+            toolbar,
+            details,
+        } => web::model_3d(ui, id, file, *size, *toolbar, details, ctx),
     }
 }
 
@@ -413,6 +430,8 @@ pub(crate) fn is_block(node: &Node) -> bool {
             | Node::Chart { .. }
             | Node::Progress { .. }
             | Node::Tabs { .. }
+            | Node::WebView { .. }
+            | Node::Model3D { .. }
             | Node::Waiting { .. }
     )
 }

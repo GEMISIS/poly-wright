@@ -113,6 +113,7 @@ impl Stage {
                     launcher,
                     open_project,
                     native_menu: None,
+                    web_panels: None,
                 };
                 let cues = Box::new(|_, _| {});
                 PolyWrightApp::new(&cc.egui_ctx, Some(&storage), config, services, cues)

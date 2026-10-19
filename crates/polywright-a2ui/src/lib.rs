@@ -16,8 +16,10 @@
 //! (`label`, `value`), `Markdown` (`text`), `Diagram` (`source`, a Mermaid
 //! flowchart, and `details` per node), `Table` (`columns`, `rows`), `Chart`
 //! (`kind`: `bar`/`line`, `labels`, `series`), `Progress` (`value`, `label`),
-//! `Badge` (`text`, `tone`) and `Tabs` (`tabs`). Anything else is rejected
-//! with a message the agent can act on.
+//! `Badge` (`text`, `tone`), `Tabs` (`tabs`), and the web components
+//! `WebView` (`src`, `note`, `capabilities`, `height` or `aspect`) and
+//! `Model3D` (`file`, `height` or `aspect`, `toolbar`, `details`); see
+//! [`web`]. Anything else is rejected with a message the agent can act on.
 //!
 //! [`parse`] validates a document into a [`Surface`]; [`render`] resolves it
 //! into a [`Node`] tree the UI draws, and [`render_with_files`] does the same
@@ -37,7 +39,10 @@
 //! - Properties are typed per component, and unknown ones are ignored. Every
 //!   property is required except Text's `variant` (default `body`), Button's
 //!   `primary` (default `false`) and `action`, Diagram's `details`,
-//!   Progress's `label`, and Badge's `tone` (default `neutral`).
+//!   Progress's `label`, Badge's `tone` (default `neutral`), WebView's
+//!   `capabilities`, and Model3D's `toolbar` (default `true`) and `details`.
+//!   A WebView or Model3D takes `height` (default 360) or `aspect`, not
+//!   both.
 //! - One component has the id `root`. Every referenced id exists, nothing
 //!   references `root`, and each component is placed in one parent only, so
 //!   the components form a tree: no cycles, at most [`MAX_COMPONENTS`]
@@ -78,6 +83,7 @@ mod recipes;
 mod schema;
 mod tree;
 mod viz;
+pub mod web;
 
 /// The most components a view may have.
 pub const MAX_COMPONENTS: usize = 500;
@@ -330,6 +336,84 @@ pub enum ComponentKind {
         /// The tabs, in order.
         tabs: Vec<Tab>,
     },
+    /// A web view: a page in the panel's own folder, shown by the OS
+    /// webview, for what nothing native can show yet.
+    WebView {
+        /// The page, `.polywright/panels/<id>/….html` (or under
+        /// `.polywright/local/panels/`).
+        src: String,
+        /// Why no native component fits, which doubles as a request for one.
+        note: String,
+        /// What the page may reach beyond its folder.
+        capabilities: WebCapabilities,
+        /// How tall it is.
+        size: ViewSize,
+    },
+    /// A 3D model from a project file, in PolyWright's own viewer.
+    Model3D {
+        /// The `.glb`, `.gltf`, `.obj` or `.stl` file, relative to the
+        /// project root.
+        file: String,
+        /// How tall it is.
+        size: ViewSize,
+        /// Whether it shows its toolbar (Reset view, Wireframe, Background).
+        toolbar: bool,
+        /// More about its parts, by mesh or node name.
+        details: BTreeMap<String, NodeDetail>,
+    },
+}
+
+/// What a web view may reach beyond its own folder. The host checks every
+/// request against it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WebCapabilities {
+    /// `https://` origins it may load from, each once the user allows it.
+    pub network: Vec<String>,
+    /// Project files it may read: paths, or globs such as `models/**/*.glb`.
+    pub files: Vec<String>,
+}
+
+/// How tall a web view or 3D model is; its width is always its
+/// container's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewSize {
+    /// This many logical pixels, from [`web::MIN_HEIGHT`] to
+    /// [`web::MAX_HEIGHT`].
+    Height(u32),
+    /// A shape: the height follows the width.
+    Aspect(Aspect),
+}
+
+impl ViewSize {
+    /// The height, in logical pixels, at `width`.
+    pub fn height(self, width: f32) -> f32 {
+        match self {
+            Self::Height(pixels) => pixels as f32,
+            Self::Aspect(aspect) => width / aspect.ratio(),
+        }
+    }
+}
+
+/// A web view's or 3D model's shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Aspect {
+    /// 16:9.
+    Wide,
+    /// 4:3.
+    Standard,
+    /// 1:1.
+    Square,
+}
+
+impl Aspect {
+    /// Width over height.
+    pub fn ratio(self) -> f32 {
+        match self {
+            Self::Wide => 16.0 / 9.0,
+            Self::Standard => 4.0 / 3.0,
+            Self::Square => 1.0,
+        }
+    }
 }
 
 /// A button's action, with its context resolved.
@@ -460,6 +544,32 @@ pub enum Node {
         /// The tabs, in order.
         tabs: Vec<(String, Node)>,
     },
+    /// A web view.
+    WebView {
+        /// The component's id plus the template item, stable across renders.
+        id: String,
+        /// The page, relative to the project root.
+        src: String,
+        /// Why it is a web view.
+        note: String,
+        /// What the page may reach beyond its folder.
+        capabilities: WebCapabilities,
+        /// How tall it is.
+        size: ViewSize,
+    },
+    /// A 3D model.
+    Model3D {
+        /// The component's id plus the template item, stable across renders.
+        id: String,
+        /// The 3D file, relative to the project root.
+        file: String,
+        /// How tall it is.
+        size: ViewSize,
+        /// Whether it shows its toolbar.
+        toolbar: bool,
+        /// More about its parts, by mesh or node name.
+        details: BTreeMap<String, NodeDetail>,
+    },
     /// A Markdown, Diagram, Table or Chart whose bound file is missing, or
     /// is not the JSON it is read as: drawn as a quiet placeholder.
     Waiting {
@@ -519,7 +629,7 @@ pub enum A2uiError {
 
 /// Every supported component type, for messages.
 pub(crate) const SUPPORTED: &str = "Text, Button, Row, Column, List, Card, Divider, CheckBox, \
-    TextField, Markdown, Diagram, Table, Chart, Progress, Badge, Tabs";
+    TextField, Markdown, Diagram, Table, Chart, Progress, Badge, Tabs, WebView, Model3D";
 
 /// Validate `document` into a [`Surface`].
 ///

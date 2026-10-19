@@ -17,6 +17,7 @@
 //! | `diagram.rs` | native Mermaid diagrams | diagrams |
 //! | `panels.rs` | panels as files: pending tasks, broken files | panel files |
 //! | `viz.rs` | a generated panel's charts, tables, documents and tabs | components |
+//! | `web.rs` | a panel's web views and 3D models, as placeholders | web views |
 
 mod about;
 mod agents;
@@ -33,6 +34,7 @@ mod report;
 mod settings;
 mod start;
 mod viz;
+mod web;
 
 use eframe::egui;
 
@@ -103,5 +105,6 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(components::scenes());
     scenes.extend(diagram::scenes());
     scenes.extend(viz::scenes());
+    scenes.extend(web::scenes());
     scenes
 }

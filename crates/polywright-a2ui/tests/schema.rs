@@ -240,6 +240,14 @@ fn full_examples() -> Vec<(&'static str, Value)> {
             "Tabs",
             json!({"tabs": [{"label": "A", "child": "x"}, {"label": "B", "child": "y"}]}),
         ),
+        (
+            "WebView",
+            json!({"src": ".polywright/panels/map/index.html", "note": "No native map", "height": 300, "capabilities": {"network": ["https://tile.openstreetmap.org"], "files": ["data/*.json"]}}),
+        ),
+        (
+            "Model3D",
+            json!({"file": "models/robot.glb", "aspect": "4:3", "toolbar": false, "details": {"arm": {"text": "The arm", "file": "src/arm.ts", "panel": "p"}}}),
+        ),
     ]
 }
 
@@ -392,6 +400,23 @@ fn the_schema_refuses_shapes_parse_refuses() {
         ("Progress", json!({"value": "half"})),
         ("Badge", json!({"text": "a", "tone": "red"})),
         ("Tabs", json!({"tabs": [{"label": "A"}]})),
+        ("WebView", json!({"src": 1, "note": "n"})),
+        (
+            "WebView",
+            json!({"src": ".polywright/panels/m/a.html", "note": ""}),
+        ),
+        (
+            "WebView",
+            json!({"src": ".polywright/panels/m/a.html", "note": "n", "height": 100}),
+        ),
+        (
+            "WebView",
+            json!({"src": ".polywright/panels/m/a.html", "note": "n", "capabilities": {"keys": []}}),
+        ),
+        ("Model3D", json!({"file": 1})),
+        ("Model3D", json!({"file": {"file": "a.glb", "path": "/x"}})),
+        ("Model3D", json!({"file": "a.glb", "aspect": "2:1"})),
+        ("Model3D", json!({"file": "a.glb", "toolbar": "no"})),
         ("Image", json!({"url": "a.png"})),
     ];
     for (type_name, props) in wrong {

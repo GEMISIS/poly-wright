@@ -83,7 +83,9 @@ fn references(kind: &ComponentKind) -> Vec<&str> {
         | ComponentKind::Table { .. }
         | ComponentKind::Chart { .. }
         | ComponentKind::Progress { .. }
-        | ComponentKind::Badge { .. } => Vec::new(),
+        | ComponentKind::Badge { .. }
+        | ComponentKind::WebView { .. }
+        | ComponentKind::Model3D { .. } => Vec::new(),
     }
 }
 

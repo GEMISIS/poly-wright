@@ -30,6 +30,7 @@ pub mod pace;
 mod prefs;
 mod screens;
 mod views;
+mod web;
 mod welcome;
 
 pub mod icons;
@@ -45,3 +46,4 @@ pub use launch::{APP_ID, APP_NAME, LaunchConfig, native_options, window_title};
 pub use menu::{Menu, MenuAction, MenuItem, NativeMenu, StandardItem};
 pub use screens::settings::SettingsSection;
 pub use views::diagram::preview as diagram_preview;
+pub use web::WebPanels;

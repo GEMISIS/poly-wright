@@ -324,7 +324,8 @@ impl ChatState {
             | Event::CapabilityResolved { .. }
             | Event::BugReportDraft(_)
             | Event::BugReportFiled { .. }
-            | Event::Integrations { .. } => String::new(),
+            | Event::Integrations { .. }
+            | Event::WebPanelReply { .. } => String::new(),
         }
     }
 

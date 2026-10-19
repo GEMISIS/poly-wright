@@ -22,6 +22,7 @@ use crate::settings::CredentialSource;
 use crate::setup::SetupReport;
 use crate::specialist::{AgentSummary, ProjectSpecialist};
 use crate::task::{AnswerChoice, TaskAnswer, TaskRecord};
+use crate::web_panel::WebCall;
 use crate::workspace::WorkspaceManifest;
 use crate::{
     ActivityId, CapabilityRequestId, ConversationId, DecisionId, Project, ProjectSummary,
@@ -245,6 +246,23 @@ pub enum Command {
         draft: BugDraft,
         /// The bundle built for it, whose summary is the issue's body.
         bundle: BundleResult,
+    },
+    /// A web panel's page asked for something that needs the project, which
+    /// the host already checked against what the panel declared. Answers
+    /// with [`Event::WebPanelReply`].
+    WebPanel {
+        /// The panel.
+        view: String,
+        /// Which web view in the panel asked, echoed in the reply.
+        instance: String,
+        /// The folder of the view's page, `.polywright/panels/<view>` or
+        /// `.polywright/local/panels/<view>`, or `None` for one of
+        /// PolyWright's own pages.
+        folder: Option<String>,
+        /// The page's id for the request, echoed in the reply.
+        request: u64,
+        /// What it asked for.
+        call: WebCall,
     },
 }
 
@@ -567,6 +585,15 @@ pub enum Event {
         /// Whether it has a GitHub MCP server configured, so the Project
         /// Agent can file a bug report itself.
         github_mcp: bool,
+    },
+    /// The answer to a [`Command::WebPanel`].
+    WebPanelReply {
+        /// Which web view asked.
+        instance: String,
+        /// The page's id for the request.
+        request: u64,
+        /// The value, or why there is none.
+        result: Result<serde_json::Value, String>,
     },
 }
 

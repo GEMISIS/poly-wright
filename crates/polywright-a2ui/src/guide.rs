@@ -13,7 +13,7 @@ pub(crate) const GUIDE: &str = r##"Views are A2UI v0.9 documents limited to a sm
   Containers name their children by id; each component sits in one parent only
   (root in none), so a second copy needs its own id.
 - Types and properties (all required except variant, primary, action, details, Progress's
-  label, and tone):
+  label, tone, capabilities, toolbar, height and aspect):
   Text      text, variant ("h1" | "h2" | "body" | "caption"; default "body")
   Button    label, primary (bool; default false), action {"event": {"name": "...", "context": {...}}}
   Row, Column, List   children: ["id", ...] or {"path": "/array", "componentId": "template-id"}
@@ -31,6 +31,15 @@ pub(crate) const GUIDE: &str = r##"Views are A2UI v0.9 documents limited to a sm
   Progress  value (a number from 0 to 1), label
   Badge     text, tone ("neutral" | "accent" | "success" | "warning" | "danger"; default "neutral")
   Tabs      tabs [{"label": "Overview", "child": "id"}, ...]: one child shown at a time
+  Model3D   file: a .glb, .gltf, .obj or .stl in the project, shown with orbit, zoom and pan;
+            toolbar (bool; default true); details {"<mesh or node name>": {"text": "...",
+            "file": "src/a.ts", "panel": "<panel id>"}} shown when a part is clicked
+  WebView   src: an .html page in the panel's own folder, .polywright/panels/<panel id>/;
+            note: why nothing native fits; capabilities {"network": ["https://origin"],
+            "files": ["data/x.json", "models/**/*.glb"]} (globs allowed; the page reads them
+            with window.polywright.readFile/listFiles, or loads polywright://project/<path>)
+  Model3D and WebView take height (120-2000 pixels; default 360) or aspect ("16:9" | "4:3" |
+  "1:1"), not both; their width is their container's. They may sit anywhere, several per panel.
 - Any text, label, value, source, rows, labels, a series' values and context values may
   be literals, or {"path": "/json/pointer"} into data (RFC 6901: "~1" is "/", "~0" is "~").
   Inside a template, a path without a leading slash is relative to the current item, and
@@ -50,6 +59,9 @@ pub(crate) const GUIDE: &str = r##"Views are A2UI v0.9 documents limited to a sm
   numbers over categories or time  -> Chart ("bar" across categories, "line" over time)
   status                           -> Badge or Progress
   alternatives                     -> Tabs
+  a 3D model file                  -> Model3D
+  Prefer the native components. Use WebView only when nothing native fits (a map, a custom
+  canvas), always with a note saying why: the note asks for a native component.
   Prefer binding the files the project keeps (docs/, data/) to copying their content into data.
 - Mermaid (Diagram source and ```mermaid fences) is drawn for this flowchart subset:
   flowchart or graph with TD, TB, BT, LR or RL; nodes A, A[text], A(text), A([text]),

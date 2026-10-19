@@ -37,6 +37,7 @@ use crate::screens::start::{self, Created, StartScreen};
 use crate::screens::{Screen, ShellCtx, ShellRequest};
 use crate::theme;
 use crate::views::settings_view::Locations;
+use crate::web::{self, WebPanels};
 use crate::welcome::Welcome;
 use shell::Shell;
 
@@ -71,6 +72,9 @@ pub struct Services {
     pub open_project: OpenProject,
     /// The platform's menu bar, on macOS; `None` elsewhere and in tests.
     pub native_menu: Option<Box<dyn NativeMenu>>,
+    /// The web views' host, where the system has a webview; `None`
+    /// elsewhere and in tests, which draw web views as placeholders.
+    pub web_panels: Option<Box<dyn WebPanels>>,
 }
 
 /// The PolyWright shell.
@@ -275,6 +279,45 @@ impl PolyWrightApp {
         }
     }
 
+    /// Tell the web host what the frame showed, and carry out what its
+    /// pages asked: the project window answers them, or, with no project
+    /// open, they are told there is none. While a page has the keyboard,
+    /// no egui text field keeps it.
+    fn web(
+        &mut self,
+        ctx: &egui::Context,
+        window: &eframe::Frame,
+        now: f64,
+        requests: &mut Vec<ShellRequest>,
+    ) {
+        let Some(host) = self.services.web_panels.as_mut() else {
+            return;
+        };
+        if matches!(self.screen, Screen::Start(_)) {
+            web::no_project(ctx);
+        }
+        let frame = web::frame(ctx, now);
+        web::failed(ctx, host.sync(window, &frame));
+        let asked = host.take_requests();
+        let replies = match &mut self.screen {
+            Screen::Project(project) => {
+                let mut replies = project.web_requests(ctx, asked, requests);
+                replies.extend(project.model.take_web_replies());
+                replies
+            }
+            Screen::Start(_) => asked
+                .iter()
+                .map(|request| request.reply(Err(web::NO_PROJECT.to_owned())))
+                .collect(),
+        };
+        for reply in &replies {
+            host.respond(reply);
+        }
+        if host.focused().is_some() {
+            ctx.memory_mut(|memory| memory.stop_text_input());
+        }
+    }
+
     /// Record the CPU time eframe reports during `frame` (it is the previous
     /// frame's), once per frame however many passes the frame takes.
     fn measure(&mut self, frame: u64, cpu_usage: Option<f32>) {
@@ -366,6 +409,7 @@ impl eframe::App for PolyWrightApp {
         let frame_number = ctx.cumulative_frame_nr() + 1;
         self.first_frame();
         self.measure(frame_number, frame.info().cpu_usage);
+        web::begin(&ctx, self.services.web_panels.is_some());
         self.launcher_events(now);
         let menus = self.menus(&ctx);
         for action in self.commands(&ctx, &menus) {
@@ -401,6 +445,7 @@ impl eframe::App for PolyWrightApp {
         }
         let mut auditioned = self.welcome(ui, now);
         auditioned.extend(self.dialogs(ui, now));
+        self.web(&ctx, frame, now, &mut requests);
         let cues = match &mut self.screen {
             Screen::Start(_) => Vec::new(),
             Screen::Project(project) => {
