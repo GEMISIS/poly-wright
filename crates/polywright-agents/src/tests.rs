@@ -4,11 +4,14 @@
 use std::collections::BTreeSet;
 
 use polywright_backend::tools::{
-    ASK_USER, AskUserArgs, DISPATCH_SPECIALIST, DispatchArgs, LIST_DIR, ListDirArgs,
+    ASK_USER, AskUserArgs, CHECK_CAPABILITY, CREATE_SPECIALIST, CheckCapabilityArgs,
+    CreateSpecialistArgs, DISPATCH_SPECIALIST, DispatchArgs, LIST_DIR, ListDirArgs,
     PROPOSE_PROJECT, PROPOSE_VIEW, ProposeProjectArgs, ProposeViewArgs, READ_FILE,
-    RECORD_ASSUMPTION, ReadFileArgs, RecordAssumptionArgs, SEARCH_FILES, SearchFilesArgs,
+    RECORD_ASSUMPTION, ReadFileArgs, RecordAssumptionArgs, SEARCH_FILES, ScoutReport,
+    SearchFilesArgs, SpecialistDraft,
 };
 use polywright_backend::{AgentCatalog, SpecialistDefinition, ToolSpec};
+use polywright_core::capability::{ConnectHow, ContentNeed, Direction};
 use polywright_core::decision::{AutonomyLevel, DecisionCategory, Door, Impact};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -245,6 +248,20 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "acceptance": ["npm test passes", "A todo without a date still renders"]
         }),
     );
+    holds::<CreateSpecialistArgs>(
+        &tools,
+        CREATE_SPECIALIST,
+        json!({
+            "purpose": "Check the game's meshes for holes and flipped normals",
+            "needs": [{"mime": "model/obj", "direction": "read", "why": "it reads the meshes"}],
+            "read_only": true
+        }),
+    );
+    holds::<CheckCapabilityArgs>(
+        &tools,
+        CHECK_CAPABILITY,
+        json!({"needs": [{"mime": "image/png", "direction": "write", "why": "it draws sprites"}]}),
+    );
     holds::<ProposeViewArgs>(
         &tools,
         PROPOSE_VIEW,
@@ -387,6 +404,15 @@ fn enums_list_exactly_the_serde_names() {
     assert_eq!(enum_of(agent, ASK_USER, "impact"), impacts);
     assert_eq!(enum_of(agent, RECORD_ASSUMPTION, "category"), categories);
     assert_eq!(enum_of(agent, RECORD_ASSUMPTION, "impact"), impacts);
+    let directions = json!(names(&[Direction::Read, Direction::Write]));
+    for name in [CREATE_SPECIALIST, CHECK_CAPABILITY] {
+        assert_eq!(
+            tool(agent, name).parameters["properties"]["needs"]["items"]["properties"]["direction"]
+                ["enum"],
+            directions,
+            "{name}"
+        );
+    }
     let creator = &catalog.project_creator.tools;
     assert_eq!(enum_of(creator, ASK_USER, "category"), categories);
     assert_eq!(
@@ -426,6 +452,8 @@ fn the_agents_have_the_contracted_tools_in_order() {
             ASK_USER,
             RECORD_ASSUMPTION,
             DISPATCH_SPECIALIST,
+            CREATE_SPECIALIST,
+            CHECK_CAPABILITY,
             PROPOSE_VIEW
         ]
     );
@@ -492,6 +520,11 @@ fn the_project_agent_names_every_one_way_category_and_tool() {
     }
     for phrase in [
         "investigator",
+        "# When no specialist fits",
+        "# Content a model must handle",
+        "model/obj",
+        "If they declined",
+        "if they dismiss it",
         "Changes view",
         "Apply or Discard",
         "Never claim work was done that wasn't",
@@ -889,11 +922,286 @@ fn every_name_shown_to_people_is_ascii() {
         texts.push(t.description.as_str());
         texts.extend(strings(&t.parameters));
     }
-    for s in &catalog.specialists {
+    for s in catalog
+        .specialists
+        .iter()
+        .chain([&catalog.agent_creator, &catalog.provider_scout])
+    {
         texts.push(s.name.as_str());
         texts.push(s.description.as_str());
     }
     for text in texts {
         assert!(text.is_ascii(), "ASCII only: {text}");
+    }
+}
+
+// ── The agent creator and the provider scout ─────────────────────────────────
+
+fn output_spec(name: &str, schema: Value) -> Vec<ToolSpec> {
+    vec![ToolSpec {
+        name: name.to_string(),
+        description: String::new(),
+        parameters: schema,
+    }]
+}
+
+/// The one stage of `graph` that ends the run.
+fn terminal(graph: &Value) -> &Value {
+    let edges = graph["edges"].as_array().expect("edges");
+    let ends: Vec<&Value> = stages(graph)
+        .iter()
+        .filter(|st| !edges.iter().any(|e| e["from"] == st["name"]))
+        .collect();
+    assert_eq!(ends.len(), 1, "one terminal stage");
+    ends[0]
+}
+
+#[test]
+fn the_answers_schemas_match_their_types() {
+    let need = json!({"mime": "model/obj", "direction": "read", "why": "it reads the meshes"});
+    holds::<ContentNeed>(
+        &output_spec("need", tools::content_need()),
+        "need",
+        need.clone(),
+    );
+    holds::<SpecialistDraft>(
+        &output_spec("draft", tools::specialist_draft()),
+        "draft",
+        json!({
+            "id": "mesh-checker",
+            "name": "Mesh checker",
+            "description": "Checks meshes for holes.",
+            "read_only": true,
+            "needs": [need],
+            "graph": {"entry": "inspect"}
+        }),
+    );
+    holds::<ScoutReport>(
+        &output_spec("report", tools::scout_report()),
+        "report",
+        json!({
+            "summary": "OpenRouter serves a model that reads meshes.",
+            "how": {"kind": "api_key", "provider": "openrouter"},
+            "sources": ["https://openrouter.ai/models"]
+        }),
+    );
+}
+
+#[test]
+fn every_way_to_connect_fits_the_scouts_schema() {
+    let schema = &tools::scout_report()["properties"]["how"];
+    let all = [
+        ConnectHow::ApiKey {
+            provider: "openai".to_string(),
+            get_key_url: Some("https://platform.openai.com/api-keys".to_string()),
+        },
+        ConnectHow::SignIn {
+            provider: "codex".to_string(),
+        },
+        ConnectHow::Endpoint {
+            name: "openrouter".to_string(),
+            base_url: "https://openrouter.ai/api/v1".to_string(),
+            models: vec!["acme/mesh-1".to_string()],
+            needs_key: true,
+        },
+        ConnectHow::Script {
+            name: "acme".to_string(),
+            source: "fn initialize(config) { #{} }".to_string(),
+            base_url: Some("https://api.acme.test".to_string()),
+            models: vec!["mesh-1".to_string()],
+            needs_key: false,
+        },
+    ];
+    let mut kinds = Vec::new();
+    for how in &all {
+        let value = serde_json::to_value(how).expect("serializes");
+        assert_eq!(check(schema, &value, "how"), Ok(()), "{value}");
+        kinds.push(value["kind"].clone());
+    }
+    assert_eq!(schema["properties"]["kind"]["enum"], json!(kinds));
+}
+
+#[test]
+fn the_creator_and_the_scout_are_well_formed_and_answer_in_json() {
+    let catalog = catalog();
+    let creator = &catalog.agent_creator;
+    let scout = &catalog.provider_scout;
+    assert_eq!(
+        (creator.id.as_str(), scout.id.as_str()),
+        (AGENT_CREATOR_ID, PROVIDER_SCOUT_ID)
+    );
+    assert_eq!(
+        catalog.specialist(AGENT_CREATOR_ID),
+        None,
+        "not dispatchable"
+    );
+    assert_eq!(
+        catalog.specialist(PROVIDER_SCOUT_ID),
+        None,
+        "not dispatchable"
+    );
+    let answers = [
+        (creator, tools::specialist_draft()),
+        (scout, tools::scout_report()),
+    ];
+    for (s, schema) in answers {
+        let (id, graph) = (&s.id, &s.graph);
+        assert!(s.read_only, "{id}: read-only");
+        assert!(s.description.len() > 40, "{id}: describes itself");
+        assert!(
+            graph["title"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("PolyWright ")),
+            "{id}: titled"
+        );
+        let names = stage_names(graph);
+        assert!(
+            names.contains(graph["entry"].as_str().expect("entry")),
+            "{id}"
+        );
+        for edge in graph["edges"].as_array().expect("edges") {
+            for end in ["from", "to"] {
+                let stage = edge[end].as_str().expect("an edge end");
+                assert!(names.contains(stage), "{id}: edge {end} {stage}");
+            }
+        }
+        let end = terminal(graph);
+        assert_eq!(end["mode"], "output", "{id}");
+        assert_eq!(tools_of(end), ["submit_output"], "{id}");
+        assert_eq!(end["output"]["format"], "json", "{id}");
+        assert_eq!(end["output"]["schema"], schema, "{id}: the type's schema");
+        // Every working stage still reports when it fails or runs out of
+        // ways forward.
+        let edges = graph["edges"].as_array().expect("edges");
+        for stage in stages(graph).iter().filter(|st| st["mode"] != "output") {
+            for when in ["error", "dead_end"] {
+                assert!(
+                    edges
+                        .iter()
+                        .any(|e| e["from"] == stage["name"] && e["when"] == when),
+                    "{id}: {} has a {when} edge",
+                    stage["name"]
+                );
+            }
+        }
+        // Nothing writes or runs anything, and no stage loosens that.
+        for tool in [
+            "write_file",
+            "edit_file",
+            "shell",
+            "bash",
+            "install_global_tool",
+        ] {
+            assert_eq!(graph["tool_permissions"][tool], "deny", "{id}: {tool}");
+        }
+        for stage in stages(graph) {
+            assert!(stage.get("tool_permissions").is_none(), "{id}");
+            assert!(stage["max_iterations"].as_u64().is_some(), "{id}: capped");
+            for tool in tools_of(stage) {
+                assert!(
+                    !["write_file", "edit_file", "shell", "bash"].contains(&tool),
+                    "{id}: {} offers {tool}",
+                    stage["name"]
+                );
+            }
+        }
+        let regions: BTreeSet<&str> = graph["layout"]["regions"]
+            .as_array()
+            .expect("regions")
+            .iter()
+            .map(|r| r["name"].as_str().expect("a region name"))
+            .collect();
+        for input in graph["inputs"].as_array().expect("inputs") {
+            let region = input["binds"][0]["region"].as_str().expect("bound");
+            assert!(regions.contains(region), "{id}: {region} exists");
+        }
+        assert!(graph.get("compaction").is_none(), "{id}: no compaction");
+        // The answer's schema may describe a provider; the graph never
+        // routes to one.
+        let mut routing = graph.clone();
+        for stage in routing["stages"].as_array_mut().expect("stages") {
+            stage["output"]["schema"].take();
+        }
+        for object in objects(&routing) {
+            assert!(!object.contains_key("provider"), "{id}: names a provider");
+            assert!(!object.contains_key("file"), "{id}: names a file");
+        }
+        for text in strings(graph) {
+            assert!(text.is_ascii(), "{id}: ASCII only: {text}");
+        }
+    }
+}
+
+#[test]
+fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
+    let catalog = catalog();
+    let graph = &catalog.agent_creator.graph;
+    let inputs: Vec<&str> = graph["inputs"]
+        .as_array()
+        .expect("inputs")
+        .iter()
+        .map(|i| i["name"].as_str().expect("a name"))
+        .collect();
+    assert_eq!(inputs, SPECIALIST_INPUTS);
+    let examples = graph["layout"]["regions"]
+        .as_array()
+        .expect("regions")
+        .iter()
+        .find(|r| r["name"] == "examples")
+        .expect("an examples region");
+    let example: Value = serde_json::from_str(
+        examples["seed"]["literal"]
+            .as_str()
+            .expect("a literal seed"),
+    )
+    .expect("the example is JSON");
+    assert_eq!(example, specialist(&catalog, INVESTIGATOR_ID).graph);
+    let prompt = terminal(graph)["system_prompt"].as_str().expect("a prompt");
+    let prompt = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+    for phrase in [
+        "allows write_file and edit_file",
+        "Never \"allow\" the shell",
+        "never a provider",
+        "Leviath's built-in tools only",
+        "task (also \"required\": true), constraints, acceptance, project, request",
+        "\"format\": \"markdown\"",
+        "never run it again or get its effect another way",
+        "mesh-checker",
+        "read_only: true when it only reads",
+    ] {
+        assert!(prompt.contains(phrase), "says {phrase:?}");
+    }
+}
+
+#[test]
+fn the_scout_searches_the_web_and_prefers_what_already_exists() {
+    let catalog = catalog();
+    let graph = &catalog.provider_scout.graph;
+    let research = &stages(graph)[0];
+    assert_eq!(graph["entry"], research["name"]);
+    let tools = tools_of(research);
+    assert!(tools.contains(&"web_search") && tools.contains(&"web_fetch"));
+    assert_eq!(graph["tool_permissions"]["web_search"], "allow");
+    assert_eq!(graph["tool_permissions"]["web_fetch"], "allow");
+    let inputs: Vec<&str> = graph["inputs"]
+        .as_array()
+        .expect("inputs")
+        .iter()
+        .map(|i| i["name"].as_str().expect("a name"))
+        .collect();
+    assert_eq!(inputs, ["task", "catalog"]);
+    let report = terminal(graph)["system_prompt"].as_str().expect("a prompt");
+    let report = report.split_whitespace().collect::<Vec<_>>().join(" ");
+    let order = |phrase: &str| report.find(phrase).unwrap_or_else(|| panic!("{phrase}"));
+    assert!(order("A provider in `catalog`") < order("An OpenAI-compatible endpoint"));
+    assert!(order("An OpenAI-compatible endpoint") < order("A provider script, the last resort"));
+    for phrase in [
+        "minimal and readable",
+        "fn initialize(config)",
+        "fn inference(state, request)",
+        "no env_var",
+        "Never invent a model id",
+    ] {
+        assert!(report.contains(phrase), "says {phrase:?}");
     }
 }

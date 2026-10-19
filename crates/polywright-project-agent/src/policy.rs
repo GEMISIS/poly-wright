@@ -138,6 +138,21 @@ pub fn accept_view(preferences: &EffectivePreferences) -> bool {
     preferences.autonomy == AutonomyLevel::Autonomous
 }
 
+/// Whether a project specialist the agent creator designed is saved without
+/// asking. Saving one is a two-way door (it can be removed again), decided
+/// like a low-impact `code` assumption under the preferences, except that a
+/// specialist that can change files or run commands always goes to the
+/// user first, whatever the preferences.
+pub fn accept_specialist(preferences: &EffectivePreferences, changes_things: bool) -> bool {
+    !changes_things
+        && assumption(
+            preferences,
+            DecisionCategory::Code,
+            Door::TwoWay,
+            Impact::Low,
+        ) == Verdict::Proceed
+}
+
 /// The door of anything a specialist still asks the user about, such as a tool
 /// approval: always one-way, since it is outside the task's unattended
 /// envelope, so the user decides.

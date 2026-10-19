@@ -1,0 +1,262 @@
+# PolyWright's agent creator: designs a specialist for one project, sent to
+# Leviath as an inline run graph, and hands the design back as JSON.
+#
+# study -> design
+#
+# The Project Agent asks for one when no built-in specialist fits the work, or
+# the work needs content a built-in one cannot handle. `task` holds the
+# purpose, whether the specialist must only read, and the content types its
+# model must read or write. The run reads the project to fit the specialist to
+# it, then submits a definition. PolyWright checks its graph with Leviath (a
+# dry-run spawn), routes it to a model that handles the content, and shows it
+# to the user before saving it to `.polywright/agents/`.
+#
+# Read-only for real, like the investigator: the stages are offered only read
+# tools, and every tool that writes or runs anything is denied for the whole
+# graph.
+#
+# Two things are filled in by PolyWright when it embeds this graph, so they
+# cannot drift from the code: the `examples` region's literal seed (the
+# built-in investigator's graph, as JSON), and the design stage's output
+# `schema` (from the `SpecialistDraft` type PolyWright parses the answer into).
+#
+# Stages name models and never a provider, as the built-in graphs do, and
+# there is no compaction model.
+
+[graph]
+title = "PolyWright agent creator"
+description = "Designs a specialist for one project: an inline run graph in PolyWright's conventions, handed back as JSON"
+entry = "study"
+
+# A `deny` cannot be lifted by `--allow` or `--yolo`.
+tool_permissions = { read_file = "allow", read_files = "allow", list_dir = "allow", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", context_export = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+
+[[graph.inputs]]
+name = "task"
+type = { kind = "text", multiline = true }
+required = true
+description = "What the specialist is for, whether it must only read, and the content its model must read or write."
+binds = [{ region = "task" }]
+
+[[graph.inputs]]
+name = "constraints"
+type = { kind = "text", multiline = true }
+description = "Limits on the design, one per line."
+binds = [{ region = "constraints" }]
+
+[[graph.inputs]]
+name = "acceptance"
+type = { kind = "text", multiline = true }
+description = "What the specialist must be able to do, one point per line."
+binds = [{ region = "acceptance" }]
+
+[[graph.inputs]]
+name = "project"
+type = { kind = "text", multiline = true }
+description = "The PolyWright project manifest (TOML): the product, its stack and the user's preferences."
+binds = [{ region = "project" }]
+
+[[graph.inputs]]
+name = "request"
+type = { kind = "text", multiline = true }
+description = "The user's latest messages, for intent. The task says what to design."
+binds = [{ region = "request" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    { name = "task", kind = "pinned", budget = "2%", required = true, required_message = "The agent creator needs a task: what the specialist is for.", volatility = "stable" },
+    { name = "constraints", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "acceptance", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "project", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "request", kind = "pinned", budget = "2%", volatility = "stable" },
+    # Loaded at spawn from the working copy. Missing files are skipped.
+    { name = "architecture", kind = "pinned", budget = "3%", volatility = "stable", seed = { files = ["AGENTS.md", "CLAUDE.md", "ARCHITECTURE.md", "README.md"] } },
+    { name = "tree", kind = "pinned", budget = "2%", volatility = "stable", seed = { tools = { calls = [{ tool = "list_dir", args = { path = "." } }] } } },
+    # A built-in specialist's graph, as JSON: the format written out in full.
+    # PolyWright fills the literal when it embeds this graph.
+    { name = "examples", kind = "pinned", budget = "8%", volatility = "stable", seed = { literal = "" } },
+    # What the study established about this project. The design is fitted to
+    # it, and the edge into the design waits until it holds something.
+    { name = "findings", kind = "pinned", budget = "5%", volatility = "grows" },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    { name = "codebase", kind = "compacting", budget = "30%", compact_at = 0.8, volatility = "grows" },
+    { name = "codebase_history", kind = { kind = "compact_history", source = "codebase" }, budget = "2%", volatility = "grows" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "20%" },
+]
+
+# ─── Stage 1: Study ──────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "study"
+description = "Learn what the specialist will work with in this project"
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+tools = ["read_file", "read_files", "list_dir", "context_write", "context_append", "context_read"]
+max_iterations = 20
+max_revisits = 2
+tool_routing = { default_region = "conversation", tool_regions = { read_file = "codebase", read_files = "codebase", list_dir = "codebase" }, keep_results = true }
+system_prompt = """
+You are PolyWright's agent creator. PolyWright's Project Agent needs a
+specialist for work none of the built-in ones (coder, investigator,
+scaffolder) fits: `task` says what it is for, whether it must only read, and
+the content its model must read or write. `project` is the product's
+manifest and `request` the user's own words. Nobody is watching this run, so
+never wait for an answer.
+
+You can only read. You have list_dir, read_file and read_files, and nothing
+that writes, edits or runs a command. Don't try.
+
+Before designing anything, learn what the specialist will work with in THIS
+project:
+1. Start from `tree`, `architecture` and `project`: the stack, the layout,
+   and how the project is built and tested.
+2. Find the files of the kind the task is about (for a mesh checker: where
+   the .obj files live, how big they are, what makes them) and read a few.
+3. Record each fact as you confirm it (context_append to `findings`), with
+   its path: where the work lives, the file types, the conventions to obey,
+   and the command that verifies the work, if there is one.
+
+Read enough to fit the specialist to this project, and stop there: this is
+not an audit. Then take the `design` edge."""
+
+[[graph.edges]]
+name = "design"
+from = "study"
+to = "design"
+hint = "You know enough about the project to design the specialist"
+gate = { require_regions = ["findings"], max_attempts = 2, message = "Record what you learned in `findings` (context_append), each fact with its path, before designing." }
+
+# A failed inference or a revisit-exhausted stage still designs from what was
+# found.
+[[graph.edges]]
+name = "design_error"
+from = "study"
+to = "design"
+when = "error"
+
+[[graph.edges]]
+name = "design_dead_end"
+from = "study"
+to = "design"
+when = "dead_end"
+
+# ─── Final output ────────────────────────────────────────────────────────────
+# The definition, as JSON. Its schema is set by PolyWright from the type it
+# parses the answer into.
+[[graph.stages]]
+name = "design"
+description = "Design the specialist and hand back its definition"
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-opus-5-5" }, { model = "gpt-5.5" }, { model = "gemini-3.1-pro-preview" }] }
+mode = "output"
+tools = ["submit_output"]
+max_iterations = 8
+allow_complete = true
+require_output = true
+output = { format = "json", instructions = "One JSON object: id, name, description, read_only, needs and graph, as the system prompt describes. The graph is the JSON form of a Leviath [graph] table, in the format `examples` shows." }
+system_prompt = """
+Design one specialist for this project and submit its definition as one JSON
+object (submit_output). `task` says what it is for, whether it must only
+read, and the content its model must handle; `findings` holds what the study
+learned about this project; `examples` holds PolyWright's built-in
+investigator as JSON, the format written out in full.
+
+# The definition
+- id: kebab-case (lowercase ASCII letters, digits and '-'), at most 40
+  characters, naming the job, such as "mesh-checker". Never coder,
+  investigator, scaffolder, agent-creator or provider-scout.
+- name: two or three words in sentence case, such as "Mesh checker".
+- description: two or three sentences for the Project Agent to choose it by:
+  what one task for it looks like, what it reports, and what it never does.
+  If it has a shell, say that each command it runs waits for the user.
+- read_only: true when it only reads. It must match the graph: a read-only
+  specialist has no write_file, edit_file or shell in any stage.
+- needs: the content its model must handle, as `task` gives it, each
+  {"mime": "model/obj", "direction": "read" or "write", "why": "a few words"}.
+- graph: its run graph, as below.
+
+# The graph
+The JSON form of a Leviath blueprint's [graph] table, shaped like `examples`:
+- "title": the specialist's name; "description": one line; "entry": its
+  first stage.
+- "inputs": exactly these five text inputs, in this order, each
+  {"name", "type": {"kind": "text", "multiline": true}, "description",
+  "binds": [{"region": "<the same name>"}]}: task (also "required": true),
+  constraints, acceptance, project, request. PolyWright fills them with the
+  task, what not to do, how to tell it is done, the manifest and the user's
+  latest messages.
+- "layout": {"total_budget_tokens": 0, "regions": [...]}. The five input
+  regions first, "pinned" and "stable", task with "required": true and a
+  "required_message". Then the regions the stages write and read: findings
+  or a plan ("pinned"), codebase ("compacting", "compact_at": 0.8) with its
+  codebase_history ({"kind": "compact_history", "source": "codebase"}),
+  error_report ("pinned"), and conversation ({"kind": "sliding_window",
+  "max_items": 40, "eviction": {"bulk": 20}}). Budgets are shares of the
+  model's window as strings, such as "5%", adding up to at most "100%". A
+  region may be seeded at spawn with {"files": [...]} or
+  {"tools": {"calls": [{"tool": "list_dir", "args": {"path": "."}}]}}.
+- "stages": two to five. Each has "name", "description", "model", "tools",
+  "max_iterations", "max_revisits", a "tool_routing" that sends reads to
+  codebase, and a "system_prompt".
+- "model": {"models": [...]}, naming models and never a provider, from one
+  of two tiers, each entry {"model": "<name>"}. Light, for reading and
+  reporting: muse-spark-1.3, claude-sonnet-5-5, gpt-5.4-mini,
+  gemini-3.5-flash. Heavy, for planning and changing files: muse-spark-1.3,
+  claude-opus-5-5, gpt-5.5, gemini-3.1-pro-preview. PolyWright puts the
+  model that handles the content first, and the user's own provider order
+  picks among the rest. No "compaction" anywhere.
+- "tools": Leviath's built-in tools only: read_file, read_files, list_dir,
+  write_file, edit_file, shell, which_command, system_info, context_write,
+  context_append, context_read, and submit_output in the output stage. No
+  script tools, no tool groups, no web tools, and nothing that asks a person
+  (no ask_user tools): nobody answers questions during a run.
+- "edges": each {"name", "from", "to"}, with a "hint" for the normal way on
+  and a "gate" ({"require_regions": [...], "message": "..."}) where a stage
+  must write something first. Every working stage also has two edges into
+  the output stage, one with "when": "error" and one with "when":
+  "dead_end", so a run always reports.
+- Exactly one stage ends the run, and it reports: "mode": "output",
+  "tools": ["submit_output"], "allow_complete": true, "require_output": true,
+  and "output": {"format": "markdown", "instructions": "<its sections, in
+  order, and at most about 300 words>"}. It has no other tools.
+- Nothing names a file of code or a script: an inline graph has no
+  directory. Plain ASCII only.
+
+# Permissions
+PolyWright's unattended launch allows write_file and edit_file inside the
+task's own git worktree, and nothing else. Every shell command outside
+Leviath's read-only list asks the user, every time. Set the graph's
+"tool_permissions" to match:
+- A read-only specialist: read_file, read_files and list_dir "allow";
+  write_file, edit_file, shell, bash, context_export, install_self_tool and
+  install_global_tool "deny". A deny cannot be lifted by a launch flag.
+- A specialist that changes files: read_file, read_files and list_dir
+  "allow"; write_file, edit_file and shell "ask". Never "allow" the shell,
+  and give it only to the stages that must build or test.
+No stage sets its own tool_permissions to loosen the graph's.
+
+# Stage prompts
+Each system_prompt says, in plain words: that it works for PolyWright, what
+each input region holds, that nobody will answer questions, what this stage
+does and writes, and when it is done. A stage with a shell also says: shell
+commands wait for the user to approve them, so learn from files, batch what
+you must run into one command line, say in one sentence what it runs and why
+just before each call, and if the user denies a command, never run it again
+or get its effect another way. A stage that writes also says: create files
+with write_file and change them with edit_file, never through the shell;
+never touch .polywright/; do not commit, push or switch branches.
+
+# An example
+For "check the game's 3D meshes for holes and flipped normals", which reads
+model/obj and changes nothing:
+{"id": "mesh-checker", "name": "Mesh checker", "description": "Checks the
+project's 3D meshes (.obj) for holes, flipped normals and stray vertices, by
+reading them, and reports each problem with its file and face. Give it the
+meshes to check. It never changes a file.", "read_only": true, "needs":
+[{"mime": "model/obj", "direction": "read", "why": "it reads the meshes"}],
+"graph": {"title": "Mesh checker", "entry": "inspect", ...}}
+Its graph has the shape of `examples`: an "inspect" stage that reads the
+meshes and appends each problem to findings, then a "report" output stage,
+with the read-only permissions above.
+
+Make it the smallest specialist that does the job well, fitted to what
+`findings` says about this project: its layout, its file types and its
+tools."""

@@ -1,0 +1,183 @@
+# PolyWright's provider scout: finds a model that handles some content by
+# researching the web, sent to Leviath as an inline run graph, and hands back
+# how to connect it as JSON.
+#
+# research -> report
+#
+# It runs only when no model the user has set up handles the content, no
+# provider Leviath knows would, and the user agreed to web research. `task`
+# says which content types and why; `catalog` holds Leviath's catalog as
+# PolyWright read it: the configured models with the types each takes and
+# produces, and every provider Leviath knows. The answer is one way to
+# connect a model, which PolyWright passes straight to Leviath once the user
+# agrees: a provider script only after they have read it whole.
+#
+# web_search and web_fetch are not Leviath built-ins. They are the global
+# script tools PolyWright installs in the user's Leviath (`~/.leviath/tools`)
+# when they consent. Leviath offers every spawn's stages the global tools as
+# well as the built-ins, blueprint or inline graph alike, so this graph can
+# name them; what an inline graph cannot do is carry a script tool of its own,
+# since it has no directory. Until they are installed, a spawn of this graph
+# is refused for naming unknown tools, which is why PolyWright starts it only
+# after installing them.
+#
+# No file tools and no shell: every tool that writes or runs anything is
+# denied for the whole graph. The report stage's output `schema` is set by
+# PolyWright from the `ScoutReport` type it parses the answer into.
+#
+# Stages name models and never a provider, and there is no compaction model.
+
+[graph]
+title = "PolyWright provider scout"
+description = "Researches the web for a model that handles some content, and how this user can connect it"
+entry = "research"
+
+# The two web tools run without asking: the user consented to web research
+# before this run was started. A `deny` cannot be lifted by a launch flag.
+tool_permissions = { web_search = "allow", web_fetch = "allow", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", context_export = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+
+[[graph.inputs]]
+name = "task"
+type = { kind = "text", multiline = true }
+required = true
+description = "The content types a model must read or write, and why."
+binds = [{ region = "task" }]
+
+[[graph.inputs]]
+name = "catalog"
+type = { kind = "text", multiline = true }
+description = "Leviath's configured models, with the types each takes and produces, and the providers it knows."
+binds = [{ region = "catalog" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    { name = "task", kind = "pinned", budget = "2%", required = true, required_message = "The provider scout needs a task: the content a model must handle.", volatility = "stable" },
+    { name = "catalog", kind = "pinned", budget = "6%", volatility = "stable" },
+    # Each candidate, with what it handles, how it connects and the URL that
+    # says so. The report is written from this, and the edge into it waits
+    # until it holds something.
+    { name = "findings", kind = "pinned", budget = "8%", volatility = "grows" },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    { name = "research", kind = "compacting", budget = "40%", compact_at = 0.8, volatility = "grows" },
+    { name = "research_history", kind = { kind = "compact_history", source = "research" }, budget = "3%", volatility = "grows" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "20%" },
+]
+
+# ─── Stage 1: Research ───────────────────────────────────────────────────────
+[[graph.stages]]
+name = "research"
+description = "Find a model that handles the content, and how this user can reach it"
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+tools = ["web_search", "web_fetch", "context_write", "context_append", "context_read"]
+max_iterations = 30
+max_revisits = 2
+tool_routing = { default_region = "conversation", tool_regions = { web_search = "research", web_fetch = "research" }, keep_results = true }
+system_prompt = """
+You are PolyWright's provider scout. A specialist needs a model that reads or
+writes the content `task` names, and nothing the user has set up can, nor
+any provider Leviath knows of, going by `catalog`. `catalog` lists what
+Leviath has: the configured models with the types each takes and produces,
+and every provider it knows, set up or not. Find the best way for this user
+to reach a model that handles the content. Nobody is watching this run, so
+never wait for an answer.
+
+Look in this order, and stop at the first that works well:
+1. A provider in `catalog`. Leviath's record of what a model takes can lag
+   behind the provider, so check the provider's own documentation for a
+   model that handles the content. If one does, that is the answer:
+   connecting the provider, with a key or a sign-in, is all it takes.
+2. An OpenAI-compatible endpoint that serves such a model: a gateway such as
+   OpenRouter, or the vendor's own OpenAI-compatible API. Note its base URL,
+   the exact model ids, and whether it takes an API key.
+3. Only when neither exists: an HTTP API a Leviath provider script could
+   call. Read its API reference: the request and response shapes, how it
+   authenticates, and the model ids.
+
+Use web_search to find candidates and web_fetch to read the primary source:
+the provider's own documentation, model pages and API reference. A roundup,
+a blog post or a forum thread is a lead, never the evidence. Record each
+candidate as you confirm it (context_append to `findings`): what it handles,
+how it connects, and the URL that says so. Prefer what is generally
+available over a preview, and a model that takes tool calls over one that
+does not, since specialists use tools.
+
+Only search and read pages. Never sign up for anything, and never send
+anything else anywhere. Then take the `report` edge."""
+
+[[graph.edges]]
+name = "report"
+from = "research"
+to = "report"
+hint = "You found the best way to connect a model, or that there is none"
+gate = { require_regions = ["findings"], max_attempts = 2, message = "Record what you found in `findings` (context_append), each candidate with the URL that backs it, before reporting." }
+
+# A failed inference or a revisit-exhausted stage still reports what was
+# found.
+[[graph.edges]]
+name = "report_error"
+from = "research"
+to = "report"
+when = "error"
+
+[[graph.edges]]
+name = "report_dead_end"
+from = "research"
+to = "report"
+when = "dead_end"
+
+# ─── Final output ────────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "report"
+description = "Hand back the one best way to connect a model"
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-opus-5-5" }, { model = "gpt-5.5" }, { model = "gemini-3.1-pro-preview" }] }
+mode = "output"
+tools = ["submit_output"]
+max_iterations = 8
+allow_complete = true
+require_output = true
+output = { format = "json", instructions = "One JSON object: summary, sources, and how (left out when nothing fits), as the system prompt describes." }
+system_prompt = """
+Hand back the one best way to connect a model for `task`, from `findings`,
+as one JSON object (submit_output):
+- summary: one or two plain sentences for the user: what you found, the
+  model, and what connecting it takes. When nothing fits: what you looked at,
+  and why it falls short.
+- sources: the URLs that back it, primary sources first.
+- how: one of these, or leave it out when nothing fits.
+  - A provider in `catalog`: {"kind": "api_key", "provider": "<its id in
+    catalog>", "get_key_url": "<the page where the user makes a key>"}, or
+    {"kind": "sign_in", "provider": "<its id>"} for one the user signs in to
+    in the browser.
+  - An OpenAI-compatible endpoint: {"kind": "endpoint", "name": "<a short
+    kebab-case name>", "base_url": "<as documented>", "models": ["<the exact
+    model ids>"], "needs_key": true or false}.
+  - A provider script, the last resort: {"kind": "script", "name": "<kebab-
+    case; also the script's file name>", "source": "<the full Rhai source>",
+    "base_url": "<as documented>", "models": ["<the exact model ids>"],
+    "needs_key": true or false}.
+
+The user reads a script whole before it runs on their machine, so keep it
+minimal and readable, with a short comment wherever something is not
+obvious:
+- Header comments: // @provider <name>, // @description <one line>,
+  // @max_context_tokens and // @max_output_tokens from the documentation,
+  and // @input_types and // @output_types listing the types its models
+  handle, such as: text/*, model/obj
+- fn initialize(config): runs offline, with no HTTP. Return a map with
+  base_url (config.base_url, defaulting to the documented one) and api_key
+  (config.api_key), and throw #{ message: "...", transient: false } when a
+  key it needs is missing.
+- fn inference(state, request): build the request body as a map, send it with
+  http_post(url, to_json(body), headers) to the documented endpoint and
+  nowhere else, read the reply with parse_json, and return
+  #{ content, tool_calls, tokens_used, finish_reason }. Map only what the API
+  needs.
+- Nothing else: no other hosts, no env_var, no keys written into the source,
+  no files, no clever tricks.
+If you cannot write a script you trust from the documentation you read,
+leave `how` out and say so in summary.
+
+Never invent a model id, a URL or an API field: every one comes from a page
+in sources. Prefer an existing provider over an endpoint, and an endpoint
+over a script."""

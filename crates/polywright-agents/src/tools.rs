@@ -7,8 +7,8 @@
 
 use polywright_backend::ToolSpec;
 use polywright_backend::tools::{
-    ASK_USER, DISPATCH_SPECIALIST, LIST_DIR, PROPOSE_PROJECT, PROPOSE_VIEW, READ_FILE,
-    RECORD_ASSUMPTION, SEARCH_FILES,
+    ASK_USER, CHECK_CAPABILITY, CREATE_SPECIALIST, DISPATCH_SPECIALIST, LIST_DIR, PROPOSE_PROJECT,
+    PROPOSE_VIEW, READ_FILE, RECORD_ASSUMPTION, SEARCH_FILES,
 };
 use serde_json::{Value, json};
 
@@ -35,6 +35,10 @@ pub(crate) const CATEGORIES: [&str; 14] = [
 ];
 /// `AutonomyLevel`, as serde writes it.
 pub(crate) const AUTONOMY_LEVELS: [&str; 3] = ["guide_me", "balanced", "autonomous"];
+/// `Direction`, as serde writes it.
+pub(crate) const DIRECTIONS: [&str; 2] = ["read", "write"];
+/// `ConnectHow`'s kinds, as serde tags them.
+pub(crate) const CONNECT_KINDS: [&str; 4] = ["api_key", "sign_in", "endpoint", "script"];
 
 const CATEGORY_HELP: &str = "What the decision is about. product: behaviour and scope. design: \
     user-facing design and copy. code: structure inside the existing architecture. testing: tests \
@@ -58,6 +62,8 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         ask_user(),
         record_assumption(),
         dispatch_specialist(specialists),
+        create_specialist(),
+        check_capability(),
         propose_view(),
     ]
 }
@@ -396,4 +402,152 @@ fn propose_project() -> ToolSpec {
             "additionalProperties": false
         }),
     )
+}
+
+/// One `ContentNeed`, as the model writes it.
+pub(crate) fn content_need() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "mime": {
+                "type": "string",
+                "description": "The mime type, lowercase type/subtype, such as model/obj, image/png or audio/wav."
+            },
+            "direction": {
+                "type": "string",
+                "enum": DIRECTIONS,
+                "description": "read: the model takes this content in. write: the model hands it back."
+            },
+            "why": {
+                "type": "string",
+                "description": "Why the work needs it, in a few words the user can read, such as \"it reads the meshes\"."
+            }
+        },
+        "required": ["mime", "direction"],
+        "additionalProperties": false
+    })
+}
+
+fn content_needs(description: &str) -> Value {
+    json!({
+        "type": "array",
+        "items": content_need(),
+        "description": description
+    })
+}
+
+fn create_specialist() -> ToolSpec {
+    spec(
+        CREATE_SPECIALIST,
+        "Have the agent creator design a specialist for this project, when no specialist in your \
+         list fits the work, or the work needs content they cannot handle. It reads the project \
+         and designs one; PolyWright checks it, routes it to a model that handles its content, \
+         and shows it to the user, who accepts or declines it. The result says which, with the \
+         new specialist's id to dispatch it by. Call it on its own, as the last call of your \
+         turn.",
+        json!({
+            "type": "object",
+            "properties": {
+                "purpose": {
+                    "type": "string",
+                    "description": "What the specialist is for: the kind of task it takes, what it works on in this project, what it reports, and why no specialist in your list can do it."
+                },
+                "needs": content_needs("The content its model must read or write that a text model may not handle, one item each. Leave it out when text and code are enough."),
+                "read_only": {
+                    "type": "boolean",
+                    "description": "true when it only reads and reports. false when it must change files; then each shell command it runs asks the user."
+                }
+            },
+            "required": ["purpose", "read_only"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+fn check_capability() -> ToolSpec {
+    spec(
+        CHECK_CAPABILITY,
+        "Check whether a model the user can reach handles some content, such as reading 3D \
+         models (model/obj) or writing images (image/png). The result says, in words, whether a \
+         model the user has set up can; whether connecting a provider would, which the user is \
+         offered; or whether nothing known can, in which case the user is asked whether a web \
+         search may look for one.",
+        json!({
+            "type": "object",
+            "properties": {
+                "needs": content_needs("The content a model must read or write, one item each.")
+            },
+            "required": ["needs"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+/// The agent creator's answer: a `SpecialistDraft`.
+pub(crate) fn specialist_draft() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "id": {
+                "type": "string",
+                "description": "kebab-case: lowercase ASCII letters, digits and '-', at most 40 characters."
+            },
+            "name": {
+                "type": "string",
+                "description": "Two or three words in sentence case."
+            },
+            "description": {
+                "type": "string",
+                "description": "Two or three sentences for the Project Agent to choose it by."
+            },
+            "read_only": {
+                "type": "boolean",
+                "description": "true when no stage can change files or run commands."
+            },
+            "needs": content_needs("The content its model must read or write."),
+            "graph": {
+                "type": "object",
+                "description": "Its run graph: the JSON form of a Leviath [graph] table."
+            }
+        },
+        "required": ["id", "name", "description", "read_only", "graph"],
+        "additionalProperties": false
+    })
+}
+
+/// The provider scout's answer: a `ScoutReport`.
+pub(crate) fn scout_report() -> Value {
+    let text = json!({"type": "string"});
+    json!({
+        "type": "object",
+        "properties": {
+            "summary": {
+                "type": "string",
+                "description": "What was found, or why nothing fits, in one or two plain sentences."
+            },
+            "how": {
+                "type": "object",
+                "description": "How to connect it; left out when nothing fits.",
+                "properties": {
+                    "kind": { "type": "string", "enum": CONNECT_KINDS },
+                    "provider": text,
+                    "get_key_url": text,
+                    "name": text,
+                    "base_url": text,
+                    "models": { "type": "array", "items": text },
+                    "needs_key": { "type": "boolean" },
+                    "source": text
+                },
+                "required": ["kind"],
+                "additionalProperties": false
+            },
+            "sources": {
+                "type": "array",
+                "items": text,
+                "description": "The URLs that back it, primary sources first."
+            }
+        },
+        "required": ["summary"],
+        "additionalProperties": false
+    })
 }

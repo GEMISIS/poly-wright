@@ -766,6 +766,8 @@ pub(crate) fn catalog() -> AgentCatalog {
             specialist("investigator", true),
             specialist("scaffolder", false),
         ],
+        agent_creator: specialist("agent-creator", true),
+        provider_scout: specialist("provider-scout", true),
     }
 }
 

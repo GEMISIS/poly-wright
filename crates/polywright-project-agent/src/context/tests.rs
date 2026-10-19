@@ -91,7 +91,12 @@ fn text(role: Role, text: &str) -> TranscriptRecord {
 fn instructions_list_specialists_then_preferences() {
     let catalog = catalog();
     let preferences = policy::effective_preferences(None, &Default::default());
-    let text = instructions(&catalog.project_agent, &catalog.specialists, &preferences);
+    let text = instructions(
+        &catalog.project_agent,
+        &catalog.specialists,
+        &[],
+        &preferences,
+    );
     assert_eq!(
         text,
         format!(

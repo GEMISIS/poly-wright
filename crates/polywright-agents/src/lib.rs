@@ -21,6 +21,14 @@
 //! graph declares the same text inputs, [`SPECIALIST_INPUTS`], and ends in an
 //! output stage that submits a Markdown summary. Stages name models and never
 //! a provider, so they run on whichever provider the user prefers in Leviath.
+//!
+//! Two more graphs are not dispatchable, and answer in JSON rather than
+//! Markdown, each against a schema written to match its type in
+//! [`polywright_backend::tools`]: the agent creator, which designs a project
+//! specialist ([`polywright_backend::tools::SpecialistDraft`]) when the
+//! Project Agent calls `create_specialist`, and the provider scout, which
+//! researches the web for a model that handles some content
+//! ([`polywright_backend::tools::ScoutReport`]) once the user consents.
 
 use polywright_backend::{AgentCatalog, AgentDefinition};
 
@@ -40,6 +48,10 @@ pub const CODER_ID: &str = "coder";
 pub const INVESTIGATOR_ID: &str = "investigator";
 /// The scaffolder specialist's id: a new project's initial structure.
 pub const SCAFFOLDER_ID: &str = "scaffolder";
+/// The agent creator's id: designs a specialist for one project.
+pub const AGENT_CREATOR_ID: &str = "agent-creator";
+/// The provider scout's id: finds a model that handles some content.
+pub const PROVIDER_SCOUT_ID: &str = "provider-scout";
 
 /// The inputs every specialist graph declares, all Leviath `text` inputs. A
 /// spawn may send any of them and no others:
@@ -80,5 +92,7 @@ pub fn catalog() -> AgentCatalog {
         project_creator,
         existing_project_creator,
         specialists,
+        agent_creator: specialists::agent_creator(),
+        provider_scout: specialists::provider_scout(),
     }
 }

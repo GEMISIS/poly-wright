@@ -14,11 +14,12 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 use chrono::Utc;
-use polywright_backend::tools::DispatchArgs;
+use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs};
 use polywright_backend::{
-    BackendStatus, Interaction, InteractionAnswer, InteractionKind, TaskEvent, TaskRequest,
-    TaskSink,
+    BackendStatus, Interaction, InteractionAnswer, InteractionKind, SpecialistDefinition,
+    TaskEvent, TaskRequest, TaskSink,
 };
+use polywright_core::capability::CapabilityStatus;
 use polywright_core::conversation::{MessageContent, Question, QuestionOption, Role};
 use polywright_core::decision::{
     DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
@@ -27,7 +28,8 @@ use polywright_core::store::StoreError;
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult, TaskStatus};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{
-    ActivityId, ActivityKind, ActivityOutcome, ConversationId, DecisionId, QuestionId, TaskId,
+    ActivityId, ActivityKind, ActivityOutcome, CapabilityRequestId, ConversationId, DecisionId,
+    QuestionId, TaskId,
 };
 
 use crate::calls::NO_STATE;
@@ -35,6 +37,7 @@ use crate::context;
 use crate::conversation::{Outstanding, Purpose};
 use crate::policy;
 use crate::service::{Service, Target};
+use crate::specialists::as_definition;
 use crate::turn::{STOPPED, conversation};
 
 /// What the Project Agent is told when the folder is not a git repository.
@@ -65,6 +68,8 @@ pub(crate) struct LiveTask {
     pub(crate) activity: ActivityId,
     /// The tool call waiting for its result, when this session dispatched it.
     pub(crate) caller: Option<Caller>,
+    /// For the provider scout: the capability request it researches for.
+    pub(crate) scout: Option<CapabilityRequestId>,
     /// What it asked the user, by the backend's id.
     pub(crate) interactions: BTreeMap<String, Interaction>,
 }
@@ -74,7 +79,7 @@ impl LiveTask {
     pub(crate) fn scaffolds(&self) -> bool {
         self.caller
             .as_ref()
-            .is_some_and(|caller| caller.creator.is_some())
+            .is_some_and(|caller| matches!(caller.after, After::Scaffold(_)))
     }
 }
 
@@ -85,9 +90,38 @@ pub(crate) struct Caller {
     pub(crate) conversation: ConversationId,
     /// The tool call waiting for its result.
     pub(crate) call: String,
-    /// For the Project Creator's scaffolder: the new project's name. The
-    /// creator interview ends when it finishes.
-    pub(crate) creator: Option<String>,
+    /// What its result does.
+    pub(crate) after: After,
+}
+
+/// What a dispatched task's result does once it finishes.
+#[derive(Debug, Clone)]
+pub(crate) enum After {
+    /// It goes back to the call as a report.
+    Report,
+    /// The Project Creator's scaffolder, for the new project with this name:
+    /// the creator interview ends.
+    Scaffold(String),
+    /// The agent creator's design, for this request: it is checked, routed
+    /// and proposed to the user, and the call waits for their answer.
+    Design(Box<CreateSpecialistArgs>),
+}
+
+/// Everything a task needs to start.
+#[derive(Debug, Clone)]
+pub(crate) struct Launch {
+    /// What to do, and which specialist does it.
+    pub(crate) args: DispatchArgs,
+    /// The specialist, with its graph as it will run.
+    pub(crate) definition: SpecialistDefinition,
+    /// The conversation it belongs to, if any.
+    pub(crate) conversation: Option<ConversationId>,
+    /// The call its result goes back to, if one waits.
+    pub(crate) caller: Option<Caller>,
+    /// For the provider scout, its request.
+    pub(crate) scout: Option<CapabilityRequestId>,
+    /// The named context it is given, such as `("project", "...")`.
+    pub(crate) context: Vec<(String, String)>,
 }
 
 /// How a task's watcher begins.
@@ -137,7 +171,7 @@ impl Service {
     }
 
     /// Whether the turn running in `id` was asked to stop.
-    fn stopped(&self, id: &ConversationId) -> bool {
+    pub(crate) fn stopped(&self, id: &ConversationId) -> bool {
         self.state()
             .conversations
             .get(id)
@@ -147,18 +181,27 @@ impl Service {
 
     /// Why `specialist` cannot run now, in words that say what to do.
     pub(crate) fn dispatch_problem(&self, specialist: &str) -> Option<String> {
-        if self.catalog.specialist(specialist).is_none() {
-            let known: Vec<&str> = self
+        if self.catalog.specialist(specialist).is_none()
+            && self.project_specialist(specialist).is_none()
+        {
+            let mut known: Vec<String> = self
                 .catalog
                 .specialists
                 .iter()
-                .map(|known| known.id.as_str())
+                .map(|known| known.id.clone())
                 .collect();
+            known.extend(self.project_specialists().into_iter().map(|known| known.id));
             let known = known.join(", ");
             return Some(format!(
                 "There is no specialist called \"{specialist}\". Choose one of: {known}."
             ));
         }
+        self.run_problem()
+    }
+
+    /// Why no specialist can run now, in words that say what to do: tasks
+    /// need project state, a git repository and a ready backend.
+    pub(crate) fn run_problem(&self) -> Option<String> {
         if !self.store.exists() {
             return Some(NO_STATE.to_string());
         }
@@ -168,9 +211,11 @@ impl Service {
         backend_problem(&self.probe_backend())
     }
 
-    /// Show the task's activity at once, then set it up and start it. When
-    /// it cannot start, its activity fails with the reason, which is
-    /// returned.
+    /// Start the dispatch `args` for `call`, whose result then does
+    /// `creator`'s step (the scaffolder's) or goes back as a report. A
+    /// built-in specialist starts at once. A project specialist with content
+    /// needs starts once a model handles them: routed to it when one does,
+    /// or held until the user connects one. When it cannot start, says why.
     pub(crate) fn begin_task(
         self: &Arc<Self>,
         id: &ConversationId,
@@ -178,9 +223,68 @@ impl Service {
         args: DispatchArgs,
         creator: Option<String>,
     ) -> Result<(), String> {
-        let label = task_label(&args.specialist, &args.title);
+        let after = creator.map_or(After::Report, After::Scaffold);
+        if let Some(definition) = self.catalog.specialist(&args.specialist).cloned() {
+            return self.begin_call(id, call, args, after, definition);
+        }
+        let specialist = self.project_specialist(&args.specialist).ok_or_else(|| {
+            format!(
+                "There is no specialist called \"{}\" any more.",
+                args.specialist
+            )
+        })?;
+        if specialist.needs.is_empty() {
+            let definition = as_definition(&specialist, None);
+            return self.begin_call(id, call, args, after, definition);
+        }
+        match self.capability_status(&specialist.needs)? {
+            CapabilityStatus::Available { route } => {
+                let definition = as_definition(&specialist, Some(&route));
+                self.begin_call(id, call, args, after, definition)
+            }
+            status => {
+                self.hold(id, call, args, after, specialist, status);
+                Ok(())
+            }
+        }
+    }
+
+    /// Start `definition` on `args` for `call` in the conversation `id`,
+    /// with the project manifest and the user's latest messages as context.
+    pub(crate) fn begin_call(
+        self: &Arc<Self>,
+        id: &ConversationId,
+        call: &str,
+        args: DispatchArgs,
+        after: After,
+        definition: SpecialistDefinition,
+    ) -> Result<(), String> {
+        let requests = context::latest_requests(&conversation(&mut self.state(), id).records);
+        let project = context::project_block(self.manifest().as_ref(), &self.project.name);
+        self.launch(Launch {
+            args,
+            definition,
+            conversation: Some(id.clone()),
+            caller: Some(Caller {
+                conversation: id.clone(),
+                call: call.to_string(),
+                after,
+            }),
+            scout: None,
+            context: vec![
+                ("project".to_string(), project),
+                ("request".to_string(), requests),
+            ],
+        })
+    }
+
+    /// Show the task's activity at once, then set it up and start it. When
+    /// it cannot start, its activity fails with the reason, which is
+    /// returned.
+    pub(crate) fn launch(self: &Arc<Self>, launch: Launch) -> Result<(), String> {
+        let label = task_label(&launch.args.specialist, &launch.args.title);
         let activity = self.announce(label, ActivityKind::Agent, true);
-        let started = self.start_task(id, call, args, creator, activity);
+        let started = self.start_task(launch, activity);
         if let Err(problem) = &started {
             self.emit(Event::ActivityFinished {
                 id: activity,
@@ -192,21 +296,16 @@ impl Service {
         started
     }
 
-    /// Start a task for `call` in a new worktree, as `activity`, and follow
-    /// it.
-    fn start_task(
-        self: &Arc<Self>,
-        id: &ConversationId,
-        call: &str,
-        args: DispatchArgs,
-        creator: Option<String>,
-        activity: ActivityId,
-    ) -> Result<(), String> {
-        let specialist = self
-            .catalog
-            .specialist(&args.specialist)
-            .cloned()
-            .expect("dispatches are checked against the catalog first");
+    /// Start `launch` in a new worktree, as `activity`, and follow it.
+    fn start_task(self: &Arc<Self>, launch: Launch, activity: ActivityId) -> Result<(), String> {
+        let Launch {
+            args,
+            definition,
+            conversation: owner,
+            caller,
+            scout,
+            context,
+        } = launch;
         let task = TaskId::generate();
         let workdir = self.store.worktree_path(&task);
         let branch = self
@@ -215,7 +314,7 @@ impl Service {
             .map_err(|error| format!("Could not create a git worktree for the task: {error}"))?;
         let record = TaskRecord {
             id: task.clone(),
-            conversation: Some(id.clone()),
+            conversation: owner.clone(),
             specialist: args.specialist.clone(),
             title: args.title.clone(),
             instructions: args.task.clone(),
@@ -233,44 +332,43 @@ impl Service {
         if let Err(error) = self.store.save_task(&record) {
             return Err(self.abandon(&branch.name, &workdir, &error));
         }
-        let project = context::project_block(self.manifest().as_ref(), &self.project.name);
-        let metadata = BTreeMap::from([
+        let mut metadata = BTreeMap::from([
             ("polywright.project".to_string(), self.project.name.clone()),
             ("polywright.task".to_string(), task.0.clone()),
-            ("polywright.conversation".to_string(), id.0.clone()),
         ]);
         let mut state = self.state();
         state.targets.insert(activity, Target::Task(task.clone()));
-        let conversation = conversation(&mut state, id);
-        let requests = context::latest_requests(&conversation.records);
-        conversation
-            .outstanding
-            .retain(|waiting| waiting.call != call);
-        conversation.outstanding.push(Outstanding {
-            call: call.to_string(),
-            asked: None,
-        });
         self.emit(Event::TaskUpdated(Box::new(record.clone())));
-        self.post(
-            id,
-            conversation,
-            Role::System,
-            MessageContent::TaskStarted {
-                task: task.clone(),
-                specialist: args.specialist.clone(),
-                title: args.title.clone(),
-            },
-        );
+        if let Some(id) = &owner {
+            metadata.insert("polywright.conversation".to_string(), id.0.clone());
+            let conversation = conversation(&mut state, id);
+            if let Some(caller) = &caller {
+                conversation
+                    .outstanding
+                    .retain(|waiting| waiting.call != caller.call);
+                conversation.outstanding.push(Outstanding {
+                    call: caller.call.clone(),
+                    asked: None,
+                });
+            }
+            self.post(
+                id,
+                conversation,
+                Role::System,
+                MessageContent::TaskStarted {
+                    task: task.clone(),
+                    specialist: args.specialist.clone(),
+                    title: args.title.clone(),
+                },
+            );
+        }
         state.tasks.insert(
             task.clone(),
             LiveTask {
                 record,
                 activity,
-                caller: Some(Caller {
-                    conversation: id.clone(),
-                    call: call.to_string(),
-                    creator,
-                }),
+                caller,
+                scout,
                 interactions: BTreeMap::new(),
             },
         );
@@ -283,13 +381,10 @@ impl Service {
             constraints: args.constraints,
             acceptance: args.acceptance,
             workdir,
-            graph: specialist.graph,
-            context: vec![
-                ("project".to_string(), project),
-                ("request".to_string(), requests),
-            ],
+            graph: definition.graph,
+            context,
             metadata,
-            unattended: !specialist.read_only,
+            unattended: !definition.read_only,
         };
         self.spawn_watcher(task, Begin::Start(Box::new(request)));
         Ok(())
@@ -512,22 +607,39 @@ impl Service {
         };
         let outcome = activity_outcome(&record.status);
         let Some(caller) = live.caller else {
-            // Picked up after a restart: no call waits for it any more. Show
-            // the result where the user can see it.
-            let mut state = self.state();
-            let open = record
-                .conversation
-                .as_ref()
-                .filter(|id| state.conversations.contains_key(*id));
-            if let Some(id) = open {
-                self.post(id, conversation(&mut state, id), Role::System, finished);
+            // Picked up after a restart, or the provider scout: no call waits
+            // for it. Show the result where the user can see it.
+            {
+                let mut state = self.state();
+                let open = record
+                    .conversation
+                    .as_ref()
+                    .filter(|id| state.conversations.contains_key(*id));
+                if let Some(id) = open {
+                    self.post(id, conversation(&mut state, id), Role::System, finished);
+                }
             }
-            return self.emit(Event::ActivityFinished {
+            self.emit(Event::ActivityFinished {
                 id: live.activity,
                 outcome,
             });
+            if let Some(request) = &live.scout {
+                self.scouted(request, &record, &result);
+            }
+            return;
         };
         let id = &caller.conversation;
+        if let After::Design(args) = &caller.after {
+            {
+                let mut state = self.state();
+                self.post(id, conversation(&mut state, id), Role::System, finished);
+            }
+            self.emit(Event::ActivityFinished {
+                id: live.activity,
+                outcome,
+            });
+            return self.designed(&caller, args, &record, &result);
+        }
         let (open, next) = {
             let mut state = self.state();
             self.post(id, conversation(&mut state, id), Role::System, finished);
@@ -538,9 +650,9 @@ impl Service {
             let failed = record.status != TaskStatus::Succeeded;
             let report = task_report(&record, &result);
             self.complete_locked(&mut state, id, &caller.call, report, failed);
-            let open = match &caller.creator {
-                Some(name) => self.scaffolded(&mut state, id, name, &record.status),
-                None => id.clone(),
+            let open = match &caller.after {
+                After::Scaffold(name) => self.scaffolded(&mut state, id, name, &record.status),
+                After::Report | After::Design(_) => id.clone(),
             };
             let next = self.decide(&mut state, &open);
             (open, next)

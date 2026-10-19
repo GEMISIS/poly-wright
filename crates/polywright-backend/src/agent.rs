@@ -43,6 +43,13 @@ pub struct AgentCatalog {
     pub existing_project_creator: AgentDefinition,
     /// The specialists the Project Agent can dispatch.
     pub specialists: Vec<SpecialistDefinition>,
+    /// The agent creator: designs a specialist for one project, when no
+    /// built-in one fits the work. Not dispatchable itself; the Project
+    /// Agent reaches it through `create_specialist`.
+    pub agent_creator: SpecialistDefinition,
+    /// The provider scout: researches the web for a model that handles some
+    /// content, once the user agrees. Not dispatchable itself.
+    pub provider_scout: SpecialistDefinition,
 }
 
 impl AgentCatalog {
@@ -81,6 +88,8 @@ mod tests {
             project_creator: agent("project-creator"),
             existing_project_creator: agent("project-creator"),
             specialists: vec![specialist("coder", false), specialist("investigator", true)],
+            agent_creator: specialist("agent-creator", true),
+            provider_scout: specialist("provider-scout", true),
         }
     }
 
@@ -101,5 +110,13 @@ mod tests {
     fn an_unknown_specialist_is_none() {
         assert_eq!(catalog().specialist("poet"), None);
         assert_eq!(catalog().specialist(""), None);
+    }
+
+    #[test]
+    fn the_creator_and_the_scout_are_not_dispatchable() {
+        let catalog = catalog();
+        assert_eq!(catalog.agent_creator.id, "agent-creator");
+        assert_eq!(catalog.specialist("agent-creator"), None);
+        assert_eq!(catalog.specialist("provider-scout"), None);
     }
 }
