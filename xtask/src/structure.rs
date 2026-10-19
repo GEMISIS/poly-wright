@@ -7,6 +7,8 @@
 //! 2. Every member inherits the workspace lints (`[lints] workspace = true`).
 //! 3. `polywright-ui` depends on none of [`UI_DENYLIST`]: the UI thread never
 //!    blocks, so async runtimes, HTTP clients and audio devices stay out of it.
+//! 4. A member with more than one binary names its `default-run`, so
+//!    `cargo run -p <member>` still knows which one to start.
 //!
 //! Outside CI, a passing check also warns, without failing, when the
 //! pre-commit hook git runs is missing or differs from
@@ -339,6 +341,32 @@ pub fn lint_gaps(members: &[Member]) -> Result<Vec<String>> {
     Ok(gaps)
 }
 
+/// Members with more than one `[[bin]]` and no `package.default-run`: for
+/// them a plain `cargo run -p <member>` refuses to guess which binary to run.
+pub fn default_run_gaps(members: &[Member]) -> Result<Vec<String>> {
+    let mut gaps = Vec::new();
+    for member in members {
+        let path = member.manifest_path();
+        let table = workspace::parse_manifest(&member.manifest, &path)?;
+        let bins = table
+            .get("bin")
+            .and_then(toml::Value::as_array)
+            .map_or(0, Vec::len);
+        let named = table
+            .get("package")
+            .and_then(|p| p.get("default-run"))
+            .is_some();
+        if bins > 1 && !named {
+            gaps.push(format!(
+                "{path} declares {bins} binaries but no `default-run`, so `cargo run -p \
+                 {}` cannot tell which to start; name one under [package]",
+                member.name
+            ));
+        }
+    }
+    Ok(gaps)
+}
+
 /// Every [`UI_DENYLIST`] crate the UI manifest depends on, in `[dependencies]`
 /// or a `[target.'cfg(..)'.dependencies]` table, renamed or not.
 pub fn ui_dependency_violations(ui_manifest: &str) -> Result<Vec<String>> {
@@ -378,7 +406,8 @@ pub fn ui_dependency_violations(ui_manifest: &str) -> Result<Vec<String>> {
 // ── Running and reporting ────────────────────────────────────────────────────
 
 /// Every structural problem, in a stable order: files over the cap, then
-/// members without the workspace lints, then UI dependency violations.
+/// members without the workspace lints, then members with several binaries
+/// and no `default-run`, then UI dependency violations.
 pub fn problems(
     measured: &[Measured],
     members: &[Member],
@@ -396,6 +425,7 @@ pub fn problems(
         })
         .collect();
     out.extend(lint_gaps(members)?);
+    out.extend(default_run_gaps(members)?);
     out.extend(ui_dependency_violations(ui_manifest)?);
     Ok(out)
 }

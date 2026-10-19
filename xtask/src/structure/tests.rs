@@ -405,6 +405,42 @@ fn a_malformed_member_manifest_is_an_error() {
     assert!(lint_gaps(&[broken]).is_err());
 }
 
+// ── Default binaries ─────────────────────────────────────────────────────────
+
+/// Two binaries, the way `crates/polywright` declares them.
+const TWO_BINS: &str = "[[bin]]\nname = \"tool\"\npath = \"src/main.rs\"\n\n\
+    [[bin]]\nname = \"tool-app\"\npath = \"src/bin/app.rs\"\n";
+
+#[test]
+fn several_binaries_need_a_default_run() {
+    let one = "[[bin]]\nname = \"tool\"\npath = \"src/main.rs\"\n";
+    // `member_with` opens [package]; this key lands in it, before the bins.
+    let named = format!("default-run = \"tool\"\n\n{TWO_BINS}");
+    let gaps = default_run_gaps(&[
+        member_with("crates/none", ""),
+        member_with("crates/one", one),
+        member_with("crates/two", TWO_BINS),
+        member_with("crates/named", &named),
+    ])
+    .unwrap();
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+    assert!(
+        gaps[0].starts_with("crates/two/Cargo.toml declares 2 binaries"),
+        "{gaps:?}"
+    );
+    assert!(gaps[0].contains("default-run"), "{gaps:?}");
+}
+
+#[test]
+fn a_malformed_manifest_is_an_error_for_default_run_too() {
+    let broken = Member {
+        path: "crates/x".to_owned(),
+        name: "x".to_owned(),
+        manifest: "[[bin\n".to_owned(),
+    };
+    assert!(default_run_gaps(&[broken]).is_err());
+}
+
 // ── UI dependencies ──────────────────────────────────────────────────────────
 
 #[test]
