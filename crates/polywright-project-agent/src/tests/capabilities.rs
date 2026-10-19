@@ -240,10 +240,17 @@ fn a_held_dispatch_runs_once_a_provider_is_connected() {
         how: api_key(),
         key: Some(Secret::new("sk-acme".to_string())),
     }));
-    answer(&h, &task, TaskStatus::Succeeded, "All meshes are closed.");
+    // Once it starts, the call hears so and the conversation goes on; the
+    // task's result is its card.
     let (text, is_error) = result(&mut h, "Reported.", "d");
-    assert!(!is_error);
-    assert!(text.contains("Summary: All meshes are closed."), "{text}");
+    assert_eq!(
+        (text, is_error),
+        (format!("Started “Make it blue” (task {})", task.0), false)
+    );
+    answer(&h, &task, TaskStatus::Succeeded, "All meshes are closed.");
+    h.message("the task's card", &|c| {
+        matches!(c, MessageContent::TaskFinished { summary, .. } if summary == "All meshes are closed.")
+    });
     h.stop();
 }
 

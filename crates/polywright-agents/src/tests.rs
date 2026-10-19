@@ -5,11 +5,11 @@ use std::collections::BTreeSet;
 
 use polywright_backend::tools::{
     ASK_USER, AskUserArgs, BUG_FILER_STAGE, BugFiled, CHECK_CAPABILITY, CREATE_SPECIALIST,
-    CheckCapabilityArgs, CreateSpecialistArgs, DISPATCH_SPECIALIST, DispatchArgs, LIST_DIR,
-    ListDirArgs, PANEL_BUILDER_STAGE, PROPOSE_PROJECT, PROPOSE_VIEW, PanelsDesigned,
-    ProposeProjectArgs, ProposeViewArgs, READ_FILE, RECORD_ASSUMPTION, REPORT_BUG, ReadFileArgs,
-    RecordAssumptionArgs, ReportBugArgs, SEARCH_FILES, ScoutReport, SearchFilesArgs,
-    SpecialistDraft,
+    CheckCapabilityArgs, CreateSpecialistArgs, DISPATCH_SPECIALIST, DispatchArgs, FOLLOW_UP_TASK,
+    FollowUpTaskArgs, LIST_DIR, ListDirArgs, PANEL_BUILDER_STAGE, PROPOSE_PROJECT, PROPOSE_VIEW,
+    PanelsDesigned, ProposeProjectArgs, ProposeViewArgs, READ_FILE, RECORD_ASSUMPTION, REPORT_BUG,
+    ReadFileArgs, RecordAssumptionArgs, ReportBugArgs, SEARCH_FILES, STOP_TASK, ScoutReport,
+    SearchFilesArgs, SpecialistDraft, StopTaskArgs, TASK_STATUS, TaskStatusArgs,
 };
 use polywright_backend::{AgentCatalog, SpecialistDefinition, ToolSpec};
 use polywright_core::capability::{ConnectHow, ContentNeed, Direction};
@@ -250,6 +250,20 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "acceptance": ["npm test passes", "A todo without a date still renders"]
         }),
     );
+    holds::<FollowUpTaskArgs>(
+        &tools,
+        FOLLOW_UP_TASK,
+        json!({
+            "from": "task_0192",
+            "specialist": "coder",
+            "title": "Fix the preview path",
+            "task": "Point the app preview panel at dist/index.html.",
+            "constraints": ["Keep the panel's id"],
+            "acceptance": ["The preview shows the built app"]
+        }),
+    );
+    holds::<TaskStatusArgs>(&tools, TASK_STATUS, json!({"task": "task_0192"}));
+    holds::<StopTaskArgs>(&tools, STOP_TASK, json!({"task": "task_0192"}));
     holds::<CreateSpecialistArgs>(
         &tools,
         CREATE_SPECIALIST,
@@ -471,14 +485,13 @@ fn enums_list_exactly_the_serde_names() {
 fn dispatch_offers_exactly_the_catalogs_specialists() {
     let catalog = catalog();
     let ids: Vec<Value> = catalog.specialists.iter().map(|s| json!(s.id)).collect();
-    assert_eq!(
-        enum_of(
-            &catalog.project_agent.tools,
-            DISPATCH_SPECIALIST,
-            "specialist"
-        ),
-        ids
-    );
+    for name in [DISPATCH_SPECIALIST, FOLLOW_UP_TASK] {
+        assert_eq!(
+            enum_of(&catalog.project_agent.tools, name, "specialist"),
+            ids,
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -494,6 +507,9 @@ fn the_agents_have_the_contracted_tools_in_order() {
             ASK_USER,
             RECORD_ASSUMPTION,
             DISPATCH_SPECIALIST,
+            FOLLOW_UP_TASK,
+            TASK_STATUS,
+            STOP_TASK,
             CREATE_SPECIALIST,
             CHECK_CAPABILITY,
             PROPOSE_VIEW,
@@ -589,6 +605,46 @@ fn the_project_agent_names_every_one_way_category_and_tool() {
         assert!(text.contains(phrase), "says {phrase:?}");
     }
     assert!(text.ends_with(polywright_a2ui::authoring_guide()));
+}
+
+#[test]
+fn the_project_agent_keeps_talking_while_tasks_run() {
+    let catalog = catalog();
+    let text = &catalog.project_agent.instructions;
+    for phrase in [
+        // When work becomes a task, and when it is a conversation.
+        "# A task, or the conversation",
+        "A dedicated task, for work that takes time or changes files",
+        "An answer in the conversation",
+        // Dispatching returns at once, and the user hears of it.
+        "return at once, saying the task started and giving its id",
+        "tell the user in a sentence or two that you started it",
+        "stay available",
+        // Tasks run side by side; dependent work waits.
+        "Independent tasks may run at once",
+        "Work that depends on another task waits for it",
+        "once that task's card shows it finished, or when the user asks",
+        "use follow_up_task",
+        // No turn of its own when a task ends.
+        "You get no turn of your own when a task ends",
+        // Questions about tasks are answered from their status.
+        "Answer questions about tasks",
+        "from their status in the `tasks` context",
+        "call task_status",
+        // Stopping is the user's call.
+        "stop_task only when the user asks you to",
+        "A running task cannot take new instructions",
+    ] {
+        assert!(text.contains(phrase), "says {phrase:?}");
+    }
+    assert!(!text.contains("one at a time, each informed by the last result"));
+    assert!(!text.contains("comes back as the result of dispatch_specialist"));
+    let order = |phrase: &str| text.find(phrase).expect(phrase);
+    assert!(order("# A task, or the conversation") < order("# While tasks run"));
+    assert!(order("# While tasks run") < order("# Dispatching specialists"));
+    let dispatch = &tool(&catalog.project_agent.tools, DISPATCH_SPECIALIST).description;
+    assert!(dispatch.contains("runs on its own"), "{dispatch}");
+    assert!(!dispatch.contains("comes back as this tool's result"));
 }
 
 #[test]
