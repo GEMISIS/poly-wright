@@ -13,7 +13,7 @@ use super::{Ctx, status_bar};
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::task::TaskRecord;
 
-use crate::format::truncate_middle;
+use crate::format::{truncate_end, truncate_middle};
 use crate::icons::Icon;
 use crate::model::Model;
 use crate::pace;
@@ -26,6 +26,10 @@ use crate::widgets::{AgentPill, AgentStatus, Button, IconButton, Size, agent_pil
 /// The most characters of the project's path the toolbar shows; the full
 /// path is in the tooltip.
 pub(crate) const PATH_CHARS: usize = 56;
+
+/// The most characters of the agents' breakdown the toolbar spells out
+/// beside the pill; the rest is in its tooltip.
+pub(crate) const BREAKDOWN_CHARS: usize = 56;
 
 /// What the drawer's toggle says.
 pub(crate) const AGENT_BUTTON: &str = "Project Agent";
@@ -207,7 +211,13 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
                 pulse: shown.pulse,
             },
         )
-        .on_hover_text(who);
+        .on_hover_text(&who);
+        if shown.count.is_some() && ctx.prefs.detail().inline_breakdown() {
+            ui.add_space(space::S4);
+            let line = truncate_end(&who, BREAKDOWN_CHARS);
+            ui.label(Text::MonoSmall.color(line, p.text_tertiary))
+                .on_hover_text(&who);
+        }
         egui::Popup::from_toggle_button_response(&response)
             .align(egui::RectAlign::BOTTOM_END)
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)

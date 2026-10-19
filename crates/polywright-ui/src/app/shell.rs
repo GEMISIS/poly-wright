@@ -320,6 +320,7 @@ impl PolyWrightApp {
     pub(super) fn dialogs(&mut self, ui: &mut Ui, now: f64) -> Vec<Cue> {
         about::show(ui, &mut self.shell.about);
         let mut auditioned = Vec::new();
+        let mut again = false;
         let mut user = UserCtx {
             prefs: &mut self.prefs,
             folder: &mut self.shell.folder,
@@ -329,6 +330,7 @@ impl PolyWrightApp {
             auditioned: &mut auditioned,
             locations: &self.shell.locations,
             now,
+            setup_again: &mut again,
         };
         match &mut self.screen {
             Screen::Start(_) => {
@@ -361,6 +363,9 @@ impl PolyWrightApp {
                     },
                 );
             }
+        }
+        if again {
+            self.run_setup_again();
         }
         auditioned
     }

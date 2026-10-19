@@ -9,6 +9,7 @@
 //! | `drawer.rs` | the Project Agent drawer | U3 |
 //! | `settings.rs` | Settings, the setup checklist | U4 |
 //! | `about.rs` | About and the menus | U4 |
+//! | `onboarding.rs` | first-run setup and the start-up check | onboarding |
 //! | `components.rs` | the widgets library on its own | foundation |
 
 mod about;
@@ -16,6 +17,7 @@ mod common;
 mod components;
 mod creator;
 mod drawer;
+mod onboarding;
 mod project;
 mod settings;
 mod start;
@@ -33,6 +35,11 @@ pub enum Launch {
     Project,
     /// On a new project's Project Creator.
     Creator,
+    /// On the start page, for a brand-new user: first-run setup first.
+    FirstRun,
+    /// On the start page, with the user's setup left for the scene to
+    /// say, for the start-up check.
+    Returning,
 }
 
 /// What a scene draws.
@@ -76,6 +83,7 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(drawer::scenes());
     scenes.extend(settings::scenes());
     scenes.extend(about::scenes());
+    scenes.extend(onboarding::scenes());
     scenes.extend(components::scenes());
     scenes
 }
