@@ -86,6 +86,12 @@ async fn reads_go_to_the_window_s_own_sidecar() {
             data(json!({ "mcpServers": { "cursor": null, "results": [
                 { "name": "github", "command": "docker", "args": ["run", "ghcr.io/github/github-mcp-server"], "url": null, "configError": null },
             ] } })),
+        )
+        .on(
+            "PolywrightWorkers",
+            data(json!({ "run": { "children": { "cursor": null, "results": [
+                { "id": "run_w", "finalOutput": { "content": "{}", "stage": "build_panel" } },
+            ] } } })),
         );
     let backend = backend(&rig, fast());
     let models = backend.models().await.expect("models");
@@ -103,6 +109,15 @@ async fn reads_go_to_the_window_s_own_sidecar() {
     let servers = backend.mcp_servers().await.expect("servers");
     assert_eq!(servers.len(), 1);
     assert!(servers[0].is_github());
+    let outputs = backend
+        .worker_outputs("run_1".into())
+        .await
+        .expect("outputs");
+    assert_eq!(outputs[0].stage, "build_panel");
+    assert_eq!(
+        rig.mock.requests("PolywrightWorkers")[0].variables["id"],
+        "run_1"
+    );
     assert_eq!(serve_args(&rig).len(), 1, "no settings server for reads");
     backend.shutdown().await;
 }
@@ -127,6 +142,7 @@ async fn nothing_is_asked_of_a_leviath_that_is_not_ready() {
     unavailable(backend.providers().await.map(drop));
     unavailable(backend.validate_graph(json!({})).await.map(drop));
     unavailable(backend.mcp_servers().await.map(drop));
+    unavailable(backend.worker_outputs("run_1".into()).await.map(drop));
     unavailable(backend.connect(api_key(), Some(key())).await.map(drop));
     unavailable(backend.install_web_tools(None).await);
     unavailable(backend.share_key("meta".into(), key()).await.map(drop));

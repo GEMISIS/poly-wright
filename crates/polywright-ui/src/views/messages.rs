@@ -20,7 +20,7 @@ use eframe::egui::{
     self, Align, Color32, CornerRadius, Layout, Margin, OpenUrl, Rect, RichText, Role, Sense,
     Stroke, Ui, Vec2, WidgetInfo, WidgetText, text::LayoutJob, vec2,
 };
-use polywright_core::conversation::{Answer, ConversationKind, Question};
+use polywright_core::conversation::{Answer, ConversationKind, NoticeTone, Question};
 use polywright_core::decision::{Door, Impact};
 use polywright_core::{Command, ConversationId, DecisionId};
 
@@ -619,15 +619,22 @@ fn correction(ui: &mut Ui, text: &mut String) -> Option<Option<String>> {
 }
 
 /// A notice from PolyWright in the conversation, such as a turn that hit
-/// its step limit or a missing key: a calm inline row. One that mentions
-/// Settings offers to open them.
-pub(crate) fn notice(ui: &mut Ui, text: &str, ui_state: &mut UiState) {
+/// its step limit, a missing key or a project that is set up: a calm inline
+/// row with an icon for its tone. One that mentions Settings offers to open
+/// them.
+pub(crate) fn notice(ui: &mut Ui, text: &str, tone: NoticeTone, ui_state: &mut UiState) {
     let p = colors(ui);
+    // A check for news that something worked, such as a project that is set
+    // up; the warning triangle for everything else.
+    let (glyph, color) = match tone {
+        NoticeTone::Success => (Icon::Check, p.success),
+        NoticeTone::Warning => (Icon::Warning, p.warning),
+    };
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = space::S8;
         let (rect, _) = ui.allocate_exact_size(Vec2::new(14.0, 18.0), Sense::hover());
         let icon = Rect::from_center_size(rect.center(), Vec2::splat(14.0));
-        icons::paint(ui.painter(), icon, Icon::Warning, p.warning);
+        icons::paint(ui.painter(), icon, glyph, color);
         ui.vertical(|ui| {
             ui.add(egui::Label::new(Text::Callout.color(text, p.text_secondary)).wrap());
             if text.contains("Settings") && link(ui, "Open Settings").clicked() {

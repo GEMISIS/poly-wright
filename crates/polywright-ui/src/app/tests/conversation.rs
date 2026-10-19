@@ -5,7 +5,7 @@ use eframe::egui::accesskit::Role;
 use eframe::egui::{Key, Modifiers, OutputCommand};
 use egui_kittest::kittest::NodeT;
 use polywright_core::conversation::{
-    Answer, ConversationKind, CreatorMode, MessageContent, Role as Who,
+    Answer, ConversationKind, CreatorMode, MessageContent, NoticeTone, Role as Who,
 };
 use polywright_core::decision::{DecisionStatus, Door, Impact};
 use polywright_core::manifest::ProjectManifest;
@@ -444,16 +444,26 @@ fn notices_in_the_conversation_can_open_settings() {
         message(
             Who::System,
             MessageContent::Notice {
+                text: "Todo is set up. The scaffold is in your project.".to_string(),
+                tone: NoticeTone::Success,
+            },
+        ),
+        message(
+            Who::System,
+            MessageContent::Notice {
                 text: "Stopped after 24 steps; say 'continue' to keep going".to_string(),
+                tone: NoticeTone::Warning,
             },
         ),
         message(
             Who::System,
             MessageContent::Notice {
                 text: "No API key. Add one in Settings.".to_string(),
+                tone: NoticeTone::Warning,
             },
         ),
     ]);
+    assert!(rig.has_label("Todo is set up. The scaffold is in your project."));
     assert!(rig.has_label("Stopped after 24 steps; say 'continue' to keep going"));
     assert_eq!(rig.label_count("Open Settings"), 1);
     rig.click("Open Settings");

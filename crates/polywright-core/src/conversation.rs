@@ -118,11 +118,35 @@ pub enum MessageContent {
         /// What it did, in the specialist's words.
         summary: String,
     },
-    /// A notice from PolyWright, such as a setup problem.
+    /// A notice from PolyWright, such as a setup problem, or a project that
+    /// was set up.
     Notice {
         /// The notice.
         text: String,
+        /// How it reads. Left out of a saved notice when it is a warning,
+        /// as every notice was before notices had a tone.
+        #[serde(default, skip_serializing_if = "NoticeTone::is_warning")]
+        tone: NoticeTone,
     },
+}
+
+/// How a notice reads, which picks its icon.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoticeTone {
+    /// Something the user should know about or act on, such as a setup
+    /// problem or a step that did not finish.
+    #[default]
+    Warning,
+    /// Something that worked, such as a project that is set up.
+    Success,
+}
+
+impl NoticeTone {
+    /// Whether it is [`NoticeTone::Warning`], the default.
+    pub fn is_warning(&self) -> bool {
+        *self == Self::Warning
+    }
 }
 
 /// A question the Project Agent asks, with options and its recommendation.
@@ -224,6 +248,11 @@ mod tests {
             },
             MessageContent::Notice {
                 text: "No API key".to_string(),
+                tone: NoticeTone::Warning,
+            },
+            MessageContent::Notice {
+                text: "Todo is set up.".to_string(),
+                tone: NoticeTone::Success,
             },
         ]
     }
@@ -263,8 +292,37 @@ mod tests {
                 r#""task_started""#,
                 r#""task_finished""#,
                 r#""notice""#,
+                r#""notice""#,
             ]
         );
+    }
+
+    #[test]
+    fn a_notice_is_a_warning_unless_it_says_otherwise() {
+        // Saved before notices had a tone.
+        let old: MessageContent =
+            serde_json::from_str(r#"{"type":"notice","text":"No API key"}"#).unwrap();
+        assert_eq!(
+            old,
+            MessageContent::Notice {
+                text: "No API key".to_string(),
+                tone: NoticeTone::Warning,
+            }
+        );
+        assert_eq!(
+            serde_json::to_string(&old).unwrap(),
+            r#"{"type":"notice","text":"No API key"}"#
+        );
+        let set_up = MessageContent::Notice {
+            text: "Todo is set up.".to_string(),
+            tone: NoticeTone::Success,
+        };
+        assert_eq!(
+            serde_json::to_string(&set_up).unwrap(),
+            r#"{"type":"notice","text":"Todo is set up.","tone":"success"}"#
+        );
+        assert!(NoticeTone::default().is_warning());
+        assert!(!NoticeTone::Success.is_warning());
     }
 
     #[test]

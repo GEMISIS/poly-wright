@@ -42,6 +42,8 @@ mod context;
 mod conversation;
 mod creator;
 mod generate;
+mod land;
+mod panels;
 pub mod policy;
 mod restart;
 mod service;

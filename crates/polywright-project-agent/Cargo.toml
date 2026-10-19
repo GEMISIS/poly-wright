@@ -12,6 +12,7 @@ description = "The Project Agent: PolyWright's judgment loop, decision policy, a
 [dependencies]
 polywright-core = { workspace = true }
 polywright-backend = { workspace = true }
+polywright-a2ui = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

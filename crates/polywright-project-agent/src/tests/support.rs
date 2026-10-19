@@ -16,7 +16,7 @@ use polywright_backend::{
     AgentCatalog, AgentDefinition, Backend, BackendError, BoxFuture, CredentialError,
     CredentialProvider, InteractionAnswer, McpServer, Providers, Reasoner, ReasonerError,
     SpecialistDefinition, StopReason, TaskRequest, TaskSink, ToolSpec, TurnEvent, TurnItem,
-    TurnOutcome, TurnRequest, TurnSink, Usage,
+    TurnOutcome, TurnRequest, TurnSink, Usage, WorkerOutput,
 };
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
 use polywright_core::conversation::{Message, MessageContent, Question};
@@ -529,6 +529,12 @@ impl Backend for TestBackend {
     }
     fn mcp_servers(&self) -> BoxFuture<'_, Result<Vec<McpServer>, BackendError>> {
         self.inner.mcp_servers()
+    }
+    fn worker_outputs(
+        &self,
+        run_id: String,
+    ) -> BoxFuture<'_, Result<Vec<WorkerOutput>, BackendError>> {
+        self.inner.worker_outputs(run_id)
     }
 }
 
@@ -1094,7 +1100,7 @@ impl Harness {
             .message("a notice", &|c| matches!(c, MessageContent::Notice { .. }))
             .content
         {
-            MessageContent::Notice { text } => text,
+            MessageContent::Notice { text, .. } => text,
             other => unreachable!("{other:?}"),
         }
     }
