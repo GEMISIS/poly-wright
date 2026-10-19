@@ -5,6 +5,7 @@
 //! thin. No `windows_subsystem` attribute: it would detach the one binary
 //! from the console on Windows and swallow the CLI's output.
 
+use std::ffi::OsString;
 use std::io::{BufReader, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -16,7 +17,7 @@ use polywright::launcher::{self, FolderPicker, LauncherParts, SystemSpawner};
 use polywright::parts::{self, Makers};
 use polywright::{
     Doorbell, Host, POLL_INTERVAL, SHUTDOWN_TIMEOUT, ServiceRequest, ServiceThreads, SystemEnv,
-    logging, run_from,
+    detach, logging, run_from,
 };
 use polywright_core::recents::FileRecentsStore;
 use polywright_core::settings::FileSettingsStore;
@@ -53,6 +54,8 @@ fn run(services: &Arc<ServiceThreads>) -> u8 {
         |request: ServiceRequest| services.spawn(service_parts(request.project), bell.repaint());
     let wait = || bell.wait(POLL_INTERVAL);
     let launch = |cfg: LaunchConfig| launch_gui(cfg, Arc::clone(services));
+    let exe = launcher::program_path(std::env::current_exe());
+    let detach = |args: &[OsString]| Ok(detach::spawn(&exe, args)?);
     let recents = launcher::recents_store(FileRecentsStore::default_path());
     let host = Host {
         out: &mut out,
@@ -60,8 +63,11 @@ fn run(services: &Arc<ServiceThreads>) -> u8 {
         stdin: Box::new(BufReader::new(stdin)),
         stdin_is_terminal,
         env: &SystemEnv,
-        install_logging: &logging::install,
+        install_logging: &logging::install_for,
+        log_file: logging::default_log_file(),
         launch_gui: &launch,
+        detach: &detach,
+        dev_build: cfg!(debug_assertions),
         recents: &*recents,
         run_service: &run_service,
         wait: &wait,

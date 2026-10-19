@@ -8,10 +8,12 @@
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::Path;
-use std::process::{Child, Stdio};
+use std::process::Child;
 use std::sync::{Mutex, PoisonError};
 
 use polywright_core::WindowRequest;
+
+use crate::cli::DETACHED_FLAG;
 
 /// Starts programs without waiting for them. A seam, so the launcher's tests
 /// start nothing.
@@ -20,10 +22,11 @@ pub trait Spawner: Send + Sync {
     fn spawn(&self, program: &OsStr, args: &[OsString]) -> io::Result<()>;
 }
 
-/// Starts real programs, through [`polywright_core::process::command`].
+/// Starts real programs, through [`polywright_core::process::detached`].
 ///
-/// A started program is detached: its stdin is closed and its output is
-/// dropped, and it keeps running if PolyWright exits. The spawner keeps each
+/// A started program is detached: its stdin is closed, its output is
+/// dropped, it has a process group of its own, and it keeps running if
+/// PolyWright exits. The spawner keeps each
 /// [`Child`] only until it has exited, so a finished window never lingers as a
 /// zombie process.
 #[derive(Default)]
@@ -33,10 +36,8 @@ pub struct SystemSpawner {
 
 impl Spawner for SystemSpawner {
     fn spawn(&self, program: &OsStr, args: &[OsString]) -> io::Result<()> {
-        let child = polywright_core::process::command(program)
+        let child = polywright_core::process::detached(program)
             .args(args)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
             .spawn()?;
         let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
         running.retain_mut(|child| child.try_wait().is_ok_and(|status| status.is_none()));
@@ -49,13 +50,19 @@ impl Spawner for SystemSpawner {
 pub const NEW_PROJECT_FLAG: &str = "--new-project";
 
 /// The command-line arguments that make a new PolyWright process open the
-/// window `request` asks for.
+/// window `request` asks for. They start with [`DETACHED_FLAG`]: the new
+/// process is already on its own, so it opens its window itself and logs to
+/// the log file.
 pub fn window_args(request: &WindowRequest) -> Vec<OsString> {
+    let mut args = vec![OsString::from(DETACHED_FLAG)];
     match request {
-        WindowRequest::Start => Vec::new(),
-        WindowRequest::Project(dir) => vec![OsString::from("open"), dir.clone().into_os_string()],
-        WindowRequest::NewProject => vec![OsString::from(NEW_PROJECT_FLAG)],
+        WindowRequest::Start => {}
+        WindowRequest::Project(dir) => {
+            args.extend([OsString::from("open"), dir.clone().into_os_string()]);
+        }
+        WindowRequest::NewProject => args.push(OsString::from(NEW_PROJECT_FLAG)),
     }
+    args
 }
 
 /// A program and its arguments.

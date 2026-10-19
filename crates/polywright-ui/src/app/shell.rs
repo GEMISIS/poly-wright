@@ -94,6 +94,7 @@ impl PolyWrightApp {
         MenuState {
             mac: ctx.os() == egui::os::OperatingSystem::Mac,
             recents: self.shell.recents.clone(),
+            dev_build: self.dev_build,
             debug_open: self.prefs.debug_window,
             full_screen: ctx.input(|input| input.viewport().fullscreen.unwrap_or(false)),
             project,
@@ -118,8 +119,9 @@ impl PolyWrightApp {
         }
     }
 
-    /// What the native menu and the keyboard asked for: F12 always, and
-    /// the menus' own shortcuts when no native menu bar handles them.
+    /// What the native menu and the keyboard asked for: F12 in a
+    /// development build, and the menus' own shortcuts when no native menu
+    /// bar handles them.
     pub(super) fn commands(
         &mut self,
         ctx: &egui::Context,
@@ -128,7 +130,7 @@ impl PolyWrightApp {
         let native = self.services.native_menu.as_mut();
         let in_window = native.is_none();
         let mut actions = native.map(|menu| menu.take_actions()).unwrap_or_default();
-        if ctx.input_mut(|input| input.consume_shortcut(&DEBUG_KEY)) {
+        if self.dev_build && ctx.input_mut(|input| input.consume_shortcut(&DEBUG_KEY)) {
             actions.push(MenuAction::ToggleDebug);
         }
         if in_window {
@@ -172,7 +174,10 @@ impl PolyWrightApp {
                     self.close_project();
                 }
             }
-            MenuAction::ToggleDebug => self.prefs.debug_window = !self.prefs.debug_window,
+            MenuAction::ToggleDebug => {
+                // Only a development build has the debug window to show.
+                self.prefs.debug_window = self.dev_build && !self.prefs.debug_window;
+            }
             MenuAction::ToggleFullScreen => {
                 let full = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
                 ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!full));
@@ -321,6 +326,7 @@ impl PolyWrightApp {
             folder: &mut self.shell.folder,
             launcher: &mut self.shell.launcher,
             stats: &self.stats,
+            dev_build: self.dev_build,
             auditioned: &mut auditioned,
             locations: &self.shell.locations,
             now,

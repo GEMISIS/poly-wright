@@ -687,11 +687,15 @@ fn a_new_window_runs_this_program_with_the_right_arguments() {
     assert_eq!(
         rig.started(),
         [
-            (program.clone(), args(&[])),
-            (program.clone(), args(&["--new-project"])),
+            (program.clone(), args(&["--detached"])),
+            (program.clone(), args(&["--detached", "--new-project"])),
             (
                 program,
-                vec![OsString::from("open"), canonical.into_os_string()]
+                vec![
+                    OsString::from("--detached"),
+                    OsString::from("open"),
+                    canonical.into_os_string()
+                ]
             ),
         ]
     );

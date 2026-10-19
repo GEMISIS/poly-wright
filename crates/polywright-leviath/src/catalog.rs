@@ -1,0 +1,467 @@
+//! The model catalog and provider setup over GraphQL: reading what models
+//! and providers Leviath has, connecting a provider, installing the web
+//! tools, and checking a graph without running it.
+//!
+//! Every write goes through Leviath's own API, never its files, and
+//! PolyWright keeps nothing it sends. A key travels only in a request's
+//! variables: it is never logged, and an error that repeats it has it
+//! masked ([`mask`]).
+//!
+//! What Leviath's API answers, read from its source:
+//!
+//! - `models` lists only the providers this machine has set up. The catalog
+//!   is built from the provider registry, which registers a provider from its
+//!   key (or its switch, a gateway, or a provider script) and nothing else, so
+//!   an unconfigured provider's models are not listed at all. Every model here
+//!   therefore reads as configured, unless the config says its provider is
+//!   turned off.
+//! - A Brave Search key cannot be stored through the API: `updateConfig` has
+//!   no `[security] allow_env_vars` and no tool credentials, and `web_search`
+//!   reads the key from the daemon's own environment.
+//! - The web tools are not installable as such: they ship beside Leviath's
+//!   research agents, so their source is read from an installed one.
+
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+use polywright_backend::{BackendError, Providers};
+use polywright_core::Secret;
+use polywright_core::capability::{ConnectHow, ModelInfo, ProviderAuth, ProviderInfo};
+use serde_json::{Map, Value, json};
+
+use crate::catalog_ops::{
+    AgentTools, AuthKind, CONFIG, ConfigData, ConfigShape, DELETE_SCRIPT, KIND_PROVIDER, KIND_TOOL,
+    MODELS, ModelRow, ModelsData, PROVIDER, ProviderData, ProviderRow, REFRESH, SIGN_IN,
+    SignInData, UPDATE_CONFIG, UPSERT_SCRIPT, UpsertData, VALIDATE, ValidateData, ValidateOutcome,
+    WEB_TOOLS, WebToolsData,
+};
+use crate::gql::{Client, backend_error, decode};
+use crate::ops::Issue;
+
+/// The most pages of models read: past it, a server whose cursor never ends
+/// cannot keep PolyWright reading.
+pub const MAX_MODEL_PAGES: usize = 50;
+
+/// The tools [`plan_web_tools`] puts in Leviath's global tools directory.
+pub const WEB_TOOL_NAMES: [&str; 2] = ["web_search", "web_fetch"];
+
+/// What a Brave key gets, after the tools are installed without it.
+pub const NO_BRAVE_KEY: &str = "The web tools are installed, but Leviath cannot take a Brave \
+     Search key through its API yet, so PolyWright did not send it, and web search falls back to \
+     Wikipedia. To search with Brave, put BRAVE_API_KEY in the Leviath daemon's environment and \
+     add `allow_env_vars = [\"BRAVE_API_KEY\"]` under `[security]` in ~/.leviath/config.toml.";
+
+/// What installing the web tools gets with no research agent to copy them
+/// from.
+pub const NO_WEB_TOOLS: &str = "Install Leviath's researcher agent first (`lev setup` offers \
+     it), or skip web research.";
+
+/// Run `query` with `variables` on `client` and read its answer as `T`.
+async fn ask<T: serde::de::DeserializeOwned>(
+    client: &Client,
+    query: &str,
+    variables: Value,
+    timeout: Duration,
+) -> Result<T, BackendError> {
+    client
+        .request(query, variables, timeout)
+        .await
+        .and_then(decode)
+        .map_err(backend_error)
+}
+
+/// The config's providers, gateways and routing.
+async fn config(client: &Client, timeout: Duration) -> Result<ConfigShape, BackendError> {
+    let data: ConfigData = ask(client, CONFIG, json!({}), timeout).await?;
+    Ok(data.config)
+}
+
+/// Every model Leviath can route to, read page by page.
+///
+/// A model is configured unless the config names its provider and has it
+/// turned off: `models` lists set-up providers only (see the module docs),
+/// and a provider script or gateway is not in the config's provider list.
+pub async fn models(client: &Client, timeout: Duration) -> Result<Vec<ModelInfo>, BackendError> {
+    let config = config(client, timeout).await?;
+    let off: BTreeSet<String> = config
+        .providers
+        .into_iter()
+        .filter(|provider| !provider.is_enabled)
+        .map(|provider| provider.id)
+        .collect();
+    let mut models = Vec::new();
+    let mut after: Option<String> = None;
+    for _ in 0..MAX_MODEL_PAGES {
+        let page: ModelsData = ask(client, MODELS, json!({ "after": after }), timeout).await?;
+        models.extend(
+            page.models
+                .results
+                .into_iter()
+                .map(|row| model_info(row, &off)),
+        );
+        after = page.models.cursor;
+        if after.is_none() {
+            break;
+        }
+    }
+    Ok(models)
+}
+
+/// A catalog row as a [`ModelInfo`].
+fn model_info(row: ModelRow, off: &BTreeSet<String>) -> ModelInfo {
+    ModelInfo {
+        configured: !off.contains(&row.provider_name),
+        provider: row.provider_name,
+        model: row.model_id,
+        display_name: row.display_name,
+        input_types: row.input_types,
+        output_types: row.output_types,
+        supports_tools: row.supports_tools,
+    }
+}
+
+/// Every provider in the config, then every gateway, and the provider
+/// order: `routing.providerOrder`, or the default provider alone when the
+/// order is empty.
+pub async fn providers(client: &Client, timeout: Duration) -> Result<Providers, BackendError> {
+    let config = config(client, timeout).await?;
+    let mut providers: Vec<ProviderInfo> =
+        config.providers.into_iter().map(provider_info).collect();
+    providers.extend(config.gateways.into_iter().map(|gateway| ProviderInfo {
+        id: gateway.name.clone(),
+        name: gateway.name,
+        auth: ProviderAuth::Other,
+        configured: true,
+    }));
+    let routing = config.routing;
+    let order = match routing.provider_order.is_empty() {
+        false => routing.provider_order,
+        true => Some(routing.default_provider)
+            .filter(|provider| !provider.is_empty())
+            .into_iter()
+            .collect(),
+    };
+    Ok((providers, order))
+}
+
+/// A config provider as a [`ProviderInfo`].
+fn provider_info(row: ProviderRow) -> ProviderInfo {
+    ProviderInfo {
+        id: row.id,
+        name: row.name,
+        auth: match row.auth {
+            AuthKind::ApiKey => ProviderAuth::ApiKey,
+            AuthKind::SignIn => ProviderAuth::SignIn,
+            AuthKind::None => ProviderAuth::None,
+            AuthKind::Unknown => ProviderAuth::Other,
+        },
+        configured: row.is_enabled,
+    }
+}
+
+/// Refuse `how` before anything is started when it takes a key and none was
+/// given.
+pub fn check_key(how: &ConnectHow, key: Option<&Secret>) -> Result<(), BackendError> {
+    let (name, needs_key) = match how {
+        ConnectHow::ApiKey { provider, .. } => (provider, true),
+        ConnectHow::SignIn { .. } => return Ok(()),
+        ConnectHow::Endpoint {
+            name, needs_key, ..
+        }
+        | ConnectHow::Script {
+            name, needs_key, ..
+        } => (name, *needs_key),
+    };
+    match (needs_key, key) {
+        (true, None) => Err(BackendError::Rejected(format!(
+            "{name} needs an API key to connect"
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// What writing a provider's setup came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Written {
+    /// It is set up: refresh the catalog for this provider.
+    Connected {
+        /// The provider to refresh.
+        provider: String,
+    },
+    /// A sign-in has started: the person finishes it at `url`.
+    SignIn {
+        /// The provider.
+        provider: String,
+        /// Where they go.
+        url: String,
+    },
+}
+
+/// Write `how` into Leviath's config through `admin`, a `--allow-admin`
+/// server: a provider's key, an OpenAI-compatible gateway, a provider script
+/// and its gateway, or the start of a browser sign-in. [`check_key`] has
+/// already passed.
+pub async fn write_provider(
+    admin: &Client,
+    how: &ConnectHow,
+    key: Option<&Secret>,
+    timeout: Duration,
+) -> Result<Written, BackendError> {
+    let key = key.map(Secret::expose);
+    let provider = match how {
+        ConnectHow::ApiKey { provider, .. } => {
+            let write = json!({ "provider": provider, "key": key });
+            update_config(admin, json!({ "providers": [write] }), timeout).await?;
+            provider
+        }
+        ConnectHow::SignIn { provider } => {
+            let request = json!({ "request": { "provider": provider } });
+            let started: SignInData = ask(admin, SIGN_IN, request, timeout).await?;
+            return Ok(Written::SignIn {
+                provider: provider.clone(),
+                url: started.sign_in_provider.authorize_url,
+            });
+        }
+        ConnectHow::Endpoint {
+            name,
+            base_url,
+            models,
+            ..
+        } => {
+            let gateway = gateway(name, "OPENAI_COMPATIBLE", Some(base_url), None, key, models);
+            update_config(admin, json!({ "upsertGateways": [gateway] }), timeout).await?;
+            name
+        }
+        ConnectHow::Script {
+            name,
+            source,
+            base_url,
+            models,
+            ..
+        } => {
+            write_script(admin, KIND_PROVIDER, name, source, timeout).await?;
+            let gateway = gateway(name, "SCRIPT", base_url.as_deref(), Some(name), key, models);
+            update_config(admin, json!({ "upsertGateways": [gateway] }), timeout).await?;
+            name
+        }
+    };
+    Ok(Written::Connected {
+        provider: provider.clone(),
+    })
+}
+
+/// A `GatewayWrite`, leaving out what is not set: Leviath keeps an existing
+/// entry's fields that a write does not name.
+fn gateway(
+    name: &str,
+    kind: &str,
+    base_url: Option<&str>,
+    script: Option<&str>,
+    key: Option<&str>,
+    models: &[String],
+) -> Value {
+    let mut gateway = Map::new();
+    gateway.insert("name".into(), json!(name));
+    gateway.insert("kind".into(), json!(kind));
+    for (field, value) in [("baseUrl", base_url), ("script", script), ("apiKey", key)] {
+        if let Some(value) = value {
+            gateway.insert(field.into(), json!(value));
+        }
+    }
+    if !models.is_empty() {
+        gateway.insert("models".into(), json!(models));
+    }
+    Value::Object(gateway)
+}
+
+/// `updateConfig` with `request`.
+async fn update_config(
+    admin: &Client,
+    request: Value,
+    timeout: Duration,
+) -> Result<(), BackendError> {
+    let answer: Value = ask(admin, UPDATE_CONFIG, json!({ "request": request }), timeout).await?;
+    drop(answer);
+    Ok(())
+}
+
+/// Write a global script of `kind` called `name`. One that does not compile
+/// is taken back out (Leviath keeps it, as an editor's work in progress) and
+/// refused with the compiler's words.
+async fn write_script(
+    admin: &Client,
+    kind: &str,
+    name: &str,
+    content: &str,
+    timeout: Duration,
+) -> Result<(), BackendError> {
+    let script = json!({ "kind": kind, "name": name });
+    let request = json!({ "request": { "script": script, "content": content } });
+    let written: UpsertData = ask(admin, UPSERT_SCRIPT, request, timeout).await?;
+    let written = written.upsert_script.script;
+    if written.compiles == Some(true) {
+        return Ok(());
+    }
+    let removal = json!({ "request": { "script": script } });
+    if let Err(error) = admin.request(DELETE_SCRIPT, removal, timeout).await {
+        tracing::warn!(%error, "could not remove a script that does not compile");
+    }
+    let why = written
+        .compile_error
+        .unwrap_or_else(|| "Leviath did not say why".to_string());
+    Err(BackendError::Rejected(format!(
+        "The {name} script does not compile, so it was not installed: {why}"
+    )))
+}
+
+/// Ask the providers behind `client` for `provider`'s models again.
+pub async fn refresh(
+    client: &Client,
+    provider: &str,
+    timeout: Duration,
+) -> Result<(), BackendError> {
+    let request = json!({ "request": { "provider": provider } });
+    let refreshed: Result<Value, BackendError> = ask(client, REFRESH, request, timeout).await;
+    refreshed.map(drop).map_err(|error| {
+        BackendError::Unavailable(format!(
+            "{provider} is connected, but Leviath could not list its models yet ({error})"
+        ))
+    })
+}
+
+/// Wait, polling every `poll` for at most `within`, until `provider` is
+/// signed in, then turn it on if it is off. Whether it got there.
+pub async fn wait_for_sign_in(
+    admin: &Client,
+    provider: &str,
+    poll: Duration,
+    within: Duration,
+    timeout: Duration,
+) -> bool {
+    let waiting = async {
+        loop {
+            let state: Result<ProviderData, BackendError> =
+                ask(admin, PROVIDER, json!({ "name": provider }), timeout).await;
+            match state.map(|data| data.provider) {
+                Ok(Some(state)) if state.signed_in => return Ok(state.enabled),
+                Ok(_) => tokio::time::sleep(poll).await,
+                Err(error) => return Err(error),
+            }
+        }
+    };
+    let enabled = match tokio::time::timeout(within, waiting).await {
+        Ok(Ok(enabled)) => enabled,
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "stopped waiting for a sign-in");
+            return false;
+        }
+        Err(_) => return false,
+    };
+    if enabled {
+        return true;
+    }
+    let write = json!({ "provider": provider, "isEnabled": true });
+    match update_config(admin, json!({ "providers": [write] }), timeout).await {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!(%error, "signed in, but could not turn the provider on");
+            false
+        }
+    }
+}
+
+/// The web tools to write, with their source: each of [`WEB_TOOL_NAMES`]
+/// not already installed for every agent (and compiling), copied from the
+/// first of Leviath's research agents that is installed and ships it.
+/// Refused, before anything is written, when one has no source.
+pub async fn plan_web_tools(
+    client: &Client,
+    timeout: Duration,
+) -> Result<Vec<(String, String)>, BackendError> {
+    let names = json!(WEB_TOOL_NAMES);
+    let filter = |scope: &str| json!({ "kind": { "eq": KIND_TOOL }, "scope": { "eq": scope }, "name": { "in": names } });
+    let variables = json!({ "global": filter("GLOBAL"), "own": filter("BLUEPRINT") });
+    let found: WebToolsData = ask(client, WEB_TOOLS, variables, timeout).await?;
+    let ready: BTreeSet<String> = found
+        .installed
+        .results
+        .into_iter()
+        .filter(|tool| tool.compiles == Some(true))
+        .map(|tool| tool.name)
+        .collect();
+    let agents: Vec<AgentTools> = [
+        found.researcher,
+        found.deep_researcher,
+        found.wide_researcher,
+        found.data_analyst,
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let mut plan = Vec::new();
+    for tool in WEB_TOOL_NAMES.iter().filter(|tool| !ready.contains(**tool)) {
+        let source = agents
+            .iter()
+            .flat_map(|agent| &agent.scripts.results)
+            .find(|source| source.name == *tool)
+            .ok_or_else(|| BackendError::Rejected(NO_WEB_TOOLS.to_string()))?;
+        plan.push((source.name.clone(), source.content.clone()));
+    }
+    Ok(plan)
+}
+
+/// Write `plan`'s tools for every agent through `admin`.
+pub async fn write_tools(
+    admin: &Client,
+    plan: &[(String, String)],
+    timeout: Duration,
+) -> Result<(), BackendError> {
+    for (name, content) in plan {
+        write_script(admin, KIND_TOOL, name, content, timeout).await?;
+    }
+    Ok(())
+}
+
+/// What a spawn of `graph`, working in `workdir`, would be refused for, in
+/// plain words. Issues about the spawn's inputs are left out: none are sent,
+/// and that is a property of a request, not of the graph.
+pub async fn validate(
+    client: &Client,
+    graph: Value,
+    workdir: &str,
+    timeout: Duration,
+) -> Result<Vec<String>, BackendError> {
+    let request = json!({ "request": { "source": { "graph": graph }, "workdir": workdir } });
+    let answer: ValidateData = ask(client, VALIDATE, request, timeout).await?;
+    Ok(match answer.validate_spawn {
+        ValidateOutcome::SpawnSummaryOutput {} => Vec::new(),
+        ValidateOutcome::SpawnRejectedOutput { issues } => issues
+            .iter()
+            .filter(|issue| !about_inputs(issue))
+            .map(Issue::describe)
+            .collect(),
+    })
+}
+
+/// Whether `issue` is about the spawn's inputs (`inputs`, `inputs.task`).
+fn about_inputs(issue: &Issue) -> bool {
+    issue.path.split(['.', '[']).next() == Some("inputs")
+}
+
+/// `error` with every copy of `key` in its words replaced by `***`.
+pub fn mask(error: BackendError, key: Option<&Secret>) -> BackendError {
+    let Some(key) = key.map(Secret::expose).filter(|key| !key.is_empty()) else {
+        return error;
+    };
+    let hide = |text: String| text.replace(key, "***");
+    match error {
+        BackendError::Unavailable(text) => BackendError::Unavailable(hide(text)),
+        BackendError::Rejected(text) => BackendError::Rejected(hide(text)),
+        BackendError::NotFound(text) => BackendError::NotFound(hide(text)),
+        BackendError::Transport(text) => BackendError::Transport(hide(text)),
+    }
+}
+
+#[cfg(test)]
+#[path = "catalog_tests.rs"]
+mod tests;

@@ -1,16 +1,19 @@
 use std::path::PathBuf;
 
 use polywright_audio::Cue;
+use polywright_core::capability::{CapabilityStatus, ConnectHow, ModelRoute};
 use polywright_core::conversation::{Answer, ConversationKind, CreatorMode, Role};
 use polywright_core::decision::{AutonomyLevel, Door};
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::CredentialSource;
+use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::task::TaskDisposition;
 use polywright_core::worker::NoticeLevel;
 use polywright_core::workspace::WorkspaceManifest;
 use polywright_core::{
-    ActivityId, ActivityKind, ActivityOutcome, CreationProgress, CreationStep, DecisionId, Entry,
-    EntryKind, QuestionId, Secret, StepState, TaskId, TaskStatus, TurnId,
+    ActivityId, ActivityKind, ActivityOutcome, CapabilityRequestId, CreationProgress, CreationStep,
+    DecisionId, Entry, EntryKind, QuestionId, Secret, SpecialistProposalId, StepState, TaskId,
+    TaskStatus, TurnId,
 };
 use polywright_testkit::tracing_guard;
 
@@ -327,7 +330,97 @@ fn every_command() -> Vec<Command> {
             action: "plan".to_string(),
             context: "{}".parse().expect("json"),
         },
+        Command::LoadAgents,
+        Command::AcceptSpecialist(proposal()),
+        Command::DeclineSpecialist(proposal()),
+        Command::RemoveSpecialist("mesh".to_string()),
+        Command::ConnectProvider {
+            request: capability(),
+            how: ConnectHow::SignIn {
+                provider: "codex".to_string(),
+            },
+            key: None,
+        },
+        Command::AllowWebResearch {
+            request: capability(),
+            allow: true,
+            brave_key: None,
+        },
+        Command::ApproveScript {
+            request: capability(),
+            approve: true,
+        },
+        Command::DismissCapability(capability()),
     ]
+}
+
+fn proposal() -> SpecialistProposalId {
+    SpecialistProposalId("prop_1".to_string())
+}
+
+fn capability() -> CapabilityRequestId {
+    CapabilityRequestId("cap_1".to_string())
+}
+
+#[test]
+fn agent_and_capability_news_leaves_the_model_as_it_was_for_now() {
+    let mut model = Model::default();
+    let before = format!("{:?}", model.conversation);
+    let route = ModelRoute {
+        provider: "acme".to_string(),
+        model: "mesh-1".to_string(),
+    };
+    let events = vec![
+        Event::Agents(vec![]),
+        Event::SpecialistProposed {
+            proposal: proposal(),
+            specialist: ProjectSpecialist {
+                schema: 1,
+                id: "mesh".to_string(),
+                name: "Mesh".to_string(),
+                description: String::new(),
+                read_only: true,
+                needs: vec![],
+                route: None,
+                graph: "null".parse().expect("json"),
+                created_at: "2026-10-18T09:00:00Z".parse().expect("time"),
+            },
+            issues: vec![],
+        },
+        Event::CapabilityNeeded {
+            request: capability(),
+            for_what: "Mesh".to_string(),
+            needs: vec![],
+            status: CapabilityStatus::Unknown,
+        },
+        Event::ScoutStarted {
+            request: capability(),
+        },
+        Event::ScoutFinished {
+            request: capability(),
+            finding: None,
+        },
+        Event::CapabilitySignIn {
+            request: capability(),
+            url: "http://127.0.0.1:1455/auth".to_string(),
+            code: None,
+        },
+        Event::CapabilityResolved {
+            request: capability(),
+            route,
+        },
+        Event::Refused {
+            subject: Subject::Capability(capability()),
+            message: "No.".to_string(),
+        },
+        Event::Refused {
+            subject: Subject::Specialist(proposal()),
+            message: "No.".to_string(),
+        },
+    ];
+    assert!(apply_all(&mut model, events).is_empty());
+    assert_eq!(format!("{:?}", model.conversation), before);
+    assert!(model.notices.items().is_empty());
 }
 
 #[test]

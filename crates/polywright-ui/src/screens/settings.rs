@@ -2,18 +2,20 @@
 //! the left and the chosen section on the right. It opens from the menu bar
 //! (PolyWright > Settings…, Cmd+, on macOS; File > Settings…, Ctrl+,
 //! elsewhere) and from contextual links such as "Connect", at the right
-//! section; Escape, a click outside or the close button closes it. Changes
+//! section. It closes the way the platform's windows do, with the close
+//! control of [`dialog_close`] (the traffic lights at the top left on macOS,
+//! over the list of sections), and with Escape or a click outside. Changes
 //! apply at once.
 //!
 //! The shell draws it over whichever screen the window shows: on the start
 //! page only the sections that are the user's own are offered. Each section
 //! is drawn by [`crate::views::settings_view`].
 
-use eframe::egui::{self, Align, Id, Layout, Margin, Ui, vec2};
+use eframe::egui::{self, Id, Margin, Ui, vec2};
 
 use crate::icons::Icon;
 use crate::theme::{Text, colors, radius, space};
-use crate::widgets::{IconButton, NavItem, nav_row};
+use crate::widgets::{CloseStyle, NavItem, dialog_close, nav_row};
 
 /// The dialog's size, in points.
 pub(crate) const SIZE: egui::Vec2 = vec2(780.0, 560.0);
@@ -116,7 +118,7 @@ pub(crate) fn show(
                 list(ui, sections, &mut current);
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.x = space::S8;
-                    close = header(ui, current);
+                    header(ui, current);
                     egui::ScrollArea::vertical()
                         .id_salt(("polywright-settings-section", current))
                         .auto_shrink([false, false])
@@ -135,14 +137,15 @@ pub(crate) fn show(
                         });
                 });
             });
+            close = dialog_close(ui, ui.min_rect(), CLOSE).clicked();
         });
     *open = (!close && !response.should_close()).then_some(current);
 }
 
-/// The section's title and the close button. Returns whether it was closed.
-fn header(ui: &mut Ui, current: SettingsSection) -> bool {
+/// The section's title. The close control floats over the dialog's corner,
+/// so the title keeps the same place on every platform.
+fn header(ui: &mut Ui, current: SettingsSection) {
     let p = colors(ui);
-    let mut close = false;
     egui::Frame::NONE
         .inner_margin(Margin {
             left: space::S32 as i8,
@@ -151,14 +154,9 @@ fn header(ui: &mut Ui, current: SettingsSection) -> bool {
             bottom: space::S16 as i8,
         })
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(Text::Title.color(current.label(), p.text));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    close = IconButton::new(Icon::Close, CLOSE).show(ui).clicked();
-                });
-            });
+            ui.set_width(ui.available_width());
+            ui.label(Text::Title.color(current.label(), p.text));
         });
-    close
 }
 
 /// The list of sections on the dialog's left.
@@ -190,7 +188,15 @@ fn list(ui: &mut Ui, sections: &[SettingsSection], current: &mut SettingsSection
 fn sections_list(ui: &mut Ui, sections: &[SettingsSection], current: &mut SettingsSection) {
     let p = colors(ui);
     ui.spacing_mut().item_spacing.y = space::S2;
-    ui.add_space(space::S12);
+    // On macOS the traffic lights sit over the list's top, as in System
+    // Settings, so the list starts below them.
+    let style = CloseStyle::for_os(ui.ctx().os());
+    let top = if style.leading() {
+        style.reach() + space::S8
+    } else {
+        space::S12
+    };
+    ui.add_space(top);
     egui::Frame::NONE
         .inner_margin(Margin::symmetric(space::S8 as i8, 0))
         .show(ui, |ui| {

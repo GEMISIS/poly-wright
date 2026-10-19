@@ -14,6 +14,7 @@ mod drawer;
 mod generated;
 mod menus;
 mod refusals;
+mod release;
 mod screens;
 mod settings;
 mod start;
@@ -70,6 +71,7 @@ pub(crate) fn config() -> LaunchConfig {
         exit_after_frames: None,
         launched_at: Instant::now(),
         creator: false,
+        dev_build: true,
     }
 }
 

@@ -14,10 +14,11 @@ use polywright_backend::fake::{
 };
 use polywright_backend::{
     AgentCatalog, AgentDefinition, Backend, BackendError, BoxFuture, CredentialError,
-    CredentialProvider, InteractionAnswer, Reasoner, ReasonerError, SpecialistDefinition,
-    StopReason, TaskRequest, TaskSink, ToolSpec, TurnEvent, TurnItem, TurnOutcome, TurnRequest,
-    TurnSink, Usage,
+    CredentialProvider, InteractionAnswer, Providers, Reasoner, ReasonerError,
+    SpecialistDefinition, StopReason, TaskRequest, TaskSink, ToolSpec, TurnEvent, TurnItem,
+    TurnOutcome, TurnRequest, TurnSink, Usage,
 };
+use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
 use polywright_core::conversation::{Message, MessageContent, Question};
 use polywright_core::decision::DecisionRecord;
 use polywright_core::manifest::ProjectManifest;
@@ -25,6 +26,7 @@ use polywright_core::settings::{
     CredentialSource, MemorySettingsStore, SettingsError, SettingsStore, UserSettings,
 };
 use polywright_core::setup::{BackendStatus, CredentialStatus, SetupReport};
+use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::store::{MemoryStateStore, StateStore, StoreError, TranscriptRecord};
 use polywright_core::task::{ChangedFile, FileChange, TaskRecord};
 use polywright_core::vcs::{TaskBranch, Vcs, VcsError};
@@ -144,6 +146,18 @@ impl StateStore for TestStore {
     }
     fn worktree_path(&self, task: &TaskId) -> std::path::PathBuf {
         self.inner.worktree_path(task)
+    }
+    fn load_specialists(&self) -> Result<Vec<ProjectSpecialist>, StoreError> {
+        self.check("load_specialists")?;
+        self.inner.load_specialists()
+    }
+    fn save_specialist(&self, specialist: &ProjectSpecialist) -> Result<(), StoreError> {
+        self.check("save_specialist")?;
+        self.inner.save_specialist(specialist)
+    }
+    fn remove_specialist(&self, id: &str) -> Result<(), StoreError> {
+        self.check("remove_specialist")?;
+        self.inner.remove_specialist(id)
     }
 }
 
@@ -474,6 +488,28 @@ impl Backend for TestBackend {
     fn shutdown(&self) -> BoxFuture<'_, ()> {
         self.held.lock().unwrap().clear();
         self.inner.shutdown()
+    }
+    fn models(&self) -> BoxFuture<'_, Result<Vec<ModelInfo>, BackendError>> {
+        self.inner.models()
+    }
+    fn providers(&self) -> BoxFuture<'_, Result<Providers, BackendError>> {
+        self.inner.providers()
+    }
+    fn connect(
+        &self,
+        how: ConnectHow,
+        key: Option<Secret>,
+    ) -> BoxFuture<'_, Result<ConnectOutcome, BackendError>> {
+        self.inner.connect(how, key)
+    }
+    fn install_web_tools(
+        &self,
+        brave_key: Option<Secret>,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.inner.install_web_tools(brave_key)
+    }
+    fn validate_graph(&self, graph: Value) -> BoxFuture<'_, Result<Vec<String>, BackendError>> {
+        self.inner.validate_graph(graph)
     }
 }
 

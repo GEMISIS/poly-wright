@@ -11,7 +11,7 @@
 //! | This project | name, description, kind, stack and the project's own autonomy |
 //! | Decisions & autonomy | the user's default autonomy level, explained |
 //! | Setup | the full setup checklist |
-//! | Advanced | the debug window, frame timing, sound cues, the task runner and where things are stored |
+//! | Advanced | the task runner and where things are stored; in a development build, the debug window, frame timing and sound cues first |
 //!
 //! The dialog's frame is [`crate::screens::settings`].
 
@@ -187,6 +187,9 @@ pub(crate) struct UserCtx<'a> {
     pub(crate) launcher: &'a mut Vec<LauncherCommand>,
     /// Frame timing, for Advanced.
     pub(crate) stats: &'a FrameStats,
+    /// Whether this is a development build, the only kind whose Advanced
+    /// offers the debug window, frame timing and the sound cues.
+    pub(crate) dev_build: bool,
     /// Cues to play now, auditioned in Advanced.
     pub(crate) auditioned: &'a mut Vec<Cue>,
     /// Where things are stored.

@@ -9,6 +9,7 @@ mod decisions;
 mod errors;
 mod existing;
 mod flow;
+mod not_yet;
 mod panels;
 mod restart;
 mod setup;

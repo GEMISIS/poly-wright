@@ -50,6 +50,11 @@ pub struct LaunchConfig {
     /// Start with the Project Creator's interview instead of the Project
     /// Agent, for a new project (`polywright new`).
     pub creator: bool,
+    /// Whether this is a development build. Only a development build offers
+    /// the debug window: its shortcuts, View > Show Debug Window, and the
+    /// debugging rows of Settings > Advanced. The binary sets it from
+    /// `cfg!(debug_assertions)`.
+    pub dev_build: bool,
 }
 
 /// The window title for `project`, such as `todo-web — PolyWright`, or

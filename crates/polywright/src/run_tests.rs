@@ -63,6 +63,12 @@ impl RecentsStore for UnsavableRecents {
 struct Seams {
     install_fails: bool,
     launch_fails: bool,
+    /// Whether starting the window's own process fails.
+    detach_fails: bool,
+    /// Whether this is a development build.
+    dev_build: bool,
+    /// Where the window's own process would log.
+    log_file: Option<PathBuf>,
     recents_fail: bool,
     /// What stdin holds.
     stdin: &'static [u8],
@@ -78,6 +84,9 @@ impl Default for Seams {
         Self {
             install_fails: false,
             launch_fails: false,
+            detach_fails: false,
+            dev_build: true,
+            log_file: Some(PathBuf::from("/logs/polywright.log")),
             recents_fail: false,
             stdin: b"",
             terminal: false,
@@ -92,7 +101,11 @@ struct Outcome {
     out: String,
     err: String,
     installs: Vec<LogSpec>,
+    /// Where each install sent the log.
+    targets: Vec<LogTarget>,
     launches: Vec<LaunchConfig>,
+    /// The arguments of every window process started.
+    detached: Vec<Vec<OsString>>,
     /// The recent projects after the run.
     recents: Vec<RecentEntry>,
     /// The projects the service was started on.
@@ -111,9 +124,12 @@ fn args(list: &[&str]) -> Vec<OsString> {
 fn run_seams(list: &[&str], env: &FakeEnv, seams: &Seams, out: &mut dyn Write) -> Outcome {
     let _trace = tracing_guard();
     let installs = RefCell::new(Vec::new());
+    let targets = RefCell::new(Vec::new());
     let launches = RefCell::new(Vec::new());
-    let install = |spec: &LogSpec| {
+    let detached = RefCell::new(Vec::new());
+    let install = |spec: &LogSpec, target: &LogTarget| {
         installs.borrow_mut().push(spec.clone());
+        targets.borrow_mut().push(target.clone());
         if seams.install_fails {
             anyhow::bail!("a global subscriber is already set");
         }
@@ -123,6 +139,13 @@ fn run_seams(list: &[&str], env: &FakeEnv, seams: &Seams, out: &mut dyn Write) -
         launches.borrow_mut().push(config);
         if seams.launch_fails {
             anyhow::bail!("no display");
+        }
+        Ok(())
+    };
+    let detach = |args: &[OsString]| {
+        detached.borrow_mut().push(args.to_vec());
+        if seams.detach_fails {
+            anyhow::bail!("no such program");
         }
         Ok(())
     };
@@ -150,7 +173,10 @@ fn run_seams(list: &[&str], env: &FakeEnv, seams: &Seams, out: &mut dyn Write) -
             stdin_is_terminal: seams.terminal,
             env,
             install_logging: &install,
+            log_file: seams.log_file.clone(),
             launch_gui: &launch,
+            detach: &detach,
+            dev_build: seams.dev_build,
             recents,
             run_service: &start,
             wait: &wait,
@@ -162,7 +188,9 @@ fn run_seams(list: &[&str], env: &FakeEnv, seams: &Seams, out: &mut dyn Write) -
         out: String::from_utf8(captured).unwrap(),
         err: String::from_utf8(err).unwrap(),
         installs: installs.into_inner(),
+        targets: targets.into_inner(),
         launches: launches.into_inner(),
+        detached: detached.into_inner(),
         recents: memory.load(),
         started: seams
             .service
@@ -333,7 +361,7 @@ fn window_options_before_a_subcommand_are_refused() {
         assert_eq!(outcome.code, EXIT_USAGE, "{list:?}");
         assert!(
             outcome.err.starts_with(
-                "error: --debug-ui and --exit-after-frames apply only to opening a window"
+                "error: window options such as --exit-after-frames apply only to opening a window"
             ),
             "{list:?}: {}",
             outcome.err
@@ -448,7 +476,7 @@ fn the_bare_command_opens_the_start_page_with_its_window_options() {
 #[test]
 fn the_bare_command_neither_reads_the_working_directory_nor_records_a_project() {
     let temp = TempProject::named("here");
-    let outcome = run_in(&[], &FakeEnv::at(temp.path()));
+    let outcome = run_in(&["--foreground"], &FakeEnv::at(temp.path()));
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
     assert_eq!(outcome.launches[0].project, None);
     assert!(outcome.recents.is_empty());
@@ -458,12 +486,12 @@ fn the_bare_command_neither_reads_the_working_directory_nor_records_a_project() 
 
 #[test]
 fn the_new_project_flag_opens_the_start_page_on_the_new_project_form() {
-    let outcome = run(&["--new-project"]);
+    let outcome = run(&["--new-project", "--wait"]);
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
     let config = &outcome.launches[0];
     assert_eq!(config.project, None);
     assert!(config.creator, "on the start page this opens the form");
-    let outcome = run(&["--new-project", "--debug-ui"]);
+    let outcome = run(&["--new-project", "--debug-ui", "--detached"]);
     assert!(outcome.launches[0].debug_ui);
 }
 
@@ -499,7 +527,7 @@ fn the_new_project_flag_is_not_advertised() {
 #[test]
 fn open_launches_the_given_folder_with_default_options() {
     let temp = TempProject::named("demo");
-    let outcome = run(&["open", path_arg(temp.path())]);
+    let outcome = run(&["open", path_arg(temp.path()), "--foreground"]);
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
     let config = &outcome.launches[0];
     assert_eq!(config.project.as_ref().unwrap().name, "demo");
@@ -512,7 +540,7 @@ fn open_launches_the_given_folder_with_default_options() {
 #[test]
 fn open_takes_its_own_window_options() {
     let temp = TempProject::named("demo");
-    let outcome = run(&["open", path_arg(temp.path()), "--debug-ui"]);
+    let outcome = run(&["open", path_arg(temp.path()), "--debug-ui", "--foreground"]);
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
     assert!(outcome.launches[0].debug_ui);
 }
@@ -530,7 +558,7 @@ fn open_fails_on_a_missing_folder_without_launching() {
 #[test]
 fn open_defaults_to_the_working_directory() {
     let temp = TempProject::named("here");
-    let outcome = run_in(&["open"], &FakeEnv::at(temp.path()));
+    let outcome = run_in(&["open", "--foreground"], &FakeEnv::at(temp.path()));
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
     assert_eq!(
         outcome.launches[0].project,
@@ -555,7 +583,7 @@ fn open_fails_without_a_working_directory() {
 #[test]
 fn open_records_the_project_in_the_recents() {
     let temp = TempProject::named("demo");
-    let outcome = run(&["open", path_arg(temp.path())]);
+    let outcome = run(&["--detached", "open", path_arg(temp.path())]);
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
     assert_eq!(outcome.recents.len(), 1);
     assert_eq!(
@@ -581,7 +609,7 @@ fn the_window_opens_even_when_the_recents_cannot_be_saved() {
         ..Seams::default()
     };
     let outcome = run_seams(
-        &["open", path_arg(temp.path())],
+        &["open", path_arg(temp.path()), "--foreground"],
         &FakeEnv::default(),
         &seams,
         &mut io::sink(),
@@ -599,7 +627,7 @@ fn a_window_that_cannot_open_is_a_failure() {
         ..Seams::default()
     };
     let outcome = run_seams(
-        &["open", path_arg(temp.path())],
+        &["open", path_arg(temp.path()), "--foreground"],
         &FakeEnv::default(),
         &seams,
         &mut io::sink(),
@@ -872,7 +900,7 @@ fn new_creates_the_folder_and_opens_the_project_creator() {
 #[test]
 fn new_accepts_an_existing_folder() {
     let temp = TempProject::named("existing").with_file("README.md", "");
-    let outcome = run(&["new", path_arg(temp.path()), "--debug-ui"]);
+    let outcome = run(&["new", path_arg(temp.path()), "--debug-ui", "--wait"]);
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
     assert!(outcome.launches[0].creator);
     assert!(outcome.launches[0].debug_ui);
@@ -905,7 +933,7 @@ fn new_needs_a_folder() {
 #[test]
 fn open_never_starts_the_creator() {
     let temp = TempProject::named("demo");
-    let outcome = run(&["open", path_arg(temp.path())]);
+    let outcome = run(&["open", path_arg(temp.path()), "--foreground"]);
     assert!(!outcome.launches[0].creator);
 }
 
@@ -969,3 +997,6 @@ fn key_never_asks_the_service_to_check_leviath() {
         outcome.commands
     );
 }
+
+#[path = "run_window_tests.rs"]
+mod window;
