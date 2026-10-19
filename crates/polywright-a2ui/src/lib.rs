@@ -611,8 +611,8 @@ pub fn recipes() -> &'static [Recipe] {
     &recipes::RECIPES
 }
 
-/// The recipes as a compact list for an agent: each one's id, title and
-/// when to use it, one per line.
+/// The recipes as a compact list for an agent: each one's id, title, when to
+/// use it and how to build it, one per line.
 pub fn recipe_brief() -> String {
     recipes::brief()
 }

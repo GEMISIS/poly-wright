@@ -240,7 +240,7 @@ fn the_recipes_name_every_starting_recipe() {
         "dependencies",
         "decisions",
     ] {
-        assert!(brief.contains(&format!("- {recipe}: ")), "{recipe}");
+        assert!(brief.contains(&format!("- {recipe} (")), "{recipe}");
     }
     assert!(brief.contains("docs/architecture.md"));
     assert!(brief.is_ascii());

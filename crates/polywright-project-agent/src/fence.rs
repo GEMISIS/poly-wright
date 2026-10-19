@@ -246,25 +246,9 @@ impl Service {
 
 /// The recipes, in brief, for the designer's `recipes` input: each with
 /// when to use it and its guide, which a builder is handed with its panel.
-// Contract 16.7: integration swaps this for polywright_a2ui::recipe_brief().
 pub(crate) fn recipe_brief() -> String {
-    RECIPES.to_string()
+    polywright_a2ui::recipe_brief()
 }
-
-/// [`recipe_brief`]'s text until polywright-a2ui has its own.
-const RECIPES: &str = "Recipes: start each panel from the one that fits.
-- architecture: how the parts fit together. Markdown bound to docs/architecture.md: a short \
-overview, then a Mermaid flowchart of the parts in a mermaid fence, with a click line per node \
-linking it to the file that implements it.
-- roadmap: what is planned and how far along it is. A Table of milestones, a Progress for the \
-whole and a Badge per status, bound to .polywright/panels/roadmap/roadmap.json.
-- test-health: how the tests stand over time. A line Chart of passing and failing tests, and a \
-Table of the failing ones, bound to .polywright/panels/test-health/tests.json.
-- api-surface: the project's public interface. A Table of its endpoints or functions, with \
-links to their files, bound to .polywright/panels/api-surface/api.json.
-- dependencies: what depends on what. A Diagram (a Mermaid flowchart) bound to \
-docs/dependencies.md.
-- decisions: the decisions made, and why. Markdown bound to docs/decisions.md.";
 
 #[cfg(test)]
 mod tests;

@@ -153,8 +153,8 @@ fn the_brief_and_the_guide_name_every_recipe() {
     assert!(brief.starts_with("Panel recipes: start from the one that fits"));
     for recipe in recipes() {
         let line = format!(
-            "- {} ({}): when {}.",
-            recipe.id, recipe.title, recipe.use_when
+            "- {} ({}): when {}. Build: {}",
+            recipe.id, recipe.title, recipe.use_when, recipe.guide
         );
         assert!(brief.contains(&line), "{line}");
         assert!(authoring_guide().contains(recipe.id), "{}", recipe.id);
