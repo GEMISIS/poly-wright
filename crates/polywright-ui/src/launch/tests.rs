@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use polywright_core::profile::{BaseDirs, ProfileName};
+use polywright_core::profile::BaseDirs;
 
 use super::*;
 
@@ -9,7 +9,7 @@ fn sandbox() -> Profile {
         data: Some(PathBuf::from("/data")),
         ..BaseDirs::default()
     };
-    Profile::sandbox(ProfileName::parse("try").unwrap(), false, dirs).unwrap()
+    Profile::sandbox(dirs).unwrap()
 }
 
 fn project() -> Project {
@@ -45,9 +45,9 @@ fn the_title_names_the_project_first() {
 fn a_sandbox_s_title_says_so() {
     assert_eq!(
         window_title(Some(&project()), &sandbox()),
-        "todo-web — PolyWright — Sandbox · try"
+        "todo-web — PolyWright — Sandbox"
     );
-    assert_eq!(window_title(None, &sandbox()), "PolyWright — Sandbox · try");
+    assert_eq!(window_title(None, &sandbox()), "PolyWright — Sandbox");
 }
 
 #[test]
@@ -59,12 +59,12 @@ fn a_sandbox_keeps_its_window_state_in_its_own_storage() {
     assert_eq!(
         options.persistence_path,
         Some(PathBuf::from(
-            "/data/dev.polywright.app/profiles/try/storage/app.ron"
+            "/data/dev.polywright.app/profiles/sandbox/storage/app.ron"
         ))
     );
     assert_eq!(
         options.viewport.title.as_deref(),
-        Some("todo-web — PolyWright — Sandbox · try")
+        Some("todo-web — PolyWright — Sandbox")
     );
     assert_eq!(native_options(&config(None)).persistence_path, None);
 }

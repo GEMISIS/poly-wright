@@ -10,7 +10,6 @@
 //! | `hooks [--check]` | Install, or check, the pre-commit hook where git runs it ([`hooks`]) |
 //! | `demo [--dir PATH]` | Copy `samples/todo-web` into a fresh git repository to try PolyWright on ([`demo`]) |
 //! | `gallery [--scene NAME] [--out DIR]` | Render the screenshot gallery of the real shell ([`gallery`]) |
-//! | `sandbox [--name NAME] [--reset] [-- <args>]` | Run `polywright` as a clean install in a sandbox profile ([`sandbox`]) |
 //!
 //! Every command parses its own arguments (`<Mode>::parse`), and
 //! [`dispatch_with`] takes the handlers as parameters, so routing is testable
@@ -24,7 +23,6 @@ pub mod demo;
 pub mod gallery;
 pub mod hooks;
 pub mod runner;
-pub mod sandbox;
 pub mod structure;
 pub mod version;
 pub mod workspace;
@@ -36,7 +34,6 @@ use debug::DebugMode;
 use demo::DemoMode;
 use gallery::GalleryMode;
 use hooks::HooksMode;
-use sandbox::SandboxMode;
 use structure::StructureMode;
 use version::VersionMode;
 
@@ -62,18 +59,12 @@ Commands:
   gallery [--scene NAME] [--out DIR] [--theme dark|light] [--size WxH] [--scale N] [--list]
                             Render the screenshot gallery (tools/gallery) to PNGs, by
                             default every scene into target/gallery/
-  sandbox [--name NAME] [--reset] [-- <polywright args>]
-                            Build polywright and run it in the sandbox profile NAME
-                            (default: sandbox), a clean install that never touches the
-                            real one, without the shell's *_API_KEY and *_TOKEN
-                            variables; --reset first stops the profile's Leviath daemon,
-                            deletes its keychain item and removes its folders
   help                      Show this message
 ";
 
 /// Route the arguments (after the binary name) to the real handlers.
 pub fn dispatch(args: &[String]) -> Result<()> {
-    route(args, gallery::run, sandbox::run, |args| {
+    route(args, gallery::run, |args| {
         dispatch_with(
             args,
             coverage::run,
@@ -86,23 +77,19 @@ pub fn dispatch(args: &[String]) -> Result<()> {
     })
 }
 
-/// Send `gallery` to `run_gallery` and `sandbox` to `run_sandbox`, each with
-/// its parsed mode, and every other command to `rest`.
+/// Send `gallery` to `run_gallery` with its parsed mode, and every other
+/// command to `rest`.
 ///
 /// These are routed apart from [`dispatch_with`] so that function keeps one
 /// handler per core command within clippy's argument limit.
 pub fn route(
     args: &[String],
     run_gallery: impl FnOnce(GalleryMode) -> Result<()>,
-    run_sandbox: impl FnOnce(SandboxMode) -> Result<()>,
     rest: impl FnOnce(&[String]) -> Result<()>,
 ) -> Result<()> {
     match args.split_first() {
         Some((command, gallery_args)) if command == "gallery" => {
             run_gallery(GalleryMode::parse(gallery_args)?)
-        }
-        Some((command, sandbox_args)) if command == "sandbox" => {
-            run_sandbox(SandboxMode::parse(sandbox_args)?)
         }
         _ => rest(args),
     }
@@ -193,7 +180,6 @@ mod tests {
             "hooks",
             "demo",
             "gallery",
-            "sandbox",
         ] {
             assert!(HELP.contains(command), "{command}");
         }
@@ -344,7 +330,6 @@ mod tests {
                 got = Some(mode);
                 Ok(())
             },
-            |_| anyhow::bail!("not the sandbox"),
             |_| anyhow::bail!("not the gallery"),
         )
         .unwrap();
@@ -359,7 +344,6 @@ mod tests {
         route(
             &args(&["demo"]),
             |_| anyhow::bail!("not the demo"),
-            |_| anyhow::bail!("not the demo"),
             |rest| {
                 passed = Some(rest.to_vec());
                 Ok(())
@@ -368,20 +352,7 @@ mod tests {
         .unwrap();
         assert_eq!(passed, Some(args(&["demo"])));
         let ok = |_: &[String]| Ok(());
-        assert!(route(&args(&["gallery", "--bogus"]), |_| Ok(()), |_| Ok(()), ok).is_err());
-        let mut sandbox = None;
-        route(
-            &args(&["sandbox", "--name", "smoke"]),
-            |_| anyhow::bail!("not the gallery"),
-            |mode| {
-                sandbox = Some(mode);
-                Ok(())
-            },
-            |_| anyhow::bail!("not the rest"),
-        )
-        .unwrap();
-        assert_eq!(sandbox.map(|mode| mode.name), Some("smoke".to_owned()));
-        assert!(route(&args(&["sandbox", "--bogus"]), |_| Ok(()), |_| Ok(()), ok).is_err());
+        assert!(route(&args(&["gallery", "--bogus"]), |_| Ok(()), ok).is_err());
     }
 
     #[test]

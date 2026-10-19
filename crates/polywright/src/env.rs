@@ -17,7 +17,7 @@ pub trait Env {
     fn var(&self, key: &str) -> Option<String>;
 
     /// The names of every environment variable set, such as the API keys a
-    /// sandbox profile keeps away from Leviath.
+    /// sandbox keeps away from Leviath.
     fn names(&self) -> Vec<String>;
 }
 

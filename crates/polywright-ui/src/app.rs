@@ -103,8 +103,8 @@ pub struct PolyWrightApp {
     /// Whether this is a development build, the only kind that offers the
     /// debug window.
     dev_build: bool,
-    /// How a sandbox profile is marked, or `None` for the real installation.
-    sandbox: Option<String>,
+    /// How the sandbox is marked, or `None` for the real installation.
+    sandbox: Option<&'static str>,
     /// The last frame whose timing was recorded. egui can run the ui twice
     /// in one frame, and a frame must be measured once.
     measured_frame: Option<u64>,
@@ -129,7 +129,7 @@ impl PolyWrightApp {
         }
         theme::install(ctx, prefs.appearance);
         let sandbox = config.profile.label();
-        crate::launch::remember_sandbox(ctx, sandbox.as_deref());
+        crate::launch::remember_sandbox(ctx, sandbox);
         let new_project = config.creator && config.project.is_none();
         let mut app = Self {
             screen: Screen::Start(StartScreen::new(new_project)),
@@ -205,14 +205,14 @@ impl PolyWrightApp {
     }
 
     /// The window title for what the window shows: `<Project> — PolyWright`,
-    /// or `PolyWright` on the start page, with ` — Sandbox · <name>` after
-    /// it in a sandbox profile.
+    /// or `PolyWright` on the start page, with ` — Sandbox` after
+    /// it in the sandbox.
     pub fn title(&self) -> String {
         let title = match &self.screen {
             Screen::Start(start) => start.title(),
             Screen::Project(project) => project.title(),
         };
-        crate::launch::sandboxed(title, self.sandbox.as_deref())
+        crate::launch::sandboxed(title, self.sandbox)
     }
 
     /// The one-off work of the first frame: report how long start-up took.

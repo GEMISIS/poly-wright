@@ -16,7 +16,8 @@ use polywright_ui::LaunchConfig;
 
 use crate::chat::{Session, StdinKeyboard};
 use crate::cli::{
-    self, ChatArgs, Cli, CliCommand, InfoArgs, KeyArgs, NewArgs, SetupArgs, WindowArgs,
+    self, ChatArgs, Cli, CliCommand, InfoArgs, KeyArgs, NewArgs, SandboxAction, SetupArgs,
+    WindowArgs,
 };
 use crate::headless::ServiceRequest;
 use crate::logging::{self, LogSpec, LogTarget};
@@ -94,8 +95,8 @@ pub struct Host<'a> {
     /// open is recorded there, as it is when a window opens one from the
     /// start page.
     pub recents: &'a dyn Fn(&Profile) -> Arc<dyn RecentsStore>,
-    /// Stops a sandbox's Leviath daemon and deletes its keychain item, for
-    /// `profile --reset`.
+    /// Stops the sandbox's Leviath daemon and deletes its keychain item, for
+    /// `sandbox reset`.
     pub sandbox_tools: &'a dyn SandboxTools,
     /// Starts the service for a headless command and returns its link.
     pub run_service: &'a dyn Fn(ServiceRequest) -> WorkerLink,
@@ -164,7 +165,9 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
         Ok(cli) => cli,
         Err(e) => return report_clap(&e, out, err),
     };
-    let profile = match profile::resolve(cli.profile.clone(), cli.profile_env, env, dirs) {
+    // `sandbox reset` works on the sandbox whether or not `--sandbox` was given.
+    let in_sandbox = cli.sandbox || matches!(cli.command, Some(CliCommand::Sandbox(_)));
+    let profile = match profile::resolve(in_sandbox, env, dirs) {
         Ok(profile) => profile,
         Err(e) => return report(&e, err),
     };
@@ -203,12 +206,11 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
     let filter = &spec.filter;
     tracing::debug!(%filter, source, "logging configured");
     if let Some(sandbox) = profile.as_sandbox() {
-        let name = sandbox.name().as_str();
         let root = sandbox.root().display();
-        tracing::info!(profile = name, %root, "running in a sandbox profile");
+        tracing::info!(%root, "running in the sandbox");
     }
-    let is_profile_command = matches!(cli.command, Some(CliCommand::Profile(_)));
-    if !is_profile_command && let Err(e) = prepare(&profile, os) {
+    let is_sandbox_command = matches!(cli.command, Some(CliCommand::Sandbox(_)));
+    if !is_sandbox_command && let Err(e) = prepare(&profile, os) {
         return report(&e, err);
     }
 
@@ -228,9 +230,9 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
         Some(CliCommand::Key(args)) => {
             run_key(args, env, &services, stdin, stdin_is_terminal, out, err)
         }
-        Some(CliCommand::Profile(args)) => {
-            profile::run(&profile, args.reset, os, sandbox_tools, out)
-        }
+        Some(CliCommand::Sandbox(args)) => match args.action {
+            SandboxAction::Reset => profile::reset(&profile, os, sandbox_tools, out),
+        },
         None => run_start(cli.window, cli.new_project, &gui),
     };
     match result {
@@ -250,13 +252,13 @@ fn report(e: &anyhow::Error, err: &mut dyn Write) -> u8 {
     }
 }
 
-/// Make a sandbox profile's folders before anything is saved in them; the
-/// real installation needs nothing.
+/// Make the sandbox's folders before anything is saved in them; the real
+/// installation needs nothing.
 fn prepare(profile: &Profile, os: &str) -> anyhow::Result<()> {
     match profile.as_sandbox() {
         Some(sandbox) => sandbox.prepare(os).with_context(|| {
             format!(
-                "could not make the sandbox profile's folders in {}",
+                "could not make the sandbox's folders in {}",
                 sandbox.root().display()
             )
         }),
