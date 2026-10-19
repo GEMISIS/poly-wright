@@ -19,7 +19,7 @@ use crate::tasks::{NOT_RUNNING, task_report};
 
 /// A harness whose Project Agent has dispatched the coder on "Make it
 /// blue", said "Started.", and gone idle while the task runs.
-fn running(rig: Rig) -> (Harness, TaskId) {
+pub(crate) fn running(rig: Rig) -> (Harness, TaskId) {
     rig.reasoner.push(calls(vec![call(
         "d",
         DISPATCH_SPECIALIST,
@@ -36,7 +36,10 @@ fn running(rig: Rig) -> (Harness, TaskId) {
 
 /// Have the Project Agent make `items` when the user next writes, then say
 /// "Here.", and return each call's result.
-fn ask(h: &mut Harness, items: Vec<polywright_backend::TurnItem>) -> Vec<(String, bool)> {
+pub(crate) fn ask(
+    h: &mut Harness,
+    items: Vec<polywright_backend::TurnItem>,
+) -> Vec<(String, bool)> {
     let ids: Vec<String> = items
         .iter()
         .filter_map(|item| match item {
@@ -59,7 +62,7 @@ fn ask(h: &mut Harness, items: Vec<polywright_backend::TurnItem>) -> Vec<(String
     ids.iter().map(|id| result_of(&request, id)).collect()
 }
 
-fn finish(h: &Harness, task: &TaskId, status: TaskStatus, summary: &str) {
+pub(crate) fn finish(h: &Harness, task: &TaskId, status: TaskStatus, summary: &str) {
     h.rig.backend.emit(
         task,
         TaskEvent::Finished {
@@ -74,7 +77,7 @@ fn finish(h: &Harness, task: &TaskId, status: TaskStatus, summary: &str) {
 }
 
 /// Wait for `task`'s card.
-fn card(h: &mut Harness, task: &TaskId) {
+pub(crate) fn card(h: &mut Harness, task: &TaskId) {
     h.message(
         "the task's card",
         &|c| matches!(c, MessageContent::TaskFinished { task: t, .. } if t == task),

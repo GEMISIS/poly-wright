@@ -284,6 +284,16 @@ impl ChatState {
             }
             Event::TaskUpdated(record) => self.task_updated(*record),
             Event::Tasks(records) => self.tasks_listed(records),
+            Event::TaskMessaged {
+                task,
+                text,
+                delivery,
+            } => self.block(format!(
+                "task {} told: {text} ({})
+",
+                render::short_id(&task.0),
+                delivery.words().to_lowercase()
+            )),
             Event::TaskNeedsInput {
                 task,
                 interaction,
@@ -326,6 +336,7 @@ impl ChatState {
             | Event::BugReportFiled { .. }
             | Event::Integrations { .. }
             | Event::WebPanelReply { .. }
+            | Event::TaskTakesMessages { .. }
             | Event::FileOpened { .. }
             | Event::FileChanged { .. }
             | Event::FileSaved { .. }

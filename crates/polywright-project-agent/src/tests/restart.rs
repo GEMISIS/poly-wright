@@ -330,6 +330,7 @@ fn a_task_already_followed_is_not_picked_up_again() {
             scout: None,
             filing: false,
             interactions: BTreeMap::new(),
+            accepts: None,
         },
     );
     unit.service.resume_tasks();
@@ -352,6 +353,7 @@ fn closing_leaves_a_task_whose_backend_lets_go_as_it_is() {
             scout: None,
             filing: false,
             interactions: BTreeMap::new(),
+            accepts: None,
         },
     );
     // Its conversation is not open: nothing to say there.

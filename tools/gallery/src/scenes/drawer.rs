@@ -37,6 +37,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("drawer-tasks-needs-you", Launch::Project, tasks_needs_you),
         Scene::app("chat-task-started", Launch::Project, chat_task_started),
         Scene::app("taskcard-stop-confirm", Launch::Project, stop_confirm),
+        Scene::app("taskcard-tell", Launch::Project, tell),
     ]
 }
 
@@ -577,6 +578,21 @@ fn chat_task_started(stage: &mut Stage) {
 fn stop_confirm(stage: &mut Stage) {
     task_running(stage);
     stage.click("Stop Add the quick-add bar");
+}
+
+/// A running task told one thing already, and being told another from its
+/// card's menu.
+fn tell(stage: &mut Stage) {
+    task_running(stage);
+    stage.emit(Event::TaskMessaged {
+        task: TaskId("t1".to_string()),
+        text: "Skip the end-to-end tests for now".to_string(),
+        delivery: polywright_core::MessageDelivery::Delivered,
+    });
+    stage.settle();
+    stage.click("Actions for Add the quick-add bar");
+    stage.click("Tell this task…");
+    stage.type_into(A11y::TextInput, "Tell this task", "Put the bar above the quarters");
 }
 
 fn tasks_empty(stage: &mut Stage) {

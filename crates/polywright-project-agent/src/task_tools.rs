@@ -49,13 +49,17 @@ impl Service {
         }
     }
 
-    /// task_status: one task in full, or every task in a line each.
+    /// task_status: one task in full, with what a running one wrote lately
+    /// and whether it takes messages, or every task in a line each.
     pub(crate) fn task_status(&self, args: TaskStatusArgs) -> Result<String, String> {
         let tasks = self.task_records()?;
-        match args.task {
-            None => Ok(context::tasks_list(&tasks, ALL_TASKS)),
-            Some(task) => find(&tasks, &task).map(|record| status_report(record, Utc::now())),
-        }
+        let Some(task) = args.task else {
+            return Ok(context::tasks_list(&tasks, ALL_TASKS));
+        };
+        let record = find(&tasks, &task)?;
+        let mut report = status_report(record, Utc::now());
+        report.push_str(&self.live_detail(&record.id));
+        Ok(report)
     }
 
     /// stop_task: stop a running task the way its card's Stop does. One that
@@ -116,7 +120,7 @@ impl Service {
     }
 
     /// Every task record, or why they could not be read.
-    fn task_records(&self) -> Result<Vec<TaskRecord>, String> {
+    pub(crate) fn task_records(&self) -> Result<Vec<TaskRecord>, String> {
         self.store
             .load_tasks()
             .map_err(|error| format!("Could not read the task records: {error}"))
@@ -124,7 +128,7 @@ impl Service {
 }
 
 /// The task `id` among `tasks`, or what to do instead.
-fn find<'a>(tasks: &'a [TaskRecord], id: &str) -> Result<&'a TaskRecord, String> {
+pub(crate) fn find<'a>(tasks: &'a [TaskRecord], id: &str) -> Result<&'a TaskRecord, String> {
     tasks
         .iter()
         .find(|record| record.id.0 == id)

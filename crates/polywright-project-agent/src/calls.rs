@@ -13,8 +13,9 @@ use std::sync::Arc;
 use chrono::Utc;
 use polywright_backend::tools::{
     ASK_USER, AskUserArgs, CHECK_CAPABILITY, CREATE_SPECIALIST, DISPATCH_SPECIALIST, DispatchArgs,
-    FOLLOW_UP_TASK, LIST_DIR, PROPOSE_PROJECT, PROPOSE_VIEW, ProposeViewArgs, READ_FILE,
-    RECORD_ASSUMPTION, REPORT_BUG, RecordAssumptionArgs, SEARCH_FILES, STOP_TASK, TASK_STATUS,
+    FOLLOW_UP_TASK, LIST_DIR, MESSAGE_TASK, PROPOSE_PROJECT, PROPOSE_VIEW, ProposeViewArgs,
+    READ_FILE, RECORD_ASSUMPTION, REPORT_BUG, RecordAssumptionArgs, SEARCH_FILES, STOP_TASK,
+    TASK_STATUS,
 };
 use polywright_backend::{AgentDefinition, TurnItem};
 use polywright_core::conversation::{
@@ -122,6 +123,9 @@ impl Service {
                 .map(Some),
             STOP_TASK => tools::parse(name, args, schema)
                 .and_then(|args| self.stop_task_call(args))
+                .map(Some),
+            MESSAGE_TASK => tools::parse(name, args, schema)
+                .and_then(|args| self.message_task_call(args))
                 .map(Some),
             CREATE_SPECIALIST => tools::parse(name, args, schema)
                 .and_then(|args| self.create_specialist(id, &call.id, args)),

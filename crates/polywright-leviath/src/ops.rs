@@ -29,7 +29,7 @@ pub const SPAWN: &str = "mutation PolywrightSpawn($request: SpawnRunRequest!) {
 /// (`$below`, [`crate::inputs::running_below`]).
 pub const RUN: &str = "query PolywrightRun($id: ID!, $below: RunInput!) {
   run(id: $id) {
-    id status error title
+    id status error title acceptsMessages
     currentStage { name }
     waitReason { reason remedy needsAPerson }
     openInteraction {
@@ -235,6 +235,10 @@ pub struct RunState {
     pub error: Option<String>,
     /// Its title, once it has one.
     pub title: Option<String>,
+    /// Whether a message reaches it where it stands now; `None` when
+    /// Leviath cannot say, which is not a no.
+    #[serde(default)]
+    pub accepts_messages: Option<bool>,
     /// The stage it is in.
     pub current_stage: Option<StageName>,
     /// Why it is parked, when it is.

@@ -317,6 +317,7 @@ impl Service {
             // Until the landing work's stop lands (closing the workspace
             // too), a stop cancels the task's run.
             Command::StopTask(task) => self.cancel_task(&task, Subject::Task(task.clone())),
+            Command::MessageTask { task, text } => self.message_task(task, text),
             Command::LoadTasks => self.load_tasks(),
             Command::LoadDiff(task) => self.load_diff(task),
             Command::ApplyTask(task) => self.settle_task(&task, true),

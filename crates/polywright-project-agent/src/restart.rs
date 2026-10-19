@@ -102,6 +102,7 @@ impl Service {
                     scout: None,
                     filing: false,
                     interactions: BTreeMap::new(),
+                    accepts: None,
                 },
             );
         }
