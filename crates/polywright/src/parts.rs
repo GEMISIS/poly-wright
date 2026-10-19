@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use polywright_backend::{AgentCatalog, Backend, CredentialProvider, Reasoner};
 use polywright_core::Project;
+use polywright_core::evidence::Surroundings;
 use polywright_core::settings::{MemorySettingsStore, SettingsStore};
 use polywright_core::store::StateStore;
 use polywright_core::vcs::Vcs;
@@ -52,6 +53,8 @@ pub struct Makers<'a> {
     pub validate_view: ViewValidator,
     /// The files a view binds.
     pub bound_files: BoundFiles,
+    /// Where the Project Creator looks for evidence of how the user works.
+    pub surroundings: Surroundings,
 }
 
 /// What the log says when settings cannot be saved.
@@ -92,6 +95,7 @@ pub fn build(project: Project, env: &dyn Env, makers: Makers<'_>) -> ServicePart
         catalog: (makers.catalog)(),
         validate_view: makers.validate_view,
         bound_files: makers.bound_files,
+        surroundings: makers.surroundings,
     }
 }
 

@@ -145,6 +145,34 @@ fn the_general_section_sets_the_appearance_and_the_chime() {
 }
 
 #[test]
+fn notifications_are_on_until_the_user_turns_them_off() {
+    use crate::views::settings_view::notifications::{NOTIFY, NOTIFY_NOTE};
+    let _trace = tracing_guard();
+    // In a project window.
+    let mut rig = settings_with(ready_report(), SettingsSection::Notifications);
+    assert!(rig.app().prefs.notify);
+    assert!(rig.has_label(NOTIFY_NOTE));
+    rig.click(NOTIFY);
+    assert!(!rig.app().prefs.notify);
+    // On the start page too: it is the user's own.
+    let mut rig = Setup {
+        config: LaunchConfig {
+            project: None,
+            ..config()
+        },
+        ..Setup::default()
+    }
+    .build();
+    rig.harness
+        .state_mut()
+        .open_settings(Some(SettingsSection::Notifications));
+    rig.harness.run();
+    assert!(rig.has_label(NOTIFY));
+    rig.click(NOTIFY);
+    assert!(!rig.app().prefs.notify);
+}
+
+#[test]
 fn the_advanced_section_shows_debugging_timing_cues_the_task_runner_and_storage() {
     let _trace = tracing_guard();
     let mut rig = Setup {

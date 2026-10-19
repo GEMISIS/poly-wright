@@ -4,10 +4,12 @@
 //! The creator runs the same loop as the Project Agent, with its own agent
 //! definition for each [`CreatorMode`]. Its proposal is a one-way door, and
 //! the question shows exactly what accepting it does: it saves the
-//! project's configuration in `.polywright/`, makes the folder a git
-//! repository when the question said so, and, for a new product with a
-//! scaffold, dispatches the scaffolder. Each step is reported as
-//! [`Event::CreationProgress`]. A scaffold that succeeds is applied at
+//! project's configuration in `.polywright/` and, for a new product with a
+//! scaffold, dispatches the scaffolder. It never sets up version control:
+//! the creator asks about that on its own, with the evidence, and only when
+//! the project needs it ([`crate::evidence`]). Each step is reported as
+//! [`Event::CreationProgress`], and kept in the project's creation record
+//! ([`crate::record`]) so it picks up where it was after a restart. A scaffold that succeeds is applied at
 //! once ([`crate::land`]), since the user accepted it with the project; one
 //! that cannot be applied waits in Changes, and its step says why. Once the
 //! scaffolder finishes (or at once, with nothing to scaffold) the interview
@@ -26,6 +28,7 @@ use polywright_backend::tools::{DispatchArgs, ProposeProjectArgs};
 use polywright_core::conversation::{
     ConversationKind, CreatorMode, MessageContent, NoticeTone, Question, QuestionOption, Role,
 };
+use polywright_core::creation::CreationRecord;
 use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact, Preferences};
 use polywright_core::manifest::{MANIFEST_SCHEMA, ProjectManifest};
 use polywright_core::store::TranscriptRecord;
@@ -54,15 +57,6 @@ pub(crate) const NO_SCAFFOLD: &str = "This project already exists, so there is n
 /// The SaveConfig step's failure.
 pub(crate) const SAVE_FAILED: &str = "Couldn't save the project's configuration.";
 
-/// The VersionControl step's failure.
-pub(crate) const GIT_FAILED: &str = "Couldn't make this folder a git repository. You can try \
-    again from Settings.";
-
-/// Why VersionControl was skipped for a folder that stopped being a
-/// repository after the user accepted a proposal that did not mention git.
-pub(crate) const GIT_NOT_AGREED: &str =
-    "This folder isn't a git repository, and making it one wasn't part of what you accepted.";
-
 /// The Scaffold step's failure when the scaffolder could not start.
 pub(crate) const SCAFFOLD_NOT_STARTED: &str = "Couldn't start creating the project's first \
     files. You can ask the Project Agent to try again.";
@@ -87,9 +81,6 @@ pub(crate) struct Proposal {
     pub(crate) args: ProposeProjectArgs,
     /// Which creator proposed it.
     pub(crate) mode: CreatorMode,
-    /// Whether the question said accepting makes the folder a git
-    /// repository; only then may it.
-    pub(crate) init_git: bool,
 }
 
 impl Proposal {
@@ -117,14 +108,12 @@ impl Service {
                 Proposal {
                     args,
                     mode: CreatorMode::ExistingProject,
-                    init_git: !self.vcs.is_repo(),
                 }
             }
             ConversationKind::Creator(CreatorMode::NewProject) | ConversationKind::ProjectAgent => {
                 Proposal {
                     args,
                     mode: CreatorMode::NewProject,
-                    init_git: true,
                 }
             }
         };
@@ -164,10 +153,9 @@ impl Service {
         }));
     }
 
-    /// Save the configuration, make the folder a git repository if the user
-    /// agreed, record the decision, and scaffold or end the interview.
-    /// Fails, saying why, only when the configuration could not be saved:
-    /// then nothing was set up, and the interview goes on.
+    /// Save the configuration, record the decision, and scaffold or end the
+    /// interview. Fails, saying why, only when the configuration could not
+    /// be saved: then nothing was set up, and the interview goes on.
     fn set_up_project(
         self: &Arc<Self>,
         id: &ConversationId,
@@ -176,6 +164,11 @@ impl Service {
         proposal: Proposal,
     ) -> Result<(), String> {
         let scaffolds = proposal.scaffolds();
+        let mut record = CreationRecord::started(proposal.mode, &proposal.args.name, id, call);
+        if proposal.mode == CreatorMode::NewProject {
+            record.panels_request = Some(starting_request(&proposal.args));
+        }
+        self.begin_record(record);
         let args = proposal.args;
         let manifest = ProjectManifest {
             schema: MANIFEST_SCHEMA,
@@ -202,7 +195,6 @@ impl Service {
         if proposal.mode == CreatorMode::NewProject {
             self.state().starting_panels = Some(starting_request(&args));
         }
-        self.version_control(proposal.init_git);
         self.refresh_setup();
         let stack = args.stack.join(", ");
         let choice = format!("{}: {} ({stack})", args.name, args.kind);
@@ -249,31 +241,10 @@ impl Service {
         Ok(())
     }
 
-    /// The VersionControl step: make the folder a git repository when it is
-    /// not one, only if `agreed`.
-    fn version_control(&self, agreed: bool) {
-        if self.vcs.is_repo() {
-            return self.progress(CreationStep::VersionControl, StepState::Skipped, None);
-        }
-        if !agreed {
-            let detail = Some(GIT_NOT_AGREED.to_string());
-            return self.progress(CreationStep::VersionControl, StepState::Skipped, detail);
-        }
-        self.progress(CreationStep::VersionControl, StepState::Running, None);
-        match self.vcs.init() {
-            Ok(()) => self.progress(CreationStep::VersionControl, StepState::Done, None),
-            Err(error) => self.progress(
-                CreationStep::VersionControl,
-                StepState::Failed(GIT_FAILED.to_string()),
-                Some(error.to_string()),
-            ),
-        }
-    }
-
     /// End the interview without a scaffolder task: give the proposal call
     /// its `result`, then open the Project Agent's conversation with
     /// `notice`, which starts generating the workspace.
-    fn close_interview(
+    pub(crate) fn close_interview(
         self: &Arc<Self>,
         creator: &ConversationId,
         call: &str,
@@ -386,6 +357,7 @@ impl Service {
         state.conversations.insert(id.clone(), fresh);
         state.current = Some(id.clone());
         self.opened(state, &id);
+        self.change_record(&mut |record| record.agent = Some(id.clone()));
         id
     }
 }
@@ -398,12 +370,10 @@ pub(crate) fn project_question(proposal: &Proposal) -> Question {
     let (title, effect, accept) = match proposal.mode {
         CreatorMode::NewProject => (
             "Create",
-            "This saves the project's configuration with the code, makes this folder a git \
-             repository if it isn't one, and starts setting it up."
-                .to_string(),
+            "This saves the project's configuration with the code, and starts setting it up.",
             "Create it",
         ),
-        CreatorMode::ExistingProject => ("Set up", existing_effect(proposal.init_git), "Set it up"),
+        CreatorMode::ExistingProject => ("Set up", EXISTING_EFFECT, "Set it up"),
     };
     Question {
         id: QuestionId::generate(),
@@ -429,16 +399,6 @@ pub(crate) fn project_question(proposal: &Proposal) -> Question {
     }
 }
 
-/// What setting up an existing project does, mentioning git only when the
-/// folder is not a repository yet.
-fn existing_effect(init_git: bool) -> String {
-    let git = if init_git {
-        " and makes this folder a git repository, with what is here now as its first commit, so \
-         every change a specialist makes can be reviewed and undone"
-    } else {
-        ", so its panels and preferences travel with it"
-    };
-    format!(
-        "This saves PolyWright's configuration with your code{git}. Nothing else in your project changes."
-    )
-}
+/// What setting up an existing project does.
+pub(crate) const EXISTING_EFFECT: &str = "This saves PolyWright's configuration with your code, \
+    so its panels and preferences travel with it. Nothing else in your project changes.";

@@ -4,14 +4,18 @@
 
 use std::sync::atomic::Ordering;
 
-use polywright_backend::tools::{ASK_USER, PROPOSE_PROJECT, PROPOSE_VIEW};
+use polywright_backend::tools::{
+    ASK_USER, CHECK_ENVIRONMENT, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL, PROPOSE_VIEW,
+};
 use polywright_backend::{TaskEvent, TurnItem};
 use polywright_core::conversation::{
     Answer, ConversationKind, CreatorMode, Message, MessageContent, NoticeTone, Role,
 };
+use polywright_core::creation::SCAFFOLD_TASK;
 use polywright_core::decision::{
     AutonomyLevel, DecidedBy, DecisionCategory, DecisionStatus, Door, Impact,
 };
+use polywright_core::progress::Doing;
 use polywright_core::setup::BackendStatus;
 use polywright_core::store::{StateStore, TranscriptRecord};
 use polywright_core::task::{TaskDisposition, TaskResult, TaskStatus};
@@ -20,7 +24,8 @@ use polywright_core::{ActivityKind, ActivityOutcome, Command, ConversationId, Ev
 use serde_json::{Value, json};
 
 use super::support::*;
-use crate::creator::{GIT_FAILED, SAVE_FAILED, SCAFFOLD_FAILED, SCAFFOLD_NOT_STARTED};
+use crate::creator::{SAVE_FAILED, SCAFFOLD_FAILED, SCAFFOLD_NOT_STARTED};
+use crate::evidence::{GIT_SET_UP, VCS_EFFECT, VCS_TITLE};
 use crate::generate::{GENERATE, NO_PANELS};
 
 // ── Helpers ─────────────────────────────────────────────────────────────
@@ -37,11 +42,10 @@ pub(crate) fn proposal() -> Value {
     })
 }
 
-/// A rig for a folder with no project state and no git repository.
+/// A rig for a folder with no project state, in a git repository the user
+/// already made.
 pub(crate) fn creator_rig(steps: Vec<Step>) -> Rig {
-    let rig = Rig::new(steps).without_state();
-    rig.vcs.repo.store(false, Ordering::SeqCst);
-    rig
+    Rig::new(steps).without_state()
 }
 
 /// Start the creator in `mode`; returns its conversation.
@@ -153,7 +157,7 @@ pub(crate) fn accept_proposal(h: &mut Harness, creator: &ConversationId) {
 
 #[test]
 fn an_accepted_proposal_creates_and_scaffolds_the_project() {
-    let mut h = creator_rig(vec![
+    let rig = creator_rig(vec![
         calls(vec![call(
             "q",
             ASK_USER,
@@ -162,6 +166,15 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
                 "category": "product", "impact": "high"
             }),
         )]),
+        // The evidence says the project needs version control: ask.
+        calls(vec![
+            call("env", CHECK_ENVIRONMENT, json!({})),
+            call(
+                "vc",
+                PROPOSE_VERSION_CONTROL,
+                json!({"reason": "Your other projects use git, and this one is code."}),
+            ),
+        ]),
         calls(vec![call("p", PROPOSE_PROJECT, proposal())]),
         // The Project Agent's first turn: the workspace generation.
         calls(vec![
@@ -174,8 +187,12 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
         // The message carried over from the interview.
         calls(vec![call("v5", PROPOSE_VIEW, view("dark-mode"))]),
         reply("Proposed a dark mode panel."),
-    ])
-    .start();
+    ]);
+    // A folder with no repository, beside another project that uses git.
+    rig.vcs.repo.store(false, Ordering::SeqCst);
+    let other = rig.surroundings().projects.join("api");
+    std::fs::create_dir_all(other.join(".git")).unwrap();
+    let mut h = rig.start();
     let creator = start_creator(&mut h, CreatorMode::NewProject);
     h.say(&creator, "I want an app");
     let started = h.next("the thinking", &|e| {
@@ -191,7 +208,45 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
         question: interview.id,
         answer: Answer::Text("A todo list".to_string()),
     });
+    // Version control is asked about once, as a one-way door, with the
+    // evidence beside the reason; nothing made the folder a repository yet.
+    let git = h.question();
+    assert!(h.rig.vcs.calls().is_empty());
+    assert_eq!(
+        (git.door, git.category, git.impact, git.recommended),
+        (
+            Door::OneWay,
+            DecisionCategory::Environment,
+            Impact::High,
+            Some(0)
+        )
+    );
+    assert!(
+        git.prompt.starts_with(&format!(
+            "{VCS_TITLE}\n\nYour other projects use git, and this one is code.\n\nWhat \
+             PolyWright found:\n- This folder isn’t in a repository"
+        )),
+        "{}",
+        git.prompt
+    );
+    assert!(
+        git.prompt
+            .contains("- All 1 of your other projects use git.\n"),
+        "{}",
+        git.prompt
+    );
+    assert!(git.prompt.ends_with(VCS_EFFECT), "{}", git.prompt);
+    h.send(Command::AnswerQuestion {
+        conversation: creator.clone(),
+        question: git.id,
+        answer: Answer::Option(0),
+    });
     let question = h.question();
+    assert_eq!(h.rig.vcs.calls(), ["init"]);
+    let third = &h.requests(3)[2];
+    let (report, _) = result_of(third, "env");
+    assert!(report.contains("- api: git; stack unknown"), "{report}");
+    assert_eq!(result_of(third, "vc"), (GIT_SET_UP.to_string(), false));
     assert_eq!(
         (
             question.door,
@@ -210,8 +265,7 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
         question.prompt,
         "Create \"Todo\"?\n\nA tiny todo list.\n\nKind: static web app\nStack: html, javascript\n\
          Why: Plain files agents can read and test.\n\nThis saves the project's configuration \
-         with the code, makes this folder a git repository if it isn't one, and starts setting \
-         it up."
+         with the code, and starts setting it up."
     );
     let labels: Vec<&str> = question.options.iter().map(|o| o.label.as_str()).collect();
     assert_eq!(labels, ["Create it", "Change something"]);
@@ -289,7 +343,8 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     let saved = h.rig.store.inner.load_transcript(&creator).unwrap();
     assert!(crate::context::messages(&saved).len() >= 4, "{saved:#?}");
 
-    // What the scaffolder is doing shows on its step.
+    // What the scaffolder is doing shows on its step: its stage and tool as
+    // they are named, for the UI to word, and what it says in sentences.
     h.rig.backend.emit(
         &task,
         TaskEvent::Status {
@@ -297,6 +352,13 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
             status: TaskStatus::Running {
                 stage: Some("implement".to_string()),
             },
+        },
+    );
+    h.rig.backend.emit(
+        &task,
+        TaskEvent::Tool {
+            task: task.clone(),
+            tool: "write_file".to_string(),
         },
     );
     h.rig.backend.emit(
@@ -313,6 +375,33 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
             Some("Writing index.html"),
         ))
     });
+    let building = |tool: Option<&str>| Doing {
+        stage: Some("implement".to_string()),
+        tool: tool.map(str::to_string),
+    };
+    let doings: Vec<Event> = h
+        .seen
+        .iter()
+        .filter(|e| matches!(e, Event::CreationDoing { .. }))
+        .cloned()
+        .collect();
+    assert_eq!(
+        doings,
+        [
+            Event::CreationDoing {
+                step: CreationStep::Scaffold,
+                doing: building(None),
+            },
+            Event::CreationDoing {
+                step: CreationStep::Scaffold,
+                doing: building(Some("write_file")),
+            },
+        ]
+    );
+    assert!(h.seen.iter().any(|e| matches!(
+        e,
+        Event::ActivityDoing { task: Some(t), doing, .. } if *t == task && *doing == building(Some("write_file"))
+    )));
 
     // A message sent while scaffolding is carried into the new conversation.
     h.say(&creator, "Also add dark mode");
@@ -370,21 +459,21 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
         &|c| matches!(c, MessageContent::Text { text } if text == "Proposed a dark mode panel."),
     );
     h.turn_finished();
-    let requests = h.requests(6);
-    assert_eq!(requests.len(), 6);
+    let requests = h.requests(7);
+    assert_eq!(requests.len(), 7);
     assert!(
-        requests[2]
+        requests[3]
             .instructions
             .starts_with("You are the Project Agent.")
     );
     assert_eq!(
-        requests[2].history,
+        requests[3].history,
         vec![TurnItem::User {
             text: GENERATE.to_string()
         }]
     );
-    assert!(block(&requests[2], "project").contains("name = \"Todo\""));
-    assert!(requests[4].history.contains(&TurnItem::User {
+    assert!(block(&requests[3], "project").contains("name = \"Todo\""));
+    assert!(requests[5].history.contains(&TurnItem::User {
         text: "Also add dark mode".to_string()
     }));
     // The generation's instruction is not shown as a message.
@@ -419,7 +508,7 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
         0
     );
     assert_eq!(
-        result_of(&requests[3], "v1"),
+        result_of(&requests[4], "v1"),
         (
             "Added the view \"roadmap panel\" to the workspace.".to_string(),
             false
@@ -432,14 +521,7 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
         [
             step(CreationStep::SaveConfig, StepState::Running, None),
             step(CreationStep::SaveConfig, StepState::Done, None),
-            step(CreationStep::VersionControl, StepState::Running, None),
-            step(CreationStep::VersionControl, StepState::Done, None),
             step(CreationStep::Scaffold, StepState::Running, None),
-            step(
-                CreationStep::Scaffold,
-                StepState::Running,
-                Some("running: implement")
-            ),
             step(
                 CreationStep::Scaffold,
                 StepState::Running,
@@ -449,6 +531,30 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
             step(CreationStep::Panels, StepState::Running, None),
             step(CreationStep::Panels, StepState::Done, Some("3 panels")),
         ]
+    );
+    // Setting up was recorded as it went, on this machine.
+    let record = h.rig.store.inner.load_creation().unwrap().unwrap();
+    assert!(record.finished);
+    assert_eq!(
+        (
+            record.name.as_str(),
+            &record.interview,
+            record.call.as_str()
+        ),
+        ("Todo", &creator, "p")
+    );
+    assert_eq!(record.agent, Some(fresh.clone()));
+    assert_eq!(record.task(SCAFFOLD_TASK), Some(&task));
+    assert_eq!(record.panels, ["architecture", "roadmap", "tests"]);
+    assert_eq!(
+        record.steps,
+        progress(&all)[..]
+            .iter()
+            .fold(Vec::new(), |mut latest: Vec<CreationProgress>, news| {
+                latest.retain(|known| known.step != news.step);
+                latest.push(news.clone());
+                latest
+            })
     );
     assert_eq!(
         all.iter()
@@ -608,32 +714,26 @@ fn a_project_whose_configuration_cannot_be_saved_stays_in_the_interview() {
 }
 
 #[test]
-fn git_that_cannot_be_initialized_fails_its_step_and_the_project_still_opens() {
+fn accepting_a_project_never_makes_its_folder_a_repository() {
     let rig = creator_rig(proposing());
-    rig.vcs.fail.set("init");
+    rig.vcs.repo.store(false, Ordering::SeqCst);
     let (mut h, creator) = accepted(rig);
     let all = h.all();
     let progress = progress(&all);
     assert_eq!(
-        progress[..4],
+        progress[..3],
         [
             step(CreationStep::SaveConfig, StepState::Running, None),
             step(CreationStep::SaveConfig, StepState::Done, None),
-            step(CreationStep::VersionControl, StepState::Running, None),
-            step(
-                CreationStep::VersionControl,
-                StepState::Failed(GIT_FAILED.to_string()),
-                Some("git init failed: a test failure")
-            ),
+            step(CreationStep::Scaffold, StepState::Running, None),
         ]
     );
-    // Without git the scaffolder cannot start.
+    assert!(h.rig.vcs.calls().is_empty(), "{:?}", h.rig.vcs.calls());
+    assert!(!h.rig.vcs.repo.load(Ordering::SeqCst));
+    // Specialists still work on git branches, so the scaffolder can't
+    // start here (until tasks get workspaces of their own).
     assert_eq!(
-        progress[4],
-        step(CreationStep::Scaffold, StepState::Running, None)
-    );
-    assert_eq!(
-        progress[5].state,
+        progress[3].state,
         StepState::Failed(SCAFFOLD_NOT_STARTED.to_string())
     );
     assert!(h.rig.store.inner.exists());
@@ -676,7 +776,6 @@ fn a_scaffolder_that_cannot_start_fails_its_step_and_the_project_still_opens() {
         [
             step(CreationStep::SaveConfig, StepState::Running, None),
             step(CreationStep::SaveConfig, StepState::Done, None),
-            step(CreationStep::VersionControl, StepState::Skipped, None),
             step(CreationStep::Scaffold, StepState::Running, None),
             step(
                 CreationStep::Scaffold,
@@ -772,7 +871,7 @@ fn a_new_project_with_nothing_to_scaffold_skips_the_scaffolder() {
     assert!(h.rig.backend.started().is_empty());
     let all = h.all();
     assert_eq!(
-        progress(&all)[4..],
+        progress(&all)[2..],
         [
             step(CreationStep::Scaffold, StepState::Skipped, None),
             step(CreationStep::Panels, StepState::Running, None),

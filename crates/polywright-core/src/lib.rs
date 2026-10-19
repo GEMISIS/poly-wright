@@ -9,8 +9,10 @@
 pub mod activity;
 pub mod capability;
 pub mod conversation;
+pub mod creation;
 pub mod decision;
 pub mod diagnostics;
+pub mod evidence;
 mod files;
 pub mod ids;
 pub mod landing;
@@ -19,6 +21,7 @@ pub mod manifest;
 pub mod panel;
 pub mod process;
 pub mod profile;
+pub mod progress;
 pub mod project;
 pub mod recents;
 pub mod secret;

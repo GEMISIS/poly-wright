@@ -18,7 +18,7 @@
 //! | [`button`] | [`Button`], [`icon_button`], [`IconButton`], [`link`], [`text_link`], [`menu_item`] |
 //! | [`field`] | [`text_field`], [`secret_field`], [`search_field`], [`text_area`], [`TextArea`] |
 //! | [`choice`] | [`toggle`], [`switch`], [`checkbox`], [`segmented`], [`chip`], [`slider`] |
-//! | [`indicator`] | [`tag`], [`status_dot`], [`status_pill`], [`spinner`], [`skeleton`], [`monogram`], [`progress_row`], [`ProgressRow`], [`step_list`] |
+//! | [`indicator`] | [`tag`], [`status_dot`], [`status_pill`], [`spinner`], [`skeleton`], [`monogram`], [`progress_ring`], [`progress_row`], [`ProgressRow`], [`step_list`] |
 //! | [`layout`] | [`card`], [`section_label`], [`page_header`], [`key_value`], [`empty_state`], [`breadcrumb`], [`disclosure`], [`divider`] |
 //! | [`nav`] | [`nav_row`] |
 //! | [`live`] | [`agent_pill`], [`sparkline`], [`add_tile`] |
@@ -28,6 +28,7 @@
 //! | [`menu_bar`](mod@menu_bar) | [`menu_bar()`], [`menu_title`], [`menu_entry`], [`submenu`] |
 //! | [`close`] | [`dialog_close`], [`CloseStyle`] |
 //! | [`split`] | [`SplitButton`], [`warning_link`] |
+//! | [`toast`](mod@toast) | [`toast()`] |
 
 pub mod button;
 pub mod choice;
@@ -43,6 +44,7 @@ pub mod nav;
 pub mod option;
 pub mod picture;
 pub mod split;
+pub mod toast;
 
 use eframe::egui::{Color32, CornerRadius, CursorIcon, Rect, Response, Stroke, StrokeKind, Ui};
 
@@ -53,8 +55,8 @@ pub use choice::{checkbox, chip, segmented, slider, switch, toggle};
 pub use close::{CloseStyle, dialog_close};
 pub use field::{TextArea, TextAreaOutput, search_field, secret_field, text_area, text_field};
 pub use indicator::{
-    AgentStatus, ProgressOutput, ProgressRow, ProgressState, monogram, progress_row, skeleton,
-    spinner, status_dot, status_pill, step_list, tag,
+    AgentStatus, ProgressOutput, ProgressRow, ProgressState, monogram, progress_ring, progress_row,
+    skeleton, spinner, status_dot, status_pill, step_list, tag,
 };
 pub use layout::{
     CardOpts, Header, breadcrumb, card, disclosure, divider, empty_state, key_value, page_header,
@@ -67,6 +69,7 @@ pub use nav::{NavItem, NavState, nav_row};
 pub use option::{option_row, warned_option_row};
 pub use picture::{Picture, picture_choice};
 pub use split::{SplitButton, SplitOutput, warning_link};
+pub use toast::toast;
 
 /// How big a control is. Everything in a row lines up on one of these
 /// heights.

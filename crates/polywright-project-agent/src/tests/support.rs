@@ -20,7 +20,9 @@ use polywright_backend::{
 };
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
 use polywright_core::conversation::{Message, MessageContent, Question};
+use polywright_core::creation::CreationRecord;
 use polywright_core::decision::DecisionRecord;
+use polywright_core::evidence::Surroundings;
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::{
     CredentialSource, MemorySettingsStore, SettingsError, SettingsStore, UserSettings,
@@ -161,6 +163,14 @@ impl StateStore for TestStore {
     fn remove_specialist(&self, id: &str) -> Result<(), StoreError> {
         self.check("remove_specialist")?;
         self.inner.remove_specialist(id)
+    }
+    fn load_creation(&self) -> Result<Option<CreationRecord>, StoreError> {
+        self.check("load_creation")?;
+        self.inner.load_creation()
+    }
+    fn save_creation(&self, record: &CreationRecord) -> Result<(), StoreError> {
+        self.check("save_creation")?;
+        self.inner.save_creation(record)
     }
 }
 
@@ -801,19 +811,34 @@ pub(crate) fn catalog() -> AgentCatalog {
             id: "project-creator".to_string(),
             name: "Project Creator".to_string(),
             instructions: "You are the Project Creator.".to_string(),
-            tools: [ASK_USER, PROPOSE_PROJECT, READ_FILE, LIST_DIR]
-                .into_iter()
-                .map(tool)
-                .collect(),
+            tools: [
+                ASK_USER,
+                PROPOSE_PROJECT,
+                READ_FILE,
+                LIST_DIR,
+                CHECK_ENVIRONMENT,
+                PROPOSE_VERSION_CONTROL,
+            ]
+            .into_iter()
+            .map(tool)
+            .collect(),
         },
         existing_project_creator: AgentDefinition {
             id: "project-creator".to_string(),
             name: "Project Creator".to_string(),
             instructions: "You are the Project Creator, for an existing project.".to_string(),
-            tools: [READ_FILE, LIST_DIR, SEARCH_FILES, ASK_USER, PROPOSE_PROJECT]
-                .into_iter()
-                .map(tool)
-                .collect(),
+            tools: [
+                READ_FILE,
+                LIST_DIR,
+                SEARCH_FILES,
+                ASK_USER,
+                PROPOSE_PROJECT,
+                CHECK_ENVIRONMENT,
+                PROPOSE_VERSION_CONTROL,
+            ]
+            .into_iter()
+            .map(tool)
+            .collect(),
         },
         specialists: vec![
             specialist("coder", false),
@@ -878,9 +903,22 @@ pub(crate) struct Rig {
     pub(crate) backend: Arc<TestBackend>,
     pub(crate) reasoner: Arc<TestReasoner>,
     pub(crate) catalog: AgentCatalog,
+    /// A made-up home, with a projects folder and a `bin` folder on `PATH`,
+    /// for the Project Creator's evidence.
+    pub(crate) world: tempfile::TempDir,
 }
 
 impl Rig {
+    /// Where the Project Creator looks for evidence.
+    pub(crate) fn surroundings(&self) -> Surroundings {
+        let home = self.world.path().join("home");
+        Surroundings {
+            projects: home.join("Projects"),
+            path: vec![home.join("bin")],
+            home: Some(home),
+        }
+    }
+
     /// A project with state, a git repository, a ready backend, a key and
     /// default settings; the reasoner plays `steps`.
     pub(crate) fn new(steps: Vec<Step>) -> Self {
@@ -929,6 +967,7 @@ impl Rig {
             }),
             reasoner: Arc::new(TestReasoner::new(steps)),
             catalog: catalog(),
+            world: tempfile::tempdir().unwrap(),
         }
     }
 
@@ -965,6 +1004,7 @@ impl Rig {
             catalog: self.catalog.clone(),
             validate_view: validator(),
             bound_files: bound_files(),
+            surroundings: self.surroundings(),
         }
     }
 

@@ -30,6 +30,7 @@ use polywright_core::decision::{AutonomyLevel, Preferences};
 use polywright_core::manifest::ProjectManifest;
 
 use crate::a2ui_bridge::EditValue;
+use crate::detail::AgentView;
 use crate::screens::settings::SettingsSection;
 
 /// A page the panel container can show: a built-in page or a generated
@@ -203,6 +204,9 @@ pub(crate) struct UiState {
     /// opening a file or a panel, or asking the Project Agent. The panel
     /// container carries them out.
     pub(crate) diagram_requests: Vec<diagram::DiagramAction>,
+    /// How the user watches agents work, from their preferences, kept in
+    /// step every frame: it decides how much a progress line says.
+    pub(crate) watch: AgentView,
 }
 
 impl UiState {

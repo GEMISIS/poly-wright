@@ -12,6 +12,7 @@
 //!   tasks/                one JSON record per task
 //!   worktrees/            git worktrees where specialist tasks work
 //!   local/panels/         panels kept on this machine only
+//!   local/creation.json   setting the project up, while it runs
 //! ```
 //!
 //! Nothing writes here until the user agrees to [`StateStore::init`].
@@ -25,6 +26,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 
 use crate::conversation::{ConversationKind, CreatorMode, Message};
+use crate::creation::{CREATION_FILE, CreationRecord};
 use crate::decision::DecisionRecord;
 use crate::files;
 use crate::manifest::ProjectManifest;
@@ -167,6 +169,11 @@ pub trait StateStore: Send + Sync {
     /// Remove the project specialist with `id`. Removing one that is not
     /// there is not an error.
     fn remove_specialist(&self, id: &str) -> Result<(), StoreError>;
+    /// Setting the project up, as far as it came, or `None` when it was
+    /// never recorded (a project set up before records were kept).
+    fn load_creation(&self) -> Result<Option<CreationRecord>, StoreError>;
+    /// Write or replace the record of setting the project up.
+    fn save_creation(&self, record: &CreationRecord) -> Result<(), StoreError>;
 }
 
 /// The manifest's file name in `.polywright/`.
@@ -434,6 +441,26 @@ impl StateStore for FsStateStore {
             _ => Ok(()),
         }
     }
+
+    fn load_creation(&self) -> Result<Option<CreationRecord>, StoreError> {
+        let path = self.file(CREATION_FILE);
+        match files::read_if_exists(&path).map_err(io(&path))? {
+            Some(text) => serde_json::from_str(&text)
+                .map(Some)
+                .map_err(|e| invalid(&path, &e)),
+            None => Ok(None),
+        }
+    }
+
+    fn save_creation(&self, record: &CreationRecord) -> Result<(), StoreError> {
+        self.require()?;
+        let path = self.file(CREATION_FILE);
+        // Strings, ids, lists and JSON values: nothing in it can fail.
+        let mut text =
+            serde_json::to_string_pretty(record).expect("a creation record always serializes");
+        text.push('\n');
+        files::write_atomic(&path, text.as_bytes()).map_err(io(&path))
+    }
 }
 
 /// Whether `id` is safe as a file name: ASCII letters, digits, `-` and `_`,
@@ -523,6 +550,7 @@ struct Memory {
     tasks: Vec<TaskRecord>,
     workspace: WorkspaceManifest,
     specialists: BTreeMap<String, ProjectSpecialist>,
+    creation: Option<CreationRecord>,
 }
 
 /// State held in memory: for tests, and for a session the user chose not to
@@ -630,6 +658,13 @@ impl StateStore for MemoryStateStore {
     }
     fn remove_specialist(&self, id: &str) -> Result<(), StoreError> {
         self.with(|m| m.specialists.remove(id));
+        Ok(())
+    }
+    fn load_creation(&self) -> Result<Option<CreationRecord>, StoreError> {
+        Ok(self.with(|m| m.creation.clone()))
+    }
+    fn save_creation(&self, record: &CreationRecord) -> Result<(), StoreError> {
+        self.with(|m| m.creation = Some(record.clone()));
         Ok(())
     }
 }

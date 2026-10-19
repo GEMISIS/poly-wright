@@ -12,6 +12,7 @@ use super::answers::{self, DENY, Pick};
 use super::common;
 use super::messages::icon_tile;
 use super::{DrawerTab, Out, UiState};
+use crate::detail::AgentView;
 use crate::icons::{self, Icon};
 use crate::model::tasks::{NeedsInput, Tasks};
 use crate::screens::project::permission::request::{self, Action, Request, ToolKind};
@@ -87,7 +88,7 @@ fn contents(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut 
         super::messages::refusal(ui, refused);
     }
     let waiting = card.tasks.needs_input.contains_key(card.task);
-    let detail = stage_detail(&record.status).filter(|_| !waiting);
+    let detail = task_detail(card.tasks, record, ui_state.watch).filter(|_| !waiting);
     indented(ui, &mut |ui| {
         if detail.is_some() || record.status.is_terminal() {
             ui.horizontal(|ui| {
@@ -200,17 +201,25 @@ pub(crate) fn status_word(status: &TaskStatus) -> (&'static str, Tone) {
     }
 }
 
-/// What a task is doing, or why it stopped, in a line: the stage it is in,
+/// What a task is doing, or why it stopped, in a line: what it is doing
+/// now, worded for how the user watches agents work ([`crate::doing`]),
 /// what it waits for, or what went wrong.
+pub(crate) fn task_detail(tasks: &Tasks, record: &TaskRecord, view: AgentView) -> Option<String> {
+    match record.status {
+        TaskStatus::Running { .. } => tasks.running_words(&record.id, view),
+        _ => stage_detail(&record.status),
+    }
+}
+
+/// Why a task that is not running waits, or what went wrong, in a line.
 pub(crate) fn stage_detail(status: &TaskStatus) -> Option<String> {
     let first = |text: &str| text.lines().next().unwrap_or_default().trim().to_string();
     match status {
         TaskStatus::Queued => Some("Waiting for a specialist to be free".to_string()),
         TaskStatus::Starting => Some("Getting the specialist ready".to_string()),
-        TaskStatus::Running { stage: Some(stage) } => Some(first(stage)),
         TaskStatus::NeedsAttention { reason } => Some(first(reason)),
         TaskStatus::Failed { message } => Some(first(message)),
-        TaskStatus::Running { stage: None } | TaskStatus::Succeeded | TaskStatus::Cancelled => None,
+        TaskStatus::Running { .. } | TaskStatus::Succeeded | TaskStatus::Cancelled => None,
     }
 }
 

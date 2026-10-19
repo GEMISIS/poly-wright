@@ -1,0 +1,535 @@
+//! A project being set up keeps going while the window shows something
+//! else; it comes back as it is, Recent says how it stands, and the user
+//! hears when it is ready, or when a task needs them.
+
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
+
+use egui_kittest::kittest::Queryable;
+use polywright_core::conversation::{ConversationKind, CreatorMode, Role};
+use polywright_core::launcher::{CardStatus, LauncherCommand, LauncherEvent, ProjectCard};
+use polywright_core::progress::Doing;
+use polywright_core::worker::{CreationProgress, CreationStep, StepState};
+use polywright_core::{ActivityKind, Event, Project, TaskId, TaskStatus};
+use polywright_testkit::tracing_guard;
+
+use super::{LaunchConfig, ROOT, Rig, Setup, config, project};
+use crate::app::{SETUP_CONTINUES, TOAST_SECS};
+use crate::detail::AgentView;
+use crate::notify::NotificationTarget;
+use crate::screens::Screen;
+use crate::screens::creator::{LEAVE_BODY, LEAVE_TITLE};
+use crate::screens::project::ProjectMode;
+use crate::tests::fixtures::{conv, ready_report, task, text};
+use crate::views::DrawerTab;
+
+/// A window on a new project's Project Creator, with `setup`'s choices,
+/// its interview begun.
+fn interviewing(setup: Setup) -> Rig {
+    let mut rig = Setup {
+        config: LaunchConfig {
+            creator: true,
+            ..config()
+        },
+        ..setup
+    }
+    .build();
+    rig.commands();
+    rig.emit(Event::Setup(polywright_core::setup::SetupReport {
+        project_state: false,
+        ..ready_report()
+    }));
+    rig.emit(Event::ConversationOpened {
+        conversation: conv(),
+        messages: vec![text(Role::User, "A planning app.")],
+        kind: ConversationKind::Creator(CreatorMode::NewProject),
+    });
+    rig.harness.run();
+    rig
+}
+
+fn progress(step: CreationStep, state: StepState, detail: Option<&str>) -> Event {
+    Event::CreationProgress(CreationProgress {
+        step,
+        state,
+        detail: detail.map(str::to_string),
+    })
+}
+
+/// A window setting a new project up: its configuration saved and its
+/// scaffold under way.
+fn setting_up(setup: Setup) -> Rig {
+    let mut rig = interviewing(setup);
+    rig.emit(progress(CreationStep::SaveConfig, StepState::Done, None));
+    rig.emit(progress(CreationStep::Scaffold, StepState::Running, None));
+    rig.harness.run();
+    rig
+}
+
+impl Rig {
+    fn kept(&self) -> usize {
+        self.app().background.len()
+    }
+
+    fn reply(&mut self, event: LauncherEvent) {
+        assert!(self.launcher.emit(event));
+        self.harness.run();
+    }
+
+    /// Show the start page's Recent with the project's card.
+    fn with_card(&mut self) {
+        self.reply(LauncherEvent::Recents(vec![ProjectCard {
+            path: PathBuf::from(ROOT),
+            name: "todo-web".to_string(),
+            last_opened: SystemTime::now() - Duration::from_secs(60),
+            description: String::new(),
+            kind: None,
+            stack: Vec::new(),
+            panels: 0,
+            status: CardStatus::Ready,
+        }]));
+    }
+
+    fn back(&mut self) {
+        self.click("Back to projects");
+        self.harness.run();
+    }
+
+    fn on_start_page(&self) -> bool {
+        matches!(self.app().screen, Screen::Start(_))
+    }
+}
+
+#[test]
+fn leaving_while_setting_up_keeps_it_going_and_says_so() {
+    let _trace = tracing_guard();
+    let mut rig = setting_up(Setup::default());
+    rig.back();
+    assert!(!rig.has_label(LEAVE_TITLE), "nothing to confirm");
+    assert!(rig.on_start_page());
+    assert_eq!(rig.kept(), 1);
+    assert!(rig.has_label(SETUP_CONTINUES));
+    // Its service still runs: the link was not dropped.
+    rig.emit(progress(CreationStep::Scaffold, StepState::Running, None));
+    rig.with_card();
+    assert!(rig.has_label("Setting up · Scaffolding"));
+    assert!(rig.has_label("50% done"));
+    rig.emit(progress(CreationStep::Scaffold, StepState::Done, None));
+    rig.emit(progress(
+        CreationStep::Panels,
+        StepState::Running,
+        Some("Building 2 panels"),
+    ));
+    rig.harness.run();
+    assert!(rig.has_label("Setting up · Building panels"));
+
+    // Opening it again comes back to its progress, on the same service.
+    rig.reply(LauncherEvent::ProjectOpened {
+        project: project(),
+        new: false,
+    });
+    assert_eq!(rig.kept(), 0);
+    assert_eq!(rig.opened.lock().expect("opened").len(), 1);
+    assert!(matches!(
+        rig.project_screen().mode,
+        ProjectMode::Creating(_)
+    ));
+    assert!(rig.has_label("Building todo-web’s workspace"));
+    assert!(rig.has_label("Generate the workspace panels: running"));
+}
+
+#[test]
+fn setup_that_finishes_in_the_background_is_announced_and_then_stops() {
+    let _trace = tracing_guard();
+    let mut rig = setting_up(Setup::default());
+    rig.back();
+    rig.set_focused(false);
+    rig.emit(progress(CreationStep::Scaffold, StepState::Done, None));
+    rig.emit(progress(
+        CreationStep::Panels,
+        StepState::Done,
+        Some("2 panels"),
+    ));
+    rig.emit(Event::CreationFinished {
+        conversation: conv(),
+    });
+    rig.harness.run();
+    let shown = rig.notes.shown();
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert_eq!(shown[0].title, "“todo-web” is ready");
+    assert_eq!(shown[0].body, "Setting it up finished: 2 panels.");
+    assert_eq!(
+        shown[0].target,
+        NotificationTarget {
+            project: PathBuf::from(ROOT),
+            task: None,
+        }
+    );
+    // Done, and idle: its service stops.
+    assert_eq!(rig.kept(), 0);
+    let screen = match &rig.app().screen {
+        Screen::Start(start) => start,
+        Screen::Project(_) => unreachable!(),
+    };
+    assert!(screen.busy.is_empty());
+}
+
+#[test]
+fn a_project_ready_behind_a_window_in_front_says_so_in_the_window() {
+    let _trace = tracing_guard();
+    let mut rig = setting_up(Setup::default());
+    rig.back();
+    // The toast for leaving has gone by.
+    rig.harness.run_steps((TOAST_SECS / 0.25) as usize + 4);
+    assert!(!rig.has_label(SETUP_CONTINUES));
+    rig.emit(Event::CreationFinished {
+        conversation: conv(),
+    });
+    rig.harness.run();
+    assert!(rig.notes.shown().is_empty(), "the user is here");
+    assert!(rig.has_label("“todo-web” is ready"));
+}
+
+#[test]
+fn a_toast_waits_for_the_user_to_come_back() {
+    let _trace = tracing_guard();
+    let mut rig = setting_up(Setup::default());
+    rig.set_focused(false);
+    rig.back();
+    let steps = (TOAST_SECS / 0.25) as usize + 4;
+    rig.harness.run_steps(steps);
+    assert!(rig.has_label(SETUP_CONTINUES), "still there for the user");
+    rig.set_focused(true);
+    rig.harness.run_steps(steps);
+    assert!(!rig.has_label(SETUP_CONTINUES));
+}
+
+#[test]
+fn notifications_off_or_impossible_become_a_word_in_the_window() {
+    let _trace = tracing_guard();
+    for (notify, notifier) in [(false, true), (true, false)] {
+        let mut rig = setting_up(Setup {
+            notifier,
+            ..Setup::default()
+        });
+        rig.harness.state_mut().prefs.notify = notify;
+        rig.back();
+        rig.set_focused(false);
+        rig.emit(Event::CreationFinished {
+            conversation: conv(),
+        });
+        rig.harness.run();
+        assert!(rig.notes.shown().is_empty());
+        assert!(rig.has_label("“todo-web” is ready"));
+    }
+}
+
+#[test]
+fn leaving_an_interview_asks_and_keeps_it_for_later() {
+    let _trace = tracing_guard();
+    let mut rig = interviewing(Setup::default());
+    rig.back();
+    assert!(rig.has_label(LEAVE_TITLE));
+    assert!(rig.has_label(LEAVE_BODY));
+    rig.click("Leave");
+    rig.harness.run();
+    assert!(rig.on_start_page());
+    assert_eq!(rig.kept(), 1);
+    assert!(!rig.has_label(SETUP_CONTINUES), "nothing is being set up");
+    rig.with_card();
+    assert!(rig.has_label("Setting up · Interview"));
+    rig.reply(LauncherEvent::ProjectOpened {
+        project: project(),
+        new: false,
+    });
+    assert!(rig.has_label("A planning app."), "the interview as it was");
+    assert!(matches!(
+        rig.project_screen().mode,
+        ProjectMode::Creating(_)
+    ));
+}
+
+#[test]
+fn a_project_whose_setup_finished_while_away_opens_on_the_project() {
+    let _trace = tracing_guard();
+    let mut rig = setting_up(Setup::default());
+    rig.back();
+    // An agent still works, so it stays until the user comes back.
+    rig.start(9, "Project Agent: thinking", ActivityKind::Agent, true);
+    rig.emit(Event::CreationFinished {
+        conversation: conv(),
+    });
+    rig.harness.run();
+    assert_eq!(rig.kept(), 1);
+    rig.with_card();
+    assert!(rig.has_label("Setting up · Finishing"));
+    rig.reply(LauncherEvent::ProjectOpened {
+        project: project(),
+        new: false,
+    });
+    assert_eq!(rig.project_screen().mode, ProjectMode::Workspace);
+}
+
+#[test]
+fn opening_another_project_keeps_the_one_being_set_up() {
+    let _trace = tracing_guard();
+    let mut rig = setting_up(Setup::default());
+    rig.emit(progress(CreationStep::Scaffold, StepState::Done, None));
+    rig.emit(progress(CreationStep::Panels, StepState::Done, None));
+    rig.harness.run();
+    let other = Project {
+        root: PathBuf::from("/work/other"),
+        name: "other".to_string(),
+    };
+    rig.reply(LauncherEvent::ProjectOpened {
+        project: other,
+        new: false,
+    });
+    assert_eq!(rig.kept(), 1);
+    assert_eq!(rig.project_screen().project.name, "other");
+    assert!(rig.has_label(SETUP_CONTINUES));
+    // Everything has run, so it says it is finishing.
+    assert_eq!(
+        rig.app().background[0].busy().text,
+        "Setting up · Finishing"
+    );
+}
+
+#[test]
+fn setup_picked_back_up_after_a_restart_shows_its_progress() {
+    let _trace = tracing_guard();
+    for mode in [CreatorMode::NewProject, CreatorMode::ExistingProject] {
+        let mut rig = Rig::new();
+        rig.answer_startup(ready_report(), Vec::new());
+        rig.harness.run();
+        assert_eq!(rig.project_screen().mode, ProjectMode::Workspace);
+        rig.emit(Event::CreationResumed {
+            mode,
+            steps: vec![CreationProgress {
+                step: CreationStep::SaveConfig,
+                state: StepState::Done,
+                detail: None,
+            }],
+        });
+        rig.harness.run();
+        let screen = rig.project_screen();
+        match mode {
+            CreatorMode::NewProject => assert!(matches!(screen.mode, ProjectMode::Creating(_))),
+            CreatorMode::ExistingProject => {
+                assert!(matches!(screen.mode, ProjectMode::SettingUp(_)));
+            }
+        }
+        assert!(rig.has_label("Building todo-web’s workspace"));
+        assert!(rig.has_label("Save project configuration: done"));
+    }
+}
+
+#[test]
+fn closing_a_project_that_is_set_up_stops_it() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new();
+    rig.answer_startup(ready_report(), Vec::new());
+    rig.harness.run();
+    rig.harness.state_mut().close_project();
+    rig.harness.run();
+    assert_eq!(rig.kept(), 0);
+    assert!(!rig.has_label(SETUP_CONTINUES));
+}
+
+/// A project window with a running task "Add a footer".
+fn with_task() -> (Rig, TaskId) {
+    let mut rig = Rig::new();
+    rig.answer_startup(ready_report(), Vec::new());
+    let running = task(
+        "t1",
+        "Add a footer",
+        TaskStatus::Running {
+            stage: Some("build".to_string()),
+        },
+    );
+    rig.emit(Event::TaskUpdated(Box::new(running)));
+    rig.harness.run();
+    (rig, TaskId("t1".to_string()))
+}
+
+#[test]
+fn a_task_that_ends_or_asks_while_the_window_is_away_is_announced() {
+    let _trace = tracing_guard();
+    let (mut rig, id) = with_task();
+    // In front: the user sees it happen.
+    rig.emit(Event::TaskNeedsInput {
+        task: id.clone(),
+        interaction: "i1".to_string(),
+        prompt: "Run npm test?\nmore".to_string(),
+        door: polywright_core::decision::Door::OneWay,
+        options: Vec::new(),
+    });
+    rig.harness.run();
+    assert!(rig.notes.shown().is_empty());
+    rig.set_focused(false);
+    rig.emit(Event::TaskNeedsInput {
+        task: id.clone(),
+        interaction: "i2".to_string(),
+        prompt: "Run npm install?".to_string(),
+        door: polywright_core::decision::Door::OneWay,
+        options: Vec::new(),
+    });
+    // The same request again is not news.
+    rig.emit(Event::TaskNeedsInput {
+        task: id.clone(),
+        interaction: "i2".to_string(),
+        prompt: "Run npm install?".to_string(),
+        door: polywright_core::decision::Door::OneWay,
+        options: Vec::new(),
+    });
+    let mut failed = task(
+        "t1",
+        "Add a footer",
+        TaskStatus::Failed {
+            message: "Tests failed".to_string(),
+        },
+    );
+    failed.sub_agents = 0;
+    rig.emit(Event::TaskUpdated(Box::new(failed)));
+    rig.harness.run();
+    let shown: Vec<(String, String, Option<TaskId>)> = rig
+        .notes
+        .shown()
+        .into_iter()
+        .map(|note| (note.title, note.body, note.target.task))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (
+                "“Add a footer” needs you".to_string(),
+                "Run npm install?".to_string(),
+                Some(id.clone())
+            ),
+            (
+                "“Add a footer” failed".to_string(),
+                "Tests failed".to_string(),
+                Some(id)
+            ),
+        ]
+    );
+}
+
+#[test]
+fn clicking_a_notification_comes_back_to_what_it_is_about() {
+    let _trace = tracing_guard();
+    // The project on screen: forward, on the task.
+    let (mut rig, id) = with_task();
+    rig.notes.click(NotificationTarget {
+        project: PathBuf::from(ROOT),
+        task: Some(id.clone()),
+    });
+    rig.harness.step();
+    assert!(
+        rig.viewport_commands()
+            .contains(&eframe::egui::ViewportCommand::Focus)
+    );
+    rig.harness.run();
+    let screen = rig.project_screen();
+    assert!(screen.ui_state.drawer_open);
+    assert_eq!(screen.ui_state.drawer_tab, DrawerTab::Tasks);
+    assert_eq!(screen.ui_state.chat.task, Some(id));
+
+    // One being set up behind the start page: back to it.
+    let mut rig = setting_up(Setup::default());
+    rig.back();
+    rig.notes.click(NotificationTarget {
+        project: PathBuf::from(ROOT),
+        task: None,
+    });
+    rig.harness.run();
+    assert!(!rig.on_start_page());
+    assert_eq!(rig.kept(), 0);
+
+    // One the window does not hold: the launcher opens it.
+    rig.launched_all();
+    rig.notes.click(NotificationTarget {
+        project: PathBuf::from("/work/elsewhere"),
+        task: None,
+    });
+    rig.harness.run();
+    assert!(
+        rig.launched_all()
+            .contains(&LauncherCommand::OpenProject(PathBuf::from(
+                "/work/elsewhere"
+            )))
+    );
+}
+
+#[test]
+fn a_question_shows_its_evidence_under_its_title() {
+    use polywright_core::conversation::{Answer, MessageContent, Question, QuestionOption};
+    let _trace = tracing_guard();
+    let mut rig = interviewing(Setup::default());
+    let question = Question {
+        id: polywright_core::QuestionId("q_git".to_string()),
+        prompt: "Make this folder a git repository?\n\nYour other projects use git.\n\nWhat \
+                 PolyWright found:\n- 4 of your 5 other projects use git.\n- git is installed."
+            .to_string(),
+        options: vec![
+            QuestionOption {
+                label: "Use git".to_string(),
+                description: String::new(),
+            },
+            QuestionOption {
+                label: "Not now".to_string(),
+                description: String::new(),
+            },
+        ],
+        ..crate::tests::fixtures::question("q_git")
+    };
+    rig.emit(Event::MessageAdded {
+        conversation: conv(),
+        message: crate::tests::fixtures::message(
+            Role::Agent,
+            MessageContent::Question(question.clone()),
+        ),
+    });
+    rig.harness.run();
+    assert!(rig.has_label("Make this folder a git repository?"));
+    assert!(rig.has_label("Your other projects use git."));
+    assert!(rig.has_label_containing("4 of your 5 other projects use git."));
+    // Answered, it folds to its title and the answer.
+    rig.emit(Event::MessageAdded {
+        conversation: conv(),
+        message: crate::tests::fixtures::message(
+            Role::User,
+            MessageContent::Answer {
+                question: question.id,
+                answer: Answer::Option(1),
+            },
+        ),
+    });
+    rig.harness.run();
+    assert!(rig.has_label("Make this folder a git repository?"));
+    assert!(!rig.has_label("Your other projects use git."));
+}
+
+#[test]
+fn progress_rows_say_as_much_as_the_user_watches() {
+    let _trace = tracing_guard();
+    let cases = [
+        (AgentView::Results, "Working"),
+        (AgentView::Progress, "Building"),
+        (AgentView::Everything, "Building · writing files"),
+    ];
+    for (view, words) in cases {
+        let mut rig = setting_up(Setup::default());
+        rig.harness.state_mut().prefs.agents = view;
+        rig.emit(Event::CreationDoing {
+            step: CreationStep::Scaffold,
+            doing: Doing {
+                stage: Some("build".to_string()),
+                tool: Some("write_file".to_string()),
+            },
+        });
+        rig.harness.run();
+        let row = rig.harness.get_by_label("Scaffold the project: running");
+        assert_eq!(row.value().as_deref(), Some(words), "{view:?}");
+    }
+}

@@ -302,6 +302,9 @@ impl ChatState {
             Event::Decisions(records) => self.decisions_listed(&records),
             Event::Notice { level, text } => self.notice(level, &text),
             Event::ActivityUpdated { .. }
+            | Event::ActivityDoing { .. }
+            | Event::CreationDoing { .. }
+            | Event::CreationResumed { .. }
             | Event::Actions(_)
             | Event::ThinkingDelta { .. }
             | Event::Diff { .. }

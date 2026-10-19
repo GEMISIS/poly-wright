@@ -165,7 +165,13 @@ fn page(ui: &mut Ui, screen: &mut StartScreen) {
                 recent::CARD_HEIGHT,
                 recents.len(),
                 &mut |ui, index, slot| {
-                    let cx = CardCtx { now, os, slot };
+                    let busy = screen.busy.get(&recents[index].path);
+                    let cx = CardCtx {
+                        now,
+                        os,
+                        slot,
+                        busy,
+                    };
                     let (response, action) = recent::show(ui, &recents[index], &cx);
                     frame.actions.extend(action);
                     focus(ui, &response, index + 2, request, &mut frame.focused);

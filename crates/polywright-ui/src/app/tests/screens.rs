@@ -256,11 +256,6 @@ fn a_new_project_generates_then_opens() {
     rig.emit(progress(CreationStep::Panels, StepState::Pending, None));
     rig.emit(progress(CreationStep::SaveConfig, StepState::Done, None));
     rig.emit(progress(
-        CreationStep::VersionControl,
-        StepState::Skipped,
-        None,
-    ));
-    rig.emit(progress(
         CreationStep::Scaffold,
         StepState::Running,
         Some("Installing packages"),
@@ -270,7 +265,10 @@ fn a_new_project_generates_then_opens() {
     assert!(rig.has_label("Project Creator · generating"));
     assert!(rig.has_label("Step 3: Generate workspace (current)"));
     assert!(rig.has_label("Save project configuration: done"));
-    assert!(rig.has_label("Set up version control: skipped"));
+    assert!(
+        !rig.has_label("Set up version control: skipped"),
+        "never a step"
+    );
     assert!(rig.has_label("Scaffold the project: running"));
     assert!(rig.has_label("Generate the workspace panels: pending"));
     assert!(!rig.has_label("Open todo-web"), "not before it is ready");
@@ -338,10 +336,6 @@ fn the_flow_uses_the_configured_name_once_there_is_one() {
 #[test]
 fn running_steps_say_what_they_are_doing() {
     assert_eq!(doing(CreationStep::SaveConfig), "Writing the configuration");
-    assert_eq!(
-        doing(CreationStep::VersionControl),
-        "Making the first commit"
-    );
     assert_eq!(doing(CreationStep::Scaffold), "Starting the scaffolder");
     assert_eq!(doing(CreationStep::Panels), "Choosing the panels");
 }
@@ -356,13 +350,16 @@ fn a_failed_save_goes_back_to_the_interview() {
         Some("permission denied: .polywright/project.toml"),
     ));
     rig.emit(progress(
-        CreationStep::VersionControl,
-        StepState::Failed("Couldn't make it a repository.".to_string()),
+        CreationStep::Scaffold,
+        StepState::Failed("Couldn't start the scaffolder.".to_string()),
         None,
     ));
     rig.harness.run();
     assert!(rig.has_label("Couldn't save the configuration."));
-    assert!(!rig.has_label("Retry set up version control"), "no retry");
+    assert!(
+        !rig.has_label("Retry scaffold the project"),
+        "no retry before the project opens"
+    );
     rig.click("Details");
     rig.harness.run();
     assert!(rig.has_label("permission denied: .polywright/project.toml"));
@@ -568,15 +565,9 @@ fn setting_up_shows_only_the_steps_it_needs() {
     let _trace = tracing_guard();
     let mut rig = setting_up_with(fresh());
     rig.emit(progress(CreationStep::SaveConfig, StepState::Running, None));
-    rig.emit(progress(
-        CreationStep::VersionControl,
-        StepState::Skipped,
-        None,
-    ));
     rig.emit(progress(CreationStep::Scaffold, StepState::Skipped, None));
     rig.harness.run();
     assert!(rig.has_label("Save project configuration: running"));
-    assert!(!rig.has_label("Set up version control: skipped"));
     assert!(!rig.has_label("Scaffold the project: skipped"));
     assert!(rig.has_label("Generate the workspace panels: pending"));
     assert!(

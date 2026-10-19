@@ -80,7 +80,8 @@ fn a_running_task_shows_its_stage_time_and_sub_agents() {
     running.sub_agents = 2;
     update(&mut rig, running.clone());
     assert!(rig.has_label("Working"));
-    assert!(rig.has_label("implement"));
+    assert!(rig.has_label("Building"), "the stage, in a word");
+    assert!(!rig.has_label("implement"), "never its raw name");
     assert!(rig.has_label("+2 sub-agents"));
     assert!(rig.has_label_containing(" h "), "elapsed since 1970");
     assert!(!rig.has_label(REVIEW));

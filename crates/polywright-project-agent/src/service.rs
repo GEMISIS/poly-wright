@@ -19,7 +19,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use polywright_backend::{AgentCatalog, AgentDefinition, Backend, CredentialProvider, Reasoner};
 use polywright_core::conversation::{ConversationKind, CreatorMode};
+use polywright_core::creation::CreationRecord;
 use polywright_core::decision::DecisionRecord;
+use polywright_core::evidence::Surroundings;
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::{SettingsStore, UserSettings};
 use polywright_core::setup::{BackendStatus, ProviderPreference};
@@ -133,6 +135,11 @@ pub(crate) struct Service {
     pub(crate) panels: Watch,
     /// How often the panels' watcher looks, in milliseconds.
     pub(crate) panel_poll_ms: AtomicU64,
+    /// Where to look for evidence of how the user works.
+    pub(crate) surroundings: Surroundings,
+    /// Setting the project up, while it runs: kept apart from [`State`] so
+    /// a step can be recorded with the state's lock held.
+    pub(crate) record: Mutex<Option<CreationRecord>>,
     settings_warned: AtomicBool,
     state: Mutex<State>,
 }
@@ -171,6 +178,8 @@ impl Service {
             sign_in_tries: AtomicU32::new(SIGN_IN_TRIES),
             panels: Watch::default(),
             panel_poll_ms: AtomicU64::new(POLL_EVERY_MS),
+            surroundings: parts.surroundings,
+            record: Mutex::new(None),
             settings_warned: AtomicBool::new(false),
             state: Mutex::new(State::default()),
         })
@@ -390,13 +399,15 @@ impl Service {
         }
     }
 
-    /// Report a step of setting the project up.
+    /// Report a step of setting the project up, and record it.
     pub(crate) fn progress(&self, step: CreationStep, state: StepState, detail: Option<String>) {
-        self.emit(Event::CreationProgress(CreationProgress {
+        let progress = CreationProgress {
             step,
             state,
             detail,
-        }));
+        };
+        self.change_record(&mut |record| record.progressed(progress.clone()));
+        self.emit(Event::CreationProgress(progress));
     }
 
     /// The user's settings, or the defaults (with one warning) when they

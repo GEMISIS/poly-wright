@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 
 use polywright_backend::{Interaction, InteractionKind, TaskEvent};
 use polywright_core::TaskId;
+use polywright_core::progress::{sentence, tool_phrase};
 use polywright_core::task::{TaskResult, TaskStatus};
 use serde_json::Value;
 
@@ -346,7 +347,10 @@ impl Tracker {
                 Next::Continue
             }
             Frame::ToolCallStartedEvent { tool, .. } => {
-                self.activity(format!("running {tool}"), out);
+                out.push(TaskEvent::Tool {
+                    task: self.task.clone(),
+                    tool: tool.clone(),
+                });
                 self.acted(1, out);
                 Next::Continue
             }
@@ -354,7 +358,8 @@ impl Tracker {
                 tool, ok, summary, ..
             } => {
                 if !ok {
-                    self.activity(cap(&format!("{tool} failed: {summary}"), 200), out);
+                    let doing = sentence(tool_phrase(tool));
+                    self.activity(cap(&format!("{doing} failed: {summary}"), 200), out);
                 }
                 Next::Continue
             }

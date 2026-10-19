@@ -31,6 +31,25 @@ pub const CREATE_SPECIALIST: &str = "create_specialist";
 pub const CHECK_CAPABILITY: &str = "check_capability";
 /// Draft a bug report about PolyWright itself, for the user to check.
 pub const REPORT_BUG: &str = "report_bug";
+/// Project Creator: look at what the user's machine and their other
+/// projects say about how they work, before recommending anything.
+pub const CHECK_ENVIRONMENT: &str = "check_environment";
+/// Project Creator: ask the user whether to make the folder a git
+/// repository, once the evidence says the project needs version control.
+pub const PROPOSE_VERSION_CONTROL: &str = "propose_version_control";
+
+/// Arguments of [`CHECK_ENVIRONMENT`]: none.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckEnvironmentArgs {}
+
+/// Arguments of [`PROPOSE_VERSION_CONTROL`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProposeVersionControlArgs {
+    /// Why this project needs version control, from the evidence, in one
+    /// sentence the user reads, such as "Your other projects use git, and
+    /// this one is code."
+    pub reason: String,
+}
 
 /// Arguments of [`READ_FILE`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -330,6 +349,8 @@ mod tests {
                 CREATE_SPECIALIST,
                 CHECK_CAPABILITY,
                 REPORT_BUG,
+                CHECK_ENVIRONMENT,
+                PROPOSE_VERSION_CONTROL,
             ],
             [
                 "read_file",
@@ -343,8 +364,20 @@ mod tests {
                 "create_specialist",
                 "check_capability",
                 "report_bug",
+                "check_environment",
+                "propose_version_control",
             ]
         );
+    }
+
+    #[test]
+    fn the_environment_takes_nothing_and_version_control_a_reason() {
+        let none: CheckEnvironmentArgs = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(none, CheckEnvironmentArgs::default());
+        let args: ProposeVersionControlArgs =
+            serde_json::from_value(json!({"reason": "Your other projects use git."})).unwrap();
+        assert_eq!(args.reason, "Your other projects use git.");
+        assert!(serde_json::from_value::<ProposeVersionControlArgs>(json!({})).is_err());
     }
 
     #[test]

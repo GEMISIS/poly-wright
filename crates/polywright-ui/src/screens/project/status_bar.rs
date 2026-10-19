@@ -12,6 +12,7 @@ use polywright_core::{ActivityKind, ActivityOutcome, Command};
 
 use super::{Ctx, toolbar};
 use crate::activity::{self, Activities, Tracked};
+use crate::detail::AgentView;
 use crate::format::truncate_end;
 use crate::icons::{self, Icon};
 use crate::model::Model;
@@ -166,7 +167,7 @@ pub(crate) fn activity_list(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     for item in items.iter().rev() {
         divider(ui);
         ui.add_space(space::S8);
-        activity_row(ui, item, ctx.now, ctx.outbox);
+        activity_row(ui, item, (ctx.now, ctx.prefs.agents), ctx.outbox);
         ui.add_space(space::S8);
     }
 }
@@ -191,7 +192,8 @@ fn state_mark(ui: &mut Ui, item: &Tracked) {
     }
 }
 
-fn activity_row(ui: &mut Ui, item: &Tracked, now: f64, outbox: &mut Vec<Command>) {
+fn activity_row(ui: &mut Ui, item: &Tracked, at: (f64, AgentView), outbox: &mut Vec<Command>) {
+    let (now, view) = at;
     let p = colors(ui);
     ui.horizontal_top(|ui| {
         ui.add_space(space::S2);
@@ -218,7 +220,7 @@ fn activity_row(ui: &mut Ui, item: &Tracked, now: f64, outbox: &mut Vec<Command>
                 ui.label(Text::Mono.color(kind, p.text_tertiary));
                 let state = Text::Callout.color(item.state_text(), p.tone(item.tone()));
                 ui.add(egui::Label::new(state).wrap());
-                if let Some(detail) = &item.detail {
+                if let Some(detail) = item.detail_for(view) {
                     ui.add(egui::Label::new(Text::Callout.color(detail, p.text_secondary)).wrap());
                 }
                 if let Some(refusal) = &item.cancel_refusal {

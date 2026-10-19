@@ -196,6 +196,41 @@ pub fn spinner(ui: &mut Ui, size: f32) -> Response {
     response
 }
 
+/// A small ring showing how far something has come: a faint track, and the
+/// accent arc from the top, clockwise, for `fraction` (0 to 1) of it.
+pub fn progress_ring(ui: &mut Ui, fraction: f32, size: f32) -> Response {
+    let p = colors(ui);
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    let fraction = if fraction.is_finite() {
+        fraction.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let percent = (fraction * 100.0).round();
+    response.widget_info(|| {
+        WidgetInfo::labeled(Role::ProgressIndicator, true, format!("{percent:.0}% done"))
+    });
+    let width = (size / 7.0).max(1.5);
+    let radius = (size - width) / 2.0;
+    let center = rect.center();
+    ui.painter()
+        .circle_stroke(center, radius, Stroke::new(width, p.hairline));
+    let steps = (fraction * 48.0).ceil() as usize;
+    if steps > 0 {
+        let points: Vec<_> = (0..=steps)
+            .map(|step| {
+                let angle = fraction * TAU * step as f32 / steps as f32 - TAU / 4.0;
+                center + radius * Vec2::angled(angle)
+            })
+            .collect();
+        ui.painter().add(eframe::egui::Shape::line(
+            points,
+            Stroke::new(width, p.accent),
+        ));
+    }
+    response
+}
+
 /// A placeholder of `size` for content on its way: a rounded block with a
 /// slow shimmer passing over it.
 pub fn skeleton(ui: &mut Ui, size: Vec2) -> Response {

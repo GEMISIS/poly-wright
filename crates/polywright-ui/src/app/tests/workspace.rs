@@ -462,9 +462,10 @@ fn project_start_offers_to_finish_setting_up() {
     report.git_repo = false;
     rig.answer_startup(report, Vec::new());
     rig.harness.run();
-    assert!(rig.has_label(
-        "3 of 4 ready — make this folder a repository so every change stays reversible."
-    ));
+    assert!(
+        rig.has_label(crate::views::setup_checklist::ALL_SET),
+        "version control is optional"
+    );
     rig.reveal_and_click("Make it a repository");
     rig.harness.run();
     assert!(rig.has_label(crate::views::setup_checklist::GIT_CONFIRM));

@@ -36,7 +36,9 @@ pub(crate) fn status_text(status: &TaskStatus) -> String {
     match status {
         TaskStatus::Queued => "Queued".to_string(),
         TaskStatus::Starting => "Starting".to_string(),
-        TaskStatus::Running { stage: Some(stage) } => format!("Running: {stage}"),
+        TaskStatus::Running { stage: Some(stage) } => {
+            format!("Running · {}", polywright_core::progress::stage_word(stage))
+        }
         TaskStatus::Running { stage: None } => "Running".to_string(),
         TaskStatus::NeedsAttention { reason } => {
             let first = reason.lines().next().unwrap_or_default();

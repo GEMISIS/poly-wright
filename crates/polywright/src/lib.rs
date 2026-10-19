@@ -24,6 +24,7 @@ pub mod info;
 pub mod key;
 pub mod launcher;
 pub mod logging;
+pub mod notify;
 pub mod parts;
 pub mod profile;
 pub mod report;

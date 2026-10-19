@@ -183,6 +183,10 @@ fn build_with(env: &dyn Env, settings_path: Option<PathBuf>) -> (ServiceParts, C
             catalog: &catalog,
             validate_view: validate,
             bound_files: bound,
+            surroundings: polywright_core::evidence::Surroundings {
+                projects: PathBuf::from("/Users/sam/Projects"),
+                ..Default::default()
+            },
         },
     );
     (parts, calls.into_inner())
@@ -194,6 +198,10 @@ fn every_part_is_made_for_the_project_root() {
     let path = PathBuf::from("/config/dev.polywright.app/settings.toml");
     let (parts, calls) = build_with(&env, Some(path.clone()));
 
+    assert_eq!(
+        parts.surroundings.projects,
+        PathBuf::from("/Users/sam/Projects")
+    );
     assert_eq!(parts.project, project());
     assert_eq!(calls.roots, [project().root, project().root]);
     assert_eq!(calls.settings_files, [path]);

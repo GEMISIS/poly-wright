@@ -17,6 +17,7 @@ use polywright_backend::CancelToken;
 use polywright_backend::{ReasonerError, StopReason, TurnEvent, TurnItem, TurnSink};
 use polywright_core::conversation::{Answer, Message, MessageContent, NoticeTone, Question, Role};
 use polywright_core::decision::{DecidedBy, DecisionRecord, DecisionStatus, Door};
+use polywright_core::progress::Doing;
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{
     ActivityKind, ActivityOutcome, ConversationId, DecisionId, QuestionId, TurnId,
@@ -209,6 +210,9 @@ impl Service {
                     format!("The user wants to change something: {choice}"),
                     false,
                 );
+            }
+            Purpose::VersionControl => {
+                self.version_control_answered(id, call, &question, &choice, first);
             }
         }
     }
@@ -593,9 +597,13 @@ impl Service {
                     turn: turn_id.clone(),
                     text,
                 },
-                TurnEvent::ToolCallStarted { name, .. } => Event::ActivityUpdated {
+                TurnEvent::ToolCallStarted { name, .. } => Event::ActivityDoing {
                     id: activity,
-                    detail: format!("Using {name}"),
+                    task: None,
+                    doing: Doing {
+                        stage: None,
+                        tool: Some(name),
+                    },
                 },
             };
             events.emit(event);

@@ -65,8 +65,10 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
         ("Project Agent: thinking", ActivityKind::Agent, true)
     );
     h.next("the turn", &|e| matches!(e, Event::TurnStarted { .. }));
+    // The tool call is shown as what it does, never by its name alone.
     h.next("the tool call shown", &|e| {
-        matches!(e, Event::ActivityUpdated { id, detail } if *id == thinking && detail == "Using ask_user")
+        matches!(e, Event::ActivityDoing { id, task: None, doing }
+            if *id == thinking && doing.stage.is_none() && doing.tool.as_deref() == Some("ask_user"))
     });
 
     // The question pauses the loop: the turn finishes without a result.
@@ -190,10 +192,10 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
             },
         },
     );
-    h.next(
-        "the stage",
-        &|e| matches!(e, Event::ActivityUpdated { detail, .. } if detail == "running: implement"),
-    );
+    h.next("the stage", &|e| {
+        matches!(e, Event::ActivityDoing { task: Some(t), doing, .. }
+            if *t == task && doing.stage.as_deref() == Some("implement") && doing.tool.is_none())
+    });
     h.rig.backend.emit(
         &task,
         TaskEvent::NeedsInput {

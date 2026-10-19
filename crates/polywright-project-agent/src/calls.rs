@@ -10,8 +10,9 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use polywright_backend::tools::{
-    ASK_USER, AskUserArgs, CHECK_CAPABILITY, CREATE_SPECIALIST, DISPATCH_SPECIALIST, DispatchArgs,
-    LIST_DIR, PROPOSE_PROJECT, PROPOSE_VIEW, ProposeViewArgs, READ_FILE, RECORD_ASSUMPTION,
+    ASK_USER, AskUserArgs, CHECK_CAPABILITY, CHECK_ENVIRONMENT, CREATE_SPECIALIST,
+    CheckEnvironmentArgs, DISPATCH_SPECIALIST, DispatchArgs, LIST_DIR, PROPOSE_PROJECT,
+    PROPOSE_VERSION_CONTROL, PROPOSE_VIEW, ProposeViewArgs, READ_FILE, RECORD_ASSUMPTION,
     REPORT_BUG, RecordAssumptionArgs, SEARCH_FILES,
 };
 use polywright_backend::{AgentDefinition, TurnItem};
@@ -125,6 +126,10 @@ impl Service {
             REPORT_BUG => tools::parse(name, args, schema)
                 .and_then(|args| self.report_bug(args))
                 .map(Some),
+            CHECK_ENVIRONMENT => tools::parse::<CheckEnvironmentArgs>(name, args, schema)
+                .map(|_| Some(self.check_environment())),
+            PROPOSE_VERSION_CONTROL => tools::parse(name, args, schema)
+                .and_then(|args| self.propose_version_control(id, &call.id, args)),
             _ => Err(unknown_tool(name, agent)),
         }
     }

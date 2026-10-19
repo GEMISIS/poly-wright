@@ -457,5 +457,5 @@ fn a_failed_or_running_task_says_so_in_the_list_and_its_detail() {
     let mut rig = changes_with(vec![failed, running]);
     assert!(rig.has_label("Failed"));
     rig.click("Busy");
-    assert!(rig.has_label("Running: testing"));
+    assert!(rig.has_label("Running · Checking"), "the stage, in a word");
 }

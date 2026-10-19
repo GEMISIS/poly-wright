@@ -437,13 +437,18 @@ pub(crate) fn question(
             let text = card.conversation.answer_text(&question.id, answer);
             (text, sending)
         });
+    let (title, body) = prompt_parts(&question.prompt);
     if let Some((text, false)) = &answered {
-        folded(ui, &question.prompt, text);
+        folded(ui, title, text);
         return;
     }
     common::card(ui, &mut |ui| {
         let p = colors(ui);
-        ui.add(egui::Label::new(Text::Headline.color(&question.prompt, p.text)).wrap());
+        ui.add(egui::Label::new(Text::Headline.color(title, p.text)).wrap());
+        if let Some(body) = body {
+            ui.add_space(space::S8);
+            markdown(ui, body);
+        }
         ui.add_space(space::S8);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = space::S4 + 2.0;
@@ -475,6 +480,17 @@ pub(crate) fn question(
             None => options(ui, question, card.id, card.ui_state, out),
         }
     });
+}
+
+/// A question's prompt as its card shows it: the first paragraph as its
+/// title, and the rest, when there is more (the evidence behind it, what
+/// saying yes does), as Markdown under it.
+pub(crate) fn prompt_parts(prompt: &str) -> (&str, Option<&str>) {
+    match prompt.split_once("\n\n") {
+        Some((title, rest)) if !rest.trim().is_empty() => (title.trim(), Some(rest.trim())),
+        Some((title, _)) => (title.trim(), None),
+        None => (prompt.trim(), None),
+    }
 }
 
 /// An answered question, folded: a check, the prompt, and the answer.

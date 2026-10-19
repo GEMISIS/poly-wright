@@ -30,6 +30,7 @@ use crate::debug::{self, DebugOut};
 use crate::frame_stats::FrameStats;
 use crate::launch::{BudgetStep, FrameBudget};
 use crate::menu::NativeMenu;
+use crate::notify::{Notification, NotificationTarget, Notifier};
 use crate::prefs::Prefs;
 use crate::screens::project::{ProjectMode, ProjectScreen};
 use crate::screens::settings::SettingsSection;
@@ -39,6 +40,7 @@ use crate::theme;
 use crate::views::settings_view::Locations;
 use crate::web::{self, WebPanels};
 use crate::welcome::Welcome;
+use crate::widgets::{self, indicator::FRAME_SECS};
 use shell::Shell;
 
 mod shell;
@@ -75,6 +77,36 @@ pub struct Services {
     /// The web views' host, where the system has a webview; `None`
     /// elsewhere and in tests, which draw web views as placeholders.
     pub web_panels: Option<Box<dyn WebPanels>>,
+    /// Desktop notifications, where the system can show them; `None` where
+    /// it cannot, and then a toast in the window says what one would have.
+    pub notifier: Option<Box<dyn Notifier>>,
+}
+
+/// What the toast says when the window leaves a project being set up.
+pub(crate) const SETUP_CONTINUES: &str = "Setup continues. We’ll let you know when it’s ready.";
+
+/// How long a toast stays, in seconds.
+pub(crate) const TOAST_SECS: f64 = 4.0;
+
+/// How long a toast takes to fade away at the end, in seconds.
+pub(crate) const TOAST_FADE: f64 = 0.4;
+
+/// A brief word at the bottom of the window.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Toast {
+    /// What it says.
+    pub(crate) text: String,
+    /// When it goes, once it has been shown.
+    pub(crate) until: Option<f64>,
+}
+
+impl Toast {
+    fn new(text: &str) -> Self {
+        Self {
+            text: text.to_string(),
+            until: None,
+        }
+    }
 }
 
 /// The PolyWright shell.
@@ -112,6 +144,11 @@ pub struct PolyWrightApp {
     /// The last frame whose timing was recorded. egui can run the ui twice
     /// in one frame, and a frame must be measured once.
     measured_frame: Option<u64>,
+    /// Projects whose setting up, or interview, goes on while the window
+    /// shows something else, oldest first. Their services keep running.
+    background: Vec<ProjectScreen>,
+    /// The toast on screen, if one is.
+    toast: Option<Toast>,
 }
 
 impl PolyWrightApp {
@@ -154,6 +191,8 @@ impl PolyWrightApp {
             dev_build: config.dev_build,
             sandbox,
             measured_frame: None,
+            background: Vec::new(),
+            toast: None,
         };
         app.shell.launcher.extend(Welcome::FIRST_COMMANDS);
         app.shell.launcher.extend(shell::FIRST_COMMANDS);
@@ -163,16 +202,46 @@ impl PolyWrightApp {
         app
     }
 
-    /// Open `project` in this window, replacing whatever it showed: on the
+    /// Open `project` in this window, in place of whatever it showed: on the
     /// Project Creator when it was just created (`new`), otherwise on its
-    /// workspace, or on setting it up when it has no `.polywright/` yet.
+    /// workspace, or on setting it up when it has no `.polywright/` yet. A
+    /// project still being set up in the background comes back as it is:
+    /// on its progress while that runs, on the project once it is over.
     pub fn open_project(&mut self, project: Project, new: bool) {
         // The recents change as a project opens, and File > Open Recent
         // lists them in a project window too.
         self.shell.launcher.push(LauncherCommand::LoadRecents);
-        let link = (self.services.open_project)(project.clone());
-        let screen = ProjectScreen::new(project, link, new, &mut self.prefs);
-        self.screen = Screen::Project(Box::new(screen));
+        let kept = self
+            .background
+            .iter()
+            .position(|kept| kept.project.root == project.root);
+        let screen = match kept {
+            Some(index) => {
+                let mut kept = self.background.remove(index);
+                kept.reopened();
+                Box::new(kept)
+            }
+            None => {
+                let link = (self.services.open_project)(project.clone());
+                Box::new(ProjectScreen::new(project, link, new, &mut self.prefs))
+            }
+        };
+        let left = std::mem::replace(&mut self.screen, Screen::Project(screen));
+        self.leave(left);
+    }
+
+    /// The window no longer shows `screen`: a project whose setting up or
+    /// interview is under way goes on in the background (with a word that
+    /// setting up continues); anything else closes, which stops its service.
+    fn leave(&mut self, screen: Screen) {
+        if let Screen::Project(project) = screen
+            && project.keeps_running()
+        {
+            if project.model.creation.under_way() {
+                self.toast = Some(Toast::new(SETUP_CONTINUES));
+            }
+            self.background.push(*project);
+        }
     }
 
     /// Open `project`, which the start page's New project page may have
@@ -193,9 +262,12 @@ impl PolyWrightApp {
         }
     }
 
-    /// Close the project, which stops its service, and show the start page.
+    /// Show the start page in place of the project. Its service stops,
+    /// unless its setting up or interview is under way: then it goes on in
+    /// the background, and opening the project again comes back to it.
     pub fn close_project(&mut self) {
-        self.screen = Screen::Start(StartScreen::new(false));
+        let left = std::mem::replace(&mut self.screen, Screen::Start(StartScreen::new(false)));
+        self.leave(left);
     }
 
     /// Open the Settings dialog, at `section` or where it was left (General
@@ -381,6 +453,109 @@ impl PolyWrightApp {
             (self.cues)(cue, self.prefs.volume);
         }
     }
+
+    /// Keep the projects in the background going: apply their events, send
+    /// their commands, pass on what deserves a notification, and let those
+    /// that are done stop. The start page's cards say how each one stands.
+    fn background_frame(&mut self, focused: bool, now: f64) {
+        let mut notes = Vec::new();
+        for kept in &mut self.background {
+            kept.update(now);
+            kept.finish_frame();
+            notes.extend(kept.notifications());
+            // The chime is for the project on screen.
+            kept.take_cues();
+        }
+        self.background.retain(|kept| !kept.settled());
+        for note in notes {
+            self.deliver(note, focused, true);
+        }
+        if let Screen::Start(start) = &mut self.screen {
+            start.busy = self
+                .background
+                .iter()
+                .map(|kept| (kept.project.root.clone(), kept.busy()))
+                .collect();
+        }
+    }
+
+    /// Pass `note` on: as a desktop notification while the window is in
+    /// the background and the user wants them; otherwise, for a project
+    /// `behind` the one on screen, as a toast in the window.
+    fn deliver(&mut self, note: Notification, focused: bool, behind: bool) {
+        let wanted = !focused && self.prefs.notify;
+        match self.services.notifier.as_mut().filter(|_| wanted) {
+            Some(notifier) => notifier.notify(note),
+            None if behind => self.toast = Some(Toast::new(&note.title)),
+            None => {}
+        }
+    }
+
+    /// Bring the window forward on what each notification the user clicked
+    /// opens.
+    fn notification_clicks(&mut self, ctx: &egui::Context) {
+        let clicked = self
+            .services
+            .notifier
+            .as_mut()
+            .map(|notifier| notifier.clicked())
+            .unwrap_or_default();
+        for target in clicked {
+            self.go_to(ctx, target);
+        }
+    }
+
+    /// Bring the window forward on `target`'s project, and on its task
+    /// when it names one: the project on screen, one in the background, or
+    /// one the launcher opens.
+    fn go_to(&mut self, ctx: &egui::Context, target: NotificationTarget) {
+        ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(ViewportCommand::Focus);
+        let here = matches!(
+            &self.screen,
+            Screen::Project(project) if project.project.root == target.project
+        );
+        let kept = self
+            .background
+            .iter()
+            .find(|kept| kept.project.root == target.project)
+            .map(|kept| kept.project.clone());
+        match (here, kept) {
+            (true, _) => {}
+            (false, Some(project)) => self.open_project(project, false),
+            (false, None) => {
+                let open = LauncherCommand::OpenProject(target.project);
+                return self.shell.launcher.push(open);
+            }
+        }
+        if let (Screen::Project(project), Some(task)) = (&mut self.screen, target.task) {
+            project.show_task(task);
+        }
+    }
+
+    /// Draw the toast while it lasts, fading it out at the end. It waits
+    /// for the user: its time runs only while the window is `focused`.
+    fn draw_toast(&mut self, ctx: &egui::Context, now: f64, focused: bool) {
+        let Some(toast) = self.toast.as_mut() else {
+            return;
+        };
+        if !focused {
+            toast.until = None;
+        }
+        let until = *toast.until.get_or_insert(now + TOAST_SECS);
+        let left = until - now;
+        if left <= 0.0 {
+            self.toast = None;
+            return;
+        }
+        widgets::toast(ctx, &toast.text, (left / TOAST_FADE).min(1.0) as f32);
+        let wait = if left > TOAST_FADE {
+            left - TOAST_FADE
+        } else {
+            f64::from(FRAME_SECS)
+        };
+        ctx.request_repaint_after_secs(wait as f32);
+    }
 }
 
 /// Put the window in front of the user for a request that needs them, when
@@ -419,6 +594,9 @@ impl eframe::App for PolyWrightApp {
             self.apply_action(&ctx, action);
         }
 
+        let focused = ctx.input(|input| input.viewport().focused) != Some(false);
+        self.notification_clicks(&ctx);
+        self.background_frame(focused, now);
         let mut requests = Vec::new();
         let mut shell = ShellCtx {
             prefs: &mut self.prefs,
@@ -430,11 +608,13 @@ impl eframe::App for PolyWrightApp {
         // The welcome takes the window first; behind it a project's
         // service still runs and its events still arrive.
         let covered = self.welcome.covers_screen();
+        let mut notes = Vec::new();
         match &mut self.screen {
             Screen::Start(screen) if !covered => start::show(ui, screen, &mut shell),
             Screen::Start(_) => {}
             Screen::Project(project) => {
                 project.update(now);
+                notes = project.notifications();
                 if project.wants_attention() {
                     bring_forward(&ctx);
                 }
@@ -443,8 +623,12 @@ impl eframe::App for PolyWrightApp {
                 }
             }
         }
+        for note in notes {
+            self.deliver(note, focused, false);
+        }
         let mut auditioned = self.welcome(ui, now);
         auditioned.extend(self.dialogs(ui, now));
+        self.draw_toast(&ctx, now, focused);
         self.web(&ctx, frame, now, &mut requests);
         let cues = match &mut self.screen {
             Screen::Start(_) => Vec::new(),

@@ -13,7 +13,7 @@ use crate::model::tasks::Tasks;
 use crate::theme::{Text, colors, space};
 use crate::views::common::task_elapsed;
 use crate::views::messages::{markdown, refusal};
-use crate::views::task_card::{self, Header, approval, elapsed_text, review, stage_detail};
+use crate::views::task_card::{self, Header, approval, elapsed_text, review, task_detail};
 use crate::views::{Out, UiState};
 use crate::widgets::{
     Button, CardOpts, Confirm, IconButton, Size, card, confirm_popover, disclosure, empty_state,
@@ -184,7 +184,7 @@ fn detail(ui: &mut Ui, ctx: &mut Ctx<'_>, record: &TaskRecord) {
                         details: false,
                     },
                 );
-                if let Some(detail) = stage_detail(&record.status) {
+                if let Some(detail) = task_detail(&model.tasks, record, ui_state.watch) {
                     task_card::indented(ui, &mut |ui| {
                         let line = Text::Callout.color(&detail, p.text_secondary);
                         ui.add(egui::Label::new(line).wrap());

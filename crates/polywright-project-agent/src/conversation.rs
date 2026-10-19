@@ -46,6 +46,9 @@ pub(crate) enum Purpose {
     Dispatch(DispatchArgs),
     /// The Project Creator's proposal.
     Create(Proposal),
+    /// The Project Creator's question whether to make the folder a git
+    /// repository.
+    VersionControl,
 }
 
 /// A question waiting for the user.

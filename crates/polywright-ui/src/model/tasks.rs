@@ -6,9 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use polywright_audio::Cue;
 use polywright_core::TaskId;
 use polywright_core::decision::Door;
+use polywright_core::progress::Doing;
 use polywright_core::task::{TaskDisposition, TaskRecord};
 use polywright_core::{AnswerChoice, TaskStatus};
 
+use crate::detail::AgentView;
 use crate::diff::{self, DiffLine};
 
 /// A specialist's request for the user, such as a tool approval.
@@ -76,6 +78,8 @@ pub(crate) struct Tasks {
     /// Whether a request the shell had not seen arrived since it last
     /// looked, so the window can come forward once for it.
     pub(crate) arrived: bool,
+    /// What each running task's agent is doing now, by stage and tool.
+    pub(crate) doing: BTreeMap<TaskId, Doing>,
 }
 
 impl Tasks {
@@ -103,6 +107,7 @@ impl Tasks {
         }
         if record.status.is_terminal() {
             self.cancelling.remove(&id);
+            self.doing.remove(&id);
         }
         if record.disposition != TaskDisposition::Pending {
             self.acting.remove(&id);
@@ -124,6 +129,25 @@ impl Tasks {
             .is_some_and(|old| old.interaction == request.interaction);
         self.arrived |= !known;
         self.needs_input.insert(task, request);
+    }
+
+    /// What a running task's agent is doing now.
+    pub(crate) fn doing_now(&mut self, task: TaskId, doing: Doing) {
+        self.doing.insert(task, doing);
+    }
+
+    /// What a running task is doing, worded for `view`: what its agent does
+    /// now, or the stage its record names.
+    pub(crate) fn running_words(&self, task: &TaskId, view: AgentView) -> Option<String> {
+        let staged = self.get(task).and_then(|record| match &record.status {
+            TaskStatus::Running { stage } => Some(Doing {
+                stage: stage.clone(),
+                tool: None,
+            }),
+            _ => None,
+        });
+        let doing = self.doing.get(task).cloned().or(staged);
+        crate::doing::detail_words(view, None, doing.as_ref())
     }
 
     /// Whether a new request arrived since the last call.

@@ -122,10 +122,13 @@ Plan before you create anything:
    - every file to create, one line each on what it holds
    - the README's sections: what the product is, how to run it, how to test it
    - the test command, and the one smoke test it runs at first
-   - a .gitignore for the stack
-   - any dependency to install, with why; prefer the standard library and the
-     stack's built-in test runner
-   - what you chose where the instructions were open, and why
+   - a .gitignore for the stack, only when the instructions ask for one or
+     this folder is a git repository (`repo_files` lists its files)
+   - any dependency to install, with why: only what the instructions name or
+     the product cannot do without
+   - what you chose where the instructions were open, and the evidence for it
+     (the instructions, the files here, the toolchains installed); never a
+     tool picked only because it is popular
 
 Keep it the smallest skeleton that runs and passes its test: no features
 beyond what the instructions name. If a required toolchain is missing, plan

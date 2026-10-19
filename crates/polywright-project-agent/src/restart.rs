@@ -6,6 +6,11 @@
 //! never got one, marked failed with whatever it changed committed on its
 //! branch. A run Leviath could not be reached to follow keeps its record as
 //! it is and is tried again on the next LoadSetup or LoadTasks.
+//!
+//! Setting the project up, when it was under way, is picked up with them
+//! ([`crate::resume`]): first its record and conversations, then the tasks,
+//! with the scaffolder back in its place in the interview, then what comes
+//! next.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -13,6 +18,7 @@ use std::sync::atomic::Ordering;
 
 use polywright_core::ActivityKind;
 use polywright_core::conversation::{MessageContent, NoticeTone, Role};
+use polywright_core::progress::Doing;
 use polywright_core::task::TaskRecord;
 
 use crate::service::{Service, Target};
@@ -59,16 +65,20 @@ impl Service {
     }
 
     /// Pick up, once per session, the tasks that had not ended when
-    /// PolyWright last closed.
+    /// PolyWright last closed, and setting the project up with them.
     pub(crate) fn resume_tasks(self: &Arc<Self>) {
         if self.resumed.swap(true, Ordering::SeqCst) {
             return;
         }
+        let creation = self.resume_creation();
         for record in self.store.load_tasks().unwrap_or_default() {
             if record.status.is_terminal() || self.state().tasks.contains_key(&record.id) {
                 continue;
             }
             self.pick_up(record);
+        }
+        if let Some(creation) = creation {
+            self.continue_creation(&creation);
         }
     }
 
@@ -87,24 +97,32 @@ impl Service {
             Some(run) => Begin::Follow(run),
             None => Begin::Orphaned,
         };
-        let label = task_label(&record.specialist, &record.title);
-        let activity = self.announce(label, ActivityKind::Agent, true);
         let task = record.id.clone();
-        {
-            let mut state = self.state();
-            state.targets.insert(activity, Target::Task(task.clone()));
-            state.tasks.insert(
-                task.clone(),
-                LiveTask {
-                    record,
-                    activity,
-                    caller: None,
-                    scout: None,
-                    filing: false,
-                    interactions: BTreeMap::new(),
-                },
-            );
-        }
+        self.relive(record, true);
         self.spawn_watcher(task, begin);
+    }
+
+    /// Show `record`'s task as running again, as an activity that can be
+    /// `cancellable`; the scaffolder of a project being set up goes back to
+    /// its place in the interview.
+    pub(crate) fn relive(&self, record: TaskRecord, cancellable: bool) {
+        let label = task_label(&record.specialist, &record.title);
+        let activity = self.announce(label, ActivityKind::Agent, cancellable);
+        let task = record.id.clone();
+        let caller = self.resumed_caller(&task);
+        let mut state = self.state();
+        state.targets.insert(activity, Target::Task(task.clone()));
+        state.tasks.insert(
+            task,
+            LiveTask {
+                record,
+                activity,
+                caller,
+                scout: None,
+                filing: false,
+                interactions: BTreeMap::new(),
+                doing: Doing::default(),
+            },
+        );
     }
 }

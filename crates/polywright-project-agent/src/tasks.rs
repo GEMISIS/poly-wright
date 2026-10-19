@@ -24,6 +24,7 @@ use polywright_core::conversation::{MessageContent, Question, QuestionOption, Ro
 use polywright_core::decision::{
     DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
+use polywright_core::progress::Doing;
 use polywright_core::store::StoreError;
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult, TaskStatus};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
@@ -38,6 +39,7 @@ use crate::conversation::{Outstanding, Purpose};
 use crate::land::FIRST_SCAFFOLD;
 use crate::panel_watch::MAINTAINED;
 use crate::policy;
+use crate::record::part_of;
 use crate::service::{Service, Target};
 use crate::specialists::as_definition;
 use crate::turn::{STOPPED, conversation};
@@ -76,6 +78,8 @@ pub(crate) struct LiveTask {
     pub(crate) filing: bool,
     /// What it asked the user, by the backend's id.
     pub(crate) interactions: BTreeMap<String, Interaction>,
+    /// What its agent is doing now: its stage and its last tool.
+    pub(crate) doing: Doing,
 }
 
 impl LiveTask {
@@ -350,6 +354,7 @@ impl Service {
         if let Err(error) = self.store.save_task(&record) {
             return Err(self.abandon(&branch.name, &workdir, &error));
         }
+        self.record_task(part_of(caller.as_ref(), &args.specialist), &task);
         let metadata = BTreeMap::from([
             ("polywright.project".to_string(), self.project.name.clone()),
             ("polywright.task".to_string(), task.0.clone()),
@@ -387,6 +392,7 @@ impl Service {
                 scout,
                 filing,
                 interactions: BTreeMap::new(),
+                doing: Doing::default(),
             },
         );
         drop(state);
@@ -485,11 +491,23 @@ impl Service {
                 });
             }
             TaskEvent::Status { status, .. } => {
-                let detail = context::status_label(&status);
+                let detail = status_detail(&status);
                 self.update_task(task, &mut |live| {
+                    if let TaskStatus::Running { stage } = &status {
+                        live.doing.stage.clone_from(stage);
+                    }
                     live.record.status = status.clone();
-                    Some(detail.clone())
+                    detail.clone()
                 });
+                if matches!(status, TaskStatus::Running { .. }) {
+                    self.report_doing(task);
+                }
+            }
+            TaskEvent::Tool { tool, .. } => {
+                if let Some(live) = self.state().tasks.get_mut(task) {
+                    live.doing.tool = Some(tool);
+                }
+                self.report_doing(task);
             }
             TaskEvent::Activity { detail, .. } => {
                 let (id, scaffolding) = {
@@ -534,6 +552,30 @@ impl Service {
         self.emit(Event::TaskUpdated(Box::new(record)));
         if let Some(detail) = detail {
             self.report_detail(activity, scaffolding, detail);
+        }
+    }
+
+    /// Show what the live task `task`'s agent is doing now: its stage and
+    /// its last tool, on its activity, and on the step of setting the
+    /// project up it runs, if it runs one.
+    fn report_doing(&self, task: &TaskId) {
+        let live = self
+            .state()
+            .tasks
+            .get(task)
+            .map(|live| (live.activity, live.doing.clone()));
+        if let Some((activity, doing)) = live {
+            if let Some(step) = self.creation_step_of(task) {
+                self.emit(Event::CreationDoing {
+                    step,
+                    doing: doing.clone(),
+                });
+            }
+            self.emit(Event::ActivityDoing {
+                id: activity,
+                task: Some(task.clone()),
+                doing,
+            });
         }
     }
 
@@ -590,7 +632,7 @@ impl Service {
 
     /// Commit the task's work, store its result, and return it to the call
     /// that dispatched it, if one waits.
-    fn task_finished(
+    pub(crate) fn task_finished(
         self: &Arc<Self>,
         task: &TaskId,
         status: TaskStatus,
@@ -826,6 +868,16 @@ pub(crate) const ORPHANED: &str = "PolyWright closed before the backend confirme
 /// A failed status saying `message`.
 fn failed(message: String) -> TaskStatus {
     TaskStatus::Failed { message }
+}
+
+/// What a task's activity says on moving to `status`, in a sentence: why it
+/// waits, or how it ended. Work still to do or under way says nothing here:
+/// its stage arrives as [`Event::ActivityDoing`], for the UI to word.
+pub(crate) fn status_detail(status: &TaskStatus) -> Option<String> {
+    match status {
+        TaskStatus::Queued | TaskStatus::Starting | TaskStatus::Running { .. } => None,
+        other => Some(context::status_label(other)),
+    }
 }
 
 /// A task's activity label, such as "coder: Make it blue".

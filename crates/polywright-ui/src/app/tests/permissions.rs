@@ -581,7 +581,6 @@ fn generating() -> Rig {
     });
     for (step, state) in [
         (CreationStep::SaveConfig, StepState::Done),
-        (CreationStep::VersionControl, StepState::Done),
         (CreationStep::Scaffold, StepState::Running),
         (CreationStep::Panels, StepState::Pending),
     ] {
