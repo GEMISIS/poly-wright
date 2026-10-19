@@ -19,6 +19,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::SystemTime;
 
 use crate::decision::AutonomyLevel;
+use crate::diagnostics::{BundleItem, BundleRequest, BundleResult, CrashReport};
 use crate::setup::{BackendStatus, CredentialStatus, ProviderPreference};
 use crate::{Project, Repaint, Secret};
 
@@ -88,6 +89,24 @@ pub enum LauncherCommand {
     /// and a refusal about [`LauncherSubject::MetaPreference`] when Leviath
     /// did not take it.
     LetSpecialistsUseMeta,
+    /// List what a bug report can hold, with sizes: the system info, the
+    /// logs, each crash report, the settings, and, for a project, its
+    /// configuration, its tasks' runs and its conversations. Answers with
+    /// [`LauncherEvent::BundleItems`].
+    ListBundleItems {
+        /// The project the report is about, if a project window asked.
+        project: Option<PathBuf>,
+    },
+    /// Build a bug report with what the user chose, redacted, as a zip in
+    /// their Downloads folder. Off the launcher's command loop, since it
+    /// runs the task runner. Answers with [`LauncherEvent::BundleBuilt`].
+    BuildBundle(BundleRequest),
+    /// Read the crash reports the user has not dismissed, newest first;
+    /// answers with [`LauncherEvent::Crashes`].
+    LoadCrashes,
+    /// Stop offering to report this crash, by its id. The report itself is
+    /// kept, so a later bug report can still include it. Answers nothing.
+    DismissCrash(String),
 }
 
 impl LauncherCommand {
@@ -96,13 +115,15 @@ impl LauncherCommand {
     ///
     /// The task runner's check runs programs, and so do storing a key
     /// shared with specialists and letting them use it, which both reach
-    /// Leviath.
+    /// Leviath, and building a bug report, which asks the task runner for
+    /// its diagnostics.
     pub fn is_slow(&self) -> bool {
         matches!(
             self,
             Self::CheckTaskRunner
                 | Self::StoreApiKey { share: true, .. }
                 | Self::LetSpecialistsUseMeta
+                | Self::BuildBundle(_)
         )
     }
 }
@@ -156,6 +177,12 @@ pub enum LauncherEvent {
     },
     /// What the user has set up, beyond any one project.
     UserSetup(UserSetup),
+    /// What a bug report can hold, in the order the list shows it.
+    BundleItems(Vec<BundleItem>),
+    /// A bug report was built, or why it could not be, in plain words.
+    BundleBuilt(Result<BundleResult, String>),
+    /// The crash reports the user has not dismissed, newest first.
+    Crashes(Vec<CrashReport>),
     /// The launcher could not do what was asked.
     Refused {
         /// What it was asked to do.

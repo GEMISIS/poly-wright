@@ -10,6 +10,7 @@ pub mod activity;
 pub mod capability;
 pub mod conversation;
 pub mod decision;
+pub mod diagnostics;
 mod files;
 pub mod ids;
 pub mod launcher;

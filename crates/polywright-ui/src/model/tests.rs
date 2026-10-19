@@ -351,7 +351,72 @@ fn every_command() -> Vec<Command> {
             approve: true,
         },
         Command::DismissCapability(capability()),
+        Command::FileBugReport {
+            draft: draft(),
+            bundle: polywright_core::diagnostics::BundleResult {
+                path: PathBuf::from("/tmp/report.zip"),
+                summary_markdown: String::new(),
+                included: Vec::new(),
+                excluded: Vec::new(),
+            },
+        },
     ]
+}
+
+fn draft() -> polywright_core::diagnostics::BugDraft {
+    polywright_core::diagnostics::BugDraft {
+        title: "It crashed".to_string(),
+        description: "On launch".to_string(),
+        include_conversation: true,
+        runs: vec![TaskId("t1".to_string())],
+    }
+}
+
+#[test]
+fn a_bug_report_is_drafted_filed_or_refused() {
+    let mut model = Model::default();
+    model.apply(Event::BugReportDraft(draft()), 1.0);
+    assert_eq!(model.bug_report.draft, Some(draft()));
+    model.apply(Event::Integrations { github_mcp: true }, 1.0);
+    assert!(model.bug_report.github_mcp);
+
+    for command in every_command() {
+        model.sent(&command);
+    }
+    assert!(model.bug_report.filing);
+    model.apply(
+        Event::Refused {
+            subject: Subject::BugReport,
+            message: "not yet".to_string(),
+        },
+        1.0,
+    );
+    assert!(!model.bug_report.filing);
+    assert_eq!(model.bug_report.refusal.as_deref(), Some("not yet"));
+
+    // Trying again clears the refusal; filing records the issue.
+    for command in every_command() {
+        model.sent(&command);
+    }
+    assert_eq!(model.bug_report.refusal, None);
+    model.apply(
+        Event::BugReportFiled {
+            url: "https://github.com/GEMISIS/poly-wright/issues/1".to_string(),
+        },
+        1.0,
+    );
+    assert!(!model.bug_report.filing);
+    assert_eq!(
+        model.bug_report.filed.as_deref(),
+        Some("https://github.com/GEMISIS/poly-wright/issues/1")
+    );
+
+    // A stopped worker ends a filing in flight.
+    for command in every_command() {
+        model.sent(&command);
+    }
+    model.send_failed();
+    assert!(!model.bug_report.filing);
 }
 
 fn proposal() -> SpecialistProposalId {
