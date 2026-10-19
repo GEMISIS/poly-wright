@@ -1,0 +1,182 @@
+//! The ways to answer a specialist's request, the same in the permission
+//! dialog and on a task's card: **Deny ▾** and **Allow ▾**, each a split
+//! button. Allow's menu holds the scopes the request offers ("for the rest
+//! of this step", "for the rest of this task"); Deny's holds "Deny and tell
+//! it why". "Allow everything from now on" lets agents run commands without
+//! asking, after the same confirmation Settings asks for, and allows this
+//! request for the rest of its task.
+
+use std::collections::BTreeSet;
+
+use eframe::egui::{Response, Ui};
+use polywright_core::task::{ALLOW_STEP, ALLOW_TASK};
+use polywright_core::{Command, TaskAnswer, TaskId};
+
+use crate::model::tasks::NeedsInput;
+use crate::views::settings_view::autonomy::UNATTENDED_CONFIRM;
+use crate::widgets::{Size, SplitButton, confirm_popover_end};
+
+/// What Allow says when the request offers wider scopes.
+pub(crate) const ALLOW_ONCE: &str = "Allow once";
+
+/// What Allow's chevron is called.
+pub(crate) const MORE_ALLOW: &str = "More ways to allow";
+
+/// What Deny says.
+pub(crate) const DENY: &str = "Deny";
+
+/// What Deny's chevron is called.
+pub(crate) const MORE_DENY: &str = "More ways to deny";
+
+/// Allow, for the rest of the step the task is in.
+pub(crate) const FOR_STEP: &str = "Allow for the rest of this step";
+
+/// Allow, for the rest of the task.
+pub(crate) const FOR_TASK: &str = "Allow for the rest of this task";
+
+/// Deny with a note.
+pub(crate) const DENY_WHY: &str = "Deny and tell it why";
+
+/// Let agents run commands without asking, from now on.
+pub(crate) const ALLOW_ALL: &str = "Allow everything from now on";
+
+/// The scopes in the order Allow's menu lists them, each with its word.
+const SCOPES: [(&str, &str); 2] = [(ALLOW_STEP, FOR_STEP), (ALLOW_TASK, FOR_TASK)];
+
+/// What the user picked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pick {
+    /// Allow (once, for a tool).
+    Allow,
+    /// Allow for a wider scope, by its word.
+    Scope(&'static str),
+    /// Deny.
+    Deny,
+    /// Open the note for Deny.
+    Tell,
+    /// Let agents run commands without asking (confirmed).
+    AllowAll,
+}
+
+/// What a task card keeps between frames about answering.
+#[derive(Debug, Default)]
+pub(crate) struct AnswersUi {
+    /// The tasks whose note for Deny is open.
+    pub(crate) telling: BTreeSet<TaskId>,
+    /// The task whose "Allow everything from now on" is being confirmed.
+    pub(crate) confirming: Option<TaskId>,
+}
+
+/// The wider scopes `request` offers, as menu labels with their words.
+pub(crate) fn scopes(request: &NeedsInput) -> Vec<(&'static str, &'static str)> {
+    SCOPES
+        .iter()
+        .copied()
+        .filter(|(id, _)| request.offers(id))
+        .collect()
+}
+
+/// What answering the request shows: Allow's label, the scopes offered,
+/// the size, and which half is on its way.
+pub(crate) struct Buttons<'a> {
+    /// Allow's label.
+    pub(crate) allow: &'a str,
+    /// The scopes in Allow's menu.
+    pub(crate) scopes: &'a [(&'static str, &'static str)],
+    /// Whether Allow's menu ends with [`ALLOW_ALL`].
+    pub(crate) allow_all: bool,
+    /// How big the buttons are.
+    pub(crate) size: Size,
+    /// What was sent, while it is on its way: `Some(true)` for an allow.
+    pub(crate) sending: Option<bool>,
+    /// Whether an answer is on its way, from here or elsewhere.
+    pub(crate) answering: bool,
+}
+
+/// What [`buttons`] drew: the pick, and Allow's chevron for a popover to
+/// hang from.
+pub(crate) struct Drawn {
+    /// What the user picked this frame.
+    pub(crate) pick: Option<Pick>,
+    /// Allow's chevron, when it has a menu.
+    pub(crate) allow_menu: Option<Response>,
+}
+
+/// **Deny ▾** and **Allow ▾**, laid out right to left in a right-to-left
+/// `ui`, so Allow ends the row.
+pub(crate) fn buttons(ui: &mut Ui, buttons: &Buttons<'_>) -> Drawn {
+    let mut items: Vec<&str> = buttons.scopes.iter().map(|(_, label)| *label).collect();
+    if buttons.allow_all {
+        items.push(ALLOW_ALL);
+    }
+    let allow = SplitButton::primary(buttons.allow, MORE_ALLOW)
+        .items(&items)
+        .size(buttons.size)
+        .loading(buttons.sending == Some(true) && buttons.answering)
+        .enabled(!buttons.answering)
+        .show(ui);
+    let deny_items = [DENY_WHY];
+    let deny = SplitButton::secondary(DENY, MORE_DENY)
+        .items(&deny_items)
+        .size(buttons.size)
+        .loading(buttons.sending == Some(false) && buttons.answering)
+        .enabled(!buttons.answering)
+        .show(ui);
+    let scoped = allow.chosen.map(|index| match buttons.scopes.get(index) {
+        Some((id, _)) => Pick::Scope(id),
+        None => Pick::AllowAll,
+    });
+    let pick = if allow.main.clicked() {
+        Some(Pick::Allow)
+    } else if deny.main.clicked() {
+        Some(Pick::Deny)
+    } else if deny.chosen.is_some() {
+        Some(Pick::Tell)
+    } else {
+        scoped
+    };
+    Drawn {
+        pick,
+        allow_menu: allow.chevron,
+    }
+}
+
+/// The confirmation before letting agents run commands without asking,
+/// the one Settings asks for, under `anchor` while `open`, lined up with
+/// its right edge. Returns whether the user confirmed this frame.
+pub(crate) fn confirm_all(anchor: &Response, open: &mut bool) -> bool {
+    confirm_popover_end(anchor, open, UNATTENDED_CONFIRM) == Some(true)
+}
+
+/// The commands that send `pick` for `request` of `task`, with `note` for
+/// a refusal or for a question asking for words. [`Pick::Tell`] sends
+/// nothing: it opens the note.
+pub(crate) fn commands(
+    task: &TaskId,
+    request: &NeedsInput,
+    pick: Pick,
+    note: Option<String>,
+) -> Vec<Command> {
+    let answer = |answer| Command::AnswerTask {
+        task: task.clone(),
+        interaction: request.interaction.clone(),
+        answer,
+    };
+    match pick {
+        Pick::Allow => vec![answer(TaskAnswer::Allow { note })],
+        Pick::Scope(id) => vec![answer(TaskAnswer::option(id))],
+        Pick::Deny => vec![answer(TaskAnswer::Deny { note })],
+        Pick::Tell => Vec::new(),
+        Pick::AllowAll => {
+            let this = if request.offers(ALLOW_TASK) {
+                TaskAnswer::option(ALLOW_TASK)
+            } else {
+                TaskAnswer::Allow { note: None }
+            };
+            vec![answer(this), Command::SetRunWithoutAsking(true)]
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

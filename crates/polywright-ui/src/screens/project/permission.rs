@@ -11,39 +11,45 @@
 //! │ │ ┌ npm pkg set devDependencies.vite=^5 && npm install …  ┐││
 //! │ │ └───────────────────────────────────────────────────────┘││
 //! │ │ 📁 in ~/Projects/northstar                               ││
-//! │ │ [one-way door] This can't be undone automatically.       ││
+//! │ │ ⚠ Can't be undone automatically                          ││
 //! │ └──────────────────────────────────────────────────────────┘│
 //! │ › Details                                                   │
-//! │ Tell it why                                   [Deny] [Allow] │
+//! │                                  [Deny ▾] [Allow once ▾]     │
+//! │ Allow everything from now on                                │
 //! └─────────────────────────────────────────────────────────────┘
 //! ```
 //!
 //! It opens by itself when a request arrives that it has not shown yet.
 //! Dismissing it (the close control or Escape) leaves every request
 //! pending: the toolbar's "Waiting for you" pill and a creator step's
-//! Review link open it again. Allow and Deny send the same
-//! `Command::AnswerTask` the drawer's task cards send, and the model's
-//! pending state is shared, so answering in either place settles both.
+//! Review link open it again. Its answers ([`crate::views::answers`]) are
+//! the ones the drawer's task cards offer and send the same
+//! `Command::AnswerTask`, and the model's pending state is shared, so
+//! answering in either place settles both. Allow's menu holds the wider
+//! scopes the request offers; Deny's holds "Deny and tell it why", which
+//! opens a note. "Allow everything from now on", for a tool, lets agents
+//! run commands without asking once the user confirms it.
 
 pub(crate) mod request;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui::{self, Align, Id, Key, Layout, Margin, Modifiers, Rect, Ui, vec2};
+use polywright_core::TaskId;
 use polywright_core::decision::Door;
 use polywright_core::specialist::AgentSummary;
-use polywright_core::{Command, TaskId};
 
 use super::Ctx;
 use crate::format::truncate_middle;
 use crate::icons::{self, Icon};
 use crate::model::tasks::NeedsInput;
 use crate::theme::{Text, Tone, colors, radius, space};
-use crate::views::common::door_badge;
+use crate::views::answers::{self, ALLOW_ALL, ALLOW_ONCE, Buttons, Pick};
 use crate::views::messages::{icon_tile, markdown, refusal};
+use crate::views::settings_view::autonomy::UNATTENDED_CONFIRM;
 use crate::views::task_card::{approve_label, specialist_icon};
 use crate::widgets::{
-    Button, CloseStyle, IconButton, Size, TextArea, dialog_close, disclosure, link, spinner,
+    Button, CloseStyle, IconButton, Size, TextArea, dialog_close, disclosure, spinner, warning_link,
 };
 use request::Request;
 
@@ -57,10 +63,10 @@ pub(crate) const TITLE: &str = "An agent needs your OK";
 pub(crate) const CLOSE: &str = "Decide later";
 
 /// What the secondary button says.
-pub(crate) const DENY: &str = "Deny";
+pub(crate) const DENY: &str = answers::DENY;
 
-/// The link that opens the note for Deny.
-pub(crate) const TELL: &str = "Tell it why";
+/// What the button that leaves the note for Deny says.
+pub(crate) const CANCEL: &str = "Cancel";
 
 /// What the note field is called.
 pub(crate) const NOTE: &str = "Why not";
@@ -72,8 +78,17 @@ pub(crate) const NOTE_LABEL: &str =
 /// The note field's hint.
 pub(crate) const NOTE_HINT: &str = "For example: run the unit tests only";
 
-/// The line beside a one-way door.
-pub(crate) const ONE_WAY: &str = "This can’t be undone automatically.";
+/// The line above the answer to a question asking for words.
+pub(crate) const ANSWER_LABEL: &str = "Your answer. Allow sends it to the agent.";
+
+/// What the answer field is called.
+pub(crate) const ANSWER: &str = "Your answer";
+
+/// The answer field's hint.
+pub(crate) const ANSWER_HINT: &str = "Leave it empty to answer “Yes”";
+
+/// The line under a one-way door's request.
+pub(crate) const ONE_WAY: &str = "Can’t be undone automatically";
 
 /// What the dialog says once the answer is sent.
 pub(crate) const SENT: &str = "Answer sent. Waiting for the agent…";
@@ -116,9 +131,11 @@ pub(crate) struct PermissionUi {
     /// Whether the note field takes keyboard focus on the next frame, as
     /// it does when "Tell it why" opens it.
     focus_note: bool,
-    /// What the user answered each request with (`true` for Allow), until
-    /// the agent moves on.
+    /// What the user answered each request with (`true` for an allow),
+    /// until the agent moves on.
     answered: BTreeMap<String, bool>,
+    /// Whether "Allow everything from now on" is being confirmed.
+    pub(crate) confirming: bool,
 }
 
 impl PermissionUi {
@@ -149,6 +166,7 @@ impl PermissionUi {
         self.telling.retain(|id| pending.contains(id));
         self.notes.retain(|id, _| pending.contains(id));
         self.answered.retain(|id, _| pending.contains(id));
+        self.confirming &= self.open;
     }
 }
 
@@ -199,13 +217,16 @@ struct Shown<'a> {
     answered: Option<bool>,
     /// Why the last answer was refused.
     refusal: Option<&'a str>,
+    /// Whether "Allow everything from now on" is offered: for a tool,
+    /// while agents still ask.
+    allow_all: bool,
 }
 
 /// What the user did in the dialog this frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Act {
-    /// Answered: Allow when `true`.
-    Answer(bool),
+    /// Answered.
+    Answer(Pick),
     /// Moved to another request, by index.
     Go(usize),
     /// Closed it for now.
@@ -254,24 +275,36 @@ pub(crate) fn show(ui: &Ui, ctx: &mut Ctx<'_>) {
         answering: tasks.answering.contains(task),
         answered: state.answered.get(&current).copied(),
         refusal: tasks.refusals.get(task).map(String::as_str),
+        allow_all: false,
+    };
+    let unattended = ctx
+        .model
+        .setup
+        .report
+        .as_ref()
+        .is_some_and(|report| report.run_without_asking);
+    let shown = Shown {
+        allow_all: shown.read.action.is_some() && !unattended,
+        ..shown
     };
     let act = dialog(ui, &shown, state);
     match act {
-        Some(Act::Answer(approve)) => {
+        Some(Act::Answer(Pick::Tell)) => {
+            state.telling.insert(current.clone());
+            state.focus_note = true;
+        }
+        Some(Act::Answer(pick)) => {
             let note = state.notes.remove(&current).unwrap_or_default();
             let note = note.trim();
+            let allows = pick != Pick::Deny;
             // Allow carries the note only where it is the answer itself: a
             // question, not a tool.
-            let note = (!note.is_empty() && (!approve || shown.read.action.is_none()))
+            let note = (!note.is_empty() && (!allows || shown.read.action.is_none()))
                 .then(|| note.to_string());
-            ctx.outbox.push(Command::AnswerTask {
-                task: task.clone(),
-                interaction: current.clone(),
-                approve,
-                note,
-            });
+            ctx.outbox
+                .extend(answers::commands(task, request, pick, note));
             state.telling.remove(&current);
-            state.answered.insert(current.clone(), approve);
+            state.answered.insert(current.clone(), allows);
             // On to the next request still waiting, if there is one.
             let next = tasks.needs_input.iter().find(|(other, request)| {
                 request.interaction != current && !tasks.answering.contains(*other)
@@ -280,8 +313,14 @@ pub(crate) fn show(ui: &Ui, ctx: &mut Ctx<'_>) {
                 state.shown = Some(next.interaction.clone());
             }
         }
-        Some(Act::Go(index)) => state.shown = pending.get(index).cloned(),
-        Some(Act::Dismiss) => state.open = false,
+        Some(Act::Go(index)) => {
+            state.shown = pending.get(index).cloned();
+            state.confirming = false;
+        }
+        Some(Act::Dismiss) => {
+            state.open = false;
+            state.confirming = false;
+        }
         None => {}
     }
 }
@@ -332,8 +371,12 @@ fn contents(ui: &mut Ui, shown: &Shown<'_>, state: &mut PermissionUi, act: &mut 
     ui.add_space(space::S20);
     // Everything between the header and the buttons scrolls, so the
     // dialog fits a short window, its note too.
-    let telling = state.telling.contains(&shown.request.interaction) && !shown.answering;
-    let note = if telling { NOTE_ROOM } else { 0.0 };
+    let writing = state.telling.contains(&shown.request.interaction) || shown.read.words;
+    let note = if writing && !shown.answering {
+        NOTE_ROOM
+    } else {
+        0.0
+    };
     let room = (ui.ctx().content_rect().height() - CHROME - note).max(MIN_BODY);
     egui::ScrollArea::vertical()
         .id_salt("polywright-permission-body")
@@ -457,8 +500,10 @@ fn body(ui: &mut Ui, shown: &Shown<'_>) {
                 ui.add_space(space::S8);
                 folder_line(ui, folder);
             }
-            ui.add_space(space::S16);
-            door(ui, shown.request.door);
+            if shown.request.door == Door::OneWay {
+                ui.add_space(space::S12);
+                one_way(ui);
+            }
         });
     ui.add_space(space::S12);
     disclosure(ui, "Details", |ui| details(ui, shown));
@@ -517,15 +562,14 @@ fn folder_line(ui: &mut Ui, folder: &str) {
     });
 }
 
-/// How reversible saying yes is: a one-way door in the warning tint, with
-/// a line saying so.
-fn door(ui: &mut Ui, door: Door) {
+/// One quiet line for a one-way door: saying yes can't be taken back.
+fn one_way(ui: &mut Ui) {
     let p = colors(ui);
+    let warning = p.tone(Tone::Warning);
     compact_row(ui, &mut |ui| {
-        door_badge(ui, door);
-        if door == Door::OneWay {
-            ui.label(Text::Callout.color(ONE_WAY, p.tone(Tone::Warning)));
-        }
+        ui.spacing_mut().item_spacing.x = space::S4 + 2.0;
+        icons::show(ui, Icon::Warning, 13.0, warning);
+        ui.label(Text::Caption.color(ONE_WAY, warning));
     });
 }
 
@@ -553,7 +597,8 @@ fn details(ui: &mut Ui, shown: &Shown<'_>) {
 }
 
 /// The note for Deny, why an answer was refused, and the buttons; or,
-/// once the answer is sent, that it is.
+/// once the answer is sent, that it is. Then, for a tool, the quiet way to
+/// let agents run commands without asking.
 fn footer(ui: &mut Ui, shown: &Shown<'_>, state: &mut PermissionUi, act: &mut Option<Act>) {
     let p = colors(ui);
     let id = &shown.request.interaction;
@@ -561,14 +606,24 @@ fn footer(ui: &mut Ui, shown: &Shown<'_>, state: &mut PermissionUi, act: &mut Op
         refusal(ui, refused);
         ui.add_space(space::S12);
     }
+    if state.confirming && !shown.answering {
+        return confirm_all(ui, state, act);
+    }
     let telling = state.telling.contains(id) && !shown.answering;
-    if telling {
-        ui.label(Text::Callout.color(NOTE_LABEL, p.text_secondary));
+    // A question asking for words takes them here, and Allow sends them.
+    let words = shown.read.words && !shown.answering;
+    if telling || words {
+        let (label, name, hint) = if telling {
+            (NOTE_LABEL, NOTE, NOTE_HINT)
+        } else {
+            (ANSWER_LABEL, ANSWER, ANSWER_HINT)
+        };
+        ui.label(Text::Callout.color(label, p.text_secondary));
         ui.add_space(space::S8);
         let focus = std::mem::take(&mut state.focus_note);
         let note = state.notes.entry(id.clone()).or_default();
-        TextArea::new(note, NOTE)
-            .placeholder(NOTE_HINT)
+        TextArea::new(note, name)
+            .placeholder(hint)
             .rows(2, 4)
             .focus(focus)
             .show(ui);
@@ -583,26 +638,76 @@ fn footer(ui: &mut Ui, shown: &Shown<'_>, state: &mut PermissionUi, act: &mut Op
                 spinner(ui, 14.0);
             }
             ui.label(Text::Callout.color(SENT, p.text_secondary));
-        } else if !telling && link(ui, TELL).clicked() {
-            state.telling.insert(id.clone());
-            state.focus_note = true;
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let allow_label = approve_label(shown.read.approve.as_deref());
-            let allow = Button::primary(allow_label)
-                .loading(shown.answered == Some(true) && shown.answering)
-                .enabled(!shown.answering);
-            if allow.show(ui).clicked() {
-                *act = Some(Act::Answer(true));
+            if telling {
+                if Button::primary(DENY).show(ui).clicked() {
+                    *act = Some(Act::Answer(Pick::Deny));
+                }
+                if Button::secondary(CANCEL).show(ui).clicked() {
+                    state.telling.remove(id);
+                }
+                return;
             }
-            let deny = Button::secondary(DENY)
-                .loading(shown.answered == Some(false) && shown.answering)
-                .enabled(!shown.answering);
-            if deny.show(ui).clicked() {
-                *act = Some(Act::Answer(false));
+            let scopes = answers::scopes(shown.request);
+            let allow = if scopes.is_empty() {
+                approve_label(shown.read.approve.as_deref())
+            } else {
+                ALLOW_ONCE.to_string()
+            };
+            let drawn = answers::buttons(
+                ui,
+                &Buttons {
+                    allow: &allow,
+                    scopes: &scopes,
+                    allow_all: false,
+                    size: Size::Regular,
+                    sending: shown.answered,
+                    answering: shown.answering,
+                },
+            );
+            if let Some(pick) = drawn.pick {
+                *act = Some(Act::Answer(pick));
             }
         });
     });
+    if shown.allow_all && !shown.answering && !telling {
+        ui.add_space(space::S12);
+        if warning_link(ui, ALLOW_ALL).clicked() {
+            state.confirming = true;
+        }
+    }
+}
+
+/// The confirmation before letting agents run commands without asking, in
+/// place of the buttons: Settings' words, on the warning tint.
+fn confirm_all(ui: &mut Ui, state: &mut PermissionUi, act: &mut Option<Act>) {
+    let p = colors(ui);
+    let confirm = UNATTENDED_CONFIRM;
+    egui::Frame::NONE
+        .fill(p.tone_subtle(Tone::Warning))
+        .corner_radius(radius::CARD)
+        .inner_margin(Margin::same(space::S16 as i8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            compact_row(ui, &mut |ui| {
+                icons::show(ui, Icon::Warning, 16.0, p.tone(Tone::Warning));
+                ui.label(Text::Headline.color(confirm.title, p.text));
+            });
+            ui.add_space(space::S4);
+            ui.add(egui::Label::new(Text::Callout.color(confirm.body, p.text_secondary)).wrap());
+            ui.add_space(space::S12);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = space::S8;
+                if Button::primary(confirm.confirm).show(ui).clicked() {
+                    *act = Some(Act::Answer(Pick::AllowAll));
+                    state.confirming = false;
+                }
+                if Button::secondary(CANCEL).show(ui).clicked() {
+                    state.confirming = false;
+                }
+            });
+        });
 }
 
 #[cfg(test)]

@@ -67,6 +67,8 @@ pub(crate) struct Request {
     pub(crate) options: Vec<String>,
     /// What Allow chooses among the options.
     pub(crate) approve: Option<String>,
+    /// Whether it asks for an answer in words, which Allow sends.
+    pub(crate) words: bool,
 }
 
 /// Read `prompt`.
@@ -109,16 +111,23 @@ pub(crate) fn read(prompt: &str) -> Request {
     });
     let options = ask.options;
     let approve = ask.approve.filter(|_| !options.is_empty());
+    let words = prompt
+        .lines()
+        .any(|line| line.trim().starts_with(APPROVE_SENDS));
     Request {
         action,
         text: text.join("\n").trim().to_string(),
         options,
         approve,
+        words,
     }
 }
 
 /// How the line saying what Allow does for a tool starts.
 const APPROVE_RUNS: &str = "Approve runs";
+
+/// How the line saying Allow sends the note as the answer starts.
+const APPROVE_SENDS: &str = "Approve sends your note";
 
 /// How any line saying what Allow does starts.
 const APPROVE: &str = "Approve ";

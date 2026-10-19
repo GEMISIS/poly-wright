@@ -33,6 +33,10 @@ pub(crate) const NO_TASKS_BODY: &str = "When the Project Agent hands work to a s
 /// What a task's Cancel button and its confirmation say.
 pub(crate) const CANCEL: &str = "Cancel task";
 
+/// The section of a task's details listing the calls allowed without
+/// asking.
+pub(crate) const ALLOWED: &str = "Allowed without asking";
+
 /// The groups the list shows, in order.
 pub(crate) const GROUPS: [&str; 3] = ["Needs you", "Running", "Done"];
 
@@ -135,6 +139,7 @@ fn row(
                 status: Some(&record.status),
                 sub_agents: record.sub_agents,
                 elapsed: elapsed.as_deref(),
+                details: false,
             },
         );
     })
@@ -176,6 +181,7 @@ fn detail(ui: &mut Ui, ctx: &mut Ctx<'_>, record: &TaskRecord) {
                         status: Some(&record.status),
                         sub_agents: record.sub_agents,
                         elapsed: elapsed.as_deref(),
+                        details: false,
                     },
                 );
                 if let Some(detail) = stage_detail(&record.status) {
@@ -219,6 +225,13 @@ fn body(
     if let Some(line) = sub_agents_line(record.sub_agents) {
         section(ui, "Sub-agents");
         ui.label(Text::Callout.color(line, p.text_secondary));
+    }
+    if !record.auto_approved.is_empty() {
+        section(ui, ALLOWED);
+        for call in &record.auto_approved {
+            let call = Text::MonoSmall.color(call, p.text_secondary);
+            ui.add(egui::Label::new(call).truncate());
+        }
     }
     if let Some(result) = &record.result {
         section(ui, "Result");

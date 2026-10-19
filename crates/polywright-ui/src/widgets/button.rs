@@ -53,7 +53,8 @@ pub struct Button {
 }
 
 impl Button {
-    fn new(variant: Variant, label: impl Into<String>) -> Self {
+    /// A button of `variant`.
+    pub(crate) fn new(variant: Variant, label: impl Into<String>) -> Self {
         Self {
             label: label.into(),
             variant,
@@ -149,7 +150,7 @@ impl Button {
     }
 
     /// The label's font: SemiBold on a primary, Medium otherwise.
-    fn font(&self) -> eframe::egui::FontId {
+    pub(crate) fn font(&self) -> eframe::egui::FontId {
         let weight = if self.variant == Variant::Primary {
             Weight::SemiBold
         } else {
@@ -242,17 +243,23 @@ impl Button {
 }
 
 /// The colors of one variant, at rest, hovered and pressed.
-struct Look {
-    fill: Color32,
-    hover: Color32,
-    press: Color32,
-    border: Color32,
-    border_hover: Color32,
-    text: Color32,
+pub(crate) struct Look {
+    /// The fill at rest.
+    pub(crate) fill: Color32,
+    /// The fill under the pointer.
+    pub(crate) hover: Color32,
+    /// The fill while pressed.
+    pub(crate) press: Color32,
+    /// The border at rest.
+    pub(crate) border: Color32,
+    /// The border under the pointer.
+    pub(crate) border_hover: Color32,
+    /// The label.
+    pub(crate) text: Color32,
 }
 
 /// The colors of `variant`, enabled or not.
-fn look(p: &Palette, variant: Variant, enabled: bool) -> Look {
+pub(crate) fn look(p: &Palette, variant: Variant, enabled: bool) -> Look {
     let clear = Color32::TRANSPARENT;
     match (variant, enabled) {
         (Variant::Primary, true) => Look {

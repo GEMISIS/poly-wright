@@ -28,10 +28,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use polywright_core::conversation::{Answer, Message, MessageContent, Question, Role};
 use polywright_core::decision::{DecisionRecord, Door};
 use polywright_core::setup::SetupReport;
+use polywright_core::task::{ALLOW_ONCE, ALLOW_STEP, ALLOW_TASK};
 use polywright_core::task::{TaskDisposition, TaskRecord};
 use polywright_core::worker::NoticeLevel;
-use polywright_core::{Command, ConversationId, Event, QuestionId, Subject, TaskId, TaskStatus};
+use polywright_core::{
+    AnswerChoice, Command, ConversationId, Event, QuestionId, Subject, TaskAnswer, TaskId,
+    TaskStatus,
+};
 
+use super::input::Scope;
 use super::render;
 use crate::headless::notice_prefix;
 use crate::setup;
@@ -47,7 +52,10 @@ pub const HELP: &str = "\
 Type a message and press Enter. While a question is waiting, a plain message
 answers it in your own words.
   /answer N|TEXT   answer the waiting question with option N, or in words
-  /approve [NOTE]  let a task do what it asked to
+  /approve [NOTE]  let a task do what it asked to, once
+  /approve step    ... and the same for the rest of the task's step
+  /approve task    ... and the same for the rest of the task
+  /approve all     let agents run commands without asking from now on
   /deny [NOTE]     refuse what a task asked to do
   /apply [TASK]    merge a finished task's changes into your branch
   /discard [TASK]  throw a finished task's changes away
@@ -70,6 +78,16 @@ const NO_QUESTION: &str = "No question is waiting for an answer.\n";
 const ANSWER_HOW: &str = "Answer with /answer N, or /answer followed by your own words.\n";
 const NEEDS_OPTION: &str = "This question needs one of its numbered options: /answer N.\n";
 const NO_TASK_INPUT: &str = "No task is waiting for /approve or /deny.\n";
+
+/// What `/approve all` asks before letting agents run commands without
+/// asking: the confirmation Settings asks for.
+pub const CONFIRM_ALL: &str = "Run commands without asking? Agents won't stop to check with \
+     you before running a command. If one is wrong, it runs anyway. Commands already waiting \
+     are allowed too, the Project Agent still asks before anything that can't be undone, and \
+     you can turn this off in Settings.\nType yes to turn it on; anything else leaves it off.\n";
+
+/// What declining [`CONFIRM_ALL`] says.
+pub const LEFT_OFF: &str = "Left off: agents still ask before running commands.\n";
 const NO_FINISHED_TASK: &str = "No finished task is waiting for /apply or /discard. \
      /tasks loads the list.\n";
 const STATE_READY: &str = "PolyWright now keeps this project's state in .polywright/ \
@@ -142,6 +160,15 @@ pub struct PendingInput {
     pub task: TaskId,
     /// The backend's id for the request.
     pub interaction: String,
+    /// The answers it offers, by word.
+    pub options: Vec<AnswerChoice>,
+}
+
+impl PendingInput {
+    /// Whether it offers the answer with word `id`.
+    fn offers(&self, id: &str) -> bool {
+        self.options.iter().any(|option| option.id == id)
+    }
 }
 
 /// Everything the session knows.
@@ -175,6 +202,8 @@ pub struct ChatState {
     /// The last notice or refusal, so the other kind repeating it, as a
     /// service may send both for one refused command, is printed once.
     last_alert: Option<Alert>,
+    /// `/approve all` asked for its confirmation: the next line answers it.
+    confirming_all: bool,
 }
 
 /// A notice or a refusal, by its text.
@@ -260,7 +289,16 @@ impl ChatState {
                 interaction,
                 prompt,
                 door,
-            } => self.needs_input(task, interaction, &prompt, door),
+                options,
+            } => self.needs_input(
+                PendingInput {
+                    task,
+                    interaction,
+                    options,
+                },
+                &prompt,
+                door,
+            ),
             Event::Decisions(records) => self.decisions_listed(&records),
             Event::Notice { level, text } => self.notice(level, &text),
             Event::ActivityUpdated { .. }
@@ -536,22 +574,31 @@ impl ChatState {
         }
     }
 
-    fn needs_input(
-        &mut self,
-        task: TaskId,
-        interaction: String,
-        prompt: &str,
-        door: Door,
-    ) -> String {
+    fn needs_input(&mut self, pending: PendingInput, prompt: &str, door: Door) -> String {
         let door = match door {
             Door::OneWay => " (a one-way door: hard to undo)",
             Door::TwoWay => "",
         };
+        let mut wider: Vec<&str> = [(ALLOW_STEP, "/approve step"), (ALLOW_TASK, "/approve task")]
+            .iter()
+            .filter(|(id, _)| pending.offers(id))
+            .map(|(_, command)| *command)
+            .collect();
+        let tool = pending.offers(ALLOW_ONCE);
+        if tool {
+            wider.push("/approve all");
+        }
+        let more = if wider.is_empty() {
+            String::new()
+        } else {
+            format!("\n  For longer: {}.", wider.join(", "))
+        };
         let text = format!(
-            "task {} needs your input{door}: {prompt}\n  /approve [NOTE] lets it go ahead; /deny [NOTE] refuses.\n",
-            render::short_id(&task.0)
+            "task {} needs your input{door}: {prompt}\n  /approve [NOTE] lets it go ahead{once}; /deny [NOTE] refuses.{more}\n",
+            render::short_id(&pending.task.0),
+            once = if tool { " once" } else { "" },
         );
-        self.inputs.push(PendingInput { task, interaction });
+        self.inputs.push(pending);
         self.block(text)
     }
 
@@ -582,6 +629,9 @@ impl ChatState {
     /// What to do with a typed line.
     pub fn plan(&mut self, input: super::input::Input) -> Plan {
         use super::input::Input;
+        if std::mem::take(&mut self.confirming_all) {
+            return self.confirmed_all(&input);
+        }
         match input {
             Input::Empty => Plan::Say(String::new()),
             Input::Quit => Plan::Quit,
@@ -591,8 +641,14 @@ impl ChatState {
             }
             Input::Message(text) => self.message_plan(text),
             Input::Answer(arg) => self.answer_plan(&arg),
-            Input::Approve(note) => self.task_input_plan(true, note),
-            Input::Deny(note) => self.task_input_plan(false, note),
+            Input::Approve(note) => self.task_input_plan(TaskAnswer::Allow { note }),
+            Input::ApproveFor(Scope::Step) => self.scoped_plan(ALLOW_STEP, "the rest of the step"),
+            Input::ApproveFor(Scope::Task) => self.scoped_plan(ALLOW_TASK, "the rest of the task"),
+            Input::ApproveFor(Scope::All) => {
+                self.confirming_all = true;
+                Plan::Say(CONFIRM_ALL.to_string())
+            }
+            Input::Deny(note) => self.task_input_plan(TaskAnswer::Deny { note }),
             Input::Apply(task) => self.finished_task_plan(task.as_deref(), true),
             Input::Discard(task) => self.finished_task_plan(task.as_deref(), false),
             Input::Tasks => Plan::send(Command::LoadTasks, Wait::Reply(Reply::Tasks)),
@@ -674,19 +730,46 @@ impl ChatState {
         )
     }
 
-    fn task_input_plan(&mut self, approve: bool, note: Option<String>) -> Plan {
+    fn task_input_plan(&mut self, answer: TaskAnswer) -> Plan {
         match self.inputs.pop() {
             Some(pending) => Plan::send(
                 Command::AnswerTask {
                     task: pending.task.clone(),
                     interaction: pending.interaction,
-                    approve,
-                    note,
+                    answer,
                 },
                 Wait::Task(pending.task),
             ),
             None => Plan::Say(NO_TASK_INPUT.to_string()),
         }
+    }
+
+    /// `/approve step` or `/approve task`: the latest request, for longer,
+    /// when it offers that.
+    fn scoped_plan(&mut self, id: &str, reach: &str) -> Plan {
+        match self.inputs.last() {
+            Some(pending) if pending.offers(id) => self.task_input_plan(TaskAnswer::option(id)),
+            Some(_) => Plan::Say(format!(
+                "This request can't be allowed for {reach}; /approve allows it once.\n"
+            )),
+            None => Plan::Say(NO_TASK_INPUT.to_string()),
+        }
+    }
+
+    /// The line after `/approve all`: `yes` lets agents run commands without
+    /// asking, which allows the commands already waiting too, so they no
+    /// longer wait here; anything else leaves the setting off.
+    fn confirmed_all(&mut self, input: &super::input::Input) -> Plan {
+        let yes = matches!(input, super::input::Input::Message(text)
+            if ["yes", "y"].contains(&text.to_lowercase().as_str()));
+        if !yes {
+            return Plan::Say(LEFT_OFF.to_string());
+        }
+        self.inputs.retain(|pending| !pending.offers(ALLOW_ONCE));
+        Plan::send(
+            Command::SetRunWithoutAsking(true),
+            Wait::Reply(Reply::Setup),
+        )
     }
 
     /// `/apply` or `/discard`: the task named (by its id or the end of it),

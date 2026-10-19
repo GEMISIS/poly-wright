@@ -1,0 +1,64 @@
+//! What each pick sends, and which scopes a request offers.
+
+use polywright_core::AnswerChoice;
+use polywright_core::decision::Door;
+
+use super::*;
+
+fn request(offers: &[&str]) -> NeedsInput {
+    NeedsInput {
+        interaction: "i1".to_string(),
+        prompt: "Allow tool call: `shell`?".to_string(),
+        door: Door::OneWay,
+        options: offers.iter().map(|id| AnswerChoice::new(id, id)).collect(),
+    }
+}
+
+fn task() -> TaskId {
+    TaskId("t1".to_string())
+}
+
+fn answer(answer: TaskAnswer) -> Command {
+    Command::AnswerTask {
+        task: task(),
+        interaction: "i1".to_string(),
+        answer,
+    }
+}
+
+#[test]
+fn only_the_scopes_a_request_offers_are_listed_in_order() {
+    let every = request(&["allow", "allow-run", "allow-stage", "deny"]);
+    assert_eq!(
+        scopes(&every),
+        [(ALLOW_STEP, FOR_STEP), (ALLOW_TASK, FOR_TASK)]
+    );
+    assert_eq!(scopes(&request(&["allow-run"])), [(ALLOW_TASK, FOR_TASK)]);
+    assert!(scopes(&request(&[])).is_empty());
+}
+
+#[test]
+fn each_pick_sends_its_answer() {
+    let asked = request(&["allow", "allow-run"]);
+    let note = || Some("why".to_string());
+    assert_eq!(
+        commands(&task(), &asked, Pick::Allow, note()),
+        [answer(TaskAnswer::Allow { note: note() })]
+    );
+    assert_eq!(
+        commands(&task(), &asked, Pick::Scope(ALLOW_STEP), None),
+        [answer(TaskAnswer::option(ALLOW_STEP))]
+    );
+    assert_eq!(
+        commands(&task(), &asked, Pick::Deny, note()),
+        [answer(TaskAnswer::Deny { note: note() })]
+    );
+    assert!(commands(&task(), &asked, Pick::Tell, None).is_empty());
+    assert_eq!(
+        commands(&task(), &asked, Pick::AllowAll, None),
+        [
+            answer(TaskAnswer::option(ALLOW_TASK)),
+            Command::SetRunWithoutAsking(true)
+        ]
+    );
+}

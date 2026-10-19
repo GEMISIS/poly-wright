@@ -6,6 +6,7 @@
 //! Enums carry an `Unknown` fallback, so a newer Leviath's new value reads as
 //! "something PolyWright has no name for" rather than as a broken answer.
 
+use polywright_core::AnswerChoice;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -33,6 +34,7 @@ pub const RUN: &str = "query PolywrightRun($id: ID!, $below: RunInput!) {
     waitReason { reason remedy needsAPerson }
     openInteraction {
       id kind prompt options toolName
+      answerOptions { id label }
       toolCall { toolName rawArguments }
     }
   }
@@ -83,6 +85,7 @@ pub const EVENTS: &str =
       runId
       interaction {
         id kind prompt options toolName
+        answerOptions { id label }
         toolCall { toolName rawArguments }
       }
     }
@@ -202,6 +205,11 @@ pub struct Ask {
     /// The options, for a multiple-choice question.
     #[serde(default)]
     pub options: Vec<String>,
+    /// Every answer it offers, by word, in its own order: `allow`,
+    /// `allow-stage`, `allow-run`, `deny` and `deny-feedback` for an
+    /// approval. Empty for a question answered in words.
+    #[serde(default)]
+    pub answer_options: Vec<AnswerChoice>,
     /// The tool, for an approval.
     pub tool_name: Option<String>,
     /// The call, for an approval that is still open.

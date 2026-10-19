@@ -172,12 +172,14 @@ impl Model {
                 interaction,
                 prompt,
                 door,
+                options,
             } => self.tasks.needs(
                 task,
                 NeedsInput {
                     interaction,
                     prompt,
                     door,
+                    options,
                 },
             ),
             Event::Diff { task, diff } => self.tasks.diff(task, diff),

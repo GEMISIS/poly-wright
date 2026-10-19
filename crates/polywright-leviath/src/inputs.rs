@@ -173,9 +173,16 @@ pub fn events_variables(task: &TaskId, run: Option<&str>) -> Value {
 
 /// The `answer` of `answerInteraction`. A choice is sent as its zero-based
 /// place in `options`, the question's own list; one that is not in it is
-/// refused here.
+/// refused here. An option goes by its word (`allow`, `allow-stage`,
+/// `allow-run`, `deny`, `deny-feedback`), with its feedback only when it
+/// has some: Leviath takes feedback beside a refusal alone.
 pub fn answer_write(answer: &InteractionAnswer, options: &[String]) -> Result<Value, String> {
     match answer {
+        InteractionAnswer::Option { id, feedback: None } => Ok(json!({ "option": { "id": id } })),
+        InteractionAnswer::Option {
+            id,
+            feedback: Some(feedback),
+        } => Ok(json!({ "option": { "id": id, "feedback": feedback } })),
         InteractionAnswer::Approve => Ok(json!({ "approve": { "scope": "ONCE" } })),
         InteractionAnswer::Deny { feedback: None } => Ok(json!({ "deny": {} })),
         InteractionAnswer::Deny {

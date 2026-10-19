@@ -9,8 +9,10 @@ pub enum Input {
     Message(String),
     /// `/answer N|TEXT`, with whatever followed the command.
     Answer(String),
-    /// `/approve [NOTE]`.
+    /// `/approve [NOTE]`: allow once.
     Approve(Option<String>),
+    /// `/approve step`, `/approve task` or `/approve all`.
+    ApproveFor(Scope),
     /// `/deny [NOTE]`.
     Deny(Option<String>),
     /// `/apply [TASK]`.
@@ -31,6 +33,18 @@ pub enum Input {
     Help,
     /// A slash command that does not exist, by name.
     Unknown(String),
+}
+
+/// How far `/approve` reaches beyond the one request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// `/approve step`: for the rest of the step the task is in.
+    Step,
+    /// `/approve task`: for the rest of the task.
+    Task,
+    /// `/approve all`: everything from now on, by letting agents run
+    /// commands without asking (after a confirmation).
+    All,
 }
 
 /// Parse `line`. Surrounding whitespace is ignored; a line starting with
@@ -57,7 +71,12 @@ pub fn parse(line: &str) -> Input {
     };
     match name {
         "answer" => Input::Answer(rest.to_string()),
-        "approve" => Input::Approve(arg),
+        "approve" => match rest {
+            "step" => Input::ApproveFor(Scope::Step),
+            "task" => Input::ApproveFor(Scope::Task),
+            "all" => Input::ApproveFor(Scope::All),
+            _ => Input::Approve(arg),
+        },
         "deny" => Input::Deny(arg),
         "apply" => Input::Apply(arg),
         "discard" => Input::Discard(arg),
@@ -97,6 +116,13 @@ mod tests {
                 Input::Approve(Some("looks fine".into())),
             ),
             ("/deny\tno network", Input::Deny(Some("no network".into()))),
+            ("/approve step", Input::ApproveFor(Scope::Step)),
+            ("/approve task", Input::ApproveFor(Scope::Task)),
+            ("/approve  all ", Input::ApproveFor(Scope::All)),
+            (
+                "/approve all of it",
+                Input::Approve(Some("all of it".into())),
+            ),
             ("/apply", Input::Apply(None)),
             ("/apply #abc123", Input::Apply(Some("#abc123".into()))),
             ("/discard", Input::Discard(None)),

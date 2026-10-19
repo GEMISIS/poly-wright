@@ -210,6 +210,7 @@ fn permission(stage: &mut Stage) {
         interaction: "i_scaffold".to_string(),
         prompt,
         door: Door::OneWay,
+        options: fixtures::approval_options(),
     });
     stage.settle();
 }

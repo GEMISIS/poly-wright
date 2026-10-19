@@ -6,15 +6,18 @@ use std::time::SystemTime;
 
 use eframe::egui::{self, Align, CornerRadius, Layout, Rect, Role, Sense, Ui, Vec2, WidgetInfo};
 use polywright_core::task::{TaskDisposition, TaskRecord};
-use polywright_core::{Command, TaskId, TaskStatus};
+use polywright_core::{TaskId, TaskStatus};
 
-use super::common::{self, door_badge};
+use super::answers::{self, DENY, Pick};
+use super::common;
 use super::messages::icon_tile;
 use super::{DrawerTab, Out, UiState};
 use crate::icons::{self, Icon};
-use crate::model::tasks::{self, NeedsInput, Tasks};
+use crate::model::tasks::{NeedsInput, Tasks};
+use crate::screens::project::permission::request::{self, Action, Request, ToolKind};
+use crate::screens::project::permission::{ANSWER, ANSWER_HINT};
 use crate::theme::{Text, Tone, colors, radius, space};
-use crate::widgets::{Button, Size, divider, link, text_field};
+use crate::widgets::{Button, IconButton, Size, divider, link, text_field};
 
 /// What a task card reads.
 pub(crate) struct TaskCard<'a> {
@@ -54,7 +57,7 @@ fn contents(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut 
         .and_then(|record| common::task_elapsed(record, card.finished, card.wall))
         .map(elapsed_text);
     let sub_agents = record.map_or(0, |record| record.sub_agents);
-    header(
+    let details = header(
         ui,
         Header {
             title: card.title,
@@ -62,8 +65,13 @@ fn contents(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut 
             status,
             sub_agents,
             elapsed: elapsed.as_deref(),
+            details: record.is_some(),
         },
     );
+    if details {
+        ui_state.drawer_tab = DrawerTab::Tasks;
+        ui_state.chat.task = Some(card.task.clone());
+    }
     let Some(record) = record else {
         indented(ui, &mut |ui| {
             let wait = "Waiting for the task to start…";
@@ -81,21 +89,16 @@ fn contents(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut 
     let waiting = card.tasks.needs_input.contains_key(card.task);
     let detail = stage_detail(&record.status).filter(|_| !waiting);
     indented(ui, &mut |ui| {
-        ui.horizontal(|ui| {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if link(ui, DETAILS).clicked() {
-                    ui_state.drawer_tab = DrawerTab::Tasks;
-                    ui_state.chat.task = Some(card.task.clone());
+        if detail.is_some() || record.status.is_terminal() {
+            ui.horizontal(|ui| {
+                if let Some(detail) = &detail {
+                    let line = Text::Callout.color(detail, p.text_secondary);
+                    ui.add(egui::Label::new(line).truncate());
                 }
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    if let Some(detail) = &detail {
-                        let line = Text::Callout.color(detail, p.text_secondary);
-                        ui.add(egui::Label::new(line).truncate());
-                    }
-                    review(ui, record, ui_state, out);
-                });
+                review(ui, record, ui_state, out);
             });
-        });
+        }
+        auto_approved(ui, record);
     });
 }
 
@@ -111,19 +114,30 @@ pub(crate) struct Header<'a> {
     pub(crate) sub_agents: u32,
     /// How long it has run, in words.
     pub(crate) elapsed: Option<&'a str>,
+    /// Whether a chevron after the status leads to the task's details.
+    pub(crate) details: bool,
 }
 
 /// A task's header: the specialist's icon, the title, the specialist with
-/// its sub-agents and the time, and the status pill on the right.
-pub(crate) fn header(ui: &mut Ui, header: Header<'_>) {
+/// its sub-agents and the time, and the status pill on the right, with the
+/// way to its details after it when asked for. Returns whether that was
+/// clicked.
+pub(crate) fn header(ui: &mut Ui, header: Header<'_>) -> bool {
     let p = colors(ui);
+    let mut details = false;
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = space::S12;
         icon_tile(ui, specialist_icon(header.specialist), TILE, Tone::Neutral);
         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+            if header.details {
+                ui.spacing_mut().item_spacing.x = space::S4;
+                let more = IconButton::new(Icon::ChevronRight, DETAILS).size(Size::Small);
+                details = more.show(ui).clicked();
+            }
             if let Some(status) = header.status {
                 task_pill(ui, status);
             }
+            ui.spacing_mut().item_spacing.x = space::S12;
             ui.with_layout(Layout::top_down(Align::Min), |ui| {
                 ui.spacing_mut().item_spacing.y = space::S2;
                 let title = Text::BodyStrong.color(header.title, p.text);
@@ -142,6 +156,7 @@ pub(crate) fn header(ui: &mut Ui, header: Header<'_>) {
             });
         });
     });
+    details
 }
 
 /// Lay `add` out under a task's title, past its icon.
@@ -288,7 +303,13 @@ pub(crate) fn review(ui: &mut Ui, record: &TaskRecord, ui_state: &mut UiState, o
 /// The note field's hint when the request offers options.
 pub(crate) const OTHER_OPTION_HINT: &str = "To pick another option, Deny and name it here";
 
-/// What the Allow button says: what it chooses, when the request says.
+/// What the note field for Deny is called.
+pub(crate) const WHY_NOT: &str = "Why not";
+
+/// The note field's hint otherwise.
+pub(crate) const NOTE_HINT: &str = "Why not? The specialist reads this and tries another way";
+
+/// What Allow says: what it chooses, when the request says.
 pub(crate) fn approve_label(choice: Option<&str>) -> String {
     match choice {
         Some(choice) => format!("Allow: {choice}"),
@@ -296,9 +317,65 @@ pub(crate) fn approve_label(choice: Option<&str>) -> String {
     }
 }
 
-/// A specialist's request, inline: what it asks in plain words, how
-/// reversible yes is, the options it offers, an optional note, and Allow
-/// (saying what it chooses) or Deny.
+/// A request in one line: the tool's verb and its arguments, such as
+/// "Run npm test", or the question's first line.
+pub(crate) fn request_line(read: &Request) -> String {
+    match &read.action {
+        Some(Action {
+            kind,
+            arguments: Some(arguments),
+            what,
+            ..
+        }) => {
+            let verb = match kind {
+                ToolKind::Command => "Run".to_string(),
+                ToolKind::Write => "Write".to_string(),
+                ToolKind::Edit => "Edit".to_string(),
+                ToolKind::Other => format!("{what}:"),
+            };
+            let arguments = arguments.split_whitespace().collect::<Vec<_>>().join(" ");
+            format!("{verb} {arguments}")
+        }
+        Some(action) => action.what.clone(),
+        None => read
+            .text
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_string(),
+    }
+}
+
+/// How many calls were allowed without asking, in words.
+pub(crate) fn auto_approved_text(count: usize) -> String {
+    match count {
+        1 => "1 call allowed without asking".to_string(),
+        many => format!("{many} calls allowed without asking"),
+    }
+}
+
+/// The quiet record of the calls allowed without asking: a line, with
+/// each call in its tooltip.
+pub(crate) fn auto_approved(ui: &mut Ui, record: &TaskRecord) {
+    if record.auto_approved.is_empty() {
+        return;
+    }
+    let p = colors(ui);
+    let calls = record.auto_approved.join("\n");
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = space::S4 + 2.0;
+        icons::show(ui, Icon::Check, 12.0, p.text_tertiary);
+        let words = auto_approved_text(record.auto_approved.len());
+        ui.label(Text::Caption.color(words, p.text_tertiary))
+            .on_hover_text(calls);
+    });
+}
+
+/// A specialist's request, compact: the request in one line, and Deny ▾
+/// and Allow ▾ on the right. Deny's menu opens a note; Allow's holds the
+/// wider scopes the request offers and, for a tool, "Allow everything
+/// from now on", confirmed first.
 pub(crate) fn approval(
     ui: &mut Ui,
     task: &TaskId,
@@ -307,39 +384,60 @@ pub(crate) fn approval(
     ui_state: &mut UiState,
     out: &mut Out<'_>,
 ) {
-    let p = colors(ui);
     ui.add_space(space::S12);
     divider(ui);
     ui.add_space(space::S12);
-    ui.horizontal(|ui| {
-        ui.label(Text::Label.color("The specialist asks", p.text_tertiary));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            door_badge(ui, request.door);
-        });
+    let read = request::read(&request.prompt);
+    let mut pick = None;
+    let mut everything = false;
+    indented(ui, &mut |ui| {
+        let drawn = answer_row(ui, task, request, &read, tasks, ui_state);
+        pick = drawn.0;
+        everything = drawn.1;
     });
-    ui.add_space(space::S4);
-    let ask = tasks::ask(&request.prompt);
-    // Allow names its choice among options; a tool's whole command would
-    // not fit on a button.
-    let approve = ask.approve.as_deref().filter(|_| !ask.options.is_empty());
-    if !ask.text.is_empty() {
-        super::messages::markdown(ui, &ask.text);
+    if everything {
+        pick = Some(Pick::AllowAll);
+    } else if pick == Some(Pick::AllowAll) {
+        // Chosen from the menu: confirmed first.
+        ui_state.answers.confirming = Some(task.clone());
+        pick = None;
     }
-    for option in &ask.options {
-        ui.horizontal(|ui| {
-            let chosen = approve == Some(option.as_str());
-            let (mark, color) = if chosen {
-                (Icon::Check, p.success)
-            } else {
-                (Icon::Dot, p.text_tertiary)
-            };
-            icons::show(ui, mark, 12.0, color);
-            ui.label(Text::Callout.color(option, p.text_secondary));
-            if chosen {
-                ui.label(Text::Caption.color("Allow picks this", p.text_tertiary));
-            }
-        });
+    match pick {
+        Some(Pick::Tell) => {
+            ui_state.answers.telling.insert(task.clone());
+        }
+        Some(pick) => {
+            let note = ui_state.task_notes.remove(task).unwrap_or_default();
+            let note = note.trim();
+            let note = (!note.is_empty()).then(|| note.to_string());
+            ui_state.answers.telling.remove(task);
+            out.outbox
+                .extend(answers::commands(task, request, pick, note));
+        }
+        None => {}
     }
+}
+
+/// The request in a line and the ways to answer it, under the task's
+/// title. Returns what the user picked and whether they confirmed letting
+/// agents run commands without asking.
+fn answer_row(
+    ui: &mut Ui,
+    task: &TaskId,
+    request: &NeedsInput,
+    read: &Request,
+    tasks: &Tasks,
+    ui_state: &mut UiState,
+) -> (Option<Pick>, bool) {
+    let p = colors(ui);
+    let line = request_line(read);
+    let full = if read.text.is_empty() {
+        line.clone()
+    } else {
+        read.text.clone()
+    };
+    ui.add(egui::Label::new(Text::Body.color(&line, p.text)).truncate())
+        .on_hover_text(full);
     ui.add_space(space::S8);
     if tasks.answering.contains(task) {
         ui.horizontal(|ui| {
@@ -347,40 +445,65 @@ pub(crate) fn approval(
             let sent = "Answer sent. Waiting for the specialist…";
             ui.label(Text::Callout.color(sent, p.text_secondary));
         });
-        return;
+        return (None, false);
     }
-    let note = ui_state.task_notes.entry(task.clone()).or_default();
-    let hint = if ask.options.is_empty() {
-        "Add a note for the specialist (optional)"
-    } else {
-        OTHER_OPTION_HINT
-    };
-    text_field(ui, note, "Note (optional)", hint);
-    let mut answer = None;
-    ui.add_space(space::S8);
-    super::messages::trailing(ui, &mut |ui| {
-        let label = approve_label(approve);
-        if Button::primary(label).size(Size::Small).show(ui).clicked() {
-            answer = Some(true);
-        }
-        if Button::secondary("Deny")
-            .size(Size::Small)
-            .show(ui)
-            .clicked()
-        {
-            answer = Some(false);
-        }
-    });
-    if let Some(approve) = answer {
-        let note = ui_state.task_notes.remove(task).unwrap_or_default();
-        let note = note.trim();
-        out.outbox.push(Command::AnswerTask {
-            task: task.clone(),
-            interaction: request.interaction.clone(),
-            approve,
-            note: (!note.is_empty()).then(|| note.to_string()),
+    let telling = ui_state.answers.telling.contains(task);
+    let mut pick = None;
+    let mut everything = false;
+    if telling || read.words {
+        let note = ui_state.task_notes.entry(task.clone()).or_default();
+        let (name, hint) = match (telling, read.options.is_empty()) {
+            (false, _) => (ANSWER, ANSWER_HINT),
+            (true, true) => (WHY_NOT, NOTE_HINT),
+            (true, false) => (WHY_NOT, OTHER_OPTION_HINT),
+        };
+        text_field(ui, note, name, hint);
+        ui.add_space(space::S8);
+    }
+    if telling {
+        super::messages::trailing(ui, &mut |ui| {
+            if Button::primary(DENY).size(Size::Small).show(ui).clicked() {
+                pick = Some(Pick::Deny);
+            }
+            if Button::secondary("Cancel")
+                .size(Size::Small)
+                .show(ui)
+                .clicked()
+            {
+                ui_state.answers.telling.remove(task);
+            }
         });
+    } else {
+        let scopes = answers::scopes(request);
+        let allow = if scopes.is_empty() {
+            approve_label(read.approve.as_deref())
+        } else {
+            answers::ALLOW_ONCE.to_string()
+        };
+        let mut menu = None;
+        super::messages::trailing(ui, &mut |ui| {
+            let drawn = answers::buttons(
+                ui,
+                &answers::Buttons {
+                    allow: &allow,
+                    scopes: &scopes,
+                    allow_all: read.action.is_some(),
+                    size: Size::Small,
+                    sending: None,
+                    answering: false,
+                },
+            );
+            pick = drawn.pick;
+            menu = drawn.allow_menu;
+        });
+        if let Some(menu) = menu {
+            let mut open = ui_state.answers.confirming.as_ref() == Some(task);
+            let confirmed = answers::confirm_all(&menu, &mut open);
+            ui_state.answers.confirming = open.then(|| task.clone());
+            everything = confirmed;
+        }
     }
+    (pick, everything)
 }
 
 #[cfg(test)]

@@ -648,6 +648,20 @@ pub(crate) fn reply(text: &str) -> Step {
     }
 }
 
+/// Every answer Leviath lists for a tool approval, in its order.
+pub(crate) fn scopes() -> Vec<polywright_core::AnswerChoice> {
+    [
+        ("allow", "Allow once"),
+        ("allow-stage", "Allow for the rest of this stage"),
+        ("allow-run", "Allow for the rest of the run"),
+        ("deny", "Deny"),
+        ("deny-feedback", "Deny, and say why"),
+    ]
+    .iter()
+    .map(|(id, label)| polywright_core::AnswerChoice::new(id, label))
+    .collect()
+}
+
 /// A tool call item.
 pub(crate) fn call(id: &str, name: &str, arguments: Value) -> TurnItem {
     TurnItem::ToolCall {

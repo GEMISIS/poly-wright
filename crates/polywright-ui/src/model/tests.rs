@@ -12,8 +12,8 @@ use polywright_core::worker::NoticeLevel;
 use polywright_core::workspace::WorkspaceManifest;
 use polywright_core::{
     ActivityId, ActivityKind, ActivityOutcome, CapabilityRequestId, CreationProgress, CreationStep,
-    DecisionId, Entry, EntryKind, QuestionId, Secret, SpecialistProposalId, StepState, TaskId,
-    TaskStatus, TurnId,
+    DecisionId, Entry, EntryKind, QuestionId, Secret, SpecialistProposalId, StepState, TaskAnswer,
+    TaskId, TaskStatus, TurnId,
 };
 use polywright_testkit::tracing_guard;
 
@@ -186,6 +186,7 @@ fn every_event_reaches_its_part_of_the_model() {
                 interaction: "i1".to_string(),
                 prompt: "Run it?".to_string(),
                 door: Door::OneWay,
+                options: Vec::new(),
             },
             Event::TaskUpdated(Box::new(task("t2", "Other", TaskStatus::Queued))),
             Event::Diff {
@@ -303,8 +304,7 @@ fn every_command() -> Vec<Command> {
         Command::AnswerTask {
             task: task.clone(),
             interaction: "i".to_string(),
-            approve: true,
-            note: None,
+            answer: TaskAnswer::Allow { note: None },
         },
         Command::CancelTask(task.clone()),
         Command::LoadTasks,

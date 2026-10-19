@@ -6,6 +6,7 @@
 
 mod about;
 mod agents;
+mod attention;
 mod banners;
 mod capability;
 mod changes;

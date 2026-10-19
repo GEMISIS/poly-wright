@@ -44,6 +44,7 @@ fn task(n: usize, status: TaskStatus, files: &[&str]) -> TaskRecord {
         }),
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
+        auto_approved: Vec::new(),
     }
 }
 

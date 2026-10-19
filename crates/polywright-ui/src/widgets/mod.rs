@@ -27,6 +27,7 @@
 //! | [`picture`] | [`picture_choice`] |
 //! | [`menu_bar`](mod@menu_bar) | [`menu_bar()`], [`menu_title`], [`menu_entry`], [`submenu`] |
 //! | [`close`] | [`dialog_close`], [`CloseStyle`] |
+//! | [`split`] | [`SplitButton`], [`warning_link`] |
 
 pub mod button;
 pub mod choice;
@@ -41,6 +42,7 @@ pub mod menu_bar;
 pub mod nav;
 pub mod option;
 pub mod picture;
+pub mod split;
 
 use eframe::egui::{Color32, CornerRadius, CursorIcon, Rect, Response, Stroke, StrokeKind, Ui};
 
@@ -64,6 +66,7 @@ pub use menu_bar::{MenuEntry, menu_bar, menu_entry, menu_title, submenu};
 pub use nav::{NavItem, NavState, nav_row};
 pub use option::{option_row, warned_option_row};
 pub use picture::{Picture, picture_choice};
+pub use split::{SplitButton, SplitOutput, warning_link};
 
 /// How big a control is. Everything in a row lines up on one of these
 /// heights.

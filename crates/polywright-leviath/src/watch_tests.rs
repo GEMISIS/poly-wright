@@ -1,6 +1,7 @@
 //! Tests for following a run, against the mock sidecar.
 
 use polywright_backend::{Interaction, InteractionKind};
+use polywright_core::AnswerChoice;
 use polywright_core::task::TaskResult;
 
 use super::*;
@@ -148,6 +149,7 @@ async fn a_run_is_followed_over_its_subscription_to_the_end() {
             json!({ "__typename": "ToolCallStartedEvent", "runId": "r1", "tool": "read_file" }),
             json!({ "__typename": "InteractionOpenedEvent", "runId": "r1", "interaction": {
                 "id": "i1", "kind": "CONFIRM", "prompt": "Go on?", "options": [], "toolName": null, "toolCall": null,
+                "answerOptions": [{ "id": "yes", "label": "Yes" }, { "id": "no", "label": "No" }],
             } }),
             json!({ "__typename": "RunCompletedEvent", "runId": "r1", "status": "COMPLETE", "error": null }),
         ] {
@@ -191,6 +193,10 @@ async fn a_run_is_followed_over_its_subscription_to_the_end() {
                     prompt: "Go on?".into(),
                     options: Vec::new(),
                     tool: None,
+                    answer_options: vec![
+                        AnswerChoice::new("yes", "Yes"),
+                        AnswerChoice::new("no", "No"),
+                    ],
                 }
             },
             finished_ok(),

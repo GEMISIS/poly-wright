@@ -34,6 +34,7 @@ use polywright_core::{Command, Project, Repaint, WorkerEndpoint, WorkerLink};
 use crate::service::Service;
 
 mod actions;
+mod approvals;
 mod calls;
 mod capabilities;
 mod context;
