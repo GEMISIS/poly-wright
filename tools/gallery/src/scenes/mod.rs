@@ -14,12 +14,14 @@
 //! | `onboarding.rs` | first-run setup and the start-up check | onboarding |
 //! | `permissions.rs` | the permission dialog, single-line rows | permissions |
 //! | `components.rs` | the widgets library on its own | foundation |
+//! | `diagram.rs` | native Mermaid diagrams | diagrams |
 
 mod about;
 mod agents;
 mod common;
 mod components;
 mod creator;
+mod diagram;
 mod drawer;
 mod onboarding;
 mod permissions;
@@ -94,5 +96,6 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(onboarding::scenes());
     scenes.extend(permissions::scenes());
     scenes.extend(components::scenes());
+    scenes.extend(diagram::scenes());
     scenes
 }

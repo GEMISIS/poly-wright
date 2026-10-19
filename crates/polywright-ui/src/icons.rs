@@ -36,6 +36,10 @@ pub enum Icon {
     ChevronDown,
     /// Add.
     Plus,
+    /// Less, such as zooming out.
+    Minus,
+    /// Fit to the view: four corners.
+    Fit,
     /// Close.
     Close,
     /// Done.
@@ -80,13 +84,15 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 28] = [
         Self::ArrowLeft,
         Self::ArrowRight,
         Self::ArrowUp,
         Self::ChevronRight,
         Self::ChevronDown,
         Self::Plus,
+        Self::Minus,
+        Self::Fit,
         Self::Close,
         Self::Check,
         Self::Stop,
@@ -219,6 +225,13 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::Plus => {
             g.line(&[(8.0, 3.0), (8.0, 13.0)]);
             g.line(&[(3.0, 8.0), (13.0, 8.0)]);
+        }
+        Icon::Minus => g.line(&[(3.0, 8.0), (13.0, 8.0)]),
+        Icon::Fit => {
+            g.line(&[(2.5, 6.0), (2.5, 2.5), (6.0, 2.5)]);
+            g.line(&[(10.0, 2.5), (13.5, 2.5), (13.5, 6.0)]);
+            g.line(&[(13.5, 10.0), (13.5, 13.5), (10.0, 13.5)]);
+            g.line(&[(6.0, 13.5), (2.5, 13.5), (2.5, 10.0)]);
         }
         Icon::Close => {
             g.line(&[(4.0, 4.0), (12.0, 12.0)]);

@@ -12,6 +12,7 @@ pub(crate) mod changes;
 pub(crate) mod common;
 pub(crate) mod conversation;
 pub(crate) mod decisions;
+pub(crate) mod diagram;
 pub(crate) mod generated;
 pub(crate) mod messages;
 pub(crate) mod notices;
