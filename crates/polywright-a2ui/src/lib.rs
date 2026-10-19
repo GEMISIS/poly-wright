@@ -302,6 +302,45 @@ pub fn render(surface: &Surface) -> Result<Node, A2uiError> {
     draw::render(surface)
 }
 
+/// Every project file `surface` binds with `{"file": ...}`, so the caller
+/// knows what to read and watch. Paths are relative to the project root.
+///
+/// Contract §16.2; filled in by the components work package.
+pub fn files(surface: &Surface) -> std::collections::BTreeSet<String> {
+    let _ = surface;
+    std::collections::BTreeSet::new()
+}
+
+/// [`render`], with the text of the files `surface` binds (keyed by the paths
+/// [`files`] returns). A bound file that is missing from `files` resolves the
+/// way a missing data path does.
+///
+/// # Errors
+///
+/// As [`render`].
+pub fn render_with_files(
+    surface: &Surface,
+    files: &BTreeMap<String, String>,
+) -> Result<Node, A2uiError> {
+    let _ = files;
+    draw::render(surface)
+}
+
+/// A JSON Schema (draft 2020-12) for a whole view document, for tools and
+/// structured outputs that want the shape checked before [`parse`] checks the
+/// rest (the tree rules a schema cannot express).
+pub fn json_schema() -> Value {
+    serde_json::json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "required": ["components"],
+        "properties": {
+            "components": {"type": "array", "items": {"type": "object"}},
+            "data": {"type": ["object", "null"]}
+        }
+    })
+}
+
 /// Write `value` at the absolute JSON Pointer `path` in `data`, creating
 /// objects along the way.
 ///

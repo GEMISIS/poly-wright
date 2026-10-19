@@ -15,6 +15,7 @@ mod files;
 pub mod ids;
 pub mod launcher;
 pub mod manifest;
+pub mod panel;
 pub mod process;
 pub mod profile;
 pub mod project;
