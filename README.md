@@ -54,9 +54,9 @@ Opened from Finder, the Start Menu or a desktop entry, PolyWright opens its star
 
 ## Requirements
 
-- [rustup](https://rustup.rs). `rust-toolchain.toml` pins the compiler. On Linux, see [Linux](#linux).
+- **To build from source:** [rustup](https://rustup.rs). `rust-toolchain.toml` pins the compiler. On Linux, see [Linux](#linux).
 - **git.** Tasks run on branches, so a project folder must be the root of its own repository. PolyWright offers to run `git init` when it isn't; it asks first, since that is a one-way door.
-- **[Leviath](https://leviath.dev)** (`lev`) on your PATH, with a model provider configured (`lev setup`). It runs the specialists.
+- **[Leviath](https://leviath.dev)** (`lev`) on your PATH. It runs the specialists. PolyWright's first-run setup shows how to install it and passes your key through to it.
   - PolyWright starts its own `lev serve` for each window: loopback only, with a random token passed in the environment.
   - It never replaces or stops your Leviath daemon. If your daemon is a different build from `lev`, Setup tells you to restart it yourself.
   - A task keeps running in Leviath if you close the window, and is followed again the next time you open the project.
