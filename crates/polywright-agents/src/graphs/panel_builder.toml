@@ -155,7 +155,10 @@ panel's id, title and purpose, its visualization, the files it binds and its
 actions. `recipes` holds the guide of the recipe it starts from, when it has
 one: follow it. `project` holds the facts about the project you need, and
 `guide` the panel format. You see nothing else: read the project's files
-when you need more, several at once with read_files.
+when you need more, several at once with read_files. The project may be any
+kind of work, not only code: use its own words for its work (episodes,
+posts, assets, chapters), and put code-only content (tests, APIs, modules)
+in a panel only when the project is software.
 
 1. Write the files the panel binds, and only those: write_file for a new
    one, edit_file for one that exists. Markdown for prose under docs/, with a

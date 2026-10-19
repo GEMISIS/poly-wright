@@ -1071,3 +1071,123 @@ fn a_plan_that_comes_after_its_scaffold_landed_is_built_at_once() {
     );
     h.stop();
 }
+
+/// A weekly video channel's proposal: no code anywhere.
+fn video_channel() -> Value {
+    json!({
+        "name": "Clip Notes",
+        "description": "A weekly YouTube channel reviewing indie games.",
+        "kind": "a weekly YouTube channel",
+        "stack": ["DaVinci Resolve", "OBS", "YouTube Studio"],
+        "rationale": "One episode a week, edited in Resolve.",
+        "autonomy": "guide_me",
+        "scaffold": "Create footage/, edits/ and thumbnails/ folders and an episode checklist."
+    })
+}
+
+/// What each workflow recipe's file holds for the channel.
+const CHANNEL_FILES: [(&str, &str); 3] = [
+    (
+        ".polywright/panels/pipeline/items.json",
+        r#"{"summary": "2 due this week", "progress": 0.25, "stages": ["Footage", "Rough cut", "Final", "Published"], "counts": [2, 1, 0, 1], "items": [{"title": "Episode 12", "stage": "Rough cut", "owner": "Sam", "due": "Oct 24", "next": "Color grade"}]}"#,
+    ),
+    (
+        ".polywright/panels/calendar/schedule.json",
+        r#"{"next": "Episode 12 publishes Fri Oct 24", "upcoming": [{"date": "Fri Oct 24", "time": "9:00", "title": "Episode 12", "where": "YouTube", "status": "Scheduled"}], "done": []}"#,
+    ),
+    (
+        ".polywright/panels/assets/assets.json",
+        r#"{"summary": "48 files, 6 to review", "types": ["Footage", "Thumbnails"], "counts": [30, 18], "assets": [{"name": "ep12-a-roll.mov", "type": "Footage", "status": "To review", "where": "footage/ep12/", "updated": "Oct 18"}]}"#,
+    ),
+];
+
+#[test]
+fn a_weekly_video_channel_gets_a_pipeline_a_calendar_and_assets_and_no_test_panel() {
+    let rig = with_designer(creator_rig(vec![
+        calls(vec![call("p", PROPOSE_PROJECT, video_channel())]),
+        reply("Added Pipeline, Calendar and Assets."),
+    ]))
+    .with_lander();
+    let mut h = rig.start();
+    let creator = start_creator(&mut h, CreatorMode::NewProject);
+    h.say(&creator, "My weekly game review channel");
+    accept_proposal(&mut h, &creator);
+    let scaffold = h.task_started();
+    running_in(&h, &scaffold, "run_setup", "build");
+    let task = h.task_started();
+
+    // The planner is told what the project is, and which recipes are for
+    // software only.
+    let request = h.rig.backend.wait_started(2)[1].clone();
+    let asked = context(&request, "request");
+    assert!(asked.contains("Kind: a weekly YouTube channel"), "{asked}");
+    let recipes = context(&request, "recipes");
+    assert!(
+        recipes
+            .contains("- test-health (Test health, software only): when the project is software"),
+        "{recipes}"
+    );
+    assert!(recipes.contains("- pipeline (Pipeline): when the work moves items through stages"));
+    // It plans the channel's workflow: where each episode stands, what is
+    // scheduled, and the footage it keeps.
+    finish(
+        &h,
+        &task,
+        TaskStatus::Succeeded,
+        &plan(&["pipeline", "calendar", "assets"]),
+    );
+    finish(&h, &scaffold, TaskStatus::Succeeded, "Set up.");
+    let builder = h.rig.backend.wait_started(3)[2].clone();
+    let briefs: Value = serde_json::from_str(&context(&builder, "briefs")).unwrap();
+    for (item, id) in briefs
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(["pipeline", "calendar", "assets"])
+    {
+        let guide = item["inputs"]["recipes"].as_str().unwrap();
+        assert!(guide.starts_with(&format!("{id} (")), "{guide}");
+    }
+    assert!(!context(&builder, "briefs").contains("test-health"));
+
+    // Each builder writes its recipe's file and answers with its view.
+    running_in(&h, &task, "run_build", "build");
+    let lander = h.rig.lander.clone().unwrap();
+    let workspace = polywright_core::landing::Lander::find(lander.as_ref(), &task).unwrap();
+    for (path, text) in CHANNEL_FILES {
+        put(&workspace.dir, path, text);
+    }
+    let answers: Vec<WorkerOutput> = ["pipeline", "calendar", "assets"]
+        .iter()
+        .map(|id| {
+            let recipe = polywright_a2ui::recipes()
+                .iter()
+                .find(|recipe| recipe.id == *id)
+                .unwrap();
+            let view: Value = serde_json::from_str(recipe.example).unwrap();
+            answer(id, recipe.title, view, false)
+        })
+        .collect();
+    h.rig.backend.inner.set_worker_outputs(Ok(answers));
+    finish(&h, &task, TaskStatus::Succeeded, &designed());
+    finished(&mut h);
+
+    // The three panels landed with their files; no test panel did.
+    let root = h.rig.project.root.clone();
+    for (path, _) in CHANNEL_FILES {
+        assert!(root.join(path).exists(), "{path}");
+    }
+    for id in ["pipeline", "calendar", "assets"] {
+        assert!(
+            panel::panel_path(&root, PanelStorage::Committed, id).exists(),
+            "{id}"
+        );
+    }
+    assert!(!panel::panel_path(&root, PanelStorage::Committed, "test-health").exists());
+    let summary = record(&h, &task).result.unwrap().summary;
+    assert!(
+        summary.starts_with("Added Pipeline, Calendar and Assets."),
+        "{summary}"
+    );
+    h.stop();
+}

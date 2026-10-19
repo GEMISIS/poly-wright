@@ -133,21 +133,30 @@ the panels from your briefs.
 
 This stage only reads. Find out what the panels should show, in a few
 batched reads (read_files takes several paths at once):
-1. The tree (`tree`) and what is written about the project already (`docs`).
-2. The manifests (package.json, Cargo.toml, pyproject.toml, go.mod and the
-   like): the stack, the scripts, the test command.
-3. The structure: the main parts, how they connect, and the files that
-   implement each.
+1. What the project is: `project` and `request` say its kind, its tools and
+   its workflow. It may be any kind of work: a weekly video channel, a
+   bakery's social media, a book, research, or software. Never assume it is
+   code.
+2. The tree (`tree`) and what is written about the project already
+   (`docs`): its folders, its files (footage, drafts, images, data, code)
+   and how they are kept.
+3. Its workflow: the stages its work moves through, what is scheduled, the
+   files it keeps, the numbers it watches, the steps it repeats. Only for
+   software: the manifests (package.json, Cargo.toml, pyproject.toml, go.mod
+   and the like), the main parts and the files that implement each, and the
+   test command.
 4. What exists already: `.polywright/project.toml`, and the panels in
    `.polywright/panels/` (one JSON file each), so you add to them rather than
    repeat them.
-A new project may hold little more than its skeleton: then the proposal and
-the scaffolder's plan in `request` are the source of truth for what is
-planned, and you need not look for files that are not there yet.
+A new project may hold little more than its starting setup: then the
+proposal and the setup plan in `request` are the source of truth for what
+is planned, and you need not look for files that are not there yet.
 
-Write what you found to `survey` (context_write, key "survey"): the product
-in two sentences, the parts and their files (planned or built), the
-commands, what is planned but not built yet, and the panels that exist."""
+Write what you found to `survey` (context_write, key "survey"): what the
+project is in two sentences and whether it is software, its workflow's
+stages, its tools, its files and how they are kept (planned or there), its
+commands if it has any, what is planned but not there yet, and the panels
+that exist."""
 
 [[graph.edges]]
 name = "plan"
@@ -179,7 +188,14 @@ tool_routing = { default_region = "conversation", tool_regions = { read_file = "
 system_prompt = """
 Plan the panels from `survey`. Prefer a few excellent panels to many thin
 ones: 2-4 for a new project, and one when `task` asks for one panel. Each
-should be a view the user will reach for while building this product.
+should be a view the user will reach for while doing this project's work.
+
+Choose by what the project is, never assuming code. For a video channel or
+a social media account that is where each item stands (pipeline), what is
+scheduled (calendar) and the files it keeps (assets); for a routine, a
+checklist; for numbers it watches, metrics. The recipes marked software only
+(architecture, test-health, api-surface, dependencies) fit only a project
+that is software: never plan them for any other kind.
 
 Stay inside `scope`: change only the existing panels it names, and create
 no more new panels than it allows. Every other panel is read-only context:
@@ -201,9 +217,10 @@ For each panel decide, in a few lines:
 - its actions: buttons whose events ask the Project Agent to do something,
   and links to files.
 
-The Architecture panel binds docs/architecture.md: a short overview in prose,
-then a Mermaid flowchart of the parts in a mermaid fence, with a `click` line
-for each node that links it to the file implementing that part. Keep Mermaid
+For software, the Architecture panel binds docs/architecture.md: a short
+overview in prose, then a Mermaid flowchart of the parts in a mermaid fence,
+with a `click` line for each node that links it to the file implementing
+that part. Keep Mermaid
 to the subset `guide` names. Bind only files the panel's builder will write
 or that exist (or that the scaffolder's plan creates), and never one under
 .git/ or .polywright/worktrees/.
@@ -256,8 +273,9 @@ guide, never this run, so each brief must stand alone:
 - brief: the panel's purpose; its visualization; the files it writes, with
   what each holds and its exact path; the files it may read; its actions;
   its note, for a WebView; and where it is kept (`storage`);
-- facts: what its builder needs to know about the project: the product in a
-  sentence, the parts and their files, the commands;
+- facts: what its builder needs to know about the project: what it is in a
+  sentence, and whether it is software; its workflow, its files and how
+  they are kept; its commands, if it has any;
 - recipe: the id of the recipe it starts from, or "" when none fits.
 notes: a sentence or two the user should know, such as a panel you left out
 and why; empty when there is nothing. If `error_report` says a stage

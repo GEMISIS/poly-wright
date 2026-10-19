@@ -1610,6 +1610,25 @@ fn the_panel_designer_plans_by_reading_and_hands_back_a_brief_per_panel() {
     let survey = prompt_words(designer_stage(graph, "survey"));
     assert!(survey.contains("the scaffolder's plan"), "{survey}");
     assert!(survey.contains("You only read"), "{survey}");
+    // Any kind of work, not only code: software recipes for software only.
+    assert!(survey.contains("Never assume it is code"), "{survey}");
+    for phrase in [
+        "Choose by what the project is, never assuming code",
+        "where each item stands (pipeline), what is scheduled (calendar) and the files it keeps (assets)",
+        "fit only a project that is software: never plan them for any other kind",
+    ] {
+        assert!(plan.contains(phrase), "plan says {phrase:?}");
+    }
+    for recipe in polywright_a2ui::recipes()
+        .iter()
+        .filter(|recipe| recipe.software)
+    {
+        assert!(
+            plan.contains(recipe.id),
+            "plan names {} as software only",
+            recipe.id
+        );
+    }
     // Each brief stands alone, and the answer is a PanelsPlanned.
     let summary = terminal(graph);
     let words = prompt_words(summary);
@@ -1736,6 +1755,8 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
         "`recipes` holds the guide of the recipe",
         "Write nothing outside docs/ and your panel's folder",
         "PolyWright puts your panel in the project as soon as it is accepted, and stops you",
+        "The project may be any kind of work, not only code",
+        "only when the project is software",
     ] {
         assert!(words.contains(phrase), "the builder says {phrase:?}");
     }
