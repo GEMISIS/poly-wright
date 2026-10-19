@@ -125,8 +125,14 @@ fn contents(ui: &mut Ui, proposal: &Proposal, out: &mut Out<'_>) {
             out.outbox
                 .push(Command::DeclineSpecialist(proposal.id.clone()));
         }
+        if accepting {
+            ui.label(Text::Caption.color(SAVING, p.text_tertiary));
+        }
     });
 }
+
+/// What the card says while an accepted specialist is being saved.
+pub(crate) const SAVING: &str = "Saving it with the project…";
 
 /// The warning that validation found something.
 fn issues_line(ui: &mut Ui, count: usize) {

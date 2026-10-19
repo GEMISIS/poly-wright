@@ -324,6 +324,7 @@ fn accepting_waits_for_the_save_then_folds_and_links_to_the_agents() {
     rig.harness.run();
     rig.reveal_and_click("Accept Mesh checker");
     assert_eq!(rig.commands(), [Command::AcceptSpecialist(proposal())]);
+    assert!(rig.has_label(crate::views::agents::proposal::SAVING));
     assert!(
         rig.control("Decline Mesh checker")
             .accesskit_node()
