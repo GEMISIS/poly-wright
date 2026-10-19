@@ -736,6 +736,8 @@ pub(crate) fn catalog() -> AgentCatalog {
                 ASK_USER,
                 RECORD_ASSUMPTION,
                 DISPATCH_SPECIALIST,
+                CREATE_SPECIALIST,
+                CHECK_CAPABILITY,
                 PROPOSE_VIEW,
                 MYSTERY_TOOL,
             ]
@@ -924,7 +926,7 @@ impl Rig {
 pub(crate) struct Unit {
     pub(crate) rig: Rig,
     pub(crate) service: Arc<Service>,
-    link: WorkerLink,
+    pub(crate) link: WorkerLink,
     _runtime: tokio::runtime::Runtime,
     _trace: tracing::subscriber::DefaultGuard,
 }

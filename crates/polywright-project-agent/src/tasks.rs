@@ -114,8 +114,8 @@ pub(crate) struct Launch {
     pub(crate) args: DispatchArgs,
     /// The specialist, with its graph as it will run.
     pub(crate) definition: SpecialistDefinition,
-    /// The conversation it belongs to, if any.
-    pub(crate) conversation: Option<ConversationId>,
+    /// The conversation it belongs to.
+    pub(crate) conversation: ConversationId,
     /// The call its result goes back to, if one waits.
     pub(crate) caller: Option<Caller>,
     /// For the provider scout, its request.
@@ -264,7 +264,7 @@ impl Service {
         self.launch(Launch {
             args,
             definition,
-            conversation: Some(id.clone()),
+            conversation: id.clone(),
             caller: Some(Caller {
                 conversation: id.clone(),
                 call: call.to_string(),
@@ -314,7 +314,7 @@ impl Service {
             .map_err(|error| format!("Could not create a git worktree for the task: {error}"))?;
         let record = TaskRecord {
             id: task.clone(),
-            conversation: owner.clone(),
+            conversation: Some(owner.clone()),
             specialist: args.specialist.clone(),
             title: args.title.clone(),
             instructions: args.task.clone(),
@@ -332,36 +332,34 @@ impl Service {
         if let Err(error) = self.store.save_task(&record) {
             return Err(self.abandon(&branch.name, &workdir, &error));
         }
-        let mut metadata = BTreeMap::from([
+        let metadata = BTreeMap::from([
             ("polywright.project".to_string(), self.project.name.clone()),
             ("polywright.task".to_string(), task.0.clone()),
+            ("polywright.conversation".to_string(), owner.0.clone()),
         ]);
         let mut state = self.state();
         state.targets.insert(activity, Target::Task(task.clone()));
         self.emit(Event::TaskUpdated(Box::new(record.clone())));
-        if let Some(id) = &owner {
-            metadata.insert("polywright.conversation".to_string(), id.0.clone());
-            let conversation = conversation(&mut state, id);
-            if let Some(caller) = &caller {
-                conversation
-                    .outstanding
-                    .retain(|waiting| waiting.call != caller.call);
-                conversation.outstanding.push(Outstanding {
-                    call: caller.call.clone(),
-                    asked: None,
-                });
-            }
-            self.post(
-                id,
-                conversation,
-                Role::System,
-                MessageContent::TaskStarted {
-                    task: task.clone(),
-                    specialist: args.specialist.clone(),
-                    title: args.title.clone(),
-                },
-            );
+        let conversation = conversation(&mut state, &owner);
+        if let Some(caller) = &caller {
+            conversation
+                .outstanding
+                .retain(|waiting| waiting.call != caller.call);
+            conversation.outstanding.push(Outstanding {
+                call: caller.call.clone(),
+                asked: None,
+            });
         }
+        self.post(
+            &owner,
+            conversation,
+            Role::System,
+            MessageContent::TaskStarted {
+                task: task.clone(),
+                specialist: args.specialist.clone(),
+                title: args.title.clone(),
+            },
+        );
         state.tasks.insert(
             task.clone(),
             LiveTask {

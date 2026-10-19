@@ -109,6 +109,72 @@ fn instructions_list_specialists_then_preferences() {
 }
 
 #[test]
+fn the_projects_own_specialists_follow_the_built_in_ones() {
+    use polywright_core::capability::{ContentNeed, Direction};
+    use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA};
+    let catalog = catalog();
+    let preferences = policy::effective_preferences(None, &Default::default());
+    let mine = |id: &str, needs: Vec<ContentNeed>, read_only| ProjectSpecialist {
+        schema: SPECIALIST_SCHEMA,
+        id: id.to_string(),
+        name: id.to_string(),
+        description: format!("does {id} work"),
+        read_only,
+        needs,
+        route: None,
+        graph: json!({}),
+        created_at: Utc::now(),
+    };
+    let obj = ContentNeed {
+        mime: "model/obj".to_string(),
+        direction: Direction::Read,
+        why: "meshes".to_string(),
+    };
+    let text = instructions(
+        &catalog.project_agent,
+        &catalog.specialists[..1],
+        &[
+            mine("mesh-checker", vec![obj], true),
+            mine("tidy", Vec::new(), false),
+        ],
+        &preferences,
+    );
+    assert!(
+        text.contains(
+            "- coder: does coder work\n- mesh-checker: does mesh-checker work (read-only) \
+             (designed for this project; its model must read model/obj (meshes))\n- tidy: does \
+             tidy work (designed for this project)\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn dispatch_may_name_the_projects_own_specialists() {
+    use polywright_backend::tools::DISPATCH_SPECIALIST;
+    let tool = |name: &str, parameters| ToolSpec {
+        name: name.to_string(),
+        description: String::new(),
+        parameters,
+    };
+    let schema = json!({"properties": {"specialist": {"enum": ["coder"]}}});
+    let tools = vec![
+        tool(DISPATCH_SPECIALIST, schema.clone()),
+        tool("read_file", schema.clone()),
+    ];
+    let ids = vec!["mesh-checker".to_string()];
+    let out = dispatchable(&tools, &ids);
+    assert_eq!(
+        out[0].parameters["properties"]["specialist"]["enum"],
+        json!(["coder", "mesh-checker"])
+    );
+    assert_eq!(out[1], tools[1]);
+    // A dispatch tool without a list of names is left as it is.
+    let loose = vec![tool(DISPATCH_SPECIALIST, json!({"type": "object"}))];
+    assert_eq!(dispatchable(&loose, &ids), loose);
+}
+
+#[test]
 fn the_project_block_is_the_manifest_or_the_folder() {
     let mut manifest = ProjectManifest::named("todo");
     manifest.stack = vec!["html".to_string()];

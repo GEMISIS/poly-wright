@@ -57,11 +57,14 @@ pub(crate) struct Request {
     /// Where it stands.
     pub(crate) status: CapabilityStatus,
     /// The conversation it came from.
-    pub(crate) conversation: Option<ConversationId>,
+    pub(crate) conversation: ConversationId,
     /// The dispatch waiting for it, if any.
     pub(crate) held: Option<Held>,
     /// A provider script the scout found, waiting for the user's review.
     pub(crate) script: Option<ConnectHow>,
+    /// The provider script the user approved, which takes a key: the
+    /// ConnectProvider that follows, with the key, connects it.
+    pub(crate) approved: Option<ConnectHow>,
     /// Whether the user is signing in to a provider in their browser.
     pub(crate) signing_in: bool,
 }
@@ -85,12 +88,13 @@ pub(crate) struct Held {
 /// provider order.
 pub(crate) type Snapshot = (Vec<ModelInfo>, Vec<ProviderInfo>, Vec<String>);
 
-/// How often a browser sign-in is checked for, at first, in milliseconds.
+/// How often a browser sign-in is checked for, in milliseconds.
 pub(crate) const SIGN_IN_EVERY_MS: u64 = 5_000;
 
 /// How many times a browser sign-in is checked for before PolyWright stops
-/// looking: five minutes, at [`SIGN_IN_EVERY_MS`].
-pub(crate) const SIGN_IN_TRIES: u32 = 60;
+/// looking: ten minutes at [`SIGN_IN_EVERY_MS`], as long as the backend
+/// waits for one.
+pub(crate) const SIGN_IN_TRIES: u32 = 120;
 
 /// What `check_capability` with no needs is told.
 pub(crate) const NO_NEEDS: &str = "Name at least one content type in needs, such as {\"mime\": \"model/obj\", \"direction\": \"read\"}.";
@@ -172,7 +176,7 @@ impl Service {
             return Ok(words);
         }
         let for_what = "The Project Agent".to_string();
-        self.raise(Some(id), for_what, args.needs, status, None);
+        self.raise(id, for_what, args.needs, status, None);
         Ok(words)
     }
 
@@ -204,13 +208,13 @@ impl Service {
             after,
             specialist,
         };
-        self.raise(Some(id), for_what, needs, status, Some(held));
+        self.raise(id, for_what, needs, status, Some(held));
     }
 
     /// Open a request and show it.
     fn raise(
         &self,
-        conversation: Option<&ConversationId>,
+        conversation: &ConversationId,
         for_what: String,
         needs: Vec<ContentNeed>,
         status: CapabilityStatus,
@@ -221,9 +225,10 @@ impl Service {
             for_what: for_what.clone(),
             needs: needs.clone(),
             status: status.clone(),
-            conversation: conversation.cloned(),
+            conversation: conversation.clone(),
             held,
             script: None,
+            approved: None,
             signing_in: false,
         };
         self.state().capabilities.insert(request.clone(), known);
@@ -240,6 +245,20 @@ impl Service {
         self.state().capabilities.get(request).cloned()
     }
 
+    /// Change the open request `request` with `change`; nothing happens
+    /// once it has closed. Returns whether it was open.
+    pub(crate) fn update(
+        &self,
+        request: &CapabilityRequestId,
+        change: &mut dyn FnMut(&mut Request),
+    ) -> bool {
+        self.state()
+            .capabilities
+            .get_mut(request)
+            .map(change)
+            .is_some()
+    }
+
     /// ConnectProvider: pass the connection to the backend, on its own
     /// task. A provider script only connects through its review.
     pub(crate) fn connect_provider(
@@ -252,9 +271,15 @@ impl Service {
         let Some(known) = self.request(&request) else {
             return self.refuse(subject, NO_REQUEST.to_string());
         };
-        if let ConnectHow::Script { .. } = how {
-            return self.refuse(subject, REVIEW_FIRST.to_string());
-        }
+        // A script connects only as the user approved it, whatever the
+        // command carries: its key is the one thing added here.
+        let how = match (how, &known.approved) {
+            (ConnectHow::Script { .. }, Some(approved)) => approved.clone(),
+            (ConnectHow::Script { .. }, None) => {
+                return self.refuse(subject, REVIEW_FIRST.to_string());
+            }
+            (how, _) => how,
+        };
         self.spawn(Box::new(move |service| {
             service.connect(&request, &known, how, key);
         }));
@@ -279,7 +304,7 @@ impl Service {
             }
         };
         let record = user_decision(
-            known.conversation.as_ref(),
+            Some(&known.conversation),
             format!("Connect {name} for {}", known.for_what),
             format!("Connect {name}"),
             (Door::OneWay, DecisionCategory::Environment, Impact::High),
@@ -297,9 +322,7 @@ impl Service {
                 Err(problem) => self.refuse(subject, problem),
             },
             ConnectOutcome::OpenInBrowser { url } => {
-                if let Some(open) = self.state().capabilities.get_mut(request) {
-                    open.signing_in = true;
-                }
+                self.update(request, &mut |open| open.signing_in = true);
                 self.emit(Event::CapabilitySignIn {
                     request: request.clone(),
                     url,
@@ -433,7 +456,7 @@ impl Service {
             ("Not now", DecisionStatus::Rejected)
         };
         let record = user_decision(
-            known.conversation.as_ref(),
+            Some(&known.conversation),
             "Install web search tools for every agent, and search the web for a model".to_string(),
             choice.to_string(),
             (Door::OneWay, DecisionCategory::Environment, Impact::High),
@@ -457,9 +480,16 @@ impl Service {
         brave_key: Option<Secret>,
     ) {
         let subject = Subject::Capability(request.clone());
-        let installed = self
+        let keyed = brave_key.is_some();
+        let mut installed = self
             .runtime
             .block_on(self.backend.install_web_tools(brave_key));
+        // A backend that cannot pass a Brave key on refuses it, and says
+        // how to set it by hand: tell the user, and go on without it.
+        if keyed && let Err(error) = &installed {
+            self.warn(plain(error));
+            installed = self.runtime.block_on(self.backend.install_web_tools(None));
+        }
         if let Err(error) = installed {
             let message = format!("Couldn't install the web search tools: {}", plain(&error));
             return self.refuse(subject, message);
@@ -542,9 +572,7 @@ impl Service {
         });
         match finding.map(|found| found.how) {
             Some(script @ ConnectHow::Script { .. }) => {
-                if let Some(open) = self.state().capabilities.get_mut(request) {
-                    open.script = Some(script);
-                }
+                self.update(request, &mut |open| open.script = Some(script.clone()));
             }
             Some(how) => {
                 let providers = self
@@ -564,8 +592,9 @@ impl Service {
     }
 
     /// ApproveScript: record the user's answer to the scout's script.
-    /// Approving it connects it, on its own task; declining it closes the
-    /// request.
+    /// Approving a script that takes no key connects it, on its own task;
+    /// one that takes a key is connected by the ConnectProvider that brings
+    /// the key. Declining it closes the request.
     pub(crate) fn approve_script(self: &Arc<Self>, request: CapabilityRequestId, approve: bool) {
         let waiting = self
             .request(&request)
@@ -580,7 +609,7 @@ impl Service {
             ("Decline it", DecisionStatus::Rejected)
         };
         let record = user_decision(
-            known.conversation.as_ref(),
+            Some(&known.conversation),
             format!(
                 "Run the provider script \"{}\" on this machine",
                 connect_name(&script)
@@ -594,12 +623,24 @@ impl Service {
         if !approve {
             return self.release(&request, NO_SCRIPT_RUN);
         }
-        if let Some(open) = self.state().capabilities.get_mut(&request) {
+        let needs_key = matches!(
+            script,
+            ConnectHow::Script {
+                needs_key: true,
+                ..
+            }
+        );
+        self.update(&request, &mut |open| {
             open.script = None;
+            open.approved = needs_key.then(|| script.clone());
+        });
+        // A script that takes a key waits for the user's ConnectProvider,
+        // which brings it; one that takes none is connected now.
+        if !needs_key {
+            self.spawn(Box::new(move |service| {
+                service.connect(&request, &known, script, None);
+            }));
         }
-        self.spawn(Box::new(move |service| {
-            service.connect(&request, &known, script, None);
-        }));
     }
 
     /// DismissCapability: close the request.
