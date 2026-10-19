@@ -1,0 +1,110 @@
+//! How [`LeviathBackend`] connects providers and installs the web tools:
+//! the writes go to a short-lived [`AdminSession`], and the catalog is
+//! refreshed on the window's own sidecar, which never runs with
+//! `--allow-admin`.
+
+use std::sync::PoisonError;
+
+use polywright_backend::BackendError;
+use polywright_core::Secret;
+use polywright_core::capability::{ConnectHow, ConnectOutcome};
+
+use crate::LeviathBackend;
+use crate::admin::AdminSession;
+use crate::catalog::{self, Written};
+use crate::sidecar::Live;
+
+impl LeviathBackend {
+    /// A settings server for one act.
+    async fn admin(&self) -> Result<AdminSession, BackendError> {
+        AdminSession::open(self.lev.as_deref(), &self.parts, &self.window).await
+    }
+
+    /// [`polywright_backend::Backend::connect`], before its key is masked
+    /// out of any error.
+    pub(crate) async fn connect_provider(
+        &self,
+        how: &ConnectHow,
+        key: Option<&Secret>,
+    ) -> Result<ConnectOutcome, BackendError> {
+        catalog::check_key(how, key)?;
+        let live = self.live().await?;
+        let session = self.admin().await?;
+        let timeout = self.parts.timings.request;
+        let written = catalog::write_provider(session.client(), how, key, timeout).await;
+        match written {
+            Ok(Written::SignIn { provider, url }) => {
+                self.await_sign_in(session, live, provider);
+                Ok(ConnectOutcome::OpenInBrowser { url })
+            }
+            Ok(Written::Connected { provider }) => {
+                session.close().await;
+                catalog::refresh(&live.client, &provider, timeout).await?;
+                Ok(ConnectOutcome::Done)
+            }
+            Err(error) => {
+                session.close().await;
+                Err(error)
+            }
+        }
+    }
+
+    /// Keep `session` up while the user signs in to `provider` in their
+    /// browser (the sign-in listens inside it), then close it and refresh
+    /// the catalog on `live`.
+    fn await_sign_in(&self, session: AdminSession, live: std::sync::Arc<Live>, provider: String) {
+        let timings = self.parts.timings.clone();
+        let waiting = tokio::spawn(async move {
+            let signed_in = catalog::wait_for_sign_in(
+                session.client(),
+                &provider,
+                timings.sign_in_poll,
+                timings.sign_in,
+                timings.request,
+            )
+            .await;
+            session.close().await;
+            if signed_in
+                && let Err(error) = catalog::refresh(&live.client, &provider, timings.request).await
+            {
+                tracing::warn!(%error, "signed in, but the model list was not refreshed");
+            }
+        });
+        let mut sign_ins = self.sign_ins.lock().unwrap_or_else(PoisonError::into_inner);
+        sign_ins.retain(|task| !task.is_finished());
+        sign_ins.push(waiting);
+    }
+
+    /// Stop waiting for every sign-in, which closes their settings servers.
+    pub(crate) fn forget_sign_ins(&self) {
+        let sign_ins: Vec<_> = self
+            .sign_ins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .drain(..)
+            .collect();
+        for task in sign_ins {
+            task.abort();
+        }
+    }
+
+    /// Install the web tools for every agent: nothing to do when they are
+    /// already there, refused before anything is written when no research
+    /// agent is installed to copy them from.
+    pub(crate) async fn web_tools(&self) -> Result<(), BackendError> {
+        let live = self.live().await?;
+        let timeout = self.parts.timings.request;
+        let plan = catalog::plan_web_tools(&live.client, timeout).await?;
+        if plan.is_empty() {
+            return Ok(());
+        }
+        let session = self.admin().await?;
+        let written = catalog::write_tools(session.client(), &plan, timeout).await;
+        session.close().await;
+        written
+    }
+}
+
+#[cfg(test)]
+#[path = "capability_tests.rs"]
+mod tests;

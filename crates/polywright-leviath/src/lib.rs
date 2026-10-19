@@ -28,9 +28,13 @@ use polywright_core::{Secret, TaskId};
 use serde_json::json;
 use tokio::task::JoinHandle;
 
+pub mod admin;
 pub mod host;
 pub mod spawn;
 
+mod capability;
+mod catalog;
+mod catalog_ops;
 mod events;
 mod gql;
 mod inputs;
@@ -99,6 +103,11 @@ pub struct Timings {
     pub stable_after: Duration,
     /// The longest [`Backend::shutdown`] waits for the sidecar to exit.
     pub shutdown: Duration,
+    /// How long a browser sign-in may take the user, before its settings
+    /// server is closed.
+    pub sign_in: Duration,
+    /// Between checks of whether a browser sign-in has finished.
+    pub sign_in_poll: Duration,
 }
 
 impl Default for Timings {
@@ -119,6 +128,8 @@ impl Default for Timings {
             restart_max: Duration::from_secs(30),
             stable_after: Duration::from_secs(60),
             shutdown: Duration::from_secs(3),
+            sign_in: Duration::from_secs(600),
+            sign_in_poll: Duration::from_secs(2),
         }
     }
 }
@@ -163,6 +174,14 @@ pub struct LeviathBackend {
     window: String,
     tasks: Mutex<HashMap<TaskId, Running>>,
     serials: AtomicU64,
+    /// The `lev` the user configured, for a settings server.
+    lev: Option<PathBuf>,
+    /// What a settings server runs on.
+    parts: LeviathParts,
+    /// The project root, as a spawn's workdir.
+    workdir: String,
+    /// The settings servers kept up while a browser sign-in finishes.
+    sign_ins: Mutex<Vec<JoinHandle<()>>>,
 }
 
 impl LeviathBackend {
@@ -174,6 +193,13 @@ impl LeviathBackend {
     /// A backend for `config` running on `parts`.
     pub fn with_parts(config: LeviathConfig, parts: LeviathParts) -> Self {
         let window = config.window.clone();
+        let workdir = config.project_root.to_string_lossy().into_owned();
+        let lev = config.lev.clone();
+        let admin = LeviathParts {
+            host: Arc::clone(&parts.host),
+            spawner: Arc::clone(&parts.spawner),
+            timings: parts.timings.clone(),
+        };
         let sidecar = Sidecar::new(Ctx {
             project_root: config.project_root,
             lev: config.lev,
@@ -187,6 +213,10 @@ impl LeviathBackend {
             window,
             tasks: Mutex::new(HashMap::new()),
             serials: AtomicU64::new(0),
+            lev,
+            parts: admin,
+            workdir,
+            sign_ins: Mutex::new(Vec::new()),
         }
     }
 
@@ -384,12 +414,14 @@ impl LeviathBackend {
         }
     }
 
-    /// Stop every watcher. Runs keep going in Leviath.
+    /// Stop every watcher, and close every settings server a sign-in kept
+    /// up. Runs keep going in Leviath.
     fn forget_tasks(&self) {
         let tasks: Vec<Running> = self.tasks().drain().map(|(_, running)| running).collect();
         for watcher in tasks.into_iter().filter_map(|running| running.watcher) {
             watcher.abort();
         }
+        self.forget_sign_ins();
     }
 }
 
@@ -577,11 +609,17 @@ impl Backend for LeviathBackend {
     }
 
     fn models(&self) -> BoxFuture<'_, Result<Vec<ModelInfo>, BackendError>> {
-        Box::pin(async { Err(not_yet("Listing models")) })
+        Box::pin(async move {
+            let live = self.live().await?;
+            catalog::models(&live.client, self.sidecar.timings().request).await
+        })
     }
 
     fn providers(&self) -> BoxFuture<'_, Result<Providers, BackendError>> {
-        Box::pin(async { Err(not_yet("Listing providers")) })
+        Box::pin(async move {
+            let live = self.live().await?;
+            catalog::providers(&live.client, self.sidecar.timings().request).await
+        })
     }
 
     fn connect(
@@ -589,30 +627,35 @@ impl Backend for LeviathBackend {
         how: ConnectHow,
         key: Option<Secret>,
     ) -> BoxFuture<'_, Result<ConnectOutcome, BackendError>> {
-        drop((how, key));
-        Box::pin(async { Err(not_yet("Connecting a provider")) })
+        Box::pin(async move {
+            let connected = self.connect_provider(&how, key.as_ref()).await;
+            connected.map_err(|error| catalog::mask(error, key.as_ref()))
+        })
     }
 
     fn install_web_tools(
         &self,
         brave_key: Option<Secret>,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
-        drop(brave_key);
-        Box::pin(async { Err(not_yet("Installing web tools")) })
+        Box::pin(async move {
+            self.web_tools().await?;
+            match brave_key {
+                Some(_) => Err(BackendError::Rejected(catalog::NO_BRAVE_KEY.to_string())),
+                None => Ok(()),
+            }
+        })
     }
 
     fn validate_graph(
         &self,
         graph: serde_json::Value,
     ) -> BoxFuture<'_, Result<Vec<String>, BackendError>> {
-        drop(graph);
-        Box::pin(async { Err(not_yet("Validating a graph")) })
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            catalog::validate(&live.client, graph, &self.workdir, timeout).await
+        })
     }
-}
-
-/// The refusal for what this adapter does not do yet.
-fn not_yet(what: &str) -> BackendError {
-    BackendError::Rejected(format!("{what} through Leviath is not supported yet"))
 }
 
 #[cfg(test)]
