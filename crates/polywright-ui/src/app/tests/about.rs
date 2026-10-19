@@ -1,13 +1,47 @@
 //! The About dialog: what it says, where its buttons go, and the version
 //! line it copies.
 
-use eframe::egui::{Key, OutputCommand};
+use eframe::egui::os::OperatingSystem;
+use eframe::egui::{Event, Key, Modifiers, OutputCommand, PointerButton, Pos2, pos2};
 use polywright_testkit::tracing_guard;
 
-use super::Rig;
+use super::{Rig, Setup};
 use crate::screens::about::{
-    COPIED, COPY, FONTS, LICENSE, TAGLINE, VERSION, authors, build_label, os_name, version_info,
+    CLOSE, COPIED, COPY, FONTS, LICENSE, TAGLINE, VERSION, authors, build_label, os_name,
+    version_info,
 };
+
+/// Every platform a dialog's close control is drawn for.
+pub(super) const PLATFORMS: [OperatingSystem; 3] = [
+    OperatingSystem::Mac,
+    OperatingSystem::Windows,
+    OperatingSystem::Nix,
+];
+
+/// A loaded project window on `os`.
+pub(super) fn rig_on(os: OperatingSystem) -> Rig {
+    Setup {
+        os,
+        ..Setup::default()
+    }
+    .build()
+    .loaded()
+}
+
+/// Point at `pos`, then press and release the primary button there.
+pub(super) fn click_at(rig: &mut Rig, pos: Pos2) {
+    rig.harness.hover_at(pos);
+    rig.harness.run();
+    for pressed in [true, false] {
+        rig.harness.event(Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    rig.harness.run();
+}
 
 /// The text the last frame put on the clipboard, if any.
 fn copied(rig: &Rig) -> Option<String> {
@@ -77,6 +111,33 @@ fn about_s_buttons_report_a_bug_open_github_and_copy_the_version() {
     rig.harness.key_press(Key::Escape);
     rig.harness.run();
     assert!(!rig.app().about_open(), "Escape closes it");
+}
+
+#[test]
+fn about_closes_with_its_own_control_on_every_platform() {
+    let _trace = tracing_guard();
+    for os in PLATFORMS {
+        let mut rig = rig_on(os);
+        rig.harness.state_mut().open_about();
+        rig.harness.run();
+        assert!(rig.app().about_open(), "{os:?}");
+        rig.control(CLOSE).click();
+        rig.harness.run();
+        assert!(
+            !rig.app().about_open(),
+            "{os:?}: the close control closes it"
+        );
+    }
+}
+
+#[test]
+fn a_click_outside_about_closes_it() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new().loaded();
+    rig.harness.state_mut().open_about();
+    rig.harness.run();
+    click_at(&mut rig, pos2(20.0, 780.0));
+    assert!(!rig.app().about_open());
 }
 
 #[test]

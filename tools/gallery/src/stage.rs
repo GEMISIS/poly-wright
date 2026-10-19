@@ -45,6 +45,8 @@ pub struct Stage {
     pub harness: Harness<'static, PolyWrightApp>,
     endpoints: Arc<Mutex<Vec<WorkerEndpoint>>>,
     pub launcher: LauncherEndpoint,
+    /// Whether the scene rests the pointer on a control, to show its hover.
+    hovering: bool,
 }
 
 /// The project every scene opens.
@@ -78,6 +80,7 @@ impl Stage {
             exit_after_frames: None,
             launched_at: Instant::now(),
             creator: launch == Launch::Creator,
+            dev_build: true,
         };
         let (launcher, launcher_endpoint) = launcher_channel(Arc::new(|| {}));
         let mut harness = Harness::builder()
@@ -105,6 +108,7 @@ impl Stage {
             harness,
             endpoints,
             launcher: launcher_endpoint,
+            hovering: false,
         }
     }
 
@@ -141,9 +145,25 @@ impl Stage {
         self.settle();
     }
 
+    /// Rest the pointer on the control named `label`, if there is one.
+    pub fn hover(&mut self, label: &str) {
+        let control = self
+            .harness
+            .query_all_by_label(label)
+            .find(|node| node.accesskit_node().role() != Role::Label);
+        match control {
+            Some(node) => node.hover(),
+            None => eprintln!("    (no control named {label:?})"),
+        }
+        self.hovering = true;
+        self.settle();
+    }
+
     /// The picture.
     pub fn render(&mut self) -> Result<image::RgbaImage> {
-        self.harness.remove_cursor();
+        if !self.hovering {
+            self.harness.remove_cursor();
+        }
         self.harness.run_steps(24);
         self.harness.render().map_err(anyhow::Error::msg)
     }

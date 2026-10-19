@@ -1,15 +1,17 @@
 //! The About dialog: the mark, the name, the version and build, who made
 //! it, the licences, and three ways onward: report a bug, the repository,
 //! and the version line copied for a bug report. It opens from PolyWright >
-//! About PolyWright on macOS and Help > About PolyWright elsewhere; Escape
-//! or a click outside closes it.
+//! About PolyWright on macOS and Help > About PolyWright elsewhere. It
+//! closes the way the platform's windows do, with the close control of
+//! [`dialog_close`] (the traffic lights on macOS), and with Escape or a click
+//! outside.
 
 use eframe::egui::{self, Id, Margin, OpenUrl, Ui};
 
 use crate::icons;
 use crate::menu::{REPORT_BUG_URL, REPOSITORY_URL};
 use crate::theme::{Text, colors, radius, space};
-use crate::widgets::{Button, Size};
+use crate::widgets::{Button, Size, dialog_close};
 
 /// The dialog's width, in points.
 pub(crate) const WIDTH: f32 = 420.0;
@@ -23,6 +25,9 @@ pub(crate) const LICENSE: &str = "MIT License";
 
 /// The fonts' credit.
 pub(crate) const FONTS: &str = "Fonts: Inter and JetBrains Mono (SIL Open Font License)";
+
+/// What the close control is called.
+pub(crate) const CLOSE: &str = "Close About";
 
 /// What the copy button says.
 pub(crate) const COPY: &str = "Copy version info";
@@ -103,8 +108,13 @@ pub(crate) fn show(ui: &Ui, open: &mut Option<About>) {
     let response = egui::Modal::new(Id::unique("polywright-about"))
         .frame(frame)
         .backdrop_color(p.scrim)
-        .show(ui.ctx(), |ui| contents(ui, &mut about));
-    *open = (!response.should_close()).then_some(about);
+        .show(ui.ctx(), |ui| {
+            contents(ui, &mut about);
+            // The dialog is its contents and the frame's margin around them.
+            let dialog = ui.min_rect().expand(space::S32);
+            dialog_close(ui, dialog, CLOSE).clicked()
+        });
+    *open = (!response.inner && !response.should_close()).then_some(about);
 }
 
 /// The dialog's contents, centered.
