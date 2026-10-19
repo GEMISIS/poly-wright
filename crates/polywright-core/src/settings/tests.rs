@@ -22,6 +22,7 @@ fn custom() -> UserSettings {
         projects_folder: Some(PathBuf::from("/work/projects")),
         onboarding: Some(ONBOARDING_VERSION),
         run_without_asking: true,
+        panel_storage: PanelStorage::Local,
     }
 }
 
@@ -38,6 +39,7 @@ fn the_defaults_are_balanced_leviath_and_the_default_model() {
             projects_folder: None,
             onboarding: None,
             run_without_asking: false,
+            panel_storage: PanelStorage::Committed,
         }
     );
 }
@@ -135,6 +137,7 @@ fn settings_serialize_in_snake_case() {
     assert!(text.contains("autonomy = \"autonomous\""), "{text}");
     assert!(text.contains("credentials = \"poly_wright\""), "{text}");
     assert!(text.contains("run_without_asking = true"), "{text}");
+    assert!(text.contains("panel_storage = \"local\""), "{text}");
 }
 
 #[test]

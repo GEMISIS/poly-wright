@@ -434,6 +434,8 @@ fn workspace(a2ui: serde_json::Value, description: &str) -> WorkspaceManifest {
             description: description.to_string(),
             a2ui,
             accepted: true,
+            storage: Default::default(),
+            error: None,
         }],
     }
 }

@@ -40,10 +40,11 @@ use tokio::runtime::Handle;
 use crate::actions::{Actions, REPORT_EVERY};
 use crate::capabilities::{Request, SIGN_IN_EVERY_MS, SIGN_IN_TRIES};
 use crate::conversation::Conversation;
+use crate::panels::{POLL_EVERY_MS, Watch};
 use crate::policy::{self, EffectivePreferences};
 use crate::specialists::Proposed;
 use crate::tasks::LiveTask;
-use crate::{ServiceParts, ViewValidator};
+use crate::{BoundFiles, ServiceParts, ViewValidator};
 
 /// Work for a blocking thread.
 pub(crate) type Job = Box<dyn FnOnce(&Arc<Service>) + Send>;
@@ -103,6 +104,7 @@ pub(crate) struct Service {
     pub(crate) reasoner: Arc<dyn Reasoner>,
     pub(crate) catalog: AgentCatalog,
     pub(crate) validate_view: ViewValidator,
+    pub(crate) bound_files: BoundFiles,
     pub(crate) runtime: Handle,
     pub(crate) events: EventSender,
     /// Jobs in flight.
@@ -123,6 +125,10 @@ pub(crate) struct Service {
     pub(crate) sign_in_every_ms: AtomicU64,
     /// How many times a browser sign-in is checked for.
     pub(crate) sign_in_tries: AtomicU32,
+    /// What the panels' watcher knows.
+    pub(crate) panels: Watch,
+    /// How often the panels' watcher looks, in milliseconds.
+    pub(crate) panel_poll_ms: AtomicU64,
     settings_warned: AtomicBool,
     state: Mutex<State>,
 }
@@ -148,6 +154,7 @@ impl Service {
             reasoner: parts.reasoner,
             catalog: parts.catalog,
             validate_view: parts.validate_view,
+            bound_files: parts.bound_files,
             runtime,
             events,
             busy,
@@ -158,6 +165,8 @@ impl Service {
             meta_preference: Mutex::new(ProviderPreference::Unknown),
             sign_in_every_ms: AtomicU64::new(SIGN_IN_EVERY_MS),
             sign_in_tries: AtomicU32::new(SIGN_IN_TRIES),
+            panels: Watch::default(),
+            panel_poll_ms: AtomicU64::new(POLL_EVERY_MS),
             settings_warned: AtomicBool::new(false),
             state: Mutex::new(State::default()),
         })
@@ -183,6 +192,7 @@ impl Service {
 
     /// Send `event` to the UI.
     pub(crate) fn emit(&self, event: Event) {
+        self.panels.observe(&event);
         self.events.emit(event);
     }
 
@@ -303,11 +313,22 @@ impl Service {
                 let ledger = self.ledger();
                 self.emit(Event::Decisions(ledger));
             }
-            Command::LoadWorkspace => self.load_workspace(),
+            Command::LoadWorkspace => {
+                self.load_workspace();
+                self.watch_panels();
+            }
             Command::AcceptView(id) => self.edit_view(&id, true),
             Command::RemoveView(id) => self.edit_view(&id, false),
             Command::RenameView { view, title } => self.rename_view(&view, &title),
             Command::MoveView { view, index } => self.move_view(&view, index),
+            Command::MovePanel {
+                view,
+                storage,
+                files,
+            } => self.move_panel(&view, storage, &files),
+            Command::SetPanelStorage(storage) => {
+                self.change_settings(&mut |settings| settings.panel_storage = storage);
+            }
             Command::LoadProjectConfig => self.load_project_config(),
             Command::SaveProjectConfig(manifest) => self.save_project_config(manifest),
             Command::ViewAction {
@@ -517,30 +538,34 @@ impl Service {
         });
     }
 
-    /// Change the workspace with `change`, save it and show it. A change that
-    /// returns `Err` refuses the command with that message, and nothing is
-    /// saved.
-    fn change_view(
+    /// Change the workspace with `change`, save it and show it, and say
+    /// whether it was saved. A change that returns `Err` refuses the
+    /// command with that message, and nothing is saved.
+    pub(crate) fn change_view(
         &self,
         id: &str,
         change: &mut dyn FnMut(&mut WorkspaceManifest) -> Result<(), String>,
-    ) {
+    ) -> bool {
         let subject = Subject::View(id.to_string());
         let mut workspace = match self.store.load_workspace() {
             Ok(workspace) => workspace,
             Err(error) => {
                 let message = format!("Could not read the workspace: {error}");
-                return self.refuse_with(NoticeLevel::Warning, subject, message);
+                self.refuse_with(NoticeLevel::Warning, subject, message);
+                return false;
             }
         };
         if let Err(message) = change(&mut workspace) {
-            return self.refuse_with(NoticeLevel::Warning, subject, message);
+            self.refuse_with(NoticeLevel::Warning, subject, message);
+            return false;
         }
         if let Err(error) = self.store.save_workspace(&workspace) {
             let message = format!("Could not save the workspace: {error}");
-            return self.refuse_with(NoticeLevel::Error, subject, message);
+            self.refuse_with(NoticeLevel::Error, subject, message);
+            return false;
         }
         self.emit(Event::Workspace(workspace));
+        true
     }
 
     // ── Activities ──────────────────────────────────────────────────────
@@ -621,7 +646,7 @@ pub(crate) const TITLE_BLANK: &str = "A panel needs a name.";
 /// Why a title over [`MAX_TITLE_CHARS`] is refused.
 pub(crate) const TITLE_TOO_LONG: &str = "Panel names can be at most 60 characters long.";
 
-fn no_such_view(id: &str) -> String {
+pub(crate) fn no_such_view(id: &str) -> String {
     format!("There is no view called \"{id}\".")
 }
 

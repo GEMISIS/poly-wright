@@ -34,7 +34,7 @@ use polywright_core::{Project, Repaint};
 use polywright_leviath::Rage;
 use polywright_leviath::{LeviathBackend, LeviathParts};
 use polywright_llm::{KeyScope, KeyringCredentials, MetaReasoner};
-use polywright_project_agent::{ServiceParts, ViewValidator};
+use polywright_project_agent::{BoundFiles, ServiceParts, ViewValidator};
 use polywright_ui::{APP_NAME, LaunchConfig, NativeMenu, PolyWrightApp, Services, native_options};
 
 fn main() -> ExitCode {
@@ -134,6 +134,11 @@ fn service_parts(project: Project, profile: &Profile) -> ServiceParts {
             .and_then(|surface| polywright_a2ui::render(&surface).map(|_| ()))
             .map_err(|e| e.to_string())
     });
+    let bound_files: BoundFiles = Arc::new(|view| {
+        polywright_a2ui::parse(view)
+            .map(|surface| polywright_a2ui::files(&surface))
+            .unwrap_or_default()
+    });
     let makers = Makers {
         store: &|root| Arc::new(FsStateStore::new(root)),
         vcs: &|root| Arc::new(GitVcs::new(root)),
@@ -146,6 +151,7 @@ fn service_parts(project: Project, profile: &Profile) -> ServiceParts {
         },
         catalog: &polywright_agents::catalog,
         validate_view,
+        bound_files,
     };
     parts::build(project, &SystemEnv, makers)
 }

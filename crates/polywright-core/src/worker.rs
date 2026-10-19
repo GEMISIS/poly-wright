@@ -6,7 +6,7 @@
 //! wakes the UI through a [`Repaint`] callback after every event so results
 //! appear on the next frame instead of waiting for the next input.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -16,6 +16,7 @@ use crate::conversation::{Answer, ConversationKind, CreatorMode, Message};
 use crate::decision::{AutonomyLevel, DecisionRecord, Door};
 use crate::diagnostics::{BugDraft, BundleResult};
 use crate::manifest::ProjectManifest;
+use crate::panel::PanelStorage;
 use crate::secret::Secret;
 use crate::settings::CredentialSource;
 use crate::setup::SetupReport;
@@ -158,6 +159,24 @@ pub enum Command {
         /// Its new place, counting from 0.
         index: usize,
     },
+    /// Keep a panel's file committed with the project, or on this machine
+    /// only, moving it there. `files` are those of the files it binds the
+    /// user chose to move with it, each from under `docs/` or `.polywright/`
+    /// to the same place under `.polywright/local/`, or back; the panel then
+    /// binds them where they went. Answers with [`Event::Workspace`], or
+    /// refuses with [`Subject::View`].
+    MovePanel {
+        /// The panel.
+        view: String,
+        /// Where its file goes.
+        storage: PanelStorage,
+        /// The bound files to move with it, as the panel names them.
+        files: Vec<String>,
+    },
+    /// Keep new panels' files committed with the project, or on this machine
+    /// only: the user's default, for projects that do not choose for
+    /// themselves. Answers with [`Event::Setup`].
+    SetPanelStorage(PanelStorage),
     /// Read the project's own configuration; answers with
     /// [`Event::ProjectConfig`].
     LoadProjectConfig,
@@ -427,6 +446,34 @@ pub enum Event {
     DecisionRecorded(DecisionRecord),
     /// The generated workspace.
     Workspace(WorkspaceManifest),
+    /// The project files a panel binds, read again because one of them (or
+    /// the panel) changed. A file that does not exist is left out; one too
+    /// large to show is named in `too_large`, with its size in bytes,
+    /// instead.
+    PanelFiles {
+        /// The panel.
+        view: String,
+        /// Each file's text, by its path relative to the project root.
+        files: BTreeMap<String, String>,
+        /// The files too large to show, by path, with their sizes.
+        too_large: BTreeMap<String, u64>,
+    },
+    /// A finished task whose changes wait in Changes has its own version of
+    /// a panel's files, or of the panel itself: the panel's files as the
+    /// task would leave them, to preview. Sent again when that changes;
+    /// empty `files` means the task no longer changes the panel (it was
+    /// applied or discarded, say).
+    PanelPending {
+        /// The panel. A panel the task adds is not in the workspace yet.
+        view: String,
+        /// The task.
+        task: TaskId,
+        /// The task's title, such as "Add auth".
+        title: String,
+        /// Each bound file's text, by path, and the panel file's own text
+        /// (under its path) when the task changes it.
+        files: BTreeMap<String, String>,
+    },
     /// Something the user should see, outside any conversation.
     Notice {
         /// How prominent it is.
@@ -1015,6 +1062,41 @@ mod tests {
         assert_eq!(
             format!("{:?}", expected[3]),
             r#"CreationProgress(CreationProgress { step: Panels, state: Failed("Couldn't save"), detail: Some("Panels") })"#
+        );
+    }
+
+    #[test]
+    fn panel_files_and_their_pending_versions_reach_the_ui() {
+        let (link, endpoint) = channel(noop());
+        let files = BTreeMap::from([("docs/a.md".to_string(), "# A".to_string())]);
+        let events = [
+            Event::PanelFiles {
+                view: "arch".to_string(),
+                files: files.clone(),
+                too_large: BTreeMap::from([("docs/big.md".to_string(), 2_300_000)]),
+            },
+            Event::PanelPending {
+                view: "arch".to_string(),
+                task: TaskId("task_1".to_string()),
+                title: "Add auth".to_string(),
+                files,
+            },
+        ];
+        for event in &events {
+            endpoint.emit(event.clone());
+        }
+        assert_eq!(link.drain(), events);
+        let command = Command::MovePanel {
+            view: "arch".to_string(),
+            storage: PanelStorage::Local,
+            files: vec!["docs/a.md".to_string()],
+        };
+        assert!(link.send(command.clone()));
+        assert!(link.send(Command::SetPanelStorage(PanelStorage::Local)));
+        assert_eq!(endpoint.try_recv(), Some(command));
+        assert_eq!(
+            endpoint.try_recv(),
+            Some(Command::SetPanelStorage(PanelStorage::Local))
         );
     }
 

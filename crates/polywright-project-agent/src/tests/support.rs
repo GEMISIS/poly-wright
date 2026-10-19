@@ -38,7 +38,7 @@ use polywright_testkit::{TempProject, tracing_guard, wait_until};
 use serde_json::{Value, json};
 
 use crate::service::Service;
-use crate::{ServiceParts, ViewValidator, run_service};
+use crate::{BoundFiles, ServiceParts, ViewValidator, run_service};
 
 // ── Fakes ───────────────────────────────────────────────────────────────
 
@@ -825,6 +825,28 @@ pub(crate) fn validator() -> ViewValidator {
     })
 }
 
+/// The files a document binds: every `{"file": ...}` object in it, the
+/// way polywright-a2ui's `files` finds them.
+pub(crate) fn bound_files() -> BoundFiles {
+    Arc::new(|document: &Value| {
+        let mut files = BTreeSet::new();
+        let mut stack = vec![document];
+        while let Some(value) = stack.pop() {
+            match value {
+                Value::Object(map) => {
+                    if let Some(Value::String(file)) = map.get("file") {
+                        files.insert(file.clone());
+                    }
+                    stack.extend(map.values());
+                }
+                Value::Array(items) => stack.extend(items),
+                _ => {}
+            }
+        }
+        files
+    })
+}
+
 // ── Rigs ────────────────────────────────────────────────────────────────
 
 /// Every fake, ready to become [`ServiceParts`].
@@ -924,6 +946,7 @@ impl Rig {
             reasoner: self.reasoner.clone(),
             catalog: self.catalog.clone(),
             validate_view: validator(),
+            bound_files: bound_files(),
         }
     }
 

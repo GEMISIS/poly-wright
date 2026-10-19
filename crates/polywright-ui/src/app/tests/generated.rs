@@ -12,6 +12,7 @@ use crate::screens::project::panel::PANEL_GONE;
 use crate::tests::fixtures::{TODO_VIEW, view};
 use crate::views::Page;
 use crate::views::generated::PROPOSED_NOTE;
+use crate::views::panel_frame::{ERROR_TITLE, FIX};
 
 /// A loaded rig whose workspace holds `views`, the drawer closed.
 fn with_views(views: Vec<ViewSpec>) -> Rig {
@@ -106,10 +107,10 @@ fn an_invalid_panel_or_a_failed_edit_is_shown_honestly() {
     let mut rig = with_views(vec![undescribed, view("deep", "Deep", bad_edit, true)]);
     assert_eq!(rig.nav_value("Broken"), "failed", "the nav marks it");
     rig.show("Broken");
-    assert!(rig.has_label("This panel couldn’t be shown."));
+    assert!(rig.has_label(ERROR_TITLE));
     assert!(!rig.has_label("Made for tests"));
-    rig.click("Details");
-    assert!(rig.has_label_containing("root"));
+    assert!(rig.has_label_containing("root"), "the error says why");
+    assert!(rig.has_label(".polywright/panels/broken.json"));
     rig.show("Deep");
     rig.type_into(Role::TextInput, "Deep", "x");
     rig.harness.run();
@@ -168,10 +169,28 @@ fn a_panel_that_cannot_be_shown_offers_to_have_it_fixed() {
         true,
     )]);
     rig.show("Broken");
-    rig.click("Ask the agent to fix it");
-    assert_eq!(
-        rig.project_screen().ui_state.composer,
-        "The Broken panel couldn’t be shown. Fix it: "
+    rig.click(FIX);
+    let sent = rig.commands();
+    let [
+        Command::SendMessage {
+            text,
+            panel: Some(panel),
+            ..
+        },
+    ] = &sent[..]
+    else {
+        panic!("{sent:?}");
+    };
+    assert_eq!(panel, "broken");
+    assert!(
+        text.starts_with(
+            "The “Broken” panel has an error. Its file, .polywright/panels/broken.json, says: "
+        ),
+        "{text}"
+    );
+    assert!(
+        rig.project_screen().ui_state.drawer_open,
+        "it shows the reply"
     );
 }
 

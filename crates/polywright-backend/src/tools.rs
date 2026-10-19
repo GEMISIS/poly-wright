@@ -6,6 +6,7 @@
 
 use polywright_core::capability::{ConnectHow, ContentNeed};
 use polywright_core::decision::{AutonomyLevel, DecisionCategory, Door, Impact};
+use polywright_core::panel::PanelStorage;
 use serde::{Deserialize, Serialize};
 
 /// Read a file inside the project.
@@ -148,6 +149,10 @@ pub struct ProposeViewArgs {
     pub description: String,
     /// The view as an A2UI v0.9 subset document.
     pub a2ui: serde_json::Value,
+    /// Where its file is kept; by default where the project keeps panels,
+    /// or where the panel already is.
+    #[serde(default)]
+    pub storage: Option<PanelStorage>,
 }
 
 /// Arguments of [`PROPOSE_PROJECT`].
@@ -491,6 +496,15 @@ mod tests {
         .unwrap();
         assert_eq!(args.description, "");
         assert_eq!(args.a2ui, json!({"components": []}));
+        assert_eq!(args.storage, None);
+        let local: ProposeViewArgs = serde_json::from_value(json!({
+            "id": "notes",
+            "title": "Notes",
+            "a2ui": {"components": []},
+            "storage": "local",
+        }))
+        .unwrap();
+        assert_eq!(local.storage, Some(PanelStorage::Local));
     }
 
     #[test]

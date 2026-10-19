@@ -76,6 +76,12 @@ type = { kind = "text", multiline = true }
 description = "The user's latest messages, for intent. The task says what to do."
 binds = [{ region = "request" }]
 
+[[graph.inputs]]
+name = "maintained"
+type = { kind = "text", multiline = true }
+description = "The files PolyWright's panels show, one per line as 'path - what it shows', kept current by the tasks that change what they describe."
+binds = [{ region = "maintained" }]
+
 # ─── Context layout ──────────────────────────────────────────────────────────
 # Budgets are a share of each stage's model window, as in the bundled coder.
 [graph.layout]
@@ -87,6 +93,7 @@ regions = [
     { name = "acceptance", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "project", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "request", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "maintained", kind = "pinned", budget = "1%", volatility = "stable" },
     # Loaded at spawn from the working copy. Missing files are skipped.
     { name = "conventions", kind = "pinned", budget = "2%", volatility = "stable", seed = { files = ["AGENTS.md", "CLAUDE.md", "CONVENTIONS.md", "CONTRIBUTING.md", "STYLEGUIDE.md", "STYLE.md", ".editorconfig", "rustfmt.toml", ".rustfmt.toml", ".prettierrc", ".eslintrc.json", "ruff.toml", "pyproject.toml"] } },
     { name = "architecture", kind = "pinned", budget = "3%", volatility = "stable", seed = { files = ["ARCHITECTURE.md", "DESIGN.md", "docs/ARCHITECTURE.md", "docs/architecture.md", "README.md"] } },
@@ -307,11 +314,15 @@ You are the implementation stage. Execute the plan in `plan` step by step.
   write_file and edit_file are recorded for the review.
 - Use shell only to build and run tests.
 - Stay inside this working copy. Never edit anything under `.polywright/`:
-  it is PolyWright's own state.
+  it is PolyWright's own state. The files `maintained` names are the one
+  exception.
 - Do not commit, push, or switch or create branches. PolyWright commits this
   working copy itself when you finish, and the user applies or discards it.
 - Add a dependency only when the plan or the task calls for it; record it in
   `decisions`. No global installs.
+- `maintained` lists the files PolyWright's panels show. If your change
+  alters what one of them describes, update it in this task too, with
+  edit_file, and keep any Mermaid diagram in it valid.
 
 Shell commands ask the user. Each command outside Leviath's read-only list
 (ls, cat, grep, git status, git diff and the like) waits for the user to

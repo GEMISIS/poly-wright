@@ -20,8 +20,9 @@
 //! and cancelling skip the queue: the receiving thread handles them itself,
 //! so a stop reaches the turn at once even while the dispatcher is busy.
 //! Every thread sends its events straight to the UI through a clone of the
-//! endpoint's event sender, so streamed text arrives as it is written, and
-//! nothing polls.
+//! endpoint's event sender, so streamed text arrives as it is written.
+//! Nothing polls but the panels' watcher, which looks at the files panels
+//! show about once a second while the project is open.
 
 use std::sync::Arc;
 
@@ -42,6 +43,7 @@ mod context;
 mod conversation;
 mod creator;
 mod generate;
+mod panels;
 pub mod policy;
 mod restart;
 mod service;
@@ -75,11 +77,20 @@ pub struct ServiceParts {
     /// Checks a proposed view's A2UI document, returning what is wrong with it.
     /// The composition root passes polywright-a2ui's parser.
     pub validate_view: ViewValidator,
+    /// The project files a view document binds. The composition root passes
+    /// polywright-a2ui's `files`.
+    pub bound_files: BoundFiles,
 }
 
 /// Checks an A2UI view document: `Ok` when it can be drawn, otherwise a
 /// message the Project Agent can act on.
 pub type ViewValidator = Arc<dyn Fn(&serde_json::Value) -> Result<(), String> + Send + Sync>;
+
+/// The project files an A2UI view document binds with `{"file": ...}`, by
+/// path relative to the project root; none for a document that does not
+/// parse.
+pub type BoundFiles =
+    Arc<dyn Fn(&serde_json::Value) -> std::collections::BTreeSet<String> + Send + Sync>;
 
 /// Serve `endpoint` with `parts` on the current thread until the UI drops its
 /// link. Builds its own async runtime. When the link is gone it finishes the

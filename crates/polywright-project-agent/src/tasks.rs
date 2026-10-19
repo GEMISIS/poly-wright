@@ -35,6 +35,7 @@ use polywright_core::{
 use crate::calls::NO_STATE;
 use crate::context;
 use crate::conversation::{Outstanding, Purpose};
+use crate::panels::MAINTAINED;
 use crate::policy;
 use crate::service::{Service, Target};
 use crate::specialists::as_definition;
@@ -267,6 +268,13 @@ impl Service {
     ) -> Result<(), String> {
         let requests = context::latest_requests(&conversation(&mut self.state(), id).records);
         let project = context::project_block(self.manifest().as_ref(), &self.project.name);
+        let mut context = vec![
+            ("project".to_string(), project),
+            ("request".to_string(), requests),
+        ];
+        // The files panels show, for the specialists that keep them current.
+        let maintained = self.maintained(&definition);
+        context.extend(maintained.map(|files| (MAINTAINED.to_string(), files)));
         self.launch(Launch {
             args,
             definition,
@@ -277,10 +285,7 @@ impl Service {
                 after,
             }),
             scout: None,
-            context: vec![
-                ("project".to_string(), project),
-                ("request".to_string(), requests),
-            ],
+            context,
             allow: Vec::new(),
             filing: false,
         })

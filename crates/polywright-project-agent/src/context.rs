@@ -3,6 +3,8 @@
 //! conversation's history, rebuilt verbatim from the transcript, with older
 //! tool results trimmed in the request only.
 
+use std::path::Path;
+
 use polywright_backend::tools::DISPATCH_SPECIALIST;
 use polywright_backend::{
     AgentDefinition, CancelToken, ContextBlock, SpecialistDefinition, ToolSpec, TurnItem,
@@ -11,11 +13,13 @@ use polywright_backend::{
 use polywright_core::conversation::{Message, MessageContent, Role};
 use polywright_core::decision::{DecisionRecord, DecisionStatus};
 use polywright_core::manifest::ProjectManifest;
+use polywright_core::panel;
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::store::TranscriptRecord;
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskStatus};
 use polywright_core::workspace::WorkspaceManifest;
 
+use crate::BoundFiles;
 use crate::policy::{self, EffectivePreferences};
 use crate::service::Service;
 use crate::specialists::describe_needs;
@@ -72,7 +76,9 @@ pub(crate) fn request(
     // before it stay the same for the provider's cache.
     if let Some(panel) = asked_from(records) {
         let workspace = service.store.load_workspace().unwrap_or_default();
-        context.push(block("panel", panel_block(&panel, &workspace)));
+        let mut text = panel_block(&panel, &workspace);
+        text.push_str(&shown_files(&panel, &workspace, &service.bound_files));
+        context.push(block("panel", text));
     }
     let mine = service.project_specialists();
     let ids: Vec<String> = mine
@@ -262,6 +268,14 @@ pub(crate) fn panel_block(id: &str, workspace: &WorkspaceManifest) -> String {
              (it may have been removed)."
         );
     };
+    if let Some(error) = &view.error {
+        let file = panel::panel_path(Path::new(""), view.storage, id);
+        return format!(
+            "The user is asking from the panel \"{id}\", whose file, {}, has an error: \
+             {error}\nTo fix it, call propose_view with the id \"{id}\" and the whole panel.",
+            file.display()
+        );
+    }
     let description = clipped(&view.description, PANEL_DESCRIPTION_BYTES);
     let data = view
         .a2ui
@@ -273,6 +287,21 @@ pub(crate) fn panel_block(id: &str, workspace: &WorkspaceManifest) -> String {
         view.title,
         clipped(&data, PANEL_DATA_BYTES)
     )
+}
+
+/// The line the `panel` block ends with when the panel `id` shows project
+/// files: which ones, so a change to what the panel shows goes to them.
+pub(crate) fn shown_files(id: &str, workspace: &WorkspaceManifest, bound: &BoundFiles) -> String {
+    let files: Vec<String> = workspace
+        .views
+        .iter()
+        .filter(|view| view.id == id)
+        .flat_map(|view| bound(&view.a2ui))
+        .collect();
+    match files.is_empty() {
+        true => String::new(),
+        false => format!("\nIt shows these project files: {}", files.join(", ")),
+    }
 }
 
 /// `text` cut to at most `limit` bytes at a character boundary, marked

@@ -12,6 +12,7 @@ mod decisions;
 mod errors;
 mod existing;
 mod flow;
+mod panel_files;
 mod panels;
 mod restart;
 pub(crate) mod routing;

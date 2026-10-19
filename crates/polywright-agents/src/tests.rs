@@ -266,6 +266,7 @@ fn every_project_agent_tool_matches_its_argument_type() {
         &tools,
         PROPOSE_VIEW,
         json!({
+            "storage": "local",
             "id": "open-todos",
             "title": "Open todos",
             "description": "What is left to do",
@@ -752,13 +753,18 @@ fn every_graph_is_a_well_formed_inline_graph() {
             "{id}: markdown summary"
         );
 
-        // The same five inputs, `task` required and bound to its region.
+        // The same five inputs, `task` required and bound to its region,
+        // and the files panels show for the specialists that change them.
         let inputs = graph["inputs"].as_array().expect("inputs");
         let input_names: Vec<&str> = inputs
             .iter()
             .map(|i| i["name"].as_str().expect("a name"))
             .collect();
-        assert_eq!(input_names, SPECIALIST_INPUTS, "{id}: inputs");
+        let mut expected = SPECIALIST_INPUTS.to_vec();
+        if [CODER_ID, SCAFFOLDER_ID].contains(&id.as_str()) {
+            expected.push(MAINTAINED_INPUT);
+        }
+        assert_eq!(input_names, expected, "{id}: inputs");
         assert_eq!(inputs[0]["required"], true, "{id}: task is required");
         let regions: BTreeSet<&str> = graph["layout"]["regions"]
             .as_array()
@@ -922,6 +928,37 @@ fn the_coder_and_scaffolder_can_change_files_and_report() {
         .map(str::to_string)
         .into(),
     );
+}
+
+#[test]
+fn the_coder_and_scaffolder_keep_the_files_panels_show_current() {
+    let catalog = catalog();
+    for id in [CODER_ID, SCAFFOLDER_ID] {
+        let graph = &specialist(&catalog, id).graph;
+        let input = graph["inputs"]
+            .as_array()
+            .expect("inputs")
+            .iter()
+            .find(|input| input["name"] == MAINTAINED_INPUT)
+            .expect("a maintained input");
+        assert_eq!(input.get("required"), None, "{id}: maintained is optional");
+        assert_eq!(input["binds"][0]["region"], MAINTAINED_INPUT);
+        let region = graph["layout"]["regions"]
+            .as_array()
+            .expect("regions")
+            .iter()
+            .find(|region| region["name"] == MAINTAINED_INPUT)
+            .expect("a maintained region");
+        assert_eq!(region["kind"], "pinned", "{id}");
+        let writer = stages(graph)
+            .iter()
+            .find(|stage| tools_of(stage).contains(&"edit_file"))
+            .expect("a stage that edits");
+        let prompt = writer["system_prompt"].as_str().expect("a prompt");
+        for words in ["`maintained`", "update it", "Mermaid diagram in it valid"] {
+            assert!(prompt.contains(words), "{id}: {words}");
+        }
+    }
 }
 
 #[test]
