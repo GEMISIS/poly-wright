@@ -842,7 +842,7 @@ fn every_shell_stage_keeps_approvals_few_and_respects_a_denial() {
                 )
             })
             .collect();
-        assert!(prompts.len() >= 3, "{id}: has shell stages");
+        assert!(prompts.len() >= 2, "{id}: has shell stages");
         for (name, prompt) in &prompts {
             let says = |text: &str| prompt.contains(text);
             assert!(
@@ -922,6 +922,69 @@ fn the_coder_and_scaffolder_can_change_files_and_report() {
         .map(str::to_string)
         .into(),
     );
+}
+
+#[test]
+fn the_scaffolder_plans_without_writing_or_running_anything() {
+    let catalog = catalog();
+    let graph = &specialist(&catalog, SCAFFOLDER_ID).graph;
+    let plan = stages(graph)
+        .iter()
+        .find(|stage| stage["name"] == "plan")
+        .expect("the scaffolder plans");
+    for tool in ["shell", "bash", "write_file", "edit_file"] {
+        assert!(!tools_of(plan).contains(&tool), "plan offers {tool}");
+    }
+    let prompt = plan["system_prompt"].as_str().expect("a prompt");
+    assert!(prompt.contains("This stage only plans"), "plan says so");
+    // Only build and verify run commands, so build's recorded writes are the
+    // project's first files.
+    let shell: BTreeSet<&str> = stages(graph)
+        .iter()
+        .filter(|stage| tools_of(stage).contains(&"shell"))
+        .filter_map(|stage| stage["name"].as_str())
+        .collect();
+    assert_eq!(shell, BTreeSet::from(["build", "verify"]));
+}
+
+#[test]
+fn every_choice_between_stages_falls_back_forward() {
+    // Asked "which stage next?", a model can answer with no stage's name, and
+    // Leviath then takes the first edge listed. That edge must lead forward,
+    // never back to a stage already done, or a non-answer loops the run.
+    let catalog = catalog();
+    for specialist in &catalog.specialists {
+        let graph = &specialist.graph;
+        let order: Vec<&str> = stages(graph)
+            .iter()
+            .filter_map(|stage| stage["name"].as_str())
+            .collect();
+        let at = |name: &str| {
+            order
+                .iter()
+                .position(|n| *n == name)
+                .unwrap_or_else(|| panic!("{}: no stage {name}", specialist.id))
+        };
+        for from in &order {
+            let followable: Vec<&str> = graph["edges"]
+                .as_array()
+                .expect("a graph has edges")
+                .iter()
+                .filter(|edge| edge["from"] == *from)
+                .filter(|edge| {
+                    matches!(edge["when"].as_str(), None | Some("always" | "llm_choice"))
+                })
+                .filter_map(|edge| edge["to"].as_str())
+                .collect();
+            if let [first, _, ..] = followable.as_slice() {
+                assert!(
+                    at(first) > at(from),
+                    "{}: a non-answer after {from} goes back to {first}",
+                    specialist.id
+                );
+            }
+        }
+    }
 }
 
 #[test]
