@@ -126,6 +126,46 @@ fn only_the_window_s_own_process_logs_to_the_file() {
     );
 }
 
+/// Started by Finder, the Start Menu or a desktop entry: no terminal.
+fn desktop() -> Seams {
+    Seams {
+        from_terminal: false,
+        ..Seams::default()
+    }
+}
+
+#[test]
+fn opened_from_the_desktop_the_window_opens_here_and_logs_to_the_file() {
+    let outcome = run_as(&[], &desktop());
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    assert_eq!(outcome.launches.len(), 1, "the start page, in this process");
+    assert!(outcome.launches[0].project.is_none());
+    assert!(outcome.detached.is_empty(), "nothing detaches");
+    let file = LogTarget::File(PathBuf::from("/logs/polywright.log"));
+    assert_eq!(outcome.targets, [file]);
+}
+
+#[test]
+fn finder_s_process_serial_number_is_ignored() {
+    let outcome = run_as(&["-psn_0_1234567"], &desktop());
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    assert_eq!(outcome.launches.len(), 1);
+    let from_terminal = run(&["-psn_0_1234567"]);
+    assert_eq!(
+        from_terminal.detached,
+        [os(&["--detached"])],
+        "not passed on"
+    );
+}
+
+#[test]
+fn a_terminal_command_with_no_terminal_still_logs_to_stderr() {
+    let temp = TempProject::named("demo");
+    let outcome = run_as(&["info", path_arg(temp.path())], &desktop());
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    assert_eq!(outcome.targets, [LogTarget::Stderr]);
+}
+
 #[test]
 fn the_terminal_commands_take_foreground_and_ignore_it() {
     let temp = TempProject::named("demo");

@@ -36,11 +36,27 @@ An agentic environment that builds the workspace around your product.
 - **Project Creator.** `polywright new <dir>` interviews you about the product and the technology, and pushes back on choices that are hard for agents to build, run or debug. It then sets up the project and has the scaffolder create it.
 - **A responsive, pleasant native shell.** It is egui on wgpu. The UI thread never blocks: all I/O runs on a background worker. Every control responds in the same frame. Clicks make no sound; an optional chime, off by default, plays when long work finishes while the window is in the background. The theme follows the system, or you can choose one in Settings.
 
+## Install
+
+Download the installer for your machine from the [releases](https://github.com/GEMISIS/poly-wright/releases) (`latest` is the stable channel; `beta` and `alpha` are newer):
+
+| OS | Installer | What it does |
+|---|---|---|
+| macOS | `polywright-macos-arm64.dmg` (Apple silicon) or `polywright-macos-x64.dmg` (Intel) | Open it and drag PolyWright to Applications. |
+| Windows | `polywright-windows-x64.msi` | Installs for you alone in `%LOCALAPPDATA%\Programs\PolyWright`, with no administrator prompt. Adds PolyWright to the Start Menu and `polywright` to your PATH. Uninstall it from Settings > Apps. |
+| Linux | `polywright-linux-x64.AppImage` or `polywright-linux-arm64.AppImage` | `chmod +x` it and run it. |
+
+The installers aren't signed yet, so the first launch asks you once:
+- **macOS** says Apple can't check PolyWright for malicious software. Right-click PolyWright in Applications and choose **Open**, or open it once and then choose **Open Anyway** in System Settings > Privacy & Security.
+- **Windows** SmartScreen says it protected your PC. Choose **More info**, then **Run anyway**.
+
+Opened from Finder, the Start Menu or a desktop entry, PolyWright opens its start page. On macOS, `polywright` isn't on your PATH yet after a `.dmg` install. Link it yourself with `ln -s /Applications/PolyWright.app/Contents/MacOS/polywright ~/.local/bin/polywright`, or install from source (below), which does it for you. Each release also carries the bare `polywright` binary as an archive, for the command line alone, and a `SHA256SUMS` to check any download with.
+
 ## Requirements
 
-- [rustup](https://rustup.rs). `rust-toolchain.toml` pins the compiler. On Linux, see [Linux](#linux).
+- **To build from source:** [rustup](https://rustup.rs). `rust-toolchain.toml` pins the compiler. On Linux, see [Linux](#linux).
 - **git.** Tasks run on branches, so a project folder must be the root of its own repository. PolyWright offers to run `git init` when it isn't; it asks first, since that is a one-way door.
-- **[Leviath](https://leviath.dev)** (`lev`) on your PATH, with a model provider configured (`lev setup`). It runs the specialists.
+- **[Leviath](https://leviath.dev)** (`lev`) on your PATH. It runs the specialists. PolyWright's first-run setup shows how to install it and passes your key through to it.
   - PolyWright starts its own `lev serve` for each window: loopback only, with a random token passed in the environment.
   - It never replaces or stops your Leviath daemon. If your daemon is a different build from `lev`, Setup tells you to restart it yourself.
   - A task keeps running in Leviath if you close the window, and is followed again the next time you open the project.
@@ -56,7 +72,7 @@ cargo xtask demo                                  # a fresh, committed copy of s
 cargo run -p polywright -- open /path/it/printed  # or: chat /path/it/printed
 ```
 
-Like `code .`, a window command returns to the shell at once and the window carries on by itself. Add `--foreground` (or `--wait`) to keep it attached to the terminal until it closes.
+Like `code .`, a window command returns to the shell at once and the window carries on by itself. Add `--foreground` (or `--wait`) to keep it attached to the terminal until it closes. Started with no terminal, from Finder, the Start Menu or a desktop entry, PolyWright opens its window in the same process and logs to its log file.
 
 Then:
 1. Set the folder up when PolyWright offers to. The Project Creator reads the code and saves PolyWright's configuration with it (or choose Skip the interview).
@@ -125,6 +141,28 @@ Tasks also create `polywright/<task>` branches. PolyWright's own commits on thos
 
 Per-user settings (autonomy default, credential source, model) live in your OS config directory, under `dev.polywright.app/settings.toml`.
 
+## Running from source
+
+```bash
+cargo run -p polywright                      # uses your installed settings, key and Leviath
+cargo run -p polywright -- --sandbox         # an isolated sandbox, like a second clean install
+cargo run -p polywright -- sandbox reset     # start the sandbox over
+cargo xtask install                          # install from source, as the installer would
+```
+
+The sandbox keeps its own settings, key, projects folder and Leviath daemon, ignores API keys in your environment, never touches your installed copy or Leviath, and says "Sandbox" in the window. It keeps its state between runs until you reset it. `POLYWRIGHT_SANDBOX=1` works like `--sandbox`. Release builds accept both too, but don't list them in `--help`.
+
+### Installing from source
+
+`cargo xtask install` builds a release and installs it exactly where the installer would. It replaces an installer-made copy, and prints what went where:
+- **macOS:** `/Applications/PolyWright.app`, or `~/Applications` if `/Applications` isn't writable. It also links `polywright` into `/usr/local/bin` if that is writable, otherwise into `~/.local/bin`, and says so if that folder isn't on your PATH.
+- **Windows:** `%LOCALAPPDATA%\Programs\PolyWright`, a Start Menu shortcut, and the folder on your user PATH, as the `.msi` does.
+- **Linux:** `~/.local/bin/polywright`, its desktop entry and its icons under `~/.local/share`.
+
+`cargo xtask install --dest <dir>` installs under `<dir>` instead, treating it as both `/` and your home folder, and changes no PATH. Tests and smoke runs use it. `cargo xtask package` builds this machine's installer into `target/package/`.
+
+The app icon is rendered from the logo mark that the app itself draws. `cargo xtask icons` regenerates `packaging/icons/` through the gallery (the `.icns` only on a Mac). The icons are committed, so packaging needs no GPU.
+
 ## Debugging
 
 ```bash
@@ -153,22 +191,6 @@ Two live tests are opt-in and spend real tokens or start a real Leviath:
 - `cargo test -p polywright-leviath -- --ignored`, which refuses to run unless `LEVIATH_HOME` points at a throwaway directory.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the full policy.
-
-### Testing a clean install
-
-To try the whole first-run flow (onboarding, the key, Leviath, new projects, specialists) while your own PolyWright and Leviath stay untouched, run it in a sandbox profile:
-
-```bash
-cargo xtask sandbox                                   # build, then run `polywright --profile sandbox`
-cargo xtask sandbox --name try-keys --reset           # start over: a true first launch
-cargo xtask sandbox --name try-keys -- --foreground   # anything after `--` goes to polywright
-```
-
-A profile keeps everything in its own folder, `<data dir>/dev.polywright.app/profiles/<name>/` (`config/`, `storage/`, `logs/`, `leviath/`, `Projects/`). Its key is its own keychain item (`dev.polywright.app.profile.<name>`), and it never reads or writes `dev.polywright.app` or Leviath's `dev.leviath.lev`. Every `lev` it runs gets `LEVIATH_HOME=<profile>/leviath`, so it has its own daemon, config and stored keys, and your daemon is never contacted. The window title and the start page and toolbar say "Sandbox · <name>".
-
-`cargo xtask sandbox` runs PolyWright without the `*_API_KEY` and `*_TOKEN` variables of your shell, and a profile ignores keys in the environment anyway unless you add `--profile-env`. `--reset` stops the profile's Leviath daemon, deletes its keychain item and removes its folders, printing each. `polywright --profile <name> profile` shows where a profile keeps things; `POLYWRIGHT_PROFILE=<name>` works like `--profile`, which release builds accept too but don't list in `--help`.
-
-On macOS the profile's `LEVIATH_HOME` is usually a short link in `~/Library/Caches/dev.polywright.app/` to `<profile>/leviath`, because Leviath's control socket path must stay under 104 bytes.
 
 ## Crates
 

@@ -2,9 +2,13 @@
 //! environment, logger, audio device, eframe) and the real service parts
 //! (project store, git, settings file, OS credential store, Leviath, Meta's
 //! API) into the tested library, each in the profile the command line names
-//! (the real installation, or a sandbox: see `polywright::profile`).
-//! Excluded from the coverage gate, so it stays thin. No `windows_subsystem` attribute: it would detach the one binary
-//! from the console on Windows and swallow the CLI's output.
+//! (the real installation, or the sandbox: see `polywright::profile`).
+//! Excluded from the coverage gate, so it stays thin.
+//!
+//! No `windows_subsystem` attribute: it would detach the one binary from the
+//! console on Windows and swallow the CLI's output. The Start Menu runs the
+//! `polywright-app` launcher instead, which starts this program with no
+//! console (`polywright::detach::launch_app`).
 
 use std::ffi::OsString;
 use std::io::{BufReader, IsTerminal};
@@ -49,6 +53,8 @@ fn run(services: &Arc<ServiceThreads>) -> u8 {
     let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
     let stdin = std::io::stdin();
     let stdin_is_terminal = stdin.is_terminal();
+    let from_terminal =
+        detach::from_terminal(stdin_is_terminal, out.is_terminal(), err.is_terminal());
     // Headless commands wait on this bell; the service rings it where the
     // window would repaint, and `chat` rings it for each line typed.
     let bell = Doorbell::default();
@@ -58,7 +64,7 @@ fn run(services: &Arc<ServiceThreads>) -> u8 {
     };
     let wait = || bell.wait(POLL_INTERVAL);
     let launch = |cfg: LaunchConfig| launch_gui(cfg, Arc::clone(services));
-    let exe = launcher::program_path(std::env::current_exe());
+    let exe = own_program();
     let detach = |args: &[OsString]| Ok(detach::spawn(&exe, args)?);
     let recents = |profile: &Profile| launcher::recents_store(profile.recents_path());
     let log_file = |profile: &Profile| logging::profile_log_file(profile, std::env::consts::OS);
@@ -67,6 +73,7 @@ fn run(services: &Arc<ServiceThreads>) -> u8 {
         err: &mut err,
         stdin: Box::new(BufReader::new(stdin)),
         stdin_is_terminal,
+        from_terminal,
         env: &SystemEnv,
         dirs: BaseDirs::system(),
         os: std::env::consts::OS,
@@ -84,6 +91,12 @@ fn run(services: &Arc<ServiceThreads>) -> u8 {
     run_from(std::env::args_os().collect(), host)
 }
 
+/// The program new windows run: this one, or the AppImage it came in.
+fn own_program() -> PathBuf {
+    let var = |name: &str| std::env::var(name).ok();
+    launcher::own_program(std::env::current_exe(), var("APPIMAGE"), var("APPDIR"))
+}
+
 /// The real `lev` parts for `profile`: in a sandbox, every `lev` runs in the
 /// sandbox's own Leviath home.
 fn leviath_parts(profile: &Profile) -> LeviathParts {
@@ -96,18 +109,18 @@ fn credentials(profile: &Profile) -> KeyringCredentials {
     KeyringCredentials::system_in(KeyScope::for_profile(profile))
 }
 
-/// A sandbox's daemon and keychain item, for `profile --reset`. Refuses the
+/// The sandbox's daemon and keychain item, for `sandbox reset`. Refuses the
 /// real installation's outright.
 struct SystemSandboxTools;
 
 impl SandboxTools for SystemSandboxTools {
     fn stop_daemon(&self, profile: &Profile) -> Result<String, String> {
-        profile.as_sandbox().ok_or("not a sandbox profile")?;
+        profile.as_sandbox().ok_or("not the sandbox")?;
         polywright_leviath::stop_daemon_now(&leviath_parts(profile))
     }
 
     fn forget_key(&self, profile: &Profile) -> Result<bool, String> {
-        profile.as_sandbox().ok_or("not a sandbox profile")?;
+        profile.as_sandbox().ok_or("not the sandbox")?;
         credentials(profile).forget().map_err(|e| e.to_string())
     }
 }
@@ -164,7 +177,7 @@ fn launcher_parts(profile: &Profile) -> LauncherParts {
         settings: launcher::settings_store(profile.settings_path()),
         picker: Arc::new(RfdPicker),
         spawner: Arc::new(SystemSpawner::default()),
-        exe: launcher::program_path(std::env::current_exe()),
+        exe: own_program(),
         os: std::env::consts::OS,
         now: SystemTime::now,
         credentials: Arc::new(credentials(profile)),

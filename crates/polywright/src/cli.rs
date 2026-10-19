@@ -9,7 +9,7 @@
 //! | `polywright info [DIR] [--json]` | Print a project summary without a window |
 //! | `polywright setup [DIR] [--json]` | Print what PolyWright needs and what is missing ([`crate::setup`]) |
 //! | `polywright key [--share] < FILE` | Store the model API key read from stdin ([`crate::key`]) |
-//! | `polywright --profile NAME profile [--reset]` | Show, or remove, a sandbox profile ([`crate::profile`]) |
+//! | `polywright sandbox reset` | Start the dev sandbox over: stop its Leviath daemon, delete its key, remove its folders ([`crate::profile`]) |
 //!
 //! A window command returns at once, like `code .`: it checks its arguments,
 //! starts the window as a process of its own ([`crate::detach`]) and leaves
@@ -22,12 +22,12 @@
 //! another command. `--debug-ui` exists in development builds only: a release
 //! build hides it from `--help` and refuses it (see [`command`]).
 //!
-//! `--profile <NAME>` (or `POLYWRIGHT_PROFILE`) runs PolyWright in a sandbox
-//! profile, a clean install that never touches the real one, and
-//! `--profile-env` lets it use API keys from the environment
-//! ([`crate::profile`]). Both are global and go on to the windows PolyWright
-//! starts. A release build hides them, and the `profile` command, from
-//! `--help` but still accepts them, so a packaged build can be tried in a
+//! `--sandbox` (or `POLYWRIGHT_SANDBOX=1`) runs PolyWright in the one dev
+//! sandbox, a clean install that never touches the real one and keeps its
+//! state between runs ([`crate::profile`]). It is global and goes on to the
+//! windows PolyWright starts. Without it PolyWright uses the normal per-user
+//! settings. A release build hides `--sandbox` and the `sandbox` command from
+//! `--help` but still accepts them, so a packaged build can be tried in the
 //! sandbox too.
 //!
 //! Two flags are hidden, for the windows PolyWright starts itself:
@@ -39,7 +39,6 @@
 use std::path::PathBuf;
 
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
-use polywright_core::profile::{NameError, ProfileName};
 
 /// The hidden flag that marks a window's own process: the one a terminal
 /// command or a running window started. It opens its window in the
@@ -89,15 +88,11 @@ pub struct Cli {
     #[arg(long = "detached", hide = true, global = true)]
     pub detached: bool,
 
-    /// Run in the sandbox profile NAME: a clean install that never touches
-    /// the real one (lowercase letters, digits and dashes); also
-    /// POLYWRIGHT_PROFILE
-    #[arg(long, global = true, value_name = "NAME", value_parser = profile_name, display_order = 102)]
-    pub profile: Option<ProfileName>,
-
-    /// In a sandbox profile, use API keys from the environment too
-    #[arg(long = "profile-env", global = true, display_order = 103)]
-    pub profile_env: bool,
+    /// Run in the dev sandbox: a clean install that never touches the real
+    /// one and keeps its state between runs; also POLYWRIGHT_SANDBOX=1.
+    /// `polywright sandbox reset` starts it over
+    #[arg(long, global = true, display_order = 102)]
+    pub sandbox: bool,
 
     /// Window options for opening the start page when no command is given.
     #[command(flatten)]
@@ -133,23 +128,17 @@ impl Cli {
     }
 }
 
-/// `text` as a profile name, for clap.
-fn profile_name(text: &str) -> Result<ProfileName, NameError> {
-    ProfileName::parse(text)
-}
-
 /// The command line as a build offers it: a development build (`dev_build`)
-/// lists `--debug-ui` and the sandbox profile options, and a release build
-/// hides them, wherever they appear (it still accepts the profile options).
+/// lists `--debug-ui`, `--sandbox` and the `sandbox` command, and a release
+/// build hides them, wherever they appear (it still accepts the sandbox).
 pub fn command(dev_build: bool) -> clap::Command {
     let hide = |arg: clap::Arg| arg.hide(!dev_build);
     Cli::command()
         .mut_arg("debug_ui", hide)
-        .mut_arg("profile", hide)
-        .mut_arg("profile_env", hide)
+        .mut_arg("sandbox", hide)
         .mut_subcommand("open", |open| open.mut_arg("debug_ui", hide))
         .mut_subcommand("new", |new| new.mut_arg("debug_ui", hide))
-        .mut_subcommand("profile", |profile| profile.hide(!dev_build))
+        .mut_subcommand("sandbox", |sandbox| sandbox.hide(!dev_build))
 }
 
 /// The subcommands.
@@ -171,9 +160,8 @@ pub enum CliCommand {
     /// Store the model API key, read from stdin
     #[command(after_help = KEY_HELP)]
     Key(KeyArgs),
-    /// Show where a sandbox profile keeps things, or remove it with --reset
-    /// (give --profile NAME)
-    Profile(ProfileArgs),
+    /// Manage the dev sandbox that --sandbox runs in
+    Sandbox(SandboxArgs),
 }
 
 /// Options for the window, shared by `open`, `new` and the bare command
@@ -262,11 +250,18 @@ pub struct KeyArgs {
     pub share: bool,
 }
 
-/// Arguments to `polywright profile`.
+/// Arguments to `polywright sandbox`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Args)]
-pub struct ProfileArgs {
-    /// Stop the profile's Leviath daemon, delete its keychain item and
-    /// remove its folders, so the next run is a first launch
-    #[arg(long)]
-    pub reset: bool,
+pub struct SandboxArgs {
+    /// What to do with the sandbox.
+    #[command(subcommand)]
+    pub action: SandboxAction,
+}
+
+/// What `polywright sandbox` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
+pub enum SandboxAction {
+    /// Start the sandbox over: stop its Leviath daemon, delete its key and
+    /// remove its folders, so the next --sandbox run is a first launch
+    Reset,
 }

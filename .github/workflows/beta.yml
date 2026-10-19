@@ -29,7 +29,8 @@ permissions:
   contents: read
 
 jobs:
-  # Beta rebuilds nothing. It republishes alpha's exact archives, after
+  # Beta rebuilds nothing. It republishes alpha's exact archives and
+  # installers (every file the alpha release carries), after
   # checking them against alpha's SHA256SUMS, so what was tested as alpha is
   # byte for byte what beta ships.
   promote:
@@ -160,20 +161,20 @@ jobs:
             Source commit: ${{ steps.alpha.outputs.sha }}
             Promoted: ${{ steps.alpha.outputs.date }}
 
-            These are the alpha's archives, checked against its SHA256SUMS.
+            These are the alpha's archives and installers, checked against its SHA256SUMS.
             The prod workflow promotes them to a versioned release.
 
             ### Install
 
-            Download the archive for your platform and `SHA256SUMS`, then:
-            ```bash
-            sha256sum -c SHA256SUMS --ignore-missing
-            tar xzf polywright-*.tar.gz    # or unzip on Windows
-            ./polywright --version
-            ```
+            Download the installer for your platform:
+            - **macOS:** `polywright-macos-arm64.dmg` (Apple silicon) or `polywright-macos-x64.dmg` (Intel). Open it and drag PolyWright to Applications.
+            - **Windows:** `polywright-windows-x64.msi`. It installs for you alone, adds PolyWright to the Start Menu and `polywright` to your PATH, and uninstalls from Settings > Apps.
+            - **Linux:** `polywright-linux-x64.AppImage` or `polywright-linux-arm64.AppImage`. Make it executable (`chmod +x`) and run it.
 
-            The binaries are unsigned. On macOS, clear the quarantine flag with
-            `xattr -d com.apple.quarantine polywright`. On Linux, PolyWright needs
-            libxkbcommon, Wayland or X11, Vulkan or GL drivers, and libasound2.
+            The installers are unsigned, so the first launch asks once:
+            - macOS: right-click PolyWright in Applications and choose Open, or use System Settings > Privacy & Security > Open Anyway.
+            - Windows: in the SmartScreen prompt, choose More info > Run anyway.
+
+            The archives hold the bare `polywright` binary, for the command line. Check any download with `sha256sum -c SHA256SUMS --ignore-missing`. On macOS, clear an archive's quarantine flag with `xattr -d com.apple.quarantine polywright`. On Linux, PolyWright needs libxkbcommon, Wayland or X11, Vulkan or GL drivers, and libasound2.
           prerelease: true
           files: release/*

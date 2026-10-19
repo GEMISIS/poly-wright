@@ -15,12 +15,12 @@ use crate::fakes::{ClosedPipe, FakeService, Step, ready_report};
 use crate::logging::{DEFAULT_FILTER, LogSource};
 
 /// An environment with a chosen working directory (or none: it was deleted),
-/// a chosen `POLYWRIGHT_LOG` and `POLYWRIGHT_PROFILE`, and these names set.
+/// a chosen `POLYWRIGHT_LOG` and `POLYWRIGHT_SANDBOX`, and these names set.
 #[derive(Default)]
 struct FakeEnv {
     cwd: Option<PathBuf>,
     log: Option<String>,
-    profile: Option<String>,
+    sandbox: Option<String>,
 }
 
 impl FakeEnv {
@@ -42,8 +42,8 @@ impl Env for FakeEnv {
     fn var(&self, key: &str) -> Option<String> {
         match key {
             logging::ENV_VAR => self.log.clone(),
-            polywright_core::profile::PROFILE_ENV => self.profile.clone(),
-            other => panic!("only POLYWRIGHT_LOG and POLYWRIGHT_PROFILE are read, not {other}"),
+            polywright_core::profile::SANDBOX_ENV => self.sandbox.clone(),
+            other => panic!("only POLYWRIGHT_LOG and POLYWRIGHT_SANDBOX are read, not {other}"),
         }
     }
 
@@ -62,14 +62,14 @@ impl SandboxTools for FakeTools {
     fn stop_daemon(&self, profile: &Profile) -> Result<String, String> {
         self.calls
             .borrow_mut()
-            .push(format!("stop {}", profile.name().unwrap_or_default()));
+            .push(format!("stop {}", profile.label().unwrap_or_default()));
         Ok("daemon stopped".to_string())
     }
 
     fn forget_key(&self, profile: &Profile) -> Result<bool, String> {
         self.calls
             .borrow_mut()
-            .push(format!("forget {}", profile.name().unwrap_or_default()));
+            .push(format!("forget {}", profile.label().unwrap_or_default()));
         Ok(false)
     }
 }
@@ -105,6 +105,9 @@ struct Seams {
     stdin: &'static [u8],
     /// Whether stdin is a terminal.
     terminal: bool,
+    /// Whether any of the standard streams is a terminal: false when
+    /// Finder, the Start Menu or a desktop entry started PolyWright.
+    from_terminal: bool,
     /// The service headless commands talk to. The default one says nothing,
     /// and panics if anything waits on it.
     service: FakeService,
@@ -123,6 +126,7 @@ impl Default for Seams {
             recents_fail: false,
             stdin: b"",
             terminal: false,
+            from_terminal: true,
             service: FakeService::silent(Vec::new()),
             dirs: BaseDirs::default(),
         }
@@ -217,6 +221,7 @@ fn run_seams(list: &[&str], env: &FakeEnv, seams: &Seams, out: &mut dyn Write) -
             err: &mut err,
             stdin: Box::new(seams.stdin),
             stdin_is_terminal: seams.terminal,
+            from_terminal: seams.from_terminal,
             env,
             dirs: seams.dirs.clone(),
             os: "linux",

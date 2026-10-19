@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use polywright_core::profile::{BaseDirs, ProfileName};
+use polywright_core::profile::BaseDirs;
 
 use super::*;
 
@@ -9,7 +9,7 @@ fn sandbox() -> Profile {
         data: Some(PathBuf::from("/data")),
         ..BaseDirs::default()
     };
-    Profile::sandbox(ProfileName::parse("try").unwrap(), false, dirs).unwrap()
+    Profile::sandbox(dirs).unwrap()
 }
 
 fn project() -> Project {
@@ -45,9 +45,9 @@ fn the_title_names_the_project_first() {
 fn a_sandbox_s_title_says_so() {
     assert_eq!(
         window_title(Some(&project()), &sandbox()),
-        "todo-web — PolyWright — Sandbox · try"
+        "todo-web — PolyWright — Sandbox"
     );
-    assert_eq!(window_title(None, &sandbox()), "PolyWright — Sandbox · try");
+    assert_eq!(window_title(None, &sandbox()), "PolyWright — Sandbox");
 }
 
 #[test]
@@ -59,12 +59,12 @@ fn a_sandbox_keeps_its_window_state_in_its_own_storage() {
     assert_eq!(
         options.persistence_path,
         Some(PathBuf::from(
-            "/data/dev.polywright.app/profiles/try/storage/app.ron"
+            "/data/dev.polywright.app/profiles/sandbox/storage/app.ron"
         ))
     );
     assert_eq!(
         options.viewport.title.as_deref(),
-        Some("todo-web — PolyWright — Sandbox · try")
+        Some("todo-web — PolyWright — Sandbox")
     );
     assert_eq!(native_options(&config(None)).persistence_path, None);
 }
@@ -80,6 +80,15 @@ fn native_options_open_a_centered_wgpu_window_that_remembers_its_place() {
     assert_eq!(options.renderer, eframe::Renderer::Wgpu);
     assert!(options.centered);
     assert!(options.persist_window);
+    let icon = viewport.icon.as_deref().expect("the app icon");
+    assert_eq!((icon.width, icon.height), (512, 512));
+    assert_eq!(icon.rgba.len(), 512 * 512 * 4);
+}
+
+#[test]
+fn only_a_png_makes_a_window_icon() {
+    assert!(window_icon(ICON_PNG).is_some());
+    assert!(window_icon(b"not a png").is_none());
 }
 
 #[test]

@@ -2,10 +2,6 @@ use super::*;
 use crate::recents::FileRecentsStore;
 use crate::settings::{FileSettingsStore, default_projects_folder};
 
-fn name(text: &str) -> ProfileName {
-    ProfileName::parse(text).unwrap()
-}
-
 /// Folders under `base`, as a fake OS would report them.
 fn dirs_in(base: &Path) -> BaseDirs {
     BaseDirs {
@@ -17,55 +13,15 @@ fn dirs_in(base: &Path) -> BaseDirs {
     }
 }
 
-fn sandbox(base: &Path, profile: &str) -> Profile {
-    Profile::sandbox(name(profile), false, dirs_in(base)).unwrap()
+fn sandbox(base: &Path) -> Profile {
+    Profile::sandbox(dirs_in(base)).unwrap()
 }
 
 #[test]
-fn a_name_is_lowercase_letters_digits_and_dashes() {
-    assert_eq!(name("try-2").as_str(), "try-2");
-    assert_eq!(name("try-2").to_string(), "try-2");
-    assert_eq!("smoke".parse::<ProfileName>(), Ok(name("smoke")));
-    assert_eq!(ProfileName::parse(""), Err(NameError::Empty));
-    assert_eq!(ProfileName::parse("Try"), Err(NameError::Invalid('T')));
-    assert_eq!(ProfileName::parse("a b"), Err(NameError::Invalid(' ')));
-    assert_eq!(ProfileName::parse("../x"), Err(NameError::Invalid('.')));
-    assert_eq!(ProfileName::parse("a_b"), Err(NameError::Invalid('_')));
-    assert_eq!(
-        ProfileName::parse(&"a".repeat(32)),
-        Ok(name(&"a".repeat(32)))
-    );
-    assert_eq!(
-        ProfileName::parse(&"a".repeat(33)),
-        Err(NameError::TooLong(33))
-    );
-}
-
-#[test]
-fn name_errors_say_what_is_allowed() {
-    assert_eq!(
-        NameError::Empty.to_string(),
-        "a profile name can't be empty"
-    );
-    assert_eq!(
-        NameError::Invalid('T').to_string(),
-        "a profile name has only lowercase letters, digits and dashes, not 'T'"
-    );
-    assert_eq!(
-        NameError::TooLong(40).to_string(),
-        "a profile name has at most 32 characters; this one has 40"
-    );
-    assert_eq!(
-        ProfileError::Name(NameError::Empty).to_string(),
-        "a profile name can't be empty"
-    );
-    assert_eq!(
-        ProfileError::from(NameError::Empty),
-        ProfileError::Name(NameError::Empty)
-    );
+fn the_error_says_what_is_missing() {
     assert_eq!(
         ProfileError::NoDataDir.to_string(),
-        "this system has no data folder to keep the sandbox profile in"
+        "this system has no data folder to keep the sandbox in"
     );
 }
 
@@ -92,7 +48,6 @@ fn the_real_installation_keeps_every_path_it_always_had() {
     assert_eq!(real.storage_file(), None, "eframe finds it from the app id");
     assert_eq!(real.log_dir(), None, "it logs where it always has");
     assert_eq!(real.as_sandbox(), None);
-    assert_eq!(real.name(), None);
     assert_eq!(real.label(), None);
     assert!(real.uses_env_keys());
     assert!(real.args().is_empty());
@@ -121,15 +76,12 @@ fn the_real_paths_follow_the_reported_folders() {
 #[test]
 fn a_sandbox_keeps_everything_under_its_root() {
     let base = Path::new("/os");
-    let profile = sandbox(base, "try");
-    let root = base.join("data/dev.polywright.app/profiles/try");
+    let profile = sandbox(base);
+    let root = base.join("data/dev.polywright.app/profiles/sandbox");
     let sandbox = profile.as_sandbox().unwrap();
     assert_eq!(sandbox.root(), root);
-    assert_eq!(sandbox.name(), &name("try"));
-    assert!(!sandbox.allows_env());
     assert_eq!(sandbox.sidecars(), root.join("sidecars"));
-    assert_eq!(profile.name(), Some("try"));
-    assert_eq!(profile.label().as_deref(), Some("Sandbox · try"));
+    assert_eq!(profile.label(), Some("Sandbox"));
     assert_eq!(profile.config_dir(), Some(root.join("config")));
     assert_eq!(
         profile.settings_path(),
@@ -143,18 +95,7 @@ fn a_sandbox_keeps_everything_under_its_root() {
     assert_eq!(profile.log_dir(), Some(root.join("logs")));
     assert_eq!(profile.projects_folder(), root.join("Projects"));
     assert!(!profile.uses_env_keys());
-    assert_eq!(profile.args(), vec!["--profile=try".to_string()]);
-}
-
-#[test]
-fn a_sandbox_that_allows_env_keys_says_so_and_passes_it_on() {
-    let profile = Profile::sandbox(name("try"), true, dirs_in(Path::new("/os"))).unwrap();
-    assert!(profile.uses_env_keys());
-    assert!(profile.as_sandbox().unwrap().allows_env());
-    assert_eq!(
-        profile.args(),
-        vec!["--profile=try".to_string(), "--profile-env".to_string()]
-    );
+    assert_eq!(profile.args(), vec!["--sandbox"]);
 }
 
 #[test]
@@ -163,10 +104,7 @@ fn a_sandbox_needs_a_data_folder() {
         data: None,
         ..dirs_in(Path::new("/os"))
     };
-    assert_eq!(
-        Profile::sandbox(name("try"), false, dirs),
-        Err(ProfileError::NoDataDir)
-    );
+    assert_eq!(Profile::sandbox(dirs), Err(ProfileError::NoDataDir));
 }
 
 #[test]
@@ -185,11 +123,8 @@ fn socket_limits_follow_the_os() {
 #[test]
 fn a_short_leviath_home_is_the_sandbox_folder_itself() {
     let base = Path::new("/os");
-    let home = sandbox(base, "try")
-        .as_sandbox()
-        .unwrap()
-        .leviath_home("macos");
-    let dir = base.join("data/dev.polywright.app/profiles/try/leviath");
+    let home = sandbox(base).as_sandbox().unwrap().leviath_home("macos");
+    let dir = base.join("data/dev.polywright.app/profiles/sandbox/leviath");
     assert_eq!(
         home,
         LeviathHome {
@@ -203,13 +138,13 @@ fn a_short_leviath_home_is_the_sandbox_folder_itself() {
 #[test]
 fn a_long_leviath_home_is_reached_through_a_short_link() {
     let base = PathBuf::from(format!("/{}", "u".repeat(60)));
-    let profile = sandbox(&base, "smoke");
+    let profile = sandbox(&base);
     let home = profile.as_sandbox().unwrap().leviath_home("macos");
     assert!(socket_len(&home.dir) > 103);
     assert!(home.linked());
     assert_eq!(
         home.dir,
-        base.join("data/dev.polywright.app/profiles/smoke/leviath")
+        base.join("data/dev.polywright.app/profiles/sandbox/leviath")
     );
     let link = home.home.to_string_lossy().into_owned();
     assert!(
@@ -221,13 +156,8 @@ fn a_long_leviath_home_is_reached_through_a_short_link() {
         ),
         "{link}"
     );
-    // Stable for a name, different between names.
+    // Stable between runs.
     assert_eq!(profile.as_sandbox().unwrap().leviath_home("macos"), home);
-    let other = sandbox(&base, "other")
-        .as_sandbox()
-        .unwrap()
-        .leviath_home("macos");
-    assert_ne!(other.home, home.home);
     // Windows has no socket path to keep short, and Linux allows a little more.
     assert!(
         !profile
@@ -241,7 +171,7 @@ fn a_long_leviath_home_is_reached_through_a_short_link() {
         cache: None,
         ..dirs_in(&base)
     };
-    let bare = Profile::sandbox(name("smoke"), false, no_cache).unwrap();
+    let bare = Profile::sandbox(no_cache).unwrap();
     assert!(!bare.as_sandbox().unwrap().leviath_home("macos").linked());
 }
 
@@ -254,7 +184,7 @@ fn the_short_hash_is_fnv_1a() {
 #[test]
 fn preparing_makes_every_folder() {
     let temp = tempfile::tempdir().unwrap();
-    let profile = sandbox(temp.path(), "try");
+    let profile = sandbox(temp.path());
     let sandbox = profile.as_sandbox().unwrap();
     sandbox.prepare("windows").unwrap();
     for dir in ["config", "storage", "logs", "leviath", "Projects"] {
@@ -273,7 +203,7 @@ fn preparing_fails_when_the_root_cannot_be_made() {
     let temp = tempfile::tempdir().unwrap();
     let blocker = temp.path().join("data");
     std::fs::write(&blocker, b"a file").unwrap();
-    let profile = sandbox(temp.path(), "try");
+    let profile = sandbox(temp.path());
     assert!(profile.as_sandbox().unwrap().prepare("windows").is_err());
 }
 
@@ -284,7 +214,7 @@ mod links {
     /// A sandbox whose Leviath home needs a link, under `temp`.
     fn linked(temp: &Path) -> Profile {
         let base = temp.join("u".repeat(80));
-        sandbox(&base, "smoke")
+        sandbox(&base)
     }
 
     #[test]
@@ -351,7 +281,7 @@ mod links {
 #[test]
 fn a_root_that_cannot_be_removed_fails() {
     let temp = tempfile::tempdir().unwrap();
-    let profile = sandbox(temp.path(), "try");
+    let profile = sandbox(temp.path());
     let sandbox = profile.as_sandbox().unwrap();
     // The root is a file: removing it as a folder fails.
     std::fs::create_dir_all(sandbox.root().parent().unwrap()).unwrap();

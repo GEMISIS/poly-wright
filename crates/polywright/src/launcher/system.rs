@@ -53,7 +53,7 @@ pub const NEW_PROJECT_FLAG: &str = "--new-project";
 /// The command-line arguments that make a new PolyWright process open the
 /// window `request` asks for, in `profile`. They start with [`DETACHED_FLAG`]:
 /// the new process is already on its own, so it opens its window itself and
-/// logs to the log file. A sandbox profile's flags follow, so the new window
+/// logs to the log file. The sandbox's flag follows, so the new window
 /// stays in the sandbox.
 pub fn window_args(request: &WindowRequest, profile: &Profile) -> Vec<OsString> {
     let mut args = vec![OsString::from(DETACHED_FLAG)];

@@ -39,7 +39,7 @@ pub struct Entry {
 }
 
 /// Where the entries live: where the host says ([`Host::sidecars`], a
-/// sandbox profile's own folder), else `<local data dir>/dev.polywright.app/
+/// sandbox's own folder), else `<local data dir>/dev.polywright.app/
 /// sidecars` when the machine has a local data directory.
 pub fn dir(host: &dyn Host) -> Option<PathBuf> {
     match host.sidecars() {

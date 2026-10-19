@@ -167,7 +167,7 @@ pub fn default_log_file() -> Option<PathBuf> {
     )
 }
 
-/// Where a window running on its own logs in `profile`: a sandbox profile's
+/// Where a window running on its own logs in `profile`: the sandbox's
 /// own `logs/polywright.log`, or [`log_file`] in `profile`'s folders for the
 /// real installation.
 pub fn profile_log_file(profile: &Profile, os: &str) -> Option<PathBuf> {
@@ -396,7 +396,7 @@ mod tests {
 
     #[test]
     fn a_profile_logs_in_its_own_folder_and_the_real_install_where_it_always_has() {
-        use polywright_core::profile::{BaseDirs, ProfileName};
+        use polywright_core::profile::BaseDirs;
         let real = Profile::real(BaseDirs::system());
         assert_eq!(
             profile_log_file(&real, std::env::consts::OS),
@@ -406,12 +406,11 @@ mod tests {
             data: Some(PathBuf::from("/data")),
             ..BaseDirs::default()
         };
-        let name = ProfileName::parse("try").unwrap();
-        let sandbox = Profile::sandbox(name, false, dirs).unwrap();
+        let sandbox = Profile::sandbox(dirs).unwrap();
         assert_eq!(
             profile_log_file(&sandbox, "macos"),
             Some(PathBuf::from(
-                "/data/dev.polywright.app/profiles/try/logs/polywright.log"
+                "/data/dev.polywright.app/profiles/sandbox/logs/polywright.log"
             ))
         );
     }

@@ -1,5 +1,6 @@
 //! How the window is configured before the first frame.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use eframe::egui;
@@ -23,7 +24,7 @@ pub const APP_NAME: &str = "PolyWright";
 /// app id. On macOS that is
 /// `~/Library/Application Support/dev.polywright.app/app.ron`; on Linux,
 /// `~/.local/share/dev.polywright.app/`; on Windows,
-/// `%APPDATA%\dev.polywright.app\data\`. A sandbox profile stores them in
+/// `%APPDATA%\dev.polywright.app\data\`. The sandbox stores them in
 /// its own `storage/` folder instead ([`Profile::storage_file`]).
 ///
 /// Changing it orphans every saved setting: the next launch looks in a new,
@@ -36,6 +37,27 @@ const INNER_SIZE: [f32; 2] = shell::WINDOW_DEFAULT;
 
 /// The smallest the window can be made while the shell still lays out well.
 const MIN_INNER_SIZE: [f32; 2] = shell::WINDOW_MIN;
+
+/// The window's icon: the app icon, which `cargo xtask icons` renders from
+/// the logo mark, so the Dock and the taskbar show it even when PolyWright
+/// runs outside its installed bundle. On macOS it is the tile on Apple's icon
+/// grid, as in the app bundle; elsewhere, the full tile.
+#[cfg(target_os = "macos")]
+pub const ICON_PNG: &[u8] =
+    include_bytes!("../../../packaging/icons/PolyWright.iconset/icon_256x256@2x.png");
+
+/// The window's icon: the app icon, which `cargo xtask icons` renders from
+/// the logo mark, so the Dock and the taskbar show it even when PolyWright
+/// runs outside its installed bundle. On macOS it is the tile on Apple's icon
+/// grid, as in the app bundle; elsewhere, the full tile.
+#[cfg(not(target_os = "macos"))]
+pub const ICON_PNG: &[u8] =
+    include_bytes!("../../../packaging/icons/hicolor/512x512/apps/dev.polywright.app.png");
+
+/// `png` decoded as a window icon, or `None` if it is not a PNG.
+pub fn window_icon(png: &[u8]) -> Option<Arc<egui::IconData>> {
+    eframe::icon_data::from_png_bytes(png).ok().map(Arc::new)
+}
 
 /// Everything the shell needs to know to open a window.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,20 +79,20 @@ pub struct LaunchConfig {
     /// debugging rows of Settings > Advanced. The binary sets it from
     /// `cfg!(debug_assertions)`.
     pub dev_build: bool,
-    /// Where everything is kept: the real installation, or a sandbox
-    /// profile, which the window marks as one.
+    /// Where everything is kept: the real installation, or the sandbox,
+    /// which the window marks as one.
     pub profile: Profile,
 }
 
 /// The window title for `project`, such as `todo-web — PolyWright`, or
-/// `PolyWright` on the start page, marked in a sandbox profile:
-/// `todo-web — PolyWright — Sandbox · try`.
+/// `PolyWright` on the start page, marked in the sandbox:
+/// `todo-web — PolyWright — Sandbox`.
 pub fn window_title(project: Option<&Project>, profile: &Profile) -> String {
     let title = match project {
         Some(project) => format!("{} — {APP_NAME}", project.name),
         None => APP_NAME.to_string(),
     };
-    sandboxed(title, profile.label().as_deref())
+    sandboxed(title, profile.label())
 }
 
 /// `title`, followed by the sandbox's `label` when there is one.
@@ -94,8 +116,8 @@ pub(crate) fn remember_sandbox(ctx: &egui::Context, label: Option<&str>) {
     }
 }
 
-/// The small mono tag that marks a sandbox profile, such as
-/// `Sandbox · try`; nothing for the real installation.
+/// The small mono tag that marks the sandbox,
+/// `Sandbox`; nothing for the real installation.
 pub(crate) fn sandbox_tag(ui: &mut egui::Ui) {
     let label = ui.ctx().data(|data| data.get_temp::<String>(sandbox_id()));
     if let Some(label) = label {
@@ -105,12 +127,14 @@ pub(crate) fn sandbox_tag(ui: &mut egui::Ui) {
 
 /// The eframe options for opening `config`'s window.
 pub fn native_options(config: &LaunchConfig) -> eframe::NativeOptions {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title(window_title(config.project.as_ref(), &config.profile))
+        .with_app_id(APP_ID)
+        .with_inner_size(INNER_SIZE)
+        .with_min_inner_size(MIN_INNER_SIZE);
+    viewport.icon = window_icon(ICON_PNG);
     eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(window_title(config.project.as_ref(), &config.profile))
-            .with_app_id(APP_ID)
-            .with_inner_size(INNER_SIZE)
-            .with_min_inner_size(MIN_INNER_SIZE),
+        viewport,
         renderer: eframe::Renderer::Wgpu,
         centered: true,
         persist_window: true,

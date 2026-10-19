@@ -312,7 +312,6 @@ fn a_sandbox_creates_projects_in_its_own_folder_and_its_windows_stay_in_it() {
         data: Some(PathBuf::from("/data")),
         ..Default::default()
     };
-    let name = polywright_core::profile::ProfileName::parse("try").unwrap();
     let rig = Rig::new();
     let spawner = Arc::new(FakeSpawner {
         fails: false,
@@ -320,23 +319,20 @@ fn a_sandbox_creates_projects_in_its_own_folder_and_its_windows_stay_in_it() {
     });
     let launcher = Launcher::new(LauncherParts {
         spawner: spawner.clone(),
-        profile: Profile::sandbox(name, false, dirs).unwrap(),
+        profile: Profile::sandbox(dirs).unwrap(),
         ..rig.launcher.parts
     });
     let events = launcher.handle(LauncherCommand::LoadRecents);
     assert_eq!(
         events[1],
         LauncherEvent::Defaults {
-            projects_folder: PathBuf::from("/data/dev.polywright.app/profiles/try/Projects")
+            projects_folder: PathBuf::from("/data/dev.polywright.app/profiles/sandbox/Projects")
         }
     );
     launcher.handle(LauncherCommand::OpenWindow(WindowRequest::Start));
     assert_eq!(
         spawner.started.lock().unwrap()[0].1,
-        vec![
-            OsString::from("--detached"),
-            OsString::from("--profile=try")
-        ]
+        vec![OsString::from("--detached"), OsString::from("--sandbox")]
     );
 }
 
@@ -1006,5 +1002,29 @@ fn the_program_path_falls_back_to_the_path_lookup() {
     assert_eq!(
         program_path(Err(io::Error::other("unknown"))),
         PathBuf::from("polywright")
+    );
+}
+
+#[test]
+fn inside_an_appimage_new_windows_run_the_appimage() {
+    let mounted = || Ok(PathBuf::from("/tmp/.mount_PolyAb/usr/bin/polywright"));
+    let image = || Some("/home/sam/PolyWright.AppImage".to_string());
+    let dir = || Some("/tmp/.mount_PolyAb".to_string());
+    assert_eq!(
+        own_program(mounted(), image(), dir()),
+        PathBuf::from("/home/sam/PolyWright.AppImage")
+    );
+    assert_eq!(
+        own_program(Ok(PathBuf::from("/usr/bin/polywright")), image(), dir()),
+        PathBuf::from("/usr/bin/polywright"),
+        "variables inherited from another AppImage"
+    );
+    assert_eq!(
+        own_program(mounted(), Some(String::new()), dir()),
+        PathBuf::from("/tmp/.mount_PolyAb/usr/bin/polywright")
+    );
+    assert_eq!(
+        own_program(mounted(), None, None),
+        PathBuf::from("/tmp/.mount_PolyAb/usr/bin/polywright")
     );
 }

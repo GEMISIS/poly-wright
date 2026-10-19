@@ -1,6 +1,6 @@
 //! What the user sets up in Leviath with no project open: sharing the model
-//! key with specialists, letting specialists use it, and stopping a sandbox
-//! profile's daemon.
+//! key with specialists, letting specialists use it, and stopping the
+//! sandbox's daemon.
 //!
 //! Sharing a key is the same passthrough a connected provider gets
 //! ([`crate::catalog::write_provider`] with an API key): an

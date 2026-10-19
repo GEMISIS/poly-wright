@@ -8,6 +8,13 @@ Release binaries ship through the alpha, beta and stable channels described in [
 
 ### Added
 
+- **Installers.** Each release now carries an installer for every platform beside the bare binaries. The installers are unsigned for now; README's Install section has the first-launch steps.
+  - **macOS:** a `.dmg` per architecture, holding `PolyWright.app` and an Applications link.
+  - **Windows:** a per-user `.msi`. It installs to `%LOCALAPPDATA%\Programs\PolyWright`, adds a Start Menu shortcut and the user PATH entry, and uninstalls from Settings > Apps.
+  - **Linux:** an AppImage per architecture, with its desktop entry and icons.
+  - **Opened from Finder, the Start Menu or a desktop entry,** PolyWright opens its start page in the same process, with no console window.
+  - **The app icon** is the Building blocks mark, rendered from the same painter code the app draws it with. The window, the Dock and the taskbar use it.
+  - **`cargo xtask install`** installs from source exactly where the installer would, replacing an installed copy; `--dest` installs into a test folder instead. `cargo xtask package` builds this machine's installer, and `cargo xtask icons` regenerates the icons.
 - **A redesigned app.**
   - PolyWright opens on a start page: start a new project with the Project Creator, open a folder, or pick a recent project.
   - Opening a folder with no PolyWright configuration sets it up in place. The Project Creator reads the code, proposes the project's details, and saves them in `.polywright/` to commit with the code. Nothing else in the project changes.
@@ -21,7 +28,7 @@ Release binaries ship through the alpha, beta and stable channels described in [
   - Opening a window from the terminal (`polywright`, `open`, `new`) returns at once, like `code .`, and the window logs to a file. `--foreground` (or `--wait`) keeps it attached instead.
   - The debug window, its shortcuts and `--debug-ui` are in development builds only.
   - A new look: the Watermelon palette in light and dark, the Building blocks mark, and Inter and JetBrains Mono, which are bundled.
-- **Sandbox profiles for testing a clean install.** `polywright --profile <name>` (or `POLYWRIGHT_PROFILE`) runs PolyWright as a first install would, beside your real one: its settings, recents, onboarding state, window state, logs, default projects folder and Leviath home all live under `<data dir>/dev.polywright.app/profiles/<name>/`, its key is its own keychain item, and it never reads Leviath's keychain item or, without `--profile-env`, keys in the environment. Its windows say "Sandbox · <name>". `cargo xtask sandbox [--name NAME] [--reset]` builds and runs one from a scrubbed environment, and `--reset` stops its Leviath daemon, deletes its key and removes its folders.
+- **A dev sandbox for testing a clean install.** `polywright --sandbox` (or `POLYWRIGHT_SANDBOX=1`) runs PolyWright as a first install would, beside your real one: its settings, recents, onboarding state, window state, logs, default projects folder and Leviath home all live under `<data dir>/dev.polywright.app/profiles/sandbox/`, its key is its own keychain item, and it never reads Leviath's keychain item or keys in the environment. It keeps its state between runs, and its windows say "Sandbox". `polywright sandbox reset` starts it over: it stops the sandbox's Leviath daemon, deletes its key and removes its folders, and says what it removed. Without `--sandbox`, PolyWright uses your normal settings. A release build accepts both but doesn't list them in `--help`. Install from source with `cargo xtask install`.
 - **Quieter.** Clicks and other everyday actions make no sound. An optional chime, off by default, plays when long work finishes while the window is in the background.
 
 - **The Project Agent.**
