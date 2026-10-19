@@ -354,14 +354,15 @@ fn generating() -> Vec<Step> {
 
 #[test]
 fn a_designer_that_fails_or_makes_nothing_leaves_the_panels_to_the_project_agent() {
-    for (status, outputs) in [
+    for (status, outputs, disposition) in [
         (
             TaskStatus::Failed {
                 message: "the plan stage errored".to_string(),
             },
             vec![built("architecture", "Architecture")],
+            TaskDisposition::Pending,
         ),
-        (TaskStatus::Succeeded, Vec::new()),
+        (TaskStatus::Succeeded, Vec::new(), TaskDisposition::Landed),
     ] {
         let (mut h, fresh, task) = designing(generating());
         h.rig.backend.inner.on_worker_outputs(Ok(outputs));
@@ -374,8 +375,9 @@ fn a_designer_that_fails_or_makes_nothing_leaves_the_panels_to_the_project_agent
                 text: GENERATE.to_string()
             }]
         );
-        // Its work waits in Changes.
-        assert_eq!(record(&h, &task).disposition, TaskDisposition::Pending);
+        // A failed one keeps its workspace for "Land anyway"; one that made
+        // nothing lands what it did.
+        assert_eq!(record(&h, &task).disposition, disposition);
         let steps = panels_steps(&h.all());
         assert_eq!(
             steps[steps.len() - 2..],
@@ -544,7 +546,7 @@ fn a_designer_the_project_agent_dispatches_lands() {
                 "task": "One panel that shows how the tests stand."
             }),
         )]),
-        reply("The panel is in the project."),
+        reply("I started the panel."),
     ]));
     // An existing panel the task does not name stays as it is.
     let roadmap = panel::PanelFile {
@@ -558,6 +560,13 @@ fn a_designer_the_project_agent_dispatches_lands() {
     let conversation = h.open();
     h.say(&conversation, "Make a panel that shows the tests");
     let task = h.task_started();
+    // It wrote the doc its panel shows.
+    h.rig.lander.set_changes(
+        &task,
+        vec![polywright_core::landing::FileChange::Added(
+            "docs/tests.md".to_string(),
+        )],
+    );
     let request = h.rig.backend.wait_started(1)[0].clone();
     let scope = &request
         .context
@@ -587,23 +596,20 @@ fn a_designer_the_project_agent_dispatches_lands() {
         built("roadmap", "Roadmap v2"),
     ]));
     finish(&h, &task, TaskStatus::Succeeded, "Built it.");
-    h.message(
-        "the reply",
-        &|c| matches!(c, MessageContent::Text { text } if text == "The panel is in the project."),
-    );
-    let (report, is_error) = result_of(&h.requests(2)[1], "d");
-    assert!(!is_error);
-    assert!(
-        report.contains(&format!(
-            "Summary: Built it.\n\nAdded Tests.\n\n{OUTSIDE}\n- roadmap: it is an existing panel"
-        )),
-        "{report}"
-    );
+    // The task's card says what it built; what the agent reads of it (in its
+    // context, or from task_status) says it landed.
+    h.message("the task's card", &|c| {
+        matches!(c, MessageContent::TaskFinished { summary, .. } if summary.starts_with(&format!(
+            "Built it.\n\nAdded Tests.\n\n{OUTSIDE}\n- roadmap: it is an existing panel"
+        )))
+    });
+    let saved = record(&h, &task);
+    let report = crate::tasks::task_report(&saved, saved.result.as_ref().unwrap());
     assert!(
         report.ends_with("the user can undo them in History."),
         "{report}"
     );
-    assert_eq!(record(&h, &task).disposition, TaskDisposition::Landed);
+    assert_eq!(saved.disposition, TaskDisposition::Landed);
     // Not part of setting a project up: no step reports.
     assert!(progress(&h.all()).is_empty());
     h.stop();

@@ -84,7 +84,13 @@ pub fn pulse_alpha(time: f64) -> f32 {
 }
 
 /// Paint a status dot of `radius` at `center`, pulsing if asked.
-fn paint_dot(ui: &Ui, center: eframe::egui::Pos2, radius: f32, tone: Tone, pulsing: bool) {
+pub(crate) fn paint_dot(
+    ui: &Ui,
+    center: eframe::egui::Pos2,
+    radius: f32,
+    tone: Tone,
+    pulsing: bool,
+) {
     let p = colors(ui);
     let mut color = p.tone_dot(tone);
     if pulsing {

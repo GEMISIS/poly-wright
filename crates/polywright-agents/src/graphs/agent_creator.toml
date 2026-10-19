@@ -222,7 +222,7 @@ The JSON form of a Leviath blueprint's [graph] table, shaped like `examples`:
 
 # Permissions
 PolyWright's unattended launch allows write_file and edit_file inside the
-task's own git worktree, and nothing else. Every shell command outside
+task's own copy of the project, and nothing else. Every shell command outside
 Leviath's read-only list asks the user, every time. Set the graph's
 "tool_permissions" to match:
 - A read-only specialist: read_file, read_files and list_dir "allow";

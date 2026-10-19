@@ -41,7 +41,10 @@ fn the_conflicts_input_gives_every_version_of_every_file() {
         ..conflict("logo.png")
     };
     let input = conflicts_input(&[conflict("a.js"), removed, binary]);
-    assert!(input.starts_with("--- conflict: a.js ---\ntext: "), "{input}");
+    assert!(
+        input.starts_with("--- conflict: a.js ---\ntext: "),
+        "{input}"
+    );
     assert!(input.contains("[base: before either changed it]\nbase\n"));
     assert!(input.contains("[ours: the project's version now]\nours\n"));
     assert!(input.contains("[theirs: the task's version]\ntheirs\n"));
@@ -60,7 +63,9 @@ fn a_long_version_is_cut_on_a_character() {
     let long = format!("{}é{}", "a".repeat(MAX_SHOWN - 1), "b".repeat(10));
     let cut = shown(&long);
     assert!(cut.ends_with("\n(cut here: read the rest from the file)"));
-    let head = cut.strip_suffix("\n(cut here: read the rest from the file)").unwrap();
+    let head = cut
+        .strip_suffix("\n(cut here: read the rest from the file)")
+        .unwrap();
     assert_eq!(head.len(), MAX_SHOWN - 1, "not inside the é");
 }
 

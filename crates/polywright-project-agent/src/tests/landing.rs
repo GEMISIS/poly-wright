@@ -22,8 +22,8 @@ use polywright_landing::merge;
 
 use super::support::*;
 use crate::land::{
-    COULD_NOT_COMMIT, COULD_NOT_LAND, COULD_NOT_SETTLE, COULD_NOT_UNDO, NO_HISTORY,
-    NO_WORKSPACE, NOTHING_TO_LAND, NOTHING_TO_UNDO, SETTLED, landing_outcome,
+    COULD_NOT_COMMIT, COULD_NOT_LAND, COULD_NOT_SETTLE, COULD_NOT_UNDO, NO_HISTORY, NO_WORKSPACE,
+    NOTHING_TO_LAND, NOTHING_TO_UNDO, SETTLED, landing_outcome,
 };
 use crate::migrate::{migrated_notice, not_migrated};
 use crate::resolve::{
@@ -201,12 +201,19 @@ fn a_task_that_succeeds_lands_and_its_workspace_closes() {
     let mut task = record("t1", TaskStatus::Succeeded);
     unit.service.settle(&mut task);
     assert_eq!(task.disposition, TaskDisposition::Landed);
-    assert_eq!(task.landing.as_ref().unwrap().files, ["index.html", "dark.css"]);
+    assert_eq!(
+        task.landing.as_ref().unwrap().files,
+        ["index.html", "dark.css"]
+    );
     assert_eq!(unit.rig.lander.find(&id("t1")), None, "closed");
     let events = unit.events();
     assert_eq!(updates(&events).last(), Some(&task));
-    assert!(events.iter().any(|event| matches!(event, Event::History(history)
-        if history[0].task == id("t1"))));
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Event::History(history)
+        if history[0].task == id("t1")))
+    );
     assert_eq!(saved(&unit, "t1"), task);
     assert!(unit.rig.vcs.calls().is_empty(), "git is never touched");
     assert_eq!(landing_outcome(&task), Ok(()));
@@ -235,7 +242,10 @@ fn landing_is_committed_only_when_the_user_asked_and_the_project_uses_git() {
     let said = notices(&unit.events());
     assert_eq!(
         said,
-        [with_details(COULD_NOT_COMMIT, "git commit failed: a test failure")]
+        [with_details(
+            COULD_NOT_COMMIT,
+            "git commit failed: a test failure"
+        )]
     );
     unit.rig.vcs.repo.store(false, Ordering::SeqCst);
     land("t3");
@@ -328,7 +338,8 @@ fn a_landed_panel_shows_at_once() {
             landed: vec![path.to_string()],
             ..Landing::default()
         });
-        unit.service.settle(&mut record("t1", TaskStatus::Succeeded));
+        unit.service
+            .settle(&mut record("t1", TaskStatus::Succeeded));
         let events = unit.events();
         assert!(
             events.iter().any(|e| matches!(e, Event::Workspace(_))),
@@ -337,8 +348,14 @@ fn a_landed_panel_shows_at_once() {
     }
     let unit = Rig::new(Vec::new()).unit();
     unit.rig.lander.open(&id("t1")).unwrap();
-    unit.service.settle(&mut record("t1", TaskStatus::Succeeded));
-    assert!(!unit.events().iter().any(|e| matches!(e, Event::Workspace(_))));
+    unit.service
+        .settle(&mut record("t1", TaskStatus::Succeeded));
+    assert!(
+        !unit
+            .events()
+            .iter()
+            .any(|e| matches!(e, Event::Workspace(_)))
+    );
 }
 
 #[test]
@@ -348,7 +365,10 @@ fn history_that_cannot_be_read_says_so() {
     unit.service.emit_history();
     assert_eq!(
         notices(&unit.events()),
-        [with_details(NO_HISTORY, "couldn't history a test path: a test failure")]
+        [with_details(
+            NO_HISTORY,
+            "couldn't history a test path: a test failure"
+        )]
     );
     unit.rig.lander.clear("history");
     unit.service.emit_history();
@@ -367,16 +387,28 @@ fn conflicts_go_to_the_resolver_and_the_rest_lands() {
     assert_eq!(landing.conflicts.len(), 2);
     let text = &landing.conflicts[0];
     assert_eq!(text.ours, Some(merge::fingerprint(b"ours\n")));
-    assert!(text.compare.contains("-ours\n+theirs\n"), "{}", text.compare);
+    assert!(
+        text.compare.contains("-ours\n+theirs\n"),
+        "{}",
+        text.compare
+    );
     assert!(landing.conflicts[1].binary);
     assert!(landing.conflicts[1].compare.contains("Binary files"));
-    assert!(landing_outcome(&task).unwrap_err().starts_with("2 of its files"));
+    assert!(
+        landing_outcome(&task)
+            .unwrap_err()
+            .starts_with("2 of its files")
+    );
 
     // The resolver works in its own workspace, the marked file in it.
     let request = unit.rig.backend.wait_started(1)[0].clone();
     assert_eq!(request.specialist, CONFLICT_RESOLVER);
     assert_eq!(request.title, "Resolve 2 conflicts in \"Task t1\"");
-    assert!(request.instructions.starts_with("Landing the task \"Task t1\" ran into 2 files"));
+    assert!(
+        request
+            .instructions
+            .starts_with("Landing the task \"Task t1\" ran into 2 files")
+    );
     let input = |name: &str| {
         request
             .context
@@ -397,7 +429,12 @@ fn conflicts_go_to_the_resolver_and_the_rest_lands() {
     );
     assert!(!request.workdir.join("logo.png").exists());
     // It posts no card of its own.
-    assert!(!unit.events().iter().any(|e| matches!(e, Event::MessageAdded { .. })));
+    assert!(
+        !unit
+            .events()
+            .iter()
+            .any(|e| matches!(e, Event::MessageAdded { .. }))
+    );
 }
 
 #[test]
@@ -414,7 +451,10 @@ fn a_resolver_that_cannot_start_leaves_the_files_to_the_user() {
     let task = saved(&unit, "t1");
     assert_eq!(task.disposition, TaskDisposition::NeedsYou);
     let why = task.open_conflicts()[0].unresolved.clone().unwrap();
-    assert!(why.starts_with(&format!("{NOT_STARTED}\n\nDetails:\nLeviath")), "{why}");
+    assert!(
+        why.starts_with(&format!("{NOT_STARTED}\n\nDetails:\nLeviath")),
+        "{why}"
+    );
 
     // Or when its workspace cannot be made.
     let unit = Rig::new(Vec::new()).unit();
@@ -424,7 +464,8 @@ fn a_resolver_that_cannot_start_leaves_the_files_to_the_user() {
         ..Landing::default()
     });
     unit.rig.lander.fail("open");
-    unit.service.settle(&mut record("t2", TaskStatus::Succeeded));
+    unit.service
+        .settle(&mut record("t2", TaskStatus::Succeeded));
     let task = saved(&unit, "t2");
     assert_eq!(task.disposition, TaskDisposition::NeedsYou);
     assert!(
@@ -439,9 +480,7 @@ fn a_resolver_that_cannot_start_leaves_the_files_to_the_user() {
 #[test]
 fn the_resolver_s_answer_settles_what_it_can_and_leaves_the_rest_to_the_user() {
     let unit = Rig::new(Vec::new()).unit();
-    let paths = [
-        "a.js", "b.js", "c.js", "e.md", "f.md", "g.md", "h.md",
-    ];
+    let paths = ["a.js", "b.js", "c.js", "e.md", "f.md", "g.md", "h.md"];
     let mut conflicts: Vec<Conflict> = paths.iter().map(|path| conflict(path)).collect();
     conflicts.push(binary("d.png"));
     conflicted(&unit, "t1", conflicts);
@@ -548,7 +587,10 @@ fn a_resolution_that_cannot_land_waits_for_the_user() {
     unit.rig.lander.fail("close");
     let result = answer(&[("b.js", Resolution::Theirs, "newer")]);
     finish_resolver(&unit, resolver, TaskStatus::Succeeded, &result);
-    let why = saved(&unit, "t1").open_conflicts()[0].unresolved.clone().unwrap();
+    let why = saved(&unit, "t1").open_conflicts()[0]
+        .unresolved
+        .clone()
+        .unwrap();
     assert_eq!(
         why,
         with_details(NOT_LANDED, "couldn't resolve a test path: a test failure")
@@ -585,7 +627,8 @@ fn a_resolver_that_fails_or_answers_nonsense_leaves_everything_to_the_user() {
     let unit = Rig::new(Vec::new()).unit();
     let mut orphan = record("r", TaskStatus::Succeeded);
     orphan.resolves = Some(id("gone"));
-    unit.service.resolver_finished(orphan, &TaskResult::default());
+    unit.service
+        .resolver_finished(orphan, &TaskResult::default());
     assert_eq!(saved(&unit, "r").disposition, TaskDisposition::Landed);
 }
 
@@ -599,7 +642,12 @@ fn a_file_that_changed_again_while_it_was_resolved_lands_again() {
     let result = answer(&[("b.js", Resolution::Theirs, "newer")]);
     finish_resolver(&unit, resolver, TaskStatus::Succeeded, &result);
     assert!(unit.rig.lander.resolved().is_empty());
-    assert!(unit.rig.lander.calls().contains(&"land t1 b.js".to_string()));
+    assert!(
+        unit.rig
+            .lander
+            .calls()
+            .contains(&"land t1 b.js".to_string())
+    );
     assert_eq!(saved(&unit, "t1").disposition, TaskDisposition::Landed);
 
     // It conflicts again: a second round, then the user.
@@ -674,7 +722,10 @@ fn the_user_settles_what_the_resolver_could_not() {
     let events = choose("b.js", ConflictChoice::KeepMine);
     assert_eq!(
         refusals(&events)[0].1,
-        with_details(COULD_NOT_SETTLE, "couldn't resolve a test path: a test failure")
+        with_details(
+            COULD_NOT_SETTLE,
+            "couldn't resolve a test path: a test failure"
+        )
     );
     unit.rig.lander.clear("resolve");
     choose("b.js", ConflictChoice::KeepMine);
@@ -712,7 +763,8 @@ fn undo_puts_a_landed_task_back() {
     assert_eq!(refusals(&undo("t0"))[0].1, NOTHING_TO_UNDO);
 
     unit.rig.lander.open(&id("t1")).unwrap();
-    unit.service.settle(&mut record("t1", TaskStatus::Succeeded));
+    unit.service
+        .settle(&mut record("t1", TaskStatus::Succeeded));
     unit.events();
     undo("t1");
     let task = saved(&unit, "t1");
@@ -740,7 +792,8 @@ fn undo_puts_a_landed_task_back() {
 fn an_undo_that_conflicts_goes_to_the_resolver() {
     let unit = Rig::new(Vec::new()).unit();
     unit.rig.lander.open(&id("t1")).unwrap();
-    unit.service.settle(&mut record("t1", TaskStatus::Succeeded));
+    unit.service
+        .settle(&mut record("t1", TaskStatus::Succeeded));
     project_file(&unit, "index.html", "ours\n");
     unit.rig.lander.script_undo(Landing {
         landed: vec![".polywright/panels/x.json".to_string()],
@@ -967,13 +1020,19 @@ fn round_four_tasks_land_through_the_new_engine_once() {
     let unit = Rig::new(Vec::new()).unit();
     let vcs = &unit.rig.vcs;
     let branch = "polywright/old";
-    *vcs.changed.lock().unwrap() = ["taken.txt", "merged.txt", "same.txt", "clash.txt", "gone.txt"]
-        .iter()
-        .map(|path| ChangedFile {
-            path: path.to_string(),
-            change: FileChange::Modified,
-        })
-        .collect();
+    *vcs.changed.lock().unwrap() = [
+        "taken.txt",
+        "merged.txt",
+        "same.txt",
+        "clash.txt",
+        "gone.txt",
+    ]
+    .iter()
+    .map(|path| ChangedFile {
+        path: path.to_string(),
+        change: FileChange::Modified,
+    })
+    .collect();
     // Only the task changed it.
     vcs.file_at(BASE, "taken.txt", "one\n");
     vcs.file_at(branch, "taken.txt", "two\n");
@@ -1025,7 +1084,11 @@ fn round_four_tasks_land_through_the_new_engine_once() {
     );
     let task = saved(&unit, "old");
     assert_eq!(task.disposition, TaskDisposition::Resolving);
-    assert_eq!(task.branch.as_deref(), Some(branch), "the branch is the user's");
+    assert_eq!(
+        task.branch.as_deref(),
+        Some(branch),
+        "the branch is the user's"
+    );
     assert_eq!(task.open_conflicts()[0].path, "clash.txt");
     assert_eq!(
         std::fs::read_to_string(task.workdir.join("taken.txt")).unwrap(),
@@ -1036,7 +1099,10 @@ fn round_four_tasks_land_through_the_new_engine_once() {
         vcs.calls()
             .contains(&"remove /p/.polywright/worktrees/old".to_string())
     );
-    assert_eq!(saved(&unit, "applied").disposition, TaskDisposition::Applied);
+    assert_eq!(
+        saved(&unit, "applied").disposition,
+        TaskDisposition::Applied
+    );
     // Brought in once: nothing waits now.
     unit.service.migrate();
     assert_eq!(notices(&unit.events()), Vec::<String>::new());
@@ -1046,11 +1112,7 @@ fn round_four_tasks_land_through_the_new_engine_once() {
 #[test]
 fn a_round_four_task_that_cannot_be_read_is_left_and_said() {
     let unit = Rig::new(Vec::new()).unit();
-    unit.rig
-        .store
-        .inner
-        .save_task(&round_four("old"))
-        .unwrap();
+    unit.rig.store.inner.save_task(&round_four("old")).unwrap();
     unit.rig.vcs.fail.set("changed");
     unit.service.migrate();
     let said = notices(&unit.events());
@@ -1077,14 +1139,171 @@ fn a_round_four_task_that_cannot_be_read_is_left_and_said() {
     assert!(said[0].contains("git show failed"));
     assert_eq!(said[2], migrated_notice(1));
     let unit = Rig::new(Vec::new()).unit();
+    unit.rig.store.inner.save_task(&round_four("old")).unwrap();
+    // Only the task changed it, so it is written, and that fails.
+    unit.rig.vcs.file_at(BASE, "index.html", "old\n");
     unit.rig
-        .store
-        .inner
-        .save_task(&round_four("old"))
-        .unwrap();
-    unit.rig.vcs.file_at("polywright/old", "index.html", "new\n");
+        .vcs
+        .file_at("polywright/old", "index.html", "new\n");
+    project_file(&unit, "index.html", "old\n");
     unit.rig.lander.fail("resolve");
     unit.service.migrate();
     let said = notices(&unit.events());
     assert!(said[0].contains("couldn't resolve a test path"), "{said:?}");
+}
+
+// ── The owner's live example ────────────────────────────────────────────
+
+/// Two tasks both add `.polywright/panels/app-preview/preview.html`: the
+/// earlier panel task, and "Fix app preview panel path", a follow-up. In
+/// round 4 git refused the merge (add/add) and Changes showed git's raw
+/// output in a red banner. Now the second landing is a conflict with no
+/// base, the conflict resolver settles it, and it lands; no git and no
+/// merge-tool output reaches the user.
+#[test]
+fn two_tasks_that_add_the_same_panel_page_resolve_and_land() {
+    use polywright_backend::TaskEvent;
+    use polywright_backend::tools::DISPATCH_SPECIALIST;
+    use polywright_core::conversation::MessageContent;
+    use serde_json::json;
+
+    const PAGE: &str = ".polywright/panels/app-preview/preview.html";
+    let dispatch = |id: &str, title: &str| {
+        call(
+            id,
+            DISPATCH_SPECIALIST,
+            json!({"specialist": "coder", "title": title, "task": "Make the app preview page."}),
+        )
+    };
+    let mut rig = Rig::new(vec![
+        calls(vec![
+            dispatch("a", "App preview panel"),
+            dispatch("b", "Fix app preview panel path"),
+        ]),
+        reply("Started both."),
+    ]);
+    let landing = rig._temp.path().parent().unwrap().join("real-landing");
+    rig.real_lander = Some(std::sync::Arc::new(polywright_landing::FsLander::new(
+        &rig.project.root,
+        &landing,
+    )));
+    let root = rig.project.root.clone();
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Make an app preview panel, and fix its path");
+    let first = h.task_started();
+    let second = h.task_started();
+    let requests = h.rig.backend.wait_started(2);
+    let workdir = |task: &TaskId| {
+        requests
+            .iter()
+            .find(|request| request.task == *task)
+            .unwrap()
+            .workdir
+            .clone()
+    };
+    let write = |dir: &std::path::Path, text: &str| {
+        let page = dir.join(PAGE);
+        std::fs::create_dir_all(page.parent().unwrap()).unwrap();
+        std::fs::write(page, text).unwrap();
+    };
+    write(&workdir(&first), "<iframe src=\"/preview\"></iframe>\n");
+    write(&workdir(&second), "<iframe src=\"./preview/\"></iframe>\n");
+    let finish = |h: &Harness, task: &TaskId, summary: &str| {
+        h.rig.backend.emit(
+            task,
+            TaskEvent::Finished {
+                task: task.clone(),
+                status: TaskStatus::Succeeded,
+                result: Some(TaskResult {
+                    summary: summary.to_string(),
+                    ..TaskResult::default()
+                }),
+            },
+        );
+    };
+
+    // The earlier task lands as it is.
+    finish(&h, &first, "Added the app preview panel.");
+    h.next("the first landing", &|e| {
+        matches!(e, Event::TaskUpdated(r)
+            if r.id == first && r.disposition == TaskDisposition::Landed)
+    });
+    assert_eq!(
+        std::fs::read_to_string(root.join(PAGE)).unwrap(),
+        "<iframe src=\"/preview\"></iframe>\n"
+    );
+
+    // The follow-up conflicts with it: a file both added, so no base.
+    finish(&h, &second, "Fixed the preview page's path.");
+    let resolving = h.next("the follow-up resolving", &|e| {
+        matches!(e, Event::TaskUpdated(r)
+            if r.id == second && r.disposition == TaskDisposition::Resolving)
+    });
+    let Event::TaskUpdated(resolving) = resolving else {
+        unreachable!("{resolving:?}")
+    };
+    assert_eq!(resolving.open_conflicts().len(), 1, "Resolving 1 conflict…");
+    assert_eq!(resolving.open_conflicts()[0].path, PAGE);
+    let resolver = h.rig.backend.wait_started(3)[2].clone();
+    assert_eq!(resolver.specialist, CONFLICT_RESOLVER);
+    let conflicts = &resolver
+        .context
+        .iter()
+        .find(|(name, _)| name == "conflicts")
+        .unwrap()
+        .1;
+    assert!(
+        conflicts.contains("(no such file: both sides added it)"),
+        "{conflicts}"
+    );
+    let marked = std::fs::read_to_string(resolver.workdir.join(PAGE)).unwrap();
+    assert!(merge::has_markers(&marked), "{marked}");
+
+    // The resolver keeps the later task's version, adjusted.
+    let settled = "<iframe src=\"./preview/\" title=\"App preview\"></iframe>\n";
+    std::fs::write(resolver.workdir.join(PAGE), settled).unwrap();
+    let answer = json!({"files": [{
+        "path": PAGE,
+        "outcome": "merged",
+        "why": "Kept the follow-up's fixed path and the earlier page's frame."
+    }]});
+    finish(&h, &resolver.task, &answer.to_string());
+    h.next("the follow-up landed", &|e| {
+        matches!(e, Event::TaskUpdated(r)
+            if r.id == second && r.disposition == TaskDisposition::Landed)
+    });
+    assert_eq!(std::fs::read_to_string(root.join(PAGE)).unwrap(), settled);
+
+    // Nothing git or a merge tool says ever reaches the user, and nothing
+    // was an error.
+    let all = h.all();
+    for event in &all {
+        let text = format!("{event:?}");
+        for raw in ["CONFLICT (add/add)", "Automatic merge failed", "git merge"] {
+            assert!(!text.contains(raw), "{raw} in {text}");
+        }
+    }
+    assert!(!all.iter().any(|e| matches!(e, Event::Notice { .. })));
+    // Each task posted its card; the resolver posted none of its own.
+    let cards = all
+        .iter()
+        .filter(|e| {
+            matches!(e, Event::MessageAdded { message, .. }
+                if matches!(message.content, MessageContent::TaskStarted { .. }))
+        })
+        .count();
+    assert_eq!(cards, 2);
+    // History holds both, newest first.
+    let history = all
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            Event::History(history) => Some(history.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].task, second);
+    h.stop();
 }

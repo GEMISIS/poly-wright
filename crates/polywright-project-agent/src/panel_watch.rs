@@ -286,8 +286,10 @@ impl Service {
         paths
             .into_iter()
             .filter_map(|path| {
-                let theirs = resolve(&task.workdir, &path).and_then(|file| std::fs::read(file).ok());
-                let ours = resolve(&self.project.root, &path).and_then(|file| std::fs::read(file).ok());
+                let theirs =
+                    resolve(&task.workdir, &path).and_then(|file| std::fs::read(file).ok());
+                let ours =
+                    resolve(&self.project.root, &path).and_then(|file| std::fs::read(file).ok());
                 let change = match (&ours, &theirs) {
                     (ours, theirs) if ours == theirs => return None,
                     (None, _) => FileChange::Added,
@@ -397,7 +399,6 @@ impl Service {
         })
         .collect()
     }
-
 
     /// Where new panels' files go: the project's choice, else the user's.
     pub(crate) fn panel_storage(&self) -> PanelStorage {

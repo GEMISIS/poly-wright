@@ -5,9 +5,9 @@ use std::path::Path;
 
 use polywright_backend::fake::{FakeBackend, FakeCredentials, FakeLander, ScriptedReasoner};
 use polywright_backend::{AgentDefinition, BackendStatus, CredentialProvider};
+use polywright_core::Secret;
 use polywright_core::settings::{CredentialSource, UserSettings};
 use polywright_core::store::MemoryStateStore;
-use polywright_core::Secret;
 use polywright_core::task::ChangedFile;
 use polywright_core::vcs::VcsError;
 use polywright_testkit::tracing_guard;
@@ -201,7 +201,11 @@ fn every_part_is_made_for_the_project_root() {
     assert_eq!(calls.settings_files, [path]);
     assert_eq!(parts.settings.load().unwrap().model, "from-the-file");
     let landing = polywright_landing::project_dir(Path::new("/data/landing"), &project().root);
-    assert!(landing.starts_with("/data/landing"), "{}", landing.display());
+    assert!(
+        landing.starts_with("/data/landing"),
+        "{}",
+        landing.display()
+    );
     assert_eq!(calls.landers, [(project().root, landing.clone())]);
     assert_eq!(
         calls.backends,
@@ -211,7 +215,12 @@ fn every_part_is_made_for_the_project_root() {
             window: "68ba559e".to_string(),
         }]
     );
-    assert!(parts.lander.find(&polywright_core::TaskId("t".to_string())).is_none());
+    assert!(
+        parts
+            .lander
+            .find(&polywright_core::TaskId("t".to_string()))
+            .is_none()
+    );
     assert_eq!(calls.base_urls, ["http://127.0.0.1:9/v1"]);
     assert_eq!(calls.reasoner_settings[0].model, "from-the-file");
     assert_eq!(parts.catalog, catalog());
@@ -235,7 +244,10 @@ fn without_a_data_folder_workspaces_go_in_the_temporary_folder() {
     let (root, landing) = &calls.landers[0];
     assert_eq!(root, &project().root);
     assert!(landing.starts_with(&temporary), "{}", landing.display());
-    assert!(!landing.starts_with(&project().root), "never in the project");
+    assert!(
+        !landing.starts_with(&project().root),
+        "never in the project"
+    );
 }
 
 #[test]

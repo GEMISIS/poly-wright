@@ -669,7 +669,7 @@ fn a_task_finishing_posts_how_it_ended_and_its_summary() {
     };
     let rig = rig_with(vec![finished(failed), finished(TaskStatus::Cancelled)]);
     assert!(rig.has_label("Failed: A task"));
-    assert!(rig.has_label("Cancelled: A task"));
+    assert!(rig.has_label("Stopped: A task"));
     let mut quiet = finished(TaskStatus::Succeeded);
     quiet.content = MessageContent::TaskFinished {
         task: TaskId("t1".to_string()),

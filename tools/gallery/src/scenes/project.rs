@@ -1,5 +1,5 @@
 //! The project window: the toolbar's agent pill, the nav's states, the
-//! panel container's states, Project start, Changes and Decisions, with
+//! panel container's states, Project start, History and Decisions, with
 //! the drawer open and closed, and their empty and loading states.
 
 use eframe::egui::accesskit::Role;
@@ -43,10 +43,10 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("panel-updated", Launch::Project, panel_updated),
         Scene::app("panel-empty", Launch::Project, panel_empty),
         Scene::app("panel-remove", Launch::Project, panel_remove),
-        Scene::app("changes", Launch::Project, changes),
-        Scene::app("changes-big", Launch::Project, changes_big),
-        Scene::app("changes-empty", Launch::Project, changes_empty),
-        Scene::app("changes-confirm", Launch::Project, changes_confirm),
+        Scene::app("history", Launch::Project, history),
+        Scene::app("history-big", Launch::Project, history_big),
+        Scene::app("history-empty", Launch::Project, history_empty),
+        Scene::app("history-confirm", Launch::Project, history_confirm),
         Scene::app("decisions", Launch::Project, decisions),
         Scene::app("decisions-empty", Launch::Project, decisions_empty),
     ]
@@ -141,12 +141,94 @@ fn tasks() -> Vec<polywright_core::task::TaskRecord> {
         5,
     );
     running.sub_agents = 2;
-    let mut applied = fixtures::finished_task("t3", "Name quarters Q1–Q4", 200);
-    applied.disposition = polywright_core::task::TaskDisposition::Applied;
     vec![
         fixtures::finished_task("t1", "Add the quick-add bar", 30),
         running,
-        applied,
+        quarters(),
+    ]
+}
+
+/// A small task that landed a while ago.
+fn quarters() -> polywright_core::task::TaskRecord {
+    let mut record = fixtures::landed_task(
+        "t3",
+        "Name quarters Q1–Q4",
+        200,
+        &["src/roadmap/quarters.ts", "src/roadmap/Quarter.tsx"],
+    );
+    if let Some(result) = record.result.as_mut() {
+        result.summary =
+            "Named the roadmap's columns Q1 to Q4 and kept the old names as tooltips.".to_string();
+    }
+    record
+}
+
+/// What History lists: tasks that landed, one whose conflict is being
+/// resolved, one that was undone and one that failed.
+fn history_tasks() -> Vec<polywright_core::task::TaskRecord> {
+    use polywright_core::task::{ChangedFile, FileChange, TaskDisposition, TaskRecord, TaskResult};
+    let resolving = fixtures::conflicted_task(
+        "t5",
+        "Fix app preview panel path",
+        12,
+        TaskDisposition::Resolving,
+        vec![fixtures::open_conflict(
+            ".polywright/panels/app-preview/preview.html",
+            None,
+        )],
+    );
+    let undone = TaskRecord {
+        disposition: TaskDisposition::Undone,
+        ..fixtures::landed_task(
+            "t6",
+            "Rename the sync store",
+            600,
+            &["src-tauri/src/store.rs", "src-tauri/src/sync_store.rs"],
+        )
+    };
+    let mut failed = fixtures::task(
+        "t7",
+        "Move plans to the new store",
+        "coder",
+        TaskStatus::Failed {
+            message: "The migration tests failed.".to_string(),
+        },
+        90,
+    );
+    failed.result = Some(TaskResult {
+        summary: "Moved the plans table, but two migration tests still fail.".to_string(),
+        changed_files: vec![ChangedFile {
+            path: "src-tauri/src/migrate.rs".to_string(),
+            change: FileChange::Modified,
+        }],
+        ..TaskResult::default()
+    });
+    let mut tasks = self::tasks();
+    tasks.extend([resolving, undone, failed]);
+    tasks
+}
+
+/// What landed, newest first.
+fn history_landed() -> Vec<polywright_core::landing::LandRecord> {
+    let mut undone = fixtures::land_record(
+        "t6",
+        590,
+        &["M src-tauri/src/store.rs", "D src-tauri/src/sync_store.rs"],
+    );
+    undone.undone = true;
+    vec![
+        fixtures::land_record("t5", 10, &["M src/app/preview.ts"]),
+        fixtures::land_record(
+            "t1",
+            28,
+            &["A src/roadmap/QuickAdd.tsx", "M src/roadmap/Roadmap.tsx"],
+        ),
+        fixtures::land_record(
+            "t3",
+            198,
+            &["M src/roadmap/quarters.ts", "M src/roadmap/Quarter.tsx"],
+        ),
+        undone,
     ]
 }
 
@@ -397,10 +479,17 @@ fn panel_remove(stage: &mut Stage) {
     stage.click("Remove panel");
 }
 
-fn changes(stage: &mut Stage) {
-    common::answer(stage, full());
+/// History open on `tasks`, with what landed.
+fn open_history(stage: &mut Stage, tasks: Vec<polywright_core::task::TaskRecord>) {
+    common::answer(stage, Startup { tasks, ..full() });
     stage.click("Close the Project Agent");
-    stage.click("Changes");
+    stage.click("History");
+    stage.emit(Event::History(history_landed()));
+    stage.settle();
+}
+
+fn history(stage: &mut Stage) {
+    open_history(stage, history_tasks());
     stage.click("Add the quick-add bar");
     stage.emit(Event::Diff {
         task: TaskId("t1".to_string()),
@@ -431,10 +520,8 @@ fn big_diff() -> String {
     diff
 }
 
-fn changes_big(stage: &mut Stage) {
-    common::answer(stage, full());
-    stage.click("Close the Project Agent");
-    stage.click("Changes");
+fn history_big(stage: &mut Stage) {
+    open_history(stage, history_tasks());
     stage.click("Add the quick-add bar");
     stage.emit(Event::Diff {
         task: TaskId("t1".to_string()),
@@ -443,7 +530,7 @@ fn changes_big(stage: &mut Stage) {
     stage.settle();
 }
 
-fn changes_empty(stage: &mut Stage) {
+fn history_empty(stage: &mut Stage) {
     common::answer(
         stage,
         Startup {
@@ -452,13 +539,15 @@ fn changes_empty(stage: &mut Stage) {
         },
     );
     stage.click("Close the Project Agent");
-    stage.click("Changes");
+    stage.click("History");
+    stage.emit(Event::History(Vec::new()));
+    stage.settle();
 }
 
-/// Discard asks first.
-fn changes_confirm(stage: &mut Stage) {
-    changes(stage);
-    stage.click("Discard");
+/// Undo asks first.
+fn history_confirm(stage: &mut Stage) {
+    history(stage);
+    stage.click("Undo…");
 }
 
 fn decisions(stage: &mut Stage) {

@@ -193,6 +193,7 @@ pub(crate) fn ready_report() -> SetupReport {
         run_without_asking: false,
         meta_preference: polywright_core::setup::ProviderPreference::Unknown,
         panel_storage: Default::default(),
+        commit_landed: false,
     }
 }
 
@@ -217,6 +218,7 @@ pub(crate) fn bare_report() -> SetupReport {
         run_without_asking: false,
         meta_preference: polywright_core::setup::ProviderPreference::Unknown,
         panel_storage: Default::default(),
+        commit_landed: false,
     }
 }
 

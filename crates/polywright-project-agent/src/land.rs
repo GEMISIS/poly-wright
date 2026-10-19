@@ -19,6 +19,7 @@
 
 use std::sync::Arc;
 
+use polywright_core::MARKER_DIR;
 use polywright_core::TaskId;
 use polywright_core::landing::{Conflict, LandError, Landing, Workspace};
 use polywright_core::task::{
@@ -26,7 +27,6 @@ use polywright_core::task::{
 };
 use polywright_core::worker::{Event, NoticeLevel, Subject, with_details};
 use polywright_core::workspace::LOCAL_FILES;
-use polywright_core::MARKER_DIR;
 use polywright_landing::merge;
 
 use crate::service::Service;
@@ -287,7 +287,11 @@ impl Service {
         let landing = match self.lander.undo(task) {
             Ok(landing) => landing,
             Err(LandError::Missing { .. }) => {
-                return self.refuse_with(NoticeLevel::Warning, subject, NOTHING_TO_UNDO.to_string());
+                return self.refuse_with(
+                    NoticeLevel::Warning,
+                    subject,
+                    NOTHING_TO_UNDO.to_string(),
+                );
             }
             Err(error) => {
                 let message = with_details(COULD_NOT_UNDO, &error.to_string());
@@ -319,8 +323,15 @@ impl Service {
 
     /// ResolveConflict: the user settled a file the resolver could not, on
     /// its own task.
-    pub(crate) fn choose_command(self: &Arc<Self>, task: TaskId, path: String, choice: ConflictChoice) {
-        self.spawn(Box::new(move |service| service.choose(&task, &path, choice)));
+    pub(crate) fn choose_command(
+        self: &Arc<Self>,
+        task: TaskId,
+        path: String,
+        choice: ConflictChoice,
+    ) {
+        self.spawn(Box::new(move |service| {
+            service.choose(&task, &path, choice)
+        }));
     }
 
     fn choose(&self, task: &TaskId, path: &str, choice: ConflictChoice) {

@@ -244,7 +244,7 @@ fn the_first_turn_says_what_the_designer_added_and_where_it_is() {
     assert!(landed.contains("Ask for any other panel any time."));
     let waiting = summarize(&titles, Some("a conflict"));
     assert!(
-        waiting.contains("so they wait in Changes (a conflict)"),
+        waiting.contains("They haven't all landed in the project yet (a conflict)"),
         "{waiting}"
     );
 }

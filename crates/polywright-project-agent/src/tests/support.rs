@@ -786,6 +786,9 @@ pub(crate) fn catalog() -> AgentCatalog {
                 ASK_USER,
                 RECORD_ASSUMPTION,
                 DISPATCH_SPECIALIST,
+                FOLLOW_UP_TASK,
+                TASK_STATUS,
+                STOP_TASK,
                 CREATE_SPECIALIST,
                 CHECK_CAPABILITY,
                 PROPOSE_VIEW,
@@ -1037,13 +1040,38 @@ pub(crate) struct Unit {
 }
 
 impl Unit {
-    /// Every event since the last call, once no work is in flight.
+    /// Every event since the last call, once no work is in flight but the
+    /// watchers of the tasks still running, which wait on the backend.
     pub(crate) fn events(&self) -> Vec<Event> {
         let busy = Arc::clone(&self.service.busy);
         wait_until("the service to go idle", &mut || {
-            busy.load(Ordering::SeqCst) == 0
+            let following = {
+                let state = self.service.state();
+                let held = self.rig.backend.held.lock().unwrap();
+                state
+                    .tasks
+                    .keys()
+                    .filter(|task| held.contains_key(*task))
+                    .count()
+            };
+            busy.load(Ordering::SeqCst) <= following
         });
         self.link.drain()
+    }
+}
+
+impl Drop for Unit {
+    /// Let go of every task the test left running, as PolyWright does when
+    /// it closes, so their watchers end and the runtime can shut down. A
+    /// watcher may still be starting its task, so this lets go until they
+    /// have all ended.
+    fn drop(&mut self) {
+        self.service.closing.store(true, Ordering::SeqCst);
+        let busy = Arc::clone(&self.service.busy);
+        wait_until("the task watchers to end", &mut || {
+            self.rig.backend.held.lock().unwrap().clear();
+            busy.load(Ordering::SeqCst) == 0
+        });
     }
 }
 

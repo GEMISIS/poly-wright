@@ -9,7 +9,11 @@ use crate::stage::Stage;
 
 /// The web scenes.
 pub fn scenes() -> Vec<Scene> {
-    vec![Scene::app("components-web", Launch::Project, components_web)]
+    vec![Scene::app(
+        "components-web",
+        Launch::Project,
+        components_web,
+    )]
 }
 
 /// A panel with a document, a 3D model and a web view side by side.

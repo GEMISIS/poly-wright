@@ -9,6 +9,7 @@ use chrono::Utc;
 use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::{Interaction, InteractionAnswer, InteractionKind, TaskEvent};
 use polywright_core::conversation::{ConversationKind, MessageContent, Role};
+use polywright_core::landing::Lander;
 use polywright_core::store::{StateStore, TranscriptRecord};
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult, TaskStatus};
 use polywright_core::worker::NoticeLevel;
@@ -35,8 +36,8 @@ fn record(
         instructions: "Do it".to_string(),
         constraints: Vec::new(),
         workdir: PathBuf::from(format!("/work/{id}")),
-        branch: Some(format!("polywright/{id}")),
-        base: Some(BASE.to_string()),
+        branch: None,
+        base: None,
         created_at: Utc::now(),
         status,
         run_id: run_id.map(str::to_string),
@@ -76,6 +77,7 @@ fn rig(records: &[TaskRecord]) -> (Rig, ConversationId) {
     }
     for task in records {
         rig.store.inner.save_task(task).unwrap();
+        rig.lander.open(&task.id).unwrap();
     }
     (rig, main)
 }
@@ -126,21 +128,18 @@ fn tasks_left_running_are_followed_again_when_the_project_opens() {
         backend.followed() == vec![(id("a"), "run-1".to_string())]
     });
 
-    // The one that never got a run fails, with its work committed.
-    h.until("the orphan to fail", &|seen| {
-        seen.iter().any(|e| {
-            matches!(e, Event::TaskUpdated(r) if r.id == id("b") && r.status == TaskStatus::Failed { message: ORPHANED.to_string() })
-        })
+    // The one that never got a run fails, and keeps its workspace for
+    // "Land anyway".
+    let orphan = updated(&mut h, "the orphan to fail", &|r| {
+        r.id == id("b")
+            && r.status
+                == TaskStatus::Failed {
+                    message: ORPHANED.to_string(),
+                }
     });
-    let calls = h.rig.vcs.calls();
-    assert!(
-        calls.contains(&"commit polywright: Task b".to_string()),
-        "{calls:?}"
-    );
-    assert!(
-        calls.contains(&format!("changed {BASE} polywright/b")),
-        "{calls:?}"
-    );
+    assert_eq!(orphan.disposition, TaskDisposition::Pending);
+    assert!(h.rig.lander.find(&id("b")).is_some());
+    assert!(h.rig.vcs.calls().is_empty());
 
     // The followed one's events are handled as for a new task.
     h.rig.backend.emit(

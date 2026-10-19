@@ -1,6 +1,7 @@
 //! Tasks: their cards in the conversation (status, sub-agents, elapsed
 //! time, the specialist's requests, where their changes stand) and the
-//! drawer's Tasks tab (the grouped list, one task in detail, cancelling).
+//! drawer's Tasks tab (its label, the grouped list, one task in detail), and
+//! stopping a task from its card or its details.
 
 use eframe::egui::accesskit::Role;
 use polywright_audio::Cue;
@@ -13,7 +14,8 @@ use polywright_core::{Command, Event, TaskAnswer, TaskId, TaskStatus};
 use polywright_testkit::tracing_guard;
 
 use super::{Rig, startup_commands, summary};
-use crate::screens::project::drawer::tasks::{BACK, CANCEL, NO_TASKS};
+use crate::screens::project::drawer::tasks::{BACK, NO_TASKS};
+use crate::screens::project::drawer::{TASKS, tasks_note};
 use crate::screens::project::permission::{ANSWER, CLOSE, TITLE};
 use crate::tests::fixtures::{
     conflicted_task, finished_task, landed_task, message, message_at, open_conflict, ready_report,
@@ -23,10 +25,13 @@ use crate::views::answers::{
     ALLOW_ALL, ALLOW_ONCE, DENY_WHY, FOR_STEP, FOR_TASK, MORE_ALLOW, MORE_DENY,
 };
 use crate::views::landing::{
-    DECIDE, LAND_ANYWAY, LAND_ANYWAY_BUTTON, SEE_CHANGES, SEE_WHAT_IT_DID, TRY_AGAIN, UNDO,
-    UNDO_BUTTON, land_title, undo_title,
+    DECIDE, LAND_ANYWAY, LAND_ANYWAY_BUTTON, SEE_CHANGES, SEE_WHAT_IT_DID, STOPPED_NOTE, TRY_AGAIN,
+    UNDO, UNDO_BUTTON, land_title, undo_title,
 };
-use crate::views::task_card::{DETAILS, NOTE_HINT, OTHER_OPTION_HINT, WHY_NOT};
+use crate::views::task_card::{
+    DETAILS, KEEP_GOING, NOTE_HINT, OTHER_OPTION_HINT, STOP, STOP_BODY, STOPPING, WHY_NOT,
+    stop_name, stop_question,
+};
 use crate::views::{DrawerTab, Page};
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -64,6 +69,15 @@ fn settle(rig: &mut Rig) {
 fn update(rig: &mut Rig, record: polywright_core::task::TaskRecord) {
     rig.emit(Event::TaskUpdated(Box::new(record)));
     settle(rig);
+}
+
+/// The Tasks tab's name, as screen readers know it: "Tasks", and its note
+/// when it has one, such as "Tasks, 1 running".
+pub(crate) fn tasks_tab(rig: &Rig) -> String {
+    match tasks_note(&rig.project_screen().model.tasks) {
+        Some(note) => format!("{TASKS}, {}", note.text),
+        None => TASKS.to_string(),
+    }
 }
 
 #[test]
@@ -577,7 +591,8 @@ fn the_tasks_tab_groups_tasks_by_what_they_need() {
     });
     rig.harness.run();
     decide_later(&mut rig);
-    assert!(rig.has_label("Tasks 3"), "the tasks still going");
+    // Two wait for the user, which the tab says over the one running.
+    assert!(rig.has_label("Tasks, 2 need you"), "the tasks waiting");
     let top = |label: &str| {
         let node = rig.harness.query_all_by_label(label).next();
         node.unwrap_or_else(|| panic!("no {label:?}")).rect().top()
@@ -604,7 +619,7 @@ fn detail(record: polywright_core::task::TaskRecord) -> Rig {
     let mut rig = rig_with(Vec::new());
     rig.emit(Event::Tasks(vec![record]));
     rig.harness.run();
-    let tab = crate::screens::project::drawer::tasks_label(&rig.project_screen().model.tasks);
+    let tab = tasks_tab(&rig);
     rig.click(&tab);
     rig.click("Add a footer");
     rig
@@ -639,7 +654,7 @@ fn a_task_s_details_show_its_request_progress_and_result() {
     );
     rig.reveal_and_click("Details");
     assert!(rig.has_label("Could not commit: disk full"));
-    assert!(!rig.has_label(CANCEL), "it has ended");
+    assert!(!rig.has_label(&stop_name("Add a footer")), "it has ended");
     rig.reveal_and_click(SEE_CHANGES);
     assert_eq!(rig.project_screen().ui_state.page, Page::History);
 }
@@ -667,42 +682,162 @@ fn a_task_s_details_take_its_request_and_say_how_many_help() {
     });
     rig.harness.run();
     decide_later(&mut rig);
-    rig.click("Tasks 1");
+    rig.click("Tasks, 1 needs you");
     rig.click("Add a footer");
     assert!(rig.has_label("3 sub-agents are helping with parts of this task."));
     rig.click("Allow");
     assert_eq!(rig.commands(), [allow(None)]);
 }
 
+/// Confirm the open Stop confirmation, with its own Stop button.
+fn confirm_stop(rig: &mut Rig) {
+    rig.harness
+        .query_all_by_label(STOP)
+        .rfind(|node| node.accesskit_node().role() == Role::Button)
+        .expect("the confirmation's button")
+        .click();
+    settle(rig);
+}
+
+/// Replaces `cancelling_a_task_asks_first`: a task's details stop it the
+/// same way its card in the conversation does, with Stop, not Cancel task.
 #[test]
-fn cancelling_a_task_asks_first() {
+fn stopping_a_task_from_its_details_asks_first() {
     let _trace = tracing_guard();
     let mut rig = detail(task(
         "t1",
         "Add a footer",
         TaskStatus::Running { stage: None },
     ));
-    rig.reveal_and_click(CANCEL);
-    assert!(rig.has_label("Cancel this task?"));
+    let stop = stop_name("Add a footer");
+    rig.reveal_and_click(&stop);
+    assert!(rig.has_label(&stop_question("Add a footer")));
+    assert!(rig.has_label(STOP_BODY));
     assert!(rig.commands().is_empty(), "not yet");
-    rig.click("Cancel");
-    assert!(!rig.project_screen().ui_state.chat.confirm_cancel);
+    rig.click(KEEP_GOING);
+    assert_eq!(rig.project_screen().ui_state.chat.confirm_stop, None);
+    assert!(!rig.has_label(STOP_BODY));
     assert!(rig.commands().is_empty());
 
-    rig.reveal_and_click(CANCEL);
-    let confirm = rig
-        .harness
-        .query_all_by_label(CANCEL)
-        .rfind(|node| node.accesskit_node().role() == Role::Button)
-        .expect("the confirmation's button");
-    confirm.click();
-    settle(&mut rig);
-    assert_eq!(rig.commands(), [Command::CancelTask(id())]);
-    assert!(rig.has_label("Cancelling…"));
+    rig.reveal_and_click(&stop);
+    confirm_stop(&mut rig);
+    assert_eq!(rig.commands(), [Command::StopTask(id())]);
+    assert!(rig.has_label(STOPPING));
 
     update(&mut rig, task("t1", "Add a footer", TaskStatus::Cancelled));
-    assert!(rig.has_label("Cancelled"));
-    assert!(!rig.has_label("Cancelling…"));
+    assert!(rig.has_label("Stopped"));
+    assert!(rig.has_label(STOPPED_NOTE));
+    assert!(!rig.has_label(STOPPING));
+    assert!(!rig.has_label(&stop));
+}
+
+#[test]
+fn a_running_task_s_card_stops_it_once_confirmed() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(vec![started()]);
+    update(
+        &mut rig,
+        task(
+            "t1",
+            "Add a footer",
+            TaskStatus::Running {
+                stage: Some("implement".to_string()),
+            },
+        ),
+    );
+    // Stop sits beside what the task is doing.
+    assert!(rig.has_label("implement"));
+    let stop = stop_name("Add a footer");
+    rig.reveal_and_click(&stop);
+    assert_eq!(rig.project_screen().ui_state.chat.confirm_stop, Some(id()));
+    assert!(rig.has_label("Stop “Add a footer”?"));
+    assert!(rig.has_label("What it did so far is discarded."));
+    rig.click(KEEP_GOING);
+    assert_eq!(rig.project_screen().ui_state.chat.confirm_stop, None);
+    assert!(rig.commands().is_empty(), "it keeps going");
+
+    rig.reveal_and_click(&stop);
+    confirm_stop(&mut rig);
+    assert_eq!(rig.commands(), [Command::StopTask(id())]);
+    assert!(rig.has_label(STOPPING));
+    assert!(!rig.has_label(&stop));
+
+    // Stopped: the card says so, and there is nothing left to stop.
+    update(&mut rig, task("t1", "Add a footer", TaskStatus::Cancelled));
+    assert!(rig.has_label("Stopped"));
+    assert!(rig.has_label(STOPPED_NOTE));
+    assert!(!rig.has_label(STOPPING));
+    assert!(!rig.has_label(&stop));
+}
+
+#[test]
+fn a_task_waiting_for_the_user_can_be_stopped_too_but_one_that_ended_cannot() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(vec![started()]);
+    update(
+        &mut rig,
+        task(
+            "t1",
+            "Add a footer",
+            TaskStatus::NeedsAttention {
+                reason: "Run tests?".to_string(),
+            },
+        ),
+    );
+    assert!(rig.has_label(&stop_name("Add a footer")));
+    update(
+        &mut rig,
+        landed_task("t1", "Add a footer", &["footer.html"]),
+    );
+    assert!(!rig.has_label(&stop_name("Add a footer")));
+    assert!(rig.has_label(SEE_CHANGES));
+}
+
+#[test]
+fn the_tasks_tab_says_how_many_run_or_need_you() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(Vec::new());
+    // Idle: just "Tasks".
+    assert!(rig.has_label("Tasks"));
+    assert_eq!(tasks_note(&rig.project_screen().model.tasks), None);
+    // Running: a quiet pulsing dot, and how many.
+    rig.emit(Event::Tasks(vec![
+        task_at("t1", "One", TaskStatus::Running { stage: None }, 10),
+        task_at("t2", "Two", TaskStatus::Queued, 5),
+        task_at("t3", "Done", TaskStatus::Succeeded, 1),
+    ]));
+    settle(&mut rig);
+    assert!(rig.has_label("Tasks, 2 running"));
+    let note = tasks_note(&rig.project_screen().model.tasks).unwrap();
+    assert_eq!((note.tone, note.pulsing), (crate::theme::Tone::Info, true));
+    // One waits for the user: that is what the tab says, in the warning tone.
+    update(
+        &mut rig,
+        task_at(
+            "t2",
+            "Two",
+            TaskStatus::NeedsAttention {
+                reason: "Go?".to_string(),
+            },
+            5,
+        ),
+    );
+    assert!(rig.has_label("Tasks, 1 needs you"));
+    assert!(!rig.has_label("Tasks, 1 running"));
+    let note = tasks_note(&rig.project_screen().model.tasks).unwrap();
+    assert_eq!(
+        (note.tone, note.pulsing),
+        (crate::theme::Tone::Warning, false)
+    );
+    // The tab still opens by its name.
+    let tab = tasks_tab(&rig);
+    rig.click(&tab);
+    assert_eq!(rig.project_screen().ui_state.drawer_tab, DrawerTab::Tasks);
+    // All done: back to "Tasks".
+    update(&mut rig, task_at("t1", "One", TaskStatus::Succeeded, 10));
+    update(&mut rig, task_at("t2", "Two", TaskStatus::Cancelled, 5));
+    assert!(rig.has_label("Tasks"));
+    assert_eq!(tasks_tab(&rig), "Tasks");
 }
 
 #[test]

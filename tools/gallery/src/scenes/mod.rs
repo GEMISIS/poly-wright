@@ -7,6 +7,7 @@
 //! | `creator.rs` | the new project and set-up flows | U1 |
 //! | `project.rs` | the project window: toolbar, nav, pages, status bar | U2 |
 //! | `drawer.rs` | the Project Agent drawer | U3 |
+//! | `landing.rs` | task cards once changes land, the conflict sheet, error banners | landing |
 //! | `agents.rs` | the Agents page, specialist proposals, model requests | agents UI |
 //! | `settings.rs` | Settings, the setup checklist | U4 |
 //! | `about.rs` | About and the menus | U4 |
@@ -26,6 +27,7 @@ mod components;
 mod creator;
 mod diagram;
 mod drawer;
+mod landing;
 mod onboarding;
 mod panels;
 mod permissions;
@@ -95,6 +97,7 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(creator::scenes());
     scenes.extend(project::scenes());
     scenes.extend(drawer::scenes());
+    scenes.extend(landing::scenes());
     scenes.extend(agents::scenes());
     scenes.extend(settings::scenes());
     scenes.extend(about::scenes());

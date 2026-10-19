@@ -78,7 +78,7 @@ fn panel_designer() -> SpecialistDefinition {
          panel: decides which panels to make and how each works (diagrams, tables, charts, \
          progress), writes the docs and data files each one shows, and reports the panels it \
          added. Give it what to make: the starting panels, or one panel the user asked for, with \
-         what it should show. Its panels wait in Changes like any task's work.",
+         what it should show. Its panels land in the project like any task's work.",
         false,
         PANEL_DESIGNER,
     );
@@ -180,7 +180,7 @@ pub(crate) fn all() -> Vec<SpecialistDefinition> {
         specialist(
             CODER_ID,
             "Coder",
-            "Makes one bounded code change in its own git worktree, adds or updates the tests that \
+            "Makes one bounded code change in its own copy of the project, adds or updates the tests that \
              prove it, runs them, and reports what changed, the files touched, the tests run and \
              any caveats. Give it one change with concrete acceptance criteria. If the change \
              needs a decision only the user can make, it stops and reports the decision instead. \

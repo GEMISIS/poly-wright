@@ -63,11 +63,11 @@ fn running() -> TaskRecord {
     task("t1", "Add a footer", TaskStatus::Running { stage: None })
 }
 
-/// Confirm the open Cancel task confirmation.
-fn confirm_cancel(rig: &mut Rig) {
-    rig.reveal_and_click("Cancel task");
+/// Stop the running task, confirming it.
+fn confirm_stop(rig: &mut Rig) {
+    rig.reveal_and_click(&crate::views::task_card::stop_name("Add a footer"));
     rig.harness
-        .query_all_by_label("Cancel task")
+        .query_all_by_label(crate::views::task_card::STOP)
         .rfind(|node| node.accesskit_node().role() == Role::Button)
         .expect("the confirmation")
         .click();
@@ -76,16 +76,16 @@ fn confirm_cancel(rig: &mut Rig) {
 }
 
 #[test]
-fn a_refused_cancel_of_a_task_shows_on_its_card_until_tried_again() {
+fn a_refused_stop_of_a_task_shows_on_its_card_until_tried_again() {
     let _trace = tracing_guard();
     let mut rig = rig_with(ready_report(), vec![task_started()]);
     rig.emit(Event::TaskUpdated(Box::new(running())));
     rig.harness.step();
     rig.harness.step();
     rig.click(crate::views::task_card::DETAILS);
-    confirm_cancel(&mut rig);
+    confirm_stop(&mut rig);
     rig.commands();
-    assert!(rig.has_label("Cancelling…"));
+    assert!(rig.has_label("Stopping…"));
     rig.cues.take();
 
     rig.emit(Event::Refused {
@@ -94,12 +94,12 @@ fn a_refused_cancel_of_a_task_shows_on_its_card_until_tried_again() {
     });
     rig.harness.step();
     rig.harness.step();
-    assert!(!rig.has_label("Cancelling…"));
+    assert!(!rig.has_label("Stopping…"));
     assert!(rig.has_label("That task is not running."));
     assert!(rig.played().is_empty(), "refusals are silent");
 
-    confirm_cancel(&mut rig);
-    assert_eq!(rig.commands(), [Command::CancelTask(t1())]);
+    confirm_stop(&mut rig);
+    assert_eq!(rig.commands(), [Command::StopTask(t1())]);
     assert!(!rig.has_label("That task is not running."));
 }
 

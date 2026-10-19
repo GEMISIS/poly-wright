@@ -4,10 +4,11 @@ use eframe::egui::{self, Ui, vec2};
 use polywright_ui::icons::{self, Icon};
 use polywright_ui::theme::{Text, Tone, colors, space};
 use polywright_ui::widgets::{
-    AgentStatus, Button, CardOpts, Header, IconButton, NavItem, NavState, ProgressState, Size,
-    breadcrumb, card, checkbox, chip, disclosure, empty_state, key_value, monogram, nav_row,
-    page_header, progress_row, search_field, section_label, segmented, skeleton, slider, spinner,
-    status_dot, status_pill, step_list, tag, text_area, text_field, toggle,
+    AgentStatus, Button, CardOpts, Header, IconButton, NavItem, NavState, ProgressState, Segment,
+    SegmentNote, Size, breadcrumb, card, checkbox, chip, disclosure, empty_state, key_value,
+    monogram, nav_row, page_header, progress_row, search_field, section_label, segmented,
+    segmented_with, skeleton, slider, spinner, status_dot, status_pill, step_list, tag, text_area,
+    text_field, toggle,
 };
 
 use super::{Kind, Scene};
@@ -87,7 +88,22 @@ fn left(ui: &mut Ui) {
         checkbox(ui, &mut false, "Unchecked");
     });
     ui.horizontal(|ui| {
-        segmented(ui, &mut 0, &["Chat", "Tasks 2"], "Tab");
+        let running = SegmentNote {
+            text: "2 running",
+            tone: Tone::Info,
+            pulsing: true,
+        };
+        let tabs = [
+            Segment {
+                label: "Chat",
+                note: None,
+            },
+            Segment {
+                label: "Tasks",
+                note: Some(running),
+            },
+        ];
+        segmented_with(ui, &mut 0, &tabs, "Tab");
         segmented(ui, &mut 1, &["System", "Light", "Dark"], "Appearance");
     });
     ui.horizontal(|ui| {
@@ -248,8 +264,8 @@ fn right(ui: &mut Ui) {
     empty_state(
         ui,
         Icon::Diff,
-        "No changes to review",
-        "When a specialist finishes a task, its changes wait here.",
+        "Nothing has landed yet",
+        "When a task's changes land in your project, they're listed here.",
         Some(Button::secondary("Ask the Project Agent")),
     );
 }

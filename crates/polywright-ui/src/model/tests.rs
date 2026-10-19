@@ -585,6 +585,16 @@ fn a_settings_refusal_answers_the_agents_list_when_only_it_waits() {
 }
 
 #[test]
+fn stopping_a_task_shows_at_once_and_clears_its_last_refusal() {
+    let mut model = Model::default();
+    let t1 = TaskId("t1".to_string());
+    model.tasks.refusals.insert(t1.clone(), "No.".to_string());
+    model.sent(&Command::StopTask(t1.clone()));
+    assert!(model.tasks.cancelling.contains(&t1));
+    assert!(model.tasks.refusals.is_empty());
+}
+
+#[test]
 fn sending_shows_every_pending_state_at_once() {
     let mut model = Model::default();
     apply_all(

@@ -7,8 +7,9 @@
 
 use polywright_backend::ToolSpec;
 use polywright_backend::tools::{
-    ASK_USER, CHECK_CAPABILITY, CREATE_SPECIALIST, DISPATCH_SPECIALIST, LIST_DIR, PROPOSE_PROJECT,
-    PROPOSE_VIEW, READ_FILE, RECORD_ASSUMPTION, REPORT_BUG, SEARCH_FILES,
+    ASK_USER, CHECK_CAPABILITY, CREATE_SPECIALIST, DISPATCH_SPECIALIST, FOLLOW_UP_TASK, LIST_DIR,
+    PROPOSE_PROJECT, PROPOSE_VIEW, READ_FILE, RECORD_ASSUMPTION, REPORT_BUG, SEARCH_FILES,
+    STOP_TASK, TASK_STATUS,
 };
 use serde_json::{Value, json};
 
@@ -46,7 +47,7 @@ const CATEGORY_HELP: &str = "What the decision is about. product: behaviour and 
     user-facing design and copy. code: structure inside the existing architecture. testing: tests \
     and verification. dependencies: adding, removing or upgrading them. architecture: core \
     technology and frameworks. data: the data model and stored data, including migrations. \
-    destructive: deleting or overwriting work outside a task branch. external: pushing, \
+    destructive: deleting or overwriting work outside a task's copy of the project. external: pushing, \
     publishing, deploying, or sending anything off the machine. spending: money, or opting into \
     data sharing. security: credentials, secrets and access. licensing: licenses. environment: \
     the user's tools and setup, such as their Leviath installation. other: anything else. \
@@ -64,6 +65,9 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         ask_user(),
         record_assumption(),
         dispatch_specialist(specialists),
+        follow_up_task(specialists),
+        task_status(),
+        stop_task(),
         create_specialist(),
         check_capability(),
         propose_view(),
@@ -285,9 +289,11 @@ fn record_assumption() -> ToolSpec {
 fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
     spec(
         DISPATCH_SPECIALIST,
-        "Hand one bounded, testable task to a specialist. It works in its own git worktree and \
-         branch. Its result (status, the specialist's summary and the changed files) comes back \
-         as this tool's result when it finishes.",
+        "Hand one bounded, testable task to a specialist. It works in its own copy of the \
+         project, and runs on its own: this returns at once, saying it started and giving the \
+         task's id, and the conversation goes on. When it finishes, its card appears in the \
+         conversation and its result is in the `tasks` context; task_status gives the whole \
+         report.",
         json!({
             "type": "object",
             "properties": {
@@ -316,6 +322,91 @@ fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                 }
             },
             "required": ["specialist", "title", "task"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+fn follow_up_task(specialists: &[&str]) -> ToolSpec {
+    spec(
+        FOLLOW_UP_TASK,
+        "Start a new task that builds on a finished one: changes to what it did, a fix, or the \
+         next step. Its specialist is told what the earlier task did (its summary and changed \
+         files), then your request. It runs on its own, like dispatch_specialist, and returns \
+         at once with the new task's id. A task still running has no result yet: wait for its \
+         card.",
+        json!({
+            "type": "object",
+            "properties": {
+                "from": {
+                    "type": "string",
+                    "description": "The id of the finished task it follows up on, as the `tasks` context shows it in brackets."
+                },
+                "specialist": {
+                    "type": "string",
+                    "enum": specialists,
+                    "description": "The specialist's id; the earlier task's specialist when left out."
+                },
+                "title": {
+                    "type": "string",
+                    "description": "A short title for the task list, such as \"Fix the preview path\"."
+                },
+                "task": {
+                    "type": "string",
+                    "description": "What to do now and why: what to change about the earlier task's work, or the next step."
+                },
+                "constraints": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "What it must not do, one item each."
+                },
+                "acceptance": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "How to tell it is done, one concrete, checkable criterion each."
+                }
+            },
+            "required": ["from", "title", "task"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+fn task_status() -> ToolSpec {
+    spec(
+        TASK_STATUS,
+        "Where a task stands, in full: its specialist, when it started, its status and stage, \
+         and, once it has finished, its summary, changed files and notes. Leave task out for \
+         every task in a line each. The `tasks` context already has the latest tasks; call this \
+         for more.",
+        json!({
+            "type": "object",
+            "properties": {
+                "task": {
+                    "type": "string",
+                    "description": "The task's id, as the `tasks` context shows it in brackets. Leave it out for every task."
+                }
+            },
+            "additionalProperties": false
+        }),
+    )
+}
+
+fn stop_task() -> ToolSpec {
+    spec(
+        STOP_TASK,
+        "Stop a running task, when the user asks you to: its run is cancelled and what it did \
+         so far is discarded. Its card shows when it has stopped. A task that has finished \
+         cannot be stopped.",
+        json!({
+            "type": "object",
+            "properties": {
+                "task": {
+                    "type": "string",
+                    "description": "The task's id, as the `tasks` context shows it in brackets."
+                }
+            },
+            "required": ["task"],
             "additionalProperties": false
         }),
     )

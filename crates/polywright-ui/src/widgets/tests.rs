@@ -263,6 +263,53 @@ fn disabled_choices_ignore_clicks() {
 }
 
 #[test]
+fn a_segment_may_carry_a_note_named_with_it() {
+    let tabs = |ui: &mut Ui, tab: &mut usize| {
+        let running = SegmentNote {
+            text: "2 running",
+            tone: crate::theme::Tone::Info,
+            pulsing: true,
+        };
+        let waiting = SegmentNote {
+            text: "1 needs you",
+            tone: crate::theme::Tone::Warning,
+            pulsing: false,
+        };
+        let segments = [
+            Segment {
+                label: "Chat",
+                note: None,
+            },
+            Segment {
+                label: "Tasks",
+                note: Some(running),
+            },
+            Segment {
+                label: "Queue",
+                note: Some(waiting),
+            },
+        ];
+        segmented_with(ui, tab, &segments, "Tabs");
+    };
+    let mut harness = themed(tabs, 0usize);
+    // The running dot breathes, so the harness steps rather than settles.
+    harness.step();
+    assert!(harness.query_by_label("Chat").is_some());
+    assert!(harness.query_by_label("Queue, 1 needs you").is_some());
+    harness.get_by_label("Tasks, 2 running").click();
+    harness.step();
+    harness.step();
+    assert_eq!(*harness.state(), 1);
+    assert_eq!(
+        harness
+            .get_by_label("Tasks, 2 running")
+            .accesskit_node()
+            .toggled(),
+        Some(Toggled::True)
+    );
+}
+
+#[test]
 fn a_segmented_control_picks_one_segment() {
     let mut harness = harness();
     assert!(is_on(&harness, "Chat"));

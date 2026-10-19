@@ -15,13 +15,14 @@ use polywright_core::decision::{
 use polywright_core::setup::BackendStatus;
 use polywright_core::store::{StateStore, TranscriptRecord};
 use polywright_core::task::{TaskDisposition, TaskResult, TaskStatus};
-use polywright_core::worker::{CreationProgress, CreationStep, StepState};
+use polywright_core::worker::{CreationProgress, CreationStep, StepState, with_details};
 use polywright_core::{ActivityKind, ActivityOutcome, Command, ConversationId, Event};
 use serde_json::{Value, json};
 
 use super::support::*;
 use crate::creator::{GIT_FAILED, SAVE_FAILED, SCAFFOLD_FAILED, SCAFFOLD_NOT_STARTED};
 use crate::generate::{GENERATE, NO_PANELS};
+use crate::tasks::NO_COPY;
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
@@ -468,13 +469,16 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     // was never asked to merge anything.
     let calls = h.rig.lander.calls();
     assert!(
-        calls.ends_with(&[format!("land {}", task.0), format!("close {}", task.0)]),
+        calls
+            .windows(2)
+            .any(|pair| pair == [format!("land {}", task.0), format!("close {}", task.0)]),
         "{calls:?}"
     );
     let record = h.rig.store.inner.load_tasks().unwrap().remove(0);
     assert_eq!(record.disposition, TaskDisposition::Landed);
     assert!(
-        !all.iter().any(|e| matches!(e, Event::DecisionRecorded(record)
+        !all.iter()
+            .any(|e| matches!(e, Event::DecisionRecorded(record)
             if record.task.as_ref() == Some(&task))),
         "a landing is in History, not the ledger"
     );
@@ -595,14 +599,21 @@ fn a_project_whose_configuration_cannot_be_saved_stays_in_the_interview() {
 }
 
 #[test]
-fn git_that_cannot_be_initialized_fails_its_step_and_the_project_still_opens() {
+fn git_that_cannot_be_initialized_fails_its_step_and_the_scaffold_still_starts() {
     let rig = creator_rig(proposing());
     rig.vcs.fail.set("init");
-    let (mut h, creator) = accepted(rig);
+    let mut h = rig.start();
+    let creator = start_creator(&mut h, CreatorMode::NewProject);
+    h.say(&creator, "A todo app");
+    accept_proposal(&mut h, &creator);
+    // Tasks work in their own copy of the project, so git is not needed.
+    h.task_started();
+    h.until("the scaffold step", &|seen| {
+        progress(seen).contains(&step(CreationStep::Scaffold, StepState::Running, None))
+    });
     let all = h.all();
-    let progress = progress(&all);
     assert_eq!(
-        progress[..4],
+        progress(&all)[..5],
         [
             step(CreationStep::SaveConfig, StepState::Running, None),
             step(CreationStep::SaveConfig, StepState::Done, None),
@@ -612,24 +623,10 @@ fn git_that_cannot_be_initialized_fails_its_step_and_the_project_still_opens() {
                 StepState::Failed(GIT_FAILED.to_string()),
                 Some("git init failed: a test failure")
             ),
+            step(CreationStep::Scaffold, StepState::Running, None),
         ]
     );
-    // Without git the scaffolder cannot start.
-    assert_eq!(
-        progress[4],
-        step(CreationStep::Scaffold, StepState::Running, None)
-    );
-    assert_eq!(
-        progress[5].state,
-        StepState::Failed(SCAFFOLD_NOT_STARTED.to_string())
-    );
-    assert!(h.rig.store.inner.exists());
-    let (text, is_error) = saved_result(&h.rig, &creator, "p");
-    assert!(is_error);
-    assert!(
-        text.contains("This folder is not a git repository yet"),
-        "{text}"
-    );
+    assert_eq!(h.rig.backend.wait_started(1)[0].specialist, "scaffolder");
     h.stop();
 }
 
@@ -697,9 +694,10 @@ fn a_scaffolder_that_cannot_start_fails_its_step_and_the_project_still_opens() {
     let (h, creator) = accepted(rig);
     let (text, _) = saved_result(&h.rig, &creator, "p");
     assert!(
-        text.ends_with(
-            "Could not create a git worktree for the task: git worktree failed: a test failure"
-        ),
+        text.ends_with(&with_details(
+            NO_COPY,
+            "couldn't open a test path: a test failure"
+        )),
         "{text}"
     );
     h.stop();

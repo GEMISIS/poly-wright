@@ -304,7 +304,10 @@ fn the_fence_puts_back_what_a_designer_may_not_keep() {
     );
 
     // When they cannot be put back, or listed, the task says so.
-    lander.set_changes(&record.id, vec![Landed::Modified("src/App.tsx".to_string())]);
+    lander.set_changes(
+        &record.id,
+        vec![Landed::Modified("src/App.tsx".to_string())],
+    );
     lander.fail("revert");
     let mut stuck = gathered();
     unit.service.fence(&record, &mut stuck);

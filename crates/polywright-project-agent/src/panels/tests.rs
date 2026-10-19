@@ -3,6 +3,7 @@
 use chrono::Utc;
 use polywright_backend::BackendError;
 use polywright_core::TaskId;
+use polywright_core::landing::Lander;
 use polywright_core::task::TaskDisposition;
 use serde_json::{Value, json};
 
@@ -299,6 +300,8 @@ fn only_a_designer_task_with_a_run_that_was_not_cancelled_is_gathered() {
         ))]));
     let service = &unit.service;
     let record = designer_task(dir.path(), Some("run_1"));
+    unit.rig.lander.open(&record.id).unwrap();
+    unit.rig.lander.set_changes(&record.id, Vec::new());
     let storage = PanelStorage::Committed;
     let coder = TaskRecord {
         specialist: "coder".to_string(),

@@ -7,9 +7,10 @@
 # The user accepted the project's name, stack and scaffold before this runs
 # (a one-way door in PolyWright), so the run carries those out and nothing
 # more: the smallest working skeleton, with a README and a test command that
-# passes. It runs in a task worktree the user applies or discards, with nobody
-# to answer questions. Shell commands still ask the user, through PolyWright,
-# so the stages batch the few they must run and never work around a denial.
+# passes. It runs in the task's own copy of the project, which lands when it
+# finishes, with nobody to answer questions. Shell commands still ask the
+# user, through PolyWright, so the stages batch the few they must run and
+# never work around a denial.
 #
 # Stages name models and never a provider, so Leviath starts each one on the
 # user's own provider preference. There is no compaction model: Leviath runs
@@ -174,8 +175,8 @@ Create the skeleton in `plan`.
 - `maintained` lists the files PolyWright's panels show. If the skeleton
   changes what one of them describes, update it too, with edit_file, and keep
   any Mermaid diagram in it valid.
-- Do not commit, push, or create branches. PolyWright commits this working
-  copy itself, and the user applies or discards it.
+- Do not commit, push, or create branches. PolyWright brings this working
+  copy into the project itself when you finish.
 
 Shell commands ask the user. Each command outside Leviath's read-only list
 waits for the user to approve it, every time, so run few:

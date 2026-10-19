@@ -1,5 +1,6 @@
-//! The whole loop, end to end: clarify, answer, dispatch, follow the task
-//! (status, a request for input, the answer, the result), and report.
+//! The whole loop, end to end: clarify, answer, dispatch and say so, follow
+//! the task (status, a request for input, the answer, the result and its
+//! card), and report when the user asks.
 
 use polywright_backend::fake::{FakeBackendCall, FakeTaskScript};
 use polywright_backend::tools::{ASK_USER, DISPATCH_SPECIALIST};
@@ -8,14 +9,21 @@ use polywright_core::conversation::{
     Answer, ConversationKind, MessageContent, QuestionOption, Role,
 };
 use polywright_core::decision::{DecidedBy, DecisionCategory, DecisionStatus, Door, Impact};
+use polywright_core::landing::Lander;
 use polywright_core::settings::DEFAULT_MODEL;
 use polywright_core::setup::BackendStatus;
-use polywright_core::store::{StateStore, TranscriptRecord};
+use polywright_core::store::TranscriptRecord;
 use polywright_core::task::{TaskResult, TaskStatus};
 use polywright_core::{ActivityKind, ActivityOutcome, Command, Event, TaskAnswer, TaskId};
 use polywright_testkit::wait_until;
 
 use super::support::*;
+
+/// What the Project Agent says once the task has started.
+const STARTED: &str = "I started it: the coder is making the accent blue.";
+
+/// What it says when the user asks how it went.
+const DONE: &str = "Done: the accent is blue. Review it in Changes.";
 
 fn accepted() -> FakeTaskScript {
     FakeTaskScript::Events(vec![TaskEvent::Accepted {
@@ -34,7 +42,8 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
                 DISPATCH_SPECIALIST,
                 dispatch_args("coder"),
             )]),
-            reply("Done: the accent is blue. Review it in Changes."),
+            reply(STARTED),
+            reply(DONE),
         ],
         vec![accepted()],
         BackendStatus::Ready {
@@ -133,12 +142,23 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
         Some("Tell the Project Agent you changed your mind.")
     );
 
-    // The dispatch starts a task in its own worktree and activity.
+    // The dispatch starts a task in its own workspace and activity, and the
+    // turn goes on: the agent says it started it.
     let task = h.task_started();
     let second = h.requests(2)[1].clone();
     assert_eq!(
         result_of(&second, "c1"),
         ("The user answered: Blue".to_string(), false)
+    );
+    let news = h.message("the news", &|c| {
+        *c == MessageContent::Text {
+            text: STARTED.to_string(),
+        }
+    });
+    assert_eq!(news.role, Role::Agent);
+    assert_eq!(
+        result_of(&h.requests(3)[2], "c2"),
+        (format!("Started “Make it blue” (task {})", task.0), false)
     );
     let request = &h.rig.backend.wait_started(1)[0];
     assert_eq!(request.task, task);
@@ -147,7 +167,10 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
     assert_eq!(request.instructions, "Change the accent colour to blue");
     assert_eq!(request.constraints, vec!["no new dependencies".to_string()]);
     assert_eq!(request.acceptance, vec!["the tests pass".to_string()]);
-    assert_eq!(request.workdir, h.rig.store.worktree_path(&task));
+    assert_eq!(
+        Some(request.workdir.clone()),
+        h.rig.lander.find(&task).map(|w| w.dir)
+    );
     assert!(request.unattended);
     assert!(
         !request.run_without_asking,
@@ -247,7 +270,7 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
         &|e| matches!(e, Event::TaskUpdated(r) if r.status == TaskStatus::Running { stage: None }),
     );
 
-    // The result: committed, with git's changed files, back to the loop.
+    // The result, with the files its workspace changed.
     h.rig.backend.emit(
         &task,
         TaskEvent::Finished {
@@ -281,45 +304,44 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
             }
         )
     });
+    // The card is the task's whole say: no turn follows it.
+    h.sync();
+    assert_eq!(h.rig.reasoner.request_count(), 3);
+
+    // The user asks, and the agent reads the result in its context.
+    h.say(&conversation, "How did it go?");
     h.next("the reply streaming", &|e| {
         matches!(e, Event::ReplyDelta { .. })
     });
-    let reply = h.message("the reply", &|c| matches!(c, MessageContent::Text { .. }));
-    assert_eq!(reply.role, Role::Agent);
-    assert_eq!(
-        reply.content,
-        MessageContent::Text {
-            text: "Done: the accent is blue. Review it in Changes.".to_string()
+    let reply = h.message("the reply", &|c| {
+        *c == MessageContent::Text {
+            text: DONE.to_string(),
         }
-    );
+    });
+    assert_eq!(reply.role, Role::Agent);
     h.turn_finished();
 
-    let requests = h.requests(3);
-    let third = &requests[2];
-    let (report, is_error) = result_of(third, "c2");
-    assert!(!is_error);
+    let requests = h.requests(4);
+    let fourth = &requests[3];
     assert_eq!(
-        report,
-        "The coder task \"Make it blue\" succeeded.\nSummary: The accent is blue.\nChanged files:\n\
-         - modified index.html\n- added dark.css\nThe changes are on the task's branch; the user \
-         reviews them in Changes."
+        block(fourth, "tasks"),
+        format!(
+            "- Make it blue [{}] (coder, succeeded; changes landed): changed dark.css, \
+             index.html\n  Result: The accent is blue.",
+            task.0
+        )
     );
-    assert!(block(third, "tasks").contains(&format!(
-        "Make it blue [{}] (coder, succeeded; changes pending review): changed index.html, \
-         dark.css",
-        task.0
-    )));
-    assert_eq!(block(third, "decisions"), "- Which accent colour?: Blue");
-    let branch = format!("polywright/{}", task.0);
     assert_eq!(
-        h.rig.vcs.calls(),
-        vec![
-            format!("worktree {}", task.0),
-            "commit polywright: Make it blue".to_string(),
-            format!("changed {BASE} {branch}"),
-        ]
+        last_item(fourth),
+        TurnItem::User {
+            text: "How did it go?".to_string()
+        }
     );
-    assert_eq!(finished.base.as_deref(), Some(BASE));
+    assert_eq!(block(fourth, "decisions"), "- Which accent colour?: Blue");
+    // It landed in the project through the lander; git was never asked.
+    assert!(h.rig.vcs.calls().is_empty());
+    let landed = h.rig.lander.calls();
+    assert!(landed.contains(&format!("land {}", task.0)), "{landed:?}");
     assert!(result.notes.is_empty());
 
     // What the first request carried.
@@ -351,16 +373,18 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
     // Everything was persisted, and the history replays verbatim.
     let transcript = h.rig.store.transcript(&conversation);
     let replayed = crate::context::history(&transcript);
-    let mut expected = third.history.clone();
+    let mut expected = fourth.history.clone();
     expected.push(TurnItem::Agent {
-        text: "Done: the accent is blue. Review it in Changes.".to_string(),
+        text: DONE.to_string(),
     });
     assert_eq!(replayed, expected);
+    // The message, the question and its answer, the task's start, the news,
+    // its card, the question about it, and the reply.
     let shown = transcript
         .iter()
         .filter(|r| matches!(r, TranscriptRecord::Message { .. }))
         .count();
-    assert_eq!(shown, 6, "{transcript:#?}");
+    assert_eq!(shown, 8, "{transcript:#?}");
     assert_eq!(
         transcript[0],
         TranscriptRecord::opened(ConversationKind::ProjectAgent)

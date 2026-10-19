@@ -130,9 +130,12 @@ pub enum Command {
     },
     /// Cancel a specialist task: the same as [`Command::StopTask`].
     CancelTask(TaskId),
-    /// Stop a task cleanly: cancel its run, close its workspace, and mark it
-    /// stopped. Nothing it did reaches the project. A task that already
-    /// ended without landing has its workspace closed the same way.
+    /// Stop a task cleanly, as the user confirmed on its card or asked the
+    /// Project Agent: its run is cancelled, its workspace closed, and it
+    /// reads as stopped; nothing it did reaches the project. A task that
+    /// already ended without landing has its workspace closed the same way.
+    /// The task's updated record follows, or a refusal with
+    /// [`Subject::Task`].
     StopTask(TaskId),
     /// Read every task record; answers with [`Event::Tasks`].
     LoadTasks,

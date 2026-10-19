@@ -123,12 +123,19 @@ impl Service {
                 Some((conflict.path.clone(), marked.clone().into_bytes()))
             })
             .collect();
-        let paths: Vec<&str> = conflicts.iter().map(|conflict| conflict.path.as_str()).collect();
+        let paths: Vec<&str> = conflicts
+            .iter()
+            .map(|conflict| conflict.path.as_str())
+            .collect();
         let summary = record
             .result
             .as_ref()
             .map_or("", |result| result.summary.as_str());
-        let action = match record.landing.as_ref().is_some_and(|landing| landing.undoing) {
+        let action = match record
+            .landing
+            .as_ref()
+            .is_some_and(|landing| landing.undoing)
+        {
             true => "Undoing",
             false => "Landing",
         };
@@ -176,7 +183,11 @@ impl Service {
 
     /// The resolver task `resolver` ended with `result`: land what it
     /// settled for the task it worked for, and leave the rest to the user.
-    pub(crate) fn resolver_finished(self: &Arc<Self>, mut resolver: TaskRecord, result: &TaskResult) {
+    pub(crate) fn resolver_finished(
+        self: &Arc<Self>,
+        mut resolver: TaskRecord,
+        result: &TaskResult,
+    ) {
         let workspace = self.lander.find(&resolver.id);
         let answer = match resolver.status {
             TaskStatus::Succeeded => parse_answer(&result.summary),
@@ -248,7 +259,10 @@ impl Service {
                 again.push(conflict.path.clone());
                 continue;
             }
-            match self.lander.resolve(&target, &conflict.path, contents.as_deref()) {
+            match self
+                .lander
+                .resolve(&target, &conflict.path, contents.as_deref())
+            {
                 Ok(_) => {
                     settled.push(conflict.path.clone());
                     settle_path(record, &conflict.path);
@@ -305,10 +319,12 @@ impl Service {
             Resolution::Merged => workspace
                 .and_then(|workspace| std::fs::read(workspace.dir.join(&conflict.path)).ok())
                 .ok_or_else(|| NOT_WRITTEN.to_string())
-                .and_then(|bytes| match merge::has_markers(&String::from_utf8_lossy(&bytes)) {
-                    true => Err(STILL_MARKED.to_string()),
-                    false => Ok(Some(bytes)),
-                }),
+                .and_then(
+                    |bytes| match merge::has_markers(&String::from_utf8_lossy(&bytes)) {
+                        true => Err(STILL_MARKED.to_string()),
+                        false => Ok(Some(bytes)),
+                    },
+                ),
         }
     }
 
@@ -325,7 +341,10 @@ impl Service {
         if paths.is_empty() {
             return Vec::new();
         }
-        let undoing = record.landing.as_ref().is_some_and(|landing| landing.undoing);
+        let undoing = record
+            .landing
+            .as_ref()
+            .is_some_and(|landing| landing.undoing);
         let landed = match undoing {
             true => None,
             false => self.lander.land(workspace, Some(paths)).ok(),
@@ -356,7 +375,12 @@ impl Service {
 
     /// After a round: go round again for `fresh` conflicts, while rounds
     /// are left; otherwise the task has landed, or it waits for the user.
-    fn after_round(self: &Arc<Self>, record: &mut TaskRecord, workspace: &Workspace, fresh: &[Conflict]) {
+    fn after_round(
+        self: &Arc<Self>,
+        record: &mut TaskRecord,
+        workspace: &Workspace,
+        fresh: &[Conflict],
+    ) {
         if record.open_conflicts().is_empty() {
             return self.finish_landing(record, workspace);
         }
@@ -459,7 +483,11 @@ pub(crate) fn conflicts_input(conflicts: &[Conflict]) -> String {
                  [ours: the project's version now]\n{}\n\n[theirs: the task's version]\n{}\n\n\
                  [marked: the line merge with conflict markers]\n{}\n",
                 conflict.path,
-                version(&conflict.base, binary, "(no such file: both sides added it)"),
+                version(
+                    &conflict.base,
+                    binary,
+                    "(no such file: both sides added it)"
+                ),
                 version(&conflict.ours, binary, "(the project removed it)"),
                 version(&conflict.theirs, binary, "(the task removed it)"),
                 version(&conflict.marked, binary, "(none: a whole version must win)"),

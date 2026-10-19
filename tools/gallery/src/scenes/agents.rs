@@ -29,9 +29,21 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("specialists-page-error", Launch::Project, page_error),
         Scene::app("specialists-page-remove", Launch::Project, page_remove),
         Scene::app("specialists-proposal", Launch::Project, proposal),
-        Scene::app("specialists-proposal-issues", Launch::Project, proposal_issues),
-        Scene::app("specialists-proposal-accepting", Launch::Project, proposal_accepting),
-        Scene::app("specialists-proposal-decided", Launch::Project, proposal_decided),
+        Scene::app(
+            "specialists-proposal-issues",
+            Launch::Project,
+            proposal_issues,
+        ),
+        Scene::app(
+            "specialists-proposal-accepting",
+            Launch::Project,
+            proposal_accepting,
+        ),
+        Scene::app(
+            "specialists-proposal-decided",
+            Launch::Project,
+            proposal_decided,
+        ),
         Scene::app("capability-available", Launch::Project, available),
         Scene::app("capability-connect", Launch::Project, connect),
         Scene::app("capability-checking", Launch::Project, checking),
@@ -329,7 +341,9 @@ fn connect(stage: &mut Stage) {
 
 /// Type `text` into the field named `name`.
 fn type_into(stage: &mut Stage, name: &str, text: &str) {
-    let field = stage.harness.get_by_role_and_label(A11y::PasswordInput, name);
+    let field = stage
+        .harness
+        .get_by_role_and_label(A11y::PasswordInput, name);
     field.focus();
     field.type_text(text);
     stage.settle();
@@ -400,7 +414,10 @@ fn found(stage: &mut Stage) {
             how: ConnectHow::Endpoint {
                 name: "OpenRouter".to_string(),
                 base_url: "https://openrouter.ai/api/v1".to_string(),
-                models: vec!["mesh-vision-large".to_string(), "mesh-vision-mini".to_string()],
+                models: vec![
+                    "mesh-vision-large".to_string(),
+                    "mesh-vision-mini".to_string(),
+                ],
                 needs_key: true,
             },
             sources: vec![
@@ -464,7 +481,9 @@ fn connected(stage: &mut Stage) {
         request: request(),
         route: route(),
     });
-    stage.emit(text_after("Connected. I’ll hand the meshes to the Mesh checker now."));
+    stage.emit(text_after(
+        "Connected. I’ll hand the meshes to the Mesh checker now.",
+    ));
     stage.settle();
 }
 

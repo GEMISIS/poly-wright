@@ -116,6 +116,9 @@ pub(crate) fn row_state(record: &TaskRecord) -> (String, Tone) {
     }
 }
 
+/// What a stopped task's card says under its "Stopped" pill.
+pub(crate) const STOPPED_NOTE: &str = "Nothing it did reached your project.";
+
 /// What Undo's button says: an ellipsis, since it asks first.
 pub(crate) const UNDO_BUTTON: &str = "Undo…";
 
@@ -316,8 +319,15 @@ pub(crate) fn card_line(
         if matches!(standing, Standing::Landing | Standing::Resolving(_)) {
             spinner(ui, 12.0);
         }
-        if standing != Standing::Failed {
-            standing_label(ui, standing);
+        match standing {
+            // The pill says it failed, and the line above says why.
+            Standing::Failed => {}
+            // The pill says it stopped.
+            Standing::Stopped => {
+                let p = colors(ui);
+                ui.label(Text::Callout.color(STOPPED_NOTE, p.text_secondary));
+            }
+            _ => standing_label(ui, standing),
         }
         actions(ui, record, standing, ui_state, out);
     });

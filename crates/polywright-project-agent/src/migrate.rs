@@ -96,7 +96,10 @@ impl Service {
             let (before, after) = match versions {
                 Ok(versions) => versions,
                 Err(error) => {
-                    self.warn(with_details(&not_migrated(&record.title), &error.to_string()));
+                    self.warn(with_details(
+                        &not_migrated(&record.title),
+                        &error.to_string(),
+                    ));
                     continue;
                 }
             };
@@ -111,27 +114,30 @@ impl Service {
                 None => std::fs::remove_file(&theirs),
             };
             let ours = self.project_file(&path);
-            let contents = match merge::reconcile(before.as_deref(), ours.as_deref(), after.as_deref())
-            {
-                Outcome::Unchanged => continue,
-                Outcome::Take(contents) => contents,
-                Outcome::Merged(contents) => Some(contents),
-                Outcome::Conflict { marked, binary } => {
-                    landing.conflicts.push(merge::conflict(
-                        &path,
-                        before.as_deref(),
-                        ours.as_deref(),
-                        after.as_deref(),
-                        marked,
-                        binary,
-                    ));
-                    continue;
-                }
-            };
+            let contents =
+                match merge::reconcile(before.as_deref(), ours.as_deref(), after.as_deref()) {
+                    Outcome::Unchanged => continue,
+                    Outcome::Take(contents) => contents,
+                    Outcome::Merged(contents) => Some(contents),
+                    Outcome::Conflict { marked, binary } => {
+                        landing.conflicts.push(merge::conflict(
+                            &path,
+                            before.as_deref(),
+                            ours.as_deref(),
+                            after.as_deref(),
+                            marked,
+                            binary,
+                        ));
+                        continue;
+                    }
+                };
             match self.lander.resolve(&workspace, &path, contents.as_deref()) {
                 Ok(_) => landing.merged.push(path),
                 Err(error) => {
-                    self.warn(with_details(&not_migrated(&record.title), &error.to_string()));
+                    self.warn(with_details(
+                        &not_migrated(&record.title),
+                        &error.to_string(),
+                    ));
                 }
             }
         }
