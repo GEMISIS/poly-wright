@@ -27,6 +27,7 @@ pub mod specialist;
 pub mod store;
 pub mod task;
 pub mod vcs;
+pub mod web_panel;
 pub mod worker;
 pub mod workspace;
 

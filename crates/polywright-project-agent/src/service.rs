@@ -26,6 +26,7 @@ use polywright_core::setup::{BackendStatus, ProviderPreference};
 use polywright_core::store::{StateStore, StoreError, TranscriptRecord};
 use polywright_core::task::TaskRecord;
 use polywright_core::vcs::Vcs;
+use polywright_core::web_panel;
 use polywright_core::worker::{
     CreationProgress, CreationStep, Event, EventSender, NoticeLevel, SCAN_CANCELLED, StepState,
     Subject,
@@ -338,6 +339,22 @@ impl Service {
             Command::ApproveScript { request, approve } => self.approve_script(request, approve),
             Command::DismissCapability(request) => self.dismiss_capability(&request),
             Command::FileBugReport { draft, bundle } => self.file_bug_report(draft, bundle),
+            Command::WebPanel {
+                view,
+                instance,
+                folder,
+                request,
+                call,
+            } => {
+                // A small read or write of the project's files, answered in
+                // arrival order.
+                let result = web_panel::answer(&self.project.root, &view, folder.as_deref(), &call);
+                self.emit(Event::WebPanelReply {
+                    instance,
+                    request,
+                    result,
+                });
+            }
         }
     }
 

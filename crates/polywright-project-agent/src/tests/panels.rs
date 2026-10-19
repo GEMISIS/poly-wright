@@ -340,3 +340,53 @@ fn a_message_asked_from_a_panel_tells_the_agent_which() {
     );
     h.stop();
 }
+
+/// The service's answer to a web panel's request `request`.
+fn web_reply(
+    h: &mut Harness,
+    request: u64,
+    folder: &str,
+    call: polywright_core::web_panel::WebCall,
+) -> Result<serde_json::Value, String> {
+    h.send(Command::WebPanel {
+        view: "model".to_string(),
+        instance: "model:map".to_string(),
+        folder: Some(folder.to_string()),
+        request,
+        call,
+    });
+    match h.next(
+        "a web panel reply",
+        &|e| matches!(e, Event::WebPanelReply { request: r, .. } if *r == request),
+    ) {
+        Event::WebPanelReply {
+            instance, result, ..
+        } => {
+            assert_eq!(instance, "model:map");
+            result
+        }
+        other => unreachable!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_web_panel_reads_and_keeps_its_data_through_the_service() {
+    use polywright_core::web_panel::WebCall;
+    let mut h = Rig::new(Vec::new()).start();
+    let folder = ".polywright/panels/model";
+    let read = web_reply(&mut h, 1, folder, WebCall::ReadFile("src/app.js".into()));
+    assert_eq!(read, Ok(json!("const accent = 'red';\n")));
+    let empty = web_reply(&mut h, 2, folder, WebCall::Data);
+    assert_eq!(empty, Ok(serde_json::Value::Null));
+    let saved = web_reply(&mut h, 3, folder, WebCall::SetData(json!({"n": 1})));
+    assert_eq!(saved, Ok(serde_json::Value::Null));
+    assert_eq!(
+        web_reply(&mut h, 4, folder, WebCall::Data),
+        Ok(json!({"n": 1}))
+    );
+    assert_eq!(
+        web_reply(&mut h, 5, "docs", WebCall::Data),
+        Err("docs is not the model panel's folder".to_string())
+    );
+    h.stop();
+}
