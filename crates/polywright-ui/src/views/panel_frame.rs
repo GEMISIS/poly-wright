@@ -107,7 +107,7 @@ pub(crate) fn notes(
     let shown = workspace.previews.get(id).map(|preview| &preview.task);
     for version in workspace.versions.get(id).into_iter().flatten() {
         pill(ui, id, version, shown == Some(&version.task), ui_state, out);
-        ui.add_space(space::S8);
+        ui.add_space(space::S12);
     }
     let p = colors(ui);
     let large = workspace.files.get(id).filter(|_| shown.is_none());
@@ -183,12 +183,14 @@ pub(crate) fn error(ui: &mut Ui, spec: &ViewSpec, message: &str, ui_state: &mut 
     let p = colors(ui);
     ui.add_space(space::S32);
     let shown = crate::format::truncate_end(message, SHOWN_ERROR_CHARS);
-    let fix = Button::secondary(FIX).icon(Icon::Sparkle);
-    let asked = empty_state(ui, Icon::Warning, ERROR_TITLE, &shown, Some(fix));
-    ui.vertical_centered(|ui| {
+    empty_state(ui, Icon::Warning, ERROR_TITLE, &shown, None);
+    let asked = ui.vertical_centered(|ui| {
         ui.label(Text::MonoSmall.color(file_of(spec), p.text_tertiary));
+        ui.add_space(space::S16);
+        let fix = Button::secondary(FIX).icon(Icon::Sparkle);
+        fix.show(ui).clicked()
     });
-    if asked.is_some_and(|response| response.clicked()) {
+    if asked.inner {
         let text = format!(
             "The “{}” panel has an error. Its file, {}, says: {message}\nPlease fix it.",
             spec.title,
@@ -325,6 +327,8 @@ pub(crate) fn move_dialog(ui: &Ui, ui_state: &mut UiState, outbox: &mut Vec<Comm
 fn dialog_contents(ui: &mut Ui, change: &PanelMove) -> Option<Option<bool>> {
     let p = colors(ui);
     let mut choice = None;
+    // Below the close control, which sits in the corner on macOS.
+    ui.add_space(space::S20);
     ui.label(Text::Headline.color(move_title(change), p.text));
     ui.add_space(space::S8);
     ui.add(
@@ -333,6 +337,7 @@ fn dialog_contents(ui: &mut Ui, change: &PanelMove) -> Option<Option<bool>> {
     ui.add_space(space::S12);
     egui::Frame::NONE
         .fill(p.inset)
+        .stroke(Stroke::new(1.0, p.hairline))
         .corner_radius(radius::CONTROL)
         .inner_margin(Margin::symmetric(space::S12 as i8, space::S8 as i8))
         .show(ui, |ui| {
