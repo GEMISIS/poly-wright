@@ -405,6 +405,9 @@ impl ProjectScreen {
                 None => self.model.workspace.back_to_current(&view),
             }
         }
+        for view in std::mem::take(&mut self.ui_state.dismissed_pills) {
+            self.model.workspace.dismiss(&view);
+        }
     }
 
     /// The cues the frame's events queued.

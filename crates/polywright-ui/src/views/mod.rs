@@ -207,6 +207,9 @@ pub(crate) struct UiState {
     /// Previews started (with the task whose version to show) or ended in
     /// generated views this frame, by view id, applied after it.
     pub(crate) preview_changes: Vec<(String, Option<TaskId>)>,
+    /// The views whose pill of tasks changing them was dismissed this
+    /// frame, applied after it.
+    pub(crate) dismissed_pills: Vec<String>,
     /// A panel's move waiting for the user to say whether its files go
     /// with it.
     pub(crate) panel_move: Option<panel_frame::PanelMove>,

@@ -19,8 +19,8 @@ use crate::screens::settings::SettingsSection;
 use crate::tests::fixtures::{TODO_VIEW, ready_report, view};
 use crate::views::DrawerTab;
 use crate::views::panel_frame::{
-    BACK, CANCEL, CLOSE, COMMIT, KEEP_LOCAL, MOVE_FILES, OPEN_TASK, PANEL_ONLY, PREVIEW,
-    changed_by, previewing, too_large,
+    BACK, CANCEL, CLOSE, COMMIT, DISMISS, KEEP_LOCAL, MOVE_FILES, OPEN_TASK, OPEN_TASKS,
+    PANEL_ONLY, PREVIEW, changed_by, changed_by_tasks, previewing, too_large,
 };
 use crate::views::settings_view::workspace::{INTRO, project_note};
 
@@ -93,6 +93,107 @@ fn a_pending_tasks_version_can_be_previewed_and_reviewed() {
     rig.emit(pending("todos", BTreeMap::new()));
     rig.show("Todos");
     assert!(!rig.has_label(&changed_by("Add auth")), "landed or stopped");
+}
+
+/// Task `id`'s version of the view `view`, with `files`.
+fn pending_of(view: &str, id: &str, title: &str, files: BTreeMap<String, String>) -> Event {
+    Event::PanelPending {
+        view: view.to_string(),
+        task: TaskId(id.to_string()),
+        title: title.to_string(),
+        files,
+    }
+}
+
+/// A version whose `docs/a.md` reads `text`.
+fn doc(text: &str) -> BTreeMap<String, String> {
+    BTreeMap::from([("docs/a.md".to_string(), text.to_string())])
+}
+
+#[test]
+fn several_tasks_share_one_pill_and_any_of_them_can_be_previewed() {
+    let _trace = tracing_guard();
+    let mut rig = showing(vec![view("todos", "Todos", TODO_VIEW, true)]);
+    let running = |id, title| {
+        let status = polywright_core::TaskStatus::Running { stage: None };
+        crate::tests::fixtures::task(id, title, status)
+    };
+    let tasks = vec![running("t1", "Add auth"), running("t2", "Fix login")];
+    rig.emit(Event::Tasks(tasks));
+    rig.emit(pending_of("todos", "t1", "Add auth", doc("A")));
+    rig.emit(pending_of("todos", "t2", "Fix login", doc("B")));
+    rig.harness.run();
+    assert!(rig.has_label(&changed_by_tasks(2)));
+    assert!(!rig.has_label(&changed_by("Add auth")), "one row");
+    rig.click(PREVIEW);
+    rig.harness.run();
+    rig.click("Fix login");
+    rig.harness.run();
+    assert!(rig.has_label(&previewing("Fix login")));
+    let previews = &rig.project_screen().model.workspace.previews;
+    assert_eq!(previews["todos"].task, TaskId("t2".to_string()));
+    rig.click(OPEN_TASK);
+    let ui_state = &rig.project_screen().ui_state;
+    assert_eq!(ui_state.chat.task, Some(TaskId("t2".to_string())));
+    rig.click(crate::screens::project::drawer::CLOSE);
+    rig.click(BACK);
+    rig.harness.run();
+    rig.click(OPEN_TASKS);
+    let ui_state = &rig.project_screen().ui_state;
+    assert!(ui_state.drawer_open);
+    assert_eq!(ui_state.drawer_tab, DrawerTab::Tasks);
+    assert_eq!(ui_state.chat.task, None, "the list of them");
+}
+
+#[test]
+fn a_pill_can_be_dismissed_until_a_task_changes_the_panel_again() {
+    let _trace = tracing_guard();
+    let mut rig = showing(vec![view("todos", "Todos", TODO_VIEW, true)]);
+    rig.emit(pending_of("todos", "t1", "Add auth", doc("A")));
+    rig.harness.run();
+    rig.click(PREVIEW);
+    rig.harness.run();
+    rig.click(DISMISS);
+    rig.harness.run();
+    assert!(!rig.has_label(&previewing("Add auth")));
+    assert!(!rig.has_label(&changed_by("Add auth")));
+    assert!(rig.has_label("Open todos"), "back to the panel's own");
+    rig.emit(pending_of("todos", "t1", "Add auth", doc("A, again")));
+    rig.harness.run();
+    assert!(rig.has_label(&changed_by("Add auth")));
+}
+
+#[test]
+fn a_finished_task_s_pill_never_shows_and_its_preview_comes_back() {
+    let _trace = tracing_guard();
+    let mut rig = showing(vec![view("todos", "Todos", TODO_VIEW, true)]);
+    rig.emit(pending_of("todos", "t1", "Add auth", doc("A")));
+    rig.harness.run();
+    rig.click(PREVIEW);
+    rig.harness.run();
+    let task = |status| crate::tests::fixtures::task("t1", "Add auth", status);
+    rig.emit(Event::TaskUpdated(Box::new(task(
+        polywright_core::TaskStatus::Succeeded,
+    ))));
+    rig.harness.run();
+    assert!(!rig.has_label(&previewing("Add auth")));
+    assert!(rig.has_label("Open todos"), "back to the panel's own");
+    assert!(rig.has_label(&crate::views::editor::updated_by("Add auth")));
+    rig.emit(pending_of("todos", "t1", "Add auth", doc("late")));
+    rig.harness.run();
+    assert!(!rig.has_label(&changed_by("Add auth")), "a late version");
+    // A task the loaded list says ended shows none either.
+    let failed = crate::tests::fixtures::task(
+        "t2",
+        "Fix login",
+        polywright_core::TaskStatus::Failed {
+            message: "no".to_string(),
+        },
+    );
+    rig.emit(Event::Tasks(vec![failed]));
+    rig.emit(pending_of("todos", "t2", "Fix login", doc("B")));
+    rig.harness.run();
+    assert!(!rig.has_label(&changed_by("Fix login")));
 }
 
 #[test]

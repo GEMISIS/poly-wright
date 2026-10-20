@@ -204,11 +204,17 @@ impl Model {
                 let alert = alerts::task_changed(self.tasks.get(&record.id), &record)
                     .filter(|_| !self.creation.under_way());
                 self.alerts.extend(alert);
+                self.workspace.task_changed(&record, now);
                 if let Some(cue) = self.tasks.updated(*record) {
                     self.cues.push(cue);
                 }
             }
-            Event::Tasks(records) => self.tasks.loaded(records),
+            Event::Tasks(records) => {
+                for record in &records {
+                    self.workspace.task_changed(record, now);
+                }
+                self.tasks.loaded(records);
+            }
             Event::History(records) => self.tasks.landed(records),
             Event::TaskMessaged {
                 task,

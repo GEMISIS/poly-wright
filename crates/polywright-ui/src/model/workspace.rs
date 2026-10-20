@@ -2,12 +2,18 @@
 //! tree drawn from it with the project files it binds, and the versions of
 //! those files that running tasks are leaving in their workspaces, which a
 //! view can preview in place of its own.
+//!
+//! A task's versions go as soon as the shell hears the task ended, and a
+//! preview of one returns to the view's own version, noting "Updated by"
+//! the task when its changes land. The user can dismiss a view's pill for
+//! the session, until a task changes the view again.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use polywright_a2ui::{Node, Surface};
 use polywright_core::TaskId;
 use polywright_core::panel::{self, PanelStorage};
+use polywright_core::task::{TaskDisposition, TaskRecord, TaskStatus};
 use polywright_core::workspace::{ViewSpec, WorkspaceManifest, panel_file};
 
 use crate::a2ui_bridge::{self, EditValue};
@@ -112,6 +118,18 @@ pub(crate) struct Workspace {
     pub(crate) versions: BTreeMap<String, Vec<TaskVersion>>,
     /// The views previewing a task's version, by view id.
     pub(crate) previews: BTreeMap<String, Preview>,
+    /// The tasks the shell knows have ended, each with whether it
+    /// succeeded: their versions never show.
+    pub(crate) ended: BTreeMap<TaskId, bool>,
+    /// The versions whose pill the user dismissed, by view and task, as
+    /// they were then: a newer version shows again.
+    pub(crate) dismissed: BTreeMap<(String, TaskId), BTreeMap<String, String>>,
+    /// The views a finished task's preview returned to their own version:
+    /// the task's title, and when, for "Updated by".
+    pub(crate) updated_by: BTreeMap<String, (String, f64)>,
+    /// The views whose preview ended with its version before its task was
+    /// heard to end: the task and its title.
+    left: BTreeMap<String, (TaskId, String)>,
     /// Whether a workspace has arrived before, so views new in a later one
     /// count as changed.
     seen: bool,
@@ -205,9 +223,10 @@ impl Workspace {
         self.files.insert(id, ViewFiles { text, too_large });
     }
 
-    /// A finished task's version of the view `id`'s files: kept, or with no
-    /// `files`, gone (the task was applied or discarded). A preview of it
-    /// shows the new version, or ends.
+    /// A running task's version of the view `id`'s files: kept, or with no
+    /// `files`, gone (the task ended). A task known to have ended keeps
+    /// none. A preview of it shows the new version, or ends; a dismissed
+    /// pill shows again when the version is new.
     pub(crate) fn task_version(
         &mut self,
         id: String,
@@ -215,12 +234,21 @@ impl Workspace {
         title: String,
         files: BTreeMap<String, String>,
     ) {
+        let files = match self.ended.contains_key(&task) {
+            true => BTreeMap::new(),
+            false => files,
+        };
+        let key = (id.clone(), task.clone());
+        if self.dismissed.get(&key).is_some_and(|seen| *seen != files) {
+            self.dismissed.remove(&key);
+        }
         let versions = self.versions.entry(id.clone()).or_default();
         versions.retain(|version| version.task != task);
-        if !files.is_empty() {
+        let gone = files.is_empty();
+        if !gone {
             versions.push(TaskVersion {
                 task: task.clone(),
-                title,
+                title: title.clone(),
                 files,
             });
         }
@@ -233,6 +261,75 @@ impl Workspace {
             .is_some_and(|preview| preview.task == task)
         {
             self.preview(&id, &task);
+            if gone {
+                self.left.insert(id, (task, title));
+            }
+        }
+    }
+
+    /// The versions of the view `id` its pill shows: not dismissed, and of
+    /// tasks not known to have ended.
+    pub(crate) fn pills(&self, id: &str) -> Vec<&TaskVersion> {
+        let versions = self.versions.get(id).into_iter().flatten();
+        versions
+            .filter(|version| !self.ended.contains_key(&version.task))
+            .filter(|version| {
+                let key = (id.to_string(), version.task.clone());
+                self.dismissed.get(&key) != Some(&version.files)
+            })
+            .collect()
+    }
+
+    /// Dismiss the view `id`'s pill, until a task changes the view again,
+    /// and end its preview of one of them.
+    pub(crate) fn dismiss(&mut self, id: &str) {
+        let shown: Vec<(TaskId, BTreeMap<String, String>)> = self
+            .pills(id)
+            .into_iter()
+            .map(|version| (version.task.clone(), version.files.clone()))
+            .collect();
+        for (task, files) in shown {
+            if self
+                .previews
+                .get(id)
+                .is_some_and(|preview| preview.task == task)
+            {
+                self.previews.remove(id);
+            }
+            self.dismissed.insert((id.to_string(), task), files);
+        }
+    }
+
+    /// `record` changed, at `now`: once it has ended, its versions go, and
+    /// a view previewing one shows its own again, "Updated by" the task
+    /// when it succeeded.
+    pub(crate) fn task_changed(&mut self, record: &TaskRecord, now: f64) {
+        let ended = record.status.is_terminal() || record.disposition != TaskDisposition::Pending;
+        if !ended || self.ended.contains_key(&record.id) {
+            return;
+        }
+        let succeeded = record.status == TaskStatus::Succeeded;
+        self.ended.insert(record.id.clone(), succeeded);
+        let task = &record.id;
+        for versions in self.versions.values_mut() {
+            versions.retain(|version| &version.task != task);
+        }
+        self.versions.retain(|_, versions| !versions.is_empty());
+        self.dismissed.retain(|(_, dismissed), _| dismissed != task);
+        let previewed = self
+            .previews
+            .iter()
+            .filter(|(_, preview)| &preview.task == task);
+        let left = self.left.iter().filter(|(_, (left, _))| left == task);
+        let returned: Vec<String> = (previewed.map(|(id, _)| id.clone()))
+            .chain(left.map(|(id, _)| id.clone()))
+            .collect();
+        self.previews.retain(|_, preview| &preview.task != task);
+        self.left.retain(|_, (left, _)| left != task);
+        if succeeded {
+            for id in returned {
+                self.updated_by.insert(id, (record.title.clone(), now));
+            }
         }
     }
 
@@ -261,6 +358,7 @@ impl Workspace {
     /// Show the view `id`'s own version again.
     pub(crate) fn back_to_current(&mut self, id: &str) {
         self.previews.remove(id);
+        self.left.remove(id);
     }
 
     /// The view `id` as `version` draws it, kept where the view is kept; a
