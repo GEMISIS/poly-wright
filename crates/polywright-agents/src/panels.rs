@@ -7,7 +7,9 @@
 //! the builder fixes it before PolyWright ever reads it. The panel builder
 //! ends with a [`polywright_backend::tools::PanelsDesigned`].
 
-use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+use serde_json::{Map, Value, json};
 
 /// The JSON Schema dialect of both answers.
 const DIALECT: &str = "https://json-schema.org/draft/2020-12/schema";
@@ -16,12 +18,139 @@ const DIALECT: &str = "https://json-schema.org/draft/2020-12/schema";
 /// of another schema: without its `$schema` (only a resource's root may name
 /// its dialect) and its `$defs`, which come back to move up to the new root,
 /// where its `#/$defs/...` references still find them.
-pub(crate) fn hoisted(mut document: Value) -> (Value, Option<Value>) {
+///
+/// Its looping definitions come back [`unrolled`] to [`NESTING`] levels: no
+/// model API takes a schema that refers back to itself.
+pub(crate) fn hoisted(document: Value) -> (Value, Option<Value>) {
+    let mut document = unrolled(document, 2 * NESTING);
     let defs = document.as_object_mut().and_then(|fields| {
         fields.remove("$schema");
         fields.remove("$defs")
     });
     (document, defs)
+}
+
+/// How deeply the element tree a model is given nests: a container and
+/// its children are two references deep, an element and then its kind.
+const NESTING: usize = 8;
+
+/// `document` with each `$defs` entry that refers back to itself (an
+/// element whose children are elements) copied out to `depth` references
+/// deep, the copy at the bottom standing in for anything with an open
+/// object. That bottom is never checked here; PolyWright checks the whole
+/// panel when it arrives. Copies nothing refers to are left out.
+pub(crate) fn unrolled(document: Value, depth: usize) -> Value {
+    let Value::Object(mut fields) = document else {
+        return document;
+    };
+    let defs = match fields.remove("$defs") {
+        Some(Value::Object(defs)) => defs,
+        other => {
+            fields.extend(other.map(|defs| ("$defs".to_string(), defs)));
+            return Value::Object(fields);
+        }
+    };
+    let document = Value::Object(fields);
+    let looping: BTreeSet<String> = defs
+        .iter()
+        .filter(|(name, def)| reaches(&defs, def).contains(*name))
+        .map(|(name, _)| name.clone())
+        .collect();
+    let mut copies = Map::new();
+    for (name, def) in &defs {
+        if looping.contains(name) {
+            for level in 0..depth {
+                let copy = renamed(def, level + 1, depth, &looping);
+                copies.insert(format!("{name}.{level}"), copy);
+            }
+        } else {
+            copies.insert(name.clone(), renamed(def, 0, depth, &looping));
+        }
+    }
+    let document = renamed(&document, 0, depth, &looping);
+    let used = reaches(&copies, &document);
+    copies.retain(|name, _| used.contains(name));
+    with_defs(document, Some(Value::Object(copies)))
+}
+
+/// The `$defs` names `value` refers to, directly or through `defs`.
+fn reaches(defs: &Map<String, Value>, value: &Value) -> BTreeSet<String> {
+    let mut seen = BTreeSet::new();
+    let mut todo = refs(value);
+    while let Some(name) = todo.pop() {
+        if let Some(def) = defs.get(&name)
+            && seen.insert(name)
+        {
+            todo.extend(refs(def));
+        }
+    }
+    seen
+}
+
+/// The `$defs` names `value` refers to directly.
+fn refs(value: &Value) -> Vec<String> {
+    match value {
+        Value::Object(fields) => {
+            let own = fields
+                .get("$ref")
+                .and_then(Value::as_str)
+                .and_then(def_name);
+            own.into_iter()
+                .chain(fields.values().flat_map(refs))
+                .collect()
+        }
+        Value::Array(items) => items.iter().flat_map(refs).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The `$defs` name a `$ref` points into, if it points into `$defs`.
+fn def_name(reference: &str) -> Option<String> {
+    let rest = reference.strip_prefix("#/$defs/")?;
+    rest.split('/').next().map(str::to_string)
+}
+
+/// `value` with each reference to a `looping` definition pointed at its
+/// copy at `level`, or, at `depth`, replaced with an open object.
+fn renamed(value: &Value, level: usize, depth: usize, looping: &BTreeSet<String>) -> Value {
+    match value {
+        Value::Object(fields) => {
+            let target = fields
+                .get("$ref")
+                .and_then(Value::as_str)
+                .and_then(def_name);
+            match target.filter(|name| looping.contains(name)) {
+                Some(_) if level == depth => json!({
+                    "type": "object",
+                    "description": "Nested too deeply to describe here; it is checked when the panel arrives."
+                }),
+                Some(name) => {
+                    let mut fields = fields.clone();
+                    let reference = fields["$ref"].as_str().unwrap_or_default();
+                    let rest = reference
+                        .strip_prefix("#/$defs/")
+                        .and_then(|rest| rest.strip_prefix(&name));
+                    let rest = rest.unwrap_or_default();
+                    let to = format!("#/$defs/{name}.{level}{rest}");
+                    fields.insert("$ref".to_string(), Value::String(to));
+                    Value::Object(fields)
+                }
+                None => Value::Object(
+                    fields
+                        .iter()
+                        .map(|(key, field)| (key.clone(), renamed(field, level, depth, looping)))
+                        .collect(),
+                ),
+            }
+        }
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| renamed(item, level, depth, looping))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
 }
 
 /// `schema` with `defs`, when there are any, as its `$defs`.
