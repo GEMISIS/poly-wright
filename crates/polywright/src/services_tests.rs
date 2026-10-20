@@ -112,7 +112,7 @@ fn the_project_agent_shuts_its_backend_down_before_join_returns() {
         Vec::new(),
     ));
     let parts = ServiceParts {
-        store: Arc::new(MemoryStateStore::new(&project.root)),
+        store: Arc::new(MemoryStateStore::default()),
         vcs: Arc::new(GitVcs::new(&project.root)),
         lander: Arc::new(FakeLander::new(&temp.path().join("landing"))),
         settings: Arc::new(MemorySettingsStore::default()),

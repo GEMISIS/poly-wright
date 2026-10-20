@@ -142,7 +142,7 @@ fn a_builder_mid_way_pops_in_what_is_left_and_nothing_twice() {
         assert_eq!(ids, ["tests", "roadmap"]);
         assert_eq!(plan.workers, ["run_roadmap", "run_tests"]);
         // The tests panel's worker was not brought in again.
-        let worktree = unit.rig.store.worktree_path(&task);
+        let worktree = crate::tests::designer::worktree(&unit.rig, &task);
         assert!(
             !polywright_core::panel::panel_path(
                 &worktree,

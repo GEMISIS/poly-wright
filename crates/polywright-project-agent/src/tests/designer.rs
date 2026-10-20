@@ -1086,6 +1086,16 @@ fn a_builder_that_cannot_start_ends_its_task() {
     h.stop();
 }
 
+/// Where an older version's task `task` worked: its git worktree, under
+/// `.polywright/worktrees/` in the project.
+pub(crate) fn worktree(rig: &Rig, task: &TaskId) -> std::path::PathBuf {
+    rig.project
+        .root
+        .join(".polywright")
+        .join("worktrees")
+        .join(&task.0)
+}
+
 /// A rig whose store holds a panel designer task left running as `run`,
 /// with the designer in its catalog.
 pub(crate) fn left_running(run: &str) -> (Rig, TaskId) {
@@ -1098,7 +1108,7 @@ pub(crate) fn left_running(run: &str) -> (Rig, TaskId) {
         title: "Make a test panel".to_string(),
         instructions: "Tests.".to_string(),
         constraints: Vec::new(),
-        workdir: rig.store.worktree_path(&task),
+        workdir: worktree(&rig, &task),
         branch: Some(format!("polywright/{}", task.0)),
         base: Some(BASE.to_string()),
         created_at: chrono::Utc::now(),
@@ -1161,7 +1171,7 @@ fn a_builder_followed_after_a_restart_is_read_when_it_ends() {
     });
     let summary = record(&h, &task).result.unwrap().summary;
     assert!(summary.starts_with("Added Tests."), "{summary}");
-    let worktree = h.rig.store.worktree_path(&task);
+    let worktree = worktree(&h.rig, &task);
     assert!(panel::panel_path(&worktree, PanelStorage::Committed, "tests").exists());
     // Nothing planned is known: the count is what was built.
     assert_eq!(building(&h.all(), &task), [(0, 1, Vec::new(), 0)]);

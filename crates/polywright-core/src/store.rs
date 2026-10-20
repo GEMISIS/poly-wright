@@ -7,13 +7,17 @@
 //!   panels/               one JSON file per panel (commit it)
 //!   decisions.jsonl       the decision ledger, append-only (commit it)
 //!   agents/               one TOML file per project specialist (commit it)
-//!   .gitignore            ignores the four entries below
+//!   .gitignore            ignores the entries below, and worktrees/
 //!   conversations/        transcripts, append-only JSONL (may hold sensitive text)
 //!   tasks/                one JSON record per task
-//!   worktrees/            git worktrees where specialist tasks work
 //!   local/panels/         panels kept on this machine only
 //!   local/creation.json   setting the project up, while it runs
 //! ```
+//!
+//! Tasks work in workspaces outside the project
+//! (`polywright_landing::FsLander`). Older versions kept git worktrees in
+//! `worktrees/`; [`GITIGNORE`] still lists it, so a project's leftover
+//! folder stays ignored.
 //!
 //! Nothing writes here until the user agrees to [`StateStore::init`].
 
@@ -161,8 +165,6 @@ pub trait StateStore: Send + Sync {
     fn load_workspace(&self) -> Result<WorkspaceManifest, StoreError>;
     /// Replace the generated workspace.
     fn save_workspace(&self, workspace: &WorkspaceManifest) -> Result<(), StoreError>;
-    /// Where a task's git worktree lives.
-    fn worktree_path(&self, task: &TaskId) -> PathBuf;
     /// The project's own specialists, by id; none before any is saved.
     fn load_specialists(&self) -> Result<Vec<ProjectSpecialist>, StoreError>;
     /// Write or replace a project specialist, keyed by its id.
@@ -196,13 +198,12 @@ pub const GITIGNORE_FILE: &str = ".gitignore";
 pub const CONVERSATIONS_DIR: &str = "conversations";
 /// The task records' directory in `.polywright/`.
 pub const TASKS_DIR: &str = "tasks";
-/// The task worktrees' directory in `.polywright/`.
-pub const WORKTREES_DIR: &str = "worktrees";
 /// The project specialists' directory in `.polywright/`, committed with the
 /// project's code.
 pub const AGENTS_DIR: &str = "agents";
 /// What [`GITIGNORE_FILE`] holds: transcripts may carry sensitive text, and
-/// task records, worktrees and local panels belong to this machine.
+/// task records and local panels belong to this machine, as do the git
+/// worktrees older versions left in `worktrees/`.
 pub const GITIGNORE: &str = "conversations/\ntasks/\nworktrees/\nlocal/\n";
 
 /// A transcript's file extension.
@@ -272,7 +273,7 @@ impl StateStore for FsStateStore {
 
     fn init(&self, manifest: &ProjectManifest) -> Result<(), StoreError> {
         let dir = self.dir();
-        for name in [CONVERSATIONS_DIR, TASKS_DIR, WORKTREES_DIR] {
+        for name in [CONVERSATIONS_DIR, TASKS_DIR] {
             let path = dir.join(name);
             std::fs::create_dir_all(&path).map_err(io(&path))?;
         }
@@ -409,10 +410,6 @@ impl StateStore for FsStateStore {
             .expect("a workspace file holds only strings and bools");
         files::write_atomic(&path, text.as_bytes()).map_err(io(&path))?;
         panels::write(&self.root, workspace)
-    }
-
-    fn worktree_path(&self, task: &TaskId) -> PathBuf {
-        self.dir().join(WORKTREES_DIR).join(&task.0)
     }
 
     /// Every project specialist, sorted by id. A file that does not parse is
@@ -599,21 +596,13 @@ struct Memory {
 }
 
 /// State held in memory: for tests, and for a session the user chose not to
-/// persist.
+/// persist. [`MemoryStateStore::default`] is empty and uninitialized.
+#[derive(Default)]
 pub struct MemoryStateStore {
-    root: PathBuf,
     state: Mutex<Memory>,
 }
 
 impl MemoryStateStore {
-    /// An empty, uninitialized store for a project at `root`.
-    pub fn new(root: &Path) -> Self {
-        Self {
-            root: root.to_path_buf(),
-            state: Mutex::new(Memory::default()),
-        }
-    }
-
     fn with<T>(&self, f: impl FnOnce(&mut Memory) -> T) -> T {
         f(&mut self.state.lock().unwrap_or_else(|e| e.into_inner()))
     }
@@ -687,9 +676,6 @@ impl StateStore for MemoryStateStore {
     fn save_workspace(&self, workspace: &WorkspaceManifest) -> Result<(), StoreError> {
         self.with(|m| m.workspace = workspace.clone());
         Ok(())
-    }
-    fn worktree_path(&self, task: &TaskId) -> PathBuf {
-        self.root.join(MARKER_DIR).join(WORKTREES_DIR).join(&task.0)
     }
     fn load_specialists(&self) -> Result<Vec<ProjectSpecialist>, StoreError> {
         Ok(self.with(|m| m.specialists.values().cloned().collect()))
