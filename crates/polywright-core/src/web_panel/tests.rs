@@ -151,3 +151,87 @@ fn data_that_cannot_be_saved_says_why() {
         "{message}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn a_read_whose_link_leads_into_git_is_refused() {
+    let temp = project();
+    let root = temp.path();
+    std::fs::create_dir_all(root.join(".git")).expect("git");
+    std::fs::write(root.join(".git/config"), "[remote]\n").expect("write");
+    std::os::unix::fs::symlink(root.join(".git"), root.join("docs/repo")).expect("link");
+    assert_eq!(
+        ask(root, WebCall::ReadFile("docs/repo/config".to_owned())),
+        Err("docs/repo/config is inside .git, which belongs to version control.".to_owned())
+    );
+}
+
+#[test]
+fn a_read_of_git_in_any_letter_case_is_refused() {
+    let temp = project();
+    let root = temp.path();
+    std::fs::create_dir_all(root.join(".Git")).expect("git");
+    std::fs::write(root.join(".Git/config"), "[remote]\n").expect("write");
+    assert_eq!(
+        ask(root, WebCall::ReadFile(".Git/config".to_owned())),
+        Err(".Git/config is inside .git, which belongs to version control.".to_owned())
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn data_never_follows_a_link_out_of_the_panel_s_folder() {
+    use std::os::unix::fs::symlink;
+    let outside = tempfile::tempdir().expect("outside");
+    std::fs::write(outside.path().join(DATA_FILE), "{\"secret\": 1}\n").expect("write");
+
+    // The panel's folder is a link out of the project.
+    let temp = project();
+    let root = temp.path();
+    std::fs::create_dir_all(root.join(".polywright/panels")).expect("panels");
+    symlink(outside.path(), root.join(FOLDER)).expect("link");
+    let escape = format!("{FOLDER} leads outside the project");
+    assert_eq!(ask(root, WebCall::Data), Err(escape.clone()));
+    assert_eq!(ask(root, WebCall::SetData(json!(2))), Err(escape));
+
+    // A folder above it is, before the panel's folder is there.
+    let temp = project();
+    let root = temp.path();
+    std::fs::create_dir_all(root.join(".polywright")).expect("marker");
+    symlink(outside.path(), root.join(".polywright/panels")).expect("link");
+    let escape = ".polywright/panels leads outside the project".to_owned();
+    assert_eq!(ask(root, WebCall::SetData(json!(2))), Err(escape));
+    assert!(!outside.path().join("model").exists());
+
+    // Its data file is a link out of the project, or out of its folder.
+    let temp = project();
+    let root = temp.path();
+    std::fs::create_dir_all(root.join(FOLDER)).expect("folder");
+    let data = root.join(FOLDER).join(DATA_FILE);
+    symlink(outside.path().join(DATA_FILE), &data).expect("link");
+    let escape = format!("{FOLDER}/{DATA_FILE} leads outside the project");
+    assert_eq!(ask(root, WebCall::Data), Err(escape.clone()));
+    assert_eq!(ask(root, WebCall::SetData(json!(2))), Err(escape));
+    std::fs::remove_file(&data).expect("unlink");
+    symlink(root.join("docs/parts.md"), &data).expect("link");
+    let elsewhere = format!("{DATA_FILE} leads outside the panel's folder");
+    assert_eq!(ask(root, WebCall::SetData(json!(2))), Err(elsewhere));
+    assert_eq!(
+        std::fs::read_to_string(root.join("docs/parts.md")).expect("read"),
+        "# Parts\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(outside.path().join(DATA_FILE)).expect("read"),
+        "{\"secret\": 1}\n"
+    );
+}
+
+#[test]
+fn data_in_a_panel_s_folder_that_is_there_round_trips() {
+    let temp = project();
+    let root = temp.path();
+    std::fs::create_dir_all(root.join(FOLDER)).expect("folder");
+    assert_eq!(ask(root, WebCall::Data), Ok(Value::Null));
+    assert_eq!(ask(root, WebCall::SetData(json!([1]))), Ok(Value::Null));
+    assert_eq!(ask(root, WebCall::Data), Ok(json!([1])));
+}

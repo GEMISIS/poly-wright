@@ -154,7 +154,7 @@ fn a_diagram_refuses_bad_details() {
         ),
         (
             json!({"source": source, "details": {"api": {"file": "../secrets.txt"}}}),
-            r#"component "c" (Diagram): "details.api.file" names "../secrets.txt", but it has a "." or ".." part; name a file relative to the project root, with "/" between its parts and no "." or ".." parts, outside .git/ and .polywright/worktrees/, such as "docs/architecture.md""#,
+            r#"component "c" (Diagram): "details.api.file" names "../secrets.txt", but it has a "." or ".." part; name a file relative to the project root, with "/" between its parts and no "." or ".." parts, with no .git part and outside .polywright/worktrees/, such as "docs/architecture.md""#,
         ),
         (
             json!({}),

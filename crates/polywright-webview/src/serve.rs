@@ -121,7 +121,7 @@ fn read(
     match route {
         Route::Panel { folder, file } => {
             let folder = page.root.join(folder);
-            let bytes = capped(&folder, &folder.join(file), file)?;
+            let bytes = capped(&page.root, &folder, &folder.join(file), file)?;
             Ok((mime(file), page_bytes(file, bytes, style)))
         }
         Route::Builtin { name, file } => builtin::get(name, file)
@@ -129,7 +129,7 @@ fn read(
             .ok_or_else(|| Refusal::new(404, format!("{file} is not part of the {name} page"))),
         Route::Project(path) => {
             declared(page, path)?;
-            let bytes = capped(&page.root, &page.root.join(path), path)?;
+            let bytes = capped(&page.root, &page.root, &page.root.join(path), path)?;
             Ok((mime(path), bytes))
         }
         Route::Listing => {
@@ -160,14 +160,25 @@ fn unreadable(name: &str, e: &io::Error) -> Refusal {
 }
 
 /// Where `file` (shown as `name`) really is, if it stays inside `within`
-/// once links are followed.
-fn inside(within: &Path, file: &Path, name: &str) -> Result<PathBuf, Refusal> {
+/// once links are followed, and out of the `.git` folders of the project at
+/// `root`, in any letter case: a declared path may be a link into one.
+fn inside(root: &Path, within: &Path, file: &Path, name: &str) -> Result<PathBuf, Refusal> {
     let missing = |e: io::Error| unreadable(name, &e);
+    let root = dunce::canonicalize(root).map_err(missing)?;
     let within = dunce::canonicalize(within).map_err(missing)?;
     let full = dunce::canonicalize(file).map_err(missing)?;
-    match full.starts_with(&within) {
-        true => Ok(full),
-        false => Err(Refusal::new(
+    let in_git = full.strip_prefix(&root).is_ok_and(|relative| {
+        relative
+            .components()
+            .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
+    });
+    match (full.starts_with(&within), in_git) {
+        (true, false) => Ok(full),
+        (true, true) => Err(Refusal::new(
+            403,
+            format!("{name} leads into .git, which belongs to version control"),
+        )),
+        (false, _) => Err(Refusal::new(
             403,
             format!("{name} leads outside its folder"),
         )),
@@ -175,9 +186,10 @@ fn inside(within: &Path, file: &Path, name: &str) -> Result<PathBuf, Refusal> {
 }
 
 /// The bytes of `file` (shown as `name`), if it stays inside `within` once
-/// links are followed and is at most [`SERVE_CAP`] bytes.
-fn capped(within: &Path, file: &Path, name: &str) -> Result<Vec<u8>, Refusal> {
-    let full = inside(within, file, name)?;
+/// links are followed, out of the `.git` folders of the project at `root`,
+/// and is at most [`SERVE_CAP`] bytes.
+fn capped(root: &Path, within: &Path, file: &Path, name: &str) -> Result<Vec<u8>, Refusal> {
+    let full = inside(root, within, file, name)?;
     let mut bytes = Vec::new();
     std::fs::File::open(&full)
         .and_then(|file| file.take(SERVE_CAP + 1).read_to_end(&mut bytes))
@@ -230,7 +242,7 @@ fn part(
     headers: &mut Headers,
 ) -> Result<(&'static str, Vec<u8>), Refusal> {
     declared(page, path)?;
-    let full = inside(&page.root, &page.root.join(path), path)?;
+    let full = inside(&page.root, &page.root, &page.root.join(path), path)?;
     let (size, first, bytes) = std::fs::File::open(&full)
         .and_then(|file| file.metadata().map(|metadata| (file, metadata.len())))
         .and_then(|(mut file, size)| {

@@ -213,6 +213,37 @@ fn a_link_out_of_its_folder_is_refused() {
     assert!(!listing(&page, MAX_LISTED, MAX_VISITED).contains(&"models/out/key.txt".to_owned()));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_declared_link_into_git_is_refused() {
+    let temp = project();
+    std::os::unix::fs::symlink(temp.path().join(".git"), temp.path().join("models/repo"))
+        .expect("link");
+    std::os::unix::fs::symlink(
+        temp.path().join(".git/config"),
+        temp.path().join("docs/config.md"),
+    )
+    .expect("link");
+    let page = panel_page(temp.path(), &["models/**", "docs/config.md"], &[]);
+    let refused = |path: &str| {
+        (
+            403,
+            format!("{path} leads into .git, which belongs to version control"),
+        )
+    };
+    let whole = get(&page, "polywright://project/models/repo/config");
+    assert_eq!((whole.status, text(&whole)), refused("models/repo/config"));
+    let file = get(&page, "polywright://project/docs/config.md");
+    assert_eq!((file.status, text(&file)), refused("docs/config.md"));
+    let part = ranged(
+        &page,
+        "GET",
+        "polywright://project/docs/config.md",
+        "bytes=0-1",
+    );
+    assert_eq!((part.status, text(&part)), refused("docs/config.md"));
+}
+
 #[test]
 fn a_file_past_the_cap_is_refused() {
     let temp = project();

@@ -56,7 +56,7 @@ const MODEL_DETAILS: &str = r#"an object keyed by mesh or node name, such as {"a
 
 /// Why `path` can't name a project file, or `None` when it can: the file
 /// binding rules (relative, `/`-separated, no `.` or `..` parts, no drive,
-/// not inside `.git/` or `.polywright/worktrees/`).
+/// no `.git` part, not inside `.polywright/worktrees/`).
 pub fn project_path_error(path: &str) -> Option<String> {
     files::check(path)
         .err()

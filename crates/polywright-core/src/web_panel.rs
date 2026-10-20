@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::files::write_atomic;
+use crate::project_file::{in_git, in_git_refusal};
 
 /// The most a `readFile` returns, and the most `setData` writes, in bytes.
 pub const READ_CAP: u64 = 1024 * 1024;
@@ -55,7 +56,7 @@ pub fn answer(
     call: &WebCall,
 ) -> Result<Value, String> {
     let data = || match folder {
-        Some(folder) if is_panel_folder(folder, view) => Ok(root.join(folder).join(DATA_FILE)),
+        Some(folder) if is_panel_folder(folder, view) => data_file(root, folder),
         Some(folder) => Err(format!("{folder} is not the {view} panel's folder")),
         None => Err("only a panel's own pages keep data".to_owned()),
     };
@@ -66,17 +67,45 @@ pub fn answer(
     }
 }
 
-/// `path` inside the project at `root`, following links, or why not.
+/// `path` inside the project at `root`, following links, or why not: one
+/// that leads outside the project, or into `.git` in any letter case, is
+/// refused.
 pub fn contained(root: &Path, path: &str) -> Result<PathBuf, String> {
     let root = dunce::canonicalize(root).map_err(|e| format!("the project can't be read: {e}"))?;
     let full = dunce::canonicalize(root.join(path)).map_err(|e| match e.kind() {
         io::ErrorKind::NotFound => format!("{path} doesn't exist"),
         _ => format!("{path} can't be read: {e}"),
     })?;
-    match full.starts_with(&root) {
-        true => Ok(full),
-        false => Err(format!("{path} leads outside the project")),
+    match full.strip_prefix(&root).ok().map(in_git) {
+        Some(false) => Ok(full),
+        Some(true) => Err(in_git_refusal(path)),
+        None => Err(format!("{path} leads outside the project")),
     }
+}
+
+/// The panel's data file in its folder `folder`, as long as the folder,
+/// and the file once it is there, stay inside the project and the folder
+/// once links are followed. Before the folder is there, the deepest part of
+/// it that is there must stay inside, since writing the file makes the
+/// rest.
+fn data_file(root: &Path, folder: &str) -> Result<PathBuf, String> {
+    let file = format!("{folder}/{DATA_FILE}");
+    let there = |path: &&str| root.join(path).symlink_metadata().is_ok();
+    if there(&file.as_str()) {
+        let inside = contained(root, folder)?;
+        let full = contained(root, &file)?;
+        return match full.parent() == Some(inside.as_path()) {
+            true => Ok(full),
+            false => Err(format!("{DATA_FILE} leads outside the panel's folder")),
+        };
+    }
+    let mut parts = std::iter::successors(Some(folder), |prefix| {
+        prefix.rsplit_once('/').map(|(up, _)| up)
+    });
+    if let Some(deepest) = parts.find(there) {
+        contained(root, deepest)?;
+    }
+    Ok(root.join(file))
 }
 
 /// The text of `path`, at most [`READ_CAP`] bytes.

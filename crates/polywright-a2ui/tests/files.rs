@@ -91,7 +91,7 @@ fn a_file_binding_names_a_file_and_an_optional_pointer() {
 
 #[test]
 fn a_file_outside_the_project_or_in_its_machinery_is_refused() {
-    let rule = r#"name a file relative to the project root, with "/" between its parts and no "." or ".." parts, outside .git/ and .polywright/worktrees/, such as "docs/architecture.md""#;
+    let rule = r#"name a file relative to the project root, with "/" between its parts and no "." or ".." parts, with no .git part and outside .polywright/worktrees/, such as "docs/architecture.md""#;
     let cases = [
         ("", "it is empty"),
         ("/etc/passwd", r#"it starts with "/""#),
@@ -105,6 +105,9 @@ fn a_file_outside_the_project_or_in_its_machinery_is_refused() {
         ("docs/../../a.md", r#"it has a "." or ".." part"#),
         (".git/config", "it points into .git/"),
         (".GIT/HEAD", "it points into .git/"),
+        // At any depth: a nested repository's, or a vendored one's.
+        ("vendor/lib/.git/config", "it points into .git/"),
+        ("docs/.Git/hooks/pre-commit", "it points into .git/"),
         (
             ".polywright/worktrees/task_1/docs/a.md",
             "it points into .polywright/worktrees/, where tasks keep their own copies",

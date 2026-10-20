@@ -7,13 +7,15 @@ use crate::{Bound, Children, ComponentKind, LocalAction, Surface};
 
 /// What a project file's path must look like, for messages.
 pub(crate) const RULE: &str = "name a file relative to the project root, with \"/\" between its \
-     parts and no \".\" or \"..\" parts, outside .git/ and .polywright/worktrees/, such as \
+     parts and no \".\" or \"..\" parts, with no .git part and outside .polywright/worktrees/, \
+     such as \
      \"docs/architecture.md\"";
 
 /// Checks that `path` names a file inside the project that a view may read:
-/// relative, `/`-separated, with no `.` or `..` parts, no drive, and not
-/// inside `.git/` or `.polywright/worktrees/` (in any letter case, since
-/// macOS and Windows ignore it). Says what is wrong otherwise.
+/// relative, `/`-separated, with no `.` or `..` parts, no drive, no `.git`
+/// part at any depth, and not inside `.polywright/worktrees/` (in any
+/// letter case, since macOS and Windows ignore it). Says what is wrong
+/// otherwise.
 pub(crate) fn check(path: &str) -> Result<(), &'static str> {
     if path.is_empty() {
         return Err("it is empty");
@@ -37,10 +39,10 @@ pub(crate) fn check(path: &str) -> Result<(), &'static str> {
     if parts.iter().any(|part| matches!(*part, "." | "..")) {
         return Err("it has a \".\" or \"..\" part");
     }
-    let lower = |index: usize| parts.get(index).map(|part| part.to_ascii_lowercase());
-    if lower(0).as_deref() == Some(".git") {
+    if parts.iter().any(|part| part.eq_ignore_ascii_case(".git")) {
         return Err("it points into .git/");
     }
+    let lower = |index: usize| parts.get(index).map(|part| part.to_ascii_lowercase());
     if lower(0).as_deref() == Some(".polywright") && lower(1).as_deref() == Some("worktrees") {
         return Err("it points into .polywright/worktrees/, where tasks keep their own copies");
     }
