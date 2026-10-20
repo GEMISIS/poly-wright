@@ -89,7 +89,6 @@ fn bench_ui(ui: &mut Ui, bench: &mut Bench) {
             .selected(true)
             .color(crate::theme::DARK.accent)
             .size(Size::Regular)
-            .no_tooltip()
             .show(ui);
         IconButton::new(Icon::Gear, "Unavailable")
             .enabled(false)

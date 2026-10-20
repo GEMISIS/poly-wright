@@ -135,9 +135,6 @@ pub trait NativeMenu {
 /// How many recent projects Open Recent lists.
 pub const MAX_RECENTS: usize = 10;
 
-/// Where the bug report form is.
-pub const REPORT_BUG_URL: &str = "https://github.com/GEMISIS/poly-wright/issues/new/choose";
-
 /// PolyWright's repository.
 pub const REPOSITORY_URL: &str = env!("CARGO_PKG_REPOSITORY");
 

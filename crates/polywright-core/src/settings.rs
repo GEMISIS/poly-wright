@@ -101,12 +101,6 @@ impl Default for UserSettings {
 
 impl UserSettings {
     /// The folder new projects are created in: the one the user chose, else
-    /// [`default_projects_folder`].
-    pub fn effective_projects_folder(&self) -> PathBuf {
-        self.projects_folder_or(default_projects_folder())
-    }
-
-    /// The folder new projects are created in: the one the user chose, else
     /// `default` (the sandbox's own `Projects` folder, say).
     pub fn projects_folder_or(&self, default: PathBuf) -> PathBuf {
         self.projects_folder.clone().unwrap_or(default)

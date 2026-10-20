@@ -63,13 +63,6 @@ pub fn tracing_guard() -> tracing::subscriber::DefaultGuard {
     tracing::subscriber::set_default(AlwaysOnSubscriber)
 }
 
-/// Run `f` with [`AlwaysOnSubscriber`] installed as the process-global
-/// default, for code that logs from threads it spawns itself.
-pub fn with_tracing<T>(f: impl FnOnce() -> T) -> T {
-    install_global();
-    f()
-}
-
 fn install_global() {
     static INSTALLED: OnceLock<()> = OnceLock::new();
     INSTALLED.get_or_init(|| {

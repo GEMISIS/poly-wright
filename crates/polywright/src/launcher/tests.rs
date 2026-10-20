@@ -305,7 +305,7 @@ fn loading_answers_with_cards_newest_first_then_the_defaults() {
 }
 
 fn default_projects_folder_for_tests() -> PathBuf {
-    UserSettings::default().effective_projects_folder()
+    polywright_core::settings::default_projects_folder()
 }
 
 #[test]

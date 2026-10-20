@@ -358,5 +358,4 @@ fn only_a_development_build_offers_the_debug_window() {
 fn the_links_point_at_the_repository() {
     assert_eq!(REPOSITORY_URL, "https://github.com/GEMISIS/poly-wright");
     assert!(RELEASE_NOTES_URL.starts_with(REPOSITORY_URL));
-    assert!(REPORT_BUG_URL.ends_with("/issues/new/choose"));
 }

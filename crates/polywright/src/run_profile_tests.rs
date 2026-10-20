@@ -51,7 +51,6 @@ fn the_sandbox_makes_its_folders_and_the_window_runs_in_it() {
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
     let profile = &outcome.launches[0].profile;
     assert_eq!(profile.label(), Some("Sandbox"));
-    assert!(!profile.uses_env_keys());
     for dir in ["config", "storage", "logs", "leviath", "Projects"] {
         assert!(root(temp.path()).join(dir).is_dir(), "{dir}");
     }

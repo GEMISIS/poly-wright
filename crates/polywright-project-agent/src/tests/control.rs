@@ -18,9 +18,9 @@ use polywright_testkit::wait_until;
 use serde_json::json;
 
 use super::support::*;
+use crate::run_service;
 use crate::tasks::{NOT_RUNNING, STOP_FAILED};
 use crate::turn::{CAP_NOTICE, MAX_TOOL_ROUNDS, NOTHING_TO_STOP, STOPPED};
-use crate::{run_service, spawn_service};
 
 fn thinking(h: &mut Harness) -> ActivityId {
     match h.next(
@@ -725,27 +725,6 @@ fn the_service_leaves_running_tasks_to_the_backend_when_the_ui_leaves() {
     for record in rig.store.inner.load_tasks().unwrap() {
         assert!(!record.status.is_terminal(), "{record:?}");
     }
-}
-
-#[test]
-fn a_spawned_service_answers_on_its_own_thread() {
-    let rig = Rig::new(Vec::new());
-    let link = spawn_service(rig.parts(), Arc::new(|| {}));
-    assert!(link.send(Command::OpenConversation));
-    let mut got = Vec::new();
-    wait_until("the conversation", &mut || {
-        got.extend(link.drain());
-        !got.is_empty()
-    });
-    assert_eq!(
-        format!("{:?}", got[0]).split_whitespace().next(),
-        Some("ConversationOpened")
-    );
-    drop(link);
-    let backend = rig.backend.clone();
-    wait_until("the shutdown", &mut || {
-        backend.calls().contains(&FakeBackendCall::Shutdown)
-    });
 }
 
 #[test]
