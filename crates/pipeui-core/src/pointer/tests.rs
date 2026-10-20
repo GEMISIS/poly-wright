@@ -1,4 +1,4 @@
-//! Tests for JSON Pointers, the write tests ported from `polywright-a2ui`.
+//! Tests for JSON Pointers.
 
 use super::*;
 use serde_json::json;

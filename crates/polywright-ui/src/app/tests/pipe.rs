@@ -20,7 +20,9 @@ use serde_json::json;
 
 use super::{Rig, Setup};
 use crate::model::pipe::tests::{compiled, panel, problem, request};
-use crate::screens::project::pipe::host::{ALWAYS_ALLOW, DENY, RUN_ONCE, placeholder_note};
+use crate::screens::project::pipe::host::{
+    ALLOW, ALWAYS_ALLOW, DENY, DONT_ALLOW, RUN_ONCE, placeholder_note, wants,
+};
 use crate::screens::project::pipe::{BROKEN, CANCEL, NOTHING_RAN, PIPELINE};
 use crate::tests::fixtures::{TODO_VIEW, view};
 use crate::views::Page;
@@ -33,7 +35,8 @@ fn tree() -> serde_json::Value {
         {"kind": "image", "id": "logo", "src": "logo.png", "alt": "Logo", "height": 40},
         {"kind": "image", "id": "bytes", "alt": "Bytes", "height": 40},
         {"kind": "video", "id": "clip", "src": "clip.mp4", "height": 120},
-        {"kind": "diagram", "id": "arch", "source": "flowchart LR\n  a[Alpha] --> b[Beta]"},
+        {"kind": "diagram", "id": "arch", "source": "flowchart LR\n  a[Alpha] --> b[Beta]",
+         "details": {"a": {"text": "The first part", "file": "src/a.rs", "panel": "todos"}}},
         {"kind": "sparkle", "id": "odd"}
     ]})
 }
@@ -389,32 +392,45 @@ fn a_changed_panel_reloads_and_a_gone_one_goes() {
 }
 
 #[test]
-fn a_pipeui_panel_replaces_a_generated_one_of_the_same_id_in_the_nav() {
+fn a_listed_pipeui_panel_shows_once_in_the_nav_in_workspace_order() {
     let _trace = tracing_guard();
     let mut rig = Setup::default().build().loaded();
     rig.emit(Event::Workspace(WorkspaceManifest {
         views: vec![
-            view("tests", "Old tests", TODO_VIEW, true),
             view("todos", "Todos", TODO_VIEW, true),
+            view("tests", "Tests", TODO_VIEW, true),
         ],
     }));
-    rig.emit(Event::PipePanels(vec![tests_panel()]));
+    let extra = panel("extra", Some(compiled(tree())));
+    rig.emit(Event::PipePanels(vec![tests_panel(), extra]));
     rig.harness.run();
     let tab = |label: &str| {
         rig.harness
             .query_all_by_label(label)
             .any(|node| node.accesskit_node().role() == egui::accesskit::Role::Tab)
     };
-    assert!(tab("Panel tests"));
-    assert!(!tab("Old tests"), "the pipeui panel takes its place");
-    assert!(tab("Todos"));
+    assert!(tab("Tests") && tab("Todos"));
+    assert!(!tab("Panel tests"), "the workspace's row is the panel's");
+    assert!(tab("Panel extra"), "one the workspace has not listed yet");
     let items: Vec<String> = rig
         .project_screen()
         .panel_items()
         .into_iter()
         .map(|item| item.title)
         .collect();
-    assert_eq!(items, ["Panel tests", "Todos"]);
+    assert_eq!(items, ["Todos", "Tests", "Panel extra"]);
+}
+
+#[test]
+fn a_page_with_the_keyboard_takes_it_from_the_window() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(true, vec![tests_panel()]);
+    rig.click("Name");
+    rig.harness.run();
+    assert!(rig.harness.ctx.egui_wants_keyboard_input());
+    rig.web.focus(Some("tests:page"));
+    rig.harness.run();
+    assert!(!rig.harness.ctx.egui_wants_keyboard_input());
 }
 
 #[test]
@@ -515,21 +531,34 @@ fn a_diagram_element_selects_and_asks() {
 }
 
 #[test]
-fn a_panel_s_notification_is_a_desktop_notification() {
+fn a_panel_s_notification_shows_once_as_a_desktop_notification_or_a_toast() {
     let _trace = tracing_guard();
     let mut rig = rig_with(false, vec![tests_panel()]);
     rig.harness.state_mut().prefs.notify = true;
     rig.set_focused(false);
-    rig.emit(Event::Pipe(DriverEvent::Notify {
-        panel: "tests".to_owned(),
-        node: "done".to_owned(),
-        title: "Tests passed".to_owned(),
-        body: "All 12".to_owned(),
-    }));
+    let notify = |title: &str| {
+        Event::Pipe(DriverEvent::Notify {
+            panel: "tests".to_owned(),
+            node: "done".to_owned(),
+            title: title.to_owned(),
+            body: "All 12".to_owned(),
+        })
+    };
+    rig.emit(notify("Tests passed"));
     rig.harness.run();
     let shown = rig.notes.shown();
     assert!(
         shown.iter().any(|note| note.title == "Tests passed"),
+        "{shown:?}"
+    );
+    assert!(!rig.has_label("Tests passed"), "not in the window too");
+    rig.set_focused(true);
+    rig.emit(notify("Tests ran"));
+    rig.harness.run();
+    assert!(rig.has_label("Tests ran"), "a toast in the window");
+    let shown = rig.notes.shown();
+    assert!(
+        !shown.iter().any(|note| note.title == "Tests ran"),
         "{shown:?}"
     );
 }
@@ -677,4 +706,80 @@ fn ui_state_changed_back_before_it_settles_is_not_saved() {
             .any(|command| matches!(command, PipeCommand::SaveUiState { .. })),
         "saved as it leaves"
     );
+}
+
+#[test]
+fn a_diagram_s_details_open_its_file_and_its_panel() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(false, vec![tests_panel()]);
+    let alpha = |rig: &mut Rig| {
+        rig.harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "Alpha")
+            .click();
+        rig.harness.step();
+        rig.harness.run();
+    };
+    alpha(&mut rig);
+    assert!(rig.has_label("The first part"));
+    rig.click("Open file");
+    assert_eq!(
+        rig.project_screen().ui_state.page,
+        Page::File("src/a.rs".to_owned())
+    );
+    rig.show("Panel tests");
+    alpha(&mut rig);
+    rig.click("Open panel");
+    assert_eq!(
+        rig.project_screen().ui_state.page,
+        Page::Panel("todos".to_owned())
+    );
+}
+
+#[test]
+fn a_web_surface_asks_before_it_reaches_the_network() {
+    let _trace = tracing_guard();
+    let map = compiled(
+        json!({"kind": "webview", "id": "map", "src": "web/index.html",
+        "note": "a custom map", "height": 300,
+        "capabilities": {"network": ["https://tiles.example.com", "https://ads.example.com", 7]}}),
+    );
+    let mut rig = rig_with(true, vec![panel("map", Some(map))]);
+    assert!(rig.has_label(&wants("https://tiles.example.com")));
+    assert!(rig.web.last_pipe().surfaces.is_empty(), "nothing loads yet");
+    rig.click(ALLOW);
+    rig.harness.run();
+    assert!(rig.has_label(&wants("https://ads.example.com")));
+    rig.click(DONT_ALLOW);
+    rig.harness.run();
+    let key = rig.project_screen().project.root.display().to_string();
+    let decided = rig.harness.state_mut().prefs.project(&key).web_origins["map"].clone();
+    assert_eq!(decided.get("https://tiles.example.com"), Some(&true));
+    assert_eq!(decided.get("https://ads.example.com"), Some(&false));
+    let frame = rig.web.last_pipe();
+    assert_eq!(frame.surfaces.len(), 1, "it loads once both are decided");
+    assert_eq!(
+        frame.surfaces[0].page.network,
+        ["https://tiles.example.com"]
+    );
+}
+
+#[test]
+fn a_window_on_the_start_page_forgets_the_project_s_views() {
+    let _trace = tracing_guard();
+    let mut rig = Setup {
+        config: super::LaunchConfig {
+            project: None,
+            ..super::config()
+        },
+        web: true,
+        ..Setup::default()
+    }
+    .build();
+    crate::web::state(&rig.harness.ctx, |web| {
+        web.root = Some(std::path::PathBuf::from("/old"));
+    });
+    rig.harness.run();
+    assert!(crate::web::state(&rig.harness.ctx, |web| web
+        .root
+        .is_none()));
 }

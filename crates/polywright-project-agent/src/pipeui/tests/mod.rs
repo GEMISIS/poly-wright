@@ -2,6 +2,8 @@
 //! through the UI's channel, with real files and processes in a temporary
 //! project and fake transforms.
 
+// Its commands are Unix shell commands.
+#[cfg(unix)]
 mod commands;
 mod files;
 mod lifecycle;
@@ -28,7 +30,7 @@ pub(super) fn view(doc: Value, accepted: bool) -> ViewSpec {
         title: format!("Title {id}"),
         description: String::new(),
         id,
-        a2ui: doc,
+        doc,
     };
     ViewSpec::from_panel(panel, PanelStorage::Committed, accepted)
 }
@@ -115,6 +117,7 @@ pub(super) fn updated(seen: &[Event], panel: &str, node: &str, port: &str) -> bo
 }
 
 /// An approval request's run, once one comes.
+#[cfg(unix)]
 pub(super) fn approval(harness: &mut Harness) -> pipeui_core::host::ApprovalRequest {
     let event = harness.next("an approval", &|event| {
         matches!(event, Event::Pipe(DriverEvent::Approval { .. }))

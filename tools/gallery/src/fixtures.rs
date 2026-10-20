@@ -423,7 +423,7 @@ pub fn view(id: &str, title: &str, description: &str, document: &str, accepted: 
         id: id.to_string(),
         title: title.to_string(),
         description: description.to_string(),
-        a2ui: document.parse().expect("a JSON document"),
+        doc: document.parse().expect("a JSON document"),
         accepted,
         storage: Default::default(),
         error: None,

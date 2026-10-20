@@ -230,3 +230,6 @@ pub(crate) fn share(natural: &[f32], room: f32) -> Vec<f32> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

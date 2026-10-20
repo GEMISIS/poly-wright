@@ -313,3 +313,40 @@ fn a_picture_says_only_its_size_when_shown_for_debugging() {
     );
     assert_eq!(picture.clone(), picture);
 }
+
+#[test]
+fn a_contained_path_stays_in_the_project_and_out_of_git() {
+    let temp = TempProject::new();
+    let root = temp.path();
+    std::fs::create_dir_all(root.join("docs")).unwrap();
+    std::fs::write(root.join("docs/parts.md"), "# Parts\n").unwrap();
+    std::fs::create_dir_all(root.join(".Git")).unwrap();
+    std::fs::write(root.join(".Git/config"), "x").unwrap();
+    let full = contained(root, "docs/parts.md").unwrap();
+    assert!(full.ends_with("docs/parts.md"), "{full:?}");
+    assert_eq!(
+        contained(root, "docs/missing.md"),
+        Err("docs/missing.md doesn't exist".to_owned())
+    );
+    let not_a_folder = contained(root, "docs/parts.md/x").unwrap_err();
+    assert!(
+        not_a_folder.starts_with("docs/parts.md/x can't be read: "),
+        "{not_a_folder}"
+    );
+    assert_eq!(
+        contained(root, ".Git/config"),
+        Err(".Git/config is inside .git, which belongs to version control.".to_owned())
+    );
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("secret.txt"), "key").unwrap();
+    let escape = format!(
+        "../{}/secret.txt",
+        outside.path().file_name().unwrap().to_string_lossy()
+    );
+    assert_eq!(
+        contained(root, &escape),
+        Err(format!("{escape} leads outside the project"))
+    );
+    let gone = contained(&root.join("gone"), "docs/parts.md").unwrap_err();
+    assert!(gone.starts_with("the project can't be read: "), "{gone}");
+}

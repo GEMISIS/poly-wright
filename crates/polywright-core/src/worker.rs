@@ -21,13 +21,12 @@ use crate::landing::LandRecord;
 use crate::manifest::ProjectManifest;
 use crate::panel::PanelStorage;
 use crate::progress::Doing;
-use crate::project_file::{FileContent, PictureLoad};
+use crate::project_file::FileContent;
 use crate::secret::Secret;
 use crate::settings::CredentialSource;
 use crate::setup::SetupReport;
 use crate::specialist::{AgentSummary, ProjectSpecialist};
 use crate::task::{AnswerChoice, ConflictChoice, MessageDelivery, TaskAnswer, TaskRecord};
-use crate::web_panel::WebCall;
 use crate::workspace::WorkspaceManifest;
 use crate::{
     ActivityId, CapabilityRequestId, ConversationId, DecisionId, Project, ProjectSummary,
@@ -231,15 +230,6 @@ pub enum Command {
     /// answers with [`Event::ProjectConfig`], or refuses with
     /// [`Subject::Settings`].
     SaveProjectConfig(ProjectManifest),
-    /// A control in a generated view fired an action.
-    ViewAction {
-        /// The view.
-        view: String,
-        /// The action's name.
-        action: String,
-        /// The action's context, with bindings resolved.
-        context: serde_json::Value,
-    },
     /// Start the Project Creator interview for this folder: a new product,
     /// or a codebase that already exists. Refused once the project is set up.
     StartCreator(CreatorMode),
@@ -293,23 +283,6 @@ pub enum Command {
         /// The bundle built for it, whose summary is the issue's body.
         bundle: BundleResult,
     },
-    /// A web panel's page asked for something that needs the project, which
-    /// the host already checked against what the panel declared. Answers
-    /// with [`Event::WebPanelReply`].
-    WebPanel {
-        /// The panel.
-        view: String,
-        /// Which web view in the panel asked, echoed in the reply.
-        instance: String,
-        /// The folder of the view's page, `.polywright/panels/<view>` or
-        /// `.polywright/local/panels/<view>`, or `None` for one of
-        /// PolyWright's own pages.
-        folder: Option<String>,
-        /// The page's id for the request, echoed in the reply.
-        request: u64,
-        /// What it asked for.
-        call: WebCall,
-    },
     /// Open a project file in the editor: read it, and watch it while it is
     /// open. Answers with [`Event::FileOpened`], or refuses with
     /// [`Subject::File`].
@@ -337,21 +310,6 @@ pub enum Command {
         mine: String,
         /// The newer version.
         theirs: String,
-    },
-    /// Read and decode a picture a panel shows, off the UI thread. Answers
-    /// with [`Event::PictureLoaded`].
-    LoadPicture(String),
-    /// Write a panel's own state file, which its controls changed: once
-    /// the changes settle, only JSON, only in the panel's own folder.
-    /// Refused with [`Subject::View`].
-    SavePanelState {
-        /// The panel.
-        view: String,
-        /// The file, relative to the project root, such as
-        /// `.polywright/panels/cut/state.json`.
-        path: String,
-        /// Its new text.
-        text: String,
     },
     /// The user wrote to the Project Agent about part of a project file,
     /// from the editor; the Project Agent is told which file, lines and
@@ -787,22 +745,6 @@ pub enum Event {
         /// Agent can file a bug report itself.
         github_mcp: bool,
     },
-    /// The answer to a [`Command::WebPanel`].
-    WebPanelReply {
-        /// Which web view asked.
-        instance: String,
-        /// The page's id for the request.
-        request: u64,
-        /// The value, or why there is none.
-        result: Result<serde_json::Value, String>,
-    },
-    /// The answer to a [`Command::LoadPicture`].
-    PictureLoaded {
-        /// The picture's file, relative to the project root.
-        path: String,
-        /// What came of it.
-        picture: PictureLoad,
-    },
     /// A file the editor opened, as it was read.
     FileOpened {
         /// The file, relative to the project root.
@@ -839,7 +781,7 @@ pub enum Event {
     /// diagnostics, agent messages and notifications.
     Pipe(pipeui_core::driver::DriverEvent),
     /// Every pipeui panel, on project open and whenever a panel file
-    /// changes. Panel files in the old A2UI format are left out.
+    /// changes.
     PipePanels(Vec<PipePanel>),
     /// The answer to a [`PipeCommand::DecodeImage`].
     PipeImage {

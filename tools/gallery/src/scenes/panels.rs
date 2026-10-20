@@ -1,6 +1,6 @@
-//! Panels as files: a panel a finished task would change, with its pill and
-//! in preview, a panel whose file has an error, moving a panel to this Mac
-//! with its files, and Settings > Workspace.
+//! Panels as files: a panel a running task would change, with its pill, a
+//! panel whose file has an error, moving a panel to this Mac with its
+//! files, and Settings > Workspace.
 
 use std::collections::BTreeMap;
 
@@ -19,7 +19,6 @@ use crate::stage::Stage;
 pub fn scenes() -> Vec<Scene> {
     vec![
         Scene::app("panel-pending", Launch::Project, panel_pending),
-        Scene::app("panel-pending-preview", Launch::Project, panel_previewing),
         Scene::app("panel-error", Launch::Project, panel_error),
         Scene::app("panel-move", Launch::Project, panel_move),
         Scene::app("settings-workspace", Launch::Project, settings_workspace),
@@ -84,12 +83,6 @@ fn waiting(stage: &mut Stage) {
 
 fn panel_pending(stage: &mut Stage) {
     waiting(stage);
-}
-
-fn panel_previewing(stage: &mut Stage) {
-    waiting(stage);
-    stage.click("Preview");
-    stage.settle();
 }
 
 /// The roadmap, showing its doc and data files, asking whether they move

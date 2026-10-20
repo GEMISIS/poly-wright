@@ -23,12 +23,20 @@ pub const DIAGRAM: ElementSpec = ElementSpec {
         mode: PortMode::Event,
         doc: "The user clicked a node; hit is the node's id.",
     }],
-    props: &[PropSpec {
-        name: "source",
-        ty: PropType::String,
-        required: false,
-        doc: "The Mermaid source when nothing is piped to value: flowchart LR or TD, nodes, edges with labels, subgraphs.",
-    }],
+    props: &[
+        PropSpec {
+            name: "source",
+            ty: PropType::String,
+            required: false,
+            doc: "The Mermaid source when nothing is piped to value: flowchart LR or TD, nodes, edges with labels, subgraphs.",
+        },
+        PropSpec {
+            name: "details",
+            ty: PropType::Json,
+            required: false,
+            doc: "What a node shows when clicked, by node id: {\"api\": {\"text\": \"Serves requests\", \"file\": \"src/api.ts\", \"panel\": \"endpoints\"}}, each key optional.",
+        },
+    ],
     surface: Surface::Native,
     children: Children::None,
     example: r#"{"kind": "diagram", "id": "arch", "source": "flowchart LR\n  web[Web app] -->|REST| api[API]"}"#,

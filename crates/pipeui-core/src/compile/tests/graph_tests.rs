@@ -759,7 +759,7 @@ fn assets_must_exist() {
         "is 1048577 bytes; the most allowed is 1048576",
     );
     assert!(!found.iter().any(|d| d.pointer == "/transforms/wasm/src"));
-    assert_eq!(WASM_CAP, 16 << 20);
+    assert_eq!(WASM_CAP, 8 << 20);
 }
 
 #[test]

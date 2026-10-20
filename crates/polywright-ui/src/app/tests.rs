@@ -17,9 +17,7 @@ mod decisions;
 mod drawer;
 mod editor;
 mod filing;
-mod generated;
 mod history;
-mod media;
 mod menus;
 mod panel_files;
 mod permissions;
@@ -33,7 +31,6 @@ mod start;
 mod tasks;
 mod tell;
 mod unattended;
-mod web;
 mod welcome;
 mod workspace;
 
@@ -188,20 +185,10 @@ impl crate::notify::Notifier for FakeNotifier {
 /// What the fake web host was told, and what it says next.
 #[derive(Clone, Default)]
 pub(crate) struct WebLog {
-    /// Every frame it was sent, oldest first.
-    pub(crate) frames: Arc<Mutex<Vec<polywright_webview::WebFrame>>>,
-    /// The requests it hands the shell next.
-    pub(crate) requests: Arc<Mutex<Vec<polywright_webview::PanelRequest>>>,
-    /// Every reply the shell gave it, oldest first.
-    pub(crate) replies: Arc<Mutex<Vec<polywright_webview::PanelReply>>>,
     /// The view it says has the keyboard.
     pub(crate) focused: Arc<Mutex<Option<String>>>,
     /// The views it says it could not make, at the next sync.
     pub(crate) failures: Arc<Mutex<Vec<(String, String)>>>,
-    /// What its players say next, by instance key.
-    pub(crate) media: Arc<Mutex<std::collections::BTreeMap<String, serde_json::Value>>>,
-    /// What the shell told its players, oldest first.
-    pub(crate) controls: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
     /// Every pipeui frame it was sent, oldest first.
     pub(crate) pipe_frames: Arc<Mutex<Vec<pipeui_web::Frame>>>,
     /// Every signal the shell delivered to a pipeui view, oldest first.
@@ -217,26 +204,6 @@ pub(crate) struct WebLog {
 }
 
 impl WebLog {
-    /// The last frame it was sent.
-    pub(crate) fn last(&self) -> polywright_webview::WebFrame {
-        self.frames
-            .lock()
-            .expect("frames")
-            .last()
-            .cloned()
-            .expect("a frame")
-    }
-
-    /// Every reply since the last call.
-    pub(crate) fn take_replies(&self) -> Vec<polywright_webview::PanelReply> {
-        std::mem::take(&mut *self.replies.lock().expect("replies"))
-    }
-
-    /// Every frame it was sent, oldest first.
-    pub(crate) fn all_frames(&self) -> Vec<polywright_webview::WebFrame> {
-        self.frames.lock().expect("frames").clone()
-    }
-
     /// The last pipeui frame it was sent.
     pub(crate) fn last_pipe(&self) -> pipeui_web::Frame {
         let frames = self.pipe_frames.lock().expect("pipe frames");
@@ -246,24 +213,6 @@ impl WebLog {
     /// Every signal delivered since the last call.
     pub(crate) fn take_delivered(&self) -> Vec<(String, String, pipeui_core::payload::Signal)> {
         std::mem::take(&mut *self.delivered.lock().expect("delivered"))
-    }
-
-    /// Hand the shell `request` at the next frame.
-    pub(crate) fn push_request(&self, request: polywright_webview::PanelRequest) {
-        self.requests.lock().expect("requests").push(request);
-    }
-
-    /// The player `key` says `state`, at the next frame.
-    pub(crate) fn say(&self, key: &str, state: serde_json::Value) {
-        self.media
-            .lock()
-            .expect("media")
-            .insert(key.to_owned(), state);
-    }
-
-    /// What the shell told the players since the last call.
-    pub(crate) fn take_controls(&self) -> Vec<(String, serde_json::Value)> {
-        std::mem::take(&mut *self.controls.lock().expect("controls"))
     }
 
     /// Say the view `key` has the keyboard, or none does.
@@ -285,37 +234,15 @@ impl crate::web::WebPanels for FakeWeb {
     fn sync(
         &mut self,
         _window: &eframe::Frame,
-        frames: &crate::web::Frames,
+        frame: &pipeui_web::Frame,
     ) -> Vec<(String, String)> {
-        self.0
-            .frames
-            .lock()
-            .expect("frames")
-            .push(frames.a2ui.clone());
-        let pipe = frames.pipe.clone();
+        let pipe = frame.clone();
         self.0.pipe_frames.lock().expect("pipe frames").push(pipe);
         std::mem::take(&mut *self.0.failures.lock().expect("failures"))
     }
 
-    fn take_requests(&mut self) -> Vec<polywright_webview::PanelRequest> {
-        std::mem::take(&mut *self.0.requests.lock().expect("requests"))
-    }
-
-    fn respond(&mut self, reply: &polywright_webview::PanelReply) {
-        self.0.replies.lock().expect("replies").push(reply.clone());
-    }
-
     fn focused(&self) -> Option<String> {
         self.0.focused.lock().expect("focused").clone()
-    }
-
-    fn take_media(&mut self) -> std::collections::BTreeMap<String, serde_json::Value> {
-        std::mem::take(&mut *self.0.media.lock().expect("media"))
-    }
-
-    fn control(&mut self, key: &str, state: &serde_json::Value) {
-        let told = (key.to_owned(), state.clone());
-        self.0.controls.lock().expect("controls").push(told);
     }
 
     fn deliver(

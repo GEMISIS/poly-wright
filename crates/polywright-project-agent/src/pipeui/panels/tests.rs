@@ -12,7 +12,7 @@ fn view(doc: Value, accepted: bool) -> ViewSpec {
         title: format!("Title {id}"),
         description: format!("About {id}"),
         id,
-        a2ui: doc,
+        doc,
     };
     ViewSpec::from_panel(panel, PanelStorage::Committed, accepted)
 }
@@ -66,7 +66,7 @@ fn pipeui_panels_open_live_or_in_preview_and_the_rest_are_left_out() {
             id: "old".into(),
             title: "Old".into(),
             description: String::new(),
-            a2ui: json!({"components": []}),
+            doc: json!({"components": []}),
         },
         PanelStorage::Committed,
         true,

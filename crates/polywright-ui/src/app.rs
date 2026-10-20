@@ -246,6 +246,8 @@ impl PolyWrightApp {
             if project.model.creation.under_way() {
                 self.toast = Some(Toast::new(SETUP_CONTINUES));
             }
+            let mut project = project;
+            project.pipes.hidden(&mut project.outbox);
             self.background.push(*project);
         }
     }
@@ -357,10 +359,9 @@ impl PolyWrightApp {
         }
     }
 
-    /// Tell the web host what the frame showed, and carry out what its
-    /// pages asked: the project window answers them, or, with no project
-    /// open, they are told there is none. While a page has the keyboard,
-    /// no egui text field keeps it.
+    /// Tell the web host what the frame showed, hand its pages what their
+    /// elements were given, and take what they emitted. While a page has
+    /// the keyboard, no egui text field keeps it.
     fn web(&mut self, ctx: &egui::Context, window: &eframe::Frame, now: f64) {
         let Some(host) = self.services.web_panels.as_mut() else {
             return;
@@ -368,11 +369,11 @@ impl PolyWrightApp {
         if matches!(self.screen, Screen::Start(_)) {
             web::no_project(ctx);
         }
-        let frames = web::frame(ctx, now);
-        web::failed(ctx, host.sync(window, &frames));
-        // pipeui's views: what their elements were given goes to them, what
-        // their pages emitted goes to the elements next frame, and changed
-        // files reload the sites serving them.
+        let frame = web::frame(ctx, now);
+        web::failed(ctx, host.sync(window, &frame));
+        // What the elements were given goes to their pages, what the pages
+        // emitted goes to the elements next frame, and changed files reload
+        // the sites serving them.
         let (deliveries, files) = web::state(ctx, |web| {
             let deliveries = std::mem::take(&mut web.deliveries);
             (deliveries, std::mem::take(&mut web.files_changed))
@@ -389,32 +390,6 @@ impl PolyWrightApp {
         }
         if !files.is_empty() {
             host.files_changed(&files);
-        }
-        let asked = host.take_requests();
-        let replies = match &mut self.screen {
-            Screen::Project(project) => {
-                let mut replies = project.web_requests(ctx, asked);
-                replies.extend(project.model.take_web_replies());
-                replies
-            }
-            Screen::Start(_) => asked
-                .iter()
-                .map(|request| request.reply(Err(web::NO_PROJECT.to_owned())))
-                .collect(),
-        };
-        for reply in &replies {
-            host.respond(reply);
-        }
-        // Players: what the frame's controls changed goes to them, and what
-        // they said is read by the next frame.
-        let controls = web::state(ctx, |web| std::mem::take(&mut web.controls));
-        for (key, state) in &controls {
-            host.control(key, state);
-        }
-        let media = host.take_media();
-        if !media.is_empty() {
-            web::state(ctx, |web| web.reports.extend(media));
-            ctx.request_repaint();
         }
         if host.focused().is_some() {
             ctx.memory_mut(|memory| memory.stop_text_input());
@@ -497,7 +472,7 @@ impl PolyWrightApp {
         for kept in &mut self.background {
             kept.update(now);
             kept.finish_frame();
-            notes.extend(kept.notifications());
+            notes.extend(kept.notifications().into_iter().map(|(note, _)| note));
             // The chime is for the project on screen.
             kept.take_cues();
         }
@@ -516,7 +491,8 @@ impl PolyWrightApp {
 
     /// Pass `note` on: as a desktop notification while the window is in
     /// the background and the user wants them; otherwise, for a project
-    /// `behind` the one on screen, as a toast in the window.
+    /// `behind` the one on screen (or a note toasted even in sight), as a
+    /// toast in the window. Never both.
     fn deliver(&mut self, note: Notification, focused: bool, behind: bool) {
         let wanted = !focused && self.prefs.notify;
         match self.services.notifier.as_mut().filter(|_| wanted) {
@@ -664,8 +640,8 @@ impl eframe::App for PolyWrightApp {
                 }
             }
         }
-        for note in notes {
-            self.deliver(note, focused, false);
+        for (note, toast) in notes {
+            self.deliver(note, focused, toast);
         }
         let mut auditioned = self.welcome(ui, now);
         auditioned.extend(self.dialogs(ui, now));

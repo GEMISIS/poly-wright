@@ -1,11 +1,10 @@
 //! Web views in the shell (contract §16.8): the seam the binary's web host
 //! plugs into ([`WebPanels`]), and what the shell tells it each frame.
 //!
-//! An A2UI `WebView`, `Model3D` or `Video` node, or a pipeui web surface,
-//! draws a native frame where its webview goes and records it as shown
-//! ([`show`], [`show_pipe`]). After the frame is drawn, the app turns what
-//! was shown into [`Frames`] ([`frame`]), one for each host: each view's
-//! rectangle in physical pixels and where it goes, decided by
+//! A pipeui web surface draws a native frame where its webview goes and
+//! records it as shown ([`show_pipe`]). After the frame is drawn, the app
+//! turns what was shown into a [`Frame`] ([`frame`]) for the host: each
+//! view's rectangle in physical pixels and where it goes, decided by
 //! [`pipeui_web::occlusion::place`]. Only interactive layers (popups,
 //! menus, windows, dialogs, sheets) move a view away, and then it is
 //! parked off-window at its size, never hidden, so its page keeps running
@@ -16,23 +15,17 @@
 //!
 //! What the shell keeps between frames lives in egui's memory
 //! ([`WebState`]): whether there is a host, the project and the user's
-//! network decisions, what was shown, the part selected in each 3D view, and
-//! what the views asked the project window to do.
+//! network decisions, what was shown, and what goes to and comes from each
+//! view's ports.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Color32, Context, Id, LayerId, Order, Rect, Vec2, emath::TSTransform};
 use pipeui_core::payload::{ContentHash, Payload, Signal};
-use pipeui_web::{Emitted, Layer, LayerKind, Placement, WebStats};
-use polywright_webview::{
-    PanelReply, PanelRequest, PixelRect, Theme, WebFrame, WebPage, WebSurface,
-};
+use pipeui_web::{Emitted, Frame, Layer, LayerKind, PixelRect, Placement, Theme, WebStats};
 
 use crate::theme::{palette, radius};
-
-/// What a page is told when no project is open.
-pub(crate) const NO_PROJECT: &str = "No project is open.";
 
 /// How many web views of a project stay alive while not shown.
 pub(crate) const KEEP_ALIVE: usize = 8;
@@ -40,26 +33,13 @@ pub(crate) const KEEP_ALIVE: usize = 8;
 /// The web host, as the shell drives it. The binary implements it with the
 /// OS webview; tests record what it is told.
 pub trait WebPanels {
-    /// Bring the webviews in line with `frames`, as children of `window`:
-    /// A2UI's views with its host, pipeui's with pipeui-web's. Returns each
-    /// view whose webview could not be made, by instance key, with why.
-    fn sync(&mut self, window: &eframe::Frame, frames: &Frames) -> Vec<(String, String)>;
-
-    /// The checked requests the pages made since the last call.
-    fn take_requests(&mut self) -> Vec<PanelRequest>;
-
-    /// Hand `reply` to its page.
-    fn respond(&mut self, reply: &PanelReply);
+    /// Bring the webviews in line with `frame`, as children of `window`.
+    /// Returns each view whose webview could not be made, by instance key,
+    /// with why.
+    fn sync(&mut self, window: &eframe::Frame, frame: &Frame) -> Vec<(String, String)>;
 
     /// The view whose page has the keyboard, by instance key, if one does.
     fn focused(&self) -> Option<String>;
-
-    /// Where each player's playback stands, by instance key, as its page
-    /// said since the last call.
-    fn take_media(&mut self) -> BTreeMap<String, serde_json::Value>;
-
-    /// Tell the player `key` to change its playback to `state`.
-    fn control(&mut self, key: &str, state: &serde_json::Value);
 
     /// Deliver `signal` to the pipeui view `key`'s input `port`.
     ///
@@ -84,65 +64,20 @@ pub trait WebPanels {
     fn next_wake(&self) -> Option<f64>;
 }
 
-/// What the shell tells the hosts each frame.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Frames {
-    /// A2UI's views.
-    pub a2ui: WebFrame,
-    /// pipeui's views.
-    pub pipe: pipeui_web::Frame,
-}
-
-/// What a view shows.
+/// What a view shows: a pipeui web surface's page, in its panel.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Page {
-    /// An A2UI component's page.
-    A2ui(WebPage),
-    /// A pipeui web surface's page.
-    Pipe {
-        /// Its panel.
-        panel: String,
-        /// The page.
-        page: pipeui_web::WebPage,
-    },
+pub(crate) struct Page {
+    /// Its panel.
+    pub(crate) panel: String,
+    /// The page.
+    pub(crate) page: pipeui_web::WebPage,
 }
 
 impl Page {
     /// Its instance key, unique in the window.
     pub(crate) fn key(&self) -> &str {
-        match self {
-            Self::A2ui(page) => &page.key,
-            Self::Pipe { page, .. } => &page.key,
-        }
+        &self.page.key
     }
-
-    /// Its panel.
-    pub(crate) fn panel(&self) -> &str {
-        match self {
-            Self::A2ui(page) => &page.panel,
-            Self::Pipe { panel, .. } => panel,
-        }
-    }
-}
-
-/// Something a web view's native chrome asked the project window to do.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum WebAction {
-    /// Ask the Project Agent about a part of a 3D model.
-    AskAboutPart {
-        /// The panel.
-        panel: String,
-        /// The model's file.
-        file: String,
-        /// The part.
-        part: String,
-        /// What the panel says about it.
-        detail: Option<String>,
-    },
-    /// Open a project file in the editor.
-    OpenFile(String),
-    /// Show a panel.
-    OpenPanel(String),
 }
 
 /// A view drawn this frame.
@@ -175,18 +110,8 @@ pub(crate) struct WebState {
     /// Where the views shown last frame were, in points: tooltips and
     /// toasts keep clear of them.
     pub(crate) placed: Vec<Rect>,
-    /// The part selected in each 3D view, by instance key.
-    pub(crate) selected: BTreeMap<String, String>,
     /// Why a view's webview could not be made, by instance key.
     pub(crate) failed: BTreeMap<String, String>,
-    /// What the views' chrome asked for this frame.
-    pub(crate) actions: Vec<WebAction>,
-    /// What each player said since it was last drawn, by instance key.
-    pub(crate) reports: BTreeMap<String, serde_json::Value>,
-    /// Each player's playback as synced with the panel, by instance key.
-    pub(crate) synced: BTreeMap<String, crate::views::generated::playback::Synced>,
-    /// What the players are to be told after this frame, by instance key.
-    pub(crate) controls: Vec<(String, serde_json::Value)>,
     /// Signals for pipeui views' input ports, to deliver after this frame:
     /// key, port, signal.
     pub(crate) deliveries: Vec<(String, String, Signal)>,
@@ -274,9 +199,7 @@ pub(crate) fn project(
     state(ctx, |web| {
         if web.root.as_deref() != Some(root) {
             web.known.clear();
-            web.selected.clear();
             web.failed.clear();
-            web.synced.clear();
             web.root = Some(root.to_path_buf());
         }
         web.origins = origins;
@@ -288,25 +211,17 @@ pub(crate) fn no_project(ctx: &Context) {
     state(ctx, |web| {
         web.root = None;
         web.known.clear();
-        web.selected.clear();
         web.failed.clear();
     });
-}
-
-/// Record `page` as drawn at `rect`, inside what `ui`'s scroll area shows.
-pub(crate) fn show(ui: &egui::Ui, page: WebPage, rect: Rect) {
-    record(ui, Page::A2ui(page), rect);
 }
 
 /// Record the pipeui `page` of `panel` as drawn at `rect`, inside what
 /// `ui`'s scroll area shows.
 pub(crate) fn show_pipe(ui: &egui::Ui, panel: &str, page: pipeui_web::WebPage, rect: Rect) {
-    let panel = panel.to_owned();
-    record(ui, Page::Pipe { panel, page }, rect);
-}
-
-/// Record `page` as drawn at `rect`, inside what `ui`'s scroll area shows.
-fn record(ui: &egui::Ui, page: Page, rect: Rect) {
+    let page = Page {
+        panel: panel.to_owned(),
+        page,
+    };
     let clip = ui.clip_rect();
     state(ui.ctx(), |web| web.shown.push(Shown { page, rect, clip }));
 }
@@ -444,12 +359,12 @@ pub(crate) fn clear_of(rect: Rect, obstacles: &[Rect], bounds: Rect) -> Rect {
         .unwrap_or(rect)
 }
 
-/// What to tell the hosts this frame: every view drawn and where it goes
+/// What to tell the host this frame: every view drawn and where it goes
 /// (shown, or parked while an interactive layer covers it or it is clipped
 /// or scrolled away), and the views shown before, hidden. Tooltips over a
 /// shown view move off it. `pressed_outside` says whether the user pressed
 /// in the window outside every view.
-pub(crate) fn frame(ctx: &Context, now: f64) -> Frames {
+pub(crate) fn frame(ctx: &Context, now: f64) -> Frame {
     let overlays = overlays(ctx);
     let pixels_per_point = ctx.pixels_per_point();
     let layers: Vec<Layer> = overlays
@@ -517,55 +432,19 @@ pub(crate) fn frame(ctx: &Context, now: f64) -> Frames {
             ctx.transform_layer_shapes(layer, shift);
         }
     }
-    split(surfaces, theme, pressed_outside, now)
-}
-
-/// `surfaces` split between the hosts.
-fn split(
-    surfaces: Vec<(Page, Placement)>,
-    theme: Theme,
-    pressed_outside: bool,
-    now: f64,
-) -> Frames {
-    let mut a2ui = Vec::new();
-    let mut pipe = Vec::new();
-    for (page, placement) in surfaces {
-        match page {
-            Page::A2ui(page) => a2ui.push(WebSurface { page, placement }),
-            Page::Pipe { page, .. } => pipe.push(pipeui_web::Surface { page, placement }),
-        }
+    let surfaces = surfaces
+        .into_iter()
+        .map(|(page, placement)| pipeui_web::Surface {
+            page: page.page,
+            placement,
+        })
+        .collect();
+    Frame {
+        surfaces,
+        theme,
+        pressed_outside,
+        now,
     }
-    Frames {
-        a2ui: WebFrame {
-            surfaces: a2ui,
-            theme: theme.clone(),
-            pressed_outside,
-            now,
-        },
-        pipe: pipeui_web::Frame {
-            surfaces: pipe,
-            theme,
-            pressed_outside,
-            now,
-        },
-    }
-}
-
-/// The webviews' counts from several hosts, added up.
-pub fn total_stats(all: &[WebStats]) -> WebStats {
-    let mut total = WebStats::default();
-    for stats in all {
-        total.hides_per_s += stats.hides_per_s;
-        total.parks_per_s += stats.parks_per_s;
-        total.resizes_per_s += stats.resizes_per_s;
-        total.moves_per_s += stats.moves_per_s;
-        for (sum, count) in total.totals.iter_mut().zip(stats.totals) {
-            *sum += count;
-        }
-        total.views += stats.views;
-        total.showing += stats.showing;
-    }
-    total
 }
 
 /// The views whose webview could not be made, with why.
@@ -575,7 +454,7 @@ pub(crate) fn failed(ctx: &Context, failures: Vec<(String, String)>) {
 
 /// Keep only the views of panels `keep` says still exist.
 pub(crate) fn retain_panels(ctx: &Context, keep: &dyn Fn(&str) -> bool) {
-    state(ctx, |web| web.known.retain(|page| keep(page.panel())));
+    state(ctx, |web| web.known.retain(|page| keep(&page.panel)));
 }
 
 #[cfg(test)]

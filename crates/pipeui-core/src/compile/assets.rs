@@ -12,7 +12,7 @@ use crate::pointer;
 pub const TEXT_CAP: usize = 1 << 20;
 
 /// The most bytes a wasm component may have.
-pub const WASM_CAP: usize = 16 << 20;
+pub const WASM_CAP: usize = 8 << 20;
 
 /// What one asset must be.
 struct Want {

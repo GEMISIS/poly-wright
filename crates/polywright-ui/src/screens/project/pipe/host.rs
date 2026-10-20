@@ -1,13 +1,13 @@
 //! What a pipeui panel's renderer gets from the project window
 //! ([`PipeHost`]): the shell's widgets and palette, web surfaces placed
 //! through the window's web host, pictures decoded by the worker, the
-//! inline approval strip, "Ask the agent to fix", and PolyWright's own
-//! `diagram` element.
+//! inline approval strip, "Ask the agent to fix", the prompt for a web
+//! surface's network origin, and PolyWright's own `diagram` element.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use eframe::egui::{self, Context, Id, Stroke, StrokeKind, Ui};
+use eframe::egui::{self, Context, Id, Margin, Stroke, StrokeKind, Ui, UiBuilder};
 use pipeui_core::Catalog;
 use pipeui_core::diag::Diagnostic;
 use pipeui_core::engine::RunId;
@@ -19,9 +19,10 @@ use pipeui_egui::{
 use pipeui_web::{ElementContext, WebPage};
 use polywright_core::worker::{PipeCommand, PipeVerdict};
 
+use crate::icons::{self, Icon};
 use crate::theme::series::{DARK_SERIES, LIGHT_SERIES};
 use crate::theme::{Text, Tone, colors, palette, radius, space};
-use crate::views::diagram::{self, DiagramAction, DiagramState};
+use crate::views::diagram::{self, DiagramAction, DiagramState, NodeDetail};
 use crate::web;
 use crate::widgets::{Banner, Button, PipeControls, Size, banner};
 
@@ -108,6 +109,74 @@ pub(crate) fn surface_key(panel: &str, key: &str) -> String {
     format!("{panel}:{key}")
 }
 
+/// What the network prompt's buttons say.
+pub(crate) const ALLOW: &str = "Allow";
+/// See [`ALLOW`].
+pub(crate) const DONT_ALLOW: &str = "Don’t allow";
+
+/// What the network prompt asks about `origin`.
+pub(crate) fn wants(origin: &str) -> String {
+    let host = origin.strip_prefix("https://").unwrap_or(origin);
+    format!("This panel wants to load from {host}")
+}
+
+/// The network origins a web surface's element declares, in its
+/// `capabilities.network`.
+pub(crate) fn origins(element: &pipeui_core::doc::Element) -> Vec<String> {
+    let declared = element
+        .prop("capabilities")
+        .and_then(|capabilities| capabilities.get("network"))
+        .and_then(serde_json::Value::as_array);
+    let strings = declared
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str);
+    strings.map(str::to_owned).collect()
+}
+
+/// The prompt for `origin`, a network origin the panel `panel` declared:
+/// Allow or Don't allow, kept for this project.
+fn ask_network(ui: &mut Ui, panel: &str, origin: &str) {
+    let p = colors(ui);
+    egui::Frame::NONE
+        .fill(p.raised)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(radius::CARD)
+        .inner_margin(Margin::same(space::S16 as i8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = space::S12;
+                icons::show(ui, Icon::External, 18.0, p.accent_text);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = space::S4;
+                    ui.add(egui::Label::new(Text::BodyStrong.color(wants(origin), p.text)).wrap());
+                    let why = "It loads from the internet only if you allow it. You can change \
+                               this later by asking the Project Agent.";
+                    ui.add(egui::Label::new(Text::Callout.color(why, p.text_secondary)).wrap());
+                    ui.add_space(space::S4);
+                    ui.horizontal(|ui| {
+                        let allow = Button::primary(ALLOW).size(Size::Small).show(ui).clicked();
+                        let deny = Button::secondary(DONT_ALLOW)
+                            .size(Size::Small)
+                            .show(ui)
+                            .clicked();
+                        if allow || deny {
+                            let decision = (panel.to_owned(), origin.to_owned(), allow);
+                            web::state(ui.ctx(), |web| {
+                                web.origins
+                                    .entry(panel.to_owned())
+                                    .or_default()
+                                    .insert(origin.to_owned(), allow);
+                                web.decided.push(decision);
+                            });
+                        }
+                    });
+                });
+            });
+        });
+}
+
 /// What a web surface's placeholder says when there is no web host.
 pub(crate) fn placeholder_note(kind: &str) -> String {
     format!("{kind} shows here in the desktop app")
@@ -125,7 +194,19 @@ impl RenderHost for PipeHost<'_> {
     fn surface(&mut self, ui: &mut Ui, surface: Surface<'_>) -> Vec<(String, Payload)> {
         let key = surface_key(self.place.panel, surface.key);
         let id = Id::unique(("polywright-pipe-surface", &key));
-        let (live, failed) = web::state(ui.ctx(), |web| (web.live, web.failed.get(&key).cloned()));
+        let panel = self.place.panel;
+        let (live, failed, decided) = web::state(ui.ctx(), |web| {
+            let decided = web.origins.get(panel).cloned().unwrap_or_default();
+            (web.live, web.failed.get(&key).cloned(), decided)
+        });
+        let undecided = origins(surface.element)
+            .into_iter()
+            .find(|origin| !decided.contains_key(origin));
+        if let Some(origin) = undecided {
+            let mut prompt = ui.new_child(UiBuilder::new().id_salt(id).max_rect(surface.rect));
+            ask_network(&mut prompt, panel, &origin);
+            return Vec::new();
+        }
         let cx = ElementContext {
             key: &key,
             panel: self.place.panel,
@@ -192,10 +273,31 @@ impl RenderHost for PipeHost<'_> {
     }
 }
 
+/// A `diagram`'s `details` prop, by node id: each node's text, file and
+/// panel, where they are strings. Anything else is left out.
+pub(crate) fn details(prop: Option<&serde_json::Value>) -> BTreeMap<String, NodeDetail> {
+    let nodes = prop
+        .and_then(serde_json::Value::as_object)
+        .into_iter()
+        .flatten();
+    nodes
+        .map(|(node, detail)| {
+            let text = |key: &str| detail.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+            let shown = NodeDetail {
+                text: text("text"),
+                file: text("file"),
+                panel: text("panel"),
+            };
+            (node.clone(), shown)
+        })
+        .collect()
+}
+
 impl PipeHost<'_> {
     /// A `diagram`: the Mermaid source on its `value` port, else its
-    /// `source` prop, drawn natively; `select` with the node the user
-    /// selected, when it changes.
+    /// `source` prop, drawn natively with what its `details` prop says of
+    /// each node; `select` with the node the user selected, when it
+    /// changes.
     fn diagram(&mut self, ui: &mut Ui, extension: &Extension<'_>) -> Vec<(String, Payload)> {
         let piped = extension
             .values
@@ -211,7 +313,8 @@ impl PipeHost<'_> {
         let key = Id::unique(("polywright-pipe-diagram", self.place.panel, extension.key));
         let mut state: DiagramState = ui.data_mut(|data| data.get_temp(key)).unwrap_or_default();
         let before = state.selected_node();
-        let action = diagram::show(ui, extension.key, &source, &BTreeMap::new(), &mut state);
+        let details = details(extension.element.prop("details"));
+        let action = diagram::show(ui, extension.key, &source, &details, &mut state);
         let after = state.selected_node();
         ui.data_mut(|data| data.insert_temp(key, state));
         self.diagram_actions.extend(action);

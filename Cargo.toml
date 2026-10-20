@@ -10,9 +10,7 @@ members = [
     "crates/polywright-llm",
     "crates/polywright-agents",
     "crates/polywright-project-agent",
-    "crates/polywright-a2ui",
     "crates/polywright-diagram",
-    "crates/polywright-webview",
     "crates/polywright-landing",
     "crates/polywright-testkit",
     "crates/pipeui-core",
@@ -75,9 +73,7 @@ polywright-leviath = { path = "crates/polywright-leviath" }
 polywright-llm = { path = "crates/polywright-llm" }
 polywright-agents = { path = "crates/polywright-agents" }
 polywright-project-agent = { path = "crates/polywright-project-agent" }
-polywright-a2ui = { path = "crates/polywright-a2ui" }
 polywright-diagram = { path = "crates/polywright-diagram" }
-polywright-webview = { path = "crates/polywright-webview" }
 polywright-landing = { path = "crates/polywright-landing" }
 polywright-testkit = { path = "crates/polywright-testkit" }
 # pipeui: dynamic, pipe-based agent UIs. Generic crates that never depend on

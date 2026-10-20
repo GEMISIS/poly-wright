@@ -249,7 +249,7 @@ fn crash() -> CrashReport {
         backtrace: String::new(),
         unclean_exit: false,
         thread: Some("main".to_string()),
-        location: Some("crates/polywright-ui/src/views/generated.rs:212:9".to_string()),
+        location: Some("crates/polywright-ui/src/views/panel_frame.rs:212:9".to_string()),
         log_tail: Vec::new(),
     }
 }

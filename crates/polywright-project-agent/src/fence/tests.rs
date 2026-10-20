@@ -216,7 +216,7 @@ fn panel(id: &str) -> PanelFile {
         id: id.to_string(),
         title: id.to_string(),
         description: String::new(),
-        a2ui: json!({"components": []}),
+        doc: json!({"components": []}),
     }
 }
 
@@ -232,7 +232,7 @@ fn a_run_may_change_the_panels_its_task_names_and_starting_panels_none() {
         id: "open-todos".to_string(),
         title: "Open todos".to_string(),
         description: String::new(),
-        a2ui: json!({"components": []}),
+        doc: json!({"components": []}),
         accepted: true,
         storage: PanelStorage::Committed,
         error: None,

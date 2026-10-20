@@ -512,7 +512,7 @@ fn a_panel_the_user_asks_for_is_planned_then_built_under_one_card() {
         id: "roadmap".to_string(),
         title: "Roadmap".to_string(),
         description: String::new(),
-        a2ui: json!({"components": []}),
+        doc: json!({"components": []}),
     };
     panel::write_panel(&rig.project.root, PanelStorage::Committed, &roadmap).unwrap();
     let mut h = rig.start();

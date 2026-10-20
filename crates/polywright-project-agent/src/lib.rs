@@ -54,7 +54,6 @@ mod kept;
 mod land;
 mod migrate;
 mod panel_assets;
-mod panel_state;
 mod panel_watch;
 mod panels;
 mod pictures;

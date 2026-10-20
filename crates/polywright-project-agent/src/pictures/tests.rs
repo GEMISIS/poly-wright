@@ -95,3 +95,12 @@ fn a_project_picture_is_loaded_missing_or_refused() {
         PictureLoad::Failed(why) if why.contains("more than")
     ));
 }
+
+#[test]
+fn only_a_picture_inside_the_project_is_a_project_image() {
+    assert!(is_project_image("art/a.PNG"));
+    assert!(!is_project_image("art/a.txt"));
+    assert!(!is_project_image("art/noext"));
+    assert!(!is_project_image("../a.png"));
+    assert!(!is_project_image("/a.png"));
+}

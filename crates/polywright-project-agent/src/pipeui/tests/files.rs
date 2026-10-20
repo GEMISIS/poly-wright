@@ -55,16 +55,33 @@ fn a_form_writes_its_file_and_outside_edits_reach_it() {
         )
     });
     std::fs::write(&file, r#"{"name": "edited", "port": 9090}"#).unwrap();
-    harness.until("the outside edit reaches the form and web surfaces", &|seen| {
+    harness.until("the outside edit reaches the form", &|seen| {
         let values = seen
             .iter()
-            .filter(|event| updated(std::slice::from_ref(event), "config-editor", "editor", "value"))
+            .filter(|event| {
+                updated(
+                    std::slice::from_ref(event),
+                    "config-editor",
+                    "editor",
+                    "value",
+                )
+            })
             .count();
-        let reloaded = seen.iter().any(|event| {
-            matches!(event, Event::PipeFilesChanged { paths } if paths.contains(&"config/settings.json".to_owned()))
-        });
-        values > before && reloaded
+        values > before
     });
+    // A picture's change reaches the window, for its cached texture; the
+    // form's file, which no web surface serves, never does.
+    std::fs::create_dir_all(root.join("art")).unwrap();
+    std::fs::write(root.join("art/logo.png"), b"png").unwrap();
+    harness.until("the picture's change reaches the window", &|seen| {
+        seen.iter().any(|event| {
+            matches!(event, Event::PipeFilesChanged { paths } if paths.contains(&"art/logo.png".to_owned()))
+        })
+    });
+    let settings = harness.count(&|event| {
+        matches!(event, Event::PipeFilesChanged { paths } if paths.contains(&"config/settings.json".to_owned()))
+    });
+    assert_eq!(settings, 0);
     harness.stop();
 }
 

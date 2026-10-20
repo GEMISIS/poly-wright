@@ -190,7 +190,7 @@ pub(crate) fn markdown_with(ui: &mut Ui, text: &str, prose: Prose<'_>) {
                 Block::Quote(spans) => quote(ui, spans),
                 Block::Table { header, rows } => {
                     let id = ui.scope_id().with(("markdown-table", tables));
-                    super::generated::table::show(ui, id, header, rows);
+                    super::table::show(ui, id, header, rows);
                     tables += 1;
                 }
                 Block::Rule => divider(ui),

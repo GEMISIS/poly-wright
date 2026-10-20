@@ -49,6 +49,16 @@ pub(crate) enum Alert {
     },
 }
 
+impl Alert {
+    /// Whether it is said in the window, as a toast, even for the project
+    /// on screen when no desktop notification goes out: a panel's
+    /// notification has nowhere else to show. The rest show in the project
+    /// itself.
+    pub(crate) fn toasts_in_sight(&self) -> bool {
+        matches!(self, Self::PanelNotify { .. })
+    }
+}
+
 /// The alert for setting up that `creation` says is over.
 pub(crate) fn setup_finished(creation: &Creation) -> Alert {
     let panels = creation

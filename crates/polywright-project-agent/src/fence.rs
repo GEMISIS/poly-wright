@@ -56,10 +56,10 @@ pub(crate) const ASSET_EXTENSIONS: [&str; 14] = [
 ];
 
 /// The most bytes an asset other than a wasm component may have.
-pub(crate) const TEXT_ASSET_CAP: u64 = 1024 * 1024;
+pub(crate) const TEXT_ASSET_CAP: u64 = pipeui_core::compile::TEXT_CAP as u64;
 
 /// The most bytes a wasm component may have.
-pub(crate) const WASM_ASSET_CAP: u64 = 8 * 1024 * 1024;
+pub(crate) const WASM_ASSET_CAP: u64 = pipeui_core::compile::WASM_CAP as u64;
 
 /// What a panel designer run may change.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

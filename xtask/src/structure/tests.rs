@@ -528,7 +528,7 @@ fn a_polywright_dependency_in_any_pipeui_table_is_reported() {
         "[dependencies]\npolywright-core = { workspace = true }\n\
          [dev-dependencies]\npolywright-testkit = { workspace = true }\n\
          [build-dependencies]\nhelper = { package = \"polywright-xtask\", version = \"1\" }\n\
-         [target.'cfg(unix)'.dev-dependencies]\npolywright-webview = \"0.1\"\n",
+         [target.'cfg(unix)'.dev-dependencies]\npolywright-diagram = \"0.1\"\n",
     );
     let found = pipeui_violations(&[web]).unwrap();
     assert_eq!(found.len(), 4, "{found:?}");
@@ -546,7 +546,7 @@ fn a_polywright_dependency_in_any_pipeui_table_is_reported() {
         "{found:?}"
     );
     assert!(
-        found[3].contains("`polywright-webview` in [target.'cfg(unix)'.dev-dependencies]"),
+        found[3].contains("`polywright-diagram` in [target.'cfg(unix)'.dev-dependencies]"),
         "{found:?}"
     );
     assert!(found[0].contains("stay reusable"), "{found:?}");

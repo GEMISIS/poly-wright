@@ -1,8 +1,8 @@
 //! The nav: the project's own panels, then its tools.
 //!
-//! "NORTHSTAR PANELS" (the project's name), Project start, the pipeui
-//! panels, the older generated panels no pipeui panel replaces, in
-//! workspace order, and "New panel"; then a quieter group with
+//! "NORTHSTAR PANELS" (the project's name), Project start, the panels in
+//! workspace order (then any pipeui panel the workspace has not listed
+//! yet), and "New panel"; then a quieter group with
 //! History, Decisions and Agents, each with its count. Settings is not here: it is
 //! a dialog the menu bar opens. The nav is resizable, and its width is
 //! remembered.
@@ -62,13 +62,18 @@ impl Renaming {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Dragged(pub(crate) usize);
 
-/// The nav state of a generated panel, most urgent first: failed when it
-/// cannot be drawn, a spinner while a change to it is being saved, proposed
-/// until kept, new until the user first looks at it, and updated while its
-/// new content is unseen.
-pub(crate) fn panel_state(view: &GeneratedView, workspace: &Workspace, selected: bool) -> NavState {
+/// The nav state of a generated panel, most urgent first: failed when its
+/// file is broken or it does not compile (`failed`), a spinner while a
+/// change to it is being saved, proposed until kept, new until the user
+/// first looks at it, and updated while its new content is unseen.
+pub(crate) fn panel_state(
+    view: &GeneratedView,
+    workspace: &Workspace,
+    failed: bool,
+    selected: bool,
+) -> NavState {
     let id = &view.spec.id;
-    if view.drawn.is_err() {
+    if failed || view.broken() {
         NavState::Failed
     } else if workspace.pending.contains(id) {
         NavState::Generating
@@ -176,14 +181,14 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             section_label(ui, &label);
             ui.add_space(space::S8);
             page_row(ui, ctx, Page::ProjectStart, Icon::Home, None);
-            for index in 0..ctx.model.pipes.panels.len() {
-                pipe_row(ui, ctx, index);
-            }
             let count = ctx.model.workspace.views.len();
             for index in 0..count {
-                let id = &ctx.model.workspace.views[index].spec.id;
-                if ctx.model.pipes.get(id).is_none() {
-                    panel_row(ui, ctx, index, count);
+                panel_row(ui, ctx, index, count);
+            }
+            for index in 0..ctx.model.pipes.panels.len() {
+                let id = &ctx.model.pipes.panels[index].id;
+                if ctx.model.workspace.get(id).is_none() {
+                    pipe_row(ui, ctx, index);
                 }
             }
             let new_panel = NavItem {
@@ -237,8 +242,9 @@ fn page_row(ui: &mut Ui, ctx: &mut Ctx<'_>, page: Page, icon: Icon, badge: Optio
     }
 }
 
-/// The row of the pipeui panel at `index`, with its context menu: it
-/// shows the panel, and removes it after a confirmation.
+/// The row of the pipeui panel at `index` the workspace has not listed
+/// yet, with its context menu: it shows the panel, and removes it after a
+/// confirmation.
 fn pipe_row(ui: &mut Ui, ctx: &mut Ctx<'_>, index: usize) {
     let panel = &ctx.model.pipes.panels[index];
     let (id, title) = (panel.id.clone(), panel.title.clone());
@@ -285,10 +291,11 @@ fn panel_row(ui: &mut Ui, ctx: &mut Ctx<'_>, index: usize, count: usize) {
     }
     let page = Page::Panel(id.clone());
     let selected = ctx.ui_state.page == page;
+    let failed = ctx.model.pipes.failed(&id);
     let item = NavItem {
         label: &title,
         selected,
-        state: panel_state(view, &ctx.model.workspace, selected),
+        state: panel_state(view, &ctx.model.workspace, failed, selected),
         icon: Some(Icon::Panel),
         ..NavItem::default()
     };

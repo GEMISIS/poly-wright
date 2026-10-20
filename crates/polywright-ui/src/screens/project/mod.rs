@@ -259,14 +259,19 @@ impl ProjectScreen {
     }
 
     /// What deserves a desktop notification since the last call, worded
-    /// with the project's name.
-    pub(crate) fn notifications(&mut self) -> Vec<Notification> {
+    /// with the project's name, each with whether it is toasted in the
+    /// window when no notification goes out, even while the project is on
+    /// screen.
+    pub(crate) fn notifications(&mut self) -> Vec<(Notification, bool)> {
         let name = self.display_name();
         let root = &self.project.root;
         self.model
             .take_alerts()
             .iter()
-            .map(|alert| notify::notification(alert, &name, root))
+            .map(|alert| {
+                let note = notify::notification(alert, &name, root);
+                (note, alert.toasts_in_sight())
+            })
             .collect()
     }
 
@@ -319,8 +324,6 @@ impl ProjectScreen {
     pub(crate) fn show(&mut self, ui: &mut Ui, shell: &mut ShellCtx<'_>) {
         self.ui_state.watch = shell.prefs.agents;
         self.open_landed_panel(ui.ctx());
-        let pictures = self.model.take_pictures();
-        crate::pictures::before(ui.ctx(), &self.project.root, pictures);
         web::before(ui.ctx(), self, shell.prefs);
         self.pipes.sync(ui.ctx(), &mut self.model.pipes);
         let mut ctx = Ctx {
@@ -381,26 +384,9 @@ impl ProjectScreen {
     }
 
     /// Send the frame's commands, showing their pending state at once, or
-    /// undoing it if the worker has stopped; then write the edits made in
-    /// generated panels.
+    /// undoing it if the worker has stopped.
     pub(crate) fn finish_frame(&mut self) {
         conversation::flush_unsent(&self.model, &mut self.ui_state, &mut self.outbox);
-        for edit in std::mem::take(&mut self.ui_state.edits) {
-            let file = edit.file.clone();
-            let written = self.model.workspace.apply_edit(
-                &edit.view,
-                file.as_deref(),
-                &edit.path,
-                edit.value,
-            );
-            if let (Some(path), Some(text)) = (file, written) {
-                self.outbox.push(Command::SavePanelState {
-                    view: edit.view,
-                    path,
-                    text,
-                });
-            }
-        }
         for command in std::mem::take(&mut self.outbox) {
             self.model.sent(&command);
             if !self.worker.send(command.clone()) {
@@ -408,34 +394,30 @@ impl ProjectScreen {
                 self.model.send_failed();
             }
         }
-        for (view, task) in std::mem::take(&mut self.ui_state.preview_changes) {
-            match task {
-                Some(task) => self.model.workspace.preview(&view, &task),
-                None => self.model.workspace.back_to_current(&view),
-            }
-        }
         for view in std::mem::take(&mut self.ui_state.dismissed_pills) {
             self.model.workspace.dismiss(&view);
         }
     }
 
-    /// The panels the View menu lists: the pipeui panels first, then the
-    /// generated panels no pipeui panel replaces.
+    /// The panels the View menu lists: in workspace order, then any pipeui
+    /// panel the workspace has not listed yet.
     pub(crate) fn panel_items(&self) -> Vec<crate::menu::PanelItem> {
-        let pipes = &self.model.pipes;
         let item = |id: &str, title: &str| crate::menu::PanelItem {
             id: id.to_owned(),
             title: title.to_owned(),
         };
-        let views = &self.model.workspace.views;
-        let older = views
-            .iter()
-            .filter(|view| pipes.get(&view.spec.id).is_none());
-        pipes
+        let workspace = &self.model.workspace;
+        let unlisted = self
+            .model
+            .pipes
             .panels
             .iter()
-            .map(|panel| item(&panel.id, &panel.title))
-            .chain(older.map(|view| item(&view.spec.id, &view.spec.title)))
+            .filter(|panel| workspace.get(&panel.id).is_none());
+        workspace
+            .views
+            .iter()
+            .map(|view| item(&view.spec.id, &view.spec.title))
+            .chain(unlisted.map(|panel| item(&panel.id, &panel.title)))
             .collect()
     }
 

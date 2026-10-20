@@ -591,8 +591,8 @@ mod mac_menu {
 }
 
 /// Web views' host on macOS and Windows, through `wry`: everything they may
-/// do is decided by `polywright_webview` (A2UI's views) and `pipeui_web`
-/// (pipeui's); this only makes the webviews and carries messages.
+/// do is decided by `pipeui_web`; this only makes the webviews and carries
+/// messages.
 ///
 /// Each view is a child webview of the window, made hidden and placed by
 /// its host, which parks a covered view off-window at its size rather than
@@ -603,19 +603,20 @@ mod mac_menu {
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod web_host {
     use std::borrow::Cow;
-    use std::collections::BTreeMap;
 
     use pipeui_web::pipeui_core::payload::Signal;
-    use pipeui_web::{Emitted, Server, Urls, WebStats};
-    use polywright_ui::{Frames, WebPanels, total_stats};
-    use polywright_webview::{
-        Host, Messenger, PanelReply, PanelRequest, PanelView, PixelRect, Response, SCHEME,
-        UrlStyle, WebPage, serve_range,
+    use pipeui_web::{
+        Emitted, Frame, Host, Messenger, PanelView, PixelRect, Response, Server, UrlStyle, Urls,
+        WebPage, WebStats,
     };
+    use polywright_ui::WebPanels;
     use wry::dpi::{PhysicalPosition, PhysicalSize};
     use wry::{
         NewWindowResponse, PermissionResponse, Rect, RequestAsyncResponder, WebView, WebViewBuilder,
     };
+
+    /// The custom protocol's scheme.
+    const SCHEME: &str = "polywright";
 
     /// How this system's webview spells the protocol's addresses.
     #[cfg(target_os = "macos")]
@@ -624,81 +625,41 @@ mod web_host {
     #[cfg(target_os = "windows")]
     const STYLE: UrlStyle = UrlStyle::Https;
 
-    /// The same, for pipeui's host.
-    #[cfg(target_os = "macos")]
-    const PIPE_STYLE: pipeui_web::UrlStyle = pipeui_web::UrlStyle::Custom;
-    /// The same, for pipeui's host.
-    #[cfg(target_os = "windows")]
-    const PIPE_STYLE: pipeui_web::UrlStyle = pipeui_web::UrlStyle::Https;
-
     /// How far past the window's top left corner a parked view goes, in
     /// physical pixels, beyond its own size.
     const PARK_MARGIN: i32 = 64;
 
-    /// The hosts, with `wry` webviews.
+    /// The host, with `wry` webviews.
     pub(crate) struct WryPanels {
-        /// A2UI's views.
-        host: Host<WryView>,
-        /// pipeui's views.
-        pipe: pipeui_web::Host<WryView>,
-        /// What answers pipeui's protocol, cloned into each view's handler.
+        /// The views.
+        pipe: Host<WryView>,
+        /// What answers the protocol, cloned into each view's handler.
         server: Server,
     }
 
     impl WryPanels {
         pub(crate) fn new() -> Self {
-            let pipe = pipeui_web::Host::new(Urls::new(SCHEME, PIPE_STYLE));
+            let pipe = Host::new(Urls::new(SCHEME, STYLE));
             let server = pipe.server();
-            Self {
-                host: Host::new(STYLE),
-                pipe,
-                server,
-            }
+            Self { pipe, server }
         }
     }
 
     impl WebPanels for WryPanels {
-        fn sync(&mut self, window: &eframe::Frame, frames: &Frames) -> Vec<(String, String)> {
-            let messenger = self.host.messenger();
-            let mut failures = self.host.sync(&frames.a2ui, &mut |page, script| {
-                build(window, page, script, &messenger)
-            });
+        fn sync(&mut self, window: &eframe::Frame, frame: &Frame) -> Vec<(String, String)> {
             let messenger = self.pipe.messenger();
             let server = &self.server;
-            failures.extend(self.pipe.sync(&frames.pipe, &mut |page, script| {
-                build_pipe(window, page, script, &messenger, server)
-            }));
+            let failures = self.pipe.sync(frame, &mut |page, script| {
+                build(window, page, script, &messenger, server)
+            });
             for (view, why) in &failures {
                 tracing::warn!(%view, %why, "a web view could not be made");
             }
             failures
         }
 
-        fn take_requests(&mut self) -> Vec<PanelRequest> {
-            let requests = self.host.drain();
-            for ready in self.host.take_ready() {
-                tracing::info!(view = %ready.key, detail = %ready.detail, "a web view is ready");
-            }
-            requests
-        }
-
-        fn respond(&mut self, reply: &PanelReply) {
-            self.host.respond(reply);
-        }
-
         fn focused(&self) -> Option<String> {
-            self.host
-                .focused()
-                .or_else(|| self.pipe.focused())
-                .map(str::to_owned)
-        }
-
-        fn take_media(&mut self) -> BTreeMap<String, serde_json::Value> {
-            self.host.take_media()
-        }
-
-        fn control(&mut self, key: &str, state: &serde_json::Value) {
-            self.host.control(key, state);
+            self.pipe.focused().map(str::to_owned)
         }
 
         fn deliver(&mut self, key: &str, port: &str, signal: &Signal) -> Result<(), String> {
@@ -718,14 +679,11 @@ mod web_host {
         }
 
         fn stats(&self) -> WebStats {
-            total_stats(&[self.host.stats(), self.pipe.stats()])
+            self.pipe.stats()
         }
 
         fn next_wake(&self) -> Option<f64> {
-            [self.host.next_wake(), self.pipe.next_wake()]
-                .into_iter()
-                .flatten()
-                .reduce(f64::min)
+            self.pipe.next_wake()
         }
     }
 
@@ -831,50 +789,15 @@ mod web_host {
             .map(str::to_owned)
     }
 
-    /// Make A2UI `page`'s webview, hidden, as a child of `window`, running
-    /// `script` before the page and posting its messages to `messenger`.
+    /// Make `page`'s webview, hidden, as a child of `window`, with its
+    /// bridge `script` run before the page (none for a served site),
+    /// answering the protocol with `server` and posting its messages to
+    /// `messenger`.
     fn build(
         window: &eframe::Frame,
         page: &WebPage,
-        script: String,
-        messenger: &Messenger,
-    ) -> Result<WryView, String> {
-        let served = page.clone();
-        let own = page.clone();
-        let key = page.key.clone();
-        let messenger = messenger.clone();
-        let builder = WebViewBuilder::new()
-            .with_initialization_script(script)
-            .with_asynchronous_custom_protocol(SCHEME.to_owned(), move |_, request, responder| {
-                let page = served.clone();
-                let method = request.method().to_string();
-                let uri = request.uri().to_string();
-                let range = range(&request);
-                respond_later(responder, move || {
-                    serve_range(&page, STYLE, &method, &uri, range.as_deref())
-                });
-            })
-            .with_ipc_handler(move |request| {
-                let url = request.uri().to_string();
-                messenger.post(&key, &url, request.into_body());
-            })
-            .with_navigation_handler(move |url| STYLE.is_own(&url, &own))
-            .with_url(STYLE.page_url(page));
-        locked_down(builder)
-            .build_as_child(window)
-            .map(WryView)
-            .map_err(|e| e.to_string())
-    }
-
-    /// Make pipeui `page`'s webview, hidden, as a child of `window`, with
-    /// its bridge `script` run before the page (none for a served site),
-    /// answering the protocol with `server` and posting its messages to
-    /// `messenger`.
-    fn build_pipe(
-        window: &eframe::Frame,
-        page: &pipeui_web::WebPage,
         script: Option<String>,
-        messenger: &pipeui_web::Messenger,
+        messenger: &Messenger,
         server: &Server,
     ) -> Result<WryView, String> {
         let urls = server.urls();

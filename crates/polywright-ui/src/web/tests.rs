@@ -52,12 +52,14 @@ fn the_theme_names_every_token_light_and_dark() {
 #[test]
 fn a_new_project_forgets_the_last_ones_views() {
     let ctx = Context::default();
-    let page = polywright_webview::WebPage::model_3d("p", "m", PathBuf::from("/a"), "m.glb", true);
+    let page = Page {
+        panel: "p".to_owned(),
+        page: pipe_page("p:m"),
+    };
     project(&ctx, Path::new("/a"), BTreeMap::new());
     state(&ctx, |web| {
-        web.known.push(Page::A2ui(page.clone()));
-        web.selected.insert(page.key.clone(), "arm".to_owned());
-        web.failed.insert(page.key.clone(), "no".to_owned());
+        web.known.push(page.clone());
+        web.failed.insert(page.key().to_owned(), "no".to_owned());
     });
     project(&ctx, Path::new("/a"), BTreeMap::new());
     assert_eq!(
@@ -66,8 +68,8 @@ fn a_new_project_forgets_the_last_ones_views() {
         "the same project keeps them"
     );
     project(&ctx, Path::new("/b"), BTreeMap::new());
-    assert!(state(&ctx, |web| web.known.is_empty() && web.selected.is_empty()));
-    state(&ctx, |web| web.known.push(Page::A2ui(page.clone())));
+    assert!(state(&ctx, |web| web.known.is_empty() && web.failed.is_empty()));
+    state(&ctx, |web| web.known.push(page.clone()));
     no_project(&ctx);
     assert!(state(&ctx, |web| web.known.is_empty() && web.root.is_none()));
 }
@@ -134,26 +136,6 @@ fn a_tooltip_or_toast_moves_to_the_nearest_clear_place() {
 }
 
 #[test]
-fn several_hosts_counts_add_up() {
-    let one = WebStats {
-        hides_per_s: 1.0,
-        parks_per_s: 2.0,
-        resizes_per_s: 3.0,
-        moves_per_s: 4.0,
-        totals: [1, 2, 3, 4, 5, 6],
-        views: 2,
-        showing: 1,
-    };
-    let total = total_stats(&[one, one]);
-    assert_eq!(total.hides_per_s, 2.0);
-    assert_eq!(total.parks_per_s, 4.0);
-    assert_eq!(total.resizes_per_s, 6.0);
-    assert_eq!(total.moves_per_s, 8.0);
-    assert_eq!(total.totals, [2, 4, 6, 8, 10, 12]);
-    assert_eq!((total.views, total.showing), (4, 2));
-}
-
-#[test]
 fn values_go_to_the_host_once_and_emits_come_back() {
     let ctx = Context::default();
     let mut values = BTreeMap::new();
@@ -189,22 +171,17 @@ fn values_go_to_the_host_once_and_emits_come_back() {
     assert!(state(&ctx, |web| web.deliveries.is_empty()));
 }
 
-/// Draw a frame of `ctx` with the A2UI view `a2ui`, the pipeui view
-/// `q:v` when `with_pipe`, a menu over the A2UI view when `covered`, and
-/// a tooltip over the pipeui view; what the hosts are told.
-fn draw(
-    ctx: &Context,
-    a2ui: &polywright_webview::WebPage,
-    covered: bool,
-    with_pipe: bool,
-) -> Frames {
-    let mut out = Frames::default();
+/// Draw a frame of `ctx` with the view `p:m`, the view `q:v` when
+/// `with_q`, a menu over `p:m` when `covered`, and a tooltip over `q:v`;
+/// what the host is told.
+fn draw(ctx: &Context, covered: bool, with_q: bool) -> Frame {
+    let mut out = Frame::default();
     let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
         begin(ui.ctx(), true);
         let a = Rect::from_min_size(pos2(10.0, 10.0), egui::vec2(200.0, 100.0));
         let b = Rect::from_min_size(pos2(300.0, 10.0), egui::vec2(200.0, 100.0));
-        show(ui, a2ui.clone(), a);
-        if with_pipe {
+        show_pipe(ui, "p", pipe_page("p:m"), a);
+        if with_q {
             show_pipe(ui, "q", pipe_page("q:v"), b);
         }
         if covered {
@@ -223,44 +200,40 @@ fn draw(
     out
 }
 
+/// Where the view `key` goes in `frame`.
+fn placement(frame: &Frame, key: &str) -> Placement {
+    let surface = frame
+        .surfaces
+        .iter()
+        .find(|surface| surface.page.key == key);
+    surface.expect("the view").placement
+}
+
 #[test]
-fn the_frame_shows_parks_and_hides_each_view_and_splits_them_by_host() {
+fn the_frame_shows_parks_and_hides_each_view() {
     let ctx = Context::default();
-    let a2ui = polywright_webview::WebPage::model_3d("p", "m", PathBuf::from("/a"), "m.glb", true);
     // Twice, so the areas know their sizes.
-    draw(&ctx, &a2ui, true, true);
-    let frames = draw(&ctx, &a2ui, true, true);
-    assert_eq!(
-        frames.a2ui.surfaces[0].placement,
-        Placement::Park,
-        "under a menu"
-    );
+    draw(&ctx, true, true);
+    let frame = draw(&ctx, true, true);
+    assert_eq!(placement(&frame, "p:m"), Placement::Park, "under a menu");
     let shown = |placement: Placement| matches!(placement, Placement::Show(_));
-    assert!(
-        shown(frames.pipe.surfaces[0].placement),
-        "a tooltip moves off it"
-    );
+    assert!(shown(placement(&frame, "q:v")), "a tooltip moves off it");
     assert_eq!(state(&ctx, |web| web.placed.len()), 1);
-    let frames = draw(&ctx, &a2ui, false, false);
+    let frame = draw(&ctx, false, false);
     assert_eq!(
-        frames.a2ui.surfaces[0].placement,
+        placement(&frame, "p:m"),
         Placement::Park,
         "egui counts the menu for one more frame"
     );
-    let frames = draw(&ctx, &a2ui, false, false);
-    assert!(shown(frames.a2ui.surfaces[0].placement));
+    let frame = draw(&ctx, false, false);
+    assert!(shown(placement(&frame, "p:m")));
     assert_eq!(
-        frames.pipe.surfaces[0].placement,
+        placement(&frame, "q:v"),
         Placement::Hide,
         "kept alive, hidden"
     );
     retain_panels(&ctx, &|panel| panel == "p");
     assert_eq!(state(&ctx, |web| web.known.len()), 1);
-    let pipe = Page::Pipe {
-        panel: "q".to_owned(),
-        page: pipe_page("q:v"),
-    };
-    assert_eq!((pipe.panel(), pipe.key()), ("q", "q:v"));
 }
 
 #[test]
@@ -282,4 +255,34 @@ fn a_view_evicted_from_keep_alive_is_forgotten_by_the_mailbox() {
         assert_eq!(web.delivered.keys().collect::<Vec<_>>(), ["q:kept"]);
         assert!(web.emitted.is_empty());
     });
+}
+
+#[test]
+fn a_press_on_a_view_is_not_a_press_outside_it() {
+    let ctx = Context::default();
+    let press = |at: egui::Pos2| egui::RawInput {
+        events: vec![
+            egui::Event::PointerMoved(at),
+            egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::default(),
+            },
+        ],
+        ..egui::RawInput::default()
+    };
+    let frame_at = |at: egui::Pos2| {
+        let mut out = Frame::default();
+        let mut output = ctx.run_ui(press(at), |ui| {
+            begin(ui.ctx(), true);
+            let rect = Rect::from_min_size(pos2(10.0, 10.0), egui::vec2(100.0, 100.0));
+            show_pipe(ui, "p", pipe_page("p:v"), rect);
+            out = frame(ui.ctx(), 1.0);
+        });
+        output.textures_delta.clear();
+        out
+    };
+    assert!(!frame_at(pos2(50.0, 50.0)).pressed_outside);
+    assert!(frame_at(pos2(300.0, 300.0)).pressed_outside);
 }

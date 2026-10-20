@@ -19,17 +19,15 @@ use polywright_core::worker::PipePanel;
 use polywright_core::{Command, Project};
 
 use super::{Ctx, nav};
-use crate::icons::Icon;
 use crate::model::workspace::Workspace;
 use crate::theme::{Text, Tone, colors, radius, shell, space};
 use crate::views::diagram::DiagramAction;
 use crate::views::{
-    Out, Page, Unsent, agents, decisions, editor, generated, history, notices, panel_frame,
-    project_start,
+    Out, Page, Unsent, agents, decisions, editor, history, notices, panel_frame, project_start,
 };
 use crate::widgets::indicator::initials;
 use crate::widgets::{
-    Button, IconButton, Size, TextArea, menu_item, monogram, more_menu, page_header, tag,
+    Button, Size, TextArea, menu_item, monogram, more_menu, page_header, skeleton, tag,
 };
 
 /// What a page's frame holds.
@@ -47,9 +45,6 @@ pub(crate) struct PageFrame {
     pub(crate) ask_about: Option<String>,
     /// How wide the body reads at most.
     pub(crate) max_width: f32,
-    /// Why the panel's web views are web views, for its "Web panel" tag:
-    /// empty when it has none.
-    pub(crate) web_notes: Vec<String>,
 }
 
 /// What History says about itself.
@@ -78,7 +73,6 @@ pub(crate) fn page_frame(page: &Page, project: &Project, workspace: &Workspace) 
         panel: None,
         ask_about: None,
         max_width,
-        web_notes: Vec::new(),
     };
     match page {
         Page::ProjectStart => PageFrame {
@@ -88,7 +82,6 @@ pub(crate) fn page_frame(page: &Page, project: &Project, workspace: &Workspace) 
             panel: None,
             ask_about: Some(project.name.clone()),
             max_width: shell::GRID_WIDTH,
-            web_notes: Vec::new(),
         },
         Page::History => built_in("History", HISTORY_ABOUT, f32::INFINITY),
         Page::Decisions => built_in("Decisions", decisions::INTRO, shell::READING_WIDTH),
@@ -100,7 +93,6 @@ pub(crate) fn page_frame(page: &Page, project: &Project, workspace: &Workspace) 
             panel: None,
             ask_about: Some(editor::file_name(path).to_owned()),
             max_width: f32::INFINITY,
-            web_notes: Vec::new(),
         },
         Page::Panel(id) => match workspace.get(id) {
             Some(view) => PageFrame {
@@ -110,11 +102,6 @@ pub(crate) fn page_frame(page: &Page, project: &Project, workspace: &Workspace) 
                 panel: Some(id.clone()),
                 ask_about: Some(view.spec.title.clone()),
                 max_width: shell::GRID_WIDTH,
-                web_notes: view
-                    .drawn
-                    .as_ref()
-                    .map(|drawn| generated::web::notes(&drawn.tree))
-                    .unwrap_or_default(),
             },
             None if workspace.loading => PageFrame {
                 title: None,
@@ -123,7 +110,6 @@ pub(crate) fn page_frame(page: &Page, project: &Project, workspace: &Workspace) 
                 panel: None,
                 ask_about: None,
                 max_width: shell::GRID_WIDTH,
-                web_notes: Vec::new(),
             },
             None => PageFrame {
                 title: Some("Panel".to_string()),
@@ -132,7 +118,6 @@ pub(crate) fn page_frame(page: &Page, project: &Project, workspace: &Workspace) 
                 panel: None,
                 ask_about: None,
                 max_width: shell::READING_WIDTH,
-                web_notes: Vec::new(),
             },
         },
     }
@@ -148,7 +133,6 @@ pub(crate) fn pipe_frame(panel: &PipePanel) -> PageFrame {
         panel: Some(panel.id.clone()),
         ask_about: Some(panel.title.clone()),
         max_width: shell::GRID_WIDTH,
-        web_notes: Vec::new(),
     }
 }
 
@@ -268,10 +252,6 @@ fn header(ui: &mut Ui, ctx: &mut Ctx<'_>, frame: &PageFrame) {
         return;
     };
     let now = ctx.now;
-    let updated_by = frame
-        .panel
-        .as_ref()
-        .and_then(|panel| ctx.model.workspace.updated_by.get(panel).cloned());
     let mut actions = |ui: &mut Ui| {
         if let Some(panel) = &frame.panel {
             let confirm = Id::unique(("polywright-remove-from-header", panel));
@@ -286,11 +266,8 @@ fn header(ui: &mut Ui, ctx: &mut Ctx<'_>, frame: &PageFrame) {
         if let Some((text, tone)) = frame.tag {
             tag(ui, text, tone);
         }
-        if !frame.web_notes.is_empty() {
-            web_tag(ui, &frame.web_notes);
-        }
         if let Some(panel) = &frame.panel {
-            updated_tag(ui, panel, updated_by.as_ref(), now);
+            updated_tag(ui, panel, now);
         }
     };
     page_header(
@@ -305,41 +282,10 @@ fn header(ui: &mut Ui, ctx: &mut Ctx<'_>, frame: &PageFrame) {
     ui.add_space(space::S20);
 }
 
-/// What the tag on a panel with web views says.
-pub(crate) const WEB_PANEL: &str = "Web panel";
-
-/// The quiet "Web panel" tag, and an info button whose popover says why
-/// each web view is one: the agent's note, which asks for a native
-/// component.
-fn web_tag(ui: &mut Ui, notes: &[String]) {
-    let info = IconButton::new(Icon::Info, "Why this is a web panel")
-        .size(Size::Small)
-        .show(ui);
-    egui::Popup::menu(&info).width(300.0).show(|ui| {
-        let p = colors(ui);
-        ui.label(Text::BodyStrong.color("Why this is a web panel", p.text));
-        ui.add_space(space::S4);
-        for note in notes {
-            ui.add(egui::Label::new(Text::Callout.color(note, p.text_secondary)).wrap());
-        }
-        ui.add_space(space::S4);
-        let later = "Until PolyWright draws this natively, it shows as a web page.";
-        ui.add(egui::Label::new(Text::Caption.color(later, p.text_tertiary)).wrap());
-    });
-    tag(ui, WEB_PANEL, Tone::Secondary);
-}
-
-/// The fading "Updated just now" tag, while the change is fresh, or
-/// "Updated by “Add auth”" while a preview that task's end returned to
-/// the panel's own version is.
-fn updated_tag(ui: &mut Ui, panel: &str, by: Option<&(String, f64)>, now: f64) {
-    let seen = ui.data(|data| data.get_temp::<f64>(updated_key(panel)));
-    let (text, at) = match (by, seen) {
-        (Some((title, at)), _) if updated_opacity(now - at) > 0.0 => {
-            (editor::updated_by(title), *at)
-        }
-        (_, Some(seen)) => (UPDATED.to_string(), seen),
-        _ => return,
+/// The fading "Updated just now" tag, while the change is fresh.
+fn updated_tag(ui: &mut Ui, panel: &str, now: f64) {
+    let Some(at) = ui.data(|data| data.get_temp::<f64>(updated_key(panel))) else {
+        return;
     };
     let opacity = updated_opacity(now - at);
     if opacity <= 0.0 {
@@ -347,7 +293,7 @@ fn updated_tag(ui: &mut Ui, panel: &str, by: Option<&(String, f64)>, now: f64) {
     }
     ui.scope(|ui| {
         ui.multiply_opacity(opacity);
-        tag(ui, &text, Tone::Secondary);
+        tag(ui, UPDATED, Tone::Secondary);
     });
     ui.ctx()
         .request_repaint_after_secs(crate::widgets::indicator::FRAME_SECS);
@@ -405,13 +351,48 @@ fn body(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         Page::Decisions => decisions::show(ui, &ctx.model.ledger, ctx.ui_state, ctx.wall),
         Page::Agents => agents::show(ui, &ctx.model.agents, ctx.ui_state, &mut out),
         Page::Panel(id) => {
-            match ctx.model.pipes.get(&id).cloned() {
-                Some(panel) => super::pipe::scrolled(ui, ctx, &panel),
-                None => generated::show(ui, &id, &ctx.model.workspace, ctx.ui_state, &mut out),
-            }
+            panel_body(ui, ctx, &id);
             diagram_requests(ctx, &id);
         }
         Page::File(path) => editor::show(ui, ctx, &path),
+    }
+}
+
+/// The panel `id`'s body: its banner, refusal and pill, then the panel as
+/// pipeui draws it; the error of a panel whose file is broken; or
+/// skeleton rows while it is on its way.
+fn panel_body(ui: &mut Ui, ctx: &mut Ctx<'_>, id: &str) {
+    let pipe = ctx.model.pipes.get(id).cloned();
+    let spec = ctx.model.workspace.get(id).map(|view| view.spec.clone());
+    let accepted = match (&pipe, &spec) {
+        (Some(panel), _) => Some(panel.accepted),
+        (None, Some(spec)) => Some(spec.accepted),
+        (None, None) => None,
+    };
+    if let Some(accepted) = accepted {
+        let workspace = &ctx.model.workspace;
+        panel_frame::notes(ui, id, accepted, workspace, ctx.ui_state, ctx.outbox);
+    }
+    match (pipe, spec) {
+        (Some(panel), _) => super::pipe::scrolled(ui, ctx, &panel),
+        (None, Some(spec)) => match &spec.error {
+            Some(error) => panel_frame::error(ui, &spec, error, ctx.ui_state),
+            None => loading(ui),
+        },
+        (None, None) if ctx.model.workspace.loading => loading(ui),
+        (None, None) => {}
+    }
+}
+
+/// Skeleton rows while a panel is on its way.
+fn loading(ui: &mut Ui) {
+    skeleton(ui, egui::vec2(220.0, 26.0));
+    ui.add_space(space::S8);
+    skeleton(ui, egui::vec2(ui.available_width().min(420.0), 14.0));
+    ui.add_space(space::S24);
+    for _ in 0..4 {
+        skeleton(ui, egui::vec2(ui.available_width(), 40.0));
+        ui.add_space(space::S8);
     }
 }
 

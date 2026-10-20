@@ -18,7 +18,7 @@ use pipeui_core::host::{
     RunHandle, StreamEvent, StreamSink,
 };
 use pipeui_core::wellknown::Exit;
-use polywright_core::{ActivityId, ActivityOutcome, process, web_panel};
+use polywright_core::{ActivityId, ActivityOutcome, process, project_file};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::runtime::Handle;
 
@@ -181,7 +181,7 @@ fn start(
         return Err(PortError::new(PortErrorKind::Invalid, message));
     };
     let cwd = match &command.cwd {
-        Some(cwd) => web_panel::contained(root, cwd.as_str())
+        Some(cwd) => project_file::contained(root, cwd.as_str())
             .map_err(|why| PortError::new(PortErrorKind::Denied, why))?,
         None => root.to_path_buf(),
     };

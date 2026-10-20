@@ -289,5 +289,26 @@ fn cannot_read(path: &str, error: &io::Error) -> String {
     format!("Couldn't read {path}: {error}.")
 }
 
+/// `path` inside the project at `root`, following links, or why not: one
+/// that leads outside the project, or into `.git` in any letter case, is
+/// refused.
+///
+/// # Errors
+///
+/// Why `path` is not a place in the project: the project or the path can't
+/// be read, or it leads outside the project or into `.git`.
+pub fn contained(root: &Path, path: &str) -> Result<PathBuf, String> {
+    let root = dunce::canonicalize(root).map_err(|e| format!("the project can't be read: {e}"))?;
+    let full = dunce::canonicalize(root.join(path)).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => format!("{path} doesn't exist"),
+        _ => format!("{path} can't be read: {e}"),
+    })?;
+    match full.strip_prefix(&root).ok().map(in_git) {
+        Some(false) => Ok(full),
+        Some(true) => Err(in_git_refusal(path)),
+        None => Err(format!("{path} leads outside the project")),
+    }
+}
+
 #[cfg(test)]
 mod tests;

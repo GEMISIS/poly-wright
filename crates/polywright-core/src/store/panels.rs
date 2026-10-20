@@ -15,14 +15,17 @@ use crate::workspace::{FoundPanel, WorkspaceManifest};
 pub(crate) const LOCAL_IGNORE: &str = "local/";
 
 /// Every panel file in the project at `root`, committed then local, each
-/// folder sorted by name: the panel, or why it cannot be read.
+/// folder sorted by name: the panel, or why it cannot be read. A panel in
+/// the format before pipeui is passed over.
 pub(crate) fn found(root: &Path) -> Result<Vec<FoundPanel>, StoreError> {
     let mut found = Vec::new();
     for storage in [PanelStorage::Committed, PanelStorage::Local] {
         for path in list_files(&panel::panels_dir(root, storage), "json")? {
             let name = file_stem(&path);
-            let read = read(&path, &name);
-            found.push((name, storage, read));
+            match read(&path, &name) {
+                Err(PanelError::Legacy) => {}
+                read => found.push((name, storage, read)),
+            }
         }
     }
     Ok(found)
@@ -47,7 +50,8 @@ fn read(path: &Path, name: &str) -> Result<panel::PanelFile, PanelError> {
 
 /// Write every panel of `workspace` whose file says otherwise, and remove
 /// the panel files it no longer has: a removed panel's, and a moved panel's
-/// old one. A broken panel's file is left as it is.
+/// old one. A broken panel's file is left as it is, and so is a panel's in
+/// the format before pipeui, which the workspace never has.
 pub(crate) fn write(root: &Path, workspace: &WorkspaceManifest) -> Result<(), StoreError> {
     for view in workspace.views.iter().filter(|view| view.error.is_none()) {
         let file = view.panel_file();
@@ -64,7 +68,9 @@ pub(crate) fn write(root: &Path, workspace: &WorkspaceManifest) -> Result<(), St
         .collect();
     for storage in [PanelStorage::Committed, PanelStorage::Local] {
         for path in list_files(&panel::panels_dir(root, storage), "json")? {
-            if !kept.contains(&(storage, file_stem(&path).as_str())) {
+            let name = file_stem(&path);
+            let legacy = || matches!(read(&path, &name), Err(PanelError::Legacy));
+            if !kept.contains(&(storage, name.as_str())) && !legacy() {
                 std::fs::remove_file(&path).map_err(io(&path))?;
             }
         }

@@ -15,7 +15,7 @@ use pipeui_core::path::{ProjectPath, declares, glob_matches};
 use pipeui_core::payload::{ContentHash, MAX_COLLECT};
 use pipeui_core::wellknown::FileRef;
 use polywright_core::files::write_atomic;
-use polywright_core::{MARKER_DIR, project_file, web_panel};
+use polywright_core::{MARKER_DIR, project_file};
 use tokio::runtime::Handle;
 
 /// Folders a listing never enters: version control, dependencies, and
@@ -122,7 +122,7 @@ pub(crate) fn target(root: &Path, path: &str) -> Result<PathBuf, String> {
     let mut rest = Vec::new();
     loop {
         if root.join(existing).symlink_metadata().is_ok() {
-            let real = web_panel::contained(root, existing)?;
+            let real = project_file::contained(root, existing)?;
             return Ok(rest.iter().rev().fold(real, |at, part| at.join(part)));
         }
         match existing.rsplit_once('/') {

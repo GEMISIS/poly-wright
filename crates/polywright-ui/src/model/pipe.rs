@@ -48,6 +48,11 @@ impl Pipes {
         self.panels.iter().find(|panel| panel.id == id)
     }
 
+    /// Whether the panel `id` is listed and does not compile.
+    pub(crate) fn failed(&self, id: &str) -> bool {
+        self.get(id).is_some_and(|panel| panel.compiled.is_none())
+    }
+
     /// The worker listed every panel. Approvals and reports of panels gone
     /// are forgotten.
     pub(crate) fn listed(&mut self, panels: Vec<PipePanel>) {

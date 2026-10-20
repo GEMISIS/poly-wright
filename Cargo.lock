@@ -4626,7 +4626,6 @@ dependencies = [
  "polywright-project-agent",
  "polywright-testkit",
  "polywright-ui",
- "polywright-webview",
  "rfd",
  "rodio",
  "serde",
@@ -4637,14 +4636,6 @@ dependencies = [
  "tracing-subscriber",
  "wry",
  "zip",
-]
-
-[[package]]
-name = "polywright-a2ui"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -4765,7 +4756,6 @@ dependencies = [
  "notify",
  "notify-debouncer-full",
  "pipeui-core",
- "polywright-a2ui",
  "polywright-backend",
  "polywright-core",
  "polywright-landing",
@@ -4798,25 +4788,13 @@ dependencies = [
  "pipeui-core",
  "pipeui-egui",
  "pipeui-web",
- "polywright-a2ui",
  "polywright-audio",
  "polywright-core",
  "polywright-diagram",
  "polywright-testkit",
- "polywright-webview",
  "serde",
  "serde_json",
  "tracing",
-]
-
-[[package]]
-name = "polywright-webview"
-version = "0.1.0"
-dependencies = [
- "pipeui-web",
- "polywright-a2ui",
- "serde_json",
- "tempfile",
 ]
 
 [[package]]

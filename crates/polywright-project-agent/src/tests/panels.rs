@@ -34,7 +34,7 @@ fn panel(id: &str, data: serde_json::Value) -> ViewSpec {
         id: id.to_string(),
         title: format!("{id} panel"),
         description: format!("About {id}"),
-        a2ui: json!({"components": [], "data": data}),
+        doc: json!({"pipeui": 1, "sources": {"items": {"kind": "state", "initial": data}}}),
         accepted: true,
         storage: Default::default(),
         error: None,
@@ -285,13 +285,13 @@ fn a_message_asked_from_a_panel_tells_the_agent_which() {
     h.say(&conversation, "Thanks");
     h.turn_finished();
 
-    // Removing the panel's data does not matter: a panel without any is fine.
+    // A panel with no nodes is fine.
     h.rig
         .store
         .inner
         .save_workspace(&WorkspaceManifest {
             views: vec![ViewSpec {
-                a2ui: json!({"components": []}),
+                doc: json!({"pipeui": 1}),
                 ..panel("roadmap", json!(null))
             }],
         })
@@ -303,7 +303,7 @@ fn a_message_asked_from_a_panel_tells_the_agent_which() {
     assert_eq!(
         block(&requests[0], "panel"),
         "The user is asking from the panel \"roadmap\".\nTitle: roadmap panel\nDescription: \
-         About roadmap\nData: {\"items\":[\"ship v1\"]}"
+         About roadmap\nNodes: sources: items (state)"
     );
     assert_eq!(
         block(&requests[1], "panel"),
@@ -311,7 +311,7 @@ fn a_message_asked_from_a_panel_tells_the_agent_which() {
          have been removed)."
     );
     assert!(requests[2].context.iter().all(|b| b.label != "panel"));
-    assert!(block(&requests[3], "panel").ends_with("Data: none"));
+    assert!(block(&requests[3], "panel").ends_with("Nodes: none"));
     // The panel is context for the turn, not part of what the user said.
     assert_eq!(
         last_item(&requests[0]),
@@ -340,56 +340,6 @@ fn a_message_asked_from_a_panel_tells_the_agent_which() {
             None,
             Some("roadmap".to_string())
         ]
-    );
-    h.stop();
-}
-
-/// The service's answer to a web panel's request `request`.
-fn web_reply(
-    h: &mut Harness,
-    request: u64,
-    folder: &str,
-    call: polywright_core::web_panel::WebCall,
-) -> Result<serde_json::Value, String> {
-    h.send(Command::WebPanel {
-        view: "model".to_string(),
-        instance: "model:map".to_string(),
-        folder: Some(folder.to_string()),
-        request,
-        call,
-    });
-    match h.next(
-        "a web panel reply",
-        &|e| matches!(e, Event::WebPanelReply { request: r, .. } if *r == request),
-    ) {
-        Event::WebPanelReply {
-            instance, result, ..
-        } => {
-            assert_eq!(instance, "model:map");
-            result
-        }
-        other => unreachable!("{other:?}"),
-    }
-}
-
-#[test]
-fn a_web_panel_reads_and_keeps_its_data_through_the_service() {
-    use polywright_core::web_panel::WebCall;
-    let mut h = Rig::new(Vec::new()).start();
-    let folder = ".polywright/panels/model";
-    let read = web_reply(&mut h, 1, folder, WebCall::ReadFile("src/app.js".into()));
-    assert_eq!(read, Ok(json!("const accent = 'red';\n")));
-    let empty = web_reply(&mut h, 2, folder, WebCall::Data);
-    assert_eq!(empty, Ok(serde_json::Value::Null));
-    let saved = web_reply(&mut h, 3, folder, WebCall::SetData(json!({"n": 1})));
-    assert_eq!(saved, Ok(serde_json::Value::Null));
-    assert_eq!(
-        web_reply(&mut h, 4, folder, WebCall::Data),
-        Ok(json!({"n": 1}))
-    );
-    assert_eq!(
-        web_reply(&mut h, 5, "docs", WebCall::Data),
-        Err("docs is not the model panel's folder".to_string())
     );
     h.stop();
 }

@@ -14,7 +14,6 @@
 //! A window shows the start page or one project; [`PolyWrightApp`] is the
 //! whole shell, built from a [`LaunchConfig`] and [`Services`].
 
-mod a2ui_bridge;
 mod activity;
 mod app;
 mod debug;
@@ -28,7 +27,6 @@ mod launch;
 mod markdown;
 mod model;
 pub mod pace;
-mod pictures;
 mod prefs;
 mod screens;
 mod views;
@@ -52,4 +50,4 @@ pub use menu::{
 pub use notify::{Notification, NotificationTarget, Notifier};
 pub use screens::settings::SettingsSection;
 pub use views::diagram::preview as diagram_preview;
-pub use web::{Frames, WebPanels, total_stats};
+pub use web::WebPanels;

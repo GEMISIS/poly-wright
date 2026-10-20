@@ -1,16 +1,15 @@
-// A sample web view: delivery routes from data/routes.json, drawn as SVG in
-// the theme's colors. It reads the file through the bridge (a declared
-// file), redraws when the theme changes, and asks the Project Agent about
-// a route when one is clicked.
-const bridge = window.polywright;
+// A sample web surface: delivery routes from data/routes.json, drawn as SVG
+// in the theme's colors. The panel pipes the file to the page's `routes`
+// port; the page redraws when it changes and when the theme does.
+const bridge = window.pipeui;
 const svg = document.getElementById("map");
 const legend = document.getElementById("legend");
 const status = document.getElementById("status");
 const NS = "http://www.w3.org/2000/svg";
 
 const tone = (name) => {
-  const vars = bridge.theme().vars;
-  return vars[`--pw-${name}`] || vars["--pw-accent"];
+  const style = getComputedStyle(document.documentElement);
+  return style.getPropertyValue(`--pw-${name}`) || style.getPropertyValue("--pw-accent");
 };
 
 const element = (name, attributes, parent) => {
@@ -39,9 +38,6 @@ const draw = (plan) => {
       },
       svg,
     );
-    path.addEventListener("click", () => {
-      bridge.ask(`Which deliveries are on the ${route.name} route?`).catch(() => {});
-    });
     const item = document.createElement("li");
     const swatch = document.createElement("i");
     swatch.style.background = tone(route.tone);
@@ -55,15 +51,15 @@ const draw = (plan) => {
   element("rect", { class: "depot", x: plan.depot.x - 2.5, y: plan.depot.y - 2.5, width: 5, height: 5, rx: 1 }, svg);
 };
 
-bridge
-  .readFile("data/routes.json")
-  .then((text) => {
-    const plan = JSON.parse(text);
+let plan = null;
+bridge.on("routes", (value) => {
+  plan = value;
+  try {
     draw(plan);
-    bridge.onThemeChange(() => draw(plan));
     status.textContent = "";
-    bridge.ready({ renderer: "svg", routes: plan.routes.length });
-  })
-  .catch((error) => {
-    status.textContent = `Couldn’t read the routes: ${error.message}`;
-  });
+  } catch (error) {
+    status.textContent = `Couldn’t draw the routes: ${error.message}`;
+  }
+});
+bridge.onTheme(() => plan && draw(plan));
+bridge.ready();

@@ -31,7 +31,6 @@ use polywright_core::setup::{BackendStatus, ProviderPreference};
 use polywright_core::store::{StateStore, StoreError, TranscriptRecord};
 use polywright_core::task::TaskRecord;
 use polywright_core::vcs::Vcs;
-use polywright_core::web_panel;
 use polywright_core::worker::{
     CreationProgress, CreationStep, Event, EventSender, NoticeLevel, SCAN_CANCELLED, StepState,
     Subject,
@@ -47,7 +46,6 @@ use crate::actions::{Actions, REPORT_EVERY};
 use crate::capabilities::{Request, SIGN_IN_EVERY_MS, SIGN_IN_TRIES};
 use crate::conversation::Conversation;
 use crate::editor::Editor;
-use crate::panel_state::StateWrites;
 use crate::panel_watch::{POLL_EVERY_MS, Watch};
 use crate::pipeline::{BUILDERS_EVERY_MS, PanelTask};
 use crate::pipeui::Pipeui;
@@ -162,8 +160,6 @@ pub(crate) struct Service {
     pub(crate) record: Mutex<Option<CreationRecord>>,
     /// The files open in the editor.
     pub(crate) editor: Editor,
-    /// Panels' state waiting to be written.
-    pub(crate) state_writes: StateWrites,
     /// How often a panel builder's workers are read, in milliseconds.
     pub(crate) builders_poll_ms: AtomicU64,
     /// Held while a panel builder's workers are read, so two reads never
@@ -218,7 +214,6 @@ impl Service {
             pipeui,
             record: Mutex::new(None),
             editor: Editor::default(),
-            state_writes: StateWrites::default(),
             builders_poll_ms: AtomicU64::new(BUILDERS_EVERY_MS),
             popping: Mutex::new(()),
             step_clock: Mutex::new(HashMap::new()),
@@ -399,11 +394,6 @@ impl Service {
             }
             Command::LoadProjectConfig => self.load_project_config(),
             Command::SaveProjectConfig(manifest) => self.save_project_config(manifest),
-            Command::ViewAction {
-                view,
-                action,
-                context,
-            } => self.view_action(&view, &action, &context),
             Command::StartCreator(mode) => self.start_creator(mode),
             Command::LoadAgents => self.load_agents(),
             Command::RemoveSpecialist(id) => self.remove_specialist(id),
@@ -424,26 +414,6 @@ impl Service {
             Command::ApproveScript { request, approve } => self.approve_script(request, approve),
             Command::DismissCapability(request) => self.dismiss_capability(&request),
             Command::FileBugReport { draft, bundle } => self.file_bug_report(draft, bundle),
-            Command::WebPanel {
-                view,
-                instance,
-                folder,
-                request,
-                call,
-            } => {
-                // A small read or write of the project's files, answered in
-                // arrival order.
-                let result = web_panel::answer(&self.project.root, &view, folder.as_deref(), &call);
-                self.emit(Event::WebPanelReply {
-                    instance,
-                    request,
-                    result,
-                });
-            }
-            Command::LoadPicture(path) => self.load_picture(path),
-            Command::SavePanelState { view, path, text } => {
-                self.save_panel_state(view, path, text);
-            }
             Command::OpenFile(path) => self.open_file(path),
             Command::CloseFile(path) => self.close_file(&path),
             Command::SaveFile { path, text, base } => self.save_file(path, text, &base),

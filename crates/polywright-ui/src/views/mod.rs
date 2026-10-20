@@ -15,7 +15,6 @@ pub(crate) mod decisions;
 pub(crate) mod diagram;
 pub(crate) mod diff_view;
 pub(crate) mod editor;
-pub(crate) mod generated;
 pub(crate) mod history;
 pub(crate) mod landing;
 pub(crate) mod messages;
@@ -24,6 +23,7 @@ pub(crate) mod panel_frame;
 pub(crate) mod project_start;
 pub(crate) mod settings_view;
 pub(crate) mod setup_checklist;
+pub(crate) mod table;
 pub(crate) mod task_card;
 
 use std::collections::BTreeMap;
@@ -34,7 +34,6 @@ use polywright_core::{Command, DecisionId, QuestionId, TaskId};
 use polywright_core::decision::{AutonomyLevel, Preferences};
 use polywright_core::manifest::ProjectManifest;
 
-use crate::a2ui_bridge::EditValue;
 use crate::detail::AgentView;
 use crate::screens::settings::SettingsSection;
 
@@ -136,20 +135,6 @@ pub(crate) enum Confirm {
     ShareData(String),
 }
 
-/// An edit a control in a generated view made, applied after the frame is
-/// drawn.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ViewEdit {
-    /// The view.
-    pub(crate) view: String,
-    /// The view's own state file it writes into, or `None` for its data.
-    pub(crate) file: Option<String>,
-    /// Where in its data (or the file).
-    pub(crate) path: String,
-    /// The new value.
-    pub(crate) value: EditValue,
-}
-
 /// What the project window remembers between frames that the worker does
 /// not know: what is shown, typed and half-confirmed.
 #[derive(Default)]
@@ -202,11 +187,6 @@ pub(crate) struct UiState {
     pub(crate) history: usize,
     /// What each panel's ask bar holds, by view id.
     pub(crate) asks: BTreeMap<String, String>,
-    /// Edits made in generated views this frame.
-    pub(crate) edits: Vec<ViewEdit>,
-    /// Previews started (with the task whose version to show) or ended in
-    /// generated views this frame, by view id, applied after it.
-    pub(crate) preview_changes: Vec<(String, Option<TaskId>)>,
     /// The views whose pill of tasks changing them was dismissed this
     /// frame, applied after it.
     pub(crate) dismissed_pills: Vec<String>,

@@ -9,7 +9,7 @@
 //! - a panel's UI-only state (tabs, drafts):
 //!   `.polywright/local/pipeui/ui/<panel>.json`
 //!
-//! Writes are debounced like a panel's own state ([`crate::panel_state`]):
+//! Writes are debounced:
 //! the first change to a file starts a wait of [`DEBOUNCE_MS`], later ones
 //! replace what is waiting, and reads see what is waiting.
 

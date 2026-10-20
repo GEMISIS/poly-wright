@@ -4,7 +4,7 @@ use pipeui_core::host::CommandCategory;
 use pipeui_core::path::ProjectPath;
 use pipeui_core::payload::ContentHash;
 use polywright_core::decision::AutonomyLevel;
-use polywright_testkit::{TempProject, wait_until};
+use polywright_testkit::TempProject;
 
 use super::*;
 
@@ -26,6 +26,7 @@ impl FakeHost {
         })
     }
 
+    #[cfg(unix)]
     fn finished(&self) -> Vec<(ActivityId, ActivityOutcome)> {
         self.finished.lock().unwrap().clone()
     }
@@ -109,8 +110,9 @@ fn sink() -> (StreamSink, Events) {
     )
 }
 
+#[cfg(unix)]
 fn exit_of(events: &Events) -> Exit {
-    wait_until("the run exits", &mut || {
+    polywright_testkit::wait_until("the run exits", &mut || {
         matches!(events.lock().unwrap().last(), Some(StreamEvent::Exit(_)))
     });
     match events.lock().unwrap().last() {
@@ -119,6 +121,7 @@ fn exit_of(events: &Events) -> Exit {
     }
 }
 
+#[cfg(unix)]
 fn output(events: &Events, wanted: OutStream) -> String {
     let events = events.lock().unwrap();
     let bytes: Vec<u8> = events
@@ -189,7 +192,7 @@ fn a_run_streams_its_output_and_reports_its_exit_as_an_activity() {
         started,
         [("Run Jest".to_owned(), "tests".to_owned(), RunId(9))]
     );
-    wait_until("the activity ends", &mut || !rig.host.finished().is_empty());
+    polywright_testkit::wait_until("the activity ends", &mut || !rig.host.finished().is_empty());
     let message = "it exited with code 3".to_owned();
     assert_eq!(
         rig.host.finished(),
@@ -215,7 +218,7 @@ fn a_run_gets_its_folder_and_variables_and_succeeds() {
         text.starts_with("bar\n") && text.trim_end().ends_with("sub"),
         "{text}"
     );
-    wait_until("the activity ends", &mut || !rig.host.finished().is_empty());
+    polywright_testkit::wait_until("the activity ends", &mut || !rig.host.finished().is_empty());
     assert_eq!(rig.host.finished()[0].1, ActivityOutcome::Succeeded);
 }
 
@@ -232,7 +235,7 @@ fn a_run_past_its_time_limit_is_stopped() {
         exit.timed_out && !exit.success && !exit.cancelled,
         "{exit:?}"
     );
-    wait_until("the activity ends", &mut || !rig.host.finished().is_empty());
+    polywright_testkit::wait_until("the activity ends", &mut || !rig.host.finished().is_empty());
     let message = "it ran past its time limit".to_owned();
     assert_eq!(
         rig.host.finished()[0].1,
@@ -267,7 +270,7 @@ fn a_run_a_signal_ends_says_so() {
     let script = command(&["sh", "-c", "kill -9 $$"], CommandCategory::Testing);
     rig.runner.spawn(RunId(1), &script, sink).unwrap();
     assert_eq!(exit_of(&events).code, None);
-    wait_until("the activity ends", &mut || !rig.host.finished().is_empty());
+    polywright_testkit::wait_until("the activity ends", &mut || !rig.host.finished().is_empty());
     let message = "a signal ended it".to_owned();
     assert_eq!(
         rig.host.finished()[0].1,
@@ -302,6 +305,10 @@ fn a_run_that_cant_start_says_why() {
     let error = rig.runner.spawn(RunId(3), &elsewhere, sink).err().unwrap();
     assert_eq!(error.kind, PortErrorKind::Denied);
     assert!(rig.temp.path().exists());
+    assert!(
+        rig.host.started.lock().unwrap().is_empty(),
+        "nothing started, so no activity"
+    );
 }
 
 #[test]

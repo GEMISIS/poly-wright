@@ -639,7 +639,7 @@ impl Service {
         owned: &BTreeSet<String>,
     ) -> bool {
         let file = panel_file(storage, &panel.id);
-        let bound = bound_files(&panel.a2ui);
+        let bound = bound_files(&panel.doc);
         let folders: Vec<String> = PANEL_DIRS
             .iter()
             .map(|dir| format!("{dir}{}/", panel.id))

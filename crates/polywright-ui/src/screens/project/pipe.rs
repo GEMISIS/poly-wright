@@ -238,6 +238,18 @@ impl PipeViews {
         }
     }
 
+    /// The project went behind the start page: no panel is on screen now,
+    /// so the worker hears the one that was went away (its approvals wait
+    /// until it is shown again).
+    pub(crate) fn hidden(&mut self, outbox: &mut Vec<Command>) {
+        if let Some(left) = self.visible.take() {
+            outbox.push(Command::Pipe(PipeCommand::Visible {
+                panel: left,
+                visible: false,
+            }));
+        }
+    }
+
     /// After the window drew: tell the worker which panel is on screen
     /// when that changed, saving the UI state of the one that left at once.
     pub(crate) fn visibility(&mut self, egui: &Context, now: f64, outbox: &mut Vec<Command>) {

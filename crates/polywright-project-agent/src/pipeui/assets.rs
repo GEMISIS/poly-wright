@@ -9,7 +9,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use pipeui_core::host::{AssetReader, PortError, PortErrorKind};
 use pipeui_core::path::check;
 use polywright_core::panel::{self, PanelStorage};
-use polywright_core::web_panel;
+use polywright_core::project_file;
 
 use super::ports::port_error;
 
@@ -67,7 +67,7 @@ impl AssetReader for PanelAssets {
         if self.root.join(&full).symlink_metadata().is_err() {
             return Ok(None);
         }
-        let real = web_panel::contained(&self.root, &full)
+        let real = project_file::contained(&self.root, &full)
             .map_err(|why| PortError::new(PortErrorKind::Denied, why))?;
         std::fs::read(real)
             .map(|bytes| Some(Arc::from(bytes)))

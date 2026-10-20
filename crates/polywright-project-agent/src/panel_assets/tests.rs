@@ -140,4 +140,8 @@ fn assets_are_written_into_the_folder() {
     let blocked = tempfile::tempdir().unwrap();
     std::fs::write(blocked.path().join("transforms"), "").unwrap();
     assert!(write_assets(blocked.path(), &assets).is_err());
+    // So does a folder where the file should be.
+    let taken = tempfile::tempdir().unwrap();
+    std::fs::create_dir(taken.path().join("notes.md")).unwrap();
+    assert!(write_assets(taken.path(), &assets).is_err());
 }

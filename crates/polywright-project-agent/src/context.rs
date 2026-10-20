@@ -18,6 +18,7 @@ use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::store::TranscriptRecord;
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskStatus};
 use polywright_core::workspace::WorkspaceManifest;
+use serde_json::Value;
 
 use crate::policy::{self, EffectivePreferences};
 use crate::service::Service;
@@ -41,8 +42,8 @@ pub(crate) const FULL_ROUNDS: usize = 6;
 pub(crate) const OLD_RESULT_BYTES: usize = 4 * 1024;
 /// What marks a tool result cut short in a request.
 pub(crate) const TRIMMED: &str = "(trimmed)";
-/// The most bytes of a panel's data the `panel` block carries.
-pub(crate) const PANEL_DATA_BYTES: usize = 2 * 1024;
+/// The most bytes of a panel's node summary the `panel` block carries.
+pub(crate) const PANEL_NODES_BYTES: usize = 2 * 1024;
 /// The most bytes of a panel's description the `panel` block carries.
 pub(crate) const PANEL_DESCRIPTION_BYTES: usize = 400;
 /// What marks a panel's data or description cut short in the `panel` block.
@@ -302,8 +303,8 @@ pub(crate) fn asked_from(records: &[TranscriptRecord]) -> Option<String> {
 }
 
 /// The `panel` block: which panel the user is asking from, with its title,
-/// description and current data, each cut to a small size. A panel that is no
-/// longer in the workspace is named by its id alone.
+/// description and the nodes of its pipeline, each cut to a small size. A
+/// panel that is no longer in the workspace is named by its id alone.
 pub(crate) fn panel_block(id: &str, workspace: &WorkspaceManifest) -> String {
     let Some(view) = workspace.views.iter().find(|view| view.id == id) else {
         return format!(
@@ -320,16 +321,38 @@ pub(crate) fn panel_block(id: &str, workspace: &WorkspaceManifest) -> String {
         );
     }
     let description = clipped(&view.description, PANEL_DESCRIPTION_BYTES);
-    let data = view
-        .a2ui
-        .get("data")
-        .map_or_else(|| "none".to_string(), ToString::to_string);
     format!(
         "The user is asking from the panel \"{id}\".\nTitle: {}\nDescription: {description}\n\
-         Data: {}",
+         Nodes: {}",
         view.title,
-        clipped(&data, PANEL_DATA_BYTES)
+        clipped(&nodes(&view.doc), PANEL_NODES_BYTES)
     )
+}
+
+/// What a panel document's pipeline is made of, such as `sources: history
+/// (state); commands: jest`: each kind of node, with each node's id and its
+/// own kind where it has one, or `none`.
+pub(crate) fn nodes(document: &Value) -> String {
+    let groups: Vec<String> = ["sources", "transforms", "commands", "sinks"]
+        .into_iter()
+        .filter_map(|group| {
+            let nodes = document.get(group)?.as_object().filter(|n| !n.is_empty())?;
+            let named: Vec<String> = nodes
+                .iter()
+                .map(
+                    |(id, node)| match node.get("kind").and_then(Value::as_str) {
+                        Some(kind) => format!("{id} ({kind})"),
+                        None => id.clone(),
+                    },
+                )
+                .collect();
+            Some(format!("{group}: {}", named.join(", ")))
+        })
+        .collect();
+    match groups.is_empty() {
+        true => "none".to_string(),
+        false => groups.join("; "),
+    }
 }
 
 /// The line the `panel` block ends with when the panel `id` shows project
@@ -339,7 +362,7 @@ pub(crate) fn shown_files(id: &str, workspace: &WorkspaceManifest) -> String {
         .views
         .iter()
         .filter(|view| view.id == id)
-        .flat_map(|view| crate::panels::bound_files(&view.a2ui))
+        .flat_map(|view| crate::panels::bound_files(&view.doc))
         .collect();
     match files.is_empty() {
         true => String::new(),

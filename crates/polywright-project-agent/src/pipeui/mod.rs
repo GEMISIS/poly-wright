@@ -26,6 +26,7 @@ mod ports;
 mod runner;
 mod state;
 mod watch;
+mod web_files;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -50,6 +51,7 @@ use ports::{BlockingSpawner, Fence, PolyFs};
 use runner::{PolyRunner, RunHost, RunNodes};
 use state::{Debounced, PolyState};
 use watch::{Hub, Seen};
+use web_files::WebFiles;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -90,6 +92,9 @@ pub(crate) struct Pipeui {
     known: Mutex<BTreeMap<String, Known>>,
     /// The panels the UI was last sent.
     sent: Mutex<Option<Vec<polywright_core::worker::PipePanel>>>,
+    /// What the running panels' web surfaces watch, so only the changed
+    /// files that matter to them reach the UI.
+    web: Mutex<WebFiles>,
     /// The service, once the driver started.
     service: OnceLock<Weak<Service>>,
     /// Syncs asked for.
@@ -119,6 +124,7 @@ impl Pipeui {
             hub: Mutex::new(None),
             known: Mutex::default(),
             sent: Mutex::new(None),
+            web: Mutex::default(),
             service: OnceLock::new(),
             dirty: Mutex::default(),
             stopped: AtomicBool::new(false),
@@ -300,6 +306,7 @@ impl Service {
             panels::sync(&mut known, &workspace, touched, &pipeui.assets, &ui)
         };
         pipeui.fence.set(synced.declared);
+        *lock(&pipeui.web) = synced.web;
         pipeui.with_driver(|driver| {
             for step in synced.steps {
                 match step {
@@ -316,11 +323,13 @@ impl Service {
         }
     }
 
-    /// What the watch saw: project files for live reload, and panels to
-    /// reload.
+    /// What the watch saw: project files for live reload (only those the
+    /// running panels' web surfaces serve or declare, and pictures), and
+    /// panels to reload.
     fn pipe_files_seen(&self, seen: Seen) {
-        if !seen.files.is_empty() {
-            self.emit(Event::PipeFilesChanged { paths: seen.files });
+        let paths = lock(&self.pipeui.web).filter(seen.files);
+        if !paths.is_empty() {
+            self.emit(Event::PipeFilesChanged { paths });
         }
         if seen.workspace || !seen.panels.is_empty() {
             self.pipe_sync(seen.panels);
@@ -416,27 +425,22 @@ impl Service {
     }
 
     /// What the driver reported: to the UI, and an `agent` sink's message
-    /// to the Project Agent, a `notify` sink's as a notice.
+    /// to the Project Agent. A `notify` sink's message goes to the UI only
+    /// as the driver's event, which the UI shows once.
     fn pipe_event(self: &Arc<Self>, event: DriverEvent) {
-        match &event {
-            DriverEvent::Agent {
-                panel,
-                node,
-                message,
-            } => {
-                let title = self.pipe_title(panel);
-                let body = match message.as_text() {
-                    Ok(text) => text.to_owned(),
-                    Err(_) => format!("({} bytes of {})", message.len(), message.mime),
-                };
-                let text = format!("[panel \"{title}\" · {node}] {body}");
-                self.pipe_to_agent(panel, text);
-            }
-            DriverEvent::Notify { title, body, .. } => self.emit(Event::Notice {
-                level: NoticeLevel::Info,
-                text: format!("{title}: {body}"),
-            }),
-            _ => {}
+        if let DriverEvent::Agent {
+            panel,
+            node,
+            message,
+        } = &event
+        {
+            let title = self.pipe_title(panel);
+            let body = match message.as_text() {
+                Ok(text) => text.to_owned(),
+                Err(_) => format!("({} bytes of {})", message.len(), message.mime),
+            };
+            let text = format!("[panel \"{title}\" · {node}] {body}");
+            self.pipe_to_agent(panel, text);
         }
         self.emit(Event::Pipe(event));
     }

@@ -88,6 +88,12 @@ confidence-threshold = 0.9
 crate = "epaint_default_fonts"
 allow = ["OFL-1.1", "Ubuntu-font-1.0"]
 
+# notify (pipeui's file change notifications) is dedicated to the public
+# domain under CC0. Scoped to that crate, like the fonts above.
+[[licenses.exceptions]]
+crate = "notify"
+allow = ["CC0-1.0"]
+
 [bans]
 # `warn`, not `deny`: duplicate versions are a real signal but routine in a
 # GUI graph (winit, wgpu and the platform crates pin their own), and blocking

@@ -42,8 +42,8 @@ fn a_panel_is_checked_against_its_assets_and_says_why_it_cannot_be_used() {
     let refused = |content: String| checked(&real(), root, local, &content).unwrap_err();
     let panel = checked(&real(), root, local, &answer("roadmap", "Roadmap", view())).unwrap();
     assert_eq!(panel.title, "Roadmap");
-    assert_eq!(panel.a2ui["id"], "roadmap", "the panel's own id wins");
-    assert_eq!(panel.a2ui["description"], "What it shows");
+    assert_eq!(panel.doc["id"], "roadmap", "the panel's own id wins");
+    assert_eq!(panel.doc["description"], "What it shows");
     assert_eq!(refused("not json".to_string()).0, UNNAMED);
     let (id, why) = refused(json!({"title": "No id"}).to_string());
     assert_eq!(id, UNNAMED);
@@ -118,12 +118,6 @@ fn bound_files_are_a_panels_file_sources_and_sinks() {
         ])
     );
     assert!(bound_files(&json!({"pipeui": 1, "sources": []})).is_empty());
-    // An older document binds every {"file": ...} in it.
-    let older = json!({"components": [{"text": {"file": "docs/a.md"}}], "data": {"b": {"file": "b.json"}, "n": 1}});
-    assert_eq!(
-        bound_files(&older),
-        BTreeSet::from(["b.json".to_string(), "docs/a.md".to_string()])
-    );
     // A document that isn't an object is left as it is.
     assert_eq!(panel_document(json!(3), "a", "A", ""), json!(3));
 }

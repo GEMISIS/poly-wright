@@ -1,6 +1,5 @@
-//! Panels as files in the shell: a pending task's pill, its preview and
-//! the way back, the files too large to show, moving a panel to this Mac
-//! or back with its docs, and Settings > Workspace.
+//! Panels as files in the shell: a pending task's pill, moving a panel to
+//! this Mac or back with its docs, and Settings > Workspace.
 
 use std::collections::BTreeMap;
 
@@ -19,8 +18,8 @@ use crate::screens::settings::SettingsSection;
 use crate::tests::fixtures::{TODO_VIEW, ready_report, view};
 use crate::views::DrawerTab;
 use crate::views::panel_frame::{
-    BACK, CANCEL, CLOSE, COMMIT, DISMISS, KEEP_LOCAL, MOVE_FILES, OPEN_TASK, OPEN_TASKS,
-    PANEL_ONLY, PREVIEW, changed_by, changed_by_tasks, previewing, too_large,
+    CANCEL, CLOSE, COMMIT, DISMISS, KEEP_LOCAL, MOVE_FILES, OPEN_TASK, OPEN_TASKS, PANEL_ONLY,
+    changed_by, changed_by_tasks,
 };
 use crate::views::settings_view::workspace::{INTRO, project_note};
 
@@ -51,15 +50,10 @@ fn pending(view: &str, files: BTreeMap<String, String>) -> Event {
 }
 
 #[test]
-fn a_pending_tasks_version_can_be_previewed_and_reviewed() {
+fn a_pending_tasks_pill_opens_its_task() {
     let _trace = tracing_guard();
     let mut rig = showing(vec![view("todos", "Todos", TODO_VIEW, true)]);
-    let theirs = view(
-        "todos",
-        "Todos",
-        r#"{"components": [{"id": "root", "component": "Text", "text": "Signed in"}]}"#,
-        true,
-    );
+    let theirs = view("todos", "Todos", r#"{"pipeui": 1}"#, true);
     let text = polywright_core::panel::to_json(&theirs.panel_file());
     rig.emit(pending(
         "todos",
@@ -67,18 +61,6 @@ fn a_pending_tasks_version_can_be_previewed_and_reviewed() {
     ));
     rig.harness.run();
     assert!(rig.has_label(&changed_by("Add auth")));
-    assert!(
-        rig.has_label("Open todos"),
-        "the panel's own version, until asked"
-    );
-    rig.click(PREVIEW);
-    rig.harness.run();
-    assert!(rig.has_label(&previewing("Add auth")));
-    assert!(rig.has_label("Signed in"));
-    assert!(!rig.has_label("Open todos"));
-    rig.click(BACK);
-    rig.harness.run();
-    assert!(rig.has_label("Open todos"));
     rig.emit(Event::Tasks(vec![crate::tests::fixtures::task(
         &task().0,
         "Add auth",
@@ -111,7 +93,7 @@ fn doc(text: &str) -> BTreeMap<String, String> {
 }
 
 #[test]
-fn several_tasks_share_one_pill_and_any_of_them_can_be_previewed() {
+fn several_tasks_share_one_pill() {
     let _trace = tracing_guard();
     let mut rig = showing(vec![view("todos", "Todos", TODO_VIEW, true)]);
     let running = |id, title| {
@@ -125,19 +107,6 @@ fn several_tasks_share_one_pill_and_any_of_them_can_be_previewed() {
     rig.harness.run();
     assert!(rig.has_label(&changed_by_tasks(2)));
     assert!(!rig.has_label(&changed_by("Add auth")), "one row");
-    rig.click(PREVIEW);
-    rig.harness.run();
-    rig.click("Fix login");
-    rig.harness.run();
-    assert!(rig.has_label(&previewing("Fix login")));
-    let previews = &rig.project_screen().model.workspace.previews;
-    assert_eq!(previews["todos"].task, TaskId("t2".to_string()));
-    rig.click(OPEN_TASK);
-    let ui_state = &rig.project_screen().ui_state;
-    assert_eq!(ui_state.chat.task, Some(TaskId("t2".to_string())));
-    rig.click(crate::screens::project::drawer::CLOSE);
-    rig.click(BACK);
-    rig.harness.run();
     rig.click(OPEN_TASKS);
     let ui_state = &rig.project_screen().ui_state;
     assert!(ui_state.drawer_open);
@@ -151,34 +120,26 @@ fn a_pill_can_be_dismissed_until_a_task_changes_the_panel_again() {
     let mut rig = showing(vec![view("todos", "Todos", TODO_VIEW, true)]);
     rig.emit(pending_of("todos", "t1", "Add auth", doc("A")));
     rig.harness.run();
-    rig.click(PREVIEW);
-    rig.harness.run();
     rig.click(DISMISS);
     rig.harness.run();
-    assert!(!rig.has_label(&previewing("Add auth")));
     assert!(!rig.has_label(&changed_by("Add auth")));
-    assert!(rig.has_label("Open todos"), "back to the panel's own");
     rig.emit(pending_of("todos", "t1", "Add auth", doc("A, again")));
     rig.harness.run();
     assert!(rig.has_label(&changed_by("Add auth")));
 }
 
 #[test]
-fn a_finished_task_s_pill_never_shows_and_its_preview_comes_back() {
+fn a_finished_task_s_pill_never_shows() {
     let _trace = tracing_guard();
     let mut rig = showing(vec![view("todos", "Todos", TODO_VIEW, true)]);
     rig.emit(pending_of("todos", "t1", "Add auth", doc("A")));
-    rig.harness.run();
-    rig.click(PREVIEW);
     rig.harness.run();
     let task = |status| crate::tests::fixtures::task("t1", "Add auth", status);
     rig.emit(Event::TaskUpdated(Box::new(task(
         polywright_core::TaskStatus::Succeeded,
     ))));
     rig.harness.run();
-    assert!(!rig.has_label(&previewing("Add auth")));
-    assert!(rig.has_label("Open todos"), "back to the panel's own");
-    assert!(rig.has_label(&crate::views::editor::updated_by("Add auth")));
+    assert!(!rig.has_label(&changed_by("Add auth")));
     rig.emit(pending_of("todos", "t1", "Add auth", doc("late")));
     rig.harness.run();
     assert!(!rig.has_label(&changed_by("Add auth")), "a late version");
@@ -194,20 +155,6 @@ fn a_finished_task_s_pill_never_shows_and_its_preview_comes_back() {
     rig.emit(pending_of("todos", "t2", "Fix login", doc("B")));
     rig.harness.run();
     assert!(!rig.has_label(&changed_by("Fix login")));
-}
-
-#[test]
-fn a_file_too_large_to_show_is_named() {
-    let _trace = tracing_guard();
-    let mut rig = showing(vec![view("todos", "Todos", TODO_VIEW, true)]);
-    rig.emit(Event::PanelFiles {
-        view: "todos".to_string(),
-        files: BTreeMap::from([("docs/a.md".to_string(), "# A".to_string())]),
-        too_large: BTreeMap::from([("docs/x.md".to_string(), 2_300_000)]),
-    });
-    rig.harness.run();
-    assert!(rig.has_label("docs/x.md is too large to show (2.3 MB)"));
-    assert_eq!(too_large("a", 1_048_577), "a is too large to show (1.0 MB)");
 }
 
 /// Open the panel's "…" menu and choose `item`.

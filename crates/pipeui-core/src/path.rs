@@ -1,7 +1,6 @@
 //! Project paths: which files a panel may name, and globs over them.
 //!
-//! Ported from `polywright-a2ui`'s file-binding rules (copied, not
-//! depended on): a project path is relative, `/`-separated, with no `.` or
+//! A project path is relative, `/`-separated, with no `.` or
 //! `..` parts, no drive, no `.git` part at any depth, and not inside
 //! `.polywright/worktrees/`. A host checks every path again against its
 //! real filesystem (containment, symlinks); these rules are the part that

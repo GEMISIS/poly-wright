@@ -6,7 +6,7 @@ use std::sync::{Arc, Weak};
 
 use pipeui_core::diag::{Code, Diagnostic};
 use pipeui_core::engine::RunId;
-use polywright_core::worker::{NoticeLevel, Subject};
+use polywright_core::worker::Subject;
 use polywright_core::{ActivityId, ActivityOutcome};
 
 use super::*;
@@ -64,7 +64,7 @@ fn a_panel_talks_to_the_project_agent_only_in_an_open_conversation() {
     assert!(sent.contains("[panel \\\"Title talk\\\" · tell]"), "{sent}");
     harness.until("the notification", &|seen| {
         seen.iter().any(|event| {
-            matches!(event, Event::Notice { level: NoticeLevel::Info, text } if text.starts_with("Ping: "))
+            matches!(event, Event::Pipe(pipeui_core::driver::DriverEvent::Notify { title, .. }) if title == "Ping")
         })
     });
     harness.turn_finished();
@@ -183,4 +183,77 @@ fn a_message_that_isnt_text_is_described() {
             .iter()
             .any(|event| matches!(event, Event::Pipe(DriverEvent::Agent { .. })))
     );
+}
+
+/// The ids and titles of the panels the UI is sent next, once `ready`
+/// says they are what was asked for.
+fn listed(
+    harness: &mut Harness,
+    ready: &dyn Fn(&[PipePanel]) -> bool,
+) -> Vec<(String, String, bool)> {
+    let event = harness.next(
+        "the pipeui panels",
+        &|event| matches!(event, Event::PipePanels(panels) if ready(panels)),
+    );
+    let Event::PipePanels(panels) = event else {
+        unreachable!("waited for it")
+    };
+    panels
+        .into_iter()
+        .map(|panel| (panel.id, panel.title, panel.accepted))
+        .collect()
+}
+
+#[test]
+fn the_panel_list_commands_work_on_pipeui_panels() {
+    let mut second = runner_doc(&["true"], "testing");
+    second["id"] = json!("second");
+    let views = vec![
+        view(runner_doc(&["true"], "testing"), false),
+        view(second, true),
+    ];
+    let mut harness = rig(Vec::new(), AutonomyLevel::Balanced, views).start();
+    panels(&mut harness);
+    let row = |id: &str, title: &str, accepted: bool| (id.to_owned(), title.to_owned(), accepted);
+
+    harness.send(Command::AcceptView("runner".to_owned()));
+    let accepted = listed(&mut harness, &|panels| panels[0].accepted);
+    assert_eq!(
+        accepted,
+        [
+            row("runner", "Title runner", true),
+            row("second", "Title second", true)
+        ]
+    );
+
+    harness.send(Command::RenameView {
+        view: "runner".to_owned(),
+        title: "Builds".to_owned(),
+    });
+    let renamed = listed(&mut harness, &|panels| panels[0].title == "Builds");
+    assert_eq!(
+        renamed,
+        [
+            row("runner", "Builds", true),
+            row("second", "Title second", true)
+        ]
+    );
+
+    harness.send(Command::MoveView {
+        view: "second".to_owned(),
+        index: 0,
+    });
+    let moved = listed(&mut harness, &|panels| panels[0].id == "second");
+    assert_eq!(
+        moved,
+        [
+            row("second", "Title second", true),
+            row("runner", "Builds", true)
+        ]
+    );
+
+    harness.send(Command::RemoveView("runner".to_owned()));
+    let removed = listed(&mut harness, &|panels| panels.len() == 1);
+    assert_eq!(removed, [row("second", "Title second", true)]);
+    harness.stop();
 }

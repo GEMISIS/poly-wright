@@ -3,11 +3,12 @@
 //!
 //! A panel is `.polywright/panels/<id>.json`, committed with the project, or
 //! `.polywright/local/panels/<id>.json`, which `.polywright/.gitignore` keeps
-//! on this machine only. A pipeui panel's file is its document itself,
-//! `{"pipeui": 1, "id", "title", "description", ...}`; an older panel's is
-//! `{"id", "title", "description", "a2ui"}`. Either is pretty-printed with a
-//! trailing newline so a change reads well in a diff. The document is
-//! checked before it is drawn; this module only reads and writes the file.
+//! on this machine only. A panel's file is its pipeui document itself,
+//! `{"pipeui": 1, "id", "title", "description", ...}`, pretty-printed with a
+//! trailing newline so a change reads well in a diff. A file in the format
+//! before pipeui (`{"id", "title", "a2ui"}`) is no longer a panel: it is
+//! passed over, and left where it is. The document is checked before it
+//! runs; this module only reads and writes the file.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -38,14 +39,16 @@ pub struct PanelFile {
     /// What the panel is for.
     #[serde(default)]
     pub description: String,
-    /// The panel's document: a pipeui document (an object with a `"pipeui"`
-    /// key, which is then the whole file), or an older A2UI document,
-    /// `{"components": [...], "data": {...}}`.
-    pub a2ui: serde_json::Value,
+    /// The panel's pipeui document: an object with a `"pipeui"` key, which
+    /// is the whole file.
+    pub doc: serde_json::Value,
 }
 
 /// The key that marks a pipeui document.
 pub const PIPEUI_KEY: &str = "pipeui";
+
+/// The key that marks a panel file in the format before pipeui.
+const LEGACY_KEY: &str = "a2ui";
 
 /// Whether `document` is a pipeui document: an object with a `"pipeui"` key.
 pub fn is_pipeui(document: &serde_json::Value) -> bool {
@@ -66,6 +69,10 @@ pub enum PanelError {
     /// The file is not a panel: bad JSON, or a field missing or mistyped.
     #[error("not a panel file: {0}")]
     Format(String),
+    /// The file is a panel in the format before pipeui, which is no longer
+    /// read: it is passed over, never shown or rewritten.
+    #[error("a panel in the format before pipeui, which PolyWright no longer reads")]
+    Legacy,
     /// The id is not `[a-z0-9-]{1,64}`.
     #[error("panel id {0:?} must be 1-64 lowercase letters, digits or dashes")]
     Id(String),
@@ -104,17 +111,14 @@ pub fn valid_panel_id(id: &str) -> bool {
 
 /// The panel as its file holds it: pretty JSON with a trailing newline.
 pub fn to_json(panel: &PanelFile) -> String {
-    let mut text = match &panel.a2ui {
-        serde_json::Value::Object(document) if is_pipeui(&panel.a2ui) => {
-            let mut document = document.clone();
-            document.insert("id".to_string(), panel.id.clone().into());
-            document.insert("title".to_string(), panel.title.clone().into());
-            document.insert("description".to_string(), panel.description.clone().into());
-            serde_json::to_string_pretty(&document)
-        }
-        _ => serde_json::to_string_pretty(panel),
-    }
-    .unwrap_or_default();
+    let mut document = panel.doc.as_object().cloned().unwrap_or_default();
+    document
+        .entry(PIPEUI_KEY)
+        .or_insert_with(|| serde_json::Value::from(1));
+    document.insert("id".to_string(), panel.id.clone().into());
+    document.insert("title".to_string(), panel.title.clone().into());
+    document.insert("description".to_string(), panel.description.clone().into());
+    let mut text = serde_json::to_string_pretty(&document).unwrap_or_default();
     text.push('\n');
     text
 }
@@ -123,15 +127,18 @@ pub fn to_json(panel: &PanelFile) -> String {
 ///
 /// # Errors
 ///
-/// [`PanelError::Format`] when the text is not a panel, and
+/// [`PanelError::Format`] when the text is not a panel,
+/// [`PanelError::Legacy`] when it is one in the format before pipeui, and
 /// [`PanelError::Id`] when its id cannot name a panel.
 pub fn from_json(text: &str) -> Result<PanelFile, PanelError> {
     let value: serde_json::Value =
         serde_json::from_str(text).map_err(|e| PanelError::Format(e.to_string()))?;
-    let panel = match is_pipeui(&value) {
-        true => pipeui_panel(value)?,
-        false => serde_json::from_value::<PanelFile>(value)
-            .map_err(|e| PanelError::Format(e.to_string()))?,
+    let panel = match (is_pipeui(&value), value.get(LEGACY_KEY).is_some()) {
+        (true, _) => pipeui_panel(value)?,
+        (false, true) => return Err(PanelError::Legacy),
+        (false, false) => {
+            return Err(PanelError::Format(format!("missing field `{PIPEUI_KEY}`")));
+        }
     };
     match valid_panel_id(&panel.id) {
         true => Ok(panel),
@@ -153,15 +160,16 @@ fn pipeui_panel(document: serde_json::Value) -> Result<PanelFile, PanelError> {
         id,
         title: text("title").unwrap_or_default(),
         description: text("description").unwrap_or_default(),
-        a2ui: document,
+        doc: document,
     })
 }
 
 /// Every panel file in the project at `root`, committed and local, sorted by
 /// id (committed first on a tie). A folder that does not exist holds none;
-/// files that do not end in `.json` are skipped. A file that cannot be read,
-/// is not a panel, or is not named after its id comes back as its error, so
-/// the panel list can show it rather than lose it.
+/// files that do not end in `.json`, and panels in the format before pipeui,
+/// are skipped. A file that cannot be read, is not a panel, or is not named
+/// after its id comes back as its error, so the panel list can show it
+/// rather than lose it.
 pub fn read_panels(root: &Path) -> Vec<(PanelStorage, Result<PanelFile, PanelError>)> {
     let mut found = Vec::new();
     for storage in [PanelStorage::Committed, PanelStorage::Local] {
@@ -172,7 +180,10 @@ pub fn read_panels(root: &Path) -> Vec<(PanelStorage, Result<PanelFile, PanelErr
             let Some(stem) = json_stem(&path) else {
                 continue;
             };
-            found.push((stem.clone(), storage, read_panel(&path, &stem)));
+            match read_panel(&path, &stem) {
+                Err(PanelError::Legacy) => {}
+                read => found.push((stem.clone(), storage, read)),
+            }
         }
     }
     found.sort_by(|a, b| {
@@ -238,7 +249,7 @@ mod tests {
             id: id.to_string(),
             title: format!("Panel {id}"),
             description: "What it shows".to_string(),
-            a2ui: json!({"components": [{"id": "root", "component": "Text", "text": "Hi"}]}),
+            doc: json!({"pipeui": 1, "ui": {"kind": "text", "text": "Hi"}}),
         }
     }
 
@@ -284,10 +295,15 @@ mod tests {
         let text = to_json(&panel("arch"));
         assert!(text.ends_with("}\n"));
         assert!(text.contains("\n  \"title\": \"Panel arch\""));
-        assert_eq!(from_json(&text), Ok(panel("arch")));
-        // The description may be left out.
-        let bare = r#"{"id": "a", "title": "A", "a2ui": {}}"#;
-        assert_eq!(from_json(bare).unwrap().description, "");
+        let read = from_json(&text).unwrap();
+        assert_eq!(to_json(&read), text);
+        assert_eq!(read.id, "arch");
+        // A document with no marker gets one.
+        let unmarked = PanelFile {
+            doc: json!(null),
+            ..panel("bare")
+        };
+        assert_eq!(from_json(&to_json(&unmarked)).unwrap().doc["pipeui"], 1);
     }
 
     #[test]
@@ -296,7 +312,7 @@ mod tests {
             id: "tests".to_string(),
             title: "Tests".to_string(),
             description: "Test health".to_string(),
-            a2ui: json!({"pipeui": 1, "id": "old", "ui": {"kind": "text"}}),
+            doc: json!({"pipeui": 1, "id": "old", "ui": {"kind": "text"}}),
         };
         let text = to_json(&panel);
         assert!(text.ends_with("}\n"));
@@ -308,8 +324,8 @@ mod tests {
         );
         let read = from_json(&text).unwrap();
         assert_eq!((read.id.as_str(), read.title.as_str()), ("tests", "Tests"));
-        assert_eq!(read.a2ui, file);
-        assert!(is_pipeui(&read.a2ui));
+        assert_eq!(read.doc, file);
+        assert!(is_pipeui(&read.doc));
         let bare = from_json(r#"{"pipeui": 1, "id": "a"}"#).unwrap();
         assert_eq!(
             (bare.title, bare.description),
@@ -329,14 +345,15 @@ mod tests {
     fn a_file_that_is_not_a_panel_says_why() {
         let broken = from_json("{").unwrap_err().to_string();
         assert!(broken.starts_with("not a panel file: "), "{broken}");
-        assert!(matches!(
-            from_json(r#"{"id": "a", "title": "A"}"#),
-            Err(PanelError::Format(m)) if m.contains("a2ui")
-        ));
         assert_eq!(
-            from_json(r#"{"id": "Bad Id", "title": "A", "a2ui": {}}"#),
-            Err(PanelError::Id("Bad Id".to_string()))
+            from_json(r#"{"id": "a", "title": "A"}"#),
+            Err(PanelError::Format("missing field `pipeui`".to_string()))
         );
+        assert_eq!(
+            from_json(r#"{"id": "a", "title": "A", "a2ui": {}}"#),
+            Err(PanelError::Legacy)
+        );
+        assert!(PanelError::Legacy.to_string().contains("before pipeui"));
         assert!(
             PanelError::Id("X".to_string())
                 .to_string()
@@ -382,6 +399,8 @@ mod tests {
         std::fs::create_dir_all(panels.join("folder.json")).unwrap();
         std::fs::write(panels.join("broken.json"), "{").unwrap();
         std::fs::write(panels.join("other.json"), to_json(&panel("wrong"))).unwrap();
+        // A panel in the old format is passed over.
+        std::fs::write(panels.join("old.json"), r#"{"id": "old", "a2ui": {}}"#).unwrap();
         let errors: Vec<PanelError> = read_panels(root)
             .into_iter()
             .map(|(_, p)| p.unwrap_err())

@@ -3,8 +3,7 @@
 //! through them.
 //!
 //! Reading goes through [`serde_json::Value::pointer`], which implements
-//! the same RFC; this module adds what it lacks. Ported from
-//! `polywright-a2ui` (copied, not depended on).
+//! the same RFC; this module adds what it lacks.
 
 use serde_json::{Map, Value};
 

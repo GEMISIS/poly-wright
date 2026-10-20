@@ -14,7 +14,7 @@
 //! Watermelon is not among them: it marks the primary action and the agent
 //! at work, and red-adjacent bars would read as failures.
 
-use eframe::egui::{Color32, Ui};
+use eframe::egui::Color32;
 
 /// The series hues on light surfaces: blue, orange, aqua, yellow, magenta,
 /// green, violet and red.
@@ -40,14 +40,3 @@ pub const DARK_SERIES: [Color32; 8] = [
     Color32::from_rgb(0x90, 0x85, 0xE9),
     Color32::from_rgb(0xE6, 0x67, 0x67),
 ];
-
-/// The color of series `index` (from 0) in the theme `ui` paints with. A
-/// chart has at most eight series; any past that repeat the last hue.
-pub fn series(ui: &Ui, index: usize) -> Color32 {
-    let hues = if ui.visuals().dark_mode {
-        &DARK_SERIES
-    } else {
-        &LIGHT_SERIES
-    };
-    hues[index.min(hues.len() - 1)]
-}

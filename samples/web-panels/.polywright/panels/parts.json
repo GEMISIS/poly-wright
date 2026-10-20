@@ -1,0 +1,10 @@
+{
+  "pipeui": 1,
+  "id": "parts",
+  "title": "Parts",
+  "description": "The robot arm, in 3D.",
+  "ui": {"kind": "column", "children": [
+    {"kind": "text", "text": "The arm in models/robot.glb. Pick a part to select it."},
+    {"kind": "model3d", "id": "model", "src": "models/robot.glb", "height": 420}
+  ]}
+}

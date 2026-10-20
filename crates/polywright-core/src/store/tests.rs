@@ -104,9 +104,11 @@ fn workspace() -> WorkspaceManifest {
             id: "open-todos".to_string(),
             title: "Open todos".to_string(),
             description: "What is left".to_string(),
-            a2ui: serde_json::json!({
-                "components": [{"id": "root", "type": "Text", "text": "Hi", "size": 1.5}],
-                "data": {"count": 3, "done": false, "tags": []},
+            doc: serde_json::json!({
+                "pipeui": 1, "id": "open-todos", "title": "Open todos",
+                "description": "What is left",
+                "ui": {"kind": "text", "text": "Hi", "size": 1.5},
+                "sources": {"count": {"kind": "state", "initial": {"done": false, "tags": []}}},
             }),
             accepted: true,
             storage: crate::panel::PanelStorage::Committed,
@@ -656,26 +658,18 @@ fn the_workspace_round_trips_through_toml() {
 fn any_json_in_a_view_survives_a_save() {
     let (_temp, store) = initialized();
     let mut workspace = workspace();
-    workspace.views[0].a2ui = serde_json::json!({"data": {"selected": null, "big": u64::MAX}});
+    workspace.views[0].doc = serde_json::json!({
+        "pipeui": 1, "id": "open-todos", "title": "Open todos", "description": "What is left",
+        "data": {"selected": null, "big": u64::MAX},
+    });
     store.save_workspace(&workspace).unwrap();
     assert_eq!(store.load_workspace().unwrap(), workspace);
 }
 
 #[test]
-fn a_view_whose_json_text_is_broken_is_invalid() {
-    let (_temp, store) = initialized();
-    std::fs::write(
-        store.dir().join("workspace.toml"),
-        "[[views]]\nid = \"v\"\ntitle = \"V\"\na2ui = \"{not json\"\naccepted = true\n",
-    )
-    .unwrap();
-    assert_eq!(variant(&store.load_workspace().unwrap_err()), "Invalid");
-}
-
-#[test]
 fn a_workspace_that_does_not_parse_is_invalid() {
     let (_temp, store) = initialized();
-    std::fs::write(store.dir().join("workspace.toml"), "views = 1").unwrap();
+    std::fs::write(store.dir().join("workspace.toml"), "panels = 1").unwrap();
     assert_eq!(variant(&store.load_workspace().unwrap_err()), "Invalid");
 }
 

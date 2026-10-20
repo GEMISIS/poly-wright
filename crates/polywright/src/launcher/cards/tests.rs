@@ -25,7 +25,7 @@ fn view(id: &str) -> ViewSpec {
         id: id.to_string(),
         title: id.to_string(),
         description: String::new(),
-        a2ui: serde_json::json!({"components": []}),
+        doc: serde_json::json!({"pipeui": 1}),
         accepted: true,
         storage: Default::default(),
         error: None,
@@ -146,7 +146,7 @@ fn a_damaged_manifest_is_unreadable() {
 fn damaged_panels_are_unreadable() {
     let _trace = tracing_guard();
     let temp = set_up("todo-web", &["roadmap"]);
-    std::fs::write(temp.path().join(".polywright/workspace.toml"), "views = 3").unwrap();
+    std::fs::write(temp.path().join(".polywright/workspace.toml"), "panels = 3").unwrap();
     let card = card_for(&entry(temp.path().to_path_buf(), "todo-web"));
     assert_eq!(
         card.status,

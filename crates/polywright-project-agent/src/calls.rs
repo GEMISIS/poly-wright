@@ -302,7 +302,7 @@ impl Service {
             id: args.id,
             title: args.title,
             description: args.description,
-            a2ui: document,
+            doc: document,
             accepted,
             storage,
             error: None,

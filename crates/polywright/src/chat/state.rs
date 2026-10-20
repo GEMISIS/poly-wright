@@ -346,8 +346,6 @@ impl ChatState {
             | Event::BugReportDraft(_)
             | Event::BugReportFiled { .. }
             | Event::Integrations { .. }
-            | Event::WebPanelReply { .. }
-            | Event::PictureLoaded { .. }
             | Event::TaskTakesMessages { .. }
             | Event::FileOpened { .. }
             | Event::FileChanged { .. }

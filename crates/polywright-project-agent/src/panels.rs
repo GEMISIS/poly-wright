@@ -142,7 +142,7 @@ pub(crate) fn checked(
         id: built.id,
         title: built.title,
         description: built.description,
-        a2ui: document,
+        doc: document,
     })
 }
 
@@ -163,39 +163,36 @@ pub(crate) fn panel_document(
 }
 
 /// The project files a panel document reads or writes as whole files, by
-/// path relative to the project root: a pipeui document's `file` sources
-/// and sinks; for an older document, every `{"file": ...}` binding in it.
+/// path relative to the project root: its `file` sources and sinks.
 pub(crate) fn bound_files(document: &Value) -> BTreeSet<String> {
-    if !panel::is_pipeui(document) {
-        return legacy_bound(document);
-    }
-    ["sources", "sinks"]
-        .iter()
-        .filter_map(|key| document.get(*key)?.as_object())
-        .flat_map(|nodes| nodes.values())
-        .filter(|node| node.get("kind").and_then(Value::as_str) == Some("file"))
+    file_nodes(document)
         .filter_map(|node| node.get("path")?.as_str().map(str::to_string))
         .collect()
 }
 
-/// Every `{"file": "..."}` in an older (A2UI) document, the way it bound
-/// files; gone with that format.
-fn legacy_bound(document: &Value) -> BTreeSet<String> {
-    let mut files = BTreeSet::new();
-    let mut stack = vec![document];
-    while let Some(value) = stack.pop() {
-        match value {
-            Value::Object(map) => {
-                if let Some(Value::String(file)) = map.get("file") {
-                    files.insert(file.clone());
-                }
-                stack.extend(map.values());
+/// The `file` sources and sinks of a panel document.
+fn file_nodes(document: &Value) -> impl Iterator<Item = &Value> {
+    ["sources", "sinks"]
+        .into_iter()
+        .filter_map(|key| document.get(key)?.as_object())
+        .flat_map(|nodes| nodes.values())
+        .filter(|node| node.get("kind").and_then(Value::as_str) == Some("file"))
+}
+
+/// Point every `file` source and sink of the panel document `document`
+/// that reads or writes `from` at `to` instead.
+pub(crate) fn rebind(document: &mut Value, from: &str, to: &str) {
+    for key in ["sources", "sinks"] {
+        let Some(nodes) = document.get_mut(key).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        for node in nodes.values_mut() {
+            let file = node.get("kind").and_then(Value::as_str) == Some("file");
+            if file && node.get("path").and_then(Value::as_str) == Some(from) {
+                node["path"] = Value::String(to.to_string());
             }
-            Value::Array(items) => stack.extend(items),
-            _ => {}
         }
     }
-    files
 }
 
 /// The id an answer gives, when it is JSON with one; [`UNNAMED`] otherwise.

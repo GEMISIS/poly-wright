@@ -35,6 +35,7 @@ use polywright_core::workspace::{
 use polywright_core::{MARKER_DIR, TaskId};
 use serde_json::Value;
 
+use crate::panels::rebind;
 use crate::service::{Service, no_such_view};
 
 /// How often the watcher looks, in milliseconds.
@@ -64,7 +65,7 @@ type Stamp = Option<(Option<SystemTime>, u64)>;
 #[derive(Debug, Clone)]
 struct Seen {
     /// The panel's document, which says what it binds.
-    a2ui: Value,
+    doc: Value,
     /// The files it binds.
     bound: BTreeSet<String>,
     /// Their stamps, in the same order.
@@ -192,8 +193,8 @@ impl Service {
     fn look_at(&self, view: &ViewSpec, seen: Option<Seen>) -> (Seen, bool) {
         let root = &self.project.root;
         let bound = match &seen {
-            Some(seen) if seen.a2ui == view.a2ui => seen.bound.clone(),
-            _ => crate::panels::bound_files(&view.a2ui),
+            Some(seen) if seen.doc == view.doc => seen.bound.clone(),
+            _ => crate::panels::bound_files(&view.doc),
         };
         let stamps: Vec<Stamp> = bound.iter().map(|path| stamp(root, path)).collect();
         let (sent, same) = match seen {
@@ -217,7 +218,7 @@ impl Service {
             });
         }
         let seen = Seen {
-            a2ui: view.a2ui.clone(),
+            doc: view.doc.clone(),
             bound,
             stamps,
             sent: files,
@@ -245,7 +246,7 @@ impl Service {
                 .views
                 .iter()
                 .filter(|view| view.error.is_none())
-                .map(|view| (view.id.clone(), Some(&view.a2ui)));
+                .map(|view| (view.id.clone(), Some(&view.doc)));
             let added: BTreeSet<String> = changed
                 .keys()
                 .filter_map(|path| added_panel(path, workspace))
@@ -253,8 +254,8 @@ impl Service {
                 .filter(|id| !workspace.views.iter().any(|view| view.id == *id))
                 .collect();
             let added = added.into_iter().map(|id| (id, None));
-            for (id, a2ui) in panels.chain(added).collect::<Vec<_>>() {
-                if let Some(files) = self.task_version(task, &changed, &local, &id, a2ui) {
+            for (id, doc) in panels.chain(added).collect::<Vec<_>>() {
+                if let Some(files) = self.task_version(task, &changed, &local, &id, doc) {
                     now.insert((id, task.id.clone()), (task.title.clone(), files));
                 }
             }
@@ -293,7 +294,7 @@ impl Service {
     ) -> BTreeMap<String, FileChange> {
         let mut paths = BTreeSet::new();
         for view in workspace.views.iter().filter(|view| view.error.is_none()) {
-            paths.extend(crate::panels::bound_files(&view.a2ui));
+            paths.extend(crate::panels::bound_files(&view.doc));
             paths.insert(panel_file(&view.id));
         }
         let dir = panel::panels_dir(&task.workdir, PanelStorage::Committed);
@@ -304,7 +305,7 @@ impl Service {
                 let own = panel_file(id);
                 let bound = read_text(&task.workdir, &own)
                     .and_then(|text| panel::from_json(&text).ok())
-                    .map(|panel| crate::panels::bound_files(&panel.a2ui))
+                    .map(|panel| crate::panels::bound_files(&panel.doc))
                     .unwrap_or_default();
                 paths.insert(own);
                 paths.extend(bound);
@@ -332,7 +333,7 @@ impl Service {
     /// the `local` panels on this machine, would leave them, when it changes
     /// the panel or one of them: what the task changed from its workspace,
     /// the rest from the project. The panel's own text goes under its
-    /// committed file's path, wherever it is kept. `a2ui` is the panel's
+    /// committed file's path, wherever it is kept. `doc` is the panel's
     /// document now, or `None` for a panel the task adds.
     fn task_version(
         &self,
@@ -340,7 +341,7 @@ impl Service {
         changed: &BTreeMap<String, FileChange>,
         local: &BTreeMap<String, String>,
         id: &str,
-        a2ui: Option<&Value>,
+        doc: Option<&Value>,
     ) -> Option<BTreeMap<String, String>> {
         let own = panel_file(id);
         let text = match changed.contains_key(&own) {
@@ -350,8 +351,8 @@ impl Service {
         let theirs = text
             .as_deref()
             .and_then(|text| panel::from_json(text).ok())
-            .map(|panel| panel.a2ui);
-        let bound = crate::panels::bound_files(theirs.as_ref().or(a2ui)?);
+            .map(|panel| panel.doc);
+        let bound = crate::panels::bound_files(theirs.as_ref().or(doc)?);
         if text.is_none() && !bound.iter().any(|path| changed.contains_key(path)) {
             return None;
         }
@@ -386,11 +387,11 @@ impl Service {
             if view.error.is_some() {
                 return Err(BROKEN_PANEL.to_string());
             }
-            let bound = crate::panels::bound_files(&view.a2ui);
+            let bound = crate::panels::bound_files(&view.doc);
             let moves = plan_moves(&root, &bound, files, storage)?;
             move_files(&root, &moves)?;
             for (from, to) in &moves {
-                rebind(&mut view.a2ui, from, to);
+                rebind(&mut view.doc, from, to);
             }
             view.storage = storage;
             moved = moves;
@@ -451,7 +452,7 @@ impl Service {
                 "" => format!("the {} panel", view.title),
                 description => format!("the {} panel: {description}", view.title),
             };
-            for path in crate::panels::bound_files(&view.a2ui) {
+            for path in crate::panels::bound_files(&view.doc) {
                 shown.entry(path).or_default().push(what.clone());
             }
         }
@@ -603,26 +604,6 @@ fn move_files(root: &Path, moves: &[(String, String)]) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-/// Bind `to` wherever `value` binds the file `from`.
-pub(crate) fn rebind(value: &mut Value, from: &str, to: &str) {
-    match value {
-        Value::Object(map) => {
-            if map.get("file").and_then(Value::as_str) == Some(from) {
-                map.insert("file".to_string(), Value::String(to.to_string()));
-            }
-            for child in map.values_mut() {
-                rebind(child, from, to);
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                rebind(item, from, to);
-            }
-        }
-        _ => {}
-    }
 }
 
 #[cfg(test)]

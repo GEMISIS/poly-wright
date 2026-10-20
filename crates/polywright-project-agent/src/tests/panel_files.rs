@@ -19,12 +19,12 @@ use super::support::*;
 use crate::panel_watch::MAINTAINED;
 
 fn bound(files: &[&str]) -> Value {
-    let components: Vec<Value> = files
+    let sources: serde_json::Map<String, Value> = files
         .iter()
         .enumerate()
-        .map(|(n, file)| json!({"id": format!("c{n}"), "component": "Markdown", "text": {"file": file}}))
+        .map(|(n, file)| (format!("f{n}"), json!({"kind": "file", "path": file})))
         .collect();
-    json!({ "components": components })
+    json!({"pipeui": 1, "sources": sources})
 }
 
 fn panel(id: &str, files: &[&str]) -> ViewSpec {
@@ -32,7 +32,7 @@ fn panel(id: &str, files: &[&str]) -> ViewSpec {
         id: id.to_string(),
         title: "Architecture".to_string(),
         description: "How the parts fit".to_string(),
-        a2ui: bound(files),
+        doc: bound(files),
         accepted: true,
         storage: PanelStorage::Committed,
         error: None,
@@ -212,7 +212,7 @@ fn propose_panel_checks_its_assets_then_writes_them_into_the_panel_folder() {
         "export function run() {}"
     );
     let saved = h.rig.store.inner.load_workspace().unwrap();
-    let document = &saved.views[0].a2ui;
+    let document = &saved.views[0].doc;
     assert_eq!(
         (document["pipeui"].clone(), document["id"].clone()),
         (json!(1), json!("tests"))
