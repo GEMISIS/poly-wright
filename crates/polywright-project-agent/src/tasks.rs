@@ -836,9 +836,11 @@ impl Service {
                 .runtime
                 .block_on(service.backend.cancel(task.clone()))
             {
-                if let Some(live) = service.state().tasks.get_mut(&task) {
-                    live.stopping = false;
-                }
+                // It runs on, unless it ended meanwhile.
+                let mut state = service.state();
+                let live = state.tasks.get_mut(&task).into_iter();
+                live.for_each(|live| live.stopping = false);
+                drop(state);
                 let message = with_details(STOP_FAILED, &error.to_string());
                 service.refuse_with(NoticeLevel::Error, subject, message);
             }

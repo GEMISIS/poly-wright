@@ -565,3 +565,31 @@ fn a_panel_that_is_gone_is_named_by_its_id() {
          may have been removed)."
     );
 }
+
+#[test]
+fn every_landing_state_has_words() {
+    let said: Vec<&str> = [
+        TaskDisposition::Pending,
+        TaskDisposition::Applied,
+        TaskDisposition::Discarded,
+        TaskDisposition::Landed,
+        TaskDisposition::Resolving,
+        TaskDisposition::NeedsYou,
+        TaskDisposition::Undone,
+    ]
+    .into_iter()
+    .map(disposition_label)
+    .collect();
+    assert_eq!(
+        said,
+        [
+            "not landed",
+            "applied",
+            "discarded",
+            "landed",
+            "resolving conflicts",
+            "a file waits for the user",
+            "undone",
+        ]
+    );
+}

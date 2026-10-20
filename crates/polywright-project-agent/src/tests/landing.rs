@@ -1114,7 +1114,12 @@ fn round_four_tasks_land_through_the_new_engine_once() {
 #[test]
 fn a_round_four_task_that_cannot_be_read_is_left_and_said() {
     let unit = Rig::new(Vec::new()).unit();
-    unit.rig.store.inner.save_task(&round_four("old")).unwrap();
+    // One whose base was never recorded starts from HEAD.
+    let headless = TaskRecord {
+        base: None,
+        ..round_four("old")
+    };
+    unit.rig.store.inner.save_task(&headless).unwrap();
     unit.rig.vcs.fail.set("changed");
     unit.service.migrate();
     let said = notices(&unit.events());
@@ -1308,4 +1313,64 @@ fn two_tasks_that_add_the_same_panel_page_resolve_and_land() {
     assert_eq!(history.len(), 2);
     assert_eq!(history[0].task, second);
     h.stop();
+}
+
+// ── Through the worker's commands ───────────────────────────────────────
+
+#[test]
+fn the_landing_commands_reach_the_service() {
+    use polywright_core::Command;
+
+    let mut h = Rig::new(Vec::new()).start();
+    let gone = id("gone");
+    let subject = Subject::Task(gone.clone());
+    h.send(Command::LoadHistory);
+    h.next("the history", &|e| matches!(e, Event::History(_)));
+    h.send(Command::LoadDiff(gone.clone()));
+    h.next("the diff", &|e| matches!(e, Event::Diff { .. }));
+    h.send(Command::LandTask(gone.clone()));
+    assert_eq!(h.refused(&subject), NOTHING_TO_LAND);
+    h.send(Command::UndoTask(gone.clone()));
+    assert_eq!(h.refused(&subject), NOTHING_TO_UNDO);
+    h.send(Command::ResolveConflict {
+        task: gone,
+        path: "a.js".to_string(),
+        choice: ConflictChoice::KeepMine,
+    });
+    h.refused(&subject);
+    h.rig.store.fail.set("load_tasks");
+    h.send(Command::LoadTasks);
+    assert!(h.notice().starts_with("Could not read the task records: "));
+    h.rig.store.fail.clear("load_tasks");
+    h.send(Command::SetCommitLanded(true));
+    let settings = std::sync::Arc::clone(&h.rig.settings);
+    polywright_testkit::wait_until("the setting to be saved", &mut || {
+        polywright_core::settings::SettingsStore::load(&settings.inner)
+            .is_ok_and(|saved| saved.commit_landed)
+    });
+    h.stop();
+}
+
+#[test]
+fn a_resolver_whose_copy_is_gone_still_lands_the_choices_it_made() {
+    let unit = Rig::new(Vec::new()).unit();
+    // A file the task removed, which the project changed: nothing to seed.
+    let removed = Conflict {
+        theirs: None,
+        marked: None,
+        ..conflict("gone.js")
+    };
+    conflicted(&unit, "t1", vec![conflict("b.js"), removed]);
+    let resolver = resolver_of(&unit, "t1");
+    assert!(!resolver.workdir.join("gone.js").exists());
+    let workspace = unit.rig.lander.find(&resolver.id).unwrap();
+    unit.rig.lander.close(&workspace).unwrap();
+    let result = answer(&[
+        ("b.js", Resolution::Theirs, "newer"),
+        ("gone.js", Resolution::Ours, "still used"),
+    ]);
+    finish_resolver(&unit, resolver, TaskStatus::Succeeded, &result);
+    let task = saved(&unit, "t1");
+    assert_eq!(task.disposition, TaskDisposition::Landed);
+    assert_eq!(task.landing.unwrap().files, ["a.css", "b.js", "gone.js"]);
 }

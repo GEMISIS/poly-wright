@@ -118,9 +118,10 @@ impl Service {
         let files = conflicts
             .iter()
             .filter(|conflict| !conflict.binary)
+            // A file the task removed has nothing to seed.
             .filter_map(|conflict| {
-                let marked = conflict.marked.as_ref().or(conflict.theirs.as_ref())?;
-                Some((conflict.path.clone(), marked.clone().into_bytes()))
+                let marked = conflict.marked.as_ref().or(conflict.theirs.as_ref());
+                marked.map(|marked| (conflict.path.clone(), marked.clone().into_bytes()))
             })
             .collect();
         let paths: Vec<&str> = conflicts
@@ -235,9 +236,10 @@ impl Service {
             .cloned()
             .collect();
         let fence: Vec<String> = open.iter().map(|conflict| conflict.path.clone()).collect();
-        if let Some(workspace) = workspace {
-            self.fence_resolver(workspace, &fence);
-        }
+        // A resolver whose workspace is gone wrote nothing to fence.
+        workspace
+            .into_iter()
+            .for_each(|workspace| self.fence_resolver(workspace, &fence));
         let target = self.workspace_of(record);
         let mut settled = Vec::new();
         let mut again = Vec::new();
@@ -420,9 +422,8 @@ impl Service {
 fn settle_path(record: &mut TaskRecord, path: &str) {
     let landing = record.landing.get_or_insert_with(TaskLanding::default);
     landing.conflicts.retain(|conflict| conflict.path != path);
-    if !landing.files.iter().any(|file| file == path) {
-        landing.files.push(path.to_string());
-    }
+    let known = landing.files.iter().any(|file| file == path);
+    landing.files.extend((!known).then(|| path.to_string()));
 }
 
 /// `path`'s conflict in `record` waits for the user, for `why`.

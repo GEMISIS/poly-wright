@@ -443,12 +443,18 @@ impl TestBackend {
 impl Backend for TestBackend {
     fn probe(&self) -> BoxFuture<'_, BackendStatus> {
         let gated = self.fail.has("gate_probe");
+        let down = self.fail.has("probe_down");
         let probe = self.inner.probe();
         Box::pin(async move {
             if gated {
                 self.probes.acquire().await.unwrap().forget();
             }
-            probe.await
+            match down {
+                true => BackendStatus::NotInstalled {
+                    hint: "brew install leviath".to_string(),
+                },
+                false => probe.await,
+            }
         })
     }
     fn start(

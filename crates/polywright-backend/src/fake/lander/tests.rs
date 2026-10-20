@@ -30,11 +30,10 @@ fn a_workspace_is_a_folder_that_starts_with_the_default_changes() {
         [added("a.js"), added("b.css")],
         "sorted by path"
     );
-    lander.set_changes(&task("t1"), vec![FileChange::Deleted("old.md".to_string())]);
-    assert_eq!(
-        lander.changes(&workspace).unwrap(),
-        [FileChange::Deleted("old.md".to_string())]
-    );
+    let modified = FileChange::Modified("z.md".to_string());
+    let deleted = FileChange::Deleted("old.md".to_string());
+    lander.set_changes(&task("t1"), vec![modified.clone(), deleted.clone()]);
+    assert_eq!(lander.changes(&workspace).unwrap(), [deleted, modified]);
 }
 
 #[test]

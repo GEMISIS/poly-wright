@@ -758,6 +758,20 @@ fn a_scout_that_cannot_start_says_why() {
         "{message}"
     );
     h.stop();
+
+    // Leviath went away since the request was made.
+    let mut h = started(checking());
+    let (request, _) = needed(&mut h);
+    h.rig.backend.fail.set("probe_down");
+    h.send(Command::AllowWebResearch {
+        request: request.clone(),
+        allow: true,
+        brave_key: None,
+    });
+    assert_eq!(scout_finished(&mut h), None);
+    let message = h.refused(&Subject::Capability(request));
+    assert!(message.contains("brew install leviath"), "{message}");
+    h.stop();
 }
 
 /// The scout of a fresh request found [`script`].

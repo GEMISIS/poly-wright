@@ -697,3 +697,19 @@ fn specialists_that_take_it_learn_which_files_panels_show() {
     };
     assert_eq!(unit.service.maintained(&no_inputs), None);
 }
+
+#[test]
+fn only_a_new_panel_file_adds_a_panel() {
+    let workspace = WorkspaceManifest::default();
+    assert_eq!(
+        added_panel(".polywright/panels/roadmap.json", &workspace),
+        Some("roadmap".to_string())
+    );
+    for path in [
+        "src/panels/roadmap.json",
+        ".polywright/workspace.toml",
+        ".polywright/panels/roadmap/data.md",
+    ] {
+        assert_eq!(added_panel(path, &workspace), None, "{path}");
+    }
+}

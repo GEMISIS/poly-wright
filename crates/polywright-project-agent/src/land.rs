@@ -123,11 +123,14 @@ impl Service {
         let entry = record.landing.get_or_insert_with(TaskLanding::default);
         entry.problem = None;
         entry.details = None;
-        for path in landing.landed.iter().chain(&landing.merged) {
-            if !entry.files.contains(path) {
-                entry.files.push(path.clone());
-            }
-        }
+        let new: Vec<String> = landing
+            .landed
+            .iter()
+            .chain(&landing.merged)
+            .filter(|path| !entry.files.contains(path))
+            .cloned()
+            .collect();
+        entry.files.extend(new);
         self.reload_panels(&landing);
         if landing.conflicts.is_empty() {
             return self.finish_landing(record, workspace);
@@ -147,14 +150,10 @@ impl Service {
     /// an undo, undone), its workspace closes, and it is committed when the
     /// user asked for that.
     pub(crate) fn finish_landing(&self, record: &mut TaskRecord, workspace: &Workspace) {
-        let undoing = record
-            .landing
-            .as_ref()
-            .is_some_and(|landing| landing.undoing);
-        if let Some(landing) = record.landing.as_mut() {
-            landing.conflicts.clear();
-            landing.undoing = false;
-        }
+        let landing = record.landing.get_or_insert_with(TaskLanding::default);
+        let undoing = landing.undoing;
+        landing.conflicts.clear();
+        landing.undoing = false;
         record.disposition = match undoing {
             true => TaskDisposition::Undone,
             false => TaskDisposition::Landed,
