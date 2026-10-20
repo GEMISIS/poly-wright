@@ -365,12 +365,11 @@ fn a_panel_that_cannot_land_stays_in_the_workspace() {
     live(&unit, record(&workspace.dir, Some("run_build")));
     track(&unit, building(4), false);
     let backend = &unit.rig.backend.inner;
-    // Its file does not merge.
-    lander
-        .conflicts
-        .lock()
-        .unwrap()
-        .insert(".polywright/panels/one.json".to_string());
+    // Its file does not merge: the project made one of its own meanwhile.
+    let root = unit.rig.project.root.clone();
+    let mine = "{\"made\": \"by the user\"}\n";
+    std::fs::create_dir_all(root.join(".polywright/panels")).unwrap();
+    std::fs::write(root.join(".polywright/panels/one.json"), mine).unwrap();
     backend.set_worker_outputs(Ok(vec![built("one", "One")]));
     unit.service.pop_in(&task());
     // Its changes cannot be read.
@@ -393,8 +392,10 @@ fn a_panel_that_cannot_land_stays_in_the_workspace() {
     let ids: Vec<&str> = now.built.iter().map(|(id, _)| id.as_str()).collect();
     assert_eq!(ids, ["one", "two", "three"]);
     assert!(now.landed.is_empty());
-    let root = &unit.rig.project.root;
-    assert!(!root.join(".polywright/panels/one.json").exists());
+    assert_eq!(
+        std::fs::read_to_string(root.join(".polywright/panels/one.json")).unwrap(),
+        mine
+    );
     assert!(workspace.dir.join(".polywright/panels/one.json").exists());
     let events = unit.events();
     assert!(!events.iter().any(|e| matches!(e, Event::Workspace(_))));

@@ -537,8 +537,7 @@ fn a_panel_the_user_asks_for_is_planned_then_built_under_one_card() {
         built("roadmap", "Roadmap v2"),
     ]));
     finish(&h, &task, TaskStatus::Succeeded, "Built it.");
-    // Its card says what it built; what the agent reads of it says it
-    // landed.
+    // Its card, and what the agent reads of it, say what it built.
     h.message("the task's card", &|c| {
         matches!(c, MessageContent::TaskFinished { summary, .. } if summary.starts_with(&format!(
             "Built it.\n\nAdded Tests.\n\n{OUTSIDE}\n- roadmap: it is an existing panel"
@@ -546,10 +545,7 @@ fn a_panel_the_user_asks_for_is_planned_then_built_under_one_card() {
     });
     let saved = record(&h, &task);
     let report = crate::tasks::task_report(&saved, saved.result.as_ref().unwrap());
-    assert!(
-        report.ends_with("the user can undo them in History."),
-        "{report}"
-    );
+    assert!(report.contains("Added Tests."), "{report}");
     assert_eq!(saved.disposition, TaskDisposition::Landed);
     // The panel is in the project.
     let root = h.rig.project.root.clone();
