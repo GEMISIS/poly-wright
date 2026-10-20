@@ -260,6 +260,104 @@ fn a_running_task_that_changes_a_bound_file_offers_its_version_until_it_ends() {
 }
 
 #[test]
+fn a_pill_goes_when_the_task_s_last_update_came_before_its_record_ended() {
+    let unit = unit();
+    let workspace = TempProject::new();
+    write(workspace.path(), "docs/a.md", "A by the task");
+    save(&unit, vec![view("arch", &["docs/a.md"])]);
+    let mut record = task("t1", workspace.path());
+    unit.rig.store.inner.save_task(&record).unwrap();
+    let version = pending("arch", "t1", &[("docs/a.md", "A by the task")]);
+    assert_eq!(pendings(look(&unit)), [version]);
+    // The task's last update is heard while its record still says it runs.
+    unit.service
+        .panels
+        .observe(&Event::TaskUpdated(Box::new(record.clone())));
+    assert_eq!(look(&unit), []);
+    // Then its record ends, with no update to say so.
+    record.status = TaskStatus::Failed {
+        message: "It stopped".to_string(),
+    };
+    unit.rig.store.inner.save_task(&record).unwrap();
+    assert_eq!(
+        look(&unit),
+        [pending("arch", "t1", &[])],
+        "a version shown is checked every look"
+    );
+    assert_eq!(look(&unit), []);
+}
+
+#[test]
+fn a_pill_goes_when_its_task_is_heard_to_end_whatever_its_record_says() {
+    let ends: [fn(&mut TaskRecord); 6] = [
+        |record| record.status = TaskStatus::Succeeded,
+        |record| record.status = TaskStatus::Cancelled,
+        |record| record.disposition = TaskDisposition::Landed,
+        |record| record.disposition = TaskDisposition::Discarded,
+        |record| record.disposition = TaskDisposition::Resolving,
+        |record| record.disposition = TaskDisposition::Undone,
+    ];
+    for end in ends {
+        let unit = unit();
+        let workspace = TempProject::new();
+        write(workspace.path(), "docs/a.md", "A by the task");
+        save(&unit, vec![view("arch", &["docs/a.md"])]);
+        let record = task("t1", workspace.path());
+        unit.rig.store.inner.save_task(&record).unwrap();
+        assert_eq!(pendings(look(&unit)).len(), 1);
+        let mut ended = record.clone();
+        end(&mut ended);
+        unit.service.emit(Event::TaskUpdated(Box::new(ended)));
+        // A late update, saved after the end, says it runs.
+        unit.service
+            .panels
+            .observe(&Event::TaskUpdated(Box::new(record)));
+        unit.events();
+        assert_eq!(look(&unit), [pending("arch", "t1", &[])], "the pill goes");
+        assert_eq!(look(&unit), [], "and stays gone");
+    }
+}
+
+#[test]
+fn the_look_after_the_last_task_ends_checks_the_versions_once_more() {
+    let unit = unit();
+    let root = unit.rig.project.root.clone();
+    let workspace = TempProject::new();
+    write(&root, "docs/a.md", "A");
+    write(workspace.path(), "docs/a.md", "A");
+    save(&unit, vec![view("arch", &["docs/a.md"])]);
+    let record = task("t1", workspace.path());
+    unit.rig.store.inner.save_task(&record).unwrap();
+    unit.service
+        .state()
+        .tasks
+        .insert(record.id.clone(), live(&record));
+    assert_eq!(pendings(look(&unit)), [], "nothing changed yet");
+    // Its last change, and it is followed no more, with no update.
+    write(workspace.path(), "docs/a.md", "A by the task");
+    unit.service.state().tasks.clear();
+    assert_eq!(
+        pendings(look(&unit)),
+        [pending("arch", "t1", &[("docs/a.md", "A by the task")])]
+    );
+}
+
+/// `record` as a live task.
+fn live(record: &TaskRecord) -> crate::tasks::LiveTask {
+    crate::tasks::LiveTask {
+        record: record.clone(),
+        activity: polywright_core::ActivityId(1),
+        caller: None,
+        scout: None,
+        filing: false,
+        interactions: BTreeMap::new(),
+        doing: Default::default(),
+        stopping: false,
+        accepts: None,
+    }
+}
+
+#[test]
 fn a_running_task_s_workspace_is_looked_at_every_time() {
     let unit = unit();
     let root = unit.rig.project.root.clone();
@@ -271,20 +369,10 @@ fn a_running_task_s_workspace_is_looked_at_every_time() {
     unit.rig.store.inner.save_task(&record).unwrap();
     assert_eq!(pendings(look(&unit)), [], "nothing changed yet");
     // The task is live: its workspace changes without an event.
-    unit.service.state().tasks.insert(
-        record.id.clone(),
-        crate::tasks::LiveTask {
-            record: record.clone(),
-            activity: polywright_core::ActivityId(1),
-            caller: None,
-            scout: None,
-            filing: false,
-            interactions: BTreeMap::new(),
-            doing: Default::default(),
-            stopping: false,
-            accepts: None,
-        },
-    );
+    unit.service
+        .state()
+        .tasks
+        .insert(record.id.clone(), live(&record));
     write(workspace.path(), "docs/a.md", "A, being changed");
     assert_eq!(
         pendings(look(&unit)),
