@@ -69,6 +69,10 @@ pub struct FakeHost {
     pub existing: Vec<PathBuf>,
     pub random_fails: bool,
     pub pid: u32,
+    /// The folders `make_dir` was asked for.
+    pub made: Mutex<Vec<PathBuf>>,
+    /// Whether `make_dir` fails.
+    pub make_dir_fails: bool,
 }
 
 impl FakeHost {
@@ -118,6 +122,13 @@ impl Host for FakeHost {
     }
     fn pid(&self) -> u32 {
         self.pid
+    }
+    fn make_dir(&self, path: &Path) -> io::Result<()> {
+        self.made.lock().unwrap().push(path.to_path_buf());
+        match self.make_dir_fails {
+            true => Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+            false => Ok(()),
+        }
     }
 }
 
@@ -803,7 +814,7 @@ impl Rig {
     /// The sidecar context.
     pub fn ctx(&self, timings: Timings) -> crate::sidecar::Ctx {
         crate::sidecar::Ctx {
-            project_root: PathBuf::from("/p"),
+            workdir_root: PathBuf::from("/p"),
             lev: Some(PathBuf::from("/opt/lev")),
             window: "w 1".into(),
             host: Arc::new(FakeHost::plain()),

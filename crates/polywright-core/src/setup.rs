@@ -159,6 +159,10 @@ pub struct SetupReport {
     /// [`UserSettings::panel_storage`](crate::settings::UserSettings::panel_storage)).
     #[serde(default)]
     pub panel_storage: PanelStorage,
+    /// Whether each landed task is committed to git (see
+    /// [`UserSettings::commit_landed`](crate::settings::UserSettings::commit_landed)).
+    #[serde(default)]
+    pub commit_landed: bool,
 }
 
 #[cfg(test)]
@@ -187,6 +191,7 @@ mod tests {
                 preference: vec!["anthropic".to_string()],
             },
             panel_storage: PanelStorage::Local,
+            commit_landed: true,
         }
     }
 
@@ -222,6 +227,7 @@ mod tests {
             "run_without_asking",
             "meta_preference",
             "panel_storage",
+            "commit_landed",
         ] {
             fields.remove(field);
         }
@@ -235,6 +241,7 @@ mod tests {
                 run_without_asking: false,
                 meta_preference: ProviderPreference::Unknown,
                 panel_storage: PanelStorage::Committed,
+                commit_landed: false,
                 ..report()
             }
         );

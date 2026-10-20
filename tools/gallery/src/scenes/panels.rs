@@ -44,10 +44,18 @@ const ROADMAP_WITH_AUTH: &str = r#"{"components": [
    {"title": "Keyboard-first quick add", "done": false}
  ], "owner": "Sam"}}"#;
 
-/// Northstar with the "Add auth" task waiting in Changes, the roadmap open
-/// and the drawer closed.
+/// Northstar with the "Add auth" task changing the roadmap in its
+/// workspace, the roadmap open and the drawer closed.
 fn waiting(stage: &mut Stage) {
-    let task = fixtures::finished_task("t1", "Add auth", 12);
+    let task = fixtures::task(
+        "t1",
+        "Add auth",
+        "coder",
+        polywright_core::TaskStatus::Running {
+            stage: Some("Writing the sign-in flow".to_string()),
+        },
+        12,
+    );
     common::answer(
         stage,
         Startup {

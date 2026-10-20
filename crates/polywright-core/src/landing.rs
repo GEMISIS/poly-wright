@@ -189,4 +189,148 @@ pub trait Lander: Send + Sync {
     ///
     /// [`LandError::Io`] when the history cannot be read.
     fn history(&self) -> Result<Vec<LandRecord>, LandError>;
+
+    /// What `task` changed, as a unified diff with a `diff --git` line per
+    /// file: what its landing did to the project once it has landed, and
+    /// otherwise what its workspace changed against the copy it started
+    /// from. History shows the first; a failed task's "See what it did" the
+    /// second.
+    ///
+    /// Added after the seam was first frozen, with this default, so a
+    /// lander written before it still builds.
+    ///
+    /// # Errors
+    ///
+    /// [`LandError::Missing`] when the task has neither, or
+    /// [`LandError::Io`].
+    fn diff(&self, task: &TaskId) -> Result<String, LandError> {
+        Err(LandError::Missing {
+            what: "landing".to_string(),
+            task: task.0.clone(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A lander that has nothing: every call finds nothing to do.
+    struct Empty;
+
+    impl Lander for Empty {
+        fn open(&self, task: &TaskId) -> Result<Workspace, LandError> {
+            Ok(Workspace {
+                task: task.clone(),
+                dir: PathBuf::from("/w"),
+            })
+        }
+        fn find(&self, _task: &TaskId) -> Option<Workspace> {
+            None
+        }
+        fn changes(&self, _workspace: &Workspace) -> Result<Vec<FileChange>, LandError> {
+            Ok(Vec::new())
+        }
+        fn revert(&self, _workspace: &Workspace, _paths: &[String]) -> Result<(), LandError> {
+            Ok(())
+        }
+        fn land(
+            &self,
+            _workspace: &Workspace,
+            _paths: Option<&[String]>,
+        ) -> Result<Landing, LandError> {
+            Ok(Landing::default())
+        }
+        fn resolve(
+            &self,
+            _workspace: &Workspace,
+            path: &str,
+            _contents: Option<&[u8]>,
+        ) -> Result<Landing, LandError> {
+            Err(LandError::Refused(path.to_string()))
+        }
+        fn undo(&self, task: &TaskId) -> Result<Landing, LandError> {
+            Err(LandError::Missing {
+                what: "landing".to_string(),
+                task: task.0.clone(),
+            })
+        }
+        fn close(&self, _workspace: &Workspace) -> Result<(), LandError> {
+            Ok(())
+        }
+        fn history(&self) -> Result<Vec<LandRecord>, LandError> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[test]
+    fn a_lander_without_its_own_diff_has_none_to_show() {
+        let lander = Empty;
+        let task = TaskId("task_1".to_string());
+        let workspace = lander.open(&task).unwrap();
+        assert_eq!(lander.find(&task), None);
+        assert_eq!(lander.changes(&workspace), Ok(Vec::new()));
+        assert_eq!(lander.revert(&workspace, &[]), Ok(()));
+        assert_eq!(lander.land(&workspace, None), Ok(Landing::default()));
+        assert_eq!(
+            lander.resolve(&workspace, ".git/config", None),
+            Err(LandError::Refused(".git/config".to_string()))
+        );
+        assert!(lander.undo(&task).is_err());
+        assert_eq!(lander.close(&workspace), Ok(()));
+        assert_eq!(lander.history(), Ok(Vec::new()));
+        let missing = lander.diff(&task).unwrap_err();
+        assert_eq!(missing.to_string(), "no landing for task task_1");
+    }
+
+    #[test]
+    fn errors_say_what_failed_in_words() {
+        let io = LandError::Io {
+            action: "write".to_string(),
+            path: "src/app.js".to_string(),
+            message: "disk full".to_string(),
+        };
+        assert_eq!(io.to_string(), "couldn't write src/app.js: disk full");
+        let refused = LandError::Refused(".git/HEAD".to_string());
+        assert_eq!(
+            refused.to_string(),
+            ".git/HEAD is not a project file landing can change"
+        );
+    }
+
+    #[test]
+    fn landing_types_round_trip() {
+        let record = LandRecord {
+            task: TaskId("task_1".to_string()),
+            at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
+            files: vec![
+                FileChange::Added("a".to_string()),
+                FileChange::Modified("b".to_string()),
+                FileChange::Deleted("c".to_string()),
+            ],
+            undone: false,
+        };
+        let json = serde_json::to_string(&record).unwrap();
+        assert_eq!(serde_json::from_str::<LandRecord>(&json).unwrap(), record);
+        let landing = Landing {
+            landed: vec!["a".to_string()],
+            merged: vec!["b".to_string()],
+            conflicts: vec![Conflict {
+                path: "c".to_string(),
+                base: None,
+                ours: Some("x\n".to_string()),
+                theirs: Some("y\n".to_string()),
+                marked: None,
+                binary: false,
+            }],
+        };
+        let json = serde_json::to_string(&landing).unwrap();
+        assert_eq!(serde_json::from_str::<Landing>(&json).unwrap(), landing);
+        let workspace = Workspace {
+            task: TaskId("task_1".to_string()),
+            dir: PathBuf::from("/w/task_1"),
+        };
+        let json = serde_json::to_string(&workspace).unwrap();
+        assert_eq!(serde_json::from_str::<Workspace>(&json).unwrap(), workspace);
+    }
 }

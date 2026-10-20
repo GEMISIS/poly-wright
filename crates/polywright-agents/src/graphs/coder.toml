@@ -4,9 +4,9 @@
 # discover -> plan -> implement -> review -> summary
 #
 # What differs from the bundled coder, and why:
-# - PolyWright runs it in a task worktree that the user later applies or
-#   discards, and the Project Agent has already settled the task with the
-#   user. So there is no plan-approval checkpoint and no ask_user_* tool:
+# - PolyWright runs it in the task's own copy of the project, which lands
+#   in the project when it finishes (the user can undo it), and the Project
+#   Agent has already settled the task with the user. So there is no plan-approval checkpoint and no ask_user_* tool:
 #   nobody is there to answer questions.
 # - Shell commands still ask the user, through PolyWright, one prompt per
 #   call (see `tool_permissions` below). So every stage with a shell reads
@@ -35,7 +35,7 @@
 
 [graph]
 title = "PolyWright coder"
-description = "One bounded code change in a PolyWright task worktree, with tests, ending in a summary of what changed"
+description = "One bounded code change in a PolyWright task's copy of the project, with tests, ending in a summary of what changed"
 entry = "discover"
 
 # An unattended task's launch allows write_file and edit_file and nothing

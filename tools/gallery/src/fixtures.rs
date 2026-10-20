@@ -8,11 +8,14 @@ use polywright_core::conversation::{Message, MessageContent, Question, QuestionO
 use polywright_core::decision::{
     AutonomyLevel, DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
+use polywright_core::landing::{self, LandRecord};
 use polywright_core::settings::CredentialSource;
 use polywright_core::setup::{
     BackendStatus, CredentialStatus, KeyOrigin, ProviderPreference, SetupReport,
 };
-use polywright_core::task::{ChangedFile, FileChange, TaskDisposition, TaskRecord, TaskResult};
+use polywright_core::task::{
+    ChangedFile, FileChange, OpenConflict, TaskDisposition, TaskLanding, TaskRecord, TaskResult,
+};
 use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
 use polywright_core::{ConversationId, DecisionId, MessageId, QuestionId, TaskId, TaskStatus};
 
@@ -95,9 +98,11 @@ pub fn task(
         title: title.to_string(),
         instructions: "Add a keyboard-first quick-add bar to the roadmap.".to_string(),
         constraints: Vec::new(),
-        workdir: PathBuf::from("/Users/sam/Projects/northstar/.polywright/tasks/t1"),
-        branch: Some(format!("polywright/{id}")),
-        base: Some("main".to_string()),
+        workdir: PathBuf::from(format!(
+            "/Users/sam/Library/Application Support/dev.polywright.app/landing/northstar/work/{id}"
+        )),
+        branch: None,
+        base: None,
         created_at: ago(minutes_ago).into(),
         status,
         run_id: None,
@@ -105,12 +110,97 @@ pub fn task(
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
         auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
     }
 }
 
-/// A finished task with a result waiting for review.
+/// A finished task whose changes landed in `files`.
+pub fn landed_task(id: &str, title: &str, minutes_ago: u64, files: &[&str]) -> TaskRecord {
+    TaskRecord {
+        landing: Some(TaskLanding {
+            files: files.iter().map(ToString::to_string).collect(),
+            ..TaskLanding::default()
+        }),
+        ..finished_task(id, title, minutes_ago)
+    }
+}
+
+/// A finished task with `conflicts` still to settle, the rest landed.
+pub fn conflicted_task(
+    id: &str,
+    title: &str,
+    minutes_ago: u64,
+    disposition: TaskDisposition,
+    conflicts: Vec<OpenConflict>,
+) -> TaskRecord {
+    TaskRecord {
+        disposition,
+        landing: Some(TaskLanding {
+            files: vec!["src/roadmap/QuickAdd.tsx".to_string()],
+            conflicts,
+            ..TaskLanding::default()
+        }),
+        ..finished_task(id, title, minutes_ago)
+    }
+}
+
+/// A file a task and the user both changed: waiting for the user with the
+/// resolver's reason `why`, or with the resolver while `why` is `None`.
+pub fn open_conflict(path: &str, why: Option<&str>) -> OpenConflict {
+    OpenConflict {
+        path: path.to_string(),
+        binary: false,
+        unresolved: why.map(str::to_string),
+        compare: format!(
+            "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n\
+             @@ -12,9 +12,10 @@ export function App() {{\n\
+             \x20  return (\n\
+             \x20    <div className=\"app\">\n\
+             -      <Header compact />\n\
+             -      <Roadmap quarters={{4}} />\n\
+             +      <Header sticky showSearch />\n\
+             +      <Roadmap quarters={{4}} quickAdd />\n\
+             +      <QuickAddHint />\n\
+             \x20      <Footer />\n\
+             \x20    </div>\n\
+             \x20  );\n"
+        ),
+        theirs: Some("export function App() {}\n".to_string()),
+        ours: Some("0123".to_string()),
+    }
+}
+
+/// What the history says task `id` landed `minutes_ago`: each of `files`,
+/// changed as its letter says (`A`, `M` or `D`, then a space).
+pub fn land_record(id: &str, minutes_ago: u64, files: &[&str]) -> LandRecord {
+    LandRecord {
+        task: TaskId(id.to_string()),
+        at: ago(minutes_ago).into(),
+        files: files
+            .iter()
+            .map(|file| match file.split_once(' ') {
+                Some(("A", path)) => landing::FileChange::Added(path.to_string()),
+                Some(("D", path)) => landing::FileChange::Deleted(path.to_string()),
+                Some((_, path)) => landing::FileChange::Modified(path.to_string()),
+                None => landing::FileChange::Modified(file.to_string()),
+            })
+            .collect(),
+        undone: false,
+    }
+}
+
+/// A finished task whose two files landed in the project.
 pub fn finished_task(id: &str, title: &str, minutes_ago: u64) -> TaskRecord {
     TaskRecord {
+        disposition: TaskDisposition::Landed,
+        landing: Some(TaskLanding {
+            files: vec![
+                "src/roadmap/QuickAdd.tsx".to_string(),
+                "src/roadmap/Roadmap.tsx".to_string(),
+            ],
+            ..TaskLanding::default()
+        }),
         result: Some(TaskResult {
             summary: "Added a quick-add bar above the roadmap. Press N to focus it; Enter adds a \
                       goal to the current quarter."
@@ -256,6 +346,7 @@ pub fn ready_report() -> SetupReport {
             made_default: false,
         },
         panel_storage: Default::default(),
+        commit_landed: false,
     }
 }
 

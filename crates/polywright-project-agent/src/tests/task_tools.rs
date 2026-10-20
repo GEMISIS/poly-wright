@@ -122,7 +122,7 @@ fn task_status_reports_one_task_or_all_of_them() {
         got[1],
         (
             format!(
-                "- Make it blue [{}] (coder, queued; changes pending review): no files changed",
+                "- Make it blue [{}] (coder, queued; changes not landed): no files changed",
                 task.0
             ),
             false

@@ -1,13 +1,14 @@
 //! Specialist tasks: their records, the input they wait for, their diffs,
-//! and the actions the user has asked for.
+//! what landed (History), and the actions the user has asked for.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use polywright_audio::Cue;
 use polywright_core::TaskId;
 use polywright_core::decision::Door;
+use polywright_core::landing::LandRecord;
 use polywright_core::progress::Doing;
-use polywright_core::task::{TaskDisposition, TaskRecord};
+use polywright_core::task::TaskRecord;
 use polywright_core::{AnswerChoice, MessageDelivery, TaskStatus};
 
 use crate::detail::AgentView;
@@ -86,10 +87,12 @@ pub(crate) struct SentMessage {
 /// What the user asked to do with a finished task's changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TaskAction {
-    /// Merge them into the project.
-    Apply,
-    /// Throw them away.
-    Discard,
+    /// Undo its landing.
+    Undo,
+    /// Land what it did, after all.
+    Land,
+    /// Settle one of its conflicts.
+    Resolve,
 }
 
 /// Where a task's diff is.
@@ -116,9 +119,13 @@ pub(crate) struct Tasks {
     pub(crate) answering: BTreeSet<TaskId>,
     /// Tasks the user asked to cancel.
     pub(crate) cancelling: BTreeSet<TaskId>,
-    /// Apply or Discard sent, until the record changes or a notice says why
-    /// not.
+    /// Undo, Land or a conflict's choice sent, until the record changes or
+    /// a notice says why not.
     pub(crate) acting: BTreeMap<TaskId, TaskAction>,
+    /// Every landed task, newest first, as the worker last listed them.
+    pub(crate) history: Vec<LandRecord>,
+    /// Whether the history was asked for and has not arrived.
+    pub(crate) history_loading: bool,
     /// Diffs, by task.
     pub(crate) diffs: BTreeMap<TaskId, DiffState>,
     /// Why the last command about a task was refused, until the user sends
@@ -177,6 +184,11 @@ impl Tasks {
         let index = self.records.iter().position(|old| old.id == record.id);
         let old = index.and_then(|index| self.records.get(index));
         let cue = change_cue(old, &record);
+        // Undo, Land and a conflict's choice answer by changing where the
+        // task's changes stand.
+        let settled = old.is_some_and(|old| {
+            old.disposition != record.disposition || old.landing != record.landing
+        });
         let id = record.id.clone();
         if !matches!(record.status, TaskStatus::NeedsAttention { .. }) {
             self.needs_input.remove(&id);
@@ -186,7 +198,7 @@ impl Tasks {
             self.cancelling.remove(&id);
             self.doing.remove(&id);
         }
-        if record.disposition != TaskDisposition::Pending {
+        if settled {
             self.acting.remove(&id);
         }
         match index {
@@ -236,6 +248,17 @@ impl Tasks {
     /// Whether a new request arrived since the last call.
     pub(crate) fn take_arrived(&mut self) -> bool {
         std::mem::take(&mut self.arrived)
+    }
+
+    /// The landing history arrived.
+    pub(crate) fn landed(&mut self, history: Vec<LandRecord>) {
+        self.history = history;
+        self.history_loading = false;
+    }
+
+    /// The landing record of `task`, if it landed.
+    pub(crate) fn landing(&self, task: &TaskId) -> Option<&LandRecord> {
+        self.history.iter().find(|record| &record.task == task)
     }
 
     /// The user sent `text` to `task`.
@@ -295,8 +318,9 @@ impl Tasks {
     }
 
     /// A command about `task` was refused. The event does not say which, so
-    /// everything the task waited on is settled: an answer, a cancel, an
-    /// apply or discard, and a diff, which shows the reason in its place.
+    /// everything the task waited on is settled: an answer, a cancel,
+    /// an undo, a landing or a conflict's choice, and a diff, which shows
+    /// the reason in its place.
     pub(crate) fn refused(&mut self, task: TaskId, message: String) {
         self.unsent(&task);
         self.answering.remove(&task);
@@ -320,8 +344,9 @@ impl Tasks {
         (!in_diff).then_some(message.as_str())
     }
 
-    /// A notice arrived. Apply and Discard answer only by changing the
-    /// record, so a notice in their place says why they could not.
+    /// A notice arrived. Undo, Land and a conflict's choice answer only by
+    /// changing the record, so a notice in their place says why they could
+    /// not.
     pub(crate) fn notice(&mut self) {
         self.acting.clear();
     }
@@ -333,6 +358,7 @@ impl Tasks {
             self.unsent(task);
         }
         self.loading = false;
+        self.history_loading = false;
         self.answering.clear();
         self.cancelling.clear();
         self.acting.clear();
@@ -342,8 +368,8 @@ impl Tasks {
 }
 
 /// The cue a change from `old` to `new` deserves, if any: Done when the
-/// task succeeds, Error when it fails. Applying its changes is the user's
-/// own doing, so it is silent.
+/// task succeeds, Error when it fails. Its landing, undoing it, and its
+/// conflicts settling are silent.
 pub(crate) fn change_cue(old: Option<&TaskRecord>, new: &TaskRecord) -> Option<Cue> {
     match old {
         Some(old) if old.status == new.status => None,

@@ -8,13 +8,16 @@
 pub(crate) mod agents;
 pub(crate) mod answers;
 pub(crate) mod banners;
-pub(crate) mod changes;
 pub(crate) mod common;
+pub(crate) mod conflict;
 pub(crate) mod conversation;
 pub(crate) mod decisions;
 pub(crate) mod diagram;
+pub(crate) mod diff_view;
 pub(crate) mod editor;
 pub(crate) mod generated;
+pub(crate) mod history;
+pub(crate) mod landing;
 pub(crate) mod messages;
 pub(crate) mod notices;
 pub(crate) mod panel_frame;
@@ -43,8 +46,8 @@ pub(crate) enum Page {
     /// opens.
     #[default]
     ProjectStart,
-    /// The changes specialist tasks made, to review and apply.
-    Changes,
+    /// What tasks changed in the project, newest first, to see and undo.
+    History,
     /// The decision ledger.
     Decisions,
     /// The specialists the Project Agent hands work to.
@@ -61,7 +64,7 @@ impl Page {
     pub(crate) fn label(&self) -> &'static str {
         match self {
             Self::ProjectStart => "Project start",
-            Self::Changes => "Changes",
+            Self::History => "History",
             Self::Decisions => "Decisions",
             Self::Agents => "Agents",
             Self::Panel(_) => "Panel",
@@ -69,12 +72,12 @@ impl Page {
         }
     }
 
-    /// How the page is remembered between runs, such as `changes` or
+    /// How the page is remembered between runs, such as `history` or
     /// `panel:roadmap`.
     pub(crate) fn key(&self) -> String {
         match self {
             Self::ProjectStart => "start".to_string(),
-            Self::Changes => "changes".to_string(),
+            Self::History => "history".to_string(),
             Self::Decisions => "decisions".to_string(),
             Self::Agents => "agents".to_string(),
             Self::Panel(id) => format!("panel:{id}"),
@@ -83,9 +86,10 @@ impl Page {
     }
 
     /// The page remembered as `key`, or Project start for anything else.
+    /// Changes, which History replaced, opens History.
     pub(crate) fn from_key(key: &str) -> Self {
         match key {
-            "changes" => Self::Changes,
+            "history" | "changes" => Self::History,
             "decisions" => Self::Decisions,
             "agents" => Self::Agents,
             other => match (other.strip_prefix("panel:"), other.strip_prefix("file:")) {
@@ -107,13 +111,23 @@ pub(crate) enum DrawerTab {
     Tasks,
 }
 
+/// Where a task's action was asked from, so its confirmation opens there
+/// alone when the task shows in two places.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Asked {
+    /// Its card, in the conversation or the drawer's Tasks tab.
+    Card,
+    /// The History page.
+    History,
+}
+
 /// A step the user must confirm before it is taken.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Confirm {
-    /// Merge a task's changes into the project.
-    Apply(TaskId),
-    /// Throw a task's changes away.
-    Discard(TaskId),
+    /// Undo a task's landing.
+    Undo(TaskId, Asked),
+    /// Land what a task that did not finish did.
+    LandAnyway(TaskId, Asked),
     /// Make the project a git repository.
     InitGit,
     /// Add Meta to the end of Leviath's provider preference.
@@ -171,8 +185,10 @@ pub(crate) struct UiState {
     /// Which task cards have their note for Deny open, and which is
     /// confirming "Allow everything from now on".
     pub(crate) answers: answers::AnswersUi,
-    /// The task the Changes page shows.
+    /// The task the History page shows.
     pub(crate) selected_task: Option<TaskId>,
+    /// The conflict sheet, while it is open.
+    pub(crate) conflict: Option<conflict::Sheet>,
     /// The step waiting for its confirmation.
     pub(crate) confirm: Option<Confirm>,
     /// The API key being entered. Sent as a `Secret` and cleared on save.
@@ -225,13 +241,13 @@ pub(crate) struct UiState {
 }
 
 impl UiState {
-    /// Show the Changes page on `task`, asking for its diff.
-    pub(crate) fn open_changes(&mut self, task: &TaskId, outbox: &mut Vec<Command>) {
-        self.page = Page::Changes;
+    /// Show the History page on `task`, asking for its diff.
+    pub(crate) fn open_history(&mut self, task: &TaskId, outbox: &mut Vec<Command>) {
+        self.page = Page::History;
         self.select_task(task, outbox);
     }
 
-    /// Show `task` on the Changes page, asking for its diff.
+    /// Show `task` on the History page, asking for its diff.
     pub(crate) fn select_task(&mut self, task: &TaskId, outbox: &mut Vec<Command>) {
         self.selected_task = Some(task.clone());
         self.confirm = None;

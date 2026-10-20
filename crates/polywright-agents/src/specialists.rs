@@ -27,6 +27,12 @@
 //! models from several vendors, and those parameters bind it to one
 //! (Leviath #991).
 //!
+//! The conflict resolver fans out the same way when a landing leaves more
+//! than two files that did not merge: one `resolve_file` worker per file.
+//! It works in a fresh workspace holding the marked files, may write only
+//! those (PolyWright puts back anything else), and answers with how it
+//! settled each one, against schemas PolyWright adds here.
+//!
 //! An unattended task allows file writes and edits, never the shell, so every
 //! shell command a coder or the project setup specialist runs asks the user.
 //! Their stages say so: learn from files, batch the few commands they must
@@ -34,12 +40,12 @@
 //! work around a denial.
 
 use polywright_backend::SpecialistDefinition;
-use polywright_backend::tools::PANEL_BUILDER_STAGE;
+use polywright_backend::tools::{PANEL_BUILDER_STAGE, RESOLVE_FILE_STAGE};
 use serde_json::Value;
 
 use crate::{
-    AGENT_CREATOR_ID, BUG_FILER_ID, CODER_ID, INVESTIGATOR_ID, PANEL_BUILDER_ID, PANEL_DESIGNER_ID,
-    PROVIDER_SCOUT_ID, SCAFFOLDER_ID,
+    AGENT_CREATOR_ID, BUG_FILER_ID, CODER_ID, CONFLICT_RESOLVER_ID, INVESTIGATOR_ID,
+    PANEL_BUILDER_ID, PANEL_DESIGNER_ID, PROVIDER_SCOUT_ID, SCAFFOLDER_ID,
 };
 
 const CODER: &str = include_str!("graphs/coder.toml");
@@ -48,6 +54,7 @@ const SCAFFOLDER: &str = include_str!("graphs/scaffolder.toml");
 const AGENT_CREATOR: &str = include_str!("graphs/agent_creator.toml");
 const PROVIDER_SCOUT: &str = include_str!("graphs/provider_scout.toml");
 const BUG_FILER: &str = include_str!("graphs/bug_filer.toml");
+const CONFLICT_RESOLVER: &str = include_str!("graphs/conflict_resolver.toml");
 const PANEL_PLANNER: &str = include_str!("graphs/panel_planner.toml");
 const PANEL_BUILDER: &str = include_str!("graphs/panel_builder.toml");
 
@@ -167,6 +174,25 @@ pub(crate) fn bug_filer() -> SpecialistDefinition {
     definition
 }
 
+/// The conflict resolver. Its workers answer with a `FileResolved` each,
+/// and its output stage with the `ConflictsResolved` PolyWright parses its
+/// answer into.
+pub(crate) fn conflict_resolver() -> SpecialistDefinition {
+    let mut definition = specialist(
+        CONFLICT_RESOLVER_ID,
+        "Conflict resolver",
+        "Settles the files a finished task and the project both changed in ways that did not \
+         merge: reads each side and why the task made its change, writes the merged file, and \
+         says in a line why; a file it cannot settle is left for the user.",
+        false,
+        CONFLICT_RESOLVER,
+    );
+    stage(&mut definition.graph, RESOLVE_FILE_STAGE)["output"]["schema"] =
+        crate::tools::file_resolved();
+    set_schema(&mut definition.graph, crate::tools::conflicts_resolved());
+    definition
+}
+
 /// Set the output schema of `graph`'s output stage.
 fn set_schema(graph: &mut Value, schema: Value) {
     let output = graph["stages"]
@@ -184,7 +210,7 @@ pub(crate) fn all() -> Vec<SpecialistDefinition> {
         specialist(
             CODER_ID,
             "Coder",
-            "Makes one bounded code change in its own git worktree, adds or updates the tests that \
+            "Makes one bounded code change in its own copy of the project, adds or updates the tests that \
              prove it, runs them, and reports what changed, the files touched, the tests run and \
              any caveats. Give it one change with concrete acceptance criteria. If the change \
              needs a decision only the user can make, it stops and reports the decision instead. \

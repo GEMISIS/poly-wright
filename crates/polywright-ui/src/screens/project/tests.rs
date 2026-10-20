@@ -14,7 +14,7 @@ use polywright_core::TaskStatus;
 use polywright_core::task::TaskRecord;
 
 use super::nav::{REMOVE_NOTE, drop_index, panel_state, remove_confirm};
-use super::panel::{CHANGES_ABOUT, PANEL_GONE, UPDATED_SECS, page_frame, updated_opacity};
+use super::panel::{HISTORY_ABOUT, PANEL_GONE, UPDATED_SECS, page_frame, updated_opacity};
 use super::status_bar::{background, pace_text, summary};
 use super::toolbar::{Pill, agent_status, breakdown, caption, pill};
 use crate::model::Model;
@@ -228,9 +228,9 @@ fn each_page_has_its_frame() {
     assert_eq!(start.title, None, "Project start draws its own hero");
     assert_eq!(start.ask_about.as_deref(), Some("demo"));
     assert_eq!(start.max_width, shell::GRID_WIDTH);
-    let changes = page_frame(&Page::Changes, &project(), &workspace);
-    assert_eq!(changes.description.as_deref(), Some(CHANGES_ABOUT));
-    assert_eq!(changes.ask_about, None);
+    let history = page_frame(&Page::History, &project(), &workspace);
+    assert_eq!(history.description.as_deref(), Some(HISTORY_ABOUT));
+    assert_eq!(history.ask_about, None);
     let todos = page_frame(&Page::Panel("todos".to_string()), &project(), &workspace);
     assert_eq!(todos.tag, Some(("proposed", Tone::Warning)));
     assert_eq!(todos.panel.as_deref(), Some("todos"));

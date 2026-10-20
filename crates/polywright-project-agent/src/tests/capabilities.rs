@@ -261,7 +261,7 @@ fn a_held_dispatch_that_cannot_start_once_resolved_says_why() {
         .inner
         .on_models(Ok(Vec::new()))
         .on_models(Ok(vec![mesh_model(true)]));
-    rig.vcs.fail.set("worktree");
+    rig.lander.fail("open");
     let mut h = started(rig);
     let (request, _) = needed(&mut h);
     h.send(Command::ConnectProvider {
@@ -271,10 +271,7 @@ fn a_held_dispatch_that_cannot_start_once_resolved_says_why() {
     });
     let (text, is_error) = result(&mut h, "Reported.", "d");
     assert!(is_error);
-    assert!(
-        text.starts_with("Could not create a git worktree for the task"),
-        "{text}"
-    );
+    assert!(text.starts_with(crate::tasks::NO_COPY), "{text}");
     h.stop();
 }
 
@@ -740,7 +737,7 @@ fn a_scout_that_finds_nothing_or_fails_says_so() {
 #[test]
 fn a_scout_that_cannot_start_says_why() {
     let rig = checking();
-    rig.vcs.fail.set("worktree");
+    rig.lander.fail("open");
     let (mut h, request) = {
         let mut h = started(rig);
         let (request, _) = needed(&mut h);
@@ -754,26 +751,26 @@ fn a_scout_that_cannot_start_says_why() {
     assert_eq!(scout_finished(&mut h), None);
     let message = h.refused(&Subject::Capability(request));
     assert!(
-        message.starts_with(
-            "The web search for a model couldn't start: Could not create a git worktree"
-        ),
+        message.starts_with(&format!(
+            "The web search for a model couldn't start: {}",
+            crate::tasks::NO_COPY
+        )),
         "{message}"
     );
     h.stop();
-    let rig = checking();
-    rig.vcs.repo.store(false, Ordering::SeqCst);
-    let mut h = started(rig);
+
+    // Leviath went away since the request was made.
+    let mut h = started(checking());
     let (request, _) = needed(&mut h);
+    h.rig.backend.fail.set("probe_down");
     h.send(Command::AllowWebResearch {
         request: request.clone(),
         allow: true,
         brave_key: None,
     });
     assert_eq!(scout_finished(&mut h), None);
-    assert!(
-        h.refused(&Subject::Capability(request))
-            .contains("not a git repository")
-    );
+    let message = h.refused(&Subject::Capability(request));
+    assert!(message.contains("brew install leviath"), "{message}");
     h.stop();
 }
 

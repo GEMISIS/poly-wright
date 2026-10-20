@@ -45,8 +45,7 @@ pub(crate) const REVERTED: &str = "Put back panel files outside this run's scope
 /// What the summary says after the files it kept out.
 pub(crate) const KEPT_OUT: &str = "Panel designers only write docs/ and panel files.";
 
-/// The note, which keeps a task from being applied, when its worktree could
-/// not be checked.
+/// The note when a designer task's workspace could not be checked.
 pub(crate) const UNFENCED: &str = "PolyWright couldn't check what the panel designer wrote: ";
 
 /// What the summary says about panels that could not be added.
@@ -74,7 +73,7 @@ pub(crate) struct Gathered {
     /// Other files put back: a panel designer writes only docs and panel
     /// files.
     pub(crate) kept_out: Vec<String>,
-    /// Why the worktree could not be checked, when it could not.
+    /// Why the workspace could not be checked, when it could not.
     pub(crate) unfenced: Option<String>,
 }
 

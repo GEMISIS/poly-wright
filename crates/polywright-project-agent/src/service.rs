@@ -119,6 +119,7 @@ pub(crate) struct Service {
     pub(crate) project: Project,
     pub(crate) store: Arc<dyn StateStore>,
     pub(crate) vcs: Arc<dyn Vcs>,
+    pub(crate) lander: Arc<dyn Lander>,
     pub(crate) settings: Arc<dyn SettingsStore>,
     pub(crate) credentials: Arc<dyn CredentialProvider>,
     pub(crate) backend: Arc<dyn Backend>,
@@ -159,9 +160,6 @@ pub(crate) struct Service {
     pub(crate) editor: Editor,
     /// Panels' state waiting to be written.
     pub(crate) state_writes: StateWrites,
-    /// How a task's changes land in the project, if there is a landing
-    /// engine.
-    pub(crate) lander: Option<Arc<dyn Lander>>,
     /// How often a panel builder's workers are read, in milliseconds.
     pub(crate) builders_poll_ms: AtomicU64,
     /// Held while a panel builder's workers are read, so two reads never
@@ -188,6 +186,7 @@ impl Service {
             project: parts.project,
             store: parts.store,
             vcs: parts.vcs,
+            lander: parts.lander,
             settings: parts.settings,
             credentials: parts.credentials,
             backend: parts.backend,
@@ -211,7 +210,6 @@ impl Service {
             record: Mutex::new(None),
             editor: Editor::default(),
             state_writes: StateWrites::default(),
-            lander: parts.lander,
             builders_poll_ms: AtomicU64::new(BUILDERS_EVERY_MS),
             popping: Mutex::new(()),
             step_clock: Mutex::new(HashMap::new()),
@@ -353,15 +351,21 @@ impl Service {
                 interaction,
                 answer,
             } => self.answer_task(task, interaction, answer),
-            Command::CancelTask(task) => self.cancel_task(&task, Subject::Task(task.clone())),
-            // Until the landing work's stop lands (closing the workspace
-            // too), a stop cancels the task's run.
-            Command::StopTask(task) => self.cancel_task(&task, Subject::Task(task.clone())),
+            Command::CancelTask(task) | Command::StopTask(task) => {
+                self.stop_task(&task, Subject::Task(task.clone()));
+            }
             Command::MessageTask { task, text } => self.message_task(task, text),
             Command::LoadTasks => self.load_tasks(),
             Command::LoadDiff(task) => self.load_diff(task),
-            Command::ApplyTask(task) => self.settle_task(&task, true),
-            Command::DiscardTask(task) => self.settle_task(&task, false),
+            Command::LandTask(task) => self.land_command(task),
+            Command::UndoTask(task) => self.undo_command(task),
+            Command::ResolveConflict { task, path, choice } => {
+                self.choose_command(task, path, choice);
+            }
+            Command::LoadHistory => self.spawn(Box::new(|service| service.emit_history())),
+            Command::SetCommitLanded(on) => {
+                self.change_settings(&mut |settings| settings.commit_landed = on);
+            }
             Command::LoadDecisions => {
                 let ledger = self.ledger();
                 self.emit(Event::Decisions(ledger));
@@ -719,7 +723,7 @@ impl Service {
             Some(Target::Turn(conversation)) => {
                 self.stop_turn(&conversation, Subject::Activity(id))
             }
-            Some(Target::Task(task)) => self.cancel_task(&task, Subject::Activity(id)),
+            Some(Target::Task(task)) => self.stop_task(&task, Subject::Activity(id)),
             // Unknown and finished ids are ignored quietly: headless clients
             // send Cancel(ActivityId(0)) as a liveness probe.
             None => {

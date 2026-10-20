@@ -1,4 +1,5 @@
-//! Scripted implementations of every trait, for tests.
+//! Scripted implementations of every trait, for tests, and a scripted
+//! [`polywright_core::landing::Lander`] ([`FakeLander`]).
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Mutex, PoisonError};
@@ -624,6 +625,10 @@ impl CredentialProvider for FakeCredentials {
         Ok(())
     }
 }
+
+mod lander;
+
+pub use lander::FakeLander;
 
 #[cfg(test)]
 mod tests;

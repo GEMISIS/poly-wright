@@ -1,7 +1,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use polywright_backend::fake::{FakeBackend, FakeBackendCall, FakeCredentials, ScriptedReasoner};
+use polywright_backend::fake::{
+    FakeBackend, FakeBackendCall, FakeCredentials, FakeLander, ScriptedReasoner,
+};
 use polywright_backend::{AgentCatalog, AgentDefinition, BackendStatus};
 use polywright_core::settings::MemorySettingsStore;
 use polywright_core::store::MemoryStateStore;
@@ -112,6 +114,7 @@ fn the_project_agent_shuts_its_backend_down_before_join_returns() {
     let parts = ServiceParts {
         store: Arc::new(MemoryStateStore::new(&project.root)),
         vcs: Arc::new(GitVcs::new(&project.root)),
+        lander: Arc::new(FakeLander::new(&temp.path().join("landing"))),
         settings: Arc::new(MemorySettingsStore::default()),
         credentials: Arc::new(FakeCredentials::new(None)),
         backend: Arc::clone(&backend) as Arc<dyn polywright_backend::Backend>,
@@ -124,12 +127,12 @@ fn the_project_agent_shuts_its_backend_down_before_join_returns() {
             agent_creator: specialist("agent-creator"),
             provider_scout: specialist("provider-scout"),
             bug_filer: specialist("bug-filer"),
+            conflict_resolver: specialist("conflict_resolver"),
             panel_builder: specialist("panel_builder"),
         },
         validate_view: Arc::new(|_| Ok(())),
         bound_files: Arc::new(|_| Default::default()),
         surroundings: Default::default(),
-        lander: None,
         project,
     };
     let threads = ServiceThreads::default();

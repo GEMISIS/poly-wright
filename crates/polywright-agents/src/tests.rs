@@ -23,6 +23,8 @@ use serde_json::{Map, Value, json};
 
 use super::*;
 
+mod resolver;
+
 // ── A tiny JSON Schema checker ───────────────────────────────────────────────
 // Just the keywords these schemas use: type, enum, properties, required,
 // additionalProperties: false, items, minimum, maximum and maxItems.
@@ -619,8 +621,9 @@ fn the_project_agent_names_every_one_way_category_and_tool() {
         "model/obj",
         "If they declined",
         "if they dismiss it",
-        "Changes view",
-        "Apply or Discard",
+        "land in the project on their own",
+        "conflict resolver",
+        "undo it, in History",
         "Never claim work was done that wasn't",
         "not allowed to assume",
         "2-4 options",
@@ -683,6 +686,25 @@ fn the_project_agent_keeps_talking_while_tasks_run() {
     let dispatch = &tool(&catalog.project_agent.tools, DISPATCH_SPECIALIST).description;
     assert!(dispatch.contains("runs on its own"), "{dispatch}");
     assert!(!dispatch.contains("comes back as this tool's result"));
+}
+
+#[test]
+fn the_project_agent_never_assumes_a_project_is_software() {
+    let catalog = catalog();
+    let text = &catalog.project_agent.instructions;
+    for phrase in [
+        "Never assume a project is software",
+        "editing a video, writing and scheduling posts",
+        "create one with create_specialist",
+        "for software, the tests that must pass",
+        "the investigator answers questions about the project's files",
+    ] {
+        assert!(text.contains(phrase), "says {phrase:?}");
+    }
+    assert!(
+        !text.contains("including the tests that must pass"),
+        "acceptance never assumes tests"
+    );
 }
 
 #[test]
@@ -1294,7 +1316,13 @@ fn every_choice_between_stages_falls_back_forward() {
     // Leviath then takes the first edge listed. That edge must lead forward,
     // never back to a stage already done, or a non-answer loops the run.
     let catalog = catalog();
-    for specialist in &catalog.specialists {
+    let internal = [
+        &catalog.agent_creator,
+        &catalog.provider_scout,
+        &catalog.bug_filer,
+        &catalog.conflict_resolver,
+    ];
+    for specialist in catalog.specialists.iter().chain(internal) {
         let graph = &specialist.graph;
         let order: Vec<&str> = stages(graph)
             .iter()
@@ -1352,6 +1380,7 @@ fn every_name_shown_to_people_is_ascii() {
         &catalog.agent_creator,
         &catalog.provider_scout,
         &catalog.bug_filer,
+        &catalog.conflict_resolver,
     ]) {
         texts.push(s.name.as_str());
         texts.push(s.description.as_str());

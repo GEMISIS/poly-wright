@@ -65,7 +65,7 @@ pub(crate) fn show(
         }
         return;
     };
-    panel_frame::notes(ui, id, workspace, ui_state, out);
+    panel_frame::notes(ui, id, workspace, ui_state);
     proposal(ui, &view.spec, workspace, out);
     let p = colors(ui);
     if let Some(action) = workspace.sent_actions.get(id) {

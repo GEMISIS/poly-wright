@@ -8,6 +8,7 @@ use polywright_backend::TaskEvent;
 use polywright_backend::tools::PROPOSE_VIEW;
 use polywright_core::conversation::{ConversationKind, CreatorMode, MessageContent, NoticeTone};
 use polywright_core::creation::{CreationRecord, PANELS_TASK, SCAFFOLD_TASK};
+use polywright_core::landing::Lander;
 use polywright_core::store::{StateStore, TranscriptRecord};
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult, TaskStatus};
 use polywright_core::worker::{CreationProgress, CreationStep, StepState};
@@ -56,8 +57,8 @@ fn task(id: &str, specialist: &str, status: TaskStatus, run: Option<&str>) -> Ta
         instructions: "Do it".to_string(),
         constraints: Vec::new(),
         workdir: PathBuf::from(format!("/work/{id}")),
-        branch: Some(format!("polywright/{id}")),
-        base: Some(BASE.to_string()),
+        branch: None,
+        base: None,
         created_at: Utc::now(),
         status,
         run_id: run.map(str::to_string),
@@ -68,6 +69,8 @@ fn task(id: &str, specialist: &str, status: TaskStatus, run: Option<&str>) -> Ta
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
         auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
     }
 }
 
@@ -86,6 +89,7 @@ fn resumable(record: &CreationRecord, tasks: &[TaskRecord], steps: Vec<Step>) ->
     }
     for task in tasks {
         rig.store.inner.save_task(task).unwrap();
+        rig.lander.open(&task.id).unwrap();
     }
     rig.store.inner.save_creation(record).unwrap();
     rig
@@ -170,12 +174,9 @@ fn a_scaffolder_still_running_lands_and_setting_up_carries_on() {
         }
     );
     assert_eq!(finished(&mut h), fresh);
-    assert!(
-        h.rig
-            .vcs
-            .calls()
-            .contains(&"apply polywright/s".to_string())
-    );
+    // It landed through its workspace, found again after the restart.
+    assert!(h.rig.lander.calls().contains(&"land s".to_string()));
+    assert!(h.rig.vcs.calls().is_empty());
     let saved = saved(&h);
     assert!(saved.finished);
     assert_eq!(saved.agent, Some(fresh));

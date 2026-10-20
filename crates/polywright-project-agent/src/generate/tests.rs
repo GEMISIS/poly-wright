@@ -99,26 +99,7 @@ fn a_turn_that_was_not_a_generation_reports_nothing() {
 }
 
 #[test]
-fn panels_the_designer_could_not_land_still_finish_the_step() {
-    let mut conversation = Conversation {
-        generation: Some(Generation {
-            running: true,
-            panels: vec!["architecture".to_string()],
-            designer: Designer::Built {
-                titles: vec!["Architecture".to_string()],
-                waiting: Some("a conflict".to_string()),
-            },
-        }),
-        ..Conversation::default()
-    };
-    assert_eq!(
-        generation_outcome(&mut conversation, &End::Done(StopReason::EndTurn)),
-        Some((StepState::Done, Some(format!("{PANELS_WAITING}a conflict"))))
-    );
-}
-
-#[test]
-fn a_generation_waits_while_its_designer_is_to_start_or_working() {
+fn the_designer_makes_the_panels_while_it_is_to_start_or_working() {
     let with = |designer: Designer| Generation {
         designer,
         ..Generation::default()
@@ -126,11 +107,19 @@ fn a_generation_waits_while_its_designer_is_to_start_or_working() {
     assert!(with(Designer::Waiting("panels".to_string())).designing());
     assert!(with(Designer::Working(Progress::default())).designing());
     assert!(!with(Designer::Off).designing());
-    let built = Designer::Built {
-        titles: Vec::new(),
-        waiting: None,
-    };
-    assert!(!with(built).designing());
+}
+
+#[test]
+fn the_added_card_names_the_panels() {
+    assert_eq!(
+        added_card(&["Overview", "Pipeline", "Calendar"], None),
+        "Added Overview, Pipeline and Calendar. Ask for any other panel any time."
+    );
+    assert_eq!(
+        added_card(&["Overview"], Some("a conflict.")),
+        "Added Overview, but they haven't all landed in the project yet: a conflict. Its card \
+         shows what is left."
+    );
 }
 
 #[test]
@@ -160,6 +149,8 @@ fn designer_task(conversation: Option<&str>, specialist: &str) -> TaskRecord {
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
         auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
     }
 }
 
@@ -218,19 +209,4 @@ fn the_designer_is_told_the_proposal_and_where_panels_are_kept() {
     );
     args.starting_setup = "  ".to_string();
     assert!(starting_request(&args).ends_with("Why: Plain files."));
-}
-
-#[test]
-fn the_first_turn_says_what_the_designer_added_and_where_it_is() {
-    let titles = ["Architecture".to_string(), "Roadmap".to_string()];
-    let landed = summarize(&titles, None);
-    assert!(landed.contains(
-        "panels to its workspace: Architecture and Roadmap. They are in the project now."
-    ));
-    assert!(landed.contains("Ask for any other panel any time."));
-    let waiting = summarize(&titles, Some("a conflict"));
-    assert!(
-        waiting.contains("so they wait in Changes (a conflict)"),
-        "{waiting}"
-    );
 }

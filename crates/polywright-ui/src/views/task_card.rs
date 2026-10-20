@@ -1,14 +1,14 @@
 //! A specialist task: the card the conversation shows for it, and the
 //! pieces the drawer's Tasks tab shares with it (the status pill, the
-//! specialist's icon, its request for the user, the way to its changes,
-//! and telling it something ([`tell`])).
+//! specialist's icon, its request for the user, where its changes stand
+//! ([`super::landing`]), and telling it something ([`tell`])).
 
 pub(crate) mod tell;
 
 use std::time::SystemTime;
 
 use eframe::egui::{self, Align, CornerRadius, Layout, Rect, Role, Sense, Ui, Vec2, WidgetInfo};
-use polywright_core::task::{TaskDisposition, TaskRecord};
+use polywright_core::task::TaskRecord;
 use polywright_core::{Command, TaskId, TaskStatus};
 
 use super::answers::{self, DENY, Pick};
@@ -22,7 +22,7 @@ use crate::screens::project::permission::request::{self, Action, Request, ToolKi
 use crate::screens::project::permission::{ANSWER, ANSWER_HINT};
 use crate::theme::{Text, Tone, colors, radius, space};
 use crate::widgets::{
-    Button, Confirm, IconButton, Size, confirm_popover_keep, divider, link, text_field,
+    Button, Confirm, IconButton, Size, confirm_popover_keep, divider, text_field,
 };
 
 /// What a task card reads.
@@ -46,9 +46,6 @@ pub(crate) const TILE: f32 = 32.0;
 
 /// What a task card's way to its details says.
 pub(crate) const DETAILS: &str = "Details";
-
-/// What the button to a finished task's changes says.
-pub(crate) const REVIEW: &str = "Review changes";
 
 /// What the button to the one panel a task the user asked for landed says.
 pub(crate) const OPEN_PANEL: &str = "Open panel";
@@ -121,29 +118,31 @@ fn contents(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut 
     };
     let can_tell = tell::can_tell(record, card.tasks);
     indented(ui, &mut |ui| {
-        ui.horizontal(|ui| {
-            if record.status.is_terminal() {
-                detail.iter().for_each(|detail| line(ui, detail));
-                review(ui, record, ui_state, out);
-                return;
-            }
+        if record.status.is_terminal() {
+            // What went wrong, if anything, then where its changes stand.
+            detail.iter().for_each(|detail| line(ui, detail));
+            super::landing::card_line(ui, record, card.tasks, ui_state, out);
+            tell::sent(ui, card.task, card.tasks, true);
+        } else {
             // Stop and the ⋯ menu keep the row's right edge; what the task
             // is doing fills the rest.
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                stop(ui, record, card.tasks, ui_state, out);
-                if can_tell {
-                    tell::menu(ui, record, ui_state);
-                }
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    detail.iter().for_each(|detail| line(ui, detail));
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    stop(ui, record, card.tasks, ui_state, out);
+                    if can_tell {
+                        tell::menu(ui, record, ui_state);
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        detail.iter().for_each(|detail| line(ui, detail));
+                    });
                 });
             });
-        });
-        tell::sent(ui, card.task, card.tasks, true);
-        if can_tell && ui_state.chat.telling.as_ref() == Some(card.task) {
-            ui.add_space(space::S4);
-            if tell::field(ui, record, ui_state, out, true) {
-                ui_state.chat.telling = None;
+            tell::sent(ui, card.task, card.tasks, true);
+            if can_tell && ui_state.chat.telling.as_ref() == Some(card.task) {
+                ui.add_space(space::S4);
+                if tell::field(ui, record, ui_state, out, true) {
+                    ui_state.chat.telling = None;
+                }
             }
         }
         auto_approved(ui, record);
@@ -318,7 +317,7 @@ pub(crate) fn status_word(status: &TaskStatus) -> (&'static str, Tone) {
         TaskStatus::NeedsAttention { .. } => ("Waiting for you", Tone::Warning),
         TaskStatus::Succeeded => ("Done", Tone::Success),
         TaskStatus::Failed { .. } => ("Failed", Tone::Danger),
-        TaskStatus::Cancelled => ("Cancelled", Tone::Neutral),
+        TaskStatus::Cancelled => ("Stopped", Tone::Neutral),
     }
 }
 
@@ -400,34 +399,6 @@ pub(crate) fn task_pill(ui: &mut Ui, status: &TaskStatus) {
     }
     let text = egui::pos2(mark.right() + 6.0, rect.center().y - galley.size().y / 2.0);
     ui.painter().galley(text, galley, p.tone(tone));
-}
-
-/// The way to a finished task's changes: Review changes while they wait
-/// for the user, and what became of them once decided.
-pub(crate) fn review(ui: &mut Ui, record: &TaskRecord, ui_state: &mut UiState, out: &mut Out<'_>) {
-    if !record.status.is_terminal() {
-        return;
-    }
-    let p = colors(ui);
-    let decided = match record.disposition {
-        TaskDisposition::Pending => None,
-        TaskDisposition::Applied => Some("Changes applied"),
-        TaskDisposition::Discarded => Some("Changes discarded"),
-    };
-    let open = match decided {
-        None => Button::secondary(REVIEW)
-            .size(Size::Small)
-            .trailing_icon(Icon::ArrowRight)
-            .show(ui)
-            .clicked(),
-        Some(words) => {
-            ui.label(Text::Callout.color(words, p.text_secondary));
-            link(ui, "View changes").clicked()
-        }
-    };
-    if open {
-        ui_state.open_changes(&record.id, out.outbox);
-    }
 }
 
 /// The note field's hint when the request offers options.

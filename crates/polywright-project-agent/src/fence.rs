@@ -9,9 +9,10 @@
 //!   outside the scope is not added, and a panel file outside it is put
 //!   back.
 //! - **Write fence.** Before the task lands, every path its workspace
-//!   changed outside `docs/` and the panel folders is put back, and the
-//!   task's summary says so. A panel landed while its siblings were still
-//!   being built only ever took its own files through the fence. A panel's own data lives in
+//!   changed outside `docs/` and the panel folders is put back, through
+//!   [`Lander::revert`](polywright_core::landing::Lander::revert), and the
+//!   task's summary says so. A panel landed while its siblings were
+//!   still being built only ever took its own files through the fence. A panel's own data lives in
 //!   `.polywright/panels/<id>/`, which only a panel the run may own may
 //!   change; its file, `.polywright/panels/<id>.json`, only PolyWright
 //!   writes, from a builder's checked panel.
@@ -25,9 +26,8 @@ use polywright_core::task::TaskRecord;
 
 use crate::generate::{DESIGN_TASK, storage_word};
 use crate::panels::{Gathered, PANEL_DESIGNER};
-use crate::pipeline::changed_path;
 use crate::service::Service;
-use crate::tasks::Launch;
+use crate::tasks::{Launch, changed_file};
 
 /// The most panels a new project starts with.
 pub(crate) const STARTING_PANELS: usize = 4;
@@ -194,36 +194,19 @@ impl Service {
 
     /// Put back every path the designer task `record`'s workspace changed
     /// that it may not keep, noting each in `gathered`. When the workspace
-    /// cannot be checked, `gathered` says why. A task with a workspace in
-    /// the landing engine is checked there, any other in its git worktree.
+    /// cannot be checked, `gathered` says why.
     pub(crate) fn fence(&self, record: &TaskRecord, gathered: &mut Gathered) {
         let workspace = self.workspace_of(record);
-        let changes = match &workspace {
-            Some((lander, workspace)) => lander
-                .changes(workspace)
-                .map(|changes| {
-                    changes
-                        .iter()
-                        .map(changed_path)
-                        .map(str::to_string)
-                        .collect()
-                })
-                .map_err(|error| error.to_string()),
-            None => self
-                .vcs
-                .worktree_changes(&record.workdir)
-                .map_err(|error| error.to_string()),
-        };
-        let changes: Vec<String> = match changes {
+        let changes = match self.lander.changes(&workspace) {
             Ok(changes) => changes,
             Err(error) => {
-                gathered.unfenced = Some(error);
+                gathered.unfenced = Some(error.to_string());
                 return;
             }
         };
         let written: BTreeSet<&str> = gathered.added.iter().map(|(id, _)| id.as_str()).collect();
         let (mut reverted, mut kept_out) = (Vec::new(), Vec::new());
-        for path in changes {
+        for path in changes.iter().map(|change| changed_file(change).path) {
             match fenced(&path, &written, &gathered.owned) {
                 Fenced::Kept => {}
                 Fenced::Panel => reverted.push(path),
@@ -234,21 +217,12 @@ impl Service {
         if back.is_empty() {
             return;
         }
-        let put_back = match &workspace {
-            Some((lander, workspace)) => lander
-                .revert(workspace, &back)
-                .map_err(|error| error.to_string()),
-            None => self
-                .vcs
-                .revert_paths(&record.workdir, &back)
-                .map_err(|error| error.to_string()),
-        };
-        match put_back {
+        match self.lander.revert(&workspace, &back) {
             Ok(()) => {
                 gathered.reverted = reverted;
                 gathered.kept_out = kept_out;
             }
-            Err(error) => gathered.unfenced = Some(error),
+            Err(error) => gathered.unfenced = Some(error.to_string()),
         }
     }
 

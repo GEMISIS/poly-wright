@@ -2,13 +2,14 @@
 //! passes in.
 //!
 //! `main.rs` hands [`build`] the real implementations (the `.polywright/`
-//! file store, git, the settings file, the OS credential store, Leviath and
-//! Meta's API); tests hand it fakes. What is decided here is the wiring
-//! itself: every part works on the same project root, the reasoner shares
-//! the credentials and settings the service uses, settings fall back to
-//! memory when the OS has no config directory, Meta's base URL can be
-//! overridden from the environment, and each project gets a stable Leviath
-//! window tag.
+//! file store, git, the lander, the settings file, the OS credential store,
+//! Leviath and Meta's API); tests hand it fakes. What is decided here is the
+//! wiring itself: every part works on the same project root, the project's
+//! workspaces live in its own landing folder and Leviath's sidecar allows
+//! exactly their folder, the reasoner shares the credentials and settings
+//! the service uses, settings fall back to memory when the OS has no config
+//! directory, Meta's base URL can be overridden from the environment, and
+//! each project gets a stable Leviath window tag.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,6 +17,7 @@ use std::sync::Arc;
 use polywright_backend::{AgentCatalog, Backend, CredentialProvider, Reasoner};
 use polywright_core::Project;
 use polywright_core::evidence::Surroundings;
+use polywright_core::landing::Lander;
 use polywright_core::settings::{MemorySettingsStore, SettingsStore};
 use polywright_core::store::StateStore;
 use polywright_core::vcs::Vcs;
@@ -36,6 +38,14 @@ pub struct Makers<'a> {
     pub store: &'a dyn Fn(&Path) -> Arc<dyn StateStore>,
     /// Version control for a project root.
     pub vcs: &'a dyn Fn(&Path) -> Arc<dyn Vcs>,
+    /// Where every project's workspaces and landing history go (the
+    /// profile's [`landing_dir`](polywright_core::profile::Profile::landing_dir)),
+    /// or `None` when the system has no folder for this machine's data:
+    /// then a folder in the system's temporary folder.
+    pub landing_dir: Option<PathBuf>,
+    /// The lander for a project root, keeping everything in the project's
+    /// landing folder, the second path.
+    pub lander: &'a dyn Fn(&Path, &Path) -> Arc<dyn Lander>,
     /// Where the settings file lives, or `None` when the OS has no config
     /// directory.
     pub settings_path: Option<PathBuf>,
@@ -57,6 +67,10 @@ pub struct Makers<'a> {
     pub surroundings: Surroundings,
 }
 
+/// The landing folder's name in the system's temporary folder, when the
+/// system has no folder for this machine's data.
+pub const TEMPORARY_LANDING: &str = "polywright-landing";
+
 /// What the log says when settings cannot be saved.
 pub const NO_CONFIG_DIR: &str =
     "this system has no config directory, so settings last only until PolyWright exits";
@@ -66,6 +80,11 @@ pub const NO_CONFIG_DIR: &str =
 pub fn build(project: Project, env: &dyn Env, makers: Makers<'_>) -> ServiceParts {
     let store = (makers.store)(&project.root);
     let vcs = (makers.vcs)(&project.root);
+    let landing = makers
+        .landing_dir
+        .unwrap_or_else(|| std::env::temp_dir().join(TEMPORARY_LANDING));
+    let landing = polywright_landing::project_dir(&landing, &project.root);
+    let lander = (makers.lander)(&project.root, &landing);
     let settings = match makers.settings_path {
         Some(path) => (makers.file_settings)(path),
         None => {
@@ -75,7 +94,7 @@ pub fn build(project: Project, env: &dyn Env, makers: Makers<'_>) -> ServicePart
     };
     let credentials = (makers.credentials)();
     let backend = (makers.backend)(LeviathConfig {
-        project_root: project.root.clone(),
+        workdir_root: polywright_landing::work_root(&landing),
         lev: None,
         window: window_tag(&project.root),
     });
@@ -88,6 +107,7 @@ pub fn build(project: Project, env: &dyn Env, makers: Makers<'_>) -> ServicePart
         project,
         store,
         vcs,
+        lander,
         settings,
         credentials,
         backend,
@@ -96,8 +116,6 @@ pub fn build(project: Project, env: &dyn Env, makers: Makers<'_>) -> ServicePart
         validate_view: makers.validate_view,
         bound_files: makers.bound_files,
         surroundings: makers.surroundings,
-        // The landing engine (round 5, WP1) plugs in here.
-        lander: None,
     }
 }
 

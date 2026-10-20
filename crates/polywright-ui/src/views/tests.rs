@@ -8,7 +8,7 @@ fn pages_have_labels_and_project_start_comes_first() {
     assert_eq!(Page::default(), Page::ProjectStart);
     let labels: Vec<&str> = [
         Page::ProjectStart,
-        Page::Changes,
+        Page::History,
         Page::Decisions,
         Page::Agents,
         Page::Panel("roadmap".to_string()),
@@ -18,7 +18,7 @@ fn pages_have_labels_and_project_start_comes_first() {
     .collect();
     assert_eq!(
         labels,
-        ["Project start", "Changes", "Decisions", "Agents", "Panel"]
+        ["Project start", "History", "Decisions", "Agents", "Panel"]
     );
 }
 
@@ -26,27 +26,33 @@ fn pages_have_labels_and_project_start_comes_first() {
 fn pages_are_remembered_by_key() {
     for page in [
         Page::ProjectStart,
-        Page::Changes,
+        Page::History,
         Page::Decisions,
         Page::Agents,
         Page::Panel("roadmap".to_string()),
     ] {
         assert_eq!(Page::from_key(&page.key()), page);
     }
+    assert_eq!(Page::History.key(), "history");
+    assert_eq!(
+        Page::from_key("changes"),
+        Page::History,
+        "History replaced Changes"
+    );
     assert_eq!(Page::Panel("a".to_string()).key(), "panel:a");
     assert_eq!(Page::from_key("something else"), Page::ProjectStart);
 }
 
 #[test]
-fn opening_changes_selects_the_task_and_asks_for_its_diff() {
+fn opening_history_selects_the_task_and_asks_for_its_diff() {
     let mut ui_state = UiState {
         confirm: Some(Confirm::InitGit),
         ..UiState::default()
     };
     let mut outbox = Vec::new();
     let task = TaskId("t1".to_string());
-    ui_state.open_changes(&task, &mut outbox);
-    assert_eq!(ui_state.page, Page::Changes);
+    ui_state.open_history(&task, &mut outbox);
+    assert_eq!(ui_state.page, Page::History);
     assert_eq!(ui_state.selected_task, Some(task.clone()));
     assert_eq!(ui_state.confirm, None);
     assert_eq!(outbox, [Command::LoadDiff(task)]);

@@ -17,7 +17,7 @@ pub const TASK_KEY: &str = "polywright.task";
 pub const WINDOW_KEY: &str = "polywright.window";
 
 /// The tools an unattended task may use without asking: Leviath's two file
-/// writers, which it confines to the run's workdir (the task's worktree).
+/// writers, which it confines to the run's workdir (the task's workspace).
 /// Everything else, `shell` above all, still asks, and the question reaches
 /// the user as a `NeedsInput`: a command can reach past the task's branch.
 pub const UNATTENDED_TOOLS: [&str; 2] = ["write_file", "edit_file"];

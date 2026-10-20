@@ -60,8 +60,7 @@ pub struct UserSettings {
     /// Whether specialists run commands, and use every other tool, without
     /// asking first: fastest, but a mistaken command runs too. Off by
     /// default. It applies to runs started after it changes; the Project
-    /// Agent's one-way doors still ask, and every task's changes still wait
-    /// for the user to apply them.
+    /// Agent's one-way doors still ask.
     #[serde(default)]
     pub run_without_asking: bool,
     /// Where new panels' files are kept: committed with the project (the
@@ -69,6 +68,11 @@ pub struct UserSettings {
     /// (see [`ProjectManifest::panel_storage`](crate::manifest::ProjectManifest::panel_storage)).
     #[serde(default)]
     pub panel_storage: PanelStorage,
+    /// Whether each landed task is committed to git, on the project's
+    /// current branch, in a project that uses git. Off by default: without
+    /// it PolyWright never touches a project's `.git`.
+    #[serde(default)]
+    pub commit_landed: bool,
 }
 
 fn default_model() -> String {
@@ -90,6 +94,7 @@ impl Default for UserSettings {
             onboarding: None,
             run_without_asking: false,
             panel_storage: PanelStorage::Committed,
+            commit_landed: false,
         }
     }
 }

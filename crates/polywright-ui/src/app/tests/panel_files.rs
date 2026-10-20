@@ -17,10 +17,10 @@ use super::Rig;
 use super::settings::settings_with;
 use crate::screens::settings::SettingsSection;
 use crate::tests::fixtures::{TODO_VIEW, ready_report, view};
-use crate::views::Page;
+use crate::views::DrawerTab;
 use crate::views::panel_frame::{
-    BACK, CANCEL, CLOSE, COMMIT, KEEP_LOCAL, MOVE_FILES, PANEL_ONLY, PREVIEW, REVIEW, changed_by,
-    previewing, too_large,
+    BACK, CANCEL, CLOSE, COMMIT, KEEP_LOCAL, MOVE_FILES, OPEN_TASK, PANEL_ONLY, PREVIEW,
+    changed_by, previewing, too_large,
 };
 use crate::views::settings_view::workspace::{INTRO, project_note};
 
@@ -79,15 +79,20 @@ fn a_pending_tasks_version_can_be_previewed_and_reviewed() {
     rig.click(BACK);
     rig.harness.run();
     assert!(rig.has_label("Open todos"));
-    rig.click(REVIEW);
-    assert_eq!(rig.project_screen().ui_state.page, Page::Changes);
-    assert_eq!(rig.commands(), [Command::LoadDiff(task())]);
+    rig.emit(Event::Tasks(vec![crate::tests::fixtures::task(
+        &task().0,
+        "Add auth",
+        polywright_core::TaskStatus::Running { stage: None },
+    )]));
+    rig.click(OPEN_TASK);
+    let ui_state = &rig.project_screen().ui_state;
+    assert!(ui_state.drawer_open);
+    assert_eq!(ui_state.drawer_tab, DrawerTab::Tasks);
+    assert_eq!(ui_state.chat.task, Some(task()));
+    assert_eq!(changed_by("Add auth"), "Being changed by “Add auth”");
     rig.emit(pending("todos", BTreeMap::new()));
     rig.show("Todos");
-    assert!(
-        !rig.has_label(&changed_by("Add auth")),
-        "applied or discarded"
-    );
+    assert!(!rig.has_label(&changed_by("Add auth")), "landed or stopped");
 }
 
 #[test]

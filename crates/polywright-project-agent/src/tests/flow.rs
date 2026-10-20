@@ -9,9 +9,10 @@ use polywright_core::conversation::{
     Answer, ConversationKind, MessageContent, QuestionOption, Role,
 };
 use polywright_core::decision::{DecidedBy, DecisionCategory, DecisionStatus, Door, Impact};
+use polywright_core::landing::Lander;
 use polywright_core::settings::DEFAULT_MODEL;
 use polywright_core::setup::BackendStatus;
-use polywright_core::store::{StateStore, TranscriptRecord};
+use polywright_core::store::TranscriptRecord;
 use polywright_core::task::{TaskResult, TaskStatus};
 use polywright_core::{ActivityKind, ActivityOutcome, Command, Event, TaskAnswer, TaskId};
 use polywright_testkit::wait_until;
@@ -143,7 +144,7 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
         Some("Tell the Project Agent you changed your mind.")
     );
 
-    // The dispatch starts a task in its own worktree and activity, and the
+    // The dispatch starts a task in its own workspace and activity, and the
     // turn goes on: the agent says it started it.
     let task = h.task_started();
     let second = h.requests(2)[1].clone();
@@ -168,7 +169,10 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
     assert_eq!(request.instructions, "Change the accent colour to blue");
     assert_eq!(request.constraints, vec!["no new dependencies".to_string()]);
     assert_eq!(request.acceptance, vec!["the tests pass".to_string()]);
-    assert_eq!(request.workdir, h.rig.store.worktree_path(&task));
+    assert_eq!(
+        Some(request.workdir.clone()),
+        h.rig.lander.find(&task).map(|w| w.dir)
+    );
     assert!(request.unattended);
     assert!(
         !request.run_without_asking,
@@ -268,7 +272,7 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
         &|e| matches!(e, Event::TaskUpdated(r) if r.status == TaskStatus::Running { stage: None }),
     );
 
-    // The result: committed, with git's changed files, back to the loop.
+    // The result, with the files its workspace changed.
     h.rig.backend.emit(
         &task,
         TaskEvent::Finished {
@@ -289,7 +293,7 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
     };
     let result = finished.result.clone().unwrap();
     assert_eq!(result.summary, "The accent is blue.");
-    assert_eq!(result.changed_files, h.rig.vcs.changed);
+    assert_eq!(result.changed_files, default_changes());
     h.message("the task's end", &|c| {
         matches!(c, MessageContent::TaskFinished { status: TaskStatus::Succeeded, summary, .. } if summary == "The accent is blue.")
     });
@@ -324,8 +328,8 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
     assert_eq!(
         block(fourth, "tasks"),
         format!(
-            "- Make it blue [{}] (coder, succeeded; changes pending review): changed index.html, \
-             dark.css\n  Result: The accent is blue.",
+            "- Make it blue [{}] (coder, succeeded; changes landed): changed dark.css, \
+             index.html\n  Result: The accent is blue.",
             task.0
         )
     );
@@ -336,16 +340,10 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
         }
     );
     assert_eq!(block(fourth, "decisions"), "- Which accent colour?: Blue");
-    let branch = format!("polywright/{}", task.0);
-    assert_eq!(
-        h.rig.vcs.calls(),
-        vec![
-            format!("worktree {}", task.0),
-            "commit polywright: Make it blue".to_string(),
-            format!("changed {BASE} {branch}"),
-        ]
-    );
-    assert_eq!(finished.base.as_deref(), Some(BASE));
+    // It landed in the project through the lander; git was never asked.
+    assert!(h.rig.vcs.calls().is_empty());
+    let landed = h.rig.lander.calls();
+    assert!(landed.contains(&format!("land {}", task.0)), "{landed:?}");
     assert!(result.notes.is_empty());
 
     // What the first request carried.

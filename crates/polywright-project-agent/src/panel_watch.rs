@@ -1,16 +1,16 @@
 //! Panels as the project changes: the project files each panel binds, read
 //! on the worker and watched about once a second while the project is open;
-//! the versions of them a finished task waiting in Changes would leave, for
-//! the panel to preview; moving a panel (and the docs it binds) between the
-//! project and this machine; and the list of those files specialists keep
-//! current.
+//! the versions of them a running task's workspace holds, for the panel to
+//! preview ("Being changed by …"); moving a panel (and the docs it binds)
+//! between the project and this machine; and the list of those files
+//! specialists keep current.
 //!
 //! The watcher is one loop on the async runtime, each look on a blocking
 //! thread. It compares modification times and sizes, so a look that finds
 //! nothing new reads no file, and it sends an event only for what changed:
-//! [`Event::Workspace`] when the panels themselves did (an applied task, a
+//! [`Event::Workspace`] when the panels themselves did (a landed task, a
 //! `git pull`, an edit by hand), [`Event::PanelFiles`] when a panel's files
-//! did, and [`Event::PanelPending`] when a pending task's versions did.
+//! did, and [`Event::PanelPending`] when a running task's versions did.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -20,7 +20,7 @@ use std::time::{Duration, SystemTime};
 
 use polywright_backend::SpecialistDefinition;
 use polywright_core::panel::{self, PanelStorage};
-use polywright_core::task::{FileChange, TaskDisposition, TaskRecord, TaskStatus};
+use polywright_core::task::{FileChange, TaskRecord};
 use polywright_core::worker::Event;
 use polywright_core::workspace::{
     LOCAL_FILES, ViewSpec, WorkspaceManifest, moved_file, panel_file,
@@ -139,6 +139,7 @@ impl Service {
                 return;
             }
         };
+        let running = !self.state().tasks.is_empty();
         let mut looks = lock(&self.panels.looks);
         let shown = lock(&self.panels.shown).clone();
         if shown.as_ref() != Some(&workspace) {
@@ -153,7 +154,9 @@ impl Service {
             panels.insert(view.id.clone(), seen.0);
         }
         looks.panels = panels;
-        if again | self.panels.tasks_changed.swap(false, Ordering::SeqCst) {
+        // A running task's workspace changes without telling anyone, so
+        // while one runs every look checks it.
+        if again | self.panels.tasks_changed.swap(false, Ordering::SeqCst) | running {
             self.pending_versions(&workspace, &mut looks);
         }
     }
@@ -197,7 +200,7 @@ impl Service {
         (seen, changed)
     }
 
-    /// Send each pending task's version of the panels it changes or adds,
+    /// Send each running task's version of the panels it changes or adds,
     /// when that is new, and clear the versions no task has any more.
     fn pending_versions(&self, workspace: &WorkspaceManifest, looks: &mut Looks) {
         let tasks = match self.store.load_tasks() {
@@ -208,8 +211,8 @@ impl Service {
             }
         };
         let mut now: BTreeMap<(String, TaskId), Version> = BTreeMap::new();
-        for task in tasks.iter().filter(|task| waiting(task)) {
-            let changed = changed(task);
+        for task in tasks.iter().filter(|task| being_changed(task)) {
+            let changed = self.workspace_changes(task, workspace);
             let local = self.local_panels(task);
             let panels = workspace
                 .views
@@ -253,9 +256,54 @@ impl Service {
         looks.pending = now;
     }
 
+    /// What `task`'s workspace changed among the files panels show: each
+    /// panel's file and the files it binds, panels the task adds, and the
+    /// files those bind, each compared with the project's own copy.
+    fn workspace_changes(
+        &self,
+        task: &TaskRecord,
+        workspace: &WorkspaceManifest,
+    ) -> BTreeMap<String, FileChange> {
+        let mut paths = BTreeSet::new();
+        for view in workspace.views.iter().filter(|view| view.error.is_none()) {
+            paths.extend((self.bound_files)(&view.a2ui));
+            paths.insert(panel_file(&view.id));
+        }
+        let dir = panel::panels_dir(&task.workdir, PanelStorage::Committed);
+        let added = std::fs::read_dir(dir).into_iter().flatten().flatten();
+        for entry in added {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if let Some(id) = name.strip_suffix(".json") {
+                let own = panel_file(id);
+                let bound = read_text(&task.workdir, &own)
+                    .and_then(|text| panel::from_json(&text).ok())
+                    .map(|panel| (self.bound_files)(&panel.a2ui))
+                    .unwrap_or_default();
+                paths.insert(own);
+                paths.extend(bound);
+            }
+        }
+        paths
+            .into_iter()
+            .filter_map(|path| {
+                let theirs =
+                    resolve(&task.workdir, &path).and_then(|file| std::fs::read(file).ok());
+                let ours =
+                    resolve(&self.project.root, &path).and_then(|file| std::fs::read(file).ok());
+                let change = match (&ours, &theirs) {
+                    (ours, theirs) if ours == theirs => return None,
+                    (None, _) => FileChange::Added,
+                    (_, None) => FileChange::Deleted,
+                    _ => FileChange::Modified,
+                };
+                Some((path, change))
+            })
+            .collect()
+    }
+
     /// The panel `id`'s files as `task`, which changed `changed` and keeps
     /// the `local` panels on this machine, would leave them, when it changes
-    /// the panel or one of them: what the task changed from its worktree,
+    /// the panel or one of them: what the task changed from its workspace,
     /// the rest from the project. The panel's own text goes under its
     /// committed file's path, wherever it is kept. `a2ui` is the panel's
     /// document now, or `None` for a panel the task adds.
@@ -332,9 +380,8 @@ impl Service {
         }
     }
 
-    /// The panels `task` keeps on this machine, which git leaves out of its
-    /// changes: each local panel file in its worktree whose text the
-    /// project's own copy does not have, by id.
+    /// The panels `task` keeps on this machine: each local panel file in its
+    /// workspace whose text the project's own copy does not have, by id.
     fn local_panels(&self, task: &TaskRecord) -> BTreeMap<String, String> {
         let dir = panel::panels_dir(&task.workdir, PanelStorage::Local);
         let names = std::fs::read_dir(dir).into_iter().flatten().flatten();
@@ -351,32 +398,6 @@ impl Service {
             (ours.as_deref() != Some(theirs.as_str())).then_some((id, theirs))
         })
         .collect()
-    }
-
-    /// Copy the panels `record`'s task keeps on this machine, which git
-    /// leaves out of its changes, from its worktree into the project as its
-    /// changes land, then save the workspace, which lists them and keeps
-    /// `local/` out of git.
-    pub(crate) fn land_local_panels(&self, record: &TaskRecord) {
-        let from = panel::panels_dir(&record.workdir, PanelStorage::Local);
-        let to = panel::panels_dir(&self.project.root, PanelStorage::Local);
-        let mut landed = false;
-        for entry in std::fs::read_dir(&from).into_iter().flatten().flatten() {
-            let copied = std::fs::create_dir_all(&to)
-                .and_then(|()| std::fs::copy(entry.path(), to.join(entry.file_name())));
-            match copied {
-                Ok(_) => landed = true,
-                Err(error) => self.warn(format!(
-                    "Applied \"{}\", but its panel {} could not be copied from its worktree: \
-                     {error}",
-                    record.title,
-                    entry.file_name().to_string_lossy()
-                )),
-            }
-        }
-        if landed && let Ok(workspace) = self.store.load_workspace() {
-            let _ = self.store.save_workspace(&workspace);
-        }
     }
 
     /// Where new panels' files go: the project's choice, else the user's.
@@ -419,18 +440,10 @@ impl Service {
 pub(crate) const BROKEN_PANEL: &str =
     "This panel's file has an error. Fix it, or ask the Project Agent to, before moving the panel.";
 
-/// Whether `task` finished and its changes wait in Changes.
-fn waiting(task: &TaskRecord) -> bool {
-    task.status == TaskStatus::Succeeded && task.disposition == TaskDisposition::Pending
-}
-
-/// The files `task` changed, by path.
-fn changed(task: &TaskRecord) -> BTreeMap<String, FileChange> {
-    task.result
-        .iter()
-        .flat_map(|result| &result.changed_files)
-        .map(|file| (file.path.clone(), file.change))
-        .collect()
+/// Whether `task` is working on the project in its workspace now: running,
+/// and not the conflict resolver, whose workspace only settles files.
+fn being_changed(task: &TaskRecord) -> bool {
+    !task.status.is_terminal() && task.resolves.is_none()
 }
 
 /// The id of the panel a task adds with the file `path`, unless the

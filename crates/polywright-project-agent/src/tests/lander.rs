@@ -18,7 +18,7 @@ use crate::pipeline::changed_path;
 type Files = BTreeMap<String, Vec<u8>>;
 
 /// A [`Lander`] on the file system, recording its calls.
-pub(crate) struct FakeLander {
+pub(crate) struct FsLander {
     project: PathBuf,
     home: tempfile::TempDir,
     /// Each workspace's files as it started, by task.
@@ -31,7 +31,7 @@ pub(crate) struct FakeLander {
     pub(crate) conflicts: Mutex<BTreeSet<String>>,
 }
 
-impl FakeLander {
+impl FsLander {
     /// Workspaces of the project at `project`.
     pub(crate) fn new(project: &Path) -> Self {
         Self {
@@ -103,7 +103,7 @@ fn put(path: &Path, bytes: &[u8]) {
     std::fs::write(path, bytes).unwrap();
 }
 
-impl Lander for FakeLander {
+impl Lander for FsLander {
     fn open(&self, task: &TaskId) -> Result<Workspace, LandError> {
         self.call(format!("open {}", task.0), "open")?;
         let dir = self.dir(task);
@@ -235,7 +235,7 @@ fn the_fake_lands_what_a_workspace_changed() {
         &project.path().join(".polywright/worktrees/t/x"),
         b"not copied",
     );
-    let lander = FakeLander::new(project.path());
+    let lander = FsLander::new(project.path());
     let task = TaskId("t1".to_string());
     assert_eq!(lander.find(&task), None);
     let workspace = lander.open(&task).unwrap();

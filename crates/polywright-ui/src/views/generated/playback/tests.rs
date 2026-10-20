@@ -83,6 +83,10 @@ fn a_control_s_change_is_sent_to_the_player() {
     // A slider scrubs, a button plays.
     let step = sync(&bind(json!(7.5), json!(true)), &mut synced, None);
     assert_eq!(step.control, Some(json!({"time": 7.5, "playing": true})));
+    // It says it plays, as told: nothing to write.
+    let playing = json!({"time": 7.5, "playing": true});
+    let step = sync(&bind(json!(7.5), json!(true)), &mut synced, Some(&playing));
+    assert_eq!(step, Step::default());
     // The player paused on its own, then a button plays it again.
     let paused = json!({"playing": false});
     let step = sync(&bind(json!(7.5), json!(true)), &mut synced, Some(&paused));

@@ -26,10 +26,9 @@ use super::support::*;
 use crate::creator::SCAFFOLD_WAITING;
 use crate::fence::recipe_brief;
 use crate::generate::{
-    CHECKING, DESIGN_TASK, DESIGN_TITLE, GENERATE, PANELS_WAITING, PLANNING, STARTING_REQUEST,
-    countdown, planned_label, summarize,
+    ASK_ANY_TIME, CHECKING, DESIGN_TASK, DESIGN_TITLE, GENERATE, PANELS_WAITING, PLANNING,
+    STARTING_REQUEST, added_card, countdown, planned_label,
 };
-use crate::land::STARTING_PANELS;
 use crate::panels::{FIX_THEM, KEPT_OUT, OUTSIDE, PANEL_DESIGNER};
 use crate::pipeline::{BUILD_TASK, NO_BUILDER, PLANNED_STAGE};
 
@@ -219,12 +218,18 @@ pub(crate) fn put(root: &Path, path: &str, text: &str) {
 
 #[test]
 fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_built() {
-    let rig = with_designer(creator_rig(vec![
-        calls(vec![call("p", PROPOSE_PROJECT, proposal())]),
-        // The Project Agent's first turn: what the designer added.
-        reply("Added Architecture and Roadmap. Ask for any other panel any time."),
-    ]))
+    // Only the interview asks the model: the card that says what the
+    // designer added takes no turn.
+    let rig = with_designer(creator_rig(vec![calls(vec![call(
+        "p",
+        PROPOSE_PROJECT,
+        proposal(),
+    )])]))
     .with_lander();
+    // A folder that is not a git repository: setting up never needs one.
+    rig.vcs
+        .repo
+        .store(false, std::sync::atomic::Ordering::SeqCst);
     let mut h = rig.start();
     let creator = start_creator(&mut h, CreatorMode::NewProject);
     h.say(&creator, "A todo app");
@@ -305,6 +310,9 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
 
     // The scaffold lands: the Project Agent's conversation opens with the
     // designer's card, and the builder starts in a fresh copy.
+    let setup = h.rig.fs_lander.clone().unwrap();
+    let copy = polywright_core::landing::Lander::find(setup.as_ref(), &scaffold).unwrap();
+    put(&copy.dir, "index.html", "<h1>Todo</h1>\n");
     finish(&h, &scaffold, TaskStatus::Succeeded, "Scaffolded.");
     let (fresh, messages) = project_agent_opened(&mut h);
     assert_eq!(
@@ -322,7 +330,7 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
     assert_eq!(builder.graph, h.rig.catalog.panel_builder.graph);
     assert_eq!(builder.instructions, BUILD_TASK);
     assert!(builder.unattended);
-    let lander = h.rig.lander.clone().unwrap();
+    let lander = h.rig.fs_lander.clone().unwrap();
     let workspace = polywright_core::landing::Lander::find(lander.as_ref(), &task).unwrap();
     assert_eq!(builder.workdir, workspace.dir);
     let briefs: Value = serde_json::from_str(&context(&builder, "briefs")).unwrap();
@@ -340,7 +348,7 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
             .starts_with("roadmap (Roadmap): ")
     );
     assert_eq!(record(&h, &task).conversation, Some(fresh.clone()));
-    assert_eq!(h.rig.reasoner.request_count(), 1, "the agent waits");
+    assert_eq!(h.rig.reasoner.request_count(), 1, "nothing to answer");
 
     // A builder finishes its panel and keeps going: the panel lands at once,
     // with its file, and the builder is stopped.
@@ -400,25 +408,24 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
     });
     finish(&h, &task, TaskStatus::Succeeded, &designed());
 
-    // The Project Agent then says what was added.
-    h.message(
-        "the summary",
-        &|c| matches!(c, MessageContent::Text { text } if text.starts_with("Added Architecture")),
+    // A card then says what was added, like a finished task's: no model
+    // turn follows.
+    let card = h.message("the card", &|c| matches!(c, MessageContent::Notice { .. }));
+    assert_eq!(
+        card.content,
+        MessageContent::Notice {
+            text: format!("Added Architecture and Roadmap. {ASK_ANY_TIME}"),
+            tone: NoticeTone::Success,
+        }
     );
     assert_eq!(finished(&mut h), fresh);
-    let titles = ["Architecture".to_string(), "Roadmap".to_string()];
-    assert_eq!(
-        h.requests(2)[1].history,
-        vec![TurnItem::User {
-            text: summarize(&titles, None)
-        }]
-    );
+    assert_eq!(h.rig.reasoner.request_count(), 1, "no turn for the card");
     assert!(panel::panel_path(&root, PanelStorage::Committed, "roadmap").exists());
     // Fenced in the workspace: the stray file is put back.
     assert!(!dir.join("src/App.tsx").exists());
     assert!(lander.calls().contains(&"revert src/App.tsx".to_string()));
     let landed = record(&h, &task);
-    assert_eq!(landed.disposition, TaskDisposition::Applied);
+    assert_eq!(landed.disposition, TaskDisposition::Landed);
     let summary = landed.result.unwrap().summary;
     assert!(
         summary.starts_with(&format!(
@@ -431,8 +438,9 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
         "{summary}"
     );
     let all = h.all();
-    assert!(all.iter().any(|e| matches!(e, Event::DecisionRecorded(r)
-        if r.summary == STARTING_PANELS && r.task.as_ref() == Some(&task))));
+    // It landed like every task: in History, not the ledger.
+    assert!(!all.iter().any(|e| matches!(e, Event::DecisionRecorded(r)
+        if r.task.as_ref() == Some(&task))));
     assert_eq!(
         building(&all, &task),
         [
@@ -472,6 +480,12 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
         .collect();
     assert!(read.contains(&FakeBackendCall::StageTimes("run_plan".to_string())));
     assert!(read.contains(&FakeBackendCall::StageTimes("run_build".to_string())));
+    // The starting setup landed too, and git was never asked for anything.
+    assert_eq!(
+        std::fs::read_to_string(h.rig.project.root.join("index.html")).unwrap(),
+        "<h1>Todo</h1>\n"
+    );
+    assert!(h.rig.vcs.calls().is_empty(), "{:?}", h.rig.vcs.calls());
     h.stop();
 }
 
@@ -488,7 +502,8 @@ fn a_panel_the_user_asks_for_is_planned_then_built_under_one_card() {
             }),
         )]),
         reply("I started the panel."),
-    ]));
+    ]))
+    .with_lander();
     // An existing panel the task does not name stays as it is.
     let roadmap = panel::PanelFile {
         id: "roadmap".to_string(),
@@ -509,23 +524,21 @@ fn a_panel_the_user_asks_for_is_planned_then_built_under_one_card() {
     running_in(&h, &task, "run_plan", "plan");
     finish(&h, &task, TaskStatus::Succeeded, &plan(&["tests"]));
 
-    // The builder starts at once, on the same task, in a fresh worktree.
+    // The builder starts at once, on the same task, in a fresh copy.
     let builder = h.rig.backend.wait_started(2)[1].clone();
     assert_eq!(builder.task, task);
-    let worktree = h.rig.store.worktree_path(&task);
-    assert_eq!(builder.workdir, worktree);
-    let calls = h.rig.vcs.calls();
-    let made = format!("worktree {}", task.0);
-    assert_eq!(calls.iter().filter(|call| **call == made).count(), 2);
-    assert!(calls.contains(&format!("discard polywright/{}", task.0)));
+    let lander = h.rig.fs_lander.clone().unwrap();
+    let workspace = polywright_core::landing::Lander::find(lander.as_ref(), &task).unwrap();
+    assert_eq!(builder.workdir, workspace.dir);
+    assert!(h.rig.vcs.calls().is_empty(), "git is not touched");
     running_in(&h, &task, "run_build", "build");
     h.rig.backend.inner.set_worker_outputs(Ok(vec![
         built("tests", "Tests"),
         built("roadmap", "Roadmap v2"),
     ]));
     finish(&h, &task, TaskStatus::Succeeded, "Built it.");
-    // Its card says what it built; what the agent reads of it points to
-    // Changes.
+    // Its card says what it built; what the agent reads of it says it
+    // landed.
     h.message("the task's card", &|c| {
         matches!(c, MessageContent::TaskFinished { summary, .. } if summary.starts_with(&format!(
             "Built it.\n\nAdded Tests.\n\n{OUTSIDE}\n- roadmap: it is an existing panel"
@@ -534,16 +547,17 @@ fn a_panel_the_user_asks_for_is_planned_then_built_under_one_card() {
     let saved = record(&h, &task);
     let report = crate::tasks::task_report(&saved, saved.result.as_ref().unwrap());
     assert!(
-        report.ends_with("the user reviews them in Changes."),
+        report.ends_with("the user can undo them in History."),
         "{report}"
     );
-    assert_eq!(saved.disposition, TaskDisposition::Pending);
-    // Without a landing engine, the panel arrives with its task.
-    assert!(panel::panel_path(&worktree, PanelStorage::Committed, "tests").exists());
+    assert_eq!(saved.disposition, TaskDisposition::Landed);
+    // The panel is in the project.
+    let root = h.rig.project.root.clone();
+    assert!(panel::panel_path(&root, PanelStorage::Committed, "tests").exists());
     let all = h.all();
     assert_eq!(
         building(&all, &task),
-        [(1, 0, Vec::new(), 0), (1, 1, Vec::new(), 0)]
+        [(1, 0, Vec::new(), 0), (1, 1, vec!["tests".to_string()], 0)]
     );
     assert!(
         all.iter()
@@ -610,6 +624,10 @@ fn a_designer_that_fails_or_makes_nothing_leaves_the_panels_to_the_project_agent
         (Some(&["architecture"]), failed(), ""),
     ];
     for (ids, status, summary) in endings {
+        let kept = match status {
+            TaskStatus::Succeeded => TaskDisposition::Landed,
+            _ => TaskDisposition::Pending,
+        };
         let (mut h, fresh, task) = designing(generating());
         if let Some(ids) = ids {
             planned(&h, &task, ids);
@@ -624,8 +642,9 @@ fn a_designer_that_fails_or_makes_nothing_leaves_the_panels_to_the_project_agent
                 text: GENERATE.to_string()
             }]
         );
-        // Its work waits in Changes.
-        assert_eq!(record(&h, &task).disposition, TaskDisposition::Pending);
+        // A failed one keeps its workspace for "Land anyway"; one that made
+        // nothing lands what it did.
+        assert_eq!(record(&h, &task).disposition, kept);
         let steps = panels_steps(&h.all());
         assert_eq!(steps[0], running(PLANNING));
         assert_eq!(
@@ -657,7 +676,7 @@ fn a_designer_that_cannot_start_leaves_the_panels_to_the_project_agent() {
     );
     h.stop();
 
-    // Its worktree cannot be made.
+    // Its workspace cannot be made.
     let mut empty = proposal();
     empty["starting_setup"] = json!("");
     let rig = with_designer(creator_rig(vec![calls(vec![call(
@@ -665,7 +684,7 @@ fn a_designer_that_cannot_start_leaves_the_panels_to_the_project_agent() {
         PROPOSE_PROJECT,
         empty,
     )])]));
-    rig.vcs.fail.set("worktree");
+    rig.lander.fail("open");
     for step in generating() {
         rig.reasoner.push(step);
     }
@@ -684,25 +703,31 @@ fn a_designer_that_cannot_start_leaves_the_panels_to_the_project_agent() {
 }
 
 #[test]
-fn designed_panels_that_cannot_land_wait_in_changes() {
-    let (mut h, fresh, task) = designing(vec![reply("Added Architecture; it waits in Changes.")]);
-    h.rig.vcs.fail.set("apply");
+fn designed_panels_that_cannot_land_say_why() {
+    let (mut h, fresh, task) = designing(Vec::new());
+    h.rig.lander.fail("land");
     planned(&h, &task, &["architecture"]);
     h.rig
         .backend
         .inner
         .set_worker_outputs(Ok(vec![built("architecture", "Architecture")]));
     finish(&h, &task, TaskStatus::Succeeded, &designed());
-    assert_eq!(finished(&mut h), fresh);
-    let reason = "git apply failed: a test failure";
-    let titles = ["Architecture".to_string()];
+    let reason = crate::land::COULD_NOT_LAND;
+    let card = h.message("the card", &|c| matches!(c, MessageContent::Notice { .. }));
     assert_eq!(
-        h.requests(2)[1].history,
-        vec![TurnItem::User {
-            text: summarize(&titles, Some(reason))
-        }]
+        card.content,
+        MessageContent::Notice {
+            text: added_card(&["Architecture"], Some(reason)),
+            tone: NoticeTone::Warning,
+        }
     );
-    assert!(summarize(&titles, Some(reason)).contains("wait in Changes"));
+    assert_eq!(
+        added_card(&["Architecture"], Some(reason)),
+        "Added Architecture, but they haven't all landed in the project yet: PolyWright \
+         couldn't bring this task's changes into your project. Its card shows what is left."
+    );
+    assert_eq!(finished(&mut h), fresh);
+    assert_eq!(h.rig.reasoner.request_count(), 1, "no turn for the card");
     assert_eq!(record(&h, &task).disposition, TaskDisposition::Pending);
     assert_eq!(
         panels_steps(&h.all()).last(),
@@ -712,69 +737,179 @@ fn designed_panels_that_cannot_land_wait_in_changes() {
 }
 
 #[test]
-fn a_scaffold_that_cannot_land_waits_in_changes_and_the_step_says_why() {
-    for (fail, reason) in [
-        ("apply", "git apply failed: a test failure".to_string()),
-        (
-            "commit",
-            "PolyWright could not commit the task's changes: git commit failed: a test failure"
+fn a_message_sent_while_the_starting_panels_build_is_answered_at_once() {
+    let (mut h, fresh, task) = designing(vec![reply("They're on their way.")]);
+    planned(&h, &task, &["overview", "pipeline", "calendar"]);
+    // The user asks while the builder works: the Project Agent answers on a
+    // turn of its own, before the panels are in.
+    h.say(&fresh, "How is it going?");
+    h.message(
+        "the answer",
+        &|c| matches!(c, MessageContent::Text { text } if text == "They're on their way."),
+    );
+    h.turn_finished();
+    let requests = h.requests(2);
+    assert_eq!(
+        requests[1].history.last(),
+        Some(&TurnItem::User {
+            text: "How is it going?".to_string()
+        })
+    );
+    assert!(
+        !h.all()
+            .iter()
+            .any(|e| matches!(e, Event::CreationFinished { .. }))
+    );
+    // The panels come in after: a card says so, with no model request.
+    h.rig.backend.inner.set_worker_outputs(Ok(vec![
+        built("overview", "Overview"),
+        built("pipeline", "Pipeline"),
+        built("calendar", "Calendar"),
+    ]));
+    finish(&h, &task, TaskStatus::Succeeded, "Built them.");
+    let card = h.message("the card", &|c| matches!(c, MessageContent::Notice { .. }));
+    assert_eq!(
+        card.content,
+        MessageContent::Notice {
+            text: "Added Overview, Pipeline and Calendar. Ask for any other panel any time."
                 .to_string(),
-        ),
-    ] {
-        let rig = creator_rig(vec![
-            calls(vec![call("p", PROPOSE_PROJECT, proposal())]),
-            reply("Hello."),
-        ]);
-        let mut h = rig.start();
-        let creator = start_creator(&mut h, CreatorMode::NewProject);
-        h.say(&creator, "A todo app");
-        accept_proposal(&mut h, &creator);
-        let scaffold = h.task_started();
-        h.rig.vcs.fail.set(fail);
-        finish(&h, &scaffold, TaskStatus::Succeeded, "Scaffolded.");
-        let (_, messages) = project_agent_opened(&mut h);
-        assert_eq!(
-            messages[0].content,
-            MessageContent::Notice {
-                text: format!(
-                    "Todo is set up, but its starting setup is waiting in Changes: {reason}. Review \
-                     it there and apply it when you're ready."
-                ),
-                tone: NoticeTone::Warning,
-            }
-        );
-        finished(&mut h);
-        assert!(progress(&h.all()).contains(&step(
-            CreationStep::Scaffold,
-            StepState::Done,
-            Some(&format!("{SCAFFOLD_WAITING}{reason}"))
-        )));
-        assert_eq!(record(&h, &scaffold).disposition, TaskDisposition::Pending);
-        h.stop();
-    }
+            tone: NoticeTone::Success,
+        }
+    );
+    assert_eq!(finished(&mut h), fresh);
+    h.sync();
+    assert_eq!(h.rig.reasoner.request_count(), 2, "no turn for the card");
+    assert_eq!(
+        panels_steps(&h.all()).last(),
+        Some(&(StepState::Done, Some("3 panels".to_string())))
+    );
+    h.stop();
 }
 
 #[test]
-fn a_landed_scaffold_whose_worktree_stays_says_so() {
+fn the_project_agent_s_own_panels_never_keep_a_message_waiting() {
+    let mut then = vec![gated(reply("First answer.")), reply("Second answer.")];
+    then.extend(generating());
+    let (mut h, fresh, task) = designing(then);
+    // The user asks; the answer is still being written when the designer
+    // fails, so the Project Agent is to make the panels itself.
+    h.say(&fresh, "First question");
+    h.requests(2);
+    finish(
+        &h,
+        &task,
+        TaskStatus::Failed {
+            message: "the plan stage errored".to_string(),
+        },
+        "",
+    );
+    h.next(
+        "the designer's end",
+        &|e| matches!(e, Event::TaskUpdated(r) if r.id == task && r.status.is_terminal()),
+    );
+    h.say(&fresh, "Second question");
+    h.message(
+        "the second question, queued",
+        &|c| matches!(c, MessageContent::Text { text } if text == "Second question"),
+    );
+    h.rig.reasoner.release();
+    // Both questions are answered before its panels' turn.
+    h.message(
+        "the second answer",
+        &|c| matches!(c, MessageContent::Text { text } if text == "Second answer."),
+    );
+    assert_eq!(finished(&mut h), fresh);
+    let requests = h.requests(5);
+    assert_eq!(
+        requests[2].history.last(),
+        Some(&TurnItem::User {
+            text: "Second question".to_string()
+        })
+    );
+    assert_eq!(
+        requests[3].history.last(),
+        Some(&TurnItem::User {
+            text: GENERATE.to_string()
+        })
+    );
+    assert_eq!(
+        panels_steps(&h.all()).last(),
+        Some(&(StepState::Done, Some("1 panel".to_string())))
+    );
+    h.stop();
+}
+
+#[test]
+fn a_scaffold_that_cannot_land_says_why_on_its_step() {
     let rig = creator_rig(vec![
         calls(vec![call("p", PROPOSE_PROJECT, proposal())]),
         reply("Hello."),
     ]);
-    rig.vcs.fail.set("remove");
+    let mut h = rig.start();
+    let creator = start_creator(&mut h, CreatorMode::NewProject);
+    h.say(&creator, "A todo app");
+    accept_proposal(&mut h, &creator);
+    let scaffold = h.task_started();
+    h.rig.lander.fail("land");
+    finish(&h, &scaffold, TaskStatus::Succeeded, "Scaffolded.");
+    let (_, messages) = project_agent_opened(&mut h);
+    let reason = crate::land::COULD_NOT_LAND;
+    assert_eq!(
+        messages[0].content,
+        MessageContent::Notice {
+            text: format!(
+                "Todo is set up, but its starting setup hasn't fully landed yet: {}. Its card \
+                 shows what is left.",
+                reason.trim_end_matches('.')
+            ),
+            tone: NoticeTone::Warning,
+        }
+    );
+    finished(&mut h);
+    assert!(progress(&h.all()).contains(&step(
+        CreationStep::Scaffold,
+        StepState::Done,
+        Some(&format!("{SCAFFOLD_WAITING}{reason}"))
+    )));
+    assert_eq!(record(&h, &scaffold).disposition, TaskDisposition::Pending);
+    h.stop();
+}
+
+#[test]
+fn a_scaffold_with_conflicts_is_being_settled() {
+    let rig = creator_rig(vec![
+        calls(vec![call("p", PROPOSE_PROJECT, proposal())]),
+        reply("Hello."),
+    ]);
+    rig.lander.script_land(polywright_core::landing::Landing {
+        conflicts: vec![polywright_core::landing::Conflict {
+            path: "README.md".to_string(),
+            base: None,
+            ours: Some("mine\n".to_string()),
+            theirs: Some("theirs\n".to_string()),
+            marked: None,
+            binary: false,
+        }],
+        ..polywright_core::landing::Landing::default()
+    });
     let mut h = rig.start();
     let creator = start_creator(&mut h, CreatorMode::NewProject);
     h.say(&creator, "A todo app");
     accept_proposal(&mut h, &creator);
     let scaffold = h.task_started();
     finish(&h, &scaffold, TaskStatus::Succeeded, "Scaffolded.");
-    let warning = h.notice();
-    assert_eq!(
-        warning,
-        "Applied \"Set up Todo\", but its worktree could not be removed: git remove failed: a test \
-         failure"
-    );
+    let (_, messages) = project_agent_opened(&mut h);
+    match &messages[0].content {
+        MessageContent::Notice { text, .. } => {
+            assert!(text.contains("1 of its files also changed"), "{text}");
+        }
+        other => unreachable!("{other:?}"),
+    }
     finished(&mut h);
-    assert_eq!(record(&h, &scaffold).disposition, TaskDisposition::Applied);
+    assert_eq!(
+        record(&h, &scaffold).disposition,
+        TaskDisposition::Resolving
+    );
     h.stop();
 }
 
@@ -891,7 +1026,7 @@ fn a_planner_that_cannot_start_early_leaves_the_panels_to_the_project_agent() {
     h.say(&creator, "A todo app");
     accept_proposal(&mut h, &creator);
     let scaffold = h.task_started();
-    h.rig.vcs.fail.set("worktree");
+    h.rig.lander.fail("open");
     running_in(&h, &scaffold, "run_scaffold", "build");
     h.until("the planner's try", &|seen| {
         panels_steps(seen).contains(&running(PLANNING))
@@ -905,7 +1040,7 @@ fn a_planner_that_cannot_start_early_leaves_the_panels_to_the_project_agent() {
             }
         )
     });
-    h.rig.vcs.fail.clear("worktree");
+    h.rig.lander.clear("open");
     finish(&h, &scaffold, TaskStatus::Succeeded, "Scaffolded.");
     finished(&mut h);
     assert_eq!(
@@ -929,12 +1064,13 @@ fn a_builder_that_cannot_start_ends_its_task() {
         reply("I started it."),
     ]))
     .with_lander();
-    let lander = rig.lander.clone().unwrap();
-    lander.fail.set("open");
+    let lander = rig.fs_lander.clone().unwrap();
     let mut h = rig.start();
     let conversation = h.open();
     h.say(&conversation, "Make a panel that shows the tests");
     let task = h.task_started();
+    // The planner has its copy; the builder's cannot be made.
+    lander.fail.set("open");
     running_in(&h, &task, "run_plan", "plan");
     finish(&h, &task, TaskStatus::Succeeded, &plan(&["tests"]));
     h.next(
@@ -974,6 +1110,8 @@ pub(crate) fn left_running(run: &str) -> (Rig, TaskId) {
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
         auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
     };
     rig.store.inner.save_task(&left).unwrap();
     (rig, task)
@@ -1155,7 +1293,7 @@ fn a_weekly_video_channel_gets_a_pipeline_a_calendar_and_assets_and_no_test_pane
 
     // Each builder writes its recipe's file and answers with its view.
     running_in(&h, &task, "run_build", "build");
-    let lander = h.rig.lander.clone().unwrap();
+    let lander = h.rig.fs_lander.clone().unwrap();
     let workspace = polywright_core::landing::Lander::find(lander.as_ref(), &task).unwrap();
     for (path, text) in CHANNEL_FILES {
         put(&workspace.dir, path, text);

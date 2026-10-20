@@ -15,10 +15,12 @@ pub enum Input {
     ApproveFor(Scope),
     /// `/deny [NOTE]`.
     Deny(Option<String>),
-    /// `/apply [TASK]`.
-    Apply(Option<String>),
+    /// `/land [TASK]`.
+    Land(Option<String>),
     /// `/discard [TASK]`.
     Discard(Option<String>),
+    /// `/undo [TASK]`.
+    Undo(Option<String>),
     /// `/tasks`.
     Tasks,
     /// `/decisions`.
@@ -78,8 +80,9 @@ pub fn parse(line: &str) -> Input {
             _ => Input::Approve(arg),
         },
         "deny" => Input::Deny(arg),
-        "apply" => Input::Apply(arg),
+        "land" => Input::Land(arg),
         "discard" => Input::Discard(arg),
+        "undo" => Input::Undo(arg),
         "tasks" => Input::Tasks,
         "decisions" => Input::Decisions,
         "keep" => Input::Keep,
@@ -123,9 +126,10 @@ mod tests {
                 "/approve all of it",
                 Input::Approve(Some("all of it".into())),
             ),
-            ("/apply", Input::Apply(None)),
-            ("/apply #abc123", Input::Apply(Some("#abc123".into()))),
+            ("/land", Input::Land(None)),
+            ("/land #abc123", Input::Land(Some("#abc123".into()))),
             ("/discard", Input::Discard(None)),
+            ("/undo #abc123", Input::Undo(Some("#abc123".into()))),
             ("/tasks", Input::Tasks),
             ("/decisions", Input::Decisions),
             ("/keep", Input::Keep),

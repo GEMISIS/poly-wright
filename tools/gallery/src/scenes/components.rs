@@ -264,8 +264,8 @@ fn right(ui: &mut Ui) {
     empty_state(
         ui,
         Icon::Diff,
-        "No changes to review",
-        "When a specialist finishes a task, its changes wait here.",
+        "Nothing has landed yet",
+        "When a task's changes land in your project, they're listed here.",
         Some(Button::secondary("Ask the Project Agent")),
     );
 }

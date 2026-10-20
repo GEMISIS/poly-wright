@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use polywright_core::conversation::FileContext;
 use polywright_core::project_file::{self, FileContent, Stamp};
-use polywright_core::task::{TaskDisposition, TaskRecord, TaskStatus};
+use polywright_core::task::{TaskDisposition, TaskRecord};
 use polywright_core::worker::{Event, Subject};
 
 use crate::service::Service;
@@ -69,13 +69,18 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whether `record`'s changes reached the project.
+/// Whether `record`'s changes reached the project: it landed, all of it
+/// or all but the files still being settled, or (round 4) was applied. A
+/// failed task the user landed anyway counts; a stopped, undone or failed
+/// one that did not land does not.
 pub(crate) fn landed(record: &TaskRecord) -> bool {
-    record.status == TaskStatus::Succeeded
-        && !matches!(
-            record.disposition,
-            TaskDisposition::Pending | TaskDisposition::Discarded
-        )
+    matches!(
+        record.disposition,
+        TaskDisposition::Landed
+            | TaskDisposition::Resolving
+            | TaskDisposition::NeedsYou
+            | TaskDisposition::Applied
+    )
 }
 
 impl Editor {
@@ -88,13 +93,19 @@ impl Editor {
         if !landed(record) {
             return;
         }
+        // What landed, as the lander says, or what the task said it changed.
+        let files: Vec<&str> = match &record.landing {
+            Some(landing) => landing.files.iter().map(String::as_str).collect(),
+            None => record
+                .result
+                .iter()
+                .flat_map(|result| &result.changed_files)
+                .map(|file| file.path.as_str())
+                .collect(),
+        };
         let mut landed = lock(&self.landed);
-        for file in record
-            .result
-            .iter()
-            .flat_map(|result| &result.changed_files)
-        {
-            landed.insert(file.path.clone(), (record.title.clone(), Instant::now()));
+        for path in files {
+            landed.insert(path.to_string(), (record.title.clone(), Instant::now()));
         }
     }
 

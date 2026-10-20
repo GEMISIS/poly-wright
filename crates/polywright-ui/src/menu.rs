@@ -7,7 +7,7 @@
 //! |---|---|
 //! | PolyWright (macOS) | About, Settings… ⌘,, Hide, Hide Others, Show All, Quit ⌘Q |
 //! | File | New Project… ⌘N, Open Folder… ⌘O, Open Recent ▸, New Window ⇧⌘N, Close Project ⇧⌘W, Close Window ⌘W; elsewhere also Settings… and Exit |
-//! | View | Project Agent ⌘J, Panels ⌃⌘S, Project Start ⌘1, the panels, Changes ⌘2, Decisions ⌘3, Debug Window ⌥⌘I (development builds), Full Screen ⌃⌘F |
+//! | View | Project Agent ⌘J, Panels ⌃⌘S, Project Start ⌘1, the panels, History ⌘2, Decisions ⌘3, Debug Window ⌥⌘I (development builds), Full Screen ⌃⌘F |
 //! | Window (macOS) | Minimize ⌘M, Zoom |
 //! | Help | About (not macOS), Report a Bug…, Report a Bug with the Project Agent… (in a project), PolyWright on GitHub, Release Notes |
 //!
@@ -55,8 +55,8 @@ pub enum MenuAction {
     ShowProjectStart,
     /// Show a generated panel, by its view id.
     ShowPanel(String),
-    /// Show Changes.
-    ShowChanges,
+    /// Show History.
+    ShowHistory,
     /// Show Decisions.
     ShowDecisions,
     /// Show or hide the debug window.
@@ -387,8 +387,8 @@ fn view_menu(state: &MenuState) -> Menu {
     }));
     items.extend([
         action_if(
-            "Changes",
-            MenuAction::ShowChanges,
+            "History",
+            MenuAction::ShowHistory,
             keys(CMD, Key::Num2),
             workspace,
         ),

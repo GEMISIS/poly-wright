@@ -23,7 +23,7 @@ use crate::model::workspace::Workspace;
 use crate::theme::{Text, Tone, colors, radius, shell, space};
 use crate::views::diagram::DiagramAction;
 use crate::views::{
-    Out, Page, Unsent, agents, changes, decisions, editor, generated, notices, panel_frame,
+    Out, Page, Unsent, agents, decisions, editor, generated, history, notices, panel_frame,
     project_start,
 };
 use crate::widgets::indicator::initials;
@@ -51,9 +51,9 @@ pub(crate) struct PageFrame {
     pub(crate) web_notes: Vec<String>,
 }
 
-/// What Changes says about itself.
-pub(crate) const CHANGES_ABOUT: &str =
-    "What specialists changed, waiting for you to apply or discard.";
+/// What History says about itself.
+pub(crate) const HISTORY_ABOUT: &str =
+    "What tasks changed in your project, newest first. Undo any of it.";
 
 /// What the container shows when the page's panel was removed.
 pub(crate) const PANEL_GONE: &str = "This panel is no longer in the workspace.";
@@ -89,7 +89,7 @@ pub(crate) fn page_frame(page: &Page, project: &Project, workspace: &Workspace) 
             max_width: shell::GRID_WIDTH,
             web_notes: Vec::new(),
         },
-        Page::Changes => built_in("Changes", CHANGES_ABOUT, f32::INFINITY),
+        Page::History => built_in("History", HISTORY_ABOUT, f32::INFINITY),
         Page::Decisions => built_in("Decisions", decisions::INTRO, shell::READING_WIDTH),
         Page::Agents => built_in("Agents", agents::INTRO, shell::READING_WIDTH),
         Page::File(path) => PageFrame {
@@ -364,7 +364,7 @@ fn body(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         Page::ProjectStart => {
             project_start::show(ui, ctx.project, ctx.model, ctx.ui_state, &mut out, ctx.wall)
         }
-        Page::Changes => changes::show(ui, &ctx.model.tasks, ctx.ui_state, &mut out),
+        Page::History => history::show(ui, &ctx.model.tasks, ctx.ui_state, &mut out, ctx.wall),
         Page::Decisions => decisions::show(ui, &ctx.model.ledger, ctx.ui_state, ctx.wall),
         Page::Agents => agents::show(ui, &ctx.model.agents, ctx.ui_state, &mut out),
         Page::Panel(id) => {

@@ -40,12 +40,14 @@ pub(crate) const AUTONOMY_LEVELS: [&str; 3] = ["guide_me", "balanced", "autonomo
 pub(crate) const DIRECTIONS: [&str; 2] = ["read", "write"];
 /// `ConnectHow`'s kinds, as serde tags them.
 pub(crate) const CONNECT_KINDS: [&str; 4] = ["api_key", "sign_in", "endpoint", "script"];
+/// `Resolution`, as serde writes it.
+pub(crate) const RESOLUTIONS: [&str; 4] = ["merged", "ours", "theirs", "unresolved"];
 
 const CATEGORY_HELP: &str = "What the decision is about. product: behaviour and scope. design: \
     user-facing design and copy. code: structure inside the existing architecture. testing: tests \
     and verification. dependencies: adding, removing or upgrading them. architecture: core \
     technology and frameworks. data: the data model and stored data, including migrations. \
-    destructive: deleting or overwriting work outside a task branch. external: pushing, \
+    destructive: deleting or overwriting work outside a task's copy of the project. external: pushing, \
     publishing, deploying, or sending anything off the machine. spending: money, or opting into \
     data sharing. security: credentials, secrets and access. licensing: licenses. environment: \
     the user's tools and setup, such as their Leviath installation. other: anything else. \
@@ -298,8 +300,8 @@ fn record_assumption() -> ToolSpec {
 fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
     spec(
         DISPATCH_SPECIALIST,
-        "Hand one bounded, testable task to a specialist. It works in its own git worktree and \
-         branch, and runs on its own: this returns at once, saying it started and giving the \
+        "Hand one bounded, testable task to a specialist. It works in its own copy of the \
+         project, and runs on its own: this returns at once, saying it started and giving the \
          task's id, and the conversation goes on. When it finishes, its card appears in the \
          conversation and its result is in the `tasks` context; task_status gives the whole \
          report.",
@@ -711,6 +713,47 @@ pub(crate) fn bug_filed() -> Value {
             }
         },
         "required": ["issue_url"],
+        "additionalProperties": false
+    })
+}
+
+/// How the conflict resolver settled one file: a `FileResolved`, each
+/// `resolve_file` worker's answer.
+pub(crate) fn file_resolved() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "path": {
+                "type": "string",
+                "description": "The file, relative to the project root, exactly as the task names it."
+            },
+            "outcome": {
+                "type": "string",
+                "enum": RESOLUTIONS,
+                "description": "merged: the file in the workspace holds the merge, with no conflict marker left. ours: the project's version wins. theirs: the task's version wins. unresolved: it could not be settled safely, so the user decides."
+            },
+            "why": {
+                "type": "string",
+                "description": "Why, in one plain line a person can read."
+            }
+        },
+        "required": ["path", "outcome", "why"],
+        "additionalProperties": false
+    })
+}
+
+/// The conflict resolver's answer: a `ConflictsResolved`.
+pub(crate) fn conflicts_resolved() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "files": {
+                "type": "array",
+                "items": file_resolved(),
+                "description": "Every conflicted file, exactly once."
+            }
+        },
+        "required": ["files"],
         "additionalProperties": false
     })
 }
