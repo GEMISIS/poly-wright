@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use polywright_core::conversation::{MessageContent, Role};
 use polywright_core::manifest::ProjectManifest;
-use polywright_core::workspace::WorkspaceManifest;
+use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
 use polywright_core::{
     ActivityId, ActivityKind, ActivityOutcome, Event, Project, Subject, TaskId, TurnId,
 };
@@ -198,17 +198,26 @@ fn panels_show_their_state_in_the_nav() {
         views: vec![
             view("a", "A", TODO_VIEW, true),
             view("b", "B", TODO_VIEW, false),
-            view("c", "C", r#"{"components": []}"#, true),
+            ViewSpec {
+                error: Some("broken".to_string()),
+                ..view("c", "C", TODO_VIEW, true)
+            },
+            view("d", "D", TODO_VIEW, true),
         ],
     });
     let states: Vec<NavState> = workspace
         .views
         .iter()
-        .map(|view| panel_state(view, &workspace, false))
+        .map(|view| panel_state(view, &workspace, view.spec.id == "d", false))
         .collect();
     assert_eq!(
         states,
-        [NavState::Idle, NavState::Proposed, NavState::Failed]
+        [
+            NavState::Idle,
+            NavState::Proposed,
+            NavState::Failed,
+            NavState::Failed
+        ]
     );
 }
 
@@ -395,7 +404,7 @@ fn the_updated_tag_fades_after_a_while() {
 
 #[test]
 fn every_panel_state_shows_in_the_nav_most_urgent_first() {
-    let other = r#"{"components": [{"id": "root", "component": "Text", "text": "Hi"}]}"#;
+    let other = r#"{"pipeui": 1, "ui": {"kind": "text", "text": "Hi"}}"#;
     let mut workspace = Workspace::default();
     workspace.loaded(WorkspaceManifest {
         views: vec![
@@ -408,17 +417,23 @@ fn every_panel_state_shows_in_the_nav_most_urgent_first() {
     });
     let a = workspace.get("a").expect("a").clone();
     let b = workspace.get("b").expect("b").clone();
-    assert_eq!(panel_state(&a, &workspace, false), NavState::Updated);
+    assert_eq!(panel_state(&a, &workspace, false, false), NavState::Updated);
     assert_eq!(
-        panel_state(&a, &workspace, true),
+        panel_state(&a, &workspace, false, true),
         NavState::Idle,
         "seen as it is shown"
     );
-    assert_eq!(panel_state(&b, &workspace, false), NavState::Proposed);
+    assert_eq!(
+        panel_state(&b, &workspace, false, false),
+        NavState::Proposed
+    );
     workspace.pending.insert("b".to_string());
-    assert_eq!(panel_state(&b, &workspace, false), NavState::Generating);
+    assert_eq!(
+        panel_state(&b, &workspace, false, false),
+        NavState::Generating
+    );
     // New comes before updated, until it is seen.
     workspace.arrived(&["a".to_string()]);
-    assert_eq!(panel_state(&a, &workspace, false), NavState::New);
-    assert_eq!(panel_state(&a, &workspace, true), NavState::Idle);
+    assert_eq!(panel_state(&a, &workspace, false, false), NavState::New);
+    assert_eq!(panel_state(&a, &workspace, false, true), NavState::Idle);
 }

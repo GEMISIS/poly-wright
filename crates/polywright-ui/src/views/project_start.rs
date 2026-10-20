@@ -26,7 +26,6 @@ use polywright_core::{Command, Entry, EntryKind, Project, ProjectSummary};
 
 use super::common::{self, status_tone};
 use super::decisions::{relative, when};
-use super::generated::state_tone;
 use super::landing::Standing;
 use super::setup_checklist::{self, Variant};
 use super::{Out, Page, UiState};
@@ -250,7 +249,8 @@ fn panels(ui: &mut Ui, project: &Project, model: &Model, ui_state: &mut UiState)
                     match cells.get(index) {
                         Some(Some(view)) => {
                             let changed = workspace.changed.contains(&view.spec.id);
-                            if panel_card(ui, view, changed).clicked() {
+                            let failed = model.pipes.failed(&view.spec.id);
+                            if panel_card(ui, view, changed, failed).clicked() {
                                 chosen = Some(view.spec.id.clone());
                             }
                         }
@@ -280,9 +280,22 @@ fn panels(ui: &mut Ui, project: &Project, model: &Model, ui_state: &mut UiState)
     }
 }
 
-/// One panel's card: its monogram and state, title, and two lines of
-/// description.
-fn panel_card(ui: &mut Ui, view: &GeneratedView, changed: bool) -> egui::Response {
+/// The tone a panel's state reads in on Project start's cards: failed when
+/// its file is broken or it does not compile (`failed`), else ready once
+/// kept, else proposed.
+pub(crate) fn state_tone(view: &GeneratedView, failed: bool) -> (&'static str, Tone) {
+    if failed || view.broken() {
+        ("failed", Tone::Danger)
+    } else if view.spec.accepted {
+        ("ready", Tone::Success)
+    } else {
+        ("proposed", Tone::Warning)
+    }
+}
+
+/// One panel's card: its monogram and state (`failed` when it does not
+/// compile), title, and two lines of description.
+fn panel_card(ui: &mut Ui, view: &GeneratedView, changed: bool, failed: bool) -> egui::Response {
     let p = colors(ui);
     let name = format!("Open {}", view.spec.title);
     let opts = CardOpts {
@@ -295,7 +308,7 @@ fn panel_card(ui: &mut Ui, view: &GeneratedView, changed: bool) -> egui::Respons
         ui.horizontal(|ui| {
             monogram(ui, &initials(&view.spec.title), &view.spec.title, 30.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let (state, tone) = state_tone(view);
+                let (state, tone) = state_tone(view, failed);
                 if changed && tone == Tone::Success {
                     tag(ui, "updated", Tone::Secondary);
                 } else {

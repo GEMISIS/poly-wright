@@ -26,7 +26,6 @@ use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{
     ActivityKind, ActivityOutcome, ConversationId, DecisionId, QuestionId, TurnId,
 };
-use serde_json::Value;
 
 use crate::calls::Call;
 use crate::context;
@@ -322,29 +321,6 @@ impl Service {
             None,
             None,
         );
-    }
-
-    /// ViewAction: tell the agent, in the open conversation.
-    pub(crate) fn view_action(self: &Arc<Self>, view: &str, action: &str, context: &Value) {
-        let title = self
-            .store
-            .load_workspace()
-            .ok()
-            .and_then(|workspace| workspace.views.into_iter().find(|spec| spec.id == view))
-            .map_or_else(|| view.to_string(), |spec| spec.title);
-        let context = serde_json::to_string(context).expect("JSON values serialize");
-        let current = self.state().current.clone();
-        match current {
-            Some(id) => {
-                let text = format!("[view \"{title}\"] {action} {context}");
-                self.send_message(&id, text, None, None);
-            }
-            None => self.refuse_with(
-                NoticeLevel::Warning,
-                Subject::View(view.to_string()),
-                "Open a conversation before using a view.".to_string(),
-            ),
-        }
     }
 
     /// StopTurn (or Cancel of a turn's activity, which `subject` names): ask

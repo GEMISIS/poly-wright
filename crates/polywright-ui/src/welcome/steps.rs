@@ -409,23 +409,29 @@ fn rows<T>(ui: &mut Ui, choices: &[Choice<T>], selected: Option<usize>) -> Optio
     let mut clicked = None;
     for (index, choice) in choices.iter().enumerate() {
         let chosen = selected == Some(index);
-        let response = match choice.warning {
-            Some(warning) => warned_option_row(
-                ui,
-                choice.title,
-                choice.caption,
-                warning,
-                chosen,
-                choice.title,
-            ),
-            None => option_row(ui, choice.title, choice.caption, chosen, choice.title),
-        };
+        let response = row(ui, choice.title, choice.caption, choice.warning, chosen);
         if response.clicked() {
             clicked = Some(index);
         }
         ui.add_space(space::S8);
     }
     clicked
+}
+
+/// One choice's row, `title` over `caption`, flagged with its `warning`
+/// when it has one. Kept out of [`rows`] so every kind of choice draws
+/// through the same code.
+fn row(
+    ui: &mut Ui,
+    title: &str,
+    caption: &str,
+    warning: Option<&str>,
+    chosen: bool,
+) -> egui::Response {
+    match warning {
+        Some(warning) => warned_option_row(ui, title, caption, warning, chosen, title),
+        None => option_row(ui, title, caption, chosen, title),
+    }
 }
 
 /// One line of the summary: a picture or mark, what it is about, the

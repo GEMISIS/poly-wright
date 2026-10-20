@@ -305,8 +305,8 @@ fn new_content_is_marked_in_the_nav_and_said_in_the_header() {
     rig.show("A");
     assert_eq!(rig.nav_value("B"), "", "seen");
     let mut views = three();
-    views[0].a2ui = OTHER.parse().expect("json");
-    views[1].a2ui = OTHER.parse().expect("json");
+    views[0].doc = OTHER.parse().expect("json");
+    views[1].doc = OTHER.parse().expect("json");
     rig.emit(Event::Workspace(WorkspaceManifest { views }));
     rig.harness.step();
     rig.harness.step();
@@ -495,7 +495,7 @@ fn project_start_s_dashed_card_asks_for_a_new_panel_and_cards_say_what_changed()
     let _trace = tracing_guard();
     let mut rig = with_views(three());
     let mut views = three();
-    views[2].a2ui = OTHER.parse().expect("json");
+    views[2].doc = OTHER.parse().expect("json");
     rig.emit(Event::Workspace(WorkspaceManifest { views }));
     rig.harness.run();
     assert!(rig.has_label("updated"));
@@ -516,4 +516,59 @@ fn the_meta_line_says_the_tools_then_the_place() {
     assert_eq!(meta_line(&project, &[]).chars().count(), 48);
     let tools = ["Rust".to_string(), "egui".to_string()];
     assert!(meta_line(&project, &tools).starts_with("Rust, egui · /Users"));
+}
+
+#[test]
+fn a_panel_s_header_menu_asks_the_agent_to_change_it() {
+    let _trace = tracing_guard();
+    let mut rig = with_views(three());
+    rig.show("B");
+    rig.click("B actions");
+    rig.click("Ask the agent to change this panel");
+    let ui_state = &rig.project_screen().ui_state;
+    assert!(ui_state.drawer_open);
+    assert_eq!(ui_state.composer, "Change the B panel: ");
+    rig.click(CLOSE);
+    rig.click("B actions");
+    rig.click("Remove panel");
+    rig.click("Remove panel");
+    assert!(
+        rig.commands()
+            .contains(&Command::RemoveView("b".to_string()))
+    );
+}
+
+#[test]
+fn a_proposed_panel_can_be_removed_from_its_banner() {
+    let _trace = tracing_guard();
+    let mut rig = with_views(vec![view("todos", "Todos", TODO_VIEW, false)]);
+    rig.show("Todos");
+    assert!(rig.has_label(crate::views::panel_frame::PROPOSED_NOTE));
+    rig.click("Remove");
+    assert_eq!(rig.commands(), [Command::RemoveView("todos".to_string())]);
+}
+
+#[test]
+fn a_panel_whose_file_is_broken_offers_to_have_it_fixed() {
+    let _trace = tracing_guard();
+    let broken = ViewSpec {
+        error: Some("not a panel file: EOF".to_string()),
+        ..view("arch", "Arch", TODO_VIEW, true)
+    };
+    let mut rig = with_views(vec![broken]);
+    rig.show("Arch");
+    assert!(rig.has_label(crate::views::panel_frame::ERROR_TITLE));
+    rig.click(crate::views::panel_frame::FIX);
+    let ui_state = &rig.project_screen().ui_state;
+    assert!(ui_state.drawer_open);
+    assert!(
+        ui_state
+            .unsent
+            .iter()
+            .any(|unsent| unsent.text.contains("not a panel file: EOF"))
+            || rig.commands().iter().any(|command| matches!(
+                command,
+                Command::SendMessage { text, .. } if text.contains("not a panel file: EOF")
+            ))
+    );
 }

@@ -381,56 +381,11 @@ fn view(id: &str, accepted: bool) -> ViewSpec {
         id: id.to_string(),
         title: format!("{id} view"),
         description: String::new(),
-        a2ui: json!({"components": []}),
+        doc: json!({"components": []}),
         accepted,
         storage: Default::default(),
         error: None,
     }
-}
-
-#[test]
-fn view_actions_reach_the_open_conversation() {
-    let rig = Rig::new(vec![reply("Marked done."), reply("Unknown view.")]);
-    rig.store
-        .inner
-        .save_workspace(&WorkspaceManifest {
-            views: vec![view("todos", true)],
-        })
-        .unwrap();
-    let mut h = rig.start();
-    h.send(Command::ViewAction {
-        view: "todos".to_string(),
-        action: "done".to_string(),
-        context: json!({}),
-    });
-    assert_eq!(h.notice(), "Open a conversation before using a view.");
-    assert_eq!(
-        h.refused(&Subject::View("todos".to_string())),
-        "Open a conversation before using a view."
-    );
-    h.open();
-    h.send(Command::ViewAction {
-        view: "todos".to_string(),
-        action: "done".to_string(),
-        context: json!({"id": 3}),
-    });
-    h.message("the action", &|c| {
-        *c == MessageContent::Text {
-            text: "[view \"todos view\"] done {\"id\":3}".to_string(),
-        }
-    });
-    h.turn_finished();
-    h.send(Command::ViewAction {
-        view: "gone".to_string(),
-        action: "open".to_string(),
-        context: json!(null),
-    });
-    h.message("the other action", &|c| {
-        *c == MessageContent::Text {
-            text: "[view \"gone\"] open null".to_string(),
-        }
-    });
-    h.stop();
 }
 
 #[test]

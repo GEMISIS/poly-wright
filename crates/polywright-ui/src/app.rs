@@ -149,6 +149,10 @@ pub struct PolyWrightApp {
     background: Vec<ProjectScreen>,
     /// The toast on screen, if one is.
     toast: Option<Toast>,
+    /// The web host's counts at the last frame, when there is a host.
+    web_stats: Option<pipeui_web::WebStats>,
+    /// How often the native menu bar was rebuilt, for the debug window.
+    menu_rebuilds: crate::frame_stats::Rate,
 }
 
 impl PolyWrightApp {
@@ -193,6 +197,8 @@ impl PolyWrightApp {
             measured_frame: None,
             background: Vec::new(),
             toast: None,
+            web_stats: None,
+            menu_rebuilds: crate::frame_stats::Rate::default(),
         };
         app.shell.launcher.extend(Welcome::FIRST_COMMANDS);
         app.shell.launcher.extend(shell::FIRST_COMMANDS);
@@ -240,6 +246,8 @@ impl PolyWrightApp {
             if project.model.creation.under_way() {
                 self.toast = Some(Toast::new(SETUP_CONTINUES));
             }
+            let mut project = project;
+            project.pipes.hidden(&mut project.outbox);
             self.background.push(*project);
         }
     }
@@ -351,10 +359,9 @@ impl PolyWrightApp {
         }
     }
 
-    /// Tell the web host what the frame showed, and carry out what its
-    /// pages asked: the project window answers them, or, with no project
-    /// open, they are told there is none. While a page has the keyboard,
-    /// no egui text field keeps it.
+    /// Tell the web host what the frame showed, hand its pages what their
+    /// elements were given, and take what they emitted. While a page has
+    /// the keyboard, no egui text field keeps it.
     fn web(&mut self, ctx: &egui::Context, window: &eframe::Frame, now: f64) {
         let Some(host) = self.services.web_panels.as_mut() else {
             return;
@@ -364,35 +371,33 @@ impl PolyWrightApp {
         }
         let frame = web::frame(ctx, now);
         web::failed(ctx, host.sync(window, &frame));
-        let asked = host.take_requests();
-        let replies = match &mut self.screen {
-            Screen::Project(project) => {
-                let mut replies = project.web_requests(ctx, asked);
-                replies.extend(project.model.take_web_replies());
-                replies
+        // What the elements were given goes to their pages, what the pages
+        // emitted goes to the elements next frame, and changed files reload
+        // the sites serving them.
+        let (deliveries, files) = web::state(ctx, |web| {
+            let deliveries = std::mem::take(&mut web.deliveries);
+            (deliveries, std::mem::take(&mut web.files_changed))
+        });
+        for (key, port, signal) in &deliveries {
+            if let Err(why) = host.deliver(key, port, signal) {
+                tracing::debug!(%key, %port, %why, "a web view was not given a signal");
             }
-            Screen::Start(_) => asked
-                .iter()
-                .map(|request| request.reply(Err(web::NO_PROJECT.to_owned())))
-                .collect(),
-        };
-        for reply in &replies {
-            host.respond(reply);
         }
-        // Players: what the frame's controls changed goes to them, and what
-        // they said is read by the next frame.
-        let controls = web::state(ctx, |web| std::mem::take(&mut web.controls));
-        for (key, state) in &controls {
-            host.control(key, state);
-        }
-        let media = host.take_media();
-        if !media.is_empty() {
-            web::state(ctx, |web| web.reports.extend(media));
+        let emitted = host.drain();
+        if !emitted.is_empty() {
+            web::emitted(ctx, emitted);
             ctx.request_repaint();
+        }
+        if !files.is_empty() {
+            host.files_changed(&files);
         }
         if host.focused().is_some() {
             ctx.memory_mut(|memory| memory.stop_text_input());
         }
+        if let Some(secs) = host.next_wake() {
+            ctx.request_repaint_after(Duration::from_secs_f64(secs));
+        }
+        self.web_stats = Some(host.stats());
     }
 
     /// Record the CPU time eframe reports during `frame` (it is the previous
@@ -467,7 +472,7 @@ impl PolyWrightApp {
         for kept in &mut self.background {
             kept.update(now);
             kept.finish_frame();
-            notes.extend(kept.notifications());
+            notes.extend(kept.notifications().into_iter().map(|(note, _)| note));
             // The chime is for the project on screen.
             kept.take_cues();
         }
@@ -486,7 +491,8 @@ impl PolyWrightApp {
 
     /// Pass `note` on: as a desktop notification while the window is in
     /// the background and the user wants them; otherwise, for a project
-    /// `behind` the one on screen, as a toast in the window.
+    /// `behind` the one on screen (or a note toasted even in sight), as a
+    /// toast in the window. Never both.
     fn deliver(&mut self, note: Notification, focused: bool, behind: bool) {
         let wanted = !focused && self.prefs.notify;
         match self.services.notifier.as_mut().filter(|_| wanted) {
@@ -553,7 +559,13 @@ impl PolyWrightApp {
             self.toast = None;
             return;
         }
-        widgets::toast(ctx, &toast.text, (left / TOAST_FADE).min(1.0) as f32);
+        let avoid = web::state(ctx, |web| web.placed.clone());
+        widgets::toast(
+            ctx,
+            &toast.text,
+            (left / TOAST_FADE).min(1.0) as f32,
+            &avoid,
+        );
         let wait = if left > TOAST_FADE {
             left - TOAST_FADE
         } else {
@@ -628,8 +640,8 @@ impl eframe::App for PolyWrightApp {
                 }
             }
         }
-        for note in notes {
-            self.deliver(note, focused, false);
+        for (note, toast) in notes {
+            self.deliver(note, focused, toast);
         }
         let mut auditioned = self.welcome(ui, now);
         auditioned.extend(self.dialogs(ui, now));
@@ -644,14 +656,18 @@ impl eframe::App for PolyWrightApp {
         };
         let mut debug_out = DebugOut::default();
         if self.dev_build {
-            debug::window(&ctx, &mut self.prefs, &self.stats, &mut debug_out);
+            let jank = debug::Jank {
+                web: self.web_stats,
+                menu_rebuilds_per_s: self.menu_rebuilds.per_second(now),
+            };
+            debug::window(&ctx, &mut self.prefs, &self.stats, &jank, &mut debug_out);
         }
         debug_out.auditioned.extend(auditioned);
 
         self.apply_requests(requests);
         self.send_launcher_commands();
         self.sync_window(&ctx);
-        self.sync_menus(&ctx);
+        self.sync_menus(&ctx, now);
         self.schedule_repaint(&ctx, frame_number, now);
         self.play(&ctx, cues, debug_out.auditioned);
     }

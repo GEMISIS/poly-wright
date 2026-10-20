@@ -42,7 +42,7 @@ pub struct ProjectSpecialist {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub model_reason: String,
     /// Its Leviath run graph, sent inline with the spawn request. Stored as
-    /// JSON text, like [`crate::workspace::ViewSpec::a2ui`], so any JSON value
+    /// JSON text, like [`crate::workspace::ViewSpec::doc`], so any JSON value
     /// survives a save.
     #[serde(
         serialize_with = "crate::workspace::json_text",

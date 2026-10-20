@@ -31,6 +31,7 @@
 //! | [`close`] | [`dialog_close`], [`CloseStyle`] |
 //! | [`split`] | [`SplitButton`], [`warning_link`] |
 //! | [`toast`](mod@toast) | [`toast()`] |
+//! | [`pipe`] | [`PipeControls`] (pipeui's controls), [`dropdown`] |
 
 pub mod banner;
 pub mod button;
@@ -47,6 +48,7 @@ pub mod menu_bar;
 pub mod nav;
 pub mod option;
 pub mod picture;
+pub mod pipe;
 pub mod split;
 pub mod toast;
 
@@ -81,6 +83,7 @@ pub use menu_bar::{MenuEntry, menu_bar, menu_entry, menu_title, submenu};
 pub use nav::{NavItem, NavState, nav_row};
 pub use option::{option_row, warned_option_row};
 pub use picture::{Picture, picture_choice};
+pub use pipe::{PipeControls, dropdown};
 pub use split::{SplitButton, SplitOutput, warning_link};
 pub use toast::toast;
 

@@ -52,6 +52,7 @@
 
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::{PANEL_BUILDER_STAGE, RESOLVE_FILE_STAGE};
+use polywright_core::pipe_catalog;
 use serde_json::Value;
 
 use crate::{
@@ -91,7 +92,7 @@ pub(crate) fn agent_creator() -> SpecialistDefinition {
 /// The panel designer, as the Project Agent dispatches it: the panel
 /// planner's graph, which only reads and answers with a `PanelsPlanned`.
 /// Its task then runs the [`panel_builder`] on the plan. Its `guide` region
-/// is seeded with polywright-a2ui's authoring guide.
+/// is seeded with the panel format ([`crate::guide::panel_guide`]).
 fn panel_designer() -> SpecialistDefinition {
     let mut definition = specialist(
         PANEL_DESIGNER_ID,
@@ -104,16 +105,15 @@ fn panel_designer() -> SpecialistDefinition {
         false,
         PANEL_PLANNER,
     );
-    let guide = polywright_a2ui::authoring_guide().to_string();
-    seed(&mut definition.graph, "guide", guide);
+    seed(&mut definition.graph, "guide", crate::guide::panel_guide());
     set_schema(&mut definition.graph, crate::panels::panels_planned());
     definition
 }
 
 /// The panel builder, which a panel designer task runs on its plan. Its
-/// `guide` region is seeded with polywright-a2ui's authoring guide; its
-/// builders answer with a panel file around [`polywright_a2ui::json_schema`],
-/// and its summary with a `PanelsDesigned`.
+/// `guide` region is seeded with the panel format
+/// ([`crate::guide::panel_guide`]); its builders answer with a panel around
+/// the catalog's document schema, and its summary with a `PanelsDesigned`.
 pub(crate) fn panel_builder() -> SpecialistDefinition {
     let mut definition = specialist(
         PANEL_BUILDER_ID,
@@ -123,9 +123,8 @@ pub(crate) fn panel_builder() -> SpecialistDefinition {
         false,
         PANEL_BUILDER,
     );
-    let guide = polywright_a2ui::authoring_guide().to_string();
-    seed(&mut definition.graph, "guide", guide);
-    let builder = crate::panels::panel_built(polywright_a2ui::json_schema());
+    seed(&mut definition.graph, "guide", crate::guide::panel_guide());
+    let builder = crate::panels::panel_built(pipe_catalog::catalog().json_schema());
     stage(&mut definition.graph, PANEL_BUILDER_STAGE)["output"]["schema"] = builder;
     set_schema(&mut definition.graph, crate::panels::panels_designed());
     definition

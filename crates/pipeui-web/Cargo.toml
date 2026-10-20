@@ -1,0 +1,25 @@
+[package]
+name = "pipeui-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+description = "pipeui's webview surfaces: the element protocol, the window.pipeui bridge and its content security policy"
+
+[dependencies]
+pipeui-core = { workspace = true }
+serde_json = { workspace = true }
+# Resolving links before a file is served, without Windows' \\?\ prefix.
+dunce = { workspace = true }
+# The injected import map's hash, so the content security policy can allow
+# exactly that one inline script.
+sha2 = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

@@ -405,11 +405,7 @@ fn every_command() -> Vec<Command> {
         },
         Command::LoadProjectConfig,
         Command::SaveProjectConfig(ProjectManifest::named("demo")),
-        Command::ViewAction {
-            view: "a".to_string(),
-            action: "plan".to_string(),
-            context: "{}".parse().expect("json"),
-        },
+        Command::AcceptView("a".to_string()),
         Command::LoadAgents,
         Command::AcceptSpecialist(proposal()),
         Command::DeclineSpecialist(proposal()),
@@ -714,10 +710,6 @@ fn sending_shows_every_pending_state_at_once() {
     assert!(model.ledger.loading && model.workspace.loading);
     let pending: Vec<&str> = model.workspace.pending.iter().map(String::as_str).collect();
     assert_eq!(pending, ["a", "m", "n", "r"]);
-    assert_eq!(
-        model.workspace.sent_actions.get("a").map(String::as_str),
-        Some("plan")
-    );
 }
 
 #[test]
@@ -815,7 +807,7 @@ fn refusals_settle_every_pending_state_with_an_error_each() {
         tasks.diffs.get(&t1),
         Some(&DiffState::Failed("No.".to_string()))
     );
-    assert!(model.workspace.pending.is_empty() && model.workspace.sent_actions.is_empty());
+    assert!(model.workspace.pending.is_empty());
 
     // Trying again drops each refusal.
     for command in every_command() {

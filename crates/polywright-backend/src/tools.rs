@@ -21,8 +21,8 @@ pub const ASK_USER: &str = "ask_user";
 pub const RECORD_ASSUMPTION: &str = "record_assumption";
 /// Hand a bounded task to a specialist.
 pub const DISPATCH_SPECIALIST: &str = "dispatch_specialist";
-/// Propose a generated workspace view.
-pub const PROPOSE_VIEW: &str = "propose_view";
+/// Propose a pipeui panel for the workspace.
+pub const PROPOSE_PANEL: &str = "propose_panel";
 /// Project Creator: propose the new project's definition.
 pub const PROPOSE_PROJECT: &str = "propose_project";
 /// Have the agent creator design a specialist for this project.
@@ -210,22 +210,34 @@ pub struct FollowUpTaskArgs {
     pub acceptance: Vec<String>,
 }
 
-/// Arguments of [`PROPOSE_VIEW`].
+/// The most bytes one asset of a [`PROPOSE_PANEL`] call may have.
+pub const PANEL_ASSET_CAP: usize = 64 * 1024;
+/// The most bytes all the assets of a [`PROPOSE_PANEL`] call may have.
+pub const PANEL_ASSETS_CAP: usize = 256 * 1024;
+/// The extensions a [`PROPOSE_PANEL`] asset may have: text files only.
+pub const PANEL_ASSET_EXTENSIONS: [&str; 8] =
+    ["js", "mjs", "html", "css", "json", "md", "svg", "txt"];
+
+/// Arguments of [`PROPOSE_PANEL`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProposeViewArgs {
-    /// A stable id, such as `open-todos`.
+pub struct ProposePanelArgs {
+    /// A stable id, such as `open-todos`, which names its file.
     pub id: String,
-    /// The view's title.
+    /// The panel's title.
     pub title: String,
     /// What it is for.
     #[serde(default)]
     pub description: String,
-    /// The view as an A2UI v0.9 subset document.
-    pub a2ui: serde_json::Value,
     /// Where its file is kept; by default where the project keeps panels,
     /// or where the panel already is.
     #[serde(default)]
     pub storage: Option<PanelStorage>,
+    /// The panel as a pipeui document (`{"pipeui": 1, ...}`).
+    pub pipeui: serde_json::Value,
+    /// Its assets by path in the panel's folder, such as
+    /// `transforms/summarize.js`, as text.
+    #[serde(default)]
+    pub assets: std::collections::BTreeMap<String, String>,
 }
 
 /// Arguments of [`PROPOSE_PROJECT`].
@@ -481,7 +493,7 @@ mod tests {
                 ASK_USER,
                 RECORD_ASSUMPTION,
                 DISPATCH_SPECIALIST,
-                PROPOSE_VIEW,
+                PROPOSE_PANEL,
                 PROPOSE_PROJECT,
                 CREATE_SPECIALIST,
                 CHECK_CAPABILITY,
@@ -500,7 +512,7 @@ mod tests {
                 "ask_user",
                 "record_assumption",
                 "dispatch_specialist",
-                "propose_view",
+                "propose_panel",
                 "propose_project",
                 "create_specialist",
                 "check_capability",
@@ -741,20 +753,23 @@ mod tests {
     }
 
     #[test]
-    fn propose_view_has_an_empty_description_by_default() {
-        let args: ProposeViewArgs = serde_json::from_value(json!({
+    fn propose_panel_has_no_description_or_assets_by_default() {
+        let args: ProposePanelArgs = serde_json::from_value(json!({
             "id": "open-todos",
             "title": "Open todos",
-            "a2ui": {"components": []},
+            "pipeui": {"pipeui": 1},
         }))
         .unwrap();
         assert_eq!(args.description, "");
-        assert_eq!(args.a2ui, json!({"components": []}));
+        assert_eq!(args.pipeui, json!({"pipeui": 1}));
         assert_eq!(args.storage, None);
-        let local: ProposeViewArgs = serde_json::from_value(json!({
+        assert!(args.assets.is_empty());
+        assert!(!PANEL_ASSET_EXTENSIONS.contains(&"wasm"));
+        let local: ProposePanelArgs = serde_json::from_value(json!({
             "id": "notes",
             "title": "Notes",
-            "a2ui": {"components": []},
+            "pipeui": {"pipeui": 1},
+            "assets": {"transforms/a.js": "export function run() {}"},
             "storage": "local",
         }))
         .unwrap();

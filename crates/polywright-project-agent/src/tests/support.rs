@@ -9,6 +9,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use pipeui_core::host::AssetReader;
+use pipeui_core::{Code, Diagnostic, Report};
 use polywright_backend::fake::{
     FakeBackend, FakeBackendCall, FakeCredentials, FakeLander, FakeTaskScript, OUT_OF_TURNS,
 };
@@ -43,7 +45,7 @@ use serde_json::{Value, json};
 
 use super::lander::FsLander;
 use crate::service::Service;
-use crate::{BoundFiles, ServiceParts, ViewValidator, run_service};
+use crate::{PanelValidator, ServiceParts, run_service};
 
 // ── Fakes ───────────────────────────────────────────────────────────────
 
@@ -843,7 +845,7 @@ pub(crate) fn catalog() -> AgentCatalog {
                 MESSAGE_TASK,
                 CREATE_SPECIALIST,
                 CHECK_CAPABILITY,
-                PROPOSE_VIEW,
+                PROPOSE_PANEL,
                 REPORT_BUG,
                 MYSTERY_TOOL,
             ]
@@ -908,36 +910,31 @@ pub(crate) fn catalog() -> AgentCatalog {
     }
 }
 
-/// A validator that accepts documents with a `components` list.
-pub(crate) fn validator() -> ViewValidator {
-    Arc::new(|document: &Value| {
-        if document.get("components").is_some_and(Value::is_array) {
-            Ok(())
-        } else {
-            Err("a view needs a components list".to_string())
+/// A validator that accepts pipeui documents with a `ui` element whose
+/// assets it can read: every `transforms` entry's `src` must be there.
+pub(crate) fn validator() -> PanelValidator {
+    Arc::new(|document: &Value, assets: &dyn AssetReader| {
+        let mut report = Report::new();
+        if !document.get("ui").is_some_and(Value::is_object) {
+            report.error(Diagnostic::new(
+                Code::Json,
+                "/ui",
+                "a panel needs a ui element",
+            ));
         }
-    })
-}
-
-/// The files a document binds: every `{"file": ...}` object in it, the
-/// way polywright-a2ui's `files` finds them.
-pub(crate) fn bound_files() -> BoundFiles {
-    Arc::new(|document: &Value| {
-        let mut files = BTreeSet::new();
-        let mut stack = vec![document];
-        while let Some(value) = stack.pop() {
-            match value {
-                Value::Object(map) => {
-                    if let Some(Value::String(file)) = map.get("file") {
-                        files.insert(file.clone());
-                    }
-                    stack.extend(map.values());
-                }
-                Value::Array(items) => stack.extend(items),
-                _ => {}
+        let id = document["id"].as_str().unwrap_or_default();
+        let transforms = document.get("transforms").and_then(Value::as_object);
+        for (name, transform) in transforms.into_iter().flatten() {
+            let src = transform["src"].as_str().unwrap_or_default();
+            if !matches!(assets.read(id, src), Ok(Some(_))) {
+                let at = format!("/transforms/{name}/src");
+                report.error(Diagnostic::new(Code::BadAsset, &at, format!("no {src}")));
             }
         }
-        files
+        if document.get("description") == Some(&json!("warn")) {
+            report.warning(Diagnostic::new(Code::Unused, "", "a warning"));
+        }
+        report
     })
 }
 
@@ -963,6 +960,8 @@ pub(crate) struct Rig {
     /// A made-up home, with a projects folder and a `bin` folder on `PATH`,
     /// for the Project Creator's evidence.
     pub(crate) world: tempfile::TempDir,
+    /// What runs pipeui panels' JS and wasm transforms.
+    pub(crate) transforms: Arc<dyn pipeui_core::host::TransformRunner>,
 }
 
 impl Rig {
@@ -1036,6 +1035,7 @@ impl Rig {
             catalog: catalog(),
             fs_lander: None,
             world: tempfile::tempdir().unwrap(),
+            transforms: Arc::new(pipeui_core::test_support::FakeTransforms::new()),
         }
     }
 
@@ -1083,9 +1083,9 @@ impl Rig {
             backend: self.backend.clone(),
             reasoner: self.reasoner.clone(),
             catalog: self.catalog.clone(),
-            validate_view: validator(),
-            bound_files: bound_files(),
+            validate_panel: validator(),
             surroundings: self.surroundings(),
+            transforms: Arc::clone(&self.transforms),
         }
     }
 

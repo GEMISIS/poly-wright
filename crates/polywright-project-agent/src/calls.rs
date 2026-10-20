@@ -14,7 +14,7 @@ use chrono::Utc;
 use polywright_backend::tools::{
     ASK_USER, AskUserArgs, CHECK_CAPABILITY, CHECK_ENVIRONMENT, CREATE_SPECIALIST,
     CheckEnvironmentArgs, DISPATCH_SPECIALIST, DispatchArgs, FOLLOW_UP_TASK, LIST_DIR,
-    MESSAGE_TASK, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL, PROPOSE_VIEW, ProposeViewArgs,
+    MESSAGE_TASK, PROPOSE_PANEL, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL, ProposePanelArgs,
     READ_FILE, RECORD_ASSUMPTION, REPORT_BUG, RecordAssumptionArgs, SEARCH_FILES, STOP_TASK,
     TASK_STATUS,
 };
@@ -32,18 +32,22 @@ use polywright_core::{ConversationId, DecisionId, MARKER_DIR, QuestionId};
 use serde_json::Value;
 
 use crate::conversation::{Asked, Outstanding, Purpose, tool_result};
+use crate::panel_assets::{
+    FolderAssets, ProposedAssets, assets_problem, panel_folder, write_assets,
+};
+use crate::panels::panel_document;
 use crate::policy::{self, Verdict};
 use crate::service::Service;
 use crate::tools::{self, LIMITS};
 use crate::turn::conversation;
 
-/// What the Project Agent is told when a task or view needs project state.
+/// What the Project Agent is told when a task or panel needs project state.
 pub(crate) const NO_STATE: &str = "PolyWright has no project state here yet. Ask the user to \
     choose \"Keep state here\" in the banner above the conversation, which creates \
     .polywright/, then try again.";
 
-/// What the Project Agent is told about a view id that cannot name a file.
-pub(crate) const BAD_VIEW_ID: &str = "A view's id names its file: use 1 to 64 lowercase \
+/// What the Project Agent is told about a panel id that cannot name a file.
+pub(crate) const BAD_VIEW_ID: &str = "A panel's id names its file: use 1 to 64 lowercase \
     letters, digits and dashes, such as \"open-todos\".";
 
 /// How an assumption is undone when the agent does not say.
@@ -133,8 +137,8 @@ impl Service {
             CHECK_CAPABILITY => tools::parse(name, args, schema)
                 .and_then(|args| self.check_capability(id, args))
                 .map(Some),
-            PROPOSE_VIEW => tools::parse(name, args, schema)
-                .and_then(|args| self.propose_view(id, args))
+            PROPOSE_PANEL => tools::parse(name, args, schema)
+                .and_then(|args| self.propose_panel(id, args))
                 .map(Some),
             PROPOSE_PROJECT => tools::parse(name, args, schema)
                 .and_then(|args| self.propose_project(id, &call.id, args)),
@@ -239,23 +243,27 @@ impl Service {
         self.record_decision(&mut state, record);
     }
 
-    /// propose_view: validate the view and save it to its panel file, kept
-    /// where the call says, else where the panel it replaces is, else where
-    /// the project keeps panels. Autonomous accepts it, and so does the
-    /// workspace generation that follows the user's approval of the
-    /// project, which counts it as one of its panels.
-    fn propose_view(&self, id: &ConversationId, args: ProposeViewArgs) -> Result<String, String> {
+    /// propose_panel: check the panel's pipeui document with its assets
+    /// (the call's, then its folder's), running its inline transform tests,
+    /// then write the call's assets into its folder and save its panel
+    /// file, kept where the call says, else where the panel it replaces is,
+    /// else where the project keeps panels. A document that doesn't check
+    /// comes back with its report, for the agent to fix and call again.
+    /// Autonomous accepts it, and so does the workspace generation that
+    /// follows the user's approval of the project, which counts it as one
+    /// of its panels.
+    fn propose_panel(&self, id: &ConversationId, args: ProposePanelArgs) -> Result<String, String> {
         if !self.store.exists() {
             return Err(NO_STATE.to_string());
         }
         if !valid_panel_id(&args.id) {
             return Err(BAD_VIEW_ID.to_string());
         }
-        (self.validate_view)(&args.a2ui).map_err(|message| {
-            format!(
-                "The view is not valid: {message}. Fix the document and call propose_view again."
-            )
-        })?;
+        if let Some(problem) = assets_problem(&args.assets) {
+            return Err(format!(
+                "{problem} Fix the assets and call propose_panel again."
+            ));
+        }
         let generating = self.generating(id);
         let accepted = generating || policy::accept_view(&self.preferences());
         let title = args.title.clone();
@@ -269,11 +277,32 @@ impl Service {
             .storage
             .or_else(|| known.map(|at| workspace.views[at].storage))
             .unwrap_or_else(|| self.panel_storage());
+        let document = panel_document(args.pipeui, &args.id, &args.title, &args.description);
+        let folder = panel_folder(&self.project.root, storage, &args.id);
+        let assets = ProposedAssets {
+            assets: args.assets,
+            folder: FolderAssets {
+                dir: folder.clone(),
+            },
+        };
+        let report = (self.validate_panel)(&document, &assets);
+        if !report.is_ok() {
+            return Err(format!(
+                "The panel doesn't check. Fix every error and call propose_panel again with \
+                 the whole panel:\n{report}"
+            ));
+        }
+        write_assets(&folder, &assets.assets)
+            .map_err(|error| format!("Could not write the panel's assets: {error}"))?;
+        let warnings = match report.warnings.is_empty() {
+            true => String::new(),
+            false => format!(" Worth fixing:\n{report}"),
+        };
         let view = ViewSpec {
             id: args.id,
             title: args.title,
             description: args.description,
-            a2ui: args.a2ui,
+            doc: document,
             accepted,
             storage,
             error: None,
@@ -284,7 +313,7 @@ impl Service {
         }
         self.store
             .save_workspace(&workspace)
-            .map_err(|error| format!("Could not save the view in {MARKER_DIR}/: {error}"))?;
+            .map_err(|error| format!("Could not save the panel in {MARKER_DIR}/: {error}"))?;
         if generating {
             self.generated_panel(id, &view_id);
         } else if accepted {
@@ -292,21 +321,21 @@ impl Service {
                 id,
                 agent_decision(
                     id,
-                    format!("Added the view \"{title}\""),
-                    format!("Show the view \"{title}\" in the workspace"),
-                    "Autonomous mode accepts the views the Project Agent proposes.".to_string(),
+                    format!("Added the panel \"{title}\""),
+                    format!("Show the panel \"{title}\" in the workspace"),
+                    "Autonomous mode accepts the panels the Project Agent proposes.".to_string(),
                     (DecisionCategory::Design, Impact::Low),
-                    "Remove the view from the Views list.".to_string(),
+                    "Remove the panel from the Panels list.".to_string(),
                 ),
             );
         }
         self.emit(Event::Workspace(workspace));
         Ok(if accepted {
-            format!("Added the view \"{title}\" to the workspace.")
+            format!("Added the panel \"{title}\" to the workspace.{warnings}")
         } else {
             format!(
-                "Proposed the view \"{title}\"; it shows as Proposed until the user accepts or \
-                 removes it."
+                "Proposed the panel \"{title}\"; it shows as Proposed until the user accepts or \
+                 removes it.{warnings}"
             )
         })
     }

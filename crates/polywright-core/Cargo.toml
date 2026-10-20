@@ -19,6 +19,7 @@ dirs = { workspace = true }
 thiserror = { workspace = true }
 dunce = { workspace = true }
 tracing = { workspace = true }
+pipeui-core = { workspace = true }
 
 [dev-dependencies]
 polywright-testkit = { workspace = true }

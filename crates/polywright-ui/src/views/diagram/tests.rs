@@ -417,3 +417,27 @@ fn the_preview_selects_a_node_by_its_id() {
             .is_some()
     );
 }
+
+#[test]
+fn the_selected_node_is_named_by_its_mermaid_id() {
+    let draw = |source: &'static str| {
+        move |ui: &mut Ui, state: &mut DiagramState| {
+            show(ui, "d", source, &BTreeMap::new(), state);
+        }
+    };
+    assert_eq!(
+        DiagramState::default().selected_node(),
+        None,
+        "not laid out"
+    );
+    let mut broken = themed(draw("flowchart LR\n  a -->"), DiagramState::default());
+    broken.run();
+    broken.state_mut().selected = Some(0);
+    assert_eq!(broken.state().selected_node(), None, "it doesn't parse");
+    let mut fine = themed(draw(SOURCE), DiagramState::default());
+    fine.run();
+    assert_eq!(fine.state().selected_node(), None, "nothing selected");
+    fine.get_by_label("API, node").click();
+    fine.run();
+    assert_eq!(fine.state().selected_node().as_deref(), Some("api"));
+}

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Audio</title>
+  <link rel="stylesheet" href="audio.css">
+</head>
+<body>
+  <audio id="audio" preload="metadata"></audio>
+  <div id="card">
+    <div id="name">No audio yet</div>
+    <div id="time" aria-live="off">0:00</div>
+    <div id="track" aria-hidden="true"><div id="played"></div></div>
+    <div id="meter" role="meter" aria-label="Level" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0" hidden><div id="level"></div></div>
+  </div>
+  <script type="module" src="audio.js"></script>
+</body>
+</html>

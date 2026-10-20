@@ -292,18 +292,9 @@ pub(crate) fn missing_report() -> SetupReport {
     }
 }
 
-/// The checklist view document: a heading, a list of checkboxes over
-/// `/todos`, a text field and a button.
-pub(crate) const TODO_VIEW: &str = r#"{"components": [
-  {"id": "root", "component": "Column", "children": ["title", "items", "name", "go"]},
-  {"id": "title", "component": "Text", "text": "Open todos", "variant": "h2"},
-  {"id": "items", "component": "List", "children": {"path": "/todos", "componentId": "todo"}},
-  {"id": "todo", "component": "CheckBox", "label": {"path": "title"}, "value": {"path": "done"}},
-  {"id": "name", "component": "TextField", "label": "Owner", "value": {"path": "/owner"}},
-  {"id": "go", "component": "Button", "label": "Plan it", "primary": true,
-   "action": {"event": {"name": "plan", "context": {"owner": {"path": "/owner"}}}}}
- ],
- "data": {"todos": [{"title": "Write tests", "done": false}], "owner": "sam"}}"#;
+/// A small panel document: one line of text.
+pub(crate) const TODO_VIEW: &str = r#"{"pipeui": 1, "id": "todos", "title": "Todos",
+ "ui": {"kind": "text", "text": "Open todos"}}"#;
 
 /// A generated view of `document`.
 pub(crate) fn view(id: &str, title: &str, document: &str, accepted: bool) -> ViewSpec {
@@ -311,7 +302,7 @@ pub(crate) fn view(id: &str, title: &str, document: &str, accepted: bool) -> Vie
         id: id.to_string(),
         title: title.to_string(),
         description: "Made for tests".to_string(),
-        a2ui: document.parse().expect("a JSON document"),
+        doc: document.parse().expect("a JSON document"),
         accepted,
         storage: PanelStorage::Committed,
         error: None,

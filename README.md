@@ -31,8 +31,8 @@ An agentic environment that builds the workspace around your product.
   - **Apply** merges the branch into your current branch (`git merge --no-ff`; undo with `git revert -m 1 <merge>`). **Discard** throws the branch away.
   - Apply refuses to run mid-merge, mid-rebase or on a detached HEAD.
 - **You can always see what's running.** The toolbar counts the agents at work, specialists' sub-agents included. The status bar shows every Project Agent turn, task and background operation, and how many actions per minute they're taking, with Cancel where possible.
-- **Generated views.**
-  - The Project Agent can propose project-specific views, written in a small subset of [A2UI](https://a2ui.org) and drawn natively.
+- **Generated panels.**
+  - The Project Agent can propose project-specific panels: pipeui documents whose native elements are wired by pipes to project files, commands, transforms and, where nothing native fits, web surfaces.
   - You accept or remove them. Under Autonomous they are accepted, and the assumption is recorded.
 - **Project Creator.** `polywright new <dir>` interviews you about the product and the technology, and pushes back on choices that are hard for agents to build, run or debug. It then sets up the project and has the scaffolder create it.
 - **A responsive, pleasant native shell.** It is egui on wgpu. The UI thread never blocks: all I/O runs on a background worker. Every control responds in the same frame. Clicks make no sound; an optional chime, off by default, plays when long work finishes while the window is in the background. The theme follows the system, or you can choose one in Settings.
@@ -242,9 +242,8 @@ Two live tests are opt-in and spend real tokens or start a real Leviath:
 | `polywright-agents` | The built-in agents' instructions, tools and Leviath graphs |
 | `polywright-llm` | Meta's Responses API with streaming, and the credential store |
 | `polywright-leviath` | The `lev serve` sidecar and its GraphQL client |
-| `polywright-a2ui` | The validated A2UI subset for generated panels: its components, file bindings, JSON Schema and the panel recipes |
 | `polywright-diagram` | Mermaid flowcharts: parsing, and a deterministic layered layout (no I/O, no UI) |
-| `polywright-webview` | Web views in panels: the `polywright://` protocol, the content policy, the `window.polywright` bridge, and the bundled three.js and 3D viewer (notices in its `assets/THIRD-PARTY-NOTICES.txt`) |
+| `pipeui-core`, `pipeui-egui`, `pipeui-wasm`, `pipeui-web` | pipeui, the panels' engine: the document and its compiler, the egui renderer, the sandbox for JS and wasm transforms, and web surfaces (the `polywright://` protocol, the content policy, the `window.pipeui` bridge and the bundled libraries) |
 | `polywright-ui` | The egui shell |
 | `polywright-audio` | Sound cues synthesized in code |
 | `polywright` | The CLI and the binary; `main.rs` wires in the real implementations |

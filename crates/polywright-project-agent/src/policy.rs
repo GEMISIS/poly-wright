@@ -10,6 +10,7 @@
 
 use std::collections::BTreeMap;
 
+use pipeui_core::host::CommandCategory;
 use polywright_core::decision::{
     AutonomyLevel, CategoryRule, DecisionCategory, Door, Impact, Preferences,
 };
@@ -70,6 +71,12 @@ pub enum AskReason {
     GuideMe,
     /// Balanced asks about high-impact decisions.
     HighImpact,
+    /// A panel's command in this category is a one-way door: it asks before
+    /// every run, under every autonomy level.
+    OneWayCommand(CommandCategory),
+    /// Balanced and Guide me ask before every run of a panel's command the
+    /// user has not always allowed.
+    EveryRun,
 }
 
 impl AskReason {
@@ -93,6 +100,13 @@ impl AskReason {
             Self::HighImpact => {
                 "the user chose Balanced, which asks before high-impact decisions".to_string()
             }
+            Self::OneWayCommand(category) => format!(
+                "{} commands are one-way doors, which ask before every run",
+                category.as_str()
+            ),
+            Self::EveryRun => "the user's autonomy level asks before each run of a panel's \
+                               command they have not always allowed"
+                .to_string(),
         }
     }
 }
@@ -124,6 +138,30 @@ pub fn assumption(
         (AutonomyLevel::GuideMe, _) => Verdict::Ask(AskReason::GuideMe),
         (AutonomyLevel::Balanced, Impact::High) => Verdict::Ask(AskReason::HighImpact),
         (AutonomyLevel::Balanced, Impact::Low) | (AutonomyLevel::Autonomous, _) => Verdict::Proceed,
+    }
+}
+
+/// Whether a panel's command in `category` may run without asking, under
+/// `preferences`, when the user has (`remembered`) or hasn't always allowed
+/// it in that panel.
+///
+/// One-way categories (external, spending, destructive) ask before every
+/// run, whatever the level and whatever was remembered: they can never be
+/// always allowed. Autonomous runs the rest silently; Balanced and Guide me
+/// ask before every run unless the user always allowed it.
+pub fn panel_command(
+    preferences: &EffectivePreferences,
+    category: CommandCategory,
+    remembered: bool,
+) -> Verdict {
+    if category.is_one_way() {
+        return Verdict::Ask(AskReason::OneWayCommand(category));
+    }
+    match (preferences.autonomy, remembered) {
+        (AutonomyLevel::Autonomous, _) | (_, true) => Verdict::Proceed,
+        (AutonomyLevel::Balanced | AutonomyLevel::GuideMe, false) => {
+            Verdict::Ask(AskReason::EveryRun)
+        }
     }
 }
 

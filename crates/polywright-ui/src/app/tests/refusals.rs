@@ -378,7 +378,7 @@ fn a_refused_new_conversation_stops_opening() {
 }
 
 #[test]
-fn a_refused_view_action_says_why_in_the_view() {
+fn a_refused_command_about_a_panel_says_why_in_it() {
     let _trace = tracing_guard();
     let mut rig = Rig::new().loaded();
     rig.emit(Event::Workspace(WorkspaceManifest {
@@ -387,15 +387,11 @@ fn a_refused_view_action_says_why_in_the_view() {
     rig.harness.run();
     rig.click(crate::screens::project::drawer::CLOSE);
     rig.show("Todos");
-    rig.click("Plan it");
-    rig.commands();
-    assert!(rig.has_label("Sent “plan” to the Project Agent."));
     refuse(
         &mut rig,
         Subject::View("todos".to_string()),
         "Open a conversation before using a view.",
     );
-    assert!(!rig.has_label("Sent “plan” to the Project Agent."));
     assert!(rig.has_label("Open a conversation before using a view."));
 
     rig.click("Keep it");

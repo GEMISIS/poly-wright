@@ -1,7 +1,8 @@
 //! The nav: the project's own panels, then its tools.
 //!
-//! "NORTHSTAR PANELS" (the project's name), Project start, the generated
-//! panels in workspace order and "New panel"; then a quieter group with
+//! "NORTHSTAR PANELS" (the project's name), Project start, the panels in
+//! workspace order (then any pipeui panel the workspace has not listed
+//! yet), and "New panel"; then a quieter group with
 //! History, Decisions and Agents, each with its count. Settings is not here: it is
 //! a dialog the menu bar opens. The nav is resizable, and its width is
 //! remembered.
@@ -61,13 +62,18 @@ impl Renaming {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Dragged(pub(crate) usize);
 
-/// The nav state of a generated panel, most urgent first: failed when it
-/// cannot be drawn, a spinner while a change to it is being saved, proposed
-/// until kept, new until the user first looks at it, and updated while its
-/// new content is unseen.
-pub(crate) fn panel_state(view: &GeneratedView, workspace: &Workspace, selected: bool) -> NavState {
+/// The nav state of a generated panel, most urgent first: failed when its
+/// file is broken or it does not compile (`failed`), a spinner while a
+/// change to it is being saved, proposed until kept, new until the user
+/// first looks at it, and updated while its new content is unseen.
+pub(crate) fn panel_state(
+    view: &GeneratedView,
+    workspace: &Workspace,
+    failed: bool,
+    selected: bool,
+) -> NavState {
     let id = &view.spec.id;
-    if view.drawn.is_err() {
+    if failed || view.broken() {
         NavState::Failed
     } else if workspace.pending.contains(id) {
         NavState::Generating
@@ -179,6 +185,12 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             for index in 0..count {
                 panel_row(ui, ctx, index, count);
             }
+            for index in 0..ctx.model.pipes.panels.len() {
+                let id = &ctx.model.pipes.panels[index].id;
+                if ctx.model.workspace.get(id).is_none() {
+                    pipe_row(ui, ctx, index);
+                }
+            }
             let new_panel = NavItem {
                 label: "New panel",
                 icon: Some(Icon::Plus),
@@ -230,6 +242,39 @@ fn page_row(ui: &mut Ui, ctx: &mut Ctx<'_>, page: Page, icon: Icon, badge: Optio
     }
 }
 
+/// The row of the pipeui panel at `index` the workspace has not listed
+/// yet, with its context menu: it shows the panel, and removes it after a
+/// confirmation.
+fn pipe_row(ui: &mut Ui, ctx: &mut Ctx<'_>, index: usize) {
+    let panel = &ctx.model.pipes.panels[index];
+    let (id, title) = (panel.id.clone(), panel.title.clone());
+    let state = match (panel.accepted, panel.compiled.is_some()) {
+        (_, false) => NavState::Failed,
+        (false, true) => NavState::Proposed,
+        (true, true) => NavState::Idle,
+    };
+    let page = Page::Panel(id.clone());
+    let item = NavItem {
+        label: &title,
+        selected: ctx.ui_state.page == page,
+        state,
+        icon: Some(Icon::Panel),
+        ..NavItem::default()
+    };
+    let response = nav_row(ui, item);
+    if response.clicked() {
+        ctx.ui_state.page = page;
+    }
+    let confirm = Id::unique(("polywright-remove-pipe-from-nav", &id));
+    context_menu(&response, |ui| {
+        ui.set_max_width(MENU_WIDTH);
+        if menu_item(ui, None, "Remove panel", true).clicked() {
+            ask_removal(ui, confirm);
+        }
+    });
+    confirm_removal(ui, &response, confirm, &id, &title, ctx.outbox);
+}
+
 /// The row of the panel at `index` of `count`: a field while it is being
 /// renamed, otherwise a draggable row with its context menu.
 fn panel_row(ui: &mut Ui, ctx: &mut Ctx<'_>, index: usize, count: usize) {
@@ -246,10 +291,11 @@ fn panel_row(ui: &mut Ui, ctx: &mut Ctx<'_>, index: usize, count: usize) {
     }
     let page = Page::Panel(id.clone());
     let selected = ctx.ui_state.page == page;
+    let failed = ctx.model.pipes.failed(&id);
     let item = NavItem {
         label: &title,
         selected,
-        state: panel_state(view, &ctx.model.workspace, selected),
+        state: panel_state(view, &ctx.model.workspace, failed, selected),
         icon: Some(Icon::Panel),
         ..NavItem::default()
     };

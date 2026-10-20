@@ -1,0 +1,269 @@
+//! Walking the element tree: the drawing context, the renderer for each
+//! baseline kind, the click every non-input element emits, and the issue
+//! strip above an element with a problem.
+
+use std::collections::BTreeMap;
+
+use egui::{Margin, Sense, Stroke, Ui, UiBuilder};
+use pipeui_core::doc::Element;
+use pipeui_core::engine::ElementEvent;
+use pipeui_core::payload::{Payload, Signal};
+use serde_json::Value;
+
+use crate::controls::{ButtonSpec, ButtonStyle};
+use crate::decode;
+use crate::host::{Extension, RenderHost};
+use crate::view::{ElemState, Store};
+use crate::{chart, form, inputs, layout, log, markdown, media, table, text};
+
+/// What "Ask the agent to fix" says.
+pub const ASK_FIX: &str = "Ask the agent to fix";
+
+/// Everything a renderer reads and writes while drawing.
+pub(crate) struct Cx<'a> {
+    /// The host.
+    pub host: &'a mut dyn RenderHost,
+    /// Values and UI state.
+    pub store: &'a mut Store,
+    /// The document's named schemas.
+    pub schemas: &'a BTreeMap<String, Value>,
+    /// Which other nodes' issues show on each element.
+    pub strips: &'a BTreeMap<String, Vec<String>>,
+    /// What the user did this frame.
+    pub events: Vec<ElementEvent>,
+}
+
+/// No values: what an element without an id reads.
+static NO_VALUES: BTreeMap<String, Signal> = BTreeMap::new();
+
+impl Cx<'_> {
+    /// The latest value on `node`'s accepted `port`.
+    pub fn value(&self, node: Option<&str>, port: &str) -> Option<&Payload> {
+        self.store
+            .values
+            .get(node?)?
+            .get(port)
+            .and_then(Signal::payload)
+    }
+
+    /// Every latest value on `node`'s accepted ports.
+    pub fn values(&self, node: Option<&str>) -> &BTreeMap<String, Signal> {
+        node.and_then(|node| self.store.values.get(node))
+            .unwrap_or(&NO_VALUES)
+    }
+
+    /// Emit `payload` on `node`'s `port` (nothing for an element without an
+    /// id: nothing can be piped from it).
+    pub fn emit(&mut self, node: Option<&str>, port: &str, payload: Payload) {
+        if let Some(node) = node {
+            self.events.push(ElementEvent {
+                node: node.to_owned(),
+                port: port.to_owned(),
+                signal: payload,
+            });
+        }
+    }
+
+    /// Emit a pointer event of `kind` on `port`, with the modifiers held now
+    /// and what was hit.
+    pub fn pointer(&mut self, ui: &Ui, node: Option<&str>, port: &str, hit: Option<Value>) {
+        let modifiers = ui.input(|input| input.modifiers);
+        let kind = port.to_owned();
+        self.emit(node, port, decode::event(&kind, modifiers, hit));
+    }
+
+    /// The UI state of the element at `key`.
+    pub fn state(&mut self, key: &str) -> &mut ElemState {
+        self.store.element(key)
+    }
+}
+
+/// The element being drawn.
+pub(crate) struct El<'a> {
+    /// The element.
+    pub element: &'a Element,
+    /// Its state key: its id, or its JSON Pointer.
+    pub key: &'a str,
+    /// Its node id.
+    pub node: Option<&'a str>,
+    /// Its JSON Pointer in the document.
+    pub pointer: &'a str,
+}
+
+impl El<'_> {
+    /// A prop as a string.
+    pub fn str(&self, name: &str) -> Option<&str> {
+        decode::prop_str(self.element, name)
+    }
+
+    /// A prop as a bool, or `default`.
+    pub fn bool(&self, name: &str, default: bool) -> bool {
+        decode::prop_bool(self.element, name, default)
+    }
+
+    /// A prop as a number.
+    pub fn f64(&self, name: &str) -> Option<f64> {
+        decode::prop_f64(self.element, name)
+    }
+
+    /// An egui id for this element.
+    pub fn id(&self) -> egui::Id {
+        egui::Id::unique(("pipeui", self.key))
+    }
+}
+
+/// A renderer.
+pub(crate) type Draw = fn(&mut Ui, &El<'_>, &mut Cx<'_>);
+
+/// Whether a renderer leaves the plain `click` to the walker (`Wrap`) or
+/// emits its own events (`Own`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Click {
+    /// The walker senses clicks on the element and emits `click`.
+    Wrap,
+    /// The renderer emits its own events.
+    Own,
+}
+
+/// Every baseline kind's renderer.
+pub(crate) const RENDERERS: &[(&str, Draw, Click)] = &[
+    ("column", layout::column, Click::Wrap),
+    ("row", layout::row, Click::Wrap),
+    ("grid", layout::grid, Click::Wrap),
+    ("card", layout::card, Click::Wrap),
+    ("split", layout::split, Click::Wrap),
+    ("scroll", layout::scroll, Click::Wrap),
+    ("tabs", layout::tabs, Click::Own),
+    ("divider", layout::divider, Click::Wrap),
+    ("text", text::text, Click::Wrap),
+    ("markdown", markdown::markdown, Click::Wrap),
+    ("code", text::code, Click::Wrap),
+    ("image", media::image, Click::Own),
+    ("video", media::surface, Click::Own),
+    ("audio", media::surface, Click::Own),
+    ("model3d", media::surface, Click::Own),
+    ("table", table::table, Click::Own),
+    ("chart", chart::chart, Click::Own),
+    ("log", log::log, Click::Wrap),
+    ("progress", text::progress, Click::Wrap),
+    ("badge", text::badge, Click::Wrap),
+    ("button", inputs::button, Click::Own),
+    ("text_input", inputs::text_input, Click::Own),
+    ("number", inputs::number, Click::Own),
+    ("toggle", inputs::toggle, Click::Own),
+    ("select", inputs::select, Click::Own),
+    ("form", form::form, Click::Own),
+    ("webview", media::surface, Click::Own),
+];
+
+/// The renderer for `kind`.
+pub(crate) fn renderer(kind: &str) -> Option<(Draw, Click)> {
+    RENDERERS
+        .iter()
+        .find(|(name, _, _)| *name == kind)
+        .map(|(_, draw, click)| (*draw, *click))
+}
+
+/// Draw `element`, at `pointer` in the document, and its issue strips.
+pub(crate) fn element(ui: &mut Ui, element: &Element, pointer: &str, cx: &mut Cx<'_>) {
+    let key = element.id.clone().unwrap_or_else(|| pointer.to_owned());
+    let el = El {
+        element,
+        key: &key,
+        node: element.id.as_deref(),
+        pointer,
+    };
+    strips(ui, &el, cx);
+    match renderer(&element.kind) {
+        Some((draw, Click::Wrap)) if el.node.is_some() => {
+            let builder = UiBuilder::new().id_salt(&key).sense(Sense::click());
+            let response = ui
+                .scope_builder(builder, |ui| {
+                    // Selectable text would take the click for selecting.
+                    ui.style_mut().interaction.selectable_labels = false;
+                    draw(ui, &el, cx);
+                })
+                .response;
+            if response.clicked() {
+                cx.pointer(ui, el.node, "click", None);
+            }
+        }
+        Some((draw, _)) => draw(ui, &el, cx),
+        None => extension(ui, &el, cx),
+    }
+}
+
+/// Draw `el`'s children, each at its pointer.
+pub(crate) fn children(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
+    for (index, child) in el.element.children.iter().enumerate() {
+        element(ui, child, &child_pointer(el.pointer, index), cx);
+    }
+}
+
+/// The pointer of child `index` under `pointer`.
+pub(crate) fn child_pointer(pointer: &str, index: usize) -> String {
+    format!("{pointer}/children/{index}")
+}
+
+/// An element of a kind the baseline doesn't have: the host draws it.
+fn extension(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
+    let values = cx.values(el.node).clone();
+    let emitted = cx.host.extension(
+        ui,
+        Extension {
+            key: el.key,
+            element: el.element,
+            values: &values,
+        },
+    );
+    for (port, payload) in emitted {
+        cx.emit(el.node, &port, payload);
+    }
+}
+
+/// The issue strips above `el`: its own issue, then those of the nodes
+/// feeding it.
+fn strips(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
+    let Some(node) = el.node else {
+        return;
+    };
+    let mut nodes = vec![node.to_owned()];
+    nodes.extend(cx.strips.get(node).cloned().unwrap_or_default());
+    for from in nodes {
+        let Some(issue) = cx.store.issues.get(&from).cloned() else {
+            continue;
+        };
+        let theme = cx.host.theme().clone();
+        let ask = egui::Frame::NONE
+            .fill(theme.error.gamma_multiply(0.12))
+            .stroke(Stroke::new(1.0, theme.error))
+            .corner_radius(theme.radius)
+            .inner_margin(Margin::same(8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.push_id(("pipeui-issue", node, &from), |ui| {
+                    let message = match from == node {
+                        true => issue.message.clone(),
+                        false => format!("{from}: {}", issue.message),
+                    };
+                    ui.label(egui::RichText::new(message).color(theme.error));
+                    if let Some(hint) = &issue.hint {
+                        ui.label(egui::RichText::new(hint).color(theme.text_secondary));
+                    }
+                    let spec = ButtonSpec {
+                        label: ASK_FIX,
+                        style: ButtonStyle::Secondary,
+                        icon: None,
+                        busy: false,
+                        enabled: true,
+                    };
+                    cx.host.controls().button(ui, &spec).clicked()
+                })
+                .inner
+            })
+            .inner;
+        if ask {
+            cx.host.ask_fix(&from, &issue);
+        }
+    }
+}

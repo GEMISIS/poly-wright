@@ -16,7 +16,6 @@ description = "Renders PolyWright's real shell to PNG screenshots for visual rev
 [dependencies]
 polywright-ui = { path = "../../crates/polywright-ui" }
 polywright-core = { path = "../../crates/polywright-core" }
-polywright-a2ui = { path = "../../crates/polywright-a2ui" }
 polywright-audio = { path = "../../crates/polywright-audio" }
 eframe = { version = "0.37", features = ["persistence"] }
 egui_kittest = { version = "0.37", features = ["eframe", "wgpu"] }

@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
@@ -168,8 +168,15 @@ fn build_landing(
         assert!(creds.key(CredentialSource::Leviath).is_ok());
         Arc::new(ScriptedReasoner::new(Vec::new()))
     };
-    let validate: ViewValidator = Arc::new(|_| Err("checked by the test validator".to_string()));
-    let bound: BoundFiles = Arc::new(|_| BTreeSet::from(["docs/a.md".to_string()]));
+    let validate: PanelValidator = Arc::new(|_, _| {
+        let mut report = pipeui_core::Report::new();
+        report.error(pipeui_core::Diagnostic::new(
+            pipeui_core::Code::Json,
+            "",
+            "checked by the test validator",
+        ));
+        report
+    });
     let parts = build(
         project(),
         env,
@@ -184,8 +191,8 @@ fn build_landing(
             backend: &backend,
             reasoner: &reasoner,
             catalog: &catalog,
-            validate_view: validate,
-            bound_files: bound,
+            validate_panel: validate,
+            transforms: Arc::new(pipeui_wasm::WasmRunner::new(Default::default())),
             surroundings: polywright_core::evidence::Surroundings {
                 projects: PathBuf::from("/Users/sam/Projects"),
                 ..Default::default()
@@ -233,14 +240,9 @@ fn every_part_is_made_for_the_project_root() {
     assert_eq!(calls.base_urls, ["http://127.0.0.1:9/v1"]);
     assert_eq!(calls.reasoner_settings[0].model, "from-the-file");
     assert_eq!(parts.catalog, catalog());
-    assert_eq!(
-        (parts.validate_view)(&serde_json::json!({})),
-        Err("checked by the test validator".to_string())
-    );
-    assert_eq!(
-        (parts.bound_files)(&serde_json::json!({})),
-        BTreeSet::from(["docs/a.md".to_string()])
-    );
+    let assets = pipeui_core::recipes::get("json-table").unwrap().reader();
+    let report = (parts.validate_panel)(&serde_json::json!({}), &assets);
+    assert_eq!(report.errors[0].message, "checked by the test validator");
     assert!(parts.credentials.key(CredentialSource::Leviath).is_ok());
     assert!(!parts.vcs.is_repo());
     assert!(!parts.store.exists());

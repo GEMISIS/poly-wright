@@ -2,15 +2,13 @@
 //! down with the way into the project, a panel new in the nav, and the chat
 //! card of a panel the user asked for.
 
-use std::collections::BTreeMap;
-
 use polywright_core::conversation::{Message, MessageContent, Role};
 use polywright_core::worker::{CreationStep, StepState};
 use polywright_core::workspace::WorkspaceManifest;
 use polywright_core::{Event, TaskId, TaskStatus};
 
 use super::common::{self, Startup};
-use super::{Launch, Scene, creator, viz};
+use super::{Launch, Scene, creator};
 use crate::fixtures::{self, text};
 use crate::stage::Stage;
 
@@ -27,33 +25,16 @@ pub fn scenes() -> Vec<Scene> {
     ]
 }
 
-/// What the metrics panel's data file holds in the scenes.
-const METRICS_JSON: &str = r#"{"summary": "Views up 12% this week",
- "periods": ["Wk 38", "Wk 39", "Wk 40", "Wk 41", "Wk 42"],
- "views": [980, 1120, 1090, 1200, 1344],
- "subscribers": [12, 18, 15, 20, 31],
- "latest": [
-  {"metric": "Views", "value": "1,344", "change": "+12%"},
-  {"metric": "Subscribers", "value": "31", "change": "+55%"}
- ]}"#;
-
-/// The panel `id`, from its recipe's example filled from `files`.
-fn from_recipe(id: &str, description: &str, files: &[(&str, &str)]) -> polywright_core::workspace::ViewSpec {
-    let recipe = polywright_a2ui::recipes()
-        .iter()
-        .find(|recipe| recipe.id == id)
-        .expect("a recipe");
-    let files: BTreeMap<&str, &str> = files.iter().copied().collect();
-    let document = viz::inline(serde_json::from_str(recipe.example).expect("JSON"), &files);
-    fixtures::view(id, recipe.title, description, &document.to_string(), true)
-}
-
-/// The metrics panel, filled in.
+/// The metrics panel.
 fn metrics() -> polywright_core::workspace::ViewSpec {
-    from_recipe(
+    let document = r#"{"pipeui": 1, "id": "metrics", "title": "Metrics",
+     "ui": {"kind": "text", "text": "Views up 12% this week"}}"#;
+    fixtures::view(
         "metrics",
+        "Metrics",
         "How the channel's numbers move, week by week.",
-        &[(".polywright/panels/metrics/metrics.json", METRICS_JSON)],
+        document,
+        true,
     )
 }
 

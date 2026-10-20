@@ -8,8 +8,8 @@ fn matches_ignore_ascii_case_and_stay_on_the_original_text() {
     let text = "Plan plan PLAN plán";
     assert_eq!(matches(text, "plan"), [0..4, 5..9, 10..14]);
     assert_eq!(matches(text, "plán"), [Range { start: 15, end: 20 }]);
-    assert_eq!(matches(text, ""), []);
-    assert_eq!(matches(text, "nope"), []);
+    assert!(matches(text, "").is_empty());
+    assert!(matches(text, "nope").is_empty());
     let many = "a".repeat(MAX_MATCHES + 5);
     assert_eq!(matches(&many, "a").len(), MAX_MATCHES);
 }

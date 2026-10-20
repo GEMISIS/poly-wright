@@ -375,8 +375,8 @@ fn nav_states(stage: &mut Stage) {
         },
     );
     stage.click("Close the Project Agent");
-    workspace.views[0].a2ui = ROADMAP_UPDATED.parse().expect("json");
-    workspace.views[1].a2ui = ROADMAP_UPDATED.parse().expect("json");
+    workspace.views[0].doc = ROADMAP_UPDATED.parse().expect("json");
+    workspace.views[1].doc = ROADMAP_UPDATED.parse().expect("json");
     stage.emit(Event::Workspace(workspace));
     stage.settle();
     stage.click("Release checklist");
@@ -439,7 +439,7 @@ fn panel_failed(stage: &mut Stage) {
 fn panel_updated(stage: &mut Stage) {
     panel(stage);
     let mut workspace = rich_workspace();
-    workspace.views[0].a2ui = ROADMAP_UPDATED.parse().expect("json");
+    workspace.views[0].doc = ROADMAP_UPDATED.parse().expect("json");
     freeze(stage);
     stage.emit(Event::Workspace(workspace));
     stage.settle();

@@ -8,9 +8,11 @@
 use polywright_backend::ToolSpec;
 use polywright_backend::tools::{
     ASK_USER, CHECK_CAPABILITY, CHECK_ENVIRONMENT, CREATE_SPECIALIST, DISPATCH_SPECIALIST,
-    FOLLOW_UP_TASK, LIST_DIR, MESSAGE_TASK, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL, PROPOSE_VIEW,
-    READ_FILE, RECORD_ASSUMPTION, REPORT_BUG, SEARCH_FILES, STOP_TASK, TASK_STATUS,
+    FOLLOW_UP_TASK, LIST_DIR, MESSAGE_TASK, PANEL_ASSET_CAP, PANEL_ASSET_EXTENSIONS,
+    PANEL_ASSETS_CAP, PROPOSE_PANEL, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL, READ_FILE,
+    RECORD_ASSUMPTION, REPORT_BUG, SEARCH_FILES, STOP_TASK, TASK_STATUS,
 };
+use polywright_core::pipe_catalog;
 use serde_json::{Value, json};
 
 /// `Door`, as serde writes it.
@@ -72,7 +74,7 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         stop_task(),
         create_specialist(),
         check_capability(),
-        propose_view(),
+        propose_panel(),
         report_bug(),
     ]
 }
@@ -449,52 +451,56 @@ fn stop_task() -> ToolSpec {
     )
 }
 
-fn propose_view() -> ToolSpec {
-    spec(
-        PROPOSE_VIEW,
-        "Propose a view for this project's workspace: an A2UI document in the subset your \
-         instructions describe. It is validated first, and an error says what to fix. Unless the \
-         user chose Autonomous, it waits for them to accept it.",
-        json!({
-            "type": "object",
-            "properties": {
-                "storage": {
-                    "type": "string",
-                    "enum": ["committed", "local"],
-                    "description": "Where the panel's file is kept: committed with the project, or local, on this machine only. Leave it out to use the project's choice, or to keep a panel you replace where it is."
-                },
-                "id": {
-                    "type": "string",
-                    "description": "A stable id in kebab-case, such as open-todos. Reusing an id replaces that view."
-                },
-                "title": {
-                    "type": "string",
-                    "description": "The view's title, shown in the views list."
-                },
-                "description": {
-                    "type": "string",
-                    "description": "What the view is for, in one line."
-                },
-                "a2ui": view_schema()
+fn propose_panel() -> ToolSpec {
+    let (document, defs) = crate::panels::hoisted(pipe_catalog::catalog().json_schema());
+    let assets = format!(
+        "The panel's assets, by path in its folder (such as transforms/summarize.js or \
+         web/index.html), as text: the scripts, pages and schema files the document names. Each \
+         at most {} KB, {} KB in all, with one of these extensions: {}. A wasm component \
+         can't be sent here.",
+        PANEL_ASSET_CAP / 1024,
+        PANEL_ASSETS_CAP / 1024,
+        PANEL_ASSET_EXTENSIONS.join(", ")
+    );
+    let parameters = json!({
+        "type": "object",
+        "properties": {
+            "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]{1,64}$",
+                "description": "A stable id in kebab-case, such as open-todos; it names the panel's file. Reusing an id replaces that panel."
             },
-            "required": ["id", "title", "a2ui"],
-            "additionalProperties": false
-        }),
+            "title": {
+                "type": "string",
+                "description": "The panel's title, shown in the panel list."
+            },
+            "description": {
+                "type": "string",
+                "description": "What the panel is for, in one line."
+            },
+            "storage": {
+                "type": "string",
+                "enum": ["committed", "local"],
+                "description": "Where the panel's file is kept: committed with the project, or local, on this machine only. Leave it out to use the project's choice, or to keep a panel you replace where it is."
+            },
+            "pipeui": document,
+            "assets": {
+                "type": "object",
+                "additionalProperties": {"type": "string"},
+                "description": assets
+            }
+        },
+        "required": ["id", "title", "pipeui"],
+        "additionalProperties": false
+    });
+    spec(
+        PROPOSE_PANEL,
+        "Propose a panel for this project's workspace: a pipeui document in the format your \
+         instructions describe, with its assets. It is checked first, its transforms' inline \
+         tests included, and an error report says what to fix and where: fix it and call again. \
+         Unless the user chose Autonomous, it waits for them to accept it.",
+        crate::panels::with_defs(parameters, defs),
     )
-}
-
-/// A view document's schema, from [`polywright_a2ui::json_schema`], as a
-/// parameter: without the `$schema` that belongs only at a document's root.
-fn view_schema() -> Value {
-    let schema = polywright_a2ui::json_schema();
-    let fields = schema
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter(|(key, _)| *key != "$schema")
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect();
-    Value::Object(fields)
 }
 
 fn propose_project() -> ToolSpec {

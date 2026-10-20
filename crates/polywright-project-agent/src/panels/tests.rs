@@ -13,55 +13,77 @@ use crate::pipeline::{Answer, Building, PanelTask};
 use crate::tests::support::Rig;
 
 fn view() -> Value {
-    json!({"components": [{"id": "root", "component": "Text", "text": "Hi"}]})
+    json!({"pipeui": 1, "id": "x", "title": "X", "ui": {"kind": "text", "text": "Hi"}})
 }
 
-fn answer(id: &str, title: &str, a2ui: Value) -> String {
-    json!({"id": id, "title": title, "description": "What it shows", "a2ui": a2ui}).to_string()
+fn answer(id: &str, title: &str, pipeui: Value) -> String {
+    json!({"id": id, "title": title, "description": "What it shows", "pipeui": pipeui}).to_string()
 }
 
-/// A view whose templates draw more nodes than a view may.
-fn too_big() -> Value {
-    let items: Vec<u32> = (0..=polywright_a2ui::MAX_RENDERED_NODES as u32).collect();
-    json!({
-        "components": [
-            {"id": "root", "component": "List", "children": {"path": "/items", "componentId": "item"}},
-            {"id": "item", "component": "Text", "text": "One"}
-        ],
-        "data": {"items": items}
-    })
+/// pipeui's own checker over PolyWright's catalog, without a JS runner.
+fn real() -> PanelValidator {
+    std::sync::Arc::new(
+        |document: &Value, assets: &dyn pipeui_core::host::AssetReader| {
+            pipeui_core::check(
+                document,
+                &polywright_core::pipe_catalog::catalog(),
+                assets,
+                None,
+            )
+        },
+    )
 }
 
 #[test]
-fn a_panel_is_checked_against_its_files_and_says_why_it_cannot_be_used() {
+fn a_panel_is_checked_against_its_assets_and_says_why_it_cannot_be_used() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let refused = |content: String| checked(root, &content).unwrap_err();
-    assert_eq!(
-        checked(root, &answer("roadmap", "Roadmap", view())).map(|panel| panel.title),
-        Ok("Roadmap".to_string())
-    );
+    let local = PanelStorage::Local;
+    let refused = |content: String| checked(&real(), root, local, &content).unwrap_err();
+    let panel = checked(&real(), root, local, &answer("roadmap", "Roadmap", view())).unwrap();
+    assert_eq!(panel.title, "Roadmap");
+    assert_eq!(panel.doc["id"], "roadmap", "the panel's own id wins");
+    assert_eq!(panel.doc["description"], "What it shows");
     assert_eq!(refused("not json".to_string()).0, UNNAMED);
-    assert_eq!(refused(json!({"title": "No id"}).to_string()).0, UNNAMED);
+    let (id, why) = refused(json!({"title": "No id"}).to_string());
+    assert_eq!(id, UNNAMED);
+    assert!(why.starts_with("not a panel: "), "{why}");
     let (id, why) = refused(answer("Bad Id", "Bad", view()));
     assert_eq!(id, "Bad Id");
     assert!(why.contains("lowercase"), "{why}");
-    let (id, why) = refused(answer("broken", "Broken", json!({"components": []})));
+    let (id, why) = refused(answer("broken", "Broken", json!({"pipeui": 1})));
     assert_eq!(id, "broken");
-    assert!(why.starts_with("its view is not valid: "), "{why}");
-    let (_, why) = refused(answer("huge", "Huge", too_big()));
-    assert!(why.starts_with("its view cannot be drawn: "), "{why}");
+    assert!(why.starts_with("its panel doesn't check:\n"), "{why}");
+    // A transform's script must be in the panel's folder, kept where it is.
+    let scripted = json!({
+        "pipeui": 1, "id": "x", "title": "X",
+        "ui": {"kind": "text", "id": "out"},
+        "transforms": {"t": {"kind": "js", "src": "transforms/t.js",
+                             "in": {"in": "application/json"}, "out": {"out": "text/plain"}}},
+        "sources": {"s": {"kind": "state"}},
+        "pipes": [{"from": "s.value", "to": "out.value", "via": ["t"]}]
+    });
+    let (_, why) = refused(answer("tests", "Tests", scripted.clone()));
+    assert!(why.contains("transforms/t.js"), "{why}");
+    let folder = crate::panel_assets::panel_folder(root, local, "tests");
+    std::fs::create_dir_all(folder.join("transforms")).unwrap();
+    std::fs::write(folder.join("transforms/t.js"), "export function run() {}").unwrap();
+    let report = checked(&real(), root, local, &answer("tests", "Tests", scripted));
+    assert!(report.is_ok(), "{report:?}");
 }
 
 #[test]
 fn a_panel_whose_file_cannot_be_written_says_so() {
     let dir = tempfile::tempdir().unwrap();
-    let panel = checked(dir.path(), &answer("architecture", "Architecture", view())).unwrap();
+    let content = answer("architecture", "Architecture", view());
+    let panel = checked(&real(), dir.path(), PanelStorage::Local, &content).unwrap();
     assert_eq!(
         write(dir.path(), PanelStorage::Local, panel.clone()).map(|panel| panel.id),
         Ok("architecture".to_string())
     );
-    assert!(panel::panel_path(dir.path(), PanelStorage::Local, "architecture").exists());
+    let file = panel::panel_path(dir.path(), PanelStorage::Local, "architecture");
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    assert_eq!(written["pipeui"], 1, "the file is the document itself");
     // `.polywright` is a file, so the panels folder cannot be made.
     let blocked = tempfile::tempdir().unwrap();
     std::fs::write(blocked.path().join(".polywright"), "").unwrap();
@@ -74,28 +96,30 @@ fn a_panel_whose_file_cannot_be_written_says_so() {
 }
 
 #[test]
-fn bound_files_are_read_only_inside_the_project_and_small() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    std::fs::create_dir_all(root.join("docs")).unwrap();
-    std::fs::write(root.join("docs/architecture.md"), "# Parts\n").unwrap();
-    std::fs::write(root.join("big.json"), "[1, 2, 3]").unwrap();
-    std::fs::write(root.join("binary.bin"), [0xff, 0xfe, 0x00]).unwrap();
-    let paths = [
-        "docs/architecture.md",
-        "missing.md",
-        "big.json",
-        "binary.bin",
-        "../outside.md",
-        "/etc/hosts",
-    ]
-    .map(str::to_string)
-    .into();
-    let read = read_bound(root, paths, 8);
+fn bound_files_are_a_panels_file_sources_and_sinks() {
+    let document = json!({
+        "pipeui": 1,
+        "sources": {
+            "config": {"kind": "file", "path": "deploy.config.json"},
+            "all": {"kind": "files", "globs": ["src/**"]},
+            "odd": {"kind": "file"},
+        },
+        "sinks": {
+            "save": {"kind": "file", "path": "deploy.config.json"},
+            "notes": {"kind": "file", "path": "docs/notes.md"},
+            "tell": {"kind": "agent"},
+        },
+    });
     assert_eq!(
-        read,
-        BTreeMap::from([("docs/architecture.md".to_string(), "# Parts\n".to_string())])
+        bound_files(&document),
+        BTreeSet::from([
+            "deploy.config.json".to_string(),
+            "docs/notes.md".to_string()
+        ])
     );
+    assert!(bound_files(&json!({"pipeui": 1, "sources": []})).is_empty());
+    // A document that isn't an object is left as it is.
+    assert_eq!(panel_document(json!(3), "a", "A", ""), json!(3));
 }
 
 #[test]

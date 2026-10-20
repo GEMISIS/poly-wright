@@ -1,0 +1,34 @@
+{
+  "pipeui": 1,
+  "id": "docs",
+  "title": "Docs",
+  "description": "The project's README and architecture notes, rendered and kept current; a table lists every doc file.",
+  "ui": {"kind": "tabs", "labels": ["README", "Architecture", "All docs"], "children": [
+    {"kind": "scroll", "children": [{"kind": "markdown", "id": "readme", "files": ["docs/**"]}]},
+    {"kind": "scroll", "children": [{"kind": "markdown", "id": "architecture", "files": ["docs/**"]}]},
+    {"kind": "table", "id": "index", "empty": "No docs yet", "sortable": true}
+  ]},
+  "sources": {
+    "readme-file": {"kind": "file", "path": "README.md", "default": "No README yet."},
+    "architecture-file": {"kind": "file", "path": "docs/architecture.md", "default": "No docs/architecture.md yet."},
+    "doc-files": {"kind": "files", "globs": ["README.md", "docs/**/*.md"]}
+  },
+  "transforms": {
+    "file-list": {
+      "kind": "builtin",
+      "name": "pick",
+      "in": {"in": "application/vnd.pipeui.files+json"},
+      "out": {"out": "application/json"},
+      "config": {"pointer": "/files", "default": []},
+      "tests": [
+        {"inputs": {"in": {"json": {"files": [{"path": "README.md"}]}}},
+         "expect": {"out": {"json": [{"path": "README.md"}]}}}
+      ]
+    }
+  },
+  "pipes": [
+    {"from": "readme-file.value", "to": "readme.value"},
+    {"from": "architecture-file.value", "to": "architecture.value"},
+    {"from": "doc-files.value", "to": "index.value", "via": ["file-list"]}
+  ]
+}

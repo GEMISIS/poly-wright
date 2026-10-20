@@ -1,0 +1,267 @@
+//! The JSON Schema subset a form edits: an object of string (or enum),
+//! number, integer, boolean, array-of-strings and one level of nested
+//! object fields; and its validation. Pure, unit-tested without a window.
+
+use pipeui_core::wellknown::FieldError;
+use serde_json::{Map, Value};
+
+use crate::decode;
+
+/// What a field edits.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FieldKind {
+    /// A string.
+    Text,
+    /// One of these values.
+    Choice(Vec<Value>),
+    /// Any number.
+    Number,
+    /// A whole number.
+    Integer,
+    /// True or false.
+    Bool,
+    /// A list of strings.
+    Strings,
+    /// A nested object's fields (one level deep).
+    Object(Vec<Field>),
+    /// Something the form can't edit; it is kept as it is.
+    Unsupported,
+}
+
+/// One form field.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Field {
+    /// Its property name.
+    pub key: String,
+    /// Its JSON Pointer in the value.
+    pub pointer: String,
+    /// What it is called.
+    pub label: String,
+    /// A line of help under it.
+    pub help: Option<String>,
+    /// What it edits.
+    pub kind: FieldKind,
+    /// Whether the schema requires it.
+    pub required: bool,
+    /// Whether to mask it (and leave it out of saved drafts).
+    pub secret: bool,
+    /// The least number, or the fewest characters.
+    pub min: Option<f64>,
+    /// The most.
+    pub max: Option<f64>,
+}
+
+/// The fields of an object `schema`, with per-field `hints`
+/// (`{"key": {"label", "help", "secret"}}`; nested fields as
+/// `"parent.child"`).
+pub fn fields(schema: &Value, hints: Option<&Value>) -> Vec<Field> {
+    object_fields(schema, hints, "", 0)
+}
+
+/// The fields of the object `schema` at `pointer`, `depth` levels down.
+fn object_fields(schema: &Value, hints: Option<&Value>, pointer: &str, depth: usize) -> Vec<Field> {
+    let required: Vec<&str> = schema
+        .get("required")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let empty = Map::new();
+    let properties = schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
+    properties
+        .iter()
+        .map(|(key, property)| {
+            let at = format!("{pointer}/{key}");
+            let hint_key = at.trim_start_matches('/').replace('/', ".");
+            let hint = hints.and_then(|hints| hints.get(&hint_key));
+            let text = |name: &str| {
+                hint.and_then(|hint| hint.get(name))
+                    .or_else(|| property.get(name))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            };
+            let secret = hint
+                .and_then(|hint| hint.get("secret"))
+                .and_then(Value::as_bool)
+                .unwrap_or_else(|| {
+                    property.get("writeOnly") == Some(&Value::Bool(true))
+                        || property.get("format").and_then(Value::as_str) == Some("password")
+                });
+            let bound = |names: [&str; 2]| {
+                names
+                    .iter()
+                    .find_map(|name| property.get(*name).and_then(Value::as_f64))
+            };
+            Field {
+                key: key.clone(),
+                label: text("label")
+                    .or_else(|| text("title"))
+                    .unwrap_or_else(|| key.clone()),
+                help: text("help").or_else(|| text("description")),
+                kind: kind(property, hints, &at, depth),
+                required: required.contains(&key.as_str()),
+                secret,
+                min: bound(["minimum", "minLength"]),
+                max: bound(["maximum", "maxLength"]),
+                pointer: at,
+            }
+        })
+        .collect()
+}
+
+/// What a property edits.
+fn kind(property: &Value, hints: Option<&Value>, pointer: &str, depth: usize) -> FieldKind {
+    if let Some(options) = property.get("enum").and_then(Value::as_array) {
+        return FieldKind::Choice(options.clone());
+    }
+    match property.get("type").and_then(Value::as_str) {
+        Some("string") => FieldKind::Text,
+        Some("number") => FieldKind::Number,
+        Some("integer") => FieldKind::Integer,
+        Some("boolean") => FieldKind::Bool,
+        Some("array") if property.pointer("/items/type") == Some(&Value::from("string")) => {
+            FieldKind::Strings
+        }
+        Some("object") if depth == 0 => {
+            FieldKind::Object(object_fields(property, hints, pointer, 1))
+        }
+        _ => FieldKind::Unsupported,
+    }
+}
+
+/// Every problem with `value` against `fields`, by pointer.
+pub fn validate(fields: &[Field], value: &Value) -> Vec<FieldError> {
+    let mut errors = Vec::new();
+    for field in fields {
+        check(field, value.pointer(&field.pointer), value, &mut errors);
+    }
+    errors
+}
+
+/// The problems with one field's `value`.
+fn check(field: &Field, value: Option<&Value>, root: &Value, errors: &mut Vec<FieldError>) {
+    let mut fail = |message: String| {
+        errors.push(FieldError {
+            pointer: field.pointer.clone(),
+            message,
+        });
+    };
+    let value = match value {
+        None | Some(Value::Null) => {
+            if field.required {
+                fail(format!("{} is required", field.label));
+            }
+            return;
+        }
+        Some(value) => value,
+    };
+    match &field.kind {
+        FieldKind::Text => {
+            let length = value.as_str().map_or(0, |text| text.chars().count()) as f64;
+            if field.required && length == 0.0 {
+                fail(format!("{} is required", field.label));
+            } else if field.min.is_some_and(|min| length < min) {
+                fail(format!(
+                    "{} needs at least {} characters",
+                    field.label,
+                    decode::json_text(&number(field.min))
+                ));
+            } else if field.max.is_some_and(|max| length > max) {
+                fail(format!(
+                    "{} takes at most {} characters",
+                    field.label,
+                    decode::json_text(&number(field.max))
+                ));
+            }
+        }
+        FieldKind::Choice(options) => {
+            if !options.contains(value) {
+                fail(format!("{} must be one of the choices", field.label));
+            }
+        }
+        FieldKind::Number | FieldKind::Integer => match value.as_f64() {
+            None => fail(format!("{} must be a number", field.label)),
+            Some(number) if field.kind == FieldKind::Integer && number.fract() != 0.0 => {
+                fail(format!("{} must be a whole number", field.label));
+            }
+            Some(number) if field.min.is_some_and(|min| number < min) => {
+                fail(format!(
+                    "{} must be at least {}",
+                    field.label,
+                    decode::json_text(&self::number(field.min))
+                ));
+            }
+            Some(number) if field.max.is_some_and(|max| number > max) => {
+                fail(format!(
+                    "{} must be at most {}",
+                    field.label,
+                    decode::json_text(&self::number(field.max))
+                ));
+            }
+            Some(_) => {}
+        },
+        FieldKind::Bool | FieldKind::Strings | FieldKind::Unsupported => {}
+        FieldKind::Object(children) => {
+            for child in children {
+                check(child, root.pointer(&child.pointer), root, errors);
+            }
+        }
+    }
+}
+
+/// A bound as JSON, whole numbers as integers.
+fn number(bound: Option<f64>) -> Value {
+    bound.map_or(Value::Null, crate::inputs::number_json)
+}
+
+/// `root` with `value` set at `pointer` (one or two levels), objects made
+/// on the way.
+pub fn set(root: &mut Value, pointer: &str, value: Value) {
+    let mut at = root;
+    let parts: Vec<&str> = pointer.trim_start_matches('/').split('/').collect();
+    for (index, part) in parts.iter().enumerate() {
+        if !at.is_object() {
+            *at = Value::Object(Map::new());
+        }
+        let map = at.as_object_mut().expect("made an object above");
+        if index + 1 == parts.len() {
+            map.insert((*part).to_owned(), value);
+            return;
+        }
+        at = map.entry((*part).to_owned()).or_insert(Value::Null);
+    }
+}
+
+/// `value` without its secret fields.
+pub fn without_secrets(fields: &[Field], value: &Value) -> Value {
+    let mut out = value.clone();
+    for field in fields {
+        match &field.kind {
+            FieldKind::Object(children) => {
+                if let Some(nested) = out.get_mut(&field.key) {
+                    *nested = without_secrets_nested(children, nested);
+                }
+            }
+            _ if field.secret => {
+                if let Some(map) = out.as_object_mut() {
+                    map.remove(&field.key);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A nested object without its secret fields.
+fn without_secrets_nested(fields: &[Field], value: &Value) -> Value {
+    let mut out = value.clone();
+    if let Some(map) = out.as_object_mut() {
+        for field in fields.iter().filter(|field| field.secret) {
+            map.remove(&field.key);
+        }
+    }
+    out
+}

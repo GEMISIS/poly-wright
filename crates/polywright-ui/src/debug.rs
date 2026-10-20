@@ -1,8 +1,10 @@
-//! The debug window: frame timing, build facts, egui's own inspectors, and a
-//! button per sound cue for tuning them by ear. F12 or Cmd+Option+I shows
-//! and hides it.
+//! The debug window: frame timing, what the web views and the menu bar
+//! were told (the jank counters), build facts, egui's own inspectors, and
+//! a button per sound cue for tuning them by ear. F12 or Cmd+Option+I
+//! shows and hides it.
 
 use eframe::egui::{self, Ui};
+use pipeui_web::WebStats;
 use polywright_audio::Cue;
 
 use crate::frame_stats::{FrameStats, HITCH_SECS, StatsSummary};
@@ -38,12 +40,27 @@ pub(crate) struct DebugOut {
     pub(crate) auditioned: Vec<Cue>,
 }
 
+/// The jank counters: what the web views and the native menu bar were
+/// told over the last second. A smooth window shows 0 hides and 0 menu
+/// rebuilds a second while menus, popovers and tooltips come and go.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub(crate) struct Jank {
+    /// The web host's counts, when there is a host.
+    pub(crate) web: Option<WebStats>,
+    /// Native menu bar rebuilds over the last second.
+    pub(crate) menu_rebuilds_per_s: f64,
+}
+
+/// What the web section says with no web host.
+pub(crate) const NO_WEB_HOST: &str = "No web host: web views draw as placeholders.";
+
 /// Show the debug window while the preference says it is open. Closing it
 /// with its title bar's button turns the preference off.
 pub(crate) fn window(
     ctx: &egui::Context,
     prefs: &mut Prefs,
     stats: &FrameStats,
+    jank: &Jank,
     out: &mut DebugOut,
 ) {
     let mut open = prefs.debug_window;
@@ -56,11 +73,11 @@ pub(crate) fn window(
         .pivot(egui::Align2::RIGHT_TOP)
         .default_pos(corner)
         .default_width(380.0)
-        .show(ctx, |ui| contents(ui, stats, out));
+        .show(ctx, |ui| contents(ui, stats, jank, out));
     prefs.debug_window = open;
 }
 
-fn contents(ui: &mut Ui, stats: &FrameStats, out: &mut DebugOut) {
+fn contents(ui: &mut Ui, stats: &FrameStats, jank: &Jank, out: &mut DebugOut) {
     let p = colors(ui);
     section(ui, "Frame timing");
     fact(ui, "First frame", &ms_or_dash(stats.first_frame()));
@@ -99,6 +116,9 @@ fn contents(ui: &mut Ui, stats: &FrameStats, out: &mut DebugOut) {
             }
         }
     });
+
+    section(ui, "Web views and menus");
+    web_counts(ui, jank);
 }
 
 fn timing(ui: &mut Ui, summary: &StatsSummary) {
@@ -108,6 +128,33 @@ fn timing(ui: &mut Ui, summary: &StatsSummary) {
     fact(ui, "Slowest", &ms(summary.max));
     let hitches = format!("Hitches over {}", ms(HITCH_SECS));
     fact(ui, &hitches, &summary.hitches.to_string());
+}
+
+/// The jank counters, one fact each.
+fn web_counts(ui: &mut Ui, jank: &Jank) {
+    match &jank.web {
+        Some(web) => {
+            fact(ui, "Hides/s", &rate(web.hides_per_s));
+            fact(ui, "Parks/s", &rate(web.parks_per_s));
+            fact(ui, "Resizes/s", &rate(web.resizes_per_s));
+            fact(ui, "Moves/s", &rate(web.moves_per_s));
+            fact(
+                ui,
+                "Views",
+                &format!("{} ({} showing)", web.views, web.showing),
+            );
+        }
+        None => {
+            let p = colors(ui);
+            ui.label(Text::Callout.color(NO_WEB_HOST, p.text_secondary));
+        }
+    }
+    fact(ui, "Menu rebuilds/s", &rate(jank.menu_rebuilds_per_s));
+}
+
+/// A rate, such as `2.0`.
+pub(crate) fn rate(per_s: f64) -> String {
+    format!("{per_s:.1}")
 }
 
 fn section(ui: &mut Ui, title: &str) {

@@ -31,7 +31,6 @@ use polywright_core::setup::{BackendStatus, ProviderPreference};
 use polywright_core::store::{StateStore, StoreError, TranscriptRecord};
 use polywright_core::task::TaskRecord;
 use polywright_core::vcs::Vcs;
-use polywright_core::web_panel;
 use polywright_core::worker::{
     CreationProgress, CreationStep, Event, EventSender, NoticeLevel, SCAN_CANCELLED, StepState,
     Subject,
@@ -47,13 +46,13 @@ use crate::actions::{Actions, REPORT_EVERY};
 use crate::capabilities::{Request, SIGN_IN_EVERY_MS, SIGN_IN_TRIES};
 use crate::conversation::Conversation;
 use crate::editor::Editor;
-use crate::panel_state::StateWrites;
 use crate::panel_watch::{POLL_EVERY_MS, Watch};
 use crate::pipeline::{BUILDERS_EVERY_MS, PanelTask};
+use crate::pipeui::Pipeui;
 use crate::policy::{self, EffectivePreferences};
 use crate::specialists::Proposed;
 use crate::tasks::LiveTask;
-use crate::{BoundFiles, ServiceParts, ViewValidator};
+use crate::{PanelValidator, ServiceParts};
 
 /// Work for a blocking thread.
 pub(crate) type Job = Box<dyn FnOnce(&Arc<Service>) + Send>;
@@ -67,6 +66,8 @@ pub(crate) enum Target {
     Turn(ConversationId),
     /// A specialist task.
     Task(TaskId),
+    /// A pipeui panel's command run: the panel and the run.
+    Pipe(String, pipeui_core::engine::RunId),
 }
 
 /// Everything the service tracks in memory.
@@ -125,8 +126,7 @@ pub(crate) struct Service {
     pub(crate) backend: Arc<dyn Backend>,
     pub(crate) reasoner: Arc<dyn Reasoner>,
     pub(crate) catalog: AgentCatalog,
-    pub(crate) validate_view: ViewValidator,
-    pub(crate) bound_files: BoundFiles,
+    pub(crate) validate_panel: PanelValidator,
     pub(crate) runtime: Handle,
     pub(crate) events: EventSender,
     /// Jobs in flight.
@@ -153,13 +153,13 @@ pub(crate) struct Service {
     pub(crate) panel_poll_ms: AtomicU64,
     /// Where to look for evidence of how the user works.
     pub(crate) surroundings: Surroundings,
+    /// The project's pipeui driver and its host ports.
+    pub(crate) pipeui: Pipeui,
     /// Setting the project up, while it runs: kept apart from [`State`] so
     /// a step can be recorded with the state's lock held.
     pub(crate) record: Mutex<Option<CreationRecord>>,
     /// The files open in the editor.
     pub(crate) editor: Editor,
-    /// Panels' state waiting to be written.
-    pub(crate) state_writes: StateWrites,
     /// How often a panel builder's workers are read, in milliseconds.
     pub(crate) builders_poll_ms: AtomicU64,
     /// Held while a panel builder's workers are read, so two reads never
@@ -176,6 +176,11 @@ impl Service {
     /// sending its events to `events`.
     pub(crate) fn new(parts: ServiceParts, runtime: Handle, events: EventSender) -> Arc<Self> {
         let busy = Arc::new(AtomicUsize::new(0));
+        let pipeui = Pipeui::new(
+            &parts.project.root,
+            Arc::clone(&parts.transforms),
+            runtime.clone(),
+        );
         let actions = Actions::new(
             events.clone(),
             runtime.clone(),
@@ -192,8 +197,7 @@ impl Service {
             backend: parts.backend,
             reasoner: parts.reasoner,
             catalog: parts.catalog,
-            validate_view: parts.validate_view,
-            bound_files: parts.bound_files,
+            validate_panel: parts.validate_panel,
             runtime,
             events,
             busy,
@@ -207,9 +211,9 @@ impl Service {
             panels: Watch::default(),
             panel_poll_ms: AtomicU64::new(POLL_EVERY_MS),
             surroundings: parts.surroundings,
+            pipeui,
             record: Mutex::new(None),
             editor: Editor::default(),
-            state_writes: StateWrites::default(),
             builders_poll_ms: AtomicU64::new(BUILDERS_EVERY_MS),
             popping: Mutex::new(()),
             step_clock: Mutex::new(HashMap::new()),
@@ -240,6 +244,7 @@ impl Service {
     pub(crate) fn emit(&self, event: Event) {
         self.panels.observe(&event);
         self.editor.observe(&event);
+        self.pipe_observe(&event);
         self.events.emit(event);
     }
 
@@ -373,6 +378,7 @@ impl Service {
             Command::LoadWorkspace => {
                 self.load_workspace();
                 self.watch_panels();
+                self.start_pipeui();
             }
             Command::AcceptView(id) => self.edit_view(&id, true),
             Command::RemoveView(id) => self.edit_view(&id, false),
@@ -388,11 +394,6 @@ impl Service {
             }
             Command::LoadProjectConfig => self.load_project_config(),
             Command::SaveProjectConfig(manifest) => self.save_project_config(manifest),
-            Command::ViewAction {
-                view,
-                action,
-                context,
-            } => self.view_action(&view, &action, &context),
             Command::StartCreator(mode) => self.start_creator(mode),
             Command::LoadAgents => self.load_agents(),
             Command::RemoveSpecialist(id) => self.remove_specialist(id),
@@ -413,26 +414,6 @@ impl Service {
             Command::ApproveScript { request, approve } => self.approve_script(request, approve),
             Command::DismissCapability(request) => self.dismiss_capability(&request),
             Command::FileBugReport { draft, bundle } => self.file_bug_report(draft, bundle),
-            Command::WebPanel {
-                view,
-                instance,
-                folder,
-                request,
-                call,
-            } => {
-                // A small read or write of the project's files, answered in
-                // arrival order.
-                let result = web_panel::answer(&self.project.root, &view, folder.as_deref(), &call);
-                self.emit(Event::WebPanelReply {
-                    instance,
-                    request,
-                    result,
-                });
-            }
-            Command::LoadPicture(path) => self.load_picture(path),
-            Command::SavePanelState { view, path, text } => {
-                self.save_panel_state(view, path, text);
-            }
             Command::OpenFile(path) => self.open_file(path),
             Command::CloseFile(path) => self.close_file(&path),
             Command::SaveFile { path, text, base } => self.save_file(path, text, &base),
@@ -442,6 +423,7 @@ impl Service {
                 text,
                 file,
             } => self.send_message(&conversation, text, None, Some(file)),
+            Command::Pipe(command) => self.pipe(command),
         }
     }
 
@@ -724,6 +706,7 @@ impl Service {
                 self.stop_turn(&conversation, Subject::Activity(id))
             }
             Some(Target::Task(task)) => self.stop_task(&task, Subject::Activity(id)),
+            Some(Target::Pipe(panel, run)) => self.pipe_cancel(&panel, run),
             // Unknown and finished ids are ignored quietly: headless clients
             // send Cancel(ActivityId(0)) as a liveness probe.
             None => {

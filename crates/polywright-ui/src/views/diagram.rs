@@ -45,7 +45,15 @@ use canvas::{Transform, View};
 /// What a panel says about one of its diagram's nodes, by Mermaid id,
 /// beyond the node's label: a description, the file behind it, and the
 /// panel that shows more.
-pub(crate) use polywright_a2ui::NodeDetail;
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct NodeDetail {
+    /// A description.
+    pub(crate) text: Option<String>,
+    /// A project file that implements it, relative to the project root.
+    pub(crate) file: Option<String>,
+    /// The id of a panel that shows more.
+    pub(crate) panel: Option<String>,
+}
 
 /// What the user asked a diagram to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +76,15 @@ pub(crate) struct DiagramState {
     view: Option<View>,
     /// The selected node, by index, whose details are open.
     selected: Option<usize>,
+}
+
+impl DiagramState {
+    /// The Mermaid id of the node the user selected, if one is.
+    pub(crate) fn selected_node(&self) -> Option<String> {
+        let prepared = self.prepared.as_ref()?;
+        let (chart, _) = prepared.diagram.as_ref().ok()?;
+        chart.nodes.get(self.selected?).map(|node| node.id.clone())
+    }
 }
 
 /// A source parsed and laid out, and what it was made from.

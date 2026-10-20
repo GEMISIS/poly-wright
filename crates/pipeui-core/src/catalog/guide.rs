@@ -1,0 +1,411 @@
+//! The agent guide and the Markdown reference, generated from the catalog,
+//! the shape tables, the builtins and the well-known types. Plain ASCII,
+//! so it reads the same in every model's instructions.
+
+use std::fmt::Write as _;
+
+use super::shape::{self, Field, Key, Ty, Variant};
+use super::{Catalog, ElementSpec, PortSpec, PropType, Surface, nodes};
+use crate::builtins::{self, Builtin};
+use crate::doc::TransformMode;
+use crate::wellknown;
+
+/// The format, before the generated sections.
+const FORMAT: &str = "\
+A panel is one JSON file, .polywright/panels/<id>.json, starting {\"pipeui\": 1, ...}. Its \
+scripts, pages and schema files live in .polywright/panels/<id>/ (transforms/, web/, \
+schemas/).
+
+A panel is a graph. Elements draw; sources read files, state, timers and the panel itself; \
+transforms reshape values; commands run processes; sinks write files, state, notifications \
+or (only on purpose) messages to the agent. Pipes connect an emitted port to an accepted \
+port: {\"from\": \"node.port\", \"to\": \"node.port\"}. Every port is typed by a media type \
+and a mode, and the panel is checked before it runs: a pipe whose types can never fit is an \
+error with a pointer to it.
+
+Only elements that a pipe or param names need an \"id\". Ids are 1-64 lowercase letters, \
+digits, \"-\" and \"_\", starting with a letter, and are shared by elements, sources, \
+transforms, commands and sinks.
+";
+
+/// The rules for pipes, after the generated sections.
+const PIPES: &str = "\
+# Pipes and types
+
+- Modes: value ports are hot (the latest value is replayed to late subscribers), stream \
+ports send chunks then an end, event ports send discrete signals.
+- A stream reaches a value or event port only with \"collect\": true on the pipe (the whole \
+stream as one value, up to 16 MB) or through a lines-mode transform. collect on a non-stream \
+is an error. A collected text stream may feed a JSON port: it is parsed as JSON.
+- Types: an accepted application/json also takes every +json type; text/* takes any text \
+type; */* takes anything. A file source's value has the type of its \"mime\" (or its \
+extension).
+- \"application/json; schema=<name>\" names a schema in \"schemas\". When both ends name a \
+schema (or the producer is a well-known type), the producer's must be at least as strict as \
+the consumer's. Otherwise values are checked when they arrive; file sinks always validate.
+- \"via\": [\"t1\", \"t2\"] runs a pipe through transforms that each have one input and one \
+output. \"debounce_ms\" waits for quiet before passing a value on.
+- Cycles are allowed only through storage: a state or file sink and the source that reads it \
+back. Anything else that feeds itself is an error.
+- Buttons do things by piping click to a command's run; never route actions through chat. \
+The agent sink is the one explicit way to message the agent.
+";
+
+/// The rules for commands.
+const COMMANDS: &str = "\
+# Commands
+
+- argv is the program and its arguments; argv[0] is a literal and nothing ever runs through \
+a shell.
+- Arguments and env values may hold {param} placeholders ({{ and }} are literal braces); \
+env names are literal. Every placeholder needs a param: {\"from\": \"node.port\", \
+\"pointer\": \"/field\", \"pattern\": \"[a-z0-9-]+\"} or {..., \"enum\": [\"a\", \"b\"]}. A \
+value that doesn't fully match is refused, and the command doesn't run.
+- category decides approval: testing, build, code and lint follow the project's autonomy \
+(the user may \"always allow\" them); external, spending and destructive always ask.
+- Anything can run a command: a click, a trigger (a file change, a timer, another command's \
+exit). Triggers from anything but an element wait min_interval_ms (default 1000) between \
+runs, so a command that rewrites the files that trigger it can't loop. on_busy says what a \
+run signal does while it runs: ignore (default), restart, or queue one more.
+- Ports: run and cancel in; stdout, stderr, output (text streams), exit and state out. Pipe \
+state to a button's busy or a progress element.
+";
+
+/// The webview section.
+const WEBVIEWS: &str = "\
+# Webviews
+
+- Use a webview only when no catalog element fits, and always include a \"note\" saying why.
+- To preview a site, use \"serve\": {\"dir\": \"site\", \"page\": \"index.html\", \"live\": \
+true}.
+- For a custom renderer, put the page in the panel folder's web/, declare its \"ports\", call \
+pipeui.on(port, callback) then pipeui.ready(), and send results with pipeui.emit(port, value).
+- Style with the --pw-* variables.
+- Use bundled libraries by name; there's no network unless declared in \"capabilities\" and \
+the user allows it.
+- Give it a \"height\" or \"fill\"; a web surface never sits inside a scroll.
+";
+
+/// The agent guide.
+pub(super) fn guide(catalog: &Catalog) -> String {
+    let mut out = String::new();
+    out.push_str("# Panel format\n\n");
+    out.push_str(FORMAT);
+    out.push_str("\nTop-level keys:\n");
+    for field in shape::DOCUMENT {
+        let star = if field.required { "*" } else { "" };
+        let _ = writeln!(
+            out,
+            "- {}{star} ({}): {}",
+            field.name,
+            ty_name(field.ty),
+            field.doc
+        );
+    }
+    out.push_str("\nAn example (the json-table recipe):\n");
+    out.push_str(crate::recipes::get("json-table").map_or("", |recipe| recipe.panel));
+    out.push_str("\n# Elements\n");
+    for spec in catalog.specs() {
+        element(&mut out, spec);
+    }
+    out.push_str("\n# Sources\n");
+    variants(&mut out, shape::SOURCES, &|variant| {
+        let source = source_for(variant.kind);
+        port_list(nodes::source_emits(&source))
+    });
+    out.push_str("\n# Transforms\n");
+    variants(&mut out, shape::TRANSFORMS, &|_| String::new());
+    out.push_str(
+        "Ports are declared in \"in\" and \"out\". JS: export function run(inputs) where each \
+         input has .mime, .text, .json and .bytes, returning {port: {json|text|bytes}}; in lines \
+         mode, onLines(lines, emit, state). \"fire\" lists the inputs that run it (others are \
+         sampled). Inline \"tests\" run when the panel is checked.\n",
+    );
+    out.push_str("\n# Builtin transforms\n");
+    for builtin in builtins::BUILTINS {
+        builtin_entry(&mut out, builtin);
+    }
+    out.push('\n');
+    out.push_str(COMMANDS);
+    out.push_str("\nCommand fields:\n");
+    field_lines(&mut out, shape::COMMAND, "");
+    out.push_str("\n# Sinks\n");
+    variants(&mut out, shape::SINKS, &|variant| {
+        let sink = sink_for(variant.kind);
+        let mut text = format!("accepts {}", port_list(nodes::sink_accepts(&sink)));
+        if !nodes::sink_emits(&sink).is_empty() {
+            let _ = write!(text, "; emits {}", port_list(nodes::sink_emits(&sink)));
+        }
+        text
+    });
+    out.push_str("\n# Pipe fields\n");
+    field_lines(&mut out, shape::PIPE, "");
+    out.push('\n');
+    out.push_str(PIPES);
+    out.push_str("\n# Well-known types\n");
+    for mime in wellknown::ALL {
+        let body: serde_json::Map<String, serde_json::Value> = wellknown::schema(mime)
+            .and_then(|schema| schema.as_object().cloned())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(key, _)| key != "$schema" && key != "title")
+            .collect();
+        let _ = writeln!(out, "- {mime}: {}", serde_json::Value::Object(body));
+    }
+    out.push('\n');
+    out.push_str(WEBVIEWS);
+    out
+}
+
+/// One element's entry.
+fn element(out: &mut String, spec: &ElementSpec) {
+    let _ = writeln!(out, "\n## {}\n{}", spec.kind, spec.summary);
+    if let Surface::Web(_) = spec.surface {
+        out.push_str("A web surface: give it height or fill; never inside a scroll.\n");
+    }
+    for (side, ports) in [("accepts", spec.accepts), ("emits", spec.emits)] {
+        if ports.is_empty() {
+            let _ = writeln!(out, "{side}: none");
+            continue;
+        }
+        let _ = writeln!(out, "{side}:");
+        for port in ports {
+            let _ = writeln!(
+                out,
+                "  {} ({}: {}): {}",
+                port.name,
+                port.mode.as_str(),
+                port.mimes.join(", "),
+                port.doc
+            );
+        }
+    }
+    if spec.props.is_empty() {
+        out.push_str("props: none\n");
+    } else {
+        out.push_str("props (* required):\n");
+        for prop in spec.props {
+            let star = if prop.required { "*" } else { "" };
+            let _ = writeln!(
+                out,
+                "  {}{star} ({}): {}",
+                prop.name,
+                prop_type(prop.ty),
+                prop.doc
+            );
+        }
+    }
+    let _ = writeln!(out, "example: {}", spec.example);
+}
+
+/// How a prop's type reads.
+fn prop_type(ty: PropType) -> String {
+    match ty {
+        PropType::String => "string".to_owned(),
+        PropType::Bool => "bool".to_owned(),
+        PropType::Integer { min, max } => format!("integer {min}-{max}"),
+        PropType::Number => "number".to_owned(),
+        PropType::Enum(allowed) => allowed.join(" | "),
+        PropType::Path => "path".to_owned(),
+        PropType::Globs => "list of paths or globs".to_owned(),
+        PropType::Schema => "schema name".to_owned(),
+        PropType::Strings => "list of strings".to_owned(),
+        PropType::Json => "json".to_owned(),
+    }
+}
+
+/// `name (mode: types)` for each port, or `none`.
+pub(super) fn port_list(ports: &[PortSpec]) -> String {
+    if ports.is_empty() {
+        return "none".to_owned();
+    }
+    ports
+        .iter()
+        .map(|p| format!("{} ({}: {})", p.name, p.mode.as_str(), p.mimes.join(", ")))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// One line per field, `prefix` before each, with the fields of nested
+/// objects indented below their field.
+fn field_lines(out: &mut String, fields: &[Field], prefix: &str) {
+    for field in fields {
+        let star = if field.required { "*" } else { "" };
+        let _ = writeln!(
+            out,
+            "{prefix}- {}{star} ({}): {}",
+            field.name,
+            ty_name(field.ty),
+            field.doc
+        );
+        let nested = match field.ty {
+            Ty::Shape(inner) => Some(inner),
+            Ty::List(Ty::Shape(inner)) | Ty::Map(_, Ty::Shape(inner)) => Some(*inner),
+            _ => None,
+        };
+        if let Some(inner) = nested {
+            field_lines(out, inner, &format!("{prefix}  "));
+        }
+    }
+}
+
+/// How a field's type reads.
+fn ty_name(ty: Ty) -> String {
+    match ty {
+        Ty::Str => "string".to_owned(),
+        Ty::Text => "non-empty string".to_owned(),
+        Ty::Bool => "bool".to_owned(),
+        Ty::UInt { min, max } => format!("integer {min}-{max}"),
+        Ty::Version => "1".to_owned(),
+        Ty::PanelId => "panel id".to_owned(),
+        Ty::Id => "id".to_owned(),
+        Ty::Path => "project path".to_owned(),
+        Ty::Asset => "panel-folder path".to_owned(),
+        Ty::Glob => "path or glob".to_owned(),
+        Ty::Mime => "media type".to_owned(),
+        Ty::PortRef => "node.port".to_owned(),
+        Ty::Pointer => "JSON Pointer".to_owned(),
+        Ty::Pattern => "regex".to_owned(),
+        Ty::Schema => "JSON Schema".to_owned(),
+        Ty::Json => "json".to_owned(),
+        Ty::Enum(allowed) => allowed.join(" | "),
+        Ty::List(item) => format!("list of {}", ty_name(*item)),
+        Ty::Map(Key::Id, item) => format!("id -> {}", ty_name(*item)),
+        Ty::Map(Key::Env, item) => format!("NAME -> {}", ty_name(*item)),
+        Ty::Shape(_) => "object".to_owned(),
+        Ty::Tagged(_) => "object by kind".to_owned(),
+        Ty::PortDecl => "port".to_owned(),
+        Ty::TestValue => "{json|text|lines}".to_owned(),
+        Ty::Element => "element".to_owned(),
+    }
+}
+
+/// Each kind of a tagged node with its fields, and `ports(variant)` when
+/// it says something.
+fn variants(out: &mut String, list: &[Variant], ports: &dyn Fn(&Variant) -> String) {
+    for variant in list {
+        let _ = writeln!(out, "\n## {}\n{}", variant.kind, variant.doc);
+        let extra = ports(variant);
+        if !extra.is_empty() {
+            let _ = writeln!(out, "ports: {extra}");
+        }
+        field_lines(out, variant.fields, "");
+    }
+}
+
+/// One builtin's entry.
+fn builtin_entry(out: &mut String, builtin: &Builtin) {
+    let mode = match builtin.mode {
+        TransformMode::Value => "value",
+        TransformMode::Lines => "lines",
+    };
+    let ins: Vec<String> = builtin
+        .inputs
+        .iter()
+        .map(|(name, mime, _, optional)| {
+            format!("{name}{} ({mime})", if *optional { "?" } else { "" })
+        })
+        .collect();
+    let outs: Vec<String> = builtin
+        .outputs
+        .iter()
+        .map(|(name, mime)| format!("{name} ({mime})"))
+        .collect();
+    let _ = writeln!(
+        out,
+        "- {} [{mode}]: {} in: {}; out: {}. config: {}",
+        builtin.name,
+        builtin.summary,
+        ins.join(", "),
+        outs.join(", "),
+        builtin.config
+    );
+}
+
+/// A source of `kind` with default fields, for its ports.
+fn source_for(kind: &str) -> crate::doc::Source {
+    serde_json::from_value(source_example(kind)).unwrap_or(crate::doc::Source::Panel {})
+}
+
+/// The smallest JSON of a source of `kind`.
+fn source_example(kind: &str) -> serde_json::Value {
+    match kind {
+        "file" => serde_json::json!({"kind": "file", "path": "a"}),
+        "files" => serde_json::json!({"kind": "files", "globs": []}),
+        "state" => serde_json::json!({"kind": "state"}),
+        "timer" => serde_json::json!({"kind": "timer", "every_ms": 1000}),
+        _ => serde_json::json!({"kind": "panel"}),
+    }
+}
+
+/// A sink of `kind` with default fields, for its ports.
+fn sink_for(kind: &str) -> crate::doc::Sink {
+    let json = match kind {
+        "file" => serde_json::json!({"kind": "file", "path": "a"}),
+        "state" => serde_json::json!({"kind": "state"}),
+        "agent" => serde_json::json!({"kind": "agent"}),
+        _ => serde_json::json!({"kind": "notify"}),
+    };
+    serde_json::from_value(json).unwrap_or(crate::doc::Sink::Notify { title: None })
+}
+
+/// The Markdown reference.
+pub(super) fn markdown(catalog: &Catalog) -> String {
+    let mut out = String::from("# pipeui reference\n\n## Elements\n\n");
+    out.push_str("| Kind | Summary | Accepts | Emits | Props |\n|---|---|---|---|---|\n");
+    for spec in catalog.specs() {
+        let props: Vec<String> = spec
+            .props
+            .iter()
+            .map(|p| format!("`{}`{}", p.name, if p.required { "*" } else { "" }))
+            .collect();
+        let _ = writeln!(
+            out,
+            "| `{}` | {} | {} | {} | {} |",
+            spec.kind,
+            cell(spec.summary),
+            cell(&port_list(spec.accepts)),
+            cell(&port_list(spec.emits)),
+            if props.is_empty() {
+                "none".to_owned()
+            } else {
+                props.join(", ")
+            }
+        );
+    }
+    out.push_str("\n## Nodes\n\n| Section | Kind | Summary |\n|---|---|---|\n");
+    for (section, list) in [
+        ("sources", shape::SOURCES),
+        ("transforms", shape::TRANSFORMS),
+        ("sinks", shape::SINKS),
+    ] {
+        for variant in list {
+            let _ = writeln!(
+                out,
+                "| {section} | `{}` | {} |",
+                variant.kind,
+                cell(variant.doc)
+            );
+        }
+    }
+    out.push_str("\n## Builtin transforms\n\n| Name | Summary | Config |\n|---|---|---|\n");
+    for builtin in builtins::BUILTINS {
+        let _ = writeln!(
+            out,
+            "| `{}` | {} | {} |",
+            builtin.name,
+            cell(builtin.summary),
+            cell(builtin.config)
+        );
+    }
+    out.push_str("\n## Well-known types\n\n");
+    for mime in wellknown::ALL {
+        let _ = writeln!(out, "- `{mime}`");
+    }
+    out
+}
+
+/// Text safe in a table cell.
+fn cell(text: &str) -> String {
+    text.replace('|', "\\|")
+}

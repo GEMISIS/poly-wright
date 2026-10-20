@@ -1,0 +1,376 @@
+//! [`PanelView`]: one panel's element tree, the latest value on each
+//! element port, each element's UI state, and the issues to show, drawn
+//! into a `Ui` every frame.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use egui::Ui;
+use pipeui_core::compile::{Compiled, NodeKind};
+use pipeui_core::diag::Diagnostic;
+use pipeui_core::doc::Element;
+use pipeui_core::engine::{ElementEvent, NodeState, Update};
+use pipeui_core::payload::Signal;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::decode::prop_bool;
+use crate::elements::{self, Cx};
+use crate::form::FormState;
+use crate::host::RenderHost;
+use crate::log::LogBuffer;
+
+/// The most events and chunks kept for a web surface that is not on
+/// screen; older ones are dropped.
+pub const INBOX_CAP: usize = 1024;
+
+/// One element's UI state: what the user did that no port carries.
+#[derive(Debug, Default)]
+pub(crate) struct ElemState {
+    /// A tabs element's selected tab, when the user picked one.
+    pub tab: Option<usize>,
+    /// A card's fold, when the user changed it.
+    pub collapsed: Option<bool>,
+    /// A split's first-pane share, when the user dragged it.
+    pub ratio: Option<f32>,
+    /// A text input's text, when the user edited it since the last value.
+    pub text: Option<String>,
+    /// A number's value, when the user changed it since the last value.
+    pub number: Option<f64>,
+    /// A toggle's state, when the user flipped it since the last value.
+    pub toggle: Option<bool>,
+    /// A select's value, when the user picked one since the last value.
+    pub choice: Option<Value>,
+    /// A table's sort: the column and whether descending.
+    pub sort: Option<(usize, bool)>,
+    /// A table's picked row, by its index in the data.
+    pub row: Option<usize>,
+    /// Whether a button's confirm popover is open.
+    pub confirm_open: bool,
+    /// A log's lines.
+    pub log: Option<LogBuffer>,
+    /// A form's edits.
+    pub form: Option<FormState>,
+}
+
+/// What a host saves to restore a panel's UI as the user left it: tabs,
+/// folds, split positions, sorts, and drafts (never a secret field's).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct UiState {
+    /// By element key: its id, or its JSON Pointer in the tree.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub elements: BTreeMap<String, SavedElement>,
+}
+
+/// One element's saved UI state.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct SavedElement {
+    /// The selected tab.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab: Option<usize>,
+    /// The card's fold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collapsed: Option<bool>,
+    /// The split's first-pane share.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ratio: Option<f32>,
+    /// A text input's draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<String>,
+    /// A number's (or slider's) value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<f64>,
+    /// A table's sort: `[column, descending]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort: Option<(usize, bool)>,
+    /// A form's draft, secret fields left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<Value>,
+}
+
+/// An element node's kind and props, for applying updates when it is not
+/// drawn.
+#[derive(Debug, Clone)]
+pub(crate) struct NodeInfo {
+    /// Its catalog kind.
+    pub kind: String,
+    /// Its props.
+    pub props: Map<String, Value>,
+}
+
+/// Everything that changes while a panel is shown.
+#[derive(Debug, Default)]
+pub(crate) struct Store {
+    /// The latest value on each accepted value port: node, then port.
+    pub values: BTreeMap<String, BTreeMap<String, Signal>>,
+    /// Events and chunks for web surfaces and extensions, by node.
+    pub inbox: BTreeMap<String, Vec<(String, Signal)>>,
+    /// UI state by element key.
+    pub elements: BTreeMap<String, ElemState>,
+    /// The issue on each node.
+    pub issues: BTreeMap<String, Diagnostic>,
+    /// Each node's state, for a Pipeline drawer.
+    pub states: BTreeMap<String, NodeState>,
+}
+
+impl Store {
+    /// The state of the element at `key`, made on first use.
+    pub fn element(&mut self, key: &str) -> &mut ElemState {
+        self.elements.entry(key.to_owned()).or_default()
+    }
+}
+
+/// One panel, ready to draw.
+#[derive(Debug)]
+pub struct PanelView {
+    /// The element tree.
+    root: Element,
+    /// The document's named schemas, for forms.
+    schemas: BTreeMap<String, Value>,
+    /// For each element id, the other nodes whose issues show on it.
+    strips: BTreeMap<String, Vec<String>>,
+    /// Every element node by id.
+    nodes: BTreeMap<String, NodeInfo>,
+    /// What changes.
+    store: Store,
+}
+
+impl PanelView {
+    /// A view of `compiled`'s element tree.
+    pub fn new(compiled: &Compiled) -> Self {
+        let mut view = Self {
+            root: compiled.doc.ui.clone(),
+            schemas: BTreeMap::new(),
+            strips: BTreeMap::new(),
+            nodes: BTreeMap::new(),
+            store: Store::default(),
+        };
+        view.layout(compiled);
+        view
+    }
+
+    /// Take a changed document, keeping values and UI state for the
+    /// elements that remain.
+    pub fn reload(&mut self, compiled: &Compiled) {
+        self.layout(compiled);
+        let mut keys = BTreeSet::new();
+        self.root.walk("/ui", &mut |at, element| {
+            keys.insert(element.id.clone().unwrap_or_else(|| at.to_owned()));
+        });
+        self.store.elements.retain(|key, _| keys.contains(key));
+        let nodes = &self.nodes;
+        self.store.values.retain(|node, _| nodes.contains_key(node));
+    }
+
+    /// Read the tree, schemas and issue routing from `compiled`.
+    fn layout(&mut self, compiled: &Compiled) {
+        self.root = compiled.doc.ui.clone();
+        self.schemas = compiled.doc.schemas.clone();
+        let mut nodes = BTreeMap::new();
+        self.root.walk("/ui", &mut |_, element| {
+            if let Some(id) = &element.id {
+                let info = NodeInfo {
+                    kind: element.kind.clone(),
+                    props: element.props.clone(),
+                };
+                nodes.insert(id.clone(), info);
+            }
+        });
+        self.nodes = nodes;
+        self.strips = strips(compiled, &self.nodes);
+    }
+
+    /// Apply what the driver presented.
+    pub fn apply(&mut self, updates: Vec<Update>) {
+        for update in updates {
+            match update {
+                Update::Port { node, port, signal } => self.deliver(node, port, signal),
+                Update::Issue { node, issue } => match issue {
+                    Some(issue) => {
+                        self.store.issues.insert(node, issue);
+                    }
+                    None => {
+                        self.store.issues.remove(&node);
+                    }
+                },
+                Update::State { node, state } => {
+                    self.store.states.insert(node, state);
+                }
+            }
+        }
+    }
+
+    /// Deliver one signal to an element port.
+    fn deliver(&mut self, node: String, port: String, signal: Signal) {
+        let kind = self.nodes.get(&node).map(|info| info.kind.as_str());
+        match (&signal, kind) {
+            (Signal::Value(_), _) => {
+                self.received(&node, &port);
+                self.store
+                    .values
+                    .entry(node)
+                    .or_default()
+                    .insert(port, signal);
+            }
+            (_, Some("log")) => {
+                let max = self
+                    .nodes
+                    .get(&node)
+                    .and_then(|info| info.props.get("max_lines"))
+                    .and_then(Value::as_u64);
+                let state = self.store.element(&node);
+                state
+                    .log
+                    .get_or_insert_with(|| LogBuffer::new(max))
+                    .apply(&port, &signal);
+            }
+            _ => {
+                let inbox = self.store.inbox.entry(node).or_default();
+                inbox.push((port, signal));
+                if inbox.len() > INBOX_CAP {
+                    inbox.remove(0);
+                }
+            }
+        }
+    }
+
+    /// A new value reached `node.port`: the port wins over the user's
+    /// earlier local edit.
+    fn received(&mut self, node: &str, port: &str) {
+        let Some(info) = self.nodes.get(node) else {
+            return;
+        };
+        let state = self.store.element(node);
+        match (info.kind.as_str(), port) {
+            ("tabs", "selected") => state.tab = None,
+            ("text_input", "value") => state.text = None,
+            ("number", "value") => state.number = None,
+            ("toggle", "value") => state.toggle = None,
+            ("select", "value") => state.choice = None,
+            ("form", "value") => {
+                if let Some(form) = &mut state.form {
+                    form.received_value();
+                }
+            }
+            ("form", "conflict") => state.form.get_or_insert_with(FormState::default).conflict(),
+            _ => {}
+        }
+    }
+
+    /// Draw the panel: the host's approval strip, then the element tree.
+    /// Returns what the user did, as element events for the driver.
+    pub fn show(&mut self, ui: &mut Ui, host: &mut dyn RenderHost) -> Vec<ElementEvent> {
+        host.approvals(ui);
+        let mut cx = Cx {
+            host,
+            store: &mut self.store,
+            schemas: &self.schemas,
+            strips: &self.strips,
+            events: Vec::new(),
+        };
+        elements::element(ui, &self.root, "/ui", &mut cx);
+        cx.events
+    }
+
+    /// The UI state to save.
+    pub fn ui_state(&self) -> UiState {
+        let mut saved = BTreeMap::new();
+        for (key, state) in &self.store.elements {
+            let secret = self
+                .nodes
+                .get(key)
+                .is_some_and(|info| info.props.get("secret") == Some(&Value::Bool(true)));
+            let element = SavedElement {
+                tab: state.tab,
+                collapsed: state.collapsed,
+                ratio: state.ratio,
+                draft: state.text.clone().filter(|_| !secret),
+                number: state.number,
+                sort: state.sort,
+                form: state.form.as_ref().and_then(FormState::saved),
+            };
+            if element != SavedElement::default() {
+                saved.insert(key.clone(), element);
+            }
+        }
+        UiState { elements: saved }
+    }
+
+    /// Restore saved UI state.
+    pub fn restore(&mut self, saved: UiState) {
+        for (key, element) in saved.elements {
+            let state = self.store.element(&key);
+            state.tab = element.tab;
+            state.collapsed = element.collapsed;
+            state.ratio = element.ratio;
+            state.text = element.draft;
+            state.number = element.number;
+            state.sort = element.sort;
+            if let Some(draft) = element.form {
+                state.form = Some(FormState::restored(draft));
+            }
+        }
+    }
+
+    /// Each node's state, for a Pipeline drawer.
+    pub fn node_states(&self) -> &BTreeMap<String, NodeState> {
+        &self.store.states
+    }
+
+    /// The issue on each node.
+    pub fn issues(&self) -> &BTreeMap<String, Diagnostic> {
+        &self.store.issues
+    }
+
+    /// The element tree.
+    pub fn root(&self) -> &Element {
+        &self.root
+    }
+
+    /// Whether any element in the panel is a web surface that wants the
+    /// rest of the height (`fill`).
+    pub fn fills(&self) -> bool {
+        let mut fills = false;
+        self.root.walk("/ui", &mut |_, element| {
+            fills |= prop_bool(element, "fill", false);
+        });
+        fills
+    }
+}
+
+/// For each element, the non-element nodes upstream of it whose issues show
+/// on it: every node that reaches it through other non-element nodes.
+fn strips(
+    compiled: &Compiled,
+    elements: &BTreeMap<String, NodeInfo>,
+) -> BTreeMap<String, Vec<String>> {
+    let mut next: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for edge in &compiled.edges {
+        next.entry(edge.from.node.as_str())
+            .or_default()
+            .push(edge.to.node.as_str());
+    }
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (id, node) in &compiled.nodes {
+        if matches!(node.kind, NodeKind::Element { .. }) {
+            continue;
+        }
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![id.as_str()];
+        while let Some(at) = stack.pop() {
+            for to in next.get(at).into_iter().flatten() {
+                if !seen.insert(*to) {
+                    continue;
+                }
+                if elements.contains_key(*to) {
+                    out.entry((*to).to_owned()).or_default().push(id.clone());
+                } else {
+                    stack.push(to);
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests;

@@ -21,18 +21,21 @@ use crate::landing::LandRecord;
 use crate::manifest::ProjectManifest;
 use crate::panel::PanelStorage;
 use crate::progress::Doing;
-use crate::project_file::{FileContent, PictureLoad};
+use crate::project_file::FileContent;
 use crate::secret::Secret;
 use crate::settings::CredentialSource;
 use crate::setup::SetupReport;
 use crate::specialist::{AgentSummary, ProjectSpecialist};
 use crate::task::{AnswerChoice, ConflictChoice, MessageDelivery, TaskAnswer, TaskRecord};
-use crate::web_panel::WebCall;
 use crate::workspace::WorkspaceManifest;
 use crate::{
     ActivityId, CapabilityRequestId, ConversationId, DecisionId, Project, ProjectSummary,
     QuestionId, SpecialistProposalId, TaskId, TurnId,
 };
+
+mod pipe;
+
+pub use pipe::{DecodedImage, ImageSource, PipeCommand, PipePanel, PipeVerdict};
 
 /// Wakes the UI so it repaints and drains new events.
 ///
@@ -227,15 +230,6 @@ pub enum Command {
     /// answers with [`Event::ProjectConfig`], or refuses with
     /// [`Subject::Settings`].
     SaveProjectConfig(ProjectManifest),
-    /// A control in a generated view fired an action.
-    ViewAction {
-        /// The view.
-        view: String,
-        /// The action's name.
-        action: String,
-        /// The action's context, with bindings resolved.
-        context: serde_json::Value,
-    },
     /// Start the Project Creator interview for this folder: a new product,
     /// or a codebase that already exists. Refused once the project is set up.
     StartCreator(CreatorMode),
@@ -289,23 +283,6 @@ pub enum Command {
         /// The bundle built for it, whose summary is the issue's body.
         bundle: BundleResult,
     },
-    /// A web panel's page asked for something that needs the project, which
-    /// the host already checked against what the panel declared. Answers
-    /// with [`Event::WebPanelReply`].
-    WebPanel {
-        /// The panel.
-        view: String,
-        /// Which web view in the panel asked, echoed in the reply.
-        instance: String,
-        /// The folder of the view's page, `.polywright/panels/<view>` or
-        /// `.polywright/local/panels/<view>`, or `None` for one of
-        /// PolyWright's own pages.
-        folder: Option<String>,
-        /// The page's id for the request, echoed in the reply.
-        request: u64,
-        /// What it asked for.
-        call: WebCall,
-    },
     /// Open a project file in the editor: read it, and watch it while it is
     /// open. Answers with [`Event::FileOpened`], or refuses with
     /// [`Subject::File`].
@@ -334,21 +311,6 @@ pub enum Command {
         /// The newer version.
         theirs: String,
     },
-    /// Read and decode a picture a panel shows, off the UI thread. Answers
-    /// with [`Event::PictureLoaded`].
-    LoadPicture(String),
-    /// Write a panel's own state file, which its controls changed: once
-    /// the changes settle, only JSON, only in the panel's own folder.
-    /// Refused with [`Subject::View`].
-    SavePanelState {
-        /// The panel.
-        view: String,
-        /// The file, relative to the project root, such as
-        /// `.polywright/panels/cut/state.json`.
-        path: String,
-        /// Its new text.
-        text: String,
-    },
     /// The user wrote to the Project Agent about part of a project file,
     /// from the editor; the Project Agent is told which file, lines and
     /// text.
@@ -360,6 +322,8 @@ pub enum Command {
         /// What it is about.
         file: FileContext,
     },
+    /// A request to the project's pipeui driver.
+    Pipe(PipeCommand),
 }
 
 /// One step of setting a project up after the user accepts the Project
@@ -468,7 +432,7 @@ pub enum Subject {
 }
 
 /// Something the worker reports back to the UI.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// A command was refused, or failed, and will not produce its usual
     /// answer. Always sent for a command the UI shows as pending, so that
@@ -781,22 +745,6 @@ pub enum Event {
         /// Agent can file a bug report itself.
         github_mcp: bool,
     },
-    /// The answer to a [`Command::WebPanel`].
-    WebPanelReply {
-        /// Which web view asked.
-        instance: String,
-        /// The page's id for the request.
-        request: u64,
-        /// The value, or why there is none.
-        result: Result<serde_json::Value, String>,
-    },
-    /// The answer to a [`Command::LoadPicture`].
-    PictureLoaded {
-        /// The picture's file, relative to the project root.
-        path: String,
-        /// What came of it.
-        picture: PictureLoad,
-    },
     /// A file the editor opened, as it was read.
     FileOpened {
         /// The file, relative to the project root.
@@ -828,6 +776,27 @@ pub enum Event {
         path: String,
         /// The diff.
         diff: String,
+    },
+    /// What the project's pipeui driver reports: updates, approvals,
+    /// diagnostics, agent messages and notifications.
+    Pipe(pipeui_core::driver::DriverEvent),
+    /// Every pipeui panel, on project open and whenever a panel file
+    /// changes.
+    PipePanels(Vec<PipePanel>),
+    /// The answer to a [`PipeCommand::DecodeImage`].
+    PipeImage {
+        /// The panel.
+        panel: String,
+        /// The renderer's key for the image.
+        key: String,
+        /// The pixels, or why there are none.
+        image: Result<DecodedImage, String>,
+    },
+    /// Project files changed, relative to the project root: web surfaces
+    /// serving them reload.
+    PipeFilesChanged {
+        /// The files.
+        paths: Vec<String>,
     },
 }
 

@@ -1,0 +1,85 @@
+use std::path::Path;
+
+use super::*;
+use crate::tests::{HTTPS, URLS, panel_page, site_page};
+
+#[test]
+fn the_policy_keeps_the_network_closed_but_lets_3d_work() {
+    let page = panel_page(Path::new("/p"), &[], &[]);
+    let policy = policy(&page, URLS);
+    let map = hash(&libs::import_map(URLS));
+    assert_eq!(
+        policy,
+        format!(
+            "default-src 'self' polywright:; \
+             script-src 'self' polywright: 'wasm-unsafe-eval' '{map}'; \
+             img-src 'self' polywright: data: blob:; \
+             media-src 'self' polywright: blob:; \
+             worker-src 'self' polywright: blob:; \
+             connect-src polywright:; \
+             style-src 'self' polywright: 'unsafe-inline'; \
+             object-src 'none'; base-uri 'none'; form-action 'none'"
+        )
+    );
+}
+
+#[test]
+fn allowed_origins_may_serve_data_and_media_but_never_scripts() {
+    let page = panel_page(
+        Path::new("/p"),
+        &[],
+        &["https://tile.openstreetmap.org", "https://a.org"],
+    );
+    let policy = policy(&page, HTTPS);
+    let own = "https://polywright.panel https://polywright.builtin https://polywright.project \
+               https://polywright.lib https://polywright.pipe";
+    let origins = "https://tile.openstreetmap.org https://a.org";
+    assert!(
+        policy.starts_with(&format!("default-src 'self' {own} {origins};")),
+        "{policy}"
+    );
+    assert!(
+        policy.contains(&format!("connect-src {own} {origins};")),
+        "{policy}"
+    );
+    assert!(policy.contains(&format!("img-src 'self' {own} data: blob: {origins};")));
+    assert!(policy.contains(&format!("media-src 'self' {own} blob: {origins};")));
+    let script = policy
+        .split("; ")
+        .find(|directive| directive.starts_with("script-src"))
+        .expect("script-src");
+    assert!(!script.contains("openstreetmap"), "{script}");
+}
+
+#[test]
+fn a_site_is_held_to_its_own_folder() {
+    let mut site = site_page(Path::new("/p"), "site", false);
+    site.network = vec!["https://api.example".to_owned()];
+    let policy = policy(&site, URLS);
+    let root = "polywright://site/site%3Apreview/";
+    assert_eq!(
+        policy,
+        format!(
+            "default-src {root}; script-src {root}; style-src {root} 'unsafe-inline'; \
+             img-src {root} data: blob: https://api.example; \
+             media-src {root} blob: https://api.example; \
+             font-src {root} data: https://api.example; \
+             connect-src {root} https://api.example; worker-src {root}; \
+             frame-src 'none'; object-src 'none'; base-uri {root}; form-action 'none'"
+        )
+    );
+    assert!(!policy.contains("'self'") && !policy.contains("unsafe-eval"));
+}
+
+#[test]
+fn an_inline_scripts_hash_is_its_base64_sha256() {
+    // The well-known SHA-256 values of "" and "abc".
+    assert_eq!(
+        hash(""),
+        "sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+    );
+    assert_eq!(
+        hash("abc"),
+        "sha256-ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="
+    );
+}

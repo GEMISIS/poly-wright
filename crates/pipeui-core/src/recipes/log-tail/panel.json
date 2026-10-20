@@ -1,0 +1,37 @@
+{
+  "pipeui": 1,
+  "id": "log-tail",
+  "title": "App log",
+  "description": "Shows the end of logs/app.log as it grows, filtered as you type, with a count of errors.",
+  "ui": {"kind": "column", "gap": 8, "children": [
+    {"kind": "row", "gap": 8, "children": [
+      {"kind": "text_input", "id": "filter", "label": "Filter", "placeholder": "text to match"},
+      {"kind": "badge", "id": "errors", "text": "No errors", "level": "ok"}
+    ]},
+    {"kind": "code", "id": "view", "language": "log", "line_numbers": false, "height": 420}
+  ]},
+  "sources": {
+    "app-log": {"kind": "file", "path": "logs/app.log", "mime": "text/plain", "default": ""}
+  },
+  "transforms": {
+    "tail": {
+      "kind": "js",
+      "src": "transforms/tail.js",
+      "in": {"log": "text/plain", "filter": {"mime": "text/plain", "optional": true}},
+      "out": {"text": "text/plain", "errors": "application/vnd.pipeui.status+json"},
+      "config": {"lines": 500},
+      "tests": [
+        {"name": "filters and counts",
+         "inputs": {"log": {"text": "ok start\nERROR boom\nok again"}, "filter": {"text": "ok"}},
+         "expect": {"text": {"text": "ok start\nok again"},
+                    "errors": {"json": {"level": "error", "text": "1 error"}}}}
+      ]
+    }
+  },
+  "pipes": [
+    {"from": "app-log.value", "to": "tail.log"},
+    {"from": "filter.draft", "to": "tail.filter", "debounce_ms": 150},
+    {"from": "tail.text", "to": "view.value"},
+    {"from": "tail.errors", "to": "errors.value"}
+  ]
+}

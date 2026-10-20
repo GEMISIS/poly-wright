@@ -53,11 +53,12 @@ mod generate;
 mod kept;
 mod land;
 mod migrate;
-mod panel_state;
+mod panel_assets;
 mod panel_watch;
 mod panels;
 mod pictures;
 mod pipeline;
+mod pipeui;
 pub mod policy;
 mod record;
 mod resolve;
@@ -95,26 +96,27 @@ pub struct ServiceParts {
     pub reasoner: Arc<dyn Reasoner>,
     /// The built-in agents.
     pub catalog: AgentCatalog,
-    /// Checks a proposed view's A2UI document, returning what is wrong with it.
-    /// The composition root passes polywright-a2ui's parser.
-    pub validate_view: ViewValidator,
-    /// The project files a view document binds. The composition root passes
-    /// polywright-a2ui's `files`.
-    pub bound_files: BoundFiles,
+    /// Checks a pipeui panel document with its assets, returning everything
+    /// wrong with it. The composition root passes `pipeui_core::check` over
+    /// PolyWright's catalog with the wasm transform runner, so a check also
+    /// runs the panel's inline transform tests in the sandbox.
+    pub validate_panel: PanelValidator,
     /// Where the Project Creator looks for evidence of how the user works:
     /// their home, their projects folder and their `PATH`.
     pub surroundings: Surroundings,
+    /// Runs pipeui panels' JS and wasm transforms. The composition root
+    /// passes pipeui-wasm's runner; tests pass pipeui-core's fakes.
+    pub transforms: Arc<dyn pipeui_core::host::TransformRunner>,
 }
 
-/// Checks an A2UI view document: `Ok` when it can be drawn, otherwise a
-/// message the Project Agent can act on.
-pub type ViewValidator = Arc<dyn Fn(&serde_json::Value) -> Result<(), String> + Send + Sync>;
-
-/// The project files an A2UI view document binds with `{"file": ...}`, by
-/// path relative to the project root; none for a document that does not
-/// parse.
-pub type BoundFiles =
-    Arc<dyn Fn(&serde_json::Value) -> std::collections::BTreeSet<String> + Send + Sync>;
+/// Checks a pipeui panel document, reading its assets (transform sources,
+/// web pages, schema files) through the reader: a report with no errors
+/// when it can run, otherwise diagnostics the Project Agent can act on.
+pub type PanelValidator = Arc<
+    dyn Fn(&serde_json::Value, &dyn pipeui_core::host::AssetReader) -> pipeui_core::Report
+        + Send
+        + Sync,
+>;
 
 /// Serve `endpoint` with `parts` on the current thread until the UI drops its
 /// link. Builds its own async runtime. When the link is gone it finishes the
@@ -149,11 +151,16 @@ pub fn run_service(parts: ServiceParts, endpoint: WorkerEndpoint) {
 }
 
 /// Whether `command` must not wait behind the commands before it: a stop or
-/// a cancel, which only flags running work.
+/// a cancel, which only flags running work, or a pipeui panel's command,
+/// which only hands the driver a message (a click must answer at once).
 fn urgent(command: &Command) -> bool {
     matches!(
         command,
-        Command::StopTurn(_) | Command::Cancel(_) | Command::CancelTask(_) | Command::StopTask(_)
+        Command::StopTurn(_)
+            | Command::Cancel(_)
+            | Command::CancelTask(_)
+            | Command::StopTask(_)
+            | Command::Pipe(_)
     )
 }
 

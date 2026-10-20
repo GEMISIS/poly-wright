@@ -35,9 +35,9 @@ use polywright_core::worker::{CreationStep, Event, StepState};
 use polywright_core::{ActivityId, ConversationId, TaskId};
 use serde_json::{Value, json};
 
-use crate::fence::{Fenced, PANEL_DIRS, Scope, fenced};
+use crate::fence::{Fenced, PANEL_DIRS, Scope, fenced_in};
 use crate::generate::{CHECKING, countdown, planned_label, storage_word};
-use crate::panels::{Gathered, PANEL_DESIGNER, answer_id, checked, write};
+use crate::panels::{Gathered, PANEL_DESIGNER, answer_id, bound_files, checked, write};
 use crate::service::{Service, State};
 use crate::tasks::{Begin, failed};
 use crate::{context, kept};
@@ -572,9 +572,14 @@ impl Service {
         let mut owned = building.owned.clone();
         let refusal = match building.scope.refuses(&id, &mut owned) {
             Some(why) => Err((id, why, true)),
-            None => checked(root, &output.content)
-                .and_then(|panel| write(root, building.storage, panel))
-                .map_err(|(id, why)| (id, why, false)),
+            None => checked(
+                &self.validate_panel,
+                root,
+                building.storage,
+                &output.content,
+            )
+            .and_then(|panel| write(root, building.storage, panel))
+            .map_err(|(id, why)| (id, why, false)),
         };
         let panel = match refusal {
             Ok(panel) => panel,
@@ -634,7 +639,7 @@ impl Service {
         owned: &BTreeSet<String>,
     ) -> bool {
         let file = panel_file(storage, &panel.id);
-        let bound = (self.bound_files)(&panel.a2ui);
+        let bound = bound_files(&panel.doc);
         let folders: Vec<String> = PANEL_DIRS
             .iter()
             .map(|dir| format!("{dir}{}/", panel.id))
@@ -649,7 +654,7 @@ impl Service {
                         || bound.contains(*path)
                         || folders.iter().any(|folder| path.starts_with(folder))
                 })
-                .filter(|path| fenced(path, &written, owned) == Fenced::Kept)
+                .filter(|path| fenced_in(&workspace.dir, path, &written, owned) == Fenced::Kept)
                 .map(str::to_string)
                 .collect();
             lander.land(workspace, Some(&paths))
@@ -830,16 +835,19 @@ pub(crate) fn briefs_input(briefs: &[PanelBrief]) -> String {
     serde_json::to_string_pretty(&items).expect("JSON values always serialize")
 }
 
-/// The guide of the recipe `id`, with its example, for one builder; empty
-/// when there is no such recipe.
+/// The pipeui recipe `id`, whole, for one builder: what it is for, its
+/// panel document and its assets; empty when there is no such recipe.
 pub(crate) fn recipe_guide(id: &str) -> String {
-    polywright_a2ui::recipes()
-        .iter()
-        .find(|recipe| recipe.id == id)
+    pipeui_core::recipes::get(id)
         .map(|recipe| {
+            let assets: String = recipe
+                .assets
+                .iter()
+                .map(|(path, text)| format!("\n\nIts asset {path}:\n{text}"))
+                .collect();
             format!(
-                "{} ({}): {}\n\nA complete view in this recipe:\n{}",
-                recipe.id, recipe.title, recipe.guide, recipe.example
+                "{}: {}\n\nA complete panel in this recipe:\n{}{assets}",
+                recipe.name, recipe.summary, recipe.panel
             )
         })
         .unwrap_or_default()

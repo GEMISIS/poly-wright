@@ -15,15 +15,14 @@ pub(crate) mod creation;
 pub(crate) mod files;
 pub(crate) mod ledger;
 pub(crate) mod notices;
+pub(crate) mod pipe;
 pub(crate) mod setup;
 pub(crate) mod tasks;
 pub(crate) mod workspace;
 
 use polywright_audio::Cue;
 use polywright_core::manifest::ProjectManifest;
-use polywright_core::project_file::PictureLoad;
 use polywright_core::{Command, Event, ProjectSummary, Subject};
-use polywright_webview::PanelReply;
 
 use crate::activity::Activities;
 use crate::pace::Pace;
@@ -81,6 +80,8 @@ pub(crate) struct Model {
     pub(crate) bug_report: BugReport,
     /// The files open in the editor.
     pub(crate) files: Files,
+    /// pipeui panels.
+    pub(crate) pipes: pipe::Pipes,
     /// Whether a command could not be sent because the worker has stopped.
     pub(crate) worker_stopped: bool,
     /// Commands an event calls for, such as a fresh summary once
@@ -93,10 +94,6 @@ pub(crate) struct Model {
     cues: Vec<Cue>,
     /// What deserves a desktop notification, since the shell last took them.
     alerts: Vec<Alert>,
-    /// Replies to web views' requests, for the web host.
-    web_replies: Vec<PanelReply>,
-    /// Pictures panels asked for, as they arrived, for the panels.
-    pictures: Vec<(String, PictureLoad)>,
 }
 
 /// What the shell says when the worker has gone away.
@@ -120,13 +117,12 @@ impl Default for Model {
             agents: Agents::default(),
             bug_report: BugReport::default(),
             files: Files::default(),
+            pipes: pipe::Pipes::default(),
             worker_stopped: false,
             follow_ups: Vec::new(),
             open_panel: None,
             cues: Vec::new(),
             alerts: Vec::new(),
-            web_replies: Vec::new(),
-            pictures: Vec::new(),
         }
     }
 }
@@ -204,14 +200,14 @@ impl Model {
                 let alert = alerts::task_changed(self.tasks.get(&record.id), &record)
                     .filter(|_| !self.creation.under_way());
                 self.alerts.extend(alert);
-                self.workspace.task_changed(&record, now);
+                self.workspace.task_changed(&record);
                 if let Some(cue) = self.tasks.updated(*record) {
                     self.cues.push(cue);
                 }
             }
             Event::Tasks(records) => {
                 for record in &records {
-                    self.workspace.task_changed(record, now);
+                    self.workspace.task_changed(record);
                 }
                 self.tasks.loaded(records);
             }
@@ -253,6 +249,10 @@ impl Model {
             Event::Decisions(records) => self.ledger.loaded(records),
             Event::DecisionRecorded(record) => self.ledger.recorded(record),
             Event::Workspace(manifest) => self.workspace.loaded(manifest),
+            Event::PipePanels(panels) => self.pipes.listed(panels),
+            Event::Pipe(event) => self.pipes.driver(event, &mut self.alerts),
+            Event::PipeImage { panel, key, image } => self.pipes.image((panel, key, image)),
+            Event::PipeFilesChanged { paths } => self.pipes.files_changed(paths),
             Event::PanelFiles {
                 view,
                 files,
@@ -324,16 +324,6 @@ impl Model {
             Event::BugReportDraft(draft) => self.bug_report.drafted(draft),
             Event::BugReportFiled { url } => self.bug_report.filed(url),
             Event::Integrations { github_mcp } => self.bug_report.github_mcp = github_mcp,
-            Event::WebPanelReply {
-                instance,
-                request,
-                result,
-            } => self.web_replies.push(PanelReply {
-                key: instance,
-                id: request,
-                result,
-            }),
-            Event::PictureLoaded { path, picture } => self.pictures.push((path, picture)),
             Event::FileOpened { path, content } => self.files.opened(&path, content),
             Event::FileChanged { path, content, by } => {
                 self.files.changed(&path, content, by, now);
@@ -341,16 +331,6 @@ impl Model {
             Event::FileSaved { path, text } => self.files.saved(&path, text, now),
             Event::FileCompared { path, diff } => self.files.compared(&path, &diff),
         }
-    }
-
-    /// The replies to web views' requests that arrived since the last call.
-    pub(crate) fn take_web_replies(&mut self) -> Vec<PanelReply> {
-        std::mem::take(&mut self.web_replies)
-    }
-
-    /// The pictures that arrived since the last call.
-    pub(crate) fn take_pictures(&mut self) -> Vec<(String, PictureLoad)> {
-        std::mem::take(&mut self.pictures)
     }
 
     /// A command was refused: clear exactly the pending state shown for
@@ -475,8 +455,7 @@ impl Model {
             | Command::RemoveView(view)
             | Command::RenameView { view, .. }
             | Command::MoveView { view, .. }
-            | Command::MovePanel { view, .. }
-            | Command::ViewAction { view, .. } => {
+            | Command::MovePanel { view, .. } => {
                 self.workspace.refusals.remove(view);
             }
             Command::LoadSummary
@@ -498,13 +477,11 @@ impl Model {
             | Command::DismissCapability(_) => {}
             Command::FileBugReport { .. } => self.bug_report.refusal = None,
             // A file's own pending state clears its refusal.
-            Command::WebPanel { .. }
-            | Command::LoadPicture(_)
-            | Command::SavePanelState { .. }
-            | Command::OpenFile(_)
+            Command::OpenFile(_)
             | Command::CloseFile(_)
             | Command::SaveFile { .. }
-            | Command::CompareFile { .. } => {}
+            | Command::CompareFile { .. }
+            | Command::Pipe(_) => {}
         }
     }
 
@@ -588,19 +565,11 @@ impl Model {
             | Command::MovePanel { view, .. } => {
                 self.workspace.pending.insert(view.clone());
             }
-            Command::ViewAction { view, action, .. } => {
-                self.workspace
-                    .sent_actions
-                    .insert(view.clone(), action.clone());
-            }
-            // A web view's page waits on its own reply, and a picture
-            // shows its own placeholder.
-            Command::WebPanel { .. } | Command::LoadPicture(_) | Command::SavePanelState { .. } => {
-            }
             Command::OpenFile(path) => self.files.opening(path),
             Command::CloseFile(path) => self.files.closed(path),
             Command::SaveFile { path, text, .. } => self.files.saving(path, text),
             Command::CompareFile { path, .. } => self.files.comparing(path),
+            Command::Pipe(command) => self.pipes.sent(command),
         }
     }
 
@@ -620,6 +589,7 @@ impl Model {
         self.agents.worker_stopped();
         self.bug_report.filing = false;
         self.files.worker_stopped(WORKER_STOPPED);
+        self.pipes.answering.clear();
     }
 }
 

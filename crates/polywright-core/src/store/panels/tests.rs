@@ -12,7 +12,10 @@ fn panel(id: &str) -> PanelFile {
         id: id.to_string(),
         title: format!("Panel {id}"),
         description: String::new(),
-        a2ui: json!({"components": [{"id": "root", "component": "Text", "text": id}]}),
+        doc: json!({
+            "pipeui": 1, "id": id, "title": format!("Panel {id}"), "description": "",
+            "ui": {"kind": "text", "text": id},
+        }),
     }
 }
 
@@ -65,23 +68,28 @@ fn panels_are_files_and_the_workspace_file_keeps_their_order() {
 }
 
 #[test]
-fn a_save_moves_inline_views_to_their_files() {
+fn a_panel_from_before_pipeui_is_passed_over_and_kept() {
     let (temp, store) = initialized();
+    let old = panel::panel_path(temp.path(), PanelStorage::Committed, "old");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    let text = r#"{"id": "old", "title": "Old", "a2ui": {"components": []}}"#;
+    std::fs::write(&old, text).unwrap();
     let path = store.dir().join(WORKSPACE_FILE);
-    let a2ui = json!({"components": []}).to_string().replace('"', "\\\"");
-    std::fs::write(
-        &path,
-        format!("[[views]]\nid = \"Open Todos\"\ntitle = \"Todos\"\na2ui = \"{a2ui}\"\naccepted = false\n"),
-    )
-    .unwrap();
-    let before = store.load_workspace().unwrap();
-    assert_eq!(before.views[0].id, "open-todos");
-    assert_eq!(before.views[0].title, "Todos");
-    store.save_workspace(&before).unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    assert!(!text.contains("views"), "{text}");
-    assert!(panel::panel_path(temp.path(), PanelStorage::Committed, "open-todos").is_file());
-    assert_eq!(store.load_workspace().unwrap(), before);
+    std::fs::write(&path, "[[panels]]\nid = \"old\"\naccepted = true\n").unwrap();
+    assert_eq!(
+        store.load_workspace().unwrap(),
+        WorkspaceManifest::default()
+    );
+    let workspace = WorkspaceManifest {
+        views: vec![view("new", PanelStorage::Committed, true)],
+    };
+    store.save_workspace(&workspace).unwrap();
+    assert_eq!(store.load_workspace().unwrap(), workspace);
+    assert_eq!(
+        std::fs::read_to_string(&old).unwrap(),
+        text,
+        "never removed"
+    );
 }
 
 #[test]

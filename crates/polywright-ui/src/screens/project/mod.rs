@@ -18,6 +18,7 @@ pub(crate) mod drawer;
 pub(crate) mod nav;
 pub(crate) mod panel;
 pub(crate) mod permission;
+pub(crate) mod pipe;
 pub(crate) mod status_bar;
 pub(crate) mod toolbar;
 pub(crate) mod web;
@@ -68,6 +69,8 @@ pub(crate) struct ProjectScreen {
     pub(crate) ui_state: UiState,
     /// Commands to send at the end of the frame.
     pub(crate) outbox: Vec<Command>,
+    /// The pipeui panels' views.
+    pub(crate) pipes: pipe::PipeViews,
     /// Whether the first frame's requests were sent.
     started: bool,
     /// Whether the first setup report was checked for a missing
@@ -85,6 +88,8 @@ pub(crate) struct Ctx<'a> {
     pub(crate) ui_state: &'a mut UiState,
     /// Commands to send at the end of the frame.
     pub(crate) outbox: &'a mut Vec<Command>,
+    /// The pipeui panels' views.
+    pub(crate) pipes: &'a mut pipe::PipeViews,
     /// The user's preferences.
     pub(crate) prefs: &'a mut Prefs,
     /// What the window asks the shell to do after the frame.
@@ -151,6 +156,7 @@ impl ProjectScreen {
             model: Model::default(),
             ui_state,
             outbox: Vec::new(),
+            pipes: pipe::PipeViews::default(),
             started: false,
             setup_checked: false,
         }
@@ -253,14 +259,19 @@ impl ProjectScreen {
     }
 
     /// What deserves a desktop notification since the last call, worded
-    /// with the project's name.
-    pub(crate) fn notifications(&mut self) -> Vec<Notification> {
+    /// with the project's name, each with whether it is toasted in the
+    /// window when no notification goes out, even while the project is on
+    /// screen.
+    pub(crate) fn notifications(&mut self) -> Vec<(Notification, bool)> {
         let name = self.display_name();
         let root = &self.project.root;
         self.model
             .take_alerts()
             .iter()
-            .map(|alert| notify::notification(alert, &name, root))
+            .map(|alert| {
+                let note = notify::notification(alert, &name, root);
+                (note, alert.toasts_in_sight())
+            })
             .collect()
     }
 
@@ -313,14 +324,14 @@ impl ProjectScreen {
     pub(crate) fn show(&mut self, ui: &mut Ui, shell: &mut ShellCtx<'_>) {
         self.ui_state.watch = shell.prefs.agents;
         self.open_landed_panel(ui.ctx());
-        let pictures = self.model.take_pictures();
-        crate::pictures::before(ui.ctx(), &self.project.root, pictures);
         web::before(ui.ctx(), self, shell.prefs);
+        self.pipes.sync(ui.ctx(), &mut self.model.pipes);
         let mut ctx = Ctx {
             project: &self.project,
             model: &mut self.model,
             ui_state: &mut self.ui_state,
             outbox: &mut self.outbox,
+            pipes: &mut self.pipes,
             prefs: shell.prefs,
             requests: shell.requests,
             now: shell.now,
@@ -343,6 +354,7 @@ impl ProjectScreen {
         };
         conflict::show(ui, &ctx.model.tasks, ctx.ui_state, &mut out);
         web::after(ui.ctx(), &mut ctx);
+        ctx.pipes.visibility(ui.ctx(), ctx.now, ctx.outbox);
         crate::views::editor::after_frame(ui.ctx(), &mut ctx);
         for url in ctx.model.agents.take_urls() {
             // A sign-in the worker started finishes in the browser.
@@ -372,26 +384,9 @@ impl ProjectScreen {
     }
 
     /// Send the frame's commands, showing their pending state at once, or
-    /// undoing it if the worker has stopped; then write the edits made in
-    /// generated panels.
+    /// undoing it if the worker has stopped.
     pub(crate) fn finish_frame(&mut self) {
         conversation::flush_unsent(&self.model, &mut self.ui_state, &mut self.outbox);
-        for edit in std::mem::take(&mut self.ui_state.edits) {
-            let file = edit.file.clone();
-            let written = self.model.workspace.apply_edit(
-                &edit.view,
-                file.as_deref(),
-                &edit.path,
-                edit.value,
-            );
-            if let (Some(path), Some(text)) = (file, written) {
-                self.outbox.push(Command::SavePanelState {
-                    view: edit.view,
-                    path,
-                    text,
-                });
-            }
-        }
         for command in std::mem::take(&mut self.outbox) {
             self.model.sent(&command);
             if !self.worker.send(command.clone()) {
@@ -399,15 +394,31 @@ impl ProjectScreen {
                 self.model.send_failed();
             }
         }
-        for (view, task) in std::mem::take(&mut self.ui_state.preview_changes) {
-            match task {
-                Some(task) => self.model.workspace.preview(&view, &task),
-                None => self.model.workspace.back_to_current(&view),
-            }
-        }
         for view in std::mem::take(&mut self.ui_state.dismissed_pills) {
             self.model.workspace.dismiss(&view);
         }
+    }
+
+    /// The panels the View menu lists: in workspace order, then any pipeui
+    /// panel the workspace has not listed yet.
+    pub(crate) fn panel_items(&self) -> Vec<crate::menu::PanelItem> {
+        let item = |id: &str, title: &str| crate::menu::PanelItem {
+            id: id.to_owned(),
+            title: title.to_owned(),
+        };
+        let workspace = &self.model.workspace;
+        let unlisted = self
+            .model
+            .pipes
+            .panels
+            .iter()
+            .filter(|panel| workspace.get(&panel.id).is_none());
+        workspace
+            .views
+            .iter()
+            .map(|view| item(&view.spec.id, &view.spec.title))
+            .chain(unlisted.map(|panel| item(&panel.id, &panel.title)))
+            .collect()
     }
 
     /// The cues the frame's events queued.

@@ -17,12 +17,11 @@ mod decisions;
 mod drawer;
 mod editor;
 mod filing;
-mod generated;
 mod history;
-mod media;
 mod menus;
 mod panel_files;
 mod permissions;
+mod pipe;
 mod refusals;
 mod release;
 mod report;
@@ -32,7 +31,6 @@ mod start;
 mod tasks;
 mod tell;
 mod unattended;
-mod web;
 mod welcome;
 mod workspace;
 
@@ -123,15 +121,25 @@ pub(crate) fn startup_commands(creator: bool) -> Vec<Command> {
     commands
 }
 
-/// A native menu bar whose chosen commands the test scripts.
+/// A native menu bar whose chosen commands the test scripts. It keeps
+/// every bar it shows, rebuilt or changed in place, and counts rebuilds.
 pub(crate) struct FakeMenu {
     pub(crate) actions: Arc<Mutex<Vec<MenuAction>>>,
     pub(crate) synced: Arc<Mutex<Vec<Vec<Menu>>>>,
+    pub(crate) rebuilds: Arc<Mutex<usize>>,
 }
 
 impl NativeMenu for FakeMenu {
     fn sync(&mut self, menus: &[Menu]) {
+        *self.rebuilds.lock().expect("rebuilds") += 1;
         self.synced.lock().expect("synced").push(menus.to_vec());
+    }
+
+    fn update(&mut self, changes: &[crate::menu::ItemChange]) {
+        let mut synced = self.synced.lock().expect("synced");
+        let mut bar = synced.last().cloned().unwrap_or_default();
+        crate::menu::diff::apply(&mut bar, changes);
+        synced.push(bar);
     }
 
     fn take_actions(&mut self) -> Vec<MenuAction> {
@@ -177,59 +185,34 @@ impl crate::notify::Notifier for FakeNotifier {
 /// What the fake web host was told, and what it says next.
 #[derive(Clone, Default)]
 pub(crate) struct WebLog {
-    /// Every frame it was sent, oldest first.
-    pub(crate) frames: Arc<Mutex<Vec<polywright_webview::WebFrame>>>,
-    /// The requests it hands the shell next.
-    pub(crate) requests: Arc<Mutex<Vec<polywright_webview::PanelRequest>>>,
-    /// Every reply the shell gave it, oldest first.
-    pub(crate) replies: Arc<Mutex<Vec<polywright_webview::PanelReply>>>,
     /// The view it says has the keyboard.
     pub(crate) focused: Arc<Mutex<Option<String>>>,
     /// The views it says it could not make, at the next sync.
     pub(crate) failures: Arc<Mutex<Vec<(String, String)>>>,
-    /// What its players say next, by instance key.
-    pub(crate) media: Arc<Mutex<std::collections::BTreeMap<String, serde_json::Value>>>,
-    /// What the shell told its players, oldest first.
-    pub(crate) controls: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
+    /// Every pipeui frame it was sent, oldest first.
+    pub(crate) pipe_frames: Arc<Mutex<Vec<pipeui_web::Frame>>>,
+    /// Every signal the shell delivered to a pipeui view, oldest first.
+    pub(crate) delivered: Arc<Mutex<Vec<(String, String, pipeui_core::payload::Signal)>>>,
+    /// What its pipeui pages emit next.
+    pub(crate) emitting: Arc<Mutex<Vec<pipeui_web::Emitted>>>,
+    /// Every batch of changed files the shell passed on, oldest first.
+    pub(crate) files: Arc<Mutex<Vec<Vec<String>>>>,
+    /// The counts it reports.
+    pub(crate) stats: Arc<Mutex<pipeui_web::WebStats>>,
+    /// When it says it needs another sync.
+    pub(crate) wake: Arc<Mutex<Option<f64>>>,
 }
 
 impl WebLog {
-    /// The last frame it was sent.
-    pub(crate) fn last(&self) -> polywright_webview::WebFrame {
-        self.frames
-            .lock()
-            .expect("frames")
-            .last()
-            .cloned()
-            .expect("a frame")
+    /// The last pipeui frame it was sent.
+    pub(crate) fn last_pipe(&self) -> pipeui_web::Frame {
+        let frames = self.pipe_frames.lock().expect("pipe frames");
+        frames.last().cloned().expect("a pipeui frame")
     }
 
-    /// Every reply since the last call.
-    pub(crate) fn take_replies(&self) -> Vec<polywright_webview::PanelReply> {
-        std::mem::take(&mut *self.replies.lock().expect("replies"))
-    }
-
-    /// Every frame it was sent, oldest first.
-    pub(crate) fn all_frames(&self) -> Vec<polywright_webview::WebFrame> {
-        self.frames.lock().expect("frames").clone()
-    }
-
-    /// Hand the shell `request` at the next frame.
-    pub(crate) fn push_request(&self, request: polywright_webview::PanelRequest) {
-        self.requests.lock().expect("requests").push(request);
-    }
-
-    /// The player `key` says `state`, at the next frame.
-    pub(crate) fn say(&self, key: &str, state: serde_json::Value) {
-        self.media
-            .lock()
-            .expect("media")
-            .insert(key.to_owned(), state);
-    }
-
-    /// What the shell told the players since the last call.
-    pub(crate) fn take_controls(&self) -> Vec<(String, serde_json::Value)> {
-        std::mem::take(&mut *self.controls.lock().expect("controls"))
+    /// Every signal delivered since the last call.
+    pub(crate) fn take_delivered(&self) -> Vec<(String, String, pipeui_core::payload::Signal)> {
+        std::mem::take(&mut *self.delivered.lock().expect("delivered"))
     }
 
     /// Say the view `key` has the keyboard, or none does.
@@ -251,31 +234,45 @@ impl crate::web::WebPanels for FakeWeb {
     fn sync(
         &mut self,
         _window: &eframe::Frame,
-        frame: &polywright_webview::WebFrame,
+        frame: &pipeui_web::Frame,
     ) -> Vec<(String, String)> {
-        self.0.frames.lock().expect("frames").push(frame.clone());
+        let pipe = frame.clone();
+        self.0.pipe_frames.lock().expect("pipe frames").push(pipe);
         std::mem::take(&mut *self.0.failures.lock().expect("failures"))
-    }
-
-    fn take_requests(&mut self) -> Vec<polywright_webview::PanelRequest> {
-        std::mem::take(&mut *self.0.requests.lock().expect("requests"))
-    }
-
-    fn respond(&mut self, reply: &polywright_webview::PanelReply) {
-        self.0.replies.lock().expect("replies").push(reply.clone());
     }
 
     fn focused(&self) -> Option<String> {
         self.0.focused.lock().expect("focused").clone()
     }
 
-    fn take_media(&mut self) -> std::collections::BTreeMap<String, serde_json::Value> {
-        std::mem::take(&mut *self.0.media.lock().expect("media"))
+    fn deliver(
+        &mut self,
+        key: &str,
+        port: &str,
+        signal: &pipeui_core::payload::Signal,
+    ) -> Result<(), String> {
+        let told = (key.to_owned(), port.to_owned(), signal.clone());
+        self.0.delivered.lock().expect("delivered").push(told);
+        match port {
+            "refused" => Err("refused".to_owned()),
+            _ => Ok(()),
+        }
     }
 
-    fn control(&mut self, key: &str, state: &serde_json::Value) {
-        let told = (key.to_owned(), state.clone());
-        self.0.controls.lock().expect("controls").push(told);
+    fn drain(&mut self) -> Vec<pipeui_web::Emitted> {
+        std::mem::take(&mut *self.0.emitting.lock().expect("emitting"))
+    }
+
+    fn files_changed(&mut self, paths: &[String]) {
+        self.0.files.lock().expect("files").push(paths.to_vec());
+    }
+
+    fn stats(&self) -> pipeui_web::WebStats {
+        *self.0.stats.lock().expect("stats")
+    }
+
+    fn next_wake(&self) -> Option<f64> {
+        *self.0.wake.lock().expect("wake")
     }
 }
 
@@ -291,6 +288,8 @@ pub(crate) struct Rig {
     pub(crate) menu: Arc<Mutex<Vec<MenuAction>>>,
     /// Every menu bar the shell sent the fake native menu, oldest first.
     pub(crate) synced: Arc<Mutex<Vec<Vec<Menu>>>>,
+    /// How many times the fake native menu was rebuilt.
+    pub(crate) rebuilds: Arc<Mutex<usize>>,
     /// The fake launcher.
     pub(crate) launcher: LauncherEndpoint,
     /// What the fake web host was told, when the setup gave it one.
@@ -365,10 +364,12 @@ impl Setup {
         }
         let menu = Arc::new(Mutex::new(Vec::new()));
         let synced = Arc::new(Mutex::new(Vec::new()));
+        let rebuilds = Arc::new(Mutex::new(0));
         let native_menu = self.native_menu.then(|| {
             Box::new(FakeMenu {
                 actions: Arc::clone(&menu),
                 synced: Arc::clone(&synced),
+                rebuilds: Arc::clone(&rebuilds),
             }) as Box<dyn NativeMenu>
         });
         let web = WebLog::default();
@@ -413,6 +414,7 @@ impl Setup {
             cues,
             menu,
             synced,
+            rebuilds,
             launcher,
             web,
             notes,
@@ -1018,10 +1020,54 @@ fn debug_rig() -> Rig {
             ..config()
         },
         tofu: true,
+        // Tall enough for every section without scrolling.
+        size: egui::vec2(1280.0, 1400.0),
         ..Setup::default()
     }
     .build()
     .loaded()
+}
+
+#[test]
+fn the_debug_window_counts_what_the_web_views_and_menu_bar_were_told() {
+    let _trace = tracing_guard();
+    let rig = debug_rig();
+    assert!(rig.has_label(debug::NO_WEB_HOST));
+    assert!(rig.has_label("Menu rebuilds/s"));
+    let mut rig = Setup {
+        config: LaunchConfig {
+            debug_ui: true,
+            ..config()
+        },
+        tofu: true,
+        web: true,
+        native_menu: true,
+        size: egui::vec2(1280.0, 1400.0),
+        ..Setup::default()
+    }
+    .build()
+    .loaded();
+    *rig.web.stats.lock().expect("stats") = pipeui_web::WebStats {
+        hides_per_s: 0.0,
+        parks_per_s: 3.0,
+        resizes_per_s: 2.0,
+        moves_per_s: 1.0,
+        totals: [0; 6],
+        views: 2,
+        showing: 1,
+    };
+    rig.harness.run();
+    for label in [
+        "Hides/s",
+        "Parks/s",
+        "Resizes/s",
+        "Moves/s",
+        "3.0",
+        "2 (1 showing)",
+    ] {
+        assert!(rig.has_label(label), "{label}");
+    }
+    assert!(*rig.rebuilds.lock().expect("rebuilds") >= 1);
 }
 
 #[test]
@@ -1167,6 +1213,7 @@ fn native_menu_commands_reach_the_window() {
     let menus = FakeMenu {
         actions: Arc::new(Mutex::new(Vec::new())),
         synced: Arc::new(Mutex::new(Vec::new())),
+        rebuilds: Arc::new(Mutex::new(0)),
     };
     let mut native: Box<dyn NativeMenu> = Box::new(menus);
     native.sync(&[Menu {

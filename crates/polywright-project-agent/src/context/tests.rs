@@ -481,13 +481,13 @@ fn scoped_text(role: Role, text: &str, panel: Option<&str>) -> TranscriptRecord 
     )
 }
 
-fn workspace(a2ui: serde_json::Value, description: &str) -> WorkspaceManifest {
+fn workspace(doc: serde_json::Value, description: &str) -> WorkspaceManifest {
     WorkspaceManifest {
         views: vec![ViewSpec {
             id: "roadmap".to_string(),
             title: "Roadmap".to_string(),
             description: description.to_string(),
-            a2ui,
+            doc,
             accepted: true,
             storage: Default::default(),
             error: None,
@@ -527,26 +527,33 @@ fn the_panel_a_message_was_asked_from_is_the_latest_user_texts() {
 }
 
 #[test]
-fn the_panel_block_names_the_panel_and_its_data() {
+fn the_panel_block_names_the_panel_and_its_nodes() {
     let full = workspace(
-        json!({"components": [], "data": {"items": [1, 2], "title": "Plan"}}),
+        json!({
+            "pipeui": 1,
+            "sources": {"history": {"kind": "state", "initial": []}},
+            "transforms": {"summarize": {"kind": "js"}},
+            "commands": {"jest": {"argv": ["npm", "test"]}},
+            "sinks": {},
+        }),
         "What ships next",
     );
     assert_eq!(
         panel_block("roadmap", &full),
         "The user is asking from the panel \"roadmap\".\nTitle: Roadmap\nDescription: What ships \
-         next\nData: {\"items\":[1,2],\"title\":\"Plan\"}"
+         next\nNodes: sources: history (state); transforms: summarize (js); commands: jest"
     );
-    let bare = workspace(json!({"components": []}), "");
-    assert!(panel_block("roadmap", &bare).ends_with("Data: none"));
+    let bare = workspace(json!({"pipeui": 1, "sources": []}), "");
+    assert!(panel_block("roadmap", &bare).ends_with("Nodes: none"));
 }
 
 #[test]
 fn a_panels_data_and_description_are_cut_to_a_small_size() {
-    let big = json!({"data": {"rows": "x".repeat(PANEL_DATA_BYTES * 2)}});
+    let id = "x".repeat(PANEL_NODES_BYTES * 2);
+    let big = json!({"pipeui": 1, "sources": {id: {"kind": "state"}}});
     let text = panel_block("roadmap", &workspace(big, &"€".repeat(200)));
-    let (head, data) = text.split_once("Data: ").unwrap();
-    assert_eq!(data.len(), PANEL_DATA_BYTES + CUT.len());
+    let (head, data) = text.split_once("Nodes: ").unwrap();
+    assert_eq!(data.len(), PANEL_NODES_BYTES + CUT.len());
     assert!(data.ends_with(CUT));
     // 400 bytes falls inside a 3-byte character, so the cut backs up to 399.
     let description = head

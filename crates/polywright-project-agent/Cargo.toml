@@ -12,7 +12,6 @@ description = "The Project Agent: PolyWright's judgment loop, decision policy, a
 [dependencies]
 polywright-core = { workspace = true }
 polywright-backend = { workspace = true }
-polywright-a2ui = { workspace = true }
 # Three-way merges, conflicts and diffs, for settling conflicts and
 # bringing in round 4's tasks; the lander itself comes in as a trait.
 polywright-landing = { workspace = true }
@@ -26,8 +25,13 @@ dunce = { workspace = true }
 diffy = { workspace = true }
 zip = { workspace = true }
 image = { workspace = true }
+# pipeui panels: the driver and engine, and their host ports implemented here.
+pipeui-core = { workspace = true, features = ["std-ports"] }
+notify = { workspace = true }
+notify-debouncer-full = { workspace = true }
 
 [dev-dependencies]
+pipeui-core = { workspace = true, features = ["std-ports", "test-support"] }
 polywright-testkit = { workspace = true }
 tempfile = { workspace = true }
 

@@ -37,7 +37,7 @@ use polywright_landing::FsLander;
 use polywright_leviath::Rage;
 use polywright_leviath::{LeviathBackend, LeviathParts};
 use polywright_llm::{KeyScope, KeyringCredentials, MetaReasoner};
-use polywright_project_agent::{BoundFiles, ServiceParts, ViewValidator};
+use polywright_project_agent::{PanelValidator, ServiceParts};
 use polywright_ui::{
     APP_ID, APP_NAME, LaunchConfig, NativeMenu, Notification, Notifier, PolyWrightApp, Services,
     WebPanels, native_options,
@@ -135,15 +135,13 @@ impl SandboxTools for SystemSandboxTools {
 
 /// The real service parts for `project`, in `profile`.
 fn service_parts(project: Project, profile: &Profile) -> ServiceParts {
-    let validate_view: ViewValidator = Arc::new(|view| {
-        polywright_a2ui::parse(view)
-            .and_then(|surface| polywright_a2ui::render(&surface).map(|_| ()))
-            .map_err(|e| e.to_string())
-    });
-    let bound_files: BoundFiles = Arc::new(|view| {
-        polywright_a2ui::parse(view)
-            .map(|surface| polywright_a2ui::files(&surface))
-            .unwrap_or_default()
+    let transforms = Arc::new(pipeui_wasm::WasmRunner::new(
+        pipeui_wasm::RunnerOptions::default(),
+    ));
+    let catalog = polywright_core::pipe_catalog::catalog();
+    let checker = Arc::clone(&transforms);
+    let validate_panel: PanelValidator = Arc::new(move |document, assets| {
+        pipeui_core::check(document, &catalog, assets, Some(checker.as_ref()))
     });
     let makers = Makers {
         store: &|root| Arc::new(FsStateStore::new(root)),
@@ -158,8 +156,8 @@ fn service_parts(project: Project, profile: &Profile) -> ServiceParts {
             Arc::new(MetaReasoner::new(credentials, settings, base_url))
         },
         catalog: &polywright_agents::catalog,
-        validate_view,
-        bound_files,
+        validate_panel,
+        transforms,
         surroundings: Surroundings {
             home: dirs::home_dir(),
             projects: profile.projects_folder(),
@@ -412,10 +410,12 @@ fn native_menu(_ctx: &eframe::egui::Context) -> Option<Box<dyn NativeMenu>> {
     None
 }
 
-/// The macOS menu bar, through `muda`: the app's menu model rebuilt as an
-/// NSMenu whenever it changes, and each chosen item handed back to the app
-/// as its `MenuAction`. There is no Edit menu: its key equivalents would
-/// take Cmd+C and Cmd+V away from the text fields.
+/// The macOS menu bar, through `muda`: the app's menu model built as an
+/// NSMenu, changed in place when only labels, enabled and check states
+/// change (the shell's `menu::diff`), and rebuilt only when its structure
+/// does. Each chosen item is handed back to the app as its `MenuAction`.
+/// There is no Edit menu: its key equivalents would take Cmd+C and Cmd+V
+/// away from the text fields.
 #[cfg(target_os = "macos")]
 mod mac_menu {
     use std::collections::HashMap;
@@ -424,14 +424,34 @@ mod mac_menu {
     use muda::accelerator::Accelerator;
     use muda::{CheckMenuItem, MenuId, PredefinedMenuItem, Submenu};
     use polywright_ui::menu::accelerator;
-    use polywright_ui::{Menu, MenuAction, MenuItem, NativeMenu, StandardItem};
+    use polywright_ui::{
+        ItemChange, Menu, MenuAction, MenuChange, MenuItem, MenuPath, NativeMenu, StandardItem,
+    };
+
+    /// An item kept so it can be changed in place.
+    enum Handle {
+        /// A menu, in the bar or nested.
+        Submenu(Submenu),
+        /// A command.
+        Item(muda::MenuItem),
+        /// A command with a check mark.
+        Check(CheckMenuItem),
+    }
+
+    /// What building a bar made: each command's action by id, and each
+    /// item's handle by its path.
+    #[derive(Default)]
+    struct Built {
+        actions: HashMap<MenuId, MenuAction>,
+        handles: HashMap<MenuPath, Handle>,
+    }
 
     /// The menu bar shown, and what each of its items does.
     pub(crate) struct MacMenu {
         /// The bar; it must outlive its time in NSApp's main menu.
         bar: Option<muda::Menu>,
-        /// Each item's command, by its id.
-        actions: HashMap<MenuId, MenuAction>,
+        /// Each command's action and each item's handle.
+        built: Built,
         /// The ids of the items chosen, from muda's handler.
         chosen: Receiver<MenuId>,
     }
@@ -447,7 +467,7 @@ mod mac_menu {
             }));
             Self {
                 bar: None,
-                actions: HashMap::new(),
+                built: Built::default(),
                 chosen,
             }
         }
@@ -456,9 +476,9 @@ mod mac_menu {
     impl NativeMenu for MacMenu {
         fn sync(&mut self, menus: &[Menu]) {
             let bar = muda::Menu::new();
-            let mut actions = HashMap::new();
-            for menu in menus {
-                let submenu = build(menu, &mut actions);
+            let mut built = Built::default();
+            for (index, menu) in menus.iter().enumerate() {
+                let submenu = build(menu, vec![index], &mut built);
                 if let Err(e) = bar.append(&submenu) {
                     tracing::warn!("could not add the {} menu: {e}", menu.label);
                 }
@@ -470,23 +490,51 @@ mod mac_menu {
             }
             bar.init_for_nsapp();
             let count = menus.len();
-            tracing::debug!(count, "the menu bar was updated");
+            tracing::debug!(count, "the menu bar was rebuilt");
             self.bar = Some(bar);
-            self.actions = actions;
+            self.built = built;
+        }
+
+        fn update(&mut self, changes: &[ItemChange]) {
+            for change in changes {
+                let Some(handle) = self.built.handles.get(&change.path) else {
+                    continue;
+                };
+                match (handle, &change.change) {
+                    (Handle::Submenu(menu), MenuChange::Label(text)) => menu.set_text(escape(text)),
+                    (Handle::Item(item), MenuChange::Label(text)) => item.set_text(escape(text)),
+                    (Handle::Check(item), MenuChange::Label(text)) => item.set_text(escape(text)),
+                    (Handle::Item(item), MenuChange::Enabled(on)) => item.set_enabled(*on),
+                    (Handle::Check(item), MenuChange::Enabled(on)) => item.set_enabled(*on),
+                    (Handle::Check(item), MenuChange::Checked(on)) => item.set_checked(*on),
+                    (Handle::Item(item), MenuChange::Action(action)) => {
+                        self.built.actions.insert(item.id().clone(), action.clone());
+                    }
+                    (Handle::Check(item), MenuChange::Action(action)) => {
+                        self.built.actions.insert(item.id().clone(), action.clone());
+                    }
+                    _ => {}
+                }
+            }
+            let count = changes.len();
+            tracing::trace!(count, "menu items were changed in place");
         }
 
         fn take_actions(&mut self) -> Vec<MenuAction> {
             self.chosen
                 .try_iter()
-                .filter_map(|id| self.actions.get(&id).cloned())
+                .filter_map(|id| self.built.actions.get(&id).cloned())
                 .collect()
         }
     }
 
-    /// `menu` as a submenu, recording each command's id in `actions`.
-    fn build(menu: &Menu, actions: &mut HashMap<MenuId, MenuAction>) -> Submenu {
+    /// `menu`, at `path`, as a submenu, recording each command's action and
+    /// each item's handle in `built`.
+    fn build(menu: &Menu, path: MenuPath, built: &mut Built) -> Submenu {
         let submenu = Submenu::new(escape(&menu.label), true);
-        for item in &menu.items {
+        for (index, item) in menu.items.iter().enumerate() {
+            let mut at = path.clone();
+            at.push(index);
             let added = match item {
                 MenuItem::Action {
                     label,
@@ -495,24 +543,24 @@ mod mac_menu {
                     enabled,
                     checked,
                 } => {
-                    let id = MenuId::new(format!("polywright-{}", actions.len()));
-                    actions.insert(id.clone(), action.clone());
+                    let id = MenuId::new(format!("polywright-{}", built.actions.len()));
+                    built.actions.insert(id.clone(), action.clone());
                     let keys = shortcut
                         .and_then(|shortcut| accelerator(&shortcut).parse::<Accelerator>().ok());
                     match checked {
-                        Some(on) => submenu.append(&CheckMenuItem::with_id(
-                            id,
-                            escape(label),
-                            *enabled,
-                            *on,
-                            keys,
-                        )),
-                        None => submenu.append(&muda::MenuItem::with_id(
-                            id,
-                            escape(label),
-                            *enabled,
-                            keys,
-                        )),
+                        Some(on) => {
+                            let item =
+                                CheckMenuItem::with_id(id, escape(label), *enabled, *on, keys);
+                            let added = submenu.append(&item);
+                            built.handles.insert(at, Handle::Check(item));
+                            added
+                        }
+                        None => {
+                            let item = muda::MenuItem::with_id(id, escape(label), *enabled, keys);
+                            let added = submenu.append(&item);
+                            built.handles.insert(at, Handle::Item(item));
+                            added
+                        }
                     }
                 }
                 MenuItem::Standard(StandardItem::Hide) => {
@@ -524,13 +572,14 @@ mod mac_menu {
                 MenuItem::Standard(StandardItem::ShowAll) => {
                     submenu.append(&PredefinedMenuItem::show_all(None))
                 }
-                MenuItem::Submenu(inner) => submenu.append(&build(inner, actions)),
+                MenuItem::Submenu(inner) => submenu.append(&build(inner, at, built)),
                 MenuItem::Separator => submenu.append(&PredefinedMenuItem::separator()),
             };
             if let Err(e) = added {
                 tracing::warn!("could not add a menu item: {e}");
             }
         }
+        built.handles.insert(path, Handle::Submenu(submenu.clone()));
         submenu
     }
 
@@ -542,11 +591,12 @@ mod mac_menu {
 }
 
 /// Web views' host on macOS and Windows, through `wry`: everything they may
-/// do is decided by `polywright_webview`; this only makes the webviews and
-/// carries messages.
+/// do is decided by `pipeui_web`; this only makes the webviews and carries
+/// messages.
 ///
 /// Each view is a child webview of the window, made hidden and placed by
-/// the host. It is served only by the `polywright:` protocol, answered on
+/// its host, which parks a covered view off-window at its size rather than
+/// hiding it. It is served only by the `polywright:` protocol, answered on
 /// a thread of its own so no read waits on the window; it may navigate only
 /// within its own folder, opens no windows, downloads nothing, gets no
 /// device permissions, and keeps no storage between runs.
@@ -554,13 +604,19 @@ mod mac_menu {
 mod web_host {
     use std::borrow::Cow;
 
-    use polywright_ui::WebPanels;
-    use polywright_webview::{
-        Host, Messenger, PanelReply, PanelRequest, PanelView, PixelRect, SCHEME, UrlStyle,
-        WebFrame, WebPage, serve_range,
+    use pipeui_web::pipeui_core::payload::Signal;
+    use pipeui_web::{
+        Emitted, Frame, Host, Messenger, PanelView, PixelRect, Response, Server, UrlStyle, Urls,
+        WebPage, WebStats,
     };
+    use polywright_ui::WebPanels;
     use wry::dpi::{PhysicalPosition, PhysicalSize};
-    use wry::{NewWindowResponse, PermissionResponse, Rect, WebView, WebViewBuilder};
+    use wry::{
+        NewWindowResponse, PermissionResponse, Rect, RequestAsyncResponder, WebView, WebViewBuilder,
+    };
+
+    /// The custom protocol's scheme.
+    const SCHEME: &str = "polywright";
 
     /// How this system's webview spells the protocol's addresses.
     #[cfg(target_os = "macos")]
@@ -569,24 +625,32 @@ mod web_host {
     #[cfg(target_os = "windows")]
     const STYLE: UrlStyle = UrlStyle::Https;
 
+    /// How far past the window's top left corner a parked view goes, in
+    /// physical pixels, beyond its own size.
+    const PARK_MARGIN: i32 = 64;
+
     /// The host, with `wry` webviews.
     pub(crate) struct WryPanels {
-        host: Host<WryView>,
+        /// The views.
+        pipe: Host<WryView>,
+        /// What answers the protocol, cloned into each view's handler.
+        server: Server,
     }
 
     impl WryPanels {
         pub(crate) fn new() -> Self {
-            Self {
-                host: Host::new(STYLE),
-            }
+            let pipe = Host::new(Urls::new(SCHEME, STYLE));
+            let server = pipe.server();
+            Self { pipe, server }
         }
     }
 
     impl WebPanels for WryPanels {
-        fn sync(&mut self, window: &eframe::Frame, frame: &WebFrame) -> Vec<(String, String)> {
-            let messenger = self.host.messenger();
-            let failures = self.host.sync(frame, &mut |page, script| {
-                build(window, page, script, &messenger)
+        fn sync(&mut self, window: &eframe::Frame, frame: &Frame) -> Vec<(String, String)> {
+            let messenger = self.pipe.messenger();
+            let server = &self.server;
+            let failures = self.pipe.sync(frame, &mut |page, script| {
+                build(window, page, script, &messenger, server)
             });
             for (view, why) in &failures {
                 tracing::warn!(%view, %why, "a web view could not be made");
@@ -594,28 +658,32 @@ mod web_host {
             failures
         }
 
-        fn take_requests(&mut self) -> Vec<PanelRequest> {
-            let requests = self.host.drain();
-            for ready in self.host.take_ready() {
-                tracing::info!(view = %ready.key, detail = %ready.detail, "a web view is ready");
-            }
-            requests
-        }
-
-        fn respond(&mut self, reply: &PanelReply) {
-            self.host.respond(reply);
-        }
-
         fn focused(&self) -> Option<String> {
-            self.host.focused().map(str::to_owned)
+            self.pipe.focused().map(str::to_owned)
         }
 
-        fn take_media(&mut self) -> std::collections::BTreeMap<String, serde_json::Value> {
-            self.host.take_media()
+        fn deliver(&mut self, key: &str, port: &str, signal: &Signal) -> Result<(), String> {
+            self.pipe.deliver(key, port, signal)
         }
 
-        fn control(&mut self, key: &str, state: &serde_json::Value) {
-            self.host.control(key, state);
+        fn drain(&mut self) -> Vec<Emitted> {
+            let emitted = self.pipe.drain();
+            for problem in self.pipe.take_problems() {
+                tracing::warn!(view = %problem.key, why = %problem.why, "a web view's message was refused");
+            }
+            emitted
+        }
+
+        fn files_changed(&mut self, paths: &[String]) {
+            self.pipe.files_changed(paths);
+        }
+
+        fn stats(&self) -> WebStats {
+            self.pipe.stats()
+        }
+
+        fn next_wake(&self) -> Option<f64> {
+            self.pipe.next_wake()
         }
     }
 
@@ -650,53 +718,48 @@ mod web_host {
                 tracing::warn!("the keyboard could not be taken back from a web view: {e}");
             }
         }
+
+        /// Just past the window's top left corner, at the view's size: it
+        /// stays visible to the system, so its page keeps its timers and
+        /// animation frames and comes back with a move, never a repaint.
+        fn park(&self, bounds: PixelRect) {
+            let width = i32::try_from(bounds.width).unwrap_or(i32::MAX / 2);
+            let height = i32::try_from(bounds.height).unwrap_or(i32::MAX / 2);
+            self.set_bounds(PixelRect {
+                x: -width.saturating_add(PARK_MARGIN),
+                y: -height.saturating_add(PARK_MARGIN),
+                ..bounds
+            });
+        }
     }
 
-    /// Make `page`'s webview, hidden, as a child of `window`, running
-    /// `script` before the page and posting its messages to `messenger`.
-    fn build(
-        window: &eframe::Frame,
-        page: &WebPage,
-        script: String,
-        messenger: &Messenger,
-    ) -> Result<WryView, String> {
-        let served = page.clone();
-        let own = page.clone();
-        let key = page.key.clone();
-        let messenger = messenger.clone();
-        let builder = WebViewBuilder::new()
-            .with_initialization_script(script)
-            .with_asynchronous_custom_protocol(SCHEME.to_owned(), move |_, request, responder| {
-                let page = served.clone();
-                let method = request.method().to_string();
-                let uri = request.uri().to_string();
-                // A video player asks for its file in parts.
-                let range = request
-                    .headers()
-                    .get("range")
-                    .and_then(|range| range.to_str().ok())
-                    .map(str::to_owned);
-                let answer = move || {
-                    let response = serve_range(&page, STYLE, &method, &uri, range.as_deref());
-                    let mut http = wry::http::Response::builder().status(response.status);
-                    for (name, value) in &response.headers {
-                        http = http.header(*name, value.as_str());
-                    }
-                    match http.body(Cow::<'static, [u8]>::Owned(response.body)) {
-                        Ok(http) => responder.respond(http),
-                        Err(e) => tracing::warn!("a web view's response could not be made: {e}"),
-                    }
-                };
-                let thread = std::thread::Builder::new().name("polywright-web-serve".to_owned());
-                if let Err(e) = thread.spawn(answer) {
-                    tracing::warn!("a web view's request could not be answered: {e}");
-                }
-            })
-            .with_ipc_handler(move |request| {
-                let url = request.uri().to_string();
-                messenger.post(&key, &url, request.into_body());
-            })
-            .with_navigation_handler(move |url| STYLE.is_own(&url, &own))
+    /// Answer a protocol request on a thread of its own with `answer`, so
+    /// no read waits on the window.
+    fn respond_later(
+        responder: RequestAsyncResponder,
+        answer: impl FnOnce() -> Response + Send + 'static,
+    ) {
+        let reply = move || {
+            let response = answer();
+            let mut http = wry::http::Response::builder().status(response.status);
+            for (name, value) in &response.headers {
+                http = http.header(*name, value.as_str());
+            }
+            match http.body(Cow::<'static, [u8]>::Owned(response.body)) {
+                Ok(http) => responder.respond(http),
+                Err(e) => tracing::warn!("a web view's response could not be made: {e}"),
+            }
+        };
+        let thread = std::thread::Builder::new().name("polywright-web-serve".to_owned());
+        if let Err(e) = thread.spawn(reply) {
+            tracing::warn!("a web view's request could not be answered: {e}");
+        }
+    }
+
+    /// What every webview is denied, made hidden at a 1x1 rectangle until
+    /// its host places it.
+    fn locked_down(builder: WebViewBuilder<'_>) -> WebViewBuilder<'_> {
+        let builder = builder
             .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
             .with_download_started_handler(|_, _| false)
             .with_permission_handler(|_| PermissionResponse::Deny)
@@ -707,14 +770,64 @@ mod web_host {
             .with_bounds(Rect {
                 position: PhysicalPosition::new(0, 0).into(),
                 size: PhysicalSize::new(1, 1).into(),
-            })
-            .with_url(STYLE.page_url(page));
+            });
         #[cfg(target_os = "windows")]
         let builder = {
             use wry::WebViewBuilderExtWindows;
             builder.with_https_scheme(true)
         };
         builder
+    }
+
+    /// The `Range` header of `request`, if it has one: a player asks for
+    /// its file in parts.
+    fn range<B>(request: &wry::http::Request<B>) -> Option<String> {
+        request
+            .headers()
+            .get("range")
+            .and_then(|range| range.to_str().ok())
+            .map(str::to_owned)
+    }
+
+    /// Make `page`'s webview, hidden, as a child of `window`, with its
+    /// bridge `script` run before the page (none for a served site),
+    /// answering the protocol with `server` and posting its messages to
+    /// `messenger`.
+    fn build(
+        window: &eframe::Frame,
+        page: &WebPage,
+        script: Option<String>,
+        messenger: &Messenger,
+        server: &Server,
+    ) -> Result<WryView, String> {
+        let urls = server.urls();
+        let served = page.clone();
+        let own = page.clone();
+        let key = page.key.clone();
+        let messenger = messenger.clone();
+        let server = server.clone();
+        let builder = match script {
+            Some(script) => WebViewBuilder::new().with_initialization_script(script),
+            None => WebViewBuilder::new(),
+        };
+        let builder = builder
+            .with_asynchronous_custom_protocol(SCHEME.to_owned(), move |_, request, responder| {
+                let page = served.clone();
+                let server = server.clone();
+                let method = request.method().to_string();
+                let uri = request.uri().to_string();
+                let range = range(&request);
+                respond_later(responder, move || {
+                    server.serve(&page, &method, &uri, range.as_deref())
+                });
+            })
+            .with_ipc_handler(move |request| {
+                let url = request.uri().to_string();
+                messenger.post(&key, &url, request.into_body());
+            })
+            .with_navigation_handler(move |url| urls.is_own(&url, &own))
+            .with_url(urls.page_url(page));
+        locked_down(builder)
             .build_as_child(window)
             .map(WryView)
             .map_err(|e| e.to_string())

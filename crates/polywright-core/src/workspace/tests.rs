@@ -9,12 +9,10 @@ fn workspace() -> WorkspaceManifest {
                 id: "open-todos".to_string(),
                 title: "Open todos".to_string(),
                 description: "What is left to do".to_string(),
-                a2ui: json!({
-                    "components": [
-                        {"id": "root", "type": "Column", "children": ["title"]},
-                        {"id": "title", "type": "Text", "text": {"path": "/title"}},
-                    ],
-                    "data": {"title": "Todos", "count": 2, "ratio": 0.5},
+                doc: json!({
+                    "pipeui": 1,
+                    "ui": {"kind": "text", "id": "title"},
+                    "sources": {"count": {"kind": "state", "initial": 2.5}},
                 }),
                 accepted: true,
                 storage: PanelStorage::Committed,
@@ -24,7 +22,7 @@ fn workspace() -> WorkspaceManifest {
                 id: "proposed".to_string(),
                 title: "Proposed".to_string(),
                 description: String::new(),
-                a2ui: json!({"components": []}),
+                doc: json!({"pipeui": 1}),
                 accepted: false,
                 storage: PanelStorage::Local,
                 error: Some("broken".to_string()),
@@ -38,7 +36,7 @@ fn panel(id: &str) -> PanelFile {
         id: id.to_string(),
         title: format!("Panel {id}"),
         description: format!("About {id}"),
-        a2ui: json!({"components": [{"id": "root", "component": "Text", "text": id}]}),
+        doc: json!({"pipeui": 1, "ui": {"kind": "text", "text": id}}),
     }
 }
 
@@ -83,9 +81,9 @@ fn a_workspace_round_trips_through_toml_and_json() {
 #[test]
 fn a_view_without_a_description_takes_an_empty_one() {
     let view: ViewSpec =
-        serde_json::from_str(r#"{"id":"v","title":"V","a2ui":"{}","accepted":false}"#).unwrap();
+        serde_json::from_str(r#"{"id":"v","title":"V","doc":"{}","accepted":false}"#).unwrap();
     assert_eq!(view.description, "");
-    assert_eq!(view.a2ui, json!({}));
+    assert_eq!(view.doc, json!({}));
     assert_eq!(
         view.storage,
         PanelStorage::Committed,
@@ -95,12 +93,12 @@ fn a_view_without_a_description_takes_an_empty_one() {
 }
 
 #[test]
-fn a2ui_must_be_json_text() {
+fn a_document_must_be_json_text() {
     let not_text =
-        serde_json::from_str::<ViewSpec>(r#"{"id":"v","title":"V","a2ui":{},"accepted":false}"#);
+        serde_json::from_str::<ViewSpec>(r#"{"id":"v","title":"V","doc":{},"accepted":false}"#);
     assert!(not_text.is_err());
     let not_json = serde_json::from_str::<ViewSpec>(
-        r#"{"id":"v","title":"V","a2ui":"{nope","accepted":false}"#,
+        r#"{"id":"v","title":"V","doc":"{nope","accepted":false}"#,
     );
     assert!(not_json.is_err());
 }
@@ -120,7 +118,7 @@ fn a_broken_panel_is_named_after_its_file_and_says_why() {
     let error = PanelError::Format("expected value at line 1".to_string());
     let view = ViewSpec::broken("arch", PanelStorage::Committed, &error, true);
     assert_eq!((view.id.as_str(), view.title.as_str()), ("arch", "arch"));
-    assert_eq!(view.a2ui, serde_json::Value::Null);
+    assert_eq!(view.doc, serde_json::Value::Null);
     assert_eq!(
         view.error.as_deref(),
         Some("not a panel file: expected value at line 1")
@@ -147,7 +145,6 @@ fn the_workspace_file_keeps_only_order_and_acceptance() {
 fn listed_panels_come_in_order_then_the_rest_by_name_accepted() {
     let file = WorkspaceFile {
         panels: vec![entry("c", false), entry("a", true), entry("gone", true)],
-        views: vec![],
     };
     let workspace = file.assemble(vec![
         found("a", PanelStorage::Committed),
@@ -172,7 +169,6 @@ fn listed_panels_come_in_order_then_the_rest_by_name_accepted() {
 fn a_name_found_twice_or_listed_twice_is_one_panel() {
     let file = WorkspaceFile {
         panels: vec![entry("a", true), entry("a", false)],
-        views: vec![],
     };
     let workspace = file.assemble(vec![
         found("a", PanelStorage::Committed),
@@ -193,7 +189,6 @@ fn a_name_found_twice_or_listed_twice_is_one_panel() {
 fn a_panel_file_that_cannot_be_read_stays_in_the_list() {
     let file = WorkspaceFile {
         panels: vec![entry("broken", false)],
-        views: vec![],
     };
     let error = PanelError::Mismatch {
         file: "broken".to_string(),
@@ -216,48 +211,11 @@ fn a_panel_file_that_cannot_be_read_stays_in_the_list() {
 }
 
 #[test]
-fn inline_views_are_still_read_after_the_listed_panels() {
-    let inline = |id: &str, accepted: bool| ViewSpec {
-        accepted,
-        ..ViewSpec::from_panel(panel(id), PanelStorage::Committed, accepted)
-    };
-    let file = WorkspaceFile {
-        panels: vec![entry("listed", true)],
-        views: vec![
-            inline("Open Todos", false),
-            inline("listed", false),
-            inline("moved", false),
-            inline("open-todos", true),
-        ],
-    };
-    let workspace = file.assemble(vec![
-        found("listed", PanelStorage::Committed),
-        found("moved", PanelStorage::Local),
-        found("zz", PanelStorage::Committed),
-    ]);
-    assert_eq!(
-        summary(&workspace),
-        [
-            ("listed", true, PanelStorage::Committed),
-            ("open-todos", false, PanelStorage::Committed),
-            ("moved", false, PanelStorage::Local),
-            ("zz", true, PanelStorage::Committed),
-        ],
-        "an inline view takes a file's name, a file is the newer copy, and a \
-         name is used once"
-    );
-    assert_eq!(workspace.views[1].title, "Panel Open Todos");
-}
-
-#[test]
-fn an_old_workspace_file_reads_its_inline_views() {
+fn an_old_workspace_files_inline_views_are_passed_over() {
     let text = "[[views]]\nid = \"v\"\ntitle = \"V\"\na2ui = \"{}\"\naccepted = true\n";
     let file: WorkspaceFile = toml::from_str(text).unwrap();
     assert_eq!(file.panels, []);
-    let workspace = file.assemble(vec![]);
-    assert_eq!(summary(&workspace), [("v", true, PanelStorage::Committed)]);
-    let written = toml::to_string_pretty(&WorkspaceFile::of(&workspace)).unwrap();
-    assert!(!written.contains("views"), "{written}");
+    assert_eq!(file.assemble(vec![]), WorkspaceManifest::default());
 }
 
 #[test]
@@ -307,17 +265,5 @@ fn docs_and_panel_data_move_with_a_panel_and_back() {
         ".polywright/local/notes.md",
     ] {
         assert_eq!(moved_file(stays, committed), None, "{stays}");
-    }
-}
-
-#[test]
-fn any_id_becomes_a_name_a_panel_file_can_take() {
-    assert_eq!(file_id("open-todos"), "open-todos");
-    assert_eq!(file_id(" Open Todos! "), "open-todos-");
-    assert_eq!(file_id("état_v2"), "-tat-v2");
-    assert_eq!(file_id("   "), "panel");
-    assert_eq!(file_id(&"Long".repeat(30)), "long".repeat(16));
-    for id in ["Open Todos", "", "état", &"x".repeat(100)] {
-        assert!(valid_panel_id(&file_id(id)), "{id}");
     }
 }

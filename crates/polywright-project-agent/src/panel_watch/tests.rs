@@ -18,12 +18,12 @@ use super::*;
 use crate::tests::support::{Rig, Unit};
 
 fn doc(files: &[&str]) -> Value {
-    let components: Vec<Value> = files
+    let sources: serde_json::Map<String, Value> = files
         .iter()
         .enumerate()
-        .map(|(n, file)| json!({"id": format!("c{n}"), "component": "Markdown", "text": {"file": file}}))
+        .map(|(n, file)| (format!("f{n}"), json!({"kind": "file", "path": file})))
         .collect();
-    json!({ "components": components })
+    json!({"pipeui": 1, "sources": sources})
 }
 
 fn view(id: &str, files: &[&str]) -> ViewSpec {
@@ -31,7 +31,7 @@ fn view(id: &str, files: &[&str]) -> ViewSpec {
         id: id.to_string(),
         title: format!("{id} title"),
         description: String::new(),
-        a2ui: doc(files),
+        doc: doc(files),
         accepted: true,
         storage: PanelStorage::Committed,
         error: None,
@@ -600,7 +600,7 @@ fn a_panel_moves_to_this_machine_with_its_docs_and_back() {
     let local = moved(&unit);
     assert_eq!(local.storage, PanelStorage::Local);
     assert_eq!(
-        local.a2ui,
+        local.doc,
         doc(&[".polywright/local/docs/a.md", "README.md"])
     );
     assert!(!root.join("docs/a.md").exists());
@@ -622,7 +622,7 @@ fn a_panel_moves_alone_when_its_files_stay() {
     save(&unit, vec![view("arch", &["docs/a.md"])]);
     unit.service.move_panel("arch", PanelStorage::Local, &[]);
     assert_eq!(moved(&unit).storage, PanelStorage::Local);
-    assert_eq!(moved(&unit).a2ui, doc(&["docs/a.md"]));
+    assert_eq!(moved(&unit).doc, doc(&["docs/a.md"]));
 }
 
 #[test]
@@ -705,27 +705,34 @@ fn files_go_back_when_one_cannot_move_or_the_panel_cannot_be_saved() {
 }
 
 #[test]
-fn rebinding_reaches_every_binding_of_the_file() {
+fn rebinding_reaches_every_file_node_of_the_file() {
     let mut value = json!({
-        "components": [
-            {"id": "a", "text": {"file": "docs/a.md"}},
-            {"id": "b", "details": {"n": {"file": "docs/a.md", "text": "x"}}},
-            {"id": "c", "text": {"file": "docs/b.md"}},
-            {"id": "d", "text": "docs/a.md"}
-        ]
+        "pipeui": 1,
+        "sources": {
+            "a": {"kind": "file", "path": "docs/a.md"},
+            "b": {"kind": "file", "path": "docs/b.md"},
+            "c": {"kind": "files", "path": "docs/a.md"},
+        },
+        "sinks": {"save": {"kind": "file", "path": "docs/a.md"}},
+        "transforms": {"t": {"kind": "file", "path": "docs/a.md"}},
     });
     rebind(&mut value, "docs/a.md", "x.md");
     assert_eq!(
         value,
         json!({
-            "components": [
-                {"id": "a", "text": {"file": "x.md"}},
-                {"id": "b", "details": {"n": {"file": "x.md", "text": "x"}}},
-                {"id": "c", "text": {"file": "docs/b.md"}},
-                {"id": "d", "text": "docs/a.md"}
-            ]
+            "pipeui": 1,
+            "sources": {
+                "a": {"kind": "file", "path": "x.md"},
+                "b": {"kind": "file", "path": "docs/b.md"},
+                "c": {"kind": "files", "path": "docs/a.md"},
+            },
+            "sinks": {"save": {"kind": "file", "path": "x.md"}},
+            "transforms": {"t": {"kind": "file", "path": "docs/a.md"}},
         })
     );
+    let mut bare = json!({"pipeui": 1});
+    rebind(&mut bare, "docs/a.md", "x.md");
+    assert_eq!(bare, json!({"pipeui": 1}));
 }
 
 // ── Where panels go, and the files specialists keep current ─────────────

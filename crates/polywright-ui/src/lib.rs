@@ -14,7 +14,6 @@
 //! A window shows the start page or one project; [`PolyWrightApp`] is the
 //! whole shell, built from a [`LaunchConfig`] and [`Services`].
 
-mod a2ui_bridge;
 mod activity;
 mod app;
 mod debug;
@@ -28,7 +27,6 @@ mod launch;
 mod markdown;
 mod model;
 pub mod pace;
-mod pictures;
 mod prefs;
 mod screens;
 mod views;
@@ -46,7 +44,9 @@ mod tests;
 
 pub use app::{CueSink, OpenProject, PolyWrightApp, Services};
 pub use launch::{APP_ID, APP_NAME, LaunchConfig, native_options, window_title};
-pub use menu::{Menu, MenuAction, MenuItem, NativeMenu, StandardItem};
+pub use menu::{
+    ItemChange, Menu, MenuAction, MenuChange, MenuItem, MenuPath, NativeMenu, StandardItem,
+};
 pub use notify::{Notification, NotificationTarget, Notifier};
 pub use screens::settings::SettingsSection;
 pub use views::diagram::preview as diagram_preview;

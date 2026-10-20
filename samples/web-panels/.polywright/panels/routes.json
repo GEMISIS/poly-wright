@@ -1,0 +1,19 @@
+{
+  "pipeui": 1,
+  "id": "routes",
+  "title": "Routes",
+  "description": "Delivery routes from data/routes.json, drawn by the panel's own page and redrawn whenever the file changes.",
+  "ui": {"kind": "column", "children": [
+    {"kind": "text", "text": "Delivery routes, drawn by a web page in the panel's folder."},
+    {"kind": "webview", "id": "map", "src": "web/index.html",
+     "note": "A custom SVG route map with a legend; no catalog element draws one.",
+     "ports": {"in": {"routes": "application/json"}},
+     "height": 420}
+  ]},
+  "sources": {
+    "routes-file": {"kind": "file", "path": "data/routes.json"}
+  },
+  "pipes": [
+    {"from": "routes-file.value", "to": "map.routes"}
+  ]
+}

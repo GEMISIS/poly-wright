@@ -4,14 +4,13 @@
 //! Each panel is a file of its own (see [`crate::panel`]), committed with
 //! the project or kept on this machine only. `.polywright/workspace.toml`
 //! keeps what the files do not: the panels' order, and whether the user
-//! accepted each one. A workspace written before panels had files holds
-//! them inline, as `views`; it is still read, and the next save moves each
-//! one to its file.
+//! accepted each one. Panels a workspace from before pipeui held inline,
+//! as `views`, are no longer read.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::MARKER_DIR;
-use crate::panel::{PanelError, PanelFile, PanelStorage, valid_panel_id};
+use crate::panel::{PanelError, PanelFile, PanelStorage};
 
 /// The views generated for a project.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,12 +30,11 @@ pub struct ViewSpec {
     /// What the view is for.
     #[serde(default)]
     pub description: String,
-    /// The view's UI as an A2UI v0.9 subset document: `{"components": [...],
-    /// "data": {...}}`. Validated by polywright-a2ui before it is stored or drawn.
-    /// Stored as JSON text, so any JSON value (including `null`, which TOML
-    /// cannot represent) survives a save.
+    /// The view's pipeui document, checked by pipeui-core before it runs.
+    /// Serialized as JSON text, so any JSON value (including `null`, which
+    /// TOML cannot represent) survives.
     #[serde(serialize_with = "json_text", deserialize_with = "from_json_text")]
-    pub a2ui: serde_json::Value,
+    pub doc: serde_json::Value,
     /// Whether the user accepted it. Proposed views are shown, marked as
     /// proposals, until accepted or removed.
     pub accepted: bool,
@@ -58,7 +56,7 @@ impl ViewSpec {
             id: self.id.clone(),
             title: self.title.clone(),
             description: self.description.clone(),
-            a2ui: self.a2ui.clone(),
+            doc: self.doc.clone(),
         }
     }
 
@@ -68,7 +66,7 @@ impl ViewSpec {
             id: panel.id,
             title: panel.title,
             description: panel.description,
-            a2ui: panel.a2ui,
+            doc: panel.doc,
             accepted,
             storage,
             error: None,
@@ -82,7 +80,7 @@ impl ViewSpec {
             id: id.to_string(),
             title: id.to_string(),
             description: String::new(),
-            a2ui: serde_json::Value::Null,
+            doc: serde_json::Value::Null,
             accepted,
             storage,
             error: Some(error.to_string()),
@@ -91,17 +89,13 @@ impl ViewSpec {
 }
 
 /// `.polywright/workspace.toml` as it is kept: each panel's place in the
-/// list and whether it is accepted, the panels themselves being files.
-/// `views` is the older form, every panel inline: it is read and never
-/// written.
+/// list and whether it is accepted, the panels themselves being files. The
+/// older `views`, every panel inline, is passed over.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct WorkspaceFile {
     /// The panels, in display order.
     #[serde(default)]
     pub(crate) panels: Vec<PanelEntry>,
-    /// Panels kept inline by an older PolyWright.
-    #[serde(default, skip_serializing)]
-    pub(crate) views: Vec<ViewSpec>,
 }
 
 /// One panel's line in [`WorkspaceFile`].
@@ -129,16 +123,14 @@ impl WorkspaceFile {
                     accepted: view.accepted,
                 })
                 .collect(),
-            views: Vec::new(),
         }
     }
 
     /// The workspace this file and the panel files `found` describe
     /// together, in this order: the panels the file lists that have a file;
-    /// then the panels still inline, each under an id a file can take; then
-    /// every other panel file, by name, accepted (it came with the project,
-    /// or with a change the user applied). A name found both committed and
-    /// local is the first one found.
+    /// then every other panel file, by name, accepted (it came with the
+    /// project, or with a change the user applied). A name found both
+    /// committed and local is the first one found.
     pub(crate) fn assemble(self, mut found: Vec<FoundPanel>) -> WorkspaceManifest {
         let mut views: Vec<ViewSpec> = Vec::new();
         for entry in &self.panels {
@@ -146,14 +138,6 @@ impl WorkspaceFile {
                 && let Some(view) = take(&mut found, &entry.id, entry.accepted)
             {
                 views.push(view);
-            }
-        }
-        for mut view in self.views {
-            view.id = file_id(&view.id);
-            if !listed(&views, &view.id) {
-                // A file of the same name is the newer copy.
-                let file = take(&mut found, &view.id, view.accepted);
-                views.push(file.unwrap_or(view));
             }
         }
         for (name, storage, panel) in found {
@@ -239,30 +223,6 @@ pub fn moved_file(path: &str, storage: PanelStorage) -> Option<String> {
 fn movable(rest: &str) -> bool {
     rest.split_once('/')
         .is_some_and(|(folder, name)| !name.is_empty() && !OWN_FOLDERS.contains(&folder))
-}
-
-/// `id` as a panel file can be named: lowercase, every character a panel id
-/// cannot hold made a dash, at most 64 characters, and `panel` when nothing
-/// is left. A valid id stays as it is.
-pub(crate) fn file_id(id: &str) -> String {
-    if valid_panel_id(id) {
-        return id.to_string();
-    }
-    let mut name: String = id
-        .trim()
-        .chars()
-        .map(|c| match c.to_ascii_lowercase() {
-            c @ ('a'..='z' | '0'..='9') => c,
-            _ => '-',
-        })
-        .collect();
-    // Every character is ASCII now, so this cuts between characters.
-    name.truncate(64);
-    if name.is_empty() {
-        "panel".to_string()
-    } else {
-        name
-    }
 }
 
 /// Serialize a JSON value as JSON text, for a TOML file.

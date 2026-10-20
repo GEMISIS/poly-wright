@@ -9,6 +9,10 @@
 //!    blocks, so async runtimes, HTTP clients and audio devices stay out of it.
 //! 4. A member with more than one binary names its `default-run`, so
 //!    `cargo run -p <member>` still knows which one to start.
+//! 5. No `pipeui-*` crate depends on a `polywright-*` crate, in any
+//!    dependency table: pipeui is reusable outside PolyWright. And
+//!    `pipeui-core` depends on none of [`PIPEUI_CORE_DENYLIST`]: it is
+//!    UI-agnostic and sans-IO.
 //!
 //! Outside CI, a passing check also warns, without failing, when the
 //! pre-commit hook git runs is missing or differs from
@@ -52,6 +56,19 @@ pub const UI_MANIFEST: &str = "crates/polywright-ui/Cargo.toml";
 /// thread the UI must not wait on: tokio and the HTTP clients belong to the
 /// worker, rodio and cpal to the audio crate.
 pub const UI_DENYLIST: &[&str] = &["tokio", "reqwest", "rodio", "cpal", "ureq"];
+
+/// The prefix of the reusable pipeui crates.
+pub const PIPEUI_PREFIX: &str = "pipeui-";
+
+/// The prefix of PolyWright's own crates, which pipeui must never name.
+pub const POLYWRIGHT_PREFIX: &str = "polywright-";
+
+/// The UI-agnostic pipeui core.
+pub const PIPEUI_CORE: &str = "pipeui-core";
+
+/// Crates `pipeui-core` must not depend on: a UI toolkit, an async runtime
+/// or a webview belongs in a renderer or the host, never the core.
+pub const PIPEUI_CORE_DENYLIST: &[&str] = &["egui", "eframe", "tokio", "wry"];
 
 /// What `cargo xtask structure` was asked to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -403,11 +420,76 @@ pub fn ui_dependency_violations(ui_manifest: &str) -> Result<Vec<String>> {
     Ok(found)
 }
 
+// ── pipeui's independence ────────────────────────────────────────────────────
+
+/// Every dependency `table` declares, as `(section, crate name)`: the
+/// `[dependencies]`, `[dev-dependencies]` and `[build-dependencies]`
+/// tables, and each of those under `[target.'cfg(..)']`, with renamed
+/// dependencies under their real (`package`) name.
+fn all_dependencies(table: &toml::Table) -> Vec<(String, String)> {
+    const KINDS: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
+    let mut sections: Vec<(String, Option<&toml::Value>)> = KINDS
+        .iter()
+        .map(|kind| (format!("[{kind}]"), table.get(*kind)))
+        .collect();
+    for (target, body) in table
+        .get("target")
+        .and_then(toml::Value::as_table)
+        .into_iter()
+        .flatten()
+    {
+        for kind in KINDS {
+            sections.push((format!("[target.'{target}'.{kind}]"), body.get(kind)));
+        }
+    }
+    let mut found = Vec::new();
+    for (section, deps) in sections {
+        for (key, spec) in deps.and_then(toml::Value::as_table).into_iter().flatten() {
+            let name = spec
+                .get("package")
+                .and_then(toml::Value::as_str)
+                .unwrap_or(key);
+            found.push((section.clone(), name.to_owned()));
+        }
+    }
+    found
+}
+
+/// Every `pipeui-*` member that names a `polywright-*` crate, and every
+/// [`PIPEUI_CORE_DENYLIST`] crate `pipeui-core` names, in any dependency
+/// table.
+pub fn pipeui_violations(members: &[Member]) -> Result<Vec<String>> {
+    let mut found = Vec::new();
+    for member in members.iter().filter(|m| m.name.starts_with(PIPEUI_PREFIX)) {
+        let path = member.manifest_path();
+        let table = workspace::parse_manifest(&member.manifest, &path)?;
+        for (section, name) in all_dependencies(&table) {
+            if name.starts_with(POLYWRIGHT_PREFIX) {
+                found.push(format!(
+                    "{path} has `{name}` in {section}: pipeui crates never depend on a \
+                     polywright-* crate, so they stay reusable. Put the PolyWright side behind \
+                     a pipeui-core host trait and implement it in PolyWright."
+                ));
+            }
+            if member.name == PIPEUI_CORE && PIPEUI_CORE_DENYLIST.contains(&name.as_str()) {
+                found.push(format!(
+                    "{path} has `{name}` in {section}: pipeui-core is UI-agnostic and \
+                     sans-IO, so {} stay out of it. Rendering goes in pipeui-egui or \
+                     pipeui-web, async I/O in the host's ports.",
+                    PIPEUI_CORE_DENYLIST.join(", ")
+                ));
+            }
+        }
+    }
+    Ok(found)
+}
+
 // ── Running and reporting ────────────────────────────────────────────────────
 
 /// Every structural problem, in a stable order: files over the cap, then
 /// members without the workspace lints, then members with several binaries
-/// and no `default-run`, then UI dependency violations.
+/// and no `default-run`, then UI dependency violations, then pipeui
+/// dependency violations.
 pub fn problems(
     measured: &[Measured],
     members: &[Member],
@@ -427,6 +509,7 @@ pub fn problems(
     out.extend(lint_gaps(members)?);
     out.extend(default_run_gaps(members)?);
     out.extend(ui_dependency_violations(ui_manifest)?);
+    out.extend(pipeui_violations(members)?);
     Ok(out)
 }
 
@@ -447,7 +530,8 @@ pub fn report(problems: &[String], files: usize) -> Result<()> {
     }
     println!(
         "structure: {files} files within the {MAX_PRODUCTION_LINES}-line limit, every member \
-         inherits the workspace lints, polywright-ui depends on none of {}",
+         inherits the workspace lints, polywright-ui depends on none of {}, and no \
+         pipeui crate depends on a polywright crate",
         UI_DENYLIST.join(", ")
     );
     Ok(())

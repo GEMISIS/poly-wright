@@ -1,31 +1,30 @@
 //! What a generated panel shows around its content, and where its file is
 //! kept.
 //!
+//! - A proposed panel has a banner: Keep it, or Remove.
 //! - A running task whose workspace changes the panel's files shows a
-//!   quiet pill, "Being changed by “Add auth” · Preview · Open task", and
-//!   several tasks one pill, "Being changed by 2 tasks · Preview ▾ · Open
-//!   tasks", whose ▾ chooses the task to preview. Preview swaps in the
-//!   task's version with an accent outline and "Previewing “Add auth” ·
-//!   Back to current"; the pill goes when the task ends, and its ✕ hides
-//!   it until a task changes the panel again.
-//! - A file the panel binds that is too large to show says so.
-//! - A panel whose file cannot be read, or whose document is not a valid
-//!   view, shows a calm error state with "Ask the Project Agent to fix it",
-//!   which sends the error to the agent.
+//!   quiet pill, "Being changed by “Add auth” · Open task", and several
+//!   tasks one pill, "Being changed by 2 tasks · Open tasks"; the pill goes
+//!   when the task ends, and its ✕ hides it until a task changes the panel
+//!   again.
+//! - A panel whose file cannot be read shows a calm error state with "Ask
+//!   the Project Agent to fix it", which sends the error to the agent.
 //! - The panel's "…" menu keeps it on this Mac only, or commits it with the
 //!   project; when it shows files that can move with it, a dialog asks
 //!   whether they should.
 
 use eframe::egui::{self, Align, Id, Layout, Margin, Stroke, Ui};
+use polywright_core::Command;
 use polywright_core::panel::PanelStorage;
 use polywright_core::workspace::{LOCAL_FILES, ViewSpec, moved_file, panel_file};
-use polywright_core::{Command, TaskId};
 
 use super::{DrawerTab, UiState, Unsent};
 use crate::icons::{self, Icon};
 use crate::model::workspace::{TaskVersion, Workspace};
 use crate::theme::{Text, colors, radius, space};
-use crate::widgets::{Button, IconButton, Size, dialog_close, empty_state, link, menu_item};
+use crate::widgets::{
+    Button, CardOpts, IconButton, Size, card, dialog_close, empty_state, link, menu_item, spinner,
+};
 
 /// What the error state says first.
 pub(crate) const ERROR_TITLE: &str = "This panel has an error";
@@ -33,8 +32,11 @@ pub(crate) const ERROR_TITLE: &str = "This panel has an error";
 /// The error state's button.
 pub(crate) const FIX: &str = "Ask the Project Agent to fix it";
 
-/// What the pill offers while it is not previewing.
-pub(crate) const PREVIEW: &str = "Preview";
+/// What a proposed panel says about itself.
+pub(crate) const PROPOSED_NOTE: &str = "The Project Agent proposed this panel.";
+
+/// What a proposed panel says to do about it.
+pub(crate) const PROPOSED_HINT: &str = "Keep it to add it to your workspace, or remove it.";
 
 /// The pill of several tasks' way to them, in the drawer's Tasks tab.
 pub(crate) const OPEN_TASKS: &str = "Open tasks";
@@ -42,9 +44,6 @@ pub(crate) const OPEN_TASKS: &str = "Open tasks";
 /// The pill's quiet ✕, which hides it until a task changes the panel
 /// again.
 pub(crate) const DISMISS: &str = "Hide until a task changes it again";
-
-/// What the pill offers while it is previewing.
-pub(crate) const BACK: &str = "Back to current";
 
 /// The pill's way to the task itself, in the drawer's Tasks tab.
 pub(crate) const OPEN_TASK: &str = "Open task";
@@ -97,64 +96,82 @@ pub(crate) fn changed_by_tasks(count: usize) -> String {
     format!("Being changed by {count} tasks")
 }
 
-/// What the pill says while it previews a task's version.
-pub(crate) fn previewing(title: &str) -> String {
-    format!("Previewing “{title}”")
-}
-
-/// What a panel says of a file too large to show, such as `docs/x.md is
-/// too large to show (2.3 MB)`.
-pub(crate) fn too_large(path: &str, bytes: u64) -> String {
-    let megabytes = bytes as f64 / 1_000_000.0;
-    format!("{path} is too large to show ({megabytes:.1} MB)")
-}
-
-/// The pill of the tasks that change the panel `id`, and the files it
-/// binds that are too large to show.
-pub(crate) fn notes(ui: &mut Ui, id: &str, workspace: &Workspace, ui_state: &mut UiState) {
-    let shown = workspace.previews.get(id).map(|preview| &preview.task);
-    let versions = workspace.pills(id);
-    if !versions.is_empty() {
-        pill(ui, id, &versions, shown, ui_state);
-        ui.add_space(space::S12);
-    }
-    let p = colors(ui);
-    let large = workspace.files.get(id).filter(|_| shown.is_none());
-    for (path, bytes) in large.into_iter().flat_map(|files| &files.too_large) {
-        ui.horizontal(|ui| {
-            icons::show(ui, Icon::Info, 14.0, p.text_tertiary);
-            ui.label(Text::Callout.color(too_large(path, *bytes), p.text_secondary));
-        });
-        ui.add_space(space::S8);
-    }
-}
-
-/// The one pill of the tasks whose `versions` change the panel `id`, the
-/// one `shown` previewing: what is changing it, Preview (a menu of the
-/// tasks, for several) or Back to current, Open task, and Dismiss.
-fn pill(
+/// Above a panel: the banner of a proposal, the refusal of the last
+/// command about it, and the pill of the tasks that change it.
+pub(crate) fn notes(
     ui: &mut Ui,
     id: &str,
-    versions: &[&TaskVersion],
-    shown: Option<&TaskId>,
+    accepted: bool,
+    workspace: &Workspace,
     ui_state: &mut UiState,
+    outbox: &mut Vec<Command>,
 ) {
+    if !accepted {
+        proposal(ui, id, workspace.pending.contains(id), outbox);
+        ui.add_space(space::S12);
+    }
+    if let Some(refusal) = workspace.refusals.get(id) {
+        super::common::refusal(ui, refusal);
+        ui.add_space(space::S8);
+    }
+    let versions = workspace.pills(id);
+    if !versions.is_empty() {
+        pill(ui, id, &versions, ui_state);
+        ui.add_space(space::S12);
+    }
+}
+
+/// The banner of the proposed panel `id`, with Keep it and Remove, or
+/// "Saving…" while one of them is `pending`.
+fn proposal(ui: &mut Ui, id: &str, pending: bool, outbox: &mut Vec<Command>) {
+    card(ui, CardOpts::default(), |ui| {
+        let p = colors(ui);
+        ui.horizontal(|ui| {
+            let (circle, _) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
+            ui.painter()
+                .circle_filled(circle.center(), 18.0, p.accent_subtle);
+            icons::paint(
+                ui.painter(),
+                egui::Rect::from_center_size(circle.center(), egui::vec2(18.0, 18.0)),
+                Icon::Sparkle,
+                p.accent_text,
+            );
+            ui.add_space(space::S4);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if pending {
+                    ui.label(Text::Callout.color("Saving…", p.text_secondary));
+                    spinner(ui, 14.0);
+                } else {
+                    let keep = Button::primary("Keep it").size(Size::Small);
+                    if keep.show(ui).clicked() {
+                        outbox.push(Command::AcceptView(id.to_owned()));
+                    }
+                    if Button::ghost("Remove").size(Size::Small).show(ui).clicked() {
+                        outbox.push(Command::RemoveView(id.to_owned()));
+                    }
+                }
+                ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = space::S2;
+                    ui.label(Text::BodyStrong.color(PROPOSED_NOTE, p.text));
+                    let hint = Text::Callout.color(PROPOSED_HINT, p.text_secondary);
+                    ui.add(egui::Label::new(hint).wrap());
+                });
+            });
+        });
+    });
+}
+
+/// The one pill of the tasks whose `versions` change the panel `id`: what
+/// is changing it, Open task, and Dismiss.
+fn pill(ui: &mut Ui, id: &str, versions: &[&TaskVersion], ui_state: &mut UiState) {
     let p = colors(ui);
-    let previewed = versions
-        .iter()
-        .find(|version| Some(&version.task) == shown)
-        .copied();
-    let (fill, border) = match previewed {
-        Some(_) => (p.accent_subtle, p.accent_subtle_border),
-        None => (p.raised, p.hairline),
-    };
-    let one = previewed.or(match versions {
+    let one = match versions {
         [version] => Some(*version),
         _ => None,
-    });
+    };
     egui::Frame::NONE
-        .fill(fill)
-        .stroke(Stroke::new(1.0, border))
+        .fill(p.raised)
+        .stroke(Stroke::new(1.0, p.hairline))
         .corner_radius(radius::PILL)
         .inner_margin(Margin {
             left: space::S12 as i8,
@@ -166,14 +183,11 @@ fn pill(
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = space::S8;
                 icons::show(ui, Icon::Diff, 14.0, p.accent_text);
-                let said = match (previewed, one) {
-                    (Some(version), _) => previewing(&version.title),
-                    (None, Some(version)) => changed_by(&version.title),
-                    (None, None) => changed_by_tasks(versions.len()),
+                let said = match one {
+                    Some(version) => changed_by(&version.title),
+                    None => changed_by_tasks(versions.len()),
                 };
                 ui.label(Text::Callout.color(said, p.text));
-                ui.label(Text::Callout.color("·", p.text_tertiary));
-                offer(ui, id, versions, previewed, one, ui_state);
                 ui.label(Text::Callout.color("·", p.text_tertiary));
                 let open = link(ui, if one.is_some() { OPEN_TASK } else { OPEN_TASKS });
                 if open.clicked() {
@@ -187,60 +201,6 @@ fn pill(
                 }
             });
         });
-}
-
-/// The pill's preview control: Back to current while it previews,
-/// Preview for one task, and for several a menu of them.
-fn offer(
-    ui: &mut Ui,
-    id: &str,
-    versions: &[&TaskVersion],
-    previewed: Option<&TaskVersion>,
-    one: Option<&TaskVersion>,
-    ui_state: &mut UiState,
-) {
-    if previewed.is_some() {
-        if link(ui, BACK).clicked() {
-            ui_state.preview_changes.push((id.to_string(), None));
-        }
-        return;
-    }
-    if let Some(version) = one {
-        if link(ui, PREVIEW).clicked() {
-            let task = Some(version.task.clone());
-            ui_state.preview_changes.push((id.to_string(), task));
-        }
-        return;
-    }
-    // For several tasks, Preview ▾ opens a menu of them.
-    let menu = ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = space::S2;
-        let menu = link(ui, PREVIEW);
-        icons::show(ui, Icon::ChevronDown, 12.0, colors(ui).accent_text);
-        menu
-    });
-    egui::Popup::menu(&menu.inner).show(|ui| {
-        ui.set_min_width(200.0);
-        for version in versions {
-            if menu_item(ui, None, &version.title, false).clicked() {
-                let task = Some(version.task.clone());
-                ui_state.preview_changes.push((id.to_string(), task));
-            }
-        }
-    });
-}
-
-/// Draw `body` inside an accent outline while the panel previews a task's
-/// version, and as it is otherwise.
-pub(crate) fn outlined(ui: &mut Ui, previewing: bool, body: impl FnOnce(&mut Ui)) {
-    if !previewing {
-        return body(ui);
-    }
-    egui::Frame::NONE
-        .stroke(Stroke::new(1.5, colors(ui).accent))
-        .corner_radius(radius::CARD)
-        .inner_margin(Margin::same(space::S12 as i8))
-        .show(ui, body);
 }
 
 /// The calm state of a panel that cannot be drawn: what is wrong, the file

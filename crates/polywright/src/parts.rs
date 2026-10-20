@@ -23,7 +23,7 @@ use polywright_core::store::StateStore;
 use polywright_core::vcs::Vcs;
 use polywright_leviath::LeviathConfig;
 use polywright_llm::{BASE_URL_ENV, DEFAULT_BASE_URL};
-use polywright_project_agent::{BoundFiles, ServiceParts, ViewValidator};
+use polywright_project_agent::{PanelValidator, ServiceParts};
 
 use crate::Env;
 
@@ -59,10 +59,10 @@ pub struct Makers<'a> {
     pub reasoner: &'a MakeReasoner<'a>,
     /// The built-in agents.
     pub catalog: &'a dyn Fn() -> AgentCatalog,
-    /// Checks a proposed view.
-    pub validate_view: ViewValidator,
-    /// The files a view binds.
-    pub bound_files: BoundFiles,
+    /// Checks a pipeui panel with its assets.
+    pub validate_panel: PanelValidator,
+    /// Runs pipeui panels' JS and wasm transforms.
+    pub transforms: Arc<dyn pipeui_core::host::TransformRunner>,
     /// Where the Project Creator looks for evidence of how the user works.
     pub surroundings: Surroundings,
 }
@@ -113,8 +113,8 @@ pub fn build(project: Project, env: &dyn Env, makers: Makers<'_>) -> ServicePart
         backend,
         reasoner,
         catalog: (makers.catalog)(),
-        validate_view: makers.validate_view,
-        bound_files: makers.bound_files,
+        validate_panel: makers.validate_panel,
+        transforms: makers.transforms,
         surroundings: makers.surroundings,
     }
 }

@@ -31,6 +31,13 @@ pub(crate) enum Alert {
         /// Why it failed, in its first line, when it did.
         failed: Option<String>,
     },
+    /// A pipeui panel's `notify` sink fired.
+    PanelNotify {
+        /// What it is about.
+        title: String,
+        /// What it says.
+        body: String,
+    },
     /// A task waits for the user.
     TaskNeedsYou {
         /// The task.
@@ -40,6 +47,16 @@ pub(crate) enum Alert {
         /// What it asks, in its first line.
         asks: String,
     },
+}
+
+impl Alert {
+    /// Whether it is said in the window, as a toast, even for the project
+    /// on screen when no desktop notification goes out: a panel's
+    /// notification has nowhere else to show. The rest show in the project
+    /// itself.
+    pub(crate) fn toasts_in_sight(&self) -> bool {
+        matches!(self, Self::PanelNotify { .. })
+    }
 }
 
 /// The alert for setting up that `creation` says is over.

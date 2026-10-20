@@ -85,6 +85,7 @@ pub(crate) fn notification(alert: &Alert, name: &str, root: &Path) -> Notificati
             title,
             failed: Some(why),
         } => (format!("“{title}” failed"), why.clone(), Some(task)),
+        Alert::PanelNotify { title, body } => (title.clone(), body.clone(), None),
         Alert::TaskNeedsYou { task, title, asks } => {
             let title = match title {
                 Some(title) => format!("“{title}” needs you"),

@@ -1,0 +1,358 @@
+//! The table element: a raised card with a header row, soft stripes and a
+//! hover tint, cells cut with an ellipsis that show in full on hover, and
+//! number columns on the right. Sortable by a header click; a row click
+//! emits `select` and `click` with `{"row": n}` (the row's index in the
+//! data, whatever the sort). Long tables draw only the rows in view.
+
+use std::cmp::Ordering;
+
+use egui::{Align2, Color32, FontId, Id, Margin, Rect, Sense, Stroke, Ui, pos2, vec2};
+use serde_json::json;
+
+use crate::decode::{self, Grid};
+use crate::elements::{Cx, El};
+use crate::fit;
+use crate::theme::Theme;
+
+/// A row's height.
+pub const ROW: f32 = 30.0;
+/// The header's height.
+pub const HEADER: f32 = 30.0;
+/// The tallest the rows grow before they scroll, when the table names no
+/// height.
+pub const MAX_ROWS_HEIGHT: f32 = 400.0;
+/// The space either side of a cell's text.
+const PAD: f32 = 10.0;
+/// The narrowest a crowded column gets.
+const MIN_COLUMN: f32 = 56.0;
+/// How many rows are measured to size the columns.
+const MEASURED: usize = 200;
+/// What an empty table says when it names nothing.
+pub const NO_ROWS: &str = "No rows";
+/// What marks the sorted column, ascending and descending.
+pub const SORT_MARKS: [&str; 2] = [" ^", " v"];
+
+/// Rows and columns.
+pub(crate) fn table(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
+    let theme = cx.host.theme().clone();
+    let columns = el.element.prop("columns");
+    let grid = match cx.value(el.node, "value") {
+        Some(payload) => decode::table_of(payload, columns),
+        None => Ok(decode::grid(empty_table(), columns)),
+    };
+    let grid = match grid {
+        Ok(grid) => grid,
+        Err(why) => {
+            ui.label(egui::RichText::new(why).color(theme.error));
+            return;
+        }
+    };
+    let sortable = el.bool("sortable", false);
+    let sort = cx.state(el.key).sort.filter(|_| sortable);
+    let order = sorted(&grid, sort);
+    let numeric: Vec<bool> = (0..grid.columns.len())
+        .map(|column| is_right(&grid, column))
+        .collect();
+    let max_height = el
+        .f64("height")
+        .map_or(MAX_ROWS_HEIGHT, |height| height as f32 - HEADER);
+    let picked = cx.state(el.key).row;
+    let id = el.id();
+    let mut out = Out::default();
+    egui::Frame::NONE
+        .fill(theme.raised)
+        .stroke(Stroke::new(1.0, theme.hairline))
+        .corner_radius(theme.radius)
+        .inner_margin(Margin::same(4))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+            let widths = widths(ui, &theme, &grid, ui.available_width());
+            let view = View {
+                id,
+                theme: &theme,
+                grid: &grid,
+                widths: &widths,
+                numeric: &numeric,
+                picked,
+            };
+            out.header = header(ui, &view, sort, sortable);
+            if grid.rows.is_empty() {
+                let empty = el.str("empty").unwrap_or(NO_ROWS);
+                let (rect, response) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+                ui.painter().text(
+                    pos2(rect.left() + PAD, rect.center().y),
+                    Align2::LEFT_CENTER,
+                    empty,
+                    theme.font(theme.body_size),
+                    theme.text_tertiary,
+                );
+                let name = empty.to_owned();
+                response.widget_info(move || {
+                    egui::WidgetInfo::labeled(egui::Role::Label, true, name.clone())
+                });
+                out.empty = response.clicked();
+                return;
+            }
+            egui::ScrollArea::vertical()
+                .id_salt(id.with("rows"))
+                .max_height(max_height)
+                .auto_shrink([false, true])
+                .show_rows(ui, ROW, order.len(), |ui, shown| {
+                    for at in shown {
+                        if row(ui, &view, at, order[at]) {
+                            out.row = Some(order[at]);
+                        }
+                    }
+                });
+        });
+    if let Some(column) = out.header {
+        let descending = sort.is_some_and(|(have, down)| have == column && !down);
+        cx.state(el.key).sort = Some((column, descending));
+    }
+    if out.empty {
+        cx.pointer(ui, el.node, "click", None);
+    }
+    if let Some(index) = out.row {
+        cx.state(el.key).row = Some(index);
+        let hit = json!({"row": index});
+        cx.pointer(ui, el.node, "select", Some(hit.clone()));
+        cx.pointer(ui, el.node, "click", Some(hit));
+    }
+}
+
+/// A table with no rows.
+fn empty_table() -> pipeui_core::wellknown::Table {
+    pipeui_core::wellknown::Table {
+        columns: Vec::new(),
+        rows: Vec::new(),
+    }
+}
+
+/// What the user did in a table this frame.
+#[derive(Default)]
+struct Out {
+    /// A header clicked, to sort by.
+    header: Option<usize>,
+    /// A row clicked, by its index in the data.
+    row: Option<usize>,
+    /// The empty table clicked.
+    empty: bool,
+}
+
+/// What every row needs.
+struct View<'a> {
+    /// The table's id.
+    id: Id,
+    /// The look.
+    theme: &'a Theme,
+    /// The data.
+    grid: &'a Grid,
+    /// Each column's width.
+    widths: &'a [f32],
+    /// Which columns sit on the right.
+    numeric: &'a [bool],
+    /// The picked row, by its index in the data.
+    picked: Option<usize>,
+}
+
+/// Whether a column's cells sit on the right: its `align` says so, or it
+/// is a number column.
+fn is_right(grid: &Grid, column: usize) -> bool {
+    match grid.columns[column].align.as_deref() {
+        Some("end") => true,
+        Some(_) => false,
+        None => {
+            grid.columns[column].kind.as_deref() == Some("number")
+                || decode::is_numeric(&grid.rows, column)
+        }
+    }
+}
+
+/// The row order: by `sort`'s column (numbers as numbers), else as given.
+pub fn sorted(grid: &Grid, sort: Option<(usize, bool)>) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..grid.rows.len()).collect();
+    let Some((column, descending)) = sort else {
+        return order;
+    };
+    let cell = |row: usize| grid.rows[row].get(column).map_or("", String::as_str);
+    order.sort_by(|a, b| {
+        let (a, b) = (cell(*a), cell(*b));
+        let ordering = match (decode::numeric(a), decode::numeric(b)) {
+            (Some(a), Some(b)) => a.partial_cmp(&b).unwrap_or(Ordering::Equal),
+            _ => a.cmp(b),
+        };
+        if descending {
+            ordering.reverse()
+        } else {
+            ordering
+        }
+    });
+    order
+}
+
+/// The header: each column's heading; a click on one sorts by it when
+/// `sortable`.
+fn header(
+    ui: &mut Ui,
+    view: &View<'_>,
+    sort: Option<(usize, bool)>,
+    sortable: bool,
+) -> Option<usize> {
+    let theme = view.theme;
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER), Sense::hover());
+    let mut x = rect.left();
+    let mut clicked = None;
+    for (index, (column, width)) in view.grid.columns.iter().zip(view.widths).enumerate() {
+        let mark = match sort {
+            Some((have, down)) if have == index => SORT_MARKS[usize::from(down)],
+            _ => "",
+        };
+        let label = format!("{}{mark}", column.label.as_deref().unwrap_or(&column.key));
+        let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(*width, HEADER));
+        let sense = if sortable {
+            Sense::click()
+        } else {
+            Sense::hover()
+        };
+        let cell = Cell {
+            rect: cell,
+            value: &label,
+            font: theme.font(theme.caption_size),
+            color: theme.text_secondary,
+            right: view.numeric[index],
+            sense,
+        };
+        let response = cell.show(ui, view.id.with(("heading", index)));
+        if response.clicked() {
+            clicked = Some(index);
+        }
+        x += width;
+    }
+    ui.painter().hline(
+        rect.x_range(),
+        rect.bottom() - 0.5,
+        Stroke::new(1.0, theme.hairline),
+    );
+    clicked
+}
+
+/// Row `at` (data row `index`): striped, tinted under the pointer or when
+/// picked. Whether it was clicked.
+fn row(ui: &mut Ui, view: &View<'_>, at: usize, index: usize) -> bool {
+    let theme = view.theme;
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+    let band = rect.shrink2(vec2(0.0, 1.0));
+    let tint = if view.picked == Some(index) {
+        theme.accent.gamma_multiply(0.22)
+    } else if response.hovered() {
+        theme.raised_hover
+    } else if at % 2 == 1 {
+        theme.raised_hover.gamma_multiply(0.55)
+    } else {
+        Color32::TRANSPARENT
+    };
+    ui.painter().rect_filled(band, 4.0, tint);
+    let mut x = rect.left();
+    let cells = &view.grid.rows[index];
+    for (column, (value, width)) in cells.iter().zip(view.widths).enumerate() {
+        let cell = Rect::from_min_size(pos2(x, rect.top()), vec2(*width, ROW));
+        let cell = Cell {
+            rect: cell,
+            value,
+            font: theme.font(theme.body_size),
+            color: theme.text,
+            right: view.numeric[column],
+            sense: Sense::hover(),
+        };
+        cell.show(ui, view.id.with(("cell", index, column)));
+        x += width;
+    }
+    response.clicked()
+}
+
+/// One cell of the header or a row.
+struct Cell<'a> {
+    /// Where it is.
+    rect: Rect,
+    /// What it says.
+    value: &'a str,
+    /// Its type.
+    font: FontId,
+    /// Its color.
+    color: Color32,
+    /// Whether it sits on the right, as numbers do.
+    right: bool,
+    /// What it senses.
+    sense: Sense,
+}
+
+impl Cell<'_> {
+    /// Its text on one line, cut where it does not fit and then shown in
+    /// full on hover.
+    fn show(self, ui: &mut Ui, id: Id) -> egui::Response {
+        let room = (self.rect.width() - 2.0 * PAD).max(0.0);
+        let (galley, cut) = fit::line(ui, self.value, self.font, room);
+        let x = if self.right {
+            self.rect.right() - PAD - galley.size().x
+        } else {
+            self.rect.left() + PAD
+        };
+        let at = pos2(x, self.rect.center().y - galley.size().y / 2.0);
+        ui.painter().galley(at, galley, self.color);
+        let response = ui.interact(self.rect, id, self.sense);
+        let name = self.value.to_owned();
+        response
+            .widget_info(move || egui::WidgetInfo::labeled(egui::Role::Label, true, name.clone()));
+        match cut {
+            true => response.on_hover_text(self.value),
+            false => response,
+        }
+    }
+}
+
+/// Each column's width in `room`: as wide as its widest text when they all
+/// fit, sharing what is left over; when they do not, the narrow columns
+/// keep their width and the wide ones share the rest.
+fn widths(ui: &Ui, theme: &Theme, grid: &Grid, room: f32) -> Vec<f32> {
+    let natural: Vec<f32> = grid
+        .columns
+        .iter()
+        .enumerate()
+        .map(|(index, column)| {
+            let label = column.label.as_deref().unwrap_or(&column.key);
+            let heading = fit::natural(ui, label, theme.font(theme.caption_size)) + 16.0;
+            grid.rows
+                .iter()
+                .take(MEASURED)
+                .filter_map(|row| row.get(index))
+                .map(|cell| fit::natural(ui, cell, theme.font(theme.body_size)))
+                .fold(heading, f32::max)
+                .max(MIN_COLUMN - 2.0 * PAD)
+                + 2.0 * PAD
+        })
+        .collect();
+    share(&natural, room)
+}
+
+/// How columns of `natural` widths share `room`: as they are, scaled up
+/// when they all fit; otherwise the narrow ones keep theirs and the wide
+/// ones share the rest.
+pub fn share(natural: &[f32], room: f32) -> Vec<f32> {
+    let total: f32 = natural.iter().sum();
+    if total <= room {
+        return natural.iter().map(|width| width * room / total).collect();
+    }
+    let fair = room / natural.len() as f32;
+    let narrow: f32 = natural.iter().filter(|width| **width <= fair).sum();
+    let wide: f32 = natural.iter().filter(|width| **width > fair).sum();
+    let left = (room - narrow).max(0.0);
+    natural
+        .iter()
+        .map(|width| match *width <= fair {
+            true => *width,
+            false => (width * left / wide).max(MIN_COLUMN),
+        })
+        .collect()
+}

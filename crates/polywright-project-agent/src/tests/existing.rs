@@ -3,7 +3,7 @@
 
 use std::sync::atomic::Ordering;
 
-use polywright_backend::tools::{ASK_USER, LIST_DIR, PROPOSE_PROJECT, PROPOSE_VIEW, READ_FILE};
+use polywright_backend::tools::{ASK_USER, LIST_DIR, PROPOSE_PANEL, PROPOSE_PROJECT, READ_FILE};
 use polywright_backend::{ReasonerError, TurnItem};
 use polywright_core::conversation::{CreatorMode, MessageContent, NoticeTone, Role};
 use polywright_core::decision::AutonomyLevel;
@@ -65,8 +65,8 @@ fn answer_first(h: &mut Harness, creator: &polywright_core::ConversationId) {
 fn the_existing_creator_reads_first_and_sets_up_without_a_scaffold() {
     let mut h = existing_rig(vec![
         calls(vec![
-            call("v1", PROPOSE_VIEW, view("roadmap")),
-            call("v2", PROPOSE_VIEW, view("tests")),
+            call("v1", PROPOSE_PANEL, view("roadmap")),
+            call("v2", PROPOSE_PANEL, view("tests")),
         ]),
         reply("I added a roadmap and a test panel."),
     ])
@@ -290,7 +290,7 @@ fn a_stopped_generation_says_so_and_still_finishes() {
 
 #[test]
 fn a_stopped_generation_keeps_the_panels_it_made() {
-    let made = calls(vec![call("v", PROPOSE_VIEW, view("roadmap"))]);
+    let made = calls(vec![call("v", PROPOSE_PANEL, view("roadmap"))]);
     let stopped = Step {
         gate: Gate::Cancel,
         events: Vec::new(),

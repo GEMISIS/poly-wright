@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use polywright_backend::TaskEvent;
 use polywright_backend::fake::FakeBackendCall;
-use polywright_backend::tools::{DISPATCH_SPECIALIST, PROPOSE_VIEW, RECORD_ASSUMPTION};
+use polywright_backend::tools::{DISPATCH_SPECIALIST, PROPOSE_PANEL, RECORD_ASSUMPTION};
 use polywright_core::conversation::{Answer, MessageContent};
 use polywright_core::decision::{
     AutonomyLevel, CategoryRule, DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door,
@@ -378,7 +378,7 @@ fn view(id: &str, title: &str) -> Value {
         "id": id,
         "title": title,
         "description": "Open work",
-        "a2ui": {"components": [{"id": "root", "component": "Text", "text": "Hi"}]}
+        "pipeui": {"pipeui": 1, "ui": {"kind": "text", "text": "Hi"}}
     })
 }
 
@@ -386,14 +386,14 @@ fn view(id: &str, title: &str) -> Value {
 fn proposed_views_wait_for_the_user_unless_autonomous() {
     let mut h = Rig::new(vec![
         calls(vec![
-            call("v1", PROPOSE_VIEW, view("todos", "Todos")),
-            call("v2", PROPOSE_VIEW, view("todos", "Open todos")),
+            call("v1", PROPOSE_PANEL, view("todos", "Todos")),
+            call("v2", PROPOSE_PANEL, view("todos", "Open todos")),
             call(
                 "bad",
-                PROPOSE_VIEW,
-                json!({"id": "x", "title": "X", "a2ui": {"nodes": []}}),
+                PROPOSE_PANEL,
+                json!({"id": "x", "title": "X", "pipeui": {"pipeui": 1}}),
             ),
-            call("blank", PROPOSE_VIEW, view(" ", "Blank")),
+            call("blank", PROPOSE_PANEL, view(" ", "Blank")),
         ]),
         reply("Proposed."),
     ])
@@ -410,18 +410,18 @@ fn proposed_views_wait_for_the_user_unless_autonomous() {
     let request = &h.requests(2)[1];
     assert_eq!(
         result_of(request, "v1").0,
-        "Proposed the view \"Todos\"; it shows as Proposed until the user accepts or removes it."
+        "Proposed the panel \"Todos\"; it shows as Proposed until the user accepts or removes it."
     );
     assert!(
         result_of(request, "v2")
             .0
-            .starts_with("Proposed the view \"Open todos\"")
+            .starts_with("Proposed the panel \"Open todos\"")
     );
     assert_eq!(
         result_of(request, "bad"),
         (
-            "The view is not valid: a view needs a components list. Fix the document and call \
-             propose_view again."
+            "The panel doesn't check. Fix every error and call propose_panel again with the \
+             whole panel:\nerror[json] /ui: a panel needs a ui element"
                 .to_string(),
             true
         )
@@ -441,7 +441,7 @@ fn proposed_views_wait_for_the_user_unless_autonomous() {
 #[test]
 fn autonomous_accepts_a_view_and_records_the_assumption() {
     let mut h = Rig::new(vec![
-        calls(vec![call("v", PROPOSE_VIEW, view("todos", "Todos"))]),
+        calls(vec![call("v", PROPOSE_PANEL, view("todos", "Todos"))]),
         reply("Added."),
     ])
     .settings(settings(AutonomyLevel::Autonomous))
@@ -452,7 +452,7 @@ fn autonomous_accepts_a_view_and_records_the_assumption() {
         matches!(c, MessageContent::Assumption { .. })
     });
     let record = decision(&mut h);
-    assert_eq!(record.summary, "Added the view \"Todos\"");
+    assert_eq!(record.summary, "Added the panel \"Todos\"");
     assert_eq!(
         (record.category, record.impact, record.decided_by),
         (DecisionCategory::Design, Impact::Low, DecidedBy::Agent)
@@ -464,7 +464,7 @@ fn autonomous_accepts_a_view_and_records_the_assumption() {
     h.turn_finished();
     assert_eq!(
         result_of(&h.requests(2)[1], "v").0,
-        "Added the view \"Todos\" to the workspace."
+        "Added the panel \"Todos\" to the workspace."
     );
     h.stop();
 }
@@ -472,9 +472,9 @@ fn autonomous_accepts_a_view_and_records_the_assumption() {
 #[test]
 fn a_view_that_cannot_be_stored_says_why() {
     let mut h = Rig::new(vec![
-        calls(vec![call("load", PROPOSE_VIEW, view("a", "A"))]),
+        calls(vec![call("load", PROPOSE_PANEL, view("a", "A"))]),
         reply("Hm."),
-        calls(vec![call("save", PROPOSE_VIEW, view("a", "A"))]),
+        calls(vec![call("save", PROPOSE_PANEL, view("a", "A"))]),
         reply("Hm again."),
     ])
     .start();
@@ -495,7 +495,7 @@ fn a_view_that_cannot_be_stored_says_why() {
     assert!(
         result_of(&requests[3], "save")
             .0
-            .starts_with("Could not save the view in .polywright/: ")
+            .starts_with("Could not save the panel in .polywright/: ")
     );
     assert_eq!(
         h.rig.store.inner.load_workspace().unwrap(),

@@ -117,3 +117,7 @@ Release binaries ship through the alpha, beta and stable channels described in [
 - `cargo xtask hooks`, which installs the pre-commit hook where git expects it, including in worktrees.
 - Quality gates: 100% line, function and region coverage for every gated package on Linux, macOS and Windows; clippy, rustdoc and formatting with warnings as errors; ast-grep rules against lint and coverage suppressions, blocking calls in the UI crate, and controls built outside the shared widgets; a 1,200-line cap per file; `cargo deny`; and a pre-commit hook that runs the fast checks.
 - CI with a single required `ci-success` check, CodeQL with a zero-findings policy, Dependabot, and alpha, beta and stable release channels for Linux (x64 and arm64), macOS (arm64 and x64) and Windows (x64).
+
+### Changed
+
+- **Panels are pipeui documents.** Every panel is a pipeui document: native elements wired by pipes to project files, commands, transforms and web surfaces. The older A2UI panels (and their `window.polywright` web views, players and bound `state.json`) are gone: a panel file in the old format is passed over and left where it is, and `[[views]]` kept inline in an old `workspace.toml` are no longer read. A proposed panel shows Keep it and Remove above it, its pill names the tasks changing it (without a preview), and a panel's notification shows once: as a desktop notification while PolyWright is in the background, as a toast otherwise. A panel's wasm components may be at most 8 MB.

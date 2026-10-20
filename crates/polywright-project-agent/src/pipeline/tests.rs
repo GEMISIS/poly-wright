@@ -39,7 +39,7 @@ fn brief(id: &str, recipe: &str) -> PanelBrief {
 
 #[test]
 fn each_brief_becomes_one_builder_s_inputs() {
-    let input = briefs_input(&[brief("architecture", "overview"), brief("odd", "")]);
+    let input = briefs_input(&[brief("architecture", "test-runner"), brief("odd", "")]);
     let items: Value = serde_json::from_str(&input).unwrap();
     assert_eq!(items[0]["id"], "architecture");
     assert_eq!(
@@ -48,14 +48,12 @@ fn each_brief_becomes_one_builder_s_inputs() {
     );
     assert_eq!(items[0]["inputs"]["project"], "A todo app.");
     let guide = items[0]["inputs"]["recipes"].as_str().unwrap();
+    assert!(guide.starts_with("test-runner: "), "{guide}");
     assert!(
-        guide.starts_with("overview (How it fits together): "),
+        guide.contains("A complete panel in this recipe:\n{"),
         "{guide}"
     );
-    assert!(
-        guide.contains("A complete view in this recipe:\n{"),
-        "{guide}"
-    );
+    assert!(guide.contains("Its asset transforms/"), "{guide}");
     // A panel with no recipe has no guide.
     assert_eq!(items[1]["inputs"]["recipes"], "");
     assert_eq!(recipe_guide("no-such-recipe"), "");
@@ -200,9 +198,14 @@ fn known(unit: &Unit) -> Building {
     }
 }
 
-/// A view showing the file at `path`.
+/// A panel showing the file at `path`.
 fn showing(path: &str) -> Value {
-    json!({"components": [{"id": "root", "component": "Markdown", "text": {"file": path}}]})
+    json!({
+        "pipeui": 1,
+        "ui": {"kind": "markdown", "id": "doc"},
+        "sources": {"file": {"kind": "file", "path": path}},
+        "pipes": [{"from": "file.value", "to": "doc.value"}]
+    })
 }
 
 /// The `PanelsBuilding` and `ActivityUpdated` events among `events`.
