@@ -1,4 +1,5 @@
-//! PolyWright's own pages, served at `polywright://builtin/<name>/…`.
+//! A2UI's built-in pages, served at `polywright://builtin/<name>/…` until
+//! A2UI is retired (pipeui's own are in [`pipeui_web::builtin`]).
 //!
 //! - `model-viewer`: what a `Model3D` shows. It loads the model named by its
 //!   `file` query (`.glb`, `.gltf`, `.obj` or `.stl`) from
@@ -12,9 +13,8 @@
 //!   unless `controls=0`, the `poster` image when one is named, and muted
 //!   when `muted=1`. Once it knows the video's size it says so
 //!   (`polywright.ready`).
-//!
-//! A native 3D view or player can replace a page later without any panel
-//! changing.
+
+use pipeui_web::builtin::BuiltinFile;
 
 /// The model viewer's name.
 pub const MODEL_VIEWER: &str = "model-viewer";
@@ -22,55 +22,36 @@ pub const MODEL_VIEWER: &str = "model-viewer";
 /// The video player's name.
 pub const VIDEO_PLAYER: &str = "video-player";
 
-/// One built-in page's file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BuiltinFile {
-    /// The page it belongs to.
-    pub page: &'static str,
-    /// Its path in the page's folder.
-    pub path: &'static str,
-    /// Its bytes.
-    pub bytes: &'static [u8],
+/// Embeds `assets/legacy/<page>/<path>` as a [`BuiltinFile`].
+macro_rules! page_file {
+    ($page:literal, $path:literal) => {
+        BuiltinFile {
+            page: $page,
+            path: $path,
+            bytes: include_bytes!(concat!("../assets/legacy/", $page, "/", $path)),
+        }
+    };
 }
 
-/// Every built-in page's files.
+/// Every legacy built-in page's files.
 pub const FILES: &[BuiltinFile] = &[
-    BuiltinFile {
-        page: MODEL_VIEWER,
-        path: "index.html",
-        bytes: include_bytes!("../assets/builtin/model-viewer/index.html"),
-    },
-    BuiltinFile {
-        page: MODEL_VIEWER,
-        path: "viewer.css",
-        bytes: include_bytes!("../assets/builtin/model-viewer/viewer.css"),
-    },
-    BuiltinFile {
-        page: MODEL_VIEWER,
-        path: "viewer.js",
-        bytes: include_bytes!("../assets/builtin/model-viewer/viewer.js"),
-    },
-    BuiltinFile {
-        page: VIDEO_PLAYER,
-        path: "index.html",
-        bytes: include_bytes!("../assets/builtin/video-player/index.html"),
-    },
-    BuiltinFile {
-        page: VIDEO_PLAYER,
-        path: "player.css",
-        bytes: include_bytes!("../assets/builtin/video-player/player.css"),
-    },
-    BuiltinFile {
-        page: VIDEO_PLAYER,
-        path: "player.js",
-        bytes: include_bytes!("../assets/builtin/video-player/player.js"),
-    },
+    page_file!("model-viewer", "index.html"),
+    page_file!("model-viewer", "viewer.css"),
+    page_file!("model-viewer", "viewer.js"),
+    page_file!("video-player", "index.html"),
+    page_file!("video-player", "player.css"),
+    page_file!("video-player", "player.js"),
 ];
 
-/// The file `path` of the built-in page `page`, if there is one.
-pub fn get(page: &str, path: &str) -> Option<&'static [u8]> {
-    FILES
-        .iter()
-        .find(|file| file.page == page && file.path == path)
-        .map(|file| file.bytes)
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_pages_are_built_in() {
+        for (page, file) in [(MODEL_VIEWER, "viewer.js"), (VIDEO_PLAYER, "player.js")] {
+            let js = pipeui_web::builtin::get(FILES, page, file).expect("bundled");
+            assert!(String::from_utf8_lossy(js).contains("window.polywright"));
+        }
+    }
 }

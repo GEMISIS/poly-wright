@@ -23,8 +23,10 @@ members = [
 ]
 # The screenshot gallery renders through egui_kittest's `wgpu` feature, which
 # needs a GPU; it is its own workspace so that feature never unifies into the
-# headless UI tests here. Run it with `cargo xtask gallery`.
-exclude = ["tools/gallery"]
+# headless UI tests here. Run it with `cargo xtask gallery`. The JS engine
+# builds for wasm32-wasip2 only, into the component pipeui-wasm embeds; it is
+# rebuilt with `cargo xtask js-engine`.
+exclude = ["tools/gallery", "tools/pipeui-js-engine"]
 
 [workspace.package]
 version = "0.1.0"
@@ -108,6 +110,11 @@ serde_json = "1"
 # pipeui-core's driver: an unbounded control inbox and a bounded data inbox
 # per project. Already in the tree through eframe.
 crossbeam-channel = "0.5"
+# pipeui-core: command params' `pattern` and JSON Schema `pattern` keywords.
+# MIT/Apache-2.0, already in the tree. pipeui-core checks the JSON Schema
+# subset it supports itself (src/schema.rs) rather than pulling in
+# `jsonschema`, whose resolver, format and HTTP machinery a panel never uses.
+regex = "1"
 toml = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 # The `log` feature is on for every target. On Linux, eframe's calloop turns it
@@ -161,6 +168,15 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "str
 # GraphQL subscriptions (graphql-transport-ws) over the sidecar's loopback
 # WebSocket. Plain ws: the sidecar only ever listens on 127.0.0.1.
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
+# pipeui-wasm's sandbox for JS and WebAssembly transforms. Default features
+# off: only the synchronous component runtime, the Cranelift compiler, the
+# on-disk compile cache, the pooling allocator (fast per-node instances) and
+# `wat`, so tests write components as text with no wasm toolchain. No GC,
+# threads, profiling or debugger support.
+wasmtime = { version = "49.0.4", default-features = false, features = ["runtime", "std", "component-model", "cranelift", "cache", "pooling-allocator", "wat"] }
+# The guest's WASI imports, linked to an empty context: no preopened
+# directories, environment, arguments or sockets. Preview 2 only.
+wasmtime-wasi = { version = "49.0.4", default-features = false, features = ["p2"] }
 # The OS credential store (Keychain, Credential Manager, Secret Service), the
 # same crate and default stores Leviath uses, so a shared key is one item.
 keyring = "4"

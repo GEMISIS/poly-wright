@@ -1,0 +1,355 @@
+//! Reading what arrives on ports and in props: text, JSON, tables, series,
+//! statuses, progress, and the click events elements emit. Pure functions,
+//! unit-tested without a window.
+
+use pipeui_core::doc::Element;
+use pipeui_core::mime::Mime;
+use pipeui_core::payload::Payload;
+use pipeui_core::wellknown::{
+    self, Column, Event, Level, Modifiers, Progress, Run, RunState, Series, Status, Table,
+};
+use serde_json::Value;
+
+/// A payload as text to show: text as itself, a JSON string as its
+/// content, other JSON scalars as written, anything else pretty-printed.
+/// Bytes that are not UTF-8 show lossily.
+pub fn text_of(payload: &Payload) -> String {
+    if let Some(value) = payload
+        .mime
+        .is_json()
+        .then(|| payload.as_json().ok())
+        .flatten()
+    {
+        return json_text(&value);
+    }
+    String::from_utf8_lossy(&payload.data).into_owned()
+}
+
+/// A JSON value as text: a string as its content, others as JSON (pretty
+/// for arrays and objects).
+pub fn json_text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Array(_) | Value::Object(_) => {
+            serde_json::to_string_pretty(value).unwrap_or_default()
+        }
+        other => other.to_string(),
+    }
+}
+
+/// A prop as a string.
+pub fn prop_str<'a>(element: &'a Element, name: &str) -> Option<&'a str> {
+    element.prop(name).and_then(Value::as_str)
+}
+
+/// A prop as a bool, or `default`.
+pub fn prop_bool(element: &Element, name: &str, default: bool) -> bool {
+    element
+        .prop(name)
+        .and_then(Value::as_bool)
+        .unwrap_or(default)
+}
+
+/// A prop as a number.
+pub fn prop_f64(element: &Element, name: &str) -> Option<f64> {
+    element.prop(name).and_then(Value::as_f64)
+}
+
+/// A prop as a list of strings.
+pub fn prop_strings(element: &Element, name: &str) -> Vec<String> {
+    element
+        .prop(name)
+        .and_then(Value::as_array)
+        .map(|items| items.iter().map(json_text).collect())
+        .unwrap_or_default()
+}
+
+/// The click (or select, link) event an element emits.
+pub fn event(kind: &str, modifiers: egui::Modifiers, hit: Option<Value>) -> Payload {
+    event_with(Event {
+        kind: kind.to_owned(),
+        modifiers: Modifiers {
+            shift: modifiers.shift,
+            ctrl: modifiers.ctrl,
+            alt: modifiers.alt,
+            meta: modifiers.mac_cmd,
+        },
+        hit,
+        ..Event::default()
+    })
+}
+
+/// `event` as a `vnd.pipeui.event+json` payload.
+pub fn event_with(event: Event) -> Payload {
+    let value = serde_json::to_value(&event).unwrap_or(Value::Null);
+    Payload::json_as(mime(wellknown::EVENT), &value)
+}
+
+/// A well-known media type by name.
+pub fn mime(name: &str) -> Mime {
+    Mime::parse(name).unwrap_or_else(|_| Mime::json())
+}
+
+/// A payload as JSON `true`/`false` (a JSON bool, or text `true`).
+pub fn bool_of(payload: &Payload) -> bool {
+    match payload.as_json() {
+        Ok(Value::Bool(on)) => on,
+        _ => text_of(payload).trim() == "true",
+    }
+}
+
+/// A payload as a number (JSON, or text that parses).
+pub fn number_of(payload: &Payload) -> Option<f64> {
+    match payload.as_json() {
+        Ok(value) => value
+            .as_f64()
+            .or_else(|| value.as_str().and_then(|text| text.trim().parse().ok())),
+        Err(_) => text_of(payload).trim().parse().ok(),
+    }
+}
+
+/// Whether a `busy` payload means busy: `true`, or a run that is running.
+pub fn busy_of(payload: &Payload) -> bool {
+    match payload.as_json() {
+        Ok(Value::Bool(on)) => on,
+        Ok(value) => serde_json::from_value::<Run>(value).is_ok_and(|run| run.state.is_busy()),
+        Err(_) => false,
+    }
+}
+
+/// What a progress element shows.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Shown {
+    /// A fraction done, 0 to 1, and a label.
+    Fraction(f64, Option<String>),
+    /// A spinner, and a label.
+    Busy(Option<String>),
+    /// A finished run, healthy or not, and a label.
+    Done(Level, String),
+    /// Nothing is in progress.
+    Idle,
+}
+
+/// What a progress or run payload shows.
+pub fn progress_of(payload: &Payload) -> Shown {
+    let Ok(value) = payload.as_json() else {
+        return Shown::Idle;
+    };
+    if let Ok(run) = serde_json::from_value::<Run>(value.clone()) {
+        let message = run.message.clone();
+        return match run.state {
+            RunState::Idle => Shown::Idle,
+            state if state.is_busy() => Shown::Busy(message.or_else(|| Some(run_label(state)))),
+            RunState::Succeeded => Shown::Done(Level::Ok, run_label(run.state)),
+            state => Shown::Done(Level::Error, message.unwrap_or_else(|| run_label(state))),
+        };
+    }
+    let progress: Progress = serde_json::from_value(value).unwrap_or_default();
+    match progress.value {
+        Some(fraction) => Shown::Fraction(fraction.clamp(0.0, 1.0), progress.label),
+        None => Shown::Busy(progress.label),
+    }
+}
+
+/// How a run state reads.
+pub fn run_label(state: RunState) -> String {
+    let text = match state {
+        RunState::Idle => "Idle",
+        RunState::AwaitingApproval => "Waiting for approval",
+        RunState::Queued => "Queued",
+        RunState::Running => "Running",
+        RunState::Succeeded => "Succeeded",
+        RunState::Failed => "Failed",
+        RunState::Cancelled => "Cancelled",
+        RunState::Denied => "Denied",
+    };
+    text.to_owned()
+}
+
+/// A level by its name.
+pub fn level_named(name: &str) -> Level {
+    serde_json::from_value(Value::String(name.to_owned())).unwrap_or(Level::Unknown)
+}
+
+/// A badge's status: a status payload, or plain text at `level`.
+pub fn status_of(payload: &Payload, level: Level) -> Status {
+    payload.from_json::<Status>().unwrap_or_else(|_| Status {
+        level,
+        text: text_of(payload),
+        detail: None,
+    })
+}
+
+/// A table ready to draw: headings and cells as text.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Grid {
+    /// The columns.
+    pub columns: Vec<Column>,
+    /// One text per column per row.
+    pub rows: Vec<Vec<String>>,
+}
+
+/// A table payload: a `vnd.pipeui.table+json`, a JSON array of objects (or
+/// arrays), or CSV. `columns` (the prop) override the data's.
+pub fn table_of(payload: &Payload, columns: Option<&Value>) -> Result<Grid, String> {
+    let essence = payload.mime.essence();
+    let table = if payload.mime.is_json() {
+        match payload.as_json().map_err(|e| e.to_string())? {
+            Value::Array(rows) => Table {
+                columns: Vec::new(),
+                rows,
+            },
+            value => serde_json::from_value::<Table>(value)
+                .map_err(|e| format!("expected a table, or an array of rows: {e}"))?,
+        }
+    } else if essence == "text/csv" {
+        csv_table(&text_of(payload))
+    } else {
+        return Err(format!("a table can't show {essence}"));
+    };
+    Ok(grid(table, columns))
+}
+
+/// A table as text cells: columns from `columns`, else the table's, else
+/// the first object row's keys (or the longest array row's indices).
+pub fn grid(table: Table, columns: Option<&Value>) -> Grid {
+    let given = columns
+        .and_then(|value| serde_json::from_value::<Vec<Column>>(value.clone()).ok())
+        .filter(|given| !given.is_empty());
+    let columns = given
+        .or_else(|| (!table.columns.is_empty()).then(|| table.columns.clone()))
+        .unwrap_or_else(|| inferred_columns(&table.rows));
+    let rows = table
+        .rows
+        .iter()
+        .map(|row| {
+            columns
+                .iter()
+                .map(|column| cell(row, &column.key))
+                .collect()
+        })
+        .collect();
+    Grid { columns, rows }
+}
+
+/// Columns read off the rows.
+fn inferred_columns(rows: &[Value]) -> Vec<Column> {
+    let keys: Vec<String> = match rows.first() {
+        Some(Value::Object(first)) => first.keys().cloned().collect(),
+        _ => {
+            let width = rows
+                .iter()
+                .filter_map(Value::as_array)
+                .map(Vec::len)
+                .max()
+                .unwrap_or(0);
+            (0..width).map(|at| at.to_string()).collect()
+        }
+    };
+    keys.into_iter()
+        .map(|key| Column {
+            key,
+            label: None,
+            kind: None,
+            align: None,
+        })
+        .collect()
+}
+
+/// A row's cell at `key`: an object member, or an array index.
+fn cell(row: &Value, key: &str) -> String {
+    let value = match row {
+        Value::Array(items) => key.parse::<usize>().ok().and_then(|at| items.get(at)),
+        other => other.get(key),
+    };
+    match value {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(text)) => text.clone(),
+        Some(other) => other.to_string(),
+    }
+}
+
+/// CSV text as a table: the first record is the header. Quoted fields may
+/// hold commas, doubled quotes and line breaks.
+pub fn csv_table(text: &str) -> Table {
+    let mut records = csv_records(text).into_iter();
+    let header = records.next().unwrap_or_default();
+    let columns = header
+        .into_iter()
+        .enumerate()
+        .map(|(at, label)| Column {
+            key: at.to_string(),
+            label: Some(label),
+            kind: None,
+            align: None,
+        })
+        .collect();
+    let rows = records
+        .map(|record| Value::Array(record.into_iter().map(Value::String).collect()))
+        .collect();
+    Table { columns, rows }
+}
+
+/// CSV records, skipping blank lines.
+pub fn csv_records(text: &str) -> Vec<Vec<String>> {
+    let mut records = Vec::new();
+    let mut record = Vec::new();
+    let mut field = String::new();
+    let mut quoted = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (quoted, c) {
+            (true, '"') if chars.peek() == Some(&'"') => {
+                chars.next();
+                field.push('"');
+            }
+            (true, '"') => quoted = false,
+            (true, c) => field.push(c),
+            (false, '"') => quoted = true,
+            (false, ',') => record.push(std::mem::take(&mut field)),
+            (false, '\r') => {}
+            (false, '\n') => end_record(&mut records, &mut record, &mut field),
+            (false, c) => field.push(c),
+        }
+    }
+    end_record(&mut records, &mut record, &mut field);
+    records
+}
+
+/// Close the record being read, unless it is a blank line.
+fn end_record(records: &mut Vec<Vec<String>>, record: &mut Vec<String>, field: &mut String) {
+    if record.is_empty() && field.is_empty() {
+        return;
+    }
+    record.push(std::mem::take(field));
+    records.push(std::mem::take(record));
+}
+
+/// A series payload.
+pub fn series_of(payload: &Payload) -> Result<Series, String> {
+    payload
+        .from_json::<Series>()
+        .map_err(|e| format!("expected named series: {e}"))
+}
+
+/// Whether every cell of `column` that says something is a number, such as
+/// `12`, `-3.5`, `1,204` or `40%`.
+pub fn is_numeric(rows: &[Vec<String>], column: usize) -> bool {
+    let mut cells = rows
+        .iter()
+        .filter_map(|row| row.get(column))
+        .map(|cell| cell.trim())
+        .filter(|cell| !cell.is_empty())
+        .peekable();
+    cells.peek().is_some() && cells.all(|cell| numeric(cell).is_some())
+}
+
+/// A cell's number, reading `1,204` and `40%`.
+pub fn numeric(cell: &str) -> Option<f64> {
+    let cell = cell.trim();
+    let bare = cell.strip_suffix('%').unwrap_or(cell).replace(',', "");
+    bare.parse::<f64>().ok()
+}
+
+#[cfg(test)]
+mod tests;

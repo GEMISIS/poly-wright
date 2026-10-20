@@ -23,9 +23,12 @@
 //!   `height` or `fill`.
 
 mod baseline;
+mod guide;
 pub mod nodes;
+pub mod schema;
+pub mod shape;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::payload::PortMode;
 
@@ -204,88 +207,22 @@ impl Catalog {
         self.specs.iter().map(|spec| spec.kind).collect()
     }
 
-    /// The JSON Schema (2020-12) of a panel document using this catalog.
+    /// The JSON Schema (2020-12) of a panel document using this catalog:
+    /// self-contained, so it works as a tool's input schema.
     pub fn json_schema(&self) -> Value {
-        json!({
-            "$schema": "https://json-schema.org/draft/2020-12/schema",
-            "title": "pipeui panel",
-            "type": "object",
-            "required": ["pipeui", "id", "title", "ui"],
-            "properties": {
-                "pipeui": {"const": crate::doc::VERSION},
-                "id": {"type": "string", "pattern": "^[a-z0-9-]{1,64}$"},
-                "title": {"type": "string"},
-                "description": {"type": "string"},
-                "schemas": {"type": "object"},
-                "ui": {"$ref": "#/$defs/element"},
-                "sources": {"type": "object"},
-                "transforms": {"type": "object"},
-                "commands": {"type": "object"},
-                "sinks": {"type": "object"},
-                "pipes": {"type": "array"}
-            },
-            "$defs": {
-                "element": {
-                    "type": "object",
-                    "required": ["kind"],
-                    "properties": {
-                        "kind": {"enum": self.kinds()},
-                        "id": {"type": "string"},
-                        "children": {"type": "array", "items": {"$ref": "#/$defs/element"}}
-                    }
-                }
-            }
-        })
+        schema::document(self)
     }
 
-    /// The agent guide: every element with its ports and props.
+    /// The agent guide: the format, every element with its ports and props,
+    /// the nodes, builtins and well-known types, and the rules for pipes,
+    /// commands and webviews.
     pub fn guide(&self) -> String {
-        let mut out = String::from("# Elements\n");
-        for spec in &self.specs {
-            out.push_str(&format!("\n## {}\n{}\n", spec.kind, spec.summary));
-            out.push_str(&format!("accepts: {}\n", ports(spec.accepts)));
-            out.push_str(&format!("emits: {}\n", ports(spec.emits)));
-            let props: Vec<String> = spec
-                .props
-                .iter()
-                .map(|p| format!("{}{}", p.name, if p.required { "*" } else { "" }))
-                .collect();
-            out.push_str(&format!("props: {}\n", list(&props)));
-            out.push_str(&format!("example: {}\n", spec.example));
-        }
-        out
+        guide::guide(self)
     }
 
-    /// The catalog as a Markdown table, for the docs.
+    /// The reference as Markdown, for the docs.
     pub fn markdown(&self) -> String {
-        let mut out = String::from("| Kind | Accepts | Emits |\n|---|---|---|\n");
-        for spec in &self.specs {
-            out.push_str(&format!(
-                "| {} | {} | {} |\n",
-                spec.kind,
-                ports(spec.accepts),
-                ports(spec.emits)
-            ));
-        }
-        out
-    }
-}
-
-/// `name (mode: mimes)` for each port, or `none`.
-fn ports(ports: &[PortSpec]) -> String {
-    let items: Vec<String> = ports
-        .iter()
-        .map(|p| format!("{} ({}: {})", p.name, p.mode.as_str(), p.mimes.join(", ")))
-        .collect();
-    list(&items)
-}
-
-/// `items` joined with `, `, or `none`.
-fn list(items: &[String]) -> String {
-    if items.is_empty() {
-        "none".to_owned()
-    } else {
-        items.join(", ")
+        guide::markdown(self)
     }
 }
 

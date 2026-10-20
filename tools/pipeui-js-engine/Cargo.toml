@@ -1,0 +1,31 @@
+[package]
+name = "pipeui-js-engine"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "pipeui's JS transform engine: QuickJS as a pipeui:transform component"
+
+# A workspace of its own, outside the root one: it builds for wasm32-wasip2
+# only, and its output is the component committed at
+# crates/pipeui-wasm/assets/pipeui-js-engine.wasm. Rebuild it with
+# `cargo xtask js-engine`; `cargo xtask js-engine --check` verifies the
+# committed component matches these sources.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# QuickJS-ng, compiled with the wasi-sdk (rquickjs-sys downloads it, or uses
+# $WASI_SDK).
+rquickjs = { version = "=0.14.0", default-features = false, features = ["std"] }
+wit-bindgen = { version = "=0.63.0", default-features = false, features = ["macros", "realloc"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false

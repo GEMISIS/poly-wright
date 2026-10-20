@@ -1,0 +1,244 @@
+//! The layout elements: column, row, grid, card, split, scroll, tabs and
+//! divider.
+
+use egui::{Align, CursorIcon, Layout, Margin, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
+use pipeui_core::payload::Payload;
+use serde_json::{Value, json};
+
+use crate::decode;
+use crate::elements::{Cx, El, child_pointer, children, element};
+
+/// The divider a split is dragged by, in points.
+pub const HANDLE: f32 = 6.0;
+/// A vertical split's height when its space has no end (in a scroll).
+pub const SPLIT_HEIGHT: f32 = 400.0;
+/// What a card's fold control says before its title.
+pub const FOLDED: &str = "+";
+/// See [`FOLDED`].
+pub const UNFOLDED: &str = "-";
+
+/// The space between children: the `gap` prop, or the theme's.
+fn gap(el: &El<'_>, cx: &Cx<'_>) -> f32 {
+    el.f64("gap").map_or(cx.host.theme().gap, |gap| gap as f32)
+}
+
+/// The cross-axis alignment an `align` prop names, and whether to stretch.
+pub fn align(name: Option<&str>) -> (Align, bool) {
+    match name {
+        Some("center") => (Align::Center, false),
+        Some("end") => (Align::Max, false),
+        Some("stretch") => (Align::Min, true),
+        _ => (Align::Min, false),
+    }
+}
+
+/// Children top to bottom.
+pub(crate) fn column(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
+    let gap = gap(el, cx);
+    let (cross, stretch) = align(el.str("align"));
+    let layout = Layout::top_down(cross).with_cross_justify(stretch);
+    ui.with_layout(layout, |ui| {
+        ui.spacing_mut().item_spacing.y = gap;
+        children(ui, el, cx);
+    });
+}
+
+/// Children left to right, wrapping when asked.
+pub(crate) fn row(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
+    let gap = gap(el, cx);
+    let (cross, stretch) = align(el.str("align"));
+    let layout = Layout::left_to_right(cross)
+        .with_cross_justify(stretch)
+        .with_main_wrap(el.bool("wrap", false));
+    ui.with_layout(layout, |ui| {
+        ui.spacing_mut().item_spacing = vec2(gap, gap);
+        children(ui, el, cx);
+    });
+}
+
+/// Children in equal columns, row by row.
+pub(crate) fn grid(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
+    let gap = gap(el, cx);
+    let columns = el.f64("columns").unwrap_or(1.0).clamp(1.0, 12.0) as usize;
+    let kids = &el.element.children;
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing = vec2(gap, gap);
+        for (row, chunk) in kids.chunks(columns).enumerate() {
+            ui.columns(columns, |cells| {
+                for (at, child) in chunk.iter().enumerate() {
+                    let pointer = child_pointer(el.pointer, row * columns + at);
+                    element(&mut cells[at], child, &pointer, cx);
+                }
+            });
+        }
+    });
+}
+
+/// A framed box with an optional title the user may fold it by.
+pub(crate) fn card(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
+    let theme = cx.host.theme().clone();
+    let collapsible = el.bool("collapsible", false);
+    let folded = collapsible
+        && cx
+            .state(el.key)
+            .collapsed
+            .unwrap_or_else(|| el.bool("collapsed", false));
+    egui::Frame::NONE
+        .fill(theme.raised)
+        .stroke(Stroke::new(1.0, theme.hairline))
+        .corner_radius(theme.radius)
+        .inner_margin(Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = theme.gap;
+            let title = el.str("title").unwrap_or_default();
+            if collapsible {
+                let mark = if folded { FOLDED } else { UNFOLDED };
+                let text = egui::RichText::new(format!("{mark} {title}"))
+                    .size(theme.heading_size)
+                    .color(theme.text);
+                if ui
+                    .add(egui::Label::new(text).sense(Sense::click()))
+                    .clicked()
+                {
+                    cx.state(el.key).collapsed = Some(!folded);
+                }
+            } else if !title.is_empty() {
+                let text = egui::RichText::new(title)
+                    .size(theme.heading_size)
+                    .color(theme.text);
+                ui.label(text);
+            }
+            if !folded {
+                children(ui, el, cx);
+            }
+        });
+}
+
+/// Two panes with a draggable divider between them.
+pub(crate) fn split(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
+    let vertical = el.str("direction") == Some("vertical");
+    let ratio = cx
+        .state(el.key)
+        .ratio
+        .or_else(|| el.f64("ratio").map(|ratio| ratio as f32))
+        .unwrap_or(0.5)
+        .clamp(0.1, 0.9);
+    let space = ui.available_rect_before_wrap();
+    let width = space.width();
+    let height = match vertical {
+        true => finite_or(space.height(), SPLIT_HEIGHT),
+        false => f32::INFINITY,
+    };
+    let total = if vertical { height } else { width } - HANDLE;
+    let first = total * ratio;
+    let (first_rect, handle, second_rect) = if vertical {
+        let top = Rect::from_min_size(space.min, vec2(width, first));
+        let handle = Rect::from_min_size(pos2(space.left(), top.bottom()), vec2(width, HANDLE));
+        let bottom = Rect::from_min_max(
+            pos2(space.left(), handle.bottom()),
+            pos2(space.right(), space.top() + height),
+        );
+        (top, handle, bottom)
+    } else {
+        let left = Rect::from_min_size(space.min, vec2(first, height));
+        let handle = Rect::from_min_size(pos2(left.right(), space.top()), vec2(HANDLE, 0.0));
+        let right = Rect::from_min_max(
+            pos2(handle.right(), space.top()),
+            pos2(space.right(), height),
+        );
+        (left, handle, right)
+    };
+    let mut used = 0.0_f32;
+    for (index, rect) in [first_rect, second_rect].into_iter().enumerate() {
+        let Some(child) = el.element.children.get(index) else {
+            continue;
+        };
+        let mut pane = ui.new_child(UiBuilder::new().max_rect(rect).id_salt((el.key, index)));
+        pane.shrink_clip_rect(rect);
+        element(&mut pane, child, &child_pointer(el.pointer, index), cx);
+        used = used.max(pane.min_rect().height());
+    }
+    let height = if vertical { height } else { used };
+    let handle = if vertical {
+        handle
+    } else {
+        Rect::from_min_size(handle.min, vec2(HANDLE, height))
+    };
+    let response = ui
+        .interact(handle, el.id().with("handle"), Sense::drag())
+        .on_hover_cursor(if vertical {
+            CursorIcon::ResizeVertical
+        } else {
+            CursorIcon::ResizeHorizontal
+        });
+    let theme = cx.host.theme();
+    let line = if response.hovered() || response.dragged() {
+        theme.accent
+    } else {
+        theme.hairline
+    };
+    ui.painter().rect_filled(handle.shrink(2.0), 1.0, line);
+    if response.dragged() {
+        let delta = response.drag_delta();
+        let moved = if vertical { delta.y } else { delta.x };
+        cx.state(el.key).ratio = Some(((first + moved) / total).clamp(0.1, 0.9));
+    }
+    ui.advance_cursor_after_rect(Rect::from_min_size(space.min, vec2(width, height)));
+}
+
+/// `value` when it is finite, else `fallback`.
+pub fn finite_or(value: f32, fallback: f32) -> f32 {
+    if value.is_finite() { value } else { fallback }
+}
+
+/// Children that scroll past `max_height`.
+pub(crate) fn scroll(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
+    let max = el.f64("max_height").map_or(f32::INFINITY, |max| max as f32);
+    egui::ScrollArea::vertical()
+        .id_salt(el.id())
+        .max_height(max)
+        .auto_shrink([false, true])
+        .show(ui, |ui| children(ui, el, cx));
+}
+
+/// One child at a time, picked by a row of tabs.
+pub(crate) fn tabs(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
+    let labels = decode::prop_strings(el.element, "labels");
+    let last = el.element.children.len().max(1) - 1;
+    let from_port = cx
+        .value(el.node, "selected")
+        .and_then(|payload| tab_index(payload, &labels));
+    let mut selected = cx.state(el.key).tab.or(from_port).unwrap_or(0).min(last);
+    let response = cx.host.controls().tabs(ui, el.id(), &labels, &mut selected);
+    if response.changed() {
+        cx.state(el.key).tab = Some(selected);
+        let label = labels.get(selected).cloned().unwrap_or_default();
+        let hit = json!({"index": selected, "label": label});
+        cx.emit(el.node, "selected", Payload::json(&hit));
+        cx.pointer(ui, el.node, "click", Some(hit));
+    }
+    if let Some(child) = el.element.children.get(selected) {
+        element(ui, child, &child_pointer(el.pointer, selected), cx);
+    }
+}
+
+/// The tab a `selected` payload names: an index, or a label.
+pub fn tab_index(payload: &Payload, labels: &[String]) -> Option<usize> {
+    match payload.as_json() {
+        Ok(Value::Number(number)) => number.as_u64().map(|at| at as usize),
+        Ok(Value::Object(map)) => map
+            .get("index")
+            .and_then(Value::as_u64)
+            .map(|at| at as usize),
+        _ => {
+            let label = decode::text_of(payload);
+            labels.iter().position(|have| *have == label)
+        }
+    }
+}
+
+/// A thin line.
+pub(crate) fn divider(ui: &mut Ui, _el: &El<'_>, _cx: &mut Cx<'_>) {
+    ui.separator();
+}

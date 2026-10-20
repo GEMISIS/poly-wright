@@ -416,11 +416,13 @@ pub struct Transform {
     /// Which engine runs it.
     #[serde(flatten)]
     pub engine: TransformEngine,
-    /// Its input ports.
-    #[serde(rename = "in")]
+    /// Its input ports. Required for `js` and `wasm`; a builtin's own
+    /// ([`crate::builtins::Builtin::inputs`]) when empty, filled in by the
+    /// compiler.
+    #[serde(rename = "in", default)]
     pub inputs: BTreeMap<String, PortDecl>,
-    /// Its output ports.
-    #[serde(rename = "out")]
+    /// Its output ports, like `inputs`.
+    #[serde(rename = "out", default)]
     pub outputs: BTreeMap<String, PortDecl>,
     /// The inputs whose new values run it; the others are sampled. Every
     /// input when absent. It never runs until each non-optional input has

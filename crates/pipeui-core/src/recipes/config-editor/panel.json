@@ -1,0 +1,60 @@
+{
+  "pipeui": 1,
+  "id": "config-editor",
+  "title": "Settings",
+  "description": "Edits config/settings.json through a validated form; outside edits re-render it, and a save never overwrites a newer file.",
+  "schemas": {
+    "settings": {
+      "type": "object",
+      "required": ["name", "port"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1, "title": "Name"},
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535, "title": "Port"},
+        "debug": {"type": "boolean", "title": "Debug logging"},
+        "mode": {"enum": ["development", "staging", "production"], "title": "Mode"}
+      },
+      "additionalProperties": false
+    }
+  },
+  "ui": {"kind": "column", "gap": 8, "children": [
+    {"kind": "form", "id": "editor", "schema": "settings", "submit_label": "Save"},
+    {"kind": "text", "id": "saved", "style": "caption", "text": "Not saved yet"}
+  ]},
+  "sources": {
+    "settings-file": {
+      "kind": "file",
+      "path": "config/settings.json",
+      "mime": "application/json; schema=settings",
+      "default": {"name": "app", "port": 3000, "debug": false, "mode": "development"}
+    }
+  },
+  "transforms": {
+    "saved-note": {
+      "kind": "builtin",
+      "name": "template",
+      "in": {"in": "application/vnd.pipeui.file-ref+json"},
+      "out": {"out": "text/plain"},
+      "config": {"template": "Saved {{path}}"},
+      "tests": [
+        {"inputs": {"in": {"json": {"path": "config/settings.json"}}},
+         "expect": {"out": {"text": "Saved config/settings.json"}}}
+      ]
+    }
+  },
+  "sinks": {
+    "settings-save": {
+      "kind": "file",
+      "path": "config/settings.json",
+      "mime": "application/json; schema=settings",
+      "create": true
+    }
+  },
+  "pipes": [
+    {"from": "settings-file.value", "to": "editor.value"},
+    {"from": "editor.submit", "to": "settings-save.write"},
+    {"from": "settings-save.conflict", "to": "editor.conflict"},
+    {"from": "settings-save.error", "to": "editor.errors"},
+    {"from": "settings-save.written", "to": "saved-note.in"},
+    {"from": "saved-note.out", "to": "saved.value"}
+  ]
+}

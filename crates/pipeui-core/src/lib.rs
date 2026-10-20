@@ -15,6 +15,7 @@
 //! runtime: `pipeui-egui` renders, `pipeui-wasm` runs JS and wasm
 //! transforms, and `pipeui-web` hosts web surfaces.
 
+pub mod builtins;
 pub mod catalog;
 pub mod compile;
 pub mod diag;
@@ -26,6 +27,8 @@ pub mod mime;
 pub mod path;
 pub mod payload;
 pub mod pointer;
+pub mod recipes;
+pub mod schema;
 pub mod wellknown;
 
 #[cfg(feature = "std-ports")]

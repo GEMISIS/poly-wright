@@ -360,3 +360,9 @@ fn template_hashes_change_with_any_edit() {
     retitled.title = None;
     assert_ne!(retitled.template_hash(), same);
 }
+
+#[test]
+fn only_state_nodes_have_state_keys() {
+    assert_eq!(Sink::Agent { label: None }.state_key("x"), None);
+    assert_eq!(Sink::Notify { title: None }.state_key("x"), None);
+}

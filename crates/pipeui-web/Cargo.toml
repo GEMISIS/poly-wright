@@ -11,6 +11,15 @@ description = "pipeui's webview surfaces: the element protocol, the window.pipeu
 
 [dependencies]
 pipeui-core = { workspace = true }
+serde_json = { workspace = true }
+# Resolving links before a file is served, without Windows' \\?\ prefix.
+dunce = { workspace = true }
+# The injected import map's hash, so the content security policy can allow
+# exactly that one inline script.
+sha2 = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

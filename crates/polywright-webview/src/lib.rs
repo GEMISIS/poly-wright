@@ -1,28 +1,13 @@
-//! Web views' host (contract §16.8): everything about a `WebView` or a
-//! `Model3D` except the OS webview itself.
+//! Web views' host for A2UI panels (contract §16.8), kept while PolyWright
+//! moves to pipeui: a thin layer over [`pipeui_web`], which now owns the
+//! generic parts (the protocol, the content security policy, the bundled
+//! libraries and the webviews' lifecycle, with its jank fixes).
 //!
-//! Each instance of either component in a panel gets its own child webview
-//! (WKWebView, WebView2) over its rectangle in the window. A `WebView` shows
-//! a page from its panel's folder; a `Model3D` shows PolyWright's own viewer
-//! page ([`builtin`]) with the model's file, and a `Video` its own player
-//! page with the video's. The binary's adapter makes the
-//! webviews with `wry`; this crate decides what they may do, behind the
-//! [`PanelView`] seam:
-//!
-//! - [`serve()`]: the `polywright:` protocol. `polywright://panel/<id>/…`
-//!   reads the panel's own folder, `polywright://builtin/<name>/…` a
-//!   built-in page, `polywright://project/<path>` a project file the view
-//!   declared (and `polywright://project/` lists them), and
-//!   `polywright://lib/<name>@<version>/…` the bundled libraries ([`libs`]).
-//!   Nothing else: no `file://`, no traversal, no undeclared file.
-//! - [`csp`]: the content security policy every response carries. The
-//!   network stays closed unless the user allowed an origin.
-//! - [`bridge`]: `window.polywright`, the page's way to the app, with every
-//!   request checked here before it reaches the project.
-//! - [`script`]: what each page is given before it runs: the bridge, the
-//!   theme's CSS variables, and no way to open windows.
-//! - [`Host`]: the webviews' lifecycle, frame by frame, from the
-//!   [`WebFrame`] the shell reports.
+//! What stays here is A2UI's own: the `WebView`, `Model3D` and `Video`
+//! components' pages ([`WebPage`]), `window.polywright` ([`bridge`],
+//! [`script`]) and its checked requests, the legacy built-in pages
+//! ([`builtin`]), and a [`Host`] that drives them through
+//! [`pipeui_web::Views`]. It goes when A2UI is retired.
 //!
 //! ```text
 //! shell (egui) ── WebFrame ──▶ Host ── PanelView ──▶ adapter (wry)
@@ -37,23 +22,19 @@ use polywright_a2ui::web::panel_folder;
 
 pub mod bridge;
 pub mod builtin;
-pub mod csp;
 mod host;
-pub mod libs;
 pub mod script;
 pub mod serve;
 pub mod url;
 
 pub use bridge::{PanelCall, PanelReply, PanelRequest, Ready};
-pub use host::{Host, Messenger, PanelView};
+pub use host::Host;
+pub use pipeui_web::{Messenger, PanelView, PixelRect, SERVE_CAP, Theme};
 pub use serve::{Response, serve, serve_range};
 pub use url::UrlStyle;
 
 /// The custom protocol's scheme.
 pub const SCHEME: &str = "polywright";
-
-/// The largest file the protocol serves, in bytes.
-pub const SERVE_CAP: u64 = 100 * 1024 * 1024;
 
 /// Where a web view's page comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,6 +81,31 @@ pub fn instance_key(panel: &str, id: &str) -> String {
 }
 
 impl WebPage {
+    /// The page as [`pipeui_web`] serves and hosts it: no ports, since
+    /// `window.polywright` has none.
+    pub fn to_web(&self) -> pipeui_web::WebPage {
+        let source = match &self.source {
+            Source::Panel { folder, page } => pipeui_web::Source::Panel {
+                panel: self.panel.clone(),
+                folder: folder.clone(),
+                page: page.clone(),
+            },
+            Source::Builtin { name, query } => pipeui_web::Source::Builtin {
+                name: (*name).to_owned(),
+                query: query.clone(),
+            },
+        };
+        pipeui_web::WebPage {
+            key: self.key.clone(),
+            root: self.root.clone(),
+            source,
+            files: self.files.clone(),
+            network: self.network.clone(),
+            ports: pipeui_web::Ports::default(),
+            seeds: Vec::new(),
+        }
+    }
+
     /// The `WebView` `id` of the panel `panel` in the project at `root`,
     /// showing `src` with `capabilities`, of which `allowed` are the network
     /// origins the user allowed.
@@ -221,41 +227,6 @@ impl WebPage {
             network: Vec::new(),
         }
     }
-}
-
-/// The theme a page is given: whether it is dark, and a value for each CSS
-/// variable, such as `("--pw-accent", "#e8505b")`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Theme {
-    /// Whether the shell is dark.
-    pub dark: bool,
-    /// Each variable's name and value.
-    pub vars: Vec<(String, String)>,
-}
-
-impl Theme {
-    /// The theme as the page sees it: `{"dark": …, "vars": {"--pw-…": …}}`.
-    pub fn to_json(&self) -> serde_json::Value {
-        let vars: serde_json::Map<String, serde_json::Value> = self
-            .vars
-            .iter()
-            .map(|(name, value)| (name.clone(), serde_json::Value::String(value.clone())))
-            .collect();
-        serde_json::json!({"dark": self.dark, "vars": vars})
-    }
-}
-
-/// A rectangle in the window's physical pixels, from its top left.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct PixelRect {
-    /// Its left edge.
-    pub x: i32,
-    /// Its top edge.
-    pub y: i32,
-    /// Its width.
-    pub width: u32,
-    /// Its height.
-    pub height: u32,
 }
 
 /// One web view in this frame: its page, and where it shows, or `None`

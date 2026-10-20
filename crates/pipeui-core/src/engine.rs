@@ -28,13 +28,33 @@
 //! (sources, transforms, elements) but never writes files or state, runs a
 //! command, or sends to the agent: those effects are not emitted, and the
 //! nodes show [`NodeState::Disabled`].
+//!
+//! # Values, streams and storage
+//!
+//! - A value port's latest value is kept: it is replayed to edges a
+//!   [`Input::Reload`] adds, and sampled by command params. A delivery
+//!   equal (by hash) to the port's last one is dropped.
+//! - `collect` gathers a stream into one value at its end (up to
+//!   [`crate::payload::MAX_COLLECT`]); a stream that ends with an error
+//!   (cancelled, restarted) delivers nothing.
+//! - A `file` source re-reads its file when the watcher reports it and
+//!   emits only when the content's hash changed, so its own sink's write
+//!   echo is ignored. A `file` sink validates, pretty-prints JSON, waits
+//!   [`FILE_SINK_DEBOUNCE_MS`], and writes against the base its writer
+//!   saw ([`DIRTY_PORT`]); a refused write emits `conflict` with the
+//!   file's current content, and the next write goes over it.
+//! - A `state` sink's value reaches the `state` sources with the same key
+//!   on the next round of the same input.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
 
-use crate::compile::Compiled;
+use crate::compile::{Compiled, NodeKind};
 use crate::diag::Diagnostic;
+use crate::doc::PortRef;
 use crate::host::{
     Approval, Base, FileChange, Named, OutStream, PortError, ResolvedCommand, StateKey,
     TransformCall, TransformError, TransformSpec, WriteError,
@@ -219,6 +239,15 @@ pub enum Effect {
         /// The key.
         key: StateKey,
     },
+    /// Move every state value attached to `from` so it is attached to
+    /// `to` ([`crate::host::StateStore::rename`]): an attached file was
+    /// renamed. Idempotent, so every panel attached to the file may ask.
+    RenameState {
+        /// Where the file was.
+        from: ProjectPath,
+        /// Where it is now.
+        to: ProjectPath,
+    },
     /// Store state (the host debounces).
     SaveState {
         /// The key.
@@ -330,6 +359,48 @@ pub enum NodeState {
     Failed(String),
     /// Off: a preview engine's sink or command.
     Disabled,
+    /// A state node whose attached file was deleted: its value is kept,
+    /// visible and removable, until the file comes back.
+    Orphaned,
+}
+
+/// The most lines one `lines`-mode call carries.
+pub const LINES_BATCH: usize = 512;
+
+/// The most lines a `lines`-mode transform holds while a call is in
+/// flight; past it the oldest are dropped, with a warning.
+pub const LINES_QUEUE: usize = 8 * LINES_BATCH;
+
+/// How long a `file` sink waits after its last value before writing.
+pub const FILE_SINK_DEBOUNCE_MS: u64 = 300;
+
+/// The shortest `timer` period; a shorter `every_ms` is raised to it.
+pub const MIN_TIMER_MS: u64 = 1000;
+
+/// How many rounds one input may take around loops through storage (a
+/// sink feeding its own source) before the engine stops it.
+pub const MAX_ROUNDS: usize = 32;
+
+/// The element port a form uses to say it has unsaved edits: while it is
+/// `true`, a file sink it feeds keeps the base it last saw, so a save over
+/// an outside edit is a conflict rather than a silent overwrite.
+pub const DIRTY_PORT: &str = "dirty";
+
+/// Hands out [`RunId`]s. Clones share one counter, so every engine on a
+/// driver draws from it and runs are unique within the driver.
+#[derive(Debug, Clone, Default)]
+pub struct RunIds(Arc<AtomicU64>);
+
+impl RunIds {
+    /// A counter whose first id is 1.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The next id.
+    pub fn next(&self) -> RunId {
+        RunId(self.0.fetch_add(1, Ordering::Relaxed) + 1)
+    }
 }
 
 /// One panel's running graph.
@@ -341,16 +412,97 @@ pub struct Engine {
     mode: EngineMode,
     /// The time of the last [`Input::Tick`].
     now_ms: u64,
+    /// Between [`Input::Open`] and [`Input::Close`].
+    open: bool,
+    /// Where run ids come from.
+    run_ids: RunIds,
+    /// Edge indices by emitting port.
+    routes: BTreeMap<PortRef, Vec<usize>>,
+    /// The nodes in evaluation order (those of `compiled.order` that exist).
+    ranked: Vec<String>,
+    /// Each node's place in `ranked`.
+    rank: BTreeMap<String, usize>,
+    /// The latest value or event on every emitting port: replayed to new
+    /// edges, sampled by params, and the dedup baseline.
+    values: BTreeMap<PortRef, Signal>,
+    /// The latest value or event delivered to every accepting port.
+    inputs: BTreeMap<PortRef, Signal>,
+    /// Collect buffers, debounce holds and loop guards, by edge.
+    edges: BTreeMap<(PortRef, PortRef), flow::EdgeState>,
+    /// `file` sources.
+    files: BTreeMap<String, sources::FileState>,
+    /// `timer` sources: when each next ticks, and its period.
+    timers: BTreeMap<String, (u64, u64)>,
+    /// Nodes with a live watch.
+    watched: BTreeSet<String>,
+    /// Whether the panel is on screen.
+    visible: bool,
+    /// Attached files that moved: declared path to where it is now.
+    renamed: BTreeMap<ProjectPath, ProjectPath>,
+    /// State nodes whose attached file is gone.
+    orphaned: BTreeSet<String>,
+    /// Transforms.
+    transforms: BTreeMap<String, transforms::TransformState>,
+    /// Commands.
+    commands: BTreeMap<String, commands::CommandState>,
+    /// `file` sinks.
+    file_sinks: BTreeMap<String, sinks::FileSinkState>,
+    /// Elements that said they have unsaved edits ([`DIRTY_PORT`]).
+    dirty: BTreeSet<String>,
+    /// The error strip on each node that has one.
+    issues: BTreeMap<String, Diagnostic>,
+    /// Each node's state, for the Pipeline drawer.
+    states: BTreeMap<String, NodeState>,
+    /// The timer last requested with [`Effect::SetTimer`].
+    timer_at: Option<u64>,
+    /// This round's deliveries, by rank.
+    pending: BTreeMap<usize, Vec<(String, Signal)>>,
+    /// Deliveries to nodes this round already passed: the next round's.
+    later: Vec<(PortRef, Signal)>,
+    /// The rank being fired.
+    cursor: Option<usize>,
+    /// Effects so far for this input.
+    out: Vec<Effect>,
+    /// Presentation changes so far for this input.
+    updates: Vec<Update>,
 }
 
 impl Engine {
     /// A live engine for an accepted panel.
     pub fn new(compiled: Compiled) -> Self {
-        Self {
+        let mut engine = Self {
             compiled,
             mode: EngineMode::Live,
             now_ms: 0,
-        }
+            open: false,
+            run_ids: RunIds::new(),
+            routes: BTreeMap::new(),
+            ranked: Vec::new(),
+            rank: BTreeMap::new(),
+            values: BTreeMap::new(),
+            inputs: BTreeMap::new(),
+            edges: BTreeMap::new(),
+            files: BTreeMap::new(),
+            timers: BTreeMap::new(),
+            watched: BTreeSet::new(),
+            visible: false,
+            renamed: BTreeMap::new(),
+            orphaned: BTreeSet::new(),
+            transforms: BTreeMap::new(),
+            commands: BTreeMap::new(),
+            file_sinks: BTreeMap::new(),
+            dirty: BTreeSet::new(),
+            issues: BTreeMap::new(),
+            states: BTreeMap::new(),
+            timer_at: None,
+            pending: BTreeMap::new(),
+            later: Vec::new(),
+            cursor: None,
+            out: Vec::new(),
+            updates: Vec::new(),
+        };
+        engine.index();
+        engine
     }
 
     /// A preview engine for a proposed panel.
@@ -358,6 +510,15 @@ impl Engine {
         Self {
             mode: EngineMode::Preview,
             ..Self::new(compiled)
+        }
+    }
+
+    /// This engine, drawing run ids from `ids` (shared by every engine on
+    /// one driver).
+    pub fn with_run_ids(self, ids: RunIds) -> Self {
+        Self {
+            run_ids: ids,
+            ..self
         }
     }
 
@@ -376,11 +537,99 @@ impl Engine {
         self.now_ms
     }
 
+    /// Whether it is between [`Input::Open`] and [`Input::Close`].
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Everything a renderer attaching now needs: the latest value on every
+    /// element port, every error strip, and every node's state.
+    pub fn snapshot(&self) -> Vec<Update> {
+        let ports = self
+            .inputs
+            .iter()
+            .filter(|(to, signal)| matches!(signal, Signal::Value(_)) && self.is_element(&to.node))
+            .map(|(to, signal)| Update::Port {
+                node: to.node.clone(),
+                port: to.port.clone(),
+                signal: signal.clone(),
+            });
+        let issues = self.issues.iter().map(|(node, issue)| Update::Issue {
+            node: node.clone(),
+            issue: Some(issue.clone()),
+        });
+        let states = self.states.iter().map(|(node, state)| Update::State {
+            node: node.clone(),
+            state: state.clone(),
+        });
+        ports.chain(issues).chain(states).collect()
+    }
+
     /// Apply one input; the effects to carry out, in order.
     pub fn input(&mut self, input: Input) -> Vec<Effect> {
-        if let Input::Tick { now_ms } = input {
-            self.now_ms = now_ms;
+        let known = target(&input).is_none_or(|node| self.compiled.nodes.contains_key(node));
+        match input {
+            Input::Open => self.open(),
+            Input::Close => self.close(),
+            Input::Tick { now_ms } => {
+                self.now_ms = now_ms;
+                self.tick();
+            }
+            Input::Reload(compiled) => self.reload(*compiled),
+            _ if !self.open || !known => {}
+            Input::Visible(visible) => self.set_visible(visible),
+            Input::Element(event) => self.element(event),
+            Input::FileRead { node, path, result } => self.file_read(&node, &path, result),
+            Input::FilesListed { node, result } => self.files_listed(&node, result),
+            Input::FilesChanged(changes) => self.files_changed(changes),
+            Input::FileWritten { node, path, result } => self.file_written(&node, &path, result),
+            Input::StateLoaded { node, result } => self.state_loaded(&node, result),
+            Input::Approval { run, approval } => self.approval(run, approval),
+            Input::RunFailed { run, error } => self.run_failed(run, error),
+            Input::CommandChunk { run, stream, data } => self.command_chunk(run, stream, data),
+            Input::CommandExit { run, exit } => self.command_exit(run, exit),
+            Input::TransformReady { node, error } => self.transform_ready(&node, error),
+            Input::TransformDone { run, result } => self.transform_done(run, result),
+            Input::Cancel { node } => self.cancel(&node),
         }
-        Vec::new()
+        self.settle();
+        self.finish()
+    }
+
+    /// The panel's id.
+    fn panel(&self) -> String {
+        self.compiled.doc.id.clone()
+    }
+
+    /// Whether `node` is an element.
+    fn is_element(&self, node: &str) -> bool {
+        matches!(
+            self.compiled.nodes.get(node).map(|n| &n.kind),
+            Some(NodeKind::Element { .. })
+        )
     }
 }
+
+/// The node an input is addressed to, if it names one.
+fn target(input: &Input) -> Option<&str> {
+    match input {
+        Input::FileRead { node, .. }
+        | Input::FilesListed { node, .. }
+        | Input::FileWritten { node, .. }
+        | Input::StateLoaded { node, .. }
+        | Input::TransformReady { node, .. }
+        | Input::Cancel { node } => Some(node),
+        Input::Element(event) => Some(&event.node),
+        _ => None,
+    }
+}
+
+mod commands;
+mod flow;
+mod lifecycle;
+mod sinks;
+mod sources;
+mod transforms;
+
+#[cfg(test)]
+pub(crate) mod tests;

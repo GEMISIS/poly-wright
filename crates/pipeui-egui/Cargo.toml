@@ -12,6 +12,14 @@ description = "pipeui's egui renderer: the baseline elements drawn with egui"
 [dependencies]
 pipeui-core = { workspace = true }
 egui = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+# egui_kittest's eframe feature needs eframe with a renderer, which the
+# workspace's eframe (default features) brings.
+eframe = { workspace = true }
+egui_kittest = { workspace = true }
 
 [lints]
 workspace = true

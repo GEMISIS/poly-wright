@@ -71,6 +71,10 @@ fn bad_types_say_why() {
             "{err}"
         );
     }
+    let pattern = MimePattern::parse("text/*; charset")
+        .unwrap_err()
+        .to_string();
+    assert!(pattern.contains("name=value"), "{pattern}");
 }
 
 #[test]

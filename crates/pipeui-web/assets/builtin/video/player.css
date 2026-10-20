@@ -1,0 +1,44 @@
+/* pipeui's video surface: the video alone, rounded like the panel's cards. */
+html {
+  height: 100%;
+  background: transparent;
+}
+
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  border-radius: calc(var(--pw-radius, 12px) - 1px);
+  background: #000;
+  color: var(--pw-text);
+  font: 12px/1.3 var(--pw-font, -apple-system, system-ui, sans-serif);
+}
+
+#video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  outline: none;
+  background: #000;
+}
+
+#video.cover {
+  object-fit: cover;
+}
+
+#status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 24px;
+  text-align: center;
+  color: #d1d1d6;
+  pointer-events: none;
+}
+
+#status:empty {
+  display: none;
+}

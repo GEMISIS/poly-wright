@@ -199,11 +199,12 @@ impl fmt::Display for Diagnostic {
         } else {
             &self.pointer
         };
-        write!(f, "[{}] {at}: {}", self.code, self.message)?;
-        if let Some(hint) = &self.hint {
-            write!(f, " hint: {hint}")?;
-        }
-        Ok(())
+        let hint = self
+            .hint
+            .as_ref()
+            .map(|hint| format!(" hint: {hint}"))
+            .unwrap_or_default();
+        write!(f, "[{}] {at}: {}{hint}", self.code, self.message)
     }
 }
 
@@ -261,22 +262,12 @@ impl Report {
 
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut first = true;
-        let mut line = |f: &mut fmt::Formatter<'_>, text: String| {
-            let sep = if first { "" } else { "\n" };
-            first = false;
-            write!(f, "{sep}{text}")
-        };
-        for error in &self.errors {
-            line(f, format!("error{error}"))?;
-        }
+        let mut lines: Vec<String> = self.errors.iter().map(|e| format!("error{e}")).collect();
         if self.omitted > 0 {
-            line(f, format!("... and {} more errors", self.omitted))?;
+            lines.push(format!("... and {} more errors", self.omitted));
         }
-        for warning in &self.warnings {
-            line(f, format!("warning{warning}"))?;
-        }
-        Ok(())
+        lines.extend(self.warnings.iter().map(|w| format!("warning{w}")));
+        f.write_str(&lines.join("\n"))
     }
 }
 
@@ -298,22 +289,28 @@ pub fn did_you_mean(word: &str, candidates: &[&str]) -> Option<String> {
     closest(word, candidates).map(|c| format!("did you mean {c:?}?"))
 }
 
-/// The Levenshtein distance between `a` and `b`, by chars.
+/// The edit distance between `a` and `b`, by chars, counting a swap of
+/// two neighbours as one edit (optimal string alignment), so `titel` is one
+/// edit from `title`.
 fn distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.chars().enumerate() {
-        let mut diagonal = row[0];
-        row[0] = i + 1;
-        for (j, cb) in b.iter().enumerate() {
-            let above = row[j + 1];
-            row[j + 1] = (above + 1)
-                .min(row[j] + 1)
-                .min(diagonal + usize::from(ca != *cb));
-            diagonal = above;
+    let mut rows: Vec<Vec<usize>> = (0..=a.len())
+        .map(|i| (0..=b.len()).map(|j| if i == 0 { j } else { i }).collect())
+        .collect();
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut best = (rows[i - 1][j] + 1)
+                .min(rows[i][j - 1] + 1)
+                .min(rows[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(rows[i - 2][j - 2] + 1);
+            }
+            rows[i][j] = best;
         }
     }
-    row[b.len()]
+    rows[a.len()][b.len()]
 }
 
 #[cfg(test)]
@@ -438,5 +435,8 @@ mod tests {
         assert_eq!(did_you_mean("zzzzzz", &kinds), None);
         assert_eq!(distance("", "abc"), 3);
         assert_eq!(distance("kitten", "sitting"), 3);
+        assert_eq!(distance("titel", "title"), 1);
+        assert_eq!(distance("abc", ""), 3);
+        assert_eq!(closest("fiel", &["file", "files"]), Some("file"));
     }
 }

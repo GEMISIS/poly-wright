@@ -7,7 +7,7 @@ use crate::payload::PortMode::{self, Event, Stream, Value};
 use crate::wellknown::{ERROR, EVENT, FILE_REF, PROGRESS, RUN, SERIES, STATUS, TABLE};
 
 /// A port.
-const fn port(
+pub(super) const fn port(
     name: &'static str,
     mimes: &'static [&'static str],
     mode: PortMode,
@@ -22,7 +22,7 @@ const fn port(
 }
 
 /// An optional prop.
-const fn prop(name: &'static str, ty: PropType, doc: &'static str) -> PropSpec {
+pub(super) const fn prop(name: &'static str, ty: PropType, doc: &'static str) -> PropSpec {
     PropSpec {
         name,
         ty,
@@ -32,7 +32,7 @@ const fn prop(name: &'static str, ty: PropType, doc: &'static str) -> PropSpec {
 }
 
 /// A required prop.
-const fn required(name: &'static str, ty: PropType, doc: &'static str) -> PropSpec {
+pub(super) const fn required(name: &'static str, ty: PropType, doc: &'static str) -> PropSpec {
     PropSpec {
         name,
         ty,
@@ -143,7 +143,7 @@ pub(crate) const IMAGE_MIMES: &[&str] = &[
 ];
 
 /// A layout container that takes any number of children.
-const fn layout(
+pub(super) const fn layout(
     kind: &'static str,
     summary: &'static str,
     props: &'static [PropSpec],

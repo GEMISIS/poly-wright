@@ -1,0 +1,602 @@
+# Panel format
+
+A panel is one JSON file, .polywright/panels/<id>.json, starting {"pipeui": 1, ...}. Its scripts, pages and schema files live in .polywright/panels/<id>/ (transforms/, web/, schemas/).
+
+A panel is a graph. Elements draw; sources read files, state, timers and the panel itself; transforms reshape values; commands run processes; sinks write files, state, notifications or (only on purpose) messages to the agent. Pipes connect an emitted port to an accepted port: {"from": "node.port", "to": "node.port"}. Every port is typed by a media type and a mode, and the panel is checked before it runs: a pipe whose types can never fit is an error with a pointer to it.
+
+Only elements that a pipe or param names need an "id". Ids are 1-64 lowercase letters, digits, "-" and "_", starting with a letter, and are shared by elements, sources, transforms, commands and sinks.
+
+Top-level keys:
+- pipeui* (1): Always 1: marks the file as a pipeui panel.
+- id* (panel id): The panel id; the file is .polywright/panels/<id>.json.
+- title* (non-empty string): The panel's title.
+- description (string): What the panel is for.
+- schemas (id -> JSON Schema): Named JSON Schemas, used as application/json; schema=<name> and by forms.
+- ui* (element): The element tree.
+- sources (id -> object by kind): Where values come from, by node id.
+- transforms (id -> object by kind): What reshapes values, by node id.
+- commands (id -> object): Processes buttons and other ports run, by node id.
+- sinks (id -> object by kind): Where values go, by node id.
+- pipes (list of object): The connections from emitted ports to accepted ports.
+
+An example (the json-table recipe):
+{
+  "pipeui": 1,
+  "id": "items",
+  "title": "Items",
+  "description": "The items array of data/items.json as a sortable table, re-read whenever the file changes, with the picked row shown in full.",
+  "ui": {"kind": "split", "ratio": 0.6, "children": [
+    {"kind": "table", "id": "table", "sortable": true, "empty": "data/items.json has no items"},
+    {"kind": "code", "id": "detail", "language": "json", "text": "Pick a row"}
+  ]},
+  "sources": {
+    "items-file": {"kind": "file", "path": "data/items.json", "default": {"items": []}}
+  },
+  "transforms": {
+    "items": {
+      "kind": "builtin",
+      "name": "pick",
+      "config": {"pointer": "/items", "default": []}
+    },
+    "picked": {
+      "kind": "builtin",
+      "name": "pick",
+      "in": {"in": "application/vnd.pipeui.event+json"},
+      "out": {"out": "application/json"},
+      "config": {"pointer": "/hit"}
+    }
+  },
+  "pipes": [
+    {"from": "items-file.value", "to": "table.value", "via": ["items"]},
+    {"from": "table.select", "to": "detail.value", "via": ["picked"]}
+  ]
+}
+
+# Elements
+
+## column
+Stacks its children top to bottom.
+accepts: none
+emits:
+  click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
+props (* required):
+  gap (integer 0-64): Space between children, in points.
+  align (start | center | end | stretch): How children line up across the main axis.
+example: {"kind": "column", "gap": 8, "children": [{"kind": "text", "text": "Hello"}]}
+
+## row
+Lays its children out left to right.
+accepts: none
+emits:
+  click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
+props (* required):
+  gap (integer 0-64): Space between children, in points.
+  align (start | center | end | stretch): How children line up across the main axis.
+  wrap (bool): Wrap onto more lines when narrow.
+example: {"kind": "row", "children": [{"kind": "button", "id": "run", "label": "Run"}]}
+
+## grid
+Lays its children out in equal columns, row by row.
+accepts: none
+emits:
+  click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
+props (* required):
+  columns* (integer 1-12): How many columns.
+  gap (integer 0-64): Space between children, in points.
+example: {"kind": "grid", "columns": 3, "children": []}
+
+## card
+Groups its children in a framed box with an optional title.
+accepts: none
+emits:
+  click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
+props (* required):
+  title (string): The heading.
+  collapsible (bool): Let the user fold it.
+  collapsed (bool): Start folded.
+example: {"kind": "card", "title": "Status", "children": []}
+
+## split
+Two panes side by side or stacked, with a draggable divider.
+accepts: none
+emits:
+  click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
+props (* required):
+  direction (horizontal | vertical): horizontal (default) puts the panes side by side.
+  ratio (number): The first pane's share, 0.1 to 0.9.
+example: {"kind": "split", "children": [{"kind": "table", "id": "list"}, {"kind": "markdown", "id": "detail"}]}
+
+## scroll
+Scrolls its children when they are taller than the space; never holds a web surface.
+accepts: none
+emits:
+  click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
+props (* required):
+  max_height (integer 40-4000): The most it grows to before scrolling, in points.
+example: {"kind": "scroll", "max_height": 300, "children": []}
+
+## tabs
+Shows one child at a time, chosen by a row of tabs.
+accepts:
+  selected (value: application/json): Select a tab by index or label.
+emits:
+  selected (value: application/json): The selected tab: {"index": 0, "label": "Overview"}.
+  click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
+props (* required):
+  labels* (list of strings): One label per child, in order.
+example: {"kind": "tabs", "labels": ["Summary", "Log"], "children": [{"kind": "badge", "id": "status"}, {"kind": "log", "id": "log"}]}
+
+## divider
+A thin line between sections.
+accepts: none
+emits:
+  click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
+props: none
+example: {"kind": "divider"}
+
+## text
+A line or paragraph of plain text.
+accepts:
+  value (value: text/plain, application/json): The text; a JSON scalar shows as its text.
+emits:
+  click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
+props (* required):
+  text (string): Literal content, shown until value delivers some.
+  style (body | title | heading | caption | mono): How it looks.
+  wrap (bool): Wrap long lines (default true).
+example: {"kind": "text", "text": "Last run", "style": "caption"}
+
+## markdown
+Rendered Markdown; images via ![alt](path) from the panel folder or declared project files (png, jpeg, gif, webp, svg).
+accepts:
+  value (value: text/markdown, text/plain): The Markdown source.
+emits:
+  link (event: application/vnd.pipeui.event+json): A link was clicked; href is its target.
+  click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
+props (* required):
+  text (string): Literal content, shown until value delivers some.
+  files (list of paths or globs): Project files its images may show, besides the panel folder's own.
+example: {"kind": "markdown", "text": "# Notes\n![diagram](assets/flow.png)"}
+
+## code
+Source code or JSON in a monospace block, highlighted by language.
+accepts:
+  value (value: text/*, application/json): The code; JSON is pretty-printed.
+emits:
+  click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
+props (* required):
+  text (string): Literal content, shown until value delivers some.
+  language (string): The language to highlight, such as rust or json.
+  line_numbers (bool): Show line numbers.
+  wrap (bool): Wrap long lines.
+  height (integer 40-2000): Height in points.
+example: {"kind": "code", "id": "config", "language": "json"}
+
+## image
+A picture.
+accepts:
+  src (value: image/png, image/jpeg, image/gif, image/webp, application/vnd.pipeui.file-ref+json): The picture, or a reference to its file.
+emits:
+  click (event: application/vnd.pipeui.event+json): The user clicked it; hit is {"x": 0.5, "y": 0.2} as fractions of its size.
+props (* required):
+  src (path): A project path or a panel-folder asset, shown until src delivers one.
+  alt (string): What it shows, for screen readers.
+  fit (contain | cover | fill): How it fills its box.
+  height (integer 40-2000): Height in points.
+example: {"kind": "image", "src": "docs/architecture.png", "alt": "Architecture"}
+
+## video
+A video surface with no controls of its own; drive it from buttons through its ports.
+A web surface: give it height or fill; never inside a scroll.
+accepts:
+  src (value: video/*, application/vnd.pipeui.file-ref+json): The video, or a reference to its file.
+  play (event: */*): Start playing.
+  pause (event: */*): Pause.
+  seek (event: application/json): Jump to this many seconds.
+  rate (value: application/json): Playback speed, 1 is normal.
+  muted (value: application/json): Whether the sound is off (true/false).
+emits:
+  time (value: application/json): The playhead, in seconds.
+  state (value: application/json): "loading", "playing", "paused", "ended" or "error".
+  duration (value: application/json): The length, in seconds.
+  click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
+props (* required):
+  src (path): A project path or a panel-folder asset, shown until src delivers one.
+  height (integer 120-2000): Height in points; a web surface needs this or fill.
+  fill (bool): Take the rest of the panel's height; a web surface needs this or height.
+  fit (contain | cover): How it fills its box.
+  loop (bool): Start again at the end.
+  autoplay (bool): Start playing once loaded.
+  muted (bool): Start muted.
+example: {"kind": "video", "id": "demo", "src": "media/demo.mp4", "height": 360}
+
+## audio
+An audio player (mp3, wav, flac, ogg, aac, m4a, webm) with an optional level meter; drive it through its ports.
+A web surface: give it height or fill; never inside a scroll.
+accepts:
+  src (value: audio/mpeg, audio/wav, audio/x-wav, audio/flac, audio/ogg, audio/aac, audio/mp4, audio/webm, application/vnd.pipeui.file-ref+json): The audio, or a reference to its file.
+  play (event: */*): Start playing.
+  pause (event: */*): Pause.
+  seek (event: application/json): Jump to this many seconds.
+  volume (value: application/json): Volume from 0 to 1.
+  muted (value: application/json): Whether the sound is off (true/false).
+  loop (value: application/json): Whether to start again at the end (true/false).
+emits:
+  time (value: application/json): The playhead, in seconds.
+  state (value: application/json): "loading", "playing", "paused", "ended" or "error".
+  duration (value: application/json): The length, in seconds.
+  level (value: application/json): The output level from 0 to 1, when meter is on.
+  click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
+props (* required):
+  src (path): A project path or a panel-folder asset, shown until src delivers one.
+  meter (bool): Show a level meter and emit level.
+  height (integer 120-2000): Height in points; a web surface needs this or fill.
+  fill (bool): Take the rest of the panel's height; a web surface needs this or height.
+  autoplay (bool): Start playing once loaded.
+example: {"kind": "audio", "id": "take", "src": "audio/take-3.flac", "meter": true, "height": 120}
+
+## model3d
+A 3D model viewer (glb, gltf, obj, stl).
+A web surface: give it height or fill; never inside a scroll.
+accepts:
+  src (value: model/gltf-binary, model/gltf+json, model/obj, model/stl, application/vnd.pipeui.file-ref+json): The model, or a reference to its file.
+  select (value: application/json): Highlight the part with this name.
+emits:
+  select (event: application/vnd.pipeui.event+json): A part was picked; hit is {"name": "arm"}.
+  click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
+props (* required):
+  src (path): A project path or a panel-folder asset, shown until src delivers one.
+  height (integer 120-2000): Height in points; a web surface needs this or fill.
+  fill (bool): Take the rest of the panel's height; a web surface needs this or height.
+  toolbar (bool): Show the view toolbar (default true).
+  details (json): Per-part notes: {"arm": {"text": "..."}}.
+example: {"kind": "model3d", "src": "models/robot.glb", "height": 420}
+
+## table
+Rows and columns.
+accepts:
+  value (value: application/vnd.pipeui.table+json, application/json, text/csv): A table, a JSON array of objects, or CSV.
+emits:
+  select (event: application/vnd.pipeui.event+json): A row was picked; hit is {"row": 3}.
+  click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
+props (* required):
+  columns (json): Columns as in vnd.pipeui.table+json, overriding the data's.
+  sortable (bool): Let the user sort by a column.
+  empty (string): What to show when there are no rows.
+  height (integer 40-2000): Height in points.
+example: {"kind": "table", "id": "failures", "empty": "No failures"}
+
+## chart
+A line, bar or area chart of named series.
+accepts:
+  value (value: application/vnd.pipeui.series+json): The series.
+emits:
+  select (event: application/vnd.pipeui.event+json): A point was picked; hit is {"series": 0, "index": 5}.
+  click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
+props (* required):
+  type (line | bar | area): The chart type (default line).
+  stacked (bool): Stack bars or areas.
+  title (string): A heading.
+  height (integer 40-2000): Height in points.
+example: {"kind": "chart", "id": "trend", "type": "line", "height": 180}
+
+## log
+Streaming text output, ANSI colors kept, following the end.
+accepts:
+  append (stream: text/plain, text/x-ansi): Text to add at the end.
+  clear (event: */*): Empty it.
+emits:
+  click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
+props (* required):
+  height (integer 40-2000): Height in points.
+  fill (bool): Take the rest of the panel's height; a web surface needs this or height.
+  max_lines (integer 100-1000000): Lines kept before the oldest are dropped (default 10000).
+  follow (bool): Keep the end in view (default true).
+  wrap (bool): Wrap long lines.
+example: {"kind": "log", "id": "log", "height": 240}
+
+## progress
+A progress bar, or a spinner while indeterminate.
+accepts:
+  value (value: application/vnd.pipeui.progress+json, application/vnd.pipeui.run+json): Progress, or a command's run state (busy while running).
+emits:
+  click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
+props (* required):
+  label (string): What is in progress.
+example: {"kind": "progress", "id": "busy"}
+
+## badge
+A short colored status label.
+accepts:
+  value (value: application/vnd.pipeui.status+json, text/plain): A status, or plain text.
+emits:
+  click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
+props (* required):
+  text (string): Literal content, shown until value delivers some.
+  level (ok | info | warn | error | pending | unknown): Its color until value delivers a status.
+example: {"kind": "badge", "id": "status", "text": "Not run", "level": "unknown"}
+
+## button
+A button; wire its click to a command's run to make it do something.
+accepts:
+  busy (value: application/json, application/vnd.pipeui.run+json): true, or a run state that is running, shows a spinner and disables it.
+  label (value: text/plain): Its label.
+  disabled (value: application/json): Whether it can be pressed (true/false).
+emits:
+  click (event: application/vnd.pipeui.event+json): It was pressed (after confirm, when set).
+props (* required):
+  label* (string): What the control is called; screen readers read it.
+  style (primary | secondary | danger | plain): How prominent it is.
+  confirm (string): Ask this in a popover before emitting click.
+  icon (string): An icon name shown before the label.
+  disabled (bool): Start disabled.
+example: {"kind": "button", "id": "run", "label": "Run tests", "style": "primary"}
+
+## text_input
+A one-line or multi-line text field.
+accepts:
+  value (value: text/plain): Set its text.
+emits:
+  value (value: text/plain): The text, when the user presses Enter or leaves the field.
+  draft (value: text/plain): The text after every edit.
+props (* required):
+  label* (string): What the control is called; screen readers read it.
+  placeholder (string): Shown while it is empty.
+  multiline (bool): Allow several lines.
+  secret (bool): Hide what is typed; never written to project files.
+  max_length (integer 1-100000): The most characters.
+example: {"kind": "text_input", "id": "filter", "label": "Filter", "placeholder": "name"}
+
+## number
+A number field, or a slider.
+accepts:
+  value (value: application/json): Set the number.
+emits:
+  value (value: application/json): The number, when the user changes it.
+props (* required):
+  label* (string): What the control is called; screen readers read it.
+  min (number): The least allowed.
+  max (number): The most allowed.
+  step (number): The increment.
+  slider (bool): Show a slider (needs min and max).
+  unit (string): A unit shown after it.
+example: {"kind": "number", "id": "workers", "label": "Workers", "min": 1, "max": 16}
+
+## toggle
+An on/off switch.
+accepts:
+  value (value: application/json): Set it (true/false).
+emits:
+  value (value: application/json): Whether it is on, when the user flips it.
+props (* required):
+  label* (string): What the control is called; screen readers read it.
+example: {"kind": "toggle", "id": "watch", "label": "Run on save"}
+
+## select
+A dropdown of options.
+accepts:
+  options (value: application/json): The options: strings, or {"value": ..., "label": "..."}.
+  value (value: application/json): Select this option's value.
+emits:
+  value (value: application/json): The chosen option's value.
+props (* required):
+  label* (string): What the control is called; screen readers read it.
+  options (json): The options until options delivers some.
+example: {"kind": "select", "id": "region", "label": "Region", "options": ["us-east-1", "eu-west-1"]}
+
+## form
+Fields generated from a JSON Schema, validated before submit; bind it to a file source and sink to edit a real file.
+accepts:
+  value (value: application/json): The value to edit (replaces the fields unless dirty).
+  errors (value: application/vnd.pipeui.error+json): Problems to show on fields.
+  conflict (value: */*): The file changed on disk while edited: offer keep mine / take theirs.
+emits:
+  submit (event: application/json): The edited value, valid against the schema.
+  draft (value: application/json): The value after every edit, valid or not.
+  dirty (value: application/json): Whether there are unsaved edits (true/false).
+props (* required):
+  schema* (schema name): The schema in schemas the value follows.
+  submit_label (string): The submit button's label (default Save).
+  fields (json): Per-field hints by property: {"token": {"label": "...", "help": "...", "secret": true}}.
+example: {"kind": "form", "id": "config", "schema": "deploy-config"}
+
+## webview
+A web page, only when no element fits: the panel's own page with declared ports, or a project site served live.
+A web surface: give it height or fill; never inside a scroll.
+accepts: none
+emits:
+  ready (event: application/vnd.pipeui.event+json): The page called pipeui.ready().
+props (* required):
+  src (path): The page in the panel folder, such as web/index.html.
+  serve (json): Serve a project folder instead: {"dir": "site", "page": "index.html", "live": true}.
+  note (string): Why no catalog element fits (needed with src).
+  capabilities (json): {"network": ["https://..."], "files": ["data/*.json"]}.
+  height (integer 120-2000): Height in points; a web surface needs this or fill.
+  fill (bool): Take the rest of the panel's height; a web surface needs this or height.
+example: {"kind": "webview", "serve": {"dir": "site", "page": "index.html", "live": true}, "fill": true}
+
+# Sources
+
+## file
+One project file, re-read when it changes. Emits value, exists, changed.
+ports: value (value: */*), exists (value: application/json), changed (event: application/vnd.pipeui.file-ref+json)
+- path* (project path): The file.
+- mime (media type): Its type; from the extension when absent. May name a schema.
+- default (json): What value carries while the file doesn't exist.
+
+## files
+A listing of project files matching globs. Emits value (files+json), changed.
+ports: value (value: application/vnd.pipeui.files+json), changed (event: application/vnd.pipeui.files+json)
+- globs* (list of path or glob): Paths or globs.
+
+## state
+A persisted JSON value, written by a state sink with the same key. Emits value.
+ports: value (value: application/json)
+- key (id): The state key; the node id when absent. A state sink with the same key writes it.
+- storage (local | shared): local (default, this machine only) or shared (in the project).
+- attach (project path): The project file the value belongs to: it follows renames and is kept (orphaned) on delete.
+- initial (json): The value before anything is stored.
+- schema (id): A schema in schemas the value follows.
+
+## timer
+A periodic tick. Emits tick.
+ports: tick (event: application/vnd.pipeui.event+json)
+- every_ms* (integer 100-86400000): The period, at least 100 ms.
+- immediate (bool): Also tick once when the panel opens.
+
+## panel
+The panel itself. Emits open (when its engine starts) and visible.
+ports: open (event: application/vnd.pipeui.event+json), visible (value: application/json)
+
+# Transforms
+
+## js
+JavaScript in the bundled sandboxed engine: export function run(inputs), or onLines(lines, emit, state) in lines mode.
+- src* (panel-folder path): The script in the panel folder, such as transforms/summarize.js.
+- in* (id -> port): Input ports: a media type, or {"mime", "mode", "optional"}.
+- out* (id -> port): Output ports, by name, each a media type.
+- fire (list of id): The inputs whose new values run it; others are sampled. Every input when absent.
+- mode (value | lines): value (default): once per firing with every input; lines: batches of lines from one stream input.
+- limits (object): Raised resource limits, up to hard caps.
+  - fuel (integer 1-10000000000): Instructions per call (default 1e9).
+  - time_ms (integer 1-30000): Wall time per call (default 2000).
+  - memory_mb (integer 1-512): Memory (default 64).
+  - output_mb (integer 1-64): Output per call (default 16).
+- tests (list of object): Inline tests, run when the panel is checked.
+  - name (string): What it checks.
+  - inputs* (id -> {json|text|lines}): A literal per input port.
+  - expect* (id -> {json|text|lines}): The outputs expected; ports not listed aren't checked.
+- config (json): Passed to the transform's init; a builtin's settings.
+
+## wasm
+A precompiled pipeui:transform@0.1.0 WebAssembly component.
+- src* (panel-folder path): The component in the panel folder, such as transforms/parse.wasm.
+- in* (id -> port): Input ports: a media type, or {"mime", "mode", "optional"}.
+- out* (id -> port): Output ports, by name, each a media type.
+- fire (list of id): The inputs whose new values run it; others are sampled. Every input when absent.
+- mode (value | lines): value (default): once per firing with every input; lines: batches of lines from one stream input.
+- limits (object): Raised resource limits, up to hard caps.
+  - fuel (integer 1-10000000000): Instructions per call (default 1e9).
+  - time_ms (integer 1-30000): Wall time per call (default 2000).
+  - memory_mb (integer 1-512): Memory (default 64).
+  - output_mb (integer 1-64): Output per call (default 16).
+- tests (list of object): Inline tests, run when the panel is checked.
+  - name (string): What it checks.
+  - inputs* (id -> {json|text|lines}): A literal per input port.
+  - expect* (id -> {json|text|lines}): The outputs expected; ports not listed aren't checked.
+- config (json): Passed to the transform's init; a builtin's settings.
+
+## builtin
+One of the core's builtin transforms (see Builtin transforms).
+- name* (non-empty string): The builtin's name.
+- in (id -> port): Input ports; the builtin's own when absent.
+- out (id -> port): Output ports; the builtin's own when absent.
+- fire (list of id): The inputs whose new values run it; others are sampled. Every input when absent.
+- mode (value | lines): value (default): once per firing with every input; lines: batches of lines from one stream input.
+- tests (list of object): Inline tests, run when the panel is checked.
+  - name (string): What it checks.
+  - inputs* (id -> {json|text|lines}): A literal per input port.
+  - expect* (id -> {json|text|lines}): The outputs expected; ports not listed aren't checked.
+- config (json): Passed to the transform's init; a builtin's settings.
+Ports are declared in "in" and "out". JS: export function run(inputs) where each input has .mime, .text, .json and .bytes, returning {port: {json|text|bytes}}; in lines mode, onLines(lines, emit, state). "fire" lists the inputs that run it (others are sampled). Inline "tests" run when the panel is checked.
+
+# Builtin transforms
+- pick [value]: The value at a JSON Pointer in its input; a string output gets text. in: in (application/json); out: out (application/json). config: {"pointer": "/stack/0/name", "default": ...}: the pointer (required) and the value when nothing is there (else an error).
+- template [value]: Renders a Mustache-subset template over its inputs to text or Markdown. in: in (application/json); out: out (text/markdown). config: {"template": "# {{title}}\n{{#items}}- {{name}}\n{{/items}}"}: {{a.b}} values, {{#x}}...{{/x}} sections (lists repeat), {{^x}}...{{/x}} when empty, {{.}} the current item, {{! comments}}. One input is the root; several are keyed by port name.
+- lines [lines]: Keeps the last lines of a stream as one value: a JSON array, or text for a text output. in: lines (text/plain); out: out (application/json). config: {"max": 1000}: how many lines to keep (1 to 100000, default 1000).
+- latest [lines]: The last line of each batch of a stream; for a JSON output, the last line that parses as JSON. in: lines (text/plain); out: out (text/plain). config: none.
+- debounce [value]: Passes its input on unchanged once it has been quiet for a while. in: in (application/json); out: out (application/json). config: {"ms": 300}: the quiet time (default 300).
+- merge [value]: Passes on whichever input changed last, unchanged. in: a? (application/json), b? (application/json); out: out (application/json). config: none; declare as many optional inputs as you need.
+- csv [value]: Parses CSV into a table (table) and an array of objects keyed by header (json). in: in (text/csv); out: table (application/vnd.pipeui.table+json), json (application/json). config: {"delimiter": ","}: the separator (one character, default ","). The first row is the header.
+- to-series [value]: Turns an array of objects into chart series: one series per numeric field. in: in (application/json); out: out (application/vnd.pipeui.series+json). config: {"label": "date", "series": ["passed", "failed"]}: the field for x labels (else 1, 2, 3...) and the fields to plot (else every numeric one).
+
+# Commands
+
+- argv is the program and its arguments; argv[0] is a literal and nothing ever runs through a shell.
+- Arguments and env values may hold {param} placeholders ({{ and }} are literal braces); env names are literal. Every placeholder needs a param: {"from": "node.port", "pointer": "/field", "pattern": "[a-z0-9-]+"} or {..., "enum": ["a", "b"]}. A value that doesn't fully match is refused, and the command doesn't run.
+- category decides approval: testing, build, code and lint follow the project's autonomy (the user may "always allow" them); external, spending and destructive always ask.
+- Anything can run a command: a click, a trigger (a file change, a timer, another command's exit). Triggers from anything but an element wait min_interval_ms (default 1000) between runs, so a command that rewrites the files that trigger it can't loop. on_busy says what a run signal does while it runs: ignore (default), restart, or queue one more.
+- Ports: run and cancel in; stdout, stderr, output (text streams), exit and state out. Pipe state to a button's busy or a progress element.
+
+Command fields:
+- title (non-empty string): What the approval strip calls it; its id when absent.
+- argv* (list of string): The program and its arguments. argv[0] is a literal; never a shell.
+- cwd (project path): The working directory; the project root when absent.
+- env (NAME -> string): Variables added to the inherited environment; values may hold {param}.
+- params (id -> object): Values sampled at run time for the {param} placeholders.
+  - from* (node.port): The port whose latest value it reads.
+  - pointer (JSON Pointer): A JSON Pointer into that value; the whole value when absent.
+  - pattern (regex): A regular expression the whole value must match.
+  - enum (list of string): The values allowed.
+- category* (testing | build | code | lint | external | spending | destructive): What it does; external, spending and destructive always ask first.
+- timeout_s (integer 1-86400): Kill it after this many seconds.
+- on_busy (ignore | restart | queue): What a run signal does while it runs: ignore (default), restart, or queue one more.
+- triggers (list of object): Ports that run it besides pipes into run, such as a files source's changed.
+  - from* (node.port): The port whose signals run the command.
+  - min_interval_ms (integer 0-3600000): The least time between runs it starts (default 1000): the feedback-loop guard.
+  - debounce_ms (integer 0-3600000): Wait this long after the last signal before running.
+
+# Sinks
+
+## file
+Writes a project file (accepts write): validated, conflict-checked, JSON pretty-printed. Emits written, conflict, error.
+ports: accepts write (value: */*); emits written (event: application/vnd.pipeui.file-ref+json), conflict (value: */*), error (event: application/vnd.pipeui.error+json)
+- path* (project path): The file.
+- mime (media type): Its type; from the extension when absent. A schema is validated on every write.
+- create (bool): Whether it may create the file when it doesn't exist.
+
+## state
+Stores a JSON value (accepts set) for the state source with the same key.
+ports: accepts set (value: application/json)
+- key (id): The state key; the node id when absent. A state sink with the same key writes it.
+- storage (local | shared): local (default, this machine only) or shared (in the project).
+- attach (project path): The project file the value belongs to: it follows renames and is kept (orphaned) on delete.
+
+## agent
+Sends a message to the project's agent (accepts send): the one explicit escape hatch to chat.
+ports: accepts send (event: */*)
+- label (non-empty string): What the message is labelled with in chat.
+
+## notify
+Shows a desktop notification (accepts send).
+ports: accepts send (event: text/plain, application/json)
+- title (non-empty string): The notification's title; the panel's when absent.
+
+# Pipe fields
+- from* (node.port): The emitting end: node.port.
+- to* (node.port): The accepting end: node.port.
+- via (list of id): Transforms in between, in order; each has one input and one output.
+- collect (bool): Gather a whole stream into one value (up to 16 MB).
+- debounce_ms (integer 0-3600000): Wait this long after the last signal before passing it on.
+- min_interval_ms (integer 0-3600000): Into a command's run: the least time between runs it starts.
+
+# Pipes and types
+
+- Modes: value ports are hot (the latest value is replayed to late subscribers), stream ports send chunks then an end, event ports send discrete signals.
+- A stream reaches a value or event port only with "collect": true on the pipe (the whole stream as one value, up to 16 MB) or through a lines-mode transform. collect on a non-stream is an error. A collected text stream may feed a JSON port: it is parsed as JSON.
+- Types: an accepted application/json also takes every +json type; text/* takes any text type; */* takes anything. A file source's value has the type of its "mime" (or its extension).
+- "application/json; schema=<name>" names a schema in "schemas". When both ends name a schema (or the producer is a well-known type), the producer's must be at least as strict as the consumer's. Otherwise values are checked when they arrive; file sinks always validate.
+- "via": ["t1", "t2"] runs a pipe through transforms that each have one input and one output. "debounce_ms" waits for quiet before passing a value on.
+- Cycles are allowed only through storage: a state or file sink and the source that reads it back. Anything else that feeds itself is an error.
+- Buttons do things by piping click to a command's run; never route actions through chat. The agent sink is the one explicit way to message the agent.
+
+# Well-known types
+- application/vnd.pipeui.table+json: {"properties":{"columns":{"items":{"properties":{"align":{"enum":["start","center","end"]},"key":{"type":"string"},"label":{"type":"string"},"type":{"enum":["text","number","bool","date","status","code"]}},"required":["key"],"type":"object"},"type":"array"},"rows":{"items":{"type":["object","array"]},"type":"array"}},"required":["rows"],"type":"object"}
+- application/vnd.pipeui.series+json: {"properties":{"labels":{"items":{"type":["string","number"]},"type":"array"},"series":{"items":{"properties":{"name":{"type":"string"},"values":{"items":{"type":["number","null"]},"type":"array"}},"required":["name","values"],"type":"object"},"type":"array"},"x_label":{"type":"string"},"y_label":{"type":"string"}},"required":["series"],"type":"object"}
+- application/vnd.pipeui.status+json: {"properties":{"detail":{"type":"string"},"level":{"enum":["ok","info","warn","error","pending","unknown"]},"text":{"type":"string"}},"required":["level","text"],"type":"object"}
+- application/vnd.pipeui.progress+json: {"properties":{"label":{"type":"string"},"value":{"maximum":1,"minimum":0,"type":["number","null"]}},"type":"object"}
+- application/vnd.pipeui.run+json: {"properties":{"ended_ms":{"type":"integer"},"exit":{"properties":{"cancelled":{"type":"boolean"},"code":{"type":["integer","null"]},"duration_ms":{"minimum":0,"type":"integer"},"success":{"type":"boolean"},"timed_out":{"type":"boolean"}},"required":["success"],"type":"object"},"message":{"type":"string"},"run":{"minimum":0,"type":"integer"},"started_ms":{"type":"integer"},"state":{"enum":["idle","awaiting_approval","queued","running","succeeded","failed","cancelled","denied"]}},"required":["state"],"type":"object"}
+- application/vnd.pipeui.exit+json: {"properties":{"cancelled":{"type":"boolean"},"code":{"type":["integer","null"]},"duration_ms":{"minimum":0,"type":"integer"},"success":{"type":"boolean"},"timed_out":{"type":"boolean"}},"required":["success"],"type":"object"}
+- application/vnd.pipeui.event+json: {"properties":{"hit":{},"href":{"type":"string"},"modifiers":{"properties":{"alt":{"type":"boolean"},"ctrl":{"type":"boolean"},"meta":{"type":"boolean"},"shift":{"type":"boolean"}},"type":"object"},"type":{"type":"string"},"value":{}},"required":["type"],"type":"object"}
+- application/vnd.pipeui.files+json: {"properties":{"files":{"items":{"properties":{"change":{"enum":["created","modified","removed","renamed"]},"from":{"type":"string"},"mime":{"type":"string"},"modified_ms":{"type":"integer"},"path":{"type":"string"},"size":{"minimum":0,"type":"integer"}},"required":["path"],"type":"object"},"type":"array"}},"required":["files"],"type":"object"}
+- application/vnd.pipeui.file-ref+json: {"properties":{"change":{"enum":["created","modified","removed","renamed"]},"from":{"type":"string"},"mime":{"type":"string"},"modified_ms":{"type":"integer"},"path":{"type":"string"},"size":{"minimum":0,"type":"integer"}},"required":["path"],"type":"object"}
+- application/vnd.pipeui.error+json: {"properties":{"code":{"type":"string"},"errors":{"items":{"properties":{"message":{"type":"string"},"pointer":{"type":"string"}},"required":["pointer","message"],"type":"object"},"type":"array"},"hint":{"type":"string"},"message":{"type":"string"},"node":{"type":"string"},"pointer":{"type":"string"},"port":{"type":"string"}},"required":["message"],"type":"object"}
+
+# Webviews
+
+- Use a webview only when no catalog element fits, and always include a "note" saying why.
+- To preview a site, use "serve": {"dir": "site", "page": "index.html", "live": true}.
+- For a custom renderer, put the page in the panel folder's web/, declare its "ports", call pipeui.on(port, callback) then pipeui.ready(), and send results with pipeui.emit(port, value).
+- Style with the --pw-* variables.
+- Use bundled libraries by name; there's no network unless declared in "capabilities" and the user allows it.
+- Give it a "height" or "fill"; a web surface never sits inside a scroll.

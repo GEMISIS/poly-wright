@@ -247,8 +247,7 @@ impl Mime {
 
 impl fmt::Display for Mime {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.essence())?;
-        write_params(f, &self.params)
+        f.write_str(&format!("{}{}", self.essence(), params_text(&self.params)))
     }
 }
 
@@ -461,16 +460,18 @@ fn is_token(text: &str) -> bool {
 }
 
 /// `; name=value` for each parameter, quoting values that need it.
-fn write_params(f: &mut fmt::Formatter<'_>, params: &BTreeMap<String, String>) -> fmt::Result {
-    for (name, value) in params {
-        if is_token(value) {
-            write!(f, "; {name}={value}")?;
-        } else {
-            let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
-            write!(f, "; {name}=\"{escaped}\"")?;
-        }
-    }
-    Ok(())
+fn params_text(params: &BTreeMap<String, String>) -> String {
+    params
+        .iter()
+        .map(|(name, value)| {
+            if is_token(value) {
+                format!("; {name}={value}")
+            } else {
+                let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+                format!("; {name}=\"{escaped}\"")
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

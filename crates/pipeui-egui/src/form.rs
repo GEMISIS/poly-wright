@@ -1,0 +1,408 @@
+//! The form element: fields generated from a JSON Schema subset
+//! ([`crate::schema`]), validated inline, with a submit button. It emits
+//! `draft` after every edit, `dirty` when that changes, and `submit` with a
+//! valid value. A `conflict` while dirty shows "Changed on disk" with
+//! Reload and Keep mine.
+
+use std::collections::BTreeSet;
+
+use egui::{Margin, Stroke, Ui};
+use pipeui_core::payload::Payload;
+use pipeui_core::wellknown::ErrorInfo;
+use serde_json::{Map, Value};
+
+use crate::controls::{ButtonSpec, ButtonStyle, FieldSpec, NumberSpec};
+use crate::decode;
+use crate::elements::{Cx, El};
+use crate::inputs::number_json;
+use crate::schema::{self, Field, FieldKind};
+use crate::theme::Theme;
+
+/// What the conflict strip says.
+pub const CHANGED_ON_DISK: &str = "Changed on disk";
+/// The conflict strip's buttons.
+pub const RELOAD: &str = "Reload";
+/// See [`RELOAD`].
+pub const KEEP_MINE: &str = "Keep mine";
+/// The submit button's label when the form names none.
+pub const SAVE: &str = "Save";
+/// A strings field's buttons.
+pub const ADD: &str = "Add";
+/// See [`ADD`].
+pub const REMOVE: &str = "Remove";
+/// What a field the form can't edit says.
+pub const UNSUPPORTED: &str = "Edited in the file, not here.";
+/// What a form without a schema says.
+pub const NO_SCHEMA: &str = "This form has no schema.";
+
+/// A form's edits.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FormState {
+    /// The edited value, once the user edited (or a draft was restored).
+    pub draft: Option<Value>,
+    /// Whether there are unsaved edits.
+    pub dirty: bool,
+    /// Whether the current conflict was answered.
+    pub conflict_answered: bool,
+    /// Whether to show every field's problems (after a submit attempt).
+    pub show_all: bool,
+    /// The fields the user touched, by pointer.
+    pub touched: BTreeSet<String>,
+    /// The fields, for saving drafts without the secret ones.
+    pub fields: Vec<Field>,
+}
+
+impl FormState {
+    /// A form restored from a saved draft.
+    pub fn restored(draft: Value) -> Self {
+        Self {
+            draft: Some(draft),
+            dirty: true,
+            ..Self::default()
+        }
+    }
+
+    /// A new value arrived: it replaces the fields unless dirty.
+    pub fn received_value(&mut self) {
+        if !self.dirty {
+            self.draft = None;
+            self.touched.clear();
+            self.show_all = false;
+        }
+    }
+
+    /// A new conflict arrived.
+    pub fn conflict(&mut self) {
+        self.conflict_answered = false;
+    }
+
+    /// The draft to save, secret fields left out; none when clean.
+    pub fn saved(&self) -> Option<Value> {
+        let draft = self.draft.as_ref().filter(|_| self.dirty)?;
+        Some(schema::without_secrets(&self.fields, draft))
+    }
+}
+
+/// The schema a form's `schema` prop names: a name in the document's
+/// `schemas`, or an inline schema.
+fn schema_of<'a>(el: &'a El<'_>, cx: &'a Cx<'_>) -> Option<&'a Value> {
+    match el.element.prop("schema")? {
+        Value::String(name) => cx.schemas.get(name),
+        inline => Some(inline),
+    }
+}
+
+/// Fields from a JSON Schema, validated before submit.
+pub(crate) fn form(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
+    let theme = cx.host.theme().clone();
+    let Some(schema) = schema_of(el, cx).cloned() else {
+        ui.label(egui::RichText::new(NO_SCHEMA).color(theme.error));
+        return;
+    };
+    let fields = schema::fields(&schema, el.element.prop("fields"));
+    let base = cx
+        .value(el.node, "value")
+        .and_then(|payload| payload.as_json().ok())
+        .unwrap_or_else(|| Value::Object(Map::new()));
+    let reported = cx
+        .value(el.node, "errors")
+        .and_then(|payload| payload.from_json::<ErrorInfo>().ok())
+        .unwrap_or_default();
+    let has_conflict = cx.value(el.node, "conflict").is_some();
+    let mut state = cx.state(el.key).form.take().unwrap_or_default();
+    state.fields = fields.clone();
+    let mut value = state.draft.clone().unwrap_or(base);
+    let errors = schema::validate(&fields, &value);
+    let shown = |pointer: &str| {
+        let local = errors
+            .iter()
+            .filter(|error| state.show_all || state.touched.contains(&error.pointer))
+            .find(|error| error.pointer == pointer)
+            .map(|error| error.message.clone());
+        local.or_else(|| {
+            reported
+                .errors
+                .iter()
+                .find(|error| error.pointer == pointer)
+                .map(|error| error.message.clone())
+        })
+    };
+    let mut edits: Vec<String> = Vec::new();
+    let mut submit = false;
+    let mut answer = None;
+    ui.push_id(el.id(), |ui| {
+        ui.vertical(|ui| {
+            if has_conflict && state.dirty && !state.conflict_answered {
+                answer = conflict_strip(ui, &theme, cx);
+            }
+            if !reported.message.is_empty() {
+                ui.label(egui::RichText::new(&reported.message).color(theme.error));
+            }
+            let mut form = FormUi {
+                theme: &theme,
+                cx: &mut *cx,
+                value: &mut value,
+                edits: &mut edits,
+                shown: &shown,
+            };
+            for field in &fields {
+                form.field(ui, field);
+            }
+            let label = el.str("submit_label").unwrap_or(SAVE);
+            let spec = ButtonSpec {
+                label,
+                style: ButtonStyle::Primary,
+                icon: None,
+                busy: false,
+                enabled: true,
+            };
+            submit = cx.host.controls().button(ui, &spec).clicked();
+        });
+    });
+    match answer {
+        Some(true) => {
+            state.draft = None;
+            state.touched.clear();
+            state.conflict_answered = true;
+            set_dirty(&mut state, false, el, cx);
+            value = cx
+                .value(el.node, "value")
+                .and_then(|payload| payload.as_json().ok())
+                .unwrap_or_else(|| Value::Object(Map::new()));
+        }
+        Some(false) => state.conflict_answered = true,
+        None => {}
+    }
+    if !edits.is_empty() {
+        for pointer in edits {
+            state.touched.insert(pointer);
+        }
+        state.draft = Some(value.clone());
+        cx.emit(el.node, "draft", Payload::json(&value));
+        set_dirty(&mut state, true, el, cx);
+    }
+    if submit {
+        state.show_all = true;
+        if schema::validate(&fields, &value).is_empty() {
+            cx.emit(el.node, "submit", Payload::json(&value));
+            set_dirty(&mut state, false, el, cx);
+        }
+    }
+    cx.state(el.key).form = Some(state);
+}
+
+/// Set the dirty flag, emitting `dirty` when it changes.
+fn set_dirty(state: &mut FormState, dirty: bool, el: &El<'_>, cx: &mut Cx<'_>) {
+    if state.dirty != dirty {
+        state.dirty = dirty;
+        cx.emit(el.node, "dirty", Payload::json(&Value::Bool(dirty)));
+    }
+}
+
+/// The conflict strip: `Some(true)` for Reload, `Some(false)` for Keep mine.
+fn conflict_strip(ui: &mut Ui, theme: &Theme, cx: &mut Cx<'_>) -> Option<bool> {
+    egui::Frame::NONE
+        .fill(theme.warn.gamma_multiply(0.14))
+        .stroke(Stroke::new(1.0, theme.warn))
+        .corner_radius(theme.radius)
+        .inner_margin(Margin::same(8))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(CHANGED_ON_DISK).color(theme.warn));
+                let reload = button(ui, cx, RELOAD, ButtonStyle::Secondary);
+                let keep = button(ui, cx, KEEP_MINE, ButtonStyle::Plain);
+                match (reload, keep) {
+                    (true, _) => Some(true),
+                    (_, true) => Some(false),
+                    _ => None,
+                }
+            })
+            .inner
+        })
+        .inner
+}
+
+/// A plain enabled button; whether it was pressed.
+fn button(ui: &mut Ui, cx: &mut Cx<'_>, label: &str, style: ButtonStyle) -> bool {
+    let spec = ButtonSpec {
+        label,
+        style,
+        icon: None,
+        busy: false,
+        enabled: true,
+    };
+    cx.host.controls().button(ui, &spec).clicked()
+}
+
+/// Drawing a form's fields.
+struct FormUi<'a, 'c> {
+    /// The look.
+    theme: &'a Theme,
+    /// The drawing context.
+    cx: &'a mut Cx<'c>,
+    /// The value being edited.
+    value: &'a mut Value,
+    /// The pointers edited this frame.
+    edits: &'a mut Vec<String>,
+    /// A field's problem to show, by pointer.
+    shown: &'a dyn Fn(&str) -> Option<String>,
+}
+
+impl FormUi<'_, '_> {
+    /// One field, its help and its problem.
+    fn field(&mut self, ui: &mut Ui, field: &Field) {
+        let current = self
+            .value
+            .pointer(&field.pointer)
+            .cloned()
+            .unwrap_or(Value::Null);
+        let id = ui.scope_id().with(&field.pointer);
+        let changed = match &field.kind {
+            FieldKind::Text => {
+                let mut text = current.as_str().unwrap_or_default().to_owned();
+                let spec = FieldSpec {
+                    id,
+                    label: &field.label,
+                    placeholder: "",
+                    multiline: false,
+                    secret: field.secret,
+                    max_length: None,
+                };
+                let edited = self
+                    .cx
+                    .host
+                    .controls()
+                    .text_field(ui, &spec, &mut text)
+                    .changed();
+                edited.then_some(Value::String(text))
+            }
+            FieldKind::Choice(options) => {
+                let labels: Vec<String> = options.iter().map(decode::json_text).collect();
+                let mut selected = options.iter().position(|option| *option == current);
+                let edited = self
+                    .cx
+                    .host
+                    .controls()
+                    .select(ui, id, &field.label, &labels, &mut selected)
+                    .changed();
+                selected
+                    .and_then(|at| options.get(at).cloned())
+                    .filter(|_| edited)
+            }
+            FieldKind::Number | FieldKind::Integer => {
+                let integer = field.kind == FieldKind::Integer;
+                let mut number = current.as_f64().or(field.min).unwrap_or(0.0);
+                let spec = NumberSpec {
+                    label: &field.label,
+                    min: field.min,
+                    max: field.max,
+                    step: integer.then_some(1.0),
+                    slider: false,
+                    integer,
+                    unit: None,
+                };
+                let edited = self
+                    .cx
+                    .host
+                    .controls()
+                    .number(ui, &spec, &mut number)
+                    .changed();
+                let number = if integer { number.round() } else { number };
+                edited.then(|| number_json(number))
+            }
+            FieldKind::Bool => {
+                let mut on = current.as_bool().unwrap_or(false);
+                let edited = self
+                    .cx
+                    .host
+                    .controls()
+                    .toggle(ui, &field.label, &mut on)
+                    .changed();
+                edited.then_some(Value::Bool(on))
+            }
+            FieldKind::Strings => self.strings(ui, field, &current),
+            FieldKind::Object(children) => {
+                ui.label(
+                    egui::RichText::new(&field.label)
+                        .strong()
+                        .color(self.theme.text),
+                );
+                egui::Frame::NONE
+                    .inner_margin(Margin {
+                        left: 12,
+                        ..Margin::ZERO
+                    })
+                    .show(ui, |ui| {
+                        for child in children {
+                            self.field(ui, child);
+                        }
+                    });
+                None
+            }
+            FieldKind::Unsupported => {
+                ui.label(egui::RichText::new(&field.label).color(self.theme.text));
+                ui.label(egui::RichText::new(UNSUPPORTED).color(self.theme.text_tertiary));
+                None
+            }
+        };
+        if let Some(help) = &field.help {
+            ui.label(
+                egui::RichText::new(help)
+                    .size(self.theme.caption_size)
+                    .color(self.theme.text_secondary),
+            );
+        }
+        if let Some(problem) = (self.shown)(&field.pointer) {
+            ui.label(
+                egui::RichText::new(problem)
+                    .size(self.theme.caption_size)
+                    .color(self.theme.error),
+            );
+        }
+        if let Some(new) = changed {
+            schema::set(self.value, &field.pointer, new);
+            self.edits.push(field.pointer.clone());
+        }
+    }
+
+    /// A list of strings: a field per item with Remove, then Add.
+    fn strings(&mut self, ui: &mut Ui, field: &Field, current: &Value) -> Option<Value> {
+        let mut items: Vec<String> = current
+            .as_array()
+            .map(|items| items.iter().map(decode::json_text).collect())
+            .unwrap_or_default();
+        let mut edited = false;
+        let mut removed = None;
+        ui.label(egui::RichText::new(&field.label).color(self.theme.text));
+        for (at, item) in items.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                if button(ui, self.cx, REMOVE, ButtonStyle::Plain) {
+                    removed = Some(at);
+                }
+                let spec = FieldSpec {
+                    id: ui.scope_id().with((&field.pointer, at)),
+                    label: &format!("{} {}", field.label, at + 1),
+                    placeholder: "",
+                    multiline: false,
+                    secret: field.secret,
+                    max_length: None,
+                };
+                edited |= self
+                    .cx
+                    .host
+                    .controls()
+                    .text_field(ui, &spec, item)
+                    .changed();
+            });
+        }
+        if let Some(at) = removed {
+            items.remove(at);
+            edited = true;
+        }
+        if button(ui, self.cx, ADD, ButtonStyle::Plain) {
+            items.push(String::new());
+            edited = true;
+        }
+        edited.then(|| Value::Array(items.into_iter().map(Value::String).collect()))
+    }
+}

@@ -7,7 +7,7 @@ use crate::payload::PortMode::{self, Event, Stream, Value};
 use crate::wellknown::{ERROR, EVENT, EXIT, FILE_REF, FILES, RUN};
 
 /// A port.
-const fn port(
+pub(super) const fn port(
     name: &'static str,
     mimes: &'static [&'static str],
     mode: PortMode,

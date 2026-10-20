@@ -389,6 +389,23 @@ jobs:
       - name: Run info under the debugger
         run: cargo xtask debug --batch -- info samples/todo-web --json
 
+  # The JS engine pipeui-wasm embeds is a committed build of
+  # tools/pipeui-js-engine. `--check` rehashes the component against its
+  # .sha256 and the engine's sources against the hash recorded when it was
+  # built, so an engine edited without `cargo xtask js-engine`, or a component
+  # swapped by hand, fails here. No wasm toolchain needed; OS-independent.
+  js-engine:
+    name: JS engine is current
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache: "false"
+      - name: Check the committed engine against its hashes
+        run: cargo xtask js-engine --check
+
   # The single required check. Branch protection names one stable job instead
   # of every matrix leg, so adding a job or a leg never needs a settings change
   # - only an entry in `needs`, which `cargo xtask version --check` enforces.
@@ -400,7 +417,7 @@ jobs:
   ci-success:
     name: CI success
     if: always()
-    needs: [test, clippy, fmt, rustdoc, supply-chain, coverage, check-exclusions, guard-main-rs, guard-version-bump, debug-smoke]
+    needs: [test, clippy, fmt, rustdoc, supply-chain, coverage, check-exclusions, guard-main-rs, guard-version-bump, debug-smoke, js-engine]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -7,16 +7,15 @@ authors.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-description = "Web panels' host: the panel protocol, the bridge's checks and the webviews' lifecycle"
+description = "A2UI web panels' host over pipeui-web: the components' pages and window.polywright's checks"
 
 [dependencies]
+# The generic web host: the protocol, the content security policy, the
+# bundled libraries and the webviews' lifecycle.
+pipeui-web = { workspace = true }
 # The WebView component, and the project-path rules every request is held to.
 polywright-a2ui = { workspace = true }
 serde_json = { workspace = true }
-dunce = { workspace = true }
-# The injected import map's hash, so the content security policy can allow
-# exactly that one inline script.
-sha2 = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

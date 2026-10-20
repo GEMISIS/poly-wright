@@ -196,12 +196,43 @@ fn hosts_extend_and_override() {
     assert_eq!(catalog.kinds().last(), Some(&"diagram"));
 }
 
+/// Compare `actual` with the snapshot `name` in `snapshots/`, or rewrite
+/// the snapshot when `PIPEUI_UPDATE_SNAPSHOTS` is set.
+fn snapshot(name: &str, actual: &str) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/catalog/snapshots")
+        .join(name);
+    if std::env::var_os("PIPEUI_UPDATE_SNAPSHOTS").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, actual).unwrap();
+        return;
+    }
+    let expected = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        expected == actual,
+        "{name} changed; rerun with PIPEUI_UPDATE_SNAPSHOTS=1 and review the diff"
+    );
+}
+
+#[test]
+fn the_generated_schema_guide_and_reference_are_pinned() {
+    let catalog = Catalog::baseline();
+    let schema = catalog.json_schema();
+    snapshot(
+        "schema.json",
+        &format!("{}\n", serde_json::to_string_pretty(&schema).unwrap()),
+    );
+    snapshot("guide.txt", &catalog.guide());
+    snapshot("reference.md", &catalog.markdown());
+}
+
 #[test]
 fn generated_outputs_name_every_kind() {
     let catalog = Catalog::baseline();
     let schema = catalog.json_schema();
+    assert_eq!(crate::schema::check(&schema), Ok(()));
     assert_eq!(
-        schema["$defs"]["element"]["properties"]["kind"]["enum"]
+        schema["$defs"]["element"]["oneOf"]
             .as_array()
             .unwrap()
             .len(),
@@ -211,10 +242,43 @@ fn generated_outputs_name_every_kind() {
     let markdown = catalog.markdown();
     for kind in catalog.kinds() {
         assert!(guide.contains(&format!("## {kind}\n")), "{kind}");
-        assert!(markdown.contains(&format!("| {kind} |")), "{kind}");
+        assert!(markdown.contains(&format!("| `{kind}` |")), "{kind}");
+        assert!(
+            schema["$defs"][format!("element-{kind}")].is_object(),
+            "{kind}"
+        );
     }
     assert!(guide.contains("accepts: none") && guide.contains("props: none"));
-    assert!(guide.contains("label*"));
+    assert!(guide.contains("label* (string)"));
+    assert!(guide.is_ascii(), "the guide is plain ASCII");
+    for builtin in crate::builtins::BUILTINS {
+        assert!(
+            guide.contains(&format!("- {} [", builtin.name)),
+            "{}",
+            builtin.name
+        );
+    }
+    for mime in crate::wellknown::ALL {
+        assert!(guide.contains(mime), "{mime}");
+    }
+    for line in [
+        "Use a webview only when no catalog element fits, and always include a \"note\" saying why.",
+        "Style with the --pw-* variables.",
+    ] {
+        assert!(guide.contains(line), "{line}");
+    }
+}
+
+#[test]
+fn the_schema_refuses_what_the_checker_refuses() {
+    let schema = Catalog::baseline().json_schema();
+    let doc = serde_json::json!({
+        "pipeui": 1, "id": "x", "title": "x",
+        "ui": {"kind": "column", "children": [{"kind": "text", "bogus": 1}]},
+        "sources": {"t": {"kind": "timer", "every_ms": 5}}
+    });
+    let problems = crate::schema::validate(&schema, &doc);
+    assert!(!problems.is_empty());
 }
 
 #[test]
@@ -285,4 +349,18 @@ fn node_ports_follow_their_kind() {
     assert_eq!(emits, ["stdout", "stderr", "output", "exit", "state"]);
     let accepts: Vec<&str> = nodes::COMMAND_ACCEPTS.iter().map(|p| p.name).collect();
     assert_eq!(accepts, ["run", "cancel"]);
+}
+
+#[test]
+fn the_table_helpers_build_what_they_say() {
+    use super::{baseline, shape};
+    let port = baseline::port("p", &["text/plain"], PortMode::Value, "d");
+    assert_eq!((port.name, port.mode), ("p", PortMode::Value));
+    assert!(!baseline::prop("a", PropType::Bool, "d").required);
+    assert!(baseline::required("a", PropType::Bool, "d").required);
+    let layout = baseline::layout("k", "s", &[], "{}");
+    assert_eq!((layout.kind, layout.children), ("k", Children::Any));
+    assert_eq!(nodes::port("q", &[], PortMode::Event, "d").name, "q");
+    assert!(!shape::opt("o", shape::Ty::Str, "d").required);
+    assert!(shape::req("r", shape::Ty::Str, "d").required);
 }

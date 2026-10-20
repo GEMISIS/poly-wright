@@ -1,5 +1,5 @@
-//! What each page is given before it runs, and what the host runs in it
-//! later.
+//! What each A2UI page is given before it runs, and what the host runs in
+//! it later.
 //!
 //! [`init_script`] is `bridge.js` with the current theme and the project
 //! files' address filled in: it defines `window.polywright`, puts the

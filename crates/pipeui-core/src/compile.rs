@@ -14,26 +14,60 @@
 //!
 //! - Every element with an `id`, every source, transform, command and sink
 //!   is a [`Node`] in [`Compiled::nodes`], keyed by id.
+//! - A builtin transform that declares no `in`/`out` has its builtin's
+//!   ports filled in, and its mode set to the builtin's, both in
+//!   [`Compiled::doc`] and in its [`NodeKind::Transform`].
+//! - A lines-mode transform's one input port resolves as a `stream` port.
+//! - A `file` source's `value` port resolves to exactly the source's
+//!   `mime` (or its extension's type); a `file` sink's `write` port to its
+//!   `mime` when it declares one (anything otherwise), and its `conflict`
+//!   port to the file's type. A `form`'s `value`, `submit` and `draft`
+//!   ports carry its `schema`; a `state` sink's `set` port carries the
+//!   schema of the `state` source with the same key.
 //! - `via` chains are expanded: a pipe `a.x -> [t1, t2] -> b.y` becomes
 //!   `a.x -> t1.<in>`, `t1.<out> -> t2.<in>`, `t2.<out> -> b.y`. `collect`
 //!   and `debounce_ms` go on the first hop, `min_interval_ms` on the last.
-//! - A command's `triggers` become edges into `<command>.run`. Every edge
-//!   into a command's `run` from a non-element node carries
-//!   `min_interval_ms` (default [`crate::doc::DEFAULT_MIN_INTERVAL_MS`]).
+//! - A command's `triggers` become edges into `<command>.run`, each with
+//!   its `min_interval_ms` (default [`crate::doc::DEFAULT_MIN_INTERVAL_MS`]).
+//!   A pipe into a command's `run` carries `min_interval_ms` (the same
+//!   default) unless the pipe starts at an element: a click is deliberate,
+//!   so it gets only what the pipe sets.
+//! - An edge into a `debounce` builtin carries its `config.ms` (default
+//!   300) as `debounce_ms` unless the pipe sets one.
+//! - A collected stream whose type the consumer doesn't take is labelled
+//!   with [`Compiled::collect_label`] (a command's `text/plain` stdout
+//!   collected into an `application/json` input is parsed as JSON).
 //! - [`Compiled::order`] lists node ids so that every edge goes forward,
 //!   except edges into a `state` or `file` sink, which close a cycle
-//!   through storage and are delivered on the next tick.
+//!   through storage and are delivered on the next tick, and edges into an
+//!   element: an element is a pure endpoint (what it emits comes from the
+//!   user, never from what it is fed), so delivering to it is a
+//!   presentation update, and a button may both run a command and show
+//!   that command's `state` as `busy`.
 
-use std::collections::BTreeMap;
+mod assets;
+mod commands;
+mod graph;
+mod prepare;
+mod structure;
+mod types;
+mod ui;
+mod usage;
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
 use crate::catalog::Catalog;
 use crate::diag::Report;
-use crate::doc::{self, Command, Document, PortRef, Sink, Source, Transform};
+use serde::Deserialize;
+
+use crate::doc::{Command, Document, PortRef, Sink, Source, Transform};
 use crate::host::{AssetReader, TransformRunner};
-use crate::mime::MimePattern;
+use crate::mime::{Mime, MimePattern};
 use crate::payload::PortMode;
+
+pub use assets::{TEXT_CAP, WASM_CAP};
 
 /// A document that passed every check, as a graph the engine runs.
 #[derive(Debug, Clone, PartialEq)]
@@ -48,6 +82,28 @@ pub struct Compiled {
     pub order: Vec<String>,
     /// Warnings found along the way.
     pub warnings: Report,
+}
+
+impl Compiled {
+    /// The type the engine labels the value `edge` collects with, when it
+    /// is not the stream's own (see the module docs); `None` for an edge
+    /// that doesn't collect or whose consumer takes the stream's type.
+    pub fn collect_label(&self, edge: &Edge) -> Option<Mime> {
+        if !edge.collect {
+            return None;
+        }
+        let from = self.nodes.get(&edge.from.node)?;
+        let to = self.nodes.get(&edge.to.node)?;
+        let patterns: Vec<MimePattern> = from
+            .emits
+            .iter()
+            .filter(|port| port.name == edge.from.port)
+            .flat_map(|port| port.mimes.iter().cloned())
+            .collect();
+        let produced = types::exact(&patterns);
+        let consumer = to.accepts.iter().find(|port| port.name == edge.to.port)?;
+        types::collect_label(&produced, consumer)
+    }
 }
 
 /// One node of the graph.
@@ -121,14 +177,37 @@ pub fn compile(
     catalog: &Catalog,
     assets: &dyn AssetReader,
 ) -> Result<Compiled, Report> {
-    let _ = (catalog, assets);
-    let doc = doc::parse_value(doc)?;
+    let mut report = Report::new();
+    structure::Walk {
+        report: &mut report,
+        catalog,
+        schemas: BTreeSet::new(),
+    }
+    .document(doc);
+    // The structural pass accepts exactly the shapes serde reads, so a
+    // document it passes always parses.
+    let parsed = Document::deserialize(doc).ok();
+    let Some(parsed) = parsed.filter(|_| report.is_ok()) else {
+        return Err(report);
+    };
+    let mut ctx = graph::Ctx::new(parsed, catalog);
+    graph::nodes(&mut ctx);
+    types::schema_names(&mut ctx);
+    graph::edges(&mut ctx);
+    commands::check(&mut ctx);
+    types::edges(&mut ctx);
+    let order = graph::order(&mut ctx);
+    assets::check(&mut ctx, assets);
+    usage::check(&mut ctx);
+    if !ctx.report.is_ok() {
+        return Err(ctx.report);
+    }
     Ok(Compiled {
-        doc,
-        nodes: BTreeMap::new(),
-        edges: Vec::new(),
-        order: Vec::new(),
-        warnings: Report::new(),
+        doc: ctx.doc,
+        nodes: ctx.nodes,
+        edges: ctx.edges,
+        order,
+        warnings: ctx.report,
     })
 }
 
@@ -141,9 +220,15 @@ pub fn check(
     assets: &dyn AssetReader,
     transforms: Option<&dyn TransformRunner>,
 ) -> Report {
-    let _ = transforms;
     match compile(doc, catalog, assets) {
-        Ok(compiled) => compiled.warnings,
+        Ok(compiled) => {
+            let mut report = compiled.warnings.clone();
+            prepare::check(&compiled, assets, transforms, &mut report);
+            report
+        }
         Err(report) => report,
     }
 }
+
+#[cfg(test)]
+mod tests;

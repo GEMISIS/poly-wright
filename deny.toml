@@ -74,6 +74,10 @@ allow = [
     # option-ext (dirs -> dirs-sys, which finds the per-user settings
     # directory). File-level copyleft only; Leviath allows it too.
     "MPL-2.0",
+    # wasmtime, cranelift, wasmtime-wasi and their internal crates (pipeui-wasm's
+    # transform sandbox): Apache-2.0 with the LLVM exception, which waives the
+    # attribution requirement for compiled object code.
+    "Apache-2.0 WITH LLVM-exception",
 ]
 confidence-threshold = 0.9
 

@@ -5,8 +5,8 @@ use std::rc::Rc;
 use serde_json::json;
 
 use super::*;
-use crate::WebSurface;
 use crate::tests::panel_page;
+use crate::{PixelRect, Theme, WebSurface};
 
 /// What every fake webview was told, in order, as `<key> <call>`.
 type Log = Rc<RefCell<Vec<String>>>;
@@ -440,5 +440,33 @@ fn a_player_says_where_playback_stands_and_is_told_to_change_it() {
         [
             "model:robot eval window.__polywright_host&&window.__polywright_host.control({\"time\":4.5});"
         ]
+    );
+}
+
+#[test]
+fn size_changes_are_coalesced_and_counted() {
+    let mut rig = Rig::new();
+    rig.sync(&frame(vec![(page(), Some(at(0)))]));
+    rig.take_log();
+    let mut bigger = frame(vec![(
+        page(),
+        Some(PixelRect {
+            width: 500,
+            ..at(0)
+        }),
+    )]);
+    bigger.now = 10.05;
+    rig.sync(&bigger);
+    assert!(rig.take_log().is_empty(), "too soon to resize");
+    let wake = rig.host.next_wake().expect("a resize is due");
+    assert!((wake - 0.05).abs() < 1e-9, "{wake}");
+    bigger.now = 10.2;
+    rig.sync(&bigger);
+    assert_eq!(rig.take_log(), ["model:map bounds 0,20 500x200"]);
+    assert_eq!(rig.host.next_wake(), None);
+    let stats = rig.host.stats();
+    assert_eq!(
+        (stats.views, stats.showing, stats.resizes_per_s),
+        (1, 1, 1.0)
     );
 }
