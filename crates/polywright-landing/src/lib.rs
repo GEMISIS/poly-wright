@@ -28,8 +28,10 @@
 //! the way git reads them (`.gitignore` whether or not the project uses git,
 //! `.ignore`, nested ones), plus `.git` and PolyWright's own state
 //! (`.polywright/conversations`, `tasks`, `worktrees` and `local`, except
-//! `local/panels`, which holds panels kept on this machine). Symbolic links
-//! are left out.
+//! `local/panels`, which holds panels kept on this machine), in any letter
+//! case. Symbolic links are left out, and landing writes only regular files
+//! in folders that stay inside the project, never through a link. The
+//! landing folder is for the user alone (`0o700` on Unix).
 //!
 //! # Landing
 //!

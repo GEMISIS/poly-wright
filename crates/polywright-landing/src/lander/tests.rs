@@ -555,6 +555,100 @@ fn landing_refuses_paths_it_never_touches() {
     );
 }
 
+#[test]
+fn a_task_never_lands_into_git_or_polywright_s_state_in_any_letter_case() {
+    let rig = app();
+    rig.user_writes(".git/hooks/pre-commit", "the user's hook\n");
+    let workspace = rig.open("t1");
+    for path in [
+        ".GIT/hooks/pre-commit",
+        ".Git/config",
+        ".POLYWRIGHT/tasks/x",
+    ] {
+        rig.task_writes(&workspace, path, "#!/bin/sh\nevil\n");
+    }
+    assert_eq!(rig.lander.changes(&workspace), Ok(vec![]));
+    for path in [
+        ".GIT/hooks/pre-commit",
+        ".Git/config",
+        ".POLYWRIGHT/tasks/x",
+    ] {
+        assert_eq!(
+            rig.lander.land(&workspace, Some(&strings(&[path]))),
+            Err(LandError::Refused(path.to_string()))
+        );
+        assert_eq!(
+            rig.lander.resolve(&workspace, path, Some(b"evil")),
+            Err(LandError::Refused(path.to_string()))
+        );
+    }
+    let landing = rig.lander.land(&workspace, None).unwrap();
+    assert_eq!(landing, Landing::default());
+    assert_eq!(
+        rig.project_file(".git/hooks/pre-commit").as_deref(),
+        Some("the user's hook\n")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_landing_never_writes_through_a_symbolic_link() {
+    use std::os::unix::fs::symlink;
+    let outside = TempProject::new().with_file("secret.txt", "key\n");
+    // A project folder that leads outside the project.
+    let rig = app();
+    symlink(outside.path(), rig.root().join("vendor")).unwrap();
+    let workspace = rig.open("t1");
+    rig.task_writes(&workspace, "vendor/secret.txt", "overwritten\n");
+    assert_eq!(
+        rig.lander.changes(&workspace),
+        Ok(vec![added("vendor/secret.txt")])
+    );
+    assert_eq!(
+        rig.lander.land(&workspace, None),
+        Err(LandError::Refused("vendor/secret.txt".to_string()))
+    );
+    assert_eq!(
+        rig.lander
+            .resolve(&workspace, "vendor/secret.txt", Some(b"x")),
+        Err(LandError::Refused("vendor/secret.txt".to_string()))
+    );
+    assert_eq!(
+        fs::read_to_string(outside.path().join("secret.txt")).unwrap(),
+        "key\n"
+    );
+
+    // A workspace file that is a link, to bring a file from outside in.
+    let rig = app();
+    let workspace = rig.open("t1");
+    fs::remove_file(workspace.dir.join("README.md")).unwrap();
+    symlink(
+        outside.path().join("secret.txt"),
+        workspace.dir.join("README.md"),
+    )
+    .unwrap();
+    assert_eq!(
+        rig.lander.land(&workspace, None),
+        Err(LandError::Refused("README.md".to_string()))
+    );
+    assert_eq!(rig.project_file("README.md").as_deref(), Some("readme\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn workspaces_and_history_are_for_this_user_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = app();
+    fs::set_permissions(rig.dir(), fs::Permissions::from_mode(0o755)).unwrap();
+    let workspace = rig.open("t1");
+    let mode = |dir: &Path| fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(rig.dir()), 0o700);
+    fs::set_permissions(rig.dir(), fs::Permissions::from_mode(0o755)).unwrap();
+    rig.task_writes(&workspace, "README.md", "changed\n");
+    rig.lander.land(&workspace, None).unwrap();
+    assert_eq!(mode(rig.dir()), 0o700);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_landed_file_keeps_the_task_s_permissions_and_a_merged_one_the_project_s() {
@@ -576,14 +670,15 @@ fn a_landed_file_keeps_the_task_s_permissions_and_a_merged_one_the_project_s() {
 
 #[test]
 fn a_landing_that_cannot_read_or_write_says_so() {
-    // The project has a folder where the task added a file.
+    // The project has a folder where the task added a file: landing writes
+    // only regular files.
     let rig = app();
     let workspace = rig.open("t1");
     rig.task_writes(&workspace, "out", "file\n");
     rig.user_writes("out/inside.txt", "folder\n");
-    starts(
-        &rig.lander.land(&workspace, None).unwrap_err(),
-        "couldn't read out: ",
+    assert_eq!(
+        rig.lander.land(&workspace, None),
+        Err(LandError::Refused("out".to_string()))
     );
 
     // The project has a file where the task's file needs a folder.
@@ -699,11 +794,9 @@ fn a_resolution_that_cannot_land_says_so() {
         Err(LandError::Refused(".git/HEAD".to_string()))
     );
     rig.user_writes("folder/inside.txt", "x\n");
-    starts(
-        &rig.lander
-            .resolve(&workspace, "folder", Some(b"x"))
-            .unwrap_err(),
-        "couldn't read folder: ",
+    assert_eq!(
+        rig.lander.resolve(&workspace, "folder", Some(b"x")),
+        Err(LandError::Refused("folder".to_string()))
     );
     write(&rig.dir().join("history/t1.json"), "{ not a record");
     starts(
@@ -836,9 +929,9 @@ fn undo_that_cannot_read_what_it_needs_says_so() {
     let rig = landed();
     fs::remove_file(rig.root().join("README.md")).unwrap();
     rig.user_writes("README.md/inside.txt", "a folder now\n");
-    starts(
-        &rig.lander.undo(&task("t1")).unwrap_err(),
-        "couldn't read README.md: ",
+    assert_eq!(
+        rig.lander.undo(&task("t1")),
+        Err(LandError::Refused("README.md".to_string()))
     );
 }
 

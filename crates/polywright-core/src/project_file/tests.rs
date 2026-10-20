@@ -25,7 +25,15 @@ fn only_plain_paths_inside_the_project_and_outside_git_open() {
             Some(format!("{outside} isn't a file inside the project.")),
         );
     }
-    for git in [".git/config", "sub/.git/HEAD", ".git"] {
+    // In any letter case: macOS and Windows ignore it.
+    for git in [
+        ".git/config",
+        "sub/.git/HEAD",
+        ".git",
+        ".GIT/hooks/pre-commit",
+        ".Git/config",
+        "sub/.gIT/HEAD",
+    ] {
         assert_eq!(
             refusal(git),
             Some(format!(
@@ -93,6 +101,26 @@ fn a_link_out_of_the_project_is_refused() {
     assert_eq!(
         read(temp.path(), "dir/new.txt"),
         Err("dir/new.txt leads outside the project.".to_owned())
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_into_git_is_refused() {
+    let temp = TempProject::new().with_file(".git/hooks/pre-commit", "#!/bin/sh\n");
+    std::os::unix::fs::symlink(temp.path().join(".git"), temp.path().join("repo")).unwrap();
+    for path in ["repo/hooks/pre-commit", "repo/hooks/new"] {
+        assert_eq!(
+            read(temp.path(), path),
+            Err(format!(
+                "{path} is inside .git, which belongs to version control."
+            ))
+        );
+    }
+    assert!(write(temp.path(), "repo/hooks/pre-commit", "evil\n", false).is_err());
+    assert_eq!(
+        std::fs::read_to_string(temp.path().join(".git/hooks/pre-commit")).unwrap(),
+        "#!/bin/sh\n"
     );
 }
 

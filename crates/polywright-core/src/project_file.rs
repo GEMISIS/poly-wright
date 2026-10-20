@@ -64,7 +64,8 @@ pub struct Opened {
 pub type Stamp = Option<(Option<SystemTime>, u64)>;
 
 /// Why `path` is not a project file the editor opens, or `None` when it is:
-/// relative, `/`-separated plain names, and none of them `.git`.
+/// relative, `/`-separated plain names, and none of them `.git` in any
+/// letter case.
 pub fn refusal(path: &str) -> Option<String> {
     if path.trim().is_empty() {
         return Some("No file was named.".to_owned());
@@ -77,12 +78,23 @@ pub fn refusal(path: &str) -> Option<String> {
     {
         return Some(format!("{path} isn't a file inside the project."));
     }
-    if relative.components().any(|part| part.as_os_str() == ".git") {
-        return Some(format!(
-            "{path} is inside .git, which belongs to version control."
-        ));
+    if in_git(relative) {
+        return Some(in_git_refusal(path));
     }
     None
+}
+
+/// Whether one of `relative`'s parts is `.git`, in any letter case, since
+/// macOS and Windows ignore it: `.GIT/hooks` is `.git/hooks` there.
+pub(crate) fn in_git(relative: &Path) -> bool {
+    relative
+        .components()
+        .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
+}
+
+/// Why `path`, inside `.git`, is refused.
+pub(crate) fn in_git_refusal(path: &str) -> String {
+    format!("{path} is inside .git, which belongs to version control.")
 }
 
 /// Read `path` in the project at `root` for the editor.
@@ -205,6 +217,10 @@ fn located(root: &Path, path: &str) -> Result<PathBuf, String> {
     };
     if !real.starts_with(&root) {
         return Err(format!("{path} leads outside the project."));
+    }
+    // A link may lead into .git, which the path itself does not name.
+    if real.strip_prefix(&root).is_ok_and(in_git) {
+        return Err(in_git_refusal(path));
     }
     if rest.is_empty() && real.is_dir() {
         return Err(format!("{path} is a folder."));

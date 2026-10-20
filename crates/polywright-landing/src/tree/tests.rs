@@ -39,6 +39,97 @@ fn git_and_polywright_s_own_state_are_left_alone() {
 }
 
 #[test]
+fn letter_case_does_not_let_a_task_into_git_or_polywright_s_state() {
+    // macOS and Windows ignore letter case: `.GIT/hooks` is `.git/hooks`.
+    for path in [
+        ".GIT/hooks/x",
+        ".Git/config",
+        "vendor/.gIt/HEAD",
+        ".POLYWRIGHT/tasks/x",
+        ".Polywright/Conversations/c.jsonl",
+        ".polywright/WORKTREES/t/a.js",
+        ".polywright/Local/docs/notes.md",
+    ] {
+        let parts: Vec<&str> = path.split('/').collect();
+        assert!(excluded(&parts), "{path}");
+        assert_eq!(check(path), Err(LandError::Refused(path.to_string())));
+    }
+    assert_eq!(check(".POLYWRIGHT/Local/Panels/mine.json"), Ok(()));
+}
+
+#[test]
+fn only_regular_files_inside_the_root_are_plain() {
+    let temp = TempProject::new()
+        .with_file("a.txt", "a\n")
+        .with_dir("folder");
+    let root = temp.path();
+    assert_eq!(plain(root, "a.txt"), Ok(()));
+    assert_eq!(plain(root, "new/deep/b.txt"), Ok(()));
+    assert_eq!(
+        plain(root, "folder"),
+        Err(LandError::Refused("folder".to_string()))
+    );
+    let error = plain(&root.join("gone"), "a.txt").unwrap_err();
+    assert!(
+        error.to_string().starts_with("couldn't read a.txt: "),
+        "{error}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symbolic_link_is_never_plain() {
+    use std::os::unix::fs::symlink;
+    let outside = TempProject::new().with_file("secret.txt", "key\n");
+    let temp = TempProject::new()
+        .with_file("a.txt", "a\n")
+        .with_dir("inner");
+    let root = temp.path();
+    symlink(outside.path().join("secret.txt"), root.join("link.txt")).unwrap();
+    symlink(outside.path(), root.join("escape")).unwrap();
+    symlink(root.join("inner"), root.join("within")).unwrap();
+    symlink(root.join("nowhere"), root.join("dangling")).unwrap();
+    for path in [
+        "link.txt",
+        "escape/secret.txt",
+        "escape/new.txt",
+        "dangling/x",
+    ] {
+        assert_eq!(plain(root, path), Err(LandError::Refused(path.to_string())));
+    }
+    assert_eq!(plain(root, "within/new.txt"), Ok(()));
+}
+
+#[test]
+fn a_private_folder_is_made_with_its_parents() {
+    let temp = TempProject::new().with_file("file", "not a folder");
+    let dir = temp.path().join("landing/app");
+    private_dir(&dir).unwrap();
+    assert!(dir.is_dir());
+    // Twice is fine.
+    private_dir(&dir).unwrap();
+    let error = private_dir(&temp.path().join("file/below")).unwrap_err();
+    assert!(error.to_string().starts_with("couldn't make "), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_private_folder_is_for_this_user_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = TempProject::new();
+    let mode = |dir: &Path| fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+    let landing = temp.path().join("landing");
+    let dir = landing.join("app");
+    private_dir(&dir).unwrap();
+    assert_eq!(mode(&landing), 0o700);
+    assert_eq!(mode(&dir), 0o700);
+    // One made before, open to others, is made private.
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    private_dir(&dir).unwrap();
+    assert_eq!(mode(&dir), 0o700);
+}
+
+#[test]
 fn only_plain_relative_paths_are_project_files() {
     for path in [
         "",
