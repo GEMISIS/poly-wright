@@ -44,9 +44,9 @@ pub(crate) fn load(root: &Path, path: &str, max: u64) -> PictureLoad {
     }
 }
 
-/// The kinds of picture decoded here: PNG and JPEG. GIF and WebP wait for
-/// their decoders.
-pub(crate) const DECODED: [&str; 3] = ["png", "jpg", "jpeg"];
+/// The kinds of picture decoded here: PNG, JPEG, GIF (its first frame) and
+/// WebP.
+pub(crate) const DECODED: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
 /// `bytes`, the file `path`, decoded and scaled down to [`MAX_SIDE`].
 pub(crate) fn decode(path: &str, bytes: &[u8]) -> PictureLoad {

@@ -32,6 +32,19 @@ fn png_and_jpeg_pictures_decode_to_their_pixels() {
 }
 
 #[test]
+fn gif_and_webp_pictures_decode_too() {
+    let PictureLoad::Ready(gif) = decode("a.gif", &encoded(2, 3, ImageFormat::Gif)) else {
+        panic!("decodes");
+    };
+    assert_eq!((gif.width, gif.height), (2, 3));
+    let PictureLoad::Ready(webp) = decode("b.WEBP", &encoded(5, 1, ImageFormat::WebP)) else {
+        panic!("decodes");
+    };
+    assert_eq!((webp.width, webp.height), (5, 1));
+    assert_eq!(&webp.rgba[..4], &[200, 40, 60, 255]);
+}
+
+#[test]
 fn a_large_picture_is_scaled_down_to_its_longest_side() {
     let PictureLoad::Ready(wide) = decode("w.png", &encoded(MAX_SIDE * 2, 8, ImageFormat::Png))
     else {
@@ -43,8 +56,8 @@ fn a_large_picture_is_scaled_down_to_its_longest_side() {
 #[test]
 fn what_is_not_a_picture_here_says_why() {
     assert_eq!(
-        decode("a.gif", b"GIF89a"),
-        PictureLoad::Failed("PolyWright can't show .gif pictures yet.".to_owned())
+        decode("a.bmp", b"BM"),
+        PictureLoad::Failed("PolyWright can't show .bmp pictures yet.".to_owned())
     );
     assert_eq!(
         decode("noext", b""),

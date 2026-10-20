@@ -133,7 +133,7 @@ getrandom = "0.4"
 # worker. Already in the tree through eframe; only PNG and JPEG decoders.
 # GIF and WebP need the `gif` and `webp` features, whose crates are not
 # vendored yet, so those files show a placeholder until then.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 
 # The async runtime behind every network client. It lives on the worker side
 # only: `cargo xtask structure` keeps it out of polywright-ui.
