@@ -200,7 +200,7 @@ fn sync(ui: &Ui, key: &str, bind: &BTreeMap<String, Bind>, ctx: &mut TreeCtx<'_,
         step
     });
     for (target, value) in step.edits {
-        super::write(ctx, Some(target), EditValue::Json(value));
+        super::write(ctx, target, EditValue::Json(value));
     }
 }
 

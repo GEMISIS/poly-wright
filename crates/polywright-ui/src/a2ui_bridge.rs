@@ -73,8 +73,9 @@ pub(crate) fn edit_file(
     set_value(&mut json, pointer, value.json()).map_err(describe)?;
     let text = serde_json::to_string_pretty(&json).expect("JSON values always serialize") + "\n";
     files.insert(file.to_owned(), text.clone());
-    let tree = render_with_files(surface, files).map_err(describe)?;
-    Ok((tree, text))
+    render_with_files(surface, files)
+        .map(|tree| (tree, text))
+        .map_err(describe)
 }
 
 /// `error` in words the user (and the agent that wrote the view) can act on.

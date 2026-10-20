@@ -90,3 +90,19 @@ fn a_panel_s_picture_loads_off_the_ui_thread() {
     );
     h.stop();
 }
+
+#[test]
+fn a_panel_s_state_is_written_back_on_command() {
+    let mut h = Rig::new(Vec::new()).start();
+    h.send(Command::SavePanelState {
+        view: "cut".to_owned(),
+        path: "docs/elsewhere.json".to_owned(),
+        text: "{}".to_owned(),
+    });
+    let refused = h.next("the refusal", &|e| matches!(e, Event::Refused { .. }));
+    assert!(matches!(
+        refused,
+        Event::Refused { subject: polywright_core::worker::Subject::View(view), .. } if view == "cut"
+    ));
+    h.stop();
+}

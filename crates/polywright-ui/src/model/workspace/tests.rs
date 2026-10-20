@@ -295,3 +295,37 @@ fn a_panel_a_task_adds_previews_from_its_file_alone() {
     workspace.preview("ghost", &task("t1"));
     assert_eq!(workspace.shown("ghost"), None, "nothing to draw it from");
 }
+
+#[test]
+fn an_edit_of_a_view_s_own_state_file_writes_it_and_returns_its_text() {
+    const STATE: &str = ".polywright/panels/todos/state.json";
+    let mut workspace = Workspace::default();
+    workspace.loaded(manifest(vec![
+        view("todos", "Todos", TODO_VIEW, true),
+        view("broken", "Broken", "{}", true),
+    ]));
+    let text = workspace
+        .apply_edit("todos", Some(STATE), "/in", EditValue::Json(2.5.into()))
+        .expect("written");
+    assert!(text.contains("\"in\": 2.5"), "{text}");
+    assert_eq!(workspace.files["todos"].text[STATE], text);
+    // A pointer that can't be written is reported in place.
+    let none = workspace.apply_edit("todos", Some(STATE), "/in/deeper", EditValue::Bool(true));
+    assert_eq!(none, None);
+    let drawn = workspace
+        .get("todos")
+        .expect("todos")
+        .drawn
+        .clone()
+        .expect("drew");
+    assert!(drawn.edit_error.is_some());
+    // Views that are not there, or did not draw, write nothing.
+    assert_eq!(
+        workspace.apply_edit("broken", Some(STATE), "/x", EditValue::Bool(true)),
+        None
+    );
+    assert_eq!(
+        workspace.apply_edit("missing", Some(STATE), "/x", EditValue::Bool(true)),
+        None
+    );
+}

@@ -231,25 +231,36 @@ fn part(
 ) -> Result<(&'static str, Vec<u8>), Refusal> {
     declared(page, path)?;
     let full = inside(&page.root, &page.root.join(path), path)?;
-    let unread = |e: io::Error| unreadable(path, &e);
-    let mut file = std::fs::File::open(&full).map_err(unread)?;
-    let size = file.metadata().map_err(unread)?.len();
-    let (first, last) = match wanted {
-        Wanted::From(first, last) => (first, last.unwrap_or(u64::MAX).min(size.saturating_sub(1))),
-        Wanted::Last(count) => (size.saturating_sub(count), size.saturating_sub(1)),
-    };
+    let (size, first, bytes) = std::fs::File::open(&full)
+        .and_then(|file| file.metadata().map(|metadata| (file, metadata.len())))
+        .and_then(|(mut file, size)| {
+            let (first, last) = span(wanted, size);
+            let length = match first < size {
+                true => (last - first + 1).min(SERVE_CAP),
+                false => 0,
+            };
+            let mut bytes = Vec::new();
+            file.seek(SeekFrom::Start(first.min(size)))
+                .and_then(|_| file.take(length).read_to_end(&mut bytes))
+                .map(|_| (size, first, bytes))
+        })
+        .map_err(|e| unreadable(path, &e))?;
     if first >= size {
         headers.push(("Content-Range", format!("bytes */{size}")));
         return Err(Refusal::new(416, format!("{path} has no byte {first}")));
     }
-    let length = (last - first + 1).min(SERVE_CAP);
-    let mut bytes = Vec::new();
-    file.seek(SeekFrom::Start(first))
-        .and_then(|_| file.take(length).read_to_end(&mut bytes))
-        .map_err(unread)?;
     let last = (first + bytes.len() as u64).saturating_sub(1);
     headers.push(("Content-Range", format!("bytes {first}-{last}/{size}")));
     Ok((mime(path), bytes))
+}
+
+/// The first and last byte `wanted` names in a file of `size` bytes.
+fn span(wanted: Wanted, size: u64) -> (u64, u64) {
+    let end = size.saturating_sub(1);
+    match wanted {
+        Wanted::From(first, last) => (first, last.unwrap_or(u64::MAX).min(end)),
+        Wanted::Last(count) => (size.saturating_sub(count), end),
+    }
 }
 
 /// Refuse `path` unless `page` declared it.

@@ -24,10 +24,9 @@ const STATE: &str = ".polywright/panels/cut/state.json";
 /// A gallery: pictures as tiles, one full width, one bound to nothing.
 const GALLERY: &str = r#"{"components": [
   {"id": "root", "component": "Column", "children": ["tiles", "wide", "none", "short"]},
-  {"id": "tiles", "component": "Row", "children": ["a", "b", "col"]},
+  {"id": "tiles", "component": "Row", "children": ["a", "b", "c"]},
   {"id": "a", "component": "Image", "src": "art/a.png", "alt": "Cover A", "caption": "Episode 12", "fit": "cover", "height": 90},
   {"id": "b", "component": "Image", "src": "art/b.png", "alt": "Cover B", "fit": "contain", "height": 90},
-  {"id": "col", "component": "Column", "children": ["c"]},
   {"id": "c", "component": "Image", "src": "art/c.gif", "alt": "Cover C", "height": 90},
   {"id": "wide", "component": "Image", "src": "art/wide.png", "alt": "The set", "caption": ""},
   {"id": "none", "component": "Image", "src": {"path": "/nothing"}, "alt": "Nothing"},
@@ -37,7 +36,8 @@ const GALLERY: &str = r#"{"components": [
 /// A cut: a video bound to the panel's data and state, a scrub slider and
 /// buttons.
 const CUT: &str = r#"{"components": [
-  {"id": "root", "component": "Column", "children": ["video", "scrub", "rate", "play", "set-in", "inert"]},
+  {"id": "root", "component": "Column", "children": ["video", "scrub", "rate", "play", "set-in", "inert", "plain"]},
+  {"id": "plain", "component": "Video", "file": "footage/b-roll.mp4", "height": 120},
   {"id": "video", "component": "Video", "file": "footage/clip.mp4", "height": 200, "trim": true,
    "bind": {"time": {"file": ".polywright/panels/cut/state.json", "path": "/time"},
             "playing": "/playing",
@@ -229,4 +229,14 @@ fn a_slider_scrubs_and_snaps_to_its_step() {
     assert_eq!(state["time"], json!(0.5));
     // A slider bound to nothing does nothing.
     assert!(rig.has_label("Value"));
+}
+
+#[test]
+fn a_video_whose_player_could_not_start_says_so() {
+    let _trace = tracing_guard();
+    let mut rig = rig(true, "cut", "Cut", CUT);
+    rig.web.fail(&["cut:plain"], "no webview here");
+    rig.harness.run();
+    rig.harness.run();
+    assert!(rig.has_label("Video: footage/b-roll.mp4"));
 }

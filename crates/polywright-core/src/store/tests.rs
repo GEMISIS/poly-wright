@@ -1172,6 +1172,11 @@ fn a_panel_plan_that_cannot_be_read_or_removed_says_why() {
         variant(&store.save_panel_plan(&plan("task_a")).unwrap_err()),
         "Io"
     );
+    // The plans' folder is a file: they can't be listed.
+    let folder = store.dir().join(PIPELINES_DIR);
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::write(&folder, "x").unwrap();
+    assert_eq!(variant(&store.load_panel_plans().unwrap_err()), "Io");
 }
 
 #[test]

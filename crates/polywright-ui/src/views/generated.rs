@@ -303,15 +303,6 @@ pub(crate) fn node(ui: &mut Ui, tree: &Node, ctx: &mut TreeCtx<'_, '_>) {
             });
             ctx.in_row = outer;
         }
-        Node::Column(children) if ctx.in_row => {
-            // A column in a row starts its own layout.
-            ctx.in_row = false;
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = space::S12;
-                children_of(ui, children, ctx);
-            });
-            ctx.in_row = true;
-        }
         Node::Column(children) => {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = space::S12;
@@ -351,8 +342,8 @@ pub(crate) fn node(ui: &mut Ui, tree: &Node, ctx: &mut TreeCtx<'_, '_>) {
                 });
             });
             let changed = value != *checked;
-            if changed {
-                write(ctx, path.as_deref().map(data), EditValue::Bool(value));
+            if let Some(path) = path.as_deref().filter(|_| changed) {
+                write(ctx, data(path), EditValue::Bool(value));
             }
         }
         Node::TextField {
@@ -373,8 +364,8 @@ pub(crate) fn node(ui: &mut Ui, tree: &Node, ctx: &mut TreeCtx<'_, '_>) {
                 });
             });
             let changed = text != *value;
-            if changed {
-                write(ctx, path.as_deref().map(data), EditValue::Text(text));
+            if let Some(path) = path.as_deref().filter(|_| changed) {
+                write(ctx, data(path), EditValue::Text(text));
             }
         }
         Node::Markdown { id, text } => content::markdown(ui, id, text, ctx),
@@ -611,7 +602,7 @@ fn button(
         .clicked();
     if let Some(local) = local.filter(|_| clicked) {
         let value = EditValue::Json(local.value.clone());
-        write(ctx, Some(local.target.clone()), value);
+        write(ctx, local.target.clone(), value);
         return;
     }
     if let Some(action) = action.filter(|_| clicked) {
@@ -628,12 +619,9 @@ fn data(path: &str) -> Target {
     Target::Data(path.to_owned())
 }
 
-/// Queue an edit of `target` to `value`, when the control is bound: an
-/// unbound control is read-only, so it never changes.
-pub(crate) fn write(ctx: &mut TreeCtx<'_, '_>, target: Option<Target>, value: EditValue) {
-    let Some(target) = target else {
-        return;
-    };
+/// Queue an edit of `target` to `value`. An unbound control is read-only,
+/// so it never asks.
+pub(crate) fn write(ctx: &mut TreeCtx<'_, '_>, target: Target, value: EditValue) {
     let (file, path) = match target {
         Target::Data(path) => (None, path),
         Target::File { file, pointer } => (Some(file), pointer),
@@ -650,7 +638,8 @@ pub(crate) fn write(ctx: &mut TreeCtx<'_, '_>, target: Option<Target>, value: Ed
 /// snapped to its step.
 fn slider(ui: &mut Ui, slider: &SliderNode<'_>, ctx: &mut TreeCtx<'_, '_>) {
     let p = colors(ui);
-    let mut value = slider.value as f32;
+    let before = slider.value as f32;
+    let mut value = before;
     let name = slider.label.unwrap_or("Value");
     ui.push_id(slider.id, |ui| {
         ui.vertical(|ui| {
@@ -668,8 +657,11 @@ fn slider(ui: &mut Ui, slider: &SliderNode<'_>, ctx: &mut TreeCtx<'_, '_>) {
     if let Some(step) = slider.step {
         moved = (slider.min + ((moved - slider.min) / step).round() * step).min(slider.max);
     }
-    if (moved - slider.value).abs() > f64::EPSILON {
-        write(ctx, slider.target.cloned(), EditValue::Json(moved.into()));
+    // Only a move of the user's: a number the slider can't hold exactly
+    // reads back a little off.
+    let changed = value != before && (moved - slider.value).abs() > 1e-9;
+    if let Some(target) = slider.target.filter(|_| changed) {
+        write(ctx, target.clone(), EditValue::Json(moved.into()));
     }
 }
 

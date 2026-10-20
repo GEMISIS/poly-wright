@@ -306,3 +306,18 @@ fn a_plan_that_cannot_be_saved_or_removed_says_so() {
             .any(|event| matches!(event, Event::Notice { .. }))
     );
 }
+
+#[test]
+fn a_stale_plan_that_cannot_be_removed_is_left_for_next_time() {
+    let unit = crate::tests::support::Rig::new(Vec::new()).unit();
+    let gone = TaskId("task_gone".to_string());
+    unit.rig
+        .store
+        .inner
+        .save_panel_plan(&at(&gone, PlanPhase::Planned, &["x"]))
+        .unwrap();
+    unit.rig.store.fail.set("remove_panel_plan");
+    unit.service.resume_tasks();
+    unit.events();
+    assert!(kept(&unit, &gone).is_some());
+}

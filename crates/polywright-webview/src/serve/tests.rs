@@ -327,6 +327,7 @@ fn ranges_parse_one_byte_range_only() {
         "bytes=a-",
         "bytes=5",
         "bytes=1-b",
+        "bytes=a-5",
     ] {
         assert_eq!(parse_range(header), None, "{header}");
     }
@@ -409,4 +410,28 @@ fn the_video_player_page_is_built_in() {
     }
     assert_eq!(mime("a.MOV"), "video/quicktime");
     assert_eq!(mime("a.m4v"), "video/mp4");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_part_of_a_file_that_cannot_be_read_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = project();
+    let clip = temp.path().join("models/locked.mp4");
+    std::fs::write(&clip, b"0123").expect("write");
+    std::fs::set_permissions(&clip, std::fs::Permissions::from_mode(0o000)).expect("lock");
+    let page = WebPage::video(
+        "v",
+        "c",
+        temp.path().to_path_buf(),
+        &plain_player("models/locked.mp4"),
+    );
+    let response = ranged(
+        &page,
+        "GET",
+        "polywright://project/models/locked.mp4",
+        "bytes=0-1",
+    );
+    std::fs::set_permissions(&clip, std::fs::Permissions::from_mode(0o644)).expect("unlock");
+    assert_eq!(response.status, 403, "{}", text(&response));
 }
