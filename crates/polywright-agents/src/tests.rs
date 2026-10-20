@@ -689,6 +689,25 @@ fn the_project_agent_keeps_talking_while_tasks_run() {
 }
 
 #[test]
+fn the_project_agent_never_assumes_a_project_is_software() {
+    let catalog = catalog();
+    let text = &catalog.project_agent.instructions;
+    for phrase in [
+        "Never assume a project is software",
+        "editing a video, writing and scheduling posts",
+        "create one with create_specialist",
+        "for software, the tests that must pass",
+        "the investigator answers questions about the project's files",
+    ] {
+        assert!(text.contains(phrase), "says {phrase:?}");
+    }
+    assert!(
+        !text.contains("including the tests that must pass"),
+        "acceptance never assumes tests"
+    );
+}
+
+#[test]
 fn the_project_creator_covers_the_interview_and_names_its_tools() {
     let catalog = catalog();
     let text = &catalog.project_creator.instructions;
