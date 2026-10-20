@@ -23,6 +23,8 @@ use serde_json::{Map, Value, json};
 
 use super::*;
 
+mod resolver;
+
 // ── A tiny JSON Schema checker ───────────────────────────────────────────────
 // Just the keywords these schemas use: type, enum, properties, required,
 // additionalProperties: false, items, minimum, maximum and maxItems.
@@ -619,8 +621,9 @@ fn the_project_agent_names_every_one_way_category_and_tool() {
         "model/obj",
         "If they declined",
         "if they dismiss it",
-        "Changes view",
-        "Apply or Discard",
+        "land in the project on their own",
+        "conflict resolver",
+        "undo it, in History",
         "Never claim work was done that wasn't",
         "not allowed to assume",
         "2-4 options",
@@ -1294,7 +1297,13 @@ fn every_choice_between_stages_falls_back_forward() {
     // Leviath then takes the first edge listed. That edge must lead forward,
     // never back to a stage already done, or a non-answer loops the run.
     let catalog = catalog();
-    for specialist in &catalog.specialists {
+    let internal = [
+        &catalog.agent_creator,
+        &catalog.provider_scout,
+        &catalog.bug_filer,
+        &catalog.conflict_resolver,
+    ];
+    for specialist in catalog.specialists.iter().chain(internal) {
         let graph = &specialist.graph;
         let order: Vec<&str> = stages(graph)
             .iter()
@@ -1352,6 +1361,7 @@ fn every_name_shown_to_people_is_ascii() {
         &catalog.agent_creator,
         &catalog.provider_scout,
         &catalog.bug_filer,
+        &catalog.conflict_resolver,
     ]) {
         texts.push(s.name.as_str());
         texts.push(s.description.as_str());

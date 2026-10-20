@@ -3,6 +3,7 @@
 
 use chrono::Utc;
 use polywright_core::TaskId;
+use polywright_core::landing::Lander;
 use polywright_core::task::{TaskDisposition, TaskStatus};
 use serde_json::{Value, json};
 
@@ -214,6 +215,8 @@ fn designer_task(workdir: &Path) -> TaskRecord {
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
         auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
     }
 }
 
@@ -223,6 +226,8 @@ fn a_designer_task_is_gathered_from_what_its_builder_built() {
     let dir = tempfile::tempdir().unwrap();
     let service = &unit.service;
     let record = designer_task(dir.path());
+    unit.rig.lander.open(&record.id).unwrap();
+    unit.rig.lander.set_changes(&record.id, Vec::new());
     let coder = TaskRecord {
         specialist: "coder".to_string(),
         ..record.clone()

@@ -69,7 +69,12 @@ fn the_real_paths_follow_the_reported_folders() {
         Some(base.join("config/dev.polywright.app/recents.toml"))
     );
     assert_eq!(real.projects_folder(), base.join("home/Projects"));
+    assert_eq!(
+        real.landing_dir(),
+        Some(base.join("local/dev.polywright.app/landing"))
+    );
     let bare = Profile::real(BaseDirs::default());
+    assert_eq!(bare.landing_dir(), None);
     assert_eq!(bare.settings_path(), None);
     assert_eq!(bare.recents_path(), None);
     assert_eq!(bare.projects_folder(), PathBuf::from("Projects"));
@@ -96,6 +101,7 @@ fn a_sandbox_keeps_everything_under_its_root() {
     assert_eq!(profile.storage_file(), Some(root.join("storage/app.ron")));
     assert_eq!(profile.log_dir(), Some(root.join("logs")));
     assert_eq!(profile.projects_folder(), root.join("Projects"));
+    assert_eq!(profile.landing_dir(), Some(root.join("landing")));
     assert!(!profile.uses_env_keys());
     assert_eq!(profile.args(), vec!["--sandbox"]);
 }

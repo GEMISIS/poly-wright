@@ -393,19 +393,34 @@ fn project_start_lists_recent_work_and_links_to_it() {
     let mut rig = with_views(three());
     let mut applied = finished_task("t3", "Name quarters");
     applied.disposition = polywright_core::task::TaskDisposition::Applied;
+    let needs = crate::tests::fixtures::conflicted_task(
+        "t4",
+        "Header",
+        polywright_core::task::TaskDisposition::NeedsYou,
+        vec![crate::tests::fixtures::open_conflict(
+            "src/App.tsx",
+            Some("why"),
+        )],
+    );
     rig.emit(Event::Tasks(vec![
-        finished_task("t1", "Add a footer"),
+        crate::tests::fixtures::landed_task("t1", "Add a footer", &["footer.html"]),
         running("t2", "tester", 0),
         applied,
+        needs,
     ]));
     rig.emit(Event::Decisions(vec![decision("d1", "Accent color", 60)]));
     rig.harness.run();
     assert!(rig.has_label("Add a footer"));
-    assert!(rig.has_label("Waiting for your review"));
-    assert!(rig.has_label("Applied"));
+    assert!(rig.has_label("Landed · 1 file"));
+    assert!(rig.has_label("Changes applied"));
+    assert!(rig.has_label("1 file needs you"));
     assert!(rig.has_label("Accent color"));
-    rig.reveal_and_click("Review changes →");
-    assert_eq!(rig.project_screen().ui_state.page, Page::Changes);
+    rig.reveal_and_click("Decide →");
+    assert!(rig.has_label("This task and your edits both changed App.tsx"));
+    rig.click(crate::views::conflict::CLOSE);
+    rig.commands();
+    rig.reveal_and_click("See changes →");
+    assert_eq!(rig.project_screen().ui_state.page, Page::History);
     assert_eq!(
         rig.commands(),
         [Command::LoadDiff(TaskId("t1".to_string()))]
@@ -413,7 +428,7 @@ fn project_start_lists_recent_work_and_links_to_it() {
 
     rig.show("Project start");
     view_all(&mut rig, 0);
-    assert_eq!(rig.project_screen().ui_state.page, Page::Changes);
+    assert_eq!(rig.project_screen().ui_state.page, Page::History);
     rig.show("Project start");
     view_all(&mut rig, 1);
     assert_eq!(rig.project_screen().ui_state.page, Page::Decisions);

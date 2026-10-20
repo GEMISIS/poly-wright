@@ -1,6 +1,7 @@
 //! Every widget, drawn on a bench in a themed harness and driven the way a
 //! user and a screen reader drive it.
 
+mod banner;
 mod close;
 mod display;
 mod menus;

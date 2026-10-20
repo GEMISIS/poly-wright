@@ -9,9 +9,9 @@
 //! the creator asks about that on its own, with the evidence, and only when
 //! the project needs it ([`crate::evidence`]). Each step is reported as
 //! [`Event::CreationProgress`], and kept in the project's creation record
-//! ([`crate::record`]) so it picks up where it was after a restart. A scaffold that succeeds is applied at
-//! once ([`crate::land`]), since the user accepted it with the project; one
-//! that cannot be applied waits in Changes, and its step says why. Once the
+//! ([`crate::record`]) so it picks up where it was after a restart. A
+//! scaffold that succeeds lands like every task ([`crate::land`]); one
+//! that does not land at once says why on its step. Once the
 //! scaffolder finishes (or at once, with nothing to scaffold) the interview
 //! ends and a fresh Project Agent conversation opens on its workspace
 //! generation ([`crate::generate`]), with a notice that says how setting up
@@ -61,9 +61,9 @@ pub(crate) const SAVE_FAILED: &str = "Couldn't save the project's configuration.
 pub(crate) const SCAFFOLD_NOT_STARTED: &str = "Couldn't start the project's starting setup. \
     You can ask the Project Agent to try again.";
 
-/// How the Scaffold step's detail starts when the scaffold could not be
-/// applied.
-pub(crate) const SCAFFOLD_WAITING: &str = "The starting setup is waiting in Changes: ";
+/// How the Scaffold step's detail starts when the scaffold did not land at
+/// once.
+pub(crate) const SCAFFOLD_WAITING: &str = "The starting setup hasn't fully landed yet: ";
 
 /// The Scaffold step's failure when the scaffolder finished without success.
 pub(crate) const SCAFFOLD_FAILED: &str = "The project's starting setup wasn't all \
@@ -263,9 +263,9 @@ impl Service {
         self.start_designer(&fresh);
     }
 
-    /// The scaffolder finished with `status`, and its changes were applied
-    /// or not (`landed`, for a scaffolder that succeeded): report the
-    /// Scaffold step, and end the interview. Returns the Project Agent's
+    /// The scaffolder finished with `status`, and its changes landed or not
+    /// (`landed`, for a scaffolder that succeeded): report the Scaffold
+    /// step, and end the interview. Returns the Project Agent's
     /// conversation.
     pub(crate) fn scaffolded(
         &self,
@@ -284,9 +284,10 @@ impl Service {
             Some(Err(reason)) => {
                 let waiting = format!("{SCAFFOLD_WAITING}{reason}");
                 self.progress(CreationStep::Scaffold, StepState::Done, Some(waiting));
+                let reason = reason.trim_end_matches('.');
                 let notice = format!(
-                    "{name} is set up, but its starting setup is waiting in Changes: {reason}. \
-                     Review it there and apply it when you're ready."
+                    "{name} is set up, but its starting setup hasn't fully landed yet: \
+                     {reason}. Its card shows what is left."
                 );
                 (notice, NoticeTone::Warning)
             }

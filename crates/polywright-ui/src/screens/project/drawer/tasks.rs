@@ -1,7 +1,7 @@
 //! The drawer's Tasks tab: the project's tasks grouped by what they need
 //! (Needs you, Running, Done), and one task in detail: what it was asked,
-//! where it stands, what it asks the user, what it did, and the ways to
-//! its changes or to stop it.
+//! where it stands, what it asks the user, what it did, and where its
+//! changes stand, or the way to stop it.
 
 use eframe::egui::{self, Align, Layout, Ui};
 use polywright_core::TaskStatus;
@@ -12,8 +12,9 @@ use crate::icons::Icon;
 use crate::model::tasks::Tasks;
 use crate::theme::{Text, colors, space};
 use crate::views::common::task_elapsed;
+use crate::views::landing::card_line;
 use crate::views::messages::{markdown, refusal};
-use crate::views::task_card::{self, Header, approval, elapsed_text, review, task_detail, tell};
+use crate::views::task_card::{self, Header, approval, elapsed_text, task_detail, tell};
 use crate::views::{Out, UiState};
 use crate::widgets::{
     CardOpts, IconButton, card, disclosure, empty_state, section_label, skeleton, text_link,
@@ -27,7 +28,7 @@ pub(crate) const NO_TASKS: &str = "No tasks yet";
 
 /// What the empty Tasks tab explains.
 pub(crate) const NO_TASKS_BODY: &str = "When the Project Agent hands work to a specialist, it \
-    shows up here: its progress, anything it needs from you, and its changes to review.";
+    shows up here: its progress, anything it needs from you, and what it changed.";
 
 /// The section of a task's details listing the calls allowed without
 /// asking.
@@ -262,15 +263,15 @@ fn body(
         tell::field(ui, record, ui_state, out, false);
     }
     ui.add_space(space::S20);
-    ui.horizontal(|ui| {
-        review(ui, record, ui_state, out);
-        if !record.status.is_terminal() {
-            // The same Stop as its card in the conversation.
+    card_line(ui, record, tasks, ui_state, out);
+    if !record.status.is_terminal() {
+        // The same Stop as its card in the conversation.
+        ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 task_card::stop(ui, record, tasks, ui_state, out);
             });
-        }
-    });
+        });
+    }
     ui.add_space(space::S12);
 }
 

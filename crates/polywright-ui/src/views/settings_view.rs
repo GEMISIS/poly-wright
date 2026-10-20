@@ -10,7 +10,7 @@
 //! | Notifications | whether a desktop notification says when setup finishes or a task needs the user |
 //! | Model | the API key, where it is kept, the model |
 //! | This project | name, description, kind, tools and the project's own autonomy |
-//! | Workspace | where panel files are kept: in the project, or on this Mac only |
+//! | Workspace | where panel files are kept: in the project, or on this Mac only; in a project that uses git, whether each landed task is committed |
 //! | Decisions & autonomy | the user's default autonomy level, explained, and whether agents run commands without asking |
 //! | Setup | the full setup checklist |
 //! | Advanced | the task runner and where things are stored; in a development build, the debug window, frame timing and sound cues first |
@@ -31,6 +31,7 @@ use eframe::egui::{self, Margin, Ui, vec2};
 use polywright_audio::Cue;
 use polywright_core::launcher::{LauncherCommand, UserSetup};
 use polywright_core::manifest::ProjectManifest;
+use polywright_core::worker::split_details;
 
 use super::{Out, UiState, setup_checklist};
 use crate::frame_stats::FrameStats;
@@ -38,8 +39,8 @@ use crate::icons::{self, Icon};
 use crate::model::setup::SetupState;
 use crate::prefs::Prefs;
 use crate::screens::settings::SettingsSection;
-use crate::theme::{Text, colors, radius, space};
-use crate::widgets::{CardOpts, card, section_label, spinner};
+use crate::theme::{Text, Tone, colors, space};
+use crate::widgets::{Banner, CardOpts, banner, card, section_label, spinner};
 
 /// What Settings says while the setup report is on its way.
 pub(crate) const WAITING: &str = "Checking your setup…";
@@ -65,6 +66,8 @@ pub(crate) enum Field {
     ProjectConfig,
     /// Where new panels' files are kept.
     PanelStorage,
+    /// Whether each landed task is committed to git.
+    CommitLanded,
 }
 
 /// What the Settings sections remember between frames in a project window.
@@ -394,19 +397,10 @@ pub(crate) fn field_status(ui: &mut Ui, status: FieldStatus) {
     }
 }
 
-/// Why the last change was refused, in a calm red note with an x.
+/// Why the last change was refused, in a calm red banner: the plain
+/// sentence, and any technical detail behind Details.
 pub(crate) fn refusal(ui: &mut Ui, text: &str) {
-    let p = colors(ui);
-    egui::Frame::NONE
-        .fill(p.danger_subtle)
-        .corner_radius(radius::CONTROL)
-        .inner_margin(Margin::symmetric(space::S12 as i8, space::S8 as i8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                icons::show(ui, Icon::Close, 14.0, p.danger);
-                ui.add(egui::Label::new(Text::Callout.color(text, p.text)).wrap());
-            });
-        });
+    let (text, details) = split_details(text);
+    banner(ui, Banner::new(Tone::Danger, text).details(details));
     ui.add_space(space::S12);
 }

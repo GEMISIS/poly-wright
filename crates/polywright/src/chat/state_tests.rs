@@ -468,8 +468,12 @@ fn a_task_streams_its_status_until_it_ends() {
     let mut done_record = record(
         "task_abc123",
         TaskStatus::Succeeded,
-        TaskDisposition::Pending,
+        TaskDisposition::Landed,
     );
+    done_record.landing = Some(polywright_core::task::TaskLanding {
+        files: vec!["app.js".to_string()],
+        ..polywright_core::task::TaskLanding::default()
+    });
     done_record.result = Some(TaskResult {
         summary: "Added due dates.".to_string(),
         changed_files: vec![polywright_core::task::ChangedFile {
@@ -530,7 +534,7 @@ fn a_task_streams_its_status_until_it_ends() {
     assert_eq!(
         finished_text,
         format!(
-            "task #abc123 (coder: Add due dates): succeeded\n  changed: M app.js\n{APPLY_HINT}\
+            "task #abc123 (coder: Add due dates): succeeded, landed 1 file\n  changed: M app.js\n\
              task #abc123 finished, succeeded: Added due dates.\n"
         )
     );
@@ -727,11 +731,45 @@ fn a_two_way_request_says_no_door_and_a_finished_task_drops_its_requests() {
 }
 
 #[test]
-fn apply_and_discard_pick_a_finished_pending_task() {
+fn a_task_that_did_not_land_says_how_to_land_or_discard_it() {
+    let mut state = open();
+    let failed = record(
+        "task_abc123",
+        TaskStatus::Failed {
+            message: "tests failed".to_string(),
+        },
+        TaskDisposition::Pending,
+    );
+    let text = state.apply(Event::TaskUpdated(Box::new(failed)));
+    assert!(text.ends_with(LAND_HINT), "{text}");
+    let mut stuck = record(
+        "task_def456",
+        TaskStatus::Succeeded,
+        TaskDisposition::Pending,
+    );
+    stuck.landing = Some(polywright_core::task::TaskLanding {
+        problem: Some("It couldn't land.".to_string()),
+        ..polywright_core::task::TaskLanding::default()
+    });
+    let text = state.apply(Event::TaskUpdated(Box::new(stuck.clone())));
+    assert!(text.ends_with(LAND_HINT), "{text}");
+    // On its way to landing: no hint.
+    stuck.id = TaskId("task_ghi789".to_string());
+    stuck.landing = None;
+    let text = state.apply(Event::TaskUpdated(Box::new(stuck)));
+    assert!(!text.contains(LAND_HINT), "{text}");
+}
+
+#[test]
+fn land_discard_and_undo_pick_the_task_they_apply_to() {
     let mut state = open();
     assert_eq!(
-        state.plan(Input::Apply(None)),
+        state.plan(Input::Land(None)),
         Plan::Say(NO_FINISHED_TASK.to_string())
+    );
+    assert_eq!(
+        state.plan(Input::Undo(None)),
+        Plan::Say(NO_LANDED_TASK.to_string())
     );
     state.expect(Wait::Reply(Reply::Tasks));
     let listed = state.apply(Event::Tasks(vec![
@@ -750,7 +788,7 @@ fn apply_and_discard_pick_a_finished_pending_task() {
         record(
             "task_cccccc",
             TaskStatus::Succeeded,
-            TaskDisposition::Applied,
+            TaskDisposition::Landed,
         ),
         running("task_dddddd"),
     ]));
@@ -768,39 +806,50 @@ fn apply_and_discard_pick_a_finished_pending_task() {
 
     // The latest pending one by default; a named one by the end of its id.
     assert_eq!(
-        state.plan(Input::Apply(None)),
+        state.plan(Input::Land(None)),
         Plan::send(
-            Command::ApplyTask(TaskId("task_bbbbbb".to_string())),
+            Command::LandTask(TaskId("task_bbbbbb".to_string())),
             Wait::Reply(Reply::Task(TaskId("task_bbbbbb".to_string())))
         )
     );
     assert_eq!(
         state.plan(Input::Discard(Some("#aaaaaa".to_string()))),
         Plan::send(
-            Command::DiscardTask(TaskId("task_aaaaaa".to_string())),
+            Command::StopTask(TaskId("task_aaaaaa".to_string())),
             Wait::Reply(Reply::Task(TaskId("task_aaaaaa".to_string())))
+        )
+    );
+    assert_eq!(
+        state.plan(Input::Undo(None)),
+        Plan::send(
+            Command::UndoTask(TaskId("task_cccccc".to_string())),
+            Wait::Reply(Reply::Task(TaskId("task_cccccc".to_string())))
         )
     );
     for named in ["cccccc", "dddddd", "zzzzzz"] {
         assert_eq!(
-            state.plan(Input::Apply(Some(named.to_string()))),
+            state.plan(Input::Land(Some(named.to_string()))),
             Plan::Say(NO_FINISHED_TASK.to_string()),
             "{named}"
         );
     }
+    assert_eq!(
+        state.plan(Input::Undo(Some("aaaaaa".to_string()))),
+        Plan::Say(NO_LANDED_TASK.to_string())
+    );
 
-    // The reply to an apply is the task's update.
+    // The reply to a landing is the task's update.
     state.expect(Wait::Reply(Reply::Task(TaskId("task_bbbbbb".to_string()))));
-    let applied = state.apply(Event::TaskUpdated(Box::new(record(
+    let landed = state.apply(Event::TaskUpdated(Box::new(record(
         "task_bbbbbb",
         TaskStatus::Failed {
             message: "x".to_string(),
         },
-        TaskDisposition::Applied,
+        TaskDisposition::Landed,
     ))));
     assert_eq!(
-        applied,
-        "task #bbbbbb (coder: Add due dates): failed: x, applied\n"
+        landed,
+        "task #bbbbbb (coder: Add due dates): failed: x, no files changed\n"
     );
     assert!(state.done());
 

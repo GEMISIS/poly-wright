@@ -14,7 +14,7 @@ use crate::model::files::{Compare, ReadOnly};
 use crate::screens::ShellRequest;
 use crate::screens::project::Ctx;
 use crate::theme::{Text, Tone, colors, radius, space};
-use crate::views::{changes, common, messages::icon_tile};
+use crate::views::{common, diff_view, messages::icon_tile};
 use crate::widgets::{Button, Size, skeleton};
 
 /// The banner's first button.
@@ -229,7 +229,7 @@ pub(crate) fn compare(ui: &mut Ui, ctx: &Ctx<'_>, path: &str) -> bool {
             let said = "Lines marked − are yours; lines marked + are the new version's.";
             ui.label(Text::Caption.color(said, p.text_tertiary));
             ui.add_space(space::S8);
-            changes::diff_lines(ui, lines);
+            diff_view::lines_view(ui, lines, "editor-compare", f32::INFINITY);
         }
     }
     true

@@ -176,6 +176,7 @@ impl Service {
             run_without_asking: settings.run_without_asking,
             meta_preference: self.last_meta(),
             panel_storage: settings.panel_storage,
+            commit_landed: settings.commit_landed,
         }
     }
 

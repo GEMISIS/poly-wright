@@ -40,7 +40,7 @@ fn each_state_has_a_word_a_tone_and_a_line() {
         (waiting, "Waiting for you", Tone::Warning, true),
         (TaskStatus::Succeeded, "Done", Tone::Success, false),
         (failed.clone(), "Failed", Tone::Danger, true),
-        (TaskStatus::Cancelled, "Cancelled", Tone::Neutral, false),
+        (TaskStatus::Cancelled, "Stopped", Tone::Neutral, false),
     ];
     for (status, word, tone, has_line) in cases {
         assert_eq!(status_word(&status), (word, tone), "{status:?}");

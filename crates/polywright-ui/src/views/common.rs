@@ -6,7 +6,7 @@ use std::time::SystemTime;
 use eframe::egui::{self, Ui};
 use polywright_core::TaskStatus;
 use polywright_core::decision::{DecidedBy, DecisionCategory, DecisionStatus, Door};
-use polywright_core::task::{TaskDisposition, TaskRecord};
+use polywright_core::task::TaskRecord;
 
 use crate::theme::{Text, Tone, colors};
 use crate::widgets::{CardOpts, tag};
@@ -60,16 +60,6 @@ pub(crate) fn status_tone(status: &TaskStatus) -> Tone {
         TaskStatus::Succeeded => Tone::Success,
         TaskStatus::Failed { .. } => Tone::Danger,
         TaskStatus::Cancelled => Tone::Neutral,
-    }
-}
-
-/// What happened to a task's changes, in words.
-pub(crate) fn disposition_text(record: &TaskRecord) -> &'static str {
-    match record.disposition {
-        TaskDisposition::Pending if record.status.is_terminal() => "Waiting for your review",
-        TaskDisposition::Pending => "In progress",
-        TaskDisposition::Applied => "Applied",
-        TaskDisposition::Discarded => "Discarded",
     }
 }
 

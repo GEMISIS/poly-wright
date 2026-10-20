@@ -3,14 +3,13 @@
 
 use std::sync::Arc;
 
-use chrono::Utc;
 use polywright_backend::fake::{FakeBackendCall, FakeTaskScript};
 use polywright_backend::tools::{ASK_USER, DISPATCH_SPECIALIST, LIST_DIR, READ_FILE};
 use polywright_backend::{ReasonerError, StopReason, TaskEvent, TurnItem};
 use polywright_core::conversation::{Answer, MessageContent};
 use polywright_core::setup::BackendStatus;
 use polywright_core::store::{StateStore, TranscriptRecord};
-use polywright_core::task::{TaskDisposition, TaskRecord, TaskStatus};
+use polywright_core::task::TaskStatus;
 use polywright_core::{
     ActivityId, ActivityOutcome, Command, ConversationId, Event, Subject, TaskAnswer, TaskId,
     channel,
@@ -19,7 +18,7 @@ use polywright_testkit::wait_until;
 use serde_json::json;
 
 use super::support::*;
-use crate::tasks::NOT_RUNNING;
+use crate::tasks::{NOT_RUNNING, STOP_FAILED};
 use crate::turn::{CAP_NOTICE, MAX_TOOL_ROUNDS, NOTHING_TO_STOP, STOPPED};
 use crate::{run_service, spawn_service};
 
@@ -527,35 +526,17 @@ fn a_stop_reaches_the_turn_while_the_dispatcher_is_busy() {
         events: Vec::new(),
         outcome: outcome(Vec::new(), StopReason::Cancelled),
     }]);
-    rig.store
-        .inner
-        .save_task(&TaskRecord {
-            id: TaskId("done".to_string()),
-            conversation: None,
-            specialist: "coder".to_string(),
-            title: "Done".to_string(),
-            instructions: String::new(),
-            constraints: Vec::new(),
-            workdir: "/work/done".into(),
-            branch: Some("polywright/done".to_string()),
-            base: None,
-            created_at: Utc::now(),
-            status: TaskStatus::Succeeded,
-            run_id: None,
-            result: None,
-            disposition: TaskDisposition::Pending,
-            sub_agents: 0,
-            auto_approved: Vec::new(),
-        })
-        .unwrap();
-    rig.vcs.fail.set("gate_apply");
     let mut h = rig.start();
     let conversation = h.open();
     h.say(&conversation, "Think");
     let activity = thinking(&mut h);
-    // The merge holds the dispatcher.
-    h.send(Command::ApplyTask(TaskId("done".to_string())));
-    h.rig.vcs.apply_gate.wait_for_waiter();
+    // The turn has read the ledger, and waits on the model.
+    let reasoner = Arc::clone(&h.rig.reasoner);
+    wait_until("the model call", &mut || reasoner.request_count() == 1);
+    // Reading the ledger now holds the dispatcher.
+    h.rig.store.fail.set("gate_decisions");
+    h.send(Command::LoadDecisions);
+    h.rig.store.gate.wait_for_waiter();
     h.send(Command::StopTurn(conversation.clone()));
     h.next("the cancelled turn", &|e| {
         *e == Event::ActivityFinished {
@@ -563,8 +544,8 @@ fn a_stop_reaches_the_turn_while_the_dispatcher_is_busy() {
             outcome: ActivityOutcome::Cancelled,
         }
     });
-    h.rig.vcs.apply_gate.open();
-    h.next("the applied task", &|e| matches!(e, Event::TaskUpdated(_)));
+    h.rig.store.gate.open();
+    h.next("the ledger", &|e| matches!(e, Event::Decisions(_)));
     h.stop();
 }
 
@@ -613,6 +594,8 @@ fn stopping_or_cancelling_what_is_not_running_is_refused_but_an_unknown_activity
 
 #[test]
 fn a_task_is_cancelled_through_its_activity_or_directly() {
+    let stop_offline =
+        polywright_core::worker::with_details(STOP_FAILED, "could not reach the backend: offline");
     let mut h = Rig::new(vec![
         calls(vec![call("d", DISPATCH_SPECIALIST, dispatch_args("coder"))]),
         reply("Cancelled."),
@@ -636,19 +619,10 @@ fn a_task_is_cancelled_through_its_activity_or_directly() {
     });
     h.rig.backend.fail.set("cancel");
     h.send(Command::CancelTask(task.clone()));
-    assert_eq!(
-        h.notice(),
-        "Could not cancel the task: could not reach the backend: offline"
-    );
-    assert_eq!(
-        h.refused(&Subject::Task(task.clone())),
-        "Could not cancel the task: could not reach the backend: offline"
-    );
+    assert_eq!(h.notice(), stop_offline);
+    assert_eq!(h.refused(&Subject::Task(task.clone())), stop_offline);
     h.send(Command::Cancel(activity));
-    assert_eq!(
-        h.refused(&Subject::Activity(activity)),
-        "Could not cancel the task: could not reach the backend: offline"
-    );
+    assert_eq!(h.refused(&Subject::Activity(activity)), stop_offline);
     h.rig.backend.emit(
         &task,
         TaskEvent::Finished {

@@ -163,6 +163,8 @@ fn the_project_agent_drafts_a_report_for_the_dialog_and_files_nothing() {
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
         auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
     };
     rig.store.inner.save_task(&record).unwrap();
     let (result, drafts) = drafted(

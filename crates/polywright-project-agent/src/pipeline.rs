@@ -383,25 +383,15 @@ impl Service {
     /// Give `record`'s task a fresh copy of the project to build in: its
     /// scaffold may have landed since its planner's copy was made.
     fn fresh_workspace(&self, record: &mut TaskRecord) -> Result<(), String> {
-        if let Some(lander) = &self.lander {
-            let old = lander.find(&record.id).into_iter();
-            for error in old.filter_map(|old| lander.close(&old).err()) {
-                tracing::warn!(%error, "the panel planner's workspace could not be removed");
-            }
-            let workspace = lander.open(&record.id).map_err(|error| error.to_string())?;
-            record.workdir = workspace.dir;
-            return Ok(());
+        let old = self.lander.find(&record.id).into_iter();
+        for error in old.filter_map(|old| self.lander.close(&old).err()) {
+            tracing::warn!(%error, "the panel planner's workspace could not be removed");
         }
-        let branch = record.branch.clone().unwrap_or_default();
-        if let Err(error) = self.vcs.discard(&branch, &record.workdir) {
-            tracing::warn!(%error, "the panel planner's worktree could not be removed");
-        }
-        let fresh = self
-            .vcs
-            .create_task_worktree(&record.id, &record.workdir)
+        let workspace = self
+            .lander
+            .open(&record.id)
             .map_err(|error| error.to_string())?;
-        record.branch = Some(fresh.name);
-        record.base = Some(fresh.base);
+        record.workdir = workspace.dir;
         Ok(())
     }
 
@@ -475,7 +465,7 @@ impl Service {
         match outputs {
             Ok(outputs) => {
                 building.unread = None;
-                let workspace = self.workspace_of(&record);
+                let workspace = self.landing_workspace(&record);
                 let answers = outputs
                     .iter()
                     .filter(|output| output.stage == PANEL_BUILDER_STAGE);
@@ -528,10 +518,12 @@ impl Service {
     }
 
     /// The landing engine and `record`'s workspace in it, when it has one.
-    pub(crate) fn workspace_of(&self, record: &TaskRecord) -> Option<(Arc<dyn Lander>, Workspace)> {
-        let lander = self.lander.clone();
-        let workspace = lander.as_ref().and_then(|lander| lander.find(&record.id));
-        lander.zip(workspace)
+    pub(crate) fn landing_workspace(
+        &self,
+        record: &TaskRecord,
+    ) -> Option<(Arc<dyn Lander>, Workspace)> {
+        let workspace = self.lander.find(&record.id)?;
+        Some((Arc::clone(&self.lander), workspace))
     }
 
     /// Bring in one worker's answer `output` into `building`, unless it was

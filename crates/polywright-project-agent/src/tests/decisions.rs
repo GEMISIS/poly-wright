@@ -512,7 +512,7 @@ fn guide_me_reports_a_task_that_cannot_start_after_yes() {
     ])
     .settings(settings(AutonomyLevel::GuideMe))
     .start();
-    h.rig.vcs.fail.set("worktree");
+    h.rig.lander.fail("open");
     let conversation = h.open();
     h.say(&conversation, "Make it blue");
     let question = h.question();
@@ -529,8 +529,10 @@ fn guide_me_reports_a_task_that_cannot_start_after_yes() {
     assert_eq!(
         result_of(&h.requests(2)[1], "d"),
         (
-            "Could not create a git worktree for the task: git worktree failed: a test failure"
-                .to_string(),
+            polywright_core::worker::with_details(
+                crate::tasks::NO_COPY,
+                "couldn't open a test path: a test failure"
+            ),
             true
         )
     );

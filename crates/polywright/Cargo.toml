@@ -39,6 +39,8 @@ polywright-leviath = { workspace = true }
 polywright-llm = { workspace = true }
 polywright-agents = { workspace = true }
 polywright-project-agent = { workspace = true }
+# The real lander: tasks' workspaces and what landed, in the data folder.
+polywright-landing = { workspace = true }
 # The view validator the composition root hands the service.
 polywright-a2ui = { workspace = true }
 eframe = { workspace = true }

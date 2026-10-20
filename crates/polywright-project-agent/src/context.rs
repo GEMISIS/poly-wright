@@ -261,9 +261,13 @@ pub(crate) fn status_label(status: &TaskStatus) -> String {
 
 fn disposition_label(disposition: TaskDisposition) -> &'static str {
     match disposition {
-        TaskDisposition::Pending => "pending review",
+        TaskDisposition::Pending => "not landed",
         TaskDisposition::Applied => "applied",
         TaskDisposition::Discarded => "discarded",
+        TaskDisposition::Landed => "landed",
+        TaskDisposition::Resolving => "resolving conflicts",
+        TaskDisposition::NeedsYou => "a file waits for the user",
+        TaskDisposition::Undone => "undone",
     }
 }
 

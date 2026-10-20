@@ -48,15 +48,91 @@ impl TaskStatus {
 }
 
 /// What happened to the work a task produced.
+///
+/// A task works in a private workspace ([`crate::landing`]), and its
+/// changes land in the project on their own when it finishes. `Applied`
+/// and a `Discarded` task with a branch are round 4's: a task's git branch,
+/// merged or thrown away by the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskDisposition {
-    /// Not decided yet: the changes wait on the task's branch.
+    /// Nothing has landed: the task is still working, or it ended without
+    /// landing (a failed task keeps its workspace for a while, to see what
+    /// it did or land it anyway).
     Pending,
-    /// Merged into the project's working branch.
+    /// Merged from its git branch (round 4).
     Applied,
-    /// Thrown away.
+    /// Thrown away: the task was stopped, or (round 4) its branch discarded.
     Discarded,
+    /// Its changes are in the project.
+    Landed,
+    /// Some of its files did not merge, and the conflict resolver is
+    /// settling them; the rest have landed.
+    Resolving,
+    /// A file the conflict resolver could not settle waits for the user.
+    NeedsYou,
+    /// Its landing was undone.
+    Undone,
+}
+
+/// How a task's changes reached the project, once it finished.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskLanding {
+    /// The files it changed in the project, by path relative to the project
+    /// root, in the order they landed.
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// The files that did not merge and are not settled yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<OpenConflict>,
+    /// Whether the conflicts come from undoing the task rather than landing
+    /// it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub undoing: bool,
+    /// Why it could not land, in a plain sentence, when it could not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    /// The technical detail behind `problem`, for a Details toggle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<String>,
+}
+
+/// A file a task and the project both changed, in ways that did not merge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenConflict {
+    /// The file, relative to the project root.
+    pub path: String,
+    /// Whether it is binary, so only a whole version can win.
+    #[serde(default)]
+    pub binary: bool,
+    /// Why the conflict resolver could not settle it, once it has tried:
+    /// then the user decides. `None` while the resolver works on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unresolved: Option<String>,
+    /// The project's version against the task's, as a unified diff, for
+    /// Compare.
+    #[serde(default)]
+    pub compare: String,
+    /// The task's version: its text, or for a binary file its bytes in
+    /// base64; `None` when the task removes the file. For an undo, the
+    /// version from before the task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theirs: Option<String>,
+    /// A fingerprint of the project's version when the conflict was found,
+    /// `None` when the project had no such file: when the project's copy
+    /// changes again, the file lands again instead of being resolved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ours: Option<String>,
+}
+
+/// Which version wins a conflict the user settles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConflictChoice {
+    /// The project's version, as the user has it now.
+    KeepMine,
+    /// The task's version (for an undo, the version from before the task).
+    UseTheirs,
 }
 
 /// A file a task changed.
@@ -120,13 +196,14 @@ pub struct TaskRecord {
     /// Constraints it must respect.
     #[serde(default)]
     pub constraints: Vec<String>,
-    /// The working copy it runs in: the task's git worktree.
+    /// The folder it works in: its workspace, a private copy of the project
+    /// ([`crate::landing::Workspace::dir`]). Round 4's tasks worked in a git
+    /// worktree.
     pub workdir: PathBuf,
-    /// The git branch holding its changes.
+    /// The git branch holding its changes: round 4's tasks only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
-    /// The commit the branch started from, so its changes stay readable after
-    /// they are applied.
+    /// The commit the branch started from: round 4's tasks only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
     /// When it was created.
@@ -151,6 +228,30 @@ pub struct TaskRecord {
     /// a line such as `shell: npm test`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub auto_approved: Vec<String>,
+    /// How its changes reached the project, once it finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landing: Option<TaskLanding>,
+    /// For the conflict resolver's own task, the task whose conflicts it
+    /// settles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolves: Option<TaskId>,
+}
+
+impl TaskRecord {
+    /// How many files its landing settled in the project.
+    pub fn landed_files(&self) -> usize {
+        self.landing
+            .as_ref()
+            .map_or(0, |landing| landing.files.len())
+    }
+
+    /// The conflicts not settled yet: being resolved, or waiting for the
+    /// user.
+    pub fn open_conflicts(&self) -> &[OpenConflict] {
+        self.landing
+            .as_ref()
+            .map_or(&[], |landing| landing.conflicts.as_slice())
+    }
 }
 
 /// The word of the answer that allows a tool call once.
@@ -331,7 +432,58 @@ mod tests {
             disposition: TaskDisposition::Applied,
             sub_agents: 2,
             auto_approved: vec!["shell: npm test".to_string()],
+            landing: None,
+            resolves: None,
         }
+    }
+
+    #[test]
+    fn a_landing_counts_its_files_and_keeps_its_open_conflicts() {
+        let mut record = record();
+        assert_eq!(record.landed_files(), 0);
+        assert!(record.open_conflicts().is_empty());
+        let conflict = OpenConflict {
+            path: "app.js".to_string(),
+            binary: false,
+            unresolved: Some("both rewrote the same function".to_string()),
+            compare: "diff --git a/app.js b/app.js\n".to_string(),
+            theirs: Some("theirs\n".to_string()),
+            ours: Some("0123".to_string()),
+        };
+        record.disposition = TaskDisposition::NeedsYou;
+        record.landing = Some(TaskLanding {
+            files: vec!["a.css".to_string(), "b.css".to_string()],
+            conflicts: vec![conflict.clone()],
+            undoing: true,
+            problem: Some("It couldn't land.".to_string()),
+            details: Some("disk full".to_string()),
+        });
+        record.resolves = Some(TaskId("task_0".to_string()));
+        assert_eq!(record.landed_files(), 2);
+        assert_eq!(record.open_conflicts(), [conflict]);
+        let json = serde_json::to_string(&record).unwrap();
+        assert_eq!(serde_json::from_str::<TaskRecord>(&json).unwrap(), record);
+        let value = serde_json::to_value(&record).unwrap();
+        assert_eq!(value["disposition"], "needs_you");
+        assert_eq!(value["resolves"], "task_0");
+
+        let quiet = TaskLanding {
+            files: vec!["a.css".to_string()],
+            ..TaskLanding::default()
+        };
+        let value = serde_json::to_value(&quiet).unwrap();
+        assert_eq!(value, serde_json::json!({"files": ["a.css"]}));
+        let minimal: OpenConflict = serde_json::from_str(r#"{"path":"x"}"#).unwrap();
+        assert!(!minimal.binary && minimal.compare.is_empty());
+        assert_eq!(
+            (minimal.theirs, minimal.ours, minimal.unresolved),
+            (None, None, None)
+        );
+        let choices: Vec<String> = [ConflictChoice::KeepMine, ConflictChoice::UseTheirs]
+            .iter()
+            .map(|choice| serde_json::to_string(choice).unwrap())
+            .collect();
+        assert_eq!(choices, [r#""keep_mine""#, r#""use_theirs""#]);
     }
 
     #[test]
@@ -510,9 +662,29 @@ mod tests {
             changes,
             [r#""added""#, r#""modified""#, r#""deleted""#, r#""other""#]
         );
+        let dispositions: Vec<String> = [
+            TaskDisposition::Pending,
+            TaskDisposition::Applied,
+            TaskDisposition::Discarded,
+            TaskDisposition::Landed,
+            TaskDisposition::Resolving,
+            TaskDisposition::NeedsYou,
+            TaskDisposition::Undone,
+        ]
+        .iter()
+        .map(|disposition| serde_json::to_string(disposition).unwrap())
+        .collect();
         assert_eq!(
-            serde_json::to_string(&TaskDisposition::Discarded).unwrap(),
-            r#""discarded""#
+            dispositions,
+            [
+                r#""pending""#,
+                r#""applied""#,
+                r#""discarded""#,
+                r#""landed""#,
+                r#""resolving""#,
+                r#""needs_you""#,
+                r#""undone""#,
+            ]
         );
     }
 }

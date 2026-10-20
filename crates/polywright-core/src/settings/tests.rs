@@ -23,6 +23,7 @@ fn custom() -> UserSettings {
         onboarding: Some(ONBOARDING_VERSION),
         run_without_asking: true,
         panel_storage: PanelStorage::Local,
+        commit_landed: true,
     }
 }
 
@@ -40,6 +41,7 @@ fn the_defaults_are_balanced_leviath_and_the_default_model() {
             onboarding: None,
             run_without_asking: false,
             panel_storage: PanelStorage::Committed,
+            commit_landed: false,
         }
     );
 }

@@ -131,6 +131,8 @@ fn record(workdir: &Path, run: Option<&str>) -> TaskRecord {
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
         auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
     }
 }
 
@@ -145,6 +147,7 @@ fn live(unit: &Unit, record: TaskRecord) {
             scout: None,
             filing: false,
             interactions: BTreeMap::new(),
+            stopping: false,
             doing: Default::default(),
             accepts: None,
         },
@@ -216,7 +219,7 @@ fn worker_reads(unit: &Unit) -> usize {
 #[test]
 fn panels_land_as_they_are_built_and_their_builders_stop() {
     let unit = Rig::new(Vec::new()).with_lander().unit();
-    let lander = unit.rig.lander.clone().unwrap();
+    let lander = unit.rig.fs_lander.clone().unwrap();
     let workspace = lander.open(&task()).unwrap();
     let dir = &workspace.dir;
     put(dir, "docs/architecture.md", "# Parts\n");
@@ -357,7 +360,7 @@ fn panels_land_as_they_are_built_and_their_builders_stop() {
 #[test]
 fn a_panel_that_cannot_land_stays_in_the_workspace() {
     let unit = Rig::new(Vec::new()).with_lander().unit();
-    let lander = unit.rig.lander.clone().unwrap();
+    let lander = unit.rig.fs_lander.clone().unwrap();
     let workspace = lander.open(&task()).unwrap();
     live(&unit, record(&workspace.dir, Some("run_build")));
     track(&unit, building(4), false);
@@ -472,49 +475,37 @@ fn the_builder_is_read_until_it_is_done() {
 
 #[test]
 fn a_builder_starts_in_a_fresh_copy_or_says_why_it_cannot() {
-    // In git: its worktree is made again, even when the old one stays.
-    let unit = Rig::new(Vec::new()).unit();
-    let dir = tempfile::tempdir().unwrap();
-    live(&unit, record(dir.path(), Some("run_plan")));
+    let unit = Rig::new(Vec::new()).with_lander().unit();
+    let lander = unit.rig.fs_lander.clone().unwrap();
+    let old = lander.open(&task()).unwrap();
+    live(&unit, record(&old.dir, Some("run_plan")));
     let plan = || Phase::Planned(vec![brief("tests", "")]);
-    // Held, still planning, or gone: not yet.
+    // Held, or still planning: not yet.
     track(&unit, plan(), true);
     assert_eq!(unit.service.prepare_builder(&task()), Ok(None));
     track(&unit, Phase::Planning, false);
     assert_eq!(unit.service.prepare_builder(&task()), Ok(None));
-    track(&unit, plan(), false);
-    unit.rig.vcs.fail.set("discard");
-    let request = unit.service.prepare_builder(&task()).unwrap().unwrap();
-    assert_eq!(request.instructions, BUILD_TASK);
-    assert_eq!(request.metadata["polywright.conversation"], "");
-    assert!(
-        unit.rig
-            .vcs
-            .calls()
-            .contains(&"discard polywright/task_p".to_string())
-    );
-    track(&unit, plan(), false);
-    unit.rig.vcs.fail.set("worktree");
-    let problem = unit.service.prepare_builder(&task()).unwrap_err();
-    assert!(problem.contains("a test failure"), "{problem}");
-    unit.service.state().tasks.clear();
-    assert_eq!(unit.service.prepare_builder(&task()), Ok(None));
-
-    // With a landing engine: the planner's workspace goes, even when it
-    // cannot be removed, and a new one is made.
-    let unit = Rig::new(Vec::new()).with_lander().unit();
-    let lander = unit.rig.lander.clone().unwrap();
-    let old = lander.open(&task()).unwrap();
-    live(&unit, record(&old.dir, Some("run_plan")));
+    // The planner's workspace goes, even when it cannot be removed, and a
+    // new one is made.
     track(&unit, plan(), false);
     lander.fail.set("close");
     let request = unit.service.prepare_builder(&task()).unwrap().unwrap();
+    assert_eq!(request.instructions, BUILD_TASK);
+    assert_eq!(request.metadata["polywright.conversation"], "");
     assert_eq!(request.workdir, lander.find(&task()).unwrap().dir);
     assert!(lander.calls().contains(&"close task_p".to_string()));
     lander.fail.clear("close");
     track(&unit, plan(), false);
     let request = unit.service.prepare_builder(&task()).unwrap().unwrap();
     assert!(request.workdir.exists());
+    // A copy that cannot be made says why.
+    track(&unit, plan(), false);
+    lander.fail.set("open");
+    let problem = unit.service.prepare_builder(&task()).unwrap_err();
+    assert!(problem.contains("a test failure"), "{problem}");
+    // A task that is gone: not at all.
+    unit.service.state().tasks.clear();
+    assert_eq!(unit.service.prepare_builder(&task()), Ok(None));
 }
 
 #[test]
@@ -569,7 +560,7 @@ fn each_stage_s_time_is_logged() {
 #[test]
 fn a_fence_that_cannot_check_or_put_back_the_workspace_says_why() {
     let unit = Rig::new(Vec::new()).with_lander().unit();
-    let lander = unit.rig.lander.clone().unwrap();
+    let lander = unit.rig.fs_lander.clone().unwrap();
     let workspace = lander.open(&task()).unwrap();
     put(&workspace.dir, "src/stray.ts", "stray");
     let record = record(&workspace.dir, Some("run_build"));

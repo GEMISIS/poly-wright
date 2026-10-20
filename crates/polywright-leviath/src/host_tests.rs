@@ -22,6 +22,11 @@ fn the_system_host_reads_the_real_machine() {
     let mut buf = [0u8; 32];
     assert_eq!(host.random(&mut buf), Ok(()));
     assert_eq!(host.pid(), std::process::id());
+    let nested = dir.path().join("landing/work");
+    host.make_dir(&nested).expect("made");
+    assert!(nested.is_dir());
+    host.make_dir(&nested).expect("already there is fine");
+    assert!(host.make_dir(&file.join("below")).is_err());
 }
 
 #[test]

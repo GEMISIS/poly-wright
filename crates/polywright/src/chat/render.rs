@@ -66,10 +66,24 @@ pub fn status(status: &TaskStatus) -> String {
 
 /// A task's status line, with the files it changed once it has a result.
 pub fn task(record: &TaskRecord) -> String {
+    let status = status(&record.status);
     let state = match record.disposition {
-        TaskDisposition::Pending => status(&record.status),
-        TaskDisposition::Applied => format!("{}, applied", status(&record.status)),
-        TaskDisposition::Discarded => format!("{}, discarded", status(&record.status)),
+        TaskDisposition::Pending => status,
+        TaskDisposition::Applied => format!("{status}, applied"),
+        TaskDisposition::Discarded => format!("{status}, discarded"),
+        TaskDisposition::Landed => match record.landed_files() {
+            0 => format!("{status}, no files changed"),
+            1 => format!("{status}, landed 1 file"),
+            files => format!("{status}, landed {files} files"),
+        },
+        TaskDisposition::Resolving => match record.open_conflicts().len() {
+            1 => format!("{status}, resolving 1 conflict"),
+            conflicts => format!("{status}, resolving {conflicts} conflicts"),
+        },
+        TaskDisposition::NeedsYou => {
+            format!("{status}, a file needs you: open PolyWright to decide")
+        }
+        TaskDisposition::Undone => format!("{status}, undone"),
     };
     let mut text = format!(
         "task {} ({}: {}): {state}\n",

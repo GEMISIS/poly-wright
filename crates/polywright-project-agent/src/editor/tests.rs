@@ -81,6 +81,8 @@ fn task(title: &str, paths: &[&str], disposition: TaskDisposition) -> TaskRecord
         disposition,
         sub_agents: 0,
         auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
     }
 }
 
@@ -287,18 +289,46 @@ fn a_change_a_task_landed_is_credited_to_it() {
         look(&unit),
         [changed("src/app.js", text("landed\n"), Some("Add auth"))]
     );
+    // A landing credits the files that landed, as the lander says.
+    let mut landed = task("Fix auth", &["src/other.js"], TaskDisposition::Landed);
+    landed.landing = Some(polywright_core::task::TaskLanding {
+        files: vec!["src/app.js".to_owned()],
+        ..polywright_core::task::TaskLanding::default()
+    });
+    unit.service.emit(Event::TaskUpdated(Box::new(landed)));
+    unit.events();
+    write(&root, "src/app.js", "fixed\n");
+    assert_eq!(
+        look(&unit),
+        [changed("src/app.js", text("fixed\n"), Some("Fix auth"))]
+    );
 }
 
 #[test]
-fn only_a_finished_task_whose_changes_reached_the_project_landed() {
-    let applied = task("A", &[], TaskDisposition::Applied);
-    assert!(landed(&applied));
-    assert!(!landed(&task("A", &[], TaskDisposition::Discarded)));
-    let running = TaskRecord {
-        status: TaskStatus::Running { stage: None },
-        ..applied
+fn only_a_task_whose_changes_reached_the_project_landed() {
+    for reached in [
+        TaskDisposition::Landed,
+        TaskDisposition::Resolving,
+        TaskDisposition::NeedsYou,
+        TaskDisposition::Applied,
+    ] {
+        assert!(landed(&task("A", &[], reached)), "{reached:?}");
+    }
+    for not in [
+        TaskDisposition::Pending,
+        TaskDisposition::Discarded,
+        TaskDisposition::Undone,
+    ] {
+        assert!(!landed(&task("A", &[], not)), "{not:?}");
+    }
+    // A failed task the user landed anyway did reach it.
+    let anyway = TaskRecord {
+        status: TaskStatus::Failed {
+            message: "tests fail".to_owned(),
+        },
+        ..task("A", &[], TaskDisposition::Landed)
     };
-    assert!(!landed(&running));
+    assert!(landed(&anyway));
 }
 
 #[test]

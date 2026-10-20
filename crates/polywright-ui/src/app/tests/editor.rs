@@ -16,7 +16,7 @@ use polywright_testkit::tracing_guard;
 
 use super::{ROOT, Rig, startup_commands, summary};
 use crate::screens::Screen;
-use crate::tests::fixtures::{conv, finished_task, message, ready_report, text};
+use crate::tests::fixtures::{conv, land_record, landed_task, message, ready_report, text};
 use crate::views::Page;
 use crate::views::editor::menu::{CHANGE, CHAT, DISCARD};
 use crate::views::editor::notes::{BACK, CLOSE, COMPARE, KEEP_MINE, USE_NEWER, banner_title};
@@ -776,9 +776,9 @@ fn a_question_about_a_file_before_the_conversation_opens_waits_for_it() {
 }
 
 #[test]
-fn a_changed_file_in_a_task_or_its_changes_opens_unless_it_was_removed() {
+fn a_changed_file_in_a_task_or_its_history_opens_unless_it_was_removed() {
     let _trace = tracing_guard();
-    let mut record = finished_task("t1", "Add a footer");
+    let mut record = landed_task("t1", "Add a footer", &[PATH, "new.css", "old.css"]);
     record.result = Some(TaskResult {
         summary: "Done.".to_owned(),
         changed_files: vec![
@@ -796,7 +796,13 @@ fn a_changed_file_in_a_task_or_its_changes_opens_unless_it_was_removed() {
     let mut rig = Rig::new().loaded();
     rig.emit(Event::Tasks(vec![record]));
     rig.click(crate::screens::project::drawer::CLOSE);
-    rig.show("Changes");
+    rig.show("History");
+    rig.emit(Event::History(vec![land_record(
+        "t1",
+        30,
+        &[PATH, "new.css", "old.css"],
+    )]));
+    rig.harness.run();
     rig.click("Add a footer");
     rig.harness.get_by_role_and_label(Role::Label, "D old.css");
     rig.harness

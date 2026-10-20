@@ -28,6 +28,9 @@ pub trait Host: Send + Sync {
     fn random(&self, buf: &mut [u8]) -> Result<(), String>;
     /// This process's id.
     fn pid(&self) -> u32;
+    /// Make the folder `path`, and the folders above it, if they are not
+    /// there yet.
+    fn make_dir(&self, path: &Path) -> io::Result<()>;
     /// Where the sidecar registry goes instead of its usual place, such as a
     /// sandbox's own folder; `None` keeps the usual place.
     fn sidecars(&self) -> Option<PathBuf> {
@@ -70,6 +73,10 @@ impl Host for SystemHost {
 
     fn pid(&self) -> u32 {
         std::process::id()
+    }
+
+    fn make_dir(&self, path: &Path) -> io::Result<()> {
+        std::fs::create_dir_all(path)
     }
 }
 

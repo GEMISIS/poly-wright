@@ -38,18 +38,6 @@ fn task_states_read_naturally_with_their_tone() {
 }
 
 #[test]
-fn dispositions_read_naturally() {
-    let mut record = task_at("t", "T", TaskStatus::Running { stage: None }, 0);
-    assert_eq!(disposition_text(&record), "In progress");
-    record.status = TaskStatus::Succeeded;
-    assert_eq!(disposition_text(&record), "Waiting for your review");
-    record.disposition = TaskDisposition::Applied;
-    assert_eq!(disposition_text(&record), "Applied");
-    record.disposition = TaskDisposition::Discarded;
-    assert_eq!(disposition_text(&record), "Discarded");
-}
-
-#[test]
 fn elapsed_time_runs_to_now_then_stops_at_the_finish() {
     let mut record = task_at("t", "T", TaskStatus::Running { stage: None }, 100);
     assert_eq!(task_elapsed(&record, None, time(165)), Some(65.0));

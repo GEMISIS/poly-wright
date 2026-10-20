@@ -45,6 +45,8 @@ fn task(n: usize, status: TaskStatus, files: &[&str]) -> TaskRecord {
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
         auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
     }
 }
 
@@ -211,11 +213,11 @@ fn the_tasks_block_lists_the_latest_ten() {
     assert_eq!(lines.len(), 10);
     assert_eq!(
         lines[0],
-        "- Task 5 [task_5] (coder, succeeded; changes pending review): no files changed"
+        "- Task 5 [task_5] (coder, succeeded; changes not landed): no files changed"
     );
     assert_eq!(
         lines[7],
-        "- Task 12 [task_12] (coder, running; changes pending review): changed a.js, b.js"
+        "- Task 12 [task_12] (coder, running; changes not landed): changed a.js, b.js"
     );
     assert_eq!(
         lines[8],
@@ -256,12 +258,12 @@ fn the_tasks_block_keeps_every_task_still_going_and_each_result() {
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(
         lines[0],
-        "- Task 1 [task_1] (coder, running: build; changes pending review): no files changed"
+        "- Task 1 [task_1] (coder, running: build; changes not landed): no files changed"
     );
     assert!(!text.contains("Too old to show."), "{text}");
     assert!(
         text.contains(
-            "- Task 12 [task_12] (coder, succeeded; changes pending review): no files changed\n  \
+            "- Task 12 [task_12] (coder, succeeded; changes not landed): no files changed\n  \
              Result: Added the panel. It shows the preview.\n- Task 13 [task_13]"
         ),
         "{text}"
@@ -561,5 +563,33 @@ fn a_panel_that_is_gone_is_named_by_its_id() {
         text,
         "The user is asking from the panel \"removed-panel\", which is not in the workspace (it \
          may have been removed)."
+    );
+}
+
+#[test]
+fn every_landing_state_has_words() {
+    let said: Vec<&str> = [
+        TaskDisposition::Pending,
+        TaskDisposition::Applied,
+        TaskDisposition::Discarded,
+        TaskDisposition::Landed,
+        TaskDisposition::Resolving,
+        TaskDisposition::NeedsYou,
+        TaskDisposition::Undone,
+    ]
+    .into_iter()
+    .map(disposition_label)
+    .collect();
+    assert_eq!(
+        said,
+        [
+            "not landed",
+            "applied",
+            "discarded",
+            "landed",
+            "resolving conflicts",
+            "a file waits for the user",
+            "undone",
+        ]
     );
 }

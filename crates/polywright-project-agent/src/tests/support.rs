@@ -10,7 +10,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use polywright_backend::fake::{
-    FakeBackend, FakeBackendCall, FakeCredentials, FakeTaskScript, OUT_OF_TURNS,
+    FakeBackend, FakeBackendCall, FakeCredentials, FakeLander, FakeTaskScript, OUT_OF_TURNS,
 };
 use polywright_backend::{
     AgentCatalog, AgentDefinition, Backend, BackendError, BoxFuture, CredentialError,
@@ -23,6 +23,7 @@ use polywright_core::conversation::{Message, MessageContent, Question};
 use polywright_core::creation::CreationRecord;
 use polywright_core::decision::DecisionRecord;
 use polywright_core::evidence::Surroundings;
+use polywright_core::landing::FileChange as Landed;
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::{
     CredentialSource, MemorySettingsStore, SettingsError, SettingsStore, UserSettings,
@@ -31,7 +32,7 @@ use polywright_core::setup::{BackendStatus, CredentialStatus, ProviderPreference
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::store::{MemoryStateStore, StateStore, StoreError, TranscriptRecord};
 use polywright_core::task::{ChangedFile, FileChange, TaskRecord};
-use polywright_core::vcs::{TaskBranch, Vcs, VcsError};
+use polywright_core::vcs::{Vcs, VcsError};
 use polywright_core::workspace::WorkspaceManifest;
 use polywright_core::{
     Command, ConversationId, Event, Project, Secret, Subject, TaskId, WorkerLink, channel,
@@ -39,7 +40,7 @@ use polywright_core::{
 use polywright_testkit::{TempProject, tracing_guard, wait_until};
 use serde_json::{Value, json};
 
-use super::lander::FakeLander;
+use super::lander::FsLander;
 use crate::service::Service;
 use crate::{BoundFiles, ServiceParts, ViewValidator, run_service};
 
@@ -65,6 +66,8 @@ impl Failures {
 pub(crate) struct TestStore {
     pub(crate) inner: MemoryStateStore,
     pub(crate) fail: Failures,
+    /// With "gate_decisions" in `fail`, reading the ledger waits here.
+    pub(crate) gate: Latch,
 }
 
 fn store_error(op: &str) -> StoreError {
@@ -110,6 +113,9 @@ impl StateStore for TestStore {
         self.inner.append_decision(record)
     }
     fn load_decisions(&self) -> Result<Vec<DecisionRecord>, StoreError> {
+        if self.fail.has("gate_decisions") {
+            self.gate.wait();
+        }
         self.check("load_decisions")?;
         self.inner.load_decisions()
     }
@@ -175,8 +181,23 @@ impl StateStore for TestStore {
     }
 }
 
-/// The commit every fake task branch starts from.
+/// The commit every fake round 4 task branch starts from.
 pub(crate) const BASE: &str = "abc123";
+
+/// What every task's workspace changed, unless a test says otherwise, as
+/// its result lists it.
+pub(crate) fn default_changes() -> Vec<ChangedFile> {
+    vec![
+        ChangedFile {
+            path: "dark.css".to_string(),
+            change: FileChange::Added,
+        },
+        ChangedFile {
+            path: "index.html".to_string(),
+            change: FileChange::Modified,
+        },
+    ]
+}
 
 /// A gate a fake operation waits at until it is opened.
 #[derive(Default)]
@@ -215,12 +236,11 @@ pub(crate) struct FakeVcs {
     pub(crate) repo: AtomicBool,
     pub(crate) calls: Mutex<Vec<String>>,
     pub(crate) fail: Failures,
-    pub(crate) changed: Vec<ChangedFile>,
+    /// What a round 4 task's branch changed.
+    pub(crate) changed: Mutex<Vec<ChangedFile>>,
     pub(crate) enclosing: Mutex<Option<PathBuf>>,
-    /// With "gate_apply" in `fail`, apply waits here.
-    pub(crate) apply_gate: Latch,
-    /// What a task's worktree changed before its commit, for every worktree.
-    pub(crate) dirty: Mutex<Vec<String>>,
+    /// Each file's bytes at a commit or branch, by the two.
+    pub(crate) files: Mutex<BTreeMap<(String, String), Vec<u8>>>,
 }
 
 impl FakeVcs {
@@ -230,9 +250,8 @@ impl FakeVcs {
             calls: Mutex::new(Vec::new()),
             fail: Failures::default(),
             enclosing: Mutex::new(None),
-            apply_gate: Latch::default(),
-            dirty: Mutex::new(Vec::new()),
-            changed: vec![
+            files: Mutex::new(BTreeMap::new()),
+            changed: Mutex::new(vec![
                 ChangedFile {
                     path: "index.html".to_string(),
                     change: FileChange::Modified,
@@ -241,8 +260,16 @@ impl FakeVcs {
                     path: "dark.css".to_string(),
                     change: FileChange::Added,
                 },
-            ],
+            ]),
         }
+    }
+
+    /// `path` holds `text` at `rev`.
+    pub(crate) fn file_at(&self, rev: &str, path: &str, text: &str) {
+        self.files.lock().unwrap().insert(
+            (rev.to_string(), path.to_string()),
+            text.as_bytes().to_vec(),
+        );
     }
 
     fn run(&self, call: String, op: &str) -> Result<(), VcsError> {
@@ -274,17 +301,8 @@ impl Vcs for FakeVcs {
         self.repo.store(true, Ordering::SeqCst);
         Ok(())
     }
-    fn create_task_worktree(&self, task: &TaskId, worktree: &Path) -> Result<TaskBranch, VcsError> {
-        let _ = worktree;
-        self.run(format!("worktree {}", task.0), "worktree")?;
-        Ok(TaskBranch {
-            name: format!("polywright/{}", task.0),
-            base: BASE.to_string(),
-        })
-    }
-    fn commit_task(&self, worktree: &Path, message: &str) -> Result<bool, VcsError> {
-        let _ = worktree;
-        self.run(format!("commit {message}"), "commit")?;
+    fn commit_paths(&self, paths: &[String], message: &str) -> Result<bool, VcsError> {
+        self.run(format!("commit {message}: {}", paths.join(" ")), "commit")?;
         Ok(true)
     }
     fn changed_files(
@@ -294,34 +312,15 @@ impl Vcs for FakeVcs {
     ) -> Result<Vec<ChangedFile>, VcsError> {
         let base = base.unwrap_or("-");
         self.run(format!("changed {base} {branch}"), "changed")?;
-        Ok(self.changed.clone())
+        Ok(self.changed.lock().unwrap().clone())
     }
-    fn diff(&self, base: Option<&str>, branch: &str) -> Result<String, VcsError> {
-        let base = base.unwrap_or("-");
-        self.run(format!("diff {base} {branch}"), "diff")?;
-        Ok(format!("diff of {branch} since {base}"))
-    }
-    fn apply(&self, branch: &str) -> Result<(), VcsError> {
-        if self.fail.has("gate_apply") {
-            self.apply_gate.wait();
-        }
-        self.run(format!("apply {branch}"), "apply")
-    }
-    fn discard(&self, branch: &str, worktree: &Path) -> Result<(), VcsError> {
-        let _ = worktree;
-        self.run(format!("discard {branch}"), "discard")
+    fn show(&self, rev: &str, path: &str) -> Result<Option<Vec<u8>>, VcsError> {
+        self.run(format!("show {rev}:{path}"), "show")?;
+        let key = (rev.to_string(), path.to_string());
+        Ok(self.files.lock().unwrap().get(&key).cloned())
     }
     fn remove_worktree(&self, worktree: &Path) -> Result<(), VcsError> {
         self.run(format!("remove {}", worktree.display()), "remove")
-    }
-    fn worktree_changes(&self, worktree: &Path) -> Result<Vec<String>, VcsError> {
-        let _ = worktree;
-        self.run("status".to_string(), "status")?;
-        Ok(self.dirty.lock().unwrap().clone())
-    }
-    fn revert_paths(&self, worktree: &Path, paths: &[String]) -> Result<(), VcsError> {
-        let _ = worktree;
-        self.run(format!("revert {}", paths.join(" ")), "revert")
     }
 }
 
@@ -444,12 +443,18 @@ impl TestBackend {
 impl Backend for TestBackend {
     fn probe(&self) -> BoxFuture<'_, BackendStatus> {
         let gated = self.fail.has("gate_probe");
+        let down = self.fail.has("probe_down");
         let probe = self.inner.probe();
         Box::pin(async move {
             if gated {
                 self.probes.acquire().await.unwrap().forget();
             }
-            probe.await
+            match down {
+                true => BackendStatus::NotInstalled {
+                    hint: "brew install leviath".to_string(),
+                },
+                false => probe.await,
+            }
         })
     }
     fn start(
@@ -882,6 +887,12 @@ pub(crate) fn catalog() -> AgentCatalog {
             ]}),
             ..specialist("bug-filer", true)
         },
+        conflict_resolver: SpecialistDefinition {
+            graph: json!({"inputs": [
+                {"name": "task"}, {"name": "conflicts"}, {"name": "original"}, {"name": "project"},
+            ]}),
+            ..specialist("conflict_resolver", false)
+        },
         panel_builder: specialist("panel_builder", false),
     }
 }
@@ -927,16 +938,20 @@ pub(crate) struct Rig {
     pub(crate) project: Project,
     pub(crate) store: Arc<TestStore>,
     pub(crate) vcs: Arc<FakeVcs>,
+    pub(crate) lander: Arc<FakeLander>,
+    /// A real lander to use instead of [`Rig::lander`].
+    pub(crate) real_lander: Option<Arc<dyn polywright_core::landing::Lander>>,
     pub(crate) settings: Arc<TestSettings>,
     pub(crate) credentials: Arc<TestCredentials>,
     pub(crate) backend: Arc<TestBackend>,
     pub(crate) reasoner: Arc<TestReasoner>,
     pub(crate) catalog: AgentCatalog,
+    /// A file-system landing engine that lands in the project, when the
+    /// rig has one ([`Rig::with_lander`]); it replaces [`Rig::lander`].
+    pub(crate) fs_lander: Option<Arc<FsLander>>,
     /// A made-up home, with a projects folder and a `bin` folder on `PATH`,
     /// for the Project Creator's evidence.
     pub(crate) world: tempfile::TempDir,
-    /// The landing engine, when the rig has one.
-    pub(crate) lander: Option<Arc<FakeLander>>,
 }
 
 impl Rig {
@@ -975,13 +990,23 @@ impl Rig {
         let store = Arc::new(TestStore {
             inner: MemoryStateStore::new(&project.root),
             fail: Failures::default(),
+            gate: Latch::default(),
         });
         store.inner.init(&ProjectManifest::named("demo")).unwrap();
+        // Every task's workspace changes the same two files unless a test
+        // says otherwise; workspaces live beside the project, never in it.
+        let landing = temp.path().parent().unwrap().join("landing");
+        let lander = FakeLander::new(&landing).with_changes(vec![
+            Landed::Modified("index.html".to_string()),
+            Landed::Added("dark.css".to_string()),
+        ]);
         Self {
             _temp: temp,
             project,
             store,
             vcs: Arc::new(FakeVcs::new(true)),
+            lander: Arc::new(lander),
+            real_lander: None,
             settings: Arc::new(TestSettings {
                 inner: MemorySettingsStore::default(),
                 fail: Failures::default(),
@@ -998,14 +1023,16 @@ impl Rig {
             }),
             reasoner: Arc::new(TestReasoner::new(steps)),
             catalog: catalog(),
+            fs_lander: None,
             world: tempfile::tempdir().unwrap(),
-            lander: None,
         }
     }
 
-    /// With a landing engine.
+    /// With a landing engine that copies files between real folders.
     pub(crate) fn with_lander(mut self) -> Self {
-        self.lander = Some(Arc::new(FakeLander::new(&self.project.root)));
+        let lander = Arc::new(FsLander::new(&self.project.root));
+        self.real_lander = Some(lander.clone());
+        self.fs_lander = Some(lander);
         self
     }
 
@@ -1014,6 +1041,7 @@ impl Rig {
         self.store = Arc::new(TestStore {
             inner: MemoryStateStore::new(&self.project.root),
             fail: Failures::default(),
+            gate: Latch::default(),
         });
         self
     }
@@ -1035,6 +1063,10 @@ impl Rig {
             project: self.project.clone(),
             store: self.store.clone(),
             vcs: self.vcs.clone(),
+            lander: match &self.real_lander {
+                Some(lander) => Arc::clone(lander),
+                None => self.lander.clone(),
+            },
             settings: self.settings.clone(),
             credentials: self.credentials.clone(),
             backend: self.backend.clone(),
@@ -1043,10 +1075,6 @@ impl Rig {
             validate_view: validator(),
             bound_files: bound_files(),
             surroundings: self.surroundings(),
-            lander: self
-                .lander
-                .clone()
-                .map(|lander| lander as Arc<dyn polywright_core::landing::Lander>),
         }
     }
 
@@ -1096,13 +1124,38 @@ pub(crate) struct Unit {
 }
 
 impl Unit {
-    /// Every event since the last call, once no work is in flight.
+    /// Every event since the last call, once no work is in flight but the
+    /// watchers of the tasks still running, which wait on the backend.
     pub(crate) fn events(&self) -> Vec<Event> {
         let busy = Arc::clone(&self.service.busy);
         wait_until("the service to go idle", &mut || {
-            busy.load(Ordering::SeqCst) == 0
+            let following = {
+                let state = self.service.state();
+                let held = self.rig.backend.held.lock().unwrap();
+                state
+                    .tasks
+                    .keys()
+                    .filter(|task| held.contains_key(*task))
+                    .count()
+            };
+            busy.load(Ordering::SeqCst) <= following
         });
         self.link.drain()
+    }
+}
+
+impl Drop for Unit {
+    /// Let go of every task the test left running, as PolyWright does when
+    /// it closes, so their watchers end and the runtime can shut down. A
+    /// watcher may still be starting its task, so this lets go until they
+    /// have all ended.
+    fn drop(&mut self) {
+        self.service.closing.store(true, Ordering::SeqCst);
+        let busy = Arc::clone(&self.service.busy);
+        wait_until("the task watchers to end", &mut || {
+            self.rig.backend.held.lock().unwrap().clear();
+            busy.load(Ordering::SeqCst) == 0
+        });
     }
 }
 

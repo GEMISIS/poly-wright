@@ -130,6 +130,8 @@ fn designer_task(conversation: Option<&str>, title: &str) -> TaskRecord {
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
         auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
     }
 }
 
@@ -209,6 +211,7 @@ fn launch(specialist: &str) -> Launch {
         context: vec![("project".to_string(), "demo".to_string())],
         allow: Vec::new(),
         filing: false,
+        resolving: None,
     }
 }
 
@@ -250,54 +253,74 @@ fn the_recipes_name_every_starting_recipe() {
 
 #[test]
 fn the_fence_puts_back_what_a_designer_may_not_keep() {
+    use polywright_core::landing::{FileChange as Landed, Lander};
     let unit = Rig::new(Vec::new()).unit();
-    let vcs = &unit.rig.vcs;
+    let lander = &unit.rig.lander;
     let record = designer_task(None, "Roadmap");
     let gathered = || Gathered {
         added: vec![("roadmap".to_string(), "Roadmap".to_string())],
         owned: ids(&["roadmap"]),
         ..Gathered::default()
     };
+    // Without its workspace, the task says it could not be checked.
+    let mut blind = gathered();
+    unit.service.fence(&record, &mut blind);
+    assert_eq!(
+        blind.unfenced.as_deref(),
+        Some("no workspace for task task_d")
+    );
+
     // Nothing changed outside: nothing to put back.
-    *vcs.dirty.lock().unwrap() = vec![
-        "docs/roadmap.md".to_string(),
-        ".polywright/panels/roadmap.json".to_string(),
-    ];
+    lander.open(&record.id).unwrap();
+    lander.set_changes(
+        &record.id,
+        vec![
+            Landed::Added("docs/roadmap.md".to_string()),
+            Landed::Added(".polywright/panels/roadmap.json".to_string()),
+        ],
+    );
     let mut clean = gathered();
     unit.service.fence(&record, &mut clean);
     assert_eq!(clean, gathered());
-    assert_eq!(vcs.calls(), ["status"]);
+    assert!(!lander.calls().iter().any(|call| call.starts_with("revert")));
 
-    *vcs.dirty.lock().unwrap() = vec![
-        "docs/roadmap.md".to_string(),
-        "src/App.tsx".to_string(),
-        ".polywright/panels/tests.json".to_string(),
-        "package.json".to_string(),
-    ];
+    lander.set_changes(
+        &record.id,
+        vec![
+            Landed::Added("docs/roadmap.md".to_string()),
+            Landed::Modified("src/App.tsx".to_string()),
+            Landed::Added(".polywright/panels/tests.json".to_string()),
+            Landed::Modified("package.json".to_string()),
+        ],
+    );
     let mut fenced = gathered();
     unit.service.fence(&record, &mut fenced);
     assert_eq!(fenced.reverted, [".polywright/panels/tests.json"]);
-    assert_eq!(fenced.kept_out, ["src/App.tsx", "package.json"]);
+    assert_eq!(fenced.kept_out, ["package.json", "src/App.tsx"]);
     assert_eq!(fenced.unfenced, None);
     assert_eq!(
-        vcs.calls().last().unwrap(),
-        "revert .polywright/panels/tests.json src/App.tsx package.json"
+        lander.calls().last().unwrap(),
+        "revert task_d .polywright/panels/tests.json package.json src/App.tsx"
     );
 
-    // When git cannot put them back, or list them, the task says so.
-    vcs.fail.set("revert");
+    // When they cannot be put back, or listed, the task says so.
+    lander.set_changes(
+        &record.id,
+        vec![Landed::Modified("src/App.tsx".to_string())],
+    );
+    lander.fail("revert");
     let mut stuck = gathered();
     unit.service.fence(&record, &mut stuck);
     assert!(stuck.kept_out.is_empty());
     assert_eq!(
         stuck.unfenced.as_deref(),
-        Some("git revert failed: a test failure")
+        Some("couldn't revert a test path: a test failure")
     );
-    vcs.fail.set("status");
+    lander.fail("changes");
     let mut blind = gathered();
     unit.service.fence(&record, &mut blind);
     assert_eq!(
         blind.unfenced.as_deref(),
-        Some("git status failed: a test failure")
+        Some("couldn't changes a test path: a test failure")
     );
 }

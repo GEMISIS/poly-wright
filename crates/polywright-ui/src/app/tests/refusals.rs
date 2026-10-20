@@ -17,9 +17,12 @@ use polywright_testkit::tracing_guard;
 use super::{Rig, startup_commands, summary};
 use crate::screens::settings::SettingsSection;
 use crate::tests::fixtures::{
-    TODO_VIEW, conv, finished_task, message, missing_report, question, ready_report, task, text,
-    view,
+    TODO_VIEW, conv, land_record, landed_task, message, missing_report, question, ready_report,
+    task, text, view,
 };
+use crate::views::diff_view::DIFF_FAILED;
+use crate::views::landing::{UNDO, UNDO_BUTTON};
+use polywright_core::worker::with_details;
 
 /// A rig whose conversation opened with `messages` and whose report is
 /// `report`.
@@ -132,36 +135,56 @@ fn a_refused_answer_to_a_specialist_opens_the_request_again() {
 }
 
 #[test]
-fn a_refused_apply_says_why_beside_the_actions() {
+fn a_refused_undo_says_why_beside_the_actions() {
     let _trace = tracing_guard();
     let mut rig = Rig::new().loaded();
-    rig.emit(Event::Tasks(vec![finished_task("t1", "Add a footer")]));
+    rig.emit(Event::Tasks(vec![landed_task(
+        "t1",
+        "Add a footer",
+        &["footer.html"],
+    )]));
+    rig.emit(Event::History(vec![land_record(
+        "t1",
+        10,
+        &["footer.html"],
+    )]));
     rig.click(crate::screens::project::drawer::CLOSE);
-    rig.show("Changes");
+    rig.show("History");
     rig.click("Add a footer");
     rig.emit(Event::Diff {
         task: t1(),
         diff: Ok(String::new()),
     });
     rig.harness.run();
-    rig.click("Apply changes");
-    rig.click("Apply");
+    rig.click(UNDO_BUTTON);
+    rig.click(UNDO);
     rig.commands();
-    assert!(rig.has_label("Applying the changes…"));
-    let why = "This task's changes were not committed: disk full";
-    refuse(&mut rig, Subject::Task(t1()), why);
-    assert!(!rig.has_label("Applying the changes…"));
-    assert!(rig.has_label(why));
-    assert!(rig.has_label("Apply changes"));
+    assert!(rig.has_label("Undoing…"));
+    let why = with_details(
+        "PolyWright couldn't put the files back.",
+        "couldn't write footer.html: disk full",
+    );
+    refuse(&mut rig, Subject::Task(t1()), &why);
+    assert!(!rig.has_label("Undoing…"));
+    assert!(rig.has_label("PolyWright couldn't put the files back."));
+    assert!(
+        !rig.has_label("couldn't write footer.html: disk full"),
+        "behind Details"
+    );
+    assert!(rig.has_label(UNDO_BUTTON));
 }
 
 #[test]
 fn a_refused_diff_says_why_in_its_place_once() {
     let _trace = tracing_guard();
     let mut rig = Rig::new().loaded();
-    rig.emit(Event::Tasks(vec![finished_task("t1", "Add a footer")]));
+    rig.emit(Event::Tasks(vec![landed_task(
+        "t1",
+        "Add a footer",
+        &["a.js"],
+    )]));
     rig.click(crate::screens::project::drawer::CLOSE);
-    rig.show("Changes");
+    rig.show("History");
     rig.click("Add a footer");
     assert!(rig.has_label("Loading the changes…"));
     refuse(
@@ -170,14 +193,9 @@ fn a_refused_diff_says_why_in_its_place_once() {
         "This task's changes were discarded.",
     );
     assert!(!rig.has_label("Loading the changes…"));
-    assert_eq!(
-        rig.label_count("Could not read the changes: This task's changes were discarded."),
-        1
-    );
-    assert!(
-        !rig.has_label("This task's changes were discarded."),
-        "not twice"
-    );
+    assert_eq!(rig.label_count(DIFF_FAILED), 1, "said once, in its place");
+    rig.click("Details");
+    assert_eq!(rig.label_count("This task's changes were discarded."), 1);
 }
 
 #[test]

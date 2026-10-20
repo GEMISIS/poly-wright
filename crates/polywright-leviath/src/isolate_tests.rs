@@ -54,6 +54,7 @@ fn the_host_reports_the_sandbox_s_leviath_home_and_passes_the_rest_on() {
     host.random(&mut bytes).unwrap();
     assert_eq!(bytes, [0, 1, 2]);
     assert_eq!(host.pid(), 42);
+    assert!(host.make_dir(Path::new("/made")).is_ok());
     assert_eq!(
         crate::registry::dir(host),
         Some(PathBuf::from("/sandbox/sidecars"))

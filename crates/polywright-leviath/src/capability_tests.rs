@@ -15,7 +15,7 @@ use crate::{LeviathConfig, Timings};
 
 fn backend(rig: &Rig, timings: Timings) -> LeviathBackend {
     let config = LeviathConfig {
-        project_root: PathBuf::from("/p"),
+        workdir_root: PathBuf::from("/p"),
         lev: Some(PathBuf::from("/opt/lev")),
         window: "w1".into(),
     };
@@ -448,6 +448,13 @@ async fn a_sign_in_that_lapses_or_whose_refresh_fails_ends_quietly() {
     backend.connect(sign_in(), None).await.expect("second");
     eventually("the second to close", &mut || second.child.killed()).await;
     rig.mock.wait_for("PolywrightRefreshModels", 1).await;
+    // Its failure is only logged: wait for it, so shutting down does not
+    // cut it short.
+    eventually("the sign-in to end", &mut || {
+        let waiting = backend.sign_ins.lock().unwrap();
+        waiting.iter().all(tokio::task::JoinHandle::is_finished)
+    })
+    .await;
     backend.shutdown().await;
 }
 

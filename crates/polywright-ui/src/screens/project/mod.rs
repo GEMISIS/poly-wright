@@ -37,7 +37,7 @@ use crate::model::creation::step_now;
 use crate::notify::{self, Notification};
 use crate::prefs::Prefs;
 use crate::theme::shell;
-use crate::views::{DrawerTab, Page, UiState, conversation};
+use crate::views::{DrawerTab, Out, Page, UiState, conflict, conversation};
 
 /// How Recent starts the line of a project being set up in the background.
 pub(crate) const SETTING_UP: &str = "Setting up";
@@ -104,8 +104,9 @@ impl Ctx<'_> {
 
 /// What the first frame asks for after the summary: setup, the project's
 /// configuration, the conversation (the Project Creator's interview for a
-/// new project), tasks, the ledger, the generated workspace and the agents.
-pub(crate) fn first_commands(creator: Option<CreatorMode>) -> [Command; 7] {
+/// new project), tasks and what they landed, the ledger, the generated
+/// workspace and the agents.
+pub(crate) fn first_commands(creator: Option<CreatorMode>) -> [Command; 8] {
     let conversation = match creator {
         Some(mode) => Command::StartCreator(mode),
         None => Command::OpenConversation,
@@ -115,6 +116,7 @@ pub(crate) fn first_commands(creator: Option<CreatorMode>) -> [Command; 7] {
         Command::LoadProjectConfig,
         conversation,
         Command::LoadTasks,
+        Command::LoadHistory,
         Command::LoadDecisions,
         Command::LoadWorkspace,
         Command::LoadAgents,
@@ -331,8 +333,13 @@ impl ProjectScreen {
                 None
             }
         };
-        // An agent's request for the user's OK, over whichever mode.
+        // An agent's request for the user's OK, over whichever mode; and a
+        // file only the user can decide how to land.
         permission::show(ui, &mut ctx);
+        let mut out = Out {
+            outbox: &mut *ctx.outbox,
+        };
+        conflict::show(ui, &ctx.model.tasks, ctx.ui_state, &mut out);
         web::after(ui.ctx(), &mut ctx);
         crate::views::editor::after_frame(ui.ctx(), &mut ctx);
         for url in ctx.model.agents.take_urls() {

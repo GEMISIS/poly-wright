@@ -15,11 +15,12 @@ use polywright_core::creation::SCAFFOLD_TASK;
 use polywright_core::decision::{
     AutonomyLevel, DecidedBy, DecisionCategory, DecisionStatus, Door, Impact,
 };
+use polywright_core::landing::Lander;
 use polywright_core::progress::Doing;
 use polywright_core::setup::BackendStatus;
 use polywright_core::store::{StateStore, TranscriptRecord};
 use polywright_core::task::{TaskDisposition, TaskResult, TaskStatus};
-use polywright_core::worker::{CreationProgress, CreationStep, StepState};
+use polywright_core::worker::{CreationProgress, CreationStep, StepState, with_details};
 use polywright_core::{ActivityKind, ActivityOutcome, Command, ConversationId, Event};
 use serde_json::{Value, json};
 
@@ -27,6 +28,7 @@ use super::support::*;
 use crate::creator::{SAVE_FAILED, SCAFFOLD_FAILED, SCAFFOLD_NOT_STARTED};
 use crate::evidence::{GIT_SET_UP, VCS_EFFECT, VCS_TITLE};
 use crate::generate::{GENERATE, NO_PANELS};
+use crate::tasks::NO_COPY;
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
@@ -567,35 +569,25 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     assert!(!is_error);
     assert!(text.contains("Scaffolded."), "{text}");
     assert!(
-        text.ends_with("PolyWright applied the changes to the project."),
+        text.ends_with("the user can undo them in History."),
         "{text}"
     );
-    // The scaffold landed at once, as Changes -> Apply would land it, and the
-    // ledger says why.
-    let branch = format!("polywright/{}", task.0);
-    let worktree = h.rig.store.worktree_path(&task);
+    // The scaffold landed like every task, and its workspace closed; git
+    // was never asked to merge anything.
+    let calls = h.rig.lander.calls();
     assert!(
-        h.rig.vcs.calls().ends_with(&[
-            format!("apply {branch}"),
-            format!("remove {}", worktree.display())
-        ]),
-        "{:?}",
-        h.rig.vcs.calls()
+        calls
+            .windows(2)
+            .any(|pair| pair == [format!("land {}", task.0), format!("close {}", task.0)]),
+        "{calls:?}"
     );
     let record = h.rig.store.inner.load_tasks().unwrap().remove(0);
-    assert_eq!(record.disposition, TaskDisposition::Applied);
-    let landed = all
-        .iter()
-        .find_map(|e| match e {
-            Event::DecisionRecorded(record) if record.task.as_ref() == Some(&task) => Some(record),
-            _ => None,
-        })
-        .expect("the scaffold's decision");
-    assert_eq!(landed.summary, crate::land::FIRST_SCAFFOLD);
-    assert_eq!(landed.choice, format!("Merge {branch} into the project"));
-    assert_eq!(
-        (landed.decided_by, landed.door, landed.revert.as_deref()),
-        (DecidedBy::User, Door::TwoWay, Some("git revert the merge"))
+    assert_eq!(record.disposition, TaskDisposition::Landed);
+    assert!(
+        !all.iter()
+            .any(|e| matches!(e, Event::DecisionRecorded(record)
+            if record.task.as_ref() == Some(&task))),
+        "a landing is in History, not the ledger"
     );
     h.stop();
 }
@@ -714,14 +706,21 @@ fn a_project_whose_configuration_cannot_be_saved_stays_in_the_interview() {
 }
 
 #[test]
-fn accepting_a_project_never_makes_its_folder_a_repository() {
+fn accepting_a_project_never_makes_its_folder_a_repository_and_setup_still_starts() {
     let rig = creator_rig(proposing());
     rig.vcs.repo.store(false, Ordering::SeqCst);
-    let (mut h, creator) = accepted(rig);
+    let mut h = rig.start();
+    let creator = start_creator(&mut h, CreatorMode::NewProject);
+    h.say(&creator, "A todo app");
+    accept_proposal(&mut h, &creator);
+    // Tasks work in their own copy of the project, so no git is needed.
+    h.task_started();
+    h.until("the setup step", &|seen| {
+        progress(seen).contains(&step(CreationStep::Scaffold, StepState::Running, None))
+    });
     let all = h.all();
-    let progress = progress(&all);
     assert_eq!(
-        progress[..3],
+        progress(&all)[..3],
         [
             step(CreationStep::SaveConfig, StepState::Running, None),
             step(CreationStep::SaveConfig, StepState::Done, None),
@@ -730,18 +729,11 @@ fn accepting_a_project_never_makes_its_folder_a_repository() {
     );
     assert!(h.rig.vcs.calls().is_empty(), "{:?}", h.rig.vcs.calls());
     assert!(!h.rig.vcs.repo.load(Ordering::SeqCst));
-    // Specialists still work on git branches, so the scaffolder can't
-    // start here (until tasks get workspaces of their own).
+    let request = &h.rig.backend.wait_started(1)[0];
+    assert_eq!(request.specialist, "scaffolder");
     assert_eq!(
-        progress[3].state,
-        StepState::Failed(SCAFFOLD_NOT_STARTED.to_string())
-    );
-    assert!(h.rig.store.inner.exists());
-    let (text, is_error) = saved_result(&h.rig, &creator, "p");
-    assert!(is_error);
-    assert!(
-        text.contains("This folder is not a git repository yet"),
-        "{text}"
+        Some(request.workdir.clone()),
+        h.rig.lander.find(&request.task).map(|w| w.dir)
     );
     h.stop();
 }
@@ -804,13 +796,14 @@ fn a_scaffolder_that_cannot_start_fails_its_step_and_the_project_still_opens() {
     h.stop();
 
     let rig = creator_rig(proposing());
-    rig.vcs.fail.set("worktree");
+    rig.lander.fail("open");
     let (h, creator) = accepted(rig);
     let (text, _) = saved_result(&h.rig, &creator, "p");
     assert!(
-        text.ends_with(
-            "Could not create a git worktree for the task: git worktree failed: a test failure"
-        ),
+        text.ends_with(&with_details(
+            NO_COPY,
+            "couldn't open a test path: a test failure"
+        )),
         "{text}"
     );
     h.stop();

@@ -10,8 +10,8 @@
 # this runs (a one-way door in PolyWright), so the run carries those out and
 # nothing more: the smallest useful starting setup for this kind of project,
 # with a README when it helps, and a test command that passes only for
-# software with tests. It runs in a task worktree the user applies or
-# discards, with nobody to answer questions. Shell commands still ask the
+# software with tests. It runs in the task's own copy of the project, which
+# lands when it finishes, with nobody to answer questions. Shell commands still ask the
 # user, through PolyWright, so the stages batch the few they must run and
 # never work around a denial.
 #
@@ -188,8 +188,8 @@ Create the starting setup in `plan`.
 - `maintained` lists the files PolyWright's panels show. If the setup
   changes what one of them describes, update it too, with edit_file, and keep
   any Mermaid diagram in it valid.
-- Do not commit, push, or create branches. PolyWright commits this working
-  copy itself, and the user applies or discards it.
+- Do not commit, push, or create branches. PolyWright brings this working
+  copy into the project itself when you finish.
 
 Shell commands ask the user. Each command outside Leviath's read-only list
 waits for the user to approve it, every time, so run few, and none when the
