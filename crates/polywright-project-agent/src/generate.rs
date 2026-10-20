@@ -8,30 +8,34 @@
 //! ends. Its builder starts once the scaffold has landed, and each panel
 //! lands as soon as it is built. Its [`CreationStep::Panels`] reads
 //! "Planning panels", then "4 panels planned", then "Building panels · 2 of
-//! 4 left" while its builders run in parallel, then "Checking". The fresh
-//! Project Agent conversation waits for it. Its task lands like every task
-//! ([`crate::land`]). The Project Agent's first turn then says
-//! what was added ([`summarize`]).
+//! 4 left" while its builders run in parallel, then "Checking". Its task
+//! lands like every task ([`crate::land`]).
+//!
+//! The fresh Project Agent conversation never waits for it: like every
+//! task's, the designer's progress is on the setup progress, the toolbar's
+//! activity and the panels popping in, and the user's messages are answered
+//! at once meanwhile. When it ends, a card says what was added
+//! ([`added_card`]), with no model turn, like a finished task's.
 //!
 //! When the designer cannot run (Leviath is not ready, say), fails or makes
 //! no panels, and for a codebase that already exists (whose set-up promised
-//! to change nothing in it), the Project Agent makes the panels itself on
-//! its first turn: the fresh conversation is given [`GENERATE`] as its first
-//! input, ahead of anything the user sent while the project was being set
-//! up, and without a message in the transcript, since it is PolyWright
-//! asking, not the user. Views it proposes during that one turn are accepted
-//! at once; from the next turn on, views wait for the user again unless they
-//! chose Autonomous.
+//! to change nothing in it), the Project Agent makes the panels itself, on
+//! a turn of their own: the conversation is given [`GENERATE`] as a turn's
+//! input once nothing the user sent waits for an answer, and without a
+//! message in the transcript, since it is PolyWright asking, not the user.
+//! Views it proposes during that one turn are accepted at once; from the
+//! next turn on, views wait for the user again unless they chose Autonomous.
 //!
-//! Either way, when the first turn ends, however it ends, the Panels step is
-//! reported and then [`Event::CreationFinished`], so the project always
-//! opens.
+//! Either way, once the designer's panels are in, or that turn ends however
+//! it ends, the Panels step is reported and then [`Event::CreationFinished`],
+//! so the project always opens.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use polywright_backend::tools::{DispatchArgs, ProposeProjectArgs};
 use polywright_backend::{ReasonerError, TaskEvent};
+use polywright_core::conversation::{MessageContent, NoticeTone, Role};
 use polywright_core::panel::PanelStorage;
 use polywright_core::task::{TaskRecord, TaskStatus};
 use polywright_core::worker::{CreationStep, Event, StepState};
@@ -45,7 +49,8 @@ use crate::service::Service;
 use crate::tasks::Launch;
 use crate::turn::{End, conversation};
 
-/// What the Project Agent is asked on its first turn in a new project.
+/// What the Project Agent is asked on the turn in which it makes a new
+/// project's panels itself.
 pub(crate) const GENERATE: &str = "PolyWright has just set this project up with the user, and \
     its workspace has no panels yet. Propose 2-4 starting panels that fit this project, each with \
     propose_view: the views the user will actually reach for while doing this project's work, \
@@ -80,6 +85,9 @@ const CHECKING_STAGES: [&str; 2] = ["check", "summary"];
 /// Why the designer did not start, when it is not in the catalog.
 pub(crate) const NO_DESIGNER: &str = "There is no panel designer in this build.";
 
+/// How the card that says which panels were added ends.
+pub(crate) const ASK_ANY_TIME: &str = "Ask for any other panel any time.";
+
 /// How the Panels step's detail starts when the designer's panels did not
 /// all land.
 pub(crate) const PANELS_WAITING: &str = "Some panels haven't landed yet: ";
@@ -112,10 +120,10 @@ pub(crate) struct Generation {
 }
 
 impl Generation {
-    /// Whether the panel designer is still to start, or working: its
-    /// conversation waits for it.
+    /// Whether the panel designer is still to start, or working: it, not
+    /// the Project Agent, makes the panels.
     pub(crate) fn designing(&self) -> bool {
-        matches!(self.designer, Designer::Waiting(_) | Designer::Working(_))
+        self.designer != Designer::Off
     }
 }
 
@@ -129,14 +137,6 @@ pub(crate) enum Designer {
     Waiting(String),
     /// Its task is running.
     Working(Progress),
-    /// It added the panels with these titles. `waiting` says why they are
-    /// not all in the project yet, when they did not land.
-    Built {
-        /// The panels' titles, in order.
-        titles: Vec<String>,
-        /// Why they have not all landed.
-        waiting: Option<String>,
-    },
 }
 
 /// What starting a generation's panel designer comes to.
@@ -170,21 +170,16 @@ pub(crate) fn planned_label(count: usize) -> String {
 
 impl Service {
     /// The instruction for `conversation`'s next turn when that turn is its
-    /// workspace generation, which is now running; `None` otherwise.
+    /// workspace generation, which is now running; `None` otherwise, and
+    /// always while the panel designer makes the panels.
     pub(crate) fn start_generation(&self, conversation: &mut Conversation) -> Option<String> {
-        match &mut conversation.generation {
-            Some(generation) if !generation.running => {
-                generation.running = true;
-                Some(match &generation.designer {
-                    Designer::Built { titles, waiting } => summarize(titles, waiting.as_deref()),
-                    _ => {
-                        self.progress(CreationStep::Panels, StepState::Running, None);
-                        GENERATE.to_string()
-                    }
-                })
-            }
-            _ => None,
-        }
+        let generation = conversation
+            .generation
+            .as_mut()
+            .filter(|generation| !generation.running && !generation.designing())?;
+        generation.running = true;
+        self.progress(CreationStep::Panels, StepState::Running, None);
+        Some(GENERATE.to_string())
     }
 
     /// Whether the conversation `id` is running its workspace generation.
@@ -243,7 +238,7 @@ impl Service {
                     Next::Launch(request)
                 }
                 Designer::Working(_) => starting.map_or(Next::Nothing, Next::Release),
-                Designer::Off | Designer::Built { .. } => Next::Nothing,
+                Designer::Off => Next::Nothing,
             }
         };
         match next {
@@ -366,10 +361,11 @@ impl Service {
         }
     }
 
-    /// A generation's designer task ended, its panels landed: have the
-    /// Project Agent say what was added, or, when it made none, have the
-    /// Project Agent make them. One that ended before the Project Agent's
-    /// conversation opened leaves the panels to that conversation.
+    /// A generation's designer task ended, its panels landed: post a card
+    /// that says what was added, with no model turn, and finish setting
+    /// up; when it made none, have the Project Agent make them. One that
+    /// ended before the Project Agent's conversation opened leaves the
+    /// panels to that conversation.
     pub(crate) fn designer_finished(self: &Arc<Self>, record: &TaskRecord) {
         let found = {
             let mut state = self.state();
@@ -386,23 +382,25 @@ impl Service {
             return self.fall_back(&id);
         }
         let waiting = landing_outcome(record).err();
+        let ids: Vec<String> = added.iter().map(|(id, _)| id.clone()).collect();
         if waiting.is_none() {
             self.load_workspace();
-            let ids: Vec<String> = added.iter().map(|(id, _)| id.clone()).collect();
             self.change_record(&mut |record| record.panels.clone_from(&ids));
         }
-        let next = {
-            let mut state = self.state();
-            let generation = conversation(&mut state, &id).generation.iter_mut();
-            generation.for_each(|generation| {
-                generation.panels = added.iter().map(|(id, _)| id.clone()).collect();
-                let titles = added.iter().map(|(_, title)| title.clone()).collect();
-                let waiting = waiting.clone();
-                generation.designer = Designer::Built { titles, waiting };
-            });
-            self.decide(&mut state, &id)
+        let titles: Vec<&str> = added.iter().map(|(_, title)| title.as_str()).collect();
+        let text = added_card(&titles, waiting.as_deref());
+        let (tone, detail) = match &waiting {
+            None => (NoticeTone::Success, panels_label(ids.len())),
+            Some(reason) => (NoticeTone::Warning, format!("{PANELS_WAITING}{reason}")),
         };
-        self.resume(&id, next);
+        {
+            let mut state = self.state();
+            let conversation = conversation(&mut state, &id);
+            conversation.generation = None;
+            let card = MessageContent::Notice { text, tone };
+            self.post(&id, conversation, Role::System, card);
+        }
+        self.finish_generation(&id, StepState::Done, Some(detail));
     }
 }
 
@@ -450,25 +448,20 @@ pub(crate) fn starting_request(args: &ProposeProjectArgs) -> String {
     request
 }
 
-/// What the Project Agent is asked on its first turn once the panel
-/// designer added the panels titled `titles`, which have not all landed
-/// for the reason `waiting`, if any.
-pub(crate) fn summarize(titles: &[String], waiting: Option<&str>) -> String {
-    let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
-    let added = join(&titles);
-    let landed = match waiting {
-        None => "They are in the project now.".to_string(),
+/// The card that says the panel designer added the panels titled
+/// `titles` to a new project, which have not all landed for the reason
+/// `waiting`, if any: "Added Overview, Pipeline and Calendar. Ask for any
+/// other panel any time."
+pub(crate) fn added_card(titles: &[&str], waiting: Option<&str>) -> String {
+    let added = join(titles);
+    match waiting {
+        None => format!("Added {added}. {ASK_ANY_TIME}"),
         Some(reason) => format!(
-            "They haven't all landed in the project yet ({reason}); PolyWright shows the user \
-             what is left on the task's card."
+            "Added {added}, but they haven't all landed in the project yet: {}. Its card shows \
+             what is left.",
+            reason.trim_end_matches('.')
         ),
-    };
-    format!(
-        "PolyWright has just set this project up with the user, and the panel designer added \
-         these panels to its workspace: {added}. {landed} Say what was added in a sentence or \
-         two, such as \"Added Architecture, Roadmap and Next steps. Ask for any other panel any \
-         time.\" Don't ask the user anything, propose views or dispatch specialists for this."
-    )
+    }
 }
 
 /// When `conversation`'s turn was its workspace generation, end it and say
@@ -480,13 +473,6 @@ pub(crate) fn generation_outcome(
     let generation = conversation
         .generation
         .take_if(|generation| generation.running)?;
-    if let Designer::Built {
-        waiting: Some(reason),
-        ..
-    } = &generation.designer
-    {
-        return Some((StepState::Done, Some(format!("{PANELS_WAITING}{reason}"))));
-    }
     Some(match (generation.panels.len(), end) {
         (0, End::Failed(error)) => (
             StepState::Failed(failure(error).to_string()),

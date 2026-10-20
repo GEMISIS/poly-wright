@@ -110,11 +110,11 @@ impl Conversation {
         }
     }
 
-    /// Whether a task is working on one of its tool calls, or the panel
-    /// designer on its starting panels.
+    /// Whether a task is working on one of its tool calls. The panel
+    /// designer making a new project's starting panels is not: nothing
+    /// waits for it ([`crate::generate`]).
     pub(crate) fn has_work(&self) -> bool {
         self.outstanding.iter().any(|call| call.asked.is_none())
-            || self.generation.as_ref().is_some_and(Generation::designing)
     }
 
     /// The question with `id`, if this conversation asked it.

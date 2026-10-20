@@ -178,7 +178,11 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
             ),
         ]),
         calls(vec![call("p", PROPOSE_PROJECT, proposal())]),
-        // The Project Agent's first turn: the workspace generation.
+        // The Project Agent's first turn: the message carried over from the
+        // interview, which never waits for the panels.
+        calls(vec![call("v5", PROPOSE_VIEW, view("dark-mode"))]),
+        reply("Proposed a dark mode panel."),
+        // Then the workspace generation.
         calls(vec![
             call("v1", PROPOSE_VIEW, view("roadmap")),
             call("v2", PROPOSE_VIEW, view("architecture")),
@@ -186,9 +190,6 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
             call("v4", PROPOSE_VIEW, view("tests")),
         ]),
         reply("Hello from the Project Agent: I added three panels."),
-        // The message carried over from the interview.
-        calls(vec![call("v5", PROPOSE_VIEW, view("dark-mode"))]),
-        reply("Proposed a dark mode panel."),
     ]);
     // A folder with no repository, beside another project that uses git.
     rig.vcs.repo.store(false, Ordering::SeqCst);
@@ -450,17 +451,17 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
         )
     );
 
-    // The workspace generation runs first, then the carried message.
+    // The carried message is answered first (what the user sent never
+    // waits for the panels), then the workspace generation runs.
+    h.message(
+        "the carried message's reply",
+        &|c| matches!(c, MessageContent::Text { text } if text == "Proposed a dark mode panel."),
+    );
     h.message(
         "the Project Agent's reply",
         &|c| matches!(c, MessageContent::Text { text } if text.starts_with("Hello from")),
     );
     assert_eq!(finished(&mut h), fresh);
-    h.message(
-        "the carried message's reply",
-        &|c| matches!(c, MessageContent::Text { text } if text == "Proposed a dark mode panel."),
-    );
-    h.turn_finished();
     let requests = h.requests(7);
     assert_eq!(requests.len(), 7);
     assert!(
@@ -468,16 +469,16 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
             .instructions
             .starts_with("You are the Project Agent.")
     );
-    assert_eq!(
-        requests[3].history,
-        vec![TurnItem::User {
-            text: GENERATE.to_string()
-        }]
-    );
-    assert!(block(&requests[3], "project").contains("name = \"Todo\""));
-    assert!(requests[5].history.contains(&TurnItem::User {
+    assert!(requests[3].history.contains(&TurnItem::User {
         text: "Also add dark mode".to_string()
     }));
+    assert_eq!(
+        requests[5].history.last(),
+        Some(&TurnItem::User {
+            text: GENERATE.to_string()
+        })
+    );
+    assert!(block(&requests[5], "project").contains("name = \"Todo\""));
     // The generation's instruction is not shown as a message.
     let shown = crate::context::messages(&h.rig.store.transcript(&fresh));
     assert!(
@@ -499,10 +500,10 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     assert_eq!(
         views,
         [
+            ("dark-mode", false),
             ("roadmap", true),
             ("architecture", true),
-            ("tests", true),
-            ("dark-mode", false)
+            ("tests", true)
         ]
     );
     assert_eq!(
@@ -510,7 +511,7 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
         0
     );
     assert_eq!(
-        result_of(&requests[4], "v1"),
+        result_of(&requests[6], "v1"),
         (
             "Added the view \"roadmap panel\" to the workspace.".to_string(),
             false

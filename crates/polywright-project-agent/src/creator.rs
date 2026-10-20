@@ -317,7 +317,7 @@ impl Service {
     /// End the interview: carry over anything the user sent meanwhile, and
     /// open a fresh Project Agent conversation that starts with `notice`, in
     /// its tone, and generates the workspace: a new project's with the panel
-    /// designer, otherwise on its first turn. Returns its id.
+    /// designer, otherwise on a turn of its own. Returns its id.
     pub(crate) fn end_creator(
         &self,
         state: &mut State,
