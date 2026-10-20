@@ -186,6 +186,15 @@ fn undeclared_outside_and_missing_files_are_refused() {
         (post.status, text(&post).as_str()),
         (405, "POST is not served; only GET is")
     );
+    // The panel's folder went away while the project is still there.
+    let moved = project();
+    std::fs::remove_dir_all(moved.path().join(".polywright/panels/model")).expect("remove");
+    let moved = panel_page(moved.path(), &[], &[]);
+    let no_folder = get(&moved, "polywright://panel/model/index.html");
+    assert_eq!(
+        (no_folder.status, text(&no_folder).as_str()),
+        (404, "index.html doesn't exist")
+    );
     let gone = panel_page(&temp.path().join("gone"), &[], &[]);
     assert_eq!(
         get(&gone, "polywright://panel/model/index.html").status,

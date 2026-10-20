@@ -16,6 +16,17 @@ use crate::tasks::LiveTask;
 use crate::tests::designer::{answer, built, put};
 use crate::tests::support::{Rig, Unit};
 
+#[test]
+fn a_change_is_to_its_path_whatever_it_is() {
+    for change in [
+        FileChange::Added("a.md".to_string()),
+        FileChange::Modified("a.md".to_string()),
+        FileChange::Deleted("a.md".to_string()),
+    ] {
+        assert_eq!(changed_path(&change), "a.md");
+    }
+}
+
 fn brief(id: &str, recipe: &str) -> PanelBrief {
     PanelBrief {
         id: id.to_string(),
