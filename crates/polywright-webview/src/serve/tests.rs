@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use super::*;
-use crate::tests::panel_page;
+use crate::tests::{panel_page, plain_player};
 
 /// A project with a panel folder, models, docs and a secret beside it.
 fn project() -> tempfile::TempDir {
@@ -312,4 +312,101 @@ fn content_types_follow_the_extension() {
 fn the_listing_of_a_project_without_the_folder_is_empty() {
     let page = panel_page(Path::new("/nowhere/at/all"), &["models/**"], &[]);
     assert!(listing(&page, MAX_LISTED, MAX_VISITED).is_empty());
+}
+
+#[test]
+fn ranges_parse_one_byte_range_only() {
+    assert_eq!(parse_range("bytes=0-99"), Some(Wanted::From(0, Some(99))));
+    assert_eq!(parse_range(" bytes= 5 - "), Some(Wanted::From(5, None)));
+    assert_eq!(parse_range("bytes=-20"), Some(Wanted::Last(20)));
+    for header in [
+        "bytes=-0",
+        "bytes=9-1",
+        "bytes=0-1,4-5",
+        "items=0-1",
+        "bytes=a-",
+        "bytes=5",
+        "bytes=1-b",
+    ] {
+        assert_eq!(parse_range(header), None, "{header}");
+    }
+}
+
+/// `page`'s answer to a GET of `uri` with the range `range`.
+fn ranged(page: &WebPage, method: &str, uri: &str, range: &str) -> Response {
+    serve_range(page, UrlStyle::Custom, method, uri, Some(range))
+}
+
+#[test]
+fn a_video_is_served_in_parts_past_the_cap() {
+    let temp = project();
+    std::fs::write(temp.path().join("models/clip.mp4"), b"0123456789").expect("write");
+    let root = temp.path().to_path_buf();
+    let page = WebPage::video("v", "c", root.clone(), &plain_player("models/clip.mp4"));
+    let clip = "polywright://project/models/clip.mp4";
+    let ask = |range: &str| ranged(&page, "GET", clip, range);
+    let part = ask("bytes=2-4");
+    assert_eq!((part.status, text(&part).as_str()), (206, "234"));
+    assert_eq!(part.header("Content-Range"), Some("bytes 2-4/10"));
+    assert_eq!(part.header("Accept-Ranges"), Some("bytes"));
+    assert_eq!(part.header("Content-Type"), Some("video/mp4"));
+    let rest = ask("bytes=7-");
+    assert_eq!(
+        (text(&rest).as_str(), rest.header("Content-Range")),
+        ("789", Some("bytes 7-9/10"))
+    );
+    let past = ask("bytes=8-100");
+    assert_eq!(past.header("Content-Range"), Some("bytes 8-9/10"));
+    assert_eq!(text(&ask("bytes=-3")), "789");
+    assert_eq!(text(&ask("bytes=-30")), "0123456789");
+    let none = ask("bytes=10-");
+    assert_eq!(none.status, 416);
+    assert_eq!(none.header("Content-Range"), Some("bytes */10"));
+    // A range that does not parse is answered whole.
+    let whole = ask("bytes=x");
+    assert_eq!((whole.status, text(&whole).as_str()), (200, "0123456789"));
+    // HEAD keeps the range's headers, without the bytes.
+    let head = ranged(&page, "HEAD", clip, "bytes=0-1");
+    assert_eq!((head.status, head.body.len()), (206, 0));
+    // A part of an undeclared or missing file is refused like the whole.
+    let other = ranged(
+        &page,
+        "GET",
+        "polywright://project/docs/parts.md",
+        "bytes=0-1",
+    );
+    assert_eq!(other.status, 403);
+    std::fs::remove_file(temp.path().join("models/clip.mp4")).expect("remove");
+    assert_eq!(ask("bytes=0-1").status, 404);
+    // A built-in page ignores a range.
+    let player = ranged(
+        &page,
+        "GET",
+        "polywright://builtin/video-player/player.js",
+        "bytes=0-1",
+    );
+    assert_eq!(player.status, 200);
+    assert!(text(&player).contains("bridge.fileUrl(file)"));
+    // A large file's part is read on its own.
+    let big = temp.path().join("models/huge.mp4");
+    let file = std::fs::File::create(&big).expect("create");
+    file.set_len(SERVE_CAP + 10).expect("sparse file");
+    let page = WebPage::video("v", "c", root, &plain_player("models/huge.mp4"));
+    let huge = "polywright://project/models/huge.mp4";
+    let tail = ranged(&page, "GET", huge, "bytes=-4");
+    assert_eq!((tail.status, tail.body.len()), (206, 4));
+    let capped = ranged(&page, "GET", huge, "bytes=0-");
+    assert_eq!(capped.body.len() as u64, SERVE_CAP);
+}
+
+#[test]
+fn the_video_player_page_is_built_in() {
+    for file in ["index.html", "player.css", "player.js"] {
+        assert!(
+            builtin::get(builtin::VIDEO_PLAYER, file).is_some(),
+            "{file}"
+        );
+    }
+    assert_eq!(mime("a.MOV"), "video/quicktime");
+    assert_eq!(mime("a.m4v"), "video/mp4");
 }

@@ -28,7 +28,32 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("setting-up-reading", Launch::Project, reading),
         Scene::app("setting-up-proposal", Launch::Project, setup_proposal),
         Scene::app("setting-up-no-key", Launch::Project, no_key),
+        Scene::app("creator-byline", Launch::Project, byline),
+        Scene::app("creator-leave-dialog", Launch::Creator, leave_dialog),
     ]
+}
+
+/// An existing folder's interview, whose first message is the Project
+/// Creator's: its byline under the page's heading.
+fn byline(stage: &mut Stage) {
+    setting_up(stage, fixtures::fresh_report());
+    interview(stage, CreatorMode::ExistingProject);
+    stage.emit(Event::MessageAdded {
+        conversation: fixtures::conv(),
+        message: message(
+            Role::Agent,
+            MessageContent::Question(fixtures::stack_question()),
+            1,
+        ),
+    });
+    stage.settle();
+}
+
+/// Going back from an interview: it stays open while PolyWright runs, and
+/// quitting ends it.
+fn leave_dialog(stage: &mut Stage) {
+    question(stage);
+    stage.click("Back to projects");
 }
 
 /// The brief, as the user wrote it on the start page.

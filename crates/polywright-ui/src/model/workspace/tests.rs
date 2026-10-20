@@ -36,7 +36,7 @@ fn edits_write_the_local_data_and_draw_again() {
     let mut workspace = Workspace::default();
     workspace.loaded(manifest(vec![view("todos", "Todos", TODO_VIEW, true)]));
     let before = tree_of(&workspace, "todos");
-    workspace.apply_edit("todos", "/todos/0/done", EditValue::Bool(true));
+    workspace.apply_edit("todos", None, "/todos/0/done", EditValue::Bool(true));
     let after = tree_of(&workspace, "todos");
     assert_ne!(before, after);
     assert!(format!("{after:?}").contains("checked: true"));
@@ -57,7 +57,12 @@ fn a_bad_edit_is_reported_and_leaves_the_tree() {
         view("broken", "Broken", "{}", true),
     ]));
     let before = tree_of(&workspace, "todos");
-    workspace.apply_edit("todos", "/owner/deeper", EditValue::Text("x".to_string()));
+    workspace.apply_edit(
+        "todos",
+        None,
+        "/owner/deeper",
+        EditValue::Text("x".to_string()),
+    );
     let drawn = workspace
         .get("todos")
         .expect("todos")
@@ -68,7 +73,7 @@ fn a_bad_edit_is_reported_and_leaves_the_tree() {
     assert_eq!(drawn.tree, before);
 
     // A good edit clears the error.
-    workspace.apply_edit("todos", "/owner", EditValue::Text("kim".to_string()));
+    workspace.apply_edit("todos", None, "/owner", EditValue::Text("kim".to_string()));
     let drawn = workspace
         .get("todos")
         .expect("todos")
@@ -78,8 +83,8 @@ fn a_bad_edit_is_reported_and_leaves_the_tree() {
     assert_eq!(drawn.edit_error, None);
 
     // Edits to views that are not there, or did not draw, go nowhere.
-    workspace.apply_edit("broken", "/x", EditValue::Bool(true));
-    workspace.apply_edit("missing", "/x", EditValue::Bool(true));
+    workspace.apply_edit("broken", None, "/x", EditValue::Bool(true));
+    workspace.apply_edit("missing", None, "/x", EditValue::Bool(true));
     assert!(workspace.get("broken").expect("broken").drawn.is_err());
 }
 
@@ -158,7 +163,7 @@ fn keep(workspace: &mut Workspace, view: &str, id: &str, version: BTreeMap<Strin
 fn a_views_files_redraw_it_and_leave_with_it() {
     let mut workspace = Workspace::default();
     workspace.loaded(manifest(vec![view("todos", "Todos", TODO_VIEW, true)]));
-    workspace.apply_edit("todos", "/todos/0/done", EditValue::Bool(true));
+    workspace.apply_edit("todos", None, "/todos/0/done", EditValue::Bool(true));
     let edited = tree_of(&workspace, "todos");
     let read = files(&[("docs/a.md", "# A")]);
     let large = BTreeMap::from([("docs/big.md".to_string(), 2_000_000)]);
@@ -233,7 +238,7 @@ fn a_preview_shows_the_tasks_version_until_the_user_goes_back() {
     assert!(!shown.spec.accepted, "as accepted as the panel is");
     assert_eq!(workspace.get("todos").expect("todos").spec.title, "Todos");
     // Edits go to what is shown.
-    workspace.apply_edit("todos", "/todos/0/done", EditValue::Bool(true));
+    workspace.apply_edit("todos", None, "/todos/0/done", EditValue::Bool(true));
     let previewed = workspace.previews["todos"]
         .view
         .drawn

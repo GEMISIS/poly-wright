@@ -12,11 +12,14 @@
 //!
 //! Each is at most [`SERVE_CAP`] bytes, with its MIME type, and every
 //! response carries the view's content security policy. Only `GET` and
-//! `HEAD` are answered.
+//! `HEAD` are answered. A project file may also be asked for in part, with
+//! one `Range: bytes=…` ([`serve_range`]), as a video player does: the part
+//! is read on its own, so a long video plays from a file larger than the
+//! cap.
 
 use std::collections::BTreeSet;
-use std::io::{self, Read};
-use std::path::Path;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
 
 use polywright_a2ui::web::declares;
 
@@ -52,15 +55,34 @@ impl Response {
 
 /// Answer `method` on `uri` for `page`, spelling addresses in `style`.
 pub fn serve(page: &WebPage, style: UrlStyle, method: &str, uri: &str) -> Response {
+    serve_range(page, style, method, uri, None)
+}
+
+/// [`serve`], with the request's `Range` header, if it has one. A single
+/// byte range of a project file is answered with `206` and that part (or
+/// `416` when the file has no such part); any other range is ignored.
+pub fn serve_range(
+    page: &WebPage,
+    style: UrlStyle,
+    method: &str,
+    uri: &str,
+    range: Option<&str>,
+) -> Response {
+    let wanted = range.and_then(parse_range);
+    let mut extra = Vec::new();
     let found = match method {
-        "GET" | "HEAD" => route(uri, page).and_then(|route| read(page, style, &route)),
+        "GET" | "HEAD" => route(uri, page).and_then(|route| match (&route, wanted) {
+            (Route::Project(path), Some(wanted)) => part(page, path, wanted, &mut extra)
+                .map(|(content_type, part)| (206, content_type, part)),
+            _ => read(page, style, &route).map(|(content_type, body)| (200, content_type, body)),
+        }),
         other => Err(Refusal::new(
             405,
             format!("{other} is not served; only GET is"),
         )),
     };
     let (status, content_type, mut body) = match found {
-        Ok((content_type, body)) => (200, content_type, body),
+        Ok(found) => found,
         Err(refusal) => (
             refusal.status,
             "text/plain; charset=utf-8",
@@ -74,13 +96,15 @@ pub fn serve(page: &WebPage, style: UrlStyle, method: &str, uri: &str) -> Respon
         Source::Panel { .. } => style.origin(PANEL),
         Source::Builtin { .. } => style.origin(crate::url::BUILTIN),
     };
-    let headers = vec![
+    let mut headers = vec![
         ("Content-Type", content_type.to_owned()),
         ("Content-Security-Policy", csp::policy(page, style)),
         ("X-Content-Type-Options", "nosniff".to_owned()),
         ("Cache-Control", "no-cache".to_owned()),
         ("Access-Control-Allow-Origin", origin),
+        ("Accept-Ranges", "bytes".to_owned()),
     ];
+    headers.extend(extra);
     Response {
         status,
         headers,
@@ -104,15 +128,7 @@ fn read(
             .map(|bytes| (mime(file), page_bytes(file, bytes.to_vec(), style)))
             .ok_or_else(|| Refusal::new(404, format!("{file} is not part of the {name} page"))),
         Route::Project(path) => {
-            if !declares(&page.files, path) {
-                return Err(Refusal::new(
-                    403,
-                    format!(
-                        "{path} isn't one of this view's declared files; list it (or a glob that \
-                         matches it) in the WebView's capabilities.files"
-                    ),
-                ));
-            }
+            declared(page, path)?;
             let bytes = capped(&page.root, &page.root.join(path), path)?;
             Ok((mime(path), bytes))
         }
@@ -135,31 +151,118 @@ fn page_bytes(file: &str, bytes: Vec<u8>, style: UrlStyle) -> Vec<u8> {
     }
 }
 
+/// Why `name` could not be read, from `e`.
+fn unreadable(name: &str, e: &io::Error) -> Refusal {
+    match e.kind() {
+        io::ErrorKind::NotFound => Refusal::new(404, format!("{name} doesn't exist")),
+        _ => Refusal::new(403, format!("{name} can't be read: {e}")),
+    }
+}
+
+/// Where `file` (shown as `name`) really is, if it stays inside `within`
+/// once links are followed.
+fn inside(within: &Path, file: &Path, name: &str) -> Result<PathBuf, Refusal> {
+    let missing = |e: io::Error| unreadable(name, &e);
+    let within = dunce::canonicalize(within).map_err(missing)?;
+    let full = dunce::canonicalize(file).map_err(missing)?;
+    match full.starts_with(&within) {
+        true => Ok(full),
+        false => Err(Refusal::new(
+            403,
+            format!("{name} leads outside its folder"),
+        )),
+    }
+}
+
 /// The bytes of `file` (shown as `name`), if it stays inside `within` once
 /// links are followed and is at most [`SERVE_CAP`] bytes.
 fn capped(within: &Path, file: &Path, name: &str) -> Result<Vec<u8>, Refusal> {
-    let missing = |e: io::Error| match e.kind() {
-        io::ErrorKind::NotFound => Refusal::new(404, format!("{name} doesn't exist")),
-        _ => Refusal::new(403, format!("{name} can't be read: {e}")),
-    };
-    let within = dunce::canonicalize(within).map_err(missing)?;
-    let full = dunce::canonicalize(file).map_err(missing)?;
-    if !full.starts_with(&within) {
-        return Err(Refusal::new(
-            403,
-            format!("{name} leads outside its folder"),
-        ));
-    }
+    let full = inside(within, file, name)?;
     let mut bytes = Vec::new();
     std::fs::File::open(&full)
         .and_then(|file| file.take(SERVE_CAP + 1).read_to_end(&mut bytes))
-        .map_err(missing)?;
+        .map_err(|e| unreadable(name, &e))?;
     match bytes.len() as u64 > SERVE_CAP {
         true => Err(Refusal::new(
             413,
             format!("{name} is larger than the 100 MB limit"),
         )),
         false => Ok(bytes),
+    }
+}
+
+/// A byte range a request asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wanted {
+    /// From this byte to that one, both included, or to the end.
+    From(u64, Option<u64>),
+    /// The last this many bytes.
+    Last(u64),
+}
+
+/// The one byte range a `Range` header asks for, such as `bytes=0-1023`,
+/// `bytes=1024-` or `bytes=-500`; `None` for anything else (several
+/// ranges, another unit, or nonsense), which is answered whole.
+pub fn parse_range(header: &str) -> Option<Wanted> {
+    let spec = header.trim().strip_prefix("bytes=")?.trim();
+    let (start, end) = spec.split_once('-')?;
+    let number = |text: &str| text.trim().parse::<u64>().ok();
+    match (start.trim(), end.trim()) {
+        ("", last) => number(last).filter(|last| *last > 0).map(Wanted::Last),
+        (start, "") => number(start).map(|start| Wanted::From(start, None)),
+        (start, end) => {
+            let (start, end) = (number(start)?, number(end)?);
+            (start <= end).then_some(Wanted::From(start, Some(end)))
+        }
+    }
+}
+
+/// The headers a response adds.
+type Headers = Vec<(&'static str, String)>;
+
+/// The part `wanted` of the declared project file `path` of `page`: at most
+/// [`SERVE_CAP`] bytes of it, read on their own, with its `Content-Range`
+/// added to `headers` (`bytes */<size>` when the file has no such part).
+fn part(
+    page: &WebPage,
+    path: &str,
+    wanted: Wanted,
+    headers: &mut Headers,
+) -> Result<(&'static str, Vec<u8>), Refusal> {
+    declared(page, path)?;
+    let full = inside(&page.root, &page.root.join(path), path)?;
+    let unread = |e: io::Error| unreadable(path, &e);
+    let mut file = std::fs::File::open(&full).map_err(unread)?;
+    let size = file.metadata().map_err(unread)?.len();
+    let (first, last) = match wanted {
+        Wanted::From(first, last) => (first, last.unwrap_or(u64::MAX).min(size.saturating_sub(1))),
+        Wanted::Last(count) => (size.saturating_sub(count), size.saturating_sub(1)),
+    };
+    if first >= size {
+        headers.push(("Content-Range", format!("bytes */{size}")));
+        return Err(Refusal::new(416, format!("{path} has no byte {first}")));
+    }
+    let length = (last - first + 1).min(SERVE_CAP);
+    let mut bytes = Vec::new();
+    file.seek(SeekFrom::Start(first))
+        .and_then(|_| file.take(length).read_to_end(&mut bytes))
+        .map_err(unread)?;
+    let last = (first + bytes.len() as u64).saturating_sub(1);
+    headers.push(("Content-Range", format!("bytes {first}-{last}/{size}")));
+    Ok((mime(path), bytes))
+}
+
+/// Refuse `path` unless `page` declared it.
+fn declared(page: &WebPage, path: &str) -> Result<(), Refusal> {
+    match declares(&page.files, path) {
+        true => Ok(()),
+        false => Err(Refusal::new(
+            403,
+            format!(
+                "{path} isn't one of this view's declared files; list it (or a glob that \
+                 matches it) in the WebView's capabilities.files"
+            ),
+        )),
     }
 }
 
@@ -302,7 +405,8 @@ pub fn mime(file: &str) -> &'static str {
         "hdr" => "image/vnd.radiance",
         "glb" => "model/gltf-binary",
         "stl" => "model/stl",
-        "mp4" => "video/mp4",
+        "mp4" | "m4v" => "video/mp4",
+        "mov" => "video/quicktime",
         "webm" => "video/webm",
         "mp3" => "audio/mpeg",
         "wav" => "audio/wav",

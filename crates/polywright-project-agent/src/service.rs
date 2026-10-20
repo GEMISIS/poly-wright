@@ -25,6 +25,7 @@ use polywright_core::decision::DecisionRecord;
 use polywright_core::evidence::Surroundings;
 use polywright_core::landing::Lander;
 use polywright_core::manifest::ProjectManifest;
+use polywright_core::pipeline::PanelPlan;
 use polywright_core::settings::{SettingsStore, UserSettings};
 use polywright_core::setup::{BackendStatus, ProviderPreference};
 use polywright_core::store::{StateStore, StoreError, TranscriptRecord};
@@ -46,6 +47,7 @@ use crate::actions::{Actions, REPORT_EVERY};
 use crate::capabilities::{Request, SIGN_IN_EVERY_MS, SIGN_IN_TRIES};
 use crate::conversation::Conversation;
 use crate::editor::Editor;
+use crate::panel_state::StateWrites;
 use crate::panel_watch::{POLL_EVERY_MS, Watch};
 use crate::pipeline::{BUILDERS_EVERY_MS, PanelTask};
 use crate::policy::{self, EffectivePreferences};
@@ -98,6 +100,9 @@ pub(crate) struct State {
     pub(crate) starting_task: Option<TaskId>,
     /// Each panel designer task's plan and panels, by task.
     pub(crate) panel_tasks: BTreeMap<TaskId, PanelTask>,
+    /// Each panel designer task's plan as it is kept across a restart, by
+    /// task ([`crate::kept`]).
+    pub(crate) plans: BTreeMap<TaskId, PanelPlan>,
 }
 
 /// Counts work in flight; dropping it marks the work done.
@@ -152,6 +157,8 @@ pub(crate) struct Service {
     pub(crate) record: Mutex<Option<CreationRecord>>,
     /// The files open in the editor.
     pub(crate) editor: Editor,
+    /// Panels' state waiting to be written.
+    pub(crate) state_writes: StateWrites,
     /// How a task's changes land in the project, if there is a landing
     /// engine.
     pub(crate) lander: Option<Arc<dyn Lander>>,
@@ -203,6 +210,7 @@ impl Service {
             surroundings: parts.surroundings,
             record: Mutex::new(None),
             editor: Editor::default(),
+            state_writes: StateWrites::default(),
             lander: parts.lander,
             builders_poll_ms: AtomicU64::new(BUILDERS_EVERY_MS),
             popping: Mutex::new(()),
@@ -416,6 +424,10 @@ impl Service {
                     request,
                     result,
                 });
+            }
+            Command::LoadPicture(path) => self.load_picture(path),
+            Command::SavePanelState { view, path, text } => {
+                self.save_panel_state(view, path, text);
             }
             Command::OpenFile(path) => self.open_file(path),
             Command::CloseFile(path) => self.close_file(&path),

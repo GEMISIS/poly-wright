@@ -407,3 +407,38 @@ fn the_keyboard_comes_back_on_a_press_outside_or_when_the_view_hides() {
     rig.sync(&pressed);
     assert_eq!(rig.host.focused(), None);
 }
+
+#[test]
+fn a_player_says_where_playback_stands_and_is_told_to_change_it() {
+    let mut rig = Rig::new();
+    rig.sync(&frame(vec![(model(), Some(at(0)))]));
+    rig.take_log();
+    rig.post(
+        &model(),
+        json!({"event": "media", "detail": {"time": 1.0, "playing": true}}),
+    );
+    rig.post(
+        &model(),
+        json!({"event": "media", "detail": {"time": 1.25, "playing": true}}),
+    );
+    // Not an object: not news.
+    rig.post(&model(), json!({"event": "media", "detail": 3}));
+    assert!(rig.host.drain().is_empty());
+    let media = rig.host.take_media();
+    assert_eq!(
+        media,
+        BTreeMap::from([(
+            "model:robot".to_owned(),
+            json!({"time": 1.25, "playing": true})
+        )])
+    );
+    assert!(rig.host.take_media().is_empty());
+    rig.host.control("model:robot", &json!({"time": 4.5}));
+    rig.host.control("gone:view", &json!({"time": 1}));
+    assert_eq!(
+        rig.take_log(),
+        [
+            "model:robot eval window.__polywright_host&&window.__polywright_host.control({\"time\":4.5});"
+        ]
+    );
+}

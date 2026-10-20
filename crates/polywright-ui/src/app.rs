@@ -379,6 +379,17 @@ impl PolyWrightApp {
         for reply in &replies {
             host.respond(reply);
         }
+        // Players: what the frame's controls changed goes to them, and what
+        // they said is read by the next frame.
+        let controls = web::state(ctx, |web| std::mem::take(&mut web.controls));
+        for (key, state) in &controls {
+            host.control(key, state);
+        }
+        let media = host.take_media();
+        if !media.is_empty() {
+            web::state(ctx, |web| web.reports.extend(media));
+            ctx.request_repaint();
+        }
         if host.focused().is_some() {
             ctx.memory_mut(|memory| memory.stop_text_input());
         }

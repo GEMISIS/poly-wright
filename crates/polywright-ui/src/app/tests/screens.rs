@@ -428,7 +428,7 @@ fn going_back_during_the_interview_asks_first() {
     rig.click("Back to projects");
     rig.harness.run();
     assert!(rig.has_label(LEAVE_TITLE));
-    rig.click("Cancel");
+    rig.click(crate::screens::creator::KEEP_GOING);
     rig.harness.run();
     assert!(!rig.has_label(LEAVE_TITLE));
     assert!(matches!(

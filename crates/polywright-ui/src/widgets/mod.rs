@@ -23,7 +23,7 @@
 //! | [`layout`] | [`card`], [`section_label`], [`page_header`], [`key_value`], [`empty_state`], [`breadcrumb`], [`disclosure`], [`divider`] |
 //! | [`nav`] | [`nav_row`] |
 //! | [`live`] | [`agent_pill`], [`sparkline`], [`add_tile`] |
-//! | [`menu`] | [`more_menu`], [`context_menu`], [`confirm_popover`], [`confirm_popover_end`], [`confirm_popover_keep`] |
+//! | [`menu`] | [`more_menu`], [`context_menu`], [`confirm_popover`], [`confirm_popover_end`], [`confirm_popover_keep`], [`confirm_popover_keep_start`] |
 //! | [`option`] | [`option_row`], [`warned_option_row`] |
 //! | [`picture`] | [`picture_choice`] |
 //! | [`menu_bar`](mod@menu_bar) | [`menu_bar()`], [`menu_title`], [`menu_entry`], [`submenu`] |
@@ -71,7 +71,8 @@ pub use layout::{
 };
 pub use live::{AgentPill, add_tile, agent_pill, sparkline};
 pub use menu::{
-    Confirm, confirm_popover, confirm_popover_end, confirm_popover_keep, context_menu, more_menu,
+    Confirm, confirm_popover, confirm_popover_end, confirm_popover_keep,
+    confirm_popover_keep_start, context_menu, more_menu,
 };
 pub use menu_bar::{MenuEntry, menu_bar, menu_entry, menu_title, submenu};
 pub use nav::{NavItem, NavState, nav_row};

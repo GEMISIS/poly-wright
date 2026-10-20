@@ -28,6 +28,7 @@ mod launch;
 mod markdown;
 mod model;
 pub mod pace;
+mod pictures;
 mod prefs;
 mod screens;
 mod views;

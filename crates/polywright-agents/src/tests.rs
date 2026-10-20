@@ -1806,19 +1806,13 @@ fn the_panel_designer_plans_by_reading_and_hands_back_a_brief_per_panel() {
     for phrase in [
         "Choose by what the project is, never assuming code",
         "where each item stands (pipeline), what is scheduled (calendar) and the files it keeps (assets)",
-        "fit only a project that is software: never plan them for any other kind",
+        "Every recipe fits any kind of project",
+        "and only for a project that is software",
     ] {
         assert!(plan.contains(phrase), "plan says {phrase:?}");
     }
-    for recipe in polywright_a2ui::recipes()
-        .iter()
-        .filter(|recipe| recipe.software)
-    {
-        assert!(
-            plan.contains(recipe.id),
-            "plan names {} as software only",
-            recipe.id
-        );
+    for software in ["test-health", "api-surface", "software only"] {
+        assert!(!plan.contains(software), "plan names {software}");
     }
     // Each brief stands alone, and the answer is a PanelsPlanned.
     let summary = terminal(graph);

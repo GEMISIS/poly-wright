@@ -127,11 +127,11 @@ fn every_component_needs_an_object_with_a_good_id_and_type() {
         ),
         (
             json!({"id": "c"}),
-            r#"component "c" needs a "component" type string, one of Text, Button, Row, Column, List, Card, Divider, CheckBox, TextField, Markdown, Diagram, Table, Chart, Progress, Badge, Tabs, WebView, Model3D; got nothing"#,
+            r#"component "c" needs a "component" type string, one of Text, Button, Row, Column, List, Card, Divider, CheckBox, TextField, Slider, Markdown, Diagram, Table, Chart, Progress, Badge, Tabs, Image, WebView, Model3D, Video; got nothing"#,
         ),
         (
             json!({"id": "c", "component": true}),
-            r#"component "c" needs a "component" type string, one of Text, Button, Row, Column, List, Card, Divider, CheckBox, TextField, Markdown, Diagram, Table, Chart, Progress, Badge, Tabs, WebView, Model3D; got a boolean true"#,
+            r#"component "c" needs a "component" type string, one of Text, Button, Row, Column, List, Card, Divider, CheckBox, TextField, Slider, Markdown, Diagram, Table, Chart, Progress, Badge, Tabs, Image, WebView, Model3D, Video; got a boolean true"#,
         ),
     ];
     for (component, message) in cases {
@@ -141,20 +141,20 @@ fn every_component_needs_an_object_with_a_good_id_and_type() {
 
 #[test]
 fn an_unsupported_type_names_the_supported_ones() {
-    let error = kind(json!({"id": "c", "component": "Image", "url": "x.png"}));
+    let error = kind(json!({"id": "c", "component": "Gallery", "url": "x.png"}));
     assert_eq!(
         error,
         Err(A2uiError::Unsupported {
             id: "c".to_owned(),
-            kind: "Image".to_owned(),
+            kind: "Gallery".to_owned(),
         })
     );
     assert_eq!(
         error.map_err(|e| e.to_string()),
         Err(
-            "component c uses unsupported type Image; supported: Text, Button, Row, Column, \
-             List, Card, Divider, CheckBox, TextField, Markdown, Diagram, Table, Chart, \
-             Progress, Badge, Tabs, WebView, Model3D"
+            "component c uses unsupported type Gallery; supported: Text, Button, Row, Column, \
+             List, Card, Divider, CheckBox, TextField, Slider, Markdown, Diagram, Table, Chart, \
+             Progress, Badge, Tabs, Image, WebView, Model3D, Video"
                 .to_owned()
         )
     );
@@ -351,6 +351,7 @@ fn buttons_take_a_label_a_primary_flag_and_an_action() {
         Ok(ComponentKind::Button {
             label: literal(json!("Refresh")),
             primary: false,
+            local: None,
             action: None,
         })
     );
@@ -362,6 +363,7 @@ fn buttons_take_a_label_a_primary_flag_and_an_action() {
         Ok(ComponentKind::Button {
             label: path("/cta"),
             primary: true,
+            local: None,
             action: Some(Action {
                 name: "save".to_owned(),
                 context: BTreeMap::new(),
@@ -382,6 +384,7 @@ fn buttons_take_a_label_a_primary_flag_and_an_action() {
         Ok(ComponentKind::Button {
             label: literal(json!("Delete")),
             primary: false,
+            local: None,
             action: Some(Action {
                 name: "delete".to_owned(),
                 context: BTreeMap::from([
@@ -398,7 +401,7 @@ fn buttons_take_a_label_a_primary_flag_and_an_action() {
 
 #[test]
 fn buttons_reject_bad_labels_flags_and_actions() {
-    let action = r#"{"event": {"name": "...", "context": {...}}}"#;
+    let action = r#"{"event": {"name": "...", "context": {...}}}, {"set": {"path": "/x", "value": 1}}, {"set": {"path": "/in", "from": "/time"}} or {"toggle": "/playing"}"#;
     let cases = [
         (
             json!({"id": "c", "component": "Button"}),
@@ -452,6 +455,7 @@ fn buttons_reject_bad_labels_flags_and_actions() {
 fn containers_take_ids_or_a_template() {
     let explicit = Children::Explicit(vec!["a".to_owned(), "b".to_owned()]);
     let template = Children::Template {
+        file: None,
         path: "/items".to_owned(),
         component: "a".to_owned(),
     };
@@ -484,7 +488,7 @@ fn containers_take_ids_or_a_template() {
 
 #[test]
 fn containers_reject_bad_children() {
-    let want = r#"a list of component ids such as ["title", "items"], or a template {"path": "/array", "componentId": "item"}"#;
+    let want = r#"a list of component ids such as ["title", "items"], or a template {"path": "/array", "componentId": "item"} (with "file" for an array in a project file read as JSON)"#;
     let mut cases = Vec::new();
     for type_name in ["Row", "Column", "List"] {
         cases.push((

@@ -102,6 +102,9 @@ pub struct Host<V> {
     now: f64,
     /// Pages that said they are ready, since the last [`Host::take_ready`].
     ready: Vec<Ready>,
+    /// Where each view's playback stands, as its page last said, since the
+    /// last [`Host::take_media`].
+    media: BTreeMap<String, Value>,
 }
 
 impl<V: PanelView> Host<V> {
@@ -119,6 +122,7 @@ impl<V: PanelView> Host<V> {
             asked: BTreeMap::new(),
             now: 0.0,
             ready: Vec::new(),
+            media: BTreeMap::new(),
         }
     }
 
@@ -273,6 +277,20 @@ impl<V: PanelView> Host<V> {
         std::mem::take(&mut self.ready)
     }
 
+    /// Where each view's playback stands, by instance key, as its page last
+    /// said since the last call.
+    pub fn take_media(&mut self) -> BTreeMap<String, Value> {
+        std::mem::take(&mut self.media)
+    }
+
+    /// Tell the view `key`'s page to change its playback to `state`, such
+    /// as `{"time": 4.5, "playing": true}`.
+    pub fn control(&self, key: &str, state: &Value) {
+        let script =
+            format!("window.__polywright_host&&window.__polywright_host.control({state});");
+        self.tell(key, &script);
+    }
+
     /// Something happened in the view `key`'s page.
     fn event(&mut self, key: &str, name: &str, detail: Value) {
         match name {
@@ -283,6 +301,9 @@ impl<V: PanelView> Host<V> {
                 key: key.to_owned(),
                 detail,
             }),
+            "media" if detail.is_object() => {
+                self.media.insert(key.to_owned(), detail);
+            }
             _ => {}
         }
     }

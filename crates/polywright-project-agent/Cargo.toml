@@ -23,6 +23,7 @@ toml = { workspace = true }
 dunce = { workspace = true }
 diffy = { workspace = true }
 zip = { workspace = true }
+image = { workspace = true }
 
 [dev-dependencies]
 polywright-testkit = { workspace = true }

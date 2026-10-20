@@ -31,9 +31,10 @@ fn the_guide_states_the_real_limits() {
         "Text      text, variant".to_owned(),
         "Choose the visualization by what the project is: any kind of work, not only code"
             .to_owned(),
-        "for software only architecture, test-health,".to_owned(),
+        "decisions, overview, model-viewer and media-editor, each fitting any kind of project"
+            .to_owned(),
         "structure or flow                -> Diagram".to_owned(),
-        r#"{"file": "docs/architecture.md"}"#.to_owned(),
+        r#"{"file": "docs/overview.md"}"#.to_owned(),
     ] {
         assert!(guide.contains(&fact), "the guide should say {fact:?}");
     }
@@ -101,6 +102,7 @@ fn todo_row(index: usize, id: &str, title: &str, done: bool) -> Node {
             id: format!("remove#{index}"),
             label: "Remove".to_owned(),
             primary: false,
+            local: None,
             action: Some(ResolvedAction {
                 name: "remove_todo".to_owned(),
                 context: json!({"id": id, "list": "Groceries"}),
@@ -132,6 +134,7 @@ fn todo_tree(draft: &str, first_done: bool) -> Node {
                 id: "add".to_owned(),
                 label: "Add".to_owned(),
                 primary: true,
+                local: None,
                 action: Some(ResolvedAction {
                     name: "add_todo".to_owned(),
                     context: json!({ "title": draft }),
@@ -226,6 +229,7 @@ fn a_status_dashboard_renders() {
                     id: format!("restart#{index}"),
                     label: "Restart".to_owned(),
                     primary: false,
+                    local: None,
                     action: Some(ResolvedAction {
                         name: "restart".to_owned(),
                         context: json!({"service": name, "env": "prod"}),

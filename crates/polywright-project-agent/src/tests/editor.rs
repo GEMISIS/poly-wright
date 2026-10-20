@@ -75,3 +75,18 @@ fn a_message_about_part_of_a_file_shows_the_file_and_tells_the_agent_the_selecti
     );
     h.stop();
 }
+
+#[test]
+fn a_panel_s_picture_loads_off_the_ui_thread() {
+    let mut h = Rig::new(Vec::new()).start();
+    h.send(Command::LoadPicture("art/missing.png".to_owned()));
+    let loaded = h.next("the picture", &|e| matches!(e, Event::PictureLoaded { .. }));
+    assert_eq!(
+        loaded,
+        Event::PictureLoaded {
+            path: "art/missing.png".to_owned(),
+            picture: polywright_core::project_file::PictureLoad::Missing,
+        }
+    );
+    h.stop();
+}

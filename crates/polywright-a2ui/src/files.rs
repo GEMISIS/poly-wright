@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::{Bound, ComponentKind, Surface};
+use crate::{Bound, Children, ComponentKind, LocalAction, Surface};
 
 /// What a project file's path must look like, for messages.
 pub(crate) const RULE: &str = "name a file relative to the project root, with \"/\" between its \
@@ -47,17 +47,31 @@ pub(crate) fn check(path: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Every file `surface` binds; see [`crate::files`].
+/// Every file `surface` binds; see [`crate::files`]. An Image's own file is
+/// not one (it is a picture, not text), but a JSON file its `src` reads a
+/// path from is, and so is the file a template repeats over.
 pub(crate) fn bound(surface: &Surface) -> BTreeSet<String> {
-    surface
+    let bindings = surface
         .components
         .values()
         .flat_map(|component| bounds(&component.kind))
         .filter_map(|bound| match bound {
             Bound::File { path, .. } => Some(path.clone()),
             Bound::Literal(_) | Bound::Path(_) => None,
-        })
-        .collect()
+        });
+    let templates = surface
+        .components
+        .values()
+        .filter_map(|component| match &component.kind {
+            ComponentKind::Row { children }
+            | ComponentKind::Column { children }
+            | ComponentKind::List { children } => match children {
+                Children::Template { file, .. } => file.clone(),
+                Children::Explicit(_) => None,
+            },
+            _ => None,
+        });
+    bindings.chain(templates).collect()
 }
 
 /// Every bound value `kind` holds.
@@ -67,11 +81,33 @@ fn bounds(kind: &ComponentKind) -> Vec<&Bound> {
         | ComponentKind::Markdown { text }
         | ComponentKind::Badge { text, .. } => vec![text],
         ComponentKind::Diagram { source, .. } => vec![source],
-        ComponentKind::Button { label, action, .. } => {
+        ComponentKind::Button {
+            label,
+            action,
+            local,
+            ..
+        } => {
             let mut all = vec![label];
             all.extend(action.iter().flat_map(|action| action.context.values()));
+            match local {
+                Some(LocalAction::Set { target, value }) => all.extend([target, value]),
+                Some(LocalAction::Toggle(target)) => all.push(target),
+                None => {}
+            }
             all
         }
+        ComponentKind::Slider {
+            value,
+            min,
+            max,
+            label,
+            ..
+        } => {
+            let mut all = vec![value, min, max];
+            all.extend(label);
+            all
+        }
+        ComponentKind::Video { bind, .. } => bind.values().collect(),
         ComponentKind::CheckBox { label, value } | ComponentKind::TextField { label, value } => {
             vec![label, value]
         }
@@ -84,6 +120,17 @@ fn bounds(kind: &ComponentKind) -> Vec<&Bound> {
         ComponentKind::Progress { value, label } => {
             let mut all = vec![value];
             all.extend(label);
+            all
+        }
+        ComponentKind::Image {
+            src, alt, caption, ..
+        } => {
+            let mut all = vec![alt];
+            all.extend(caption);
+            // The image itself is drawn, not read as text.
+            if !matches!(src, Bound::File { pointer: None, .. }) {
+                all.push(src);
+            }
             all
         }
         ComponentKind::Row { .. }

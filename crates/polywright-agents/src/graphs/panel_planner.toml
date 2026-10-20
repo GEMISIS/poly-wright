@@ -193,9 +193,10 @@ should be a view the user will reach for while doing this project's work.
 Choose by what the project is, never assuming code. For a video channel or
 a social media account that is where each item stands (pipeline), what is
 scheduled (calendar) and the files it keeps (assets); for a routine, a
-checklist; for numbers it watches, metrics. The recipes marked software only
-(architecture, test-health, api-surface, dependencies) fit only a project
-that is software: never plan them for any other kind.
+checklist; for numbers it watches, metrics; for video worth trimming, the
+media-editor. Every recipe fits any kind of project; a panel only software
+needs (its tests, its API) is composed from the components, and only for a
+project that is software.
 
 Stay inside `scope`: change only the existing panels it names, and create
 no more new panels than it allows. Every other panel is read-only context:

@@ -35,7 +35,7 @@ use crate::icons::{self, Icon};
 use crate::model::Model;
 use crate::theme::{Text, Tone, colors, space};
 use crate::views::{Out, Unsent, conversation, messages};
-use crate::widgets::{Button, CardOpts, Confirm, Size, card, confirm_popover, spinner};
+use crate::widgets::{Button, CardOpts, Confirm, Size, card, confirm_popover_keep_start, spinner};
 use frame::{Bar, Heading};
 use proposal::{Choice, Proposal, Review};
 
@@ -126,9 +126,13 @@ pub(crate) const CONNECT_BODY: &str = "The Project Creator talks with you throug
 /// What leaving the interview asks.
 pub(crate) const LEAVE_TITLE: &str = "Leave the interview?";
 
-/// What leaving it means: nothing is lost.
-pub(crate) const LEAVE_BODY: &str = "Your interview stays open in the background. Open the \
-    project from Recent to pick up where you left off.";
+/// What leaving it means, honestly: it waits while PolyWright runs, and
+/// quitting ends it.
+pub(crate) const LEAVE_BODY: &str = "The interview stays open while PolyWright is running: open \
+    the project from Recent to pick it up. Quitting PolyWright ends it.";
+
+/// What staying in the interview says.
+pub(crate) const KEEP_GOING: &str = "Keep going";
 
 /// A generation step's state as a progress row shows it, with the words
 /// beside it.
@@ -335,7 +339,9 @@ fn back(bar: &frame::BarOut, flow: &mut CreatorFlow, ctx: &mut Ctx<'_>) {
         confirm: "Leave",
         destructive: false,
     };
-    if confirm_popover(&bar.back, &mut flow.confirm_back, confirm) == Some(true) {
+    if confirm_popover_keep_start(&bar.back, &mut flow.confirm_back, confirm, KEEP_GOING)
+        == Some(true)
+    {
         ctx.requests.push(ShellRequest::CloseProject);
     }
 }

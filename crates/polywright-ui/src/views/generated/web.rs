@@ -14,10 +14,11 @@ use std::collections::BTreeMap;
 use eframe::egui::{
     self, Align, Layout, Margin, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, vec2,
 };
-use polywright_a2ui::{Node, NodeDetail, ViewSize, WebCapabilities};
-use polywright_webview::{WebPage, instance_key};
+use polywright_a2ui::{Bind, Node, NodeDetail, ViewSize, WebCapabilities};
+use polywright_webview::{Player, WebPage, instance_key};
 
-use super::TreeCtx;
+use super::{TreeCtx, playback};
+use crate::a2ui_bridge::EditValue;
 use crate::icons::{self, Icon};
 use crate::theme::{Text, colors, radius, space};
 use crate::web::{self, WebAction};
@@ -27,6 +28,8 @@ use crate::widgets::{Button, IconButton, Size, fit};
 pub(crate) const WEB_VIEW: &str = "Web view";
 /// What a 3D model's placeholder is called.
 pub(crate) const MODEL: &str = "3D model";
+/// What a video's placeholder is called.
+pub(crate) const VIDEO: &str = "Video";
 /// What a frame says while its page loads.
 pub(crate) const LOADING: &str = "Loading…";
 /// What a placeholder says about where the view shows.
@@ -141,6 +144,63 @@ pub(crate) fn model_3d(
         ui.push_id(id, |ui| {
             part_details(ui, &key, file, &part, details.get(&part), ctx.view)
         });
+    }
+}
+
+/// One Video.
+pub(crate) struct VideoNode<'a> {
+    /// Its id, stable across renders.
+    pub(crate) id: &'a str,
+    /// What it plays, and how.
+    pub(crate) player: Player<'a>,
+    /// How tall it is.
+    pub(crate) size: ViewSize,
+    /// Its playback, two ways, by bound name.
+    pub(crate) bind: &'a BTreeMap<String, Bind>,
+}
+
+/// A Video node: PolyWright's own player page, or its placeholder where
+/// there is no webview.
+pub(crate) fn video(ui: &mut Ui, video: &VideoNode<'_>, ctx: &mut TreeCtx<'_, '_>) {
+    let key = instance_key(ctx.view, video.id);
+    let (live, root, failed) = web::state(ui.ctx(), |web| {
+        (web.live, web.root.clone(), web.failed.get(&key).cloned())
+    });
+    let file = video.player.file;
+    let name = file.rsplit('/').next().unwrap_or(file);
+    let rect = ui
+        .push_id(video.id, |ui| {
+            frame(ui, video.size, &format!("{VIDEO}: {file}"))
+        })
+        .inner;
+    match (failed, root.filter(|_| live)) {
+        (Some(why), _) => placeholder(ui, rect, Icon::Warning, COULD_NOT_START, &why),
+        (None, Some(root)) => {
+            let page = WebPage::video(ctx.view, video.id, root, &video.player);
+            loading(ui, rect, page);
+            sync(ui, &key, video.bind, ctx);
+        }
+        (None, None) => placeholder(ui, rect, Icon::File, VIDEO, name),
+    }
+}
+
+/// Sync the player `key`'s playback with the panel's `bind`: what it said
+/// goes into the data, and what the controls changed is queued for it.
+fn sync(ui: &Ui, key: &str, bind: &BTreeMap<String, Bind>, ctx: &mut TreeCtx<'_, '_>) {
+    if bind.is_empty() {
+        return;
+    }
+    let step = web::state(ui.ctx(), |web| {
+        let report = web.reports.remove(key);
+        let synced = web.synced.entry(key.to_owned()).or_default();
+        let step = playback::sync(bind, synced, report.as_ref());
+        let control = step.control.clone();
+        web.controls
+            .extend(control.map(|control| (key.to_owned(), control)));
+        step
+    });
+    for (target, value) in step.edits {
+        super::write(ctx, Some(target), EditValue::Json(value));
     }
 }
 

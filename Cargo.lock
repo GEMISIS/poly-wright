@@ -2551,6 +2551,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -4173,6 +4175,7 @@ dependencies = [
  "chrono",
  "diffy",
  "dunce",
+ "image",
  "polywright-a2ui",
  "polywright-backend",
  "polywright-core",

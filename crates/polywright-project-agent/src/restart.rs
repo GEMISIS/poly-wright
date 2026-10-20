@@ -16,10 +16,11 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use polywright_core::ActivityKind;
 use polywright_core::conversation::{MessageContent, NoticeTone, Role};
+use polywright_core::pipeline::PanelPlan;
 use polywright_core::progress::Doing;
 use polywright_core::task::TaskRecord;
+use polywright_core::{ActivityKind, TaskId};
 
 use crate::service::{Service, Target};
 use crate::tasks::{Begin, LiveTask, task_label};
@@ -71,11 +72,27 @@ impl Service {
             return;
         }
         let creation = self.resume_creation();
+        let mut plans: BTreeMap<TaskId, PanelPlan> = self
+            .store
+            .load_panel_plans()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|plan| (plan.task.clone(), plan))
+            .collect();
         for record in self.store.load_tasks().unwrap_or_default() {
             if record.status.is_terminal() || self.state().tasks.contains_key(&record.id) {
                 continue;
             }
-            self.pick_up(record);
+            match plans.remove(&record.id) {
+                Some(plan) => self.pick_up_panels(record, plan),
+                None => self.pick_up(record),
+            }
+        }
+        // What is left belongs to tasks that ended: nothing to pick up.
+        for task in plans.keys() {
+            if let Err(error) = self.store.remove_panel_plan(task) {
+                tracing::debug!(%error, "a finished task's panel plan could not be removed");
+            }
         }
         if let Some(creation) = creation {
             self.continue_creation(&creation);
@@ -92,7 +109,7 @@ impl Service {
 
     /// Show a task left from last time as running, and follow its run; one
     /// that never got a run ends as failed.
-    fn pick_up(self: &Arc<Self>, record: TaskRecord) {
+    pub(crate) fn pick_up(self: &Arc<Self>, record: TaskRecord) {
         let begin = match record.run_id.clone() {
             Some(run) => Begin::Follow(run),
             None => Begin::Orphaned,

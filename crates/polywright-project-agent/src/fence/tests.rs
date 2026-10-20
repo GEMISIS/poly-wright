@@ -234,17 +234,18 @@ fn a_designer_is_given_its_scope_the_recipes_and_its_storage() {
 #[test]
 fn the_recipes_name_every_starting_recipe() {
     let brief = recipe_brief();
-    for recipe in [
-        "architecture",
-        "roadmap",
+    for recipe in ["overview", "roadmap", "decisions", "pipeline", "assets"] {
+        assert!(brief.contains(&format!("- {recipe} (")), "{recipe}");
+    }
+    for software in [
         "test-health",
         "api-surface",
         "dependencies",
-        "decisions",
+        "software only",
     ] {
-        assert!(brief.contains(&format!("- {recipe} (")), "{recipe}");
+        assert!(!brief.contains(software), "{software}");
     }
-    assert!(brief.contains("docs/architecture.md"));
+    assert!(brief.contains("docs/overview.md"));
     assert!(brief.is_ascii());
 }
 

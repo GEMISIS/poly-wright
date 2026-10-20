@@ -1,7 +1,8 @@
 //! The web components (contract §16.8): `WebView`, the escape hatch for what
 //! the native catalog cannot show yet, and `Model3D`, the common 3D case,
-//! drawn by PolyWright's own viewer page so an agent writes no HTML. Both
-//! are ordinary components: anywhere in a panel's tree, several per panel.
+//! drawn by PolyWright's own viewer page so an agent writes no HTML (as
+//! `Video` is by its player page; see [`crate::media`]). They are ordinary
+//! components: anywhere in a panel's tree, several per panel.
 //!
 //! ```json
 //! {"id": "map", "component": "WebView",
@@ -74,6 +75,19 @@ pub fn panel_folder(src: &str) -> Option<(String, String)> {
         let (id, page) = src.strip_prefix(root)?.split_once('/')?;
         (is_panel_id(id) && !page.is_empty()).then(|| (format!("{root}{id}"), id.to_owned()))
     })
+}
+
+/// Whether `file` is a JSON file in the panel `panel`'s own folder
+/// (`.polywright/panels/<panel>/` or `.polywright/local/panels/<panel>/`),
+/// where its controls may write their state back.
+pub fn is_panel_state(file: &str, panel: &str) -> bool {
+    project_path_error(file).is_none()
+        && file.to_ascii_lowercase().ends_with(".json")
+        && PANEL_ROOTS.iter().any(|root| {
+            file.strip_prefix(root)
+                .and_then(|rest| rest.strip_prefix(panel))
+                .is_some_and(|rest| rest.starts_with('/'))
+        })
 }
 
 /// Whether `id` can name a panel: 1-64 lowercase ASCII letters, digits and
@@ -196,24 +210,7 @@ impl Props<'_> {
     /// A Model3D.
     pub(crate) fn model_3d(&self) -> Result<ComponentKind, A2uiError> {
         let want = r#"a .glb, .gltf, .obj or .stl file in the project, such as "models/robot.glb" or {"file": "models/robot.glb"}"#;
-        let value = self.required("file", want)?;
-        let file = match value {
-            Value::String(file) => file,
-            Value::Object(binding) => match binding.get("file") {
-                Some(Value::String(file)) if binding.len() == 1 => file,
-                _ => return Err(self.wrong("file", want, value)),
-            },
-            other => return Err(self.wrong("file", want, other)),
-        };
-        if let Some(why) = project_path_error(file) {
-            return Err(invalid(format!(
-                "component {:?} (Model3D): \"file\" {why}",
-                self.id
-            )));
-        }
-        if !is_model_file(file) {
-            return Err(self.wrong("file", want, value));
-        }
+        let file = self.project_file("file", want, is_model_file)?;
         let toolbar = match self.fields.get("toolbar") {
             None => true,
             Some(Value::Bool(toolbar)) => *toolbar,
@@ -230,16 +227,16 @@ impl Props<'_> {
             Some(other) => return Err(self.wrong("details", MODEL_DETAILS, other)),
         }
         Ok(ComponentKind::Model3D {
-            file: file.clone(),
+            file,
             size: self.size()?,
             toolbar,
             details,
         })
     }
 
-    /// A WebView's or Model3D's `height` or `aspect`, the default height
-    /// when it has neither.
-    fn size(&self) -> Result<ViewSize, A2uiError> {
+    /// A WebView's, Model3D's or Video's `height` or `aspect`, the default
+    /// height when it has neither.
+    pub(crate) fn size(&self) -> Result<ViewSize, A2uiError> {
         let height_want = format!("a number of pixels from {MIN_HEIGHT} to {MAX_HEIGHT}");
         let aspect_want = r#"one of "16:9", "4:3" or "1:1""#;
         match (self.fields.get("height"), self.fields.get("aspect")) {

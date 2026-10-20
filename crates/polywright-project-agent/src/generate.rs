@@ -51,8 +51,8 @@ pub(crate) const GENERATE: &str = "PolyWright has just set this project up with 
     its workspace has no panels yet. Propose 2-4 starting panels that fit this project, each with \
     propose_view: the views the user will actually reach for while doing this project's work, \
     chosen by what the project is (it may be any kind of work, not only code), such as where its \
-    work items stand, what is scheduled, the files it keeps, its roadmap or, only for software, \
-    its architecture or how its tests stand, filled in with what you know about it. Read the project first if you need to. The user approved the project, so \
+    work items stand, what is scheduled, the files it keeps, its roadmap or how it fits \
+    together, filled in with what you know about it. Read the project first if you need to. The user approved the project, so \
     these panels are added to the workspace straight away. Don't ask the user anything or \
     dispatch specialists for this. When the panels are in, say in a sentence or two what you \
     added and what the user might do next.";
@@ -60,8 +60,8 @@ pub(crate) const GENERATE: &str = "PolyWright has just set this project up with 
 /// The panel designer's task at creation.
 pub(crate) const DESIGN_TASK: &str = "Design and build the starting panels for this new \
     project: the views the user will reach for while doing its work, chosen by what the project \
-    is (where its work items stand, what is scheduled, the files it keeps or, only for software, \
-    its architecture), each bound to the docs and data files you write for it.";
+    is (where its work items stand, what is scheduled, the files it keeps, how it fits \
+    together), each bound to the docs and data files you write for it.";
 
 /// The panel designer task's title at creation.
 pub(crate) const DESIGN_TITLE: &str = "Design the starting panels";

@@ -11,6 +11,7 @@
 
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use crate::files::write_atomic;
@@ -209,6 +210,62 @@ fn located(root: &Path, path: &str) -> Result<PathBuf, String> {
         return Err(format!("{path} is a folder."));
     }
     Ok(rest.iter().rev().fold(real, |path, part| path.join(part)))
+}
+
+/// The bytes of `path` in the project at `root`, for a panel's picture: the
+/// same paths the editor opens, at most `max` bytes. `None` when the file
+/// is not there.
+///
+/// # Errors
+///
+/// Why it can't be read: a path refused, one leading outside the project,
+/// a folder, a file larger than `max`, or a read that failed.
+pub fn read_bytes(root: &Path, path: &str, max: u64) -> Result<Option<Vec<u8>>, String> {
+    let full = located(root, path)?;
+    let size = match std::fs::metadata(&full) {
+        Ok(metadata) => metadata.len(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(cannot_read(path, &error)),
+    };
+    if size > max {
+        return Err(format!(
+            "{path} is {} MB, more than the {} MB a picture may be.",
+            size.div_ceil(1024 * 1024),
+            max / (1024 * 1024)
+        ));
+    }
+    std::fs::read(&full)
+        .map(Some)
+        .map_err(|error| cannot_read(path, &error))
+}
+
+/// A picture decoded for a panel: its size in pixels and its pixels, four
+/// bytes each (red, green, blue, alpha), row by row.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Picture {
+    /// Its width, in pixels.
+    pub width: u32,
+    /// Its height, in pixels.
+    pub height: u32,
+    /// Its pixels, shared so the picture is cheap to hand on.
+    pub rgba: Arc<[u8]>,
+}
+
+impl std::fmt::Debug for Picture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Picture({}x{})", self.width, self.height)
+    }
+}
+
+/// What came of loading a panel's picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PictureLoad {
+    /// It was decoded.
+    Ready(Picture),
+    /// There is no such file.
+    Missing,
+    /// It could not be read or decoded: why, in words for the user.
+    Failed(String),
 }
 
 /// Why `path` couldn't be read.

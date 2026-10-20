@@ -18,6 +18,7 @@ mod drawer;
 mod editor;
 mod filing;
 mod generated;
+mod media;
 mod menus;
 mod panel_files;
 mod permissions;
@@ -185,6 +186,10 @@ pub(crate) struct WebLog {
     pub(crate) focused: Arc<Mutex<Option<String>>>,
     /// The views it says it could not make, at the next sync.
     pub(crate) failures: Arc<Mutex<Vec<(String, String)>>>,
+    /// What its players say next, by instance key.
+    pub(crate) media: Arc<Mutex<std::collections::BTreeMap<String, serde_json::Value>>>,
+    /// What the shell told its players, oldest first.
+    pub(crate) controls: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
 }
 
 impl WebLog {
@@ -211,6 +216,19 @@ impl WebLog {
     /// Hand the shell `request` at the next frame.
     pub(crate) fn push_request(&self, request: polywright_webview::PanelRequest) {
         self.requests.lock().expect("requests").push(request);
+    }
+
+    /// The player `key` says `state`, at the next frame.
+    pub(crate) fn say(&self, key: &str, state: serde_json::Value) {
+        self.media
+            .lock()
+            .expect("media")
+            .insert(key.to_owned(), state);
+    }
+
+    /// What the shell told the players since the last call.
+    pub(crate) fn take_controls(&self) -> Vec<(String, serde_json::Value)> {
+        std::mem::take(&mut *self.controls.lock().expect("controls"))
     }
 
     /// Say the view `key` has the keyboard, or none does.
@@ -248,6 +266,15 @@ impl crate::web::WebPanels for FakeWeb {
 
     fn focused(&self) -> Option<String> {
         self.0.focused.lock().expect("focused").clone()
+    }
+
+    fn take_media(&mut self) -> std::collections::BTreeMap<String, serde_json::Value> {
+        std::mem::take(&mut *self.0.media.lock().expect("media"))
+    }
+
+    fn control(&mut self, key: &str, state: &serde_json::Value) {
+        let told = (key.to_owned(), state.clone());
+        self.0.controls.lock().expect("controls").push(told);
     }
 }
 

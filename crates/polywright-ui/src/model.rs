@@ -21,6 +21,7 @@ pub(crate) mod workspace;
 
 use polywright_audio::Cue;
 use polywright_core::manifest::ProjectManifest;
+use polywright_core::project_file::PictureLoad;
 use polywright_core::{Command, Event, ProjectSummary, Subject};
 use polywright_webview::PanelReply;
 
@@ -94,6 +95,8 @@ pub(crate) struct Model {
     alerts: Vec<Alert>,
     /// Replies to web views' requests, for the web host.
     web_replies: Vec<PanelReply>,
+    /// Pictures panels asked for, as they arrived, for the panels.
+    pictures: Vec<(String, PictureLoad)>,
 }
 
 /// What the shell says when the worker has gone away.
@@ -123,6 +126,7 @@ impl Default for Model {
             cues: Vec::new(),
             alerts: Vec::new(),
             web_replies: Vec::new(),
+            pictures: Vec::new(),
         }
     }
 }
@@ -322,6 +326,7 @@ impl Model {
                 id: request,
                 result,
             }),
+            Event::PictureLoaded { path, picture } => self.pictures.push((path, picture)),
             Event::FileOpened { path, content } => self.files.opened(&path, content),
             Event::FileChanged { path, content, by } => {
                 self.files.changed(&path, content, by, now);
@@ -334,6 +339,11 @@ impl Model {
     /// The replies to web views' requests that arrived since the last call.
     pub(crate) fn take_web_replies(&mut self) -> Vec<PanelReply> {
         std::mem::take(&mut self.web_replies)
+    }
+
+    /// The pictures that arrived since the last call.
+    pub(crate) fn take_pictures(&mut self) -> Vec<(String, PictureLoad)> {
+        std::mem::take(&mut self.pictures)
     }
 
     /// A command was refused: clear exactly the pending state shown for
@@ -479,6 +489,8 @@ impl Model {
             Command::FileBugReport { .. } => self.bug_report.refusal = None,
             // A file's own pending state clears its refusal.
             Command::WebPanel { .. }
+            | Command::LoadPicture(_)
+            | Command::SavePanelState { .. }
             | Command::OpenFile(_)
             | Command::CloseFile(_)
             | Command::SaveFile { .. }
@@ -566,8 +578,10 @@ impl Model {
                     .sent_actions
                     .insert(view.clone(), action.clone());
             }
-            // A web view's page waits on its own reply.
-            Command::WebPanel { .. } => {}
+            // A web view's page waits on its own reply, and a picture
+            // shows its own placeholder.
+            Command::WebPanel { .. } | Command::LoadPicture(_) | Command::SavePanelState { .. } => {
+            }
             Command::OpenFile(path) => self.files.opening(path),
             Command::CloseFile(path) => self.files.closed(path),
             Command::SaveFile { path, text, .. } => self.files.saving(path, text),

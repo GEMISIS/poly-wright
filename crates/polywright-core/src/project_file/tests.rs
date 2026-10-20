@@ -224,3 +224,64 @@ fn a_stamp_changes_with_the_file_and_is_none_once_it_is_gone() {
     std::fs::remove_file(temp.path().join("a.txt")).unwrap();
     assert_eq!(stamp(temp.path(), "a.txt"), None);
 }
+
+#[test]
+fn a_picture_s_bytes_are_read_within_its_limit() {
+    let temp = TempProject::new()
+        .with_file("art/a.png", "PNG!")
+        .with_dir("art/folder");
+    assert_eq!(
+        read_bytes(temp.path(), "art/a.png", 10),
+        Ok(Some(b"PNG!".to_vec()))
+    );
+    assert_eq!(read_bytes(temp.path(), "art/gone.png", 10), Ok(None));
+    assert_eq!(
+        read_bytes(temp.path(), "art/folder", 10),
+        Err("art/folder is a folder.".to_owned())
+    );
+    assert_eq!(
+        read_bytes(temp.path(), "../a.png", 10),
+        Err("../a.png isn't a file inside the project.".to_owned())
+    );
+    assert_eq!(
+        read_bytes(temp.path(), "art/a.png", 3),
+        Err("art/a.png is 1 MB, more than the 0 MB a picture may be.".to_owned())
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_picture_that_cannot_be_read_says_why() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = TempProject::new().with_file("art/locked.png", "x");
+    let file = temp.path().join("art/locked.png");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let read = read_bytes(temp.path(), "art/locked.png", 10);
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(
+        read.as_ref()
+            .is_err_and(|why| why.starts_with("Couldn't read art/locked.png")),
+        "{read:?}"
+    );
+    // A folder that can't be looked in hides what is inside it.
+    let dir = temp.path().join("art");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let read = read_bytes(temp.path(), "art/locked.png", 10);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(read.is_err(), "{read:?}");
+}
+
+#[test]
+fn a_picture_says_only_its_size_when_shown_for_debugging() {
+    let picture = Picture {
+        width: 2,
+        height: 1,
+        rgba: vec![0; 8].into(),
+    };
+    assert_eq!(format!("{picture:?}"), "Picture(2x1)");
+    assert_eq!(
+        format!("{:?}", PictureLoad::Ready(picture.clone())),
+        "Ready(Picture(2x1))"
+    );
+    assert_eq!(picture.clone(), picture);
+}

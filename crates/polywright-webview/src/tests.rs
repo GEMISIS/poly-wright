@@ -114,3 +114,47 @@ fn a_theme_is_json_for_the_page() {
     );
     assert_eq!(instance_key("p", "c#1"), "p:c#1");
 }
+
+#[test]
+fn a_video_reaches_its_file_and_its_poster() {
+    let video = WebPage::video(
+        "reel",
+        "cut",
+        PathBuf::from("/p"),
+        &Player {
+            file: "footage/a b.mp4",
+            poster: Some("art/p.png"),
+            controls: false,
+            muted: true,
+            trim: true,
+        },
+    );
+    assert_eq!(video.key, "reel:cut");
+    assert_eq!(video.files, ["footage/a b.mp4", "art/p.png"]);
+    assert_eq!(
+        video.source,
+        Source::Builtin {
+            name: builtin::VIDEO_PLAYER,
+            query: "file=footage%2Fa%20b.mp4&poster=art%2Fp.png&controls=0&muted=1&trim=1"
+                .to_owned(),
+        }
+    );
+    let plain = WebPage::video("reel", "cut", PathBuf::new(), &plain_player("a.webm"));
+    assert_eq!(plain.files, ["a.webm"]);
+    let Source::Builtin { query, .. } = &plain.source else {
+        panic!("built in");
+    };
+    assert_eq!(query, "file=a.webm&controls=1&muted=0&trim=0");
+    assert!(plain.network.is_empty());
+}
+
+/// A player of `file` with the defaults.
+pub(crate) fn plain_player(file: &str) -> Player<'_> {
+    Player {
+        file,
+        poster: None,
+        controls: true,
+        muted: false,
+        trim: false,
+    }
+}
