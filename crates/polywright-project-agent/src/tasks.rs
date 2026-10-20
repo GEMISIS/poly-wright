@@ -815,6 +815,7 @@ impl Service {
         let mut result = result.unwrap_or_default();
         if let Some(panels) = &panels {
             panels.report(&mut result);
+            panels.hold(&mut record);
         }
         match changed {
             Ok(changed) => result.changed_files = changed.iter().map(changed_file).collect(),

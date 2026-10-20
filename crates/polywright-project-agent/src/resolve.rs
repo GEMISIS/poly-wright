@@ -10,7 +10,8 @@
 //! whether it merged it (the file in its workspace is the result), kept the
 //! project's version or the task's, or could not decide, with a line of
 //! why. Its write fence is the conflicted files: PolyWright puts anything
-//! else it wrote back, and reads only those files.
+//! else it wrote back, and reads only those files; when that cannot be done,
+//! none of its merges is used.
 //!
 //! Before each resolution lands ([`polywright_core::landing::Lander::resolve`]),
 //! PolyWright checks the project's copy is still the one the conflict was
@@ -61,6 +62,11 @@ pub(crate) const STILL_MARKED: &str = "The conflict resolver left conflict marke
 /// Why a file waits for the user when the resolver's merge could not be
 /// read.
 pub(crate) const NOT_WRITTEN: &str = "The conflict resolver didn't write its merge.";
+
+/// Why a file the resolver merged waits for the user anyway: what it wrote
+/// could not be checked against its fence.
+pub(crate) const UNFENCED: &str =
+    "PolyWright couldn't check what the conflict resolver wrote, so its merge wasn't used.";
 
 /// Why a file waits for the user after it kept changing.
 pub(crate) const KEPT_CHANGING: &str = "Your copy kept changing while it was being settled.";
@@ -236,10 +242,12 @@ impl Service {
             .cloned()
             .collect();
         let fence: Vec<String> = open.iter().map(|conflict| conflict.path.clone()).collect();
-        // A resolver whose workspace is gone wrote nothing to fence.
-        workspace
-            .into_iter()
-            .for_each(|workspace| self.fence_resolver(workspace, &fence));
+        // A resolver whose workspace is gone wrote nothing to fence. One
+        // whose fence failed is not trusted for its merges.
+        let fenced = workspace
+            .map(|workspace| self.fence_resolver(workspace, &fence).map(|()| workspace))
+            .transpose();
+        let workspace = fenced.as_ref().copied().map_err(String::as_str);
         let target = self.workspace_of(record);
         let mut settled = Vec::new();
         let mut again = Vec::new();
@@ -281,32 +289,37 @@ impl Service {
     }
 
     /// Put back anything the resolver wrote outside `fence`, its conflicted
-    /// files.
-    fn fence_resolver(&self, workspace: &Workspace, fence: &[String]) {
-        let outside: Vec<String> = self
+    /// files; `Err` with why when what it wrote cannot be told, or put back.
+    fn fence_resolver(&self, workspace: &Workspace, fence: &[String]) -> Result<(), String> {
+        let changes = self
             .lander
             .changes(workspace)
-            .unwrap_or_default()
+            .map_err(|error| error.to_string())?;
+        let outside: Vec<String> = changes
             .iter()
             .map(|change| changed_file(change).path)
             .filter(|path| !fence.contains(path))
             .collect();
-        if !outside.is_empty()
-            && let Err(error) = self.lander.revert(workspace, &outside)
-        {
-            tracing::warn!(%error, "what the conflict resolver wrote outside its fence stays");
+        match outside.is_empty() {
+            true => Ok(()),
+            false => self
+                .lander
+                .revert(workspace, &outside)
+                .map_err(|error| error.to_string()),
         }
     }
 
     /// The contents `outcome` settles `conflict` with: the resolver's merge
-    /// from its workspace, the project's version, or the task's; `Err` with
-    /// why it waits for the user instead.
+    /// from its `workspace`, the project's version, or the task's; `Err`
+    /// with why it waits for the user instead. A merge is used only from a
+    /// workspace whose fence held, and only from a regular file there, never
+    /// through a link.
     fn resolution(
         &self,
         conflict: &OpenConflict,
         outcome: Resolution,
         why: &str,
-        workspace: Option<&Workspace>,
+        workspace: Result<Option<&Workspace>, &str>,
     ) -> Result<Option<Vec<u8>>, String> {
         match outcome {
             Resolution::Unresolved => Err(match why.trim() {
@@ -319,7 +332,10 @@ impl Service {
                 conflict.binary,
             )),
             Resolution::Merged => workspace
-                .and_then(|workspace| std::fs::read(workspace.dir.join(&conflict.path)).ok())
+                .map_err(|error| with_details(UNFENCED, error))?
+                .map(|workspace| workspace.dir.join(&conflict.path))
+                .filter(|file| file.symlink_metadata().is_ok_and(|meta| meta.is_file()))
+                .and_then(|file| std::fs::read(file).ok())
                 .ok_or_else(|| NOT_WRITTEN.to_string())
                 .and_then(
                     |bytes| match merge::has_markers(&String::from_utf8_lossy(&bytes)) {

@@ -28,7 +28,7 @@ use crate::land::{
 use crate::migrate::{migrated_notice, not_migrated};
 use crate::resolve::{
     CONFLICT_RESOLVER, KEPT_CHANGING, NOT_ANSWERED, NOT_FINISHED, NOT_LANDED, NOT_STARTED,
-    NOT_WRITTEN, STILL_MARKED,
+    NOT_WRITTEN, STILL_MARKED, UNFENCED,
 };
 use crate::restart::{INTERRUPTED, KEEP_FAILED_DAYS};
 use crate::tasks::{LiveTask, NO_DIFF, NOT_RUNNING, STOP_FAILED};
@@ -560,11 +560,9 @@ fn a_resolver_that_settles_everything_lands_the_task() {
     conflicted(&unit, "t1", vec![conflict("b.js")]);
     let resolver = resolver_of(&unit, "t1");
     std::fs::write(resolver.workdir.join("b.js"), "both\n").unwrap();
-    // Its fence cannot be put back: logged, and the answer still lands.
     unit.rig
         .lander
-        .set_changes(&resolver.id, vec![Landed::Added("x.js".to_string())]);
-    unit.rig.lander.fail("revert");
+        .set_changes(&resolver.id, vec![Landed::Modified("b.js".to_string())]);
     let result = answer(&[("b.js", Resolution::Merged, "kept both")]);
     finish_resolver(&unit, resolver, TaskStatus::Succeeded, &result);
     let task = saved(&unit, "t1");
@@ -575,6 +573,63 @@ fn a_resolver_that_settles_everything_lands_the_task() {
     assert_eq!(
         unit.rig.vcs.calls(),
         ["commit PolyWright: Task t1: a.css b.js"]
+    );
+}
+
+#[test]
+fn a_resolver_whose_fence_fails_has_none_of_its_merges_used() {
+    for (op, error) in [
+        ("revert", "couldn't revert a test path: a test failure"),
+        ("changes", "couldn't changes a test path: a test failure"),
+    ] {
+        let unit = Rig::new(Vec::new()).unit();
+        conflicted(&unit, "t1", vec![conflict("b.js"), conflict("c.js")]);
+        let resolver = resolver_of(&unit, "t1");
+        std::fs::write(resolver.workdir.join("b.js"), "both\n").unwrap();
+        // It wrote outside its fence, and that cannot be put back, or what
+        // it wrote cannot be told.
+        unit.rig
+            .lander
+            .set_changes(&resolver.id, vec![Landed::Added("x.js".to_string())]);
+        unit.rig.lander.fail(op);
+        let result = answer(&[
+            ("b.js", Resolution::Merged, "kept both"),
+            ("c.js", Resolution::Theirs, "newer"),
+        ]);
+        finish_resolver(&unit, resolver, TaskStatus::Succeeded, &result);
+        // Its merge waits for the user; a version that is not its own lands.
+        assert_eq!(
+            unit.rig.lander.resolved(),
+            [(id("t1"), "c.js".to_string(), Some(b"theirs\n".to_vec()))],
+            "{op}"
+        );
+        let task = saved(&unit, "t1");
+        assert_eq!(task.disposition, TaskDisposition::NeedsYou, "{op}");
+        let open = task.open_conflicts();
+        assert_eq!(open.len(), 1, "{op}");
+        assert_eq!(open[0].path, "b.js");
+        assert_eq!(open[0].unresolved, Some(with_details(UNFENCED, error)));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_resolver_s_merge_is_never_read_through_a_link() {
+    let unit = Rig::new(Vec::new()).unit();
+    conflicted(&unit, "t1", vec![conflict("b.js")]);
+    let resolver = resolver_of(&unit, "t1");
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("key"), "secret\n").unwrap();
+    let merged = resolver.workdir.join("b.js");
+    let _ = std::fs::remove_file(&merged);
+    std::os::unix::fs::symlink(outside.path().join("key"), &merged).unwrap();
+    let result = answer(&[("b.js", Resolution::Merged, "kept both")]);
+    finish_resolver(&unit, resolver, TaskStatus::Succeeded, &result);
+    assert_eq!(unit.rig.lander.resolved(), []);
+    let task = saved(&unit, "t1");
+    assert_eq!(
+        task.open_conflicts()[0].unresolved.as_deref(),
+        Some(NOT_WRITTEN)
     );
 }
 

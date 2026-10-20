@@ -11,8 +11,11 @@
 //! - **Write fence.** Before the task lands, every path its workspace
 //!   changed outside `docs/` and the panel folders is put back, through
 //!   [`Lander::revert`](polywright_core::landing::Lander::revert), and the
-//!   task's summary says so. A panel landed while its siblings were
-//!   still being built only ever took its own files through the fence. A panel's own data lives in
+//!   task's summary says so. The fence fails closed: when those paths
+//!   cannot be put back, only the paths it allows land, and when what the
+//!   task changed cannot be told, nothing lands and the task says why. A
+//!   panel landed while its siblings were still being built only ever took
+//!   its own files through the fence. A panel's own data lives in
 //!   `.polywright/panels/<id>/`, which only a panel the run may own may
 //!   change; its file, `.polywright/panels/<id>.json`, only PolyWright
 //!   writes, from a builder's checked panel.
@@ -193,8 +196,10 @@ impl Service {
     }
 
     /// Put back every path the designer task `record`'s workspace changed
-    /// that it may not keep, noting each in `gathered`. When the workspace
-    /// cannot be checked, `gathered` says why.
+    /// that it may not keep, noting each in `gathered`. The fence fails
+    /// closed: when what it may not keep cannot be put back, `gathered`
+    /// says why and which paths alone may land; when the workspace cannot
+    /// be checked at all, it says why, and nothing lands.
     pub(crate) fn fence(&self, record: &TaskRecord, gathered: &mut Gathered) {
         let workspace = self.workspace_of(record);
         let changes = match self.lander.changes(&workspace) {
@@ -205,10 +210,10 @@ impl Service {
             }
         };
         let written: BTreeSet<&str> = gathered.added.iter().map(|(id, _)| id.as_str()).collect();
-        let (mut reverted, mut kept_out) = (Vec::new(), Vec::new());
+        let (mut kept, mut reverted, mut kept_out) = (Vec::new(), Vec::new(), Vec::new());
         for path in changes.iter().map(|change| changed_file(change).path) {
             match fenced(&path, &written, &gathered.owned) {
-                Fenced::Kept => {}
+                Fenced::Kept => kept.push(path),
                 Fenced::Panel => reverted.push(path),
                 Fenced::Out => kept_out.push(path),
             }
@@ -222,7 +227,10 @@ impl Service {
                 gathered.reverted = reverted;
                 gathered.kept_out = kept_out;
             }
-            Err(error) => gathered.unfenced = Some(error.to_string()),
+            Err(error) => {
+                gathered.unfenced = Some(error.to_string());
+                gathered.allowed = Some(kept);
+            }
         }
     }
 

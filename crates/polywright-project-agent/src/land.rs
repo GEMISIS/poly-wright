@@ -39,6 +39,11 @@ pub(crate) const COULD_NOT_LAND: &str =
 pub(crate) const NO_WORKSPACE: &str = "This task's copy of the project is gone, so there is \
     nothing left to land.";
 
+/// Why nothing a task changed lands: its write fence could not tell what it
+/// may keep.
+pub(crate) const NOT_FENCED: &str = "PolyWright couldn't check which of this task's changes \
+    it may keep, so none of them landed.";
+
 /// Why LandTask is refused for a task that is not waiting to land.
 pub(crate) const NOTHING_TO_LAND: &str = "This task has nothing waiting to land.";
 
@@ -78,14 +83,19 @@ impl Service {
         }
     }
 
-    /// Land every change `record`'s workspace holds.
+    /// Land every change `record`'s workspace holds, or, when its write
+    /// fence holds it ([`TaskLanding::fence`]), only what the fence lets
+    /// through. A task whose fence could not tell what it may keep
+    /// ([`TaskLanding::unfenced`]) lands nothing.
     pub(crate) fn land_task(self: &Arc<Self>, record: &mut TaskRecord) {
-        let landed = match self.lander.find(&record.id) {
-            Some(workspace) => self
+        let held = record.landing.clone().unwrap_or_default();
+        let landed = match (self.lander.find(&record.id), held.unfenced) {
+            (Some(_), Some(why)) => return self.not_landed(record, NOT_FENCED, &why),
+            (Some(workspace), None) => self
                 .lander
-                .land(&workspace, None)
+                .land(&workspace, held.fence.as_deref())
                 .map(|landing| (workspace, landing)),
-            None => Err(LandError::Missing {
+            (None, _) => Err(LandError::Missing {
                 what: "workspace".to_string(),
                 task: record.id.0.clone(),
             }),
