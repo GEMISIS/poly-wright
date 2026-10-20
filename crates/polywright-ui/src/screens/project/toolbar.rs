@@ -12,11 +12,11 @@ use eframe::egui::{self, Align, Layout, Margin, PopupCloseBehavior, Ui};
 
 use super::{Ctx, status_bar};
 use polywright_core::manifest::ProjectManifest;
-use polywright_core::task::TaskRecord;
 
 use crate::format::{truncate_end, truncate_middle};
 use crate::icons::Icon;
 use crate::model::Model;
+use crate::model::tasks::{PanelsProgress, Tasks};
 use crate::pace;
 use crate::screens::ShellRequest;
 use crate::theme::{Text, Tone, colors, motion, shell, space};
@@ -74,16 +74,28 @@ pub(crate) fn agents(model: &Model) -> u32 {
 }
 
 /// Who is running, for the pill's tooltip, such as `Project Agent · coder
-/// (+2 sub-agents) · investigator`.
-pub(crate) fn breakdown(turn_running: bool, tasks: &[TaskRecord]) -> String {
+/// (+2 sub-agents) · investigator`, with a panel designer's countdown
+/// (`panel_designer (+3 sub-agents), 2 of 4 panels left`).
+pub(crate) fn breakdown(turn_running: bool, tasks: &Tasks) -> String {
     let turn = turn_running.then(|| "Project Agent".to_string());
     let tasks = tasks
+        .records
         .iter()
         .filter(|task| !task.status.is_terminal())
-        .map(|task| match task.sub_agents {
-            0 => task.specialist.clone(),
-            1 => format!("{} (+1 sub-agent)", task.specialist),
-            n => format!("{} (+{n} sub-agents)", task.specialist),
+        .map(|task| {
+            let who = match task.sub_agents {
+                0 => task.specialist.clone(),
+                1 => format!("{} (+1 sub-agent)", task.specialist),
+                n => format!("{} (+{n} sub-agents)", task.specialist),
+            };
+            let left = tasks
+                .panels
+                .get(&task.id)
+                .and_then(PanelsProgress::countdown);
+            match left {
+                Some(left) => format!("{who}, {left}"),
+                None => who,
+            }
         });
     let names: Vec<String> = turn.into_iter().chain(tasks).collect();
     if names.is_empty() {
@@ -135,16 +147,17 @@ pub(crate) fn pill(model: &Model, now: f64) -> Pill {
     }
 }
 
-/// The mono line under the project's name: its kind and stack from its
-/// configuration, such as `web app · Tauri, TypeScript`, or `None` when the
-/// configuration says neither.
+/// The mono line under the project's name: its kind and tools from its
+/// configuration, such as `a weekly YouTube channel · DaVinci Resolve` or
+/// `web app · Tauri, TypeScript`, or `None` when the configuration says
+/// neither.
 pub(crate) fn caption(config: Option<&ProjectManifest>) -> Option<String> {
     let config = config?;
     let parts: Vec<String> = config
         .kind
         .iter()
         .cloned()
-        .chain((!config.stack.is_empty()).then(|| config.stack.join(", ")))
+        .chain((!config.tools.is_empty()).then(|| config.tools.join(", ")))
         .collect();
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
@@ -201,10 +214,7 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         }
         ui.add_space(space::S4);
         let shown = pill(ctx.model, ctx.now);
-        let who = breakdown(
-            ctx.model.conversation.turn.is_some(),
-            &ctx.model.tasks.records,
-        );
+        let who = breakdown(ctx.model.conversation.turn.is_some(), &ctx.model.tasks);
         let response = agent_pill(
             ui,
             AgentPill {

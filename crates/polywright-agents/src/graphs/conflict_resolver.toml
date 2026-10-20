@@ -1,0 +1,337 @@
+# PolyWright's conflict resolver: settles the files a finished task and the
+# project both changed in ways that did not merge, sent to Leviath as an
+# inline run graph, and hands back how it settled each one as JSON.
+#
+# triage -> resolve -> report                      (one or two files)
+# triage -> split (fan-out: one resolve_file worker per file) -> review
+#        -> report                                 (more than two)
+#
+# A task's changes land in the project on their own. A file only the task
+# changed is copied over and a text file both changed is merged line by line;
+# what does not merge comes here. PolyWright runs this graph in a fresh
+# workspace, a copy of the project in which each conflicted text file already
+# holds its line merge with conflict markers. `conflicts` gives every version
+# of each file (the base the task started from, the project's, the task's,
+# and the marked merge), `original` the task's title and what it said it did,
+# and `project` the project's facts.
+#
+# Write fence: only the conflicted files. PolyWright puts back anything else
+# the run writes, reads each settled file from the workspace, checks that the
+# project's copy has not changed again since, and lands it. A file this run
+# cannot settle safely is the only thing that ever asks the user: Keep mine,
+# Use the task's, or Compare.
+#
+# More than two files fan out: one resolve_file worker per file, a stage of
+# this graph (`allow_as_worker`), so nothing is installed for it. A worker
+# sees only its work item's inputs, never this run's conversation, and its
+# answer is one FileResolved. The report's schema is ConflictsResolved; both
+# are set by PolyWright from polywright-backend's types.
+#
+# Stages name models and never a provider, so Leviath starts each one on the
+# user's own provider preference. There is no compaction model: Leviath runs
+# one only on the provider it names, which would bypass that preference.
+
+[graph]
+title = "PolyWright conflict resolver"
+description = "Settles the files a finished task and the project both changed in ways that did not merge"
+entry = "triage"
+
+# An unattended task's launch allows write_file and edit_file, and fan-out
+# workers inherit what their parent may do without asking. Nothing here runs
+# a command: a merge is made of reading and writing files.
+tool_permissions = { read_file = "allow", read_files = "allow", list_dir = "allow", write_file = "ask", edit_file = "ask", shell = "deny", bash = "deny", context_export = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+
+[[graph.inputs]]
+name = "task"
+type = { kind = "text", multiline = true }
+required = true
+description = "What to do, and the conflicted files, one path per line. For a worker, its one file."
+binds = [{ region = "task" }]
+
+[[graph.inputs]]
+name = "conflicts"
+type = { kind = "text", multiline = true }
+required = true
+description = "Each conflicted file after a `--- conflict: <path> ---` line: whether it is binary, then its base, ours (the project's), theirs (the task's) and marked versions."
+binds = [{ region = "conflicts" }]
+
+[[graph.inputs]]
+name = "original"
+type = { kind = "text", multiline = true }
+description = "The title of the task whose changes conflicted, and what it said it did: why it made its change."
+binds = [{ region = "original" }]
+
+[[graph.inputs]]
+name = "project"
+type = { kind = "text", multiline = true }
+description = "The PolyWright project manifest (TOML): the product, its stack and the user's preferences."
+binds = [{ region = "project" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    { name = "task", kind = "pinned", budget = "2%", required = true, required_message = "The conflict resolver needs a task: the files to settle.", volatility = "stable" },
+    { name = "conflicts", kind = "pinned", budget = "25%", required = true, required_message = "The conflict resolver needs the conflicts: each file's versions.", volatility = "stable" },
+    { name = "original", kind = "pinned", budget = "3%", volatility = "stable" },
+    { name = "project", kind = "pinned", budget = "2%", volatility = "stable" },
+    # How each file was settled, one line each: `<path> | merged, ours, theirs
+    # or unresolved | why`. The report is written from this, and the edge
+    # into it waits until it holds something.
+    { name = "resolutions", kind = "pinned", budget = "3%", volatility = "grows" },
+    # The workers' answers, one equal share each.
+    { name = "file_reports", kind = "clearable", budget = "8%" },
+    { name = "failed", kind = "pinned", budget = "1%", volatility = "grows" },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    { name = "reading", kind = "clearable", budget = "25%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 30, eviction = { bulk = 10 } }, budget = "20%" },
+]
+
+# ─── Stage 1: Triage ─────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "triage"
+description = "Count the conflicted files and choose how to settle them"
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+tools = ["context_read"]
+max_iterations = 4
+tool_routing = { default_region = "conversation", keep_results = true }
+system_prompt = """
+You are PolyWright's conflict resolver. A task finished, and some files it
+changed were also changed in the project meanwhile, in ways that did not
+merge line by line. `task` lists them, `conflicts` holds every version of
+each, and `original` says what the task set out to do. Nobody is watching
+this run, so never wait for an answer.
+
+Count the files in `task`. With one or two, take the `resolve` edge and
+settle them in this run. With more than two, take the `split` edge: each
+file goes to a worker of its own, all at once."""
+
+[[graph.edges]]
+name = "resolve"
+from = "triage"
+to = "resolve"
+hint = "One or two conflicted files: settle them here"
+
+[[graph.edges]]
+name = "split"
+from = "triage"
+to = "split"
+hint = "More than two conflicted files: one worker per file"
+
+[[graph.edges]]
+name = "error_recovery"
+from = "triage"
+to = "error_recovery"
+when = "error"
+
+[[graph.edges]]
+name = "report"
+from = "triage"
+to = "report"
+when = "dead_end"
+
+# ─── Stage 2: Resolve (one or two files) ─────────────────────────────────────
+[[graph.stages]]
+name = "resolve"
+description = "Settle each conflicted file, and record how"
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-opus-5-5" }, { model = "gpt-5.5" }, { model = "gemini-3.1-pro-preview" }] }
+tools = ["read_file", "read_files", "list_dir", "write_file", "edit_file", "context_append", "context_read"]
+max_iterations = 20
+tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
+system_prompt = """
+Settle each file in `task`, one at a time. For each, read its block in
+`conflicts`: the base the task started from, ours (the project's version
+now, which the user or an earlier task made), theirs (the task's), and the
+marked merge. A base of none means both sides added the file. Read the files
+around it when you need to know what each side relies on.
+
+Then settle it one way:
+- merged: write the file so it keeps what both sides needed, usually the
+  task's version adjusted to keep what the project's version needed. Write
+  it whole with write_file (the workspace copy holds the marked merge), then
+  read it back: no conflict marker (<<<<<<<, =======, >>>>>>>) may be left.
+- ours: the project's version wins, as it is; write nothing.
+- theirs: the task's version wins; write it exactly as `conflicts` gives it.
+- unresolved: when the two sides want different things and choosing would
+  lose something only the user can judge. Write nothing; the user decides.
+A binary file can only be ours or theirs, or unresolved; never write one.
+A file one side removed and the other changed is ours, theirs or
+unresolved.
+
+Write fence: write only the files `task` lists, and nothing else. PolyWright
+puts back anything else you write. Never run a command.
+
+After each file, append one line to `resolutions` (context_append):
+`<path> | merged, ours, theirs or unresolved | why`, the why in one plain
+line a person can read, such as "kept both the new route and the user's
+renamed handler". Then take the `report` edge."""
+
+[[graph.edges]]
+name = "report"
+from = "resolve"
+to = "report"
+hint = "Every file is settled and recorded in `resolutions`"
+gate = { require_regions = ["resolutions"], max_attempts = 2, message = "Record how each file was settled in `resolutions` (context_append) before reporting." }
+
+[[graph.edges]]
+name = "error_recovery"
+from = "resolve"
+to = "error_recovery"
+when = "error"
+
+[[graph.edges]]
+name = "report_dead_end"
+from = "resolve"
+to = "report"
+when = "dead_end"
+
+# ─── Stage 3: Split (fan-out, more than two files) ───────────────────────────
+# One worker per file, all at once; the inference pool paces their model
+# calls. `max_iterations` does not bound a fan-out stage, `max_attempts`
+# does: how many times it is asked to call fan_out before it is let through.
+[[graph.stages]]
+name = "split"
+description = "Hand each conflicted file to a worker, all at once"
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+system_prompt = """
+Hand the files in `task` to the workers, one work item per file."""
+
+[graph.stages.mode.fan_out]
+stage = "split"
+workers_available = [
+    { name = "file", stage = "resolve_file", use_for = "Settling one conflicted file, then saying how" },
+]
+merge_stage = "review"
+results_region = "file_reports"
+max_items = 16
+on_worker_failure = "continue"
+max_attempts = 3
+split_prompt = """
+Call fan_out once, with one item per file in `task`:
+
+  items: [{"id": "file-<n>", "inputs": {"task": "<the file's path, and that it is the one file to settle>", "conflicts": "<the file's whole block from conflicts, its --- conflict: line included>", "original": "<original, whole>", "project": "<project, whole>"}}]
+
+Those four are the only inputs a worker takes, and all it sees. Number the
+items file-1, file-2 and so on, and hand out every file in `task` once."""
+
+[[graph.edges]]
+name = "error_recovery"
+from = "split"
+to = "error_recovery"
+when = "error"
+
+# ─── Worker: settle one file ─────────────────────────────────────────────────
+# Entered as a fan-out worker, one per file, in the same workspace. Its
+# submitted answer is what the report is written from; `require_output`
+# makes one that never submits count as a failed worker. No edges: a worker
+# ends here.
+[[graph.stages]]
+name = "resolve_file"
+description = "Settle one conflicted file, then say how"
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-opus-5-5" }, { model = "gpt-5.5" }, { model = "gemini-3.1-pro-preview" }] }
+tools = ["read_file", "read_files", "list_dir", "write_file", "edit_file", "submit_output"]
+max_iterations = 12
+allow_as_worker = true
+require_output = true
+tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
+output = { format = "json", instructions = "One JSON object: path (the file, as task names it), outcome (merged, ours, theirs or unresolved) and why (one plain line)." }
+system_prompt = """
+You settle one conflicted file for PolyWright. `task` names it. `conflicts`
+holds its versions: the base the task started from (none when both sides
+added the file), ours (the project's version now), theirs (the task's), and
+the marked merge, which the workspace copy holds. `original` says what the
+task set out to do, and `project` what the project is. You see nothing
+else: read the files around it when you need to know what each side relies
+on. Nobody is watching this run, so never wait for an answer.
+
+Settle it one way:
+- merged: write the file whole with write_file so it keeps what both sides
+  needed, usually the task's version adjusted to keep what the project's
+  version needed; then read it back: no conflict marker (<<<<<<<, =======,
+  >>>>>>>) may be left.
+- ours: the project's version wins, as it is; write nothing.
+- theirs: the task's version wins; write it exactly as `conflicts` gives it.
+- unresolved: when choosing would lose something only the user can judge.
+  Write nothing; the user decides.
+A binary file can only be ours, theirs or unresolved; never write one.
+
+Write fence: write only your one file, and nothing else. PolyWright puts
+back anything else you write. Never run a command.
+
+Submit once with submit_output: {"path", "outcome", "why"}, the why in one
+plain line a person can read. Then end your turn without a tool call."""
+
+# ─── Stage 4: Review (after the workers) ─────────────────────────────────────
+[[graph.stages]]
+name = "review"
+description = "Check the workers' files, and record how each was settled"
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+tools = ["read_file", "read_files", "list_dir", "context_append", "context_read"]
+max_iterations = 12
+tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
+system_prompt = """
+The workers are done: `file_reports` holds each one's answer, or why it
+failed. You read files; you change none.
+
+For each file in `task`, append one line to `resolutions` (context_append):
+`<path> | merged, ours, theirs or unresolved | why`, from its worker's
+answer. Read each merged file: one that still holds a conflict marker
+(<<<<<<<, =======, >>>>>>>) is unresolved, "the merge was left unfinished".
+A file with no answer is unresolved, with its worker's failure as why. Then
+take the `report` edge."""
+
+[[graph.edges]]
+name = "report"
+from = "review"
+to = "report"
+hint = "Every file is recorded in `resolutions`"
+gate = { require_regions = ["resolutions"], max_attempts = 2, message = "Record how each file was settled in `resolutions` (context_append) before reporting." }
+
+[[graph.edges]]
+name = "error_recovery"
+from = "review"
+to = "error_recovery"
+when = "error"
+
+[[graph.edges]]
+name = "report_dead_end"
+from = "review"
+to = "report"
+when = "dead_end"
+
+# ─── Error recovery ──────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "error_recovery"
+description = "Note an error that stopped a stage"
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+tools = ["context_append", "context_read"]
+max_iterations = 4
+system_prompt = """
+A stage stopped with an error. Read `error_report`, and append one line to
+`failed` (context_append) saying what could not be done, and why. The report
+then marks every file not settled in `resolutions` as unresolved."""
+
+[[graph.edges]]
+name = "report"
+from = "error_recovery"
+to = "report"
+hint = "The error is noted"
+
+# ─── Final output ────────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "report"
+description = "Hand back how each conflicted file was settled"
+model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+mode = "output"
+tools = ["submit_output"]
+max_iterations = 4
+allow_complete = true
+require_output = true
+output = { format = "json", instructions = "One JSON object: files, each conflicted file once as {path, outcome, why}." }
+system_prompt = """
+Hand back how each file was settled, from `resolutions`, `file_reports` and
+`failed`, as one JSON object (submit_output): files, with every file `task`
+lists exactly once, as {"path", "outcome", "why"}. outcome is merged, ours,
+theirs or unresolved; a file with no resolution recorded is unresolved, with
+why "it wasn't settled" or the error `failed` notes. Never mark a file
+merged unless its merge was written. Submit once, then end your turn
+without a tool call."""

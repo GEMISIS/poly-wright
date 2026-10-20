@@ -45,6 +45,8 @@ fn task(n: usize, status: TaskStatus, files: &[&str]) -> TaskRecord {
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
         auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
     }
 }
 
@@ -73,6 +75,7 @@ fn message(role: Role, content: MessageContent) -> TranscriptRecord {
             role,
             author: None,
             panel: None,
+            file: None,
             at: Utc::now(),
             content,
         },
@@ -162,13 +165,16 @@ fn dispatch_may_name_the_projects_own_specialists() {
     let tools = vec![
         tool(DISPATCH_SPECIALIST, schema.clone()),
         tool("read_file", schema.clone()),
+        tool(FOLLOW_UP_TASK, schema.clone()),
     ];
     let ids = vec!["mesh-checker".to_string()];
     let out = dispatchable(&tools, &ids);
-    assert_eq!(
-        out[0].parameters["properties"]["specialist"]["enum"],
-        json!(["coder", "mesh-checker"])
-    );
+    for at in [0, 2] {
+        assert_eq!(
+            out[at].parameters["properties"]["specialist"]["enum"],
+            json!(["coder", "mesh-checker"])
+        );
+    }
     assert_eq!(out[1], tools[1]);
     // A dispatch tool without a list of names is left as it is.
     let loose = vec![tool(DISPATCH_SPECIALIST, json!({"type": "object"}))];
@@ -178,10 +184,10 @@ fn dispatch_may_name_the_projects_own_specialists() {
 #[test]
 fn the_project_block_is_the_manifest_or_the_folder() {
     let mut manifest = ProjectManifest::named("todo");
-    manifest.stack = vec!["html".to_string()];
+    manifest.tools = vec!["html".to_string()];
     let text = project_block(Some(&manifest), "folder");
     assert!(text.contains("name = \"todo\""), "{text}");
-    assert!(text.contains("stack = [\"html\"]"), "{text}");
+    assert!(text.contains("tools = [\"html\"]"), "{text}");
     assert_eq!(project_block(None, "folder"), "folder (no manifest yet)");
 }
 
@@ -207,11 +213,11 @@ fn the_tasks_block_lists_the_latest_ten() {
     assert_eq!(lines.len(), 10);
     assert_eq!(
         lines[0],
-        "- Task 5 [task_5] (coder, succeeded; changes pending review): no files changed"
+        "- Task 5 [task_5] (coder, succeeded; changes not landed): no files changed"
     );
     assert_eq!(
         lines[7],
-        "- Task 12 [task_12] (coder, running; changes pending review): changed a.js, b.js"
+        "- Task 12 [task_12] (coder, running; changes not landed): changed a.js, b.js"
     );
     assert_eq!(
         lines[8],
@@ -221,6 +227,53 @@ fn the_tasks_block_lists_the_latest_ten() {
         lines[9],
         "- Task 14 [task_14] (coder, queued; changes discarded): no files changed"
     );
+}
+
+#[test]
+fn the_tasks_block_keeps_every_task_still_going_and_each_result() {
+    let summarized = |n: usize, summary: &str| TaskRecord {
+        result: Some(TaskResult {
+            summary: summary.to_string(),
+            ..TaskResult::default()
+        }),
+        ..task(n, TaskStatus::Succeeded, &[])
+    };
+    // The oldest is still running: it stays however many tasks follow.
+    let mut tasks = vec![task(
+        1,
+        TaskStatus::Running {
+            stage: Some("build".to_string()),
+        },
+        &[],
+    )];
+    tasks.push(summarized(2, "Too old to show."));
+    tasks.extend((3..=11).map(|n| task(n, TaskStatus::Succeeded, &[])));
+    tasks.push(summarized(
+        12,
+        "Added the panel.\n\n  It shows   the preview.",
+    ));
+    tasks.push(summarized(13, "   "));
+    tasks.push(summarized(14, &"x".repeat(TASK_SUMMARY_BYTES + 10)));
+    let text = tasks_block(&tasks);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines[0],
+        "- Task 1 [task_1] (coder, running: build; changes not landed): no files changed"
+    );
+    assert!(!text.contains("Too old to show."), "{text}");
+    assert!(
+        text.contains(
+            "- Task 12 [task_12] (coder, succeeded; changes not landed): no files changed\n  \
+             Result: Added the panel. It shows the preview.\n- Task 13 [task_13]"
+        ),
+        "{text}"
+    );
+    assert_eq!(
+        lines.last(),
+        Some(&format!("  Result: {}{CUT}", "x".repeat(TASK_SUMMARY_BYTES)).as_str())
+    );
+    // Every task, as task_status lists them.
+    assert_eq!(tasks_list(&tasks, 100).matches("\n- ").count(), 13);
 }
 
 #[test]
@@ -510,5 +563,33 @@ fn a_panel_that_is_gone_is_named_by_its_id() {
         text,
         "The user is asking from the panel \"removed-panel\", which is not in the workspace (it \
          may have been removed)."
+    );
+}
+
+#[test]
+fn every_landing_state_has_words() {
+    let said: Vec<&str> = [
+        TaskDisposition::Pending,
+        TaskDisposition::Applied,
+        TaskDisposition::Discarded,
+        TaskDisposition::Landed,
+        TaskDisposition::Resolving,
+        TaskDisposition::NeedsYou,
+        TaskDisposition::Undone,
+    ]
+    .into_iter()
+    .map(disposition_label)
+    .collect();
+    assert_eq!(
+        said,
+        [
+            "not landed",
+            "applied",
+            "discarded",
+            "landed",
+            "resolving conflicts",
+            "a file waits for the user",
+            "undone",
+        ]
     );
 }

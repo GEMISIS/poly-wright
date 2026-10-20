@@ -6,16 +6,21 @@
 //! |---|---|---|---|
 //! | Model connection | Connected | The Project Agent needs an API key… | Connect (Settings > Model) |
 //! | Task runner | Ready | Specialists need the task runner… | Learn how (leviath.dev) |
-//! | Version control | Ready | This folder isn't a git repository yet… | Make it a repository (confirmed) |
+//! | Version control (optional) | Ready | Not used: optional, not needed… | Make it a repository (confirmed) |
 //! | Project configuration | Saved with the project | PolyWright keeps panels and preferences… | Set up project |
 //! | Specialist models (only while Leviath's preference leaves Meta out) | — | Specialists can't use your Meta key yet… | Let specialists use Meta (confirmed) |
 //!
-//! A one-line summary leads ("2 of 4 ready — connect a model to start
+//! A one-line summary leads ("2 of 3 ready — connect a model to start
 //! talking with the Project Agent."). Only the first row that is not ready
 //! offers its action as the primary button; the others are secondary. The
 //! technical words (where a key was looked for, install hints, paths) wait
 //! in each row's collapsed Details. Rows still being checked show a
 //! skeleton, never "Unknown".
+//!
+//! Version control is never required, nor recommended out of habit: a
+//! folder without it is not "not ready". Its row says it is optional and
+//! offers to set git up, as a secondary action; the Project Creator asks
+//! about it when a project's evidence calls for it.
 //!
 //! Two variants, one entry point, [`show`] (or [`Variant::fitting`] to
 //! choose by the space there is):
@@ -129,8 +134,8 @@ impl Item {
             Self::Model => "The Project Agent needs an API key to talk with you.",
             Self::TaskRunner => "Specialists need the task runner to make changes in your project.",
             Self::VersionControl => {
-                "This folder isn’t a git repository yet; tasks use git to keep every change \
-                 reversible."
+                "Optional. PolyWright doesn’t need it; the Project Creator asks about it when \
+                 your project calls for it."
             }
             Self::ProjectConfig => {
                 "PolyWright keeps panels and preferences with your code so they travel with it."
@@ -154,13 +159,11 @@ impl Item {
     }
 
     /// The summary's next step when this is the first item not ready.
-    fn step(self) -> &'static str {
+    pub(crate) fn step(self) -> &'static str {
         match self {
             Self::Model => "connect a model to start talking with the Project Agent.",
             Self::TaskRunner => "set up the task runner so specialists can make changes.",
-            Self::VersionControl => {
-                "make this folder a repository so every change stays reversible."
-            }
+            Self::VersionControl => "set up version control, if you want it.",
             Self::ProjectConfig => {
                 "set up the project so its panels and preferences travel with it."
             }
@@ -204,6 +207,8 @@ pub(crate) enum RowState {
     Ready,
     /// Not ready; the row offers its action.
     NotReady,
+    /// Not set up, and not needed: the row offers its action, quietly.
+    Optional,
     /// Its action is under way.
     Working,
 }
@@ -318,7 +323,7 @@ fn git_row(report: &SetupReport, initializing: bool) -> Row {
     let (state, value) = match (report.git_repo, initializing) {
         (_, true) => (RowState::Working, "Making it a repository…"),
         (true, false) => (RowState::Ready, "Ready"),
-        (false, false) => (RowState::NotReady, "Not a repository"),
+        (false, false) => (RowState::Optional, "Not used"),
     };
     Row {
         item: Item::VersionControl,
@@ -344,9 +349,14 @@ fn config_row(present: bool, initializing: bool) -> Row {
     }
 }
 
-/// The one-line summary of `rows`, such as `2 of 4 ready — connect a model
-/// to start talking with the Project Agent.`
+/// The one-line summary of `rows`, such as `2 of 3 ready — connect a model
+/// to start talking with the Project Agent.` Optional rows count neither
+/// way.
 pub(crate) fn summary(rows: &[Row]) -> String {
+    let needed = rows
+        .iter()
+        .filter(|row| row.state != RowState::Optional)
+        .count();
     let ready = rows
         .iter()
         .filter(|row| row.state == RowState::Ready)
@@ -354,12 +364,17 @@ pub(crate) fn summary(rows: &[Row]) -> String {
     let first = rows.iter().find(|row| row.state == RowState::NotReady);
     let checking = rows.iter().any(|row| row.state == RowState::Loading);
     match (first, checking) {
-        (Some(row), _) => format!("{ready} of {} ready — {}", rows.len(), row.item.step()),
+        (Some(row), _) => format!("{ready} of {needed} ready — {}", row.item.step()),
         (None, true) if ready == 0 => CHECKING.to_string(),
-        (None, true) => format!("{ready} of {} ready — checking the rest…", rows.len()),
-        (None, false) if ready == rows.len() => ALL_SET.to_string(),
-        (None, false) => format!("{ready} of {} ready — finishing setup…", rows.len()),
+        (None, true) => format!("{ready} of {needed} ready — checking the rest…"),
+        (None, false) if ready == needed => ALL_SET.to_string(),
+        (None, false) => format!("{ready} of {needed} ready — finishing setup…"),
     }
+}
+
+/// Whether a row offers its action: it is not ready, or it is optional.
+fn offers(state: RowState) -> bool {
+    matches!(state, RowState::NotReady | RowState::Optional)
 }
 
 /// Draw the checklist for `setup` as `variant`. Its actions open Settings
@@ -410,7 +425,7 @@ fn compact(ui: &mut Ui, rows: &[Row], ui_state: &mut UiState, chosen: &mut Optio
             hairline(ui, 0.0);
         }
         compact_row(ui, row);
-        if row.state == RowState::NotReady {
+        if offers(row.state) {
             let action = link(ui, row.item.action());
             act(&action, row.item, ui_state, chosen);
             ui.add_space(space::S4);
@@ -436,6 +451,7 @@ fn compact_row(ui: &mut Ui, row: &Row) {
         RowState::Ready => Tone::Success,
         RowState::Working => Tone::Info,
         RowState::NotReady => Tone::Warning,
+        RowState::Optional => Tone::Neutral,
     };
     key_value(ui, row.item.title(), row.value, tone);
 }
@@ -512,7 +528,7 @@ fn row_text(ui: &mut Ui, row: &Row) {
             RowState::Ready => p.success,
             RowState::NotReady => p.warning,
             RowState::Working => p.info,
-            RowState::Loading => p.text_tertiary,
+            RowState::Loading | RowState::Optional => p.text_tertiary,
         };
         if row.state == RowState::Loading {
             skeleton(ui, vec2(72.0, 12.0));
@@ -520,7 +536,7 @@ fn row_text(ui: &mut Ui, row: &Row) {
             ui.label(Text::Callout.color(row.value, tone));
         }
     });
-    if row.state == RowState::NotReady {
+    if offers(row.state) {
         ui.add(egui::Label::new(Text::Callout.color(row.item.why(), p.text_secondary)).wrap());
         disclosure(ui, "Details", |ui| {
             let text = Text::Caption.color(&row.details, p.text_tertiary);
@@ -542,7 +558,7 @@ fn row_action(
     let button = match (row.state, primary) {
         (RowState::Working, _) => Button::secondary(label).loading(true),
         (RowState::NotReady, true) => Button::primary(label),
-        (RowState::NotReady, false) => Button::secondary(label),
+        (RowState::NotReady | RowState::Optional, _) => Button::secondary(label),
         (RowState::Ready | RowState::Loading, _) => return,
     };
     let button = if row.item == Item::TaskRunner {
@@ -597,10 +613,10 @@ fn glyph(ui: &mut Ui, state: RowState) {
         ui.allocate_ui_with_layout(Vec2::splat(size), layout, |ui| spinner(ui, 16.0));
         return;
     }
-    let (fill, icon, color) = if state == RowState::Ready {
-        (p.success_subtle, Icon::Check, p.success)
-    } else {
-        (p.warning_subtle, Icon::Warning, p.warning)
+    let (fill, icon, color) = match state {
+        RowState::Ready => (p.success_subtle, Icon::Check, p.success),
+        RowState::Optional => (p.raised_hover, Icon::Minus, p.text_tertiary),
+        _ => (p.warning_subtle, Icon::Warning, p.warning),
     };
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
     ui.painter().rect_filled(rect, radius::CONTROL, fill);

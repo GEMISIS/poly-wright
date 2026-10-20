@@ -1,0 +1,191 @@
+//! The Project Agent's tools for the tasks it runs, beside
+//! dispatch_specialist: where each task stands (task_status), stopping one
+//! (stop_task), and starting one from another's result (follow_up_task).
+//!
+//! A dispatched task runs on its own ([`crate::tasks`]): its call is told
+//! at once that it started, the conversation goes on, and the task's card
+//! is posted when it finishes. Every turn's `tasks` context
+//! ([`crate::context::tasks_block`]) says where each task stands, so the
+//! agent can talk about them; these tools say more, and act on them.
+
+use std::sync::Arc;
+
+use chrono::{DateTime, Utc};
+use polywright_backend::tools::{DispatchArgs, FollowUpTaskArgs, StopTaskArgs, TaskStatusArgs};
+use polywright_core::task::TaskRecord;
+use polywright_core::{Command, ConversationId, TaskId};
+
+use crate::context::{self, status_label};
+use crate::service::Service;
+use crate::tasks::task_report;
+
+/// The most tasks task_status lists when asked for all of them, besides
+/// any still going.
+pub(crate) const ALL_TASKS: usize = 50;
+
+/// What a dispatch's call is told: the task started, and runs on its own.
+pub(crate) fn started(title: &str, task: &TaskId) -> String {
+    format!("Started “{title}” (task {})", task.0)
+}
+
+impl Service {
+    /// Guide me's dispatch, once the user said to run it: start it, and tell
+    /// its call it started. A dispatch held for a model keeps its call
+    /// waiting until one is connected.
+    pub(crate) fn dispatch_confirmed(
+        self: &Arc<Self>,
+        id: &ConversationId,
+        call: &str,
+        args: DispatchArgs,
+    ) {
+        let title = args.title.clone();
+        let outcome = self.begin_task(id, call, args, None).transpose();
+        if let Some(outcome) = outcome {
+            let (output, failed) = match outcome {
+                Ok(task) => (started(&title, &task), false),
+                Err(problem) => (problem, true),
+            };
+            self.complete(id, call, output, failed);
+        }
+    }
+
+    /// task_status: one task in full, with what a running one wrote lately
+    /// and whether it takes messages, or every task in a line each.
+    pub(crate) fn task_status(&self, args: TaskStatusArgs) -> Result<String, String> {
+        let tasks = self.task_records()?;
+        let Some(task) = args.task else {
+            return Ok(context::tasks_list(&tasks, ALL_TASKS));
+        };
+        let record = find(&tasks, &task)?;
+        let mut report = status_report(record, Utc::now());
+        report.push_str(&self.live_detail(&record.id));
+        Ok(report)
+    }
+
+    /// stop_task: stop a running task the way its card's Stop does. One that
+    /// is not running is refused, saying how it ended.
+    pub(crate) fn stop_task_call(self: &Arc<Self>, args: StopTaskArgs) -> Result<String, String> {
+        let task = TaskId(args.task);
+        let title = self
+            .state()
+            .tasks
+            .get(&task)
+            .map(|live| live.record.title.clone());
+        let Some(title) = title else {
+            let tasks = self.task_records()?;
+            let record = find(&tasks, &task.0)?;
+            let (title, status) = (&record.title, status_label(&record.status));
+            return Err(format!(
+                "“{title}” [{}] is not running: it {status}. Nothing was stopped.",
+                task.0
+            ));
+        };
+        self.handle(Command::StopTask(task.clone()));
+        Ok(format!(
+            "Stopping “{title}” [{}]. What it did so far is discarded. Its card in the \
+             conversation shows when it has stopped.",
+            task.0
+        ))
+    }
+
+    /// follow_up_task: dispatch a new task that builds on a finished one,
+    /// telling its specialist what the earlier task did. A task still
+    /// running has no result to build on yet.
+    pub(crate) fn follow_up(
+        self: &Arc<Self>,
+        id: &ConversationId,
+        call: &str,
+        args: FollowUpTaskArgs,
+    ) -> Result<Option<String>, String> {
+        let tasks = self.task_records()?;
+        let earlier = find(&tasks, &args.from)?;
+        if !earlier.status.is_terminal() {
+            let status = status_label(&earlier.status);
+            return Err(format!(
+                "“{}” [{}] is still {status}, so it has no result to build on yet. Wait for its \
+                 card, or tell the user what you would follow up with once it finishes.",
+                earlier.title, earlier.id.0
+            ));
+        }
+        let dispatch = DispatchArgs {
+            specialist: args
+                .specialist
+                .unwrap_or_else(|| earlier.specialist.clone()),
+            title: args.title,
+            task: format!("{}\n\n{}", args.task, seed(earlier)),
+            constraints: args.constraints,
+            acceptance: args.acceptance,
+        };
+        self.dispatch(id, call, dispatch)
+    }
+
+    /// Every task record, or why they could not be read.
+    pub(crate) fn task_records(&self) -> Result<Vec<TaskRecord>, String> {
+        self.store
+            .load_tasks()
+            .map_err(|error| format!("Could not read the task records: {error}"))
+    }
+}
+
+/// The task `id` among `tasks`, or what to do instead.
+pub(crate) fn find<'a>(tasks: &'a [TaskRecord], id: &str) -> Result<&'a TaskRecord, String> {
+    tasks
+        .iter()
+        .find(|record| record.id.0 == id)
+        .ok_or_else(|| {
+            format!(
+                "There is no task [{id}]. The `tasks` context shows each task's id in brackets, \
+             and task_status without a task lists them all."
+            )
+        })
+}
+
+/// What a follow-up's specialist is told about the task before it.
+pub(crate) fn seed(earlier: &TaskRecord) -> String {
+    let result = earlier.result.clone().unwrap_or_default();
+    format!(
+        "This follows up on an earlier task [{}]. What it did:\n{}",
+        earlier.id.0,
+        task_report(earlier, &result)
+    )
+}
+
+/// task_status's report on one task at `now`: who does it and since when,
+/// then where it stands and what it was asked, or how it ended.
+pub(crate) fn status_report(record: &TaskRecord, now: DateTime<Utc>) -> String {
+    let minutes = (now - record.created_at).num_minutes();
+    let mut report = format!(
+        "Task [{}]: “{}”, by the {} specialist, started {}.\n",
+        record.id.0,
+        record.title,
+        record.specialist,
+        ago(minutes)
+    );
+    match &record.result {
+        Some(result) if record.status.is_terminal() => {
+            report.push_str(&task_report(record, result));
+        }
+        _ => {
+            report.push_str(&format!("Status: {}.\n", status_label(&record.status)));
+            if record.sub_agents > 0 {
+                report.push_str(&format!("Sub-agents running: {}.\n", record.sub_agents));
+            }
+            report.push_str(&format!("It was asked: {}", record.instructions));
+        }
+    }
+    report
+}
+
+/// How long ago something `minutes` old happened, in words.
+pub(crate) fn ago(minutes: i64) -> String {
+    match minutes {
+        ..=0 => "just now".to_string(),
+        1 => "a minute ago".to_string(),
+        2..=59 => format!("{minutes} minutes ago"),
+        60..=119 => "an hour ago".to_string(),
+        _ => format!("{} hours ago", minutes / 60),
+    }
+}
+
+#[cfg(test)]
+mod tests;

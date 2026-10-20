@@ -4,12 +4,14 @@
 //! The creator runs the same loop as the Project Agent, with its own agent
 //! definition for each [`CreatorMode`]. Its proposal is a one-way door, and
 //! the question shows exactly what accepting it does: it saves the
-//! project's configuration in `.polywright/`, makes the folder a git
-//! repository when the question said so, and, for a new product with a
-//! scaffold, dispatches the scaffolder. Each step is reported as
-//! [`Event::CreationProgress`]. A scaffold that succeeds is applied at
-//! once ([`crate::land`]), since the user accepted it with the project; one
-//! that cannot be applied waits in Changes, and its step says why. Once the
+//! project's configuration in `.polywright/` and, for a new product with a
+//! scaffold, dispatches the scaffolder. It never sets up version control:
+//! the creator asks about that on its own, with the evidence, and only when
+//! the project needs it ([`crate::evidence`]). Each step is reported as
+//! [`Event::CreationProgress`], and kept in the project's creation record
+//! ([`crate::record`]) so it picks up where it was after a restart. A
+//! scaffold that succeeds lands like every task ([`crate::land`]); one
+//! that does not land at once says why on its step. Once the
 //! scaffolder finishes (or at once, with nothing to scaffold) the interview
 //! ends and a fresh Project Agent conversation opens on its workspace
 //! generation ([`crate::generate`]), with a notice that says how setting up
@@ -26,6 +28,7 @@ use polywright_backend::tools::{DispatchArgs, ProposeProjectArgs};
 use polywright_core::conversation::{
     ConversationKind, CreatorMode, MessageContent, NoticeTone, Question, QuestionOption, Role,
 };
+use polywright_core::creation::CreationRecord;
 use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact, Preferences};
 use polywright_core::manifest::{MANIFEST_SCHEMA, ProjectManifest};
 use polywright_core::store::TranscriptRecord;
@@ -34,8 +37,8 @@ use polywright_core::worker::{CreationStep, Event, StepState};
 use polywright_core::{ActivityKind, ActivityOutcome, ConversationId, MARKER_DIR, QuestionId};
 
 use crate::context;
-use crate::conversation::{Purpose, new_message};
-use crate::generate::{Designer, Generation, starting_request};
+use crate::conversation::{Conversation, Purpose, new_message};
+use crate::generate::{Designer, Generation, Progress, starting_request};
 use crate::service::{Service, State};
 use crate::turn::conversation;
 
@@ -49,31 +52,22 @@ pub(crate) const READ_FIRST: &str = "Set PolyWright up for the project in this f
 
 /// What the existing-project creator is told when it proposes a scaffold.
 pub(crate) const NO_SCAFFOLD: &str = "This project already exists, so there is nothing to \
-    scaffold: call propose_project again with scaffold left empty.";
+    set up: call propose_project again with starting_setup left empty.";
 
 /// The SaveConfig step's failure.
 pub(crate) const SAVE_FAILED: &str = "Couldn't save the project's configuration.";
 
-/// The VersionControl step's failure.
-pub(crate) const GIT_FAILED: &str = "Couldn't make this folder a git repository. You can try \
-    again from Settings.";
-
-/// Why VersionControl was skipped for a folder that stopped being a
-/// repository after the user accepted a proposal that did not mention git.
-pub(crate) const GIT_NOT_AGREED: &str =
-    "This folder isn't a git repository, and making it one wasn't part of what you accepted.";
-
 /// The Scaffold step's failure when the scaffolder could not start.
-pub(crate) const SCAFFOLD_NOT_STARTED: &str = "Couldn't start creating the project's first \
-    files. You can ask the Project Agent to try again.";
+pub(crate) const SCAFFOLD_NOT_STARTED: &str = "Couldn't start the project's starting setup. \
+    You can ask the Project Agent to try again.";
 
-/// How the Scaffold step's detail starts when the scaffold could not be
-/// applied.
-pub(crate) const SCAFFOLD_WAITING: &str = "The scaffold is waiting in Changes: ";
+/// How the Scaffold step's detail starts when the scaffold did not land at
+/// once.
+pub(crate) const SCAFFOLD_WAITING: &str = "The starting setup hasn't fully landed yet: ";
 
 /// The Scaffold step's failure when the scaffolder finished without success.
-pub(crate) const SCAFFOLD_FAILED: &str = "The project's first files weren't all created. Ask the \
-    Project Agent what happened.";
+pub(crate) const SCAFFOLD_FAILED: &str = "The project's starting setup wasn't all \
+    created. Ask the Project Agent what happened.";
 
 /// What the creator's proposal call is told when there is nothing to
 /// scaffold: the interview is over.
@@ -87,15 +81,12 @@ pub(crate) struct Proposal {
     pub(crate) args: ProposeProjectArgs,
     /// Which creator proposed it.
     pub(crate) mode: CreatorMode,
-    /// Whether the question said accepting makes the folder a git
-    /// repository; only then may it.
-    pub(crate) init_git: bool,
 }
 
 impl Proposal {
     /// Whether accepting runs the scaffolder.
     fn scaffolds(&self) -> bool {
-        self.mode == CreatorMode::NewProject && !self.args.scaffold.trim().is_empty()
+        self.mode == CreatorMode::NewProject && !self.args.starting_setup.trim().is_empty()
     }
 }
 
@@ -111,20 +102,18 @@ impl Service {
         let kind = conversation(&mut self.state(), id).kind;
         let proposal = match kind {
             ConversationKind::Creator(CreatorMode::ExistingProject) => {
-                if !args.scaffold.trim().is_empty() {
+                if !args.starting_setup.trim().is_empty() {
                     return Err(NO_SCAFFOLD.to_string());
                 }
                 Proposal {
                     args,
                     mode: CreatorMode::ExistingProject,
-                    init_git: !self.vcs.is_repo(),
                 }
             }
             ConversationKind::Creator(CreatorMode::NewProject) | ConversationKind::ProjectAgent => {
                 Proposal {
                     args,
                     mode: CreatorMode::NewProject,
-                    init_git: true,
                 }
             }
         };
@@ -164,10 +153,9 @@ impl Service {
         }));
     }
 
-    /// Save the configuration, make the folder a git repository if the user
-    /// agreed, record the decision, and scaffold or end the interview.
-    /// Fails, saying why, only when the configuration could not be saved:
-    /// then nothing was set up, and the interview goes on.
+    /// Save the configuration, record the decision, and scaffold or end the
+    /// interview. Fails, saying why, only when the configuration could not
+    /// be saved: then nothing was set up, and the interview goes on.
     fn set_up_project(
         self: &Arc<Self>,
         id: &ConversationId,
@@ -176,13 +164,18 @@ impl Service {
         proposal: Proposal,
     ) -> Result<(), String> {
         let scaffolds = proposal.scaffolds();
+        let mut record = CreationRecord::started(proposal.mode, &proposal.args.name, id, call);
+        if proposal.mode == CreatorMode::NewProject {
+            record.panels_request = Some(starting_request(&proposal.args));
+        }
+        self.begin_record(record);
         let args = proposal.args;
         let manifest = ProjectManifest {
             schema: MANIFEST_SCHEMA,
             name: args.name.clone(),
             description: args.description.clone(),
             kind: Some(args.kind.clone()),
-            stack: args.stack.clone(),
+            tools: args.tools.clone(),
             preferences: Preferences {
                 autonomy: args.autonomy,
                 categories: BTreeMap::new(),
@@ -202,10 +195,9 @@ impl Service {
         if proposal.mode == CreatorMode::NewProject {
             self.state().starting_panels = Some(starting_request(&args));
         }
-        self.version_control(proposal.init_git);
         self.refresh_setup();
-        let stack = args.stack.join(", ");
-        let choice = format!("{}: {} ({stack})", args.name, args.kind);
+        let tools = args.tools.join(", ");
+        let choice = format!("{}: {} ({tools})", args.name, args.kind);
         self.decided(id, question, &choice, DecisionStatus::Accepted);
         if !scaffolds {
             self.progress(CreationStep::Scaffold, StepState::Skipped, None);
@@ -223,13 +215,13 @@ impl Service {
             None => {
                 let scaffold = DispatchArgs {
                     specialist: SCAFFOLDER.to_string(),
-                    title: format!("Scaffold {}", args.name),
-                    task: args.scaffold,
+                    title: format!("Set up {}", args.name),
+                    task: args.starting_setup,
                     constraints: Vec::new(),
                     acceptance: Vec::new(),
                 };
                 match self.begin_task(id, call, scaffold, Some(args.name.clone())) {
-                    Ok(()) => return Ok(()),
+                    Ok(_) => return Ok(()),
                     Err(problem) => problem,
                 }
             }
@@ -237,43 +229,22 @@ impl Service {
         let failed = StepState::Failed(SCAFFOLD_NOT_STARTED.to_string());
         self.progress(CreationStep::Scaffold, failed, Some(problem.clone()));
         let notice = format!(
-            "{} is set up, but its first files couldn't be created because the scaffolder could \
-             not start. Ask the Project Agent to scaffold it when you're ready.",
+            "{} is set up, but its starting setup couldn't be created because project setup \
+             could not start. Ask the Project Agent to set it up when you're ready.",
             args.name
         );
         let result = format!(
-            "The project is set up ({MARKER_DIR}/), but the scaffolder could not start: {problem}"
+            "The project is set up ({MARKER_DIR}/), but project setup could not start: {problem}"
         );
         let notice = (notice, NoticeTone::Warning);
         self.close_interview(id, call, result, true, notice);
         Ok(())
     }
 
-    /// The VersionControl step: make the folder a git repository when it is
-    /// not one, only if `agreed`.
-    fn version_control(&self, agreed: bool) {
-        if self.vcs.is_repo() {
-            return self.progress(CreationStep::VersionControl, StepState::Skipped, None);
-        }
-        if !agreed {
-            let detail = Some(GIT_NOT_AGREED.to_string());
-            return self.progress(CreationStep::VersionControl, StepState::Skipped, detail);
-        }
-        self.progress(CreationStep::VersionControl, StepState::Running, None);
-        match self.vcs.init() {
-            Ok(()) => self.progress(CreationStep::VersionControl, StepState::Done, None),
-            Err(error) => self.progress(
-                CreationStep::VersionControl,
-                StepState::Failed(GIT_FAILED.to_string()),
-                Some(error.to_string()),
-            ),
-        }
-    }
-
     /// End the interview without a scaffolder task: give the proposal call
     /// its `result`, then open the Project Agent's conversation with
     /// `notice`, which starts generating the workspace.
-    fn close_interview(
+    pub(crate) fn close_interview(
         self: &Arc<Self>,
         creator: &ConversationId,
         call: &str,
@@ -292,9 +263,9 @@ impl Service {
         self.start_designer(&fresh);
     }
 
-    /// The scaffolder finished with `status`, and its changes were applied
-    /// or not (`landed`, for a scaffolder that succeeded): report the
-    /// Scaffold step, and end the interview. Returns the Project Agent's
+    /// The scaffolder finished with `status`, and its changes landed or not
+    /// (`landed`, for a scaffolder that succeeded): report the Scaffold
+    /// step, and end the interview. Returns the Project Agent's
     /// conversation.
     pub(crate) fn scaffolded(
         &self,
@@ -307,15 +278,16 @@ impl Service {
         let notice = match landed {
             Some(Ok(())) => {
                 self.progress(CreationStep::Scaffold, StepState::Done, None);
-                let notice = format!("{name} is set up. The scaffold is in your project.");
+                let notice = format!("{name} is set up. Its starting setup is in your project.");
                 (notice, NoticeTone::Success)
             }
             Some(Err(reason)) => {
                 let waiting = format!("{SCAFFOLD_WAITING}{reason}");
                 self.progress(CreationStep::Scaffold, StepState::Done, Some(waiting));
+                let reason = reason.trim_end_matches('.');
                 let notice = format!(
-                    "{name} is set up, but its scaffold is waiting in Changes: {reason}. Review \
-                     it there and apply it when you're ready."
+                    "{name} is set up, but its starting setup hasn't fully landed yet: \
+                     {reason}. Its card shows what is left."
                 );
                 (notice, NoticeTone::Warning)
             }
@@ -327,8 +299,8 @@ impl Service {
                     Some(label.clone()),
                 );
                 let notice = format!(
-                    "{name} is set up; the scaffolder {label}. Tell the Project Agent what to \
-                     work on next."
+                    "{name} is set up; its project setup task {label}. Tell the Project Agent \
+                     what to work on next."
                 );
                 (notice, NoticeTone::Warning)
             }
@@ -345,7 +317,7 @@ impl Service {
     /// End the interview: carry over anything the user sent meanwhile, and
     /// open a fresh Project Agent conversation that starts with `notice`, in
     /// its tone, and generates the workspace: a new project's with the panel
-    /// designer, otherwise on its first turn. Returns its id.
+    /// designer, otherwise on a turn of its own. Returns its id.
     pub(crate) fn end_creator(
         &self,
         state: &mut State,
@@ -375,10 +347,13 @@ impl Service {
             );
         }
         fresh.queue = carried;
-        let designer = state
-            .starting_panels
-            .take()
-            .map_or(Designer::Off, Designer::Waiting);
+        let designer = match self.rehome_designer(state, &id, &mut fresh) {
+            true => Designer::Working(Progress::default()),
+            false => state
+                .starting_panels
+                .take()
+                .map_or(Designer::Off, Designer::Waiting),
+        };
         fresh.generation = Some(Generation {
             designer,
             ..Generation::default()
@@ -386,7 +361,43 @@ impl Service {
         state.conversations.insert(id.clone(), fresh);
         state.current = Some(id.clone());
         self.opened(state, &id);
+        self.change_record(&mut |record| record.agent = Some(id.clone()));
         id
+    }
+}
+
+impl Service {
+    /// Move the new project's panel designer task, when its planner started
+    /// while the scaffolder built and it is still going, to the Project
+    /// Agent's conversation `id` (`fresh`), whose generation it now makes;
+    /// its card shows there. Says whether there was one.
+    fn rehome_designer(
+        &self,
+        state: &mut State,
+        id: &ConversationId,
+        fresh: &mut Conversation,
+    ) -> bool {
+        let task = state.starting_task.clone();
+        let Some(live) = task.and_then(|task| state.tasks.get_mut(&task)) else {
+            return false;
+        };
+        live.record.conversation = Some(id.clone());
+        let record = live.record.clone();
+        self.save_task(&record);
+        self.emit(Event::TaskUpdated(Box::new(record.clone())));
+        let started = MessageContent::TaskStarted {
+            task: record.id,
+            specialist: record.specialist,
+            title: record.title,
+        };
+        self.record(
+            id,
+            fresh,
+            TranscriptRecord::Message {
+                message: new_message(Role::System, started),
+            },
+        );
+        true
     }
 }
 
@@ -394,21 +405,19 @@ impl Service {
 /// words what accepting it does.
 pub(crate) fn project_question(proposal: &Proposal) -> Question {
     let args = &proposal.args;
-    let stack = args.stack.join(", ");
+    let tools = args.tools.join(", ");
     let (title, effect, accept) = match proposal.mode {
         CreatorMode::NewProject => (
             "Create",
-            "This saves the project's configuration with the code, makes this folder a git \
-             repository if it isn't one, and starts setting it up."
-                .to_string(),
+            "This saves the project's configuration in its folder, and starts setting it up.",
             "Create it",
         ),
-        CreatorMode::ExistingProject => ("Set up", existing_effect(proposal.init_git), "Set it up"),
+        CreatorMode::ExistingProject => ("Set up", EXISTING_EFFECT, "Set it up"),
     };
     Question {
         id: QuestionId::generate(),
         prompt: format!(
-            "{title} \"{}\"?\n\n{}\n\nKind: {}\nStack: {stack}\nWhy: {}\n\n{effect}",
+            "{title} \"{}\"?\n\n{}\n\nKind: {}\nTools: {tools}\nWhy: {}\n\n{effect}",
             args.name, args.description, args.kind, args.rationale
         ),
         options: vec![
@@ -429,16 +438,6 @@ pub(crate) fn project_question(proposal: &Proposal) -> Question {
     }
 }
 
-/// What setting up an existing project does, mentioning git only when the
-/// folder is not a repository yet.
-fn existing_effect(init_git: bool) -> String {
-    let git = if init_git {
-        " and makes this folder a git repository, with what is here now as its first commit, so \
-         every change a specialist makes can be reviewed and undone"
-    } else {
-        ", so its panels and preferences travel with it"
-    };
-    format!(
-        "This saves PolyWright's configuration with your code{git}. Nothing else in your project changes."
-    )
-}
+/// What setting up an existing project does.
+pub(crate) const EXISTING_EFFECT: &str = "This saves PolyWright's configuration with your \
+    project, so its panels and preferences travel with it. Nothing else in your project changes.";

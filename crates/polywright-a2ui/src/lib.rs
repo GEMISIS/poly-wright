@@ -16,10 +16,12 @@
 //! (`label`, `value`), `Markdown` (`text`), `Diagram` (`source`, a Mermaid
 //! flowchart, and `details` per node), `Table` (`columns`, `rows`), `Chart`
 //! (`kind`: `bar`/`line`, `labels`, `series`), `Progress` (`value`, `label`),
-//! `Badge` (`text`, `tone`), `Tabs` (`tabs`), and the web components
-//! `WebView` (`src`, `note`, `capabilities`, `height` or `aspect`) and
-//! `Model3D` (`file`, `height` or `aspect`, `toolbar`, `details`); see
-//! [`web`]. Anything else is rejected with a message the agent can act on.
+//! `Badge` (`text`, `tone`), `Tabs` (`tabs`), `Image` (`src`, `alt`,
+//! `caption`, `fit`, `height`; see [`media`]), and the web components
+//! `WebView` (`src`, `note`, `capabilities`, `height` or `aspect`),
+//! `Model3D` (`file`, `height` or `aspect`, `toolbar`, `details`; see
+//! [`web`]) and `Video` (`file`, `poster`, `controls`, `muted`, `height` or
+//! `aspect`). Anything else is rejected with a message the agent can act on.
 //!
 //! [`parse`] validates a document into a [`Surface`]; [`render`] resolves it
 //! into a [`Node`] tree the UI draws, and [`render_with_files`] does the same
@@ -39,10 +41,12 @@
 //! - Properties are typed per component, and unknown ones are ignored. Every
 //!   property is required except Text's `variant` (default `body`), Button's
 //!   `primary` (default `false`) and `action`, Diagram's `details`,
-//!   Progress's `label`, Badge's `tone` (default `neutral`), WebView's
-//!   `capabilities`, and Model3D's `toolbar` (default `true`) and `details`.
-//!   A WebView or Model3D takes `height` (default 360) or `aspect`, not
-//!   both.
+//!   Progress's `label`, Badge's `tone` (default `neutral`), Image's
+//!   `caption`, `fit` (default `contain`) and `height`, WebView's
+//!   `capabilities`, Model3D's `toolbar` (default `true`) and `details`, and
+//!   Video's `poster`, `controls` (default `true`) and `muted` (default
+//!   `false`). A WebView, Model3D or Video takes `height` (default 360) or
+//!   `aspect`, not both.
 //! - One component has the id `root`. Every referenced id exists, nothing
 //!   references `root`, and each component is placed in one parent only, so
 //!   the components form a tree: no cycles, at most [`MAX_COMPONENTS`]
@@ -60,7 +64,9 @@
 //! itself. A missing binding draws as an empty string or `false` (and a `null`
 //! action context value), and a template whose path is not an array draws no
 //! children. Template items get stable ids `component#index`, nested ones
-//! `component#outer#inner`.
+//! `component#outer#inner`. A template may also repeat over an array in a
+//! project file (`{"file", "path", "componentId"}`): inside it, a relative
+//! path reads the file's item, and an absolute one still reads `data`.
 //!
 //! A file binding resolves to the file's text, or with a `"path"`, to the
 //! value at that pointer in the file parsed as JSON; the properties that take
@@ -74,10 +80,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
+mod controls;
 mod document;
 mod draw;
 mod files;
 mod guide;
+pub mod media;
 mod pointer;
 mod recipes;
 mod schema;
@@ -142,12 +150,60 @@ pub enum Children {
     Explicit(Vec<String>),
     /// The template component rendered once per item of the array at `path`.
     Template {
+        /// The project file the array is in, read as JSON; `None` for the
+        /// data model.
+        file: Option<String>,
         /// The array's path.
         path: String,
         /// The template component's id.
         component: String,
     },
 }
+
+/// Where an edit is written: the panel's data, or a project file read as
+/// JSON (in practice the panel's own `state.json`, which the shell writes
+/// back to disk).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Target {
+    /// An absolute JSON Pointer into the data model.
+    Data(String),
+    /// An absolute JSON Pointer into a project file read as JSON.
+    File {
+        /// The file, relative to the project root.
+        file: String,
+        /// Where in it.
+        pointer: String,
+    },
+}
+
+/// A value a control writes, and where: resolved for drawing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bind {
+    /// Where it is written.
+    pub target: Target,
+    /// What it holds now (`null` when nothing is there yet), or for a
+    /// button, what it writes.
+    pub value: Value,
+}
+
+/// What a button does on its own, with no model call: write the panel's
+/// data (or its state file).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalAction {
+    /// Write a value: a literal (`{"set": {"path", "value"}}`), or one read
+    /// from elsewhere (`{"set": {"path", "from"}}`).
+    Set {
+        /// Where: a data path or a file binding with a pointer.
+        target: Bound,
+        /// What.
+        value: Bound,
+    },
+    /// Flip a boolean (`{"toggle": path}`).
+    Toggle(Bound),
+}
+
+/// The names a Video's `bind` takes, each a two-way data path.
+pub const MEDIA_BINDS: [&str; 6] = ["time", "playing", "in", "out", "rate", "muted"];
 
 /// What a button does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,6 +279,16 @@ pub enum BadgeTone {
     Danger,
 }
 
+/// How an Image fills its box when the box's shape is not the image's.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum ImageFit {
+    /// All of the image shows, with room around it.
+    #[default]
+    Contain,
+    /// The image fills the box, cropped to it.
+    Cover,
+}
+
 /// More about one node of a Diagram, shown when it is selected.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NodeDetail {
@@ -250,8 +316,23 @@ pub enum ComponentKind {
         label: Bound,
         /// Whether it is the primary action.
         primary: bool,
-        /// What it does.
+        /// What it sends the Project Agent.
         action: Option<Action>,
+        /// What it writes itself, with no model call.
+        local: Option<LocalAction>,
+    },
+    /// A number picked along a range: a two-way edit.
+    Slider {
+        /// The number: bound to where it is written.
+        value: Bound,
+        /// The low end.
+        min: Bound,
+        /// The high end.
+        max: Bound,
+        /// The step it snaps to, if any.
+        step: Option<serde_json::Number>,
+        /// What it sets.
+        label: Option<Bound>,
     },
     /// Children side by side.
     Row {
@@ -348,6 +429,40 @@ pub enum ComponentKind {
         capabilities: WebCapabilities,
         /// How tall it is.
         size: ViewSize,
+    },
+    /// A picture from a project file, drawn natively.
+    Image {
+        /// The image: a project path (a literal, or a `{"file"}` binding to
+        /// the image itself), or a binding that reads a project path (from
+        /// data, or from a JSON file with a pointer).
+        src: Bound,
+        /// What it shows, for people who can't see it.
+        alt: Bound,
+        /// A line under it.
+        caption: Option<Bound>,
+        /// How it fills its box.
+        fit: ImageFit,
+        /// How tall its box is, in logical pixels; `None` for the image's
+        /// own shape at the container's width.
+        height: Option<u32>,
+    },
+    /// A video from a project file, played by PolyWright's own player page
+    /// until a native player exists.
+    Video {
+        /// The video, relative to the project root.
+        file: String,
+        /// An image shown before it plays, relative to the project root.
+        poster: Option<String>,
+        /// Whether it shows its controls.
+        controls: bool,
+        /// Whether it starts muted.
+        muted: bool,
+        /// How tall it is.
+        size: ViewSize,
+        /// Whether it shows trim handles.
+        trim: bool,
+        /// Its playback, two ways, by [`MEDIA_BINDS`] name.
+        bind: BTreeMap<String, Bound>,
     },
     /// A 3D model from a project file, in PolyWright's own viewer.
     Model3D {
@@ -452,8 +567,27 @@ pub enum Node {
         label: String,
         /// Whether it is the primary action.
         primary: bool,
-        /// What it does.
+        /// What it sends the Project Agent.
         action: Option<ResolvedAction>,
+        /// What it writes itself, and where.
+        local: Option<Bind>,
+    },
+    /// A slider.
+    Slider {
+        /// The component's id plus the template item, stable across renders.
+        id: String,
+        /// What it sets.
+        label: Option<String>,
+        /// Its number, within the range.
+        value: f64,
+        /// The low end.
+        min: f64,
+        /// The high end.
+        max: f64,
+        /// The step it snaps to.
+        step: Option<f64>,
+        /// Where an edit is written, if it is bound.
+        target: Option<Target>,
     },
     /// Children side by side.
     Row(Vec<Node>),
@@ -557,6 +691,41 @@ pub enum Node {
         /// How tall it is.
         size: ViewSize,
     },
+    /// A picture.
+    Image {
+        /// The component's id plus the template item, stable across renders.
+        id: String,
+        /// The image file, relative to the project root, or `None` when its
+        /// binding names no image file.
+        src: Option<String>,
+        /// What it shows.
+        alt: String,
+        /// The line under it.
+        caption: Option<String>,
+        /// How it fills its box.
+        fit: ImageFit,
+        /// How tall its box is.
+        height: Option<u32>,
+    },
+    /// A video.
+    Video {
+        /// The component's id plus the template item, stable across renders.
+        id: String,
+        /// The video file, relative to the project root.
+        file: String,
+        /// The image shown before it plays.
+        poster: Option<String>,
+        /// Whether it shows its controls.
+        controls: bool,
+        /// Whether it starts muted.
+        muted: bool,
+        /// How tall it is.
+        size: ViewSize,
+        /// Whether it shows trim handles.
+        trim: bool,
+        /// Its playback, two ways, by [`MEDIA_BINDS`] name.
+        bind: BTreeMap<String, Bind>,
+    },
     /// A 3D model.
     Model3D {
         /// The component's id plus the template item, stable across renders.
@@ -629,7 +798,8 @@ pub enum A2uiError {
 
 /// Every supported component type, for messages.
 pub(crate) const SUPPORTED: &str = "Text, Button, Row, Column, List, Card, Divider, CheckBox, \
-    TextField, Markdown, Diagram, Table, Chart, Progress, Badge, Tabs, WebView, Model3D";
+    TextField, Slider, Markdown, Diagram, Table, Chart, Progress, Badge, Tabs, Image, WebView, \
+    Model3D, Video";
 
 /// Validate `document` into a [`Surface`].
 ///
@@ -714,9 +884,11 @@ pub fn authoring_guide() -> &'static str {
     guide::GUIDE
 }
 
-/// Every panel recipe: `architecture`, `roadmap`, `test-health`,
-/// `api-surface`, `dependencies` and `decisions`. Each example binds its
-/// files and parses and renders with them.
+/// Every panel recipe, each general enough for any kind of project:
+/// `pipeline`, `calendar`, `assets`, `checklist`, `metrics`, `roadmap`,
+/// `decisions`, `overview` and `model-viewer`. Each example binds its files
+/// and parses and renders with them. A project that needs something more
+/// particular composes it from the components.
 pub fn recipes() -> &'static [Recipe] {
     &recipes::RECIPES
 }

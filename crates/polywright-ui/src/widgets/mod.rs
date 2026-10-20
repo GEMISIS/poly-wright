@@ -15,23 +15,28 @@
 //!
 //! | Module | Components |
 //! |---|---|
-//! | [`button`] | [`Button`], [`icon_button`], [`IconButton`], [`link`], [`text_link`], [`menu_item`] |
+//! | [`button`] | [`Button`], [`icon_button`], [`IconButton`], [`link`], [`text_link`], [`menu_item`], [`menu_item_keys`] |
+//! | [`code`] | [`CodeEditor`] |
 //! | [`field`] | [`text_field`], [`secret_field`], [`search_field`], [`text_area`], [`TextArea`] |
-//! | [`choice`] | [`toggle`], [`switch`], [`checkbox`], [`segmented`], [`chip`], [`slider`] |
-//! | [`indicator`] | [`tag`], [`status_dot`], [`status_pill`], [`spinner`], [`skeleton`], [`monogram`], [`progress_row`], [`ProgressRow`], [`step_list`] |
+//! | [`choice`] | [`toggle`], [`switch`], [`checkbox`], [`segmented`], [`segmented_with`], [`chip`], [`slider`] |
+//! | [`indicator`] | [`tag`], [`status_dot`], [`status_pill`], [`spinner`], [`skeleton`], [`monogram`], [`progress_ring`], [`progress_row`], [`ProgressRow`], [`step_list`] |
 //! | [`layout`] | [`card`], [`section_label`], [`page_header`], [`key_value`], [`empty_state`], [`breadcrumb`], [`disclosure`], [`divider`] |
+//! | [`mod@banner`] | [`banner()`], [`Banner`]: a calm notice in a sentence, wrapping under its icon, with Details |
 //! | [`nav`] | [`nav_row`] |
 //! | [`live`] | [`agent_pill`], [`sparkline`], [`add_tile`] |
-//! | [`menu`] | [`more_menu`], [`context_menu`], [`confirm_popover`], [`confirm_popover_end`] |
+//! | [`menu`] | [`more_menu`], [`context_menu`], [`confirm_popover`], [`confirm_popover_end`], [`confirm_popover_keep`], [`confirm_popover_keep_start`] |
 //! | [`option`] | [`option_row`], [`warned_option_row`] |
 //! | [`picture`] | [`picture_choice`] |
 //! | [`menu_bar`](mod@menu_bar) | [`menu_bar()`], [`menu_title`], [`menu_entry`], [`submenu`] |
 //! | [`close`] | [`dialog_close`], [`CloseStyle`] |
 //! | [`split`] | [`SplitButton`], [`warning_link`] |
+//! | [`toast`](mod@toast) | [`toast()`] |
 
+pub mod banner;
 pub mod button;
 pub mod choice;
 pub mod close;
+pub mod code;
 pub mod field;
 pub(crate) mod fit;
 pub mod indicator;
@@ -43,30 +48,41 @@ pub mod nav;
 pub mod option;
 pub mod picture;
 pub mod split;
+pub mod toast;
 
 use eframe::egui::{Color32, CornerRadius, CursorIcon, Rect, Response, Stroke, StrokeKind, Ui};
 
 use crate::theme::{colors, control, motion};
 
-pub use button::{Button, IconButton, Variant, icon_button, link, menu_item, text_link};
-pub use choice::{checkbox, chip, segmented, slider, switch, toggle};
+pub use banner::{Banner, banner};
+pub use button::{
+    Button, IconButton, Variant, icon_button, link, menu_item, menu_item_keys, text_link,
+};
+pub use choice::{
+    Segment, SegmentNote, checkbox, chip, segmented, segmented_with, slider, switch, toggle,
+};
 pub use close::{CloseStyle, dialog_close};
+pub use code::{CodeEditor, CodeOutput};
 pub use field::{TextArea, TextAreaOutput, search_field, secret_field, text_area, text_field};
 pub use indicator::{
-    AgentStatus, ProgressOutput, ProgressRow, ProgressState, monogram, progress_row, skeleton,
-    spinner, status_dot, status_pill, step_list, tag,
+    AgentStatus, ProgressOutput, ProgressRow, ProgressState, monogram, progress_ring, progress_row,
+    skeleton, spinner, status_dot, status_pill, step_list, tag,
 };
 pub use layout::{
     CardOpts, Header, breadcrumb, card, disclosure, divider, empty_state, key_value, page_header,
     section_label,
 };
 pub use live::{AgentPill, add_tile, agent_pill, sparkline};
-pub use menu::{Confirm, confirm_popover, confirm_popover_end, context_menu, more_menu};
+pub use menu::{
+    Confirm, confirm_popover, confirm_popover_end, confirm_popover_keep,
+    confirm_popover_keep_start, context_menu, more_menu,
+};
 pub use menu_bar::{MenuEntry, menu_bar, menu_entry, menu_title, submenu};
 pub use nav::{NavItem, NavState, nav_row};
 pub use option::{option_row, warned_option_row};
 pub use picture::{Picture, picture_choice};
 pub use split::{SplitButton, SplitOutput, warning_link};
+pub use toast::toast;
 
 /// How big a control is. Everything in a row lines up on one of these
 /// heights.

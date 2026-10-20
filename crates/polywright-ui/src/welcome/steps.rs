@@ -81,8 +81,7 @@ pub(crate) const RUNS_WITHOUT_ASKING: &str =
 pub(crate) const RISKY_LINE: &str = "Agents run commands without asking";
 
 /// What the risky line says of the risk.
-pub(crate) const RISKY_MEANING: &str =
-    "Fastest, but a mistaken command runs too. Changes still wait for you to apply them.";
+pub(crate) const RISKY_MEANING: &str = "Fastest, but a mistaken command runs too. Changes still land where you can see and undo them in History.";
 
 /// How hands-on the user wants to be.
 pub(crate) const HANDS: [Choice<AutonomyLevel>; 3] = [

@@ -10,7 +10,7 @@ fn task_states_read_naturally_with_their_tone() {
             TaskStatus::Running {
                 stage: Some("implement".to_string()),
             },
-            "Running: implement",
+            "Running · Building",
             Tone::Info,
         ),
         (TaskStatus::Running { stage: None }, "Running", Tone::Info),
@@ -35,18 +35,6 @@ fn task_states_read_naturally_with_their_tone() {
         assert_eq!(status_text(&status), text);
         assert_eq!(status_tone(&status), tone);
     }
-}
-
-#[test]
-fn dispositions_read_naturally() {
-    let mut record = task_at("t", "T", TaskStatus::Running { stage: None }, 0);
-    assert_eq!(disposition_text(&record), "In progress");
-    record.status = TaskStatus::Succeeded;
-    assert_eq!(disposition_text(&record), "Waiting for your review");
-    record.disposition = TaskDisposition::Applied;
-    assert_eq!(disposition_text(&record), "Applied");
-    record.disposition = TaskDisposition::Discarded;
-    assert_eq!(disposition_text(&record), "Discarded");
 }
 
 #[test]

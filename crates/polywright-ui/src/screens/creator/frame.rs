@@ -164,13 +164,15 @@ pub(crate) fn heading(ui: &mut Ui, heading: &Heading<'_>) {
     tag(ui, heading.tag, heading.tone);
     ui.add_space(space::S12);
     ui.add(egui::Label::new(Text::Title.color(heading.title, p.text)).wrap());
+    // What follows (the Project Creator's byline, most often) gets room to
+    // read as its own line, not the heading's.
     if heading.subtitle.is_empty() {
-        ui.add_space(space::S16);
+        ui.add_space(space::S24);
         return;
     }
     ui.add_space(space::S8);
     ui.add(egui::Label::new(Text::Body.color(heading.subtitle, p.text_secondary)).wrap());
-    ui.add_space(space::S24);
+    ui.add_space(space::S32);
 }
 
 /// A field's label above it.

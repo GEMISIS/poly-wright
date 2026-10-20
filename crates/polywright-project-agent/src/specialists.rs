@@ -103,7 +103,7 @@ impl Service {
         };
         let after = After::Design(Box::new(args));
         self.begin_call(id, call, task, after, creator)
-            .map(|()| None)
+            .map(|_| None)
     }
 
     /// The agent creator's task finished: check and route its design, then
@@ -511,8 +511,8 @@ pub(crate) fn creator_task(args: &CreateSpecialistArgs) -> String {
     let reads = if args.read_only {
         "yes: it never changes a file or runs a command"
     } else {
-        "no: it may change files in its task's own worktree, and each shell command it runs \
-         asks the user"
+        "no: it may change files in its task's own copy of the project, and each shell \
+         command it runs asks the user"
     };
     format!(
         "Design a specialist for this purpose:\n{}\n\nIt only reads: {reads}.\nContent its model \

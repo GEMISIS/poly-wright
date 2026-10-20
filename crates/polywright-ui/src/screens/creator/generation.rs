@@ -15,7 +15,8 @@ use super::frame::{self, Heading};
 use super::{FlowKind, FlowOutcome, row_state};
 use polywright_core::task::TaskRecord;
 
-use crate::model::creation::{Creation, step_label};
+use crate::doing::step_words;
+use crate::model::creation::{Creation, STEPS, step_label};
 use crate::model::tasks::Tasks;
 use crate::screens::project::Ctx;
 use crate::screens::project::permission::PermissionUi;
@@ -26,7 +27,7 @@ use crate::widgets::{
 
 /// What the subtitle says while a new project is set up.
 pub(crate) const NEW_BUILDING: &str = "The creator is turning the interview into a project model, \
-    initial codebase, and a focused set of editable panels.";
+    a starting setup, and a focused set of editable panels.";
 
 /// What the subtitle says while an existing folder is set up.
 pub(crate) const SETUP_BUILDING: &str = "The creator is saving what it learned about your project \
@@ -40,20 +41,38 @@ pub(crate) const READY: &str = "Everything the interview settled is saved with t
 pub(crate) const SOME_FAILED: &str = "Some steps didn’t finish. The project still opens, and the \
     Project Agent can pick them up from there.";
 
+/// What the way into the project says while its panels are still coming.
+pub(crate) const OPEN_EARLY: &str = "Open the project";
+
+/// What is said beside it.
+pub(crate) const EARLY_NOTE: &str =
+    "The panels keep arriving as they're built; the toolbar counts them down.";
+
+/// Whether the project can be opened before setting it up is over: its
+/// scaffold has landed (or it had none), and only its panels are still
+/// coming.
+pub(crate) fn open_early(creation: &Creation) -> bool {
+    let state = |step: CreationStep| {
+        let known = creation.steps.iter().find(|known| known.step == step);
+        known.map(|known| known.state.clone())
+    };
+    let scaffolded = matches!(
+        state(CreationStep::Scaffold),
+        Some(StepState::Done | StepState::Skipped)
+    );
+    !creation.finished && scaffolded && state(CreationStep::Panels) == Some(StepState::Running)
+}
+
 /// What the Project Agent is asked when the user retries the panels.
 pub(crate) const RETRY_PANELS: &str = "Suggest 2–4 starting panels for this project.";
 
-/// The steps a flow shows, in order: a new project's four; an existing
-/// folder skips the scaffold, and version control once it turns out not to
-/// be needed.
+/// The steps a flow shows, in order: a new project's three; an existing
+/// folder has nothing to scaffold. Version control is never one of them:
+/// the Project Creator asks about it in the interview, and only when the
+/// project needs it.
 fn steps(kind: FlowKind, creation: &Creation) -> Vec<CreationProgress> {
-    let all = [
-        CreationStep::SaveConfig,
-        CreationStep::VersionControl,
-        CreationStep::Scaffold,
-        CreationStep::Panels,
-    ];
-    all.into_iter()
+    STEPS
+        .into_iter()
         .map(|step| {
             creation
                 .steps
@@ -66,21 +85,15 @@ fn steps(kind: FlowKind, creation: &Creation) -> Vec<CreationProgress> {
                     detail: None,
                 })
         })
-        .filter(|progress| match (kind, progress.step, &progress.state) {
-            (FlowKind::NewProject, ..) => true,
-            (_, CreationStep::Scaffold, _)
-            | (_, CreationStep::VersionControl, StepState::Skipped) => false,
-            _ => true,
-        })
+        .filter(|progress| kind == FlowKind::NewProject || progress.step != CreationStep::Scaffold)
         .collect()
 }
 
-/// What a running step is doing, when it has not said.
+/// What a running step is doing, when nothing more is known.
 pub(crate) fn doing(step: CreationStep) -> &'static str {
     match step {
         CreationStep::SaveConfig => "Writing the configuration",
-        CreationStep::VersionControl => "Making the first commit",
-        CreationStep::Scaffold => "Starting the scaffolder",
+        CreationStep::Scaffold => "Starting the setup",
         CreationStep::Panels => "Choosing the panels",
     }
 }
@@ -100,7 +113,7 @@ fn retry(step: CreationStep, finished: bool) -> Option<Retry> {
     match step {
         CreationStep::SaveConfig => Some(Retry::Interview),
         CreationStep::Scaffold | CreationStep::Panels if finished => Some(Retry::Ask(step)),
-        CreationStep::VersionControl | CreationStep::Scaffold | CreationStep::Panels => None,
+        CreationStep::Scaffold | CreationStep::Panels => None,
     }
 }
 
@@ -149,6 +162,20 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
         },
     );
     let mut outcome = None;
+    if open_early(&ctx.model.creation) {
+        let p = colors(ui);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S16;
+            let open = Button::secondary(OPEN_EARLY)
+                .trailing_icon(crate::icons::Icon::ArrowRight)
+                .size(Size::Large);
+            if open.show(ui).clicked() {
+                outcome = Some(FlowOutcome::OpenWorkspace);
+            }
+            ui.label(Text::Callout.color(EARLY_NOTE, p.text_secondary));
+        });
+        ui.add_space(space::S24);
+    }
     if finished {
         let p = colors(ui);
         ui.horizontal(|ui| {
@@ -171,6 +198,8 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
         ..CardOpts::default()
     };
     let tasks = &ctx.model.tasks;
+    let creation = &ctx.model.creation;
+    let view = ctx.prefs.agents;
     let permission = &mut ctx.ui_state.permission;
     card(ui, opts, |ui| {
         for (index, progress) in rows.iter().enumerate() {
@@ -178,7 +207,13 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
                 divider(ui);
             }
             let waiting = waiting_on(progress, tasks);
-            if let Some(again) = row(ui, progress, finished, waiting, permission) {
+            let running = step_words(
+                view,
+                progress.detail.as_deref(),
+                creation.doing_in(progress.step),
+                doing(progress.step),
+            );
+            if let Some(again) = row(ui, progress, (finished, &running), waiting, permission) {
                 chosen = Some(again);
             }
         }
@@ -243,14 +278,15 @@ fn owns(step: CreationStep, record: Option<&TaskRecord>) -> bool {
 /// The specialist the Project Creator scaffolds a new project with.
 pub(crate) const SCAFFOLDER: &str = "scaffolder";
 
-/// One step's row: its progress, and when it failed, what happened, the
-/// details and Retry. While it waits on the user's OK for `waiting`, it
-/// says so and offers Review, which opens the permission dialog on it.
-/// Returns the retry the user chose.
+/// One step's row: its progress, saying `running` while it runs (whether
+/// setting up is `finished` decides its retry), and when it failed, what
+/// happened, the details and Retry. While it waits on the user's OK for
+/// `waiting`, it says so and offers Review, which opens the permission
+/// dialog on it. Returns the retry the user chose.
 fn row(
     ui: &mut Ui,
     progress: &CreationProgress,
-    finished: bool,
+    (finished, running): (bool, &str),
     waiting: Option<&str>,
     permission: &mut PermissionUi,
 ) -> Option<Retry> {
@@ -269,8 +305,8 @@ fn row(
     }
     let detail = match (&progress.state, progress.detail.as_deref()) {
         (StepState::Failed(_), _) => Some("failed"),
-        (StepState::Running, None) => Some(doing(progress.step)),
         (StepState::Running, Some(_)) if says_waiting(progress) => Some(ANSWERED),
+        (StepState::Running, _) => Some(running),
         (_, detail) => detail,
     };
     progress_row(ui, label, state, detail);
@@ -308,11 +344,13 @@ fn row(
 /// opened once setting up was over, and open the drawer to show it.
 fn ask(ctx: &mut Ctx<'_>, step: CreationStep, name: &str) {
     let text = match step {
-        CreationStep::Scaffold => format!("Scaffold {name} as we planned."),
+        CreationStep::Scaffold => format!("Set {name} up as we planned."),
         _ => RETRY_PANELS.to_string(),
     };
     ctx.ui_state.ask_agent(None);
-    ctx.ui_state
-        .unsent
-        .push(crate::views::Unsent { text, panel: None });
+    ctx.ui_state.unsent.push(crate::views::Unsent {
+        text,
+        panel: None,
+        file: None,
+    });
 }

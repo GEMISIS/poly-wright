@@ -39,7 +39,7 @@ fn set_up(name: &str, panels: &[&str]) -> TempProject {
     let manifest = ProjectManifest {
         description: "A todo list".to_string(),
         kind: Some("static web app".to_string()),
-        stack: vec!["html".to_string(), "css".to_string()],
+        tools: vec!["html".to_string(), "css".to_string()],
         ..ProjectManifest::named("Todo Web")
     };
     store.init(&manifest).unwrap();
@@ -60,7 +60,7 @@ fn a_set_up_project_shows_its_configuration() {
     assert_eq!(card.name, "Todo Web", "the product's name wins");
     assert_eq!(card.description, "A todo list");
     assert_eq!(card.kind.as_deref(), Some("static web app"));
-    assert_eq!(card.stack, ["html", "css"]);
+    assert_eq!(card.tools, ["html", "css"]);
     assert_eq!(card.panels, 3);
     assert_eq!(card.last_opened, opened());
 }

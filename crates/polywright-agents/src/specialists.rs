@@ -14,22 +14,38 @@
 //! compaction model: Leviath runs one only on the provider it names, which
 //! would bypass that preference.
 //!
-//! The panel designer fans out: one worker per panel, each a stage of its
-//! own graph, so nothing has to be installed for it either. Its builders'
-//! answers are checked against the panel schema PolyWright adds here.
+//! The panel designer is two graphs: the planner, which only reads and
+//! hands back a brief per panel, and the builder, which fans out to one
+//! worker per brief, each a stage of its own graph, so nothing has to be
+//! installed for it either. Its builders' answers are checked against the
+//! panel schema PolyWright adds here.
+//!
+//! Every output stage submits once and then ends its turn without a tool
+//! call: a model that keeps calling `submit_output` would otherwise keep the
+//! stage going until its iterations run out (Leviath #990). No stage sets a
+//! provider's own parameters, such as a reasoning effort: every stage lists
+//! models from several vendors, and those parameters bind it to one
+//! (Leviath #991).
+//!
+//! The conflict resolver fans out the same way when a landing leaves more
+//! than two files that did not merge: one `resolve_file` worker per file.
+//! It works in a fresh workspace holding the marked files, may write only
+//! those (PolyWright puts back anything else), and answers with how it
+//! settled each one, against schemas PolyWright adds here.
 //!
 //! An unattended task allows file writes and edits, never the shell, so every
-//! shell command a coder or scaffolder runs asks the user. Their stages say
-//! so: learn from files, batch the few commands they must run (one test
-//! command, reused), say why before each, and never work around a denial.
+//! shell command a coder or the project setup specialist runs asks the user.
+//! Their stages say so: learn from files, batch the few commands they must
+//! run (one test or check command, reused), say why before each, and never
+//! work around a denial.
 
 use polywright_backend::SpecialistDefinition;
-use polywright_backend::tools::PANEL_BUILDER_STAGE;
+use polywright_backend::tools::{PANEL_BUILDER_STAGE, RESOLVE_FILE_STAGE};
 use serde_json::Value;
 
 use crate::{
-    AGENT_CREATOR_ID, BUG_FILER_ID, CODER_ID, INVESTIGATOR_ID, PANEL_DESIGNER_ID,
-    PROVIDER_SCOUT_ID, SCAFFOLDER_ID,
+    AGENT_CREATOR_ID, BUG_FILER_ID, CODER_ID, CONFLICT_RESOLVER_ID, INVESTIGATOR_ID,
+    PANEL_BUILDER_ID, PANEL_DESIGNER_ID, PROVIDER_SCOUT_ID, SCAFFOLDER_ID,
 };
 
 const CODER: &str = include_str!("graphs/coder.toml");
@@ -38,7 +54,9 @@ const SCAFFOLDER: &str = include_str!("graphs/scaffolder.toml");
 const AGENT_CREATOR: &str = include_str!("graphs/agent_creator.toml");
 const PROVIDER_SCOUT: &str = include_str!("graphs/provider_scout.toml");
 const BUG_FILER: &str = include_str!("graphs/bug_filer.toml");
-const PANEL_DESIGNER: &str = include_str!("graphs/panel_designer.toml");
+const CONFLICT_RESOLVER: &str = include_str!("graphs/conflict_resolver.toml");
+const PANEL_PLANNER: &str = include_str!("graphs/panel_planner.toml");
+const PANEL_BUILDER: &str = include_str!("graphs/panel_builder.toml");
 
 /// The agent creator. Its `examples` region is seeded with the
 /// investigator's graph as JSON, and its output stage's schema is the
@@ -59,21 +77,40 @@ pub(crate) fn agent_creator() -> SpecialistDefinition {
     definition
 }
 
-/// The panel designer. Its `guide` region is seeded with polywright-a2ui's
-/// authoring guide; its builders answer with a panel file around
-/// [`polywright_a2ui::json_schema`], and its summary with a
-/// `PanelsDesigned`.
+/// The panel designer, as the Project Agent dispatches it: the panel
+/// planner's graph, which only reads and answers with a `PanelsPlanned`.
+/// Its task then runs the [`panel_builder`] on the plan. Its `guide` region
+/// is seeded with polywright-a2ui's authoring guide.
 fn panel_designer() -> SpecialistDefinition {
     let mut definition = specialist(
         PANEL_DESIGNER_ID,
         "Panel designer",
         "Designs this project's workspace panels and builds them in parallel, one builder per \
-         panel: decides which panels to make and how each works (diagrams, tables, charts, \
-         progress), writes the docs and data files each one shows, and reports the panels it \
-         added. Give it what to make: the starting panels, or one panel the user asked for, with \
-         what it should show. Its panels wait in Changes like any task's work.",
+         panel: plans which panels to make and how each works (diagrams, tables, charts, \
+         progress), then writes the docs and data files each one shows. Each panel joins the \
+         workspace as soon as it is built. Give it what to make: the starting panels, or one \
+         panel the user asked for, with what it should show.",
         false,
-        PANEL_DESIGNER,
+        PANEL_PLANNER,
+    );
+    let guide = polywright_a2ui::authoring_guide().to_string();
+    seed(&mut definition.graph, "guide", guide);
+    set_schema(&mut definition.graph, crate::panels::panels_planned());
+    definition
+}
+
+/// The panel builder, which a panel designer task runs on its plan. Its
+/// `guide` region is seeded with polywright-a2ui's authoring guide; its
+/// builders answer with a panel file around [`polywright_a2ui::json_schema`],
+/// and its summary with a `PanelsDesigned`.
+pub(crate) fn panel_builder() -> SpecialistDefinition {
+    let mut definition = specialist(
+        PANEL_BUILDER_ID,
+        "Panel builder",
+        "Builds the panels the panel designer planned, one builder per panel, all at once, and \
+         reports which were built.",
+        false,
+        PANEL_BUILDER,
     );
     let guide = polywright_a2ui::authoring_guide().to_string();
     seed(&mut definition.graph, "guide", guide);
@@ -137,6 +174,25 @@ pub(crate) fn bug_filer() -> SpecialistDefinition {
     definition
 }
 
+/// The conflict resolver. Its workers answer with a `FileResolved` each,
+/// and its output stage with the `ConflictsResolved` PolyWright parses its
+/// answer into.
+pub(crate) fn conflict_resolver() -> SpecialistDefinition {
+    let mut definition = specialist(
+        CONFLICT_RESOLVER_ID,
+        "Conflict resolver",
+        "Settles the files a finished task and the project both changed in ways that did not \
+         merge: reads each side and why the task made its change, writes the merged file, and \
+         says in a line why; a file it cannot settle is left for the user.",
+        false,
+        CONFLICT_RESOLVER,
+    );
+    stage(&mut definition.graph, RESOLVE_FILE_STAGE)["output"]["schema"] =
+        crate::tools::file_resolved();
+    set_schema(&mut definition.graph, crate::tools::conflicts_resolved());
+    definition
+}
+
 /// Set the output schema of `graph`'s output stage.
 fn set_schema(graph: &mut Value, schema: Value) {
     let output = graph["stages"]
@@ -154,7 +210,7 @@ pub(crate) fn all() -> Vec<SpecialistDefinition> {
         specialist(
             CODER_ID,
             "Coder",
-            "Makes one bounded code change in its own git worktree, adds or updates the tests that \
+            "Makes one bounded code change in its own copy of the project, adds or updates the tests that \
              prove it, runs them, and reports what changed, the files touched, the tests run and \
              any caveats. Give it one change with concrete acceptance criteria. If the change \
              needs a decision only the user can make, it stops and reports the decision instead. \
@@ -174,12 +230,13 @@ pub(crate) fn all() -> Vec<SpecialistDefinition> {
         ),
         specialist(
             SCAFFOLDER_ID,
-            "Scaffolder",
-            "Creates a new project's initial structure from accepted scaffold instructions: the \
-             smallest working skeleton, with a README and a test command that passes, then \
-             reports what it created. Only for setting up a project, not for features. Each \
-             shell command it runs, such as an install or its test command, waits for the user \
-             to approve it.",
+            "Project setup",
+            "Creates a new project's starting setup from accepted starting-setup instructions, \
+             for any kind of project: the smallest useful setup, such as folders, templates, \
+             checklists, scripts or configuration, with a README when it helps and, for \
+             software with tests, a test command that passes. Then it reports what it set up. \
+             Only for setting up a project, not for later work. Each shell command it runs, \
+             such as an install or a check command, waits for the user to approve it.",
             false,
             SCAFFOLDER,
         ),

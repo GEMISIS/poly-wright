@@ -56,7 +56,7 @@ pub(crate) const RISKY: &str = "Risky";
 /// What running commands without asking does, and what it leaves alone.
 pub(crate) const UNATTENDED_NOTE: &str = "Agents run commands and use tools without checking \
     with you first: fastest, but a mistaken command runs too. The Project Agent still asks \
-    before anything that can’t be undone, and every change waits for you to apply it.";
+    before anything that can’t be undone, and every change can be undone from History.";
 
 /// The confirmation before turning it on.
 pub(crate) const UNATTENDED_CONFIRM: Confirm<'static> = Confirm {

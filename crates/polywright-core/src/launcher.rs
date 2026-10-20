@@ -264,10 +264,10 @@ pub struct ProjectCard {
     pub last_opened: SystemTime,
     /// What the product is, from the project's configuration; empty when not set.
     pub description: String,
-    /// What kind of product it is, from the project's configuration.
+    /// What the project is, from the project's configuration.
     pub kind: Option<String>,
-    /// The technology it is built with, from the project's configuration.
-    pub stack: Vec<String>,
+    /// The tools its workflow uses, from the project's configuration.
+    pub tools: Vec<String>,
     /// How many generated panels the project has.
     pub panels: usize,
     /// Whether the project can be opened.

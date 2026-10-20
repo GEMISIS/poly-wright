@@ -1,23 +1,29 @@
 //! A specialist task: the card the conversation shows for it, and the
 //! pieces the drawer's Tasks tab shares with it (the status pill, the
-//! specialist's icon, its request for the user, the way to its changes).
+//! specialist's icon, its request for the user, where its changes stand
+//! ([`super::landing`]), and telling it something ([`tell`])).
+
+pub(crate) mod tell;
 
 use std::time::SystemTime;
 
 use eframe::egui::{self, Align, CornerRadius, Layout, Rect, Role, Sense, Ui, Vec2, WidgetInfo};
-use polywright_core::task::{TaskDisposition, TaskRecord};
-use polywright_core::{TaskId, TaskStatus};
+use polywright_core::task::TaskRecord;
+use polywright_core::{Command, TaskId, TaskStatus};
 
 use super::answers::{self, DENY, Pick};
 use super::common;
 use super::messages::icon_tile;
 use super::{DrawerTab, Out, UiState};
+use crate::detail::AgentView;
 use crate::icons::{self, Icon};
 use crate::model::tasks::{NeedsInput, Tasks};
 use crate::screens::project::permission::request::{self, Action, Request, ToolKind};
 use crate::screens::project::permission::{ANSWER, ANSWER_HINT};
 use crate::theme::{Text, Tone, colors, radius, space};
-use crate::widgets::{Button, IconButton, Size, divider, link, text_field};
+use crate::widgets::{
+    Button, Confirm, IconButton, Size, confirm_popover_keep, divider, text_field,
+};
 
 /// What a task card reads.
 pub(crate) struct TaskCard<'a> {
@@ -41,8 +47,26 @@ pub(crate) const TILE: f32 = 32.0;
 /// What a task card's way to its details says.
 pub(crate) const DETAILS: &str = "Details";
 
-/// What the button to a finished task's changes says.
-pub(crate) const REVIEW: &str = "Review changes";
+/// What the button to the one panel a task the user asked for landed says.
+pub(crate) const OPEN_PANEL: &str = "Open panel";
+
+/// The panels the user asked `task` for that have landed, as their id and
+/// what the button to each says: "Open panel" for one, "Open Roadmap" for
+/// each of several.
+pub(crate) fn open_panels(tasks: &Tasks, task: &TaskId) -> Vec<(String, String)> {
+    let landed = tasks.panels.get(task).filter(|panels| panels.asked);
+    let landed = landed.map_or(&[][..], |panels| panels.landed.as_slice());
+    landed
+        .iter()
+        .map(|(id, title)| {
+            let label = match landed.len() {
+                1 => OPEN_PANEL.to_string(),
+                _ => format!("Open {title}"),
+            };
+            (id.clone(), label)
+        })
+        .collect()
+}
 
 /// Draw the card for one task.
 pub(crate) fn show(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut Out<'_>) {
@@ -87,19 +111,116 @@ fn contents(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut 
         super::messages::refusal(ui, refused);
     }
     let waiting = card.tasks.needs_input.contains_key(card.task);
-    let detail = stage_detail(&record.status).filter(|_| !waiting);
+    let detail = task_detail(card.tasks, record, ui_state.watch).filter(|_| !waiting);
+    let line = |ui: &mut Ui, detail: &str| {
+        let line = Text::Callout.color(detail, p.text_secondary);
+        ui.add(egui::Label::new(line).truncate());
+    };
+    let can_tell = tell::can_tell(record, card.tasks);
     indented(ui, &mut |ui| {
-        if detail.is_some() || record.status.is_terminal() {
+        if record.status.is_terminal() {
+            // What went wrong, if anything, then where its changes stand.
+            detail.iter().for_each(|detail| line(ui, detail));
+            super::landing::card_line(ui, record, card.tasks, ui_state, out);
+            tell::sent(ui, card.task, card.tasks, true);
+        } else {
+            // Stop and the ⋯ menu keep the row's right edge; what the task
+            // is doing fills the rest.
             ui.horizontal(|ui| {
-                if let Some(detail) = &detail {
-                    let line = Text::Callout.color(detail, p.text_secondary);
-                    ui.add(egui::Label::new(line).truncate());
-                }
-                review(ui, record, ui_state, out);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    stop(ui, record, card.tasks, ui_state, out);
+                    if can_tell {
+                        tell::menu(ui, record, ui_state);
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        detail.iter().for_each(|detail| line(ui, detail));
+                    });
+                });
             });
+            tell::sent(ui, card.task, card.tasks, true);
+            if can_tell && ui_state.chat.telling.as_ref() == Some(card.task) {
+                ui.add_space(space::S4);
+                if tell::field(ui, record, ui_state, out, true) {
+                    ui_state.chat.telling = None;
+                }
+            }
         }
         auto_approved(ui, record);
+        let panels = open_panels(card.tasks, card.task);
+        if !panels.is_empty() {
+            ui.add_space(space::S8);
+            ui.horizontal_wrapped(|ui| {
+                for (view, label) in panels {
+                    let open = Button::secondary(label).icon(Icon::Panel).size(Size::Small);
+                    if open.show(ui).clicked() {
+                        ui_state.page = super::Page::Panel(view);
+                    }
+                }
+            });
+        }
     });
+}
+
+/// What a running task's Stop button says, and its confirmation's.
+pub(crate) const STOP: &str = "Stop";
+
+/// What a running task's Stop says once it was asked for.
+pub(crate) const STOPPING: &str = "Stopping…";
+
+/// The way out of Stop's confirmation.
+pub(crate) const KEEP_GOING: &str = "Keep going";
+
+/// What Stop's confirmation says happens.
+pub(crate) const STOP_BODY: &str = "What it did so far is discarded.";
+
+/// What Stop's confirmation asks, about the task `title`.
+pub(crate) fn stop_question(title: &str) -> String {
+    format!("Stop “{title}”?")
+}
+
+/// What screen readers call the Stop of the task `title`.
+pub(crate) fn stop_name(title: &str) -> String {
+    format!("{STOP} {title}")
+}
+
+/// A running task's Stop: a quiet button that asks first, in a popover
+/// (Stop / Keep going), and then sends [`Command::StopTask`]. Once sent it
+/// reads "Stopping…" until the task ends or the stop is refused.
+pub(crate) fn stop(
+    ui: &mut Ui,
+    record: &TaskRecord,
+    tasks: &Tasks,
+    ui_state: &mut UiState,
+    out: &mut Out<'_>,
+) {
+    let p = colors(ui);
+    if tasks.cancelling.contains(&record.id) {
+        ui.label(Text::Callout.color(STOPPING, p.text_tertiary));
+        return;
+    }
+    let button = Button::ghost(STOP)
+        .icon(Icon::Stop)
+        .size(Size::Small)
+        .name(stop_name(&record.title))
+        .show(ui);
+    if button.clicked() {
+        ui_state.chat.confirm_stop = Some(record.id.clone());
+    }
+    let mine = ui_state.chat.confirm_stop.as_ref() == Some(&record.id);
+    let mut open = mine;
+    let question = stop_question(&record.title);
+    let confirm = Confirm {
+        title: &question,
+        body: STOP_BODY,
+        confirm: STOP,
+        destructive: true,
+    };
+    if confirm_popover_keep(&button, &mut open, confirm, KEEP_GOING) == Some(true) {
+        out.outbox.push(Command::StopTask(record.id.clone()));
+    }
+    if mine && !open {
+        ui_state.chat.confirm_stop = None;
+    }
 }
 
 /// What a task's header row shows.
@@ -196,21 +317,29 @@ pub(crate) fn status_word(status: &TaskStatus) -> (&'static str, Tone) {
         TaskStatus::NeedsAttention { .. } => ("Waiting for you", Tone::Warning),
         TaskStatus::Succeeded => ("Done", Tone::Success),
         TaskStatus::Failed { .. } => ("Failed", Tone::Danger),
-        TaskStatus::Cancelled => ("Cancelled", Tone::Neutral),
+        TaskStatus::Cancelled => ("Stopped", Tone::Neutral),
     }
 }
 
-/// What a task is doing, or why it stopped, in a line: the stage it is in,
+/// What a task is doing, or why it stopped, in a line: what it is doing
+/// now, worded for how the user watches agents work ([`crate::doing`]),
 /// what it waits for, or what went wrong.
+pub(crate) fn task_detail(tasks: &Tasks, record: &TaskRecord, view: AgentView) -> Option<String> {
+    match &record.status {
+        TaskStatus::Running { stage } => tasks.running_words(&record.id, stage.as_ref(), view),
+        status => stage_detail(status),
+    }
+}
+
+/// Why a task that is not running waits, or what went wrong, in a line.
 pub(crate) fn stage_detail(status: &TaskStatus) -> Option<String> {
     let first = |text: &str| text.lines().next().unwrap_or_default().trim().to_string();
     match status {
         TaskStatus::Queued => Some("Waiting for a specialist to be free".to_string()),
         TaskStatus::Starting => Some("Getting the specialist ready".to_string()),
-        TaskStatus::Running { stage: Some(stage) } => Some(first(stage)),
         TaskStatus::NeedsAttention { reason } => Some(first(reason)),
         TaskStatus::Failed { message } => Some(first(message)),
-        TaskStatus::Running { stage: None } | TaskStatus::Succeeded | TaskStatus::Cancelled => None,
+        TaskStatus::Running { .. } | TaskStatus::Succeeded | TaskStatus::Cancelled => None,
     }
 }
 
@@ -270,34 +399,6 @@ pub(crate) fn task_pill(ui: &mut Ui, status: &TaskStatus) {
     }
     let text = egui::pos2(mark.right() + 6.0, rect.center().y - galley.size().y / 2.0);
     ui.painter().galley(text, galley, p.tone(tone));
-}
-
-/// The way to a finished task's changes: Review changes while they wait
-/// for the user, and what became of them once decided.
-pub(crate) fn review(ui: &mut Ui, record: &TaskRecord, ui_state: &mut UiState, out: &mut Out<'_>) {
-    if !record.status.is_terminal() {
-        return;
-    }
-    let p = colors(ui);
-    let decided = match record.disposition {
-        TaskDisposition::Pending => None,
-        TaskDisposition::Applied => Some("Changes applied"),
-        TaskDisposition::Discarded => Some("Changes discarded"),
-    };
-    let open = match decided {
-        None => Button::secondary(REVIEW)
-            .size(Size::Small)
-            .trailing_icon(Icon::ArrowRight)
-            .show(ui)
-            .clicked(),
-        Some(words) => {
-            ui.label(Text::Callout.color(words, p.text_secondary));
-            link(ui, "View changes").clicked()
-        }
-    };
-    if open {
-        ui_state.open_changes(&record.id, out.outbox);
-    }
 }
 
 /// The note field's hint when the request offers options.

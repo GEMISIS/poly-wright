@@ -57,8 +57,9 @@ answers it in your own words.
   /approve task    ... and the same for the rest of the task
   /approve all     let agents run commands without asking from now on
   /deny [NOTE]     refuse what a task asked to do
-  /apply [TASK]    merge a finished task's changes into your branch
-  /discard [TASK]  throw a finished task's changes away
+  /land [TASK]     land what a task that didn't land on its own changed
+  /discard [TASK]  throw away what a task that didn't land changed
+  /undo [TASK]     undo a landed task
   /tasks           list the tasks
   /decisions       list the decision ledger
   /keep            keep this project's state in .polywright/
@@ -88,14 +89,15 @@ pub const CONFIRM_ALL: &str = "Run commands without asking? Agents won't stop to
 
 /// What declining [`CONFIRM_ALL`] says.
 pub const LEFT_OFF: &str = "Left off: agents still ask before running commands.\n";
-const NO_FINISHED_TASK: &str = "No finished task is waiting for /apply or /discard. \
+const NO_FINISHED_TASK: &str = "No finished task is waiting for /land or /discard. \
      /tasks loads the list.\n";
+const NO_LANDED_TASK: &str = "No landed task to /undo. /tasks loads the list.\n";
 const STATE_READY: &str = "PolyWright now keeps this project's state in .polywright/ \
      (conversations and task records are git-ignored).\n";
 const KEEP_HINT: &str = "  Type /keep to keep this project's state in .polywright/; \
      specialist tasks need it.\n";
-const APPLY_HINT: &str =
-    "  /apply merges its changes into your branch; /discard throws them away.\n";
+const LAND_HINT: &str =
+    "  It didn't land: /land brings in what it changed; /discard throws it away.\n";
 
 /// A reply the session is waiting for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -284,6 +286,16 @@ impl ChatState {
             }
             Event::TaskUpdated(record) => self.task_updated(*record),
             Event::Tasks(records) => self.tasks_listed(records),
+            Event::TaskMessaged {
+                task,
+                text,
+                delivery,
+            } => self.block(format!(
+                "task {} told: {text} ({})
+",
+                render::short_id(&task.0),
+                delivery.words().to_lowercase()
+            )),
             Event::TaskNeedsInput {
                 task,
                 interaction,
@@ -302,13 +314,18 @@ impl ChatState {
             Event::Decisions(records) => self.decisions_listed(&records),
             Event::Notice { level, text } => self.notice(level, &text),
             Event::ActivityUpdated { .. }
+            | Event::ActivityDoing { .. }
+            | Event::CreationDoing { .. }
+            | Event::CreationResumed { .. }
             | Event::Actions(_)
             | Event::ThinkingDelta { .. }
             | Event::Diff { .. }
+            | Event::History(_)
             | Event::DecisionRecorded(_)
             | Event::Workspace(_)
             | Event::PanelFiles { .. }
             | Event::PanelPending { .. }
+            | Event::PanelsBuilding { .. }
             | Event::ProjectConfig(_)
             | Event::ActivityStarted { .. }
             | Event::ActivityFinished { .. }
@@ -325,7 +342,13 @@ impl ChatState {
             | Event::BugReportDraft(_)
             | Event::BugReportFiled { .. }
             | Event::Integrations { .. }
-            | Event::WebPanelReply { .. } => String::new(),
+            | Event::WebPanelReply { .. }
+            | Event::PictureLoaded { .. }
+            | Event::TaskTakesMessages { .. }
+            | Event::FileOpened { .. }
+            | Event::FileChanged { .. }
+            | Event::FileSaved { .. }
+            | Event::FileCompared { .. } => String::new(),
         }
     }
 
@@ -400,7 +423,8 @@ impl ChatState {
             | Subject::Activity(_)
             | Subject::Capability(_)
             | Subject::Specialist(_)
-            | Subject::BugReport => {}
+            | Subject::BugReport
+            | Subject::File(_) => {}
         }
         let repeat = Some(Alert::Notice(message.clone()));
         if self.last_alert.replace(Alert::Refusal(message.clone())) == repeat {
@@ -500,19 +524,18 @@ impl ChatState {
                 "task {} started: {specialist}: {title}\n",
                 render::short_id(&task.0)
             )),
+            // A finished task's card is its whole say: no turn follows it,
+            // and the Project Agent reads its result when the user next
+            // writes.
             MessageContent::TaskFinished {
                 task,
                 status,
                 summary,
-            } => {
-                // The Project Agent carries on with the task's results.
-                self.awaiting_turn = true;
-                self.block(format!(
-                    "task {} finished, {}: {summary}\n",
-                    render::short_id(&task.0),
-                    render::status(&status)
-                ))
-            }
+            } => self.block(format!(
+                "task {} finished, {}: {summary}\n",
+                render::short_id(&task.0),
+                render::status(&status)
+            )),
             MessageContent::Notice { text, .. } => {
                 self.end_waits();
                 self.block(format!("notice: {text}\n"))
@@ -559,8 +582,8 @@ impl ChatState {
         let mut text = String::new();
         if changed {
             text = render::task(&record);
-            if record.status.is_terminal() && record.disposition == TaskDisposition::Pending {
-                text.push_str(APPLY_HINT);
+            if waits_to_land(&record) {
+                text.push_str(LAND_HINT);
             }
             text = self.block(text);
         }
@@ -656,8 +679,9 @@ impl ChatState {
                 Plan::Say(CONFIRM_ALL.to_string())
             }
             Input::Deny(note) => self.task_input_plan(TaskAnswer::Deny { note }),
-            Input::Apply(task) => self.finished_task_plan(task.as_deref(), true),
-            Input::Discard(task) => self.finished_task_plan(task.as_deref(), false),
+            Input::Land(task) => self.finished_task_plan(task.as_deref(), Settle::Land),
+            Input::Discard(task) => self.finished_task_plan(task.as_deref(), Settle::Discard),
+            Input::Undo(task) => self.finished_task_plan(task.as_deref(), Settle::Undo),
             Input::Tasks => Plan::send(Command::LoadTasks, Wait::Reply(Reply::Tasks)),
             Input::Decisions => Plan::send(Command::LoadDecisions, Wait::Reply(Reply::Decisions)),
             Input::Keep => Plan::send(Command::InitProjectState, Wait::Reply(Reply::StateReady)),
@@ -779,32 +803,59 @@ impl ChatState {
         )
     }
 
-    /// `/apply` or `/discard`: the task named (by its id or the end of it),
-    /// or else the latest finished task whose changes are still pending.
-    fn finished_task_plan(&self, named: Option<&str>, apply: bool) -> Plan {
-        let mut waiting = self.tasks.values().filter(|task| {
-            task.status.is_terminal() && task.disposition == TaskDisposition::Pending
+    /// `/land`, `/discard` or `/undo`: the task named (by its id or the end
+    /// of it), or else the latest one it applies to: a finished task that
+    /// did not land, or for `/undo` a landed one.
+    fn finished_task_plan(&self, named: Option<&str>, settle: Settle) -> Plan {
+        let mut fits = self.tasks.values().filter(|task| match settle {
+            Settle::Undo => task.disposition == TaskDisposition::Landed,
+            Settle::Land | Settle::Discard => {
+                task.status.is_terminal() && task.disposition == TaskDisposition::Pending
+            }
         });
         let chosen = match named {
             Some(named) => {
                 let named = named.trim_start_matches('#');
-                waiting.find(|task| task.id.0.ends_with(named))
+                fits.find(|task| task.id.0.ends_with(named))
             }
-            None => waiting.next_back(),
+            None => fits.next_back(),
         };
-        match chosen {
-            Some(task) => {
+        match (chosen, settle) {
+            (Some(task), _) => {
                 let id = task.id.clone();
-                let command = if apply {
-                    Command::ApplyTask(id.clone())
-                } else {
-                    Command::DiscardTask(id.clone())
+                let command = match settle {
+                    Settle::Land => Command::LandTask(id.clone()),
+                    Settle::Discard => Command::StopTask(id.clone()),
+                    Settle::Undo => Command::UndoTask(id.clone()),
                 };
                 Plan::send(command, Wait::Reply(Reply::Task(id)))
             }
-            None => Plan::Say(NO_FINISHED_TASK.to_string()),
+            (None, Settle::Undo) => Plan::Say(NO_LANDED_TASK.to_string()),
+            (None, _) => Plan::Say(NO_FINISHED_TASK.to_string()),
         }
     }
+}
+
+/// What `/land`, `/discard` and `/undo` do with a task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Settle {
+    /// Land what it changed.
+    Land,
+    /// Throw what it changed away.
+    Discard,
+    /// Undo its landing.
+    Undo,
+}
+
+/// Whether `record` ended without its changes landing on their own: it
+/// failed, or its landing went wrong.
+fn waits_to_land(record: &TaskRecord) -> bool {
+    let problem = record
+        .landing
+        .as_ref()
+        .is_some_and(|landing| landing.problem.is_some());
+    record.disposition == TaskDisposition::Pending
+        && (matches!(record.status, TaskStatus::Failed { .. }) || problem)
 }
 
 #[cfg(test)]

@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use polywright_backend::tools::DISPATCH_SPECIALIST;
+use polywright_backend::tools::{DISPATCH_SPECIALIST, FOLLOW_UP_TASK};
 use polywright_backend::{
     AgentDefinition, CancelToken, ContextBlock, SpecialistDefinition, ToolSpec, TurnItem,
     TurnRequest,
@@ -27,8 +27,11 @@ use crate::tools::{self, LIMITS};
 
 /// The cap on each reply's length.
 pub(crate) const MAX_OUTPUT_TOKENS: u32 = 8192;
-/// How many recent tasks the `tasks` block lists.
+/// How many recent tasks the `tasks` block lists, besides any still going.
 pub(crate) const RECENT_TASKS: usize = 10;
+/// The most bytes of a finished task's summary its line in the `tasks`
+/// block carries.
+pub(crate) const TASK_SUMMARY_BYTES: usize = 600;
 /// How many accepted decisions the `decisions` block lists.
 pub(crate) const RECENT_DECISIONS: usize = 30;
 /// How many of the user's latest messages a specialist is given.
@@ -148,12 +151,12 @@ fn specialist_line(id: &str, description: &str, read_only: bool) -> String {
 }
 
 /// The agent's `tools`, with `ids` (the project's own specialists) added to
-/// what dispatch_specialist may name.
+/// what dispatch_specialist and follow_up_task may name.
 pub(crate) fn dispatchable(tools: &[ToolSpec], ids: &[String]) -> Vec<ToolSpec> {
     let mut tools = tools.to_vec();
     let names = tools
         .iter_mut()
-        .filter(|tool| tool.name == DISPATCH_SPECIALIST)
+        .filter(|tool| [DISPATCH_SPECIALIST, FOLLOW_UP_TASK].contains(&tool.name.as_str()))
         .filter_map(|tool| {
             tool.parameters
                 .pointer_mut("/properties/specialist/enum")
@@ -173,17 +176,54 @@ pub(crate) fn project_block(manifest: Option<&ProjectManifest>, folder: &str) ->
     }
 }
 
-/// The `tasks` block: the latest tasks, oldest first.
+/// The `tasks` block: the latest tasks and every one still going, oldest
+/// first.
 pub(crate) fn tasks_block(tasks: &[TaskRecord]) -> String {
+    tasks_list(tasks, RECENT_TASKS)
+}
+
+/// `tasks` in a line each, oldest first: the latest `recent` of them, and
+/// every one still going however old. A finished task's line ends with its
+/// result, in the specialist's words.
+pub(crate) fn tasks_list(tasks: &[TaskRecord], recent: usize) -> String {
     if tasks.is_empty() {
         return "No tasks yet.".to_string();
     }
-    let skip = tasks.len().saturating_sub(RECENT_TASKS);
-    let lines: Vec<String> = tasks.iter().skip(skip).map(task_line).collect();
+    let skip = tasks.len().saturating_sub(recent);
+    let lines: Vec<String> = tasks
+        .iter()
+        .enumerate()
+        .filter(|(index, task)| *index >= skip || !task.status.is_terminal())
+        .map(|(_, task)| task_line(task))
+        .collect();
     lines.join("\n")
 }
 
+/// One task: its title and id, specialist, status (with its stage), what
+/// became of its changes, the files it changed, and then its result.
 fn task_line(task: &TaskRecord) -> String {
+    let line = changes_line(task);
+    let summary = task
+        .result
+        .as_ref()
+        .map(|result| {
+            result
+                .summary
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .filter(|summary| !summary.is_empty());
+    match summary {
+        Some(summary) => format!(
+            "{line}\n  Result: {}",
+            clipped(&summary, TASK_SUMMARY_BYTES)
+        ),
+        None => line,
+    }
+}
+
+fn changes_line(task: &TaskRecord) -> String {
     let changed: Vec<&str> = task
         .result
         .iter()
@@ -221,9 +261,13 @@ pub(crate) fn status_label(status: &TaskStatus) -> String {
 
 fn disposition_label(disposition: TaskDisposition) -> &'static str {
     match disposition {
-        TaskDisposition::Pending => "pending review",
+        TaskDisposition::Pending => "not landed",
         TaskDisposition::Applied => "applied",
         TaskDisposition::Discarded => "discarded",
+        TaskDisposition::Landed => "landed",
+        TaskDisposition::Resolving => "resolving conflicts",
+        TaskDisposition::NeedsYou => "a file waits for the user",
+        TaskDisposition::Undone => "undone",
     }
 }
 

@@ -1,0 +1,27 @@
+[package]
+name = "polywright-landing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "How a task's changes reach the project: private workspaces, 3-way landing, and the history that undoes it"
+
+[dependencies]
+polywright-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+sha2 = { workspace = true }
+tracing = { workspace = true }
+ignore = { workspace = true }
+reflink-copy = { workspace = true }
+diffy = { workspace = true }
+
+[dev-dependencies]
+polywright-testkit = { workspace = true }
+
+[lints]
+workspace = true

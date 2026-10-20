@@ -2,21 +2,26 @@
 //! back to the user.
 //!
 //! A conversation is in one of four places: idle; running a turn; paused on
-//! questions for the user; or waiting for a specialist task. Every change of
-//! place is decided by [`Service::decide`] under the state lock, so a task
-//! that finishes while its turn is still running, or a message that arrives
-//! mid-turn, is picked up exactly once. What the user sends while the
-//! conversation is busy is queued and handled when the current work yields;
-//! a message that arrives while questions wait answers them in the user's own
-//! words.
+//! questions for the user; or waiting on work a call needs before it can go
+//! on (the agent creator's design, or a dispatch held for a model). Every
+//! change of place is decided by [`Service::decide`] under the state lock,
+//! so work that finishes while its turn is still running, or a message that
+//! arrives mid-turn, is picked up exactly once. Turns are one at a time: what
+//! the user sends during a turn is queued and handled when it ends, and a
+//! message that arrives while questions wait answers them in the user's own
+//! words. The specialist tasks the Project Agent dispatches run on their own
+//! ([`crate::tasks`]), so a message sent while they work is answered at once.
 
 use std::sync::Arc;
 
 use chrono::Utc;
 use polywright_backend::CancelToken;
 use polywright_backend::{ReasonerError, StopReason, TurnEvent, TurnItem, TurnSink};
-use polywright_core::conversation::{Answer, Message, MessageContent, NoticeTone, Question, Role};
+use polywright_core::conversation::{
+    Answer, FileContext, Message, MessageContent, NoticeTone, Question, Role,
+};
 use polywright_core::decision::{DecidedBy, DecisionRecord, DecisionStatus, Door};
+use polywright_core::progress::Doing;
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{
     ActivityKind, ActivityOutcome, ConversationId, DecisionId, QuestionId, TurnId,
@@ -92,12 +97,14 @@ pub(crate) enum End {
 
 impl Service {
     /// SendMessage: show the user's message, marked with the panel they wrote
-    /// it from if any, and queue it for the loop.
+    /// it from if any, or the part of a file it is about (AskAboutFile),
+    /// and queue it for the loop.
     pub(crate) fn send_message(
         self: &Arc<Self>,
         id: &ConversationId,
         text: String,
         panel: Option<String>,
+        file: Option<FileContext>,
     ) {
         let next = {
             let mut state = self.state();
@@ -105,12 +112,14 @@ impl Service {
                 let subject = Subject::Conversation(id.clone());
                 return self.refuse_with(NoticeLevel::Warning, subject, NOT_OPEN.to_string());
             };
+            let asked = crate::editor::with_file(&text, file.as_ref());
             let message = Message {
                 panel,
-                ..new_message(Role::User, MessageContent::Text { text: text.clone() })
+                file: file.map(Box::new),
+                ..new_message(Role::User, MessageContent::Text { text })
             };
             self.post_message(id, conversation, message);
-            conversation.queue.push_back(text);
+            conversation.queue.push_back(asked);
             self.decide(&mut state, id)
         };
         self.resume(id, next);
@@ -186,9 +195,7 @@ impl Service {
                 // Creating its worktree runs git: not on the dispatcher.
                 let (id, call) = (id.clone(), call.to_string());
                 self.spawn(Box::new(move |service| {
-                    if let Err(problem) = service.begin_task(&id, &call, args, None) {
-                        service.complete(&id, &call, problem, true);
-                    }
+                    service.dispatch_confirmed(&id, &call, args);
                 }));
             }
             Purpose::Dispatch(_) => {
@@ -209,6 +216,9 @@ impl Service {
                     format!("The user wants to change something: {choice}"),
                     false,
                 );
+            }
+            Purpose::VersionControl => {
+                self.version_control_answered(id, call, &question, &choice, first);
             }
         }
     }
@@ -310,6 +320,7 @@ impl Service {
             id,
             format!("Change to the assumption \"{assumption}\": {correction}"),
             None,
+            None,
         );
     }
 
@@ -325,7 +336,8 @@ impl Service {
         let current = self.state().current.clone();
         match current {
             Some(id) => {
-                self.send_message(&id, format!("[view \"{title}\"] {action} {context}"), None);
+                let text = format!("[view \"{title}\"] {action} {context}");
+                self.send_message(&id, text, None, None);
             }
             None => self.refuse_with(
                 NoticeLevel::Warning,
@@ -376,9 +388,11 @@ impl Service {
         } else if conversation.resume {
             conversation.resume = false;
         } else {
-            let text = match self.start_generation(conversation) {
-                Some(instruction) => instruction,
-                None => conversation.queue.pop_front()?,
+            // What the user sent comes first: the workspace generation's
+            // turn never keeps them waiting.
+            let text = match conversation.queue.pop_front() {
+                Some(text) => text,
+                None => self.start_generation(conversation)?,
             };
             let history = context::history(&conversation.records);
             let mut items: Vec<TurnItem> = context::dangling_calls(&history)
@@ -593,9 +607,13 @@ impl Service {
                     turn: turn_id.clone(),
                     text,
                 },
-                TurnEvent::ToolCallStarted { name, .. } => Event::ActivityUpdated {
+                TurnEvent::ToolCallStarted { name, .. } => Event::ActivityDoing {
                     id: activity,
-                    detail: format!("Using {name}"),
+                    task: None,
+                    doing: Doing {
+                        stage: None,
+                        tool: Some(name),
+                    },
                 },
             };
             events.emit(event);

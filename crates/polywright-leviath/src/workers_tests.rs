@@ -23,8 +23,8 @@ fn page(cursor: Option<&str>, rows: Value) -> Reply {
     data(json!({ "run": { "children": { "cursor": cursor, "results": rows } } }))
 }
 
-fn answer(id: &str, stage: &str, content: &str) -> Value {
-    json!({ "id": id, "finalOutput": { "content": content, "stage": stage } })
+fn answer(id: &str, status: &str, stage: &str, content: &str) -> Value {
+    json!({ "id": id, "status": status, "finalOutput": { "content": content, "stage": stage } })
 }
 
 #[tokio::test]
@@ -35,14 +35,17 @@ async fn every_worker_s_answer_is_read_page_by_page() {
         page(
             Some("c1"),
             json!([
-                answer("run_a", "build_panel", "{\"id\": \"architecture\"}"),
-                { "id": "run_b", "finalOutput": null },
+                answer("run_a", "COMPLETE", "build_panel", "{\"id\": \"architecture\"}"),
+                { "id": "run_b", "status": "RUNNING", "finalOutput": null },
             ]),
         ),
     )
     .on(
         "PolywrightWorkers",
-        page(None, json!([answer("run_c", "build_panel", "{}")])),
+        page(
+            None,
+            json!([answer("run_c", "RUNNING", "build_panel", "{}")]),
+        ),
     );
     let found = worker_outputs(&client, "run_1", T).await.expect("outputs");
     assert_eq!(
@@ -52,11 +55,14 @@ async fn every_worker_s_answer_is_read_page_by_page() {
                 run_id: "run_a".into(),
                 stage: "build_panel".into(),
                 content: "{\"id\": \"architecture\"}".into(),
+                running: false,
             },
             WorkerOutput {
                 run_id: "run_c".into(),
                 stage: "build_panel".into(),
                 content: "{}".into(),
+                // Its answer is in, and it keeps going.
+                running: true,
             },
         ]
     );

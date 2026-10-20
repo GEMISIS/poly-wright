@@ -14,6 +14,7 @@
 //! | `leviath/` | the sandbox's own `LEVIATH_HOME`: its daemon, config and keys |
 //! | `Projects/` | the default projects folder |
 //! | `sidecars/` | the `lev serve` processes it started, so a crash's are stopped later |
+//! | `landing/` | tasks' workspaces and the history of what landed (see [`crate::landing`]) |
 //!
 //! Leviath's control socket is `$LEVIATH_HOME/.leviath/control.sock`, and a
 //! Unix socket path is capped (103 bytes on macOS). When the sandbox's
@@ -59,6 +60,9 @@ pub const SIDECARS_DIR: &str = "sidecars";
 /// Where bug reports go, in PolyWright's data folder, when the system has
 /// no Downloads folder.
 pub const REPORTS_DIR: &str = "reports";
+/// Where tasks' workspaces and the history of what landed live, in
+/// PolyWright's folder for this machine's data, one folder per project.
+pub const LANDING_DIR: &str = "landing";
 
 /// eframe's storage file inside [`STORAGE_DIR`].
 pub const STORAGE_FILE_NAME: &str = "app.ron";
@@ -214,6 +218,21 @@ impl Profile {
             .downloads
             .clone()
             .or_else(|| data.map(|data| data.join(REPORTS_DIR)))
+    }
+
+    /// Where tasks' workspaces and the landing history live, one folder per
+    /// project: `landing` in PolyWright's folder for this machine's data, or
+    /// in the sandbox's own; `None` when the system has no such folder.
+    /// Never inside a project.
+    pub fn landing_dir(&self) -> Option<PathBuf> {
+        match &self.sandbox {
+            Some(sandbox) => Some(sandbox.root.join(LANDING_DIR)),
+            None => self
+                .dirs
+                .data_local
+                .as_ref()
+                .map(|dir| dir.join(CONFIG_DIR_NAME).join(LANDING_DIR)),
+        }
     }
 
     /// Where new projects go until the user chooses another folder:

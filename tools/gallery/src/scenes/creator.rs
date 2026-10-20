@@ -28,7 +28,32 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("setting-up-reading", Launch::Project, reading),
         Scene::app("setting-up-proposal", Launch::Project, setup_proposal),
         Scene::app("setting-up-no-key", Launch::Project, no_key),
+        Scene::app("creator-byline", Launch::Project, byline),
+        Scene::app("creator-leave-dialog", Launch::Creator, leave_dialog),
     ]
+}
+
+/// An existing folder's interview, whose first message is the Project
+/// Creator's: its byline under the page's heading.
+fn byline(stage: &mut Stage) {
+    setting_up(stage, fixtures::fresh_report());
+    interview(stage, CreatorMode::ExistingProject);
+    stage.emit(Event::MessageAdded {
+        conversation: fixtures::conv(),
+        message: message(
+            Role::Agent,
+            MessageContent::Question(fixtures::stack_question()),
+            1,
+        ),
+    });
+    stage.settle();
+}
+
+/// Going back from an interview: it stays open while PolyWright runs, and
+/// quitting ends it.
+fn leave_dialog(stage: &mut Stage) {
+    question(stage);
+    stage.click("Back to projects");
 }
 
 /// The brief, as the user wrote it on the start page.
@@ -100,7 +125,7 @@ fn proposal_question(new: bool) -> Question {
         prompt: format!(
             "{title} \"Northstar\"?\n\nA local-first planning app for small product teams, \
              with roadmaps everyone can edit offline and share with a link.\n\nKind: desktop \
-             app\nStack: Tauri, TypeScript, SQLite\nWhy: Offline editing is the heart of it, \
+             app\nTools: Tauri, TypeScript, SQLite\nWhy: Offline editing is the heart of it, \
              so plans live in a local database and sync when a connection is there.\n\n{effect}"
         ),
         options: vec![
@@ -142,7 +167,7 @@ fn propose(stage: &mut Stage, new: bool) {
     stage.settle();
 }
 
-fn proposal(stage: &mut Stage) {
+pub(super) fn proposal(stage: &mut Stage) {
     interview(stage, CreatorMode::NewProject);
     propose(stage, true);
 }
@@ -152,7 +177,7 @@ fn change(stage: &mut Stage) {
     stage.click("Change something");
 }
 
-fn progress(stage: &mut Stage, steps: Vec<(CreationStep, StepState, Option<&str>)>) {
+pub(super) fn progress(stage: &mut Stage, steps: Vec<(CreationStep, StepState, Option<&str>)>) {
     for (step, state, detail) in steps {
         stage.emit(Event::CreationProgress(CreationProgress {
             step,
@@ -169,7 +194,6 @@ fn generating(stage: &mut Stage) {
         stage,
         vec![
             (CreationStep::SaveConfig, StepState::Done, None),
-            (CreationStep::VersionControl, StepState::Done, None),
             (
                 CreationStep::Scaffold,
                 StepState::Running,
@@ -186,7 +210,7 @@ fn permission(stage: &mut Stage) {
     generating(stage);
     let record = fixtures::task(
         "t_scaffold",
-        "Scaffold the project",
+        "Set up Northstar",
         "scaffolder",
         polywright_core::TaskStatus::NeedsAttention {
             reason: "Waiting for approval to run a tool".to_string(),
@@ -216,7 +240,7 @@ fn permission(stage: &mut Stage) {
     stage.settle();
 }
 
-/// The same, the dialog set aside: the Scaffold row waits for the user's
+/// The same, the dialog set aside: the Set up row waits for the user's
 /// OK, with Review to bring the request back.
 fn waiting(stage: &mut Stage) {
     permission(stage);
@@ -231,7 +255,7 @@ fn failed(stage: &mut Stage) {
             (
                 CreationStep::Scaffold,
                 StepState::Failed(
-                    "The scaffolder stopped before the first files were made.".to_string(),
+                    "Project setup stopped before the starting setup was made.".to_string(),
                 ),
                 Some("npm ERR! code ERESOLVE: unable to resolve dependency tree"),
             ),
@@ -272,7 +296,6 @@ fn creation_panels(stage: &mut Stage) {
         stage,
         vec![
             (CreationStep::SaveConfig, StepState::Done, None),
-            (CreationStep::VersionControl, StepState::Done, None),
             (CreationStep::Scaffold, StepState::Done, None),
             (
                 CreationStep::Panels,

@@ -12,15 +12,20 @@
 //! the UI through the service's [`EventSender`], from whichever thread has
 //! them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use polywright_backend::{AgentCatalog, AgentDefinition, Backend, CredentialProvider, Reasoner};
 use polywright_core::conversation::{ConversationKind, CreatorMode};
+use polywright_core::creation::CreationRecord;
 use polywright_core::decision::DecisionRecord;
+use polywright_core::evidence::Surroundings;
+use polywright_core::landing::Lander;
 use polywright_core::manifest::ProjectManifest;
+use polywright_core::pipeline::PanelPlan;
 use polywright_core::settings::{SettingsStore, UserSettings};
 use polywright_core::setup::{BackendStatus, ProviderPreference};
 use polywright_core::store::{StateStore, StoreError, TranscriptRecord};
@@ -41,7 +46,10 @@ use tokio::runtime::Handle;
 use crate::actions::{Actions, REPORT_EVERY};
 use crate::capabilities::{Request, SIGN_IN_EVERY_MS, SIGN_IN_TRIES};
 use crate::conversation::Conversation;
+use crate::editor::Editor;
+use crate::panel_state::StateWrites;
 use crate::panel_watch::{POLL_EVERY_MS, Watch};
+use crate::pipeline::{BUILDERS_EVERY_MS, PanelTask};
 use crate::policy::{self, EffectivePreferences};
 use crate::specialists::Proposed;
 use crate::tasks::LiveTask;
@@ -84,8 +92,17 @@ pub(crate) struct State {
     /// Open capability requests.
     pub(crate) capabilities: BTreeMap<CapabilityRequestId, Request>,
     /// What a new project's panel designer is to be asked, from the proposal
-    /// the user accepted, until the Project Agent's conversation opens.
+    /// the user accepted, until its planner starts or the Project Agent's
+    /// conversation opens.
     pub(crate) starting_panels: Option<String>,
+    /// A new project's panel designer task, once its planner started while
+    /// the scaffolder builds, until the Project Agent's conversation opens.
+    pub(crate) starting_task: Option<TaskId>,
+    /// Each panel designer task's plan and panels, by task.
+    pub(crate) panel_tasks: BTreeMap<TaskId, PanelTask>,
+    /// Each panel designer task's plan as it is kept across a restart, by
+    /// task ([`crate::kept`]).
+    pub(crate) plans: BTreeMap<TaskId, PanelPlan>,
 }
 
 /// Counts work in flight; dropping it marks the work done.
@@ -102,6 +119,7 @@ pub(crate) struct Service {
     pub(crate) project: Project,
     pub(crate) store: Arc<dyn StateStore>,
     pub(crate) vcs: Arc<dyn Vcs>,
+    pub(crate) lander: Arc<dyn Lander>,
     pub(crate) settings: Arc<dyn SettingsStore>,
     pub(crate) credentials: Arc<dyn CredentialProvider>,
     pub(crate) backend: Arc<dyn Backend>,
@@ -133,6 +151,22 @@ pub(crate) struct Service {
     pub(crate) panels: Watch,
     /// How often the panels' watcher looks, in milliseconds.
     pub(crate) panel_poll_ms: AtomicU64,
+    /// Where to look for evidence of how the user works.
+    pub(crate) surroundings: Surroundings,
+    /// Setting the project up, while it runs: kept apart from [`State`] so
+    /// a step can be recorded with the state's lock held.
+    pub(crate) record: Mutex<Option<CreationRecord>>,
+    /// The files open in the editor.
+    pub(crate) editor: Editor,
+    /// Panels' state waiting to be written.
+    pub(crate) state_writes: StateWrites,
+    /// How often a panel builder's workers are read, in milliseconds.
+    pub(crate) builders_poll_ms: AtomicU64,
+    /// Held while a panel builder's workers are read, so two reads never
+    /// land the same panel.
+    pub(crate) popping: Mutex<()>,
+    /// When each step of setting the project up started, for the logs.
+    pub(crate) step_clock: Mutex<HashMap<CreationStep, Instant>>,
     settings_warned: AtomicBool,
     state: Mutex<State>,
 }
@@ -152,6 +186,7 @@ impl Service {
             project: parts.project,
             store: parts.store,
             vcs: parts.vcs,
+            lander: parts.lander,
             settings: parts.settings,
             credentials: parts.credentials,
             backend: parts.backend,
@@ -171,6 +206,13 @@ impl Service {
             sign_in_tries: AtomicU32::new(SIGN_IN_TRIES),
             panels: Watch::default(),
             panel_poll_ms: AtomicU64::new(POLL_EVERY_MS),
+            surroundings: parts.surroundings,
+            record: Mutex::new(None),
+            editor: Editor::default(),
+            state_writes: StateWrites::default(),
+            builders_poll_ms: AtomicU64::new(BUILDERS_EVERY_MS),
+            popping: Mutex::new(()),
+            step_clock: Mutex::new(HashMap::new()),
             settings_warned: AtomicBool::new(false),
             state: Mutex::new(State::default()),
         })
@@ -197,6 +239,7 @@ impl Service {
     /// Send `event` to the UI.
     pub(crate) fn emit(&self, event: Event) {
         self.panels.observe(&event);
+        self.editor.observe(&event);
         self.events.emit(event);
     }
 
@@ -289,7 +332,7 @@ impl Service {
                 conversation,
                 text,
                 panel,
-            } => self.send_message(&conversation, text, panel),
+            } => self.send_message(&conversation, text, panel, None),
             Command::AnswerQuestion {
                 conversation,
                 question,
@@ -308,11 +351,21 @@ impl Service {
                 interaction,
                 answer,
             } => self.answer_task(task, interaction, answer),
-            Command::CancelTask(task) => self.cancel_task(&task, Subject::Task(task.clone())),
+            Command::CancelTask(task) | Command::StopTask(task) => {
+                self.stop_task(&task, Subject::Task(task.clone()));
+            }
+            Command::MessageTask { task, text } => self.message_task(task, text),
             Command::LoadTasks => self.load_tasks(),
             Command::LoadDiff(task) => self.load_diff(task),
-            Command::ApplyTask(task) => self.settle_task(&task, true),
-            Command::DiscardTask(task) => self.settle_task(&task, false),
+            Command::LandTask(task) => self.land_command(task),
+            Command::UndoTask(task) => self.undo_command(task),
+            Command::ResolveConflict { task, path, choice } => {
+                self.choose_command(task, path, choice);
+            }
+            Command::LoadHistory => self.spawn(Box::new(|service| service.emit_history())),
+            Command::SetCommitLanded(on) => {
+                self.change_settings(&mut |settings| settings.commit_landed = on);
+            }
             Command::LoadDecisions => {
                 let ledger = self.ledger();
                 self.emit(Event::Decisions(ledger));
@@ -376,6 +429,19 @@ impl Service {
                     result,
                 });
             }
+            Command::LoadPicture(path) => self.load_picture(path),
+            Command::SavePanelState { view, path, text } => {
+                self.save_panel_state(view, path, text);
+            }
+            Command::OpenFile(path) => self.open_file(path),
+            Command::CloseFile(path) => self.close_file(&path),
+            Command::SaveFile { path, text, base } => self.save_file(path, text, &base),
+            Command::CompareFile { path, mine, theirs } => self.compare_file(path, &mine, &theirs),
+            Command::AskAboutFile {
+                conversation,
+                text,
+                file,
+            } => self.send_message(&conversation, text, None, Some(file)),
         }
     }
 
@@ -390,13 +456,37 @@ impl Service {
         }
     }
 
-    /// Report a step of setting the project up.
+    /// Report a step of setting the project up, record it, and log how
+    /// long it took once it is over.
     pub(crate) fn progress(&self, step: CreationStep, state: StepState, detail: Option<String>) {
-        self.emit(Event::CreationProgress(CreationProgress {
+        self.time_step(step, &state);
+        let progress = CreationProgress {
             step,
             state,
             detail,
-        }));
+        };
+        self.change_record(&mut |record| record.progressed(progress.clone()));
+        self.emit(Event::CreationProgress(progress));
+    }
+
+    /// Note when `step` started running, and once it is over, log how long
+    /// it took.
+    fn time_step(&self, step: CreationStep, state: &StepState) {
+        let mut clock = self
+            .step_clock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if *state == StepState::Running {
+            clock.entry(step).or_insert_with(Instant::now);
+        } else if let Some(started) = clock.remove(&step) {
+            let secs = started.elapsed().as_secs_f64();
+            tracing::info!(
+                ?step,
+                ?state,
+                secs,
+                "a step of setting the project up ended"
+            );
+        }
     }
 
     /// The user's settings, or the defaults (with one warning) when they
@@ -633,7 +723,7 @@ impl Service {
             Some(Target::Turn(conversation)) => {
                 self.stop_turn(&conversation, Subject::Activity(id))
             }
-            Some(Target::Task(task)) => self.cancel_task(&task, Subject::Activity(id)),
+            Some(Target::Task(task)) => self.stop_task(&task, Subject::Activity(id)),
             // Unknown and finished ids are ignored quietly: headless clients
             // send Cancel(ActivityId(0)) as a liveness probe.
             None => {

@@ -31,6 +31,33 @@ pub const CREATE_SPECIALIST: &str = "create_specialist";
 pub const CHECK_CAPABILITY: &str = "check_capability";
 /// Draft a bug report about PolyWright itself, for the user to check.
 pub const REPORT_BUG: &str = "report_bug";
+/// Project Creator: look at what the user's machine and their other
+/// projects say about how they work, before recommending anything.
+pub const CHECK_ENVIRONMENT: &str = "check_environment";
+/// Project Creator: ask the user whether to make the folder a git
+/// repository, once the evidence says the project needs version control.
+pub const PROPOSE_VERSION_CONTROL: &str = "propose_version_control";
+
+/// Arguments of [`CHECK_ENVIRONMENT`]: none.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckEnvironmentArgs {}
+
+/// Arguments of [`PROPOSE_VERSION_CONTROL`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProposeVersionControlArgs {
+    /// Why this project needs version control, from the evidence, in one
+    /// sentence the user reads, such as "Your other projects use git, and
+    /// this one is code."
+    pub reason: String,
+}
+/// Read where one specialist task stands, or every task.
+pub const TASK_STATUS: &str = "task_status";
+/// Stop a running specialist task.
+pub const STOP_TASK: &str = "stop_task";
+/// Start a new specialist task from a finished one's result.
+pub const FOLLOW_UP_TASK: &str = "follow_up_task";
+/// Tell a running specialist task something, to adjust what it is doing.
+pub const MESSAGE_TASK: &str = "message_task";
 
 /// Arguments of [`READ_FILE`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,6 +164,52 @@ pub struct DispatchArgs {
     pub acceptance: Vec<String>,
 }
 
+/// Arguments of [`TASK_STATUS`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskStatusArgs {
+    /// The task's id, as the `tasks` context shows it in brackets; every
+    /// task when left out.
+    #[serde(default)]
+    pub task: Option<String>,
+}
+
+/// Arguments of [`STOP_TASK`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StopTaskArgs {
+    /// The task's id.
+    pub task: String,
+}
+
+/// Arguments of [`MESSAGE_TASK`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageTaskArgs {
+    /// The task's id.
+    pub task: String,
+    /// What to tell it, in the user's words where they fit.
+    pub message: String,
+}
+
+/// Arguments of [`FOLLOW_UP_TASK`]: a dispatch that builds on what a
+/// finished task did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FollowUpTaskArgs {
+    /// The id of the finished task it follows up on.
+    pub from: String,
+    /// The specialist's id; the earlier task's specialist when left out.
+    #[serde(default)]
+    pub specialist: Option<String>,
+    /// A short title.
+    pub title: String,
+    /// What to do next, and why.
+    pub task: String,
+    /// What it must not do.
+    #[serde(default)]
+    pub constraints: Vec<String>,
+    /// How to tell it is done.
+    #[serde(default)]
+    pub acceptance: Vec<String>,
+}
+
 /// Arguments of [`PROPOSE_VIEW`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProposeViewArgs {
@@ -158,25 +231,29 @@ pub struct ProposeViewArgs {
 /// Arguments of [`PROPOSE_PROJECT`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProposeProjectArgs {
-    /// The product's name.
+    /// The project's name.
     pub name: String,
     /// What it is.
     pub description: String,
-    /// What kind of product, such as "static web app".
+    /// What the project is, in the user's own words, such as "a weekly
+    /// YouTube channel" or "static web app".
     pub kind: String,
-    /// The technology to build it with.
-    #[serde(default)]
-    pub stack: Vec<String>,
-    /// Why this stack suits the product and agents building it.
+    /// The tools its workflow uses: apps, services and languages. Called
+    /// `stack` before, which still reads.
+    #[serde(default, alias = "stack")]
+    pub tools: Vec<String>,
+    /// Why these tools and this setup suit the project, and the evidence
+    /// behind them.
     pub rationale: String,
     /// How much the user wants to be consulted.
     #[serde(default)]
     pub autonomy: Option<AutonomyLevel>,
-    /// What the scaffolding specialist should create. Empty means there is
-    /// nothing to scaffold, as for a codebase that already exists: the
-    /// scaffolder is skipped.
-    #[serde(default)]
-    pub scaffold: String,
+    /// What the project setup specialist should create: the smallest useful
+    /// starting setup for this kind of project. Empty means there is
+    /// nothing to set up, as for a project that already exists: the
+    /// specialist is skipped. Called `scaffold` before, which still reads.
+    #[serde(default, alias = "scaffold")]
+    pub starting_setup: String,
 }
 
 /// Arguments of [`CREATE_SPECIALIST`].
@@ -270,13 +347,48 @@ pub struct BugFiled {
     pub gist_url: Option<String>,
 }
 
-/// The stage of the panel designer's graph that builds one panel, run once
+/// The stage of the panel builder's graph that builds one panel, run once
 /// per panel by its fan-out. Each run's final output, submitted from this
 /// stage, is the panel as its file holds it
 /// ([`polywright_core::panel::PanelFile`]).
 pub const PANEL_BUILDER_STAGE: &str = "build_panel";
 
-/// What the panel designer hands back once its builders are done: what it
+/// What the panel planner hands back: the panels to build, each as a brief
+/// its builder works from alone. Nothing else in a planner's answer is
+/// allowed, which tells it apart from a [`PanelsDesigned`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelsPlanned {
+    /// The panels, in the order they should appear.
+    pub panels: Vec<PanelBrief>,
+    /// Anything the user should know about the plan, such as a panel left
+    /// out and why.
+    #[serde(default)]
+    pub notes: String,
+}
+
+/// One planned panel: what its builder is handed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelBrief {
+    /// Its id, which names its file.
+    pub id: String,
+    /// Its title.
+    pub title: String,
+    /// Everything its builder needs to know about it: its purpose, its
+    /// visualization, the files it writes and may read, its actions, and
+    /// where it is kept.
+    pub brief: String,
+    /// The facts about the project its builder needs: the product, the
+    /// parts and their files, the commands.
+    #[serde(default)]
+    pub facts: String,
+    /// The recipe it starts from, by id; empty when none fits.
+    #[serde(default)]
+    pub recipe: String,
+}
+
+/// What the panel builder hands back once its builders are done: what it
 /// says was built and what was not. PolyWright reads the panels themselves
 /// from the builders' outputs.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -308,6 +420,44 @@ pub struct PanelFailed {
     pub why: String,
 }
 
+/// The conflict resolver's stage that settles one file, as a fan-out
+/// worker, when there are more than two.
+pub const RESOLVE_FILE_STAGE: &str = "resolve_file";
+
+/// What the conflict resolver hands back: how it settled each conflicted
+/// file. The files it merged are read from its workspace.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConflictsResolved {
+    /// Each conflicted file, once.
+    pub files: Vec<FileResolved>,
+}
+
+/// How the conflict resolver settled one file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileResolved {
+    /// The file, relative to the project root.
+    pub path: String,
+    /// What it did.
+    pub outcome: Resolution,
+    /// Why, in one line.
+    pub why: String,
+}
+
+/// How a conflicted file was settled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Resolution {
+    /// Merged by hand: the file in its workspace holds the result, with no
+    /// conflict markers left.
+    Merged,
+    /// The project's version wins.
+    Ours,
+    /// The task's version wins.
+    Theirs,
+    /// It could not decide: the user does.
+    Unresolved,
+}
+
 #[cfg(test)]
 mod tests {
     use polywright_core::capability::Direction;
@@ -330,6 +480,12 @@ mod tests {
                 CREATE_SPECIALIST,
                 CHECK_CAPABILITY,
                 REPORT_BUG,
+                CHECK_ENVIRONMENT,
+                PROPOSE_VERSION_CONTROL,
+                TASK_STATUS,
+                STOP_TASK,
+                FOLLOW_UP_TASK,
+                MESSAGE_TASK,
             ],
             [
                 "read_file",
@@ -343,7 +499,60 @@ mod tests {
                 "create_specialist",
                 "check_capability",
                 "report_bug",
+                "check_environment",
+                "propose_version_control",
+                "task_status",
+                "stop_task",
+                "follow_up_task",
+                "message_task",
             ]
+        );
+    }
+
+    #[test]
+    fn the_environment_takes_nothing_and_version_control_a_reason() {
+        let none: CheckEnvironmentArgs = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(none, CheckEnvironmentArgs::default());
+        let args: ProposeVersionControlArgs =
+            serde_json::from_value(json!({"reason": "Your other projects use git."})).unwrap();
+        assert_eq!(args.reason, "Your other projects use git.");
+        assert!(serde_json::from_value::<ProposeVersionControlArgs>(json!({})).is_err());
+    }
+
+    #[test]
+    fn the_task_tools_take_a_task_and_their_defaults() {
+        let all: TaskStatusArgs = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(all, TaskStatusArgs { task: None });
+        let one: TaskStatusArgs = serde_json::from_value(json!({"task": "task_1"})).unwrap();
+        assert_eq!(one.task.as_deref(), Some("task_1"));
+        let stop: StopTaskArgs = serde_json::from_value(json!({"task": "task_1"})).unwrap();
+        assert_eq!(
+            stop,
+            StopTaskArgs {
+                task: "task_1".to_string()
+            }
+        );
+        assert!(serde_json::from_value::<StopTaskArgs>(json!({})).is_err());
+        let told: MessageTaskArgs =
+            serde_json::from_value(json!({"task": "task_1", "message": "use port 3000"})).unwrap();
+        assert_eq!(told.message, "use port 3000");
+        assert!(serde_json::from_value::<MessageTaskArgs>(json!({"task": "task_1"})).is_err());
+        let follow: FollowUpTaskArgs = serde_json::from_value(json!({
+            "from": "task_1",
+            "title": "Fix the preview path",
+            "task": "Point the preview at dist/index.html",
+        }))
+        .unwrap();
+        assert_eq!(
+            follow,
+            FollowUpTaskArgs {
+                from: "task_1".to_string(),
+                specialist: None,
+                title: "Fix the preview path".to_string(),
+                task: "Point the preview at dist/index.html".to_string(),
+                constraints: vec![],
+                acceptance: vec![],
+            }
         );
     }
 
@@ -546,29 +755,42 @@ mod tests {
     }
 
     #[test]
-    fn propose_project_has_no_stack_or_autonomy_by_default() {
+    fn propose_project_has_no_tools_or_autonomy_by_default() {
         let args: ProposeProjectArgs = serde_json::from_value(json!({
             "name": "todo-web",
             "description": "A todo list",
             "kind": "static web app",
             "rationale": "Nothing to install",
-            "scaffold": "index.html, app.js and styles.css",
+            "starting_setup": "index.html, app.js and styles.css",
         }))
         .unwrap();
-        assert_eq!(args.stack, Vec::<String>::new());
+        assert_eq!(args.tools, Vec::<String>::new());
         assert_eq!(args.autonomy, None);
+
+        // The words a proposal used before still read.
+        let older: ProposeProjectArgs = serde_json::from_value(json!({
+            "name": "n",
+            "description": "d",
+            "kind": "k",
+            "stack": ["Rust"],
+            "rationale": "r",
+            "scaffold": "Cargo.toml and src/main.rs",
+        }))
+        .unwrap();
+        assert_eq!(older.tools, ["Rust"]);
+        assert_eq!(older.starting_setup, "Cargo.toml and src/main.rs");
 
         let args: ProposeProjectArgs = serde_json::from_value(json!({
             "name": "n",
             "description": "d",
             "kind": "k",
-            "stack": ["html"],
+            "tools": ["html"],
             "rationale": "r",
             "autonomy": "guide_me",
-            "scaffold": "s",
+            "starting_setup": "s",
         }))
         .unwrap();
-        assert_eq!(args.stack, ["html"]);
+        assert_eq!(args.tools, ["html"]);
         assert_eq!(args.autonomy, Some(AutonomyLevel::GuideMe));
     }
 
@@ -581,7 +803,7 @@ mod tests {
             "rationale": "r",
         }))
         .unwrap();
-        assert_eq!(args.scaffold, "");
+        assert_eq!(args.starting_setup, "");
     }
 
     #[test]
@@ -610,6 +832,29 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_reads_only_as_a_plan() {
+        let planned: PanelsPlanned = serde_json::from_value(json!({
+            "panels": [{"id": "roadmap", "title": "Roadmap", "brief": "Goals and progress."}],
+        }))
+        .unwrap();
+        assert_eq!(
+            planned.panels,
+            [PanelBrief {
+                id: "roadmap".to_string(),
+                title: "Roadmap".to_string(),
+                brief: "Goals and progress.".to_string(),
+                ..PanelBrief::default()
+            }]
+        );
+        assert_eq!(planned.notes, "");
+        // What a builder reports is no plan, even with no panels in it.
+        let report = json!({"panels": [], "failed": [], "notes": ""});
+        assert!(serde_json::from_value::<PanelsPlanned>(report).is_err());
+        let named = json!({"panels": [{"id": "roadmap", "title": "Roadmap"}]});
+        assert!(serde_json::from_value::<PanelsPlanned>(named).is_err());
+    }
+
+    #[test]
     fn the_panel_designer_may_leave_out_its_notes() {
         let designed: PanelsDesigned =
             serde_json::from_value(json!({"panels": [], "failed": []})).unwrap();
@@ -628,6 +873,31 @@ mod tests {
             }]
         );
         assert_eq!(designed.failed[0].why, "There are no tests yet.");
+    }
+
+    #[test]
+    fn the_conflict_resolver_says_how_it_settled_each_file() {
+        let resolved: ConflictsResolved = serde_json::from_value(json!({"files": [
+            {"path": "a.js", "outcome": "merged", "why": "kept both handlers"},
+            {"path": "b.png", "outcome": "theirs", "why": "the task's logo is newer"},
+            {"path": "c.md", "outcome": "ours", "why": "the user's edit supersedes it"},
+            {"path": "d.ts", "outcome": "unresolved", "why": "both rewrote login"},
+        ]}))
+        .unwrap();
+        let outcomes: Vec<Resolution> = resolved.files.iter().map(|file| file.outcome).collect();
+        assert_eq!(
+            outcomes,
+            [
+                Resolution::Merged,
+                Resolution::Theirs,
+                Resolution::Ours,
+                Resolution::Unresolved
+            ]
+        );
+        assert_eq!(resolved.files[0].path, "a.js");
+        assert_eq!(resolved.files[3].why, "both rewrote login");
+        assert_eq!(ConflictsResolved::default().files, []);
+        assert_eq!(RESOLVE_FILE_STAGE, "resolve_file");
     }
 
     #[test]

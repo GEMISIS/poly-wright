@@ -443,5 +443,8 @@ fn model_files_are_known_by_extension() {
 fn an_unknown_type_names_the_web_components_among_the_supported_ones() {
     let document = json!({"components": [{"id": "root", "component": "Map"}]});
     let message = parse(&document).expect_err("unsupported").to_string();
-    assert!(message.ends_with("Tabs, WebView, Model3D"), "{message}");
+    assert!(
+        message.ends_with("Image, WebView, Model3D, Video"),
+        "{message}"
+    );
 }

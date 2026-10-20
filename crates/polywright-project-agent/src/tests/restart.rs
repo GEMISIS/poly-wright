@@ -9,6 +9,7 @@ use chrono::Utc;
 use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::{Interaction, InteractionAnswer, InteractionKind, TaskEvent};
 use polywright_core::conversation::{ConversationKind, MessageContent, Role};
+use polywright_core::landing::Lander;
 use polywright_core::store::{StateStore, TranscriptRecord};
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult, TaskStatus};
 use polywright_core::worker::NoticeLevel;
@@ -35,8 +36,8 @@ fn record(
         instructions: "Do it".to_string(),
         constraints: Vec::new(),
         workdir: PathBuf::from(format!("/work/{id}")),
-        branch: Some(format!("polywright/{id}")),
-        base: Some(BASE.to_string()),
+        branch: None,
+        base: None,
         created_at: Utc::now(),
         status,
         run_id: run_id.map(str::to_string),
@@ -44,6 +45,8 @@ fn record(
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
         auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
     }
 }
 
@@ -74,6 +77,7 @@ fn rig(records: &[TaskRecord]) -> (Rig, ConversationId) {
     }
     for task in records {
         rig.store.inner.save_task(task).unwrap();
+        rig.lander.open(&task.id).unwrap();
     }
     (rig, main)
 }
@@ -124,21 +128,18 @@ fn tasks_left_running_are_followed_again_when_the_project_opens() {
         backend.followed() == vec![(id("a"), "run-1".to_string())]
     });
 
-    // The one that never got a run fails, with its work committed.
-    h.until("the orphan to fail", &|seen| {
-        seen.iter().any(|e| {
-            matches!(e, Event::TaskUpdated(r) if r.id == id("b") && r.status == TaskStatus::Failed { message: ORPHANED.to_string() })
-        })
+    // The one that never got a run fails, and keeps its workspace for
+    // "Land anyway".
+    let orphan = updated(&mut h, "the orphan to fail", &|r| {
+        r.id == id("b")
+            && r.status
+                == TaskStatus::Failed {
+                    message: ORPHANED.to_string(),
+                }
     });
-    let calls = h.rig.vcs.calls();
-    assert!(
-        calls.contains(&"commit polywright: Task b".to_string()),
-        "{calls:?}"
-    );
-    assert!(
-        calls.contains(&format!("changed {BASE} polywright/b")),
-        "{calls:?}"
-    );
+    assert_eq!(orphan.disposition, TaskDisposition::Pending);
+    assert!(h.rig.lander.find(&id("b")).is_some());
+    assert!(h.rig.vcs.calls().is_empty());
 
     // The followed one's events are handled as for a new task.
     h.rig.backend.emit(
@@ -150,10 +151,10 @@ fn tasks_left_running_are_followed_again_when_the_project_opens() {
             },
         },
     );
-    h.next(
-        "the stage",
-        &|e| matches!(e, Event::ActivityUpdated { id, detail } if *id == a && detail == "running: test"),
-    );
+    h.next("the stage", &|e| {
+        matches!(e, Event::ActivityDoing { id, doing, .. }
+            if *id == a && doing.stage.as_deref() == Some("test"))
+    });
     h.rig.backend.emit(
         &id("a"),
         TaskEvent::NeedsInput {
@@ -199,7 +200,7 @@ fn tasks_left_running_are_followed_again_when_the_project_opens() {
     let finished = updated(&mut h, "the finished task", &|r| {
         r.id == id("a") && r.status == TaskStatus::Succeeded
     });
-    assert_eq!(finished.result.unwrap().changed_files, h.rig.vcs.changed);
+    assert_eq!(finished.result.unwrap().changed_files, default_changes());
     h.message("the result in its conversation", &|c| {
         matches!(c, MessageContent::TaskFinished { task, summary, .. } if *task == id("a") && summary == "Blue.")
     });
@@ -330,6 +331,9 @@ fn a_task_already_followed_is_not_picked_up_again() {
             scout: None,
             filing: false,
             interactions: BTreeMap::new(),
+            stopping: false,
+            doing: Default::default(),
+            accepts: None,
         },
     );
     unit.service.resume_tasks();
@@ -352,6 +356,9 @@ fn closing_leaves_a_task_whose_backend_lets_go_as_it_is() {
             scout: None,
             filing: false,
             interactions: BTreeMap::new(),
+            stopping: false,
+            doing: Default::default(),
+            accepts: None,
         },
     );
     // Its conversation is not open: nothing to say there.

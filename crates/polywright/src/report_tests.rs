@@ -149,6 +149,8 @@ fn record(id: &str, run: Option<&str>, minutes: i64) -> TaskRecord {
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
         auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
     }
 }
 
@@ -159,6 +161,7 @@ fn said(role: Role, text: &str) -> TranscriptRecord {
             role,
             author: None,
             panel: None,
+            file: None,
             at: stamp(),
             content: MessageContent::Text {
                 text: text.to_string(),

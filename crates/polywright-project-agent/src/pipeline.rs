@@ -1,0 +1,849 @@
+//! A panel designer task's two runs, and its panels popping in as they are
+//! built.
+//!
+//! The panel designer is two Leviath graphs run as one task, under one task
+//! card. The planner (the graph the Project Agent dispatches) only reads, and
+//! answers with a brief per panel ([`PanelsPlanned`]). PolyWright keeps the
+//! plan, so it knows how many panels are coming, and then runs the panel
+//! builder on it, in a fresh copy of the project: at once for a later
+//! request, and once its scaffold has landed for a new project's starting
+//! panels, whose planner starts as soon as the scaffolder has a plan.
+//!
+//! While the builder runs, PolyWright reads its workers' answers every
+//! [`BUILDERS_EVERY_MS`]. Each panel inside the run's scope that can be
+//! drawn is written into the task's workspace and, when there is a landing
+//! engine, landed in the project at once with the files it binds, so it
+//! shows in the workspace while the others are still being built. A worker
+//! whose panel is in is then stopped if it is still going: a model that
+//! never ends a turn without a tool call would keep resubmitting it until its
+//! iterations ran out (Leviath #990).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, PoisonError};
+use std::time::{Duration, Instant};
+
+use polywright_backend::tools::{PANEL_BUILDER_STAGE, PanelBrief, PanelsPlanned};
+use polywright_backend::{StageTime, TaskRequest, WorkerOutput};
+use polywright_core::conversation::ConversationKind;
+use polywright_core::landing::{FileChange, Lander, Workspace};
+use polywright_core::panel::{self, PanelFile, PanelStorage};
+use polywright_core::pipeline::PlanPhase;
+use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
+use polywright_core::worker::{CreationStep, Event, StepState};
+use polywright_core::{ActivityId, ConversationId, TaskId};
+use serde_json::{Value, json};
+
+use crate::fence::{Fenced, PANEL_DIRS, Scope, fenced};
+use crate::generate::{CHECKING, countdown, planned_label, storage_word};
+use crate::panels::{Gathered, PANEL_DESIGNER, answer_id, checked, write};
+use crate::service::{Service, State};
+use crate::tasks::{Begin, failed};
+use crate::{context, kept};
+
+/// How often a panel builder's workers are read, in milliseconds.
+pub(crate) const BUILDERS_EVERY_MS: u64 = 2_500;
+
+/// What the panel builder is asked to do.
+pub(crate) const BUILD_TASK: &str =
+    "Build the panels in `briefs`: one builder per panel, all at once.";
+
+/// The scaffolder's region its plan is in.
+pub(crate) const PLAN_REGION: &str = "plan";
+
+/// The stage a panel designer task shows between its plan and its builder.
+pub(crate) const PLANNED_STAGE: &str = "Planned: waiting for the starting setup to land";
+
+/// Why a panel designer task ended when its builder could not start.
+pub(crate) const NO_BUILDER: &str = "The panel builder couldn't start: ";
+
+/// Where a panel designer task stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Phase {
+    /// Its planner is running.
+    Planning,
+    /// Its plan is in, and its builder waits to start.
+    Planned(Vec<PanelBrief>),
+    /// Its builder is running.
+    Building(Box<Building>),
+}
+
+/// A panel designer task's plan and panels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PanelTask {
+    /// Where it stands.
+    pub(crate) phase: Phase,
+    /// Whether its builder waits: a new project's starting panels wait for
+    /// its scaffold to land.
+    pub(crate) hold: bool,
+    /// Whether the user asked for it in this session: the Project Agent
+    /// dispatched it.
+    pub(crate) asked: bool,
+}
+
+/// What a panel builder has built so far.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Building {
+    /// How many panels were planned; none known after a restart.
+    pub(crate) planned: usize,
+    /// When it started.
+    pub(crate) started: Instant,
+    /// Where its panels are kept.
+    pub(crate) storage: PanelStorage,
+    /// What the run may change.
+    pub(crate) scope: Scope,
+    /// The panels it may own: those in its scope, and the new ones it had
+    /// room for.
+    pub(crate) owned: BTreeSet<String>,
+    /// The panels built, as their id and title, in the order they were
+    /// built.
+    pub(crate) built: Vec<(String, String)>,
+    /// Those of them landed in the project.
+    pub(crate) landed: Vec<(String, String)>,
+    /// What came of each worker's answer, by its run.
+    pub(crate) workers: BTreeMap<String, Answer>,
+    /// Why the workers' answers could not be read, the last time they
+    /// could not.
+    pub(crate) unread: Option<String>,
+}
+
+/// What came of one worker's answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Answer {
+    /// Its panel was built.
+    Built,
+    /// It could not be used.
+    Refused {
+        /// The answer, which a worker still going may replace.
+        content: String,
+        /// The panel's id, or what it is called before PolyWright can tell.
+        id: String,
+        /// Why.
+        why: String,
+        /// Whether it was outside the run's scope.
+        outside: bool,
+        /// Whether its worker has ended, so it will not be fixed.
+        ended: bool,
+    },
+}
+
+impl Building {
+    /// A builder that starts now on `planned` panels, within `scope`.
+    pub(crate) fn new(planned: usize, storage: PanelStorage, scope: Scope) -> Self {
+        Self {
+            planned,
+            started: Instant::now(),
+            storage,
+            owned: scope.panels.clone(),
+            scope,
+            built: Vec::new(),
+            landed: Vec::new(),
+            workers: BTreeMap::new(),
+            unread: None,
+        }
+    }
+
+    /// How many answers could not be used, from workers that have ended.
+    fn given_up(&self) -> usize {
+        self.workers
+            .values()
+            .filter(|answer| matches!(answer, Answer::Refused { ended: true, .. }))
+            .count()
+    }
+
+    /// How many planned panels are still to come: neither built nor
+    /// refused for good.
+    pub(crate) fn left(&self) -> usize {
+        self.planned
+            .saturating_sub(self.built.len())
+            .saturating_sub(self.given_up())
+    }
+
+    /// How many planned panels could not be built or used.
+    pub(crate) fn failed(&self) -> usize {
+        let unbuilt = self.planned.saturating_sub(self.built.len());
+        self.given_up().min(unbuilt)
+    }
+
+    /// What it came to, for the task's summary.
+    pub(crate) fn gathered(self) -> Gathered {
+        let mut gathered = Gathered {
+            added: self.built,
+            owned: self.owned,
+            unread: self.unread,
+            ..Gathered::default()
+        };
+        for answer in self.workers.into_values() {
+            if let Answer::Refused {
+                id, why, outside, ..
+            } = answer
+            {
+                let list = match outside {
+                    true => &mut gathered.outside,
+                    false => &mut gathered.refused,
+                };
+                list.push((id, why));
+            }
+        }
+        gathered
+    }
+}
+
+impl Service {
+    /// Track a panel designer task that just started in the conversation
+    /// `owner`: its planner runs. One started while a new project is set up
+    /// (from the creator's conversation, or for the Project Agent's
+    /// generation) makes the starting panels; one from the creator's
+    /// conversation waits to build until the scaffold lands.
+    pub(crate) fn track_designer(
+        &self,
+        state: &mut State,
+        task: &TaskId,
+        specialist: &str,
+        owner: &ConversationId,
+        asked: bool,
+    ) {
+        if specialist != PANEL_DESIGNER {
+            return;
+        }
+        let conversation = state.conversations.get(owner);
+        let creating = conversation
+            .is_some_and(|conversation| matches!(conversation.kind, ConversationKind::Creator(_)));
+        let generating = conversation
+            .and_then(|conversation| conversation.generation.as_ref())
+            .is_some_and(|generation| generation.designing());
+        if creating || (generating && !asked) {
+            state.starting_task = Some(task.clone());
+        }
+        state.panel_tasks.insert(
+            task.clone(),
+            PanelTask {
+                phase: Phase::Planning,
+                hold: creating,
+                asked,
+            },
+        );
+        let plan = kept::planning(task, creating, asked);
+        state.plans.insert(task.clone(), plan.clone());
+        self.save_plan(&plan);
+    }
+
+    /// The run of panel designer task `task` ended with `status` and
+    /// `result`. When that was its planner and it planned panels, keep the
+    /// plan and start its builder, now or once its hold is released, and
+    /// answer `true`: the task goes on. Otherwise `false`: it ends here.
+    /// A task picked up after a restart is known by its answer.
+    pub(crate) fn planner_finished(
+        self: &Arc<Self>,
+        task: &TaskId,
+        status: &TaskStatus,
+        result: Option<&TaskResult>,
+    ) -> bool {
+        let plan = result
+            .filter(|_| *status == TaskStatus::Succeeded)
+            .and_then(|result| serde_json::from_str::<PanelsPlanned>(result.summary.trim()).ok())
+            .filter(|plan| !plan.panels.is_empty());
+        let mut state = self.state();
+        let designer = state
+            .tasks
+            .get(task)
+            .is_some_and(|live| live.record.specialist == PANEL_DESIGNER);
+        let planning = state
+            .panel_tasks
+            .get(task)
+            .is_none_or(|known| known.phase == Phase::Planning);
+        let (Some(plan), true, true) = (plan, designer, planning) else {
+            return false;
+        };
+        let count = plan.panels.len();
+        let briefs = plan.panels.clone();
+        let known = state.panel_tasks.entry(task.clone()).or_insert(PanelTask {
+            phase: Phase::Planning,
+            hold: false,
+            asked: false,
+        });
+        known.phase = Phase::Planned(plan.panels);
+        let held = known.hold;
+        let starting = state.starting_task.as_ref() == Some(task);
+        let live = state.tasks.get_mut(task).expect("a planner's task is live");
+        live.record.status = TaskStatus::Running {
+            stage: Some(PLANNED_STAGE.to_string()),
+        };
+        let record = live.record.clone();
+        drop(state);
+        tracing::info!(task = %task.0, panels = count, "the panel designer planned its panels");
+        self.plan_planned(task, &briefs, starting);
+        self.save_task(&record);
+        self.emit(Event::TaskUpdated(Box::new(record)));
+        if starting {
+            let detail = Some(planned_label(count));
+            self.progress(CreationStep::Panels, StepState::Running, detail);
+        }
+        if !held {
+            self.start_builder(task);
+        }
+        true
+    }
+
+    /// Let panel designer task `task` build: its scaffold has landed. Its
+    /// builder starts now if its plan is in, or as soon as it is.
+    pub(crate) fn release_panels(self: &Arc<Self>, task: &TaskId) {
+        let mut state = self.state();
+        let known = state.panel_tasks.get_mut(task).into_iter();
+        known.for_each(|known| known.hold = false);
+        drop(state);
+        self.keep_plan(task, |plan| plan.hold = false);
+        self.start_builder(task);
+    }
+
+    /// Start panel designer task `task`'s builder on its plan, when the plan
+    /// is in and nothing holds it. When it cannot start, the task ends as
+    /// failed.
+    pub(crate) fn start_builder(self: &Arc<Self>, task: &TaskId) {
+        match self.prepare_builder(task) {
+            Ok(Some(request)) => {
+                self.poll_builders(task);
+                self.spawn_watcher(task.clone(), Begin::Start(Box::new(request)));
+            }
+            Ok(None) => {}
+            Err(problem) => {
+                let status = failed(format!("{NO_BUILDER}{problem}"));
+                self.task_finished(task, status, None);
+            }
+        }
+    }
+
+    /// The builder's request for `task`, in a fresh copy of the project,
+    /// with its record and state moved on to building; `None` when its plan
+    /// is not in yet or something holds it.
+    fn prepare_builder(&self, task: &TaskId) -> Result<Option<TaskRequest>, String> {
+        let (briefs, mut record, activity, asked) = {
+            let state = self.state();
+            let ready = state.panel_tasks.get(task).filter(|known| !known.hold);
+            let briefs = ready.and_then(|known| match &known.phase {
+                Phase::Planned(briefs) => Some((briefs.clone(), known.asked)),
+                _ => None,
+            });
+            let live = state.tasks.get(task);
+            let (Some((briefs, asked)), Some(live)) = (briefs, live) else {
+                return Ok(None);
+            };
+            (briefs, live.record.clone(), live.activity, asked)
+        };
+        let scope = self.scope_of(&record);
+        self.fresh_workspace(&mut record)?;
+        let storage = self.panel_storage();
+        let project = context::project_block(self.manifest().as_ref(), &self.project.name);
+        let conversation = record
+            .conversation
+            .as_ref()
+            .map_or(String::new(), |id| id.0.clone());
+        let request = TaskRequest {
+            task: task.clone(),
+            specialist: record.specialist.clone(),
+            title: record.title.clone(),
+            instructions: BUILD_TASK.to_string(),
+            constraints: Vec::new(),
+            acceptance: Vec::new(),
+            workdir: record.workdir.clone(),
+            graph: self.catalog.panel_builder.graph.clone(),
+            context: vec![
+                ("project".to_string(), project),
+                ("storage".to_string(), storage_word(storage).to_string()),
+                ("scope".to_string(), scope.words()),
+                ("briefs".to_string(), briefs_input(&briefs)),
+            ],
+            metadata: BTreeMap::from([
+                ("polywright.project".to_string(), self.project.name.clone()),
+                ("polywright.task".to_string(), task.0.clone()),
+                ("polywright.conversation".to_string(), conversation),
+            ]),
+            unattended: !self.catalog.panel_builder.read_only,
+            run_without_asking: self.user_settings().run_without_asking,
+            allow: Vec::new(),
+        };
+        record.status = TaskStatus::Starting;
+        let building = Building::new(briefs.len(), storage, scope);
+        let starting = {
+            let mut state = self.state();
+            let known = state.panel_tasks.get_mut(task).into_iter();
+            known.for_each(|known| known.phase = Phase::Building(Box::new(building.clone())));
+            let live = state.tasks.get_mut(task).into_iter();
+            live.for_each(|live| live.record = record.clone());
+            state.starting_task.as_ref() == Some(task)
+        };
+        let panels = briefs.len();
+        tracing::info!(task = %task.0, panels, "the panel builder is starting");
+        self.keep_plan(task, |plan| {
+            plan.phase = PlanPhase::Building;
+            plan.builder_run = None;
+        });
+        self.save_task(&record);
+        self.emit(Event::TaskUpdated(Box::new(record)));
+        let builder = Builder {
+            task: task.clone(),
+            activity,
+            starting,
+            asked,
+        };
+        self.told(&builder, &building);
+        Ok(Some(request))
+    }
+
+    /// Give `record`'s task a fresh copy of the project to build in: its
+    /// scaffold may have landed since its planner's copy was made.
+    fn fresh_workspace(&self, record: &mut TaskRecord) -> Result<(), String> {
+        let old = self.lander.find(&record.id).into_iter();
+        for error in old.filter_map(|old| self.lander.close(&old).err()) {
+            tracing::warn!(%error, "the panel planner's workspace could not be removed");
+        }
+        let workspace = self
+            .lander
+            .open(&record.id)
+            .map_err(|error| error.to_string())?;
+        record.workdir = workspace.dir;
+        Ok(())
+    }
+
+    /// Read `task`'s builder's workers every [`Service::builders_poll_ms`]
+    /// while it builds, on the async runtime, each read on a blocking
+    /// thread.
+    pub(crate) fn poll_builders(self: &Arc<Self>, task: &TaskId) {
+        let service = Arc::clone(self);
+        let task = task.clone();
+        self.runtime.spawn(async move {
+            loop {
+                let every = service.builders_poll_ms.load(Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(every)).await;
+                if !service.building(&task) {
+                    break;
+                }
+                let reader = Arc::clone(&service);
+                let read = task.clone();
+                let _ = tokio::task::spawn_blocking(move || reader.pop_in(&read)).await;
+            }
+        });
+    }
+
+    /// Whether `task`'s builder is running.
+    pub(crate) fn building(&self, task: &TaskId) -> bool {
+        let state = self.state();
+        let phase = state.panel_tasks.get(task).map(|known| &known.phase);
+        matches!(phase, Some(Phase::Building(_)))
+    }
+
+    /// The run of panel designer task `task` ended with `status`, and it
+    /// was not its planner's: read its workers' answers one last time,
+    /// unless it was cancelled. A task picked up after a restart is read as
+    /// a builder, within its scope.
+    pub(crate) fn builder_finished(&self, task: &TaskId, status: &TaskStatus) {
+        let record = {
+            let state = self.state();
+            let live = state.tasks.get(task);
+            let record = live.map(|live| live.record.clone());
+            let untracked = !state.panel_tasks.contains_key(task);
+            record.filter(|record| record.specialist == PANEL_DESIGNER && untracked)
+        };
+        let picked_up = record.filter(|_| *status != TaskStatus::Cancelled);
+        picked_up.into_iter().for_each(|record| {
+            let building = Building::new(0, self.panel_storage(), self.scope_of(&record));
+            self.state().panel_tasks.insert(
+                task.clone(),
+                PanelTask {
+                    phase: Phase::Building(Box::new(building)),
+                    hold: false,
+                    asked: false,
+                },
+            );
+        });
+        if *status != TaskStatus::Cancelled {
+            self.pop_in(task);
+        }
+    }
+
+    /// Read `task`'s builder's workers' answers once, and bring in each new
+    /// panel: checked, written into the task's workspace, landed in the
+    /// project when there is a landing engine, and its worker stopped if
+    /// it is still going. Then tell the UI what changed.
+    pub(crate) fn pop_in(&self, task: &TaskId) {
+        let _reading = self.popping.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some((run, record, builder, mut building)) = self.builder_of(task) else {
+            return;
+        };
+        let outputs = self.runtime.block_on(self.backend.worker_outputs(run));
+        let mut news = News::default();
+        match outputs {
+            Ok(outputs) => {
+                building.unread = None;
+                let workspace = self.landing_workspace(&record);
+                let answers = outputs
+                    .iter()
+                    .filter(|output| output.stage == PANEL_BUILDER_STAGE);
+                for output in answers {
+                    let landing = workspace.as_ref();
+                    news.join(self.bring_in(&mut building, &record, landing, output));
+                }
+            }
+            Err(error) => {
+                tracing::debug!(%error, "the panel builder's workers could not be read");
+                building.unread = Some(error.to_string());
+            }
+        }
+        {
+            let mut state = self.state();
+            let known = state.panel_tasks.get_mut(task).into_iter();
+            known.for_each(|known| known.phase = Phase::Building(Box::new(building.clone())));
+        }
+        if news.landed {
+            self.load_workspace();
+        }
+        if news.changed {
+            self.plan_built(task, &building, builder.starting);
+            self.told(&builder, &building);
+        }
+    }
+
+    /// The builder of `task` while it builds: its run, its record, who it
+    /// tells, and what it has built so far.
+    fn builder_of(&self, task: &TaskId) -> Option<(String, TaskRecord, Builder, Building)> {
+        let state = self.state();
+        let known = state.panel_tasks.get(task);
+        let building = known.and_then(|known| match &known.phase {
+            Phase::Building(building) => Some((known.asked, (**building).clone())),
+            _ => None,
+        });
+        let live = state.tasks.get(task);
+        let run = live.and_then(|live| live.record.run_id.clone());
+        match (building, live, run) {
+            (Some((asked, building)), Some(live), Some(run)) => {
+                let builder = Builder {
+                    task: task.clone(),
+                    activity: live.activity,
+                    starting: state.starting_task.as_ref() == Some(task),
+                    asked,
+                };
+                Some((run, live.record.clone(), builder, building))
+            }
+            _ => None,
+        }
+    }
+
+    /// The landing engine and `record`'s workspace in it, when it has one.
+    pub(crate) fn landing_workspace(
+        &self,
+        record: &TaskRecord,
+    ) -> Option<(Arc<dyn Lander>, Workspace)> {
+        let workspace = self.lander.find(&record.id)?;
+        Some((Arc::clone(&self.lander), workspace))
+    }
+
+    /// Bring in one worker's answer `output` into `building`, unless it was
+    /// already: check it against the run's scope and the files of `record`'s
+    /// workspace, write its panel there, land it through `workspace` when
+    /// there is one, and stop its worker if it is still going.
+    fn bring_in(
+        &self,
+        building: &mut Building,
+        record: &TaskRecord,
+        workspace: Option<&(Arc<dyn Lander>, Workspace)>,
+        output: &WorkerOutput,
+    ) -> News {
+        let ended = !output.running;
+        let known = building.workers.get_mut(&output.run_id);
+        match known {
+            Some(Answer::Built) => return News::default(),
+            Some(Answer::Refused {
+                content,
+                ended: was,
+                ..
+            }) if *content == output.content => {
+                let changed = *was != ended;
+                *was = ended;
+                return News {
+                    changed,
+                    landed: false,
+                };
+            }
+            _ => {}
+        }
+        let root = &record.workdir;
+        let id = answer_id(&output.content);
+        let mut owned = building.owned.clone();
+        let refusal = match building.scope.refuses(&id, &mut owned) {
+            Some(why) => Err((id, why, true)),
+            None => checked(root, &output.content)
+                .and_then(|panel| write(root, building.storage, panel))
+                .map_err(|(id, why)| (id, why, false)),
+        };
+        let panel = match refusal {
+            Ok(panel) => panel,
+            Err((id, why, outside)) => {
+                let answer = Answer::Refused {
+                    content: output.content.clone(),
+                    id,
+                    why,
+                    outside,
+                    ended,
+                };
+                building.workers.insert(output.run_id.clone(), answer);
+                return News {
+                    changed: true,
+                    landed: false,
+                };
+            }
+        };
+        let landed = workspace.is_some_and(|(lander, workspace)| {
+            self.land_panel(lander.as_ref(), workspace, &panel, building.storage, &owned)
+        });
+        let named = (panel.id.clone(), panel.title.clone());
+        building.owned = owned;
+        building
+            .workers
+            .insert(output.run_id.clone(), Answer::Built);
+        building.built.retain(|(id, _)| *id != named.0);
+        building.built.push(named.clone());
+        building.landed.retain(|(id, _)| *id != named.0);
+        building.landed.extend(landed.then_some(named));
+        let secs = building.started.elapsed().as_secs_f64();
+        let task = &record.id.0;
+        tracing::info!(%task, panel = %panel.id, landed, secs, "a panel was built");
+        if output.running {
+            // Its panel is in: whatever it does now is wasted.
+            let stopped = self.backend.cancel_run(output.run_id.clone());
+            if let Err(error) = self.runtime.block_on(stopped) {
+                tracing::debug!(%error, "a finished panel builder could not be stopped");
+            }
+        }
+        News {
+            changed: true,
+            landed,
+        }
+    }
+
+    /// Land `panel`'s files from `workspace` in the project: its panel file,
+    /// the files it binds, and its own folder, as far as the task changed
+    /// them and the fence lets them through. Says whether its panel file
+    /// landed.
+    fn land_panel(
+        &self,
+        lander: &dyn Lander,
+        workspace: &Workspace,
+        panel: &PanelFile,
+        storage: PanelStorage,
+        owned: &BTreeSet<String>,
+    ) -> bool {
+        let file = panel_file(storage, &panel.id);
+        let bound = (self.bound_files)(&panel.a2ui);
+        let folders: Vec<String> = PANEL_DIRS
+            .iter()
+            .map(|dir| format!("{dir}{}/", panel.id))
+            .collect();
+        let written = BTreeSet::from([panel.id.as_str()]);
+        let landing = lander.changes(workspace).and_then(|changes| {
+            let paths: Vec<String> = changes
+                .iter()
+                .map(changed_path)
+                .filter(|path| {
+                    *path == file
+                        || bound.contains(*path)
+                        || folders.iter().any(|folder| path.starts_with(folder))
+                })
+                .filter(|path| fenced(path, &written, owned) == Fenced::Kept)
+                .map(str::to_string)
+                .collect();
+            lander.land(workspace, Some(&paths))
+        });
+        match landing {
+            Ok(landing) => !landing
+                .conflicts
+                .iter()
+                .any(|conflict| conflict.path == file),
+            Err(error) => {
+                tracing::warn!(%error, panel = %panel.id, "a built panel could not land");
+                false
+            }
+        }
+    }
+
+    /// Tell the UI how `builder`'s panels stand in `building`: its
+    /// activity, and while it makes a new project's starting panels the
+    /// Panels step, count them down; once none is left, it is checking its
+    /// work.
+    pub(crate) fn told(&self, builder: &Builder, building: &Building) {
+        self.emit(Event::PanelsBuilding {
+            task: builder.task.clone(),
+            planned: building.planned,
+            built: building.built.len(),
+            landed: building.landed.clone(),
+            failed: building.failed(),
+            asked: builder.asked,
+        });
+        let detail = match building.left() {
+            0 => CHECKING.to_string(),
+            left => countdown(left, building.planned),
+        };
+        self.emit(Event::ActivityUpdated {
+            id: builder.activity,
+            detail: detail.clone(),
+        });
+        if builder.starting {
+            self.progress(CreationStep::Panels, StepState::Running, Some(detail));
+        }
+    }
+
+    /// Log how long each stage of `task`'s run took, on its own task.
+    pub(crate) fn log_stage_times(self: &Arc<Self>, task: &TaskId) {
+        let run = {
+            let state = self.state();
+            let live = state.tasks.get(task);
+            live.and_then(|live| live.record.run_id.clone())
+        };
+        run.into_iter().for_each(|run| {
+            let task = task.0.clone();
+            self.spawn(Box::new(move |service| {
+                let times = service
+                    .runtime
+                    .block_on(service.backend.stage_times(run.clone()));
+                match times {
+                    Ok(times) => times.iter().for_each(|time| log_stage(&task, &run, time)),
+                    Err(error) => {
+                        tracing::debug!(%error, %run, "a run's stage times could not be read");
+                    }
+                }
+            }));
+        });
+    }
+
+    /// When `task` is a panel designer whose plan is in but whose builder
+    /// has not started, it has no run to cancel: end it as cancelled, and
+    /// say so. `false` for any other task.
+    pub(crate) fn cancel_planned(self: &Arc<Self>, task: &TaskId) -> bool {
+        let planned = matches!(
+            self.state().panel_tasks.get(task).map(|known| &known.phase),
+            Some(Phase::Planned(_))
+        );
+        if planned {
+            let service = Arc::clone(self);
+            let task = task.clone();
+            self.spawn(Box::new(move |_| {
+                service.task_finished(&task, TaskStatus::Cancelled, None);
+            }));
+        }
+        planned
+    }
+
+    /// What a new project's planner is asked: `request`, the proposal the
+    /// user accepted, and the plan the scaffolder `scaffold` wrote, when it
+    /// can be read.
+    pub(crate) fn with_scaffold_plan(&self, request: String, scaffold: Option<String>) -> String {
+        let plan = scaffold.and_then(|run| {
+            let region = self.backend.run_region(run, PLAN_REGION.to_string());
+            self.runtime.block_on(region).ok().flatten()
+        });
+        match plan {
+            Some(plan) => format!("{request}\n\nThe scaffolder's plan:\n{}", plan.trim()),
+            None => request,
+        }
+    }
+}
+
+/// Log how long the stage `time` of `task`'s run `run` took.
+fn log_stage(task: &str, run: &str, time: &StageTime) {
+    let stage = &time.stage;
+    let wall_secs = time.wall_ms.map(secs);
+    let model_secs = secs(time.model_ms);
+    let calls = time.calls;
+    tracing::info!(task, run, %stage, ?wall_secs, model_secs, calls, "a stage's time");
+}
+
+/// `ms` milliseconds, in seconds.
+fn secs(ms: u64) -> f64 {
+    ms as f64 / 1000.0
+}
+
+/// Who a panel builder tells how its panels stand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Builder {
+    /// Its task.
+    pub(crate) task: TaskId,
+    /// Its task's activity.
+    pub(crate) activity: ActivityId,
+    /// Whether it makes a new project's starting panels, on the Panels
+    /// step.
+    pub(crate) starting: bool,
+    /// Whether the user asked for it.
+    pub(crate) asked: bool,
+}
+
+/// What one answer changed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct News {
+    /// Whether the panels' count changed.
+    changed: bool,
+    /// Whether a panel landed in the project.
+    landed: bool,
+}
+
+impl News {
+    /// Add `other`'s news.
+    fn join(&mut self, other: News) {
+        self.changed |= other.changed;
+        self.landed |= other.landed;
+    }
+}
+
+/// The path a change is to.
+pub(crate) fn changed_path(change: &FileChange) -> &str {
+    match change {
+        FileChange::Added(path) | FileChange::Modified(path) | FileChange::Deleted(path) => path,
+    }
+}
+
+/// The panel file of the panel `id`, kept in `storage`, relative to the
+/// project root.
+pub(crate) fn panel_file(storage: PanelStorage, id: &str) -> String {
+    let path = panel::panel_path(Path::new(""), storage, id);
+    path.components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// The builder's `briefs` input: its fan-out's items, one per planned
+/// panel, each with the brief, the facts and its recipe's guide as the
+/// builder's own inputs.
+pub(crate) fn briefs_input(briefs: &[PanelBrief]) -> String {
+    let items: Vec<Value> = briefs
+        .iter()
+        .map(|brief| {
+            json!({
+                "id": brief.id,
+                "inputs": {
+                    "task": format!("{} ({})\n\n{}", brief.title, brief.id, brief.brief),
+                    "project": brief.facts,
+                    "recipes": recipe_guide(&brief.recipe),
+                }
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&items).expect("JSON values always serialize")
+}
+
+/// The guide of the recipe `id`, with its example, for one builder; empty
+/// when there is no such recipe.
+pub(crate) fn recipe_guide(id: &str) -> String {
+    polywright_a2ui::recipes()
+        .iter()
+        .find(|recipe| recipe.id == id)
+        .map(|recipe| {
+            format!(
+                "{} ({}): {}\n\nA complete view in this recipe:\n{}",
+                recipe.id, recipe.title, recipe.guide, recipe.example
+            )
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests;

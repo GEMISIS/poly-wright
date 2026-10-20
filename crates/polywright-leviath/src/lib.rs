@@ -20,12 +20,12 @@ use std::time::Duration;
 
 use polywright_backend::{
     Backend, BackendError, BackendStatus, BoxFuture, InteractionAnswer, McpServer, Providers,
-    TaskEvent, TaskRequest, TaskSink, WorkerOutput,
+    StageTime, TaskEvent, TaskRequest, TaskSink, WorkerOutput,
 };
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
 use polywright_core::setup::ProviderPreference;
 use polywright_core::task::TaskStatus;
-use polywright_core::{Secret, TaskId};
+use polywright_core::{MessageDelivery, Secret, TaskId};
 use serde_json::json;
 use tokio::task::JoinHandle;
 
@@ -42,6 +42,8 @@ mod check;
 mod events;
 mod gql;
 mod inputs;
+mod inspect;
+mod messages;
 mod ops;
 mod preference;
 mod preflight;
@@ -71,8 +73,10 @@ pub use user::{
 /// How to reach Leviath for one project window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeviathConfig {
-    /// The project root; the sidecar's `--workdir-root`.
-    pub project_root: PathBuf,
+    /// The folder every task's workspace sits in, outside the project
+    /// (`polywright_landing::work_root`): the sidecar's `--workdir-root`,
+    /// and the workdir a graph is validated in.
+    pub workdir_root: PathBuf,
     /// The `lev` binary to use. `None` resolves it from the login shell's PATH,
     /// preferring the running daemon's own executable.
     pub lev: Option<PathBuf>,
@@ -193,7 +197,7 @@ pub struct LeviathBackend {
     lev: Option<PathBuf>,
     /// What a settings server runs on.
     parts: LeviathParts,
-    /// The project root, as a spawn's workdir.
+    /// The workspaces' folder, as the workdir a graph is validated in.
     workdir: String,
     /// The settings servers kept up while a browser sign-in finishes.
     sign_ins: Mutex<Vec<JoinHandle<()>>>,
@@ -208,7 +212,7 @@ impl LeviathBackend {
     /// A backend for `config` running on `parts`.
     pub fn with_parts(config: LeviathConfig, parts: LeviathParts) -> Self {
         let window = config.window.clone();
-        let workdir = config.project_root.to_string_lossy().into_owned();
+        let workdir = config.workdir_root.to_string_lossy().into_owned();
         let lev = config.lev.clone();
         let admin = LeviathParts {
             host: Arc::clone(&parts.host),
@@ -216,7 +220,7 @@ impl LeviathBackend {
             timings: parts.timings.clone(),
         };
         let sidecar = Sidecar::new(Ctx {
-            project_root: config.project_root,
+            workdir_root: config.workdir_root,
             lev: config.lev,
             window: config.window,
             host: parts.host,
@@ -616,6 +620,27 @@ impl Backend for LeviathBackend {
         })
     }
 
+    fn send_message(
+        &self,
+        task: TaskId,
+        text: String,
+    ) -> BoxFuture<'_, Result<MessageDelivery, BackendError>> {
+        Box::pin(async move {
+            let run_id = self.run_id(&task)?;
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            messages::send(&live.client, &run_id, &text, timeout).await
+        })
+    }
+
+    fn progress(&self, task: TaskId) -> BoxFuture<'_, Result<String, BackendError>> {
+        Box::pin(async move {
+            let run_id = self.run_id(&task)?;
+            let live = self.live().await?;
+            messages::progress(&live.client, &run_id, self.sidecar.timings().request).await
+        })
+    }
+
     fn shutdown(&self) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             self.forget_tasks();
@@ -705,6 +730,38 @@ impl Backend for LeviathBackend {
             let live = self.live().await?;
             let timeout = self.sidecar.timings().request;
             workers::worker_outputs(&live.client, &run_id, timeout).await
+        })
+    }
+
+    fn cancel_run(&self, run_id: String) -> BoxFuture<'_, Result<(), BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            live.client
+                .request(CANCEL, json!({ "id": run_id }), timeout)
+                .await
+                .map(drop)
+                .map_err(backend_error)
+        })
+    }
+
+    fn run_region(
+        &self,
+        run_id: String,
+        region: String,
+    ) -> BoxFuture<'_, Result<Option<String>, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            inspect::region(&live.client, &run_id, &region, timeout).await
+        })
+    }
+
+    fn stage_times(&self, run_id: String) -> BoxFuture<'_, Result<Vec<StageTime>, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            inspect::stage_times(&live.client, &run_id, timeout).await
         })
     }
 }

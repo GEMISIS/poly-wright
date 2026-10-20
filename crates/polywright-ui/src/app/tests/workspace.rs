@@ -299,7 +299,11 @@ fn a_panel_s_header_menu_moves_and_renames_it() {
 fn new_content_is_marked_in_the_nav_and_said_in_the_header() {
     let _trace = tracing_guard();
     let mut rig = with_views(three());
+    // Panels that arrived after the first workspace are new until seen.
+    assert_eq!(rig.nav_value("B"), "new");
+    rig.show("B");
     rig.show("A");
+    assert_eq!(rig.nav_value("B"), "", "seen");
     let mut views = three();
     views[0].a2ui = OTHER.parse().expect("json");
     views[1].a2ui = OTHER.parse().expect("json");
@@ -389,19 +393,34 @@ fn project_start_lists_recent_work_and_links_to_it() {
     let mut rig = with_views(three());
     let mut applied = finished_task("t3", "Name quarters");
     applied.disposition = polywright_core::task::TaskDisposition::Applied;
+    let needs = crate::tests::fixtures::conflicted_task(
+        "t4",
+        "Header",
+        polywright_core::task::TaskDisposition::NeedsYou,
+        vec![crate::tests::fixtures::open_conflict(
+            "src/App.tsx",
+            Some("why"),
+        )],
+    );
     rig.emit(Event::Tasks(vec![
-        finished_task("t1", "Add a footer"),
+        crate::tests::fixtures::landed_task("t1", "Add a footer", &["footer.html"]),
         running("t2", "tester", 0),
         applied,
+        needs,
     ]));
     rig.emit(Event::Decisions(vec![decision("d1", "Accent color", 60)]));
     rig.harness.run();
     assert!(rig.has_label("Add a footer"));
-    assert!(rig.has_label("Waiting for your review"));
-    assert!(rig.has_label("Applied"));
+    assert!(rig.has_label("Landed · 1 file"));
+    assert!(rig.has_label("Changes applied"));
+    assert!(rig.has_label("1 file needs you"));
     assert!(rig.has_label("Accent color"));
-    rig.reveal_and_click("Review changes →");
-    assert_eq!(rig.project_screen().ui_state.page, Page::Changes);
+    rig.reveal_and_click("Decide →");
+    assert!(rig.has_label("This task and your edits both changed App.tsx"));
+    rig.click(crate::views::conflict::CLOSE);
+    rig.commands();
+    rig.reveal_and_click("See changes →");
+    assert_eq!(rig.project_screen().ui_state.page, Page::History);
     assert_eq!(
         rig.commands(),
         [Command::LoadDiff(TaskId("t1".to_string()))]
@@ -409,7 +428,7 @@ fn project_start_lists_recent_work_and_links_to_it() {
 
     rig.show("Project start");
     view_all(&mut rig, 0);
-    assert_eq!(rig.project_screen().ui_state.page, Page::Changes);
+    assert_eq!(rig.project_screen().ui_state.page, Page::History);
     rig.show("Project start");
     view_all(&mut rig, 1);
     assert_eq!(rig.project_screen().ui_state.page, Page::Decisions);
@@ -462,9 +481,10 @@ fn project_start_offers_to_finish_setting_up() {
     report.git_repo = false;
     rig.answer_startup(report, Vec::new());
     rig.harness.run();
-    assert!(rig.has_label(
-        "3 of 4 ready — make this folder a repository so every change stays reversible."
-    ));
+    assert!(
+        rig.has_label(crate::views::setup_checklist::ALL_SET),
+        "version control is optional"
+    );
     rig.reveal_and_click("Make it a repository");
     rig.harness.run();
     assert!(rig.has_label(crate::views::setup_checklist::GIT_CONFIRM));
@@ -490,10 +510,10 @@ fn project_start_s_dashed_card_asks_for_a_new_panel_and_cards_say_what_changed()
 }
 
 #[test]
-fn the_meta_line_says_the_stack_then_the_place() {
+fn the_meta_line_says_the_tools_then_the_place() {
     use crate::views::project_start::meta_line;
     let project = super::project();
     assert_eq!(meta_line(&project, &[]).chars().count(), 48);
-    let stack = ["Rust".to_string(), "egui".to_string()];
-    assert!(meta_line(&project, &stack).starts_with("Rust, egui · /Users"));
+    let tools = ["Rust".to_string(), "egui".to_string()];
+    assert!(meta_line(&project, &tools).starts_with("Rust, egui · /Users"));
 }

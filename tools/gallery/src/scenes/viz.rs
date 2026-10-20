@@ -51,7 +51,7 @@ const ROADMAP_JSON: &str = r#"{"status": "On track", "release": "Release 0.4", "
 
 /// `document` with each `{"file"}` binding replaced by what `files` hold
 /// there, the way the app resolves it once it reads the project's files.
-fn inline(document: Value, files: &BTreeMap<&str, &str>) -> Value {
+pub(super) fn inline(document: Value, files: &BTreeMap<&str, &str>) -> Value {
     match document {
         Value::Object(fields) => {
             if let Some(Value::String(file)) = fields.get("file") {

@@ -7,8 +7,9 @@
 
 use polywright_backend::ToolSpec;
 use polywright_backend::tools::{
-    ASK_USER, CHECK_CAPABILITY, CREATE_SPECIALIST, DISPATCH_SPECIALIST, LIST_DIR, PROPOSE_PROJECT,
-    PROPOSE_VIEW, READ_FILE, RECORD_ASSUMPTION, REPORT_BUG, SEARCH_FILES,
+    ASK_USER, CHECK_CAPABILITY, CHECK_ENVIRONMENT, CREATE_SPECIALIST, DISPATCH_SPECIALIST,
+    FOLLOW_UP_TASK, LIST_DIR, MESSAGE_TASK, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL, PROPOSE_VIEW,
+    READ_FILE, RECORD_ASSUMPTION, REPORT_BUG, SEARCH_FILES, STOP_TASK, TASK_STATUS,
 };
 use serde_json::{Value, json};
 
@@ -39,12 +40,14 @@ pub(crate) const AUTONOMY_LEVELS: [&str; 3] = ["guide_me", "balanced", "autonomo
 pub(crate) const DIRECTIONS: [&str; 2] = ["read", "write"];
 /// `ConnectHow`'s kinds, as serde tags them.
 pub(crate) const CONNECT_KINDS: [&str; 4] = ["api_key", "sign_in", "endpoint", "script"];
+/// `Resolution`, as serde writes it.
+pub(crate) const RESOLUTIONS: [&str; 4] = ["merged", "ours", "theirs", "unresolved"];
 
 const CATEGORY_HELP: &str = "What the decision is about. product: behaviour and scope. design: \
     user-facing design and copy. code: structure inside the existing architecture. testing: tests \
     and verification. dependencies: adding, removing or upgrading them. architecture: core \
     technology and frameworks. data: the data model and stored data, including migrations. \
-    destructive: deleting or overwriting work outside a task branch. external: pushing, \
+    destructive: deleting or overwriting work outside a task's copy of the project. external: pushing, \
     publishing, deploying, or sending anything off the machine. spending: money, or opting into \
     data sharing. security: credentials, secrets and access. licensing: licenses. environment: \
     the user's tools and setup, such as their Leviath installation. other: anything else. \
@@ -62,6 +65,10 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         ask_user(),
         record_assumption(),
         dispatch_specialist(specialists),
+        follow_up_task(specialists),
+        task_status(),
+        message_task(),
+        stop_task(),
         create_specialist(),
         check_capability(),
         propose_view(),
@@ -71,7 +78,14 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
 
 /// The Project Creator's tools.
 pub(crate) fn project_creator() -> Vec<ToolSpec> {
-    vec![ask_user(), propose_project(), read_file(), list_dir()]
+    vec![
+        ask_user(),
+        propose_project(),
+        read_file(),
+        list_dir(),
+        check_environment(),
+        propose_version_control(),
+    ]
 }
 
 /// The Project Creator's tools for a codebase that already exists: it reads
@@ -83,6 +97,8 @@ pub(crate) fn existing_project_creator() -> Vec<ToolSpec> {
         search_files(),
         ask_user(),
         propose_project(),
+        check_environment(),
+        propose_version_control(),
     ]
 }
 
@@ -177,15 +193,16 @@ fn ask_user() -> ToolSpec {
     spec(
         ASK_USER,
         "Ask the user one question and wait for the answer, which comes back as this tool's \
-         result. Every one-way door goes through here. Offer 2-4 options with a recommendation \
-         unless the answer is open, such as a name. Call it on its own, as the last call of your \
-         turn, and don't repeat the question in your reply.",
+         result. Every one-way door goes through here. Offer 2-4 options unless the answer is \
+         open, such as a name. Recommend one only when the user's own evidence (what they said, \
+         their files, check_environment) points to it, never out of habit. Call it on its own, \
+         as the last call of your turn, and don't repeat the question in your reply.",
         json!({
             "type": "object",
             "properties": {
                 "question": {
                     "type": "string",
-                    "description": "The question, in one or two sentences, saying why you recommend what you recommend."
+                    "description": "The question, in one or two sentences. When you recommend an option, say which evidence points to it."
                 },
                 "options": {
                     "type": "array",
@@ -210,7 +227,7 @@ fn ask_user() -> ToolSpec {
                 "recommended": {
                     "type": "integer",
                     "minimum": 0,
-                    "description": "The index in options of the one you recommend, starting at 0."
+                    "description": "The index in options, starting at 0, of the one the user's evidence points to. Leave it out when nothing they said or have points to one."
                 },
                 "allow_free_text": {
                     "type": "boolean",
@@ -257,7 +274,7 @@ fn record_assumption() -> ToolSpec {
                 },
                 "rationale": {
                     "type": "string",
-                    "description": "Why it is a reasonable default for this project."
+                    "description": "Why it fits this project, from what the user said or already has."
                 },
                 "category": {
                     "type": "string",
@@ -283,9 +300,11 @@ fn record_assumption() -> ToolSpec {
 fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
     spec(
         DISPATCH_SPECIALIST,
-        "Hand one bounded, testable task to a specialist. It works in its own git worktree and \
-         branch. Its result (status, the specialist's summary and the changed files) comes back \
-         as this tool's result when it finishes.",
+        "Hand one bounded, testable task to a specialist. It works in its own copy of the \
+         project, and runs on its own: this returns at once, saying it started and giving the \
+         task's id, and the conversation goes on. When it finishes, its card appears in the \
+         conversation and its result is in the `tasks` context; task_status gives the whole \
+         report.",
         json!({
             "type": "object",
             "properties": {
@@ -314,6 +333,116 @@ fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                 }
             },
             "required": ["specialist", "title", "task"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+fn follow_up_task(specialists: &[&str]) -> ToolSpec {
+    spec(
+        FOLLOW_UP_TASK,
+        "Start a new task that builds on a finished one: changes to what it did, a fix, or the \
+         next step. Its specialist is told what the earlier task did (its summary and changed \
+         files), then your request. It runs on its own, like dispatch_specialist, and returns \
+         at once with the new task's id. A task still running has no result yet: wait for its \
+         card.",
+        json!({
+            "type": "object",
+            "properties": {
+                "from": {
+                    "type": "string",
+                    "description": "The id of the finished task it follows up on, as the `tasks` context shows it in brackets."
+                },
+                "specialist": {
+                    "type": "string",
+                    "enum": specialists,
+                    "description": "The specialist's id; the earlier task's specialist when left out."
+                },
+                "title": {
+                    "type": "string",
+                    "description": "A short title for the task list, such as \"Fix the preview path\"."
+                },
+                "task": {
+                    "type": "string",
+                    "description": "What to do now and why: what to change about the earlier task's work, or the next step."
+                },
+                "constraints": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "What it must not do, one item each."
+                },
+                "acceptance": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "How to tell it is done, one concrete, checkable criterion each."
+                }
+            },
+            "required": ["from", "title", "task"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+fn task_status() -> ToolSpec {
+    spec(
+        TASK_STATUS,
+        "Where a task stands, in full: its specialist, when it started, its status and stage, \
+         and, once it has finished, its summary, changed files and notes. Leave task out for \
+         every task in a line each. The `tasks` context already has the latest tasks; call this \
+         for more.",
+        json!({
+            "type": "object",
+            "properties": {
+                "task": {
+                    "type": "string",
+                    "description": "The task's id, as the `tasks` context shows it in brackets. Leave it out for every task."
+                }
+            },
+            "additionalProperties": false
+        }),
+    )
+}
+
+fn message_task() -> ToolSpec {
+    spec(
+        MESSAGE_TASK,
+        "Tell a running task something, to adjust it without stopping it, such as \"use port \
+         3000 instead\". Its agents read the message on their next turn and keep their work so \
+         far. Returns whether it was delivered; a task whose current step does not take \
+         messages, or one that has finished, is not told, and the result says which.",
+        json!({
+            "type": "object",
+            "properties": {
+                "task": {
+                    "type": "string",
+                    "description": "The running task's id, as the `tasks` context shows it in brackets."
+                },
+                "message": {
+                    "type": "string",
+                    "description": "What to tell it, in the user's words where they fit, and plainly enough that it can act on it alone."
+                }
+            },
+            "required": ["task", "message"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+fn stop_task() -> ToolSpec {
+    spec(
+        STOP_TASK,
+        "Stop a running task, when the user asks you to: its run is cancelled and what it did \
+         so far is discarded. Its card shows when it has stopped. A task that has finished \
+         cannot be stopped.",
+        json!({
+            "type": "object",
+            "properties": {
+                "task": {
+                    "type": "string",
+                    "description": "The task's id, as the `tasks` context shows it in brackets."
+                }
+            },
+            "required": ["task"],
             "additionalProperties": false
         }),
     )
@@ -370,15 +499,17 @@ fn view_schema() -> Value {
 fn propose_project() -> ToolSpec {
     spec(
         PROPOSE_PROJECT,
-        "Propose the project. The user confirms first: accepting creates .polywright/, a git \
-         repository if there is none, and starts the scaffolding specialist with `scaffold` \
-         unless it is empty. If they want changes, ask what, then propose again.",
+        "Propose the project, whatever kind it is: software, a video channel, a shop's social \
+         media, research. The user confirms first: accepting creates .polywright/ and starts the \
+         project setup specialist with `starting_setup` unless it is empty. It sets up no version \
+         control: settle that first with propose_version_control, and only when the evidence \
+         says this project needs it. If they want changes, ask what, then propose again.",
         json!({
             "type": "object",
             "properties": {
                 "name": {
                     "type": "string",
-                    "description": "The product's name."
+                    "description": "The project's name."
                 },
                 "description": {
                     "type": "string",
@@ -386,28 +517,68 @@ fn propose_project() -> ToolSpec {
                 },
                 "kind": {
                     "type": "string",
-                    "description": "What kind of product, such as \"static web app\" or \"command-line tool\"."
+                    "description": "What the project is, in the user's own words, such as \"a weekly YouTube channel\", \"social media for a bakery\" or \"static web app\"."
                 },
-                "stack": {
+                "tools": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "The main languages, frameworks and tools, such as [\"html\", \"javascript\", \"node:test\"]."
+                    "description": "The tools the workflow uses: apps, services and languages, such as [\"DaVinci Resolve\", \"YouTube Studio\"] or [\"html\", \"javascript\"]. Only tools the user uses or agreed to, or the evidence shows."
                 },
                 "rationale": {
                     "type": "string",
-                    "description": "Why this stack suits the product and the agents building it."
+                    "description": "Why these tools and this setup suit the project and the agents working on it, and the evidence behind them."
                 },
                 "autonomy": {
                     "type": "string",
                     "enum": AUTONOMY_LEVELS,
                     "description": "How much the user wants to be consulted on decisions that are easy to undo: guide_me, balanced or autonomous."
                 },
-                "scaffold": {
+                "starting_setup": {
                     "type": "string",
-                    "description": "Precise instructions for the scaffolding specialist: the layout, the files and what each holds, the test runner and exact test command, a .gitignore, and a README covering what it is, how to run it and how to test it. Leave it empty for a codebase that already exists: empty means nothing is scaffolded."
+                    "description": "Precise instructions for the project setup specialist: the smallest useful starting setup for this kind of project, such as folders, templates, checklists, scripts or configuration, what each holds, and a README when it helps. For software with tests, the test runner and exact test command; never a test command otherwise. A .gitignore only if the project uses git. Leave it empty for a project that already exists: empty means nothing is set up."
                 }
             },
             "required": ["name", "description", "kind", "rationale"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+fn check_environment() -> ToolSpec {
+    spec(
+        CHECK_ENVIRONMENT,
+        "See what the user's own setup says about how they work, before you recommend version \
+         control or any tool: whether this folder or one around it is already under version \
+         control (git, Jujutsu, Mercurial, Subversion), what their other projects in their \
+         projects folder use, whether git has a global identity, and which toolchains and \
+         tools are installed. It reads, asks nothing and changes nothing.",
+        json!({
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+        }),
+    )
+}
+
+fn propose_version_control() -> ToolSpec {
+    spec(
+        PROPOSE_VERSION_CONTROL,
+        "Ask the user whether to make this folder a git repository, with what is in it now as \
+         the first commit. Call it only after check_environment, and only when the evidence says \
+         this project needs version control: a planning-only or writing project may not. \
+         PolyWright shows the user what check_environment found beside your reason; it is a \
+         one-way door, so it is theirs to decide. The answer comes back as this tool's result. \
+         Never for a folder that is already in a repository.",
+        json!({
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "type": "string",
+                    "description": "Why this project needs version control, from the evidence, in one sentence the user reads, such as \"Your other projects use git, and this one is code.\""
+                }
+            },
+            "required": ["reason"],
             "additionalProperties": false
         }),
     )
@@ -542,6 +713,47 @@ pub(crate) fn bug_filed() -> Value {
             }
         },
         "required": ["issue_url"],
+        "additionalProperties": false
+    })
+}
+
+/// How the conflict resolver settled one file: a `FileResolved`, each
+/// `resolve_file` worker's answer.
+pub(crate) fn file_resolved() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "path": {
+                "type": "string",
+                "description": "The file, relative to the project root, exactly as the task names it."
+            },
+            "outcome": {
+                "type": "string",
+                "enum": RESOLUTIONS,
+                "description": "merged: the file in the workspace holds the merge, with no conflict marker left. ours: the project's version wins. theirs: the task's version wins. unresolved: it could not be settled safely, so the user decides."
+            },
+            "why": {
+                "type": "string",
+                "description": "Why, in one plain line a person can read."
+            }
+        },
+        "required": ["path", "outcome", "why"],
+        "additionalProperties": false
+    })
+}
+
+/// The conflict resolver's answer: a `ConflictsResolved`.
+pub(crate) fn conflicts_resolved() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "files": {
+                "type": "array",
+                "items": file_resolved(),
+                "description": "Every conflicted file, exactly once."
+            }
+        },
+        "required": ["files"],
         "additionalProperties": false
     })
 }

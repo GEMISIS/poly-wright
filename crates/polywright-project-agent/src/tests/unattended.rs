@@ -38,7 +38,7 @@ fn the_setting_is_saved_reported_and_read_for_new_runs() {
 }
 
 #[test]
-fn running_without_asking_leaves_one_way_doors_and_apply_to_the_user() {
+fn running_without_asking_still_leaves_one_way_doors_to_the_user() {
     let architecture = json!({
         "summary": "Split the app",
         "assumption": "Use two services",
@@ -52,7 +52,7 @@ fn running_without_asking_leaves_one_way_doors_and_apply_to_the_user() {
                 call("oneway", RECORD_ASSUMPTION, architecture),
                 call("work", DISPATCH_SPECIALIST, dispatch_args("coder")),
             ]),
-            reply("Done. Review it in Changes."),
+            reply("Started. Review it in Changes once it is done."),
         ],
         vec![accepted()],
         BackendStatus::Ready {
@@ -73,7 +73,7 @@ fn running_without_asking_leaves_one_way_doors_and_apply_to_the_user() {
     let request = &h.rig.backend.wait_started(1)[0];
     assert!(request.run_without_asking);
 
-    // Its changes still wait for the user: nothing is applied.
+    // Its changes land like any task's, and git is not touched.
     h.rig.backend.emit(
         &task,
         TaskEvent::Finished {
@@ -85,18 +85,21 @@ fn running_without_asking_leaves_one_way_doors_and_apply_to_the_user() {
             }),
         },
     );
-    h.until("the report's turn", &|seen| {
-        seen.iter()
-            .filter(|e| matches!(e, Event::TurnFinished { .. }))
-            .count()
-            == 2
+    h.message("the task's card", &|c| {
+        matches!(
+            c,
+            polywright_core::conversation::MessageContent::TaskFinished { .. }
+        )
     });
     let tasks = h.rig.store.inner.load_tasks().unwrap();
     let record = tasks.iter().find(|record| record.id == task).unwrap();
     assert_eq!(record.status, TaskStatus::Succeeded);
-    assert_eq!(record.disposition, TaskDisposition::Pending);
+    assert_eq!(record.disposition, TaskDisposition::Landed);
     let vcs = h.rig.vcs.calls();
-    assert!(!vcs.iter().any(|call| call.starts_with("apply")), "{vcs:?}");
+    assert!(
+        !vcs.iter().any(|call| call.starts_with("commit")),
+        "{vcs:?}"
+    );
 
     // A one-way door is still the user's, even for an autonomous agent.
     let second = &h.requests(2)[1];

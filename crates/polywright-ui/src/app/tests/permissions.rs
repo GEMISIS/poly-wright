@@ -485,7 +485,8 @@ fn answering_in_the_drawer_settles_the_dialog() {
     rig.click(CLOSE);
     rig.harness.run();
     rig.commands();
-    rig.click("Tasks 1");
+    let tab = super::tasks::tasks_tab(&rig);
+    rig.click(&tab);
     rig.click("Add a footer");
     rig.click("Allow");
     assert_eq!(rig.commands(), [answer("t1", true, None)]);
@@ -581,7 +582,6 @@ fn generating() -> Rig {
     });
     for (step, state) in [
         (CreationStep::SaveConfig, StepState::Done),
-        (CreationStep::VersionControl, StepState::Done),
         (CreationStep::Scaffold, StepState::Running),
         (CreationStep::Panels, StepState::Pending),
     ] {
@@ -627,7 +627,7 @@ fn the_scaffold_waits_for_your_ok_and_review_brings_the_request_back() {
     assert!(!rig.has_label(TITLE));
     assert!(rig.has_label("Project Creator · waiting for you"));
     assert_eq!(
-        row_value(&rig, "Scaffold the project: waiting for you"),
+        row_value(&rig, "Set up the project: waiting for you"),
         WAITING_OK
     );
     assert!(
@@ -642,7 +642,7 @@ fn the_scaffold_waits_for_your_ok_and_review_brings_the_request_back() {
     assert_eq!(rig.commands(), [answer("t1", true, None)]);
     rig.click(CLOSE);
     assert_eq!(
-        row_value(&rig, "Scaffold the project: running"),
+        row_value(&rig, "Set up the project: running"),
         ANSWERED,
         "until the step reports again"
     );
@@ -670,7 +670,7 @@ fn the_scaffolder_s_own_request_holds_the_scaffold_whatever_it_says() {
     );
     rig.click(CLOSE);
     assert!(
-        rig.has_label("Scaffold the project: running"),
+        rig.has_label("Set up the project: running"),
         "another agent's request is not the scaffold's"
     );
     ask(
@@ -680,6 +680,6 @@ fn the_scaffolder_s_own_request_holds_the_scaffold_whatever_it_says() {
         Door::OneWay,
     );
     rig.click(CLOSE);
-    assert!(rig.has_label("Scaffold the project: waiting for you"));
+    assert!(rig.has_label("Set up the project: waiting for you"));
     assert!(rig.has_label("Generate the workspace panels: pending"));
 }

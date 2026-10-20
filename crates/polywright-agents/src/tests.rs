@@ -4,12 +4,14 @@
 use std::collections::BTreeSet;
 
 use polywright_backend::tools::{
-    ASK_USER, AskUserArgs, BUG_FILER_STAGE, BugFiled, CHECK_CAPABILITY, CREATE_SPECIALIST,
-    CheckCapabilityArgs, CreateSpecialistArgs, DISPATCH_SPECIALIST, DispatchArgs, LIST_DIR,
-    ListDirArgs, PANEL_BUILDER_STAGE, PROPOSE_PROJECT, PROPOSE_VIEW, PanelsDesigned,
-    ProposeProjectArgs, ProposeViewArgs, READ_FILE, RECORD_ASSUMPTION, REPORT_BUG, ReadFileArgs,
-    RecordAssumptionArgs, ReportBugArgs, SEARCH_FILES, ScoutReport, SearchFilesArgs,
-    SpecialistDraft,
+    ASK_USER, AskUserArgs, BUG_FILER_STAGE, BugFiled, CHECK_CAPABILITY, CHECK_ENVIRONMENT,
+    CREATE_SPECIALIST, CheckCapabilityArgs, CheckEnvironmentArgs, CreateSpecialistArgs,
+    DISPATCH_SPECIALIST, DispatchArgs, FOLLOW_UP_TASK, FollowUpTaskArgs, LIST_DIR, ListDirArgs,
+    MESSAGE_TASK, MessageTaskArgs, PANEL_BUILDER_STAGE, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL,
+    PROPOSE_VIEW, PanelsDesigned, PanelsPlanned, ProposeProjectArgs, ProposeVersionControlArgs,
+    ProposeViewArgs, READ_FILE, RECORD_ASSUMPTION, REPORT_BUG, ReadFileArgs, RecordAssumptionArgs,
+    ReportBugArgs, SEARCH_FILES, STOP_TASK, ScoutReport, SearchFilesArgs, SpecialistDraft,
+    StopTaskArgs, TASK_STATUS, TaskStatusArgs,
 };
 use polywright_backend::{AgentCatalog, SpecialistDefinition, ToolSpec};
 use polywright_core::capability::{ConnectHow, ContentNeed, Direction};
@@ -20,6 +22,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use super::*;
+
+mod resolver;
 
 // ── A tiny JSON Schema checker ───────────────────────────────────────────────
 // Just the keywords these schemas use: type, enum, properties, required,
@@ -250,6 +254,25 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "acceptance": ["npm test passes", "A todo without a date still renders"]
         }),
     );
+    holds::<FollowUpTaskArgs>(
+        &tools,
+        FOLLOW_UP_TASK,
+        json!({
+            "from": "task_0192",
+            "specialist": "coder",
+            "title": "Fix the preview path",
+            "task": "Point the app preview panel at dist/index.html.",
+            "constraints": ["Keep the panel's id"],
+            "acceptance": ["The preview shows the built app"]
+        }),
+    );
+    holds::<TaskStatusArgs>(&tools, TASK_STATUS, json!({"task": "task_0192"}));
+    holds::<StopTaskArgs>(&tools, STOP_TASK, json!({"task": "task_0192"}));
+    holds::<MessageTaskArgs>(
+        &tools,
+        MESSAGE_TASK,
+        json!({"task": "task_0192", "message": "Use port 3000 instead of 5173."}),
+    );
     holds::<CreateSpecialistArgs>(
         &tools,
         CREATE_SPECIALIST,
@@ -336,11 +359,17 @@ fn every_project_creator_tool_matches_its_argument_type() {
             "name": "Tally",
             "description": "A habit tracker for the browser.",
             "kind": "static web app",
-            "stack": ["html", "javascript", "node:test"],
+            "tools": ["html", "javascript", "node:test"],
             "rationale": "Plain files, a headless test runner, nothing to install.",
             "autonomy": "balanced",
-            "scaffold": "index.html, app.js, test/app.test.js, README.md; test with node --test."
+            "starting_setup": "index.html, app.js, test/app.test.js, README.md; test with node --test."
         }),
+    );
+    holds::<CheckEnvironmentArgs>(&tools, CHECK_ENVIRONMENT, json!({}));
+    holds::<ProposeVersionControlArgs>(
+        &tools,
+        PROPOSE_VERSION_CONTROL,
+        json!({"reason": "Your other projects use git, and this one is code."}),
     );
 }
 
@@ -366,11 +395,17 @@ fn every_existing_project_creator_tool_matches_its_argument_type() {
             "name": "Tally",
             "description": "A habit tracker for the browser.",
             "kind": "static web app",
-            "stack": ["html", "javascript", "node:test"],
+            "tools": ["html", "javascript", "node:test"],
             "rationale": "Plain files and a headless test runner already.",
             "autonomy": "balanced",
-            "scaffold": ""
+            "starting_setup": ""
         }),
+    );
+    holds::<CheckEnvironmentArgs>(&tools, CHECK_ENVIRONMENT, json!({}));
+    holds::<ProposeVersionControlArgs>(
+        &tools,
+        PROPOSE_VERSION_CONTROL,
+        json!({"reason": "The code is here, and your other projects use git."}),
     );
 }
 
@@ -471,14 +506,13 @@ fn enums_list_exactly_the_serde_names() {
 fn dispatch_offers_exactly_the_catalogs_specialists() {
     let catalog = catalog();
     let ids: Vec<Value> = catalog.specialists.iter().map(|s| json!(s.id)).collect();
-    assert_eq!(
-        enum_of(
-            &catalog.project_agent.tools,
-            DISPATCH_SPECIALIST,
-            "specialist"
-        ),
-        ids
-    );
+    for name in [DISPATCH_SPECIALIST, FOLLOW_UP_TASK] {
+        assert_eq!(
+            enum_of(&catalog.project_agent.tools, name, "specialist"),
+            ids,
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -494,6 +528,10 @@ fn the_agents_have_the_contracted_tools_in_order() {
             ASK_USER,
             RECORD_ASSUMPTION,
             DISPATCH_SPECIALIST,
+            FOLLOW_UP_TASK,
+            TASK_STATUS,
+            MESSAGE_TASK,
+            STOP_TASK,
             CREATE_SPECIALIST,
             CHECK_CAPABILITY,
             PROPOSE_VIEW,
@@ -502,11 +540,26 @@ fn the_agents_have_the_contracted_tools_in_order() {
     );
     assert_eq!(
         tool_names(&catalog.project_creator.tools),
-        [ASK_USER, PROPOSE_PROJECT, READ_FILE, LIST_DIR]
+        [
+            ASK_USER,
+            PROPOSE_PROJECT,
+            READ_FILE,
+            LIST_DIR,
+            CHECK_ENVIRONMENT,
+            PROPOSE_VERSION_CONTROL
+        ]
     );
     assert_eq!(
         tool_names(&catalog.existing_project_creator.tools),
-        [READ_FILE, LIST_DIR, SEARCH_FILES, ASK_USER, PROPOSE_PROJECT]
+        [
+            READ_FILE,
+            LIST_DIR,
+            SEARCH_FILES,
+            ASK_USER,
+            PROPOSE_PROJECT,
+            CHECK_ENVIRONMENT,
+            PROPOSE_VERSION_CONTROL
+        ]
     );
     for t in catalog
         .project_agent
@@ -568,8 +621,9 @@ fn the_project_agent_names_every_one_way_category_and_tool() {
         "model/obj",
         "If they declined",
         "if they dismiss it",
-        "Changes view",
-        "Apply or Discard",
+        "land in the project on their own",
+        "conflict resolver",
+        "undo it, in History",
         "Never claim work was done that wasn't",
         "not allowed to assume",
         "2-4 options",
@@ -592,6 +646,68 @@ fn the_project_agent_names_every_one_way_category_and_tool() {
 }
 
 #[test]
+fn the_project_agent_keeps_talking_while_tasks_run() {
+    let catalog = catalog();
+    let text = &catalog.project_agent.instructions;
+    for phrase in [
+        // When work becomes a task, and when it is a conversation.
+        "# A task, or the conversation",
+        "A dedicated task, for work that takes time or changes files",
+        "An answer in the conversation",
+        // Dispatching returns at once, and the user hears of it.
+        "return at once, saying the task started and giving its id",
+        "tell the user in a sentence or two that you started it",
+        "stay available",
+        // Tasks run side by side; dependent work waits.
+        "Independent tasks may run at once",
+        "Work that depends on another task waits for it",
+        "once that task's card shows it finished, or when the user asks",
+        "use follow_up_task",
+        // No turn of its own when a task ends.
+        "You get no turn of your own when a task ends",
+        // Questions about tasks are answered from their status.
+        "Answer questions about tasks",
+        "from their status in the `tasks` context",
+        "call task_status",
+        // Stopping is the user's call.
+        "stop_task only when the user asks you to",
+        // Adjusting a running task is a message, not a restart.
+        "tell it with message_task rather than stopping and restarting it",
+        "it keeps its work so far",
+        "doesn't take messages, or that it has finished",
+    ] {
+        assert!(text.contains(phrase), "says {phrase:?}");
+    }
+    assert!(!text.contains("one at a time, each informed by the last result"));
+    assert!(!text.contains("comes back as the result of dispatch_specialist"));
+    let order = |phrase: &str| text.find(phrase).expect(phrase);
+    assert!(order("# A task, or the conversation") < order("# While tasks run"));
+    assert!(order("# While tasks run") < order("# Dispatching specialists"));
+    let dispatch = &tool(&catalog.project_agent.tools, DISPATCH_SPECIALIST).description;
+    assert!(dispatch.contains("runs on its own"), "{dispatch}");
+    assert!(!dispatch.contains("comes back as this tool's result"));
+}
+
+#[test]
+fn the_project_agent_never_assumes_a_project_is_software() {
+    let catalog = catalog();
+    let text = &catalog.project_agent.instructions;
+    for phrase in [
+        "Never assume a project is software",
+        "editing a video, writing and scheduling posts",
+        "create one with create_specialist",
+        "for software, the tests that must pass",
+        "the investigator answers questions about the project's files",
+    ] {
+        assert!(text.contains(phrase), "says {phrase:?}");
+    }
+    assert!(
+        !text.contains("including the tests that must pass"),
+        "acceptance never assumes tests"
+    );
+}
+
+#[test]
 fn the_project_creator_covers_the_interview_and_names_its_tools() {
     let catalog = catalog();
     let text = &catalog.project_creator.instructions;
@@ -602,22 +718,116 @@ fn the_project_creator_covers_the_interview_and_names_its_tools() {
         "Guide me",
         "Balanced",
         "Autonomous",
-        "users",
-        "platform",
-        "Integrations",
+        "The outcome",
+        "The workflow",
+        "The tools they already use",
+        "Start from the evidence",
+        "What to automate",
         "Concerns",
+        "# Only for software",
+        "platform",
+        "integrations",
+        "Never ask about a stack, a package manager, a test runner or a platform for a project \
+         that isn't software",
+        "Never assume a project is software",
         "closed binary formats",
         "GUI-only toolchains",
         "no test runner",
         "heavy native SDKs without a command-line build",
-        "scaffold",
+        "When the project is software, push back",
+        "starting_setup",
+        "the smallest useful starting setup for this kind of project",
+        "templates, checklists, scripts or configuration",
+        "Never a test command for a project that isn't software with tests",
+        "\"a weekly YouTube channel\"",
+        "tools: the apps, services and languages",
+        "Recommend nothing out of habit",
+        "Call check_environment once, before any question about tools",
+        "# Version control and other tools",
+        "may not",
+        "call propose_version_control with your reason, before propose_project",
+        "If it isn't needed, don't ask",
+        "Treat every other tool the same way",
+        "for software the stack, the package manager and the test runner",
+        "Never pick one because it is popular or usual",
+        "A .gitignore only if the project uses git",
+        "it never sets up version control",
     ] {
         assert!(text.contains(phrase), "says {phrase:?}");
     }
+    for habit in [
+        "right for most people",
+        "a git repository if there is none",
+        "scaffold",
+        "stack:",
+        "new product",
+    ] {
+        assert!(!text.contains(habit), "no longer says {habit:?}");
+    }
+    let order = |phrase: &str| text.find(phrase).expect(phrase);
+    assert!(order("# The interview") < order("# Only for software"));
+    assert!(order("# Only for software") < order("Ask one question at a time"));
 }
 
 #[test]
-fn the_existing_project_creator_reads_first_and_proposes_no_scaffold() {
+fn no_agent_recommends_out_of_habit() {
+    let catalog = catalog();
+    let agent = &catalog.project_agent.instructions;
+    for phrase in [
+        "Recommend nothing out of habit",
+        "Set `recommended` only when the user's own evidence points to an option",
+        "never from habit",
+    ] {
+        assert!(agent.contains(phrase), "says {phrase:?}");
+    }
+    assert!(!agent.contains("sensible default"));
+    assert!(!agent.contains("with options and a recommendation"));
+    for tools in [
+        &catalog.project_agent.tools,
+        &catalog.project_creator.tools,
+        &catalog.existing_project_creator.tools,
+    ] {
+        let ask = tool(tools, ASK_USER);
+        assert!(ask.description.contains("never out of habit"));
+        let recommended = &ask.parameters["properties"]["recommended"]["description"];
+        assert!(
+            recommended
+                .as_str()
+                .unwrap()
+                .contains("Leave it out when nothing")
+        );
+    }
+    let creator = &catalog.project_creator.tools;
+    let propose = tool(creator, PROPOSE_PROJECT);
+    assert!(
+        propose
+            .description
+            .contains("It sets up no version control")
+    );
+    assert!(
+        !propose
+            .description
+            .contains("a git repository if there is none")
+    );
+    let version = tool(creator, PROPOSE_VERSION_CONTROL);
+    for phrase in ["only after check_environment", "one-way door", "may not"] {
+        assert!(version.description.contains(phrase), "says {phrase:?}");
+    }
+    let assumption = tool(&catalog.project_agent.tools, RECORD_ASSUMPTION);
+    assert!(
+        !assumption.parameters["properties"]["rationale"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("default")
+    );
+    let scaffolder = serde_json::to_string(&specialist(&catalog, SCAFFOLDER_ID).graph).unwrap();
+    assert!(scaffolder.contains("only when the instructions ask for one"));
+    assert!(scaffolder.contains("never a"));
+    assert!(!scaffolder.contains("prefer the standard library"));
+}
+
+#[test]
+fn the_existing_project_creator_reads_first_and_proposes_no_starting_setup() {
     let catalog = catalog();
     let text = &catalog.existing_project_creator.instructions;
     assert_ne!(text, &catalog.project_creator.instructions);
@@ -626,14 +836,20 @@ fn the_existing_project_creator_reads_first_and_proposes_no_scaffold() {
     }
     for phrase in [
         "already exists",
-        "Read the code first",
+        "Read the project first",
+        "any other work kept in a folder",
+        "Never assume a project is software",
+        "When it is software, read the manifests too",
+        "What they want agents to do or help with",
+        "Never ask about a stack or a test runner for a project that isn't software",
+        "When the project is software, push back",
         "Before you say anything, read the project",
         "Summarize what you found",
         "plain language",
         "Ask only what you cannot infer",
         "How much they want to be consulted. Always ask this",
-        "What the product is for, only when",
-        "Don't ask about the stack",
+        "What the project is for and how its work flows, only when",
+        "Don't ask what the files answer",
         "Guide me",
         "Balanced",
         "Autonomous",
@@ -641,13 +857,20 @@ fn the_existing_project_creator_reads_first_and_proposes_no_scaffold() {
         "closed binary formats",
         "GUI-only toolchains",
         "no test runner",
-        "scaffold: leave it empty",
-        "git repository if it is not one",
+        "starting_setup: leave it empty",
+        "Call check_environment too",
+        "recommending none of them",
+        "only when the folder has none and the evidence says the project needs it",
+        "If the folder is already under version control, or the project doesn't need it, don't ask",
+        "changes nothing else",
     ] {
         assert!(text.contains(phrase), "says {phrase:?}");
     }
+    for habit in ["right for most people", "git repository if it is not one"] {
+        assert!(!text.contains(habit), "no longer says {habit:?}");
+    }
     let order = |phrase: &str| text.find(phrase).expect(phrase);
-    assert!(order("# Read the code first") < order("# Summarize what you found"));
+    assert!(order("# Read the project first") < order("# Summarize what you found"));
     assert!(order("# Summarize what you found") < order("# Ask only what you cannot infer"));
     assert!(order("# Ask only what you cannot infer") < order("# Proposing the set-up"));
 }
@@ -724,7 +947,7 @@ fn the_specialists_are_the_contracted_four() {
         [
             (CODER_ID, "Coder", false),
             (INVESTIGATOR_ID, "Investigator", true),
-            (SCAFFOLDER_ID, "Scaffolder", false),
+            (SCAFFOLDER_ID, "Project setup", false),
             (PANEL_DESIGNER_ID, "Panel designer", false),
         ]
     );
@@ -1041,12 +1264,65 @@ fn the_scaffolder_plans_without_writing_or_running_anything() {
 }
 
 #[test]
+fn project_setup_sets_up_any_kind_of_project_and_tests_only_software() {
+    let catalog = catalog();
+    let setup = specialist(&catalog, SCAFFOLDER_ID);
+    assert_eq!(setup.id, "scaffolder", "the graph id stays");
+    assert_eq!(setup.name, "Project setup");
+    assert_eq!(setup.graph["title"], "PolyWright project setup");
+    assert!(setup.description.contains("for any kind of project"));
+    let prompt = |name: &str| {
+        stages(&setup.graph)
+            .iter()
+            .find(|stage| stage["name"] == name)
+            .and_then(|stage| stage["system_prompt"].as_str())
+            .unwrap_or_else(|| panic!("a {name} prompt"))
+            .to_string()
+    };
+    let plan = prompt("plan");
+    for phrase in [
+        "A project can be any kind",
+        "templates, checklists, scripts or configuration",
+        "when a README helps",
+        "the check command, only when there is one",
+        "Never a test",
+        "smallest useful starting setup for this kind of project",
+    ] {
+        assert!(plan.contains(phrase), "plan says {phrase:?}");
+    }
+    let verify = prompt("verify");
+    for phrase in [
+        "Every folder and file in `plan` exists",
+        "When the plan has a check command",
+        "no check command, run nothing",
+    ] {
+        assert!(verify.contains(phrase), "verify says {phrase:?}");
+    }
+    assert!(prompt("build").contains("none when the\nplan needs none"));
+    let words = serde_json::to_string(&setup.graph).unwrap();
+    for coding in [
+        "skeleton",
+        "scaffold instructions",
+        "and stack",
+        "the product",
+    ] {
+        assert!(!words.contains(coding), "no longer says {coding:?}");
+    }
+}
+
+#[test]
 fn every_choice_between_stages_falls_back_forward() {
     // Asked "which stage next?", a model can answer with no stage's name, and
     // Leviath then takes the first edge listed. That edge must lead forward,
     // never back to a stage already done, or a non-answer loops the run.
     let catalog = catalog();
-    for specialist in &catalog.specialists {
+    let internal = [
+        &catalog.agent_creator,
+        &catalog.provider_scout,
+        &catalog.bug_filer,
+        &catalog.conflict_resolver,
+    ];
+    for specialist in catalog.specialists.iter().chain(internal) {
         let graph = &specialist.graph;
         let order: Vec<&str> = stages(graph)
             .iter()
@@ -1104,6 +1380,7 @@ fn every_name_shown_to_people_is_ascii() {
         &catalog.agent_creator,
         &catalog.provider_scout,
         &catalog.bug_filer,
+        &catalog.conflict_resolver,
     ]) {
         texts.push(s.name.as_str());
         texts.push(s.description.as_str());
@@ -1447,9 +1724,9 @@ fn the_bug_filer_files_word_for_word_on_polywright_s_repository_only() {
     assert_eq!(graph["tool_permissions"]["context_export"], "deny");
 }
 
-// ── The panel designer ───────────────────────────────────────────────────────
+// ── The panel designer: the planner and the builder ──────────────────────────
 
-/// The panel designer's stage `name`.
+/// The stage `name` of `graph`.
 fn designer_stage<'a>(graph: &'a Value, name: &str) -> &'a Value {
     stages(graph)
         .iter()
@@ -1467,81 +1744,81 @@ fn keys(value: &Value) -> BTreeSet<&str> {
         .collect()
 }
 
-#[test]
-fn the_panel_designer_surveys_plans_builds_checks_and_reports() {
-    let catalog = catalog();
-    let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
-    let order: Vec<&str> = stages(graph)
+/// The names of `graph`'s stages, in order.
+fn stage_order(graph: &Value) -> Vec<&str> {
+    stages(graph)
         .iter()
         .filter_map(|stage| stage["name"].as_str())
-        .collect();
-    assert_eq!(
-        order,
-        [
-            "survey",
-            "plan",
-            "build",
-            PANEL_BUILDER_STAGE,
-            "check",
-            "error_recovery",
-            "summary"
-        ]
-    );
+        .collect()
+}
+
+/// A stage's prompt, its line breaks read as spaces.
+fn prompt_words(stage: &Value) -> String {
+    let prompt = stage["system_prompt"].as_str().expect("a prompt");
+    prompt.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Every graph PolyWright sends: the specialists, the panel builder, the
+/// agent creator, the provider scout and the bug filer.
+fn every_graph(catalog: &AgentCatalog) -> Vec<&SpecialistDefinition> {
+    let mut all: Vec<&SpecialistDefinition> = catalog.specialists.iter().collect();
+    all.extend([
+        &catalog.panel_builder,
+        &catalog.agent_creator,
+        &catalog.provider_scout,
+        &catalog.bug_filer,
+    ]);
+    all
+}
+
+/// The region `name` of `graph`.
+fn region<'a>(graph: &'a Value, name: &str) -> &'a Value {
+    graph["layout"]["regions"]
+        .as_array()
+        .expect("regions")
+        .iter()
+        .find(|region| region["name"] == name)
+        .unwrap_or_else(|| panic!("no region {name}"))
+}
+
+#[test]
+fn the_panel_designer_plans_by_reading_and_hands_back_a_brief_per_panel() {
+    let catalog = catalog();
+    let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
+    assert_eq!(graph["title"], "PolyWright panel planner");
+    assert_eq!(stage_order(graph), ["survey", "plan", "summary"]);
     assert_eq!(graph["entry"], "survey");
-    // Panels are files: writes ask (an unattended task allows them), and
-    // nothing can run a command.
-    let permissions = &graph["tool_permissions"];
-    for (tool, policy) in [
-        ("write_file", "ask"),
-        ("edit_file", "ask"),
-        ("shell", "deny"),
-        ("bash", "deny"),
-    ] {
-        assert_eq!(permissions[tool], policy, "{tool}");
+    // It only reads: nothing writes, and nothing runs a command.
+    for tool in ["write_file", "edit_file", "shell", "bash"] {
+        assert_eq!(graph["tool_permissions"][tool], "deny", "{tool}");
     }
     for stage in stages(graph) {
         for tool in tools_of(stage) {
-            assert!(!["shell", "bash"].contains(&tool), "{tool}");
+            assert!(
+                !["write_file", "edit_file", "shell", "bash", "fan_out"].contains(&tool),
+                "{}: {tool}",
+                stage["name"]
+            );
             assert!(!tool.starts_with('@'), "{tool}");
         }
         assert!(stage.get("tool_permissions").is_none());
     }
-    // Survey and plan only read and take notes.
-    for name in ["survey", "plan"] {
-        for tool in tools_of(designer_stage(graph, name)) {
-            assert!(
-                !["write_file", "edit_file"].contains(&tool),
-                "{name}: {tool}"
-            );
-        }
-    }
     let storage = &graph["inputs"].as_array().expect("inputs")[5];
     assert_eq!(storage["default"], json!({"text": "committed"}));
     // Its guide is polywright-a2ui's, word for word.
-    let guide = graph["layout"]["regions"]
-        .as_array()
-        .expect("regions")
-        .iter()
-        .find(|region| region["name"] == "guide")
-        .expect("a guide region");
-    assert_eq!(guide["seed"]["literal"], polywright_a2ui::authoring_guide());
-    let plan = designer_stage(graph, "plan")["system_prompt"]
-        .as_str()
-        .expect("a prompt");
-    let plan = plan.split_whitespace().collect::<Vec<_>>().join(" ");
+    let guide = &region(graph, "guide")["seed"]["literal"];
+    assert_eq!(guide, polywright_a2ui::authoring_guide());
+    let plan = prompt_words(designer_stage(graph, "plan"));
     for phrase in [
         "2-4 for a new project",
         "docs/architecture.md",
         "`click` line",
         "Each file belongs to one panel",
-        "`storage` says committed or local",
-        "never this conversation",
-        // The guardrails: scope, recipes first, and a note per panel.
+        // The guardrails: scope, recipes first, and a note per WebView.
         "Stay inside `scope`",
         "Every other panel is read-only context",
         "Start each panel from a recipe in `recipes`",
         "say in its plan entry why none did",
-        "a short note on why it looks the way it does",
         "Prefer the native components",
         "goes in a Model3D, from the model-viewer recipe",
         "plan a WebView",
@@ -1550,18 +1827,95 @@ fn the_panel_designer_surveys_plans_builds_checks_and_reports() {
     ] {
         assert!(plan.contains(phrase), "plan says {phrase:?}");
     }
-    let builder = designer_stage(graph, PANEL_BUILDER_STAGE)["system_prompt"]
-        .as_str()
-        .expect("a prompt");
-    let builder = builder.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(builder.contains("`recipes` holds the guide of the recipe"));
-    assert!(builder.contains("Write nothing outside docs/ and your panel's folder"));
+    let survey = prompt_words(designer_stage(graph, "survey"));
+    assert!(survey.contains("the scaffolder's plan"), "{survey}");
+    assert!(survey.contains("You only read"), "{survey}");
+    // Any kind of work, not only code: software recipes for software only.
+    assert!(survey.contains("Never assume it is code"), "{survey}");
+    for phrase in [
+        "Choose by what the project is, never assuming code",
+        "where each item stands (pipeline), what is scheduled (calendar) and the files it keeps (assets)",
+        "Every recipe fits any kind of project",
+        "and only for a project that is software",
+    ] {
+        assert!(plan.contains(phrase), "plan says {phrase:?}");
+    }
+    for software in ["test-health", "api-surface", "software only"] {
+        assert!(!plan.contains(software), "plan names {software}");
+    }
+    // Each brief stands alone, and the answer is a PanelsPlanned.
+    let summary = terminal(graph);
+    let words = prompt_words(summary);
+    for phrase in [
+        "never this run, so each brief must stand alone",
+        "where it is kept (`storage`)",
+        "recipe: the id of the recipe it starts from",
+    ] {
+        assert!(words.contains(phrase), "summary says {phrase:?}");
+    }
+    assert_eq!(summary["output"]["format"], "json");
+    assert_eq!(summary["output"]["schema"], panels::panels_planned());
+    // Every working stage hands back what it has when it fails.
+    let edges = graph["edges"].as_array().expect("edges");
+    for name in ["survey", "plan"] {
+        for when in ["error", "dead_end"] {
+            assert!(
+                edges
+                    .iter()
+                    .any(|e| e["from"] == name && e["when"] == when && e["to"] == "summary"),
+                "{name} has a {when} edge"
+            );
+        }
+    }
 }
 
 #[test]
-fn the_panel_designer_fans_out_to_its_own_builders_as_leviath_documents() {
+fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     let catalog = catalog();
-    let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
+    let builder = &catalog.panel_builder;
+    assert_eq!(
+        (
+            builder.id.as_str(),
+            builder.name.as_str(),
+            builder.read_only
+        ),
+        (PANEL_BUILDER_ID, "Panel builder", false)
+    );
+    assert_eq!(
+        catalog.specialist(PANEL_BUILDER_ID),
+        None,
+        "not dispatchable"
+    );
+    let graph = &builder.graph;
+    assert_eq!(graph["title"], "PolyWright panel builder");
+    assert_eq!(
+        stage_order(graph),
+        ["build", PANEL_BUILDER_STAGE, "check", "summary"]
+    );
+    assert_eq!(graph["entry"], "build");
+    // Panels are files: writes ask (an unattended task allows them), and
+    // nothing can run a command.
+    for (tool, policy) in [
+        ("write_file", "ask"),
+        ("edit_file", "ask"),
+        ("shell", "deny"),
+        ("bash", "deny"),
+    ] {
+        assert_eq!(graph["tool_permissions"][tool], policy, "{tool}");
+    }
+    let names: Vec<&str> = graph["inputs"]
+        .as_array()
+        .expect("inputs")
+        .iter()
+        .map(|input| input["name"].as_str().expect("a name"))
+        .collect();
+    assert_eq!(
+        names,
+        ["task", "project", "storage", "scope", "recipes", "briefs"]
+    );
+    let guide = &region(graph, "guide")["seed"]["literal"];
+    assert_eq!(guide, polywright_a2ui::authoring_guide());
+
     let fan_out = &designer_stage(graph, "build")["mode"]["fan_out"];
     // Every key is one of FanOutDef's, in Leviath's spawn-request schema.
     let known = BTreeSet::from([
@@ -1581,13 +1935,7 @@ fn the_panel_designer_fans_out_to_its_own_builders_as_leviath_documents() {
     assert_eq!(fan_out["max_items"], 6);
     assert_eq!(fan_out["on_worker_failure"], "continue");
     assert!(fan_out.get("max_workers").is_none(), "every panel at once");
-    let regions: BTreeSet<&str> = graph["layout"]["regions"]
-        .as_array()
-        .expect("regions")
-        .iter()
-        .filter_map(|region| region["name"].as_str())
-        .collect();
-    assert!(regions.contains(fan_out["results_region"].as_str().expect("a region")));
+    region(graph, fan_out["results_region"].as_str().expect("a region"));
     // One worker, a stage of this graph, with WorkerOption's keys.
     let workers = fan_out["workers_available"].as_array().expect("workers");
     assert_eq!(workers.len(), 1);
@@ -1597,29 +1945,43 @@ fn the_panel_designer_fans_out_to_its_own_builders_as_leviath_documents() {
     );
     assert_eq!(workers[0]["stage"], PANEL_BUILDER_STAGE);
     let split = fan_out["split_prompt"].as_str().expect("a split prompt");
-    for input in ["task", "project", "recipes"] {
-        assert!(split.contains(&format!(r#""{input}": "#)), "{split}");
-    }
-    let words = split.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(words.contains("only the panels `scope` allows"), "{split}");
+    let split = split.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        split.contains("exactly as `briefs` lists them") && split.contains("Copy them as they are"),
+        "{split}"
+    );
 
     // The builder may be run as a worker, must answer, writes files, and
-    // ends its own run: no edge leaves it.
-    let builder = designer_stage(graph, PANEL_BUILDER_STAGE);
-    assert_eq!(builder["allow_as_worker"], true);
-    assert_eq!(builder["require_output"], true);
-    let tools = tools_of(builder);
+    // ends its own run: no edge leaves it. One panel takes a dozen turns.
+    let worker = designer_stage(graph, PANEL_BUILDER_STAGE);
+    assert_eq!(worker["allow_as_worker"], true);
+    assert_eq!(worker["require_output"], true);
+    assert!(worker["max_iterations"].as_u64() <= Some(12));
+    let tools = tools_of(worker);
     for tool in ["write_file", "edit_file", "submit_output"] {
         assert!(tools.contains(&tool), "{tool}");
     }
     let edges = graph["edges"].as_array().expect("edges");
     assert!(!edges.iter().any(|e| e["from"] == PANEL_BUILDER_STAGE));
     assert!(!edges.iter().any(|e| e["to"] == PANEL_BUILDER_STAGE));
+    let words = prompt_words(worker);
+    for phrase in [
+        "`recipes` holds the guide of the recipe",
+        "Write nothing outside docs/ and your panel's folder",
+        "PolyWright puts your panel in the project as soon as it is accepted, and stops you",
+        "The project may be any kind of work, not only code",
+        "only when the project is software",
+    ] {
+        assert!(words.contains(phrase), "the builder says {phrase:?}");
+    }
+    // A builder PolyWright stopped once its panel was in succeeded.
+    let check = prompt_words(designer_stage(graph, "check"));
+    assert!(check.contains("A builder PolyWright stopped after its panel was accepted succeeded"));
     // Its answer is a panel file around polywright-a2ui's view schema; the
     // summary's is PanelsDesigned.
-    assert_eq!(builder["output"]["format"], "json");
+    assert_eq!(worker["output"]["format"], "json");
     assert_eq!(
-        builder["output"]["schema"],
+        worker["output"]["schema"],
         panels::panel_built(polywright_a2ui::json_schema())
     );
     assert_eq!(
@@ -1627,13 +1989,96 @@ fn the_panel_designer_fans_out_to_its_own_builders_as_leviath_documents() {
         panels::panels_designed()
     );
     // Every working stage reports when it fails.
-    for name in ["survey", "plan", "build", "check"] {
+    for name in ["build", "check"] {
         assert!(
             edges
                 .iter()
-                .any(|e| e["from"] == name && e["when"] == "error"),
+                .any(|e| e["from"] == name && e["when"] == "error" && e["to"] == "summary"),
             "{name} has an error edge"
         );
+    }
+    // Like every graph: inline, ASCII, models from every vendor, capped.
+    let mut routing = graph.clone();
+    for stage in routing["stages"].as_array_mut().expect("stages") {
+        stage["output"]["schema"].take();
+    }
+    for object in objects(&routing) {
+        assert!(!object.contains_key("file"), "names a file: {object:?}");
+        assert!(!object.contains_key("provider"), "names a provider");
+    }
+    for text in strings(&routing) {
+        assert!(text.is_ascii(), "ASCII only: {text}");
+    }
+    for input in graph["inputs"].as_array().expect("inputs") {
+        region(graph, input["binds"][0]["region"].as_str().expect("bound"));
+    }
+    assert!(graph.get("compaction").is_none());
+}
+
+#[test]
+fn every_output_stage_submits_once_and_then_ends_without_a_tool_call() {
+    // A model that never sends a turn without a tool call keeps an output
+    // stage going until its iterations run out, submitting again each time
+    // (Leviath #990): every answering stage says to stop.
+    let catalog = catalog();
+    for s in every_graph(&catalog) {
+        let answering: Vec<&Value> = stages(&s.graph)
+            .iter()
+            .filter(|stage| stage["mode"] == "output" || stage["name"] == PANEL_BUILDER_STAGE)
+            .collect();
+        assert!(!answering.is_empty(), "{}: answers", s.id);
+        for stage in answering {
+            let words = prompt_words(stage);
+            for phrase in [
+                "end your turn with a short reply and no tool call",
+                "Never submit",
+            ] {
+                assert!(
+                    words.contains(phrase),
+                    "{} {}: says {phrase:?}",
+                    s.id,
+                    stage["name"]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn no_stage_sets_a_provider_s_own_parameters() {
+    // Every stage lists models from several vendors, and Leviath starts it on
+    // the user's own provider: parameters one provider understands, such as
+    // a reasoning effort, would fail on the others (Leviath #991).
+    let catalog = catalog();
+    for s in every_graph(&catalog) {
+        for stage in stages(&s.graph) {
+            assert!(
+                stage["model"].get("params").is_none(),
+                "{} {}: sets model params",
+                s.id,
+                stage["name"]
+            );
+        }
+        assert!(
+            s.graph.get("model").is_none(),
+            "{}: a graph-wide model",
+            s.id
+        );
+    }
+}
+
+#[test]
+fn the_panel_builder_s_choices_fall_back_forward() {
+    let catalog = catalog();
+    let graph = &catalog.panel_builder.graph;
+    let order = stage_order(graph);
+    let at = |name: &str| order.iter().position(|n| *n == name).expect("a stage");
+    for edge in graph["edges"].as_array().expect("edges") {
+        let (from, to) = (
+            edge["from"].as_str().expect("from"),
+            edge["to"].as_str().expect("to"),
+        );
+        assert!(at(to) > at(from), "{from} -> {to} goes back");
     }
 }
 
@@ -1661,6 +2106,20 @@ fn the_panel_designer_s_answers_match_their_types() {
             "notes": "The roadmap waits for docs/roadmap.json."
         }),
     );
+    holds::<PanelsPlanned>(
+        &output_spec("planned", panels::panels_planned()),
+        "planned",
+        json!({
+            "panels": [{
+                "id": "architecture",
+                "title": "Architecture",
+                "brief": "Write docs/architecture.md: the parts, and a flowchart.",
+                "facts": "A todo app: index.html and app.js.",
+                "recipe": "architecture"
+            }],
+            "notes": "No test panel: there are no tests yet."
+        }),
+    );
     let schema = panels::panels_designed();
     for (list, second) in [("panels", "title"), ("failed", "why")] {
         let item = &schema["properties"][list]["items"];
@@ -1668,6 +2127,10 @@ fn the_panel_designer_s_answers_match_their_types() {
         assert!(check(item, &json!({"id": "a"}), list).is_err());
         assert!(check(item, &json!({"id": "a", second: "b", "x": 1}), list).is_err());
     }
+    let brief = &panels::panels_planned()["properties"]["panels"]["items"];
+    let planned = json!({"id": "a", "title": "A", "brief": "Do it"});
+    assert_eq!(check(brief, &planned, "brief"), Ok(()));
+    assert!(check(brief, &json!({"id": "a", "title": "A"}), "brief").is_err());
 }
 
 #[test]

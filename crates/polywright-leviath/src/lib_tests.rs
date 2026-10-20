@@ -14,7 +14,7 @@ use crate::mock_tests::{
 
 fn config() -> LeviathConfig {
     LeviathConfig {
-        project_root: PathBuf::from("/p"),
+        workdir_root: PathBuf::from("/p"),
         lev: Some(PathBuf::from("/opt/lev")),
         window: "w1".into(),
     }
@@ -530,6 +530,56 @@ async fn approvals_are_answered_by_the_word_of_the_option_chosen() {
         ]
     );
     backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn messages_and_progress_reach_the_task_s_run() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let backend = backend(&rig);
+    let t1 = || TaskId("t1".into());
+    let unknown = BackendError::NotFound("no Leviath run for task nope".into());
+    let nope = || TaskId("nope".into());
+    assert_eq!(
+        backend.send_message(nope(), "hi".into()).await,
+        Err(unknown.clone())
+    );
+    assert_eq!(backend.progress(nope()).await, Err(unknown));
+    rig.mock
+        .on("PolywrightSpawn", spawned("r1"))
+        .on("PolywrightRun", run_reply(run("r1", "RUNNING")))
+        .on(
+            "PolywrightMessage",
+            data(json!({ "sendMessage": { "run": { "id": "r1", "status": "RUNNING" } } })),
+        )
+        .on(
+            "PolywrightProgress",
+            data(json!({ "run": { "logs": "Writing preview.html\n" } })),
+        );
+    backend
+        .start(request("t1"), recorder().0)
+        .await
+        .expect("started");
+    assert_eq!(
+        backend.send_message(t1(), "use port 3000".into()).await,
+        Ok(polywright_core::MessageDelivery::Delivered)
+    );
+    assert_eq!(
+        rig.mock.requests("PolywrightMessage")[0].variables,
+        json!({ "request": { "runId": "r1", "text": "use port 3000" } })
+    );
+    assert_eq!(
+        backend.progress(t1()).await,
+        Ok("Writing preview.html".into())
+    );
+    // With the sidecar gone, neither reaches it.
+    backend.sidecar.stop();
+    for gone in [
+        format!("{:?}", backend.send_message(t1(), "hi".into()).await),
+        format!("{:?}", backend.progress(t1()).await),
+    ] {
+        assert!(gone.starts_with("Err(Unavailable("), "{gone}");
+    }
 }
 
 #[tokio::test]

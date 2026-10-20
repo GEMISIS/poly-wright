@@ -100,7 +100,7 @@ fn card(name: &str) -> ProjectCard {
         last_opened: SystemTime::UNIX_EPOCH,
         description: String::new(),
         kind: None,
-        stack: Vec::new(),
+        tools: Vec::new(),
         panels: 0,
         status: CardStatus::Ready,
     }
@@ -301,14 +301,14 @@ fn a_stopped_launcher_is_only_logged() {
 fn hiding_the_panels_hides_the_nav() {
     let _trace = tracing_guard();
     let mut rig = native();
-    assert!(rig.has_label("Changes"));
+    assert!(rig.has_label("History"));
     rig.choose(MenuAction::ToggleNav);
     rig.harness.run();
     assert!(rig.project_screen().ui_state.nav_hidden);
-    assert!(!rig.has_label("Changes"), "the nav is gone");
+    assert!(!rig.has_label("History"), "the nav is gone");
     rig.choose(MenuAction::ToggleNav);
     rig.harness.run();
-    assert!(rig.has_label("Changes"));
+    assert!(rig.has_label("History"));
 }
 
 #[test]
@@ -381,7 +381,7 @@ fn the_strip_handles_the_menus_shortcuts() {
     rig.harness
         .key_press_modifiers(Modifiers::COMMAND, Key::Num2);
     rig.harness.run();
-    assert_eq!(rig.project_screen().ui_state.page, Page::Changes);
+    assert_eq!(rig.project_screen().ui_state.page, Page::History);
     assert!(rig.project_screen().ui_state.drawer_open);
     rig.harness.key_press_modifiers(Modifiers::COMMAND, Key::J);
     rig.harness.run();

@@ -23,6 +23,7 @@
   // small base style so a page looks native before it styles anything.
   let theme = __POLYWRIGHT_THEME__;
   const themeListeners = new Set();
+  const controlListeners = new Set();
   const BASE_STYLE =
     ":where(html){background:var(--pw-base);color:var(--pw-text);" +
     "font-family:var(--pw-font);font-size:13px;-webkit-font-smoothing:antialiased}" +
@@ -63,6 +64,15 @@
         }
       }
       window.dispatchEvent(new CustomEvent("polywright:theme", { detail: next }));
+    },
+    control(state) {
+      for (const listener of controlListeners) {
+        try {
+          listener(state);
+        } catch (error) {
+          console.error(error);
+        }
+      }
     },
   });
   Object.defineProperty(window, "__polywright_host", { value: host });
@@ -107,12 +117,19 @@
     setData: (value) => call("setData", { value }),
     /** Ask the Project Agent about something in the panel. */
     ask: (text) => call("ask", { text }),
-    /** Show a project file in the file manager. */
+    /** Open a project file in PolyWright's editor. */
     openFile: (path) => call("openFile", { path }),
     /** Show another panel. */
     openPanel: (id) => call("openPanel", { id }),
     /** Tell the host the page is ready, and what it rendered with. */
     ready: (detail) => event("ready", detail),
+    /** Tell the app where playback stands: `{time, playing, in, out}`. */
+    media: (state) => event("media", state),
+    /** Call `listener(state)` when the panel's controls change playback. */
+    onControl(listener) {
+      controlListeners.add(listener);
+      return () => controlListeners.delete(listener);
+    },
   });
   Object.defineProperty(window, "polywright", { value: api });
 

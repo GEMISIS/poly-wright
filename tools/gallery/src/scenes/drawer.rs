@@ -3,7 +3,7 @@
 //! assumptions, task cards in each state, and the Tasks tab.
 
 use eframe::egui::accesskit::Role as A11y;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use polywright_core::conversation::{Answer, Message, MessageContent, Role};
 use polywright_core::decision::Door;
 use polywright_core::{DecisionId, Event, TaskId, TaskStatus, TurnId};
@@ -33,6 +33,11 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("drawer-tasks", Launch::Project, tasks),
         Scene::app("drawer-task-detail", Launch::Project, task_detail),
         Scene::app("drawer-tasks-empty", Launch::Project, tasks_empty),
+        Scene::app("drawer-tasks-running", Launch::Project, tasks_running),
+        Scene::app("drawer-tasks-needs-you", Launch::Project, tasks_needs_you),
+        Scene::app("chat-task-started", Launch::Project, chat_task_started),
+        Scene::app("taskcard-stop-confirm", Launch::Project, stop_confirm),
+        Scene::app("taskcard-tell", Launch::Project, tell),
     ]
 }
 
@@ -446,7 +451,7 @@ fn many_tasks() -> Startup {
 
 fn tasks(stage: &mut Stage) {
     common::answer(stage, many_tasks());
-    stage.click("Tasks 3");
+    stage.click("Tasks, 1 needs you");
 }
 
 fn task_detail(stage: &mut Stage) {
@@ -458,8 +463,136 @@ fn task_detail(stage: &mut Stage) {
         ];
     }
     common::answer(stage, startup);
-    stage.click("Tasks 3");
+    stage.click("Tasks, 1 needs you");
     stage.click("Write sync conflict tests");
+}
+
+/// The conversation with a second task running beside the quick-add bar:
+/// the Tasks tab notes "2 running" beside a quiet pulsing dot.
+fn tasks_running(stage: &mut Stage) {
+    let mut startup = conversation();
+    startup.tasks.push(fixtures::task(
+        "t2",
+        "Write sync conflict tests",
+        "tester",
+        TaskStatus::Running {
+            stage: Some("Running the merge suite".to_string()),
+        },
+        4,
+    ));
+    common::answer(stage, startup);
+}
+
+/// The quick-add task waits for an approval: the Tasks tab says "1 needs
+/// you" in the warning tone.
+fn tasks_needs_you(stage: &mut Stage) {
+    task_approval(stage);
+}
+
+/// The preview task, as the owner's example started it.
+fn preview_started(minutes_ago: u64) -> Message {
+    fixtures::message(
+        Role::System,
+        MessageContent::TaskStarted {
+            task: TaskId("t5".to_string()),
+            specialist: "panel_designer".to_string(),
+            title: "App preview panel".to_string(),
+        },
+        minutes_ago,
+    )
+}
+
+/// The deploy task the user asked for while the preview was running.
+fn deploy_started(minutes_ago: u64) -> Message {
+    fixtures::message(
+        Role::System,
+        MessageContent::TaskStarted {
+            task: TaskId("t6".to_string()),
+            specialist: "panel_designer".to_string(),
+            title: "AWS deploy panel".to_string(),
+        },
+        minutes_ago,
+    )
+}
+
+/// The agent starts a task and says so; the user keeps talking while it
+/// runs, and gets an answer, and a second task, at once.
+fn chat_task_started(stage: &mut Stage) {
+    let messages = vec![
+        text(
+            Role::User,
+            "Make a panel that previews the app while I work.",
+            6,
+        ),
+        text(
+            Role::Agent,
+            "Started a task for that: the panel designer is building an **App preview** panel \
+             that runs `npm run dev` and shows the page. I’ll keep you posted here, and you can \
+             keep going meanwhile.",
+            6,
+        ),
+        preview_started(6),
+        text(
+            Role::User,
+            "Make a panel that lets me deploy to an AWS account.",
+            2,
+        ),
+        text(
+            Role::Agent,
+            "That’s separate from the preview, so it can run alongside it. I started an **AWS \
+             deploy** panel too; it won’t touch your AWS credentials without asking you first.",
+            1,
+        ),
+        deploy_started(1),
+    ];
+    let preview = fixtures::task(
+        "t5",
+        "App preview panel",
+        "panel_designer",
+        TaskStatus::Running {
+            stage: Some("Building the panel".to_string()),
+        },
+        6,
+    );
+    let deploy = fixtures::task(
+        "t6",
+        "AWS deploy panel",
+        "panel_designer",
+        TaskStatus::Running {
+            stage: Some("Planning".to_string()),
+        },
+        1,
+    );
+    common::answer(
+        stage,
+        Startup {
+            messages,
+            tasks: vec![preview, deploy],
+            workspace: fixtures::workspace(),
+            ..Startup::default()
+        },
+    );
+}
+
+/// A running task's Stop, asking first.
+fn stop_confirm(stage: &mut Stage) {
+    task_running(stage);
+    stage.click("Stop Add the quick-add bar");
+}
+
+/// A running task told one thing already, and being told another from its
+/// card's menu.
+fn tell(stage: &mut Stage) {
+    task_running(stage);
+    stage.emit(Event::TaskMessaged {
+        task: TaskId("t1".to_string()),
+        text: "Skip the end-to-end tests for now".to_string(),
+        delivery: polywright_core::MessageDelivery::Delivered,
+    });
+    stage.settle();
+    stage.click("Actions for Add the quick-add bar");
+    stage.click("Tell this task…");
+    stage.type_into(A11y::TextInput, "Tell this task", "Put the bar above the quarters");
 }
 
 fn tasks_empty(stage: &mut Stage) {

@@ -8,8 +8,9 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 
 use crate::{
-    A2uiError, Action, Bound, ChartSeries, Children, Component, ComponentKind, MAX_DEPTH,
-    MAX_RENDERED_NODES, Node, ResolvedAction, Series, Surface, TableColumn, pointer, tree,
+    A2uiError, Action, Bind, Bound, ChartSeries, Children, Component, ComponentKind, LocalAction,
+    MAX_DEPTH, MAX_RENDERED_NODES, Node, ResolvedAction, Series, Surface, TableColumn, Target,
+    media, pointer, tree,
 };
 
 /// Resolves `surface` from its `root` with `files`; see
@@ -37,6 +38,9 @@ pub(crate) fn render(
 /// Which template item a component is drawn for.
 #[derive(Default)]
 struct Scope {
+    /// The project file the current template item is in, or `None` for the
+    /// data model.
+    file: Option<String>,
     /// The absolute pointer of the current template item: empty (the data
     /// root) outside any template.
     item: String,
@@ -46,12 +50,20 @@ struct Scope {
 }
 
 impl Scope {
-    /// The scope of item `index` of the array at the absolute pointer `array`.
-    fn enter(&self, array: &str, index: usize) -> Self {
+    /// The scope of item `index` of the array at the absolute pointer `array`
+    /// in `file` (or the data model).
+    fn enter(&self, file: Option<&str>, array: &str, index: usize) -> Self {
         Self {
+            file: file.map(str::to_owned),
             item: format!("{array}/{index}"),
             suffix: format!("{}#{index}", self.suffix),
         }
+    }
+
+    /// The file a relative `path` reads, when the item is in one; an
+    /// absolute path always reads the data model.
+    fn file_of(&self, path: &str) -> Option<&str> {
+        self.file.as_deref().filter(|_| !path.starts_with('/'))
     }
 }
 
@@ -121,12 +133,36 @@ impl<'a> Renderer<'a> {
                 label,
                 primary,
                 action,
+                local,
             } => Node::Button {
                 id: key(component, scope),
                 label: display(self.value(label, scope).as_deref()),
                 primary: *primary,
                 action: action.as_ref().map(|action| self.action(action, scope)),
+                local: local.as_ref().and_then(|local| self.local(local, scope)),
             },
+            ComponentKind::Slider {
+                value,
+                min,
+                max,
+                step,
+                label,
+            } => {
+                let number = |bound| self.value(bound, scope).as_deref().and_then(Value::as_f64);
+                let min = number(min).unwrap_or(0.0);
+                let max = number(max).unwrap_or(min).max(min);
+                Node::Slider {
+                    id: key(component, scope),
+                    label: label
+                        .as_ref()
+                        .map(|label| display(self.value(label, scope).as_deref())),
+                    value: number(value).unwrap_or(min).clamp(min, max),
+                    min,
+                    max,
+                    step: step.as_ref().and_then(serde_json::Number::as_f64),
+                    target: edit_target(value, scope),
+                }
+            }
             ComponentKind::Row { children } => {
                 Node::Row(self.children(component, children, scope, depth)?)
             }
@@ -237,6 +273,49 @@ impl<'a> Renderer<'a> {
                 capabilities: capabilities.clone(),
                 size: *size,
             },
+            ComponentKind::Image {
+                src,
+                alt,
+                caption,
+                fit,
+                height,
+            } => Node::Image {
+                id: key(component, scope),
+                src: self.image(src, scope),
+                alt: display(self.value(alt, scope).as_deref()),
+                caption: caption
+                    .as_ref()
+                    .map(|caption| display(self.value(caption, scope).as_deref())),
+                fit: *fit,
+                height: *height,
+            },
+            ComponentKind::Video {
+                file,
+                poster,
+                controls,
+                muted,
+                size,
+                trim,
+                bind,
+            } => Node::Video {
+                id: key(component, scope),
+                file: file.clone(),
+                poster: poster.clone(),
+                controls: *controls,
+                muted: *muted,
+                size: *size,
+                trim: *trim,
+                bind: bind
+                    .iter()
+                    .filter_map(|(name, bound)| {
+                        let target = edit_target(bound, scope)?;
+                        let value = self
+                            .value(bound, scope)
+                            .map_or(Value::Null, Cow::into_owned);
+                        Some((name.clone(), Bind { target, value }))
+                    })
+                    .collect(),
+            },
             ComponentKind::Model3D {
                 file,
                 size,
@@ -268,16 +347,21 @@ impl<'a> Renderer<'a> {
                     nodes.push(self.child(parent, id, scope, depth)?);
                 }
             }
-            Children::Template { path, component } => {
-                let array = pointer::absolute(path, &scope.item);
+            Children::Template {
+                file,
+                path,
+                component,
+            } => {
+                let (file, array) = match file {
+                    Some(file) => (Some(file.as_str()), pointer::absolute(path, "")),
+                    None => (scope.file_of(path), pointer::absolute(path, &scope.item)),
+                };
                 let items = self
-                    .surface
-                    .data
-                    .pointer(&array)
+                    .lookup(file, &array)
                     .and_then(Value::as_array)
                     .map_or(0, Vec::len);
                 for index in 0..items {
-                    let item = scope.enter(&array, index);
+                    let item = scope.enter(file, &array, index);
                     nodes.push(self.child(parent, component, &item, depth)?);
                 }
             }
@@ -310,9 +394,7 @@ impl<'a> Renderer<'a> {
         match bound {
             Bound::Literal(value) => Ok(Some(Cow::Borrowed(value))),
             Bound::Path(path) => Ok(self
-                .surface
-                .data
-                .pointer(&pointer::absolute(path, &scope.item))
+                .lookup(scope.file_of(path), &pointer::absolute(path, &scope.item))
                 .map(Cow::Borrowed)),
             Bound::File { path, pointer } => {
                 let Some((text, json)) = self.files.get(path.as_str()) else {
@@ -324,9 +406,7 @@ impl<'a> Renderer<'a> {
                 if pointer.is_none() && read == Read::Text {
                     return Ok(Some(Cow::Owned(Value::String((*text).to_owned()))));
                 }
-                let parsed = json
-                    .get_or_init(|| serde_json::from_str(text).map_err(|error| error.to_string()));
-                match parsed {
+                match parse(text, json) {
                     Ok(document) => Ok(document
                         .pointer(pointer.as_deref().unwrap_or_default())
                         .map(Cow::Borrowed)),
@@ -336,6 +416,37 @@ impl<'a> Renderer<'a> {
                     }),
                 }
             }
+        }
+    }
+
+    /// The value at the absolute pointer `at` in `file` read as JSON, or in
+    /// the data model when `file` is `None`; nothing when the file is
+    /// missing or is not JSON.
+    fn lookup(&self, file: Option<&str>, at: &str) -> Option<&Value> {
+        match file {
+            None => self.surface.data.pointer(at),
+            Some(file) => {
+                let (text, json) = self.files.get(file)?;
+                parse(text, json).as_ref().ok()?.pointer(at)
+            }
+        }
+    }
+
+    /// The image file `src` names within `scope`: the path it names in
+    /// place, or the one it reads, when that is an image in the project.
+    fn image(&self, src: &'a Bound, scope: &Scope) -> Option<String> {
+        match src {
+            Bound::Literal(Value::String(path))
+            | Bound::File {
+                path,
+                pointer: None,
+            } => Some(path.clone()),
+            read => self
+                .resolve(read, scope, Read::Json)
+                .ok()
+                .flatten()
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .filter(|path| media::is_project_image(path)),
         }
     }
 
@@ -415,6 +526,28 @@ impl<'a> Renderer<'a> {
         Ok((labels, drawn))
     }
 
+    /// What the button's `local` writes within `scope`, and where; `None`
+    /// when its place cannot be written.
+    fn local(&self, local: &'a LocalAction, scope: &Scope) -> Option<Bind> {
+        let (target, value) = match local {
+            LocalAction::Set { target, value } => {
+                let value = self
+                    .value(value, scope)
+                    .map_or(Value::Null, Cow::into_owned);
+                (target, value)
+            }
+            LocalAction::Toggle(target) => {
+                let now = self.value(target, scope);
+                let on = now.as_deref().and_then(Value::as_bool).unwrap_or(false);
+                (target, Value::Bool(!on))
+            }
+        };
+        Some(Bind {
+            target: edit_target(target, scope)?,
+            value,
+        })
+    }
+
     /// `action` with its context resolved; a missing binding is `null`.
     fn action(&self, action: &'a Action, scope: &Scope) -> ResolvedAction {
         let mut context = Map::new();
@@ -446,12 +579,46 @@ fn key(component: &Component, scope: &Scope) -> String {
     format!("{}{}", component.id, scope.suffix)
 }
 
+/// Where an edit of `bound` is written within `scope`: a data path, a path
+/// inside a file's template item, or a file binding with a pointer. A
+/// literal, or a file binding without one, cannot be edited.
+fn edit_target(bound: &Bound, scope: &Scope) -> Option<Target> {
+    match bound {
+        Bound::Path(path) => {
+            let pointer = pointer::absolute(path, &scope.item);
+            Some(match scope.file_of(path) {
+                Some(file) => Target::File {
+                    file: file.to_owned(),
+                    pointer,
+                },
+                None => Target::Data(pointer),
+            })
+        }
+        Bound::File {
+            path,
+            pointer: Some(pointer),
+        } => Some(Target::File {
+            file: path.clone(),
+            pointer: pointer.clone(),
+        }),
+        Bound::Literal(_) | Bound::File { pointer: None, .. } => None,
+    }
+}
+
+/// A bound file's text read as JSON, once.
+fn parse<'f>(text: &str, json: &'f OnceCell<Result<Value, String>>) -> &'f Result<Value, String> {
+    json.get_or_init(|| serde_json::from_str(text).map_err(|error| error.to_string()))
+}
+
 /// Where an edit of `bound` is written: its absolute pointer, if bound to
-/// the data model. A literal or a file cannot be edited.
+/// the data model. A literal or a file (or an item of one) cannot be
+/// edited.
 fn target(bound: &Bound, scope: &Scope) -> Option<String> {
     match bound {
-        Bound::Path(path) => Some(pointer::absolute(path, &scope.item)),
-        Bound::Literal(_) | Bound::File { .. } => None,
+        Bound::Path(path) if scope.file_of(path).is_none() => {
+            Some(pointer::absolute(path, &scope.item))
+        }
+        Bound::Path(_) | Bound::Literal(_) | Bound::File { .. } => None,
     }
 }
 

@@ -1,11 +1,11 @@
 //! What a generated panel shows around its content, and where its file is
 //! kept.
 //!
-//! - A finished task waiting in Changes that changes the panel's files
-//!   shows a quiet pill, "Changed by “Add auth” · Preview", with "Review in
-//!   Changes". Preview swaps in the task's version with an accent outline
-//!   and "Previewing “Add auth” · Back to current"; the pill goes when the
-//!   task is applied or discarded.
+//! - A running task whose workspace changes the panel's files shows a
+//!   quiet pill, "Being changed by “Add auth” · Preview", with "Open task".
+//!   Preview swaps in the task's version with an accent outline and
+//!   "Previewing “Add auth” · Back to current"; the pill goes when the
+//!   task's changes land, or it stops.
 //! - A file the panel binds that is too large to show says so.
 //! - A panel whose file cannot be read, or whose document is not a valid
 //!   view, shows a calm error state with "Ask the Project Agent to fix it",
@@ -19,7 +19,7 @@ use polywright_core::Command;
 use polywright_core::panel::PanelStorage;
 use polywright_core::workspace::{LOCAL_FILES, ViewSpec, moved_file, panel_file};
 
-use super::{Out, UiState, Unsent};
+use super::{DrawerTab, UiState, Unsent};
 use crate::icons::{self, Icon};
 use crate::model::workspace::{TaskVersion, Workspace};
 use crate::theme::{Text, colors, radius, space};
@@ -37,8 +37,8 @@ pub(crate) const PREVIEW: &str = "Preview";
 /// What the pill offers while it is previewing.
 pub(crate) const BACK: &str = "Back to current";
 
-/// The pill's way to the task's diff.
-pub(crate) const REVIEW: &str = "Review in Changes";
+/// The pill's way to the task itself, in the drawer's Tasks tab.
+pub(crate) const OPEN_TASK: &str = "Open task";
 
 /// The "…" menu's item for a committed panel.
 pub(crate) const KEEP_LOCAL: &str = "Keep on this Mac only";
@@ -78,9 +78,9 @@ pub(crate) struct PanelMove {
     pub(crate) files: Vec<String>,
 }
 
-/// What the pill says of a task's version.
+/// What the pill says of a running task's version.
 pub(crate) fn changed_by(title: &str) -> String {
-    format!("Changed by “{title}”")
+    format!("Being changed by “{title}”")
 }
 
 /// What the pill says while it previews a task's version.
@@ -97,16 +97,10 @@ pub(crate) fn too_large(path: &str, bytes: u64) -> String {
 
 /// The pills of the tasks that change the panel `id`, and the files it
 /// binds that are too large to show.
-pub(crate) fn notes(
-    ui: &mut Ui,
-    id: &str,
-    workspace: &Workspace,
-    ui_state: &mut UiState,
-    out: &mut Out<'_>,
-) {
+pub(crate) fn notes(ui: &mut Ui, id: &str, workspace: &Workspace, ui_state: &mut UiState) {
     let shown = workspace.previews.get(id).map(|preview| &preview.task);
     for version in workspace.versions.get(id).into_iter().flatten() {
-        pill(ui, id, version, shown == Some(&version.task), ui_state, out);
+        pill(ui, id, version, shown == Some(&version.task), ui_state);
         ui.add_space(space::S12);
     }
     let p = colors(ui);
@@ -120,16 +114,9 @@ pub(crate) fn notes(
     }
 }
 
-/// One task's pill: what changed the panel, Preview or Back to current,
-/// and Review in Changes.
-fn pill(
-    ui: &mut Ui,
-    id: &str,
-    version: &TaskVersion,
-    shown: bool,
-    ui_state: &mut UiState,
-    out: &mut Out<'_>,
-) {
+/// One task's pill: what is changing the panel, Preview or Back to
+/// current, and Open task.
+fn pill(ui: &mut Ui, id: &str, version: &TaskVersion, shown: bool, ui_state: &mut UiState) {
     let p = colors(ui);
     let (fill, border) = if shown {
         (p.accent_subtle, p.accent_subtle_border)
@@ -157,8 +144,10 @@ fn pill(
                     ui_state.preview_changes.push((id.to_string(), task));
                 }
                 ui.label(Text::Callout.color("·", p.text_tertiary));
-                if link(ui, REVIEW).clicked() {
-                    ui_state.open_changes(&version.task, out.outbox);
+                if link(ui, OPEN_TASK).clicked() {
+                    ui_state.drawer_open = true;
+                    ui_state.drawer_tab = DrawerTab::Tasks;
+                    ui_state.chat.task = Some(version.task.clone());
                 }
             });
         });
@@ -199,6 +188,7 @@ pub(crate) fn error(ui: &mut Ui, spec: &ViewSpec, message: &str, ui_state: &mut 
         ui_state.unsent.push(Unsent {
             text,
             panel: Some(spec.id.clone()),
+            file: None,
         });
         ui_state.ask_agent(None);
     }

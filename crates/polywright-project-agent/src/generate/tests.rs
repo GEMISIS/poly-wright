@@ -99,26 +99,7 @@ fn a_turn_that_was_not_a_generation_reports_nothing() {
 }
 
 #[test]
-fn panels_the_designer_could_not_land_still_finish_the_step() {
-    let mut conversation = Conversation {
-        generation: Some(Generation {
-            running: true,
-            panels: vec!["architecture".to_string()],
-            designer: Designer::Built {
-                titles: vec!["Architecture".to_string()],
-                waiting: Some("a conflict".to_string()),
-            },
-        }),
-        ..Conversation::default()
-    };
-    assert_eq!(
-        generation_outcome(&mut conversation, &End::Done(StopReason::EndTurn)),
-        Some((StepState::Done, Some(format!("{PANELS_WAITING}a conflict"))))
-    );
-}
-
-#[test]
-fn a_generation_waits_while_its_designer_is_to_start_or_working() {
+fn the_designer_makes_the_panels_while_it_is_to_start_or_working() {
     let with = |designer: Designer| Generation {
         designer,
         ..Generation::default()
@@ -126,32 +107,28 @@ fn a_generation_waits_while_its_designer_is_to_start_or_working() {
     assert!(with(Designer::Waiting("panels".to_string())).designing());
     assert!(with(Designer::Working(Progress::default())).designing());
     assert!(!with(Designer::Off).designing());
-    let built = Designer::Built {
-        titles: Vec::new(),
-        waiting: None,
-    };
-    assert!(!with(built).designing());
+}
+
+#[test]
+fn the_added_card_names_the_panels() {
+    assert_eq!(
+        added_card(&["Overview", "Pipeline", "Calendar"], None),
+        "Added Overview, Pipeline and Calendar. Ask for any other panel any time."
+    );
+    assert_eq!(
+        added_card(&["Overview"], Some("a conflict.")),
+        "Added Overview, but they haven't all landed in the project yet: a conflict. Its card \
+         shows what is left."
+    );
 }
 
 #[test]
 fn the_designer_s_progress_reads_as_its_steps() {
-    let at = |stage: Option<&str>, builders: u32| {
-        Progress {
-            stage: stage.map(str::to_string),
-            builders,
-            ..Progress::default()
-        }
-        .detail()
-    };
-    assert_eq!(at(None, 0), DESIGNING);
-    assert_eq!(at(Some("survey"), 0), DESIGNING);
-    assert_eq!(at(Some("plan"), 0), DESIGNING);
-    assert_eq!(at(Some("build"), 0), BUILDING);
-    assert_eq!(at(Some("build"), 1), "Building 1 panel");
-    assert_eq!(at(Some(PANEL_BUILDER_STAGE), 3), "Building 3 panels");
-    for stage in ["check", "error_recovery", "summary"] {
-        assert_eq!(at(Some(stage), 3), CHECKING);
-    }
+    assert_eq!(PLANNING, "Planning panels");
+    assert_eq!(planned_label(1), "1 panel planned");
+    assert_eq!(planned_label(4), "4 panels planned");
+    assert_eq!(countdown(2, 4), "Building panels · 2 of 4 left");
+    assert_eq!(CHECKING, "Checking");
 }
 
 fn designer_task(conversation: Option<&str>, specialist: &str) -> TaskRecord {
@@ -172,6 +149,8 @@ fn designer_task(conversation: Option<&str>, specialist: &str) -> TaskRecord {
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
         auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
     }
 }
 
@@ -215,34 +194,19 @@ fn the_designer_is_told_the_proposal_and_where_panels_are_kept() {
         name: "Todo".to_string(),
         description: "A tiny todo list.".to_string(),
         kind: "static web app".to_string(),
-        stack: vec!["html".to_string(), "javascript".to_string()],
+        tools: vec!["html".to_string(), "javascript".to_string()],
         rationale: "Plain files.".to_string(),
         autonomy: None,
-        scaffold: " index.html and a test ".to_string(),
+        starting_setup: " index.html and a test ".to_string(),
     };
     assert_eq!(
         starting_request(&args),
         format!(
             "{STARTING_REQUEST}\n\nThe proposal the user accepted:\nName: Todo\nDescription: A \
-             tiny todo list.\nKind: static web app\nStack: html, javascript\nWhy: Plain \
-             files.\nScaffold: index.html and a test"
+             tiny todo list.\nKind: static web app\nTools: html, javascript\nWhy: Plain \
+             files.\nStarting setup: index.html and a test"
         )
     );
-    args.scaffold = "  ".to_string();
+    args.starting_setup = "  ".to_string();
     assert!(starting_request(&args).ends_with("Why: Plain files."));
-}
-
-#[test]
-fn the_first_turn_says_what_the_designer_added_and_where_it_is() {
-    let titles = ["Architecture".to_string(), "Roadmap".to_string()];
-    let landed = summarize(&titles, None);
-    assert!(landed.contains(
-        "panels to its workspace: Architecture and Roadmap. They are in the project now."
-    ));
-    assert!(landed.contains("Ask for any other panel any time."));
-    let waiting = summarize(&titles, Some("a conflict"));
-    assert!(
-        waiting.contains("so they wait in Changes (a conflict)"),
-        "{waiting}"
-    );
 }

@@ -77,7 +77,7 @@ fn proposal(new: bool) -> Question {
     Question {
         id: QuestionId("proposal".to_string()),
         prompt: format!(
-            "{verb} \"Northstar\"?\n\nA planning app.\n\nKind: desktop app\nStack: Tauri, \
+            "{verb} \"Northstar\"?\n\nA planning app.\n\nKind: desktop app\nTools: Tauri, \
              TypeScript\nWhy: Offline first.\n\nThis saves the configuration."
         ),
         options: vec![
@@ -256,11 +256,6 @@ fn a_new_project_generates_then_opens() {
     rig.emit(progress(CreationStep::Panels, StepState::Pending, None));
     rig.emit(progress(CreationStep::SaveConfig, StepState::Done, None));
     rig.emit(progress(
-        CreationStep::VersionControl,
-        StepState::Skipped,
-        None,
-    ));
-    rig.emit(progress(
         CreationStep::Scaffold,
         StepState::Running,
         Some("Installing packages"),
@@ -270,8 +265,11 @@ fn a_new_project_generates_then_opens() {
     assert!(rig.has_label("Project Creator · generating"));
     assert!(rig.has_label("Step 3: Generate workspace (current)"));
     assert!(rig.has_label("Save project configuration: done"));
-    assert!(rig.has_label("Set up version control: skipped"));
-    assert!(rig.has_label("Scaffold the project: running"));
+    assert!(
+        !rig.has_label("Set up version control: skipped"),
+        "never a step"
+    );
+    assert!(rig.has_label("Set up the project: running"));
     assert!(rig.has_label("Generate the workspace panels: pending"));
     assert!(!rig.has_label("Open todo-web"), "not before it is ready");
 
@@ -338,11 +336,7 @@ fn the_flow_uses_the_configured_name_once_there_is_one() {
 #[test]
 fn running_steps_say_what_they_are_doing() {
     assert_eq!(doing(CreationStep::SaveConfig), "Writing the configuration");
-    assert_eq!(
-        doing(CreationStep::VersionControl),
-        "Making the first commit"
-    );
-    assert_eq!(doing(CreationStep::Scaffold), "Starting the scaffolder");
+    assert_eq!(doing(CreationStep::Scaffold), "Starting the setup");
     assert_eq!(doing(CreationStep::Panels), "Choosing the panels");
 }
 
@@ -356,13 +350,16 @@ fn a_failed_save_goes_back_to_the_interview() {
         Some("permission denied: .polywright/project.toml"),
     ));
     rig.emit(progress(
-        CreationStep::VersionControl,
-        StepState::Failed("Couldn't make it a repository.".to_string()),
+        CreationStep::Scaffold,
+        StepState::Failed("Couldn't start the project setup.".to_string()),
         None,
     ));
     rig.harness.run();
     assert!(rig.has_label("Couldn't save the configuration."));
-    assert!(!rig.has_label("Retry set up version control"), "no retry");
+    assert!(
+        !rig.has_label("Retry set up the project"),
+        "no retry before the project opens"
+    );
     rig.click("Details");
     rig.harness.run();
     assert!(rig.has_label("permission denied: .polywright/project.toml"));
@@ -376,7 +373,7 @@ fn a_failed_save_goes_back_to_the_interview() {
 fn failed_steps_are_retried_by_the_project_agent_once_the_project_opens() {
     let _trace = tracing_guard();
     for (step, expected) in [
-        (CreationStep::Scaffold, "Scaffold todo-web as we planned."),
+        (CreationStep::Scaffold, "Set todo-web up as we planned."),
         (CreationStep::Panels, RETRY_PANELS),
     ] {
         let mut rig = creating();
@@ -431,7 +428,7 @@ fn going_back_during_the_interview_asks_first() {
     rig.click("Back to projects");
     rig.harness.run();
     assert!(rig.has_label(LEAVE_TITLE));
-    rig.click("Cancel");
+    rig.click(crate::screens::creator::KEEP_GOING);
     rig.harness.run();
     assert!(!rig.has_label(LEAVE_TITLE));
     assert!(matches!(
@@ -549,7 +546,7 @@ fn a_proposal_without_its_facts_still_reads() {
     rig.harness.run();
     assert!(rig.has_label("Set up todo"));
     assert!(rig.has_label("Nothing else changes."));
-    assert!(!rig.has_label("Stack"));
+    assert!(!rig.has_label("Tools"));
 }
 
 #[test]
@@ -568,16 +565,10 @@ fn setting_up_shows_only_the_steps_it_needs() {
     let _trace = tracing_guard();
     let mut rig = setting_up_with(fresh());
     rig.emit(progress(CreationStep::SaveConfig, StepState::Running, None));
-    rig.emit(progress(
-        CreationStep::VersionControl,
-        StepState::Skipped,
-        None,
-    ));
     rig.emit(progress(CreationStep::Scaffold, StepState::Skipped, None));
     rig.harness.run();
     assert!(rig.has_label("Save project configuration: running"));
-    assert!(!rig.has_label("Set up version control: skipped"));
-    assert!(!rig.has_label("Scaffold the project: skipped"));
+    assert!(!rig.has_label("Set up the project: skipped"));
     assert!(rig.has_label("Generate the workspace panels: pending"));
     assert!(
         !rig.has_label("Not now"),
@@ -632,4 +623,44 @@ fn a_set_up_project_never_enters_the_creator() {
     let _trace = tracing_guard();
     let rig = Rig::new().loaded();
     assert_eq!(rig.project_screen().mode, ProjectMode::Workspace);
+}
+
+#[test]
+fn a_new_project_opens_once_its_scaffold_lands_while_its_panels_count_down() {
+    use crate::screens::creator::generation::{EARLY_NOTE, OPEN_EARLY, open_early};
+    let _trace = tracing_guard();
+    let mut rig = creating();
+    rig.emit(progress(CreationStep::SaveConfig, StepState::Done, None));
+    rig.emit(progress(CreationStep::Scaffold, StepState::Running, None));
+    rig.emit(progress(
+        CreationStep::Panels,
+        StepState::Running,
+        Some("4 panels planned"),
+    ));
+    rig.harness.run();
+    assert!(!rig.has_label(OPEN_EARLY), "not before the scaffold lands");
+    rig.emit(progress(CreationStep::Scaffold, StepState::Done, None));
+    rig.emit(progress(
+        CreationStep::Panels,
+        StepState::Running,
+        Some("Building panels · 2 of 4 left"),
+    ));
+    rig.harness.run();
+    assert!(rig.has_label(EARLY_NOTE));
+    let row = rig
+        .harness
+        .get_by_label("Generate the workspace panels: running");
+    assert_eq!(
+        row.value().as_deref(),
+        Some("Building panels · 2 of 4 left")
+    );
+    rig.click(OPEN_EARLY);
+    rig.harness.run();
+    assert_eq!(rig.project_screen().mode, ProjectMode::Workspace);
+    // Setting up goes on: once it is over, the early way in is gone.
+    let creation = &rig.project_screen().model.creation;
+    assert!(open_early(creation));
+    let mut over = creation.clone();
+    over.finished = true;
+    assert!(!open_early(&over));
 }

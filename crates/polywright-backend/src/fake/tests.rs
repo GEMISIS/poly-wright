@@ -307,6 +307,37 @@ async fn cancel_answer_and_shutdown_are_recorded_in_order() {
 }
 
 #[tokio::test]
+async fn messages_deliver_and_progress_is_quiet_until_scripted() {
+    let backend = FakeBackend::new(ready(), vec![]);
+    let task = TaskId("task_1".to_string());
+    let send = |text: &str| backend.send_message(task.clone(), text.to_string());
+    assert_eq!(send("use port 3000").await, Ok(MessageDelivery::Delivered));
+    assert_eq!(backend.progress(task.clone()).await, Ok(String::new()));
+    backend
+        .on_send_message(Ok(MessageDelivery::NotTaking))
+        .on_send_message(Err(BackendError::Transport("reset".to_string())))
+        .on_progress(Ok("Writing the panel.".to_string()));
+    assert_eq!(send("a").await, Ok(MessageDelivery::NotTaking));
+    let lost = Err(BackendError::Transport("reset".to_string()));
+    assert_eq!(send("b").await, lost);
+    assert_eq!(send("c").await, lost, "the last answer repeats");
+    assert_eq!(
+        backend.progress(task.clone()).await,
+        Ok("Writing the panel.".to_string())
+    );
+    assert_eq!(
+        backend.calls()[..2],
+        [
+            FakeBackendCall::Message {
+                task: task.clone(),
+                text: "use port 3000".to_string(),
+            },
+            FakeBackendCall::Progress(task),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn the_fake_backend_survives_poisoned_locks() {
     let backend = FakeBackend::new(
         ready(),
@@ -393,6 +424,14 @@ async fn capability_methods_find_nothing_and_succeed_until_scripted() {
         backend.worker_outputs("run_1".to_string()).await,
         Ok(vec![])
     );
+    assert_eq!(backend.cancel_run("run_2".to_string()).await, Ok(()));
+    assert_eq!(
+        backend
+            .run_region("run_3".to_string(), "plan".to_string())
+            .await,
+        Ok(None)
+    );
+    assert_eq!(backend.stage_times("run_4".to_string()).await, Ok(vec![]));
     assert_eq!(
         backend.calls(),
         vec![
@@ -408,6 +447,12 @@ async fn capability_methods_find_nothing_and_succeed_until_scripted() {
             FakeBackendCall::ValidateGraph(graph),
             FakeBackendCall::McpServers,
             FakeBackendCall::WorkerOutputs("run_1".to_string()),
+            FakeBackendCall::CancelRun("run_2".to_string()),
+            FakeBackendCall::RunRegion {
+                run_id: "run_3".to_string(),
+                region: "plan".to_string(),
+            },
+            FakeBackendCall::StageTimes("run_4".to_string()),
         ]
     );
 }
@@ -417,6 +462,16 @@ fn panel_output() -> WorkerOutput {
         run_id: "run_2".to_string(),
         stage: "build_panel".to_string(),
         content: "{}".to_string(),
+        running: false,
+    }
+}
+
+fn plan_time() -> StageTime {
+    StageTime {
+        stage: "plan".to_string(),
+        wall_ms: Some(39_000),
+        model_ms: 31_000,
+        calls: 4,
     }
 }
 
@@ -451,7 +506,13 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
         .on_mcp_servers(Err(down.clone()))
         .on_mcp_servers(Ok(vec![github()]))
         .on_worker_outputs(Err(down.clone()))
-        .on_worker_outputs(Ok(vec![panel_output()]));
+        .on_worker_outputs(Ok(vec![panel_output()]))
+        .on_cancel_run(Err(down.clone()))
+        .on_cancel_run(Ok(()))
+        .on_run_region(Err(down.clone()))
+        .on_run_region(Ok(Some("the plan".to_string())))
+        .on_stage_times(Err(down.clone()))
+        .on_stage_times(Ok(vec![plan_time()]));
     let how = ConnectHow::SignIn {
         provider: "acme".to_string(),
     };
@@ -470,6 +531,11 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
         let validated = backend.validate_graph(graph.clone()).await;
         let servers = backend.mcp_servers().await;
         let outputs = backend.worker_outputs("run_1".to_string()).await;
+        let cancelled = backend.cancel_run("run_2".to_string()).await;
+        let region = backend
+            .run_region("run_1".to_string(), "plan".to_string())
+            .await;
+        let times = backend.stage_times("run_1".to_string()).await;
         if first {
             assert_eq!(models, Err(down.clone()));
             assert_eq!(providers, Err(down.clone()));
@@ -480,6 +546,9 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
             assert_eq!(validated, Err(down.clone()));
             assert_eq!(servers, Err(down.clone()));
             assert_eq!(outputs, Err(down.clone()));
+            assert_eq!(cancelled, Err(down.clone()));
+            assert_eq!(region, Err(down.clone()));
+            assert_eq!(times, Err(down.clone()));
         } else {
             assert_eq!(models, Ok(vec![mesh_model()]));
             assert_eq!(providers, Ok((vec![acme()], vec!["acme".to_string()])));
@@ -490,9 +559,22 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
             assert_eq!(validated, Ok(vec!["stages: missing".to_string()]));
             assert_eq!(servers, Ok(vec![github()]));
             assert_eq!(outputs, Ok(vec![panel_output()]));
+            assert_eq!(cancelled, Ok(()));
+            assert_eq!(region, Ok(Some("the plan".to_string())));
+            assert_eq!(times, Ok(vec![plan_time()]));
         }
     }
-    assert_eq!(backend.calls().len(), 27);
+    assert_eq!(backend.calls().len(), 36);
+    // Set, it drops what was queued and repeats.
+    backend
+        .on_worker_outputs(Err(down.clone()))
+        .set_worker_outputs(Ok(Vec::new()));
+    for _ in 0..2 {
+        assert_eq!(
+            backend.worker_outputs("run_1".to_string()).await,
+            Ok(vec![])
+        );
+    }
 }
 
 fn made_default() -> ProviderPreference {

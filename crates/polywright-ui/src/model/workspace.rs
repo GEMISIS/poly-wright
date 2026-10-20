@@ -1,6 +1,6 @@
 //! The generated workspace: each view's spec, its local data copy and the
 //! tree drawn from it with the project files it binds, and the versions of
-//! those files that finished tasks waiting in Changes would leave, which a
+//! those files that running tasks are leaving in their workspaces, which a
 //! view can preview in place of its own.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -61,7 +61,7 @@ pub(crate) struct ViewFiles {
     pub(crate) too_large: BTreeMap<String, u64>,
 }
 
-/// A finished task's version of a view's files, waiting in Changes.
+/// A running task's version of a view's files, in its workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TaskVersion {
     /// The task.
@@ -101,11 +101,14 @@ pub(crate) struct Workspace {
     pub(crate) refusals: BTreeMap<String, String>,
     /// Views whose content changed since the user last looked at them.
     pub(crate) changed: BTreeSet<String>,
+    /// Views new to the workspace since the user last looked at them:
+    /// landed by a task, or arrived from the project's files.
+    pub(crate) fresh: BTreeSet<String>,
     /// The project files each view binds, by view id.
     pub(crate) files: BTreeMap<String, ViewFiles>,
-    /// The versions finished tasks waiting in Changes would leave, by view
-    /// id, in the order they arrived. A view a task adds has versions
-    /// before it is in the workspace.
+    /// The versions running tasks are leaving, by view id, in the order
+    /// they arrived. A view a task adds has versions before it is in the
+    /// workspace.
     pub(crate) versions: BTreeMap<String, Vec<TaskVersion>>,
     /// The views previewing a task's version, by view id.
     pub(crate) previews: BTreeMap<String, Preview>,
@@ -135,21 +138,27 @@ impl Workspace {
     }
 
     /// The workspace arrived. A view whose spec is unchanged keeps its local
-    /// data, so edits survive a reload. A view whose content is new since
-    /// the last workspace (not just renamed, moved or kept) is marked
-    /// changed until the user looks at it. Previews follow the views they
-    /// preview.
+    /// data, so edits survive a reload. A view new since the last workspace
+    /// is marked new, and one whose content changed (not just renamed, moved
+    /// or kept) is marked changed, until the user looks at it. Previews
+    /// follow the views they preview.
     pub(crate) fn loaded(&mut self, manifest: WorkspaceManifest) {
         let mut old = std::mem::take(&mut self.views);
         for spec in &manifest.views {
             let before = old.iter().find(|view| view.spec.id == spec.id);
-            let new_content = before.map_or(self.seen, |view| view.spec.a2ui != spec.a2ui);
-            if new_content {
-                self.changed.insert(spec.id.clone());
+            match before {
+                None if self.seen => {
+                    self.fresh.insert(spec.id.clone());
+                }
+                Some(view) if view.spec.a2ui != spec.a2ui => {
+                    self.changed.insert(spec.id.clone());
+                }
+                _ => {}
             }
         }
-        self.changed
-            .retain(|id| manifest.views.iter().any(|spec| &spec.id == id));
+        let shown = |id: &String| manifest.views.iter().any(|spec| &spec.id == id);
+        self.changed.retain(shown);
+        self.fresh.retain(shown);
         self.files
             .retain(|id, _| manifest.views.iter().any(|spec| &spec.id == id));
         self.seen = true;
@@ -174,6 +183,12 @@ impl Workspace {
         for (id, task) in previewed {
             self.preview(&id, &task);
         }
+    }
+
+    /// A task landed the panels `views`: they are new until the user looks
+    /// at them.
+    pub(crate) fn arrived(&mut self, views: &[String]) {
+        self.fresh.extend(views.iter().cloned());
     }
 
     /// The worker read the files the view `id` binds: draw it again with
@@ -265,9 +280,19 @@ impl Workspace {
         Some(GeneratedView::new(spec, &version.files))
     }
 
-    /// Write `value` at `path` in the data of what the view `id` shows, and
-    /// draw it again.
-    pub(crate) fn apply_edit(&mut self, id: &str, path: &str, value: EditValue) {
+    /// Write `value` at `path` in the data of what the view `id` shows, or
+    /// in `file`, its own state file, and draw it again. Returns the file's
+    /// new text to write back, when it changed one.
+    pub(crate) fn apply_edit(
+        &mut self,
+        id: &str,
+        file: Option<&str>,
+        path: &str,
+        value: EditValue,
+    ) -> Option<String> {
+        if let Some(file) = file {
+            return self.edit_file(id, file, path, value);
+        }
         let (view, files) = match self.previews.get_mut(id) {
             Some(preview) => (Some(&mut preview.view), &preview.files),
             None => (
@@ -282,6 +307,40 @@ impl Workspace {
                     drawn.edit_error = None;
                 }
                 Err(message) => drawn.edit_error = Some(message),
+            }
+        }
+        None
+    }
+
+    /// Write `value` at `pointer` in `file`, the view `id`'s own state file,
+    /// as it shows now (not a preview), and draw it again. Returns the
+    /// file's new text. A file outside the view's own folder is refused.
+    fn edit_file(
+        &mut self,
+        id: &str,
+        file: &str,
+        pointer: &str,
+        value: EditValue,
+    ) -> Option<String> {
+        let view = self.views.iter_mut().find(|view| view.spec.id == id)?;
+        let drawn = view.drawn.as_mut().ok()?;
+        if !polywright_a2ui::web::is_panel_state(file, id) {
+            drawn.edit_error = Some(format!(
+                "A panel writes back only JSON in its own folder, .polywright/panels/{id}/; \
+                 {file} isn't."
+            ));
+            return None;
+        }
+        let files = &mut self.files.entry(id.to_owned()).or_default().text;
+        match a2ui_bridge::edit_file(&drawn.surface, file, pointer, value, files) {
+            Ok((tree, text)) => {
+                drawn.tree = tree;
+                drawn.edit_error = None;
+                Some(text)
+            }
+            Err(message) => {
+                drawn.edit_error = Some(message);
+                None
             }
         }
     }

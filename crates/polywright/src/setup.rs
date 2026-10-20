@@ -25,6 +25,7 @@
 //!   "run_without_asking": false,
 //!   "meta_preference": { "state": "left_out", "preference": ["anthropic"] },
 //!   "panel_storage": "committed",
+//!   "commit_landed": false,
 //!   "polywright_version": "0.1.0"
 //! }
 //! ```

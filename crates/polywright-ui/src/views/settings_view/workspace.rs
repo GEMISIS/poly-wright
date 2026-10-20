@@ -1,15 +1,26 @@
-//! Workspace: where generated panels' files are kept. Each panel is a file
-//! of its own, so it diffs, is reviewed and travels with the project; the
-//! user's default keeps new ones in the project, committed with it, or on
-//! this Mac only. A project that chooses for itself says so.
+//! Workspace: where generated panels' files are kept, and, in a project
+//! that uses git, whether each landed task is committed. Each panel is a
+//! file of its own, so it diffs, is reviewed and travels with the project;
+//! the user's default keeps new ones in the project, committed with it, or
+//! on this Mac only. A project that chooses for itself says so. Committing
+//! is off unless the user turns it on: PolyWright otherwise never touches a
+//! project's repository.
 
 use eframe::egui::{Align, Layout, Ui};
 use polywright_core::Command;
 use polywright_core::panel::PanelStorage;
 
-use super::{Field, FieldStatus, ProjectCtx, WAITING, field_status, note, refusal};
+use super::{Field, FieldStatus, ProjectCtx, WAITING, field_status, group, note, refusal, row};
 use crate::theme::space;
-use crate::widgets::{option_row, section_label};
+use crate::widgets::{option_row, section_label, switch};
+
+/// What the switch for committing landed tasks says.
+pub(crate) const COMMIT_LANDED: &str = "Commit each landed task to git";
+
+/// What the switch's row explains.
+pub(crate) const COMMIT_LANDED_NOTE: &str = "PolyWright commits the files each task lands on \
+    your current branch, as “PolyWright: <task>”. When it's off, PolyWright never touches your \
+    repository.";
 
 /// What the section says first.
 pub(crate) const INTRO: &str = "Each panel is a file in .polywright/panels/, so it diffs, is \
@@ -65,6 +76,31 @@ pub(crate) fn show(ui: &mut Ui, project: &mut ProjectCtx<'_, '_>, now: f64) {
     if let Some(own) = project.config.and_then(|config| config.panel_storage) {
         note(ui, &project_note(own));
     }
+    if report.git_repo {
+        ui.add_space(space::S20);
+        let status = project.ui_state.settings.status(Field::CommitLanded, now);
+        if let Some(on) = commits(ui, report.commit_landed, status) {
+            project.out.outbox.push(Command::SetCommitLanded(on));
+            project.ui_state.settings.sent(Field::CommitLanded);
+        }
+    }
+}
+
+/// The switch for committing landed tasks, `on` or not. Returns the new
+/// value once the user flips it.
+fn commits(ui: &mut Ui, on: bool, status: FieldStatus) -> Option<bool> {
+    let mut change = None;
+    group(ui, Some("Git"), |ui| {
+        row(ui, COMMIT_LANDED, Some(COMMIT_LANDED_NOTE), |ui| {
+            let mut flipped = on;
+            switch(ui, &mut flipped, COMMIT_LANDED);
+            if flipped != on {
+                change = Some(flipped);
+            }
+            field_status(ui, status);
+        });
+    });
+    change
 }
 
 /// "Panel files" and a row per place, `chosen` selected. Returns the place

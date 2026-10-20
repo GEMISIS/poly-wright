@@ -42,8 +42,9 @@ const REQUEST_TIMEOUT_SECS: &str = "330";
 
 /// Everything a sidecar needs from its window.
 pub struct Ctx {
-    /// The project root, the sidecar's `--workdir-root`.
-    pub project_root: std::path::PathBuf,
+    /// The folder every task's workspace sits in, the sidecar's
+    /// `--workdir-root`: agents may work nowhere else.
+    pub workdir_root: std::path::PathBuf,
     /// The `lev` the user configured, if any.
     pub lev: Option<std::path::PathBuf>,
     /// The window's tag.
@@ -291,6 +292,12 @@ impl Sidecar {
             preflight::start_daemon(&lev, host, spawner, timings.ready).await?;
         }
         let token = new_token(host).map_err(no_token)?;
+        // `lev serve` refuses a `--workdir-root` that is not there, and no
+        // task may have made it yet.
+        if let Err(error) = host.make_dir(&ctx.workdir_root) {
+            let root = ctx.workdir_root.display();
+            tracing::warn!(%root, %error, "could not make the workspaces folder");
+        }
         let spec = serve_spec(&lev, ctx, &token);
         let spawned = spawner.spawn(&spec).map_err(could_not_start)?;
         let mut child = Child {
@@ -548,7 +555,7 @@ pub fn serve_spec(lev: &Path, ctx: &Ctx, token: &str) -> ProcessSpec {
             "--workdir-root",
         ],
     );
-    spec.args.push(ctx.project_root.clone().into_os_string());
+    spec.args.push(ctx.workdir_root.clone().into_os_string());
     spec.env.push(("LEVIATH_API_TOKEN".into(), token.into()));
     spec
 }

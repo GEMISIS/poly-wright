@@ -193,6 +193,7 @@ pub(crate) fn ready_report() -> SetupReport {
         run_without_asking: false,
         meta_preference: polywright_core::setup::ProviderPreference::Unknown,
         panel_storage: Default::default(),
+        commit_landed: false,
     }
 }
 
@@ -217,6 +218,7 @@ pub(crate) fn bare_report() -> SetupReport {
         run_without_asking: false,
         meta_preference: polywright_core::setup::ProviderPreference::Unknown,
         panel_storage: Default::default(),
+        commit_landed: false,
     }
 }
 
@@ -227,6 +229,7 @@ pub(crate) fn message(role: Role, content: MessageContent) -> Message {
         role,
         author: None,
         panel: None,
+        file: None,
         // chrono is not a dependency here; serde knows the field's type.
         at: serde_json::from_value(serde_json::json!("2026-10-18T09:00:00Z")).unwrap(),
         content,
@@ -315,5 +318,7 @@ pub(crate) fn record(id: &str, status: TaskStatus, disposition: TaskDisposition)
         disposition,
         sub_agents: 0,
         auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
     }
 }

@@ -242,6 +242,7 @@ fn without_their_files_bindings_draw_empty_and_documents_wait() {
             id: "c-button".to_owned(),
             label: String::new(),
             primary: false,
+            local: None,
             action: Some(ResolvedAction {
                 name: "go".to_owned(),
                 context: json!({"a": null, "b": 1}),

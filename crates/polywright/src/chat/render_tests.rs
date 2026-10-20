@@ -152,6 +152,52 @@ fn a_task_line_shows_its_disposition_and_changed_files() {
 }
 
 #[test]
+fn a_task_line_says_how_its_landing_stands() {
+    let mut landed = record(
+        "task_abc123",
+        TaskStatus::Succeeded,
+        TaskDisposition::Landed,
+    );
+    let conflict = polywright_core::task::OpenConflict {
+        path: "a.js".to_string(),
+        binary: false,
+        unresolved: None,
+        compare: String::new(),
+        theirs: None,
+        ours: None,
+    };
+    let lines = |record: &TaskRecord| {
+        task(record)
+            .trim_end()
+            .rsplit_once(": ")
+            .map(|(_, state)| state.to_string())
+            .unwrap()
+    };
+    assert_eq!(lines(&landed), "succeeded, no files changed");
+    let mut landing = polywright_core::task::TaskLanding {
+        files: vec!["a.js".to_string()],
+        ..polywright_core::task::TaskLanding::default()
+    };
+    landed.landing = Some(landing.clone());
+    assert_eq!(lines(&landed), "succeeded, landed 1 file");
+    landing.files.push("b.js".to_string());
+    landed.landing = Some(landing.clone());
+    assert_eq!(lines(&landed), "succeeded, landed 2 files");
+
+    landed.disposition = TaskDisposition::Resolving;
+    landing.conflicts = vec![conflict.clone()];
+    landed.landing = Some(landing.clone());
+    assert_eq!(lines(&landed), "succeeded, resolving 1 conflict");
+    landing.conflicts.push(conflict);
+    landed.landing = Some(landing);
+    assert_eq!(lines(&landed), "succeeded, resolving 2 conflicts");
+    landed.disposition = TaskDisposition::NeedsYou;
+    assert_eq!(lines(&landed), "open PolyWright to decide");
+    landed.disposition = TaskDisposition::Undone;
+    assert_eq!(lines(&landed), "succeeded, undone");
+}
+
+#[test]
 fn task_and_decision_lists_say_when_they_are_empty() {
     assert_eq!(tasks(&[]), "No tasks yet.\n");
     let one = record("task_1", TaskStatus::Queued, TaskDisposition::Pending);

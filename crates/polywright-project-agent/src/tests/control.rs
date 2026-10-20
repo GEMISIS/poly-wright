@@ -3,14 +3,13 @@
 
 use std::sync::Arc;
 
-use chrono::Utc;
 use polywright_backend::fake::{FakeBackendCall, FakeTaskScript};
 use polywright_backend::tools::{ASK_USER, DISPATCH_SPECIALIST, LIST_DIR, READ_FILE};
 use polywright_backend::{ReasonerError, StopReason, TaskEvent, TurnItem};
 use polywright_core::conversation::{Answer, MessageContent};
 use polywright_core::setup::BackendStatus;
 use polywright_core::store::{StateStore, TranscriptRecord};
-use polywright_core::task::{TaskDisposition, TaskRecord, TaskStatus};
+use polywright_core::task::TaskStatus;
 use polywright_core::{
     ActivityId, ActivityOutcome, Command, ConversationId, Event, Subject, TaskAnswer, TaskId,
     channel,
@@ -19,7 +18,7 @@ use polywright_testkit::wait_until;
 use serde_json::json;
 
 use super::support::*;
-use crate::tasks::NOT_RUNNING;
+use crate::tasks::{NOT_RUNNING, STOP_FAILED};
 use crate::turn::{CAP_NOTICE, MAX_TOOL_ROUNDS, NOTHING_TO_STOP, STOPPED};
 use crate::{run_service, spawn_service};
 
@@ -83,26 +82,57 @@ fn a_message_sent_during_a_turn_waits_for_it() {
     h.stop();
 }
 
+/// Replaces `a_message_sent_while_a_task_runs_waits_for_it`: the owner's
+/// case, where a second request sat queued behind a running task. Now the
+/// task runs on its own, and a message sent meanwhile gets its own turn and
+/// answer before the task ends; the task's end posts its card, with no turn.
 #[test]
-fn a_message_sent_while_a_task_runs_waits_for_it() {
+fn a_message_sent_while_a_task_runs_is_answered_before_it_ends() {
     let mut h = Rig::new(vec![
         calls(vec![call("d", DISPATCH_SPECIALIST, dispatch_args("coder"))]),
-        reply("The task is done."),
-        reply("About your message."),
+        reply("I started the app preview panel."),
+        reply("That one is separate, so here is a plan for it."),
     ])
     .start();
     let conversation = h.open();
-    h.say(&conversation, "Do it");
+    h.say(&conversation, "Make an app preview panel");
     let task = h.task_started();
-    h.turn_finished();
-    h.say(&conversation, "Also this");
-    h.message("the queued message", &|c| {
+    h.message("the news", &|c| {
         *c == MessageContent::Text {
-            text: "Also this".to_string(),
+            text: "I started the app preview panel.".to_string(),
         }
     });
-    h.sync();
-    assert_eq!(h.rig.reasoner.request_count(), 1);
+    h.turn_finished();
+    h.say(
+        &conversation,
+        "Make a panel that lets me deploy to an AWS account",
+    );
+    h.message("the answer, while the task still runs", &|c| {
+        *c == MessageContent::Text {
+            text: "That one is separate, so here is a plan for it.".to_string(),
+        }
+    });
+    h.turn_finished();
+    let saved = h.rig.store.inner.load_tasks().unwrap();
+    assert_eq!(saved[0].id, task);
+    assert!(!saved[0].status.is_terminal(), "the task is still running");
+    let answering = &h.requests(3)[2];
+    assert_eq!(
+        answering.history.last(),
+        Some(&TurnItem::User {
+            text: "Make a panel that lets me deploy to an AWS account".to_string()
+        })
+    );
+    assert_eq!(
+        result_of(answering, "d"),
+        (format!("Started “Make it blue” (task {})", task.0), false)
+    );
+    // It knows the task is still going.
+    assert!(
+        block(answering, "tasks").contains(&format!("Make it blue [{}] (coder, queued", task.0)),
+        "{}",
+        block(answering, "tasks")
+    );
     h.rig.backend.emit(
         &task,
         TaskEvent::Finished {
@@ -111,23 +141,50 @@ fn a_message_sent_while_a_task_runs_waits_for_it() {
             result: None,
         },
     );
-    h.message("the report", &|c| {
+    h.message("the task's card", &|c| {
+        matches!(
+            c,
+            MessageContent::TaskFinished {
+                status: TaskStatus::Succeeded,
+                ..
+            }
+        )
+    });
+    h.sync();
+    assert_eq!(h.rig.reasoner.request_count(), 3, "no turn of its own");
+    h.stop();
+}
+
+#[test]
+fn turns_stay_one_at_a_time_while_tasks_run() {
+    // A message written during a turn waits for that turn, even while a
+    // task runs: turns never overlap.
+    let mut h = Rig::new(vec![
+        calls(vec![call("d", DISPATCH_SPECIALIST, dispatch_args("coder"))]),
+        gated(reply("Started.")),
+        reply("Next."),
+    ])
+    .start();
+    let conversation = h.open();
+    h.say(&conversation, "Do it");
+    h.task_started();
+    h.requests(2);
+    h.say(&conversation, "And this");
+    h.message("the message", &|c| {
         *c == MessageContent::Text {
-            text: "The task is done.".to_string(),
+            text: "And this".to_string(),
         }
     });
+    h.sync();
+    assert_eq!(h.rig.reasoner.request_count(), 2, "it waits for the turn");
+    h.rig.reasoner.release();
     h.message("the answer", &|c| {
         *c == MessageContent::Text {
-            text: "About your message.".to_string(),
+            text: "Next.".to_string(),
         }
     });
-    let history = &h.requests(3)[2].history;
-    assert_eq!(
-        history.last(),
-        Some(&TurnItem::User {
-            text: "Also this".to_string()
-        })
-    );
+    let started = h.count(&|e| matches!(e, Event::TurnStarted { .. }));
+    assert_eq!(started, 2);
     h.stop();
 }
 
@@ -469,35 +526,17 @@ fn a_stop_reaches_the_turn_while_the_dispatcher_is_busy() {
         events: Vec::new(),
         outcome: outcome(Vec::new(), StopReason::Cancelled),
     }]);
-    rig.store
-        .inner
-        .save_task(&TaskRecord {
-            id: TaskId("done".to_string()),
-            conversation: None,
-            specialist: "coder".to_string(),
-            title: "Done".to_string(),
-            instructions: String::new(),
-            constraints: Vec::new(),
-            workdir: "/work/done".into(),
-            branch: Some("polywright/done".to_string()),
-            base: None,
-            created_at: Utc::now(),
-            status: TaskStatus::Succeeded,
-            run_id: None,
-            result: None,
-            disposition: TaskDisposition::Pending,
-            sub_agents: 0,
-            auto_approved: Vec::new(),
-        })
-        .unwrap();
-    rig.vcs.fail.set("gate_apply");
     let mut h = rig.start();
     let conversation = h.open();
     h.say(&conversation, "Think");
     let activity = thinking(&mut h);
-    // The merge holds the dispatcher.
-    h.send(Command::ApplyTask(TaskId("done".to_string())));
-    h.rig.vcs.apply_gate.wait_for_waiter();
+    // The turn has read the ledger, and waits on the model.
+    let reasoner = Arc::clone(&h.rig.reasoner);
+    wait_until("the model call", &mut || reasoner.request_count() == 1);
+    // Reading the ledger now holds the dispatcher.
+    h.rig.store.fail.set("gate_decisions");
+    h.send(Command::LoadDecisions);
+    h.rig.store.gate.wait_for_waiter();
     h.send(Command::StopTurn(conversation.clone()));
     h.next("the cancelled turn", &|e| {
         *e == Event::ActivityFinished {
@@ -505,8 +544,8 @@ fn a_stop_reaches_the_turn_while_the_dispatcher_is_busy() {
             outcome: ActivityOutcome::Cancelled,
         }
     });
-    h.rig.vcs.apply_gate.open();
-    h.next("the applied task", &|e| matches!(e, Event::TaskUpdated(_)));
+    h.rig.store.gate.open();
+    h.next("the ledger", &|e| matches!(e, Event::Decisions(_)));
     h.stop();
 }
 
@@ -555,6 +594,8 @@ fn stopping_or_cancelling_what_is_not_running_is_refused_but_an_unknown_activity
 
 #[test]
 fn a_task_is_cancelled_through_its_activity_or_directly() {
+    let stop_offline =
+        polywright_core::worker::with_details(STOP_FAILED, "could not reach the backend: offline");
     let mut h = Rig::new(vec![
         calls(vec![call("d", DISPATCH_SPECIALIST, dispatch_args("coder"))]),
         reply("Cancelled."),
@@ -578,19 +619,10 @@ fn a_task_is_cancelled_through_its_activity_or_directly() {
     });
     h.rig.backend.fail.set("cancel");
     h.send(Command::CancelTask(task.clone()));
-    assert_eq!(
-        h.notice(),
-        "Could not cancel the task: could not reach the backend: offline"
-    );
-    assert_eq!(
-        h.refused(&Subject::Task(task.clone())),
-        "Could not cancel the task: could not reach the backend: offline"
-    );
+    assert_eq!(h.notice(), stop_offline);
+    assert_eq!(h.refused(&Subject::Task(task.clone())), stop_offline);
     h.send(Command::Cancel(activity));
-    assert_eq!(
-        h.refused(&Subject::Activity(activity)),
-        "Could not cancel the task: could not reach the backend: offline"
-    );
+    assert_eq!(h.refused(&Subject::Activity(activity)), stop_offline);
     h.rig.backend.emit(
         &task,
         TaskEvent::Finished {
@@ -605,17 +637,26 @@ fn a_task_is_cancelled_through_its_activity_or_directly() {
             outcome: ActivityOutcome::Cancelled,
         }
     });
-    h.message("the reply", &|c| {
-        *c == MessageContent::Text {
-            text: "Cancelled.".to_string(),
-        }
+    // The dispatch heard it started; the card says how it ended.
+    h.until("the reply and the card", &|seen| {
+        let shown = |want: &dyn Fn(&MessageContent) -> bool| {
+            seen.iter()
+                .any(|e| matches!(e, Event::MessageAdded { message, .. } if want(&message.content)))
+        };
+        shown(&|c| matches!(c, MessageContent::Text { text } if text == "Cancelled."))
+            && shown(&|c| {
+                matches!(
+                    c,
+                    MessageContent::TaskFinished {
+                        status: TaskStatus::Cancelled,
+                        ..
+                    }
+                )
+            })
     });
     let (report, is_error) = result_of(&h.requests(2)[1], "d");
-    assert!(is_error);
-    assert!(
-        report.starts_with("The coder task \"Make it blue\" cancelled."),
-        "{report}"
-    );
+    assert!(!is_error);
+    assert!(report.starts_with("Started “Make it blue”"), "{report}");
     // Its activity is over: a late cancel of it is ignored, quietly.
     h.send(Command::Cancel(activity));
     h.sync();
@@ -626,10 +667,13 @@ fn a_task_is_cancelled_through_its_activity_or_directly() {
 #[test]
 fn the_service_leaves_running_tasks_to_the_backend_when_the_ui_leaves() {
     let rig = Rig::with(
-        vec![calls(vec![
-            call("d1", DISPATCH_SPECIALIST, dispatch_args("coder")),
-            call("d2", DISPATCH_SPECIALIST, dispatch_args("investigator")),
-        ])],
+        vec![
+            calls(vec![
+                call("d1", DISPATCH_SPECIALIST, dispatch_args("coder")),
+                call("d2", DISPATCH_SPECIALIST, dispatch_args("investigator")),
+            ]),
+            reply("Both started."),
+        ],
         vec![FakeTaskScript::Events(vec![TaskEvent::Accepted {
             task: TaskId("ignored".to_string()),
             run_id: "run-7".to_string(),

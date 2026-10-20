@@ -39,6 +39,8 @@ polywright-leviath = { workspace = true }
 polywright-llm = { workspace = true }
 polywright-agents = { workspace = true }
 polywright-project-agent = { workspace = true }
+# The real lander: tasks' workspaces and what landed, in the data folder.
+polywright-landing = { workspace = true }
 # The view validator the composition root hands the service.
 polywright-a2ui = { workspace = true }
 eframe = { workspace = true }
@@ -55,6 +57,8 @@ dirs = { workspace = true }
 # Bug-report bundles and crash reports.
 zip = { workspace = true }
 chrono = { workspace = true }
+# Desktop notifications, shown by main.rs behind `notify::OsNotifier`.
+notify-rust = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The system menu bar; Windows and Linux draw the same menus in the window.

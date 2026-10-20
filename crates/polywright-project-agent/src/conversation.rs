@@ -46,6 +46,9 @@ pub(crate) enum Purpose {
     Dispatch(DispatchArgs),
     /// The Project Creator's proposal.
     Create(Proposal),
+    /// The Project Creator's question whether to make the folder a git
+    /// repository.
+    VersionControl,
 }
 
 /// A question waiting for the user.
@@ -107,11 +110,11 @@ impl Conversation {
         }
     }
 
-    /// Whether a task is working on one of its tool calls, or the panel
-    /// designer on its starting panels.
+    /// Whether a task is working on one of its tool calls. The panel
+    /// designer making a new project's starting panels is not: nothing
+    /// waits for it ([`crate::generate`]).
     pub(crate) fn has_work(&self) -> bool {
         self.outstanding.iter().any(|call| call.asked.is_none())
-            || self.generation.as_ref().is_some_and(Generation::designing)
     }
 
     /// The question with `id`, if this conversation asked it.
@@ -144,6 +147,7 @@ pub(crate) fn new_message(role: Role, content: MessageContent) -> Message {
         role,
         author: None,
         panel: None,
+        file: None,
         at: Utc::now(),
         content,
     }

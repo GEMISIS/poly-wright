@@ -318,7 +318,7 @@ impl PolyWrightApp {
             MenuAction::ToggleNav => self.on_project(Box::new(|ui| ui.nav_hidden = !ui.nav_hidden)),
             MenuAction::ShowProjectStart => self.show_page(Page::ProjectStart),
             MenuAction::ShowPanel(id) => self.show_page(Page::Panel(id)),
-            MenuAction::ShowChanges => self.show_page(Page::Changes),
+            MenuAction::ShowHistory => self.show_page(Page::History),
             MenuAction::ShowDecisions => self.show_page(Page::Decisions),
         }
     }

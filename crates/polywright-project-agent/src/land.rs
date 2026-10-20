@@ -1,72 +1,408 @@
-//! Applying a task's changes without asking: only a brand-new project's
-//! first scaffold and its starting panels, which the user accepted with the
-//! project. Every other task waits in Changes for the user.
+//! Landing (contract §17.1): a finished task's changes reach the project on
+//! their own, with no Apply step.
 //!
-//! It goes the way Changes → Apply goes: the task branch is merged, the
-//! worktree removed, the record marked applied, and the ledger says so. When
-//! the merge cannot happen (a conflict, or uncommitted changes in the way),
-//! nothing changes and the task waits in Changes after all.
+//! When a task ends, [`Service::settle`] decides what becomes of its
+//! workspace: a task that succeeded lands, a stopped one is thrown away, and
+//! a failed one keeps its workspace for a while, so the user can see what it
+//! did and land it anyway. A landing that conflicts hands the files that did
+//! not merge to the conflict resolver ([`crate::resolve`]); the rest are in
+//! the project already. Every landing can be undone from History, and an
+//! undo that conflicts goes through the same resolver.
+//!
+//! None of it touches git, unless the user turned on "Commit each landed
+//! task to git": then each landing (and each undo) is one commit of exactly
+//! its files on the current branch.
+//!
+//! Errors reach the user as a plain sentence, with what went wrong behind
+//! Details ([`polywright_core::worker::with_details`]); raw tool output never
+//! leads.
 
-use chrono::Utc;
-use polywright_core::DecisionId;
-use polywright_core::decision::{
-    DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
+use std::sync::Arc;
+
+use polywright_core::MARKER_DIR;
+use polywright_core::TaskId;
+use polywright_core::landing::{Conflict, LandError, Landing, Workspace};
+use polywright_core::task::{
+    ConflictChoice, OpenConflict, TaskDisposition, TaskLanding, TaskRecord, TaskStatus,
 };
-use polywright_core::task::{TaskDisposition, TaskRecord};
-use polywright_core::worker::Event;
+use polywright_core::worker::{Event, NoticeLevel, Subject, with_details};
+use polywright_core::workspace::LOCAL_FILES;
+use polywright_landing::merge;
 
 use crate::service::Service;
-use crate::tasks::uncommitted;
 
-/// The ledger's summary for the first scaffold, applied at once.
-pub(crate) const FIRST_SCAFFOLD: &str =
-    "Applied the first scaffold, since you accepted the project";
+/// Why a task's changes could not land.
+pub(crate) const COULD_NOT_LAND: &str =
+    "PolyWright couldn't bring this task's changes into your project.";
 
-/// The ledger's summary for the starting panels, applied at once.
-pub(crate) const STARTING_PANELS: &str =
-    "Applied the starting panels, since you accepted the project";
+/// Why a task has nothing to land: its workspace is gone.
+pub(crate) const NO_WORKSPACE: &str = "This task's copy of the project is gone, so there is \
+    nothing left to land.";
+
+/// Why LandTask is refused for a task that is not waiting to land.
+pub(crate) const NOTHING_TO_LAND: &str = "This task has nothing waiting to land.";
+
+/// Why UndoTask is refused for a task that has not landed.
+pub(crate) const NOTHING_TO_UNDO: &str = "This task has nothing to undo.";
+
+/// Why an undo failed.
+pub(crate) const COULD_NOT_UNDO: &str = "PolyWright couldn't undo this task.";
+
+/// Why the user's choice for a conflict is refused: the file is settled.
+pub(crate) const SETTLED: &str = "That file is settled already.";
+
+/// Why the user's choice for a conflict could not be carried out.
+pub(crate) const COULD_NOT_SETTLE: &str = "PolyWright couldn't settle that file.";
+
+/// Why a landed task could not be committed.
+pub(crate) const COULD_NOT_COMMIT: &str =
+    "The task landed, but PolyWright couldn't commit it to git.";
+
+/// Why History could not be read.
+pub(crate) const NO_HISTORY: &str = "PolyWright couldn't read what has landed.";
 
 impl Service {
-    /// Apply `record`'s changes as the user accepted them with the project,
-    /// recording `summary` in the ledger, and mark it applied. Says why when
-    /// it cannot, and then nothing changed.
-    pub(crate) fn land(&self, record: &mut TaskRecord, summary: &str) -> Result<(), String> {
-        if let Some(notes) = uncommitted(record) {
-            return Err(notes);
+    /// A task ended with its status in `record`: land it, throw it away, or
+    /// keep it to land later. Saves and shows the record.
+    pub(crate) fn settle(self: &Arc<Self>, record: &mut TaskRecord) {
+        match record.status {
+            TaskStatus::Succeeded => self.land_task(record),
+            TaskStatus::Cancelled => {
+                self.close_workspace(record);
+                record.disposition = TaskDisposition::Discarded;
+                self.save_and_show(record);
+            }
+            // A failed task keeps its workspace, to see what it did or land
+            // it anyway.
+            _ => {}
         }
-        let branch = record.branch.clone().unwrap_or_default();
-        self.vcs.apply(&branch).map_err(|error| error.to_string())?;
-        self.land_local_panels(record);
-        record.disposition = TaskDisposition::Applied;
+    }
+
+    /// Land every change `record`'s workspace holds.
+    pub(crate) fn land_task(self: &Arc<Self>, record: &mut TaskRecord) {
+        let landed = match self.lander.find(&record.id) {
+            Some(workspace) => self
+                .lander
+                .land(&workspace, None)
+                .map(|landing| (workspace, landing)),
+            None => Err(LandError::Missing {
+                what: "workspace".to_string(),
+                task: record.id.0.clone(),
+            }),
+        };
+        match landed {
+            Ok((workspace, landing)) => self.landed(record, &workspace, landing),
+            Err(LandError::Missing { .. }) => self.not_landed(record, NO_WORKSPACE, ""),
+            Err(error) => self.not_landed(record, COULD_NOT_LAND, &error.to_string()),
+        }
+    }
+
+    /// `record` could not land: say why, plainly, and keep it waiting.
+    fn not_landed(&self, record: &mut TaskRecord, problem: &str, details: &str) {
+        let landing = record.landing.get_or_insert_with(TaskLanding::default);
+        landing.problem = Some(problem.to_string());
+        landing.details = (!details.is_empty()).then(|| details.to_string());
+        record.disposition = TaskDisposition::Pending;
+        self.save_and_show(record);
+        let title = &record.title;
+        let text = format!("“{title}” finished, but its changes didn't land. {problem}");
+        self.emit(Event::Notice {
+            level: NoticeLevel::Warning,
+            text: with_details(&text, details),
+        });
+    }
+
+    /// `landing` came back for `record`: what merged is in the project, and
+    /// what did not goes to the conflict resolver.
+    pub(crate) fn landed(
+        self: &Arc<Self>,
+        record: &mut TaskRecord,
+        workspace: &Workspace,
+        landing: Landing,
+    ) {
+        let entry = record.landing.get_or_insert_with(TaskLanding::default);
+        entry.problem = None;
+        entry.details = None;
+        let new: Vec<String> = landing
+            .landed
+            .iter()
+            .chain(&landing.merged)
+            .filter(|path| !entry.files.contains(path))
+            .cloned()
+            .collect();
+        entry.files.extend(new);
+        self.reload_panels(&landing);
+        if landing.conflicts.is_empty() {
+            return self.finish_landing(record, workspace);
+        }
+        entry.conflicts = landing
+            .conflicts
+            .iter()
+            .map(|conflict| self.open_conflict(conflict))
+            .collect();
+        record.disposition = TaskDisposition::Resolving;
+        self.save_and_show(record);
+        self.emit_history();
+        self.start_resolver(record, &landing.conflicts);
+    }
+
+    /// Everything `record` changed is settled: it reads as landed (or, for
+    /// an undo, undone), its workspace closes, and it is committed when the
+    /// user asked for that.
+    pub(crate) fn finish_landing(&self, record: &mut TaskRecord, workspace: &Workspace) {
+        let landing = record.landing.get_or_insert_with(TaskLanding::default);
+        let undoing = landing.undoing;
+        landing.conflicts.clear();
+        landing.undoing = false;
+        record.disposition = match undoing {
+            true => TaskDisposition::Undone,
+            false => TaskDisposition::Landed,
+        };
+        if let Err(error) = self.lander.close(workspace) {
+            tracing::warn!(%error, "a landed task's workspace could not be removed");
+        }
+        self.save_and_show(record);
+        self.emit_history();
+        let verb = match undoing {
+            true => "Undo ",
+            false => "",
+        };
+        let files = record
+            .landing
+            .as_ref()
+            .map(|landing| landing.files.clone())
+            .unwrap_or_default();
+        self.commit_landed(&files, &format!("PolyWright: {verb}{}", record.title));
+    }
+
+    /// The conflict as the record keeps it: with Compare's diff of the
+    /// project's version against the task's, the task's version to use,
+    /// and a fingerprint of the project's version now.
+    pub(crate) fn open_conflict(&self, conflict: &Conflict) -> OpenConflict {
+        let ours = merge::version_bytes(conflict.ours.as_deref(), conflict.binary);
+        let theirs = merge::version_bytes(conflict.theirs.as_deref(), conflict.binary);
+        OpenConflict {
+            path: conflict.path.clone(),
+            binary: conflict.binary,
+            unresolved: None,
+            compare: merge::unified(&conflict.path, ours.as_deref(), theirs.as_deref()),
+            theirs: conflict.theirs.clone(),
+            ours: ours.as_deref().map(merge::fingerprint),
+        }
+    }
+
+    /// Commit `files` to git with `message`, when the user asked for each
+    /// landing to be committed and the project uses git.
+    fn commit_landed(&self, files: &[String], message: &str) {
+        if files.is_empty() || !self.user_settings().commit_landed || !self.vcs.is_repo() {
+            return;
+        }
+        if let Err(error) = self.vcs.commit_paths(files, message) {
+            self.emit(Event::Notice {
+                level: NoticeLevel::Warning,
+                text: with_details(COULD_NOT_COMMIT, &error.to_string()),
+            });
+        }
+    }
+
+    /// Show the workspace again when `landing` changed a panel's file, so a
+    /// landed panel shows at once.
+    fn reload_panels(&self, landing: &Landing) {
+        let panels = [
+            format!("{MARKER_DIR}/panels/"),
+            format!("{LOCAL_FILES}panels/"),
+        ];
+        let touched = landing
+            .landed
+            .iter()
+            .chain(&landing.merged)
+            .any(|path| panels.iter().any(|dir| path.starts_with(dir.as_str())));
+        if touched {
+            self.load_workspace();
+        }
+    }
+
+    /// Close `record`'s workspace, if it has one.
+    pub(crate) fn close_workspace(&self, record: &TaskRecord) {
+        if let Some(workspace) = self.lander.find(&record.id)
+            && let Err(error) = self.lander.close(&workspace)
+        {
+            tracing::warn!(%error, "a task's workspace could not be removed");
+        }
+    }
+
+    /// Save `record` and show it.
+    pub(crate) fn save_and_show(&self, record: &TaskRecord) {
         self.save_task(record);
-        if let Err(error) = self.vcs.remove_worktree(&record.workdir) {
-            let title = &record.title;
-            self.warn(format!(
-                "Applied \"{title}\", but its worktree could not be removed: {error}"
-            ));
-        }
-        self.record_decision(&mut self.state(), accepted(record, &branch, summary));
         self.emit(Event::TaskUpdated(Box::new(record.clone())));
-        Ok(())
+    }
+
+    /// Show every landed task, for History.
+    pub(crate) fn emit_history(&self) {
+        match self.lander.history() {
+            Ok(history) => self.emit(Event::History(history)),
+            Err(error) => self.emit(Event::Notice {
+                level: NoticeLevel::Warning,
+                text: with_details(NO_HISTORY, &error.to_string()),
+            }),
+        }
+    }
+
+    // ── Commands ────────────────────────────────────────────────────────
+
+    /// LandTask: land a finished task whose changes did not land on their
+    /// own (a failed task's, after the user confirmed, or one whose landing
+    /// went wrong), on its own task.
+    pub(crate) fn land_command(self: &Arc<Self>, task: TaskId) {
+        self.spawn(Box::new(move |service| {
+            let waiting = service.task_record(&task).filter(|record| {
+                record.status.is_terminal() && record.disposition == TaskDisposition::Pending
+            });
+            match waiting {
+                Some(mut record) => service.land_task(&mut record),
+                None => service.refuse_with(
+                    NoticeLevel::Warning,
+                    Subject::Task(task),
+                    NOTHING_TO_LAND.to_string(),
+                ),
+            }
+        }));
+    }
+
+    /// UndoTask: put a landed task's files back, on its own task. What was
+    /// changed since merges back; what does not goes to the resolver.
+    pub(crate) fn undo_command(self: &Arc<Self>, task: TaskId) {
+        self.spawn(Box::new(move |service| service.undo(&task)));
+    }
+
+    fn undo(self: &Arc<Self>, task: &TaskId) {
+        let subject = Subject::Task(task.clone());
+        let landed = self
+            .task_record(task)
+            .filter(|record| record.disposition == TaskDisposition::Landed);
+        let Some(mut record) = landed else {
+            return self.refuse_with(NoticeLevel::Warning, subject, NOTHING_TO_UNDO.to_string());
+        };
+        let landing = match self.lander.undo(task) {
+            Ok(landing) => landing,
+            Err(LandError::Missing { .. }) => {
+                return self.refuse_with(
+                    NoticeLevel::Warning,
+                    subject,
+                    NOTHING_TO_UNDO.to_string(),
+                );
+            }
+            Err(error) => {
+                let message = with_details(COULD_NOT_UNDO, &error.to_string());
+                return self.refuse_with(NoticeLevel::Error, subject, message);
+            }
+        };
+        self.reload_panels(&landing);
+        let entry = record.landing.get_or_insert_with(TaskLanding::default);
+        entry.undoing = true;
+        // An undo settles through a workspace that is gone: the lander
+        // writes the project and keeps the record.
+        let workspace = Workspace {
+            task: task.clone(),
+            dir: record.workdir.clone(),
+        };
+        if landing.conflicts.is_empty() {
+            return self.finish_landing(&mut record, &workspace);
+        }
+        entry.conflicts = landing
+            .conflicts
+            .iter()
+            .map(|conflict| self.open_conflict(conflict))
+            .collect();
+        record.disposition = TaskDisposition::Resolving;
+        self.save_and_show(&record);
+        self.emit_history();
+        self.start_resolver(&record, &landing.conflicts);
+    }
+
+    /// ResolveConflict: the user settled a file the resolver could not, on
+    /// its own task.
+    pub(crate) fn choose_command(
+        self: &Arc<Self>,
+        task: TaskId,
+        path: String,
+        choice: ConflictChoice,
+    ) {
+        self.spawn(Box::new(move |service| {
+            service.choose(&task, &path, choice)
+        }));
+    }
+
+    fn choose(&self, task: &TaskId, path: &str, choice: ConflictChoice) {
+        let subject = Subject::Task(task.clone());
+        let found = self.task_record(task).and_then(|record| {
+            let conflict = record
+                .open_conflicts()
+                .iter()
+                .find(|conflict| conflict.path == path)
+                .cloned();
+            conflict.map(|conflict| (record, conflict))
+        });
+        let Some((mut record, conflict)) = found else {
+            return self.refuse_with(NoticeLevel::Warning, subject, SETTLED.to_string());
+        };
+        let contents = match choice {
+            ConflictChoice::KeepMine => self.project_file(path),
+            ConflictChoice::UseTheirs => {
+                merge::version_bytes(conflict.theirs.as_deref(), conflict.binary)
+            }
+        };
+        let workspace = self.workspace_of(&record);
+        if let Err(error) = self.lander.resolve(&workspace, path, contents.as_deref()) {
+            let message = with_details(COULD_NOT_SETTLE, &error.to_string());
+            return self.refuse_with(NoticeLevel::Error, subject, message);
+        }
+        self.settled(&mut record, &workspace, path);
+    }
+
+    /// `path` of `record` is settled: once nothing is left open, the task
+    /// has landed (or been undone); otherwise it still needs the user.
+    pub(crate) fn settled(&self, record: &mut TaskRecord, workspace: &Workspace, path: &str) {
+        let entry = record.landing.get_or_insert_with(TaskLanding::default);
+        entry.conflicts.retain(|conflict| conflict.path != path);
+        if !entry.files.iter().any(|file| file == path) {
+            entry.files.push(path.to_string());
+        }
+        if entry.conflicts.is_empty() {
+            return self.finish_landing(record, workspace);
+        }
+        self.save_and_show(record);
+        self.emit_history();
+    }
+
+    /// The workspace `record` lands through: its own, or, once that is
+    /// closed, one that names it, which the lander still records under.
+    pub(crate) fn workspace_of(&self, record: &TaskRecord) -> Workspace {
+        self.lander.find(&record.id).unwrap_or_else(|| Workspace {
+            task: record.id.clone(),
+            dir: record.workdir.clone(),
+        })
+    }
+
+    /// The project's own copy of `path`, if it has one.
+    pub(crate) fn project_file(&self, path: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.project.root.join(path)).ok()
     }
 }
 
-/// The ledger entry for applying `record`'s `branch` because the user
-/// accepted the project.
-fn accepted(record: &TaskRecord, branch: &str, summary: &str) -> DecisionRecord {
-    DecisionRecord {
-        id: DecisionId::generate(),
-        at: Utc::now(),
-        conversation: record.conversation.clone(),
-        task: Some(record.id.clone()),
-        summary: summary.to_string(),
-        choice: format!("Merge {branch} into the project"),
-        rationale: "You accepted the project, which this is part of setting up.".to_string(),
-        door: Door::TwoWay,
-        category: DecisionCategory::Code,
-        impact: Impact::High,
-        decided_by: DecidedBy::User,
-        status: DecisionStatus::Accepted,
-        revert: Some("git revert the merge".to_string()),
+/// How a scaffold's landing came out, for the creator's Scaffold step:
+/// `Ok` once it is in the project, otherwise why not.
+pub(crate) fn landing_outcome(record: &TaskRecord) -> Result<(), String> {
+    match record.disposition {
+        TaskDisposition::Landed => Ok(()),
+        TaskDisposition::Resolving | TaskDisposition::NeedsYou => Err(format!(
+            "{} of its files also changed in your project, so they're being settled",
+            record.open_conflicts().len()
+        )),
+        _ => Err(record
+            .landing
+            .as_ref()
+            .and_then(|landing| landing.problem.clone())
+            .unwrap_or_else(|| COULD_NOT_LAND.to_string())),
     }
 }

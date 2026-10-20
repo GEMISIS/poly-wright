@@ -8,6 +8,30 @@ use polywright_core::task::{ChangedFile, FileChange};
 use super::*;
 
 #[test]
+fn only_a_waiting_or_ended_task_says_a_sentence_on_its_activity() {
+    for quiet in [
+        TaskStatus::Queued,
+        TaskStatus::Starting,
+        TaskStatus::Running {
+            stage: Some("build".to_string()),
+        },
+    ] {
+        assert_eq!(status_detail(&quiet), None, "{quiet:?}");
+    }
+    assert_eq!(
+        status_detail(&TaskStatus::NeedsAttention {
+            reason: "an approval".to_string()
+        })
+        .as_deref(),
+        Some("needs attention: an approval")
+    );
+    assert_eq!(
+        status_detail(&TaskStatus::Succeeded).as_deref(),
+        Some("succeeded")
+    );
+}
+
+#[test]
 fn only_a_ready_backend_runs_specialists() {
     assert_eq!(
         backend_problem(&BackendStatus::Ready {
@@ -97,6 +121,8 @@ fn reports_say_what_happened() {
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
         auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
     };
     let empty = TaskResult {
         notes: vec!["git was busy".to_string()],
@@ -105,8 +131,8 @@ fn reports_say_what_happened() {
     assert_eq!(
         task_report(&record, &empty),
         "The coder task \"Fix it\" failed: tests fail.\nSummary: (the specialist gave no \
-         summary)\nChanged files: none\nNote: git was busy\nThe changes are on the task's \
-         branch; the user reviews them in Changes."
+         summary)\nChanged files: none\nNote: git was busy\nIts changes did not land in the \
+         project. The user can see what it did and land it anyway from its card."
     );
     let full = TaskResult {
         summary: "Fixed".to_string(),
@@ -122,7 +148,7 @@ fn reports_say_what_happened() {
 }
 
 #[test]
-fn only_notes_keep_a_task_from_being_applied() {
+fn a_report_says_what_became_of_the_changes() {
     let mut record = TaskRecord {
         id: TaskId("task_1".to_string()),
         conversation: None,
@@ -140,15 +166,51 @@ fn only_notes_keep_a_task_from_being_applied() {
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
         auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
     };
-    assert_eq!(uncommitted(&record), None);
-    record.result = Some(TaskResult::default());
-    assert_eq!(uncommitted(&record), None);
-    record.result = Some(TaskResult {
-        notes: vec!["one".to_string(), "two".to_string()],
-        ..TaskResult::default()
-    });
-    assert_eq!(uncommitted(&record).as_deref(), Some("one; two"));
+    let conflict = polywright_core::task::OpenConflict {
+        path: "a.js".to_string(),
+        binary: false,
+        unresolved: None,
+        compare: String::new(),
+        theirs: None,
+        ours: None,
+    };
+    let mut said = |disposition: TaskDisposition, files: usize, conflicts: usize| {
+        record.disposition = disposition;
+        record.landing = Some(polywright_core::task::TaskLanding {
+            files: vec!["x".to_string(); files],
+            conflicts: vec![conflict.clone(); conflicts],
+            ..polywright_core::task::TaskLanding::default()
+        });
+        landing_report(&record)
+    };
+    assert_eq!(said(TaskDisposition::Landed, 0, 0), "It changed no files.");
+    assert!(said(TaskDisposition::Landed, 1, 0).starts_with("Its changes (1 file) are in"));
+    assert!(said(TaskDisposition::Landed, 2, 0).starts_with("Its changes (2 files) are in"));
+    assert!(said(TaskDisposition::Resolving, 1, 1).contains("settling 1 file that"));
+    assert!(said(TaskDisposition::Resolving, 1, 2).contains("settling 2 files that"));
+    assert!(said(TaskDisposition::NeedsYou, 0, 1).contains("1 file also changed"));
+    assert!(said(TaskDisposition::NeedsYou, 0, 3).contains("3 files also changed"));
+    assert!(said(TaskDisposition::Discarded, 0, 0).starts_with("It was stopped"));
+    assert!(said(TaskDisposition::Undone, 0, 0).starts_with("Its changes did not land"));
+    assert_eq!(plural(1, "a", "b"), "a");
+    assert_eq!(plural(0, "a", "b"), "b");
+}
+
+#[test]
+fn a_workspace_s_changes_read_as_a_result_lists_them() {
+    use polywright_core::landing::FileChange as Landed;
+    let cases = [
+        (Landed::Added("a".to_string()), FileChange::Added),
+        (Landed::Modified("m".to_string()), FileChange::Modified),
+        (Landed::Deleted("d".to_string()), FileChange::Deleted),
+    ];
+    for (change, expected) in cases {
+        assert_eq!(changed_file(&change).change, expected);
+    }
+    assert_eq!(changed_file(&Landed::Added("a".to_string())).path, "a");
 }
 
 /// The lines of `help` that come after the question: the shape the UI reads.

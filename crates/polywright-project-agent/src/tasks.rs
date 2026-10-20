@@ -1,15 +1,19 @@
-//! Specialist tasks: dispatching one to the backend in its own git worktree,
-//! following its events, and settling its changes.
+//! Specialist tasks: dispatching one to the backend in its own workspace (a
+//! private copy of the project, [`polywright_core::landing`]), following its
+//! events, and landing its changes.
 //!
 //! Each task has a watcher on its own blocking task. The backend's sink only
-//! queues events for it, so they are handled in order. When the task
-//! finishes, its work is committed on its branch and its result goes back to
-//! the tool call that dispatched it, which resumes the conversation's loop.
-//! A task picked up again after a restart ([`crate::restart`]) has no such
-//! call: its result is recorded and shown.
+//! queues events for it, so they are handled in order. A task the Project
+//! Agent dispatches runs on its own: the dispatch is told at once that it
+//! started, and the conversation goes on. When it finishes, its changes
+//! land in the project ([`crate::land`]) and its card is posted in the
+//! conversation, with no turn of its own; the next turn reads its result in
+//! the `tasks` context ([`crate::task_tools`]). The scaffolder and the agent
+//! creator are the exception: their call waits for the result, which does
+//! what [`After`] says. A task picked up again after a restart
+//! ([`crate::restart`]) has no call either.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
@@ -21,31 +25,31 @@ use polywright_backend::{
 };
 use polywright_core::capability::CapabilityStatus;
 use polywright_core::conversation::{MessageContent, Question, QuestionOption, Role};
-use polywright_core::decision::{
-    DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
-};
+use polywright_core::decision::{DecisionCategory, Door, Impact};
+use polywright_core::landing::{FileChange as LandedChange, Workspace};
+use polywright_core::progress::Doing;
 use polywright_core::store::StoreError;
-use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult, TaskStatus};
-use polywright_core::worker::{Event, NoticeLevel, Subject};
+use polywright_core::task::{
+    ChangedFile, FileChange, TaskDisposition, TaskRecord, TaskResult, TaskStatus,
+};
+use polywright_core::worker::{Event, NoticeLevel, Subject, with_details};
 use polywright_core::{
-    ActivityId, ActivityKind, ActivityOutcome, CapabilityRequestId, ConversationId, DecisionId,
-    QuestionId, TaskId,
+    ActivityId, ActivityKind, ActivityOutcome, CapabilityRequestId, ConversationId, QuestionId,
+    TaskId,
 };
 
 use crate::calls::NO_STATE;
 use crate::context;
 use crate::conversation::{Outstanding, Purpose};
-use crate::land::FIRST_SCAFFOLD;
+use crate::land::landing_outcome;
 use crate::panel_watch::MAINTAINED;
 use crate::policy;
+use crate::record::part_of;
+use crate::resolve::Resolving;
 use crate::service::{Service, Target};
 use crate::specialists::as_definition;
+use crate::task_tools::started;
 use crate::turn::{STOPPED, conversation};
-
-/// What the Project Agent is told when the folder is not a git repository.
-pub(crate) const NOT_A_REPO: &str = "This folder is not a git repository yet, and specialists \
-    work on their own git branch. Ask the user to initialize git in Settings (it commits what is \
-    here now), then try again.";
 
 /// What the user is told about a task that is not running.
 pub(crate) const NOT_RUNNING: &str = "That task is not running any more.";
@@ -54,12 +58,9 @@ pub(crate) const NOT_RUNNING: &str = "That task is not running any more.";
 pub(crate) const LOST_CONTACT: &str = "The backend stopped reporting on this task before it \
     finished; check Leviath for its run.";
 
-/// What LoadDiff answers for a task whose changes were thrown away.
-pub(crate) const DISCARDED: &str = "This task's changes were discarded.";
-
-/// What settling a task that is not finished, or already settled, is told.
-pub(crate) const NOT_PENDING: &str =
-    "Only a finished task whose changes are still pending can be applied or discarded.";
+/// Why a task could not start: its workspace could not be made.
+pub(crate) const NO_COPY: &str = "PolyWright couldn't make a private copy of the project for \
+    the task.";
 
 /// A task that is still running.
 #[derive(Debug, Clone)]
@@ -76,6 +77,14 @@ pub(crate) struct LiveTask {
     pub(crate) filing: bool,
     /// What it asked the user, by the backend's id.
     pub(crate) interactions: BTreeMap<String, Interaction>,
+    /// Whether the user asked it to stop: whatever it ends with, nothing it
+    /// did lands.
+    pub(crate) stopping: bool,
+    /// What its agent is doing now: its stage and its last tool.
+    pub(crate) doing: Doing,
+    /// Whether it takes messages where it stands now, as the backend last
+    /// said; `None` while it has not said.
+    pub(crate) accepts: Option<bool>,
 }
 
 impl LiveTask {
@@ -87,21 +96,31 @@ impl LiveTask {
     }
 }
 
-/// The tool call a task's result goes back to.
+/// The tool call that started a task.
 #[derive(Debug, Clone)]
 pub(crate) struct Caller {
     /// The conversation that dispatched it.
     pub(crate) conversation: ConversationId,
-    /// The tool call waiting for its result.
+    /// The tool call, which waits for its result when [`Caller::waits`].
     pub(crate) call: String,
     /// What its result does.
     pub(crate) after: After,
 }
 
+impl Caller {
+    /// Whether the call waits for the task's result: the scaffolder's and
+    /// the agent creator's do. The Project Agent's dispatch was told the
+    /// task started, and the conversation went on without it.
+    pub(crate) fn waits(&self) -> bool {
+        !matches!(self.after, After::Report)
+    }
+}
+
 /// What a dispatched task's result does once it finishes.
 #[derive(Debug, Clone)]
 pub(crate) enum After {
-    /// It goes back to the call as a report.
+    /// The Project Agent's dispatch: the call is told the task started, and
+    /// no call waits for its result, which is posted as its card.
     Report,
     /// The Project Creator's scaffolder, for the new project with this name:
     /// the creator interview ends.
@@ -130,6 +149,9 @@ pub(crate) struct Launch {
     pub(crate) allow: Vec<String>,
     /// Whether it is the bug filer.
     pub(crate) filing: bool,
+    /// For the conflict resolver, the task whose conflicts it settles and
+    /// the files to write into its workspace before it starts.
+    pub(crate) resolving: Option<Resolving>,
 }
 
 /// How a task's watcher begins.
@@ -156,7 +178,7 @@ enum Begun {
 
 impl Service {
     /// dispatch_specialist: check it can run, ask first under Guide me, then
-    /// start it. Its result arrives when it finishes.
+    /// start it, and say it started. It runs on its own from there.
     pub(crate) fn dispatch(
         self: &Arc<Self>,
         id: &ConversationId,
@@ -175,7 +197,9 @@ impl Service {
             self.pose(id, call, dispatch_question(&args), Purpose::Dispatch(args));
             return Ok(None);
         }
-        self.begin_task(id, call, args, None).map(|()| None)
+        let title = args.title.clone();
+        let task = self.begin_task(id, call, args, None)?;
+        Ok(task.map(|task| started(&title, &task)))
     }
 
     /// Whether the turn running in `id` was asked to stop.
@@ -208,32 +232,31 @@ impl Service {
     }
 
     /// Why no specialist can run now, in words that say what to do: tasks
-    /// need project state, a git repository and a ready backend.
+    /// need project state and a ready backend. Git is not needed: each task
+    /// works in its own copy of the project.
     pub(crate) fn run_problem(&self) -> Option<String> {
         if !self.store.exists() {
             return Some(NO_STATE.to_string());
-        }
-        if !self.vcs.is_repo() {
-            return Some(NOT_A_REPO.to_string());
         }
         backend_problem(&self.probe_backend())
     }
 
     /// Start the dispatch `args` for `call`, whose result then does
-    /// `creator`'s step (the scaffolder's) or goes back as a report. A
-    /// built-in specialist starts at once. A project specialist with content
-    /// needs starts once a model handles them: routed to it when one does,
-    /// or held until the user connects one. When it cannot start, says why.
+    /// `creator`'s step (the scaffolder's) or is posted as the task's card.
+    /// A built-in specialist starts at once. A project specialist with
+    /// content needs starts once a model handles them: routed to it when one
+    /// does, or held until the user connects one. Returns the task started,
+    /// or `None` while it is held; when it cannot start, says why.
     pub(crate) fn begin_task(
         self: &Arc<Self>,
         id: &ConversationId,
         call: &str,
         args: DispatchArgs,
         creator: Option<String>,
-    ) -> Result<(), String> {
+    ) -> Result<Option<TaskId>, String> {
         let after = creator.map_or(After::Report, After::Scaffold);
         if let Some(definition) = self.catalog.specialist(&args.specialist).cloned() {
-            return self.begin_call(id, call, args, after, definition);
+            return self.begin_call(id, call, args, after, definition).map(Some);
         }
         let specialist = self.project_specialist(&args.specialist).ok_or_else(|| {
             format!(
@@ -243,22 +266,25 @@ impl Service {
         })?;
         if specialist.needs.is_empty() {
             let definition = as_definition(&specialist, None);
-            return self.begin_call(id, call, args, after, definition);
+            return self.begin_call(id, call, args, after, definition).map(Some);
         }
         match self.capability_status(&specialist.needs)? {
             CapabilityStatus::Available { route } => {
                 let definition = as_definition(&specialist, Some(&route));
-                self.begin_call(id, call, args, after, definition)
+                self.begin_call(id, call, args, after, definition).map(Some)
             }
             status => {
                 self.hold(id, call, args, after, specialist, status);
-                Ok(())
+                Ok(None)
             }
         }
     }
 
     /// Start `definition` on `args` for `call` in the conversation `id`,
     /// with the project manifest and the user's latest messages as context.
+    /// The call waits for the result unless `after` is a report: the
+    /// Project Agent's own dispatches run on their own ([`Caller::waits`]).
+    /// Returns the task.
     pub(crate) fn begin_call(
         self: &Arc<Self>,
         id: &ConversationId,
@@ -266,7 +292,7 @@ impl Service {
         args: DispatchArgs,
         after: After,
         definition: SpecialistDefinition,
-    ) -> Result<(), String> {
+    ) -> Result<TaskId, String> {
         let requests = context::latest_requests(&conversation(&mut self.state(), id).records);
         let project = context::project_block(self.manifest().as_ref(), &self.project.name);
         let mut context = vec![
@@ -276,7 +302,7 @@ impl Service {
         // The files panels show, for the specialists that keep them current.
         let maintained = self.maintained(&definition);
         context.extend(maintained.map(|files| (MAINTAINED.to_string(), files)));
-        self.launch(Launch {
+        self.launch_task(Launch {
             args,
             definition,
             conversation: id.clone(),
@@ -289,13 +315,19 @@ impl Service {
             context,
             allow: Vec::new(),
             filing: false,
+            resolving: None,
         })
     }
 
-    /// Show the task's activity at once, then set it up and start it. When
-    /// it cannot start, its activity fails with the reason, which is
-    /// returned.
-    pub(crate) fn launch(self: &Arc<Self>, mut launch: Launch) -> Result<(), String> {
+    /// [`Service::launch_task`], for a caller that does not need the task.
+    pub(crate) fn launch(self: &Arc<Self>, launch: Launch) -> Result<(), String> {
+        self.launch_task(launch).map(drop)
+    }
+
+    /// Show the task's activity at once, then set it up and start it.
+    /// Returns the task; when it cannot start, its activity fails with the
+    /// reason, which is returned.
+    pub(crate) fn launch_task(self: &Arc<Self>, mut launch: Launch) -> Result<TaskId, String> {
         self.designer_inputs(&mut launch);
         let label = task_label(&launch.args.specialist, &launch.args.title);
         let activity = self.announce(label, ActivityKind::Agent, true);
@@ -311,8 +343,12 @@ impl Service {
         started
     }
 
-    /// Start `launch` in a new worktree, as `activity`, and follow it.
-    fn start_task(self: &Arc<Self>, launch: Launch, activity: ActivityId) -> Result<(), String> {
+    /// Start `launch` in a new workspace, as `activity`, and follow it.
+    fn start_task(
+        self: &Arc<Self>,
+        launch: Launch,
+        activity: ActivityId,
+    ) -> Result<TaskId, String> {
         let Launch {
             args,
             definition,
@@ -322,13 +358,17 @@ impl Service {
             context,
             allow,
             filing,
+            resolving,
         } = launch;
         let task = TaskId::generate();
-        let workdir = self.store.worktree_path(&task);
-        let branch = self
-            .vcs
-            .create_task_worktree(&task, &workdir)
-            .map_err(|error| format!("Could not create a git worktree for the task: {error}"))?;
+        let workspace = self
+            .lander
+            .open(&task)
+            .map_err(|error| with_details(NO_COPY, &error.to_string()))?;
+        if let Some(resolving) = &resolving {
+            resolving.seed(&workspace);
+        }
+        let workdir = workspace.dir.clone();
         let record = TaskRecord {
             id: task.clone(),
             conversation: Some(owner.clone()),
@@ -337,8 +377,8 @@ impl Service {
             instructions: args.task.clone(),
             constraints: args.constraints.clone(),
             workdir: workdir.clone(),
-            branch: Some(branch.name.clone()),
-            base: Some(branch.base),
+            branch: None,
+            base: None,
             created_at: Utc::now(),
             status: TaskStatus::Queued,
             run_id: None,
@@ -346,38 +386,46 @@ impl Service {
             disposition: TaskDisposition::Pending,
             sub_agents: 0,
             auto_approved: Vec::new(),
+            landing: None,
+            resolves: resolving.map(|resolving| resolving.task),
         };
         if let Err(error) = self.store.save_task(&record) {
-            return Err(self.abandon(&branch.name, &workdir, &error));
+            return Err(self.abandon(&workspace, &error));
         }
+        self.record_task(part_of(caller.as_ref(), &args.specialist), &task);
         let metadata = BTreeMap::from([
             ("polywright.project".to_string(), self.project.name.clone()),
             ("polywright.task".to_string(), task.0.clone()),
             ("polywright.conversation".to_string(), owner.0.clone()),
         ]);
+        let asked = caller.is_some();
         let mut state = self.state();
         state.targets.insert(activity, Target::Task(task.clone()));
         self.emit(Event::TaskUpdated(Box::new(record.clone())));
-        let conversation = conversation(&mut state, &owner);
-        if let Some(caller) = &caller {
-            conversation
-                .outstanding
-                .retain(|waiting| waiting.call != caller.call);
-            conversation.outstanding.push(Outstanding {
-                call: caller.call.clone(),
-                asked: None,
-            });
+        // The conflict resolver works for another task's card: it posts
+        // nothing of its own.
+        if record.resolves.is_none() {
+            let conversation = conversation(&mut state, &owner);
+            if let Some(caller) = caller.as_ref().filter(|caller| caller.waits()) {
+                conversation
+                    .outstanding
+                    .retain(|waiting| waiting.call != caller.call);
+                conversation.outstanding.push(Outstanding {
+                    call: caller.call.clone(),
+                    asked: None,
+                });
+            }
+            self.post(
+                &owner,
+                conversation,
+                Role::System,
+                MessageContent::TaskStarted {
+                    task: task.clone(),
+                    specialist: args.specialist.clone(),
+                    title: args.title.clone(),
+                },
+            );
         }
-        self.post(
-            &owner,
-            conversation,
-            Role::System,
-            MessageContent::TaskStarted {
-                task: task.clone(),
-                specialist: args.specialist.clone(),
-                title: args.title.clone(),
-            },
-        );
         state.tasks.insert(
             task.clone(),
             LiveTask {
@@ -387,8 +435,12 @@ impl Service {
                 scout,
                 filing,
                 interactions: BTreeMap::new(),
+                stopping: false,
+                doing: Doing::default(),
+                accepts: None,
             },
         );
+        self.track_designer(&mut state, &task, &args.specialist, &owner, asked);
         drop(state);
         let request = TaskRequest {
             task: task.clone(),
@@ -405,17 +457,17 @@ impl Service {
             run_without_asking: self.user_settings().run_without_asking,
             allow,
         };
-        self.spawn_watcher(task, Begin::Start(Box::new(request)));
-        Ok(())
+        self.spawn_watcher(task.clone(), Begin::Start(Box::new(request)));
+        Ok(task)
     }
 
-    /// The task record could not be saved: remove the worktree just made for
-    /// it, and say what happened.
-    fn abandon(&self, branch: &str, workdir: &Path, error: &StoreError) -> String {
+    /// The task record could not be saved: remove the workspace just made
+    /// for it, and say what happened.
+    fn abandon(&self, workspace: &Workspace, error: &StoreError) -> String {
         let mut problem = format!("Could not save the task record: {error}");
-        if let Err(discard) = self.vcs.discard(branch, workdir) {
+        if let Err(close) = self.lander.close(workspace) {
             problem.push_str(&format!(
-                " Its worktree could not be removed either: {discard}"
+                " Its workspace could not be removed either: {close}"
             ));
         }
         problem
@@ -479,17 +531,25 @@ impl Service {
         self.designer_progress(task, &event);
         match event {
             TaskEvent::Accepted { run_id, .. } => {
+                self.plan_run(task, &run_id);
                 self.update_task(task, &mut |live| {
                     live.record.run_id = Some(run_id.clone());
                     None
                 });
             }
             TaskEvent::Status { status, .. } => {
-                let detail = context::status_label(&status);
+                self.scaffold_moved_on(task, &status);
+                let detail = status_detail(&status);
                 self.update_task(task, &mut |live| {
                     live.record.status = status.clone();
-                    Some(detail.clone())
+                    detail.clone()
                 });
+                if let TaskStatus::Running { stage } = &status {
+                    self.report_doing(task, |doing| doing.stage.clone_from(stage));
+                }
+            }
+            TaskEvent::Tool { tool, .. } => {
+                self.report_doing(task, |doing| doing.tool = Some(tool));
             }
             TaskEvent::Activity { detail, .. } => {
                 let (id, scaffolding) = {
@@ -507,8 +567,14 @@ impl Service {
             }
             TaskEvent::Actions { count, .. } => self.actions.add(count),
             TaskEvent::NeedsInput { interaction, .. } => self.needs_input(task, interaction),
+            TaskEvent::Messages { accepts, .. } => self.takes_messages(task, accepts),
             TaskEvent::Finished { status, result, .. } => {
-                self.task_finished(task, status, result);
+                self.log_stage_times(task);
+                // A panel designer's planner hands its task to the builder.
+                if !self.planner_finished(task, &status, result.as_ref()) {
+                    self.builder_finished(task, &status);
+                    self.task_finished(task, status, result);
+                }
                 return true;
             }
         }
@@ -535,6 +601,32 @@ impl Service {
         if let Some(detail) = detail {
             self.report_detail(activity, scaffolding, detail);
         }
+    }
+
+    /// `change` what the live task `task`'s agent is doing (its stage, or
+    /// its last tool), and show it: on its activity, and on the step of
+    /// setting the project up it runs, if it runs one.
+    fn report_doing(&self, task: &TaskId, change: impl FnOnce(&mut Doing)) {
+        let (activity, doing) = {
+            let mut state = self.state();
+            let live = state
+                .tasks
+                .get_mut(task)
+                .expect("a watched task stays live until it finishes");
+            change(&mut live.doing);
+            (live.activity, live.doing.clone())
+        };
+        if let Some(step) = self.creation_step_of(task) {
+            self.emit(Event::CreationDoing {
+                step,
+                doing: doing.clone(),
+            });
+        }
+        self.emit(Event::ActivityDoing {
+            id: activity,
+            task: Some(task.clone()),
+            doing,
+        });
     }
 
     /// Show what a task's `activity` is doing now; for the Project
@@ -588,16 +680,28 @@ impl Service {
         self.warn(warning);
     }
 
-    /// Commit the task's work, store its result, and return it to the call
-    /// that dispatched it, if one waits.
-    fn task_finished(
+    /// Store the task's result, land its changes, post its card, and return
+    /// it to the call that dispatched it, if one waits.
+    pub(crate) fn task_finished(
         self: &Arc<Self>,
         task: &TaskId,
         status: TaskStatus,
         result: Option<TaskResult>,
     ) {
         let live = self.take_live(task);
+        let status = match live.stopping {
+            true => TaskStatus::Cancelled,
+            false => status,
+        };
         let (mut record, result) = self.collect(live.record, status, result);
+        if record.resolves.is_some() {
+            self.emit(Event::ActivityFinished {
+                id: live.activity,
+                outcome: activity_outcome(&record.status),
+            });
+            return self.resolver_finished(record, &result);
+        }
+        self.settle(&mut record);
         let finished = MessageContent::TaskFinished {
             task: task.clone(),
             status: record.status.clone(),
@@ -642,11 +746,9 @@ impl Service {
             });
             return self.designed(&caller, args, &record, &result);
         }
-        // A new project's first scaffold lands at once: the user accepted it
-        // with the project.
         let landed = match &caller.after {
             After::Scaffold(_) if record.status == TaskStatus::Succeeded => {
-                Some(self.land(&mut record, FIRST_SCAFFOLD))
+                Some(landing_outcome(&record))
             }
             _ => None,
         };
@@ -657,9 +759,13 @@ impl Service {
                 id: live.activity,
                 outcome,
             });
-            let failed = record.status != TaskStatus::Succeeded;
-            let report = task_report(&record, &result);
-            self.complete_locked(&mut state, id, &caller.call, report, failed);
+            // A dispatch of the Project Agent's was answered when it started:
+            // its card is the result, and no turn follows.
+            if caller.waits() {
+                let failed = record.status != TaskStatus::Succeeded;
+                let report = task_report(&record, &result);
+                self.complete_locked(&mut state, id, &caller.call, report, failed);
+            }
             let open = match &caller.after {
                 After::Scaffold(name) => {
                     self.scaffolded(&mut state, id, name, &record.status, landed)
@@ -673,49 +779,33 @@ impl Service {
         self.start_designer(&open);
     }
 
-    /// Commit the task's work on its branch and gather its result, with
-    /// git's list of changed files. Anything that goes wrong is noted in the
-    /// result, which keeps the task from being applied, and the user is
-    /// warned. Saves and shows the record.
+    /// Gather the task's result, with the files its workspace changed as
+    /// the lander sees them, not as the specialist says. Saves and shows the
+    /// record.
     fn collect(
         &self,
         mut record: TaskRecord,
         status: TaskStatus,
         result: Option<TaskResult>,
     ) -> (TaskRecord, TaskResult) {
-        let mut notes = Vec::new();
-        // The panel designer's panels go into its worktree before the commit,
-        // kept where the project keeps panels.
-        let panels = self.gather_panels(&record, &status, self.panel_storage());
-        let message = format!("polywright: {}", record.title);
-        if let Err(error) = self.vcs.commit_task(&record.workdir, &message) {
-            notes.push(format!(
-                "PolyWright could not commit the task's changes: {error}"
-            ));
-        }
-        let branch = record.branch.clone().unwrap_or_default();
-        let changed = match self.vcs.changed_files(record.base.as_deref(), &branch) {
-            Ok(files) => files,
-            Err(error) => {
-                notes.push(format!(
-                    "PolyWright could not list the changed files: {error}"
-                ));
-                Vec::new()
-            }
-        };
-        if !notes.is_empty() {
-            let title = &record.title;
-            let problems = notes.join("; ");
-            self.warn(format!(
-                "\"{title}\" finished, but {problems}. Its changes cannot be applied."
-            ));
-        }
+        // The panel designer's panels are in its workspace already, and it
+        // is fenced.
+        let panels = self.gather_panels(&record);
+        let changed = self
+            .lander
+            .find(&record.id)
+            .map(|workspace| self.lander.changes(&workspace))
+            .unwrap_or_else(|| Ok(Vec::new()));
         let mut result = result.unwrap_or_default();
         if let Some(panels) = &panels {
             panels.report(&mut result);
         }
-        result.changed_files = changed;
-        result.notes.extend(notes);
+        match changed {
+            Ok(changed) => result.changed_files = changed.iter().map(changed_file).collect(),
+            Err(error) => result.notes.push(format!(
+                "PolyWright couldn't list the files the task changed: {error}"
+            )),
+        }
         record.status = status;
         // Whatever ran below it is over with it.
         record.sub_agents = 0;
@@ -725,23 +815,56 @@ impl Service {
         (record, result)
     }
 
-    /// CancelTask, or Cancel of a task's activity (`subject` says which): ask
-    /// the backend to stop the task. Its Finished event follows.
-    pub(crate) fn cancel_task(self: &Arc<Self>, task: &TaskId, subject: Subject) {
-        if !self.state().tasks.contains_key(task) {
-            return self.refuse_with(NoticeLevel::Warning, subject, NOT_RUNNING.to_string());
+    /// StopTask, CancelTask, or Cancel of a task's activity (`subject` says
+    /// which). A running task's run is cancelled; when it ends, its
+    /// workspace is closed and it reads as stopped, and nothing it did
+    /// lands. A task that ended without landing has its workspace closed
+    /// the same way.
+    pub(crate) fn stop_task(self: &Arc<Self>, task: &TaskId, subject: Subject) {
+        let running = self.state().tasks.get_mut(task).map(|live| {
+            live.stopping = true;
+        });
+        if running.is_none() {
+            let task = task.clone();
+            return self.spawn(Box::new(move |service| service.discard(&task, subject)));
+        }
+        if self.cancel_planned(task) {
+            return;
         }
         let task = task.clone();
         self.spawn(Box::new(move |service| {
-            if let Err(error) = service.runtime.block_on(service.backend.cancel(task)) {
-                let message = format!("Could not cancel the task: {error}");
+            if let Err(error) = service
+                .runtime
+                .block_on(service.backend.cancel(task.clone()))
+            {
+                // It runs on, unless it ended meanwhile.
+                let mut state = service.state();
+                let live = state.tasks.get_mut(&task).into_iter();
+                live.for_each(|live| live.stopping = false);
+                drop(state);
+                let message = with_details(STOP_FAILED, &error.to_string());
                 service.refuse_with(NoticeLevel::Error, subject, message);
             }
         }));
     }
 
+    /// Close the workspace of `task`, which ended without landing, and mark
+    /// it stopped; refuse when there is nothing to stop.
+    fn discard(&self, task: &TaskId, subject: Subject) {
+        let kept = self.task_record(task).filter(|record| {
+            record.status.is_terminal() && record.disposition == TaskDisposition::Pending
+        });
+        let Some(mut record) = kept else {
+            return self.refuse_with(NoticeLevel::Warning, subject, NOT_RUNNING.to_string());
+        };
+        self.close_workspace(&record);
+        record.disposition = TaskDisposition::Discarded;
+        self.save_task(&record);
+        self.emit(Event::TaskUpdated(Box::new(record)));
+    }
+
     /// The saved record of `task`.
-    fn task_record(&self, task: &TaskId) -> Option<TaskRecord> {
+    pub(crate) fn task_record(&self, task: &TaskId) -> Option<TaskRecord> {
         self.store
             .load_tasks()
             .unwrap_or_default()
@@ -749,83 +872,42 @@ impl Service {
             .find(|record| record.id == *task)
     }
 
-    /// LoadDiff: the task branch's changes since it started, on its own
-    /// task. Discarded changes are gone, so that is refused.
+    /// LoadDiff: what the task's landing did, or what its workspace changed
+    /// when it has not landed, on its own task.
     pub(crate) fn load_diff(self: &Arc<Self>, task: TaskId) {
         self.spawn(Box::new(move |service| {
-            let diff = match service.task_record(&task) {
-                Some(record) if record.disposition == TaskDisposition::Discarded => {
-                    let subject = Subject::Task(task);
-                    return service.refuse_with(NoticeLevel::Info, subject, DISCARDED.to_string());
-                }
-                Some(TaskRecord {
-                    branch: Some(branch),
-                    base,
-                    ..
-                }) => service
-                    .vcs
-                    .diff(base.as_deref(), &branch)
-                    .map_err(|error| error.to_string()),
-                _ => Err(format!("There are no changes to show for task {}.", task.0)),
-            };
+            let diff = service
+                .lander
+                .diff(&task)
+                .map_err(|error| with_details(NO_DIFF, &error.to_string()));
             service.emit(Event::Diff { task, diff });
         }));
-    }
-
-    /// ApplyTask (`apply`) or DiscardTask, for a finished task whose changes
-    /// are still pending. Changes that were not committed cleanly are never
-    /// applied.
-    pub(crate) fn settle_task(&self, task: &TaskId, apply: bool) {
-        let subject = Subject::Task(task.clone());
-        let pending = self.task_record(task).filter(|record| {
-            record.status.is_terminal() && record.disposition == TaskDisposition::Pending
-        });
-        let Some(mut record) = pending else {
-            return self.refuse_with(NoticeLevel::Warning, subject, NOT_PENDING.to_string());
-        };
-        if apply && let Some(notes) = uncommitted(&record) {
-            let message = format!("This task's changes were not committed: {notes}");
-            return self.refuse_with(NoticeLevel::Error, subject, message);
-        }
-        let branch = record.branch.clone().unwrap_or_default();
-        let (verb, settled, disposition) = if apply {
-            ("apply", self.vcs.apply(&branch), TaskDisposition::Applied)
-        } else {
-            (
-                "discard",
-                self.vcs.discard(&branch, &record.workdir),
-                TaskDisposition::Discarded,
-            )
-        };
-        if let Err(error) = settled {
-            let title = record.title;
-            let message = format!("Could not {verb} \"{title}\": {error}");
-            return self.refuse_with(NoticeLevel::Error, subject, message);
-        }
-        record.disposition = disposition;
-        self.save_task(&record);
-        if apply {
-            self.land_local_panels(&record);
-            // The merge keeps the branch's history; the worktree is done.
-            if let Err(error) = self.vcs.remove_worktree(&record.workdir) {
-                let title = &record.title;
-                self.warn(format!(
-                    "Applied \"{title}\", but its worktree could not be removed: {error}"
-                ));
-            }
-            self.record_decision(&mut self.state(), applied(&record, &branch));
-        }
-        self.emit(Event::TaskUpdated(Box::new(record)));
     }
 }
 
 /// What a task that never got a run is marked with.
 pub(crate) const ORPHANED: &str = "PolyWright closed before the backend confirmed this task had \
-    started, so it could not be followed. Anything it changed is committed on its branch.";
+    started, so it could not be followed. What it changed is kept in its workspace.";
+
+/// What the user is told when a task could not be stopped.
+pub(crate) const STOP_FAILED: &str = "PolyWright couldn't stop the task.";
+
+/// What the user is told when a task's changes could not be read.
+pub(crate) const NO_DIFF: &str = "PolyWright couldn't read what this task changed.";
 
 /// A failed status saying `message`.
-fn failed(message: String) -> TaskStatus {
+pub(crate) fn failed(message: String) -> TaskStatus {
     TaskStatus::Failed { message }
+}
+
+/// What a task's activity says on moving to `status`, in a sentence: why it
+/// waits, or how it ended. Work still to do or under way says nothing here:
+/// its stage arrives as [`Event::ActivityDoing`], for the UI to word.
+pub(crate) fn status_detail(status: &TaskStatus) -> Option<String> {
+    match status {
+        TaskStatus::Queued | TaskStatus::Starting | TaskStatus::Running { .. } => None,
+        other => Some(context::status_label(other)),
+    }
 }
 
 /// A task's activity label, such as "coder: Make it blue".
@@ -833,11 +915,17 @@ pub(crate) fn task_label(specialist: &str, title: &str) -> String {
     format!("{specialist}: {title}")
 }
 
-/// The notes on a task's result, when PolyWright could not commit or list
-/// its changes.
-pub(crate) fn uncommitted(record: &TaskRecord) -> Option<String> {
-    let notes = record.result.as_ref().map(|result| result.notes.join("; "));
-    notes.filter(|notes| !notes.is_empty())
+/// A file a workspace changed, as a task's result lists it.
+pub(crate) fn changed_file(change: &LandedChange) -> ChangedFile {
+    let (path, change) = match change {
+        LandedChange::Added(path) => (path, FileChange::Added),
+        LandedChange::Modified(path) => (path, FileChange::Modified),
+        LandedChange::Deleted(path) => (path, FileChange::Deleted),
+    };
+    ChangedFile {
+        path: path.clone(),
+        change,
+    }
 }
 
 /// Why the backend cannot run specialists, or `None` when it is ready.
@@ -871,8 +959,8 @@ pub(crate) fn dispatch_question(args: &DispatchArgs) -> Question {
         options: vec![
             QuestionOption {
                 label: "Run it".to_string(),
-                description: "Start it now on its own git branch; you review the changes \
-                              before they are applied."
+                description: "Start it now in its own copy of the project; its changes land \
+                              when it finishes, and you can undo them in History."
                     .to_string(),
             },
             QuestionOption {
@@ -947,29 +1035,46 @@ pub(crate) fn task_report(record: &TaskRecord, result: &TaskResult) -> String {
     for note in &result.notes {
         report.push_str(&format!("Note: {note}\n"));
     }
-    report.push_str(match record.disposition {
-        TaskDisposition::Applied => "PolyWright applied the changes to the project.",
-        _ => "The changes are on the task's branch; the user reviews them in Changes.",
-    });
+    report.push_str(&landing_report(record));
     report
 }
 
-/// The ledger entry for applying a task's changes.
-fn applied(record: &TaskRecord, branch: &str) -> DecisionRecord {
-    DecisionRecord {
-        id: DecisionId::generate(),
-        at: Utc::now(),
-        conversation: record.conversation.clone(),
-        task: Some(record.id.clone()),
-        summary: format!("Applied \"{}\"", record.title),
-        choice: format!("Merge {branch} into the project"),
-        rationale: "The user reviewed and applied the task's changes.".to_string(),
-        door: Door::TwoWay,
-        category: DecisionCategory::Code,
-        impact: Impact::High,
-        decided_by: DecidedBy::User,
-        status: DecisionStatus::Accepted,
-        revert: Some("git revert the merge".to_string()),
+/// What became of a task's changes, for the Project Agent.
+pub(crate) fn landing_report(record: &TaskRecord) -> String {
+    let conflicts = record.open_conflicts().len();
+    match record.disposition {
+        TaskDisposition::Landed => match record.landed_files() {
+            0 => "It changed no files.".to_string(),
+            files => format!(
+                "Its changes ({files} {}) are in the project now; the user can undo them in \
+                 History.",
+                plural(files, "file", "files")
+            ),
+        },
+        TaskDisposition::Resolving => format!(
+            "Some of its changes are in the project; PolyWright's conflict resolver is settling \
+             {conflicts} {} that also changed in the project meanwhile.",
+            plural(conflicts, "file", "files")
+        ),
+        TaskDisposition::NeedsYou => format!(
+            "Some of its changes are in the project; {conflicts} {} also changed in the project \
+             in ways that don't merge, and the user decides in PolyWright.",
+            plural(conflicts, "file", "files")
+        ),
+        TaskDisposition::Discarded => {
+            "It was stopped; nothing it did is in the project.".to_string()
+        }
+        _ => "Its changes did not land in the project. The user can see what it did and land \
+              it anyway from its card."
+            .to_string(),
+    }
+}
+
+/// `one` for 1, `many` otherwise.
+pub(crate) fn plural<'a>(count: usize, one: &'a str, many: &'a str) -> &'a str {
+    match count {
+        1 => one,
+        _ => many,
     }
 }
 

@@ -9,16 +9,22 @@
 pub mod activity;
 pub mod capability;
 pub mod conversation;
+pub mod creation;
 pub mod decision;
 pub mod diagnostics;
+pub mod evidence;
 mod files;
 pub mod ids;
+pub mod landing;
 pub mod launcher;
 pub mod manifest;
 pub mod panel;
+pub mod pipeline;
 pub mod process;
 pub mod profile;
+pub mod progress;
 pub mod project;
+pub mod project_file;
 pub mod recents;
 pub mod secret;
 pub mod settings;
@@ -44,7 +50,7 @@ pub use project::{
     Entry, EntryKind, MARKER_DIR, MAX_ENTRIES, Project, ProjectError, ProjectSummary,
 };
 pub use secret::Secret;
-pub use task::{AnswerChoice, TaskAnswer, TaskStatus};
+pub use task::{AnswerChoice, MessageDelivery, TaskAnswer, TaskStatus};
 pub use worker::{
     Command, CommandReceiver, CreationProgress, CreationStep, Event, EventSender, Repaint,
     StepState, Subject, WorkerEndpoint, WorkerLink, channel, run_worker, spawn_worker,

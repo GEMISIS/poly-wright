@@ -5,7 +5,7 @@
 //! these, so each one takes only what it shows:
 //!
 //! ```ignore
-//! user_message(ui, "Add a footer", UserMeta { panel: Some("Roadmap"), state: None });
+//! user_message(ui, "Add a footer", UserMeta { panel: Some("Roadmap"), ..UserMeta::default() });
 //! agent_message(ui, "Project Agent", &mut |ui| markdown(ui, reply));
 //! thinking(ui, "Reading the store…");
 //! question(ui, &question, QuestionCard { conversation, id, ui_state }, &mut out);
@@ -20,11 +20,12 @@ use eframe::egui::{
     self, Align, Color32, CornerRadius, Layout, Margin, OpenUrl, Rect, RichText, Role, Sense,
     Stroke, Ui, Vec2, WidgetInfo, WidgetText, text::LayoutJob, vec2,
 };
-use polywright_core::conversation::{Answer, ConversationKind, NoticeTone, Question};
+use polywright_core::conversation::{Answer, ConversationKind, FileContext, NoticeTone, Question};
 use polywright_core::decision::{Door, Impact};
 use polywright_core::{Command, ConversationId, DecisionId};
 
 use super::common::{self, door_badge};
+use super::editor::file_link;
 use super::{Out, UiState};
 use crate::icons::{self, Icon};
 use crate::markdown::{self, Block, Span};
@@ -54,6 +55,8 @@ pub(crate) fn agent_name(kind: ConversationKind) -> &'static str {
 pub(crate) struct UserMeta<'a> {
     /// The title of the panel it was asked from, if it was.
     pub(crate) panel: Option<&'a str>,
+    /// The part of a file it is about, if it is about one.
+    pub(crate) file: Option<&'a FileContext>,
     /// Where it is when it has not arrived yet, such as `Queued`.
     pub(crate) state: Option<&'a str>,
 }
@@ -71,6 +74,10 @@ pub(crate) fn user_message(ui: &mut Ui, text: &str, meta: UserMeta<'_>) {
                 if let Some(panel) = meta.panel {
                     ui.add_space(space::S4);
                     tag(ui, &format!("from {panel}"), Tone::Info);
+                }
+                if let Some(file) = meta.file {
+                    ui.add_space(space::S4);
+                    file_chip(ui, file);
                 }
             });
         });
@@ -93,12 +100,27 @@ pub(crate) fn user_message(ui: &mut Ui, text: &str, meta: UserMeta<'_>) {
     });
 }
 
+/// The part of a file a message is about, such as `App.tsx · lines 12–18`,
+/// which opens the file.
+fn file_chip(ui: &mut Ui, file: &FileContext) {
+    let label = file.label();
+    let open = Button::ghost(&label)
+        .icon(Icon::File)
+        .size(Size::Small)
+        .name(format!("Open {label}"))
+        .show(ui)
+        .on_hover_text(file.path.as_str());
+    if open.clicked() {
+        super::editor::open_later(ui.ctx(), &file.path);
+    }
+}
+
 /// A message from the agent, `who`: its name over `add`'s contents, unboxed,
 /// read like a document.
 pub(crate) fn agent_message(ui: &mut Ui, who: &str, add: &mut dyn FnMut(&mut Ui)) {
     ui.with_layout(Layout::top_down(Align::Min), |ui| {
         agent_label(ui, who);
-        ui.add_space(space::S4);
+        ui.add_space(space::S8);
         add(ui);
     });
 }
@@ -257,9 +279,9 @@ fn item(ui: &mut Ui, number: Option<&str>, spans: &[Span]) {
 /// One wrapped block of runs in `style` and `color`. A block with links
 /// lays its runs out in a wrapping row, so each link can be clicked.
 fn runs(ui: &mut Ui, spans: &[Span], style: Text, color: Color32) {
-    let has_link = spans
-        .iter()
-        .any(|span| matches!(span, Span::Link { url, .. } if safe_url(url)));
+    let has_link = spans.iter().any(
+        |span| matches!(span, Span::Link { url, .. } if safe_url(url) || file_link(url).is_some()),
+    );
     if !has_link {
         ui.add(
             egui::Label::new(job(ui, spans, style, color))
@@ -281,6 +303,17 @@ fn runs(ui: &mut Ui, spans: &[Span], style: Text, color: Color32) {
                     let response = text_link(ui, text, style).on_hover_text(url.as_str());
                     if response.clicked() {
                         ui.ctx().open_url(OpenUrl::new_tab(url));
+                    }
+                }
+                Span::Link { text, url } if file_link(url).is_some() => {
+                    let path = file_link(url).unwrap_or_default();
+                    if !pending.is_empty() {
+                        let run = job(ui, &std::mem::take(&mut pending), style, color);
+                        ui.add(egui::Label::new(run).selectable(true).wrap());
+                    }
+                    let response = text_link(ui, text, style).on_hover_text(path);
+                    if response.clicked() {
+                        super::editor::open_later(ui.ctx(), path);
                     }
                 }
                 other => pending.push(other.clone()),
@@ -437,13 +470,18 @@ pub(crate) fn question(
             let text = card.conversation.answer_text(&question.id, answer);
             (text, sending)
         });
+    let (title, body) = prompt_parts(&question.prompt);
     if let Some((text, false)) = &answered {
-        folded(ui, &question.prompt, text);
+        folded(ui, title, text);
         return;
     }
     common::card(ui, &mut |ui| {
         let p = colors(ui);
-        ui.add(egui::Label::new(Text::Headline.color(&question.prompt, p.text)).wrap());
+        ui.add(egui::Label::new(Text::Headline.color(title, p.text)).wrap());
+        if let Some(body) = body {
+            ui.add_space(space::S8);
+            markdown(ui, body);
+        }
         ui.add_space(space::S8);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = space::S4 + 2.0;
@@ -475,6 +513,17 @@ pub(crate) fn question(
             None => options(ui, question, card.id, card.ui_state, out),
         }
     });
+}
+
+/// A question's prompt as its card shows it: the first paragraph as its
+/// title, and the rest, when there is more (the evidence behind it, what
+/// saying yes does), as Markdown under it.
+pub(crate) fn prompt_parts(prompt: &str) -> (&str, Option<&str>) {
+    match prompt.split_once("\n\n") {
+        Some((title, rest)) if !rest.trim().is_empty() => (title.trim(), Some(rest.trim())),
+        Some((title, _)) => (title.trim(), None),
+        None => (prompt.trim(), None),
+    }
 }
 
 /// An answered question, folded: a check, the prompt, and the answer.

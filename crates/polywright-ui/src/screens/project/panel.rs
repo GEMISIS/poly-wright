@@ -20,11 +20,11 @@ use polywright_core::{Command, Project};
 use super::{Ctx, nav};
 use crate::icons::Icon;
 use crate::model::workspace::Workspace;
-use crate::screens::ShellRequest;
 use crate::theme::{Text, Tone, colors, radius, shell, space};
 use crate::views::diagram::DiagramAction;
 use crate::views::{
-    Out, Page, Unsent, agents, changes, decisions, generated, notices, panel_frame, project_start,
+    Out, Page, Unsent, agents, decisions, editor, generated, history, notices, panel_frame,
+    project_start,
 };
 use crate::widgets::indicator::initials;
 use crate::widgets::{
@@ -51,9 +51,9 @@ pub(crate) struct PageFrame {
     pub(crate) web_notes: Vec<String>,
 }
 
-/// What Changes says about itself.
-pub(crate) const CHANGES_ABOUT: &str =
-    "What specialists changed, waiting for you to apply or discard.";
+/// What History says about itself.
+pub(crate) const HISTORY_ABOUT: &str =
+    "What tasks changed in your project, newest first. Undo any of it.";
 
 /// What the container shows when the page's panel was removed.
 pub(crate) const PANEL_GONE: &str = "This panel is no longer in the workspace.";
@@ -63,6 +63,10 @@ pub(crate) const UPDATED: &str = "Updated just now";
 
 /// How long the header says so, in seconds; it fades over the last two.
 pub(crate) const UPDATED_SECS: f64 = 8.0;
+
+/// How a file page's ask bar draft is kept apart from the panels': its
+/// key starts with this, which no panel id can.
+const FILE_KEY: &str = "file:";
 
 /// The frame of `page` in `project`'s workspace.
 pub(crate) fn page_frame(page: &Page, project: &Project, workspace: &Workspace) -> PageFrame {
@@ -85,9 +89,18 @@ pub(crate) fn page_frame(page: &Page, project: &Project, workspace: &Workspace) 
             max_width: shell::GRID_WIDTH,
             web_notes: Vec::new(),
         },
-        Page::Changes => built_in("Changes", CHANGES_ABOUT, f32::INFINITY),
+        Page::History => built_in("History", HISTORY_ABOUT, f32::INFINITY),
         Page::Decisions => built_in("Decisions", decisions::INTRO, shell::READING_WIDTH),
         Page::Agents => built_in("Agents", agents::INTRO, shell::READING_WIDTH),
+        Page::File(path) => PageFrame {
+            title: Some(editor::file_name(path).to_owned()),
+            description: Some(path.clone()),
+            tag: None,
+            panel: None,
+            ask_about: Some(editor::file_name(path).to_owned()),
+            max_width: f32::INFINITY,
+            web_notes: Vec::new(),
+        },
         Page::Panel(id) => match workspace.get(id) {
             Some(view) => PageFrame {
                 title: Some(view.spec.title.clone()),
@@ -135,10 +148,12 @@ pub(crate) fn updated_opacity(age: f64) -> f32 {
 pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     let p = colors(ui);
     let frame = page_frame(&ctx.ui_state.page, ctx.project, &ctx.model.workspace);
-    if let Page::Panel(id) = &ctx.ui_state.page
-        && ctx.model.workspace.changed.remove(id)
-    {
-        ui.data_mut(|data| data.insert_temp(updated_key(id), ctx.now));
+    if let Page::Panel(id) = &ctx.ui_state.page {
+        // Seen: new no more.
+        ctx.model.workspace.fresh.remove(id);
+        if ctx.model.workspace.changed.remove(id) {
+            ui.data_mut(|data| data.insert_temp(updated_key(id), ctx.now));
+        }
     }
     let content = egui::Frame::NONE.fill(p.base);
     egui::CentralPanel::default().frame(content).show(ui, |ui| {
@@ -172,7 +187,8 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>) {
                 body(ui, ctx);
             });
         });
-        if frame.ask_about.is_some() {
+        let file = matches!(ctx.ui_state.page, Page::File(_));
+        if frame.ask_about.is_some() && !file {
             fade(ui, area);
         }
     });
@@ -233,6 +249,9 @@ fn header(ui: &mut Ui, ctx: &mut Ctx<'_>, frame: &PageFrame) {
                 panel_menu(ui, ctx, panel, title, confirm);
             });
             nav::confirm_removal(ui, &menu, confirm, panel, title, ctx.outbox);
+        }
+        if let Page::File(path) = ctx.ui_state.page.clone() {
+            editor::header_actions(ui, ctx, &path);
         }
         if let Some((text, tone)) = frame.tag {
             tag(ui, text, tone);
@@ -345,26 +364,24 @@ fn body(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         Page::ProjectStart => {
             project_start::show(ui, ctx.project, ctx.model, ctx.ui_state, &mut out, ctx.wall)
         }
-        Page::Changes => changes::show(ui, &ctx.model.tasks, ctx.ui_state, &mut out),
+        Page::History => history::show(ui, &ctx.model.tasks, ctx.ui_state, &mut out, ctx.wall),
         Page::Decisions => decisions::show(ui, &ctx.model.ledger, ctx.ui_state, ctx.wall),
         Page::Agents => agents::show(ui, &ctx.model.agents, ctx.ui_state, &mut out),
         Page::Panel(id) => {
             generated::show(ui, &id, &ctx.model.workspace, ctx.ui_state, &mut out);
             diagram_requests(ctx, &id);
         }
+        Page::File(path) => editor::show(ui, ctx, &path),
     }
 }
 
-/// Carry out what the user asked of panel `panel`'s diagrams: show a
-/// project file in the file manager (revealed, never run), show another
-/// panel, or ask the Project Agent as the ask bar does.
+/// Carry out what the user asked of panel `panel`'s diagrams: open a
+/// project file in the editor, show another panel, or ask the Project
+/// Agent as the ask bar does.
 fn diagram_requests(ctx: &mut Ctx<'_>, panel: &str) {
     for request in std::mem::take(&mut ctx.ui_state.diagram_requests) {
         match request {
-            DiagramAction::OpenFile(path) => {
-                let file = ctx.project.root.join(path);
-                ctx.requests.push(ShellRequest::Reveal(file));
-            }
+            DiagramAction::OpenFile(path) => ctx.ui_state.open_file(&path),
             DiagramAction::OpenPanel(id) => ctx.ui_state.page = Page::Panel(id),
             DiagramAction::Ask(text) => {
                 ctx.ui_state.asks.insert(panel.to_string(), text);
@@ -379,7 +396,16 @@ fn diagram_requests(ctx: &mut Ctx<'_>, panel: &str) {
 /// conversation, and opens the drawer on it.
 fn ask_bar(ui: &mut Ui, ctx: &mut Ctx<'_>, about: &str, panel: Option<&str>) {
     let p = colors(ui);
-    let key = panel.unwrap_or("").to_string();
+    let key = match (&ctx.ui_state.page, panel) {
+        (Page::File(path), _) => format!("{FILE_KEY}{path}"),
+        (_, panel) => panel.unwrap_or("").to_string(),
+    };
+    // A file's ask bar names what it asks about: the selection, if any.
+    let subject = match &ctx.ui_state.page {
+        Page::File(path) => editor::context(ctx, path).label(),
+        _ => about.to_string(),
+    };
+    let placeholder = format!("Ask the agent about {subject}…");
     let mut card = egui::Frame::NONE
         .fill(p.raised)
         .corner_radius(radius::CARD)
@@ -406,7 +432,6 @@ fn ask_bar(ui: &mut Ui, ctx: &mut Ctx<'_>, about: &str, panel: Option<&str>) {
                 ui.label(Text::MonoSmall.color("Project Agent", p.text_tertiary));
                 ui.add_space(space::S8);
                 let draft = ctx.ui_state.asks.entry(key.clone()).or_default();
-                let placeholder = format!("Ask the agent about {about}…");
                 let name = format!("Question about {about}");
                 let out = ui
                     .with_layout(Layout::top_down(Align::Min), |ui| {
@@ -452,6 +477,10 @@ fn ask(ctx: &mut Ctx<'_>, key: &str) {
     if text.is_empty() {
         return;
     }
+    if let Some(path) = key.strip_prefix(FILE_KEY) {
+        let file = editor::context(ctx, path);
+        return editor::send(ctx, text, file);
+    }
     ctx.ui_state.ask_agent(None);
     let panel = (!key.is_empty()).then(|| key.to_string());
     match &ctx.model.conversation.id {
@@ -460,6 +489,10 @@ fn ask(ctx: &mut Ctx<'_>, key: &str) {
             text,
             panel,
         }),
-        None => ctx.ui_state.unsent.push(Unsent { text, panel }),
+        None => ctx.ui_state.unsent.push(Unsent {
+            text,
+            panel,
+            file: None,
+        }),
     }
 }

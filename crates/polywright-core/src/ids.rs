@@ -11,8 +11,9 @@ pub fn new_id(prefix: &str) -> String {
     format!("{prefix}_{}", uuid::Uuid::now_v7().simple())
 }
 
-/// Identifies one Project Agent conversation.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+/// Identifies one Project Agent conversation. The default, an empty id,
+/// names none.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ConversationId(pub String);
 
 /// Identifies one message in a conversation.
@@ -20,7 +21,7 @@ pub struct ConversationId(pub String);
 pub struct MessageId(pub String);
 
 /// Identifies one specialist task.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct TaskId(pub String);
 
 /// Identifies one question the Project Agent asked.

@@ -1,23 +1,23 @@
 //! The drawer's Tasks tab: the project's tasks grouped by what they need
 //! (Needs you, Running, Done), and one task in detail: what it was asked,
-//! where it stands, what it asks the user, what it did, and the ways to
-//! its changes or to cancel it.
+//! where it stands, what it asks the user, what it did, and where its
+//! changes stand, or the way to stop it.
 
 use eframe::egui::{self, Align, Layout, Ui};
+use polywright_core::TaskStatus;
 use polywright_core::task::TaskRecord;
-use polywright_core::{Command, TaskStatus};
 
 use super::Ctx;
 use crate::icons::Icon;
 use crate::model::tasks::Tasks;
 use crate::theme::{Text, colors, space};
 use crate::views::common::task_elapsed;
+use crate::views::landing::card_line;
 use crate::views::messages::{markdown, refusal};
-use crate::views::task_card::{self, Header, approval, elapsed_text, review, stage_detail};
+use crate::views::task_card::{self, Header, approval, elapsed_text, task_detail, tell};
 use crate::views::{Out, UiState};
 use crate::widgets::{
-    Button, CardOpts, Confirm, IconButton, Size, card, confirm_popover, disclosure, empty_state,
-    section_label, skeleton,
+    CardOpts, IconButton, card, disclosure, empty_state, section_label, skeleton, text_link,
 };
 
 /// What the back button of a task's details is called.
@@ -28,10 +28,7 @@ pub(crate) const NO_TASKS: &str = "No tasks yet";
 
 /// What the empty Tasks tab explains.
 pub(crate) const NO_TASKS_BODY: &str = "When the Project Agent hands work to a specialist, it \
-    shows up here: its progress, anything it needs from you, and its changes to review.";
-
-/// What a task's Cancel button and its confirmation say.
-pub(crate) const CANCEL: &str = "Cancel task";
+    shows up here: its progress, anything it needs from you, and what it changed.";
 
 /// The section of a task's details listing the calls allowed without
 /// asking.
@@ -112,7 +109,7 @@ fn list(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         });
     if chosen.is_some() {
         ctx.ui_state.chat.task = chosen;
-        ctx.ui_state.chat.confirm_cancel = false;
+        ctx.ui_state.chat.confirm_stop = None;
     }
 }
 
@@ -152,7 +149,7 @@ fn detail(ui: &mut Ui, ctx: &mut Ctx<'_>, record: &TaskRecord) {
         ui.spacing_mut().item_spacing.x = space::S4;
         if IconButton::new(Icon::ArrowLeft, BACK).show(ui).clicked() {
             ctx.ui_state.chat.task = None;
-            ctx.ui_state.chat.confirm_cancel = false;
+            ctx.ui_state.chat.confirm_stop = None;
         }
         ui.label(Text::Callout.color("All tasks", p.text_secondary));
     });
@@ -184,7 +181,7 @@ fn detail(ui: &mut Ui, ctx: &mut Ctx<'_>, record: &TaskRecord) {
                         details: false,
                     },
                 );
-                if let Some(detail) = stage_detail(&record.status) {
+                if let Some(detail) = task_detail(&model.tasks, record, ui_state.watch) {
                     task_card::indented(ui, &mut |ui| {
                         let line = Text::Callout.color(&detail, p.text_secondary);
                         ui.add(egui::Label::new(line).wrap());
@@ -240,7 +237,11 @@ fn body(
             ui.add_space(space::S8);
             for file in &result.changed_files {
                 let path = crate::format::truncate_middle(&file.path, 48);
-                ui.label(Text::Mono.color(path, p.text_tertiary));
+                if file.change == polywright_core::task::FileChange::Deleted {
+                    ui.label(Text::Mono.color(path, p.text_tertiary));
+                } else if text_link(ui, &path, Text::Mono).clicked() {
+                    ui_state.open_file(&file.path);
+                }
             }
         }
         if !result.notes.is_empty() {
@@ -253,13 +254,24 @@ fn body(
             });
         }
     }
+    if tasks.messages.contains_key(&record.id) {
+        section(ui, tell::MESSAGES);
+        tell::sent(ui, &record.id, tasks, false);
+    }
+    if tell::can_tell(record, tasks) {
+        section(ui, tell::TELL_FIELD);
+        tell::field(ui, record, ui_state, out, false);
+    }
     ui.add_space(space::S20);
-    ui.horizontal(|ui| {
-        review(ui, record, ui_state, out);
-        if !record.status.is_terminal() {
-            cancel(ui, record, tasks, ui_state, out);
-        }
-    });
+    card_line(ui, record, tasks, ui_state, out);
+    if !record.status.is_terminal() {
+        // The same Stop as its card in the conversation.
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                task_card::stop(ui, record, tasks, ui_state, out);
+            });
+        });
+    }
     ui.add_space(space::S12);
 }
 
@@ -279,35 +291,4 @@ fn section(ui: &mut Ui, label: &str) {
     ui.add_space(space::S20);
     section_label(ui, label);
     ui.add_space(space::S8);
-}
-
-/// Cancel task, confirmed first; "Cancelling…" once asked.
-fn cancel(
-    ui: &mut Ui,
-    record: &TaskRecord,
-    tasks: &Tasks,
-    ui_state: &mut UiState,
-    out: &mut Out<'_>,
-) {
-    let p = colors(ui);
-    if tasks.cancelling.contains(&record.id) {
-        ui.label(Text::Callout.color("Cancelling…", p.text_tertiary));
-        return;
-    }
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        let button = Button::destructive(CANCEL).size(Size::Small).show(ui);
-        if button.clicked() {
-            ui_state.chat.confirm_cancel = true;
-        }
-        let confirm = Confirm {
-            title: "Cancel this task?",
-            body: "The specialist stops where it is. You can ask the Project Agent to try \
-                   again later.",
-            confirm: CANCEL,
-            destructive: true,
-        };
-        if confirm_popover(&button, &mut ui_state.chat.confirm_cancel, confirm) == Some(true) {
-            out.outbox.push(Command::CancelTask(record.id.clone()));
-        }
-    });
 }

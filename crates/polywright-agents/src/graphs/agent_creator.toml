@@ -53,7 +53,7 @@ binds = [{ region = "acceptance" }]
 [[graph.inputs]]
 name = "project"
 type = { kind = "text", multiline = true }
-description = "The PolyWright project manifest (TOML): the product, its stack and the user's preferences."
+description = "The PolyWright project manifest (TOML): the project, its kind and tools, and the user's preferences."
 binds = [{ region = "project" }]
 
 [[graph.inputs]]
@@ -222,7 +222,7 @@ The JSON form of a Leviath blueprint's [graph] table, shaped like `examples`:
 
 # Permissions
 PolyWright's unattended launch allows write_file and edit_file inside the
-task's own git worktree, and nothing else. Every shell command outside
+task's own copy of the project, and nothing else. Every shell command outside
 Leviath's read-only list asks the user, every time. Set the graph's
 "tool_permissions" to match:
 - A read-only specialist: read_file, read_files and list_dir "allow";
@@ -259,4 +259,7 @@ with the read-only permissions above.
 
 Make it the smallest specialist that does the job well, fitted to what
 `findings` says about this project: its layout, its file types and its
-tools."""
+tools.
+
+Call submit_output once. When it is accepted, you are done: end your turn
+with a short reply and no tool call. Never submit the same answer again."""

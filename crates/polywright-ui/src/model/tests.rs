@@ -139,6 +139,78 @@ fn activities_start_update_and_finish_with_the_cue_policy() {
 }
 
 #[test]
+fn what_an_agent_does_reaches_its_activity_and_its_task() {
+    use crate::detail::AgentView;
+    use polywright_core::progress::Doing;
+    let mut model = Model::default();
+    let writing = Doing {
+        stage: Some("build".to_string()),
+        tool: Some("write_file".to_string()),
+    };
+    let task = polywright_core::TaskId("t1".to_string());
+    apply_all(
+        &mut model,
+        vec![
+            started(1, ActivityKind::Agent),
+            started(2, ActivityKind::Agent),
+            Event::ActivityDoing {
+                id: ActivityId(1),
+                task: Some(task.clone()),
+                doing: writing.clone(),
+            },
+            Event::ActivityDoing {
+                id: ActivityId(2),
+                task: None,
+                doing: Doing {
+                    stage: None,
+                    tool: Some("read_files".to_string()),
+                },
+            },
+        ],
+    );
+    assert_eq!(model.tasks.doing.get(&task), Some(&writing));
+    assert_eq!(model.tasks.doing.len(), 1, "only a task's agent");
+    let items = model.activities.items();
+    assert_eq!(
+        items[0].detail_for(AgentView::Everything).as_deref(),
+        Some("Building · writing files")
+    );
+    assert_eq!(
+        items[1].detail_for(AgentView::Everything).as_deref(),
+        Some("Reading the project")
+    );
+    assert_eq!(items[1].detail_for(AgentView::Progress), None);
+    assert_eq!(items[0].detail_for(AgentView::Results), None);
+    // A sentence of the worker's own takes over, until the agent moves on.
+    apply_all(
+        &mut model,
+        vec![Event::ActivityUpdated {
+            id: ActivityId(1),
+            detail: "Waiting for you: npm install".to_string(),
+        }],
+    );
+    assert_eq!(
+        model.activities.items()[0]
+            .detail_for(AgentView::Progress)
+            .as_deref(),
+        Some("Waiting for you: npm install")
+    );
+    apply_all(
+        &mut model,
+        vec![Event::ActivityDoing {
+            id: ActivityId(9),
+            task: None,
+            doing: Doing::default(),
+        }],
+    );
+    assert_eq!(
+        model.activities.items().len(),
+        2,
+        "an unknown id is ignored"
+    );
+}
+
+#[test]
 fn every_event_reaches_its_part_of_the_model() {
     let _trace = tracing_guard();
     let mut model = Model::default();
@@ -246,11 +318,11 @@ fn every_event_reaches_its_part_of_the_model() {
 }
 
 #[test]
-fn a_notice_ends_a_pending_apply() {
+fn a_notice_ends_a_pending_undo() {
     let mut model = Model::default();
     let id = TaskId("t1".to_string());
-    model.sent(&Command::ApplyTask(id.clone()));
-    assert_eq!(model.tasks.acting.get(&id), Some(&TaskAction::Apply));
+    model.sent(&Command::UndoTask(id.clone()));
+    assert_eq!(model.tasks.acting.get(&id), Some(&TaskAction::Undo));
     let cues = apply_all(
         &mut model,
         vec![Event::Notice {
@@ -307,10 +379,18 @@ fn every_command() -> Vec<Command> {
             answer: TaskAnswer::Allow { note: None },
         },
         Command::CancelTask(task.clone()),
+        Command::StopTask(task.clone()),
         Command::LoadTasks,
+        Command::LoadHistory,
         Command::LoadDiff(task.clone()),
-        Command::ApplyTask(task.clone()),
-        Command::DiscardTask(TaskId("t2".to_string())),
+        Command::LandTask(task.clone()),
+        Command::UndoTask(TaskId("t2".to_string())),
+        Command::ResolveConflict {
+            task: TaskId("t3".to_string()),
+            path: "src/App.tsx".to_string(),
+            choice: polywright_core::task::ConflictChoice::KeepMine,
+        },
+        Command::SetCommitLanded(true),
         Command::LoadDecisions,
         Command::LoadWorkspace,
         Command::AcceptView("a".to_string()),
@@ -577,6 +657,16 @@ fn a_settings_refusal_answers_the_agents_list_when_only_it_waits() {
 }
 
 #[test]
+fn stopping_a_task_shows_at_once_and_clears_its_last_refusal() {
+    let mut model = Model::default();
+    let t1 = TaskId("t1".to_string());
+    model.tasks.refusals.insert(t1.clone(), "No.".to_string());
+    model.sent(&Command::StopTask(t1.clone()));
+    assert!(model.tasks.cancelling.contains(&t1));
+    assert!(model.tasks.refusals.is_empty());
+}
+
+#[test]
 fn sending_shows_every_pending_state_at_once() {
     let mut model = Model::default();
     apply_all(
@@ -610,10 +700,15 @@ fn sending_shows_every_pending_state_at_once() {
     let tasks = &model.tasks;
     assert!(tasks.loading && tasks.answering.contains(&t1) && tasks.cancelling.contains(&t1));
     assert_eq!(tasks.diffs.get(&t1), Some(&DiffState::Loading));
-    assert_eq!(tasks.acting.get(&t1), Some(&TaskAction::Apply));
+    assert!(tasks.history_loading);
+    assert_eq!(tasks.acting.get(&t1), Some(&TaskAction::Land));
     assert_eq!(
         tasks.acting.get(&TaskId("t2".to_string())),
-        Some(&TaskAction::Discard)
+        Some(&TaskAction::Undo)
+    );
+    assert_eq!(
+        tasks.acting.get(&TaskId("t3".to_string())),
+        Some(&TaskAction::Resolve)
     );
     assert!(model.ledger.loading && model.workspace.loading);
     let pending: Vec<&str> = model.workspace.pending.iter().map(String::as_str).collect();
@@ -646,6 +741,7 @@ fn a_stopped_worker_undoes_every_pending_state_and_says_so() {
         "kept, shown as not sent"
     );
     assert!(model.tasks.acting.is_empty() && model.tasks.diffs.is_empty());
+    assert!(!model.tasks.history_loading);
     assert!(!model.ledger.loading && !model.workspace.loading);
     assert!(model.workspace.pending.is_empty());
 }
@@ -671,6 +767,7 @@ fn refusals_settle_every_pending_state_with_an_error_each() {
     let refusals = vec![
         Subject::Task(t1.clone()),
         Subject::Task(TaskId("t2".to_string())),
+        Subject::Task(TaskId("t3".to_string())),
         Subject::Question(QuestionId("q1".to_string())),
         Subject::Decision(DecisionId("d1".to_string())),
         Subject::View("a".to_string()),
@@ -690,7 +787,7 @@ fn refusals_settle_every_pending_state_with_an_error_each() {
             message: "No.".to_string(),
         })
         .collect();
-    assert_eq!(count, 12);
+    assert_eq!(count, 13);
     assert!(
         apply_all(&mut model, events).is_empty(),
         "refusals are silent"
@@ -768,9 +865,17 @@ fn task_cues_follow_the_record() {
     let mut done = task("t1", "Toggle", TaskStatus::Succeeded);
     let cues = apply_all(&mut model, vec![Event::TaskUpdated(Box::new(done.clone()))]);
     assert_eq!(cues, [Cue::Done]);
-    done.disposition = TaskDisposition::Applied;
+    done.disposition = TaskDisposition::Landed;
     let cues = apply_all(&mut model, vec![Event::TaskUpdated(Box::new(done))]);
-    assert!(cues.is_empty(), "applying is the user's own doing");
+    assert!(cues.is_empty(), "landing is silent");
+    let landed = vec![crate::tests::fixtures::land_record("t1", 5, &["a.js"])];
+    assert!(apply_all(&mut model, vec![Event::History(landed.clone())]).is_empty());
+    assert_eq!(model.tasks.history, landed);
+    assert_eq!(
+        model.tasks.landing(&TaskId("t1".to_string())),
+        landed.first()
+    );
+    assert_eq!(model.tasks.landing(&TaskId("t9".to_string())), None);
     let failed = Event::Diff {
         task: TaskId("t1".to_string()),
         diff: Err("no branch".to_string()),
@@ -785,4 +890,39 @@ fn task_cues_follow_the_record() {
     );
     let cues = apply_all(&mut model, vec![Event::TaskUpdated(Box::new(broke))]);
     assert_eq!(cues, [Cue::Error]);
+}
+
+#[test]
+fn panels_a_task_lands_are_new_and_the_ones_the_user_asked_for_open() {
+    let mut model = Model::default();
+    let panels = |asked: bool, landed: &[&str]| Event::PanelsBuilding {
+        task: polywright_core::TaskId("t1".to_string()),
+        planned: 3,
+        built: landed.len(),
+        landed: landed
+            .iter()
+            .map(|id| (id.to_string(), id.to_uppercase()))
+            .collect(),
+        failed: 0,
+        asked,
+    };
+    // A new project's starting panels: new, and nothing opens.
+    model.apply(panels(false, &["roadmap"]), 1.0);
+    assert!(model.workspace.fresh.contains("roadmap"));
+    assert_eq!(model.take_open_panel(), None);
+    let progress = &model.tasks.panels[&polywright_core::TaskId("t1".to_string())];
+    assert_eq!(
+        (progress.left(), progress.countdown()),
+        (2, Some("2 of 3 panels left".to_string()))
+    );
+    // Asked for: the newest one that landed opens, once.
+    model.apply(panels(true, &["roadmap", "tests", "notes"]), 2.0);
+    assert_eq!(model.take_open_panel().as_deref(), Some("notes"));
+    assert_eq!(model.take_open_panel(), None);
+    assert!(model.workspace.fresh.contains("tests"));
+    // Told again with nothing new: nothing opens.
+    model.apply(panels(true, &["roadmap", "tests", "notes"]), 3.0);
+    assert_eq!(model.take_open_panel(), None);
+    let progress = &model.tasks.panels[&polywright_core::TaskId("t1".to_string())];
+    assert_eq!((progress.left(), progress.countdown()), (0, None));
 }

@@ -1,14 +1,17 @@
 //! Specialist tasks: their records, the input they wait for, their diffs,
-//! and the actions the user has asked for.
+//! what landed (History), and the actions the user has asked for.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use polywright_audio::Cue;
 use polywright_core::TaskId;
 use polywright_core::decision::Door;
-use polywright_core::task::{TaskDisposition, TaskRecord};
-use polywright_core::{AnswerChoice, TaskStatus};
+use polywright_core::landing::LandRecord;
+use polywright_core::progress::Doing;
+use polywright_core::task::TaskRecord;
+use polywright_core::{AnswerChoice, MessageDelivery, TaskStatus};
 
+use crate::detail::AgentView;
 use crate::diff::{self, DiffLine};
 
 /// A specialist's request for the user, such as a tool approval.
@@ -32,13 +35,64 @@ impl NeedsInput {
     }
 }
 
+/// A panel designer task's panels as they are built.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct PanelsProgress {
+    /// How many panels it planned; 0 when that is not known.
+    pub(crate) planned: usize,
+    /// How many are built.
+    pub(crate) built: usize,
+    /// How many could not be built or used.
+    pub(crate) failed: usize,
+    /// The panels in the project so far, as their id and title.
+    pub(crate) landed: Vec<(String, String)>,
+    /// Whether the user asked for them in this session.
+    pub(crate) asked: bool,
+}
+
+impl PanelsProgress {
+    /// How many planned panels are still to come.
+    pub(crate) fn left(&self) -> usize {
+        self.planned.saturating_sub(self.built + self.failed)
+    }
+
+    /// "2 of 4 panels left", while some are.
+    pub(crate) fn countdown(&self) -> Option<String> {
+        let left = self.left();
+        (left > 0).then(|| format!("{left} of {} panels left", self.planned))
+    }
+}
+
+/// Where a message to a running task is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MessageState {
+    /// Sent, and not answered yet.
+    Sending,
+    /// The worker says what became of it.
+    Done(MessageDelivery),
+    /// It could not be sent: the refusal beside it says why.
+    NotSent,
+}
+
+/// A message the user or the Project Agent sent to a running task, such as
+/// "use port 3000 instead".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SentMessage {
+    /// What it said.
+    pub(crate) text: String,
+    /// Where it is.
+    pub(crate) state: MessageState,
+}
+
 /// What the user asked to do with a finished task's changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TaskAction {
-    /// Merge them into the project.
-    Apply,
-    /// Throw them away.
-    Discard,
+    /// Undo its landing.
+    Undo,
+    /// Land what it did, after all.
+    Land,
+    /// Settle one of its conflicts.
+    Resolve,
 }
 
 /// Where a task's diff is.
@@ -65,9 +119,13 @@ pub(crate) struct Tasks {
     pub(crate) answering: BTreeSet<TaskId>,
     /// Tasks the user asked to cancel.
     pub(crate) cancelling: BTreeSet<TaskId>,
-    /// Apply or Discard sent, until the record changes or a notice says why
-    /// not.
+    /// Undo, Land or a conflict's choice sent, until the record changes or
+    /// a notice says why not.
     pub(crate) acting: BTreeMap<TaskId, TaskAction>,
+    /// Every landed task, newest first, as the worker last listed them.
+    pub(crate) history: Vec<LandRecord>,
+    /// Whether the history was asked for and has not arrived.
+    pub(crate) history_loading: bool,
     /// Diffs, by task.
     pub(crate) diffs: BTreeMap<TaskId, DiffState>,
     /// Why the last command about a task was refused, until the user sends
@@ -76,12 +134,42 @@ pub(crate) struct Tasks {
     /// Whether a request the shell had not seen arrived since it last
     /// looked, so the window can come forward once for it.
     pub(crate) arrived: bool,
+    /// What each running task's agent is doing now, by stage and tool.
+    pub(crate) doing: BTreeMap<TaskId, Doing>,
+    /// Each panel designer task's panels as they are built, by task.
+    pub(crate) panels: BTreeMap<TaskId, PanelsProgress>,
+    /// The messages sent to each task, oldest first.
+    pub(crate) messages: BTreeMap<TaskId, Vec<SentMessage>>,
+    /// Running tasks whose current step does not take messages.
+    pub(crate) closed: BTreeSet<TaskId>,
 }
 
 impl Tasks {
     /// The record of `task`, if the shell has it.
     pub(crate) fn get(&self, task: &TaskId) -> Option<&TaskRecord> {
         self.records.iter().find(|record| &record.id == task)
+    }
+
+    /// How `task`'s panels stand: returns the ids of the panels that landed
+    /// since the last news.
+    pub(crate) fn panels_building(
+        &mut self,
+        task: TaskId,
+        progress: PanelsProgress,
+    ) -> Vec<String> {
+        let known = self.panels.get(&task);
+        let before: BTreeSet<&str> = known
+            .iter()
+            .flat_map(|known| known.landed.iter().map(|(id, _)| id.as_str()))
+            .collect();
+        let new: Vec<String> = progress
+            .landed
+            .iter()
+            .map(|(id, _)| id.clone())
+            .filter(|id| !before.contains(id.as_str()))
+            .collect();
+        self.panels.insert(task, progress);
+        new
     }
 
     /// Every record arrived at once.
@@ -96,6 +184,11 @@ impl Tasks {
         let index = self.records.iter().position(|old| old.id == record.id);
         let old = index.and_then(|index| self.records.get(index));
         let cue = change_cue(old, &record);
+        // Undo, Land and a conflict's choice answer by changing where the
+        // task's changes stand.
+        let settled = old.is_some_and(|old| {
+            old.disposition != record.disposition || old.landing != record.landing
+        });
         let id = record.id.clone();
         if !matches!(record.status, TaskStatus::NeedsAttention { .. }) {
             self.needs_input.remove(&id);
@@ -103,8 +196,9 @@ impl Tasks {
         }
         if record.status.is_terminal() {
             self.cancelling.remove(&id);
+            self.doing.remove(&id);
         }
-        if record.disposition != TaskDisposition::Pending {
+        if settled {
             self.acting.remove(&id);
         }
         match index {
@@ -126,9 +220,92 @@ impl Tasks {
         self.needs_input.insert(task, request);
     }
 
+    /// What a running task's agent is doing now.
+    pub(crate) fn doing_now(&mut self, task: TaskId, doing: Doing) {
+        self.doing.insert(task, doing);
+    }
+
+    /// What a running task is doing, worded for `view`: what its agent does
+    /// now, or else `stage`, the one its record names. A stage in words
+    /// (PolyWright's own, such as "Planned: waiting for the starting setup
+    /// to land") is said as it is.
+    pub(crate) fn running_words(
+        &self,
+        task: &TaskId,
+        stage: Option<&String>,
+        view: AgentView,
+    ) -> Option<String> {
+        if let Some(said) = stage.filter(|stage| stage.contains(' ')) {
+            return crate::doing::detail_words(view, Some(said), None);
+        }
+        let doing = self.doing.get(task).cloned().unwrap_or(Doing {
+            stage: stage.cloned(),
+            tool: None,
+        });
+        crate::doing::detail_words(view, None, Some(&doing))
+    }
+
     /// Whether a new request arrived since the last call.
     pub(crate) fn take_arrived(&mut self) -> bool {
         std::mem::take(&mut self.arrived)
+    }
+
+    /// The landing history arrived.
+    pub(crate) fn landed(&mut self, history: Vec<LandRecord>) {
+        self.history = history;
+        self.history_loading = false;
+    }
+
+    /// The landing record of `task`, if it landed.
+    pub(crate) fn landing(&self, task: &TaskId) -> Option<&LandRecord> {
+        self.history.iter().find(|record| &record.task == task)
+    }
+
+    /// The user sent `text` to `task`.
+    pub(crate) fn sending(&mut self, task: &TaskId, text: &str) {
+        self.messages
+            .entry(task.clone())
+            .or_default()
+            .push(SentMessage {
+                text: text.to_string(),
+                state: MessageState::Sending,
+            });
+    }
+
+    /// A message to `task` got an answer: the user's, sent with the same
+    /// words and not answered yet, or one the Project Agent sent.
+    pub(crate) fn messaged(&mut self, task: TaskId, text: String, delivery: MessageDelivery) {
+        let list = self.messages.entry(task).or_default();
+        let state = MessageState::Done(delivery);
+        let waiting = list
+            .iter_mut()
+            .find(|sent| sent.text == text && sent.state == MessageState::Sending);
+        match waiting {
+            Some(sent) => sent.state = state,
+            None => list.push(SentMessage { text, state }),
+        }
+    }
+
+    /// Whether `task` takes messages now; `None` is not known, which is not
+    /// a no.
+    pub(crate) fn takes_messages(&mut self, task: TaskId, accepts: Option<bool>) {
+        match accepts {
+            Some(false) => self.closed.insert(task),
+            _ => self.closed.remove(&task),
+        };
+    }
+
+    /// Whether `task` may be told something: unless its step said no.
+    pub(crate) fn takes(&self, task: &TaskId) -> bool {
+        !self.closed.contains(task)
+    }
+
+    /// Mark `task`'s messages still being sent as not sent.
+    fn unsent(&mut self, task: &TaskId) {
+        let sending = self.messages.get_mut(task).into_iter().flatten();
+        for sent in sending.filter(|sent| sent.state == MessageState::Sending) {
+            sent.state = MessageState::NotSent;
+        }
     }
 
     /// A diff arrived, or the reason it could not be read.
@@ -141,9 +318,11 @@ impl Tasks {
     }
 
     /// A command about `task` was refused. The event does not say which, so
-    /// everything the task waited on is settled: an answer, a cancel, an
-    /// apply or discard, and a diff, which shows the reason in its place.
+    /// everything the task waited on is settled: an answer, a cancel,
+    /// an undo, a landing or a conflict's choice, and a diff, which shows
+    /// the reason in its place.
     pub(crate) fn refused(&mut self, task: TaskId, message: String) {
+        self.unsent(&task);
         self.answering.remove(&task);
         self.cancelling.remove(&task);
         self.acting.remove(&task);
@@ -165,15 +344,21 @@ impl Tasks {
         (!in_diff).then_some(message.as_str())
     }
 
-    /// A notice arrived. Apply and Discard answer only by changing the
-    /// record, so a notice in their place says why they could not.
+    /// A notice arrived. Undo, Land and a conflict's choice answer only by
+    /// changing the record, so a notice in their place says why they could
+    /// not.
     pub(crate) fn notice(&mut self) {
         self.acting.clear();
     }
 
     /// Forget everything waiting on the worker, which has stopped.
     pub(crate) fn worker_stopped(&mut self) {
+        let tasks: Vec<TaskId> = self.messages.keys().cloned().collect();
+        for task in &tasks {
+            self.unsent(task);
+        }
         self.loading = false;
+        self.history_loading = false;
         self.answering.clear();
         self.cancelling.clear();
         self.acting.clear();
@@ -183,8 +368,8 @@ impl Tasks {
 }
 
 /// The cue a change from `old` to `new` deserves, if any: Done when the
-/// task succeeds, Error when it fails. Applying its changes is the user's
-/// own doing, so it is silent.
+/// task succeeds, Error when it fails. Its landing, undoing it, and its
+/// conflicts settling are silent.
 pub(crate) fn change_cue(old: Option<&TaskRecord>, new: &TaskRecord) -> Option<Cue> {
     match old {
         Some(old) if old.status == new.status => None,

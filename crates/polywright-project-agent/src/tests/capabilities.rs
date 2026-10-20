@@ -240,10 +240,17 @@ fn a_held_dispatch_runs_once_a_provider_is_connected() {
         how: api_key(),
         key: Some(Secret::new("sk-acme".to_string())),
     }));
-    answer(&h, &task, TaskStatus::Succeeded, "All meshes are closed.");
+    // Once it starts, the call hears so and the conversation goes on; the
+    // task's result is its card.
     let (text, is_error) = result(&mut h, "Reported.", "d");
-    assert!(!is_error);
-    assert!(text.contains("Summary: All meshes are closed."), "{text}");
+    assert_eq!(
+        (text, is_error),
+        (format!("Started “Make it blue” (task {})", task.0), false)
+    );
+    answer(&h, &task, TaskStatus::Succeeded, "All meshes are closed.");
+    h.message("the task's card", &|c| {
+        matches!(c, MessageContent::TaskFinished { summary, .. } if summary == "All meshes are closed.")
+    });
     h.stop();
 }
 
@@ -254,7 +261,7 @@ fn a_held_dispatch_that_cannot_start_once_resolved_says_why() {
         .inner
         .on_models(Ok(Vec::new()))
         .on_models(Ok(vec![mesh_model(true)]));
-    rig.vcs.fail.set("worktree");
+    rig.lander.fail("open");
     let mut h = started(rig);
     let (request, _) = needed(&mut h);
     h.send(Command::ConnectProvider {
@@ -264,10 +271,7 @@ fn a_held_dispatch_that_cannot_start_once_resolved_says_why() {
     });
     let (text, is_error) = result(&mut h, "Reported.", "d");
     assert!(is_error);
-    assert!(
-        text.starts_with("Could not create a git worktree for the task"),
-        "{text}"
-    );
+    assert!(text.starts_with(crate::tasks::NO_COPY), "{text}");
     h.stop();
 }
 
@@ -643,7 +647,7 @@ fn the_scout_researches_with_the_catalog_and_offers_a_provider_it_found() {
             FakeBackendCall::InstallWebTools { brave_key: None },
         ]
     );
-    let scout = &h.rig.backend.started()[0];
+    let scout = &h.rig.backend.wait_started(1)[0];
     assert_eq!(scout.specialist, "provider-scout");
     assert_eq!(scout.graph, catalog().provider_scout.graph);
     assert!(
@@ -733,7 +737,7 @@ fn a_scout_that_finds_nothing_or_fails_says_so() {
 #[test]
 fn a_scout_that_cannot_start_says_why() {
     let rig = checking();
-    rig.vcs.fail.set("worktree");
+    rig.lander.fail("open");
     let (mut h, request) = {
         let mut h = started(rig);
         let (request, _) = needed(&mut h);
@@ -747,26 +751,26 @@ fn a_scout_that_cannot_start_says_why() {
     assert_eq!(scout_finished(&mut h), None);
     let message = h.refused(&Subject::Capability(request));
     assert!(
-        message.starts_with(
-            "The web search for a model couldn't start: Could not create a git worktree"
-        ),
+        message.starts_with(&format!(
+            "The web search for a model couldn't start: {}",
+            crate::tasks::NO_COPY
+        )),
         "{message}"
     );
     h.stop();
-    let rig = checking();
-    rig.vcs.repo.store(false, Ordering::SeqCst);
-    let mut h = started(rig);
+
+    // Leviath went away since the request was made.
+    let mut h = started(checking());
     let (request, _) = needed(&mut h);
+    h.rig.backend.fail.set("probe_down");
     h.send(Command::AllowWebResearch {
         request: request.clone(),
         allow: true,
         brave_key: None,
     });
     assert_eq!(scout_finished(&mut h), None);
-    assert!(
-        h.refused(&Subject::Capability(request))
-            .contains("not a git repository")
-    );
+    let message = h.refused(&Subject::Capability(request));
+    assert!(message.contains("brew install leviath"), "{message}");
     h.stop();
 }
 

@@ -13,7 +13,7 @@
 //! preview's outline). The panel container draws its header.
 
 use eframe::egui::{self, Align, Layout, Margin, Stroke, Ui, vec2};
-use polywright_a2ui::{Node, TextVariant};
+use polywright_a2ui::{Node, Target, TextVariant};
 use polywright_core::Command;
 use polywright_core::workspace::ViewSpec;
 
@@ -23,6 +23,8 @@ use super::{common, panel_frame};
 
 mod chart;
 mod content;
+pub(crate) mod media;
+pub(crate) mod playback;
 pub(crate) mod table;
 pub(crate) mod web;
 use crate::a2ui_bridge::EditValue;
@@ -63,7 +65,7 @@ pub(crate) fn show(
         }
         return;
     };
-    panel_frame::notes(ui, id, workspace, ui_state, out);
+    panel_frame::notes(ui, id, workspace, ui_state);
     proposal(ui, &view.spec, workspace, out);
     let p = colors(ui);
     if let Some(action) = workspace.sent_actions.get(id) {
@@ -156,14 +158,17 @@ pub(crate) fn is_empty(tree: &Node) -> bool {
         Node::Diagram { source, .. } => source.trim().is_empty(),
         Node::Tabs { tabs, .. } => tabs.iter().all(|(_, child)| is_empty(child)),
         Node::Button { .. }
+        | Node::Slider { .. }
         | Node::CheckBox { .. }
         | Node::TextField { .. }
         | Node::Table { .. }
         | Node::Chart { .. }
         | Node::Progress { .. }
         | Node::Waiting { .. }
+        | Node::Image { .. }
         | Node::WebView { .. }
-        | Node::Model3D { .. } => false,
+        | Node::Model3D { .. }
+        | Node::Video { .. } => false,
     }
 }
 
@@ -220,6 +225,9 @@ pub(crate) struct TreeCtx<'a, 'b> {
     /// Whether the node is inside a card, so a list in it needs no card of
     /// its own.
     pub(crate) in_card: bool,
+    /// Whether the node sits in a row of things sized to their contents, so
+    /// an image with a height is a tile.
+    pub(crate) in_row: bool,
     /// The height a card placed straight in a row of blocks fills, so the
     /// row's cards line up.
     fill: Option<f32>,
@@ -238,6 +246,7 @@ impl<'a, 'b> TreeCtx<'a, 'b> {
             edits,
             out,
             in_card: false,
+            in_row: false,
             fill: None,
             took: 0.0,
             requests: Vec::new(),
@@ -254,13 +263,45 @@ pub(crate) fn node(ui: &mut Ui, tree: &Node, ctx: &mut TreeCtx<'_, '_>) {
             label,
             primary,
             action,
-        } => button(ui, id, label, *primary, action.as_ref(), ctx),
+            local,
+        } => button(
+            ui,
+            id,
+            label,
+            *primary,
+            action.as_ref(),
+            local.as_ref(),
+            ctx,
+        ),
+        Node::Slider {
+            id,
+            label,
+            value,
+            min,
+            max,
+            step,
+            target,
+        } => {
+            let node = SliderNode {
+                id,
+                label: label.as_deref(),
+                value: *value,
+                min: *min,
+                max: *max,
+                step: *step,
+                target: target.as_ref(),
+            };
+            slider(ui, &node, ctx);
+        }
         Node::Row(children) if children.iter().any(is_block) => columns(ui, children, ctx),
         Node::Row(children) => {
+            let outer = ctx.in_row;
+            ctx.in_row = true;
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(space::S8, space::S8);
                 children_of(ui, children, ctx);
             });
+            ctx.in_row = outer;
         }
         Node::Column(children) => {
             ui.vertical(|ui| {
@@ -301,7 +342,9 @@ pub(crate) fn node(ui: &mut Ui, tree: &Node, ctx: &mut TreeCtx<'_, '_>) {
                 });
             });
             let changed = value != *checked;
-            edit(ctx, path.as_deref(), changed, EditValue::Bool(value));
+            if let Some(path) = path.as_deref().filter(|_| changed) {
+                write(ctx, data(path), EditValue::Bool(value));
+            }
         }
         Node::TextField {
             id,
@@ -321,7 +364,9 @@ pub(crate) fn node(ui: &mut Ui, tree: &Node, ctx: &mut TreeCtx<'_, '_>) {
                 });
             });
             let changed = text != *value;
-            edit(ctx, path.as_deref(), changed, EditValue::Text(text));
+            if let Some(path) = path.as_deref().filter(|_| changed) {
+                write(ctx, data(path), EditValue::Text(text));
+            }
         }
         Node::Markdown { id, text } => content::markdown(ui, id, text, ctx),
         Node::Diagram {
@@ -357,6 +402,48 @@ pub(crate) fn node(ui: &mut Ui, tree: &Node, ctx: &mut TreeCtx<'_, '_>) {
             toolbar,
             details,
         } => web::model_3d(ui, id, file, *size, *toolbar, details, ctx),
+        Node::Image {
+            id,
+            src,
+            alt,
+            caption,
+            fit,
+            height,
+        } => {
+            let image = media::ImageNode {
+                id,
+                src: src.as_deref(),
+                alt,
+                caption: caption.as_deref(),
+                fit: *fit,
+                height: *height,
+            };
+            media::image(ui, &image, ctx);
+        }
+        Node::Video {
+            id,
+            file,
+            poster,
+            controls,
+            muted,
+            size,
+            trim,
+            bind,
+        } => {
+            let video = web::VideoNode {
+                id,
+                player: polywright_webview::Player {
+                    file,
+                    poster: poster.as_deref(),
+                    controls: *controls,
+                    muted: *muted,
+                    trim: *trim,
+                },
+                size: *size,
+                bind,
+            };
+            web::video(ui, &video, ctx);
+        }
     }
 }
 
@@ -415,15 +502,18 @@ fn list(ui: &mut Ui, children: &[Node], ctx: &mut TreeCtx<'_, '_>) {
 }
 
 /// Whether `node` fills the width it is given, as a card, a column, a list,
-/// a text field or any content but a badge does, rather than sizing to its
-/// contents.
+/// a text field or any content but a badge (or an image with a height) does,
+/// rather than sizing to its contents.
 pub(crate) fn is_block(node: &Node) -> bool {
     matches!(
         node,
-        Node::Card(_)
+        Node::Image { height: None, .. }
+            | Node::Video { .. }
+            | Node::Card(_)
             | Node::Column(_)
             | Node::List(_)
             | Node::TextField { .. }
+            | Node::Slider { .. }
             | Node::Markdown { .. }
             | Node::Diagram { .. }
             | Node::Table { .. }
@@ -496,6 +586,7 @@ fn button(
     label: &str,
     primary: bool,
     action: Option<&polywright_a2ui::ResolvedAction>,
+    local: Option<&polywright_a2ui::Bind>,
     ctx: &mut TreeCtx<'_, '_>,
 ) {
     let clicked = ui
@@ -505,10 +596,15 @@ fn button(
             } else {
                 Button::secondary(label)
             };
-            button.enabled(action.is_some()).show(ui)
+            button.enabled(action.is_some() || local.is_some()).show(ui)
         })
         .inner
         .clicked();
+    if let Some(local) = local.filter(|_| clicked) {
+        let value = EditValue::Json(local.value.clone());
+        write(ctx, local.target.clone(), value);
+        return;
+    }
     if let Some(action) = action.filter(|_| clicked) {
         ctx.out.outbox.push(Command::ViewAction {
             view: ctx.view.to_string(),
@@ -518,16 +614,73 @@ fn button(
     }
 }
 
-/// Queue an edit when the control `changed` and is bound to the view's
-/// data. An unbound control is read-only, so it never changes.
-fn edit(ctx: &mut TreeCtx<'_, '_>, path: Option<&str>, changed: bool, value: EditValue) {
-    if let Some(path) = path.filter(|_| changed) {
-        ctx.edits.push(ViewEdit {
-            view: ctx.view.to_string(),
-            path: path.to_string(),
-            value,
+/// The view's data at `path`, as a place to write.
+fn data(path: &str) -> Target {
+    Target::Data(path.to_owned())
+}
+
+/// Queue an edit of `target` to `value`. An unbound control is read-only,
+/// so it never asks.
+pub(crate) fn write(ctx: &mut TreeCtx<'_, '_>, target: Target, value: EditValue) {
+    let (file, path) = match target {
+        Target::Data(path) => (None, path),
+        Target::File { file, pointer } => (Some(file), pointer),
+    };
+    ctx.edits.push(ViewEdit {
+        view: ctx.view.to_string(),
+        file,
+        path,
+        value,
+    });
+}
+
+/// A Slider: its label, and a slider that writes where it is bound,
+/// snapped to its step.
+fn slider(ui: &mut Ui, slider: &SliderNode<'_>, ctx: &mut TreeCtx<'_, '_>) {
+    let p = colors(ui);
+    let before = slider.value as f32;
+    let mut value = before;
+    let name = slider.label.unwrap_or("Value");
+    ui.push_id(slider.id, |ui| {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = space::S4;
+            if let Some(label) = slider.label {
+                ui.label(Text::Callout.color(label, p.text_secondary));
+            }
+            ui.add_enabled_ui(slider.target.is_some(), |ui| {
+                let range = slider.min as f32..=slider.max as f32;
+                crate::widgets::slider(ui, &mut value, range, name);
+            });
         });
+    });
+    let mut moved = f64::from(value);
+    if let Some(step) = slider.step {
+        moved = (slider.min + ((moved - slider.min) / step).round() * step).min(slider.max);
     }
+    // Only a move of the user's: a number the slider can't hold exactly
+    // reads back a little off.
+    let changed = value != before && (moved - slider.value).abs() > 1e-9;
+    if let Some(target) = slider.target.filter(|_| changed) {
+        write(ctx, target.clone(), EditValue::Json(moved.into()));
+    }
+}
+
+/// One Slider.
+struct SliderNode<'a> {
+    /// Its id, stable across renders.
+    id: &'a str,
+    /// What it sets.
+    label: Option<&'a str>,
+    /// Its number.
+    value: f64,
+    /// The low end.
+    min: f64,
+    /// The high end.
+    max: f64,
+    /// The step it snaps to.
+    step: Option<f64>,
+    /// Where it writes.
+    target: Option<&'a Target>,
 }
 
 /// The tone a panel's state reads in on Project start's cards.

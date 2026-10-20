@@ -8,9 +8,11 @@
 //! is in the background and the user turned the chime on.
 
 pub(crate) mod agents;
+pub(crate) mod alerts;
 pub(crate) mod bug_report;
 pub(crate) mod conversation;
 pub(crate) mod creation;
+pub(crate) mod files;
 pub(crate) mod ledger;
 pub(crate) mod notices;
 pub(crate) mod setup;
@@ -19,19 +21,22 @@ pub(crate) mod workspace;
 
 use polywright_audio::Cue;
 use polywright_core::manifest::ProjectManifest;
+use polywright_core::project_file::PictureLoad;
 use polywright_core::{Command, Event, ProjectSummary, Subject};
 use polywright_webview::PanelReply;
 
 use crate::activity::Activities;
 use crate::pace::Pace;
 use agents::{Agents, Proposal, ProposalState, Step};
+use alerts::Alert;
 use bug_report::BugReport;
 use conversation::Conversation;
 use creation::Creation;
+use files::Files;
 use ledger::Ledger;
 use notices::Notices;
 use setup::SetupState;
-use tasks::{DiffState, NeedsInput, TaskAction, Tasks};
+use tasks::{DiffState, NeedsInput, PanelsProgress, TaskAction, Tasks};
 use workspace::Workspace;
 
 /// Where the project summary is.
@@ -74,15 +79,24 @@ pub(crate) struct Model {
     pub(crate) agents: Agents,
     /// A bug report the Project Agent drafted or filed.
     pub(crate) bug_report: BugReport,
+    /// The files open in the editor.
+    pub(crate) files: Files,
     /// Whether a command could not be sent because the worker has stopped.
     pub(crate) worker_stopped: bool,
     /// Commands an event calls for, such as a fresh summary once
     /// `.polywright/` exists, which the shell sends with the frame's own.
     follow_ups: Vec<Command>,
+    /// A panel the user asked for that just landed, for the window to open
+    /// unless the user is in the middle of something.
+    open_panel: Option<String>,
     /// The cues events have queued since the shell last took them.
     cues: Vec<Cue>,
+    /// What deserves a desktop notification, since the shell last took them.
+    alerts: Vec<Alert>,
     /// Replies to web views' requests, for the web host.
     web_replies: Vec<PanelReply>,
+    /// Pictures panels asked for, as they arrived, for the panels.
+    pictures: Vec<(String, PictureLoad)>,
 }
 
 /// What the shell says when the worker has gone away.
@@ -105,10 +119,14 @@ impl Default for Model {
             creation: Creation::default(),
             agents: Agents::default(),
             bug_report: BugReport::default(),
+            files: Files::default(),
             worker_stopped: false,
             follow_ups: Vec::new(),
+            open_panel: None,
             cues: Vec::new(),
+            alerts: Vec::new(),
             web_replies: Vec::new(),
+            pictures: Vec::new(),
         }
     }
 }
@@ -126,6 +144,12 @@ impl Model {
                 cancellable,
             } => self.activities.start(id, label, kind, cancellable, now),
             Event::ActivityUpdated { id, detail } => self.activities.update(id, detail),
+            Event::ActivityDoing { id, task, doing } => {
+                if let Some(task) = task {
+                    self.tasks.doing_now(task, doing.clone());
+                }
+                self.activities.doing(id, doing);
+            }
             Event::Actions(count) => self.pace.add(count, now),
             Event::ActivityFinished { id, outcome } => {
                 if let Some(cue) = self.activities.finish(id, outcome, now) {
@@ -149,7 +173,12 @@ impl Model {
                 self.agents.reanchor(self.conversation.messages.len());
             }
             Event::CreationProgress(progress) => self.creation.progressed(progress),
-            Event::CreationFinished { .. } => self.creation.finished = true,
+            Event::CreationDoing { step, doing } => self.creation.doing_now(step, doing),
+            Event::CreationResumed { mode, steps } => self.creation.resumed(mode, steps),
+            Event::CreationFinished { .. } => {
+                self.creation.finished = true;
+                self.alerts.push(alerts::setup_finished(&self.creation));
+            }
             Event::MessageAdded {
                 conversation,
                 message,
@@ -171,26 +200,49 @@ impl Model {
                 self.conversation.turn_finished(&conversation, &turn);
             }
             Event::TaskUpdated(record) => {
+                // Setting up reports its own end; its tasks are part of it.
+                let alert = alerts::task_changed(self.tasks.get(&record.id), &record)
+                    .filter(|_| !self.creation.under_way());
+                self.alerts.extend(alert);
                 if let Some(cue) = self.tasks.updated(*record) {
                     self.cues.push(cue);
                 }
             }
             Event::Tasks(records) => self.tasks.loaded(records),
+            Event::History(records) => self.tasks.landed(records),
+            Event::TaskMessaged {
+                task,
+                text,
+                delivery,
+            } => self.tasks.messaged(task, text, delivery),
+            Event::TaskTakesMessages { task, accepts } => {
+                self.tasks.takes_messages(task, accepts);
+            }
             Event::TaskNeedsInput {
                 task,
                 interaction,
                 prompt,
                 door,
                 options,
-            } => self.tasks.needs(
-                task,
-                NeedsInput {
-                    interaction,
-                    prompt,
-                    door,
-                    options,
-                },
-            ),
+            } => {
+                let known = self.tasks.needs_input.get(&task);
+                if known.is_none_or(|old| old.interaction != interaction) {
+                    self.alerts.push(Alert::TaskNeedsYou {
+                        task: task.clone(),
+                        title: self.tasks.get(&task).map(|record| record.title.clone()),
+                        asks: alerts::first_line(&prompt),
+                    });
+                }
+                self.tasks.needs(
+                    task,
+                    NeedsInput {
+                        interaction,
+                        prompt,
+                        door,
+                        options,
+                    },
+                );
+            }
             Event::Diff { task, diff } => self.tasks.diff(task, diff),
             Event::Decisions(records) => self.ledger.loaded(records),
             Event::DecisionRecorded(record) => self.ledger.recorded(record),
@@ -206,6 +258,23 @@ impl Model {
                 title,
                 files,
             } => self.workspace.task_version(view, task, title, files),
+            Event::PanelsBuilding {
+                task,
+                planned,
+                built,
+                landed,
+                failed,
+                asked,
+            } => self.panels_building(
+                task,
+                PanelsProgress {
+                    planned,
+                    built,
+                    failed,
+                    landed,
+                    asked,
+                },
+            ),
             Event::ProjectConfig(config) => self.project_config = config,
             Event::Notice { level, text } => {
                 self.notices.push(level, text);
@@ -258,12 +327,24 @@ impl Model {
                 id: request,
                 result,
             }),
+            Event::PictureLoaded { path, picture } => self.pictures.push((path, picture)),
+            Event::FileOpened { path, content } => self.files.opened(&path, content),
+            Event::FileChanged { path, content, by } => {
+                self.files.changed(&path, content, by, now);
+            }
+            Event::FileSaved { path, text } => self.files.saved(&path, text, now),
+            Event::FileCompared { path, diff } => self.files.compared(&path, &diff),
         }
     }
 
     /// The replies to web views' requests that arrived since the last call.
     pub(crate) fn take_web_replies(&mut self) -> Vec<PanelReply> {
         std::mem::take(&mut self.web_replies)
+    }
+
+    /// The pictures that arrived since the last call.
+    pub(crate) fn take_pictures(&mut self) -> Vec<(String, PictureLoad)> {
+        std::mem::take(&mut self.pictures)
     }
 
     /// A command was refused: clear exactly the pending state shown for
@@ -284,6 +365,7 @@ impl Model {
             Subject::Capability(request) => self.agents.request_refused(&request, message),
             Subject::Specialist(proposal) => self.agents.proposal_refused(&proposal, message),
             Subject::BugReport => self.bug_report.refused(message),
+            Subject::File(path) => self.files.refused(&path, message),
         }
     }
 
@@ -302,6 +384,23 @@ impl Model {
         std::mem::take(&mut self.follow_ups)
     }
 
+    /// A panel designer task's panels moved on: the ones that landed are
+    /// new in the workspace, and the last of them opens when the user asked
+    /// for it in this session.
+    fn panels_building(&mut self, task: polywright_core::TaskId, progress: PanelsProgress) {
+        let asked = progress.asked;
+        let landed = self.tasks.panels_building(task, progress);
+        self.workspace.arrived(&landed);
+        if asked && let Some(last) = landed.last() {
+            self.open_panel = Some(last.clone());
+        }
+    }
+
+    /// The panel to open now, once.
+    pub(crate) fn take_open_panel(&mut self) -> Option<String> {
+        self.open_panel.take()
+    }
+
     /// The cues events have queued since the last call, each once, in the
     /// order first queued: a task's record and its activity both report one
     /// finish, and it chimes once.
@@ -313,6 +412,11 @@ impl Model {
             }
         }
         seen
+    }
+
+    /// What deserves a desktop notification since the last call.
+    pub(crate) fn take_alerts(&mut self) -> Vec<Alert> {
+        std::mem::take(&mut self.alerts)
     }
 
     /// Show the pending state of `command` at once, before the worker
@@ -332,6 +436,7 @@ impl Model {
             | Command::SetAutonomy(_)
             | Command::SetRunWithoutAsking(_)
             | Command::SetPanelStorage(_)
+            | Command::SetCommitLanded(_)
             | Command::SetProjectAutonomy(_)
             | Command::SetModel { .. }
             | Command::StoreApiKey { .. }
@@ -340,6 +445,7 @@ impl Model {
             | Command::InitGit
             | Command::LetSpecialistsUseMeta => self.setup.clear_refusal(),
             Command::SendMessage { .. }
+            | Command::AskAboutFile { .. }
             | Command::StopTurn(_)
             | Command::NewConversation
             | Command::StartCreator(_) => self.conversation.refusal = None,
@@ -351,9 +457,12 @@ impl Model {
             }
             Command::AnswerTask { task, .. }
             | Command::CancelTask(task)
+            | Command::StopTask(task)
+            | Command::MessageTask { task, .. }
             | Command::LoadDiff(task)
-            | Command::ApplyTask(task)
-            | Command::DiscardTask(task) => {
+            | Command::LandTask(task)
+            | Command::UndoTask(task)
+            | Command::ResolveConflict { task, .. } => {
                 self.tasks.refusals.remove(task);
             }
             Command::AcceptView(view)
@@ -370,6 +479,7 @@ impl Model {
             | Command::LoadProjectConfig
             | Command::OpenConversation
             | Command::LoadTasks
+            | Command::LoadHistory
             | Command::LoadDecisions
             | Command::LoadWorkspace
             | Command::LoadAgents
@@ -381,7 +491,14 @@ impl Model {
             | Command::ApproveScript { .. }
             | Command::DismissCapability(_) => {}
             Command::FileBugReport { .. } => self.bug_report.refusal = None,
-            Command::WebPanel { .. } => {}
+            // A file's own pending state clears its refusal.
+            Command::WebPanel { .. }
+            | Command::LoadPicture(_)
+            | Command::SavePanelState { .. }
+            | Command::OpenFile(_)
+            | Command::CloseFile(_)
+            | Command::SaveFile { .. }
+            | Command::CompareFile { .. } => {}
         }
     }
 
@@ -400,6 +517,7 @@ impl Model {
             | Command::SetAutonomy(_)
             | Command::SetRunWithoutAsking(_)
             | Command::SetPanelStorage(_)
+            | Command::SetCommitLanded(_)
             | Command::SetProjectAutonomy(_)
             | Command::SetModel { .. }
             | Command::SaveProjectConfig(_) => {
@@ -409,7 +527,9 @@ impl Model {
             Command::OpenConversation | Command::NewConversation | Command::StartCreator(_) => {
                 self.conversation.opening = true;
             }
-            Command::SendMessage { text, .. } => self.conversation.outgoing.push(text.clone()),
+            Command::SendMessage { text, .. } | Command::AskAboutFile { text, .. } => {
+                self.conversation.outgoing.push(text.clone());
+            }
             Command::AnswerQuestion {
                 question, answer, ..
             } => {
@@ -424,18 +544,23 @@ impl Model {
             Command::AnswerTask { task, .. } => {
                 self.tasks.answering.insert(task.clone());
             }
-            Command::CancelTask(task) => {
+            Command::CancelTask(task) | Command::StopTask(task) => {
                 self.tasks.cancelling.insert(task.clone());
             }
+            Command::MessageTask { task, text } => self.tasks.sending(task, text),
             Command::LoadTasks => self.tasks.loading = true,
+            Command::LoadHistory => self.tasks.history_loading = true,
             Command::LoadDiff(task) => {
                 self.tasks.diffs.insert(task.clone(), DiffState::Loading);
             }
-            Command::ApplyTask(task) => {
-                self.tasks.acting.insert(task.clone(), TaskAction::Apply);
+            Command::LandTask(task) => {
+                self.tasks.acting.insert(task.clone(), TaskAction::Land);
             }
-            Command::DiscardTask(task) => {
-                self.tasks.acting.insert(task.clone(), TaskAction::Discard);
+            Command::UndoTask(task) => {
+                self.tasks.acting.insert(task.clone(), TaskAction::Undo);
+            }
+            Command::ResolveConflict { task, .. } => {
+                self.tasks.acting.insert(task.clone(), TaskAction::Resolve);
             }
             Command::LoadDecisions => self.ledger.loading = true,
             Command::LoadWorkspace => self.workspace.loading = true,
@@ -462,8 +587,14 @@ impl Model {
                     .sent_actions
                     .insert(view.clone(), action.clone());
             }
-            // A web view's page waits on its own reply.
-            Command::WebPanel { .. } => {}
+            // A web view's page waits on its own reply, and a picture
+            // shows its own placeholder.
+            Command::WebPanel { .. } | Command::LoadPicture(_) | Command::SavePanelState { .. } => {
+            }
+            Command::OpenFile(path) => self.files.opening(path),
+            Command::CloseFile(path) => self.files.closed(path),
+            Command::SaveFile { path, text, .. } => self.files.saving(path, text),
+            Command::CompareFile { path, .. } => self.files.comparing(path),
         }
     }
 
@@ -482,6 +613,7 @@ impl Model {
         self.workspace.worker_stopped();
         self.agents.worker_stopped();
         self.bug_report.filing = false;
+        self.files.worker_stopped(WORKER_STOPPED);
     }
 }
 

@@ -44,7 +44,7 @@ fn the_full_checklist_leads_with_one_primary_action_and_keeps_details_folded() {
     let _trace = tracing_guard();
     let mut rig = settings_with(set_up_but_missing(), SettingsSection::Setup);
     assert!(
-        rig.has_label("1 of 4 ready — connect a model to start talking with the Project Agent.")
+        rig.has_label("1 of 3 ready — connect a model to start talking with the Project Agent.")
     );
     assert!(rig.has_label("The Project Agent needs an API key to talk with you."));
     assert!(rig.has_label("Saved with the project"));
@@ -173,7 +173,7 @@ fn the_summary_counts_what_is_ready_and_names_the_next_step() {
     }));
     assert_eq!(
         summary(&missing),
-        "1 of 4 ready — set up the task runner so specialists can make changes."
+        "1 of 3 ready — set up the task runner so specialists can make changes."
     );
     let git = rows(&loaded(SetupReport {
         git_repo: false,
@@ -181,7 +181,12 @@ fn the_summary_counts_what_is_ready_and_names_the_next_step() {
         ..ready_report()
     }));
     assert_eq!(git[2].details, "Inside the repository at /code.");
-    assert!(summary(&git).ends_with("every change stays reversible."));
+    assert_eq!(git[2].state, RowState::Optional, "never required");
+    assert_eq!(summary(&git), ALL_SET);
+    assert_eq!(
+        Item::VersionControl.step(),
+        "set up version control, if you want it."
+    );
     let config = rows(&loaded(SetupReport {
         project_state: false,
         ..ready_report()
@@ -223,7 +228,7 @@ fn the_compact_checklist_links_each_missing_item_to_its_action() {
     assert!(
         harness
             .query_by_label(
-                "0 of 4 ready — connect a model to start talking with the Project Agent."
+                "0 of 3 ready — connect a model to start talking with the Project Agent."
             )
             .is_some()
     );

@@ -7,7 +7,8 @@
 //! });
 //! context_menu(&row, |ui| { menu_item(ui, None, "Move up", false); });
 //! let confirm = Confirm { title: "Discard these changes?", body: "…", confirm: "Discard", destructive: true };
-//! // `confirm_popover_end` lines it up with a control's right edge instead.
+//! // `confirm_popover_end` lines it up with a control's right edge instead,
+//! // and `confirm_popover_keep` also names its way out, such as "Keep going".
 //! match confirm_popover(&discard_button, &mut ui_state.confirming, confirm) {
 //!     Some(true) => { /* do it */ }
 //!     Some(false) | None => {}
@@ -58,7 +59,7 @@ pub struct Confirm<'a> {
 /// frame they confirm and `Some(false)` the frame they cancel; either closes
 /// it, as does a click outside or Escape.
 pub fn confirm_popover(anchor: &Response, open: &mut bool, confirm: Confirm<'_>) -> Option<bool> {
-    popover(anchor, open, confirm, None)
+    popover(anchor, open, confirm, None, CANCEL)
 }
 
 /// [`confirm_popover`] lined up with `anchor`'s right edge rather than its
@@ -68,15 +69,43 @@ pub fn confirm_popover_end(
     open: &mut bool,
     confirm: Confirm<'_>,
 ) -> Option<bool> {
-    popover(anchor, open, confirm, Some(RectAlign::BOTTOM_END))
+    popover(anchor, open, confirm, Some(RectAlign::BOTTOM_END), CANCEL)
 }
 
-/// A confirmation popover, lined up as `align` says, or egui's way.
+/// [`confirm_popover_end`] whose way out says `keep` rather than Cancel,
+/// where Cancel would read as the thing being confirmed, such as "Keep
+/// going" for a confirmation to stop.
+pub fn confirm_popover_keep(
+    anchor: &Response,
+    open: &mut bool,
+    confirm: Confirm<'_>,
+    keep: &str,
+) -> Option<bool> {
+    popover(anchor, open, confirm, Some(RectAlign::BOTTOM_END), keep)
+}
+
+/// [`confirm_popover`] whose way out says `keep` rather than Cancel, lined
+/// up with `anchor`'s left edge, for a control at the left, such as Back.
+pub fn confirm_popover_keep_start(
+    anchor: &Response,
+    open: &mut bool,
+    confirm: Confirm<'_>,
+    keep: &str,
+) -> Option<bool> {
+    popover(anchor, open, confirm, None, keep)
+}
+
+/// What a confirmation's way out says unless told otherwise.
+const CANCEL: &str = "Cancel";
+
+/// A confirmation popover, lined up as `align` says, or egui's way, whose
+/// way out says `dismiss`.
 fn popover(
     anchor: &Response,
     open: &mut bool,
     confirm: Confirm<'_>,
     align: Option<RectAlign>,
+    dismiss: &str,
 ) -> Option<bool> {
     let mut answer = None;
     let mut popup = eframe::egui::Popup::from_response(anchor);
@@ -107,7 +136,7 @@ fn popover(
                 if button.size(Size::Small).show(ui).clicked() {
                     answer = Some(true);
                 }
-                if Button::secondary("Cancel")
+                if Button::secondary(dismiss)
                     .size(Size::Small)
                     .show(ui)
                     .clicked()

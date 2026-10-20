@@ -2,7 +2,7 @@
 //!
 //! "NORTHSTAR PANELS" (the project's name), Project start, the generated
 //! panels in workspace order and "New panel"; then a quieter group with
-//! Changes, Decisions and Agents, each with its count. Settings is not here: it is
+//! History, Decisions and Agents, each with its count. Settings is not here: it is
 //! a dialog the menu bar opens. The nav is resizable, and its width is
 //! remembered.
 //!
@@ -14,8 +14,8 @@
 use eframe::egui::{
     self, Id, LayerId, Margin, Order, Pos2, Rect, Response, Sense, Stroke, Ui, pos2, vec2,
 };
+use polywright_core::Command;
 use polywright_core::task::TaskDisposition;
-use polywright_core::{Command, TaskStatus};
 
 use super::Ctx;
 use crate::icons::Icon;
@@ -63,7 +63,8 @@ pub(crate) struct Dragged(pub(crate) usize);
 
 /// The nav state of a generated panel, most urgent first: failed when it
 /// cannot be drawn, a spinner while a change to it is being saved, proposed
-/// until kept, and updated while its new content is unseen.
+/// until kept, new until the user first looks at it, and updated while its
+/// new content is unseen.
 pub(crate) fn panel_state(view: &GeneratedView, workspace: &Workspace, selected: bool) -> NavState {
     let id = &view.spec.id;
     if view.drawn.is_err() {
@@ -72,6 +73,8 @@ pub(crate) fn panel_state(view: &GeneratedView, workspace: &Workspace, selected:
         NavState::Generating
     } else if !view.spec.accepted {
         NavState::Proposed
+    } else if !selected && workspace.fresh.contains(id) {
+        NavState::New
     } else if !selected && workspace.changed.contains(id) {
         NavState::Updated
     } else {
@@ -79,15 +82,13 @@ pub(crate) fn panel_state(view: &GeneratedView, workspace: &Workspace, selected:
     }
 }
 
-/// How many tasks' changes wait for review.
-pub(crate) fn waiting_for_review(ctx: &Ctx<'_>) -> usize {
+/// How many tasks have a file waiting for the user to decide how it lands.
+pub(crate) fn needing_you(ctx: &Ctx<'_>) -> usize {
     ctx.model
         .tasks
         .records
         .iter()
-        .filter(|record| {
-            record.disposition == TaskDisposition::Pending && record.status == TaskStatus::Succeeded
-        })
+        .filter(|record| record.disposition == TaskDisposition::NeedsYou)
         .count()
 }
 
@@ -190,9 +191,9 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             ui.add_space(space::S12);
             divider(ui);
             ui.add_space(space::S12);
-            let waiting = waiting_for_review(ctx);
+            let waiting = needing_you(ctx);
             let waiting = (waiting > 0).then(|| waiting.to_string());
-            page_row(ui, ctx, Page::Changes, Icon::Diff, waiting.as_deref());
+            page_row(ui, ctx, Page::History, Icon::Diff, waiting.as_deref());
             let decisions = ctx.model.ledger.records.len();
             let counted = decisions > 0 && ctx.prefs.detail().every_badge();
             let decisions = counted.then(|| decisions.to_string());
@@ -204,6 +205,7 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
                 .as_ref()
                 .map(|list| list.len().to_string());
             page_row(ui, ctx, Page::Agents, Icon::Sparkle, agents.as_deref());
+            crate::views::editor::nav_group(ui, ctx);
         });
 }
 
@@ -217,9 +219,12 @@ fn page_row(ui: &mut Ui, ctx: &mut Ctx<'_>, page: Page, icon: Icon, badge: Optio
         ..NavItem::default()
     };
     if nav_row(ui, item).clicked() {
-        if page == Page::Agents {
-            // The Agents page reads the list fresh each time it opens.
-            ctx.outbox.push(Command::LoadAgents);
+        match page {
+            // The Agents page reads the list fresh each time it opens, and
+            // History what has landed.
+            Page::Agents => ctx.outbox.push(Command::LoadAgents),
+            Page::History => ctx.outbox.push(Command::LoadHistory),
+            _ => {}
         }
         ctx.ui_state.page = page;
     }

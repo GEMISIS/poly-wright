@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Video</title>
+  <link rel="stylesheet" href="player.css">
+</head>
+<body>
+  <video id="video" playsinline preload="metadata"></video>
+  <div id="trim" role="group" aria-label="Trim" hidden>
+    <div id="range"></div>
+    <button type="button" id="in" class="handle" aria-label="Trim start"></button>
+    <button type="button" id="out" class="handle" aria-label="Trim end"></button>
+  </div>
+  <div id="status" role="status">Loading…</div>
+  <script type="module" src="player.js"></script>
+</body>
+</html>

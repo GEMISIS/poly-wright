@@ -1,23 +1,38 @@
 //! Tasks: their cards in the conversation (status, sub-agents, elapsed
-//! time, the specialist's requests, the way to the changes) and the
-//! drawer's Tasks tab (the grouped list, one task in detail, cancelling).
+//! time, the specialist's requests, where their changes stand) and the
+//! drawer's Tasks tab (its label, the grouped list, one task in detail), and
+//! stopping a task from its card or its details.
 
+use eframe::egui;
 use eframe::egui::accesskit::Role;
 use polywright_audio::Cue;
 use polywright_core::conversation::{Message, MessageContent, Role as Who};
 use polywright_core::decision::Door;
-use polywright_core::task::{ChangedFile, FileChange, TaskDisposition, TaskResult};
+use polywright_core::task::{
+    ChangedFile, FileChange, TaskDisposition, TaskLanding, TaskRecord, TaskResult,
+};
 use polywright_core::{Command, Event, TaskAnswer, TaskId, TaskStatus};
 use polywright_testkit::tracing_guard;
 
 use super::{Rig, startup_commands, summary};
-use crate::screens::project::drawer::tasks::{BACK, CANCEL, NO_TASKS};
+use crate::screens::project::drawer::tasks::{BACK, NO_TASKS};
+use crate::screens::project::drawer::{TASKS, tasks_note};
 use crate::screens::project::permission::{ANSWER, CLOSE, TITLE};
-use crate::tests::fixtures::{finished_task, message, message_at, ready_report, task, task_at};
+use crate::tests::fixtures::{
+    conflicted_task, finished_task, landed_task, message, message_at, open_conflict, ready_report,
+    task, task_at,
+};
 use crate::views::answers::{
     ALLOW_ALL, ALLOW_ONCE, DENY_WHY, FOR_STEP, FOR_TASK, MORE_ALLOW, MORE_DENY,
 };
-use crate::views::task_card::{DETAILS, NOTE_HINT, OTHER_OPTION_HINT, REVIEW, WHY_NOT};
+use crate::views::landing::{
+    DECIDE, LAND_ANYWAY, LAND_ANYWAY_BUTTON, SEE_CHANGES, SEE_WHAT_IT_DID, STOPPED_NOTE, TRY_AGAIN,
+    UNDO, UNDO_BUTTON, land_title, undo_title,
+};
+use crate::views::task_card::{
+    DETAILS, KEEP_GOING, NOTE_HINT, OTHER_OPTION_HINT, STOP, STOP_BODY, STOPPING, WHY_NOT,
+    stop_name, stop_question,
+};
 use crate::views::{DrawerTab, Page};
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -57,6 +72,15 @@ fn update(rig: &mut Rig, record: polywright_core::task::TaskRecord) {
     settle(rig);
 }
 
+/// The Tasks tab's name, as screen readers know it: "Tasks", and its note
+/// when it has one, such as "Tasks, 1 running".
+pub(crate) fn tasks_tab(rig: &Rig) -> String {
+    match tasks_note(&rig.project_screen().model.tasks) {
+        Some(note) => format!("{TASKS}, {}", note.text),
+        None => TASKS.to_string(),
+    }
+}
+
 #[test]
 fn a_task_without_a_record_waits_for_one() {
     let _trace = tracing_guard();
@@ -80,10 +104,11 @@ fn a_running_task_shows_its_stage_time_and_sub_agents() {
     running.sub_agents = 2;
     update(&mut rig, running.clone());
     assert!(rig.has_label("Working"));
-    assert!(rig.has_label("implement"));
+    assert!(rig.has_label("Building"), "the stage, in a word");
+    assert!(!rig.has_label("implement"), "never its raw name");
     assert!(rig.has_label("+2 sub-agents"));
     assert!(rig.has_label_containing(" h "), "elapsed since 1970");
-    assert!(!rig.has_label(REVIEW));
+    assert!(!rig.has_label(SEE_CHANGES));
 
     running.sub_agents = 0;
     running.status = TaskStatus::Queued;
@@ -334,22 +359,139 @@ fn a_finished_task_shows_how_long_it_took_and_opens_its_changes() {
         90,
     );
     let mut rig = rig_with(vec![started(), finished]);
-    rig.emit(Event::Tasks(vec![task_at(
-        "t1",
-        "Add a footer",
-        TaskStatus::Succeeded,
-        30,
-    )]));
+    rig.emit(Event::Tasks(vec![TaskRecord {
+        created_at: task_at("t1", "", TaskStatus::Succeeded, 30).created_at,
+        ..landed_task("t1", "Add a footer", &["footer.html", "footer.css"])
+    }]));
     rig.harness.run();
     assert!(rig.has_label("Done"));
     assert!(rig.has_label("1 min"));
     assert!(rig.has_label("Done: Add a footer"));
     assert!(rig.has_label("Added a footer."));
+    assert!(rig.has_label("Landed · 2 files"));
 
-    rig.click(REVIEW);
-    assert_eq!(rig.project_screen().ui_state.page, Page::Changes);
+    rig.click(SEE_CHANGES);
+    assert_eq!(rig.project_screen().ui_state.page, Page::History);
     assert_eq!(rig.project_screen().ui_state.selected_task, Some(id()));
     assert_eq!(rig.commands(), [Command::LoadDiff(id())]);
+}
+
+#[test]
+fn a_landed_task_can_be_undone_from_its_card() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(vec![started()]);
+    update(
+        &mut rig,
+        landed_task("t1", "Add a footer", &["footer.html"]),
+    );
+    assert!(rig.has_label("Landed · 1 file"));
+    rig.commands();
+    rig.click(UNDO_BUTTON);
+    assert!(rig.has_label(&undo_title("Add a footer")));
+    rig.click(UNDO);
+    assert_eq!(rig.commands(), [Command::UndoTask(id())]);
+    settle(&mut rig);
+    assert!(rig.has_label("Undoing…"));
+    update(
+        &mut rig,
+        TaskRecord {
+            disposition: TaskDisposition::Undone,
+            ..landed_task("t1", "Add a footer", &["footer.html"])
+        },
+    );
+    assert!(rig.has_label("Undone"));
+    assert!(rig.has_label(SEE_CHANGES));
+    assert!(!rig.has_label(UNDO_BUTTON));
+}
+
+#[test]
+fn every_way_a_task_s_changes_can_stand_reads_on_its_card() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(vec![started()]);
+    update(&mut rig, finished_task("t1", "Add a footer"));
+    assert!(rig.has_label("Landing the changes…"));
+    update(&mut rig, landed_task("t1", "Add a footer", &[]));
+    assert!(rig.has_label("Done · no files changed"));
+    assert!(!rig.has_label(UNDO_BUTTON));
+
+    let resolving = conflicted_task(
+        "t1",
+        "Add a footer",
+        TaskDisposition::Resolving,
+        vec![open_conflict("src/App.tsx", None)],
+    );
+    update(&mut rig, resolving);
+    assert!(rig.has_label("Resolving 1 conflict…"));
+
+    let needs = conflicted_task(
+        "t1",
+        "Add a footer",
+        TaskDisposition::NeedsYou,
+        vec![
+            open_conflict("src/App.tsx", Some("Both rewrote the header.")),
+            open_conflict("src/b.ts", Some("Both renamed it.")),
+        ],
+    );
+    update(&mut rig, needs);
+    assert!(rig.has_label("2 files need you"));
+    rig.click(DECIDE);
+    assert!(rig.has_label("This task and your edits both changed App.tsx"));
+    rig.click(crate::views::conflict::CLOSE);
+    assert_eq!(rig.project_screen().ui_state.conflict, None);
+
+    let mut stopped = task("t1", "Add a footer", TaskStatus::Cancelled);
+    stopped.disposition = TaskDisposition::Discarded;
+    update(&mut rig, stopped.clone());
+    assert!(rig.has_label("Stopped"));
+    stopped.disposition = TaskDisposition::Pending;
+    update(&mut rig, stopped);
+    assert!(rig.has_label("Stopped"), "before its workspace closes too");
+
+    let problem = TaskRecord {
+        landing: Some(TaskLanding {
+            problem: Some("Its changes couldn't land.".to_string()),
+            details: Some("couldn't write a.js: disk full".to_string()),
+            ..TaskLanding::default()
+        }),
+        ..finished_task("t1", "Add a footer")
+    };
+    update(&mut rig, problem);
+    assert!(rig.has_label("Its changes couldn't land."));
+    assert!(rig.has_label("Didn't land"));
+    assert!(!rig.has_label("couldn't write a.js: disk full"));
+    // The card's header has its own Details, to the task: the last one is
+    // the problem's.
+    rig.harness
+        .query_all_by_label("Details")
+        .last()
+        .expect("the problem's Details")
+        .click();
+    settle(&mut rig);
+    assert!(rig.has_label("couldn't write a.js: disk full"));
+    rig.commands();
+    rig.click(TRY_AGAIN);
+    assert_eq!(rig.commands(), [Command::LandTask(id())]);
+    settle(&mut rig);
+    assert!(rig.has_label("Landing…"));
+}
+
+#[test]
+fn a_failed_task_shows_what_it_did_and_can_land_anyway() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(vec![started()]);
+    let failed = TaskStatus::Failed {
+        message: "The tests failed.".to_string(),
+    };
+    update(&mut rig, task("t1", "Add a footer", failed));
+    assert!(rig.has_label("The tests failed."));
+    rig.commands();
+    rig.click(SEE_WHAT_IT_DID);
+    assert_eq!(rig.project_screen().ui_state.page, Page::History);
+    assert_eq!(rig.commands(), [Command::LoadDiff(id())]);
+    rig.click(LAND_ANYWAY_BUTTON);
+    assert!(rig.has_label(&land_title("Add a footer")));
+    rig.click(LAND_ANYWAY);
+    assert_eq!(rig.commands(), [Command::LandTask(id())]);
 }
 
 #[test]
@@ -361,8 +503,8 @@ fn decided_changes_say_what_became_of_them() {
     update(&mut rig, applied.clone());
     assert!(rig.has_label("Changes applied"));
     assert!(!rig.has_label_containing(" min"), "no finish time known");
-    rig.click("View changes");
-    assert_eq!(rig.project_screen().ui_state.page, Page::Changes);
+    rig.click(SEE_CHANGES);
+    assert_eq!(rig.project_screen().ui_state.page, Page::History);
     applied.disposition = TaskDisposition::Discarded;
     update(&mut rig, applied);
     assert!(rig.has_label("Changes discarded"));
@@ -451,7 +593,8 @@ fn the_tasks_tab_groups_tasks_by_what_they_need() {
     });
     rig.harness.run();
     decide_later(&mut rig);
-    assert!(rig.has_label("Tasks 3"), "the tasks still going");
+    // Two wait for the user, which the tab says over the one running.
+    assert!(rig.has_label("Tasks, 2 need you"), "the tasks waiting");
     let top = |label: &str| {
         let node = rig.harness.query_all_by_label(label).next();
         node.unwrap_or_else(|| panic!("no {label:?}")).rect().top()
@@ -478,7 +621,7 @@ fn detail(record: polywright_core::task::TaskRecord) -> Rig {
     let mut rig = rig_with(Vec::new());
     rig.emit(Event::Tasks(vec![record]));
     rig.harness.run();
-    let tab = crate::screens::project::drawer::tasks_label(&rig.project_screen().model.tasks);
+    let tab = tasks_tab(&rig);
     rig.click(&tab);
     rig.click("Add a footer");
     rig
@@ -487,7 +630,7 @@ fn detail(record: polywright_core::task::TaskRecord) -> Rig {
 #[test]
 fn a_task_s_details_show_its_request_progress_and_result() {
     let _trace = tracing_guard();
-    let mut record = finished_task("t1", "Add a footer");
+    let mut record = landed_task("t1", "Add a footer", &["src/footer.html"]);
     record.constraints = vec!["Keep the API".to_string()];
     record.sub_agents = 1;
     if let Some(result) = record.result.as_mut() {
@@ -513,9 +656,9 @@ fn a_task_s_details_show_its_request_progress_and_result() {
     );
     rig.reveal_and_click("Details");
     assert!(rig.has_label("Could not commit: disk full"));
-    assert!(!rig.has_label(CANCEL), "it has ended");
-    rig.reveal_and_click(REVIEW);
-    assert_eq!(rig.project_screen().ui_state.page, Page::Changes);
+    assert!(!rig.has_label(&stop_name("Add a footer")), "it has ended");
+    rig.reveal_and_click(SEE_CHANGES);
+    assert_eq!(rig.project_screen().ui_state.page, Page::History);
 }
 
 #[test]
@@ -541,42 +684,162 @@ fn a_task_s_details_take_its_request_and_say_how_many_help() {
     });
     rig.harness.run();
     decide_later(&mut rig);
-    rig.click("Tasks 1");
+    rig.click("Tasks, 1 needs you");
     rig.click("Add a footer");
     assert!(rig.has_label("3 sub-agents are helping with parts of this task."));
     rig.click("Allow");
     assert_eq!(rig.commands(), [allow(None)]);
 }
 
+/// Confirm the open Stop confirmation, with its own Stop button.
+fn confirm_stop(rig: &mut Rig) {
+    rig.harness
+        .query_all_by_label(STOP)
+        .rfind(|node| node.accesskit_node().role() == Role::Button)
+        .expect("the confirmation's button")
+        .click();
+    settle(rig);
+}
+
+/// Replaces `cancelling_a_task_asks_first`: a task's details stop it the
+/// same way its card in the conversation does, with Stop, not Cancel task.
 #[test]
-fn cancelling_a_task_asks_first() {
+fn stopping_a_task_from_its_details_asks_first() {
     let _trace = tracing_guard();
     let mut rig = detail(task(
         "t1",
         "Add a footer",
         TaskStatus::Running { stage: None },
     ));
-    rig.reveal_and_click(CANCEL);
-    assert!(rig.has_label("Cancel this task?"));
+    let stop = stop_name("Add a footer");
+    rig.reveal_and_click(&stop);
+    assert!(rig.has_label(&stop_question("Add a footer")));
+    assert!(rig.has_label(STOP_BODY));
     assert!(rig.commands().is_empty(), "not yet");
-    rig.click("Cancel");
-    assert!(!rig.project_screen().ui_state.chat.confirm_cancel);
+    rig.click(KEEP_GOING);
+    assert_eq!(rig.project_screen().ui_state.chat.confirm_stop, None);
+    assert!(!rig.has_label(STOP_BODY));
     assert!(rig.commands().is_empty());
 
-    rig.reveal_and_click(CANCEL);
-    let confirm = rig
-        .harness
-        .query_all_by_label(CANCEL)
-        .rfind(|node| node.accesskit_node().role() == Role::Button)
-        .expect("the confirmation's button");
-    confirm.click();
-    settle(&mut rig);
-    assert_eq!(rig.commands(), [Command::CancelTask(id())]);
-    assert!(rig.has_label("Cancelling…"));
+    rig.reveal_and_click(&stop);
+    confirm_stop(&mut rig);
+    assert_eq!(rig.commands(), [Command::StopTask(id())]);
+    assert!(rig.has_label(STOPPING));
 
     update(&mut rig, task("t1", "Add a footer", TaskStatus::Cancelled));
-    assert!(rig.has_label("Cancelled"));
-    assert!(!rig.has_label("Cancelling…"));
+    assert!(rig.has_label("Stopped"));
+    assert!(rig.has_label(STOPPED_NOTE));
+    assert!(!rig.has_label(STOPPING));
+    assert!(!rig.has_label(&stop));
+}
+
+#[test]
+fn a_running_task_s_card_stops_it_once_confirmed() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(vec![started()]);
+    update(
+        &mut rig,
+        task(
+            "t1",
+            "Add a footer",
+            TaskStatus::Running {
+                stage: Some("implement".to_string()),
+            },
+        ),
+    );
+    // Stop sits beside what the task is doing, in a word.
+    assert!(rig.has_label("Building"));
+    let stop = stop_name("Add a footer");
+    rig.reveal_and_click(&stop);
+    assert_eq!(rig.project_screen().ui_state.chat.confirm_stop, Some(id()));
+    assert!(rig.has_label("Stop “Add a footer”?"));
+    assert!(rig.has_label("What it did so far is discarded."));
+    rig.click(KEEP_GOING);
+    assert_eq!(rig.project_screen().ui_state.chat.confirm_stop, None);
+    assert!(rig.commands().is_empty(), "it keeps going");
+
+    rig.reveal_and_click(&stop);
+    confirm_stop(&mut rig);
+    assert_eq!(rig.commands(), [Command::StopTask(id())]);
+    assert!(rig.has_label(STOPPING));
+    assert!(!rig.has_label(&stop));
+
+    // Stopped: the card says so, and there is nothing left to stop.
+    update(&mut rig, task("t1", "Add a footer", TaskStatus::Cancelled));
+    assert!(rig.has_label("Stopped"));
+    assert!(rig.has_label(STOPPED_NOTE));
+    assert!(!rig.has_label(STOPPING));
+    assert!(!rig.has_label(&stop));
+}
+
+#[test]
+fn a_task_waiting_for_the_user_can_be_stopped_too_but_one_that_ended_cannot() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(vec![started()]);
+    update(
+        &mut rig,
+        task(
+            "t1",
+            "Add a footer",
+            TaskStatus::NeedsAttention {
+                reason: "Run tests?".to_string(),
+            },
+        ),
+    );
+    assert!(rig.has_label(&stop_name("Add a footer")));
+    update(
+        &mut rig,
+        landed_task("t1", "Add a footer", &["footer.html"]),
+    );
+    assert!(!rig.has_label(&stop_name("Add a footer")));
+    assert!(rig.has_label(SEE_CHANGES));
+}
+
+#[test]
+fn the_tasks_tab_says_how_many_run_or_need_you() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(Vec::new());
+    // Idle: just "Tasks".
+    assert!(rig.has_label("Tasks"));
+    assert_eq!(tasks_note(&rig.project_screen().model.tasks), None);
+    // Running: a quiet pulsing dot, and how many.
+    rig.emit(Event::Tasks(vec![
+        task_at("t1", "One", TaskStatus::Running { stage: None }, 10),
+        task_at("t2", "Two", TaskStatus::Queued, 5),
+        task_at("t3", "Done", TaskStatus::Succeeded, 1),
+    ]));
+    settle(&mut rig);
+    assert!(rig.has_label("Tasks, 2 running"));
+    let note = tasks_note(&rig.project_screen().model.tasks).unwrap();
+    assert_eq!((note.tone, note.pulsing), (crate::theme::Tone::Info, true));
+    // One waits for the user: that is what the tab says, in the warning tone.
+    update(
+        &mut rig,
+        task_at(
+            "t2",
+            "Two",
+            TaskStatus::NeedsAttention {
+                reason: "Go?".to_string(),
+            },
+            5,
+        ),
+    );
+    assert!(rig.has_label("Tasks, 1 needs you"));
+    assert!(!rig.has_label("Tasks, 1 running"));
+    let note = tasks_note(&rig.project_screen().model.tasks).unwrap();
+    assert_eq!(
+        (note.tone, note.pulsing),
+        (crate::theme::Tone::Warning, false)
+    );
+    // The tab still opens by its name.
+    let tab = tasks_tab(&rig);
+    rig.click(&tab);
+    assert_eq!(rig.project_screen().ui_state.drawer_tab, DrawerTab::Tasks);
+    // All done: back to "Tasks".
+    update(&mut rig, task_at("t1", "One", TaskStatus::Succeeded, 10));
+    update(&mut rig, task_at("t2", "Two", TaskStatus::Cancelled, 5));
+    assert!(rig.has_label("Tasks"));
+    assert_eq!(tasks_tab(&rig), "Tasks");
 }
 
 #[test]
@@ -589,4 +852,81 @@ fn a_task_that_disappears_returns_to_the_list() {
     assert!(!rig.has_label(BACK));
     assert!(rig.has_label(NO_TASKS));
     assert_eq!(rig.project_screen().ui_state.chat.task, None);
+}
+
+/// `t1`'s panels, `landed` in the project so far, two planned, asked for in
+/// this session.
+fn panels_landed(landed: &[(&str, &str)]) -> Event {
+    Event::PanelsBuilding {
+        task: id(),
+        planned: 2,
+        built: landed.len(),
+        landed: landed
+            .iter()
+            .map(|(id, title)| (id.to_string(), title.to_string()))
+            .collect(),
+        failed: 0,
+        asked: true,
+    }
+}
+
+#[test]
+fn a_panel_the_user_asked_for_opens_as_it_lands_and_its_card_leads_to_it() {
+    use crate::tests::fixtures::{TODO_VIEW, view};
+    use crate::views::task_card::OPEN_PANEL;
+    use polywright_core::workspace::WorkspaceManifest;
+    let _trace = tracing_guard();
+    let mut rig = rig_with(vec![started()]);
+    update(
+        &mut rig,
+        task(
+            "t1",
+            "Make a panel",
+            TaskStatus::Running {
+                stage: Some("build".to_string()),
+            },
+        ),
+    );
+    rig.emit(Event::Workspace(WorkspaceManifest {
+        views: vec![
+            view("tests", "Tests", TODO_VIEW, true),
+            view("notes", "Notes", TODO_VIEW, true),
+        ],
+    }));
+    settle(&mut rig);
+    assert!(!rig.has_label(OPEN_PANEL), "nothing landed yet");
+
+    // While the user types, a panel that lands does not take the page; the
+    // nav marks it, and the card leads to it.
+    rig.type_into(
+        egui::accesskit::Role::MultilineTextInput,
+        "Question about todo-web",
+        "Hi",
+    );
+    rig.emit(panels_landed(&[("tests", "Tests")]));
+    settle(&mut rig);
+    assert_eq!(rig.project_screen().ui_state.page, Page::ProjectStart);
+    assert_eq!(rig.nav_value("Tests"), "new");
+    rig.click(OPEN_PANEL);
+    assert_eq!(
+        rig.project_screen().ui_state.page,
+        Page::Panel("tests".to_string())
+    );
+    assert_eq!(rig.nav_value("Tests"), "", "seen");
+
+    // Otherwise the next one opens as it lands, and each has its own way
+    // there.
+    rig.emit(panels_landed(&[("tests", "Tests"), ("notes", "Notes")]));
+    settle(&mut rig);
+    assert_eq!(
+        rig.project_screen().ui_state.page,
+        Page::Panel("notes".to_string())
+    );
+    assert!(!rig.has_label(OPEN_PANEL));
+    rig.click("Open Tests");
+    assert_eq!(
+        rig.project_screen().ui_state.page,
+        Page::Panel("tests".to_string())
+    );
+    assert!(rig.has_label("Open Notes"));
 }

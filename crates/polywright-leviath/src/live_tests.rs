@@ -98,7 +98,7 @@ async fn live_sidecar_probe_validate_and_subscribe() {
 
     // The sidecar, exactly as a window starts it.
     let ctx = Ctx {
-        project_root: std::env::temp_dir(),
+        workdir_root: std::env::temp_dir(),
         lev: Some(lev.clone()),
         window: "live".into(),
         host: Arc::clone(&host),

@@ -8,13 +8,14 @@ use polywright_core::conversation::{Message, MessageContent, Question, QuestionO
 use polywright_core::decision::{
     AutonomyLevel, DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
+use polywright_core::landing::{FileChange, LandRecord};
 use polywright_core::launcher::UserSetup;
 use polywright_core::panel::PanelStorage;
 use polywright_core::settings::{CredentialSource, ONBOARDING_VERSION};
 use polywright_core::setup::{
     BackendStatus, CredentialStatus, KeyOrigin, ProviderPreference, SetupReport,
 };
-use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult};
+use polywright_core::task::{OpenConflict, TaskDisposition, TaskLanding, TaskRecord, TaskResult};
 use polywright_core::workspace::ViewSpec;
 use polywright_core::{ConversationId, DecisionId, MessageId, QuestionId, TaskId, TaskStatus};
 
@@ -35,6 +36,7 @@ pub(crate) fn message_at(role: Role, content: MessageContent, secs: u64) -> Mess
         role,
         author: None,
         panel: None,
+        file: None,
         at: time(secs).into(),
         content,
     }
@@ -89,8 +91,8 @@ pub(crate) fn task_at(id: &str, title: &str, status: TaskStatus, secs: u64) -> T
         instructions: "Do it".to_string(),
         constraints: Vec::new(),
         workdir: PathBuf::from("/work/task"),
-        branch: Some(format!("polywright/{id}")),
-        base: Some("base0".to_string()),
+        branch: None,
+        base: None,
         created_at: time(secs).into(),
         status,
         run_id: None,
@@ -98,6 +100,73 @@ pub(crate) fn task_at(id: &str, title: &str, status: TaskStatus, secs: u64) -> T
         disposition: TaskDisposition::Pending,
         sub_agents: 0,
         auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
+    }
+}
+
+/// A finished task whose changes landed in `files`.
+pub(crate) fn landed_task(id: &str, title: &str, files: &[&str]) -> TaskRecord {
+    TaskRecord {
+        disposition: TaskDisposition::Landed,
+        landing: Some(TaskLanding {
+            files: files.iter().map(ToString::to_string).collect(),
+            ..TaskLanding::default()
+        }),
+        ..finished_task(id, title)
+    }
+}
+
+/// A finished task with `conflicts` still to settle, landed in `files`
+/// otherwise, standing as `disposition` says.
+pub(crate) fn conflicted_task(
+    id: &str,
+    title: &str,
+    disposition: TaskDisposition,
+    conflicts: Vec<OpenConflict>,
+) -> TaskRecord {
+    TaskRecord {
+        disposition,
+        landing: Some(TaskLanding {
+            files: vec!["src/app.css".to_string()],
+            conflicts,
+            ..TaskLanding::default()
+        }),
+        ..finished_task(id, title)
+    }
+}
+
+/// A file both a task and the user changed: waiting for the user, with the
+/// resolver's reason `why`, or with the resolver while `why` is `None`.
+pub(crate) fn open_conflict(path: &str, why: Option<&str>) -> OpenConflict {
+    OpenConflict {
+        path: path.to_string(),
+        binary: false,
+        unresolved: why.map(str::to_string),
+        compare: format!(
+            "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1,2 +1,2 @@\n \
+             <div class=\"app\">\n-  <Header compact />\n+  <Header sticky />\n"
+        ),
+        theirs: Some("theirs\n".to_string()),
+        ours: Some("0123".to_string()),
+    }
+}
+
+/// What the history says task `id` landed, at `secs`.
+pub(crate) fn land_record(id: &str, secs: u64, files: &[&str]) -> LandRecord {
+    LandRecord {
+        task: TaskId(id.to_string()),
+        at: time(secs).into(),
+        files: files
+            .iter()
+            .enumerate()
+            .map(|(index, path)| match index % 3 {
+                0 => FileChange::Modified(path.to_string()),
+                1 => FileChange::Added(path.to_string()),
+                _ => FileChange::Deleted(path.to_string()),
+            })
+            .collect(),
+        undone: false,
     }
 }
 
@@ -162,6 +231,7 @@ pub(crate) fn ready_report() -> SetupReport {
             made_default: false,
         },
         panel_storage: PanelStorage::Committed,
+        commit_landed: false,
     }
 }
 
@@ -218,6 +288,7 @@ pub(crate) fn missing_report() -> SetupReport {
         run_without_asking: false,
         meta_preference: ProviderPreference::Unknown,
         panel_storage: PanelStorage::Committed,
+        commit_landed: false,
     }
 }
 

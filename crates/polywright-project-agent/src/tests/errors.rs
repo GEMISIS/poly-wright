@@ -1,8 +1,6 @@
 //! What goes wrong, and what the agent and the user are told: no key, a
-//! backend or repository that is not ready, no project state, unknown tools,
-//! bad arguments, and model failures.
-
-use std::sync::atomic::Ordering;
+//! backend that is not ready, no project state, unknown tools, bad
+//! arguments, and model failures.
 
 use polywright_backend::tools::*;
 use polywright_backend::{ReasonerError, StopReason, TurnItem};
@@ -13,7 +11,8 @@ use serde_json::{Value, json};
 
 use super::support::*;
 use crate::calls::NO_STATE;
-use crate::tasks::NOT_A_REPO;
+use crate::tasks::NO_COPY;
+use polywright_core::worker::with_details;
 
 /// Run one turn of `items`, then a reply, and return each call's result.
 fn results(rig: Rig, items: Vec<TurnItem>) -> Vec<(String, bool)> {
@@ -115,7 +114,7 @@ fn replies_cut_short_or_refused_say_so() {
 }
 
 #[test]
-fn dispatch_needs_a_ready_backend_a_repository_and_project_state() {
+fn dispatch_needs_a_ready_backend_and_project_state() {
     let not_installed = Rig::with(
         Vec::new(),
         Vec::new(),
@@ -140,14 +139,6 @@ fn dispatch_needs_a_ready_backend_a_repository_and_project_state() {
         vec![call("d", DISPATCH_SPECIALIST, dispatch_args("coder"))],
     );
     assert!(got[0].0.starts_with("Leviath has not been checked yet."));
-
-    let no_repo = Rig::new(Vec::new());
-    no_repo.vcs.repo.store(false, Ordering::SeqCst);
-    let got = results(
-        no_repo,
-        vec![call("d", DISPATCH_SPECIALIST, dispatch_args("coder"))],
-    );
-    assert_eq!(got, [error(NOT_A_REPO)]);
 
     let no_state = Rig::new(Vec::new()).without_state();
     let got = results(
@@ -177,23 +168,19 @@ fn dispatch_needs_a_ready_backend_a_repository_and_project_state() {
 
 #[test]
 fn tasks_that_cannot_be_set_up_say_why() {
+    let no_copy = with_details(NO_COPY, "couldn't open a test path: a test failure");
     let rig = Rig::new(Vec::new());
-    rig.vcs.fail.set("worktree");
+    rig.lander.fail("open");
     let got = results(
         rig,
         vec![call("d", DISPATCH_SPECIALIST, dispatch_args("coder"))],
     );
-    assert_eq!(
-        got,
-        [error(
-            "Could not create a git worktree for the task: git worktree failed: a test failure"
-        )]
-    );
+    assert_eq!(got, [error(&no_copy)]);
 
-    // A record that cannot be saved takes its new worktree with it.
+    // A record that cannot be saved takes its new workspace with it.
     let rig = Rig::new(Vec::new());
     rig.store.fail.set("save_task");
-    let vcs = rig.vcs.clone();
+    let lander = rig.lander.clone();
     let got = results(
         rig,
         vec![call("d", DISPATCH_SPECIALIST, dispatch_args("coder"))],
@@ -204,16 +191,13 @@ fn tasks_that_cannot_be_set_up_say_why() {
             "Could not save the task record: save_task.test is not valid: a test failure"
         )]
     );
-    let calls = vcs.calls();
+    let calls = lander.calls();
     assert_eq!(calls.len(), 2, "{calls:?}");
-    assert!(
-        calls[1].starts_with("discard polywright/task_"),
-        "{calls:?}"
-    );
+    assert!(calls[1].starts_with("close task_"), "{calls:?}");
 
     let rig = Rig::new(Vec::new());
     rig.store.fail.set("save_task");
-    rig.vcs.fail.set("discard");
+    rig.lander.fail("close");
     let got = results(
         rig,
         vec![call("d", DISPATCH_SPECIALIST, dispatch_args("coder"))],
@@ -222,7 +206,7 @@ fn tasks_that_cannot_be_set_up_say_why() {
         got,
         [error(
             "Could not save the task record: save_task.test is not valid: a test failure Its \
-             worktree could not be removed either: git discard failed: a test failure"
+             workspace could not be removed either: couldn't close a test path: a test failure"
         )]
     );
 }
@@ -230,7 +214,7 @@ fn tasks_that_cannot_be_set_up_say_why() {
 #[test]
 fn a_task_that_cannot_start_ends_its_activity() {
     let rig = Rig::new(Vec::new());
-    rig.vcs.fail.set("worktree");
+    rig.lander.fail("open");
     rig.reasoner.push(calls(vec![call(
         "d",
         DISPATCH_SPECIALIST,
@@ -251,9 +235,7 @@ fn a_task_that_cannot_start_ends_its_activity() {
         *e == Event::ActivityFinished {
             id: activity,
             outcome: ActivityOutcome::Failed {
-                message: "Could not create a git worktree for the task: git worktree failed: a \
-                          test failure"
-                    .to_string(),
+                message: with_details(NO_COPY, "couldn't open a test path: a test failure"),
             },
         }
     });
@@ -295,8 +277,8 @@ fn messages_for_a_conversation_that_is_not_open_are_refused() {
 #[test]
 fn unknown_tools_and_bad_arguments_get_errors_the_agent_can_act_on() {
     let tools = "read_file, list_dir, search_files, ask_user, record_assumption, \
-                 dispatch_specialist, create_specialist, check_capability, propose_view, report_bug, \
-                 mystery_tool";
+                 dispatch_specialist, follow_up_task, task_status, stop_task, message_task, \
+                 create_specialist, check_capability, propose_view, report_bug, mystery_tool";
     let got = results(
         Rig::new(Vec::new()),
         vec![
@@ -331,9 +313,15 @@ fn unknown_tools_and_bad_arguments_get_errors_the_agent_can_act_on() {
         ASK_USER,
         RECORD_ASSUMPTION,
         DISPATCH_SPECIALIST,
+        FOLLOW_UP_TASK,
+        TASK_STATUS,
+        STOP_TASK,
+        MESSAGE_TASK,
         PROPOSE_VIEW,
     ];
-    let bad = json!({"path": 7, "query": 7, "question": 7, "summary": 7, "specialist": 7, "id": 7});
+    let bad = json!({
+        "path": 7, "query": 7, "question": 7, "summary": 7, "specialist": 7, "id": 7, "task": 7
+    });
     let got = results(
         Rig::new(Vec::new()),
         names

@@ -8,12 +8,16 @@
 pub(crate) mod agents;
 pub(crate) mod answers;
 pub(crate) mod banners;
-pub(crate) mod changes;
 pub(crate) mod common;
+pub(crate) mod conflict;
 pub(crate) mod conversation;
 pub(crate) mod decisions;
 pub(crate) mod diagram;
+pub(crate) mod diff_view;
+pub(crate) mod editor;
 pub(crate) mod generated;
+pub(crate) mod history;
+pub(crate) mod landing;
 pub(crate) mod messages;
 pub(crate) mod notices;
 pub(crate) mod panel_frame;
@@ -24,12 +28,14 @@ pub(crate) mod task_card;
 
 use std::collections::BTreeMap;
 
+use polywright_core::conversation::FileContext;
 use polywright_core::{Command, DecisionId, QuestionId, TaskId};
 
 use polywright_core::decision::{AutonomyLevel, Preferences};
 use polywright_core::manifest::ProjectManifest;
 
 use crate::a2ui_bridge::EditValue;
+use crate::detail::AgentView;
 use crate::screens::settings::SettingsSection;
 
 /// A page the panel container can show: a built-in page or a generated
@@ -40,14 +46,16 @@ pub(crate) enum Page {
     /// opens.
     #[default]
     ProjectStart,
-    /// The changes specialist tasks made, to review and apply.
-    Changes,
+    /// What tasks changed in the project, newest first, to see and undo.
+    History,
     /// The decision ledger.
     Decisions,
     /// The specialists the Project Agent hands work to.
     Agents,
     /// A generated panel, by its view id.
     Panel(String),
+    /// A project file in the editor, by its path from the project root.
+    File(String),
 }
 
 impl Page {
@@ -56,34 +64,38 @@ impl Page {
     pub(crate) fn label(&self) -> &'static str {
         match self {
             Self::ProjectStart => "Project start",
-            Self::Changes => "Changes",
+            Self::History => "History",
             Self::Decisions => "Decisions",
             Self::Agents => "Agents",
             Self::Panel(_) => "Panel",
+            Self::File(_) => "File",
         }
     }
 
-    /// How the page is remembered between runs, such as `changes` or
+    /// How the page is remembered between runs, such as `history` or
     /// `panel:roadmap`.
     pub(crate) fn key(&self) -> String {
         match self {
             Self::ProjectStart => "start".to_string(),
-            Self::Changes => "changes".to_string(),
+            Self::History => "history".to_string(),
             Self::Decisions => "decisions".to_string(),
             Self::Agents => "agents".to_string(),
             Self::Panel(id) => format!("panel:{id}"),
+            Self::File(path) => format!("file:{path}"),
         }
     }
 
     /// The page remembered as `key`, or Project start for anything else.
+    /// Changes, which History replaced, opens History.
     pub(crate) fn from_key(key: &str) -> Self {
         match key {
-            "changes" => Self::Changes,
+            "history" | "changes" => Self::History,
             "decisions" => Self::Decisions,
             "agents" => Self::Agents,
-            other => match other.strip_prefix("panel:") {
-                Some(id) => Self::Panel(id.to_string()),
-                None => Self::ProjectStart,
+            other => match (other.strip_prefix("panel:"), other.strip_prefix("file:")) {
+                (Some(id), _) => Self::Panel(id.to_string()),
+                (None, Some(path)) => Self::File(path.to_string()),
+                (None, None) => Self::ProjectStart,
             },
         }
     }
@@ -99,13 +111,23 @@ pub(crate) enum DrawerTab {
     Tasks,
 }
 
+/// Where a task's action was asked from, so its confirmation opens there
+/// alone when the task shows in two places.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Asked {
+    /// Its card, in the conversation or the drawer's Tasks tab.
+    Card,
+    /// The History page.
+    History,
+}
+
 /// A step the user must confirm before it is taken.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Confirm {
-    /// Merge a task's changes into the project.
-    Apply(TaskId),
-    /// Throw a task's changes away.
-    Discard(TaskId),
+    /// Undo a task's landing.
+    Undo(TaskId, Asked),
+    /// Land what a task that did not finish did.
+    LandAnyway(TaskId, Asked),
     /// Make the project a git repository.
     InitGit,
     /// Add Meta to the end of Leviath's provider preference.
@@ -120,7 +142,9 @@ pub(crate) enum Confirm {
 pub(crate) struct ViewEdit {
     /// The view.
     pub(crate) view: String,
-    /// Where in its data.
+    /// The view's own state file it writes into, or `None` for its data.
+    pub(crate) file: Option<String>,
+    /// Where in its data (or the file).
     pub(crate) path: String,
     /// The new value.
     pub(crate) value: EditValue,
@@ -161,8 +185,10 @@ pub(crate) struct UiState {
     /// Which task cards have their note for Deny open, and which is
     /// confirming "Allow everything from now on".
     pub(crate) answers: answers::AnswersUi,
-    /// The task the Changes page shows.
+    /// The task the History page shows.
     pub(crate) selected_task: Option<TaskId>,
+    /// The conflict sheet, while it is open.
+    pub(crate) conflict: Option<conflict::Sheet>,
     /// The step waiting for its confirmation.
     pub(crate) confirm: Option<Confirm>,
     /// The API key being entered. Sent as a `Secret` and cleared on save.
@@ -203,20 +229,42 @@ pub(crate) struct UiState {
     /// opening a file or a panel, or asking the Project Agent. The panel
     /// container carries them out.
     pub(crate) diagram_requests: Vec<diagram::DiagramAction>,
+    /// How the user watches agents work, from their preferences, kept in
+    /// step every frame: it decides how much a progress line says.
+    pub(crate) watch: AgentView,
+    /// The part of a file the next message from the composer is about, as
+    /// "Chat with agent about this" attached it.
+    pub(crate) attached: Option<FileContext>,
+    /// What the editor keeps between frames: find, the preview, the file
+    /// shown.
+    pub(crate) editor: editor::EditorUi,
 }
 
 impl UiState {
-    /// Show the Changes page on `task`, asking for its diff.
-    pub(crate) fn open_changes(&mut self, task: &TaskId, outbox: &mut Vec<Command>) {
-        self.page = Page::Changes;
+    /// Show the History page on `task`, asking for its diff.
+    pub(crate) fn open_history(&mut self, task: &TaskId, outbox: &mut Vec<Command>) {
+        self.page = Page::History;
         self.select_task(task, outbox);
     }
 
-    /// Show `task` on the Changes page, asking for its diff.
+    /// Show `task` on the History page, asking for its diff.
     pub(crate) fn select_task(&mut self, task: &TaskId, outbox: &mut Vec<Command>) {
         self.selected_task = Some(task.clone());
         self.confirm = None;
         outbox.push(Command::LoadDiff(task.clone()));
+    }
+
+    /// Show the project file at `path` in the editor.
+    pub(crate) fn open_file(&mut self, path: &str) {
+        self.page = Page::File(path.to_owned());
+    }
+
+    /// Open the drawer on the conversation with the composer focused and
+    /// `file` attached to the next message, holding `text` if there is any,
+    /// as "Chat with agent about this" does.
+    pub(crate) fn ask_about(&mut self, file: FileContext, text: Option<&str>) {
+        self.attached = Some(file);
+        self.ask_agent(text);
     }
 
     /// Open the drawer on the conversation with the composer focused,
@@ -237,14 +285,14 @@ impl UiState {
 pub(crate) struct ConfigDraft {
     /// The configuration the edit started from.
     pub(crate) base: ProjectManifest,
-    /// The product's name.
+    /// The project's name.
     pub(crate) name: String,
     /// What it is, in a sentence or two.
     pub(crate) description: String,
-    /// What kind of product it is.
+    /// What the project is, in the user's own words.
     pub(crate) kind: String,
-    /// What it is built with, comma-separated.
-    pub(crate) stack: String,
+    /// The tools its workflow uses, comma-separated.
+    pub(crate) tools: String,
     /// The project's own autonomy level, or `None` to follow the user's
     /// default.
     pub(crate) autonomy: Option<AutonomyLevel>,
@@ -258,7 +306,7 @@ impl ConfigDraft {
             name: base.name.clone(),
             description: base.description.clone(),
             kind: base.kind.clone().unwrap_or_default(),
-            stack: base.stack.join(", "),
+            tools: base.tools.join(", "),
             autonomy: base.preferences.autonomy,
         }
     }
@@ -271,8 +319,8 @@ impl ConfigDraft {
             name: self.name.trim().to_string(),
             description: self.description.trim().to_string(),
             kind: (!kind.is_empty()).then(|| kind.to_string()),
-            stack: self
-                .stack
+            tools: self
+                .tools
                 .split(',')
                 .map(str::trim)
                 .filter(|part| !part.is_empty())
@@ -294,6 +342,8 @@ pub(crate) struct Unsent {
     pub(crate) text: String,
     /// The panel it was asked from, if any.
     pub(crate) panel: Option<String>,
+    /// The part of a file it is about, if any.
+    pub(crate) file: Option<FileContext>,
 }
 
 /// Where views send what they do: commands for the worker.

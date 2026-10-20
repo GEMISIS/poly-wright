@@ -15,7 +15,7 @@ use crate::{LeviathConfig, Timings};
 
 fn backend(rig: &Rig, timings: Timings) -> LeviathBackend {
     let config = LeviathConfig {
-        project_root: PathBuf::from("/p"),
+        workdir_root: PathBuf::from("/p"),
         lev: Some(PathBuf::from("/opt/lev")),
         window: "w1".into(),
     };
@@ -90,8 +90,25 @@ async fn reads_go_to_the_window_s_own_sidecar() {
         .on(
             "PolywrightWorkers",
             data(json!({ "run": { "children": { "cursor": null, "results": [
-                { "id": "run_w", "finalOutput": { "content": "{}", "stage": "build_panel" } },
+                { "id": "run_w", "status": "RUNNING", "finalOutput": { "content": "{}", "stage": "build_panel" } },
             ] } } })),
+        )
+        .on(
+            "PolywrightCancel",
+            data(json!({ "cancelRun": { "run": { "id": "run_w", "status": "CANCELLED" }, "warnings": [] } })),
+        )
+        .on(
+            "PolywrightRegion",
+            data(json!({ "run": { "context": { "regions": [
+                { "name": "plan", "content": "Make index.html" },
+            ] } } })),
+        )
+        .on(
+            "PolywrightStageTimes",
+            data(json!({ "run": {
+                "stages": { "results": [{ "name": "plan", "startedAt": 10, "endedAt": 49 }] },
+                "inferences": { "cursor": null, "results": [{ "stage": "plan", "durationMs": 30000 }] },
+            } })),
         );
     let backend = backend(&rig, fast());
     let models = backend.models().await.expect("models");
@@ -114,9 +131,25 @@ async fn reads_go_to_the_window_s_own_sidecar() {
         .await
         .expect("outputs");
     assert_eq!(outputs[0].stage, "build_panel");
+    assert!(outputs[0].running);
     assert_eq!(
         rig.mock.requests("PolywrightWorkers")[0].variables["id"],
         "run_1"
+    );
+    // A worker whose answer is in is stopped by its own run.
+    assert_eq!(backend.cancel_run("run_w".into()).await, Ok(()));
+    assert_eq!(
+        rig.mock.requests("PolywrightCancel")[0].variables,
+        json!({ "id": "run_w" })
+    );
+    assert_eq!(
+        backend.run_region("run_s".into(), "plan".into()).await,
+        Ok(Some("Make index.html".to_string()))
+    );
+    let times = backend.stage_times("run_s".into()).await.expect("times");
+    assert_eq!(
+        (times[0].wall_ms, times[0].model_ms, times[0].calls),
+        (Some(39_000), 30_000, 1)
     );
     assert_eq!(serve_args(&rig).len(), 1, "no settings server for reads");
     backend.shutdown().await;
@@ -143,6 +176,14 @@ async fn nothing_is_asked_of_a_leviath_that_is_not_ready() {
     unavailable(backend.validate_graph(json!({})).await.map(drop));
     unavailable(backend.mcp_servers().await.map(drop));
     unavailable(backend.worker_outputs("run_1".into()).await.map(drop));
+    unavailable(backend.cancel_run("run_1".into()).await);
+    unavailable(
+        backend
+            .run_region("run_1".into(), "plan".into())
+            .await
+            .map(drop),
+    );
+    unavailable(backend.stage_times("run_1".into()).await.map(drop));
     unavailable(backend.connect(api_key(), Some(key())).await.map(drop));
     unavailable(backend.install_web_tools(None).await);
     unavailable(backend.share_key("meta".into(), key()).await.map(drop));
@@ -407,6 +448,13 @@ async fn a_sign_in_that_lapses_or_whose_refresh_fails_ends_quietly() {
     backend.connect(sign_in(), None).await.expect("second");
     eventually("the second to close", &mut || second.child.killed()).await;
     rig.mock.wait_for("PolywrightRefreshModels", 1).await;
+    // Its failure is only logged: wait for it, so shutting down does not
+    // cut it short.
+    eventually("the sign-in to end", &mut || {
+        let waiting = backend.sign_ins.lock().unwrap();
+        waiting.iter().all(tokio::task::JoinHandle::is_finished)
+    })
+    .await;
     backend.shutdown().await;
 }
 

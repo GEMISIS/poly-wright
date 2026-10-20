@@ -4,24 +4,31 @@
 
 use std::sync::atomic::Ordering;
 
-use polywright_backend::tools::{ASK_USER, PROPOSE_PROJECT, PROPOSE_VIEW};
+use polywright_backend::tools::{
+    ASK_USER, CHECK_ENVIRONMENT, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL, PROPOSE_VIEW,
+};
 use polywright_backend::{TaskEvent, TurnItem};
 use polywright_core::conversation::{
     Answer, ConversationKind, CreatorMode, Message, MessageContent, NoticeTone, Role,
 };
+use polywright_core::creation::SCAFFOLD_TASK;
 use polywright_core::decision::{
     AutonomyLevel, DecidedBy, DecisionCategory, DecisionStatus, Door, Impact,
 };
+use polywright_core::landing::Lander;
+use polywright_core::progress::Doing;
 use polywright_core::setup::BackendStatus;
 use polywright_core::store::{StateStore, TranscriptRecord};
 use polywright_core::task::{TaskDisposition, TaskResult, TaskStatus};
-use polywright_core::worker::{CreationProgress, CreationStep, StepState};
+use polywright_core::worker::{CreationProgress, CreationStep, StepState, with_details};
 use polywright_core::{ActivityKind, ActivityOutcome, Command, ConversationId, Event};
 use serde_json::{Value, json};
 
 use super::support::*;
-use crate::creator::{GIT_FAILED, SAVE_FAILED, SCAFFOLD_FAILED, SCAFFOLD_NOT_STARTED};
+use crate::creator::{SAVE_FAILED, SCAFFOLD_FAILED, SCAFFOLD_NOT_STARTED};
+use crate::evidence::{GIT_SET_UP, VCS_EFFECT, VCS_TITLE};
 use crate::generate::{GENERATE, NO_PANELS};
+use crate::tasks::NO_COPY;
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
@@ -30,18 +37,17 @@ pub(crate) fn proposal() -> Value {
         "name": "Todo",
         "description": "A tiny todo list.",
         "kind": "static web app",
-        "stack": ["html", "javascript"],
+        "tools": ["html", "javascript"],
         "rationale": "Plain files agents can read and test.",
         "autonomy": "guide_me",
-        "scaffold": "Create index.html, app.js and a node:test test."
+        "starting_setup": "Create index.html, app.js and a node:test test."
     })
 }
 
-/// A rig for a folder with no project state and no git repository.
+/// A rig for a folder with no project state, in a git repository the user
+/// already made.
 pub(crate) fn creator_rig(steps: Vec<Step>) -> Rig {
-    let rig = Rig::new(steps).without_state();
-    rig.vcs.repo.store(false, Ordering::SeqCst);
-    rig
+    Rig::new(steps).without_state()
 }
 
 /// Start the creator in `mode`; returns its conversation.
@@ -153,7 +159,7 @@ pub(crate) fn accept_proposal(h: &mut Harness, creator: &ConversationId) {
 
 #[test]
 fn an_accepted_proposal_creates_and_scaffolds_the_project() {
-    let mut h = creator_rig(vec![
+    let rig = creator_rig(vec![
         calls(vec![call(
             "q",
             ASK_USER,
@@ -162,8 +168,21 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
                 "category": "product", "impact": "high"
             }),
         )]),
+        // The evidence says the project needs version control: ask.
+        calls(vec![
+            call("env", CHECK_ENVIRONMENT, json!({})),
+            call(
+                "vc",
+                PROPOSE_VERSION_CONTROL,
+                json!({"reason": "Your other projects use git, and this one is code."}),
+            ),
+        ]),
         calls(vec![call("p", PROPOSE_PROJECT, proposal())]),
-        // The Project Agent's first turn: the workspace generation.
+        // The Project Agent's first turn: the message carried over from the
+        // interview, which never waits for the panels.
+        calls(vec![call("v5", PROPOSE_VIEW, view("dark-mode"))]),
+        reply("Proposed a dark mode panel."),
+        // Then the workspace generation.
         calls(vec![
             call("v1", PROPOSE_VIEW, view("roadmap")),
             call("v2", PROPOSE_VIEW, view("architecture")),
@@ -171,11 +190,12 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
             call("v4", PROPOSE_VIEW, view("tests")),
         ]),
         reply("Hello from the Project Agent: I added three panels."),
-        // The message carried over from the interview.
-        calls(vec![call("v5", PROPOSE_VIEW, view("dark-mode"))]),
-        reply("Proposed a dark mode panel."),
-    ])
-    .start();
+    ]);
+    // A folder with no repository, beside another project that uses git.
+    rig.vcs.repo.store(false, Ordering::SeqCst);
+    let other = rig.surroundings().projects.join("api");
+    std::fs::create_dir_all(other.join(".git")).unwrap();
+    let mut h = rig.start();
     let creator = start_creator(&mut h, CreatorMode::NewProject);
     h.say(&creator, "I want an app");
     let started = h.next("the thinking", &|e| {
@@ -191,7 +211,45 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
         question: interview.id,
         answer: Answer::Text("A todo list".to_string()),
     });
+    // Version control is asked about once, as a one-way door, with the
+    // evidence beside the reason; nothing made the folder a repository yet.
+    let git = h.question();
+    assert!(h.rig.vcs.calls().is_empty());
+    assert_eq!(
+        (git.door, git.category, git.impact, git.recommended),
+        (
+            Door::OneWay,
+            DecisionCategory::Environment,
+            Impact::High,
+            Some(0)
+        )
+    );
+    assert!(
+        git.prompt.starts_with(&format!(
+            "{VCS_TITLE}\n\nYour other projects use git, and this one is code.\n\nWhat \
+             PolyWright found:\n- This folder isn’t in a repository"
+        )),
+        "{}",
+        git.prompt
+    );
+    assert!(
+        git.prompt
+            .contains("- All 1 of your other projects use git.\n"),
+        "{}",
+        git.prompt
+    );
+    assert!(git.prompt.ends_with(VCS_EFFECT), "{}", git.prompt);
+    h.send(Command::AnswerQuestion {
+        conversation: creator.clone(),
+        question: git.id,
+        answer: Answer::Option(0),
+    });
     let question = h.question();
+    assert_eq!(h.rig.vcs.calls(), ["init"]);
+    let third = &h.requests(3)[2];
+    let (report, _) = result_of(third, "env");
+    assert!(report.contains("- api: git; tools unknown"), "{report}");
+    assert_eq!(result_of(third, "vc"), (GIT_SET_UP.to_string(), false));
     assert_eq!(
         (
             question.door,
@@ -208,10 +266,9 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     );
     assert_eq!(
         question.prompt,
-        "Create \"Todo\"?\n\nA tiny todo list.\n\nKind: static web app\nStack: html, javascript\n\
+        "Create \"Todo\"?\n\nA tiny todo list.\n\nKind: static web app\nTools: html, javascript\n\
          Why: Plain files agents can read and test.\n\nThis saves the project's configuration \
-         with the code, makes this folder a git repository if it isn't one, and starts setting \
-         it up."
+         in its folder, and starts setting it up."
     );
     let labels: Vec<&str> = question.options.iter().map(|o| o.label.as_str()).collect();
     assert_eq!(labels, ["Create it", "Change something"]);
@@ -269,7 +326,7 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     assert_eq!(manifest.name, "Todo");
     assert_eq!(manifest.description, "A tiny todo list.");
     assert_eq!(manifest.kind.as_deref(), Some("static web app"));
-    assert_eq!(manifest.stack, ["html", "javascript"]);
+    assert_eq!(manifest.tools, ["html", "javascript"]);
     assert_eq!(manifest.preferences.autonomy, Some(AutonomyLevel::GuideMe));
     assert!(h.rig.vcs.repo.load(Ordering::SeqCst));
     let request = &h.rig.backend.wait_started(1)[0];
@@ -281,7 +338,7 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
         ),
         (
             "scaffolder",
-            "Scaffold Todo",
+            "Set up Todo",
             "Create index.html, app.js and a node:test test."
         )
     );
@@ -289,7 +346,8 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     let saved = h.rig.store.inner.load_transcript(&creator).unwrap();
     assert!(crate::context::messages(&saved).len() >= 4, "{saved:#?}");
 
-    // What the scaffolder is doing shows on its step.
+    // What the scaffolder is doing shows on its step: its stage and tool as
+    // they are named, for the UI to word, and what it says in sentences.
     h.rig.backend.emit(
         &task,
         TaskEvent::Status {
@@ -297,6 +355,13 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
             status: TaskStatus::Running {
                 stage: Some("implement".to_string()),
             },
+        },
+    );
+    h.rig.backend.emit(
+        &task,
+        TaskEvent::Tool {
+            task: task.clone(),
+            tool: "write_file".to_string(),
         },
     );
     h.rig.backend.emit(
@@ -313,6 +378,33 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
             Some("Writing index.html"),
         ))
     });
+    let building = |tool: Option<&str>| Doing {
+        stage: Some("implement".to_string()),
+        tool: tool.map(str::to_string),
+    };
+    let doings: Vec<Event> = h
+        .seen
+        .iter()
+        .filter(|e| matches!(e, Event::CreationDoing { .. }))
+        .cloned()
+        .collect();
+    assert_eq!(
+        doings,
+        [
+            Event::CreationDoing {
+                step: CreationStep::Scaffold,
+                doing: building(None),
+            },
+            Event::CreationDoing {
+                step: CreationStep::Scaffold,
+                doing: building(Some("write_file")),
+            },
+        ]
+    );
+    assert!(h.seen.iter().any(|e| matches!(
+        e,
+        Event::ActivityDoing { task: Some(t), doing, .. } if *t == task && *doing == building(Some("write_file"))
+    )));
 
     // A message sent while scaffolding is carried into the new conversation.
     h.say(&creator, "Also add dark mode");
@@ -345,7 +437,7 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     assert_eq!(
         messages[0].content,
         MessageContent::Notice {
-            text: "Todo is set up. The scaffold is in your project.".to_string(),
+            text: "Todo is set up. Its starting setup is in your project.".to_string(),
             tone: NoticeTone::Success,
         }
     );
@@ -359,34 +451,34 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
         )
     );
 
-    // The workspace generation runs first, then the carried message.
+    // The carried message is answered first (what the user sent never
+    // waits for the panels), then the workspace generation runs.
+    h.message(
+        "the carried message's reply",
+        &|c| matches!(c, MessageContent::Text { text } if text == "Proposed a dark mode panel."),
+    );
     h.message(
         "the Project Agent's reply",
         &|c| matches!(c, MessageContent::Text { text } if text.starts_with("Hello from")),
     );
     assert_eq!(finished(&mut h), fresh);
-    h.message(
-        "the carried message's reply",
-        &|c| matches!(c, MessageContent::Text { text } if text == "Proposed a dark mode panel."),
-    );
-    h.turn_finished();
-    let requests = h.requests(6);
-    assert_eq!(requests.len(), 6);
+    let requests = h.requests(7);
+    assert_eq!(requests.len(), 7);
     assert!(
-        requests[2]
+        requests[3]
             .instructions
             .starts_with("You are the Project Agent.")
     );
-    assert_eq!(
-        requests[2].history,
-        vec![TurnItem::User {
-            text: GENERATE.to_string()
-        }]
-    );
-    assert!(block(&requests[2], "project").contains("name = \"Todo\""));
-    assert!(requests[4].history.contains(&TurnItem::User {
+    assert!(requests[3].history.contains(&TurnItem::User {
         text: "Also add dark mode".to_string()
     }));
+    assert_eq!(
+        requests[5].history.last(),
+        Some(&TurnItem::User {
+            text: GENERATE.to_string()
+        })
+    );
+    assert!(block(&requests[5], "project").contains("name = \"Todo\""));
     // The generation's instruction is not shown as a message.
     let shown = crate::context::messages(&h.rig.store.transcript(&fresh));
     assert!(
@@ -408,10 +500,10 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     assert_eq!(
         views,
         [
+            ("dark-mode", false),
             ("roadmap", true),
             ("architecture", true),
-            ("tests", true),
-            ("dark-mode", false)
+            ("tests", true)
         ]
     );
     assert_eq!(
@@ -419,7 +511,7 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
         0
     );
     assert_eq!(
-        result_of(&requests[3], "v1"),
+        result_of(&requests[6], "v1"),
         (
             "Added the view \"roadmap panel\" to the workspace.".to_string(),
             false
@@ -432,14 +524,7 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
         [
             step(CreationStep::SaveConfig, StepState::Running, None),
             step(CreationStep::SaveConfig, StepState::Done, None),
-            step(CreationStep::VersionControl, StepState::Running, None),
-            step(CreationStep::VersionControl, StepState::Done, None),
             step(CreationStep::Scaffold, StepState::Running, None),
-            step(
-                CreationStep::Scaffold,
-                StepState::Running,
-                Some("running: implement")
-            ),
             step(
                 CreationStep::Scaffold,
                 StepState::Running,
@@ -449,6 +534,30 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
             step(CreationStep::Panels, StepState::Running, None),
             step(CreationStep::Panels, StepState::Done, Some("3 panels")),
         ]
+    );
+    // Setting up was recorded as it went, on this machine.
+    let record = h.rig.store.inner.load_creation().unwrap().unwrap();
+    assert!(record.finished);
+    assert_eq!(
+        (
+            record.name.as_str(),
+            &record.interview,
+            record.call.as_str()
+        ),
+        ("Todo", &creator, "p")
+    );
+    assert_eq!(record.agent, Some(fresh.clone()));
+    assert_eq!(record.task(SCAFFOLD_TASK), Some(&task));
+    assert_eq!(record.panels, ["architecture", "roadmap", "tests"]);
+    assert_eq!(
+        record.steps,
+        progress(&all)[..]
+            .iter()
+            .fold(Vec::new(), |mut latest: Vec<CreationProgress>, news| {
+                latest.retain(|known| known.step != news.step);
+                latest.push(news.clone());
+                latest
+            })
     );
     assert_eq!(
         all.iter()
@@ -461,35 +570,25 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     assert!(!is_error);
     assert!(text.contains("Scaffolded."), "{text}");
     assert!(
-        text.ends_with("PolyWright applied the changes to the project."),
+        text.ends_with("the user can undo them in History."),
         "{text}"
     );
-    // The scaffold landed at once, as Changes -> Apply would land it, and the
-    // ledger says why.
-    let branch = format!("polywright/{}", task.0);
-    let worktree = h.rig.store.worktree_path(&task);
+    // The scaffold landed like every task, and its workspace closed; git
+    // was never asked to merge anything.
+    let calls = h.rig.lander.calls();
     assert!(
-        h.rig.vcs.calls().ends_with(&[
-            format!("apply {branch}"),
-            format!("remove {}", worktree.display())
-        ]),
-        "{:?}",
-        h.rig.vcs.calls()
+        calls
+            .windows(2)
+            .any(|pair| pair == [format!("land {}", task.0), format!("close {}", task.0)]),
+        "{calls:?}"
     );
     let record = h.rig.store.inner.load_tasks().unwrap().remove(0);
-    assert_eq!(record.disposition, TaskDisposition::Applied);
-    let landed = all
-        .iter()
-        .find_map(|e| match e {
-            Event::DecisionRecorded(record) if record.task.as_ref() == Some(&task) => Some(record),
-            _ => None,
-        })
-        .expect("the scaffold's decision");
-    assert_eq!(landed.summary, crate::land::FIRST_SCAFFOLD);
-    assert_eq!(landed.choice, format!("Merge {branch} into the project"));
-    assert_eq!(
-        (landed.decided_by, landed.door, landed.revert.as_deref()),
-        (DecidedBy::User, Door::TwoWay, Some("git revert the merge"))
+    assert_eq!(record.disposition, TaskDisposition::Landed);
+    assert!(
+        !all.iter()
+            .any(|e| matches!(e, Event::DecisionRecorded(record)
+            if record.task.as_ref() == Some(&task))),
+        "a landing is in History, not the ledger"
     );
     h.stop();
 }
@@ -608,40 +707,34 @@ fn a_project_whose_configuration_cannot_be_saved_stays_in_the_interview() {
 }
 
 #[test]
-fn git_that_cannot_be_initialized_fails_its_step_and_the_project_still_opens() {
+fn accepting_a_project_never_makes_its_folder_a_repository_and_setup_still_starts() {
     let rig = creator_rig(proposing());
-    rig.vcs.fail.set("init");
-    let (mut h, creator) = accepted(rig);
+    rig.vcs.repo.store(false, Ordering::SeqCst);
+    let mut h = rig.start();
+    let creator = start_creator(&mut h, CreatorMode::NewProject);
+    h.say(&creator, "A todo app");
+    accept_proposal(&mut h, &creator);
+    // Tasks work in their own copy of the project, so no git is needed.
+    h.task_started();
+    h.until("the setup step", &|seen| {
+        progress(seen).contains(&step(CreationStep::Scaffold, StepState::Running, None))
+    });
     let all = h.all();
-    let progress = progress(&all);
     assert_eq!(
-        progress[..4],
+        progress(&all)[..3],
         [
             step(CreationStep::SaveConfig, StepState::Running, None),
             step(CreationStep::SaveConfig, StepState::Done, None),
-            step(CreationStep::VersionControl, StepState::Running, None),
-            step(
-                CreationStep::VersionControl,
-                StepState::Failed(GIT_FAILED.to_string()),
-                Some("git init failed: a test failure")
-            ),
+            step(CreationStep::Scaffold, StepState::Running, None),
         ]
     );
-    // Without git the scaffolder cannot start.
+    assert!(h.rig.vcs.calls().is_empty(), "{:?}", h.rig.vcs.calls());
+    assert!(!h.rig.vcs.repo.load(Ordering::SeqCst));
+    let request = &h.rig.backend.wait_started(1)[0];
+    assert_eq!(request.specialist, "scaffolder");
     assert_eq!(
-        progress[4],
-        step(CreationStep::Scaffold, StepState::Running, None)
-    );
-    assert_eq!(
-        progress[5].state,
-        StepState::Failed(SCAFFOLD_NOT_STARTED.to_string())
-    );
-    assert!(h.rig.store.inner.exists());
-    let (text, is_error) = saved_result(&h.rig, &creator, "p");
-    assert!(is_error);
-    assert!(
-        text.contains("This folder is not a git repository yet"),
-        "{text}"
+        Some(request.workdir.clone()),
+        h.rig.lander.find(&request.task).map(|w| w.dir)
     );
     h.stop();
 }
@@ -664,7 +757,7 @@ fn a_scaffolder_that_cannot_start_fails_its_step_and_the_project_still_opens() {
     assert_eq!(
         text,
         format!(
-            "The project is set up (.polywright/), but the scaffolder could not start: {problem}"
+            "The project is set up (.polywright/), but project setup could not start: {problem}"
         )
     );
     // It was already a repository: git was left alone.
@@ -676,7 +769,6 @@ fn a_scaffolder_that_cannot_start_fails_its_step_and_the_project_still_opens() {
         [
             step(CreationStep::SaveConfig, StepState::Running, None),
             step(CreationStep::SaveConfig, StepState::Done, None),
-            step(CreationStep::VersionControl, StepState::Skipped, None),
             step(CreationStep::Scaffold, StepState::Running, None),
             step(
                 CreationStep::Scaffold,
@@ -696,9 +788,8 @@ fn a_scaffolder_that_cannot_start_fails_its_step_and_the_project_still_opens() {
     assert_eq!(
         shown[0].content,
         MessageContent::Notice {
-            text: "Todo is set up, but its first files couldn't be created because the \
-                   scaffolder could not start. Ask the Project Agent to scaffold it when you're \
-                   ready."
+            text: "Todo is set up, but its starting setup couldn't be created because project \
+                   setup could not start. Ask the Project Agent to set it up when you're ready."
                 .to_string(),
             tone: NoticeTone::Warning,
         }
@@ -706,13 +797,14 @@ fn a_scaffolder_that_cannot_start_fails_its_step_and_the_project_still_opens() {
     h.stop();
 
     let rig = creator_rig(proposing());
-    rig.vcs.fail.set("worktree");
+    rig.lander.fail("open");
     let (h, creator) = accepted(rig);
     let (text, _) = saved_result(&h.rig, &creator, "p");
     assert!(
-        text.ends_with(
-            "Could not create a git worktree for the task: git worktree failed: a test failure"
-        ),
+        text.ends_with(&with_details(
+            NO_COPY,
+            "couldn't open a test path: a test failure"
+        )),
         "{text}"
     );
     h.stop();
@@ -739,9 +831,10 @@ fn a_scaffolder_that_fails_fails_its_step_and_the_project_still_opens() {
     assert_eq!(
         messages[0].content,
         MessageContent::Notice {
-            text: "Todo is set up; the scaffolder failed: npm is missing. Tell the Project Agent \
-                   what to work on next."
-                .to_string(),
+            text:
+                "Todo is set up; its project setup task failed: npm is missing. Tell the Project \
+                   Agent what to work on next."
+                    .to_string(),
             tone: NoticeTone::Warning,
         }
     );
@@ -758,7 +851,7 @@ fn a_scaffolder_that_fails_fails_its_step_and_the_project_still_opens() {
 #[test]
 fn a_new_project_with_nothing_to_scaffold_skips_the_scaffolder() {
     let mut empty = proposal();
-    empty["scaffold"] = json!("  ");
+    empty["starting_setup"] = json!("  ");
     let mut h = creator_rig(vec![
         calls(vec![call("p", PROPOSE_PROJECT, empty)]),
         calls(vec![call("v", PROPOSE_VIEW, view("roadmap"))]),
@@ -772,7 +865,7 @@ fn a_new_project_with_nothing_to_scaffold_skips_the_scaffolder() {
     assert!(h.rig.backend.started().is_empty());
     let all = h.all();
     assert_eq!(
-        progress(&all)[4..],
+        progress(&all)[2..],
         [
             step(CreationStep::Scaffold, StepState::Skipped, None),
             step(CreationStep::Panels, StepState::Running, None),

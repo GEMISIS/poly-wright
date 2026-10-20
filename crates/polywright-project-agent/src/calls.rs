@@ -1,18 +1,22 @@
 //! Executing the agents' tool calls.
 //!
 //! Each call either has its result now, or waits: for the user (ask_user,
-//! Guide me's dispatch confirmation, propose_project) or for a specialist
-//! (dispatch_specialist). A call the agent was not given, or whose arguments
-//! do not fit, gets an error result saying what was wrong, so the model can
-//! correct itself.
+//! Guide me's dispatch confirmation, propose_project), for a model to be
+//! connected (a held dispatch), or for the agent creator
+//! (create_specialist). A dispatched task runs on its own: its call is told
+//! at once that it started. A call the agent was not given, or whose
+//! arguments do not fit, gets an error result saying what was wrong, so the
+//! model can correct itself.
 
 use std::sync::Arc;
 
 use chrono::Utc;
 use polywright_backend::tools::{
-    ASK_USER, AskUserArgs, CHECK_CAPABILITY, CREATE_SPECIALIST, DISPATCH_SPECIALIST, DispatchArgs,
-    LIST_DIR, PROPOSE_PROJECT, PROPOSE_VIEW, ProposeViewArgs, READ_FILE, RECORD_ASSUMPTION,
-    REPORT_BUG, RecordAssumptionArgs, SEARCH_FILES,
+    ASK_USER, AskUserArgs, CHECK_CAPABILITY, CHECK_ENVIRONMENT, CREATE_SPECIALIST,
+    CheckEnvironmentArgs, DISPATCH_SPECIALIST, DispatchArgs, FOLLOW_UP_TASK, LIST_DIR,
+    MESSAGE_TASK, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL, PROPOSE_VIEW, ProposeViewArgs,
+    READ_FILE, RECORD_ASSUMPTION, REPORT_BUG, RecordAssumptionArgs, SEARCH_FILES, STOP_TASK,
+    TASK_STATUS,
 };
 use polywright_backend::{AgentDefinition, TurnItem};
 use polywright_core::conversation::{
@@ -112,6 +116,18 @@ impl Service {
                 .map(Some),
             DISPATCH_SPECIALIST => tools::parse(name, args, schema)
                 .and_then(|args: DispatchArgs| self.dispatch(id, &call.id, args)),
+            FOLLOW_UP_TASK => {
+                tools::parse(name, args, schema).and_then(|args| self.follow_up(id, &call.id, args))
+            }
+            TASK_STATUS => tools::parse(name, args, schema)
+                .and_then(|args| self.task_status(args))
+                .map(Some),
+            STOP_TASK => tools::parse(name, args, schema)
+                .and_then(|args| self.stop_task_call(args))
+                .map(Some),
+            MESSAGE_TASK => tools::parse(name, args, schema)
+                .and_then(|args| self.message_task_call(args))
+                .map(Some),
             CREATE_SPECIALIST => tools::parse(name, args, schema)
                 .and_then(|args| self.create_specialist(id, &call.id, args)),
             CHECK_CAPABILITY => tools::parse(name, args, schema)
@@ -125,6 +141,10 @@ impl Service {
             REPORT_BUG => tools::parse(name, args, schema)
                 .and_then(|args| self.report_bug(args))
                 .map(Some),
+            CHECK_ENVIRONMENT => tools::parse::<CheckEnvironmentArgs>(name, args, schema)
+                .map(|_| Some(self.check_environment())),
+            PROPOSE_VERSION_CONTROL => tools::parse(name, args, schema)
+                .and_then(|args| self.propose_version_control(id, &call.id, args)),
             _ => Err(unknown_tool(name, agent)),
         }
     }
