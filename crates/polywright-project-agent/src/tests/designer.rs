@@ -546,6 +546,12 @@ fn a_panel_the_user_asks_for_is_planned_then_built_under_one_card() {
     let saved = record(&h, &task);
     let report = crate::tasks::task_report(&saved, saved.result.as_ref().unwrap());
     assert!(report.contains("Added Tests."), "{report}");
+    // The panel landed while it was built, and that counts as landing.
+    assert!(
+        report.ends_with("the user can undo them in History."),
+        "{report}"
+    );
+    assert!(saved.landed_files() > 0, "{report}");
     assert_eq!(saved.disposition, TaskDisposition::Landed);
     // The panel is in the project.
     let root = h.rig.project.root.clone();

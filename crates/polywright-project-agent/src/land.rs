@@ -130,16 +130,26 @@ impl Service {
         workspace: &Workspace,
         landing: Landing,
     ) {
+        // What landed earlier, a panel at a time while the task built them,
+        // is in the lander's history, not in this landing: it counts too.
+        let earlier: Vec<String> = self
+            .lander
+            .history()
+            .into_iter()
+            .flatten()
+            .filter(|landed| landed.task == record.id)
+            .flat_map(|landed| landed.files)
+            .map(|change| crate::pipeline::changed_path(&change).to_string())
+            .collect();
         let entry = record.landing.get_or_insert_with(TaskLanding::default);
         entry.problem = None;
         entry.details = None;
-        let new: Vec<String> = landing
-            .landed
-            .iter()
-            .chain(&landing.merged)
-            .filter(|path| !entry.files.contains(path))
-            .cloned()
-            .collect();
+        let mut new: Vec<String> = Vec::new();
+        for path in earlier.iter().chain(&landing.landed).chain(&landing.merged) {
+            if !entry.files.contains(path) && !new.contains(path) {
+                new.push(path.clone());
+            }
+        }
         entry.files.extend(new);
         self.reload_panels(&landing);
         if landing.conflicts.is_empty() {
