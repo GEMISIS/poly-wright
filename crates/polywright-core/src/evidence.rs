@@ -271,14 +271,6 @@ impl Evidence {
             .count()
     }
 
-    /// How many of the other projects use no version control.
-    pub fn others_without_vcs(&self) -> usize {
-        self.others
-            .iter()
-            .filter(|other| other.vcs.is_empty())
-            .count()
-    }
-
     /// Each tool the other projects use, with how many use it, most used
     /// first, then by name.
     pub fn tool_counts(&self) -> Vec<(String, usize)> {

@@ -25,8 +25,6 @@ pub mod space {
     pub const S40: f32 = 40.0;
     /// 48 points.
     pub const S48: f32 = 48.0;
-    /// 64 points.
-    pub const S64: f32 = 64.0;
 }
 
 /// Corner radii.

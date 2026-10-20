@@ -33,9 +33,15 @@ pub(crate) fn io(action: &str, path: &str, error: impl Display) -> LandError {
 }
 
 /// Whether the path made of `parts` is one landing leaves alone: `.git`
-/// anywhere, or PolyWright's own state other than the local panels.
+/// anywhere, or PolyWright's own state other than the local panels. Letter
+/// case does not matter, since macOS and Windows ignore it there: `.GIT/hooks`
+/// is `.git/hooks` on their disks.
 pub(crate) fn excluded<S: AsRef<str>>(parts: &[S]) -> bool {
-    let parts: Vec<&str> = parts.iter().map(AsRef::as_ref).collect();
+    let lower: Vec<String> = parts
+        .iter()
+        .map(|part| part.as_ref().to_ascii_lowercase())
+        .collect();
+    let parts: Vec<&str> = lower.iter().map(String::as_str).collect();
     if parts.contains(&".git") {
         return true;
     }
@@ -60,6 +66,28 @@ pub(crate) fn check(path: &str) -> Result<(), LandError> {
         true => Ok(()),
         false => Err(LandError::Refused(path.to_string())),
     }
+}
+
+/// [`LandError::Refused`] unless `path` under `root` is a regular file, or
+/// nothing yet, in a folder that stays inside `root` once symbolic links
+/// are followed: landing reads and writes only regular files inside the
+/// project and the workspace, never through a link.
+pub(crate) fn plain(root: &Path, path: &str) -> Result<(), LandError> {
+    let file = root.join(path);
+    let regular = file
+        .symlink_metadata()
+        .ok()
+        .is_none_or(|meta| meta.is_file());
+    let within = fs::canonicalize(root).map_err(|error| io("read", path, error))?;
+    let folder = file
+        .ancestors()
+        .skip(1)
+        .find(|dir| dir.symlink_metadata().is_ok())
+        .unwrap_or(root);
+    let inside = fs::canonicalize(folder).is_ok_and(|real| real.starts_with(&within));
+    (regular && inside)
+        .then_some(())
+        .ok_or_else(|| LandError::Refused(path.to_string()))
 }
 
 /// [`check`] every one of `paths`.
@@ -182,6 +210,46 @@ pub(crate) fn remove(file: &Path, path: &str) -> Result<(), LandError> {
         Err(error) if file.symlink_metadata().is_ok() => Err(io("remove", path, error)),
         _ => Ok(()),
     }
+}
+
+/// Make the folder `dir`, with the folders above it that are missing, for
+/// this user alone where the system has such permissions (`0o700` on
+/// Unix). A `dir` that is there already is made private too. Workspaces
+/// and landing history hold copies of the project, so no one else reads
+/// them.
+pub(crate) fn private_dir(dir: &Path) -> Result<(), LandError> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    owner_only(&mut builder);
+    builder
+        .create(dir)
+        .and_then(|()| restrict(dir))
+        .map_err(|error| io("make", &dir.display().to_string(), error))
+}
+
+/// Folders `builder` makes are for this user alone.
+#[cfg(unix)]
+fn owner_only(builder: &mut fs::DirBuilder) {
+    use std::os::unix::fs::DirBuilderExt;
+    builder.mode(0o700);
+}
+
+/// Windows folders take their permissions from the folder they are in,
+/// which is this user's own data folder.
+#[cfg(windows)]
+fn owner_only(_builder: &mut fs::DirBuilder) {}
+
+/// Make the folder `dir` this user's alone.
+#[cfg(unix)]
+fn restrict(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(dir, Permissions::from_mode(0o700))
+}
+
+/// Windows folders keep the permissions they were given.
+#[cfg(windows)]
+fn restrict(_dir: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 /// Remove the folder `dir` and everything in it; a folder that is not

@@ -55,7 +55,7 @@
 //!   `~0` is `~`, `~1` is `/`, and any other `~` is an error.
 //! - A file binding names a file relative to the project root, with `/`
 //!   between its parts, no `.` or `..` parts, no leading `/` and no drive, and
-//!   not inside `.git/` or `.polywright/worktrees/`. Its `"path"`, if any, is
+//!   no `.git` part, and not inside `.polywright/worktrees/`. Its `"path"`, if any, is
 //!   an absolute JSON Pointer (or `""` for the whole file).
 //!
 //! [`render`] resolves bindings: an absolute path (`/a/b`) from the data

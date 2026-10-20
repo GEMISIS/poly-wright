@@ -157,9 +157,6 @@ impl StateStore for TestStore {
         self.check("save_workspace")?;
         self.inner.save_workspace(workspace)
     }
-    fn worktree_path(&self, task: &TaskId) -> std::path::PathBuf {
-        self.inner.worktree_path(task)
-    }
     fn load_specialists(&self) -> Result<Vec<ProjectSpecialist>, StoreError> {
         self.check("load_specialists")?;
         self.inner.load_specialists()
@@ -1002,7 +999,7 @@ impl Rig {
             .with_file("src/app.js", "const accent = 'red';\n");
         let project = Project::open(temp.path()).unwrap();
         let store = Arc::new(TestStore {
-            inner: MemoryStateStore::new(&project.root),
+            inner: MemoryStateStore::default(),
             fail: Failures::default(),
             gate: Latch::default(),
         });
@@ -1053,7 +1050,7 @@ impl Rig {
     /// Without `.polywright/`.
     pub(crate) fn without_state(mut self) -> Self {
         self.store = Arc::new(TestStore {
-            inner: MemoryStateStore::new(&self.project.root),
+            inner: MemoryStateStore::default(),
             fail: Failures::default(),
             gate: Latch::default(),
         });

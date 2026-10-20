@@ -79,18 +79,10 @@ fn settings_without_onboarding_leave_it_out_of_the_file() {
 fn the_projects_folder_defaults_to_projects_in_the_home_directory() {
     let home = dirs::home_dir().unwrap();
     assert_eq!(default_projects_folder(), home.join("Projects"));
-    assert_eq!(
-        UserSettings::default().effective_projects_folder(),
-        home.join("Projects")
-    );
 }
 
 #[test]
 fn a_chosen_projects_folder_wins() {
-    assert_eq!(
-        custom().effective_projects_folder(),
-        PathBuf::from("/work/projects")
-    );
     let sandbox = PathBuf::from("/sandbox/Projects");
     assert_eq!(
         custom().projects_folder_or(sandbox.clone()),

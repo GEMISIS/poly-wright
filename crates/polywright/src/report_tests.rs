@@ -74,6 +74,7 @@ pub(crate) fn idle() -> ReportParts {
         rage: Arc::new(|_: &Rage, _: &Path| Err("not here".to_string())),
         now: stamp,
         system: system(),
+        keys: Arc::new(Vec::new),
     }
 }
 
@@ -111,6 +112,7 @@ pub(crate) fn machine(base: &Path) -> ReportParts {
         session: None,
         now: stamp,
         flush: || {},
+        keys: crash::Keys::default(),
     };
     let report = recorder.panic_report(
         "index out of bounds\nsecond line",
@@ -600,7 +602,7 @@ fn a_profiles_parts_are_its_own_folders() {
         ..Default::default()
     };
     let profile = Profile::sandbox(dirs).unwrap();
-    let parts = ReportParts::for_profile(&profile, Some("a3f70eb81"), idle().rage);
+    let parts = ReportParts::for_profile(&profile, Some("a3f70eb81"), idle().rage, idle().keys);
     let root = base.join("data/dev.polywright.app/profiles/sandbox");
     assert_eq!(parts.log_file, Some(root.join("logs/polywright.log")));
     assert_eq!(parts.crashes_dir(), Some(root.join("logs/crashes")));
@@ -671,6 +673,60 @@ fn what_was_left_out_is_counted_by_kind() {
             .excluded
             .contains(&"1 conversation with the Project Agent".to_string())
     );
+}
+
+/// A made-up Meta key, of no shape the redactor knows on its own.
+const FAKE_KEY: &str = "MUSE-fake-7f3a9c2e1b";
+
+#[test]
+fn the_stored_keys_are_whichever_the_credentials_hold() {
+    use polywright_backend::fake::FakeCredentials;
+    let none = FakeCredentials::new(None);
+    assert!(stored_keys(&none).is_empty());
+    let one = FakeCredentials::new(Some(Secret::new(FAKE_KEY.to_string())));
+    let keys = stored_keys(&one);
+    let exposed: Vec<&str> = keys.iter().map(Secret::expose).collect();
+    assert_eq!(
+        exposed,
+        [FAKE_KEY, FAKE_KEY],
+        "PolyWright's own, then Leviath's"
+    );
+}
+
+#[test]
+fn a_report_never_carries_the_stored_key() {
+    let temp = tempfile::tempdir().unwrap();
+    let logs = temp.path().join("logs");
+    fs::create_dir_all(&logs).unwrap();
+    let log = logs.join("polywright.log");
+    fs::write(
+        &log,
+        logged(0, &format!(" INFO polywright: pasted {FAKE_KEY}")),
+    )
+    .unwrap();
+    let out = temp.path().join("Downloads");
+    fs::create_dir_all(&out).unwrap();
+    let parts = ReportParts {
+        log_file: Some(log),
+        out_dir: Some(out),
+        keys: Arc::new(|| vec![Secret::new(FAKE_KEY.to_string())]),
+        ..idle()
+    };
+    let request = BundleRequest {
+        project: None,
+        items: vec![BundleItemKind::AppLogs],
+        title: String::new(),
+        description: format!("my key is {FAKE_KEY}"),
+        display_scale: None,
+    };
+    let result = build(&parts, &request).unwrap();
+    let files = unzip(&result.path);
+    let logged = file(&files, "logs/polywright.log");
+    assert!(logged.contains("polywright: pasted [redacted]"), "{logged}");
+    for (name, text) in &files {
+        assert!(!text.contains(FAKE_KEY), "{name}");
+    }
+    assert!(!result.summary_markdown.contains(FAKE_KEY));
 }
 
 #[test]

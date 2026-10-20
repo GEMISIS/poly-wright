@@ -144,7 +144,10 @@ impl FsLander {
         record: &mut Record,
         landing: &mut Landing,
     ) -> Result<(), LandError> {
-        let Versions { base, ours, theirs } = self.versions(folders, path)?;
+        let Versions { base, ours, theirs } = tree::check(path)
+            .and_then(|()| tree::plain(&self.project, path))
+            .and_then(|()| tree::plain(&folders.0, path))
+            .and_then(|()| self.versions(folders, path))?;
         let written = match merge::reconcile(base.as_deref(), ours.as_deref(), theirs.as_deref()) {
             Outcome::Unchanged => {
                 landing.merged.push(path.to_string());
@@ -183,7 +186,9 @@ impl FsLander {
         let file = self.project.join(path);
         let after = history::fetch(&self.dir, entry.after.as_deref())?;
         let before = history::fetch(&self.dir, entry.before.as_deref())?;
-        let ours = tree::read(&file, path)?;
+        let ours = tree::check(path)
+            .and_then(|()| tree::plain(&self.project, path))
+            .and_then(|()| tree::read(&file, path))?;
         let mode = tree::permissions(&file);
         match merge::reconcile(after.as_deref(), ours.as_deref(), before.as_deref()) {
             Outcome::Unchanged => {
@@ -256,7 +261,8 @@ impl FsLander {
 impl Lander for FsLander {
     fn open(&self, task: &TaskId) -> Result<Workspace, LandError> {
         let folders = self.folders(task)?;
-        tree::remove_tree(&folders.0)
+        tree::private_dir(&self.dir)
+            .and_then(|()| tree::remove_tree(&folders.0))
             .and_then(|()| tree::remove_tree(&folders.1))
             .and_then(|()| {
                 self.copy_project(&folders).inspect_err(|_| {
@@ -317,7 +323,7 @@ impl Lander for FsLander {
         tree::check_all(paths.unwrap_or_default())?;
         let task = &workspace.task;
         let folders = self.require(workspace)?;
-        let changes = self.changes(workspace)?;
+        let changes = tree::private_dir(&self.dir).and_then(|()| self.changes(workspace))?;
         let mut record = history::load(&self.dir, task)?.unwrap_or_else(|| Record::new(task));
         let mut landing = Landing::default();
         changes
@@ -335,11 +341,13 @@ impl Lander for FsLander {
         contents: Option<&[u8]>,
     ) -> Result<Landing, LandError> {
         let _held = self.hold();
-        tree::check(path)?;
         let task = &workspace.task;
         let folders = self.folders(task)?;
         let file = self.project.join(path);
-        let ours = tree::read(&file, path)?;
+        let ours = tree::check(path)
+            .and_then(|()| tree::plain(&self.project, path))
+            .and_then(|()| tree::private_dir(&self.dir))
+            .and_then(|()| tree::read(&file, path))?;
         let like = match ours.is_some() {
             true => file.clone(),
             false => folders.0.join(path),

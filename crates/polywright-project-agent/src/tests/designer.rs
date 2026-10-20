@@ -537,8 +537,7 @@ fn a_panel_the_user_asks_for_is_planned_then_built_under_one_card() {
         built("roadmap", "Roadmap v2"),
     ]));
     finish(&h, &task, TaskStatus::Succeeded, "Built it.");
-    // Its card says what it built; what the agent reads of it says it
-    // landed.
+    // Its card, and what the agent reads of it, say what it built.
     h.message("the task's card", &|c| {
         matches!(c, MessageContent::TaskFinished { summary, .. } if summary.starts_with(&format!(
             "Built it.\n\nAdded Tests.\n\n{OUTSIDE}\n- roadmap: it is an existing panel"
@@ -546,10 +545,13 @@ fn a_panel_the_user_asks_for_is_planned_then_built_under_one_card() {
     });
     let saved = record(&h, &task);
     let report = crate::tasks::task_report(&saved, saved.result.as_ref().unwrap());
+    assert!(report.contains("Added Tests."), "{report}");
+    // The panel landed while it was built, and that counts as landing.
     assert!(
         report.ends_with("the user can undo them in History."),
         "{report}"
     );
+    assert!(saved.landed_files() > 0, "{report}");
     assert_eq!(saved.disposition, TaskDisposition::Landed);
     // The panel is in the project.
     let root = h.rig.project.root.clone();
@@ -1086,6 +1088,16 @@ fn a_builder_that_cannot_start_ends_its_task() {
     h.stop();
 }
 
+/// Where an older version's task `task` worked: its git worktree, under
+/// `.polywright/worktrees/` in the project.
+pub(crate) fn worktree(rig: &Rig, task: &TaskId) -> std::path::PathBuf {
+    rig.project
+        .root
+        .join(".polywright")
+        .join("worktrees")
+        .join(&task.0)
+}
+
 /// A rig whose store holds a panel designer task left running as `run`,
 /// with the designer in its catalog.
 pub(crate) fn left_running(run: &str) -> (Rig, TaskId) {
@@ -1098,7 +1110,7 @@ pub(crate) fn left_running(run: &str) -> (Rig, TaskId) {
         title: "Make a test panel".to_string(),
         instructions: "Tests.".to_string(),
         constraints: Vec::new(),
-        workdir: rig.store.worktree_path(&task),
+        workdir: worktree(&rig, &task),
         branch: Some(format!("polywright/{}", task.0)),
         base: Some(BASE.to_string()),
         created_at: chrono::Utc::now(),
@@ -1161,7 +1173,7 @@ fn a_builder_followed_after_a_restart_is_read_when_it_ends() {
     });
     let summary = record(&h, &task).result.unwrap().summary;
     assert!(summary.starts_with("Added Tests."), "{summary}");
-    let worktree = h.rig.store.worktree_path(&task);
+    let worktree = worktree(&h.rig, &task);
     assert!(panel::panel_path(&worktree, PanelStorage::Committed, "tests").exists());
     // Nothing planned is known: the count is what was built.
     assert_eq!(building(&h.all(), &task), [(0, 1, Vec::new(), 0)]);

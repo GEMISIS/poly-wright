@@ -186,7 +186,6 @@ fn the_other_projects_are_read_for_their_version_control_and_tools() {
     );
     assert_eq!(evidence.others[4].tools, ["JavaScript", "pnpm"]);
     assert_eq!(evidence.others_using(VcsKind::Git), 2);
-    assert_eq!(evidence.others_without_vcs(), 1);
     assert_eq!(
         evidence.tool_counts()[0],
         ("JavaScript".to_string(), 1),

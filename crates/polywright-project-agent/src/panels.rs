@@ -19,7 +19,7 @@ use std::path::{Component, Path};
 
 use polywright_backend::tools::{PanelsDesigned, PanelsPlanned};
 use polywright_core::panel::{self, PanelFile, PanelStorage};
-use polywright_core::task::{TaskRecord, TaskResult};
+use polywright_core::task::{TaskLanding, TaskRecord, TaskResult};
 use serde_json::Value;
 
 use crate::pipeline::Phase;
@@ -75,6 +75,10 @@ pub(crate) struct Gathered {
     pub(crate) kept_out: Vec<String>,
     /// Why the workspace could not be checked, when it could not.
     pub(crate) unfenced: Option<String>,
+    /// The paths that alone may land, when what the run may not keep could
+    /// not be put back; `None` with [`Gathered::unfenced`] set when even
+    /// they could not be told, and then nothing lands.
+    pub(crate) allowed: Option<Vec<String>>,
 }
 
 impl Service {
@@ -163,6 +167,21 @@ fn inside(path: &str) -> bool {
 }
 
 impl Gathered {
+    /// Hold `record`'s landing to what the fence lets through, when the
+    /// fence could not put back what the run may not keep: only
+    /// [`Gathered::allowed`] lands, or, when even that could not be told,
+    /// nothing does.
+    pub(crate) fn hold(&self, record: &mut TaskRecord) {
+        let Some(why) = &self.unfenced else {
+            return;
+        };
+        let landing = record.landing.get_or_insert_with(TaskLanding::default);
+        match &self.allowed {
+            Some(allowed) => landing.fence = Some(allowed.clone()),
+            None => landing.unfenced = Some(why.clone()),
+        }
+    }
+
     /// Say in the task's summary what was added and what was not, after
     /// what the designer said: its answer, when it is a `PanelsDesigned`
     /// (or a plan, for a task that ended before it built), becomes readable

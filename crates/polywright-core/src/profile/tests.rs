@@ -51,7 +51,6 @@ fn the_real_installation_keeps_every_path_it_always_had() {
     assert_eq!(real.log_dir(), None, "it logs where it always has");
     assert_eq!(real.as_sandbox(), None);
     assert_eq!(real.label(), None);
-    assert!(real.uses_env_keys());
     assert!(real.args().is_empty());
     assert_eq!(real.dirs(), &BaseDirs::system());
 }
@@ -102,7 +101,6 @@ fn a_sandbox_keeps_everything_under_its_root() {
     assert_eq!(profile.log_dir(), Some(root.join("logs")));
     assert_eq!(profile.projects_folder(), root.join("Projects"));
     assert_eq!(profile.landing_dir(), Some(root.join("landing")));
-    assert!(!profile.uses_env_keys());
     assert_eq!(profile.args(), vec!["--sandbox"]);
 }
 

@@ -129,7 +129,7 @@ fn an_image_refuses_what_it_cannot_show() {
         ),
         (
             json!({"id": "c", "component": "Image", "src": "../a.png", "alt": "A"}),
-            r#"component "c" (Image): "src" "../a.png" can't be used: it has a "." or ".." part; name a file relative to the project root, with "/" between its parts and no "." or ".." parts, outside .git/ and .polywright/worktrees/, such as "docs/architecture.md""#.to_owned(),
+            r#"component "c" (Image): "src" "../a.png" can't be used: it has a "." or ".." part; name a file relative to the project root, with "/" between its parts and no "." or ".." parts, with no .git part and outside .polywright/worktrees/, such as "docs/architecture.md""#.to_owned(),
         ),
         (
             json!({"id": "c", "component": "Image", "src": "a.png", "alt": "A", "fit": "fill"}),
@@ -213,7 +213,7 @@ fn a_video_refuses_what_it_cannot_play() {
         ),
         (
             json!({"id": "c", "component": "Video", "file": ".git/a.mp4"}),
-            r#"component "c" (Video): "file" ".git/a.mp4" can't be used: it points into .git/; name a file relative to the project root, with "/" between its parts and no "." or ".." parts, outside .git/ and .polywright/worktrees/, such as "docs/architecture.md""#.to_owned(),
+            r#"component "c" (Video): "file" ".git/a.mp4" can't be used: it points into .git/; name a file relative to the project root, with "/" between its parts and no "." or ".." parts, with no .git part and outside .polywright/worktrees/, such as "docs/architecture.md""#.to_owned(),
         ),
         (
             json!({"id": "c", "component": "Video", "file": "a.mp4", "muted": "yes"}),

@@ -575,7 +575,9 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     );
     // The scaffold landed like every task, and its workspace closed; git
     // was never asked to merge anything.
-    let calls = h.rig.lander.calls();
+    let calls: Vec<String> = (h.rig.lander.calls().into_iter())
+        .filter(|call| call != "history")
+        .collect();
     assert!(
         calls
             .windows(2)

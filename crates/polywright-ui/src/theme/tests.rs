@@ -264,7 +264,6 @@ fn the_metrics_sit_on_the_grid() {
         space::S32,
         space::S40,
         space::S48,
-        space::S64,
     ] {
         assert_eq!(gap % 2.0, 0.0);
     }

@@ -112,7 +112,7 @@ fn the_project_agent_shuts_its_backend_down_before_join_returns() {
         Vec::new(),
     ));
     let parts = ServiceParts {
-        store: Arc::new(MemoryStateStore::new(&project.root)),
+        store: Arc::new(MemoryStateStore::default()),
         vcs: Arc::new(GitVcs::new(&project.root)),
         lander: Arc::new(FakeLander::new(&temp.path().join("landing"))),
         settings: Arc::new(MemorySettingsStore::default()),
@@ -138,13 +138,16 @@ fn the_project_agent_shuts_its_backend_down_before_join_returns() {
     let threads = ServiceThreads::default();
     let link = threads.spawn(parts, no_repaint());
     assert!(link.send(Command::LoadSetup));
-    let mut reported = false;
-    wait_until("the setup report", &mut || {
-        reported |= link
+    // LoadSetup reports at once, then probes the backend on a job of its
+    // own and reports again; its last word is Integrations. Waiting for
+    // only the first report let the probe's calls land after Shutdown.
+    let mut finished = false;
+    wait_until("LoadSetup's last report", &mut || {
+        finished |= link
             .drain()
             .iter()
-            .any(|event| format!("{event:?}").starts_with("Setup("));
-        reported
+            .any(|event| format!("{event:?}").starts_with("Integrations"));
+        finished
     });
     drop(link);
     assert_eq!(threads.join(PATIENT), 0);

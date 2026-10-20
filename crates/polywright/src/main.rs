@@ -22,7 +22,7 @@ use polywright::launcher::{self, FolderPicker, LauncherParts, SystemSpawner};
 use polywright::notify::OsNotifier;
 use polywright::parts::{self, Makers};
 use polywright::profile::{SandboxTools, leviath_isolation};
-use polywright::report::{ReportParts, SystemFacts};
+use polywright::report::{self, ReportParts, SystemFacts};
 use polywright::{
     Doorbell, Host, POLL_INTERVAL, SHUTDOWN_TIMEOUT, ServiceRequest, ServiceThreads, SystemEnv,
     crash, detach, logging, run_from,
@@ -228,7 +228,14 @@ fn report_parts(profile: &Profile) -> ReportParts {
     let rage = Arc::new(move |which: &Rage, out: &Path| {
         polywright_leviath::rage_now(&leviath_parts(&leviath), which, out)
     });
-    ReportParts::for_profile(profile, COMMIT, rage)
+    ReportParts::for_profile(profile, COMMIT, rage, stored_keys(profile))
+}
+
+/// Reads the Meta keys `profile` may use, so bug and crash reports replace
+/// them wherever they appear. Called off the UI thread.
+fn stored_keys(profile: &Profile) -> Arc<crash::KeyReader> {
+    let profile = profile.clone();
+    Arc::new(move || report::stored_keys(&credentials(&profile)))
 }
 
 /// The commit this build was made from, when the build said.
@@ -262,7 +269,9 @@ fn launch_gui(cfg: LaunchConfig, services: Arc<ServiceThreads>) -> anyhow::Resul
     let log_file = logging::profile_log_file(&cfg.profile, std::env::consts::OS);
     let facts =
         SystemFacts::this_build(&cfg.profile, COMMIT).crash_facts(cfg.profile.dirs().home.clone());
-    let _session = crash::start(log_file, facts, logging::flush);
+    let keys = crash::Keys::default();
+    crash::read_keys(&keys, stored_keys(&cfg.profile));
+    let _session = crash::start(log_file, facts, logging::flush, keys);
     let test_crash = std::env::var_os(crash::TEST_CRASH_ENV);
     if crash::test_crash_requested(cfg!(debug_assertions), test_crash.as_deref()) {
         panic!("{}", crash::TEST_CRASH_MESSAGE);

@@ -158,12 +158,6 @@ impl Profile {
         self.sandbox.as_ref().map(|_| SANDBOX_LABEL)
     }
 
-    /// Whether API keys in the environment are used: for the real
-    /// installation only.
-    pub fn uses_env_keys(&self) -> bool {
-        self.sandbox.is_none()
-    }
-
     /// The folder holding the settings and recents files.
     pub fn config_dir(&self) -> Option<PathBuf> {
         match &self.sandbox {

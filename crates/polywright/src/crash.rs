@@ -26,8 +26,10 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 use chrono::{DateTime, Utc};
+use polywright_core::Secret;
 use polywright_core::diagnostics::{CrashReport, Redactor, UNCLEAN_EXIT};
 
 /// The folder beside the log file that holds crash reports.
@@ -96,14 +98,42 @@ pub struct Recorder {
     pub now: fn() -> DateTime<Utc>,
     /// Writes out the log lines still queued, before the tail is read.
     pub flush: fn(),
+    /// The keys every report replaces wherever they appear, once they have
+    /// been read ([`read_keys`]).
+    pub keys: Keys,
+}
+
+/// Reads the keys a report must never carry: the Meta key PolyWright
+/// stores, and Leviath's it shares. A seam: the binary reads the OS
+/// credential store ([`crate::report::stored_keys`]); tests pass made-up
+/// keys.
+pub type KeyReader = dyn Fn() -> Vec<Secret> + Send + Sync;
+
+/// The keys a report replaces exactly, once they have been read. The panic
+/// hook only ever looks, so it never waits for the credential store.
+pub type Keys = Arc<OnceLock<Vec<Secret>>>;
+
+/// Read the keys into `keys` with `read`, on a thread of its own: the
+/// credential store can be slow, or ask the user, and this runs as the
+/// window opens. Until they are in, a report is redacted by the keys'
+/// shapes alone.
+pub fn read_keys(keys: &Keys, read: Arc<KeyReader>) {
+    let keys = Arc::clone(keys);
+    let thread = std::thread::Builder::new().name("polywright-crash-keys".to_string());
+    let _ = thread.spawn(move || keys.set(read()));
 }
 
 impl Recorder {
     fn redactor(&self) -> Redactor {
-        match &self.facts.home {
+        let redactor = match &self.facts.home {
             Some(home) => Redactor::with_home(home),
             None => Redactor::default(),
-        }
+        };
+        self.keys
+            .get()
+            .into_iter()
+            .flatten()
+            .fold(redactor, |redactor, key| redactor.with_secret(key.expose()))
     }
 
     /// The log's last [`TAIL_LINES`] lines, redacted.
@@ -395,7 +425,13 @@ pub fn dismiss(dir: &Path, id: &str) -> io::Result<()> {
 /// unclean exits, mark this session, and install the panic hook. Hold the
 /// returned session until the window closes; dropping it is the clean exit.
 /// With no log file there is nowhere to keep reports, and nothing starts.
-pub fn start(log_file: Option<PathBuf>, facts: CrashFacts, flush: fn()) -> Option<Session> {
+/// Every report replaces `keys` exactly, once they are read.
+pub fn start(
+    log_file: Option<PathBuf>,
+    facts: CrashFacts,
+    flush: fn(),
+    keys: Keys,
+) -> Option<Session> {
     let log_file = log_file?;
     let name = session_name(Utc::now(), std::process::id());
     let mut recorder = Recorder {
@@ -405,6 +441,7 @@ pub fn start(log_file: Option<PathBuf>, facts: CrashFacts, flush: fn()) -> Optio
         session: None,
         now: Utc::now,
         flush,
+        keys,
     };
     let session = match Session::begin(&recorder, &name) {
         Ok((session, found)) => {

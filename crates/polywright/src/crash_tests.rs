@@ -30,6 +30,7 @@ fn recorder(base: &Path) -> Recorder {
         session: None,
         now: stamp,
         flush: no_flush,
+        keys: Keys::default(),
     }
 }
 
@@ -82,6 +83,33 @@ fn a_panic_report_is_redacted_and_keeps_the_logs_tail() {
     assert_eq!(
         report.log_tail.last().map(String::as_str),
         Some("OPENAI_API_KEY=[redacted] in ~/x")
+    );
+}
+
+/// A made-up Meta key, of no shape the redactor knows on its own.
+const FAKE_KEY: &str = "MUSE-fake-7f3a9c2e1b";
+
+#[test]
+fn the_stored_key_is_read_off_the_ui_thread_and_never_reported() {
+    let temp = tempfile::tempdir().unwrap();
+    write_log(temp.path(), &[&format!("pasted {FAKE_KEY} here")]);
+    let recorder = recorder(temp.path());
+    // Before the key is read, only its shape could give it away.
+    let early = recorder.unclean_report();
+    assert_eq!(early.log_tail, [format!("pasted {FAKE_KEY} here")]);
+
+    read_keys(
+        &recorder.keys,
+        Arc::new(|| vec![Secret::new(FAKE_KEY.to_string())]),
+    );
+    polywright_testkit::wait_until("the keys to be read", &mut || recorder.keys.get().is_some());
+    let report = recorder.panic_report(&format!("Meta refused {FAKE_KEY}"), None, None, FAKE_KEY);
+    assert_eq!(report.message, "Meta refused [redacted]");
+    assert_eq!(report.backtrace, "[redacted]");
+    assert_eq!(report.log_tail, ["pasted [redacted] here"]);
+    assert_eq!(
+        recorder.unclean_report().log_tail,
+        ["pasted [redacted] here"]
     );
 }
 

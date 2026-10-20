@@ -196,17 +196,9 @@ fn before_init_reads_are_empty_and_writes_are_refused() {
 }
 
 #[test]
-fn worktrees_live_under_the_state_directory() {
+fn the_state_directory_is_in_the_project() {
     let temp = TempProject::new();
     let store = FsStateStore::new(temp.path());
-    let task = TaskId("task_7".to_string());
-    assert_eq!(
-        store.worktree_path(&task),
-        temp.path()
-            .join(".polywright")
-            .join("worktrees")
-            .join("task_7")
-    );
     assert_eq!(store.dir(), temp.path().join(".polywright"));
 }
 
@@ -214,9 +206,12 @@ fn worktrees_live_under_the_state_directory() {
 fn init_lays_out_the_state_directory() {
     let (_temp, store) = initialized();
     assert!(store.exists());
-    for dir in [CONVERSATIONS_DIR, TASKS_DIR, WORKTREES_DIR] {
+    for dir in [CONVERSATIONS_DIR, TASKS_DIR] {
         assert!(store.dir().join(dir).is_dir(), "{dir}");
     }
+    // Tasks work outside the project; an older version's worktrees stay
+    // ignored.
+    assert!(!store.dir().join("worktrees").exists());
     assert_eq!(
         std::fs::read_to_string(store.dir().join(".gitignore")).unwrap(),
         "conversations/\ntasks/\nworktrees/\nlocal/\n"
@@ -259,7 +254,7 @@ fn init_completes_a_bare_state_directory() {
 fn fresh_clone() -> (TempProject, FsStateStore, String) {
     let (temp, store) = initialized();
     store.append_decision(&decision("dec_1", "first")).unwrap();
-    for dir in [CONVERSATIONS_DIR, TASKS_DIR, WORKTREES_DIR] {
+    for dir in [CONVERSATIONS_DIR, TASKS_DIR] {
         std::fs::remove_dir_all(store.dir().join(dir)).unwrap();
     }
     let manifest = std::fs::read_to_string(store.dir().join(MANIFEST_FILE)).unwrap()
@@ -306,7 +301,7 @@ fn init_restores_a_fresh_clone_without_touching_its_manifest() {
     let (_temp, store, manifest) = fresh_clone();
     std::fs::remove_file(store.dir().join(GITIGNORE_FILE)).unwrap();
     store.init(&ProjectManifest::named("other")).unwrap();
-    for dir in [CONVERSATIONS_DIR, TASKS_DIR, WORKTREES_DIR] {
+    for dir in [CONVERSATIONS_DIR, TASKS_DIR] {
         assert!(store.dir().join(dir).is_dir(), "{dir}");
     }
     assert_eq!(
@@ -802,7 +797,7 @@ fn a_task_record_written_before_bases_still_loads() {
 #[test]
 fn memory_state_starts_uninitialized_and_keeps_the_first_manifest() {
     let temp = TempProject::new();
-    let store = MemoryStateStore::new(temp.path());
+    let store = MemoryStateStore::default();
     assert!(!store.exists());
     assert_eq!(store.load_manifest().unwrap(), None);
     store.init(&manifest()).unwrap();
@@ -821,8 +816,7 @@ fn memory_state_starts_uninitialized_and_keeps_the_first_manifest() {
 
 #[test]
 fn memory_state_holds_every_kind_of_record() {
-    let temp = TempProject::new();
-    let store = MemoryStateStore::new(temp.path());
+    let store = MemoryStateStore::default();
     let first = ConversationId("conv_1".to_string());
     let second = ConversationId("conv_2".to_string());
 
@@ -860,20 +854,11 @@ fn memory_state_holds_every_kind_of_record() {
     );
     store.save_workspace(&workspace()).unwrap();
     assert_eq!(store.load_workspace().unwrap(), workspace());
-
-    assert_eq!(
-        store.worktree_path(&TaskId("task_a".to_string())),
-        temp.path()
-            .join(".polywright")
-            .join("worktrees")
-            .join("task_a")
-    );
 }
 
 #[test]
 fn memory_state_survives_a_poisoned_lock() {
-    let temp = TempProject::new();
-    let store = MemoryStateStore::new(temp.path());
+    let store = MemoryStateStore::default();
     poison(&store.state);
     let conversation = ConversationId("conv_1".to_string());
 
@@ -1007,8 +992,7 @@ fn an_unreadable_agents_directory_is_an_io_error() {
 
 #[test]
 fn memory_specialists_are_listed_by_id_and_survive_a_poisoned_lock() {
-    let temp = TempProject::new();
-    let store = MemoryStateStore::new(temp.path());
+    let store = MemoryStateStore::default();
     poison(&store.state);
     store.save_specialist(&specialist("b")).unwrap();
     store.save_specialist(&specialist("a")).unwrap();
@@ -1038,8 +1022,7 @@ fn conversations_are_listed_oldest_first_on_disk_and_in_memory() {
         ["conv_a", "conv_b"]
     );
 
-    let temp = tempfile::tempdir().unwrap();
-    let memory = MemoryStateStore::new(temp.path());
+    let memory = MemoryStateStore::default();
     memory.init(&manifest()).unwrap();
     for id in ["conv_b", "conv_a"] {
         memory
@@ -1098,8 +1081,7 @@ fn a_creation_record_that_cannot_be_read_says_why() {
 
 #[test]
 fn memory_keeps_the_creation_record_too() {
-    let temp = tempfile::tempdir().unwrap();
-    let memory = MemoryStateStore::new(temp.path());
+    let memory = MemoryStateStore::default();
     assert_eq!(memory.load_creation().unwrap(), None);
     memory.save_creation(&creation()).unwrap();
     assert_eq!(memory.load_creation().unwrap(), Some(creation()));
@@ -1182,8 +1164,7 @@ fn a_panel_plan_that_cannot_be_read_or_removed_says_why() {
 
 #[test]
 fn memory_keeps_panel_plans_too() {
-    let temp = tempfile::tempdir().unwrap();
-    let memory = MemoryStateStore::new(temp.path());
+    let memory = MemoryStateStore::default();
     memory.save_panel_plan(&plan("task_a")).unwrap();
     assert_eq!(memory.load_panel_plans().unwrap(), [plan("task_a")]);
     memory

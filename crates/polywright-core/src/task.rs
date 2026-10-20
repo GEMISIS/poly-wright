@@ -95,6 +95,15 @@ pub struct TaskLanding {
     /// The technical detail behind `problem`, for a Details toggle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<String>,
+    /// The only files it may land, when its write fence could not put back
+    /// what it may not keep: the fence holds its landing to these instead.
+    /// `None` lands every file it changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fence: Option<Vec<String>>,
+    /// Why its write fence could not tell what it may keep, when it could
+    /// not: then nothing it changed lands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unfenced: Option<String>,
 }
 
 /// A file a task and the project both changed, in ways that did not merge.
@@ -464,6 +473,8 @@ mod tests {
             undoing: true,
             problem: Some("It couldn't land.".to_string()),
             details: Some("disk full".to_string()),
+            fence: Some(vec!["a.css".to_string()]),
+            unfenced: Some("the workspace could not be read".to_string()),
         });
         record.resolves = Some(TaskId("task_0".to_string()));
         assert_eq!(record.landed_files(), 2);

@@ -18,8 +18,9 @@
 //! ```
 //!
 //! Every text file passes through the [`Redactor`] first, and the home
-//! folder is written as `~`. Keys live in the system's credential store,
-//! which nothing here reads. Conversations are read from the project's
+//! folder is written as `~`. Keys live in the system's credential store;
+//! they are read only to be replaced wherever they appear
+//! ([`ReportParts::keys`]), and never written anywhere. Conversations are read from the project's
 //! `.polywright/conversations` through its store, and only when chosen.
 //! The zip goes to the user's Downloads folder, or PolyWright's data folder
 //! when there is none. Every effect goes through [`ReportParts`], so tests
@@ -34,19 +35,22 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use chrono::{DateTime, Duration, Local, Utc};
+use polywright_backend::CredentialProvider;
 use polywright_core::MARKER_DIR;
+use polywright_core::Secret;
 use polywright_core::conversation::{Message, MessageContent, Role};
 use polywright_core::diagnostics::{
     BundleItem, BundleItemKind, BundleRequest, BundleResult, CrashReport, Redactor,
 };
 use polywright_core::profile::Profile;
+use polywright_core::settings::CredentialSource;
 use polywright_core::store::FsStateStore;
 use polywright_core::store::{
     CONVERSATIONS_DIR, MANIFEST_FILE, StateStore, TranscriptRecord, WORKSPACE_FILE,
 };
 use polywright_leviath::Rage;
 
-use crate::crash::{self, CrashFacts};
+use crate::crash::{self, CrashFacts, KeyReader};
 use crate::logging::{previous_log, profile_log_file};
 
 pub use archive::Entry;
@@ -94,6 +98,19 @@ pub struct ReportParts {
     pub now: fn() -> DateTime<Utc>,
     /// The build and machine.
     pub system: SystemFacts,
+    /// Reads the keys a report replaces exactly, wherever they appear. It
+    /// is called as a report is listed or built, on the launcher's thread.
+    pub keys: Arc<KeyReader>,
+}
+
+/// Every Meta key `credentials` holds: PolyWright's own, and Leviath's it
+/// shares, whichever are there. Only ever handed to a [`Redactor`], never
+/// logged.
+pub fn stored_keys(credentials: &dyn CredentialProvider) -> Vec<Secret> {
+    [CredentialSource::PolyWright, CredentialSource::Leviath]
+        .into_iter()
+        .filter_map(|source| credentials.key(source).ok())
+        .collect()
 }
 
 impl SystemFacts {
@@ -123,8 +140,14 @@ impl SystemFacts {
 impl ReportParts {
     /// The parts for `profile` on this machine: its log, its settings, its
     /// reports folder, its home folder and its project stores, with `rage`
-    /// for the task runner's bundles.
-    pub fn for_profile(profile: &Profile, commit: Option<&str>, rage: Arc<RageRunner>) -> Self {
+    /// for the task runner's bundles and `keys` for the keys every report
+    /// replaces.
+    pub fn for_profile(
+        profile: &Profile,
+        commit: Option<&str>,
+        rage: Arc<RageRunner>,
+        keys: Arc<KeyReader>,
+    ) -> Self {
         Self {
             log_file: profile_log_file(profile, std::env::consts::OS),
             settings_file: profile.settings_path(),
@@ -134,6 +157,7 @@ impl ReportParts {
             rage,
             now: Utc::now,
             system: SystemFacts::this_build(profile, commit),
+            keys,
         }
     }
 
@@ -143,10 +167,13 @@ impl ReportParts {
     }
 
     fn redactor(&self) -> Redactor {
-        match &self.home {
+        let redactor = match &self.home {
             Some(home) => Redactor::with_home(home),
             None => Redactor::default(),
-        }
+        };
+        (self.keys)()
+            .iter()
+            .fold(redactor, |redactor, key| redactor.with_secret(key.expose()))
     }
 }
 

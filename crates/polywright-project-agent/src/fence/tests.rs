@@ -325,3 +325,82 @@ fn the_fence_puts_back_what_a_designer_may_not_keep() {
         Some("couldn't changes a test path: a test failure")
     );
 }
+
+#[test]
+fn a_fence_that_cannot_put_back_lands_only_what_it_allows() {
+    use polywright_core::landing::{FileChange as Landed, Lander};
+    let unit = Rig::new(Vec::new()).unit();
+    let lander = &unit.rig.lander;
+    let mut record = designer_task(None, "Roadmap");
+    lander.open(&record.id).unwrap();
+    lander.set_changes(
+        &record.id,
+        vec![
+            Landed::Added("docs/roadmap.md".to_string()),
+            Landed::Modified("src/App.tsx".to_string()),
+            Landed::Modified(".git/hooks/pre-commit".to_string()),
+        ],
+    );
+    lander.fail("revert");
+    let mut gathered = Gathered {
+        owned: ids(&["roadmap"]),
+        ..Gathered::default()
+    };
+    unit.service.fence(&record, &mut gathered);
+    assert_eq!(gathered.allowed, Some(vec!["docs/roadmap.md".to_string()]));
+    gathered.hold(&mut record);
+    let held = record.landing.clone().unwrap();
+    assert_eq!(held.fence, Some(vec!["docs/roadmap.md".to_string()]));
+    assert_eq!(held.unfenced, None);
+    unit.service.settle(&mut record);
+    assert!(
+        lander
+            .calls()
+            .contains(&"land task_d docs/roadmap.md".to_string()),
+        "{:?}",
+        lander.calls()
+    );
+    assert_eq!(record.disposition, TaskDisposition::Landed);
+    assert_eq!(record.landing.unwrap().files, ["docs/roadmap.md"]);
+}
+
+#[test]
+fn a_fence_that_cannot_tell_what_changed_lands_nothing() {
+    use polywright_core::landing::Lander;
+    let unit = Rig::new(Vec::new()).unit();
+    let lander = &unit.rig.lander;
+    let mut record = designer_task(None, "Roadmap");
+    lander.open(&record.id).unwrap();
+    lander.fail("changes");
+    let mut gathered = Gathered::default();
+    unit.service.fence(&record, &mut gathered);
+    assert_eq!(gathered.allowed, None);
+    gathered.hold(&mut record);
+    let error = "couldn't changes a test path: a test failure";
+    assert_eq!(
+        record.landing.as_ref().unwrap().unfenced.as_deref(),
+        Some(error)
+    );
+    unit.service.settle(&mut record);
+    assert!(
+        !lander.calls().iter().any(|call| call.starts_with("land")),
+        "{:?}",
+        lander.calls()
+    );
+    assert_eq!(record.disposition, TaskDisposition::Pending);
+    let landing = record.landing.clone().unwrap();
+    assert_eq!(landing.problem.as_deref(), Some(crate::land::NOT_FENCED));
+    assert_eq!(landing.details.as_deref(), Some(error));
+    // Landing it later is held the same way.
+    lander.clear("changes");
+    unit.service.land_task(&mut record);
+    assert!(!lander.calls().iter().any(|call| call.starts_with("land")));
+
+    // A fence that held lets everything through, and a task that is not
+    // held lands as it always did.
+    let clean = Gathered::default();
+    clean.hold(&mut record);
+    let mut free = designer_task(None, "Free");
+    clean.hold(&mut free);
+    assert_eq!(free.landing, None);
+}

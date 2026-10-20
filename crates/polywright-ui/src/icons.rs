@@ -64,7 +64,7 @@ pub enum Icon {
     Tasks,
     /// Decisions.
     Book,
-    /// Changes.
+    /// History: what landed, and a conflict's comparison.
     Diff,
     /// Report a bug.
     Bug,

@@ -136,7 +136,7 @@ fn build_landing(
     }));
     let store = |root: &Path| -> Arc<dyn StateStore> {
         calls.borrow_mut().roots.push(root.to_path_buf());
-        Arc::new(MemoryStateStore::new(root))
+        Arc::new(MemoryStateStore::default())
     };
     let vcs = |root: &Path| -> Arc<dyn Vcs> {
         calls.borrow_mut().roots.push(root.to_path_buf());

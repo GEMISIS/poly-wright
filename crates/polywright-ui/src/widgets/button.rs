@@ -332,7 +332,6 @@ pub struct IconButton {
     selected: bool,
     enabled: bool,
     color: Option<Color32>,
-    tooltip: bool,
     filled: bool,
     round: bool,
 }
@@ -347,7 +346,6 @@ impl IconButton {
             selected: false,
             enabled: true,
             color: None,
-            tooltip: true,
             filled: false,
             round: false,
         }
@@ -388,12 +386,6 @@ impl IconButton {
     /// Paint the icon in `color` instead of the secondary text color.
     pub fn color(mut self, color: Color32) -> Self {
         self.color = Some(color);
-        self
-    }
-
-    /// Skip the tooltip, where the name is already on screen.
-    pub fn no_tooltip(mut self) -> Self {
-        self.tooltip = false;
         self
     }
 
@@ -450,12 +442,7 @@ impl IconButton {
         };
         let icon = Rect::from_center_size(rect.center(), Vec2::splat(self.size.icon()));
         icons::paint(ui.painter(), icon, self.icon, color);
-        let response = hand(ui, response);
-        if self.tooltip {
-            response.on_hover_text(self.name)
-        } else {
-            response
-        }
+        hand(ui, response).on_hover_text(self.name)
     }
 }
 

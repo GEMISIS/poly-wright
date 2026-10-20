@@ -16,6 +16,17 @@ use crate::tasks::LiveTask;
 use crate::tests::designer::{answer, built, put};
 use crate::tests::support::{Rig, Unit};
 
+#[test]
+fn a_change_is_to_its_path_whatever_it_is() {
+    for change in [
+        FileChange::Added("a.md".to_string()),
+        FileChange::Modified("a.md".to_string()),
+        FileChange::Deleted("a.md".to_string()),
+    ] {
+        assert_eq!(changed_path(&change), "a.md");
+    }
+}
+
 fn brief(id: &str, recipe: &str) -> PanelBrief {
     PanelBrief {
         id: id.to_string(),
@@ -365,12 +376,11 @@ fn a_panel_that_cannot_land_stays_in_the_workspace() {
     live(&unit, record(&workspace.dir, Some("run_build")));
     track(&unit, building(4), false);
     let backend = &unit.rig.backend.inner;
-    // Its file does not merge.
-    lander
-        .conflicts
-        .lock()
-        .unwrap()
-        .insert(".polywright/panels/one.json".to_string());
+    // Its file does not merge: the project made one of its own meanwhile.
+    let root = unit.rig.project.root.clone();
+    let mine = "{\"made\": \"by the user\"}\n";
+    std::fs::create_dir_all(root.join(".polywright/panels")).unwrap();
+    std::fs::write(root.join(".polywright/panels/one.json"), mine).unwrap();
     backend.set_worker_outputs(Ok(vec![built("one", "One")]));
     unit.service.pop_in(&task());
     // Its changes cannot be read.
@@ -393,8 +403,10 @@ fn a_panel_that_cannot_land_stays_in_the_workspace() {
     let ids: Vec<&str> = now.built.iter().map(|(id, _)| id.as_str()).collect();
     assert_eq!(ids, ["one", "two", "three"]);
     assert!(now.landed.is_empty());
-    let root = &unit.rig.project.root;
-    assert!(!root.join(".polywright/panels/one.json").exists());
+    assert_eq!(
+        std::fs::read_to_string(root.join(".polywright/panels/one.json")).unwrap(),
+        mine
+    );
     assert!(workspace.dir.join(".polywright/panels/one.json").exists());
     let events = unit.events();
     assert!(!events.iter().any(|e| matches!(e, Event::Workspace(_))));
@@ -467,8 +479,14 @@ fn the_builder_is_read_until_it_is_done() {
     });
     // Done building: the reads stop.
     track(&unit, Phase::Planning, false);
-    std::thread::sleep(Duration::from_millis(100));
+    // A read under way finishes; every read after it sees the phase, and
+    // reads nothing.
+    drop(unit.service.popping.lock().unwrap());
     let reads = worker_reads(&unit);
+    unit.service.pop_in(&task());
+    assert_eq!(worker_reads(&unit), reads);
+    // The poller stops on its own: give it room to read again, which it
+    // must not.
     std::thread::sleep(Duration::from_millis(50));
     assert_eq!(worker_reads(&unit), reads);
 }

@@ -34,7 +34,7 @@ use polywright_core::landing::Lander;
 use polywright_core::settings::SettingsStore;
 use polywright_core::store::StateStore;
 use polywright_core::vcs::Vcs;
-use polywright_core::{Command, Project, Repaint, WorkerEndpoint, WorkerLink};
+use polywright_core::{Command, Project, WorkerEndpoint};
 
 use crate::service::Service;
 
@@ -155,16 +155,6 @@ fn urgent(command: &Command) -> bool {
         command,
         Command::StopTurn(_) | Command::Cancel(_) | Command::CancelTask(_) | Command::StopTask(_)
     )
-}
-
-/// Start the service on its own named thread and return the UI's link.
-pub fn spawn_service(parts: ServiceParts, repaint: Repaint) -> WorkerLink {
-    let (link, endpoint) = polywright_core::channel(repaint);
-    std::thread::Builder::new()
-        .name("polywright-agent".to_string())
-        .spawn(move || run_service(parts, endpoint))
-        .expect("the OS refused to start the Project Agent's thread");
-    link
 }
 
 #[cfg(test)]
