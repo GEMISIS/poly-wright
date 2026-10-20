@@ -24,7 +24,6 @@ use serde_json::{Map, Value, json};
 use super::*;
 
 mod resolver;
-mod unrolled;
 
 // ── A tiny JSON Schema checker ───────────────────────────────────────────────
 // Just the keywords these schemas use: type, enum, properties, required,
@@ -328,23 +327,61 @@ fn small_panel() -> Value {
     })
 }
 
+/// How deeply `schema` nests subschemas, counting its root.
+fn nesting(schema: &Value) -> usize {
+    let maps = ["properties", "patternProperties", "$defs"]
+        .iter()
+        .filter_map(|key| schema.get(key).and_then(Value::as_object))
+        .flat_map(|map| map.values());
+    let ones = ["items", "additionalProperties", "not"]
+        .iter()
+        .filter_map(|key| schema.get(key));
+    let lists = ["anyOf", "oneOf", "allOf", "prefixItems"]
+        .iter()
+        .filter_map(|key| schema.get(key).and_then(Value::as_array))
+        .flatten();
+    1 + maps
+        .chain(ones)
+        .chain(lists)
+        .map(nesting)
+        .max()
+        .unwrap_or(0)
+}
+
 #[test]
-fn propose_panel_describes_the_panel_with_the_catalog_schema() {
+fn every_tool_schema_is_one_a_model_api_takes() {
+    // Model APIs refuse a schema that refers back to itself (Anthropic's,
+    // Meta's) or nests past ten levels (Meta's).
+    for spec in catalog().project_agent.tools {
+        let schema = spec.parameters.to_string();
+        assert!(
+            !schema.contains("\"$ref\""),
+            "{} refers to nothing",
+            spec.name
+        );
+        assert!(
+            nesting(&spec.parameters) <= 6,
+            "{} nests shallowly",
+            spec.name
+        );
+    }
+    assert_eq!(nesting(&json!({"type": "object"})), 1);
+    let deep = json!({"anyOf": [{"items": {"properties": {"a": {}}}}]});
+    assert_eq!(nesting(&deep), 4);
+}
+
+#[test]
+fn propose_panel_takes_the_panel_its_instructions_describe() {
     let tools = catalog().project_agent.tools;
     let parameters = &tool(&tools, PROPOSE_PANEL).parameters;
-    let (document, defs) = panels::hoisted(pipe_catalog::catalog().json_schema());
-    assert_eq!(parameters["properties"]["pipeui"], document);
-    assert!(defs.is_some(), "the document schema has definitions");
-    assert_eq!(parameters["$defs"], defs.unwrap());
     let pipeui = &parameters["properties"]["pipeui"];
-    assert!(pipeui.get("$schema").is_none(), "a parameter is not a root");
-    assert!(
-        pipeui.get("$defs").is_none(),
-        "its definitions sit at the root"
-    );
-    // The catalog includes PolyWright's diagram.
-    let schema = parameters.to_string();
-    assert!(schema.contains("element-diagram"), "names the diagram");
+    assert_eq!(pipeui["type"], "object");
+    let says = pipeui["description"].as_str().unwrap_or_default();
+    assert!(says.contains("instructions"), "points at the format");
+    // The format is in the instructions, PolyWright's diagram included.
+    let instructions = &catalog().project_agent.instructions;
+    assert!(instructions.contains(&crate::guide::panel_guide()));
+    assert!(instructions.contains("diagram"), "names the diagram");
     // The assets' caps and extensions are in their description.
     let assets = parameters["properties"]["assets"]["description"]
         .as_str()
