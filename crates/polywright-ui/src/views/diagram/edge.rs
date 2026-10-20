@@ -9,7 +9,7 @@
 use eframe::egui::{
     Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, vec2,
 };
-use polywright_diagram::{Arrows, Edge, Point, Stroke as Line};
+use pipeui_graph::{Arrows, Edge, Point, Stroke as Line};
 
 use super::canvas::Transform;
 use super::card::font;

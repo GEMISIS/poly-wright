@@ -589,6 +589,11 @@ impl Loop {
                 title,
                 body,
             }),
+            Effect::Open { node, request } => (self.sink)(DriverEvent::Open {
+                panel: owner,
+                node,
+                request,
+            }),
             Effect::Diagnostic(diagnostic) => {
                 self.with_panel(panel, Box::new(move |state| state.report.error(diagnostic)));
             }

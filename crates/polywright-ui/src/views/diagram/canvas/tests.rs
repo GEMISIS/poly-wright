@@ -2,7 +2,7 @@
 //! point and centering.
 
 use eframe::egui::{Pos2, Rect, pos2, vec2};
-use polywright_diagram::{Point, Rect as Box2, Size};
+use pipeui_graph::{Point, Rect as Box2, Size};
 
 use super::*;
 

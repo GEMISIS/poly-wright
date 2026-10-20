@@ -45,6 +45,14 @@
 //!   file's current content, and the next write goes over it.
 //! - A `state` sink's value reaches the `state` sources with the same key
 //!   on the next round of the same input.
+//!
+//! # Opening
+//!
+//! An `open` sink asks with [`Effect::Open`] only while the engine handles
+//! something the user did: an [`Input::Element`], or a transform's result
+//! when an element event ran it. In any other input (a timer, a file
+//! change, a command's output, a debounced pipe) the request is dropped
+//! with an issue on the sink, so a panel can't take over the view.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -59,6 +67,7 @@ use crate::host::{
     Approval, Base, FileChange, Named, OutStream, PortError, ResolvedCommand, StateKey,
     TransformCall, TransformError, TransformSpec, WriteError,
 };
+use crate::open::OpenRequest;
 use crate::path::ProjectPath;
 use crate::payload::{ContentHash, Payload, Signal};
 use crate::wellknown::{Exit, FileRef};
@@ -307,6 +316,13 @@ pub enum Effect {
         /// The body.
         body: String,
     },
+    /// Open something (an `open` sink), checked against the targets.
+    Open {
+        /// The sink node.
+        node: String,
+        /// What to open.
+        request: OpenRequest,
+    },
     /// A diagnostic found while running (also shown as an element issue).
     Diagnostic(Diagnostic),
 }
@@ -449,6 +465,9 @@ pub struct Engine {
     file_sinks: BTreeMap<String, sinks::FileSinkState>,
     /// Elements that said they have unsaved edits ([`DIRTY_PORT`]).
     dirty: BTreeSet<String>,
+    /// Whether the input being handled is the user's doing: an element
+    /// event, or a transform's result when one ran it.
+    by_user: bool,
     /// The error strip on each node that has one.
     issues: BTreeMap<String, Diagnostic>,
     /// Each node's state, for the Pipeline drawer.
@@ -492,6 +511,7 @@ impl Engine {
             commands: BTreeMap::new(),
             file_sinks: BTreeMap::new(),
             dirty: BTreeSet::new(),
+            by_user: false,
             issues: BTreeMap::new(),
             states: BTreeMap::new(),
             timer_at: None,
@@ -568,6 +588,7 @@ impl Engine {
     /// Apply one input; the effects to carry out, in order.
     pub fn input(&mut self, input: Input) -> Vec<Effect> {
         let known = target(&input).is_none_or(|node| self.compiled.nodes.contains_key(node));
+        self.by_user = matches!(input, Input::Element(_));
         match input {
             Input::Open => self.open(),
             Input::Close => self.close(),
@@ -593,6 +614,7 @@ impl Engine {
             Input::Cancel { node } => self.cancel(&node),
         }
         self.settle();
+        self.by_user = false;
         self.finish()
     }
 

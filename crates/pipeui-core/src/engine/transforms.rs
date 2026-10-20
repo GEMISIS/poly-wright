@@ -17,6 +17,11 @@ pub(super) struct TransformState {
     ready: bool,
     /// The invocation running now; at most one per node.
     pub(super) in_flight: Option<RunId>,
+    /// Whether the user caused what is waiting for the next call.
+    by_user: bool,
+    /// Whether the user caused the call in flight; its result is then the
+    /// user's doing too.
+    run_by_user: bool,
     /// Whether a fire input changed since the last call (`value` mode).
     pending: bool,
     /// Bytes after the last line ending (`lines` mode).
@@ -31,6 +36,8 @@ impl From<Transform> for TransformState {
             def,
             ready: false,
             in_flight: None,
+            by_user: false,
+            run_by_user: false,
             pending: false,
             partial: Vec::new(),
             lines: VecDeque::new(),
@@ -85,8 +92,11 @@ impl Engine {
 
     /// Signals reached a transform's inputs.
     pub(super) fn transform_inputs(&mut self, node: &str, deliveries: Vec<(String, Signal)>) {
+        let by_user = self.by_user;
         let state = self.transform(node);
         let lines = state.def.mode == TransformMode::Lines;
+        let fired = lines || deliveries.iter().any(|(port, _)| state.fires(port));
+        state.by_user |= by_user && fired;
         for (port, signal) in deliveries {
             match signal {
                 Signal::Chunk(chunk) => state.push(&chunk.data),
@@ -147,6 +157,7 @@ impl Engine {
         };
         let run = self.run_ids.next();
         state.in_flight = Some(run);
+        state.run_by_user = std::mem::take(&mut state.by_user);
         self.set_state(node, NodeState::Running(run));
         let node = node.to_owned();
         self.out.push(Effect::RunTransform { run, node, call });
@@ -189,6 +200,7 @@ impl Engine {
         let state = self.transform(&node);
         state.in_flight = None;
         let outputs = state.def.outputs.clone();
+        self.by_user = state.run_by_user;
         match result {
             Ok(named) => {
                 self.clear_issue(&node);
@@ -221,6 +233,7 @@ impl Engine {
             return;
         };
         state.pending = false;
+        state.by_user = false;
         state.lines.clear();
         if let Some(run) = state.in_flight {
             self.out.push(Effect::CancelRun { run });

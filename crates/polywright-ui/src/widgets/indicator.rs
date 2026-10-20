@@ -38,6 +38,9 @@ fn next_frame(ui: &Ui) {
         .request_repaint_after(std::time::Duration::from_secs_f32(FRAME_SECS));
 }
 
+/// A [`tag`]'s padding, both sides together, around its text.
+pub(crate) const TAG_PADDING: f32 = 16.0;
+
 /// A small tinted label in mono type, such as `web app` or `proposed`. A
 /// danger tag carries the x icon, since the danger red sits close to the
 /// accent and a failure is never told by color alone. It stays on one line
@@ -46,9 +49,9 @@ fn next_frame(ui: &Ui) {
 pub fn tag(ui: &mut Ui, text: &str, tone: Tone) -> Response {
     let p = colors(ui);
     let icon = if tone == Tone::Danger { 14.0 } else { 0.0 };
-    let room = ui.max_rect().width() - 16.0 - icon;
+    let room = ui.max_rect().width() - TAG_PADDING - icon;
     let (galley, cut) = fit::line(ui, text, Text::Mono.font(), room);
-    let size = vec2(galley.size().x + 16.0 + icon, 20.0);
+    let size = vec2(galley.size().x + TAG_PADDING + icon, 20.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
     let fill = p.tone_subtle(tone);

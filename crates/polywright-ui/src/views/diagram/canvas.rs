@@ -9,7 +9,7 @@ use eframe::egui::{
     self, Align, CornerRadius, CursorIcon, Layout, Mesh, Painter, Pos2, Rect, Response, Shadow,
     Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2,
 };
-use polywright_diagram::{Point, Rect as Box2, Size};
+use pipeui_graph::{Point, Rect as Box2, Size};
 
 use crate::icons::Icon;
 use crate::theme::{Palette, Text, colors, control, radius, space};

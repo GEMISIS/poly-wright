@@ -663,6 +663,38 @@ fn reloads_keep_values_and_panels_report_agent_and_notify() {
 }
 
 #[test]
+fn an_open_sink_reaches_the_ui() {
+    let rig = rig(FakeFs::new(), FakeTransforms::new());
+    let compiled = graph()
+        .element("doc", &[("link", PortMode::Event)])
+        .sink("go", json!({"kind": "open"}))
+        .edge("doc.link", "go.open")
+        .build();
+    rig.driver.open("p", compiled, EngineMode::Live);
+    rig.driver.element(
+        "p",
+        ElementEvent {
+            node: "doc".to_owned(),
+            port: "link".to_owned(),
+            signal: Payload::text("README.md#L2"),
+        },
+    );
+    let events = rig.until(|e| matches!(e, DriverEvent::Open { .. }));
+    let request = crate::open::OpenRequest {
+        line: Some(2),
+        ..crate::open::OpenRequest::file(crate::path::ProjectPath::new("README.md").unwrap())
+    };
+    assert_eq!(
+        events.last(),
+        Some(&DriverEvent::Open {
+            panel: "p".to_owned(),
+            node: "go".to_owned(),
+            request,
+        })
+    );
+}
+
+#[test]
 fn timers_tick_on_the_drivers_clock() {
     let rig = rig(FakeFs::new(), FakeTransforms::new());
     let compiled = graph()

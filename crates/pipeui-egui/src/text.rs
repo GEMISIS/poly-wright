@@ -167,6 +167,11 @@ fn bar(
     }
 }
 
+/// A placeholder for `graph` until its renderer lands: its kind's name.
+pub(crate) fn graph(ui: &mut Ui, _el: &El<'_>, _cx: &mut Cx<'_>) {
+    ui.label("graph");
+}
+
 /// A short colored status label.
 pub(crate) fn badge(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     let theme = cx.host.theme().clone();

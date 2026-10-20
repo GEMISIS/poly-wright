@@ -3,7 +3,7 @@
 //! open the file, open the panel that shows more, or ask the Project Agent.
 
 use eframe::egui::{self, Align, Id, Layout, Margin, Order, Rect, Stroke, Ui, pos2, vec2};
-use polywright_diagram::{Link, Node};
+use pipeui_graph::{Link, Node};
 
 use super::card;
 use super::{DiagramAction, NodeDetail};

@@ -4,7 +4,7 @@
 use super::PortSpec;
 use crate::doc::{Sink, Source};
 use crate::payload::PortMode::{self, Event, Stream, Value};
-use crate::wellknown::{ERROR, EVENT, EXIT, FILE_REF, FILES, RUN};
+use crate::wellknown::{ERROR, EVENT, EXIT, FILE_REF, FILES, OPEN, RUN};
 
 /// A port.
 pub(super) const fn port(
@@ -146,6 +146,14 @@ pub const NOTIFY_SINK_ACCEPTS: &[PortSpec] = &[port(
     "Show a notification: text, or {\"title\": ..., \"body\": ...}.",
 )];
 
+/// What an `open` sink accepts.
+pub const OPEN_SINK_ACCEPTS: &[PortSpec] = &[port(
+    "open",
+    &[OPEN, FILE_REF, "text/plain", EVENT],
+    Event,
+    "Open this: a request, a file ref, a path (with #L12 or #L12C3), or an event's href or hit.",
+)];
+
 /// The ports a source emits.
 pub fn source_emits(source: &Source) -> &'static [PortSpec] {
     match source {
@@ -164,6 +172,7 @@ pub fn sink_accepts(sink: &Sink) -> &'static [PortSpec] {
         Sink::State { .. } => STATE_SINK_ACCEPTS,
         Sink::Agent { .. } => AGENT_SINK_ACCEPTS,
         Sink::Notify { .. } => NOTIFY_SINK_ACCEPTS,
+        Sink::Open {} => OPEN_SINK_ACCEPTS,
     }
 }
 
@@ -171,6 +180,6 @@ pub fn sink_accepts(sink: &Sink) -> &'static [PortSpec] {
 pub fn sink_emits(sink: &Sink) -> &'static [PortSpec] {
     match sink {
         Sink::File { .. } => FILE_SINK_EMITS,
-        Sink::State { .. } | Sink::Agent { .. } | Sink::Notify { .. } => &[],
+        Sink::State { .. } | Sink::Agent { .. } | Sink::Notify { .. } | Sink::Open {} => &[],
     }
 }

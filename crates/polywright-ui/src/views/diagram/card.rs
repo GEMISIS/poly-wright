@@ -17,7 +17,7 @@ use eframe::egui::{
     Color32, CornerRadius, FontId, Galley, Mesh, Painter, Pos2, Rect, RichText, Shadow, Shape,
     Stroke, StrokeKind, TextWrapMode, Ui, Vec2, WidgetText, epaint::PathShape, pos2, vec2,
 };
-use polywright_diagram::{
+use pipeui_graph::{
     FLAG_NOTCH, Flowchart, Layout, Measure, Node, Shape as Outline, Size, Tone as Hue,
 };
 

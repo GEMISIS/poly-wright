@@ -2,7 +2,7 @@
   "pipeui": 1,
   "id": "docs",
   "title": "Docs",
-  "description": "The project's README and architecture notes, rendered and kept current; a table lists every doc file.",
+  "description": "The project's README and architecture notes, rendered and kept current; a table lists every doc file. A link or a picked row opens its file.",
   "ui": {"kind": "tabs", "labels": ["README", "Architecture", "All docs"], "children": [
     {"kind": "scroll", "children": [{"kind": "markdown", "id": "readme", "files": ["docs/**"]}]},
     {"kind": "scroll", "children": [{"kind": "markdown", "id": "architecture", "files": ["docs/**"]}]},
@@ -24,11 +24,35 @@
         {"inputs": {"in": {"json": {"files": [{"path": "README.md"}]}}},
          "expect": {"out": {"json": [{"path": "README.md"}]}}}
       ]
+    },
+    "open-row": {
+      "kind": "js",
+      "src": "transforms/open-row.js",
+      "in": {
+        "select": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
+        "files": {"mime": "application/vnd.pipeui.files+json", "optional": true}
+      },
+      "out": {"open": {"mime": "application/vnd.pipeui.open+json", "mode": "event"}},
+      "fire": ["select"],
+      "tests": [
+        {"name": "a picked row opens its file",
+         "inputs": {"select": {"json": {"type": "select", "hit": {"row": 1}}},
+                    "files": {"json": {"files": [{"path": "README.md"}, {"path": "docs/setup.md"}]}}},
+         "expect": {"open": {"json": {"target": "file", "path": "docs/setup.md"}}}}
+      ]
     }
+  },
+  "sinks": {
+    "open-doc": {"kind": "open"}
   },
   "pipes": [
     {"from": "readme-file.value", "to": "readme.value"},
     {"from": "architecture-file.value", "to": "architecture.value"},
-    {"from": "doc-files.value", "to": "index.value", "via": ["file-list"]}
+    {"from": "doc-files.value", "to": "index.value", "via": ["file-list"]},
+    {"from": "readme.link", "to": "open-doc.open"},
+    {"from": "architecture.link", "to": "open-doc.open"},
+    {"from": "index.select", "to": "open-row.select"},
+    {"from": "doc-files.value", "to": "open-row.files"},
+    {"from": "open-row.open", "to": "open-doc.open"}
   ]
 }

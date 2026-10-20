@@ -35,7 +35,7 @@ use eframe::egui::{
     self, Align, CursorIcon, Id, Key, Layout, Margin, Modifiers, Rect, Role, Sense, Shape, Stroke,
     Ui, WidgetInfo, vec2,
 };
-use polywright_diagram::{DiagramError, Flowchart, Layout as Placed};
+use pipeui_graph::{DiagramError, Flowchart, Layout as Placed};
 
 use crate::icons::{self, Icon};
 use crate::theme::{Text, colors, radius, space};
@@ -162,8 +162,8 @@ fn prepare(ui: &Ui, source: &str, state: &mut DiagramState) -> Arc<Prepared> {
             state.selected = None;
         }
     }
-    let diagram = polywright_diagram::parse(source).map(|chart| {
-        let layout = polywright_diagram::layout(&chart, &|item| card::measure(ui, item));
+    let diagram = pipeui_graph::parse(source).map(|chart| {
+        let layout = pipeui_graph::layout(&chart, &|item| card::measure(ui, item));
         (chart, layout)
     });
     let prepared = Arc::new(Prepared {

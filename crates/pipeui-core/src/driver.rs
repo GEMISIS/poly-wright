@@ -40,6 +40,7 @@ use crate::host::{
     ApprovalAnswer, ApprovalRequest, AssetReader, Clock, CommandRunner, FileSystem, Spawner,
     StateStore, TransformRunner, Watcher,
 };
+use crate::open::OpenRequest;
 use crate::payload::Payload;
 
 #[cfg(doc)]
@@ -126,6 +127,15 @@ pub enum DriverEvent {
         title: String,
         /// The body.
         body: String,
+    },
+    /// An `open` sink fired in answer to the user: open what it names.
+    Open {
+        /// The panel.
+        panel: String,
+        /// The sink node.
+        node: String,
+        /// What to open, checked against the catalog's targets.
+        request: OpenRequest,
     },
 }
 

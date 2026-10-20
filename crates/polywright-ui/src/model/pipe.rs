@@ -90,6 +90,8 @@ impl Pipes {
             }
             // The worker posts an agent sink's message itself.
             DriverEvent::Agent { .. } => {}
+            // Opening from a panel isn't routed to the screen yet.
+            DriverEvent::Open { .. } => {}
         }
     }
 

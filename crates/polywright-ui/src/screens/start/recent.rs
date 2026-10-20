@@ -17,7 +17,8 @@ use polywright_core::launcher::{CardStatus, LauncherCommand, ProjectCard, Window
 
 use crate::icons::{self, Icon};
 use crate::theme::{Text, Tone, colors, motion, space};
-use crate::widgets::indicator::initials;
+use crate::widgets::fit;
+use crate::widgets::indicator::{TAG_PADDING, initials};
 use crate::widgets::{
     Button, CardOpts, Size, card, context_menu, divider, menu_item, monogram, more_menu,
     progress_ring, status_dot, tag,
@@ -28,6 +29,9 @@ pub(crate) const CARD_HEIGHT: f32 = 172.0;
 
 /// The "…" button's side.
 const MORE: f32 = 28.0;
+
+/// The monogram's side.
+const MONOGRAM: f32 = 40.0;
 
 /// The height of a card footer's line.
 const FOOTER_LINE: f32 = 18.0;
@@ -234,27 +238,50 @@ fn header(ui: &mut Ui, recent: &ProjectCard, cue: Cue, hovered: bool) -> Option<
     let mut action = None;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = space::S12;
-        monogram(ui, &initials(&recent.name), &recent.name, 40.0);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = space::S2;
-            ui.add_space(space::S2);
-            ui.label(Text::Headline.color(&recent.name, p.text));
-            let stack = if recent.tools.is_empty() {
-                home_relative(&recent.path)
-            } else {
-                recent.tools.join(" · ")
-            };
-            ui.label(Text::Mono.color(stack, p.text_tertiary));
-        });
-        let corner = Rect::from_min_size(
-            pos2(ui.max_rect().right() - MORE, ui.min_rect().top()),
-            Vec2::splat(MORE),
-        );
         let id = ui.scope_id().with(("more", &recent.path));
         let open = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(false);
         let fade = ui
             .ctx()
             .animate_bool_with_time(id, hovered || open, motion::HOVER);
+        let stack = if recent.tools.is_empty() {
+            home_relative(&recent.path)
+        } else {
+            recent.tools.join(" · ")
+        };
+        // The name and stack share the row with the kind, so a long stack
+        // is cut rather than squeezing the kind down to "…".
+        let lead = fit::natural(ui, &recent.name, Text::Headline.font()).max(fit::natural(
+            ui,
+            &stack,
+            Text::Mono.font(),
+        ));
+        let kind = recent.kind.as_deref().map_or(0.0, |kind| {
+            fit::natural(ui, kind, Text::Mono.font()) + TAG_PADDING
+        });
+        let trail = kind + fade * (MORE + space::S4);
+        let room = ui.available_width() - MONOGRAM - space::S12;
+        let (lead, _) = fit::share(room, lead, trail, space::S12);
+        monogram(ui, &initials(&recent.name), &recent.name, MONOGRAM);
+        ui.vertical(|ui| {
+            ui.set_max_width(lead);
+            ui.spacing_mut().item_spacing.y = space::S2;
+            ui.add_space(space::S2);
+            for (text, font, color) in [
+                (recent.name.as_str(), Text::Headline.font(), p.text),
+                (stack.as_str(), Text::Mono.font(), p.text_tertiary),
+            ] {
+                let (galley, cut) = fit::line(ui, text, font, lead);
+                ui.visuals_mut().override_text_color = Some(color);
+                let label = ui.label(galley);
+                if cut {
+                    label.on_hover_text(text);
+                }
+            }
+        });
+        let corner = Rect::from_min_size(
+            pos2(ui.max_rect().right() - MORE, ui.min_rect().top()),
+            Vec2::splat(MORE),
+        );
         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
             ui.add_space(fade * (MORE + space::S4));
             if let Some(kind) = &recent.kind {

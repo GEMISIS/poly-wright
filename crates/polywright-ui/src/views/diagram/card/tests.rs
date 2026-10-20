@@ -1,7 +1,7 @@
 //! Cards' sizes, where their text goes, and the colors their kinds take.
 
 use eframe::egui::{Rect, pos2, vec2};
-use polywright_diagram::{Node, Shape as Outline, Tone as Hue};
+use pipeui_graph::{Node, Shape as Outline, Tone as Hue};
 
 use super::*;
 use crate::theme::{DARK, LIGHT};

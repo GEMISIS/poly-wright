@@ -21,6 +21,7 @@
 | `model3d` | A 3D model viewer (glb, gltf, obj, stl). | src (value: model/gltf-binary, model/gltf+json, model/obj, model/stl, application/vnd.pipeui.file-ref+json), select (value: application/json) | select (event: application/vnd.pipeui.event+json), click (event: application/vnd.pipeui.event+json) | `src`, `height`, `fill`, `toolbar`, `details` |
 | `table` | Rows and columns. | value (value: application/vnd.pipeui.table+json, application/json, text/csv) | select (event: application/vnd.pipeui.event+json), click (event: application/vnd.pipeui.event+json) | `columns`, `sortable`, `empty`, `height` |
 | `chart` | A line, bar or area chart of named series. | value (value: application/vnd.pipeui.series+json) | select (event: application/vnd.pipeui.event+json), click (event: application/vnd.pipeui.event+json) | `type`, `stacked`, `title`, `height` |
+| `graph` | Nodes and edges, laid out and drawn: an architecture, a flow, a dependency map; editable where the panel allows it. | value (value: application/vnd.pipeui.graph+json, text/vnd.mermaid, text/plain), select (value: application/json), focus (event: text/plain, application/json) | select (value: application/json), click (event: application/vnd.pipeui.event+json), action (event: application/json), open (event: application/vnd.pipeui.open+json), moved (event: application/json), connect (event: application/json), create (event: application/json), delete (event: application/json), rename (event: application/json) | `source`, `edit`, `fit`, `height` |
 | `log` | Streaming text output, ANSI colors kept, following the end. | append (stream: text/plain, text/x-ansi), clear (event: */*) | click (event: application/vnd.pipeui.event+json) | `height`, `fill`, `max_lines`, `follow`, `wrap` |
 | `progress` | A progress bar, or a spinner while indeterminate. | value (value: application/vnd.pipeui.progress+json, application/vnd.pipeui.run+json) | click (event: application/vnd.pipeui.event+json) | `label` |
 | `badge` | A short colored status label. | value (value: application/vnd.pipeui.status+json, text/plain) | click (event: application/vnd.pipeui.event+json) | `text`, `level` |
@@ -48,6 +49,7 @@
 | sinks | `state` | Stores a JSON value (accepts set) for the state source with the same key. |
 | sinks | `agent` | Sends a message to the project's agent (accepts send): the one explicit escape hatch to chat. |
 | sinks | `notify` | Shows a desktop notification (accepts send). |
+| sinks | `open` | Opens a file or another part of the app (accepts open) when the user asks for it; see Open targets. |
 
 ## Builtin transforms
 
@@ -61,6 +63,13 @@
 | `merge` | Passes on whichever input changed last, unchanged. | none; declare as many optional inputs as you need. |
 | `csv` | Parses CSV into a table (table) and an array of objects keyed by header (json). | {"delimiter": ","}: the separator (one character, default ","). The first row is the header. |
 | `to-series` | Turns an array of objects into chart series: one series per numeric field. | {"label": "date", "series": ["passed", "failed"]}: the field for x labels (else 1, 2, 3...) and the fields to plot (else every numeric one). |
+| `mermaid-to-graph` | Reads a Mermaid flowchart as graph+json, so pipes and transforms can edit it as data. | none. Declare "in" as text/plain to read plain text as Mermaid. |
+
+## Open targets
+
+| Target | Summary | Fields |
+|---|---|---|
+| `file` | A project file, scrolled to a line and column when given. | `path`*, `line`, `column` |
 
 ## Well-known types
 
@@ -74,3 +83,5 @@
 - `application/vnd.pipeui.files+json`
 - `application/vnd.pipeui.file-ref+json`
 - `application/vnd.pipeui.error+json`
+- `application/vnd.pipeui.open+json`
+- `application/vnd.pipeui.graph+json`

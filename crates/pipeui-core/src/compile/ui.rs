@@ -4,7 +4,7 @@
 use serde_json::{Map, Value};
 
 use super::structure::Walk;
-use crate::catalog::shape::{CAPABILITIES, Field, Key, SERVE, Ty};
+use crate::catalog::shape::{CAPABILITIES, Field, GRAPH_EDIT, Key, SERVE, Ty};
 use crate::catalog::{Children, ElementSpec, PropType, Surface};
 use crate::diag::{Code, did_you_mean};
 use crate::path;
@@ -211,6 +211,7 @@ fn json_prop(walk: &mut Walk<'_>, spec: &ElementSpec, name: &str, value: &Value,
         ("webview", "capabilities") => {
             walk.value(Ty::Shape(CAPABILITIES), value, at, "capabilities");
         }
+        ("graph", "edit") => walk.value(Ty::Shape(GRAPH_EDIT), value, at, "edit"),
         _ => {}
     }
 }

@@ -1,5 +1,5 @@
 //! Sinks: `file` (validated, debounced, conflict-checked writes), `state`,
-//! `agent` and `notify`. A preview engine's sinks do nothing.
+//! `agent`, `notify` and `open`. A preview engine's sinks do nothing.
 
 use std::sync::Arc;
 
@@ -11,6 +11,7 @@ use super::{Effect, Engine, EngineMode, FILE_SINK_DEBOUNCE_MS, NodeState};
 use crate::doc::Sink;
 use crate::host::{Base, WriteError};
 use crate::mime::Mime;
+use crate::open::OpenRequest;
 use crate::path::ProjectPath;
 use crate::payload::{ContentHash, Payload, Signal};
 use crate::schema;
@@ -97,6 +98,30 @@ impl Engine {
                     self.notify(node, title.as_deref(), &payload);
                 }
             }
+            Sink::Open {} => {
+                for payload in payloads {
+                    self.open_request(node, &payload);
+                }
+            }
+        }
+    }
+
+    /// Open what `payload` names, if the user asked for it and it is
+    /// something a target opens; an issue on the sink otherwise.
+    fn open_request(&mut self, node: &str, payload: &Payload) {
+        if !self.by_user {
+            let message = "an open sink opens only in answer to the user (an element event, \
+                           directly or through transforms), so this open was dropped"
+                .to_owned();
+            return self.issue(node, message);
+        }
+        match OpenRequest::from_payload(payload, &self.compiled.open_targets) {
+            Ok(request) => {
+                self.clear_issue(node);
+                let node = node.to_owned();
+                self.out.push(Effect::Open { node, request });
+            }
+            Err(message) => self.issue(node, format!("nothing was opened: {message}")),
         }
     }
 

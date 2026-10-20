@@ -144,6 +144,7 @@ pub(crate) const RENDERERS: &[(&str, Draw, Click)] = &[
     ("model3d", media::surface, Click::Own),
     ("table", table::table, Click::Own),
     ("chart", chart::chart, Click::Own),
+    ("graph", text::graph, Click::Wrap),
     ("log", log::log, Click::Wrap),
     ("progress", text::progress, Click::Wrap),
     ("badge", text::badge, Click::Wrap),

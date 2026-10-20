@@ -65,6 +65,7 @@ use serde::Deserialize;
 use crate::doc::{Command, Document, PortRef, Sink, Source, Transform};
 use crate::host::{AssetReader, TransformRunner};
 use crate::mime::{Mime, MimePattern};
+use crate::open::OpenTarget;
 use crate::payload::PortMode;
 
 pub use assets::{TEXT_CAP, WASM_CAP};
@@ -80,6 +81,8 @@ pub struct Compiled {
     pub edges: Vec<Edge>,
     /// Node ids in evaluation order.
     pub order: Vec<String>,
+    /// What its `open` sinks can open: the catalog's targets.
+    pub open_targets: Vec<OpenTarget>,
     /// Warnings found along the way.
     pub warnings: Report,
 }
@@ -207,6 +210,7 @@ pub fn compile(
         nodes: ctx.nodes,
         edges: ctx.edges,
         order,
+        open_targets: catalog.open_targets().to_vec(),
         warnings: ctx.report,
     })
 }

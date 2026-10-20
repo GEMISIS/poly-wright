@@ -142,7 +142,7 @@ fn clicking_a_node_opens_its_details_and_hands_back_its_actions() {
         harness.get_by_label(name).click();
         harness.run();
     }
-    let question = popover::question(&polywright_diagram::parse(SOURCE).unwrap().nodes[0]);
+    let question = popover::question(&pipeui_graph::parse(SOURCE).unwrap().nodes[0]);
     assert_eq!(
         harness.state().actions,
         [

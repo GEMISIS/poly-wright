@@ -24,6 +24,7 @@ pub mod driver;
 pub mod engine;
 pub mod host;
 pub mod mime;
+pub mod open;
 pub mod path;
 pub mod payload;
 pub mod pointer;

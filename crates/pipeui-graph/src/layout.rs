@@ -40,11 +40,11 @@ const HORIZONTAL: Gaps = Gaps {
 const REFINE: usize = 2;
 
 /// A frame's padding around its content, below it and on its sides.
-const PAD: f32 = 14.0;
+pub(crate) const PAD: f32 = 14.0;
 /// The space above a frame's title.
-const TITLE_TOP: f32 = 10.0;
+pub(crate) const TITLE_TOP: f32 = 10.0;
 /// The space between a frame's title and its content.
-const TITLE_GAP: f32 = 6.0;
+pub(crate) const TITLE_GAP: f32 = 6.0;
 
 /// What a level holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

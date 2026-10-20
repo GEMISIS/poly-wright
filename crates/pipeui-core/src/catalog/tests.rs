@@ -9,7 +9,7 @@ use crate::mime::{Mime, MimePattern};
 use crate::path::{ProjectPath, is_node_id};
 
 /// Every kind in the plan's table, in order.
-const PLAN_KINDS: [&str; 27] = [
+const PLAN_KINDS: [&str; 28] = [
     "column",
     "row",
     "grid",
@@ -27,6 +27,7 @@ const PLAN_KINDS: [&str; 27] = [
     "model3d",
     "table",
     "chart",
+    "graph",
     "log",
     "progress",
     "badge",
@@ -236,7 +237,7 @@ fn generated_outputs_name_every_kind() {
             .as_array()
             .unwrap()
             .len(),
-        27
+        28
     );
     let guide = catalog.guide();
     let markdown = catalog.markdown();
@@ -267,6 +268,80 @@ fn generated_outputs_name_every_kind() {
     ] {
         assert!(guide.contains(line), "{line}");
     }
+}
+
+#[test]
+fn a_host_adds_open_targets_and_the_generated_outputs_list_them() {
+    use crate::catalog::shape::{Ty, req};
+    use crate::open::{FILE, OpenTarget};
+    const PANEL: OpenTarget = OpenTarget {
+        name: "panel",
+        summary: "One of the project's panels.",
+        fields: &[req("id", Ty::PanelId, "The panel.")],
+    };
+    const START: OpenTarget = OpenTarget {
+        name: "start",
+        summary: "The start page.",
+        fields: &[],
+    };
+    const FILE_TOO: OpenTarget = OpenTarget {
+        summary: "A file, the host's way.",
+        ..FILE
+    };
+    let mut catalog = Catalog::baseline();
+    assert_eq!(catalog.open_targets(), [FILE]);
+    catalog.add_open_targets(&[PANEL, START, FILE_TOO]);
+    let names: Vec<&str> = catalog.open_targets().iter().map(|t| t.name).collect();
+    assert_eq!(names, ["file", "panel", "start"]);
+    assert_eq!(catalog.open_targets()[0].summary, FILE_TOO.summary);
+    let guide = catalog.guide();
+    assert!(
+        guide.contains("\n## panel\nOne of the project's panels.\n- id* (panel id): The panel.\n")
+    );
+    let markdown = catalog.markdown();
+    assert!(markdown.contains("| `panel` | One of the project's panels. | `id`* |"));
+    assert!(markdown.contains("| `start` | The start page. | none |"));
+    let schema = catalog.json_schema();
+    let targets = schema["$defs"]["open-request"]["oneOf"].as_array().unwrap();
+    assert_eq!(targets.len(), 3);
+    assert_eq!(
+        targets[1]["properties"]["target"],
+        serde_json::json!({"const": "panel"})
+    );
+    let request = serde_json::json!({"target": "panel", "id": "tests"});
+    let fits = serde_json::json!({"$defs": schema["$defs"], "$ref": "#/$defs/open-request"});
+    assert_eq!(crate::schema::validate(&fits, &request), vec![]);
+}
+
+#[test]
+fn every_example_and_a_full_graph_fit_the_generated_schemas() {
+    use serde_json::json;
+    let schema = Catalog::baseline().json_schema();
+    for spec in Catalog::baseline().specs() {
+        let example: serde_json::Value = serde_json::from_str(spec.example).unwrap();
+        let element = json!({"$defs": schema["$defs"], "$ref": "#/$defs/element"});
+        let problems = crate::schema::validate(&element, &example);
+        assert!(problems.is_empty(), "{}: {problems:?}", spec.kind);
+    }
+    let graph = json!({
+        "direction": "LR",
+        "nodes": [
+            {"id": "ui", "label": "UI", "text": "egui", "group": "app", "shape": "round",
+             "style": {"fill": "#eef", "stroke": "#336"}, "position": {"x": 10, "y": 20},
+             "data": {"crate": "pipeui-egui"}, "actions": [{"id": "test", "label": "Run tests"}],
+             "open": {"target": "file", "path": "crates/pipeui-egui/src/lib.rs", "line": 1},
+             "locked": true, "deletable": false},
+            {"id": "core", "label": "Core"}
+        ],
+        "edges": [{"id": "e1", "from": "ui", "to": "core", "label": "uses",
+                   "style": {"line": "dashed", "arrows": "end"}, "data": 1, "deletable": true}],
+        "groups": [{"id": "app", "label": "App", "parent": "root"}]
+    });
+    let fits = crate::wellknown::schema(crate::wellknown::GRAPH).unwrap();
+    assert_eq!(crate::schema::check(&fits), Ok(()));
+    assert_eq!(crate::schema::validate(&fits, &graph), vec![]);
+    let bad = json!({"nodes": [{"id": "a", "label": "A", "shape": "blob"}]});
+    assert!(!crate::schema::validate(&fits, &bad).is_empty());
 }
 
 #[test]
@@ -340,6 +415,7 @@ fn node_ports_follow_their_kind() {
         ),
         (Sink::Agent { label: None }, "send", 0),
         (Sink::Notify { title: None }, "send", 0),
+        (Sink::Open {}, "open", 0),
     ];
     for (sink, port, emits) in sinks {
         assert_eq!(nodes::sink_accepts(&sink)[0].name, port);

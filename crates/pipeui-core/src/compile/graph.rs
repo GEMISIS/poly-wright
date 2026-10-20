@@ -385,7 +385,7 @@ fn sink_ports(ctx: &Ctx<'_>, id: &str, sink: &Sink) -> (Vec<ResolvedPort>, Vec<R
                         _ => None,
                     });
         }
-        Sink::Agent { .. } | Sink::Notify { .. } => {}
+        Sink::Agent { .. } | Sink::Notify { .. } | Sink::Open {} => {}
     }
     (accepts, emits)
 }

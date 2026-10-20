@@ -1,6 +1,7 @@
 //! Mermaid's style properties, of which only `fill` and `stroke` matter:
 //! their color picks the nearest [`Tone`], so a styled node keeps a hint of
-//! its author's color in the app's own palette.
+//! its author's color in the app's own palette, and they are kept as
+//! written for a [`crate::Graph`]'s node style.
 
 use crate::Tone;
 
@@ -27,6 +28,35 @@ const NAMED: [(&str, [u8; 3]); 20] = [
     ("black", [0, 0, 0]),
     ("gray", [128, 128, 128]),
 ];
+
+/// A style's `fill` and `stroke` colors, as written.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Paint {
+    /// The `fill` color.
+    pub(crate) fill: Option<String>,
+    /// The `stroke` color.
+    pub(crate) stroke: Option<String>,
+}
+
+/// The `fill` and `stroke` a style names, trimmed and without
+/// `!important`. The last of each wins.
+pub(super) fn paint(style: &str) -> Paint {
+    let mut paint = Paint::default();
+    for property in properties(style) {
+        if let Some((key, value)) = property.split_once(':') {
+            let value = value.trim().trim_end_matches("!important").trim();
+            let slot = match key.trim() {
+                "fill" => &mut paint.fill,
+                "stroke" => &mut paint.stroke,
+                _ => continue,
+            };
+            if !value.is_empty() {
+                *slot = Some(value.to_owned());
+            }
+        }
+    }
+    paint
+}
 
 /// The tone a style's `stroke` gives, or its `fill` when the stroke gives
 /// none. Grays, unknown colors and other properties give none.

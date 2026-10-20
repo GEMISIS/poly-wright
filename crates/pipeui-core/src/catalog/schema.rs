@@ -5,7 +5,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::shape::{self, CAPABILITIES, Field, Key, SERVE, Ty, Variant};
+use super::shape::{self, CAPABILITIES, Field, GRAPH_EDIT, Key, SERVE, Ty, Variant};
 use super::{Catalog, Children, ElementSpec, PropType};
 
 /// The pattern of a node or port id.
@@ -47,6 +47,18 @@ pub(super) fn document(catalog: &Catalog) -> Value {
             ]
         }),
     );
+    let targets: Vec<Value> = catalog
+        .open_targets()
+        .iter()
+        .map(crate::open::OpenTarget::schema)
+        .collect();
+    defs.insert(
+        "open-request".to_owned(),
+        json!({
+            "description": "What an open sink opens (application/vnd.pipeui.open+json), by target.",
+            "oneOf": targets
+        }),
+    );
     let mut root = fields(shape::DOCUMENT);
     root["$schema"] = json!("https://json-schema.org/draft/2020-12/schema");
     root["title"] = json!("pipeui panel");
@@ -69,7 +81,7 @@ fn one_key(key: &str, value: Value) -> Value {
 }
 
 /// An object with these fields and no others.
-pub(super) fn fields(fields: &[Field]) -> Value {
+pub(crate) fn fields(fields: &[Field]) -> Value {
     let mut properties = Map::new();
     for field in fields {
         let mut schema = ty(field.ty);
@@ -208,6 +220,7 @@ fn prop_type(kind: &str, name: &str, ty: PropType) -> Value {
     match (kind, name, ty) {
         ("webview", "serve", _) => fields(SERVE),
         ("webview", "capabilities", _) => fields(CAPABILITIES),
+        ("graph", "edit", _) => fields(GRAPH_EDIT),
         (_, _, PropType::String | PropType::Path | PropType::Schema) => {
             json!({"type": "string"})
         }

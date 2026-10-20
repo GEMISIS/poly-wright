@@ -40,6 +40,7 @@ pub(crate) fn compiled_doc(doc: Value) -> Compiled {
         nodes: BTreeMap::new(),
         edges: Vec::new(),
         order: Vec::new(),
+        open_targets: Vec::new(),
         warnings: Report::new(),
     }
 }

@@ -18,11 +18,13 @@
 //! | `merge` | value | whichever input changed last, unchanged |
 //! | `csv` | value | CSV text as a `table` and as a JSON array of objects (`json`) |
 //! | `to-series` | value | an array of objects as `series+json` for a chart |
+//! | `mermaid-to-graph` | value | a Mermaid flowchart as `graph+json`, to edit as data |
 //!
 //! `debounce` and `merge` pass payloads through untouched, so the compiler
 //! infers their output types from what feeds them.
 
 mod csv;
+mod graph;
 mod template;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -168,6 +170,15 @@ pub const BUILTINS: &[Builtin] = &[
         outputs: &[("out", SERIES)],
         passthrough: false,
         config: "{\"label\": \"date\", \"series\": [\"passed\", \"failed\"]}: the field for x labels (else 1, 2, 3...) and the fields to plot (else every numeric one).",
+    },
+    Builtin {
+        name: "mermaid-to-graph",
+        summary: "Reads a Mermaid flowchart as graph+json, so pipes and transforms can edit it as data.",
+        mode: TransformMode::Value,
+        inputs: &[("in", graph::MERMAID, PortMode::Value, false)],
+        outputs: &[("out", pipeui_graph::GRAPH)],
+        passthrough: false,
+        config: "none. Declare \"in\" as text/plain to read plain text as Mermaid.",
     },
 ];
 
@@ -316,6 +327,10 @@ pub fn prepare(name: &str, spec: &TransformSpec) -> Result<Box<dyn Transform>, T
                     .map(|(port, decl)| ((*port).clone(), decl.mime.clone()))
                     .collect(),
             })
+        }
+        "mermaid-to-graph" => {
+            one_in()?;
+            Box::new(graph::MermaidToGraph { out: one_out()? })
         }
         _ => {
             one_in()?;

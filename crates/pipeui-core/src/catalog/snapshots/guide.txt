@@ -280,6 +280,29 @@ props (* required):
   height (integer 40-2000): Height in points.
 example: {"kind": "chart", "id": "trend", "type": "line", "height": 180}
 
+## graph
+Nodes and edges, laid out and drawn: an architecture, a flow, a dependency map; editable where the panel allows it.
+accepts:
+  value (value: application/vnd.pipeui.graph+json, text/vnd.mermaid, text/plain): The graph, or Mermaid flowchart source (text/plain is read as Mermaid).
+  select (value: application/json): Select these: {"nodes": [ids], "edges": [ids]}.
+  focus (event: text/plain, application/json): Scroll to this node id and centre it.
+emits:
+  select (value: application/json): The selection changed: {"nodes": [ids], "edges": [ids]}.
+  click (event: application/vnd.pipeui.event+json): Any click, the same node again too; hit is the node or edge id, value is {"on": "node"} (or edge, background).
+  action (event: application/json): An item of a node's actions menu: {"node": id, "action": id}.
+  open (event: application/vnd.pipeui.open+json): A node's open, from its Open menu item; pipe it to an open sink.
+  moved (event: application/json): A node was dragged: {"node": id, "x": 10, "y": 20}.
+  connect (event: application/json): An edge was drawn: {"from": id, "to": id}.
+  create (event: application/json): A node was asked for: {"x": 10, "y": 20}, with "from" when dragged out of a node.
+  delete (event: application/json): Deletion was asked for: {"nodes": [ids], "edges": [ids]}.
+  rename (event: application/json): A node was renamed: {"node": id, "label": "New name"}.
+props (* required):
+  source (string): Mermaid flowchart source, shown until value delivers a graph.
+  edit (json): Which edits it offers: {"move", "connect", "create", "delete", "rename"}, each true or false (all false by default); one shows only when its port is piped somewhere. Edits are events: the graph changes when new data arrives on value.
+  fit (bool): Zoom to show the whole graph when new data arrives.
+  height (integer 40-2000): Height in points.
+example: {"kind": "graph", "id": "arch", "source": "flowchart LR\n  ui --> core", "edit": {"move": true}, "height": 320}
+
 ## log
 Streaming text output, ANSI colors kept, following the end.
 accepts:
@@ -509,6 +532,7 @@ Ports are declared in "in" and "out". JS: export function run(inputs) where each
 - merge [value]: Passes on whichever input changed last, unchanged. in: a? (application/json), b? (application/json); out: out (application/json). config: none; declare as many optional inputs as you need.
 - csv [value]: Parses CSV into a table (table) and an array of objects keyed by header (json). in: in (text/csv); out: table (application/vnd.pipeui.table+json), json (application/json). config: {"delimiter": ","}: the separator (one character, default ","). The first row is the header.
 - to-series [value]: Turns an array of objects into chart series: one series per numeric field. in: in (application/json); out: out (application/vnd.pipeui.series+json). config: {"label": "date", "series": ["passed", "failed"]}: the field for x labels (else 1, 2, 3...) and the fields to plot (else every numeric one).
+- mermaid-to-graph [value]: Reads a Mermaid flowchart as graph+json, so pipes and transforms can edit it as data. in: in (text/vnd.mermaid); out: out (application/vnd.pipeui.graph+json). config: none. Declare "in" as text/plain to read plain text as Mermaid.
 
 # Commands
 
@@ -562,6 +586,20 @@ Shows a desktop notification (accepts send).
 ports: accepts send (event: text/plain, application/json)
 - title (non-empty string): The notification's title; the panel's when absent.
 
+## open
+Opens a file or another part of the app (accepts open) when the user asks for it; see Open targets.
+ports: accepts open (event: application/vnd.pipeui.open+json, application/vnd.pipeui.file-ref+json, text/plain, application/vnd.pipeui.event+json)
+
+# Open targets
+
+An open sink opens {"target": <name>, ...the target's fields} (application/vnd.pipeui.open+json). A file ref, a project path ("src/main.rs#L12C3" for line 12, column 3) or an event's href or hit opens a file, so a markdown link or a graph's open pipes straight in. It opens only in answer to the user (an element event, directly or through transforms); an open caused by a timer, a file change or a command is dropped. The targets this app opens:
+
+## file
+A project file, scrolled to a line and column when given.
+- path* (project path): The file.
+- line (integer 1-10000000): The line, from 1.
+- column (integer 1-10000000): The column on that line, from 1.
+
 # Pipe fields
 - from* (node.port): The emitting end: node.port.
 - to* (node.port): The accepting end: node.port.
@@ -591,6 +629,8 @@ ports: accepts send (event: text/plain, application/json)
 - application/vnd.pipeui.files+json: {"properties":{"files":{"items":{"properties":{"change":{"enum":["created","modified","removed","renamed"]},"from":{"type":"string"},"mime":{"type":"string"},"modified_ms":{"type":"integer"},"path":{"type":"string"},"size":{"minimum":0,"type":"integer"}},"required":["path"],"type":"object"},"type":"array"}},"required":["files"],"type":"object"}
 - application/vnd.pipeui.file-ref+json: {"properties":{"change":{"enum":["created","modified","removed","renamed"]},"from":{"type":"string"},"mime":{"type":"string"},"modified_ms":{"type":"integer"},"path":{"type":"string"},"size":{"minimum":0,"type":"integer"}},"required":["path"],"type":"object"}
 - application/vnd.pipeui.error+json: {"properties":{"code":{"type":"string"},"errors":{"items":{"properties":{"message":{"type":"string"},"pointer":{"type":"string"}},"required":["pointer","message"],"type":"object"},"type":"array"},"hint":{"type":"string"},"message":{"type":"string"},"node":{"type":"string"},"pointer":{"type":"string"},"port":{"type":"string"}},"required":["message"],"type":"object"}
+- application/vnd.pipeui.open+json: {"properties":{"column":{"minimum":1,"type":"integer"},"id":{"type":"string"},"line":{"minimum":1,"type":"integer"},"path":{"type":"string"},"target":{"type":"string"}},"required":["target"],"type":"object"}
+- application/vnd.pipeui.graph+json: {"properties":{"direction":{"enum":["LR","TD","RL","BT"]},"edges":{"items":{"properties":{"data":{},"deletable":{"type":"boolean"},"from":{"minLength":1,"type":"string"},"id":{"type":"string"},"label":{"type":"string"},"style":{"properties":{"arrows":{"enum":["none","end","start","both"]},"line":{"enum":["solid","dashed","dotted","thick"]}},"type":"object"},"to":{"minLength":1,"type":"string"}},"required":["from","to"],"type":"object"},"type":"array"},"groups":{"items":{"properties":{"id":{"minLength":1,"type":"string"},"label":{"type":"string"},"parent":{"type":"string"}},"required":["id"],"type":"object"},"type":"array"},"nodes":{"items":{"properties":{"actions":{"items":{"properties":{"id":{"type":"string"},"label":{"type":"string"}},"required":["id","label"],"type":"object"},"type":"array"},"data":{},"deletable":{"type":"boolean"},"group":{"type":"string"},"id":{"minLength":1,"type":"string"},"label":{"type":"string"},"locked":{"type":"boolean"},"open":{"properties":{"column":{"minimum":1,"type":"integer"},"id":{"type":"string"},"line":{"minimum":1,"type":"integer"},"path":{"type":"string"},"target":{"type":"string"}},"required":["target"],"type":"object"},"position":{"properties":{"x":{"type":"number"},"y":{"type":"number"}},"required":["x","y"],"type":"object"},"shape":{"enum":["rect","round","stadium","circle","diamond","hexagon","cylinder","subroutine"]},"style":{"properties":{"fill":{"type":"string"},"stroke":{"type":"string"}},"type":"object"},"text":{"type":"string"}},"required":["id","label"],"type":"object"},"type":"array"}},"required":["nodes"],"type":"object"}
 
 # Webviews
 
