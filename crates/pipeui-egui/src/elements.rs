@@ -2,7 +2,7 @@
 //! baseline kind, the click every non-input element emits, and the issue
 //! strip above an element with a problem.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use egui::{Margin, Sense, Stroke, Ui, UiBuilder};
 use pipeui_core::doc::Element;
@@ -14,7 +14,7 @@ use crate::controls::{ButtonSpec, ButtonStyle};
 use crate::decode;
 use crate::host::{Extension, RenderHost};
 use crate::view::{ElemState, Store};
-use crate::{chart, form, inputs, layout, log, markdown, media, table, text};
+use crate::{chart, form, graph, inputs, layout, log, markdown, media, table, text};
 
 /// What "Ask the agent to fix" says.
 pub const ASK_FIX: &str = "Ask the agent to fix";
@@ -29,6 +29,8 @@ pub(crate) struct Cx<'a> {
     pub schemas: &'a BTreeMap<String, Value>,
     /// Which other nodes' issues show on each element.
     pub strips: &'a BTreeMap<String, Vec<String>>,
+    /// For each node, its emit ports that are piped somewhere.
+    pub piped: &'a BTreeMap<String, BTreeSet<String>>,
     /// What the user did this frame.
     pub events: Vec<ElementEvent>,
 }
@@ -70,6 +72,13 @@ impl Cx<'_> {
         let modifiers = ui.input(|input| input.modifiers);
         let kind = port.to_owned();
         self.emit(node, port, decode::event(&kind, modifiers, hit));
+    }
+
+    /// Whether `node`'s emit `port` is piped somewhere, so what it emits
+    /// reaches something.
+    pub fn piped(&self, node: Option<&str>, port: &str) -> bool {
+        node.and_then(|node| self.piped.get(node))
+            .is_some_and(|ports| ports.contains(port))
     }
 
     /// The UI state of the element at `key`.
@@ -144,7 +153,7 @@ pub(crate) const RENDERERS: &[(&str, Draw, Click)] = &[
     ("model3d", media::surface, Click::Own),
     ("table", table::table, Click::Own),
     ("chart", chart::chart, Click::Own),
-    ("graph", text::graph, Click::Wrap),
+    ("graph", graph::graph, Click::Own),
     ("log", log::log, Click::Wrap),
     ("progress", text::progress, Click::Wrap),
     ("badge", text::badge, Click::Wrap),

@@ -6,7 +6,7 @@
 use eframe::egui::{Id, Popup, Response, Sense, Ui};
 use pipeui_egui::{ButtonSpec, ButtonStyle, Controls, FieldSpec, NumberSpec};
 
-use super::button::{Button, link};
+use super::button::{Button, icon_button, link};
 use super::choice::{segmented, slider, toggle};
 use super::field::{TextArea, secret_field, text_field};
 use super::menu::{Confirm, confirm_popover};
@@ -17,17 +17,39 @@ use crate::theme::{Text, colors, space};
 /// What a pipeui confirm popover's button says.
 pub const CONFIRM: &str = "Confirm";
 
+/// The shell's icon for a pipeui control's icon name, such as a graph's
+/// zoom buttons' `plus`, `minus` and `fit`.
+pub(crate) fn icon_named(name: &str) -> Option<Icon> {
+    match name {
+        "plus" => Some(Icon::Plus),
+        "minus" => Some(Icon::Minus),
+        "fit" => Some(Icon::Fit),
+        _ => None,
+    }
+}
+
 /// The shell's widgets as pipeui's controls.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PipeControls;
 
 impl Controls for PipeControls {
     fn button(&self, ui: &mut Ui, spec: &ButtonSpec<'_>) -> Response {
+        let icon = spec.icon.and_then(icon_named);
+        if let (Some(icon), ButtonStyle::Plain) = (icon, spec.style) {
+            let enabled = spec.enabled && !spec.busy;
+            return ui
+                .add_enabled_ui(enabled, |ui| icon_button(ui, icon, spec.label))
+                .inner;
+        }
         let button = match spec.style {
             ButtonStyle::Primary => Button::primary(spec.label),
             ButtonStyle::Secondary => Button::secondary(spec.label),
             ButtonStyle::Danger => Button::destructive(spec.label),
             ButtonStyle::Plain => Button::ghost(spec.label),
+        };
+        let button = match icon {
+            Some(icon) => button.icon(icon),
+            None => button,
         };
         button
             .size(Size::Small)

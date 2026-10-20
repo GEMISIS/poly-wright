@@ -196,6 +196,30 @@ fn a_project_s_files_follow_its_ignore_files_without_git() {
     );
 }
 
+#[test]
+fn panel_folders_are_walked_whatever_the_ignore_files_say() {
+    let temp = TempProject::new()
+        .with_file(".gitignore", "build/\n*.js\n")
+        .with_file("build/out.o", "o\n")
+        .with_file("src/main.js", "\n")
+        .with_file(".polywright/panels/build.json", "{}\n")
+        .with_file(
+            ".polywright/panels/build/transforms/exit-to-status.js",
+            "\n",
+        )
+        .with_file(".polywright/panels/build/.git/HEAD", "ref\n")
+        .with_file(".polywright/local/panels/build/a.js", "\n");
+    assert_eq!(
+        project_files(temp.path()).unwrap(),
+        set(&[
+            ".gitignore",
+            ".polywright/local/panels/build/a.js",
+            ".polywright/panels/build.json",
+            ".polywright/panels/build/transforms/exit-to-status.js",
+        ])
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn symbolic_links_are_left_out() {

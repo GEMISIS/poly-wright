@@ -432,6 +432,14 @@ fn project_start_lists_recent_work_and_links_to_it() {
     rig.show("Project start");
     view_all(&mut rig, 1);
     assert_eq!(rig.project_screen().ui_state.page, Page::Decisions);
+    // A panel's open scrolls the page to one decision, once.
+    let first = rig.project_screen().model.ledger.records[0].id.clone();
+    match &mut rig.harness.state_mut().screen {
+        crate::screens::Screen::Project(project) => project.ui_state.reveal_decision = Some(first),
+        crate::screens::Screen::Start(_) => panic!("no project is open"),
+    }
+    rig.harness.run();
+    assert_eq!(rig.project_screen().ui_state.reveal_decision, None);
 }
 
 /// Follow the `index`th "View all" on Project start.

@@ -1,10 +1,9 @@
 //! What a pipeui panel's renderer gets from the project window
 //! ([`PipeHost`]): the shell's widgets and palette, web surfaces placed
 //! through the window's web host, pictures decoded by the worker, the
-//! inline approval strip, "Ask the agent to fix", the prompt for a web
-//! surface's network origin, and PolyWright's own `diagram` element.
+//! inline approval strip, "Ask the agent to fix", and the prompt for a web
+//! surface's network origin.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use eframe::egui::{self, Context, Id, Margin, Stroke, StrokeKind, Ui, UiBuilder};
@@ -12,7 +11,7 @@ use pipeui_core::Catalog;
 use pipeui_core::diag::Diagnostic;
 use pipeui_core::engine::RunId;
 use pipeui_core::host::{ApprovalRequest, ResolvedCommand};
-use pipeui_core::payload::{Payload, Signal};
+use pipeui_core::payload::Payload;
 use pipeui_egui::{
     Controls, Extension, ImageCache, ImageRequest, Picture, RenderHost, Surface, Theme,
 };
@@ -22,7 +21,6 @@ use polywright_core::worker::{PipeCommand, PipeVerdict};
 use crate::icons::{self, Icon};
 use crate::theme::series::{DARK_SERIES, LIGHT_SERIES};
 use crate::theme::{Text, Tone, colors, palette, radius, space};
-use crate::views::diagram::{self, DiagramAction, DiagramState, NodeDetail};
 use crate::web;
 use crate::widgets::{Banner, Button, PipeControls, Size, banner};
 
@@ -63,8 +61,6 @@ pub(crate) struct PipeHost<'a> {
     pub(crate) theme: Theme,
     /// What the panel asks of the worker this frame.
     pub(crate) commands: Vec<PipeCommand>,
-    /// What the panel's diagrams asked the window to do this frame.
-    pub(crate) diagram_actions: Vec<DiagramAction>,
     /// Whether the user asked the agent to fix something this frame.
     pub(crate) asked_fix: bool,
 }
@@ -262,73 +258,9 @@ impl RenderHost for PipeHost<'_> {
     }
 
     fn extension(&mut self, ui: &mut Ui, extension: Extension<'_>) -> Vec<(String, Payload)> {
-        match extension.element.kind.as_str() {
-            "diagram" => self.diagram(ui, &extension),
-            other => {
-                let note = pipeui_egui::host::unknown_note(other);
-                banner(ui, Banner::new(Tone::Warning, &note));
-                Vec::new()
-            }
-        }
-    }
-}
-
-/// A `diagram`'s `details` prop, by node id: each node's text, file and
-/// panel, where they are strings. Anything else is left out.
-pub(crate) fn details(prop: Option<&serde_json::Value>) -> BTreeMap<String, NodeDetail> {
-    let nodes = prop
-        .and_then(serde_json::Value::as_object)
-        .into_iter()
-        .flatten();
-    nodes
-        .map(|(node, detail)| {
-            let text = |key: &str| detail.get(key).and_then(|v| v.as_str()).map(str::to_owned);
-            let shown = NodeDetail {
-                text: text("text"),
-                file: text("file"),
-                panel: text("panel"),
-            };
-            (node.clone(), shown)
-        })
-        .collect()
-}
-
-impl PipeHost<'_> {
-    /// A `diagram`: the Mermaid source on its `value` port, else its
-    /// `source` prop, drawn natively with what its `details` prop says of
-    /// each node; `select` with the node the user selected, when it
-    /// changes.
-    fn diagram(&mut self, ui: &mut Ui, extension: &Extension<'_>) -> Vec<(String, Payload)> {
-        let piped = extension
-            .values
-            .get("value")
-            .and_then(Signal::payload)
-            .map(|payload| String::from_utf8_lossy(&payload.data).into_owned());
-        let source = piped
-            .or_else(|| {
-                let source = extension.element.prop("source")?;
-                source.as_str().map(str::to_owned)
-            })
-            .unwrap_or_default();
-        let key = Id::unique(("polywright-pipe-diagram", self.place.panel, extension.key));
-        let mut state: DiagramState = ui.data_mut(|data| data.get_temp(key)).unwrap_or_default();
-        let before = state.selected_node();
-        let details = details(extension.element.prop("details"));
-        let action = diagram::show(ui, extension.key, &source, &details, &mut state);
-        let after = state.selected_node();
-        ui.data_mut(|data| data.insert_temp(key, state));
-        self.diagram_actions.extend(action);
-        match after.filter(|node| before.as_ref() != Some(node)) {
-            Some(node) => {
-                let mut event = pipeui_core::wellknown::Event::new("select");
-                event.hit = Some(serde_json::Value::String(node));
-                let mime = pipeui_core::mime::Mime::parse(pipeui_core::wellknown::EVENT)
-                    .unwrap_or(pipeui_core::Mime::json());
-                let value = serde_json::to_value(event).unwrap_or_default();
-                vec![("select".to_owned(), Payload::json_as(mime, &value))]
-            }
-            None => Vec::new(),
-        }
+        let note = pipeui_egui::host::unknown_note(&extension.element.kind);
+        banner(ui, Banner::new(Tone::Warning, &note));
+        Vec::new()
     }
 }
 

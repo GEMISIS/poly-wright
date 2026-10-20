@@ -19,6 +19,11 @@ use polywright_core::landing::LandError;
 /// `.polywright/.gitignore` lists, so it is walked on its own.
 pub(crate) const LOCAL_PANELS: &str = ".polywright/local/panels";
 
+/// The folders of panels, walked with no ignore rules: a panel and the
+/// assets in its folder are PolyWright's, so a project's ignore file meant
+/// for its own files (`build/`, say) never hides them.
+const PANEL_FOLDERS: [&str; 2] = [".polywright/panels", LOCAL_PANELS];
+
 /// PolyWright's own state under `.polywright/`, which landing never copies
 /// or changes. `local` is here too, apart from [`LOCAL_PANELS`].
 const OWN_STATE: [&str; 4] = ["conversations", "tasks", "worktrees", "local"];
@@ -107,7 +112,8 @@ fn parts(root: &Path, path: &Path) -> Vec<String> {
 /// Every file under `root` landing copies, by relative path: what the
 /// ignore files under it leave in (read the way git reads them, whether or
 /// not `root` is a repository), less what is [`excluded`], plus every file
-/// in [`LOCAL_PANELS`]. Symbolic links are left out.
+/// in the [`PANEL_FOLDERS`] whatever the ignore files say (still less what
+/// is [`excluded`]). Symbolic links are left out.
 pub(crate) fn project_files(root: &Path) -> Result<BTreeSet<String>, LandError> {
     let base = root.to_path_buf();
     let walk = WalkBuilder::new(root)
@@ -132,15 +138,19 @@ pub(crate) fn project_files(root: &Path) -> Result<BTreeSet<String>, LandError> 
                 })
                 .map_err(|error| io("read", &root.display().to_string(), error))
         })
-        .and_then(|()| plain_files(&root.join(LOCAL_PANELS)))
-        .map(|local| {
-            files.extend(
-                local
-                    .into_iter()
-                    .map(|path| format!("{LOCAL_PANELS}/{path}")),
-            );
-            files
+        .and_then(|()| {
+            PANEL_FOLDERS.iter().try_for_each(|folder| {
+                plain_files(&root.join(folder)).map(|panels| {
+                    files.extend(
+                        panels
+                            .into_iter()
+                            .map(|path| format!("{folder}/{path}"))
+                            .filter(|path| !excluded(&path.split('/').collect::<Vec<_>>())),
+                    );
+                })
+            })
         })
+        .map(|()| files)
 }
 
 /// Every file under `dir`, by relative path, with no rule left out but

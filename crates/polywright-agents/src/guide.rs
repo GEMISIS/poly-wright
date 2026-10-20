@@ -1,6 +1,6 @@
 //! The panel format, as every panel author is told it: the pipeui catalog's
-//! guide (PolyWright's catalog: the baseline plus `diagram`), then what
-//! PolyWright adds: where panels and their assets are kept, how commands
+//! guide (PolyWright's catalog: the baseline, opening PolyWright's files,
+//! panels, tasks, pages and settings), then what PolyWright adds: where panels and their assets are kept, how commands
 //! are approved, that controls never route through chat, the web surfaces'
 //! guide, and the recipes to start from.
 
@@ -22,6 +22,9 @@ Declare each command's real category: never a milder one to skip a question.
 
 ## Controls do real work
 Buttons and other controls run declared commands or transforms, or write declared files and state, through pipes. Never route an action through chat: the `agent` sink is the one explicit exception, for a message the user means to send to the Project Agent.
+
+## Opening things
+An `open` sink takes the user to what a panel shows: a file at a line, another panel, a task in the drawer, a History entry, a decision, the Agents page, a Settings section or the project's start page (the open targets above). Pipe a markdown `link`, a table's `select`, a graph's `open` or a button's `click` (through a transform that builds the request) to it. It opens only when the user clicked, and never asks for approval.
 "#;
 
 /// The panel format and PolyWright's rules for it, for every agent that

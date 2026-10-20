@@ -4505,6 +4505,7 @@ dependencies = [
  "egui",
  "egui_kittest",
  "pipeui-core",
+ "pipeui-graph",
  "serde",
  "serde_json",
 ]
@@ -4790,7 +4791,6 @@ dependencies = [
  "egui_kittest",
  "pipeui-core",
  "pipeui-egui",
- "pipeui-graph",
  "pipeui-web",
  "polywright-audio",
  "polywright-core",

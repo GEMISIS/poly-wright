@@ -13,10 +13,16 @@
 //! [`BUILDERS_EVERY_MS`]. Each panel inside the run's scope that can be
 //! drawn is written into the task's workspace and, when there is a landing
 //! engine, landed in the project at once with the files it binds, so it
-//! shows in the workspace while the others are still being built. A worker
-//! whose panel is in is then stopped if it is still going: a model that
-//! never ends a turn without a tool call would keep resubmitting it until its
-//! iterations ran out (Leviath #990).
+//! shows in the workspace while the others are still being built. With a
+//! landing engine, a panel is checked against its assets as the project
+//! will hold them once it lands, so it never lands without one it reads.
+//!
+//! A worker whose panel is in ends its turn on its own, and is left to:
+//! Leviath counts a stopped worker as failed and drops its answer, so the
+//! builder's later stages would say the panel was never built. Only one
+//! still going [`ACCEPTED_GRACE`] after its panel was accepted is stopped,
+//! for a model that never ends a turn without a tool call would keep
+//! resubmitting it until its iterations ran out (Leviath #990).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -24,6 +30,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
+use pipeui_core::host::{AssetReader, PortError, PortErrorKind};
 use polywright_backend::tools::{PANEL_BUILDER_STAGE, PanelBrief, PanelsPlanned};
 use polywright_backend::{StageTime, TaskRequest, WorkerOutput};
 use polywright_core::conversation::ConversationKind;
@@ -37,6 +44,7 @@ use serde_json::{Value, json};
 
 use crate::fence::{Fenced, PANEL_DIRS, Scope, fenced_in};
 use crate::generate::{CHECKING, countdown, planned_label, storage_word};
+use crate::panel_assets::{FolderAssets, panel_folder};
 use crate::panels::{Gathered, PANEL_DESIGNER, answer_id, bound_files, checked, write};
 use crate::service::{Service, State};
 use crate::tasks::{Begin, failed};
@@ -44,6 +52,10 @@ use crate::{context, kept};
 
 /// How often a panel builder's workers are read, in milliseconds.
 pub(crate) const BUILDERS_EVERY_MS: u64 = 2_500;
+
+/// How long a builder whose panel was accepted may keep going before it is
+/// stopped.
+pub(crate) const ACCEPTED_GRACE: Duration = Duration::from_secs(60);
 
 /// What the panel builder is asked to do.
 pub(crate) const BUILD_TASK: &str =
@@ -103,6 +115,11 @@ pub(crate) struct Building {
     pub(crate) landed: Vec<(String, String)>,
     /// What came of each worker's answer, by its run.
     pub(crate) workers: BTreeMap<String, Answer>,
+    /// The workers whose panel was accepted while they were still going, by
+    /// run, and when: each is stopped if it is still going `grace` later.
+    pub(crate) accepted: BTreeMap<String, Instant>,
+    /// How long such a worker may keep going: [`ACCEPTED_GRACE`].
+    pub(crate) grace: Duration,
     /// Why the workers' answers could not be read, the last time they
     /// could not.
     pub(crate) unread: Option<String>,
@@ -140,6 +157,8 @@ impl Building {
             built: Vec::new(),
             landed: Vec::new(),
             workers: BTreeMap::new(),
+            accepted: BTreeMap::new(),
+            grace: ACCEPTED_GRACE,
             unread: None,
         }
     }
@@ -539,9 +558,12 @@ impl Service {
     }
 
     /// Bring in one worker's answer `output` into `building`, unless it was
-    /// already: check it against the run's scope and the files of `record`'s
-    /// workspace, write its panel there, land it through `workspace` when
-    /// there is one, and stop its worker if it is still going.
+    /// already: check it against the run's scope and its assets as the
+    /// project will hold them ([`LandingAssets`], or the files of `record`'s
+    /// workspace when there is no `workspace` to land through), write its
+    /// panel there, and land it through `workspace` when there is one. A
+    /// worker still going [`Building::grace`] after its panel was accepted
+    /// is stopped.
     fn bring_in(
         &self,
         building: &mut Building,
@@ -552,7 +574,10 @@ impl Service {
         let ended = !output.running;
         let known = building.workers.get_mut(&output.run_id);
         match known {
-            Some(Answer::Built) => return News::default(),
+            Some(Answer::Built) => {
+                self.overstayed(building, output);
+                return News::default();
+            }
             Some(Answer::Refused {
                 content,
                 ended: was,
@@ -570,16 +595,20 @@ impl Service {
         let root = &record.workdir;
         let id = answer_id(&output.content);
         let mut owned = building.owned.clone();
+        let mut assets = None;
         let refusal = match building.scope.refuses(&id, &mut owned) {
             Some(why) => Err((id, why, true)),
-            None => checked(
-                &self.validate_panel,
-                root,
-                building.storage,
-                &output.content,
-            )
-            .and_then(|panel| write(root, building.storage, panel))
-            .map_err(|(id, why)| (id, why, false)),
+            None => {
+                assets = workspace
+                    .and_then(|(lander, workspace)| landing_assets(lander, workspace, &id, &owned));
+                let storage = building.storage;
+                let project = &self.project.root;
+                checked(&self.validate_panel, &output.content, |id| {
+                    LandingAssets::new(root, project, storage, id, assets.as_ref())
+                })
+                .and_then(|panel| write(root, building.storage, panel))
+                .map_err(|(id, why)| (id, why, false))
+            }
         };
         let panel = match refusal {
             Ok(panel) => panel,
@@ -599,7 +628,13 @@ impl Service {
             }
         };
         let landed = workspace.is_some_and(|(lander, workspace)| {
-            self.land_panel(lander.as_ref(), workspace, &panel, building.storage, &owned)
+            let storage = building.storage;
+            let landing = Landing {
+                storage,
+                owned: &owned,
+                assets: assets.as_ref(),
+            };
+            self.land_panel(lander.as_ref(), workspace, &panel, &landing)
         });
         let named = (panel.id.clone(), panel.title.clone());
         building.owned = owned;
@@ -614,11 +649,11 @@ impl Service {
         let task = &record.id.0;
         tracing::info!(%task, panel = %panel.id, landed, secs, "a panel was built");
         if output.running {
-            // Its panel is in: whatever it does now is wasted.
-            let stopped = self.backend.cancel_run(output.run_id.clone());
-            if let Err(error) = self.runtime.block_on(stopped) {
-                tracing::debug!(%error, "a finished panel builder could not be stopped");
-            }
+            // Its panel is in, and it ends its turn on its own: stopping it
+            // now would have Leviath drop its answer as failed.
+            building
+                .accepted
+                .insert(output.run_id.clone(), Instant::now());
         }
         News {
             changed: true,
@@ -626,33 +661,57 @@ impl Service {
         }
     }
 
-    /// Land `panel`'s files from `workspace` in the project: its panel file,
-    /// the files it binds, and its own folder, as far as the task changed
-    /// them and the fence lets them through. Says whether its panel file
-    /// landed.
+    /// Stop the worker of `output`, whose panel `building` accepted, when it
+    /// is still going [`Building::grace`] after: it would only resubmit its
+    /// panel. Once it has ended, or been stopped, it is not watched again.
+    fn overstayed(&self, building: &mut Building, output: &WorkerOutput) {
+        let run = &output.run_id;
+        let Some(since) = building.accepted.get(run) else {
+            return;
+        };
+        if output.running && since.elapsed() < building.grace {
+            return;
+        }
+        building.accepted.remove(run);
+        if output.running {
+            tracing::info!(%run, "a panel builder still going after its panel was accepted is stopped");
+            let stopped = self.backend.cancel_run(run.clone());
+            if let Err(error) = self.runtime.block_on(stopped) {
+                tracing::debug!(%error, "a finished panel builder could not be stopped");
+            }
+        }
+    }
+
+    /// Land `panel`'s files from `workspace` in the project, as `landing`
+    /// says: its panel file, the files it binds, and its own folder, as far
+    /// as the task changed them and the fence lets them through, and of its
+    /// folder only what it was checked against when that is known. Says
+    /// whether its panel file landed.
     fn land_panel(
         &self,
         lander: &dyn Lander,
         workspace: &Workspace,
         panel: &PanelFile,
-        storage: PanelStorage,
-        owned: &BTreeSet<String>,
+        landing: &Landing<'_>,
     ) -> bool {
+        let Landing {
+            storage,
+            owned,
+            assets,
+        } = *landing;
         let file = panel_file(storage, &panel.id);
         let bound = bound_files(&panel.doc);
-        let folders: Vec<String> = PANEL_DIRS
-            .iter()
-            .map(|dir| format!("{dir}{}/", panel.id))
-            .collect();
+        let folders = panel_folders(&panel.id);
         let written = BTreeSet::from([panel.id.as_str()]);
         let landing = lander.changes(workspace).and_then(|changes| {
             let paths: Vec<String> = changes
                 .iter()
                 .map(changed_path)
                 .filter(|path| {
+                    let checked = assets.is_none_or(|assets| assets.contains(*path));
                     *path == file
                         || bound.contains(*path)
-                        || folders.iter().any(|folder| path.starts_with(folder))
+                        || (checked && folders.iter().any(|folder| path.starts_with(folder)))
                 })
                 .filter(|path| fenced_in(&workspace.dir, path, &written, owned) == Fenced::Kept)
                 .map(str::to_string)
@@ -795,6 +854,116 @@ impl News {
     fn join(&mut self, other: News) {
         self.changed |= other.changed;
         self.landed |= other.landed;
+    }
+}
+
+/// How a built panel lands.
+#[derive(Debug, Clone, Copy)]
+struct Landing<'a> {
+    /// Where its panels are kept.
+    storage: PanelStorage,
+    /// The panels the run may own.
+    owned: &'a BTreeSet<String>,
+    /// The files in its folders it was checked against, by path in the
+    /// project ([`landing_assets`]), when they are known.
+    assets: Option<&'a BTreeSet<String>>,
+}
+
+/// The folders the panel `id` may keep files in, each ending in `/`,
+/// relative to the project root.
+fn panel_folders(id: &str) -> Vec<String> {
+    PANEL_DIRS.iter().map(|dir| format!("{dir}{id}/")).collect()
+}
+
+/// The files in the panel `id`'s folders that `workspace` changed and that
+/// the fence lets land for a run that may own `owned`, by path in the
+/// project; `None` when its changes cannot be read.
+fn landing_assets(
+    lander: &Arc<dyn Lander>,
+    workspace: &Workspace,
+    id: &str,
+    owned: &BTreeSet<String>,
+) -> Option<BTreeSet<String>> {
+    let folders = panel_folders(id);
+    let written = BTreeSet::from([id]);
+    let changes = lander.changes(workspace);
+    let changes = changes
+        .inspect_err(|error| tracing::debug!(%error, "a built panel's changes could not be read"))
+        .ok()?;
+    let paths = changes
+        .iter()
+        .map(changed_path)
+        .filter(|path| folders.iter().any(|folder| path.starts_with(folder)))
+        .filter(|path| fenced_in(&workspace.dir, path, &written, owned) == Fenced::Kept)
+        .map(str::to_string)
+        .collect();
+    Some(paths)
+}
+
+/// A built panel's assets as the project will hold them once it lands:
+/// those that land from the workspace's folder, the rest from the
+/// project's. One that the workspace has but that will not land, nor is in
+/// the project, is refused, saying so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LandingAssets {
+    /// The panel's folder in the workspace.
+    pub(crate) work: FolderAssets,
+    /// Its folder in the project.
+    pub(crate) project: FolderAssets,
+    /// The files in its folder that land, by path in it; when they are not
+    /// known, every file is read from the workspace.
+    pub(crate) landing: Option<BTreeSet<String>>,
+}
+
+impl LandingAssets {
+    /// The assets of the panel `id`, kept in `storage`, built in the
+    /// workspace at `work` for the project at `project`, of which the files
+    /// in `landing` (by path in the project) land.
+    pub(crate) fn new(
+        work: &Path,
+        project: &Path,
+        storage: PanelStorage,
+        id: &str,
+        landing: Option<&BTreeSet<String>>,
+    ) -> Self {
+        let folder = panel_file(storage, id);
+        let folder = format!("{}/", folder.trim_end_matches(".json"));
+        Self {
+            work: FolderAssets {
+                dir: panel_folder(work, storage, id),
+            },
+            project: FolderAssets {
+                dir: panel_folder(project, storage, id),
+            },
+            landing: landing.map(|landing| {
+                landing
+                    .iter()
+                    .filter_map(|path| path.strip_prefix(&folder))
+                    .map(str::to_string)
+                    .collect()
+            }),
+        }
+    }
+}
+
+impl AssetReader for LandingAssets {
+    fn read(&self, panel: &str, path: &str) -> Result<Option<Arc<[u8]>>, PortError> {
+        let Some(landing) = &self.landing else {
+            return self.work.read(panel, path);
+        };
+        if landing.contains(path) {
+            return self.work.read(panel, path);
+        }
+        match self.project.read(panel, path)? {
+            None if self.work.read(panel, path)?.is_some() => Err(PortError::new(
+                PortErrorKind::Denied,
+                format!(
+                    "{path} is in the panel's folder but would not land with it: the run may not \
+                     keep it there"
+                ),
+            )),
+            read => Ok(read),
+        }
     }
 }
 

@@ -38,6 +38,11 @@ pub(crate) enum Alert {
         /// What it says.
         body: String,
     },
+    /// What a panel asked to open can't be opened.
+    CantOpen {
+        /// Why, in a sentence.
+        why: String,
+    },
     /// A task waits for the user.
     TaskNeedsYou {
         /// The task.
@@ -52,10 +57,10 @@ pub(crate) enum Alert {
 impl Alert {
     /// Whether it is said in the window, as a toast, even for the project
     /// on screen when no desktop notification goes out: a panel's
-    /// notification has nowhere else to show. The rest show in the project
-    /// itself.
+    /// notification, and what it asked to open that can't be, have
+    /// nowhere else to show. The rest show in the project itself.
     pub(crate) fn toasts_in_sight(&self) -> bool {
-        matches!(self, Self::PanelNotify { .. })
+        matches!(self, Self::PanelNotify { .. } | Self::CantOpen { .. })
     }
 }
 

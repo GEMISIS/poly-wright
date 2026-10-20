@@ -405,6 +405,11 @@ impl Model {
         std::mem::take(&mut self.alerts)
     }
 
+    /// Note `alert` for the shell, as the window found it.
+    pub(crate) fn alert(&mut self, alert: Alert) {
+        self.alerts.push(alert);
+    }
+
     /// Show the pending state of `command` at once, before the worker
     /// answers, and drop any refusal it tries again after.
     pub(crate) fn sent(&mut self, command: &Command) {

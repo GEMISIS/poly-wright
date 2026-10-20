@@ -509,6 +509,26 @@ fn local_panels_are_copied_and_land() {
 }
 
 #[test]
+fn a_panel_s_assets_land_though_the_project_ignores_their_folder() {
+    let rig = Rig::new(
+        TempProject::new()
+            .with_file(".gitignore", "build/\n")
+            .with_file("build/cache.txt", "cache\n"),
+    );
+    let workspace = rig.open("t1");
+    rig.task_writes(&workspace, ".polywright/panels/build.json", "{}\n");
+    let asset = ".polywright/panels/build/transforms/exit-to-status.js";
+    rig.task_writes(&workspace, asset, "export default 1;\n");
+    assert_eq!(
+        rig.lander.changes(&workspace).unwrap(),
+        vec![added(".polywright/panels/build.json"), added(asset)]
+    );
+    let landing = rig.lander.land(&workspace, None).unwrap();
+    assert_eq!(landing.landed, [".polywright/panels/build.json", asset]);
+    assert_eq!(rig.project_file(asset).unwrap(), "export default 1;\n");
+}
+
+#[test]
 fn a_partial_landing_lands_the_rest_later() {
     let rig = app();
     let workspace = rig.open("t1");

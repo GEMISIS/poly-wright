@@ -359,13 +359,11 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &PipePanel) {
         controls: PipeControls,
         theme: host::theme(ui.ctx()),
         commands: Vec::new(),
-        diagram_actions: Vec::new(),
         asked_fix: false,
     };
     let events = view.view.show(ui, &mut host);
     let PipeHost {
         commands,
-        diagram_actions,
         mut asked_fix,
         ..
     } = host;
@@ -376,7 +374,6 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &PipePanel) {
         })
     }));
     ctx.outbox.extend(commands.into_iter().map(Command::Pipe));
-    ctx.ui_state.diagram_requests.extend(diagram_actions);
     view.ask_images(id, ctx.outbox);
     ctx.outbox.extend(view.save(id, ctx.now, false, ui.ctx()));
     let states = view.view.node_states().clone();

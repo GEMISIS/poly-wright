@@ -21,7 +21,6 @@ use polywright_core::{Command, Project};
 use super::{Ctx, nav};
 use crate::model::workspace::Workspace;
 use crate::theme::{Text, Tone, colors, radius, shell, space};
-use crate::views::diagram::DiagramAction;
 use crate::views::{
     Out, Page, Unsent, agents, decisions, editor, history, notices, panel_frame, project_start,
 };
@@ -350,10 +349,7 @@ fn body(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         Page::History => history::show(ui, &ctx.model.tasks, ctx.ui_state, &mut out, ctx.wall),
         Page::Decisions => decisions::show(ui, &ctx.model.ledger, ctx.ui_state, ctx.wall),
         Page::Agents => agents::show(ui, &ctx.model.agents, ctx.ui_state, &mut out),
-        Page::Panel(id) => {
-            panel_body(ui, ctx, &id);
-            diagram_requests(ctx, &id);
-        }
+        Page::Panel(id) => panel_body(ui, ctx, &id),
         Page::File(path) => editor::show(ui, ctx, &path),
     }
 }
@@ -393,22 +389,6 @@ fn loading(ui: &mut Ui) {
     for _ in 0..4 {
         skeleton(ui, egui::vec2(ui.available_width(), 40.0));
         ui.add_space(space::S8);
-    }
-}
-
-/// Carry out what the user asked of panel `panel`'s diagrams: open a
-/// project file in the editor, show another panel, or ask the Project
-/// Agent as the ask bar does.
-fn diagram_requests(ctx: &mut Ctx<'_>, panel: &str) {
-    for request in std::mem::take(&mut ctx.ui_state.diagram_requests) {
-        match request {
-            DiagramAction::OpenFile(path) => ctx.ui_state.open_file(&path),
-            DiagramAction::OpenPanel(id) => ctx.ui_state.page = Page::Panel(id),
-            DiagramAction::Ask(text) => {
-                ctx.ui_state.asks.insert(panel.to_string(), text);
-                ask(ctx, panel);
-            }
-        }
     }
 }
 

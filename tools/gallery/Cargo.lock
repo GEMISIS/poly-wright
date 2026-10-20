@@ -2677,6 +2677,7 @@ version = "0.1.0"
 dependencies = [
  "egui",
  "pipeui-core",
+ "pipeui-graph",
  "serde",
  "serde_json",
 ]
@@ -2807,7 +2808,6 @@ dependencies = [
  "eframe",
  "pipeui-core",
  "pipeui-egui",
- "pipeui-graph",
  "pipeui-web",
  "polywright-audio",
  "polywright-core",

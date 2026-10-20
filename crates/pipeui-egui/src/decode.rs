@@ -66,6 +66,16 @@ pub fn prop_strings(element: &Element, name: &str) -> Vec<String> {
 
 /// The click (or select, link) event an element emits.
 pub fn event(kind: &str, modifiers: egui::Modifiers, hit: Option<Value>) -> Payload {
+    event_valued(kind, modifiers, hit, None)
+}
+
+/// [`event`], carrying `value` too.
+pub fn event_valued(
+    kind: &str,
+    modifiers: egui::Modifiers,
+    hit: Option<Value>,
+    value: Option<Value>,
+) -> Payload {
     event_with(Event {
         kind: kind.to_owned(),
         modifiers: Modifiers {
@@ -75,6 +85,7 @@ pub fn event(kind: &str, modifiers: egui::Modifiers, hit: Option<Value>) -> Payl
             meta: modifiers.mac_cmd,
         },
         hit,
+        value,
         ..Event::default()
     })
 }

@@ -89,7 +89,11 @@ pub(crate) fn show(ui: &mut Ui, ledger: &Ledger, ui_state: &mut UiState, wall: S
                             divider(ui);
                             ui.add_space(space::S12);
                         }
-                        entry(ui, record, ui_state, wall);
+                        let shown = ui.scope(|ui| entry(ui, record, ui_state, wall));
+                        if ui_state.reveal_decision.as_ref() == Some(&record.id) {
+                            ui_state.reveal_decision = None;
+                            shown.response.scroll_to_me(Some(Align::Center));
+                        }
                     }
                 });
                 ui.add_space(space::S24);

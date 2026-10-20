@@ -38,17 +38,21 @@ fn board_ui(ui: &mut Ui, board: &mut Board) {
     let c = PipeControls;
     ui.horizontal(|ui| {
         let styles = [
-            ("Run", ButtonStyle::Primary),
-            ("Stop", ButtonStyle::Secondary),
-            ("Wipe", ButtonStyle::Danger),
-            ("More", ButtonStyle::Plain),
-            ("Busy", ButtonStyle::Primary),
+            ("Run", ButtonStyle::Primary, None),
+            ("Stop", ButtonStyle::Secondary, None),
+            ("Wipe", ButtonStyle::Danger, None),
+            ("More", ButtonStyle::Plain, None),
+            ("Busy", ButtonStyle::Primary, None),
+            ("Zoom in", ButtonStyle::Plain, Some("plus")),
+            ("Zoom out", ButtonStyle::Plain, Some("minus")),
+            ("Fit graph", ButtonStyle::Secondary, Some("fit")),
+            ("Odd", ButtonStyle::Plain, Some("sparkles")),
         ];
-        for (label, style) in styles {
+        for (label, style, icon) in styles {
             let spec = ButtonSpec {
                 label,
                 style,
-                icon: None,
+                icon,
                 busy: label == "Busy",
                 enabled: true,
             };
@@ -161,11 +165,34 @@ fn board() -> egui_kittest::Harness<'static, Board> {
 #[test]
 fn buttons_toggles_tabs_and_links_answer_like_the_shell_s() {
     let mut harness = board();
-    for label in ["Run", "Stop", "Wipe", "More", "Busy"] {
+    let labels = [
+        "Run",
+        "Stop",
+        "Wipe",
+        "More",
+        "Busy",
+        "Zoom in",
+        "Zoom out",
+        "Fit graph",
+        "Odd",
+    ];
+    for label in labels {
         harness.get_by_label(label).click();
         harness.run();
     }
-    assert_eq!(harness.state().clicked, ["Run", "Stop", "Wipe", "More"]);
+    assert_eq!(
+        harness.state().clicked,
+        [
+            "Run",
+            "Stop",
+            "Wipe",
+            "More",
+            "Zoom in",
+            "Zoom out",
+            "Fit graph",
+            "Odd"
+        ]
+    );
     harness.get_by_label("Watch").click();
     harness.run();
     assert_eq!((harness.state().on, harness.state().flips), (true, 1));

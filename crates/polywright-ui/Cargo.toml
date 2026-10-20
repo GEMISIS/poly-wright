@@ -17,8 +17,6 @@ polywright-audio = { workspace = true }
 # on the worker.
 pipeui-core = { workspace = true }
 pipeui-egui = { workspace = true }
-# Graphs: the Mermaid reader and the layered layout the diagram view draws.
-pipeui-graph = { workspace = true }
 pipeui-web = { workspace = true }
 eframe = { workspace = true }
 serde = { workspace = true }

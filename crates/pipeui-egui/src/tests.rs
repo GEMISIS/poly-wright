@@ -17,6 +17,8 @@ use super::*;
 mod controls_tests;
 mod data_tests;
 mod form_tests;
+mod graph_edit_tests;
+mod graph_tests;
 mod layout_tests;
 mod media_tests;
 mod text_tests;

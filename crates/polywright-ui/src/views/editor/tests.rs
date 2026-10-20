@@ -3,44 +3,12 @@
 //! do when the file they name is not open. The page itself is driven in
 //! `app::tests::editor`.
 
-use std::time::SystemTime;
-
 use eframe::egui;
-use polywright_core::{ConversationId, Project};
+use polywright_core::Project;
 
 use super::*;
-use crate::model::Model;
 use crate::model::files::Load;
-use crate::prefs::Prefs;
-use crate::screens::ShellRequest;
-use crate::views::diagram::DiagramAction;
-
-/// Everything a project window's region reads, owned, to lend as a [`Ctx`].
-#[derive(Default)]
-struct Parts {
-    model: Model,
-    ui_state: UiState,
-    outbox: Vec<Command>,
-    pipes: crate::screens::project::pipe::PipeViews,
-    prefs: Prefs,
-    requests: Vec<ShellRequest>,
-}
-
-impl Parts {
-    fn ctx<'a>(&'a mut self, project: &'a Project) -> Ctx<'a> {
-        Ctx {
-            project,
-            model: &mut self.model,
-            ui_state: &mut self.ui_state,
-            outbox: &mut self.outbox,
-            pipes: &mut self.pipes,
-            prefs: &mut self.prefs,
-            requests: &mut self.requests,
-            now: 0.0,
-            wall: SystemTime::UNIX_EPOCH,
-        }
-    }
-}
+use crate::tests::fixtures::Parts;
 
 fn project() -> Project {
     Project {
@@ -109,35 +77,36 @@ fn a_file_closes_once_nothing_about_it_waits() {
 }
 
 #[test]
-fn a_diagram_in_the_preview_opens_files_and_panels_and_asks_about_the_file() {
-    let project = project();
+fn a_line_and_column_name_a_character() {
+    let text = "ab\ncdé\n\nf";
+    assert_eq!(char_at(text, 1, 1), 0);
+    assert_eq!(char_at(text, 2, 3), 5, "counted in characters");
+    assert_eq!(char_at(text, 2, 40), 6, "the end of a short line");
+    assert_eq!(char_at(text, 0, 0), 0, "from 1");
+    assert_eq!(char_at(text, 9, 1), text.chars().count(), "past the end");
+}
+
+#[test]
+fn going_to_a_line_shows_the_file_s_code_and_forgets_it_elsewhere() {
+    let here = project();
     let mut parts = Parts::default();
-    let mut ctx = parts.ctx(&project);
-    act(
-        &mut ctx,
-        "docs/a.md",
-        DiagramAction::OpenFile("src/x.ts".to_owned()),
+    let mut ctx = parts.ctx(&here);
+    ctx.ui_state.editor.preview.insert("docs/a.md".to_owned());
+    go_to(ctx.ui_state, "docs/a.md", 3, 2);
+    assert_eq!(ctx.ui_state.page, Page::File("docs/a.md".to_owned()));
+    assert!(
+        ctx.ui_state.editor.preview.is_empty(),
+        "the code, not the preview"
     );
-    assert_eq!(ctx.ui_state.page, Page::File("src/x.ts".to_owned()));
-    act(
-        &mut ctx,
-        "docs/a.md",
-        DiagramAction::OpenPanel("roadmap".to_owned()),
+    let egui = egui::Context::default();
+    after_frame(&egui, &mut ctx);
+    assert!(
+        ctx.ui_state.editor.go_to.is_some(),
+        "kept while the file shows"
     );
-    assert_eq!(ctx.ui_state.page, Page::Panel("roadmap".to_owned()));
-    act(&mut ctx, "docs/a.md", DiagramAction::Ask("Why?".to_owned()));
-    assert_eq!(ctx.ui_state.unsent.len(), 1, "no conversation is open yet");
-    assert_eq!(
-        ctx.ui_state.unsent[0].file,
-        Some(FileContext::whole("docs/a.md"))
-    );
-    ctx.model.conversation.id = Some(ConversationId("c".to_owned()));
-    act(&mut ctx, "docs/a.md", DiagramAction::Ask("And?".to_owned()));
-    assert!(matches!(
-        ctx.outbox.as_slice(),
-        [Command::AskAboutFile { .. }]
-    ));
-    assert!(ctx.ui_state.drawer_open);
+    ctx.ui_state.page = Page::Agents;
+    after_frame(&egui, &mut ctx);
+    assert_eq!(ctx.ui_state.editor.go_to, None);
 }
 
 #[test]

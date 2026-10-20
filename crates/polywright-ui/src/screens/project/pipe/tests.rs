@@ -94,16 +94,3 @@ fn a_project_going_behind_the_start_page_hides_its_panel_once() {
         })]
     );
 }
-
-#[test]
-fn a_diagram_s_details_keep_only_strings() {
-    let details = host::details(Some(&serde_json::json!({
-        "api": {"text": "Serves requests", "file": 3},
-        "db": "not an object",
-    })));
-    assert_eq!(details["api"].text.as_deref(), Some("Serves requests"));
-    assert_eq!(details["api"].file, None);
-    assert_eq!(details["db"], crate::views::diagram::NodeDetail::default());
-    assert!(host::details(Some(&serde_json::json!([]))).is_empty());
-    assert!(host::details(None).is_empty());
-}

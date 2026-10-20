@@ -12,9 +12,9 @@ pub(crate) mod common;
 pub(crate) mod conflict;
 pub(crate) mod conversation;
 pub(crate) mod decisions;
-pub(crate) mod diagram;
 pub(crate) mod diff_view;
 pub(crate) mod editor;
+pub(crate) mod graph;
 pub(crate) mod history;
 pub(crate) mod landing;
 pub(crate) mod messages;
@@ -208,10 +208,9 @@ pub(crate) struct UiState {
     /// What the permission dialog keeps between frames: whether it is up,
     /// the request shown, and the notes being written.
     pub(crate) permission: crate::screens::project::permission::PermissionUi,
-    /// What the user asked of the current panel's diagrams this frame:
-    /// opening a file or a panel, or asking the Project Agent. The panel
-    /// container carries them out.
-    pub(crate) diagram_requests: Vec<diagram::DiagramAction>,
+    /// The decision the Decisions page scrolls to when it is next drawn,
+    /// as a panel's `open` asked.
+    pub(crate) reveal_decision: Option<DecisionId>,
     /// How the user watches agents work, from their preferences, kept in
     /// step every frame: it decides how much a progress line says.
     pub(crate) watch: AgentView,

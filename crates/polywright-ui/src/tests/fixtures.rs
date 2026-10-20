@@ -363,3 +363,35 @@ pub(crate) fn agent(id: &str, name: &str) -> polywright_core::specialist::AgentS
         status: None,
     }
 }
+
+/// Everything a project window's region reads, owned, to lend as a
+/// [`crate::screens::project::Ctx`].
+#[derive(Default)]
+pub(crate) struct Parts {
+    pub(crate) model: crate::model::Model,
+    pub(crate) ui_state: crate::views::UiState,
+    pub(crate) outbox: Vec<polywright_core::Command>,
+    pub(crate) pipes: crate::screens::project::pipe::PipeViews,
+    pub(crate) prefs: crate::prefs::Prefs,
+    pub(crate) requests: Vec<crate::screens::ShellRequest>,
+}
+
+impl Parts {
+    /// The parts lent as a region's context in `project`.
+    pub(crate) fn ctx<'a>(
+        &'a mut self,
+        project: &'a polywright_core::Project,
+    ) -> crate::screens::project::Ctx<'a> {
+        crate::screens::project::Ctx {
+            project,
+            model: &mut self.model,
+            ui_state: &mut self.ui_state,
+            outbox: &mut self.outbox,
+            pipes: &mut self.pipes,
+            prefs: &mut self.prefs,
+            requests: &mut self.requests,
+            now: 0.0,
+            wall: SystemTime::UNIX_EPOCH,
+        }
+    }
+}
