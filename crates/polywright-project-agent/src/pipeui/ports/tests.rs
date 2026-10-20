@@ -209,6 +209,53 @@ fn a_write_that_leaves_the_project_or_fails_says_why() {
     assert!(matches!(failed, WriteError::Port(_)), "{failed:?}");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_link_never_leads_a_panel_into_polywright_s_folder() {
+    let temp = TempProject::named("t")
+        .with_file(".polywright/local/pipeui/approvals.json", "{}")
+        .with_file("docs/a.md", "a");
+    let root = temp.path();
+    std::os::unix::fs::symlink(root.join(".polywright/local/pipeui"), root.join("docs/p")).unwrap();
+    std::os::unix::fs::symlink(root.join(".POLYWRIGHT"), root.join("upper")).unwrap();
+    let why = target(root, "docs/p/approvals.json").unwrap_err();
+    assert!(why.contains("belongs to PolyWright"), "{why}");
+    assert!(target(root, "upper/new.json").is_err());
+    let fs = PolyFs::new(
+        root,
+        fence(&["docs/**"], &["docs/p/approvals.json", "docs/p/new.json"]),
+    );
+    let read = fs.read(&path("docs/p/approvals.json")).unwrap_err();
+    assert_eq!(read.kind, PortErrorKind::Denied);
+    for file in ["docs/p/approvals.json", "docs/p/new.json"] {
+        let write = fs.write(&path(file), b"x", Base::Any).unwrap_err();
+        assert!(matches!(write, WriteError::Port(e) if e.kind == PortErrorKind::Denied));
+    }
+    assert_eq!(
+        std::fs::read_to_string(root.join(".polywright/local/pipeui/approvals.json")).unwrap(),
+        "{}"
+    );
+    assert!(!root.join(".polywright/local/pipeui/new.json").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_listing_never_follows_a_linked_folder() {
+    let temp = TempProject::named("t").with_file("src/a.rs", "a");
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("secret.txt"), "s").unwrap();
+    std::os::unix::fs::symlink(outside.path(), temp.path().join("out")).unwrap();
+    std::os::unix::fs::symlink(temp.path(), temp.path().join("src/loop")).unwrap();
+    let all = matching(temp.path(), &["**".to_owned()]);
+    let paths: Vec<&str> = all.iter().map(|file| file.path.as_str()).collect();
+    assert!(
+        paths
+            .iter()
+            .all(|path| !path.starts_with("out/") && !path.starts_with("src/loop/")),
+        "{paths:?}"
+    );
+}
+
 #[test]
 fn jobs_run_on_the_blocking_pool() {
     let runtime = tokio::runtime::Runtime::new().unwrap();

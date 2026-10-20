@@ -279,8 +279,9 @@ fn unreadable(name: &str, e: &io::Error) -> Refusal {
 }
 
 /// Where `file` (shown as `name`) really is, if it stays inside `within`
-/// once links are followed, and out of the `.git` folders of the project at
-/// `root`, in any letter case: a declared path may be a link into one.
+/// and the project at `root` once links are followed, and out of the
+/// project's `.git` folders, in any letter case: a declared path may be a
+/// link into one.
 fn inside(root: &Path, within: &Path, file: &Path, name: &str) -> Result<PathBuf, Refusal> {
     let missing = |e: io::Error| unreadable(name, &e);
     let root = dunce::canonicalize(root).map_err(missing)?;
@@ -291,7 +292,10 @@ fn inside(root: &Path, within: &Path, file: &Path, name: &str) -> Result<PathBuf
             .components()
             .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
     });
-    match (full.starts_with(&within), in_git) {
+    // `within` may itself be a link out of the project (a served folder
+    // or a piped file's folder), so the project bounds the file too.
+    let contained = full.starts_with(&within) && full.starts_with(&root);
+    match (contained, in_git) {
         (true, false) => Ok(full),
         (true, true) => Err(Refusal::new(
             403,

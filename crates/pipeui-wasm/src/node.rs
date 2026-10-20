@@ -9,11 +9,14 @@ use pipeui_core::doc::{PortDecl, ResolvedLimits};
 use pipeui_core::host::{
     CancelToken, Named, Transform, TransformCall, TransformError, TransformErrorKind,
 };
-use wasmtime::component::{Instance, InstancePre, Linker, ResourceTable};
+use wasmtime::component::{Instance, InstancePre, Linker, Resource, ResourceTable};
 use wasmtime::{ResourceLimiter, Store, StoreContextMut, Trap, UpdateDeadline};
+use wasmtime_wasi::clocks::WasiClocksView;
+use wasmtime_wasi::p2::DynPollable;
+use wasmtime_wasi::p2::bindings::clocks::monotonic_clock;
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 
-use crate::engine::{MAX_TABLE_ELEMENTS, Shared};
+use crate::engine::{MAX_TABLE_ELEMENTS, Shared, TICK};
 use crate::output;
 use crate::world;
 
@@ -68,21 +71,39 @@ enum Stop {
     Cancelled,
 }
 
+/// The most core instances one store may hold (the JS engine needs a
+/// handful), so no transform can take the shared pool from the others.
+pub const MAX_INSTANCES: usize = 16;
+/// The most linear memories one store may hold.
+pub const MAX_MEMORIES: usize = 4;
+/// The most tables one store may hold.
+pub const MAX_TABLES: usize = 8;
+
+/// The interface whose subscriptions are bounded by [`State::sleep`].
+const MONOTONIC_CLOCK: &str = "wasi:clocks/monotonic-clock@0.2.12";
+
 /// The memory and table limits of one store, remembering whether memory
 /// growth was refused so the failure reads as a memory failure.
 struct Limiter {
+    /// The most bytes all of the store's memories may hold together.
     memory: usize,
+    /// What they hold now.
+    used: usize,
     refused: bool,
 }
 
 impl ResourceLimiter for Limiter {
     fn memory_growing(
         &mut self,
-        _current: usize,
+        current: usize,
         desired: usize,
         _maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
-        let fits = desired <= self.memory;
+        let total = self.used.saturating_sub(current).saturating_add(desired);
+        let fits = total <= self.memory;
+        if fits {
+            self.used = total;
+        }
         self.refused |= !fits;
         Ok(fits)
     }
@@ -94,6 +115,18 @@ impl ResourceLimiter for Limiter {
         _maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
         Ok(desired <= MAX_TABLE_ELEMENTS)
+    }
+
+    fn instances(&self) -> usize {
+        MAX_INSTANCES
+    }
+
+    fn memories(&self) -> usize {
+        MAX_MEMORIES
+    }
+
+    fn tables(&self) -> usize {
+        MAX_TABLES
     }
 }
 
@@ -144,6 +177,22 @@ impl State {
         self.emit(LogLevel::from_wire(level), message);
     }
 
+    /// A guest's sleep of `nanos`, cut to end by the next tick and before
+    /// the call's deadline: a WASI pollable blocks the host thread, where
+    /// neither the epoch nor cancellation can reach it, so a long sleep
+    /// wakes early and the epoch callback then stops the call if it must.
+    fn sleep(&mut self, nanos: u64) -> wasmtime::Result<Resource<DynPollable>> {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        let cap = u64::try_from(left.min(TICK).as_nanos()).unwrap_or(u64::MAX);
+        monotonic_clock::Host::subscribe_duration(&mut self.clocks(), nanos.min(cap))
+    }
+
+    /// A guest's sleep until monotonic instant `when`, as [`State::sleep`].
+    fn sleep_until(&mut self, when: u64) -> wasmtime::Result<Resource<DynPollable>> {
+        let now = monotonic_clock::Host::now(&mut self.clocks());
+        now.and_then(|now| self.sleep(when.saturating_sub(now)))
+    }
+
     fn emit(&self, level: LogLevel, message: String) {
         (self.sink)(LogLine {
             panel: self.panel.clone(),
@@ -155,9 +204,31 @@ impl State {
 }
 
 /// Define the world's imports in `linker`: `log`, and WASI preview 2 over
-/// each store's empty context.
+/// each store's empty context, with the monotonic clock's subscriptions
+/// replaced by ones bounded by the call's limits (`State::sleep`).
 pub fn link(linker: &mut Linker<State>) {
     wasmtime_wasi::p2::add_to_linker_sync(linker).expect("WASI's names are unique in a new linker");
+    linker.allow_shadowing(true);
+    let mut clock = linker
+        .instance(MONOTONIC_CLOCK)
+        .expect("WASI defines the monotonic clock");
+    clock
+        .func_wrap(
+            "subscribe-duration",
+            |mut cx: StoreContextMut<'_, State>, (nanos,): (u64,)| {
+                cx.data_mut().sleep(nanos).map(|pollable| (pollable,))
+            },
+        )
+        .expect("shadowing is allowed");
+    clock
+        .func_wrap(
+            "subscribe-instant",
+            |mut cx: StoreContextMut<'_, State>, (when,): (u64,)| {
+                cx.data_mut().sleep_until(when).map(|pollable| (pollable,))
+            },
+        )
+        .expect("shadowing is allowed");
+    linker.allow_shadowing(false);
     linker
         .root()
         .func_wrap(
@@ -265,6 +336,7 @@ impl Node {
             table: ResourceTable::new(),
             limiter: Limiter {
                 memory,
+                used: 0,
                 refused: false,
             },
             panel: self.who.panel.clone(),

@@ -3,6 +3,36 @@ use pipeui_core::payload::ContentHash;
 use super::*;
 
 #[test]
+fn the_approval_strip_shows_variables_quoted_arguments_and_folder() {
+    let mut command = pipeui_core::host::ResolvedCommand {
+        panel: "p".to_owned(),
+        node: "n".to_owned(),
+        title: "T".to_owned(),
+        argv: ["npm", "test", "a b", "it's", "", "--x=1"]
+            .map(str::to_owned)
+            .to_vec(),
+        cwd: None,
+        env: BTreeMap::new(),
+        category: pipeui_core::host::CommandCategory::Testing,
+        timeout_ms: None,
+        template: ContentHash(1),
+    };
+    assert_eq!(
+        host::command_line(&command),
+        r"npm test 'a b' 'it'\''s' '' --x=1"
+    );
+    command.argv.truncate(2);
+    command.env = [("NODE_OPTIONS", "--require ./x.js"), ("CI", "1")]
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .into();
+    command.cwd = Some(pipeui_core::path::ProjectPath::new("web").unwrap());
+    assert_eq!(
+        host::command_line(&command),
+        "CI=1 NODE_OPTIONS='--require ./x.js' npm test  (in web)"
+    );
+}
+
+#[test]
 fn a_problem_names_its_node_by_its_pointer() {
     for (pointer, node) in [
         ("/sources/src/globs", "src"),

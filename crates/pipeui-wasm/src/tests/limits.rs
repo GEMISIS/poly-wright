@@ -586,3 +586,170 @@ fn a_core_module_is_not_a_component() {
         "{err}"
     );
 }
+
+/// A component whose `run` sleeps through WASI for `nanos`, as a guest
+/// does (sleeping again after an early wake), with `subscribe-duration`
+/// (or, with `instant`, `subscribe-instant`) and `pollable.block`.
+fn sleeper(nanos: u64, instant: bool) -> String {
+    let (subscribe, until) = if instant {
+        ("subscribe-instant", "(local.get $end)")
+    } else {
+        (
+            "subscribe-duration",
+            "(i64.sub (local.get $end) (call $now))",
+        )
+    };
+    format!(
+        r#"(component
+  (import "log" (func $log (param "level" u8) (param "message" string)))
+  (type $poll-types (instance
+    (export "pollable" (type $p (sub resource)))
+    (type $b (borrow $p))
+    (export "[method]pollable.block" (func (param "self" $b)))))
+  (import "wasi:io/poll@0.2.0" (instance $poll (type $poll-types)))
+  (alias export $poll "pollable" (type $pollable))
+  (type $clock-types (instance
+    (alias outer 1 $pollable (type $p))
+    (type $own (own $p))
+    (export "now" (func (result u64)))
+    (export "{subscribe}" (func (param "when" u64) (result $own)))))
+  (import "wasi:clocks/monotonic-clock@0.2.0" (instance $clock (type $clock-types)))
+  (core module $libc
+    (memory (export "memory") 1)
+    (func (export "realloc") (param i32 i32 i32 i32) (result i32) (i32.const 32768)))
+  (core instance $libc (instantiate $libc))
+  (core func $now (canon lower (func $clock "now")))
+  (core func $subscribe (canon lower (func $clock "{subscribe}")))
+  (core func $block (canon lower (func $poll "[method]pollable.block")))
+  (core module $m
+    (import "host" "now" (func $now (result i64)))
+    (import "host" "subscribe" (func $subscribe (param i64) (result i32)))
+    (import "host" "block" (func $block (param i32)))
+    (import "libc" "memory" (memory 1))
+    {OK_INIT}
+    (func (export "run") (param i32 i32 i32 i32) (result i32)
+      (local $end i64)
+      (local.set $end (i64.add (call $now) (i64.const {nanos})))
+      (loop $wait
+        (call $block (call $subscribe {until}))
+        (br_if $wait (i64.lt_u (call $now) (local.get $end))))
+      (i32.store8 (i32.const 16) (i32.const 0))
+      (i32.store (i32.const 20) (i32.const 0))
+      (i32.store (i32.const 24) (i32.const 0))
+      (i32.const 16)))
+  (core instance $i (instantiate $m
+    (with "libc" (instance $libc))
+    (with "host" (instance
+      (export "now" (func $now))
+      (export "subscribe" (func $subscribe))
+      (export "block" (func $block))))))
+  (func (export "init") (param "config" string) (result (result (error string)))
+    (canon lift (core func $i "init") (memory (core memory $libc "memory"))
+      (realloc (core func $libc "realloc"))))
+  (func (export "run") (param "call" string)
+    (param "inputs" (list (tuple string string (list u8))))
+    (result (result (list (tuple string string (list u8))) (error string)))
+    (canon lift (core func $i "run") (memory (core memory $libc "memory"))
+      (realloc (core func $libc "realloc"))))
+)"#
+    )
+}
+
+/// Run `node` once on another thread, giving up after 10 s.
+fn run_within_10s(
+    mut node: Box<dyn Transform>,
+    cancel: CancelToken,
+) -> Result<Vec<Named>, TransformError> {
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let result = node.run(value(&[]), &cancel);
+        drop(send.send(result));
+    });
+    receive
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the call returned within 10 s")
+}
+
+#[test]
+fn a_wasi_sleep_cannot_outlast_the_time_limit() {
+    // A minute's sleep, either way of asking for one, still stops at 50 ms.
+    for (node, instant) in [("sleep-duration", false), ("sleep-instant", true)] {
+        let text = sleeper(60_000_000_000, instant);
+        let node = prepare_wat(node, &text, json!({"limits": {"time_ms": 50}})).unwrap();
+        let err = run_within_10s(node, CancelToken::new()).unwrap_err();
+        assert_eq!(
+            err,
+            error(
+                TransformErrorKind::Timeout,
+                "it ran past its time limit of 50 ms"
+            )
+        );
+    }
+}
+
+#[test]
+fn a_wasi_sleep_is_cancelled_at_the_next_tick() {
+    let text = sleeper(60_000_000_000, false);
+    let def = json!({"limits": {"time_ms": 30_000}});
+    let node = prepare_wat("sleep-cancel", &text, def).unwrap();
+    let cancel = CancelToken::new();
+    let remote = cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        remote.cancel();
+    });
+    let started = std::time::Instant::now();
+    let err = run_within_10s(node, cancel).unwrap_err();
+    assert_eq!(
+        err,
+        error(TransformErrorKind::Cancelled, "it was cancelled")
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}
+
+#[test]
+fn a_short_wasi_sleep_completes() {
+    let node = prepare_wat("sleep-short", &sleeper(1_000_000, false), json!({})).unwrap();
+    assert_eq!(run_within_10s(node, CancelToken::new()).unwrap(), vec![]);
+}
+
+#[test]
+fn memory_limits_count_every_memory_in_the_store() {
+    // Two extra memories of 20 pages each fit the 2 MiB (32 page) limit one
+    // at a time, but not together.
+    let text = component(1, &format!("{OK_INIT}\n{ECHO_RUN}")).replacen(
+        "(core instance $libc (instantiate $libc))",
+        "(core instance $libc (instantiate $libc))
+  (core module $extra (memory (export \"m\") 20))
+  (core instance (instantiate $extra))
+  (core instance (instantiate $extra))",
+        1,
+    );
+    let def = json!({"limits": {"memory_mb": 2}});
+    let err = prepare_wat("big-memories", &text, def).err().unwrap();
+    assert_eq!(
+        err,
+        error(
+            TransformErrorKind::Memory,
+            "it needed more than its memory limit of 2 MiB"
+        )
+    );
+}
+
+#[test]
+fn a_store_holds_a_bounded_number_of_memories() {
+    // Empty memories cost no bytes, but each takes a slot from the pool
+    // every transform shares.
+    let extra = "\n  (core instance (instantiate $extra))".repeat(node::MAX_MEMORIES);
+    let module = "(core module $extra (memory (export \"m\") 0))";
+    let text = component(1, &format!("{OK_INIT}\n{ECHO_RUN}")).replacen(
+        "(core instance $libc (instantiate $libc))",
+        &format!("(core instance $libc (instantiate $libc))\n  {module}{extra}"),
+        1,
+    );
+    let err = prepare_wat("many-memories", &text, json!({}))
+        .err()
+        .unwrap();
+    assert_eq!(err.kind, TransformErrorKind::Runtime);
+    assert!(err.message.starts_with("it failed: "), "{err}");
+}

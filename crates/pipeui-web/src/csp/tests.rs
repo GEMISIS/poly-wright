@@ -52,6 +52,56 @@ fn allowed_origins_may_serve_data_and_media_but_never_scripts() {
 }
 
 #[test]
+fn only_real_origins_reach_the_policy() {
+    for origin in [
+        "https://a.org",
+        "https://api.example.com:8443",
+        "http://localhost:3000",
+        "wss://feed.example.com/",
+        "https://*.tile.example",
+    ] {
+        assert!(is_origin(origin), "{origin}");
+    }
+    for origin in [
+        "",
+        "*",
+        "https:",
+        "https://",
+        "https://*",
+        "https://a.org; script-src 'unsafe-inline' *",
+        "https://a.org https://b.org",
+        "https://a.org/path",
+        "https://a.org:port",
+        "https://a.org:123456",
+        "https://a..org",
+        "https://a.*.org",
+        "javascript://a.org",
+        "file://a.org",
+        "data:text/html,x",
+        "'unsafe-inline'",
+    ] {
+        assert!(!is_origin(origin), "{origin}");
+    }
+    let page = panel_page(
+        Path::new("/p"),
+        &[],
+        &["https://a.org", "https://b.org; script-src *", "*"],
+    );
+    let policy = policy(&page, URLS);
+    assert!(
+        policy.contains("connect-src polywright: https://a.org;"),
+        "{policy}"
+    );
+    assert!(
+        !policy.contains("b.org") && !policy.contains(" *"),
+        "{policy}"
+    );
+    let mut site = site_page(Path::new("/p"), "site", false);
+    site.network = vec!["https: data:".to_owned()];
+    assert!(!site_policy(&site, URLS).contains("https:"));
+}
+
+#[test]
 fn a_site_is_held_to_its_own_folder() {
     let mut site = site_page(Path::new("/p"), "site", false);
     site.network = vec!["https://api.example".to_owned()];

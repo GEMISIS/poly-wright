@@ -133,6 +133,25 @@ fn what_cant_be_shown_in_a_webview_says_why() {
         Err("serve needs a \"dir\": the project folder to serve".to_owned())
     );
     assert!(place(json!({"kind": "webview", "serve": {"dir": "/etc"}})).is_err());
+    for dir in [
+        ".git",
+        "docs/.git",
+        ".polywright",
+        ".Polywright/local",
+        "..",
+        "a/../b",
+    ] {
+        let served = place(json!({"kind": "webview", "serve": {"dir": dir}}));
+        assert!(served.is_err(), "{dir}: {served:?}");
+    }
+    assert_eq!(
+        place(json!({"kind": "webview", "serve": {"dir": ".polywright/panels"}})),
+        Err(
+            "\".polywright/panels\" can't be served: .polywright/ belongs to PolyWright; \
+             serve a project folder such as site"
+                .to_owned()
+        )
+    );
     assert!(place(json!({"kind": "webview", "serve": {"dir": "site", "page": "../x"}})).is_err());
     assert!(place(json!({"kind": "webview", "src": "../x.html"})).is_err());
 }

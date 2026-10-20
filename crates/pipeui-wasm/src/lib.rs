@@ -43,7 +43,9 @@
 //! context (no preopened directories, environment, arguments or sockets) and
 //! per-call limits from [`pipeui_core::doc::Limits::resolve`]: fuel, wall
 //! time (an epoch ticks every 10 ms; a [`CancelToken`](pipeui_core::host::CancelToken) stops a call at the
-//! next tick), linear memory, and output size (at most
+//! next tick, and a WASI sleep wakes by the next tick so neither can be
+//! slept through), linear memory (all of a store's memories together, and
+//! at most [`node::MAX_MEMORIES`] of them), and output size (at most
 //! [`output::MAX_OUTPUTS`] values). Log lines are capped at
 //! [`node::MAX_LOG`] bytes per call. A call that traps leaves no instance
 //! behind: the next call starts a fresh one and calls `init` again.

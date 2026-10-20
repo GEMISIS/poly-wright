@@ -583,8 +583,9 @@ pub enum TestValue {
 /// `state` ([`crate::catalog::nodes`]).
 ///
 /// `argv` items and `env` values may hold `{param}` placeholders (`{{` and
-/// `}}` are literal braces); `argv[0]` is always a literal, and nothing
-/// ever runs through a shell.
+/// `}}` are literal braces); `argv[0]` is always a literal, nothing ever
+/// runs through a shell, and a param never makes an argument start with
+/// `-` (an option) unless it is a negative number.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Command {
     /// What the approval strip calls it; its id when absent.

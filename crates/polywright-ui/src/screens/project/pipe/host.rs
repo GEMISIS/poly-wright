@@ -11,7 +11,7 @@ use eframe::egui::{self, Context, Id, Margin, Stroke, StrokeKind, Ui, UiBuilder}
 use pipeui_core::Catalog;
 use pipeui_core::diag::Diagnostic;
 use pipeui_core::engine::RunId;
-use pipeui_core::host::ApprovalRequest;
+use pipeui_core::host::{ApprovalRequest, ResolvedCommand};
 use pipeui_core::payload::{Payload, Signal};
 use pipeui_egui::{
     Controls, Extension, ImageCache, ImageRequest, Picture, RenderHost, Surface, Theme,
@@ -332,6 +332,33 @@ impl PipeHost<'_> {
     }
 }
 
+/// Everything about `command` that decides what it does, as the approval
+/// strip shows it: its own variables (one such as `NODE_OPTIONS` or `PATH`
+/// changes what runs), its arguments quoted where a space or symbol would
+/// blur where one ends, and its folder when it isn't the project root.
+pub(crate) fn command_line(command: &ResolvedCommand) -> String {
+    let quote = |text: &str| {
+        let plain = !text.is_empty()
+            && text
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c));
+        match plain {
+            true => text.to_owned(),
+            false => format!("'{}'", text.replace('\'', r"'\''")),
+        }
+    };
+    let env = command
+        .env
+        .iter()
+        .map(|(name, value)| format!("{name}={}", quote(value)));
+    let argv = command.argv.iter().map(|arg| quote(arg));
+    let mut line = env.chain(argv).collect::<Vec<_>>().join(" ");
+    if let Some(cwd) = &command.cwd {
+        line.push_str(&format!("  (in {cwd})"));
+    }
+    line
+}
+
 /// The approval strip for `request` in `panel`: what would run and why it
 /// asks, with Run once, Always allow (only for a two-way command) and
 /// Deny, shown busy while the answer is on its way. Returns the user's
@@ -353,7 +380,7 @@ fn approval(
             ui.set_width(ui.available_width());
             let title = format!("Run \u{201c}{}\u{201d}?", command.title);
             ui.label(Text::BodyStrong.color(title, p.text));
-            ui.label(Text::Mono.color(command.argv.join(" "), p.text_secondary));
+            ui.label(Text::Mono.color(command_line(command), p.text_secondary));
             let why = match request.can_remember() {
                 true => format!(
                     "A {} command. It asks before it runs.",

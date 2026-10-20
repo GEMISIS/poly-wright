@@ -244,6 +244,53 @@ fn a_link_out_of_its_folder_is_refused() {
 
 #[cfg(unix)]
 #[test]
+fn a_served_folder_or_piped_folder_linked_out_of_the_project_is_refused() {
+    let temp = project();
+    let outside = tempfile::tempdir().expect("outside");
+    std::fs::write(outside.path().join("key.txt"), "secret").expect("write");
+    std::os::unix::fs::symlink(outside.path(), temp.path().join("www")).expect("link");
+    let site = site_page(temp.path(), "www", false);
+    let escaped = get(&site, "polywright://site/site%3Apreview/key.txt");
+    assert_eq!(
+        (escaped.status, text(&escaped).as_str()),
+        (403, "key.txt leads outside its folder")
+    );
+    let part = ranged(
+        &site,
+        "GET",
+        "polywright://site/site%3Apreview/key.txt",
+        "bytes=0-1",
+    );
+    assert_eq!(part.status, 403, "nor in part");
+    let pipes = PipeStore::new();
+    let server = Server::new(URLS, pipes.clone());
+    let page = builtin_page(temp.path(), "m:arm", "model3d");
+    let piped = |seq, path: String| {
+        let file = Piped::File {
+            path,
+            mime: Mime::parse("text/plain").expect("mime"),
+            neighbours: true,
+        };
+        pipes.put("m:arm", "src", seq, file).expect("kept");
+    };
+    piped(1, "www/key.txt".to_owned());
+    let name = outside
+        .path()
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("a name");
+    piped(2, format!("../{name}/key.txt"));
+    for uri in [
+        "polywright://pipe/m%3Aarm/src/1/key.txt",
+        "polywright://pipe/m%3Aarm/src/2/key.txt",
+    ] {
+        let response = server.serve(&page, "GET", uri, None);
+        assert_eq!(response.status, 403, "{uri}: {}", text(&response));
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn a_declared_link_into_git_is_refused() {
     let temp = project();
     std::os::unix::fs::symlink(temp.path().join(".git"), temp.path().join("models/repo"))

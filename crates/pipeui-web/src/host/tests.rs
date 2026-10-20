@@ -267,6 +267,29 @@ fn messages_from_elsewhere_or_closed_views_are_dropped() {
 }
 
 #[test]
+fn a_served_site_cannot_talk_to_the_host() {
+    let mut rig = Rig::new();
+    let mut site = site_page(Path::new("/p"), "site", true);
+    site.ports = Ports {
+        accepts: Vec::new(),
+        emits: vec![Port::new("go", &["application/json"], PortMode::Event)],
+    };
+    rig.sync(std::slice::from_ref(&site));
+    rig.take_log();
+    rig.post(&site, json!({"t": "hello"}));
+    rig.post(&site, json!({"t": "ready"}));
+    rig.post(
+        &site,
+        json!({"t": "emit", "port": "go", "mime": "application/json", "encoding": "json", "data": 1}),
+    );
+    rig.post(&site, json!({"t": "nonsense"}));
+    assert!(rig.host.drain().is_empty(), "no emit from a site");
+    assert!(rig.take_log().is_empty(), "nothing is run in it");
+    assert!(rig.host.take_problems().is_empty());
+    assert!(!rig.host.is_ready("site:preview"));
+}
+
+#[test]
 fn a_replay_that_cant_be_handed_over_is_a_problem() {
     let mut rig = Rig::new();
     let mut page = video();
