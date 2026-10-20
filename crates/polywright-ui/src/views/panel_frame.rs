@@ -2,10 +2,12 @@
 //! kept.
 //!
 //! - A running task whose workspace changes the panel's files shows a
-//!   quiet pill, "Being changed by “Add auth” · Preview", with "Open task".
-//!   Preview swaps in the task's version with an accent outline and
-//!   "Previewing “Add auth” · Back to current"; the pill goes when the
-//!   task's changes land, or it stops.
+//!   quiet pill, "Being changed by “Add auth” · Preview · Open task", and
+//!   several tasks one pill, "Being changed by 2 tasks · Preview ▾ · Open
+//!   tasks", whose ▾ chooses the task to preview. Preview swaps in the
+//!   task's version with an accent outline and "Previewing “Add auth” ·
+//!   Back to current"; the pill goes when the task ends, and its ✕ hides
+//!   it until a task changes the panel again.
 //! - A file the panel binds that is too large to show says so.
 //! - A panel whose file cannot be read, or whose document is not a valid
 //!   view, shows a calm error state with "Ask the Project Agent to fix it",
@@ -15,15 +17,15 @@
 //!   whether they should.
 
 use eframe::egui::{self, Align, Id, Layout, Margin, Stroke, Ui};
-use polywright_core::Command;
 use polywright_core::panel::PanelStorage;
 use polywright_core::workspace::{LOCAL_FILES, ViewSpec, moved_file, panel_file};
+use polywright_core::{Command, TaskId};
 
 use super::{DrawerTab, UiState, Unsent};
 use crate::icons::{self, Icon};
 use crate::model::workspace::{TaskVersion, Workspace};
 use crate::theme::{Text, colors, radius, space};
-use crate::widgets::{Button, Size, dialog_close, empty_state, link, menu_item};
+use crate::widgets::{Button, IconButton, Size, dialog_close, empty_state, link, menu_item};
 
 /// What the error state says first.
 pub(crate) const ERROR_TITLE: &str = "This panel has an error";
@@ -33,6 +35,13 @@ pub(crate) const FIX: &str = "Ask the Project Agent to fix it";
 
 /// What the pill offers while it is not previewing.
 pub(crate) const PREVIEW: &str = "Preview";
+
+/// The pill of several tasks' way to them, in the drawer's Tasks tab.
+pub(crate) const OPEN_TASKS: &str = "Open tasks";
+
+/// The pill's quiet ✕, which hides it until a task changes the panel
+/// again.
+pub(crate) const DISMISS: &str = "Hide until a task changes it again";
 
 /// What the pill offers while it is previewing.
 pub(crate) const BACK: &str = "Back to current";
@@ -83,6 +92,11 @@ pub(crate) fn changed_by(title: &str) -> String {
     format!("Being changed by “{title}”")
 }
 
+/// What the pill says of several running tasks' versions.
+pub(crate) fn changed_by_tasks(count: usize) -> String {
+    format!("Being changed by {count} tasks")
+}
+
 /// What the pill says while it previews a task's version.
 pub(crate) fn previewing(title: &str) -> String {
     format!("Previewing “{title}”")
@@ -95,12 +109,13 @@ pub(crate) fn too_large(path: &str, bytes: u64) -> String {
     format!("{path} is too large to show ({megabytes:.1} MB)")
 }
 
-/// The pills of the tasks that change the panel `id`, and the files it
+/// The pill of the tasks that change the panel `id`, and the files it
 /// binds that are too large to show.
 pub(crate) fn notes(ui: &mut Ui, id: &str, workspace: &Workspace, ui_state: &mut UiState) {
     let shown = workspace.previews.get(id).map(|preview| &preview.task);
-    for version in workspace.versions.get(id).into_iter().flatten() {
-        pill(ui, id, version, shown == Some(&version.task), ui_state);
+    let versions = workspace.pills(id);
+    if !versions.is_empty() {
+        pill(ui, id, &versions, shown, ui_state);
         ui.add_space(space::S12);
     }
     let p = colors(ui);
@@ -114,43 +129,105 @@ pub(crate) fn notes(ui: &mut Ui, id: &str, workspace: &Workspace, ui_state: &mut
     }
 }
 
-/// One task's pill: what is changing the panel, Preview or Back to
-/// current, and Open task.
-fn pill(ui: &mut Ui, id: &str, version: &TaskVersion, shown: bool, ui_state: &mut UiState) {
+/// The one pill of the tasks whose `versions` change the panel `id`, the
+/// one `shown` previewing: what is changing it, Preview (a menu of the
+/// tasks, for several) or Back to current, Open task, and Dismiss.
+fn pill(
+    ui: &mut Ui,
+    id: &str,
+    versions: &[&TaskVersion],
+    shown: Option<&TaskId>,
+    ui_state: &mut UiState,
+) {
     let p = colors(ui);
-    let (fill, border) = if shown {
-        (p.accent_subtle, p.accent_subtle_border)
-    } else {
-        (p.raised, p.hairline)
+    let previewed = versions
+        .iter()
+        .find(|version| Some(&version.task) == shown)
+        .copied();
+    let (fill, border) = match previewed {
+        Some(_) => (p.accent_subtle, p.accent_subtle_border),
+        None => (p.raised, p.hairline),
     };
+    let one = previewed.or(match versions {
+        [version] => Some(*version),
+        _ => None,
+    });
     egui::Frame::NONE
         .fill(fill)
         .stroke(Stroke::new(1.0, border))
         .corner_radius(radius::PILL)
-        .inner_margin(Margin::symmetric(space::S12 as i8, space::S4 as i8))
+        .inner_margin(Margin {
+            left: space::S12 as i8,
+            right: space::S4 as i8,
+            top: 0,
+            bottom: 0,
+        })
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = space::S8;
                 icons::show(ui, Icon::Diff, 14.0, p.accent_text);
-                let (said, offer) = if shown {
-                    (previewing(&version.title), BACK)
-                } else {
-                    (changed_by(&version.title), PREVIEW)
+                let said = match (previewed, one) {
+                    (Some(version), _) => previewing(&version.title),
+                    (None, Some(version)) => changed_by(&version.title),
+                    (None, None) => changed_by_tasks(versions.len()),
                 };
                 ui.label(Text::Callout.color(said, p.text));
                 ui.label(Text::Callout.color("·", p.text_tertiary));
-                if link(ui, offer).clicked() {
-                    let task = (!shown).then(|| version.task.clone());
-                    ui_state.preview_changes.push((id.to_string(), task));
-                }
+                offer(ui, id, versions, previewed, one, ui_state);
                 ui.label(Text::Callout.color("·", p.text_tertiary));
-                if link(ui, OPEN_TASK).clicked() {
+                let open = link(ui, if one.is_some() { OPEN_TASK } else { OPEN_TASKS });
+                if open.clicked() {
                     ui_state.drawer_open = true;
                     ui_state.drawer_tab = DrawerTab::Tasks;
-                    ui_state.chat.task = Some(version.task.clone());
+                    ui_state.chat.task = one.map(|version| version.task.clone());
+                }
+                let dismiss = IconButton::new(Icon::Close, DISMISS).color(p.text_tertiary);
+                if dismiss.show(ui).clicked() {
+                    ui_state.dismissed_pills.push(id.to_string());
                 }
             });
         });
+}
+
+/// The pill's preview control: Back to current while it previews,
+/// Preview for one task, and for several a menu of them.
+fn offer(
+    ui: &mut Ui,
+    id: &str,
+    versions: &[&TaskVersion],
+    previewed: Option<&TaskVersion>,
+    one: Option<&TaskVersion>,
+    ui_state: &mut UiState,
+) {
+    if previewed.is_some() {
+        if link(ui, BACK).clicked() {
+            ui_state.preview_changes.push((id.to_string(), None));
+        }
+        return;
+    }
+    if let Some(version) = one {
+        if link(ui, PREVIEW).clicked() {
+            let task = Some(version.task.clone());
+            ui_state.preview_changes.push((id.to_string(), task));
+        }
+        return;
+    }
+    // For several tasks, Preview ▾ opens a menu of them.
+    let menu = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = space::S2;
+        let menu = link(ui, PREVIEW);
+        icons::show(ui, Icon::ChevronDown, 12.0, colors(ui).accent_text);
+        menu
+    });
+    egui::Popup::menu(&menu.inner).show(|ui| {
+        ui.set_min_width(200.0);
+        for version in versions {
+            if menu_item(ui, None, &version.title, false).clicked() {
+                let task = Some(version.task.clone());
+                ui_state.preview_changes.push((id.to_string(), task));
+            }
+        }
+    });
 }
 
 /// Draw `body` inside an accent outline while the panel previews a task's

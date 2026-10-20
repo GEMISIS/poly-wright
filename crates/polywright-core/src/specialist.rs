@@ -36,6 +36,11 @@ pub struct ProjectSpecialist {
     /// The model its stages try first, chosen by the capability check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<ModelRoute>,
+    /// Why a stage runs on a model other than Meta's Muse Spark, the model
+    /// every specialist runs on otherwise: the user asked for it, or its
+    /// content needs one. Empty when it runs on Muse alone.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model_reason: String,
     /// Its Leviath run graph, sent inline with the spawn request. Stored as
     /// JSON text, like [`crate::workspace::ViewSpec::a2ui`], so any JSON value
     /// survives a save.
@@ -88,6 +93,7 @@ mod tests {
                 direction: Direction::Read,
                 why: "it reads the meshes".to_string(),
             }],
+            model_reason: String::new(),
             route: Some(ModelRoute {
                 provider: "acme".to_string(),
                 model: "mesh-1".to_string(),

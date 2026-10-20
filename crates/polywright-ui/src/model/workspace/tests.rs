@@ -1,3 +1,4 @@
+use polywright_core::task::{TaskDisposition, TaskRecord, TaskStatus};
 use polywright_core::workspace::panel_file;
 
 use super::*;
@@ -279,6 +280,138 @@ fn a_preview_ends_with_its_version() {
     assert!(workspace.previews.is_empty(), "applied or discarded");
     workspace.preview("todos", &task("t9"));
     assert!(workspace.previews.is_empty(), "no such version");
+}
+
+/// Task `id`'s record, at `status` and `disposition`.
+fn record(id: &str, status: TaskStatus, disposition: TaskDisposition) -> TaskRecord {
+    TaskRecord {
+        disposition,
+        ..crate::tests::fixtures::task(id, &format!("Task {id}"), status)
+    }
+}
+
+/// The tasks whose pills the view `id` shows.
+fn pilled(workspace: &Workspace, id: &str) -> Vec<String> {
+    let pills = workspace.pills(id).into_iter();
+    pills.map(|version| version.task.0.clone()).collect()
+}
+
+#[test]
+fn a_task_heard_to_end_loses_its_versions_and_keeps_none() {
+    let running = TaskStatus::Running { stage: None };
+    let ends = [
+        (TaskStatus::Succeeded, TaskDisposition::Pending),
+        (
+            TaskStatus::Failed {
+                message: "no".into(),
+            },
+            TaskDisposition::Pending,
+        ),
+        (TaskStatus::Cancelled, TaskDisposition::Discarded),
+        (running.clone(), TaskDisposition::Landed),
+        (running.clone(), TaskDisposition::Resolving),
+    ];
+    for (status, disposition) in ends {
+        let mut workspace = Workspace::default();
+        keep(&mut workspace, "arch", "t1", files(&[("docs/a.md", "A")]));
+        keep(&mut workspace, "notes", "t1", files(&[("docs/n.md", "N")]));
+        keep(&mut workspace, "arch", "t2", files(&[("docs/a.md", "B")]));
+        workspace.task_changed(
+            &record("t2", running.clone(), TaskDisposition::Pending),
+            0.0,
+        );
+        workspace.task_changed(&record("t1", status, disposition), 0.0);
+        assert_eq!(pilled(&workspace, "arch"), ["t2"]);
+        assert!(!workspace.versions.contains_key("notes"));
+        keep(
+            &mut workspace,
+            "arch",
+            "t1",
+            files(&[("docs/a.md", "late")]),
+        );
+        assert_eq!(
+            pilled(&workspace, "arch"),
+            ["t2"],
+            "a late version never shows"
+        );
+    }
+}
+
+#[test]
+fn a_preview_returns_to_the_panel_when_its_task_ends() {
+    let mut workspace = Workspace::default();
+    workspace.loaded(manifest(vec![view("todos", "Todos", TODO_VIEW, true)]));
+    keep(&mut workspace, "todos", "t1", files(&[("docs/a.md", "A")]));
+    workspace.preview("todos", &task("t1"));
+    let succeeded = record("t1", TaskStatus::Succeeded, TaskDisposition::Pending);
+    workspace.task_changed(&succeeded, 3.0);
+    assert!(workspace.previews.is_empty());
+    assert_eq!(workspace.updated_by["todos"], ("Task t1".to_string(), 3.0));
+    let landed = record("t1", TaskStatus::Succeeded, TaskDisposition::Landed);
+    workspace.task_changed(&landed, 9.0);
+    assert_eq!(workspace.updated_by["todos"].1, 3.0, "heard once");
+    // Stopped: back, with nothing to say.
+    keep(&mut workspace, "todos", "t2", files(&[("docs/a.md", "B")]));
+    workspace.preview("todos", &task("t2"));
+    workspace.task_changed(
+        &record("t2", TaskStatus::Cancelled, TaskDisposition::Pending),
+        4.0,
+    );
+    assert!(workspace.previews.is_empty());
+    assert_eq!(workspace.updated_by["todos"].0, "Task t1");
+}
+
+#[test]
+fn a_preview_whose_version_went_first_notes_its_task_when_it_ends() {
+    let mut workspace = Workspace::default();
+    workspace.loaded(manifest(vec![
+        view("todos", "Todos", TODO_VIEW, true),
+        view("more", "More", TODO_VIEW, true),
+    ]));
+    for id in ["todos", "more"] {
+        keep(&mut workspace, id, "t1", files(&[("docs/a.md", "A")]));
+        workspace.preview(id, &task("t1"));
+        keep(&mut workspace, id, "t1", BTreeMap::new());
+    }
+    assert!(workspace.previews.is_empty());
+    workspace.back_to_current("more");
+    workspace.task_changed(
+        &record("t1", TaskStatus::Succeeded, TaskDisposition::Pending),
+        2.0,
+    );
+    let noted: Vec<&String> = workspace.updated_by.keys().collect();
+    assert_eq!(noted, ["todos"], "a preview the user left says nothing");
+}
+
+#[test]
+fn a_dismissed_pill_stays_hidden_until_a_task_changes_the_panel_again() {
+    let mut workspace = Workspace::default();
+    workspace.loaded(manifest(vec![view("todos", "Todos", TODO_VIEW, true)]));
+    keep(&mut workspace, "todos", "t1", files(&[("docs/a.md", "A")]));
+    keep(&mut workspace, "todos", "t2", files(&[("docs/a.md", "B")]));
+    workspace.preview("todos", &task("t2"));
+    workspace.dismiss("todos");
+    assert!(pilled(&workspace, "todos").is_empty());
+    assert!(workspace.previews.is_empty(), "its preview ends");
+    keep(&mut workspace, "todos", "t1", files(&[("docs/a.md", "A")]));
+    assert!(pilled(&workspace, "todos").is_empty(), "the same version");
+    keep(
+        &mut workspace,
+        "todos",
+        "t1",
+        files(&[("docs/a.md", "A, again")]),
+    );
+    assert_eq!(pilled(&workspace, "todos"), ["t1"], "a new one shows");
+    keep(&mut workspace, "todos", "t2", BTreeMap::new());
+    let key = ("todos".to_string(), task("t2"));
+    assert!(!workspace.dismissed.contains_key(&key));
+    workspace.dismiss("todos");
+    let succeeded = record("t1", TaskStatus::Succeeded, TaskDisposition::Pending);
+    workspace.task_changed(&succeeded, 0.0);
+    assert!(workspace.dismissed.is_empty(), "an ended task's go");
+    let queued = record("t3", TaskStatus::Queued, TaskDisposition::Pending);
+    workspace.task_changed(&queued, 0.0);
+    assert_eq!(workspace.ended.len(), 1, "a running task has not ended");
 }
 
 #[test]

@@ -54,6 +54,10 @@ use crate::turn::{STOPPED, conversation};
 /// What the user is told about a task that is not running.
 pub(crate) const NOT_RUNNING: &str = "That task is not running any more.";
 
+/// The input every specialist takes last: how much the user wants to be
+/// consulted, in words ([`policy::for_specialists`]).
+pub(crate) const AUTONOMY: &str = "autonomy";
+
 /// What a task's result says when the backend stopped reporting on it.
 pub(crate) const LOST_CONTACT: &str = "The backend stopped reporting on this task before it \
     finished; check Leviath for its run.";
@@ -329,6 +333,10 @@ impl Service {
     /// reason, which is returned.
     pub(crate) fn launch_task(self: &Arc<Self>, mut launch: Launch) -> Result<TaskId, String> {
         self.designer_inputs(&mut launch);
+        // Every specialist hears how much the user wants to be consulted, so
+        // it asks about what they would want a say in, and decides the rest.
+        let autonomy = policy::for_specialists(&self.preferences());
+        launch.context.push((AUTONOMY.to_string(), autonomy));
         let label = task_label(&launch.args.specialist, &launch.args.title);
         let activity = self.announce(label, ActivityKind::Agent, true);
         let started = self.start_task(launch, activity);
@@ -589,14 +597,22 @@ impl Service {
         task: &TaskId,
         change: &mut dyn FnMut(&mut LiveTask) -> Option<String>,
     ) {
-        let updated = self.state().tasks.get_mut(task).map(|live| {
-            let detail = change(live);
-            (live.record.clone(), live.activity, live.scaffolds(), detail)
-        });
+        // Saved under the lock that ends a task: a task finishing meanwhile is
+        // either still live here, and saves its final record after this one,
+        // or already gone, and this change is dropped. Saving after letting go
+        // would let a stale "running" record overwrite a finished one.
+        let updated = {
+            let mut state = self.state();
+            state.tasks.get_mut(task).map(|live| {
+                let detail = change(live);
+                let record = live.record.clone();
+                self.save_task(&record);
+                (record, live.activity, live.scaffolds(), detail)
+            })
+        };
         let Some((record, activity, scaffolding, detail)) = updated else {
             return;
         };
-        self.save_task(&record);
         self.emit(Event::TaskUpdated(Box::new(record)));
         if let Some(detail) = detail {
             self.report_detail(activity, scaffolding, detail);
@@ -691,7 +707,7 @@ impl Service {
         let live = self.take_live(task);
         let status = match live.stopping {
             true => TaskStatus::Cancelled,
-            false => status,
+            false => with_model_hint(status),
         };
         let (mut record, result) = self.collect(live.record, status, result);
         if record.resolves.is_some() {
@@ -900,6 +916,44 @@ pub(crate) fn failed(message: String) -> TaskStatus {
     TaskStatus::Failed { message }
 }
 
+/// What a task that failed for want of its model is told to check. Every
+/// specialist runs on Meta's Muse Spark alone, with no other model to fall
+/// back on, so a stage that cannot reach Meta errors, and this says where to
+/// look.
+pub(crate) const CHECK_META: &str = "Specialists run only on Meta's Muse Spark, with no \
+    fallback to another model: check your Meta API key (or the OpenRouter key Muse goes \
+    through) and your connection, then try again.";
+
+/// Words in a task's error that say its model or provider could not be
+/// reached, in lowercase.
+const MODEL_TROUBLE: [&str; 9] = [
+    "muse-spark",
+    "provider",
+    "api key",
+    "unauthorized",
+    "401",
+    "403",
+    "authentication",
+    "connection",
+    "timed out",
+];
+
+/// `status`, with [`CHECK_META`] after a failure whose message says its
+/// model or provider could not be reached.
+pub(crate) fn with_model_hint(status: TaskStatus) -> TaskStatus {
+    match status {
+        TaskStatus::Failed { message } => {
+            let lower = message.to_lowercase();
+            let trouble = MODEL_TROUBLE.iter().any(|word| lower.contains(word));
+            match trouble && !message.contains(CHECK_META) {
+                true => failed(format!("{} {CHECK_META}", message.trim_end())),
+                false => failed(message),
+            }
+        }
+        other => other,
+    }
+}
+
 /// What a task's activity says on moving to `status`, in a sentence: why it
 /// waits, or how it ended. Work still to do or under way says nothing here:
 /// its stage arrives as [`Event::ActivityDoing`], for the UI to word.
@@ -977,19 +1031,27 @@ pub(crate) fn dispatch_question(args: &DispatchArgs) -> Question {
 }
 
 /// What Approve means for a specialist's question, as lines added to its
-/// prompt: the options, if any, then a line starting `Approve` that quotes
-/// what it picks, sends or runs. The UI reads these lines to label its
-/// Approve button.
+/// prompt: the options, if any, one `- option` line each under `Options:`
+/// (so an option may hold a comma), then a line starting `Approve` that
+/// quotes what it picks, sends or runs. The UI reads these lines to offer
+/// each option and to label its Approve button.
 pub(crate) fn answer_help(interaction: &Interaction) -> String {
     match (
         interaction.kind,
         interaction.options.first(),
         &interaction.tool,
     ) {
-        (InteractionKind::Choice, Some(first), _) => format!(
-            "\nOptions: {}\nApprove chooses \"{first}\"",
-            interaction.options.join(", ")
-        ),
+        (InteractionKind::Choice, Some(first), _) => {
+            let options: Vec<String> = interaction
+                .options
+                .iter()
+                .map(|option| format!("- {option}"))
+                .collect();
+            format!(
+                "\nOptions:\n{}\nApprove chooses \"{first}\"",
+                options.join("\n")
+            )
+        }
         (InteractionKind::FreeText, _, _) => {
             "\nApprove sends your note as the answer, or \"Yes\" without one".to_string()
         }

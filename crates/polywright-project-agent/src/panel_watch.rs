@@ -11,6 +11,13 @@
 //! [`Event::Workspace`] when the panels themselves did (a landed task, a
 //! `git pull`, an edit by hand), [`Event::PanelFiles`] when a panel's files
 //! did, and [`Event::PanelPending`] when a running task's versions did.
+//!
+//! A task's versions go as soon as the watcher hears it ended: it finished,
+//! failed or was stopped, or its changes landed, were discarded or are
+//! being settled. Its saved record can say otherwise for a while (it is
+//! saved after the update that ends it is sent, or a late update saves it
+//! again), so the watcher keeps the tasks it heard end, and while any
+//! version shows, every look checks them again.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -20,7 +27,7 @@ use std::time::{Duration, SystemTime};
 
 use polywright_backend::SpecialistDefinition;
 use polywright_core::panel::{self, PanelStorage};
-use polywright_core::task::{FileChange, TaskRecord};
+use polywright_core::task::{FileChange, TaskDisposition, TaskRecord};
 use polywright_core::worker::Event;
 use polywright_core::workspace::{
     LOCAL_FILES, ViewSpec, WorkspaceManifest, moved_file, panel_file,
@@ -79,6 +86,9 @@ struct Looks {
     panels: BTreeMap<String, Seen>,
     /// The pending versions sent, by panel and task.
     pending: BTreeMap<(String, TaskId), Version>,
+    /// Whether a task was running at the last look, so the look after the
+    /// last one ends checks the versions once more.
+    running: bool,
 }
 
 /// The watcher's state, shared by the service.
@@ -89,6 +99,8 @@ pub(crate) struct Watch {
     /// Raised by every task update, so the next look checks the pending
     /// tasks again.
     tasks_changed: AtomicBool,
+    /// The tasks heard to have ended, whatever their saved records say.
+    ended: Mutex<BTreeSet<TaskId>>,
     /// The workspace the UI was last sent, by the watcher or anyone else.
     shown: Mutex<Option<WorkspaceManifest>>,
     /// What the looks keep; only a look holds it.
@@ -101,7 +113,12 @@ impl Watch {
     pub(crate) fn observe(&self, event: &Event) {
         match event {
             Event::Workspace(workspace) => *lock(&self.shown) = Some(workspace.clone()),
-            Event::TaskUpdated(_) => self.tasks_changed.store(true, Ordering::SeqCst),
+            Event::TaskUpdated(record) => {
+                if ended(record) {
+                    lock(&self.ended).insert(record.id.clone());
+                }
+                self.tasks_changed.store(true, Ordering::SeqCst);
+            }
             _ => {}
         }
     }
@@ -155,8 +172,13 @@ impl Service {
         }
         looks.panels = panels;
         // A running task's workspace changes without telling anyone, so
-        // while one runs every look checks it.
-        if again | self.panels.tasks_changed.swap(false, Ordering::SeqCst) | running {
+        // while one runs every look checks it, and once more after the last
+        // one ends. A version shown is checked every look too, so it goes
+        // even when its task's record says it ended only after the update
+        // that told of it.
+        let ran = std::mem::replace(&mut looks.running, running);
+        let changed = self.panels.tasks_changed.swap(false, Ordering::SeqCst);
+        if again | changed | running | ran | !looks.pending.is_empty() {
             self.pending_versions(&workspace, &mut looks);
         }
     }
@@ -210,8 +232,10 @@ impl Service {
                 return;
             }
         };
+        let ended = lock(&self.panels.ended).clone();
         let mut now: BTreeMap<(String, TaskId), Version> = BTreeMap::new();
-        for task in tasks.iter().filter(|task| being_changed(task)) {
+        let changing = tasks.iter().filter(|task| !ended.contains(&task.id));
+        for task in changing.filter(|task| being_changed(task)) {
             let changed = self.workspace_changes(task, workspace);
             let local = self.local_panels(task);
             let panels = workspace
@@ -441,9 +465,16 @@ pub(crate) const BROKEN_PANEL: &str =
     "This panel's file has an error. Fix it, or ask the Project Agent to, before moving the panel.";
 
 /// Whether `task` is working on the project in its workspace now: running,
-/// and not the conflict resolver, whose workspace only settles files.
+/// with nothing done with its changes yet, and not the conflict resolver,
+/// whose workspace only settles files.
 fn being_changed(task: &TaskRecord) -> bool {
-    !task.status.is_terminal() && task.resolves.is_none()
+    !ended(task) && task.resolves.is_none()
+}
+
+/// Whether `task` has ended: it succeeded, failed or was stopped, or its
+/// changes landed, were discarded, undone or are being settled.
+fn ended(task: &TaskRecord) -> bool {
+    task.status.is_terminal() || task.disposition != TaskDisposition::Pending
 }
 
 /// The id of the panel a task adds with the file `path`, unless the

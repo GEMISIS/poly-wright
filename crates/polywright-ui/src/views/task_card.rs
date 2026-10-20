@@ -19,10 +19,10 @@ use crate::detail::AgentView;
 use crate::icons::{self, Icon};
 use crate::model::tasks::{NeedsInput, Tasks};
 use crate::screens::project::permission::request::{self, Action, Request, ToolKind};
-use crate::screens::project::permission::{ANSWER, ANSWER_HINT};
+use crate::screens::project::permission::{ANSWER, ANSWER_HINT, OPTION, chosen_option};
 use crate::theme::{Text, Tone, colors, radius, space};
 use crate::widgets::{
-    Button, Confirm, IconButton, Size, confirm_popover_keep, divider, text_field,
+    Button, Confirm, IconButton, Size, chip, confirm_popover_keep, divider, text_field,
 };
 
 /// What a task card reads.
@@ -402,7 +402,8 @@ pub(crate) fn task_pill(ui: &mut Ui, status: &TaskStatus) {
 }
 
 /// The note field's hint when the request offers options.
-pub(crate) const OTHER_OPTION_HINT: &str = "To pick another option, Deny and name it here";
+pub(crate) const OTHER_OPTION_HINT: &str =
+    "None of these fits? Deny and say what would, and the specialist rethinks it";
 
 /// What the note field for Deny is called.
 pub(crate) const WHY_NOT: &str = "Why not";
@@ -488,7 +489,13 @@ pub(crate) fn approval(
     ui.add_space(space::S12);
     divider(ui);
     ui.add_space(space::S12);
-    let read = request::read(&request.prompt);
+    let mut read = request::read(&request.prompt);
+    // A choice made for an earlier question of the same task is not this
+    // one's answer.
+    let chosen = ui_state.answers.chosen.get(task);
+    if let Some(chosen) = chosen.filter(|chosen| read.options.contains(chosen)) {
+        read.approve = Some(chosen.clone());
+    }
     let mut pick = None;
     let mut everything = false;
     indented(ui, &mut |ui| {
@@ -512,8 +519,13 @@ pub(crate) fn approval(
             let note = note.trim();
             let note = (!note.is_empty()).then(|| note.to_string());
             ui_state.answers.telling.remove(task);
-            out.outbox
-                .extend(answers::commands(task, request, pick, note));
+            match chosen_option(&read, pick) {
+                Some(option) => out.outbox.push(answers::choose(task, request, option)),
+                None => out
+                    .outbox
+                    .extend(answers::commands(task, request, pick, note)),
+            }
+            ui_state.answers.chosen.remove(task);
         }
         None => {}
     }
@@ -549,6 +561,19 @@ fn answer_row(
         return (None, false);
     }
     let telling = ui_state.answers.telling.contains(task);
+    if !telling && !read.options.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::splat(space::S4 + 2.0);
+            for option in &read.options {
+                let selected = read.approve.as_deref() == Some(option.as_str());
+                let name = format!("{OPTION}: {option}");
+                if chip(ui, option, selected, &name).clicked() {
+                    ui_state.answers.chosen.insert(task.clone(), option.clone());
+                }
+            }
+        });
+        ui.add_space(space::S8);
+    }
     let mut pick = None;
     let mut everything = false;
     if telling || read.words {

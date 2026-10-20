@@ -348,6 +348,7 @@ pub(crate) fn mesh_specialist() -> polywright_core::specialist::ProjectSpecialis
         description: "Checks 3D models for holes and flipped faces.".to_string(),
         read_only: false,
         needs: vec![obj_need()],
+        model_reason: String::new(),
         route: Some(polywright_core::capability::ModelRoute {
             provider: "openai".to_string(),
             model: "gpt-4o".to_string(),

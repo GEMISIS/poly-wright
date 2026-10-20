@@ -18,8 +18,11 @@
 # Write fence: only the conflicted files. PolyWright puts back anything else
 # the run writes, reads each settled file from the workspace, checks that the
 # project's copy has not changed again since, and lands it. A file this run
-# cannot settle safely is the only thing that ever asks the user: Keep mine,
-# Use the task's, or Compare.
+# cannot settle safely is asked about in the run (ask_user_choice: keep the
+# project's, use the task's, or leave it to compare); one still unsettled
+# asks the user on the task's card: Keep mine, Use the task's, or Compare.
+# The resolve_file workers never ask: review asks for the files they
+# leave unresolved.
 #
 # More than two files fan out: one resolve_file worker per file, a stage of
 # this graph (`allow_as_worker`), so nothing is installed for it. A worker
@@ -67,6 +70,12 @@ type = { kind = "text", multiline = true }
 description = "The PolyWright project manifest (TOML): the product, its stack and the user's preferences."
 binds = [{ region = "project" }]
 
+[[graph.inputs]]
+name = "autonomy"
+type = { kind = "text", multiline = true }
+description = "How much the user wants to be consulted: their autonomy level and per-category rules, in words. It says which choices to ask about."
+binds = [{ region = "autonomy" }]
+
 [graph.layout]
 total_budget_tokens = 0
 regions = [
@@ -74,6 +83,7 @@ regions = [
     { name = "conflicts", kind = "pinned", budget = "25%", required = true, required_message = "The conflict resolver needs the conflicts: each file's versions.", volatility = "stable" },
     { name = "original", kind = "pinned", budget = "3%", volatility = "stable" },
     { name = "project", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
     # How each file was settled, one line each: `<path> | merged, ours, theirs
     # or unresolved | why`. The report is written from this, and the edge
     # into it waits until it holds something.
@@ -83,14 +93,14 @@ regions = [
     { name = "failed", kind = "pinned", budget = "1%", volatility = "grows" },
     { name = "error_report", kind = "pinned", budget = "1%" },
     { name = "reading", kind = "clearable", budget = "25%" },
-    { name = "conversation", kind = { kind = "sliding_window", max_items = 30, eviction = { bulk = 10 } }, budget = "20%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 30, eviction = { bulk = 10 } }, budget = "19%" },
 ]
 
 # ─── Stage 1: Triage ─────────────────────────────────────────────────────────
 [[graph.stages]]
 name = "triage"
 description = "Count the conflicted files and choose how to settle them"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["context_read"]
 max_iterations = 4
 tool_routing = { default_region = "conversation", keep_results = true }
@@ -98,8 +108,8 @@ system_prompt = """
 You are PolyWright's conflict resolver. A task finished, and some files it
 changed were also changed in the project meanwhile, in ways that did not
 merge line by line. `task` lists them, `conflicts` holds every version of
-each, and `original` says what the task set out to do. Nobody is watching
-this run, so never wait for an answer.
+each, and `original` says what the task set out to do. `autonomy` says how
+much the user wants to be consulted; this stage never asks.
 
 Count the files in `task`. With one or two, take the `resolve` edge and
 settle them in this run. With more than two, take the `split` edge: each
@@ -133,8 +143,9 @@ when = "dead_end"
 [[graph.stages]]
 name = "resolve"
 description = "Settle each conflicted file, and record how"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-opus-5-5" }, { model = "gpt-5.5" }, { model = "gemini-3.1-pro-preview" }] }
-tools = ["read_file", "read_files", "list_dir", "write_file", "edit_file", "context_append", "context_read"]
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "read_files", "list_dir", "write_file", "edit_file", "context_append", "context_read"]
+allow_blocking_tools = true
 max_iterations = 20
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
 system_prompt = """
@@ -151,11 +162,20 @@ Then settle it one way:
   read it back: no conflict marker (<<<<<<<, =======, >>>>>>>) may be left.
 - ours: the project's version wins, as it is; write nothing.
 - theirs: the task's version wins; write it exactly as `conflicts` gives it.
-- unresolved: when the two sides want different things and choosing would
-  lose something only the user can judge. Write nothing; the user decides.
+- unresolved: only when the user left it open, below.
 A binary file can only be ours or theirs, or unresolved; never write one.
 A file one side removed and the other changed is ours, theirs or
 unresolved.
+
+When the two sides want different things and choosing would lose
+something only the user can judge, don't give up on the file: ask the
+user with ask_user_choice, naming the file and what each side wants in a
+sentence each, with these options: "Keep the project's version" (ours),
+"Use the task's version" (theirs), and "Leave it for me to compare"
+(unresolved). Recommend one only when `original` or the files show which
+the user would want, and say why. Settle the file as they choose. If no
+answer comes, or you have no ask tool, it is unresolved. Never ask about a
+file you can merge, and ask one file at a time.
 
 Write fence: write only the files `task` lists, and nothing else. PolyWright
 puts back anything else you write. Never run a command.
@@ -191,7 +211,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "split"
 description = "Hand each conflicted file to a worker, all at once"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 system_prompt = """
 Hand the files in `task` to the workers, one work item per file."""
 
@@ -227,7 +247,7 @@ when = "error"
 [[graph.stages]]
 name = "resolve_file"
 description = "Settle one conflicted file, then say how"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-opus-5-5" }, { model = "gpt-5.5" }, { model = "gemini-3.1-pro-preview" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["read_file", "read_files", "list_dir", "write_file", "edit_file", "submit_output"]
 max_iterations = 12
 allow_as_worker = true
@@ -241,7 +261,8 @@ added the file), ours (the project's version now), theirs (the task's), and
 the marked merge, which the workspace copy holds. `original` says what the
 task set out to do, and `project` what the project is. You see nothing
 else: read the files around it when you need to know what each side relies
-on. Nobody is watching this run, so never wait for an answer.
+on. You never ask the user: when choosing would lose something only they
+can judge, the file is unresolved, and the review asks them.
 
 Settle it one way:
 - merged: write the file whole with write_file so it keeps what both sides
@@ -264,20 +285,31 @@ plain line a person can read. Then end your turn without a tool call."""
 [[graph.stages]]
 name = "review"
 description = "Check the workers' files, and record how each was settled"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
-tools = ["read_file", "read_files", "list_dir", "context_append", "context_read"]
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "read_files", "list_dir", "write_file", "context_append", "context_read"]
+allow_blocking_tools = true
 max_iterations = 12
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
 system_prompt = """
 The workers are done: `file_reports` holds each one's answer, or why it
-failed. You read files; you change none.
+failed. You read files, and write one only as the user chooses below.
 
 For each file in `task`, append one line to `resolutions` (context_append):
 `<path> | merged, ours, theirs or unresolved | why`, from its worker's
 answer. Read each merged file: one that still holds a conflict marker
 (<<<<<<<, =======, >>>>>>>) is unresolved, "the merge was left unfinished".
-A file with no answer is unresolved, with its worker's failure as why. Then
-take the `report` edge."""
+A file with no answer is unresolved, with its worker's failure as why.
+
+For each unresolved file, don't give up on it: ask the user with
+ask_user_choice, naming the file and what each side wants in a sentence
+each, with these options: "Keep the project's version" (ours), "Use the
+task's version" (theirs), and "Leave it for me to compare" (unresolved).
+Recommend one only when `original` or the files show which the user would
+want. For theirs, write the task's version exactly as `conflicts` gives
+it (write_file); for ours, write nothing. Record their choice in
+`resolutions`. If no answer comes, or you have no ask tool, it stays
+unresolved. Write only the files `task` lists. Then take the `report`
+edge."""
 
 [[graph.edges]]
 name = "report"
@@ -302,7 +334,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "error_recovery"
 description = "Note an error that stopped a stage"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["context_append", "context_read"]
 max_iterations = 4
 system_prompt = """
@@ -320,7 +352,7 @@ hint = "The error is noted"
 [[graph.stages]]
 name = "report"
 description = "Hand back how each conflicted file was settled"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 4

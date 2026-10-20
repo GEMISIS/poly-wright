@@ -65,6 +65,9 @@ pub(crate) struct AnswersUi {
     pub(crate) telling: BTreeSet<TaskId>,
     /// The task whose "Allow everything from now on" is being confirmed.
     pub(crate) confirming: Option<TaskId>,
+    /// The option chosen for each task's question with options; until the
+    /// user chooses, its first.
+    pub(crate) chosen: std::collections::BTreeMap<TaskId, String>,
 }
 
 /// The wider scopes `request` offers, as menu labels with their words.
@@ -146,6 +149,16 @@ pub(crate) fn buttons(ui: &mut Ui, buttons: &Buttons<'_>) -> Drawn {
 /// its right edge. Returns whether the user confirmed this frame.
 pub(crate) fn confirm_all(anchor: &Response, open: &mut bool) -> bool {
     confirm_popover_end(anchor, open, UNATTENDED_CONFIRM) == Some(true)
+}
+
+/// The command that answers `request` of `task`, a question with options,
+/// with `option`: the user's choice, whichever it is.
+pub(crate) fn choose(task: &TaskId, request: &NeedsInput, option: String) -> Command {
+    Command::AnswerTask {
+        task: task.clone(),
+        interaction: request.interaction.clone(),
+        answer: TaskAnswer::Choose { option },
+    }
 }
 
 /// The commands that send `pick` for `request` of `task`, with `note` for

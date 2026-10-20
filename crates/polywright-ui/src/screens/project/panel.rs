@@ -242,6 +242,10 @@ fn header(ui: &mut Ui, ctx: &mut Ctx<'_>, frame: &PageFrame) {
         return;
     };
     let now = ctx.now;
+    let updated_by = frame
+        .panel
+        .as_ref()
+        .and_then(|panel| ctx.model.workspace.updated_by.get(panel).cloned());
     let mut actions = |ui: &mut Ui| {
         if let Some(panel) = &frame.panel {
             let confirm = Id::unique(("polywright-remove-from-header", panel));
@@ -260,7 +264,7 @@ fn header(ui: &mut Ui, ctx: &mut Ctx<'_>, frame: &PageFrame) {
             web_tag(ui, &frame.web_notes);
         }
         if let Some(panel) = &frame.panel {
-            updated_tag(ui, panel, now);
+            updated_tag(ui, panel, updated_by.as_ref(), now);
         }
     };
     page_header(
@@ -299,18 +303,25 @@ fn web_tag(ui: &mut Ui, notes: &[String]) {
     tag(ui, WEB_PANEL, Tone::Secondary);
 }
 
-/// The fading "Updated just now" tag, while the change is fresh.
-fn updated_tag(ui: &mut Ui, panel: &str, now: f64) {
-    let Some(seen) = ui.data(|data| data.get_temp::<f64>(updated_key(panel))) else {
-        return;
+/// The fading "Updated just now" tag, while the change is fresh, or
+/// "Updated by “Add auth”" while a preview that task's end returned to
+/// the panel's own version is.
+fn updated_tag(ui: &mut Ui, panel: &str, by: Option<&(String, f64)>, now: f64) {
+    let seen = ui.data(|data| data.get_temp::<f64>(updated_key(panel)));
+    let (text, at) = match (by, seen) {
+        (Some((title, at)), _) if updated_opacity(now - at) > 0.0 => {
+            (editor::updated_by(title), *at)
+        }
+        (_, Some(seen)) => (UPDATED.to_string(), seen),
+        _ => return,
     };
-    let opacity = updated_opacity(now - seen);
+    let opacity = updated_opacity(now - at);
     if opacity <= 0.0 {
         return;
     }
     ui.scope(|ui| {
         ui.multiply_opacity(opacity);
-        tag(ui, UPDATED, Tone::Secondary);
+        tag(ui, &text, Tone::Secondary);
     });
     ui.ctx()
         .request_repaint_after_secs(crate::widgets::indicator::FRAME_SECS);

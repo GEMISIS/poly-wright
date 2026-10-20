@@ -204,8 +204,11 @@ fn a_specialist_that_takes_it_is_told_which_files_panels_show() {
         .iter()
         .map(|(name, text)| (name.as_str(), text.as_str()))
         .collect();
+    // The files panels show come last but for how much the user wants to
+    // be consulted, which every specialist hears.
+    assert_eq!(context.last().map(|(name, _)| *name), Some("autonomy"));
     assert_eq!(
-        context.last(),
+        context.iter().rev().nth(1),
         Some(&(
             MAINTAINED,
             "docs/architecture.md — the Architecture panel: How the parts fit"

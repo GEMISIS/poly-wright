@@ -29,6 +29,11 @@
 //! scopes the request offers; Deny's holds "Deny and tell it why", which
 //! opens a note. "Allow everything from now on", for a tool, lets agents
 //! run commands without asking once the user confirms it.
+//!
+//! A specialist's question shows its options as chips: the first is chosen
+//! until the user picks another, and Allow sends the one chosen. A question
+//! asking for words takes them in a field, and Allow sends them. Nothing
+//! answers a question for the user: it waits, and the task with it.
 
 pub(crate) mod request;
 
@@ -49,7 +54,8 @@ use crate::views::messages::{icon_tile, markdown, refusal};
 use crate::views::settings_view::autonomy::UNATTENDED_CONFIRM;
 use crate::views::task_card::{approve_label, specialist_icon};
 use crate::widgets::{
-    Button, CloseStyle, IconButton, Size, TextArea, dialog_close, disclosure, spinner, warning_link,
+    Button, CloseStyle, IconButton, Size, TextArea, chip, dialog_close, disclosure, spinner,
+    warning_link,
 };
 use request::Request;
 
@@ -86,6 +92,12 @@ pub(crate) const ANSWER: &str = "Your answer";
 
 /// The answer field's hint.
 pub(crate) const ANSWER_HINT: &str = "Leave it empty to answer “Yes”";
+
+/// The line above a question's options.
+pub(crate) const CHOOSE: &str = "Choose one. Allow sends it.";
+
+/// What screen readers call an option, before its words.
+pub(crate) const OPTION: &str = "Option";
 
 /// The line under a one-way door's request.
 pub(crate) const ONE_WAY: &str = "Can’t be undone automatically";
@@ -134,6 +146,9 @@ pub(crate) struct PermissionUi {
     /// What the user answered each request with (`true` for an allow),
     /// until the agent moves on.
     answered: BTreeMap<String, bool>,
+    /// The option the user chose, by request, for a question with options;
+    /// until they choose, its first.
+    chosen: BTreeMap<String, String>,
     /// Whether "Allow everything from now on" is being confirmed.
     pub(crate) confirming: bool,
 }
@@ -166,6 +181,7 @@ impl PermissionUi {
         self.telling.retain(|id| pending.contains(id));
         self.notes.retain(|id, _| pending.contains(id));
         self.answered.retain(|id, _| pending.contains(id));
+        self.chosen.retain(|id, _| pending.contains(id));
         self.confirming &= self.open;
     }
 }
@@ -257,10 +273,14 @@ pub(crate) fn show(ui: &Ui, ctx: &mut Ctx<'_>) {
         || "An agent".to_string(),
         |record| agent_name(&record.specialist, ctx.model.agents.list.as_deref()),
     );
+    let mut read = request::read(&request.prompt);
+    if let Some(chosen) = state.chosen.get(&current) {
+        read.approve = Some(chosen.clone());
+    }
     let shown = Shown {
         task,
         request,
-        read: request::read(&request.prompt),
+        read,
         who: who(
             &agent,
             record.map(|record| record.title.as_str()),
@@ -301,8 +321,12 @@ pub(crate) fn show(ui: &Ui, ctx: &mut Ctx<'_>) {
             // question, not a tool.
             let note = (!note.is_empty() && (!allows || shown.read.action.is_none()))
                 .then(|| note.to_string());
-            ctx.outbox
-                .extend(answers::commands(task, request, pick, note));
+            match chosen_option(&shown.read, pick) {
+                Some(option) => ctx.outbox.push(answers::choose(task, request, option)),
+                None => ctx
+                    .outbox
+                    .extend(answers::commands(task, request, pick, note)),
+            }
             state.telling.remove(&current);
             state.answered.insert(current.clone(), allows);
             // On to the next request still waiting, if there is one.
@@ -378,11 +402,16 @@ fn contents(ui: &mut Ui, shown: &Shown<'_>, state: &mut PermissionUi, act: &mut 
         0.0
     };
     let room = (ui.ctx().content_rect().height() - CHROME - note).max(MIN_BODY);
-    egui::ScrollArea::vertical()
+    let picked = egui::ScrollArea::vertical()
         .id_salt("polywright-permission-body")
         .max_height(room)
         .auto_shrink([false, true])
         .show(ui, |ui| body(ui, shown));
+    if let Some(option) = picked.inner {
+        state
+            .chosen
+            .insert(shown.request.interaction.clone(), option);
+    }
     ui.add_space(space::S16);
     footer(ui, shown, state, act);
 }
@@ -469,10 +498,12 @@ fn header(ui: &mut Ui, shown: &Shown<'_>) {
 }
 
 /// What the agent would do, the exact command, where, how reversible, and
-/// the request as the task runner sent it.
-fn body(ui: &mut Ui, shown: &Shown<'_>) {
+/// the request as the task runner sent it. Returns the option the user
+/// picked this frame, for a question with options.
+fn body(ui: &mut Ui, shown: &Shown<'_>) -> Option<String> {
     let p = colors(ui);
     let read = &shown.read;
+    let mut picked = None;
     egui::Frame::NONE
         .fill(p.raised)
         .stroke(egui::Stroke::new(1.0, p.hairline))
@@ -495,7 +526,7 @@ fn body(ui: &mut Ui, shown: &Shown<'_>) {
                 }
                 None => markdown(ui, &read.text),
             }
-            options(ui, read);
+            picked = options(ui, read);
             if let Some(folder) = &shown.folder {
                 ui.add_space(space::S8);
                 folder_line(ui, folder);
@@ -507,6 +538,7 @@ fn body(ui: &mut Ui, shown: &Shown<'_>) {
         });
     ui.add_space(space::S12);
     disclosure(ui, "Details", |ui| details(ui, shown));
+    picked
 }
 
 /// The exact command or arguments, in a mono block that wraps and scrolls.
@@ -530,25 +562,36 @@ fn code(ui: &mut Ui, label: &str, text: &str) {
         });
 }
 
-/// The options a question offers, the one Allow picks marked.
-fn options(ui: &mut Ui, read: &Request) {
-    let p = colors(ui);
-    for option in &read.options {
-        ui.add_space(space::S4);
-        compact_row(ui, &mut |ui| {
-            let chosen = read.approve.as_deref() == Some(option.as_str());
-            let (mark, color) = if chosen {
-                (Icon::Check, p.success)
-            } else {
-                (Icon::Dot, p.text_tertiary)
-            };
-            icons::show(ui, mark, 12.0, color);
-            ui.label(Text::Callout.color(option, p.text_secondary));
-            if chosen {
-                ui.label(Text::Caption.color("Allow picks this", p.text_tertiary));
-            }
-        });
+/// The options a question offers, as chips, the one Allow sends selected.
+/// Returns the one the user picked this frame.
+fn options(ui: &mut Ui, read: &Request) -> Option<String> {
+    if read.options.is_empty() {
+        return None;
     }
+    let p = colors(ui);
+    ui.add_space(space::S12);
+    ui.label(Text::Caption.color(CHOOSE, p.text_tertiary));
+    ui.add_space(space::S4);
+    let mut picked = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(space::S8, space::S8);
+        for option in &read.options {
+            let selected = read.approve.as_deref() == Some(option.as_str());
+            let name = format!("{OPTION}: {option}");
+            if chip(ui, option, selected, &name).clicked() {
+                picked = Some(option.clone());
+            }
+        }
+    });
+    picked
+}
+
+/// The option Allow sends for `pick`: the one chosen, for a question with
+/// options. `None` for anything else, which is answered as it always was.
+pub(crate) fn chosen_option(read: &Request, pick: Pick) -> Option<String> {
+    (pick == Pick::Allow && !read.options.is_empty())
+        .then(|| read.approve.clone())
+        .flatten()
 }
 
 /// Where the agent works, its middle cut short to fit.
