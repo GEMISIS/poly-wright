@@ -24,6 +24,7 @@ use serde_json::{Map, Value, json};
 use super::*;
 
 mod resolver;
+mod unrolled;
 
 // ── A tiny JSON Schema checker ───────────────────────────────────────────────
 // Just the keywords these schemas use: type, enum, properties, required,
