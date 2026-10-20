@@ -45,6 +45,8 @@ struct Open {
 pub(crate) struct Editor {
     /// Whether the watcher has started.
     started: AtomicBool,
+    /// The watcher, once it has started: it ends once the service closes.
+    watcher: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// How often the watcher looks, in milliseconds.
     pub(crate) poll_ms: AtomicU64,
     /// The open files, by path.
@@ -58,6 +60,7 @@ impl Default for Editor {
     fn default() -> Self {
         Self {
             started: AtomicBool::new(false),
+            watcher: Mutex::default(),
             poll_ms: AtomicU64::new(POLL_EVERY_MS),
             open: Mutex::default(),
             landed: Mutex::default(),
@@ -261,14 +264,19 @@ impl Service {
             return;
         }
         let service = Arc::clone(self);
-        self.runtime.spawn(async move {
-            while !service.closing.load(Ordering::SeqCst) {
+        let watcher = self.runtime.spawn(async move {
+            loop {
                 let every = service.editor.poll_ms.load(Ordering::SeqCst);
                 tokio::time::sleep(Duration::from_millis(every)).await;
+                // Never a look once the service is closing.
+                if service.closing.load(Ordering::SeqCst) {
+                    break;
+                }
                 let looker = Arc::clone(&service);
                 let _ = tokio::task::spawn_blocking(move || looker.look_at_files()).await;
             }
         });
+        *lock(&self.editor.watcher) = Some(watcher);
     }
 
     /// One look at every open file, telling the editor what changed.

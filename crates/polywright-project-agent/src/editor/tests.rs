@@ -359,10 +359,14 @@ fn the_watcher_looks_until_polywright_closes() {
         seen.contains(&changed("src/app.js", text("watched\n"), None))
     });
     unit.service.closing.store(true, Ordering::SeqCst);
-    std::thread::sleep(std::time::Duration::from_millis(60));
+    // Wait for the watcher itself to end, not for a while.
+    wait_until("the watcher to stop", &mut || {
+        lock(&unit.service.editor.watcher)
+            .as_ref()
+            .is_some_and(tokio::task::JoinHandle::is_finished)
+    });
     unit.link.drain();
     write(&root, "src/app.js", "after closing\n");
-    std::thread::sleep(std::time::Duration::from_millis(60));
     assert_eq!(unit.link.drain(), [], "the watcher stopped");
 }
 

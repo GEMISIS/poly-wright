@@ -558,10 +558,14 @@ fn the_watcher_looks_until_polywright_closes() {
         seen.contains(&panel_files("arch", &[("docs/a.md", "A, changed")], &[]))
     });
     unit.service.closing.store(true, Ordering::SeqCst);
-    std::thread::sleep(Duration::from_millis(60));
+    // Wait for the watcher itself to end, not for a while.
+    wait_until("the watcher to stop", &mut || {
+        lock(&unit.service.panels.watcher)
+            .as_ref()
+            .is_some_and(tokio::task::JoinHandle::is_finished)
+    });
     unit.link.drain();
     write(&root, "docs/a.md", "A, after closing");
-    std::thread::sleep(Duration::from_millis(60));
     assert_eq!(unit.link.drain(), [], "the watcher stopped");
 }
 

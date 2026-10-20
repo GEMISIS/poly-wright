@@ -96,6 +96,8 @@ struct Looks {
 pub(crate) struct Watch {
     /// Whether the watcher has started.
     started: AtomicBool,
+    /// The watcher, once it has started: it ends once the service closes.
+    watcher: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Raised by every task update, so the next look checks the pending
     /// tasks again.
     tasks_changed: AtomicBool,
@@ -136,7 +138,7 @@ impl Service {
             return;
         }
         let service = Arc::clone(self);
-        self.runtime.spawn(async move {
+        let watcher = self.runtime.spawn(async move {
             while !service.closing.load(Ordering::SeqCst) {
                 let looker = Arc::clone(&service);
                 let _ = tokio::task::spawn_blocking(move || looker.look_at_panels()).await;
@@ -144,6 +146,7 @@ impl Service {
                 tokio::time::sleep(Duration::from_millis(every)).await;
             }
         });
+        *lock(&self.panels.watcher) = Some(watcher);
     }
 
     /// One look: the workspace, each panel's files, and the pending tasks'

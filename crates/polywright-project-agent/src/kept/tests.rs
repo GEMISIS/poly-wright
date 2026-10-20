@@ -126,15 +126,25 @@ fn a_builder_mid_way_pops_in_what_is_left_and_nothing_twice() {
     unit.service.resume_tasks();
     let service = Arc::clone(&unit.service);
     let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        polywright_testkit::wait_until("the roadmap", &mut || {
-            let state = service.state();
-            matches!(&state.panel_tasks[&task].phase, Phase::Building(building) if building.built.len() == 2)
+        // The service keeps the roadmap before it saves the plan and says
+        // so: wait for what it says, which comes last, not for what it
+        // keeps.
+        let mut events = Vec::new();
+        polywright_testkit::wait_until("the roadmap to be told", &mut || {
+            events.extend(unit.link.drain());
+            told(&events, &task)
+                .last()
+                .is_some_and(|count| count.1 == 2)
         });
+        assert!(matches!(
+            &service.state().panel_tasks[&task].phase,
+            Phase::Building(building) if building.built.len() == 2
+        ));
         assert_eq!(
             unit.rig.backend.followed(),
             [(task.clone(), "run_build".to_string())]
         );
-        let counts = told(&unit.link.drain(), &task);
+        let counts = told(&events, &task);
         assert_eq!(counts[0], (2, 1, vec!["tests".to_string()]));
         assert_eq!(counts.last().unwrap().1, 2);
         let plan = kept(&unit, &task).unwrap();
