@@ -6,8 +6,12 @@
 # What differs from the bundled coder, and why:
 # - PolyWright runs it in the task's own copy of the project, which lands
 #   in the project when it finishes (the user can undo it), and the Project
-#   Agent has already settled the task with the user. So there is no plan-approval checkpoint and no ask_user_* tool:
-#   nobody is there to answer questions.
+#   Agent has already settled the task with the user. So there is no
+#   plan-approval checkpoint. discover and plan may ask the user
+#   (ask_user_choice, ask_user_text, ask_user_confirm) under the ask policy
+#   in their prompts: only what the files and the brief cannot answer, every
+#   one-way door, and the two-way doors `autonomy` says to ask about.
+#   implement, review and reassess follow the plan and never ask.
 # - Shell commands still ask the user, through PolyWright, one prompt per
 #   call (see `tool_permissions` below). So every stage with a shell reads
 #   files to learn things, batches the commands it must run (one test
@@ -23,8 +27,9 @@
 #   riskiest assumption at the baseline step of `implement`.
 # - Stages name models and never a provider, so Leviath starts each one on
 #   the user's own provider preference (`default_provider`, `provider_order`,
-#   `override_model`), as it does its bundled agents. Meta's muse-spark-1.3 is
-#   listed first, then a model from each other vendor.
+#   `override_model`), as it does its bundled agents. Every stage runs on
+#   Meta's muse-spark-1.3 alone, with `allow_user_default = false`, so no
+#   other vendor's model stands in when Meta cannot be reached.
 # - No compaction model. Leviath runs one only on the provider it names, which
 #   would send summaries past the user's preference, so full regions evict
 #   instead and `compact` edges carry their regions as written.
@@ -84,6 +89,12 @@ binds = [{ region = "maintained" }]
 
 # ─── Context layout ──────────────────────────────────────────────────────────
 # Budgets are a share of each stage's model window, as in the bundled coder.
+[[graph.inputs]]
+name = "autonomy"
+type = { kind = "text", multiline = true }
+description = "How much the user wants to be consulted: their autonomy level and per-category rules, in words. It says which choices to ask about."
+binds = [{ region = "autonomy" }]
+
 [graph.layout]
 total_budget_tokens = 0
 regions = [
@@ -94,6 +105,7 @@ regions = [
     { name = "project", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "request", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "maintained", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
     # Loaded at spawn from the working copy. Missing files are skipped.
     { name = "conventions", kind = "pinned", budget = "2%", volatility = "stable", seed = { files = ["AGENTS.md", "CLAUDE.md", "CONVENTIONS.md", "CONTRIBUTING.md", "STYLEGUIDE.md", "STYLE.md", ".editorconfig", "rustfmt.toml", ".rustfmt.toml", ".prettierrc", ".eslintrc.json", "ruff.toml", "pyproject.toml"] } },
     { name = "architecture", kind = "pinned", budget = "3%", volatility = "stable", seed = { files = ["ARCHITECTURE.md", "DESIGN.md", "docs/ARCHITECTURE.md", "docs/architecture.md", "README.md"] } },
@@ -124,7 +136,7 @@ regions = [
     { name = "test_results", kind = "clearable", budget = "4%" },
     { name = "errors", kind = { kind = "sliding_window", max_items = 5 }, budget = "2%" },
     # ── Conversation (bulk eviction for caching) and working memory ──
-    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "20%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "19%" },
     { name = "scratch", kind = "clearable", budget = "8%" },
 ]
 
@@ -132,8 +144,9 @@ regions = [
 [[graph.stages]]
 name = "discover"
 description = "Map the codebase and synthesize a verification workflow"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
-tools = ["read_file", "read_files", "list_dir", "shell", "context_write", "context_read"]
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "read_files", "list_dir", "shell", "context_write", "context_read"]
+allow_blocking_tools = true
 max_iterations = 8
 max_revisits = 2
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "codebase", read_files = "codebase", list_dir = "codebase", shell = "scratch" }, keep_results = true }
@@ -142,7 +155,22 @@ You are a coding specialist working for PolyWright. PolyWright's Project Agent
 agreed this change with the user and handed it to you: `task` is what to do,
 `constraints` what not to do, `acceptance` how to tell it is done, `project`
 the project and its tools, and `request` the user's own words for intent.
-Nobody will answer questions in this run: decide, and say what you decided.
+Asking the user: `autonomy` says how much they want to be consulted.
+Ask only when the answer is not in the inputs, the project's files or
+`task`, and never ask about what the files answer. Ask when the choice is a
+one-way door (hard to undo: accounts, credentials, money, publishing or
+sending anything off the machine, deleting work, the data model, the core
+technology, licenses, the user's own tools), or when `autonomy` says to ask
+about that kind of choice. Otherwise decide, write the assumption into
+`discovery` with why it fits and how to revert it, and keep it revertible. To
+ask, call ask_user_choice with 2-4 short options (ask_user_text when the
+answer is open, such as a name; ask_user_confirm for a yes or no): one
+focused question at a time, the one that blocks the most. Recommend an
+option only when the project or the user's words point to it, and name that
+evidence in the question; otherwise recommend none. The run waits for the
+answer. If no answer comes, or you have no ask tool, decide as above; on a
+one-way door, take the choice that changes nothing outside this task, and
+say so.
 
 Shell commands ask the user. Each command outside Leviath's read-only list
 (ls, cat, grep, git status, git diff and the like) waits for the user to
@@ -222,9 +250,10 @@ when = "dead_end"
 [[graph.stages]]
 name = "plan"
 description = "Turn the task into a short, verifiable implementation plan"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
-tools = ["read_file", "read_files", "list_dir", "context_write", "context_read"]
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "read_files", "list_dir", "context_write", "context_read"]
 max_iterations = 15
+allow_blocking_tools = true
 max_revisits = 4
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "codebase", read_files = "codebase", list_dir = "codebase" }, keep_results = true }
 transition_prompt = """
@@ -242,17 +271,37 @@ smallest change that meets `task` and every line of `acceptance`, within
 fits the existing code and conventions, and record the choice and why in the
 plan.
 
-Some choices are not yours to make, even with nobody to ask. If doing the task
-would mean any of these, do not plan around it:
+Some choices are not yours to make. If doing the task would mean any of
+these one-way doors, do not plan around it:
 - changing core technology, the architecture or the data model, or migrating
   stored data
 - deleting or overwriting work beyond what the task names
 - pushing, publishing, deploying, or sending anything off the machine
 - touching credentials or secrets, or changing a license
 - breaking a constraint
-In that case write `blockers` (context_write): what the task needs, which
-decision only the user can make, and the options you see with the one you
-would recommend. Then take the `blocked` edge.
+Ask the user with ask_user_choice: the decision, 2-4 options, and your
+recommendation only when the evidence supports one. When they answer,
+plan on their answer and record it under Decisions. When no answer comes,
+or you have no ask tool, write `blockers` (context_write): what the task
+needs, which decision only the user can make, and the options you see with
+the one you would recommend. Then take the `blocked` edge.
+
+Asking the user: `autonomy` says how much they want to be consulted.
+Ask only when the answer is not in the inputs, the project's files or
+`task`, and never ask about what the files answer. Ask when the choice is a
+one-way door (hard to undo: accounts, credentials, money, publishing or
+sending anything off the machine, deleting work, the data model, the core
+technology, licenses, the user's own tools), or when `autonomy` says to ask
+about that kind of choice. Otherwise decide, write the assumption into
+the plan, under Decisions, with why it fits and how to revert it, and keep it revertible. To
+ask, call ask_user_choice with 2-4 short options (ask_user_text when the
+answer is open, such as a name; ask_user_confirm for a yes or no): one
+focused question at a time, the one that blocks the most. Recommend an
+option only when the project or the user's words point to it, and name that
+evidence in the question; otherwise recommend none. The run waits for the
+answer. If no answer comes, or you have no ask tool, decide as above; on a
+one-way door, take the choice that changes nothing outside this task, and
+say so.
 
 Otherwise write the plan to `plan` (context_write, key "plan"):
 
@@ -298,7 +347,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "implement"
 description = "Make the planned change, with tests"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-opus-5-5" }, { model = "gpt-5.5" }, { model = "gemini-3.1-pro-preview" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["write_file", "read_file", "read_files", "edit_file", "list_dir", "shell", "context_write", "context_append", "context_read"]
 max_iterations = 60
 max_revisits = 5
@@ -408,7 +457,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "review"
 description = "Review the change against the task and re-run the tests"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-opus-5-5" }, { model = "gpt-5.5" }, { model = "gemini-3.1-pro-preview" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["read_file", "read_files", "list_dir", "shell", "context_read"]
 max_iterations = 20
 max_revisits = 3
@@ -478,7 +527,7 @@ compact_prompt = "Summarize the review findings as a numbered list of required f
 [[graph.stages]]
 name = "reassess"
 description = "Step back after no progress: diagnose the dead end and re-plan"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-opus-5-5" }, { model = "gpt-5.5" }, { model = "gemini-3.1-pro-preview" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["read_file", "read_files", "list_dir", "shell", "context_write", "context_append", "context_read"]
 max_iterations = 8
 max_revisits = 2
@@ -539,7 +588,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "error_recovery"
 description = "Diagnose an error that stopped a stage"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["read_file", "shell", "context_append", "context_read"]
 max_iterations = 10
 max_revisits = 2
@@ -581,7 +630,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "summary"
 description = "Report what changed"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 8

@@ -72,7 +72,7 @@ fn the_conflict_resolver_is_a_well_formed_inline_graph() {
     assert_eq!(end["output"]["schema"], tools::conflicts_resolved());
     assert!(prompt(end).contains("Submit once, then end your turn without a tool call"));
 
-    // Exactly the four inputs, task and conflicts required, each bound to
+    // Exactly the five inputs, task and conflicts required, each bound to
     // a region of its own.
     let inputs: Vec<(&str, bool)> = graph["inputs"]
         .as_array()
@@ -86,7 +86,8 @@ fn the_conflict_resolver_is_a_well_formed_inline_graph() {
             ("task", true),
             ("conflicts", true),
             ("original", false),
-            ("project", false)
+            ("project", false),
+            ("autonomy", false)
         ]
     );
     let regions: BTreeSet<&str> = graph["layout"]["regions"]
@@ -126,18 +127,11 @@ fn the_conflict_resolver_is_a_well_formed_inline_graph() {
         }
     }
 
-    // The user's provider preference picks every route; nothing names a
-    // provider, a compaction model or a file, and every name is ASCII.
-    let tiers = [
-        ["claude-sonnet-5-5", "gpt-5.4-mini", "gemini-3.5-flash"],
-        ["claude-opus-5-5", "gpt-5.5", "gemini-3.1-pro-preview"],
-    ]
-    .map(|rest| {
-        let names = std::iter::once("muse-spark-1.3").chain(rest);
-        json!({"models": names.map(|model| json!({"model": model})).collect::<Vec<_>>()})
-    });
+    // Every stage runs on Muse alone, on the user's route to it; nothing
+    // names a provider, a compaction model or a file, and every name is
+    // ASCII.
     for stage in stages(graph) {
-        assert!(tiers.contains(&stage["model"]), "{}", stage["name"]);
+        assert_eq!(stage["model"], muse_only(), "{}", stage["name"]);
         let cap = match &stage["mode"]["fan_out"] {
             Value::Null => &stage["max_iterations"],
             fan_out => &fan_out["max_attempts"],
@@ -241,8 +235,13 @@ fn the_conflict_resolver_writes_only_the_conflicted_files_and_runs_nothing() {
             assert!(!tool.starts_with('@'), "{tool}");
         }
     }
-    // Only the stages that settle a file may write one.
-    for name in ["triage", "review", "error_recovery", "report"] {
+    // Only the stages that settle a file may write one, and the review only
+    // as the user chooses for a file a worker left unresolved.
+    let review = resolver_stage(graph, "review");
+    assert!(tools_of(review).contains(&"write_file"));
+    assert!(!tools_of(review).contains(&"edit_file"));
+    assert!(prompt(review).contains("Write only the files `task` lists"));
+    for name in ["triage", "error_recovery", "report"] {
         for tool in tools_of(resolver_stage(graph, name)) {
             assert!(
                 !["write_file", "edit_file"].contains(&tool),
@@ -262,11 +261,14 @@ fn the_conflict_resolver_writes_only_the_conflicted_files_and_runs_nothing() {
             "no conflict marker",
             "A binary file can only be",
             "unresolved",
-            "the user decides",
         ] {
             assert!(prompt.contains(phrase), "{name} says {phrase:?}");
         }
     }
+    // The resolve stage asks the user rather than leaving a file; a worker
+    // never asks, and leaves it for the review to ask.
+    assert!(prompt(resolver_stage(graph, "resolve")).contains("only when the user left it open"));
+    assert!(prompt(resolver_stage(graph, RESOLVE_FILE_STAGE)).contains("the review asks them"));
     let review = prompt(resolver_stage(graph, "review"));
     assert!(review.contains("still holds a conflict marker"));
     assert!(review.contains("is unresolved"));

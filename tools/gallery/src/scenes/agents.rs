@@ -212,6 +212,7 @@ fn specialist() -> ProjectSpecialist {
             .to_string(),
         read_only: false,
         needs: vec![obj()],
+        model_reason: String::new(),
         route: Some(route()),
         graph: serde_json::json!({
             "entry": "inspect",

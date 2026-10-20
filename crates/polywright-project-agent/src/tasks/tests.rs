@@ -8,6 +8,35 @@ use polywright_core::task::{ChangedFile, FileChange};
 use super::*;
 
 #[test]
+fn a_task_that_cannot_reach_muse_says_to_check_the_meta_key_or_connection() {
+    let hinted = |message: &str| match with_model_hint(failed(message.to_string())) {
+        TaskStatus::Failed { message } => message,
+        other => unreachable!("{other:?}"),
+    };
+    for trouble in [
+        "stage 'plan' has no usable provider (tried: meta). Configure one with `lev setup`.",
+        "stage 'plan' names meta/muse-spark-1.3, which provider 'meta' does not serve.",
+        "inference failed: 401 Unauthorized",
+        "Invalid API key",
+        "connection refused ",
+        "the request timed out",
+    ] {
+        let message = hinted(trouble);
+        assert_eq!(message, format!("{} {CHECK_META}", trouble.trim_end()));
+        // Said once, however often it passes through.
+        assert_eq!(hinted(&message), message);
+    }
+    assert!(CHECK_META.contains("Meta API key"));
+    assert!(CHECK_META.contains("no fallback to another model"));
+    // Other failures, and other statuses, are left as they are.
+    assert_eq!(hinted("the tests failed"), "the tests failed");
+    assert_eq!(
+        with_model_hint(TaskStatus::Succeeded),
+        TaskStatus::Succeeded
+    );
+}
+
+#[test]
 fn only_a_waiting_or_ended_task_says_a_sentence_on_its_activity() {
     for quiet in [
         TaskStatus::Queued,
@@ -223,7 +252,13 @@ fn a_specialists_question_says_what_approve_does() {
     let choice = interaction(InteractionKind::Choice, &["a.js", "b.js", "c.js"]);
     assert_eq!(
         help_lines(&answer_help(&choice)),
-        ["Options: a.js, b.js, c.js", "Approve chooses \"a.js\""]
+        [
+            "Options:",
+            "- a.js",
+            "- b.js",
+            "- c.js",
+            "Approve chooses \"a.js\""
+        ]
     );
     assert_eq!(
         help_lines(&answer_help(&interaction(InteractionKind::FreeText, &[]))),

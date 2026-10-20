@@ -62,6 +62,7 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         read_file(),
         list_dir(),
         search_files(),
+        check_environment(),
         ask_user(),
         record_assumption(),
         dispatch_specialist(specialists),
@@ -780,6 +781,10 @@ pub(crate) fn specialist_draft() -> Value {
                 "description": "true when no stage can change files or run commands."
             },
             "needs": content_needs("The content its model must read or write."),
+            "model_reason": {
+                "type": "string",
+                "description": "Empty when every stage runs on muse-spark-1.3 alone. Otherwise why a stage names another model: the user asked for it, or its content needs one."
+            },
             "graph": {
                 "type": "object",
                 "description": "Its run graph: the JSON form of a Leviath [graph] table."

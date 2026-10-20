@@ -326,3 +326,28 @@ fn preferences_are_described_in_words() {
         "{ruled}"
     );
 }
+
+#[test]
+fn a_specialist_is_told_the_preferences_in_its_own_words() {
+    let plain = |level| for_specialists(&preferences(level, DecisionCategory::Code, None));
+    let guide = plain(AutonomyLevel::GuideMe);
+    assert!(guide.starts_with("Autonomy: Guide me. Ask the user before every choice"));
+    let balanced = plain(AutonomyLevel::Balanced);
+    assert!(balanced.contains("Ask the user about high-impact two-way doors"));
+    let autonomous = plain(AutonomyLevel::Autonomous);
+    assert!(autonomous.contains("keep it easy to revert"));
+    for text in [&guide, &balanced, &autonomous] {
+        assert!(text.contains("One-way doors always go to the user"));
+        // A specialist has no record_assumption and dispatches nothing.
+        assert!(!text.contains("record_assumption"));
+        assert!(!text.contains("dispatching"));
+    }
+
+    let mut categories = BTreeMap::new();
+    categories.insert(DecisionCategory::Design, CategoryRule::AlwaysAsk);
+    let ruled = for_specialists(&EffectivePreferences {
+        autonomy: AutonomyLevel::Autonomous,
+        categories,
+    });
+    assert!(ruled.ends_with("always ask about design."), "{ruled}");
+}

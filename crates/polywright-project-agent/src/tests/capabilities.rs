@@ -663,6 +663,15 @@ fn the_scout_researches_with_the_catalog_and_offers_a_provider_it_found() {
              reset)."
                 .to_string()
         )]
+        .into_iter()
+        .chain([(
+            "autonomy".to_string(),
+            crate::policy::for_specialists(&crate::policy::effective_preferences(
+                None,
+                &Default::default()
+            ))
+        )])
+        .collect::<Vec<_>>()
     );
     let report = json!({
         "summary": "Acme's mesh-1 reads .obj files.",

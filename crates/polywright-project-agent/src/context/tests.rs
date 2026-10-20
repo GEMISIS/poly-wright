@@ -125,6 +125,7 @@ fn the_projects_own_specialists_follow_the_built_in_ones() {
         description: format!("does {id} work"),
         read_only,
         needs,
+        model_reason: String::new(),
         route: None,
         graph: json!({}),
         created_at: Utc::now(),

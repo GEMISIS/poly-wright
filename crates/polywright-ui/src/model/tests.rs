@@ -530,6 +530,7 @@ fn agent_and_capability_news_reaches_the_agents_at_the_point_it_arrived() {
                 description: String::new(),
                 read_only: true,
                 needs: vec![],
+                model_reason: String::new(),
                 route: None,
                 graph: "null".parse().expect("json"),
                 created_at: "2026-10-18T09:00:00Z".parse().expect("time"),

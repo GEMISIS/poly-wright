@@ -225,7 +225,24 @@ fn a_specialist_s_choice_says_what_allow_picks() {
         chooses \"vitest\"; Deny with a note to pick another.";
     let mut rig = asking(prompt, Door::OneWay);
     rig.click("Allow: vitest");
-    assert_eq!(rig.commands(), [allow(None)]);
+    let vitest = TaskAnswer::Choose {
+        option: "vitest".to_string(),
+    };
+    assert_eq!(rig.commands(), [answered(vitest)]);
+}
+
+#[test]
+fn any_option_of_a_specialist_s_choice_can_be_picked_on_its_card() {
+    let _trace = tracing_guard();
+    let prompt = "Which test runner?\nOptions:\n- vitest\n- jest\nApprove chooses \"vitest\"";
+    let mut rig = asking(prompt, Door::OneWay);
+    rig.click("Option: jest");
+    assert!(rig.has_label("Allow: jest"), "Allow sends the one chosen");
+    rig.click("Allow: jest");
+    let jest = TaskAnswer::Choose {
+        option: "jest".to_string(),
+    };
+    assert_eq!(rig.commands(), [answered(jest)]);
 }
 
 #[test]

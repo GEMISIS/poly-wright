@@ -20,9 +20,11 @@
 //! form of a Leviath
 //! blueprint's `[graph]` table, embedded from `src/graphs/*.toml`. Every
 //! graph declares the same text inputs, [`SPECIALIST_INPUTS`] (the coder and
-//! the scaffolder also [`MAINTAINED_INPUT`]), and ends in an output stage
-//! that submits a Markdown summary. Stages name models and never
-//! a provider, so they run on whichever provider the user prefers in Leviath.
+//! the scaffolder also [`MAINTAINED_INPUT`]), then [`AUTONOMY_INPUT`], and
+//! ends in an output stage that submits a Markdown summary. Every stage runs
+//! on [`MUSE_MODEL`] alone and never names a provider, so it runs on
+//! whichever route to Muse the user prefers in Leviath, and never on another
+//! vendor's model.
 //!
 //! The panel designer is the one specialist with more: it also takes
 //! `storage`, where its panels are kept, its `scope` and the `recipes`, and
@@ -102,6 +104,20 @@ pub const CONFLICT_RESOLVER_ID: &str = "conflict_resolver";
 /// The panel designer also takes `storage`, `committed` or `local`.
 pub const SPECIALIST_INPUTS: [&str; 5] =
     ["task", "constraints", "acceptance", "project", "request"];
+
+/// The input every graph declares last: how much the user wants to be
+/// consulted (their autonomy level and per-category rules, in words), which
+/// the dispatcher fills for every task. The stages that decide how the work
+/// goes ask the user under it (`ask_user_choice`, `ask_user_text`,
+/// `ask_user_confirm`); the rest never ask.
+pub const AUTONOMY_INPUT: &str = "autonomy";
+
+/// The model every stage of every built-in graph runs on, alone: Meta's Muse
+/// Spark, named bare so the user's Leviath provider preference picks the
+/// route (Meta direct, or OpenRouter's `meta/` route), with
+/// `allow_user_default = false` so no other model stands in. A project
+/// specialist names another model only with a stated reason.
+pub const MUSE_MODEL: &str = "muse-spark-1.3";
 
 /// One more input of the specialists that change the project (the coder
 /// and the scaffolder): the files PolyWright's panels show, one per line as

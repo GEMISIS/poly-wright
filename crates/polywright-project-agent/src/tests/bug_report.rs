@@ -338,7 +338,10 @@ fn a_confirmed_report_is_filed_word_for_word_through_the_github_server() {
     );
     assert_eq!(context(&request, "gist_files"), gist_text(&read));
     let names: Vec<&str> = request.context.iter().map(|(k, _)| k.as_str()).collect();
-    assert_eq!(names, ["issue_title", "issue_body", "gist_files"]);
+    assert_eq!(
+        names,
+        ["issue_title", "issue_body", "gist_files", "autonomy"]
+    );
 
     let url = "https://github.com/GEMISIS/poly-wright/issues/12";
     let answer_json = json!({"issue_url": url, "gist_url": "https://gist.github.com/x/1"});

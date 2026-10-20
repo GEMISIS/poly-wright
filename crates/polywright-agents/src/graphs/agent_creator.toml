@@ -21,7 +21,14 @@
 # `schema` (from the `SpecialistDraft` type PolyWright parses the answer into).
 #
 # Stages name models and never a provider, as the built-in graphs do, and
-# there is no compaction model.
+# there is no compaction model. Every stage runs on Meta's muse-spark-1.3
+# alone (`allow_user_default = false`), and so does every specialist it
+# designs, unless the user asked for another model or its content needs
+# one; the design then says why in `model_reason`, and PolyWright refuses a
+# design that names another model without one.
+#
+# The study stage may ask the user (ask_user_choice, ask_user_text,
+# ask_user_confirm) under the ask policy in its prompt.
 
 [graph]
 title = "PolyWright agent creator"
@@ -62,6 +69,12 @@ type = { kind = "text", multiline = true }
 description = "The user's latest messages, for intent. The task says what to design."
 binds = [{ region = "request" }]
 
+[[graph.inputs]]
+name = "autonomy"
+type = { kind = "text", multiline = true }
+description = "How much the user wants to be consulted: their autonomy level and per-category rules, in words. It says which choices to ask about."
+binds = [{ region = "autonomy" }]
+
 [graph.layout]
 total_budget_tokens = 0
 regions = [
@@ -70,6 +83,7 @@ regions = [
     { name = "acceptance", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "project", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "request", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
     # Loaded at spawn from the working copy. Missing files are skipped.
     { name = "architecture", kind = "pinned", budget = "3%", volatility = "stable", seed = { files = ["AGENTS.md", "CLAUDE.md", "ARCHITECTURE.md", "README.md"] } },
     { name = "tree", kind = "pinned", budget = "2%", volatility = "stable", seed = { tools = { calls = [{ tool = "list_dir", args = { path = "." } }] } } },
@@ -82,16 +96,17 @@ regions = [
     { name = "error_report", kind = "pinned", budget = "1%" },
     { name = "codebase", kind = "compacting", budget = "30%", compact_at = 0.8, volatility = "grows" },
     { name = "codebase_history", kind = { kind = "compact_history", source = "codebase" }, budget = "2%", volatility = "grows" },
-    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "20%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "19%" },
 ]
 
 # ─── Stage 1: Study ──────────────────────────────────────────────────────────
 [[graph.stages]]
 name = "study"
 description = "Learn what the specialist will work with in this project"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
-tools = ["read_file", "read_files", "list_dir", "context_write", "context_append", "context_read"]
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "read_files", "list_dir", "context_write", "context_append", "context_read"]
 max_iterations = 20
+allow_blocking_tools = true
 max_revisits = 2
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "codebase", read_files = "codebase", list_dir = "codebase" }, keep_results = true }
 system_prompt = """
@@ -99,8 +114,24 @@ You are PolyWright's agent creator. PolyWright's Project Agent needs a
 specialist for work none of the built-in ones (coder, investigator,
 scaffolder) fits: `task` says what it is for, whether it must only read, and
 the content its model must read or write. `project` is the product's
-manifest and `request` the user's own words. Nobody is watching this run, so
-never wait for an answer.
+manifest and `request` the user's own words.
+
+Asking the user: `autonomy` says how much they want to be consulted.
+Ask only when the answer is not in the inputs, the project's files or
+`task`, and never ask about what the files answer. Ask when the choice is a
+one-way door (hard to undo: accounts, credentials, money, publishing or
+sending anything off the machine, deleting work, the data model, the core
+technology, licenses, the user's own tools), or when `autonomy` says to ask
+about that kind of choice. Otherwise decide, write the assumption into
+`findings` with why it fits and how to revert it, and keep it revertible. To
+ask, call ask_user_choice with 2-4 short options (ask_user_text when the
+answer is open, such as a name; ask_user_confirm for a yes or no): one
+focused question at a time, the one that blocks the most. Recommend an
+option only when the project or the user's words point to it, and name that
+evidence in the question; otherwise recommend none. The run waits for the
+answer. If no answer comes, or you have no ask tool, decide as above; on a
+one-way door, take the choice that changes nothing outside this task, and
+say so.
 
 You can only read. You have list_dir, read_file and read_files, and nothing
 that writes, edits or runs a command. Don't try.
@@ -145,13 +176,13 @@ when = "dead_end"
 [[graph.stages]]
 name = "design"
 description = "Design the specialist and hand back its definition"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-opus-5-5" }, { model = "gpt-5.5" }, { model = "gemini-3.1-pro-preview" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 8
 allow_complete = true
 require_output = true
-output = { format = "json", instructions = "One JSON object: id, name, description, read_only, needs and graph, as the system prompt describes. The graph is the JSON form of a Leviath [graph] table, in the format `examples` shows." }
+output = { format = "json", instructions = "One JSON object: id, name, description, read_only, needs, model_reason and graph, as the system prompt describes. The graph is the JSON form of a Leviath [graph] table, in the format `examples` shows." }
 system_prompt = """
 Design one specialist for this project and submit its definition as one JSON
 object (submit_output). `task` says what it is for, whether it must only
@@ -171,6 +202,9 @@ investigator as JSON, the format written out in full.
   specialist has no write_file, edit_file or shell in any stage.
 - needs: the content its model must handle, as `task` gives it, each
   {"mime": "model/obj", "direction": "read" or "write", "why": "a few words"}.
+- model_reason: empty when every stage runs on muse-spark-1.3 alone.
+  Otherwise one sentence saying why a stage names another model: the user
+  asked for it (quote them), or the content needs it.
 - graph: its run graph, as below.
 
 # The graph
@@ -180,11 +214,11 @@ The JSON form of a Leviath blueprint's [graph] table, shaped like `examples`:
 - "inputs": exactly these five text inputs, in this order, each
   {"name", "type": {"kind": "text", "multiline": true}, "description",
   "binds": [{"region": "<the same name>"}]}: task (also "required": true),
-  constraints, acceptance, project, request. PolyWright fills them with the
-  task, what not to do, how to tell it is done, the manifest and the user's
-  latest messages.
+  constraints, acceptance, project, request, autonomy. PolyWright fills them
+  with the task, what not to do, how to tell it is done, the manifest, the
+  user's latest messages and how much the user wants to be consulted.
 - "layout": {"total_budget_tokens": 0, "regions": [...]}. The five input
-  regions first, "pinned" and "stable", task with "required": true and a
+  regions first (six), "pinned" and "stable", task with "required": true and a
   "required_message". Then the regions the stages write and read: findings
   or a plan ("pinned"), codebase ("compacting", "compact_at": 0.8) with its
   codebase_history ({"kind": "compact_history", "source": "codebase"}),
@@ -196,18 +230,21 @@ The JSON form of a Leviath blueprint's [graph] table, shaped like `examples`:
 - "stages": two to five. Each has "name", "description", "model", "tools",
   "max_iterations", "max_revisits", a "tool_routing" that sends reads to
   codebase, and a "system_prompt".
-- "model": {"models": [...]}, naming models and never a provider, from one
-  of two tiers, each entry {"model": "<name>"}. Light, for reading and
-  reporting: muse-spark-1.3, claude-sonnet-5-5, gpt-5.4-mini,
-  gemini-3.5-flash. Heavy, for planning and changing files: muse-spark-1.3,
-  claude-opus-5-5, gpt-5.5, gemini-3.1-pro-preview. PolyWright puts the
-  model that handles the content first, and the user's own provider order
-  picks among the rest. No "compaction" anywhere.
+- "model": {"models": [{"model": "muse-spark-1.3"}],
+  "allow_user_default": false} on every stage: Meta's Muse Spark only,
+  named bare and never with a provider, and no other model standing in.
+  Name another model only when the user asked for it in `task` or
+  `request`, or the content in `needs` calls for one Muse cannot handle,
+  and then say why in model_reason. PolyWright puts the model that handles
+  the content first, and refuses a design that names any other model with
+  no model_reason. No "compaction" anywhere.
 - "tools": Leviath's built-in tools only: read_file, read_files, list_dir,
   write_file, edit_file, shell, which_command, system_info, context_write,
   context_append, context_read, and submit_output in the output stage. No
-  script tools, no tool groups, no web tools, and nothing that asks a person
-  (no ask_user tools): nobody answers questions during a run.
+  script tools, no tool groups and no web tools. A stage that decides how
+  the work goes (a plan, a scope) may also have ask_user_choice,
+  ask_user_text and ask_user_confirm, with "allow_blocking_tools": true;
+  stages that build, change files or report never ask.
 - "edges": each {"name", "from", "to"}, with a "hint" for the normal way on
   and a "gate" ({"require_regions": [...], "message": "..."}) where a stage
   must write something first. Every working stage also has two edges into
@@ -235,7 +272,10 @@ No stage sets its own tool_permissions to loosen the graph's.
 
 # Stage prompts
 Each system_prompt says, in plain words: that it works for PolyWright, what
-each input region holds, that nobody will answer questions, what this stage
+each input region holds, when it may ask the user (only a deciding stage,
+only what the files and `task` cannot answer, every one-way door, and the
+two-way doors `autonomy` says to ask about; otherwise it decides and
+records the assumption), what this stage
 does and writes, and when it is done. A stage with a shell also says: shell
 commands wait for the user to approve them, so learn from files, batch what
 you must run into one command line, say in one sentence what it runs and why

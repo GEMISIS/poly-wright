@@ -2,9 +2,14 @@
 //! a specialist saved in `.polywright/agents/`, and the Agents page's list.
 //!
 //! The agent creator runs as a task and answers with a
-//! [`SpecialistDraft`] as JSON. PolyWright keeps its shell at "ask", puts
-//! the model that handles its content first in every stage's model list
-//! when one is set up, and checks the graph with the backend (a dry run).
+//! [`SpecialistDraft`] as JSON. PolyWright keeps its shell at "ask", holds
+//! every stage to Meta's Muse Spark ([`model_problems`]: another model only
+//! with the draft's stated `model_reason`, which the saved specialist
+//! keeps), turns off the user's default model behind each stage
+//! ([`no_stand_in`]), puts the model that handles its content first in every
+//! stage's model list when one is set up, and checks the graph with the
+//! backend (a dry run). A design that breaks the model rule is shown with
+//! the problem, and can only be declined.
 //! Saving it is a two-way door: the user's preferences may let the Project
 //! Agent save a specialist that only reads, as a recorded assumption, but
 //! one that can change files or run commands, or one the backend found
@@ -149,6 +154,9 @@ impl Service {
         }
         let mut graph = draft.graph;
         keep_asking(&mut graph);
+        no_stand_in(&mut graph);
+        let model_reason = draft.model_reason.trim().to_string();
+        let model_issues = model_problems(&graph, &model_reason);
         let needs = merged(&args.needs, &draft.needs);
         let (route, routing) = self.route_for(&needs);
         if let Some(route) = &route {
@@ -163,6 +171,7 @@ impl Service {
                      create_specialist again once it is reachable."
                 )
             })?;
+        issues.extend(model_issues);
         let read_only = !changes_things(&graph);
         if args.read_only && !read_only {
             issues.push(NOT_READ_ONLY.to_string());
@@ -175,6 +184,7 @@ impl Service {
             read_only,
             needs,
             route,
+            model_reason,
             graph,
             created_at: Utc::now(),
         };
@@ -598,6 +608,63 @@ fn ask_in(owner: &mut serde_json::Map<String, Value>) {
             *level = json!("ask");
         }
     }
+}
+
+/// The model every specialist runs on unless it says why not: Meta's Muse
+/// Spark, named bare so the user's provider preference picks its route.
+pub(crate) const MUSE: &str = "muse-spark-1.3";
+
+/// Turn off the user's own default model behind every stage's list, so a
+/// stage runs on what it names or fails plainly, never on a model nobody
+/// chose for it.
+pub(crate) fn no_stand_in(graph: &mut Value) {
+    for stage in stages_mut(graph) {
+        if let Some(model) = stage.get_mut("model").and_then(Value::as_object_mut) {
+            model.insert("allow_user_default".to_string(), Value::Bool(false));
+        }
+    }
+}
+
+/// What is wrong with the models `graph`'s stages name: each stage names
+/// Meta's Muse Spark alone, by name and with no provider, unless `reason`
+/// says why it needs another (the user asked for one, or its content does).
+/// A stage that names no model at all would run on the user's default, so
+/// it is refused whatever the reason.
+pub(crate) fn model_problems(graph: &Value, reason: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    for stage in stages(graph) {
+        let name = stage["name"].as_str().unwrap_or("a stage");
+        let models: Vec<&Value> = stage["model"]["models"]
+            .as_array()
+            .map(|models| models.iter().collect())
+            .unwrap_or_default();
+        if models.is_empty() {
+            problems.push(format!(
+                "Its stage \"{name}\" names no model; every stage runs on {MUSE}."
+            ));
+            continue;
+        }
+        let others: Vec<String> = models
+            .iter()
+            .filter(|entry| entry.get("provider").is_some() || entry["model"] != MUSE)
+            .map(
+                |entry| match (entry["provider"].as_str(), entry["model"].as_str()) {
+                    (Some(provider), Some(model)) => format!("{provider}/{model}"),
+                    (None, Some(model)) => model.to_string(),
+                    _ => entry.to_string(),
+                },
+            )
+            .collect();
+        if !others.is_empty() && reason.is_empty() {
+            problems.push(format!(
+                "Its stage \"{name}\" names {}, not Meta's Muse Spark ({MUSE}), and the design \
+                 gives no reason. Specialists run on Muse unless the user asks for another \
+                 model or their content needs one.",
+                others.join(", ")
+            ));
+        }
+    }
+    problems
 }
 
 /// Every stage of `graph` that is an object, to change.
