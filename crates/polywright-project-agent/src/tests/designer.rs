@@ -26,8 +26,8 @@ use super::support::*;
 use crate::creator::SCAFFOLD_WAITING;
 use crate::fence::recipe_brief;
 use crate::generate::{
-    CHECKING, DESIGN_TASK, DESIGN_TITLE, GENERATE, PANELS_WAITING, PLANNING, STARTING_REQUEST,
-    countdown, planned_label, summarize,
+    ASK_ANY_TIME, CHECKING, DESIGN_TASK, DESIGN_TITLE, GENERATE, PANELS_WAITING, PLANNING,
+    STARTING_REQUEST, added_card, countdown, planned_label,
 };
 use crate::panels::{FIX_THEM, KEPT_OUT, OUTSIDE, PANEL_DESIGNER};
 use crate::pipeline::{BUILD_TASK, NO_BUILDER, PLANNED_STAGE};
@@ -218,11 +218,13 @@ pub(crate) fn put(root: &Path, path: &str, text: &str) {
 
 #[test]
 fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_built() {
-    let rig = with_designer(creator_rig(vec![
-        calls(vec![call("p", PROPOSE_PROJECT, proposal())]),
-        // The Project Agent's first turn: what the designer added.
-        reply("Added Architecture and Roadmap. Ask for any other panel any time."),
-    ]))
+    // Only the interview asks the model: the card that says what the
+    // designer added takes no turn.
+    let rig = with_designer(creator_rig(vec![calls(vec![call(
+        "p",
+        PROPOSE_PROJECT,
+        proposal(),
+    )])]))
     .with_lander();
     // A folder that is not a git repository: setting up never needs one.
     rig.vcs
@@ -346,7 +348,7 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
             .starts_with("architecture (Architecture): ")
     );
     assert_eq!(record(&h, &task).conversation, Some(fresh.clone()));
-    assert_eq!(h.rig.reasoner.request_count(), 1, "the agent waits");
+    assert_eq!(h.rig.reasoner.request_count(), 1, "nothing to answer");
 
     // A builder finishes its panel and keeps going: the panel lands at once,
     // with its file, and the builder is stopped.
@@ -406,19 +408,18 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
     });
     finish(&h, &task, TaskStatus::Succeeded, &designed());
 
-    // The Project Agent then says what was added.
-    h.message(
-        "the summary",
-        &|c| matches!(c, MessageContent::Text { text } if text.starts_with("Added Architecture")),
+    // A card then says what was added, like a finished task's: no model
+    // turn follows.
+    let card = h.message("the card", &|c| matches!(c, MessageContent::Notice { .. }));
+    assert_eq!(
+        card.content,
+        MessageContent::Notice {
+            text: format!("Added Architecture and Roadmap. {ASK_ANY_TIME}"),
+            tone: NoticeTone::Success,
+        }
     );
     assert_eq!(finished(&mut h), fresh);
-    let titles = ["Architecture".to_string(), "Roadmap".to_string()];
-    assert_eq!(
-        h.requests(2)[1].history,
-        vec![TurnItem::User {
-            text: summarize(&titles, None)
-        }]
-    );
+    assert_eq!(h.rig.reasoner.request_count(), 1, "no turn for the card");
     assert!(panel::panel_path(&root, PanelStorage::Committed, "roadmap").exists());
     // Fenced in the workspace: the stray file is put back.
     assert!(!dir.join("src/App.tsx").exists());
@@ -703,7 +704,7 @@ fn a_designer_that_cannot_start_leaves_the_panels_to_the_project_agent() {
 
 #[test]
 fn designed_panels_that_cannot_land_say_why() {
-    let (mut h, fresh, task) = designing(vec![reply("Added Architecture.")]);
+    let (mut h, fresh, task) = designing(Vec::new());
     h.rig.lander.fail("land");
     planned(&h, &task, &["architecture"]);
     h.rig
@@ -711,20 +712,129 @@ fn designed_panels_that_cannot_land_say_why() {
         .inner
         .set_worker_outputs(Ok(vec![built("architecture", "Architecture")]));
     finish(&h, &task, TaskStatus::Succeeded, &designed());
-    assert_eq!(finished(&mut h), fresh);
     let reason = crate::land::COULD_NOT_LAND;
-    let titles = ["Architecture".to_string()];
+    let card = h.message("the card", &|c| matches!(c, MessageContent::Notice { .. }));
     assert_eq!(
-        h.requests(2)[1].history,
-        vec![TurnItem::User {
-            text: summarize(&titles, Some(reason))
-        }]
+        card.content,
+        MessageContent::Notice {
+            text: added_card(&["Architecture"], Some(reason)),
+            tone: NoticeTone::Warning,
+        }
     );
-    assert!(summarize(&titles, Some(reason)).contains("haven't all landed"));
+    assert_eq!(
+        added_card(&["Architecture"], Some(reason)),
+        "Added Architecture, but they haven't all landed in the project yet: PolyWright \
+         couldn't bring this task's changes into your project. Its card shows what is left."
+    );
+    assert_eq!(finished(&mut h), fresh);
+    assert_eq!(h.rig.reasoner.request_count(), 1, "no turn for the card");
     assert_eq!(record(&h, &task).disposition, TaskDisposition::Pending);
     assert_eq!(
         panels_steps(&h.all()).last(),
         Some(&(StepState::Done, Some(format!("{PANELS_WAITING}{reason}"))))
+    );
+    h.stop();
+}
+
+#[test]
+fn a_message_sent_while_the_starting_panels_build_is_answered_at_once() {
+    let (mut h, fresh, task) = designing(vec![reply("They're on their way.")]);
+    planned(&h, &task, &["overview", "pipeline", "calendar"]);
+    // The user asks while the builder works: the Project Agent answers on a
+    // turn of its own, before the panels are in.
+    h.say(&fresh, "How is it going?");
+    h.message(
+        "the answer",
+        &|c| matches!(c, MessageContent::Text { text } if text == "They're on their way."),
+    );
+    h.turn_finished();
+    let requests = h.requests(2);
+    assert_eq!(
+        requests[1].history.last(),
+        Some(&TurnItem::User {
+            text: "How is it going?".to_string()
+        })
+    );
+    assert!(
+        !h.all()
+            .iter()
+            .any(|e| matches!(e, Event::CreationFinished { .. }))
+    );
+    // The panels come in after: a card says so, with no model request.
+    h.rig.backend.inner.set_worker_outputs(Ok(vec![
+        built("overview", "Overview"),
+        built("pipeline", "Pipeline"),
+        built("calendar", "Calendar"),
+    ]));
+    finish(&h, &task, TaskStatus::Succeeded, "Built them.");
+    let card = h.message("the card", &|c| matches!(c, MessageContent::Notice { .. }));
+    assert_eq!(
+        card.content,
+        MessageContent::Notice {
+            text: "Added Overview, Pipeline and Calendar. Ask for any other panel any time."
+                .to_string(),
+            tone: NoticeTone::Success,
+        }
+    );
+    assert_eq!(finished(&mut h), fresh);
+    h.sync();
+    assert_eq!(h.rig.reasoner.request_count(), 2, "no turn for the card");
+    assert_eq!(
+        panels_steps(&h.all()).last(),
+        Some(&(StepState::Done, Some("3 panels".to_string())))
+    );
+    h.stop();
+}
+
+#[test]
+fn the_project_agent_s_own_panels_never_keep_a_message_waiting() {
+    let mut then = vec![gated(reply("First answer.")), reply("Second answer.")];
+    then.extend(generating());
+    let (mut h, fresh, task) = designing(then);
+    // The user asks; the answer is still being written when the designer
+    // fails, so the Project Agent is to make the panels itself.
+    h.say(&fresh, "First question");
+    h.requests(2);
+    finish(
+        &h,
+        &task,
+        TaskStatus::Failed {
+            message: "the plan stage errored".to_string(),
+        },
+        "",
+    );
+    h.next(
+        "the designer's end",
+        &|e| matches!(e, Event::TaskUpdated(r) if r.id == task && r.status.is_terminal()),
+    );
+    h.say(&fresh, "Second question");
+    h.message(
+        "the second question, queued",
+        &|c| matches!(c, MessageContent::Text { text } if text == "Second question"),
+    );
+    h.rig.reasoner.release();
+    // Both questions are answered before its panels' turn.
+    h.message(
+        "the second answer",
+        &|c| matches!(c, MessageContent::Text { text } if text == "Second answer."),
+    );
+    assert_eq!(finished(&mut h), fresh);
+    let requests = h.requests(5);
+    assert_eq!(
+        requests[2].history.last(),
+        Some(&TurnItem::User {
+            text: "Second question".to_string()
+        })
+    );
+    assert_eq!(
+        requests[3].history.last(),
+        Some(&TurnItem::User {
+            text: GENERATE.to_string()
+        })
+    );
+    assert_eq!(
+        panels_steps(&h.all()).last(),
+        Some(&(StepState::Done, Some("1 panel".to_string())))
     );
     h.stop();
 }

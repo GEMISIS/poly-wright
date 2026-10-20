@@ -388,9 +388,11 @@ impl Service {
         } else if conversation.resume {
             conversation.resume = false;
         } else {
-            let text = match self.start_generation(conversation) {
-                Some(instruction) => instruction,
-                None => conversation.queue.pop_front()?,
+            // What the user sent comes first: the workspace generation's
+            // turn never keeps them waiting.
+            let text = match conversation.queue.pop_front() {
+                Some(text) => text,
+                None => self.start_generation(conversation)?,
             };
             let history = context::history(&conversation.records);
             let mut items: Vec<TurnItem> = context::dangling_calls(&history)
