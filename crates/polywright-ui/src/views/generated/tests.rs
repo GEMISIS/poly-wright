@@ -53,6 +53,7 @@ fn every_kind() -> Node {
                 id: "go".to_string(),
                 label: "Go".to_string(),
                 primary: true,
+                local: None,
                 action: Some(ResolvedAction {
                     name: "go".to_string(),
                     context: r#"{"n": 1}"#.parse().expect("json"),
@@ -62,6 +63,7 @@ fn every_kind() -> Node {
                 id: "more".to_string(),
                 label: "More".to_string(),
                 primary: false,
+                local: None,
                 action: Some(ResolvedAction {
                     name: "more".to_string(),
                     context: "{}".parse().expect("json"),
@@ -71,6 +73,7 @@ fn every_kind() -> Node {
                 id: "inert".to_string(),
                 label: "Inert".to_string(),
                 primary: false,
+                local: None,
                 action: None,
             },
         ]),
@@ -180,6 +183,7 @@ fn bound_controls_queue_edits_and_unbound_ones_are_read_only() {
         edits[0],
         ViewEdit {
             view: "v".to_string(),
+            file: None,
             path: "/a/0".to_string(),
             value: EditValue::Bool(true),
         }
@@ -270,6 +274,7 @@ fn a_tree_is_empty_when_it_shows_nothing() {
         id: "b".to_string(),
         label: "b".to_string(),
         primary: false,
+        local: None,
         action: None,
     }));
     assert!(is_block(&field("f")));

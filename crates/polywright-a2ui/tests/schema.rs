@@ -216,6 +216,10 @@ fn full_examples() -> Vec<(&'static str, Value)> {
         ),
         ("TextField", json!({"label": "Name", "value": "Ada"})),
         (
+            "Slider",
+            json!({"value": {"file": ".polywright/panels/c/state.json", "path": "/t"}, "min": 0, "max": {"path": "/d"}, "step": 0.5, "label": "Time"}),
+        ),
+        (
             "Markdown",
             json!({"text": {"file": "docs/architecture.md"}}),
         ),
@@ -241,12 +245,20 @@ fn full_examples() -> Vec<(&'static str, Value)> {
             json!({"tabs": [{"label": "A", "child": "x"}, {"label": "B", "child": "y"}]}),
         ),
         (
+            "Image",
+            json!({"src": {"file": "art/cover.png"}, "alt": "The cover", "caption": {"path": "/c"}, "fit": "cover", "height": 160}),
+        ),
+        (
             "WebView",
             json!({"src": ".polywright/panels/map/index.html", "note": "No native map", "height": 300, "capabilities": {"network": ["https://tile.openstreetmap.org"], "files": ["data/*.json"]}}),
         ),
         (
             "Model3D",
             json!({"file": "models/robot.glb", "aspect": "4:3", "toolbar": false, "details": {"arm": {"text": "The arm", "file": "src/arm.ts", "panel": "p"}}}),
+        ),
+        (
+            "Video",
+            json!({"file": {"file": "footage/ep12.mp4"}, "poster": "art/ep12.png", "controls": false, "muted": true, "aspect": "16:9", "trim": true, "bind": {"time": "/t", "in": {"file": ".polywright/panels/c/state.json", "path": "/in"}}}),
         ),
     ]
 }
@@ -302,7 +314,7 @@ fn the_schema_names_every_type_parse_supports() {
     assert_eq!(item["anyOf"].as_array().map(Vec::len), Some(types.len()));
     let message = A2uiError::Unsupported {
         id: "c".to_owned(),
-        kind: "Image".to_owned(),
+        kind: "Gallery".to_owned(),
     }
     .to_string();
     assert!(message.ends_with(&types.join(", ")), "{message}");
@@ -418,6 +430,27 @@ fn the_schema_refuses_shapes_parse_refuses() {
         ("Model3D", json!({"file": "a.glb", "aspect": "2:1"})),
         ("Model3D", json!({"file": "a.glb", "toolbar": "no"})),
         ("Image", json!({"url": "a.png"})),
+        ("Image", json!({"src": "a.png", "alt": "a", "fit": "fill"})),
+        ("Image", json!({"src": "a.png", "alt": "a", "height": 10})),
+        ("Image", json!({"src": 1, "alt": "a"})),
+        ("Video", json!({"file": 1})),
+        ("Video", json!({"file": "a.mp4", "trim": 1})),
+        ("Video", json!({"file": "a.mp4", "bind": {"speed": "/s"}})),
+        ("Video", json!({"file": "a.mp4", "bind": {"time": 3}})),
+        ("Slider", json!({"value": 1, "min": 0})),
+        ("Slider", json!({"value": "x", "min": 0, "max": 1})),
+        (
+            "Slider",
+            json!({"value": 1, "min": 0, "max": 1, "step": -1}),
+        ),
+        (
+            "Button",
+            json!({"label": "Go", "action": {"set": {"value": 1}}}),
+        ),
+        ("Button", json!({"label": "Go", "action": {"toggle": 1}})),
+        ("Video", json!({"file": "a.mp4", "muted": "yes"})),
+        ("Video", json!({"file": "a.mp4", "controls": 1})),
+        ("Video", json!({"file": "a.mp4", "height": 10})),
     ];
     for (type_name, props) in wrong {
         let document = document(type_name, &props);

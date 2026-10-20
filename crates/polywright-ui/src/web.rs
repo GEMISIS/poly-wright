@@ -46,6 +46,13 @@ pub trait WebPanels {
 
     /// The view whose page has the keyboard, by instance key, if one does.
     fn focused(&self) -> Option<String>;
+
+    /// Where each player's playback stands, by instance key, as its page
+    /// said since the last call.
+    fn take_media(&mut self) -> BTreeMap<String, serde_json::Value>;
+
+    /// Tell the player `key` to change its playback to `state`.
+    fn control(&mut self, key: &str, state: &serde_json::Value);
 }
 
 /// Something a web view's native chrome asked the project window to do.
@@ -101,6 +108,12 @@ pub(crate) struct WebState {
     pub(crate) failed: BTreeMap<String, String>,
     /// What the views' chrome asked for this frame.
     pub(crate) actions: Vec<WebAction>,
+    /// What each player said since it was last drawn, by instance key.
+    pub(crate) reports: BTreeMap<String, serde_json::Value>,
+    /// Each player's playback as synced with the panel, by instance key.
+    pub(crate) synced: BTreeMap<String, crate::views::generated::playback::Synced>,
+    /// What the players are to be told after this frame, by instance key.
+    pub(crate) controls: Vec<(String, serde_json::Value)>,
 }
 
 /// Where [`WebState`] is kept.
@@ -133,6 +146,7 @@ pub(crate) fn project(
             web.known.clear();
             web.selected.clear();
             web.failed.clear();
+            web.synced.clear();
             web.root = Some(root.to_path_buf());
         }
         web.origins = origins;

@@ -46,6 +46,7 @@ fn button(id: &str, label: &str, primary: bool, action: Option<(&str, Value)>) -
         id: id.to_owned(),
         label: label.to_owned(),
         primary,
+        local: None,
         action: action.map(|(name, context)| ResolvedAction {
             name: name.to_owned(),
             context,
@@ -416,6 +417,7 @@ fn a_hand_built_surface_with_dangling_references_is_missing() {
             "root",
             ComponentKind::Column {
                 children: Children::Template {
+                    file: None,
                     path: "/items".to_owned(),
                     component: "ghost".to_owned(),
                 },

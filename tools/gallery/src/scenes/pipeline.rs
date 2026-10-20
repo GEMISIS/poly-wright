@@ -27,13 +27,14 @@ pub fn scenes() -> Vec<Scene> {
     ]
 }
 
-/// What the test-health panel's data file holds in the scenes.
-const TEST_HEALTH_JSON: &str = r#"{"summary": "212 of 220 passing",
- "runs": ["Oct 6", "Oct 9", "Oct 12", "Oct 15", "Oct 18"],
- "pass_rate": [91, 93, 92, 95, 96],
- "failing": [
-  {"test": "sync relays a renamed goal", "since": "Oct 15", "why": "Timeout after 5 s"},
-  {"test": "quick add keeps focus", "since": "Oct 18", "why": "Focus moves to the list"}
+/// What the metrics panel's data file holds in the scenes.
+const METRICS_JSON: &str = r#"{"summary": "Views up 12% this week",
+ "periods": ["Wk 38", "Wk 39", "Wk 40", "Wk 41", "Wk 42"],
+ "views": [980, 1120, 1090, 1200, 1344],
+ "subscribers": [12, 18, 15, 20, 31],
+ "latest": [
+  {"metric": "Views", "value": "1,344", "change": "+12%"},
+  {"metric": "Subscribers", "value": "31", "change": "+55%"}
  ]}"#;
 
 /// The panel `id`, from its recipe's example filled from `files`.
@@ -47,12 +48,12 @@ fn from_recipe(id: &str, description: &str, files: &[(&str, &str)]) -> polywrigh
     fixtures::view(id, recipe.title, description, &document.to_string(), true)
 }
 
-/// The test-health panel, filled in.
-fn test_health() -> polywright_core::workspace::ViewSpec {
+/// The metrics panel, filled in.
+fn metrics() -> polywright_core::workspace::ViewSpec {
     from_recipe(
-        "test-health",
-        "How the test suite stands, run by run.",
-        &[(".polywright/panels/test-health/data.json", TEST_HEALTH_JSON)],
+        "metrics",
+        "How the channel's numbers move, week by week.",
+        &[(".polywright/panels/metrics/metrics.json", METRICS_JSON)],
     )
 }
 
@@ -130,7 +131,7 @@ fn new_dot(stage: &mut Stage) {
     );
     stage.click("Close the Project Agent");
     let mut workspace = fixtures::workspace();
-    workspace.views.push(test_health());
+    workspace.views.push(metrics());
     workspace.views.push(fixtures::view(
         "next-steps",
         "Next steps",
@@ -142,21 +143,21 @@ fn new_dot(stage: &mut Stage) {
     stage.emit(building(
         "t_panels",
         3,
-        &[("test-health", "Test health"), ("next-steps", "Next steps")],
+        &[("metrics", "Metrics"), ("next-steps", "Next steps")],
         false,
     ));
     stage.settle();
 }
 
-/// The conversation where the user asked for a test panel: its card offers
+/// The conversation where the user asked for a metrics panel: its card offers
 /// "Open panel", and the panel opened as it landed.
 fn open_panel(stage: &mut Stage) {
     let messages: Vec<Message> = vec![
-        text(Role::User, "Make a panel that shows how the tests stand.", 3),
+        text(Role::User, "Make a panel that shows how the views are trending.", 3),
         text(
             Role::Agent,
-            "I've asked the panel designer for a Test health panel: a pass-rate chart and the \
-             failing tests. It opens as soon as it's built.",
+            "I've asked the panel designer for a Metrics panel: views and subscribers week by \
+             week, and the latest numbers. It opens as soon as it's built.",
             3,
         ),
         fixtures::message(
@@ -164,14 +165,14 @@ fn open_panel(stage: &mut Stage) {
             MessageContent::TaskStarted {
                 task: TaskId("t_tests".to_string()),
                 specialist: "panel_designer".to_string(),
-                title: "Test health panel".to_string(),
+                title: "Metrics panel".to_string(),
             },
             3,
         ),
     ];
     let designer = fixtures::task(
         "t_tests",
-        "Test health panel",
+        "Metrics panel",
         "panel_designer",
         TaskStatus::Running {
             stage: Some("check".to_string()),
@@ -188,12 +189,12 @@ fn open_panel(stage: &mut Stage) {
         },
     );
     let mut workspace: WorkspaceManifest = fixtures::workspace();
-    workspace.views.push(test_health());
+    workspace.views.push(metrics());
     stage.emit(Event::Workspace(workspace));
     stage.emit(building(
         "t_tests",
         1,
-        &[("test-health", "Test health")],
+        &[("metrics", "Metrics")],
         true,
     ));
     stage.settle();

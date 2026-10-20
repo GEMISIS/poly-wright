@@ -4,7 +4,8 @@
 //! Each instance of either component in a panel gets its own child webview
 //! (WKWebView, WebView2) over its rectangle in the window. A `WebView` shows
 //! a page from its panel's folder; a `Model3D` shows PolyWright's own viewer
-//! page ([`builtin`]) with the model's file. The binary's adapter makes the
+//! page ([`builtin`]) with the model's file, and a `Video` its own player
+//! page with the video's. The binary's adapter makes the
 //! webviews with `wry`; this crate decides what they may do, behind the
 //! [`PanelView`] seam:
 //!
@@ -45,7 +46,7 @@ pub mod url;
 
 pub use bridge::{PanelCall, PanelReply, PanelRequest, Ready};
 pub use host::{Host, Messenger, PanelView};
-pub use serve::{Response, serve};
+pub use serve::{Response, serve, serve_range};
 pub use url::UrlStyle;
 
 /// The custom protocol's scheme.
@@ -169,6 +170,51 @@ impl WebPage {
             root,
             source: Source::Builtin {
                 name: builtin::MODEL_VIEWER,
+                query,
+            },
+            files,
+            network: Vec::new(),
+        }
+    }
+}
+
+/// What a `Video`'s player is asked to play, and how.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Player<'a> {
+    /// The video, relative to the project root.
+    pub file: &'a str,
+    /// The image shown before it plays.
+    pub poster: Option<&'a str>,
+    /// Whether it shows the system's controls.
+    pub controls: bool,
+    /// Whether it starts muted.
+    pub muted: bool,
+    /// Whether it shows trim handles.
+    pub trim: bool,
+}
+
+impl WebPage {
+    /// The `Video` `id` of the panel `panel` in the project at `root`,
+    /// playing as `player` says. It may reach its file and its poster.
+    pub fn video(panel: &str, id: &str, root: PathBuf, player: &Player<'_>) -> Self {
+        let mut files = vec![player.file.to_owned()];
+        let mut query = format!("file={}", url::encode_component(player.file));
+        if let Some(poster) = player.poster {
+            files.push(poster.to_owned());
+            query.push_str(&format!("&poster={}", url::encode_component(poster)));
+        }
+        query.push_str(&format!(
+            "&controls={}&muted={}&trim={}",
+            u8::from(player.controls),
+            u8::from(player.muted),
+            u8::from(player.trim)
+        ));
+        Self {
+            key: instance_key(panel, id),
+            panel: panel.to_owned(),
+            root,
+            source: Source::Builtin {
+                name: builtin::VIDEO_PLAYER,
                 query,
             },
             files,

@@ -531,6 +531,7 @@ impl Service {
         self.designer_progress(task, &event);
         match event {
             TaskEvent::Accepted { run_id, .. } => {
+                self.plan_run(task, &run_id);
                 self.update_task(task, &mut |live| {
                     live.record.run_id = Some(run_id.clone());
                     None

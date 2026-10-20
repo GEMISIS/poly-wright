@@ -280,9 +280,19 @@ impl Workspace {
         Some(GeneratedView::new(spec, &version.files))
     }
 
-    /// Write `value` at `path` in the data of what the view `id` shows, and
-    /// draw it again.
-    pub(crate) fn apply_edit(&mut self, id: &str, path: &str, value: EditValue) {
+    /// Write `value` at `path` in the data of what the view `id` shows, or
+    /// in `file`, its own state file, and draw it again. Returns the file's
+    /// new text to write back, when it changed one.
+    pub(crate) fn apply_edit(
+        &mut self,
+        id: &str,
+        file: Option<&str>,
+        path: &str,
+        value: EditValue,
+    ) -> Option<String> {
+        if let Some(file) = file {
+            return self.edit_file(id, file, path, value);
+        }
         let (view, files) = match self.previews.get_mut(id) {
             Some(preview) => (Some(&mut preview.view), &preview.files),
             None => (
@@ -297,6 +307,40 @@ impl Workspace {
                     drawn.edit_error = None;
                 }
                 Err(message) => drawn.edit_error = Some(message),
+            }
+        }
+        None
+    }
+
+    /// Write `value` at `pointer` in `file`, the view `id`'s own state file,
+    /// as it shows now (not a preview), and draw it again. Returns the
+    /// file's new text. A file outside the view's own folder is refused.
+    fn edit_file(
+        &mut self,
+        id: &str,
+        file: &str,
+        pointer: &str,
+        value: EditValue,
+    ) -> Option<String> {
+        let view = self.views.iter_mut().find(|view| view.spec.id == id)?;
+        let drawn = view.drawn.as_mut().ok()?;
+        if !polywright_a2ui::web::is_panel_state(file, id) {
+            drawn.edit_error = Some(format!(
+                "A panel writes back only JSON in its own folder, .polywright/panels/{id}/; \
+                 {file} isn't."
+            ));
+            return None;
+        }
+        let files = &mut self.files.entry(id.to_owned()).or_default().text;
+        match a2ui_bridge::edit_file(&drawn.surface, file, pointer, value, files) {
+            Ok((tree, text)) => {
+                drawn.tree = tree;
+                drawn.edit_error = None;
+                Some(text)
+            }
+            Err(message) => {
+                drawn.edit_error = Some(message);
+                None
             }
         }
     }

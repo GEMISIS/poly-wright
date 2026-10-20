@@ -25,6 +25,7 @@ use polywright_core::decision::DecisionRecord;
 use polywright_core::evidence::Surroundings;
 use polywright_core::landing::FileChange as Landed;
 use polywright_core::manifest::ProjectManifest;
+use polywright_core::pipeline::PanelPlan;
 use polywright_core::settings::{
     CredentialSource, MemorySettingsStore, SettingsError, SettingsStore, UserSettings,
 };
@@ -178,6 +179,18 @@ impl StateStore for TestStore {
     fn save_creation(&self, record: &CreationRecord) -> Result<(), StoreError> {
         self.check("save_creation")?;
         self.inner.save_creation(record)
+    }
+    fn load_panel_plans(&self) -> Result<Vec<PanelPlan>, StoreError> {
+        self.check("load_panel_plans")?;
+        self.inner.load_panel_plans()
+    }
+    fn save_panel_plan(&self, plan: &PanelPlan) -> Result<(), StoreError> {
+        self.check("save_panel_plan")?;
+        self.inner.save_panel_plan(plan)
+    }
+    fn remove_panel_plan(&self, task: &TaskId) -> Result<(), StoreError> {
+        self.check("remove_panel_plan")?;
+        self.inner.remove_panel_plan(task)
     }
 }
 

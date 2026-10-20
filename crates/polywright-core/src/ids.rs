@@ -21,7 +21,7 @@ pub struct ConversationId(pub String);
 pub struct MessageId(pub String);
 
 /// Identifies one specialist task.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct TaskId(pub String);
 
 /// Identifies one question the Project Agent asked.

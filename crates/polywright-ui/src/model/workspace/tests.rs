@@ -36,7 +36,7 @@ fn edits_write_the_local_data_and_draw_again() {
     let mut workspace = Workspace::default();
     workspace.loaded(manifest(vec![view("todos", "Todos", TODO_VIEW, true)]));
     let before = tree_of(&workspace, "todos");
-    workspace.apply_edit("todos", "/todos/0/done", EditValue::Bool(true));
+    workspace.apply_edit("todos", None, "/todos/0/done", EditValue::Bool(true));
     let after = tree_of(&workspace, "todos");
     assert_ne!(before, after);
     assert!(format!("{after:?}").contains("checked: true"));
@@ -57,7 +57,12 @@ fn a_bad_edit_is_reported_and_leaves_the_tree() {
         view("broken", "Broken", "{}", true),
     ]));
     let before = tree_of(&workspace, "todos");
-    workspace.apply_edit("todos", "/owner/deeper", EditValue::Text("x".to_string()));
+    workspace.apply_edit(
+        "todos",
+        None,
+        "/owner/deeper",
+        EditValue::Text("x".to_string()),
+    );
     let drawn = workspace
         .get("todos")
         .expect("todos")
@@ -68,7 +73,7 @@ fn a_bad_edit_is_reported_and_leaves_the_tree() {
     assert_eq!(drawn.tree, before);
 
     // A good edit clears the error.
-    workspace.apply_edit("todos", "/owner", EditValue::Text("kim".to_string()));
+    workspace.apply_edit("todos", None, "/owner", EditValue::Text("kim".to_string()));
     let drawn = workspace
         .get("todos")
         .expect("todos")
@@ -78,8 +83,8 @@ fn a_bad_edit_is_reported_and_leaves_the_tree() {
     assert_eq!(drawn.edit_error, None);
 
     // Edits to views that are not there, or did not draw, go nowhere.
-    workspace.apply_edit("broken", "/x", EditValue::Bool(true));
-    workspace.apply_edit("missing", "/x", EditValue::Bool(true));
+    workspace.apply_edit("broken", None, "/x", EditValue::Bool(true));
+    workspace.apply_edit("missing", None, "/x", EditValue::Bool(true));
     assert!(workspace.get("broken").expect("broken").drawn.is_err());
 }
 
@@ -158,7 +163,7 @@ fn keep(workspace: &mut Workspace, view: &str, id: &str, version: BTreeMap<Strin
 fn a_views_files_redraw_it_and_leave_with_it() {
     let mut workspace = Workspace::default();
     workspace.loaded(manifest(vec![view("todos", "Todos", TODO_VIEW, true)]));
-    workspace.apply_edit("todos", "/todos/0/done", EditValue::Bool(true));
+    workspace.apply_edit("todos", None, "/todos/0/done", EditValue::Bool(true));
     let edited = tree_of(&workspace, "todos");
     let read = files(&[("docs/a.md", "# A")]);
     let large = BTreeMap::from([("docs/big.md".to_string(), 2_000_000)]);
@@ -233,7 +238,7 @@ fn a_preview_shows_the_tasks_version_until_the_user_goes_back() {
     assert!(!shown.spec.accepted, "as accepted as the panel is");
     assert_eq!(workspace.get("todos").expect("todos").spec.title, "Todos");
     // Edits go to what is shown.
-    workspace.apply_edit("todos", "/todos/0/done", EditValue::Bool(true));
+    workspace.apply_edit("todos", None, "/todos/0/done", EditValue::Bool(true));
     let previewed = workspace.previews["todos"]
         .view
         .drawn
@@ -289,4 +294,38 @@ fn a_panel_a_task_adds_previews_from_its_file_alone() {
     keep(&mut workspace, "ghost", "t1", files(&[("docs/a.md", "A")]));
     workspace.preview("ghost", &task("t1"));
     assert_eq!(workspace.shown("ghost"), None, "nothing to draw it from");
+}
+
+#[test]
+fn an_edit_of_a_view_s_own_state_file_writes_it_and_returns_its_text() {
+    const STATE: &str = ".polywright/panels/todos/state.json";
+    let mut workspace = Workspace::default();
+    workspace.loaded(manifest(vec![
+        view("todos", "Todos", TODO_VIEW, true),
+        view("broken", "Broken", "{}", true),
+    ]));
+    let text = workspace
+        .apply_edit("todos", Some(STATE), "/in", EditValue::Json(2.5.into()))
+        .expect("written");
+    assert!(text.contains("\"in\": 2.5"), "{text}");
+    assert_eq!(workspace.files["todos"].text[STATE], text);
+    // A pointer that can't be written is reported in place.
+    let none = workspace.apply_edit("todos", Some(STATE), "/in/deeper", EditValue::Bool(true));
+    assert_eq!(none, None);
+    let drawn = workspace
+        .get("todos")
+        .expect("todos")
+        .drawn
+        .clone()
+        .expect("drew");
+    assert!(drawn.edit_error.is_some());
+    // Views that are not there, or did not draw, write nothing.
+    assert_eq!(
+        workspace.apply_edit("broken", Some(STATE), "/x", EditValue::Bool(true)),
+        None
+    );
+    assert_eq!(
+        workspace.apply_edit("missing", Some(STATE), "/x", EditValue::Bool(true)),
+        None
+    );
 }

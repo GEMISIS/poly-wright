@@ -29,17 +29,18 @@ use polywright_backend::{StageTime, TaskRequest, WorkerOutput};
 use polywright_core::conversation::ConversationKind;
 use polywright_core::landing::{FileChange, Lander, Workspace};
 use polywright_core::panel::{self, PanelFile, PanelStorage};
+use polywright_core::pipeline::PlanPhase;
 use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
 use polywright_core::worker::{CreationStep, Event, StepState};
 use polywright_core::{ActivityId, ConversationId, TaskId};
 use serde_json::{Value, json};
 
-use crate::context;
 use crate::fence::{Fenced, PANEL_DIRS, Scope, fenced};
 use crate::generate::{CHECKING, countdown, planned_label, storage_word};
 use crate::panels::{Gathered, PANEL_DESIGNER, answer_id, checked, write};
 use crate::service::{Service, State};
 use crate::tasks::{Begin, failed};
+use crate::{context, kept};
 
 /// How often a panel builder's workers are read, in milliseconds.
 pub(crate) const BUILDERS_EVERY_MS: u64 = 2_500;
@@ -223,6 +224,9 @@ impl Service {
                 asked,
             },
         );
+        let plan = kept::planning(task, creating, asked);
+        state.plans.insert(task.clone(), plan.clone());
+        self.save_plan(&plan);
     }
 
     /// The run of panel designer task `task` ended with `status` and
@@ -253,6 +257,7 @@ impl Service {
             return false;
         };
         let count = plan.panels.len();
+        let briefs = plan.panels.clone();
         let known = state.panel_tasks.entry(task.clone()).or_insert(PanelTask {
             phase: Phase::Planning,
             hold: false,
@@ -268,6 +273,7 @@ impl Service {
         let record = live.record.clone();
         drop(state);
         tracing::info!(task = %task.0, panels = count, "the panel designer planned its panels");
+        self.plan_planned(task, &briefs, starting);
         self.save_task(&record);
         self.emit(Event::TaskUpdated(Box::new(record)));
         if starting {
@@ -287,6 +293,7 @@ impl Service {
         let known = state.panel_tasks.get_mut(task).into_iter();
         known.for_each(|known| known.hold = false);
         drop(state);
+        self.keep_plan(task, |plan| plan.hold = false);
         self.start_builder(task);
     }
 
@@ -368,6 +375,10 @@ impl Service {
         };
         let panels = briefs.len();
         tracing::info!(task = %task.0, panels, "the panel builder is starting");
+        self.keep_plan(task, |plan| {
+            plan.phase = PlanPhase::Building;
+            plan.builder_run = None;
+        });
         self.save_task(&record);
         self.emit(Event::TaskUpdated(Box::new(record)));
         let builder = Builder {
@@ -488,6 +499,7 @@ impl Service {
             self.load_workspace();
         }
         if news.changed {
+            self.plan_built(task, &building, builder.starting);
             self.told(&builder, &building);
         }
     }
@@ -658,7 +670,7 @@ impl Service {
     /// activity, and while it makes a new project's starting panels the
     /// Panels step, count them down; once none is left, it is checking its
     /// work.
-    fn told(&self, builder: &Builder, building: &Building) {
+    pub(crate) fn told(&self, builder: &Builder, building: &Building) {
         self.emit(Event::PanelsBuilding {
             task: builder.task.clone(),
             planned: building.planned,

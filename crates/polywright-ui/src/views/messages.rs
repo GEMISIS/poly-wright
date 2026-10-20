@@ -120,7 +120,7 @@ fn file_chip(ui: &mut Ui, file: &FileContext) {
 pub(crate) fn agent_message(ui: &mut Ui, who: &str, add: &mut dyn FnMut(&mut Ui)) {
     ui.with_layout(Layout::top_down(Align::Min), |ui| {
         agent_label(ui, who);
-        ui.add_space(space::S4);
+        ui.add_space(space::S8);
         add(ui);
     });
 }

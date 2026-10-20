@@ -7,11 +7,20 @@
 //!   Wireframe, Background) unless `toolbar=0`. Clicking a part selects it
 //!   (`polywright.select`), so the shell can show its details; once a frame
 //!   with the model is drawn it says so (`polywright.ready`).
+//! - `video-player`: what a `Video` shows. It plays the video named by its
+//!   `file` query from `polywright://project/`, with the system's controls
+//!   unless `controls=0`, the `poster` image when one is named, and muted
+//!   when `muted=1`. Once it knows the video's size it says so
+//!   (`polywright.ready`).
 //!
-//! A native 3D view can replace the page later without any panel changing.
+//! A native 3D view or player can replace a page later without any panel
+//! changing.
 
 /// The model viewer's name.
 pub const MODEL_VIEWER: &str = "model-viewer";
+
+/// The video player's name.
+pub const VIDEO_PLAYER: &str = "video-player";
 
 /// One built-in page's file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +49,21 @@ pub const FILES: &[BuiltinFile] = &[
         page: MODEL_VIEWER,
         path: "viewer.js",
         bytes: include_bytes!("../assets/builtin/model-viewer/viewer.js"),
+    },
+    BuiltinFile {
+        page: VIDEO_PLAYER,
+        path: "index.html",
+        bytes: include_bytes!("../assets/builtin/video-player/index.html"),
+    },
+    BuiltinFile {
+        page: VIDEO_PLAYER,
+        path: "player.css",
+        bytes: include_bytes!("../assets/builtin/video-player/player.css"),
+    },
+    BuiltinFile {
+        page: VIDEO_PLAYER,
+        path: "player.js",
+        bytes: include_bytes!("../assets/builtin/video-player/player.js"),
     },
 ];
 

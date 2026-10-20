@@ -342,10 +342,10 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
         .collect();
     assert_eq!(ids, ["architecture", "roadmap", "next-steps"]);
     assert!(
-        briefs[0]["inputs"]["recipes"]
+        briefs[1]["inputs"]["recipes"]
             .as_str()
             .unwrap()
-            .starts_with("architecture (Architecture): ")
+            .starts_with("roadmap (Roadmap): ")
     );
     assert_eq!(record(&h, &task).conversation, Some(fresh.clone()));
     assert_eq!(h.rig.reasoner.request_count(), 1, "nothing to answer");
@@ -1088,7 +1088,7 @@ fn a_builder_that_cannot_start_ends_its_task() {
 
 /// A rig whose store holds a panel designer task left running as `run`,
 /// with the designer in its catalog.
-fn left_running(run: &str) -> (Rig, TaskId) {
+pub(crate) fn left_running(run: &str) -> (Rig, TaskId) {
     let rig = with_designer(Rig::new(Vec::new()));
     let task = TaskId("task_left".to_string());
     let left = TaskRecord {
@@ -1254,17 +1254,20 @@ fn a_weekly_video_channel_gets_a_pipeline_a_calendar_and_assets_and_no_test_pane
     running_in(&h, &scaffold, "run_setup", "build");
     let task = h.task_started();
 
-    // The planner is told what the project is, and which recipes are for
-    // software only.
+    // The planner is told what the project is, and only general recipes:
+    // none of them is for software alone.
     let request = h.rig.backend.wait_started(2)[1].clone();
     let asked = context(&request, "request");
     assert!(asked.contains("Kind: a weekly YouTube channel"), "{asked}");
     let recipes = context(&request, "recipes");
-    assert!(
-        recipes
-            .contains("- test-health (Test health, software only): when the project is software"),
-        "{recipes}"
-    );
+    for software in [
+        "test-health",
+        "api-surface",
+        "dependencies",
+        "software only",
+    ] {
+        assert!(!recipes.contains(software), "{recipes}");
+    }
     assert!(recipes.contains("- pipeline (Pipeline): when the work moves items through stages"));
     // It plans the channel's workflow: where each episode stands, what is
     // scheduled, and the footage it keeps.

@@ -548,7 +548,7 @@ mod web_host {
     use polywright_ui::WebPanels;
     use polywright_webview::{
         Host, Messenger, PanelReply, PanelRequest, PanelView, PixelRect, SCHEME, UrlStyle,
-        WebFrame, WebPage, serve,
+        WebFrame, WebPage, serve_range,
     };
     use wry::dpi::{PhysicalPosition, PhysicalSize};
     use wry::{NewWindowResponse, PermissionResponse, Rect, WebView, WebViewBuilder};
@@ -599,6 +599,14 @@ mod web_host {
 
         fn focused(&self) -> Option<String> {
             self.host.focused().map(str::to_owned)
+        }
+
+        fn take_media(&mut self) -> std::collections::BTreeMap<String, serde_json::Value> {
+            self.host.take_media()
+        }
+
+        fn control(&mut self, key: &str, state: &serde_json::Value) {
+            self.host.control(key, state);
         }
     }
 
@@ -653,8 +661,14 @@ mod web_host {
                 let page = served.clone();
                 let method = request.method().to_string();
                 let uri = request.uri().to_string();
+                // A video player asks for its file in parts.
+                let range = request
+                    .headers()
+                    .get("range")
+                    .and_then(|range| range.to_str().ok())
+                    .map(str::to_owned);
                 let answer = move || {
-                    let response = serve(&page, STYLE, &method, &uri);
+                    let response = serve_range(&page, STYLE, &method, &uri, range.as_deref());
                     let mut http = wry::http::Response::builder().status(response.status);
                     for (name, value) in &response.headers {
                         http = http.header(*name, value.as_str());

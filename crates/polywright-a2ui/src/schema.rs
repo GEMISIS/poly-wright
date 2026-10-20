@@ -10,6 +10,7 @@
 
 use serde_json::{Value, json};
 
+use crate::media::{MAX_IMAGE_HEIGHT, MIN_IMAGE_HEIGHT};
 use crate::web::{MAX_FILES, MAX_HEIGHT, MAX_ORIGINS, MIN_HEIGHT};
 use crate::{MAX_COMPONENTS, MAX_SERIES};
 
@@ -59,7 +60,7 @@ fn component() -> Value {
 type Branch = fn() -> Value;
 
 /// Every component type, with its branch.
-const TYPES: [(&str, Branch); 18] = [
+const TYPES: [(&str, Branch); 21] = [
     ("Text", text),
     ("Button", button),
     ("Row", container),
@@ -69,6 +70,7 @@ const TYPES: [(&str, Branch); 18] = [
     ("Divider", divider),
     ("CheckBox", checkbox),
     ("TextField", text_field),
+    ("Slider", slider),
     ("Markdown", markdown),
     ("Diagram", diagram),
     ("Table", table),
@@ -76,8 +78,10 @@ const TYPES: [(&str, Branch); 18] = [
     ("Progress", progress),
     ("Badge", badge),
     ("Tabs", tabs),
+    ("Image", image),
     ("WebView", web_view),
     ("Model3D", model_3d),
+    ("Video", video),
 ];
 
 /// A component type's `properties`, requiring `required`.
@@ -101,18 +105,39 @@ fn button() -> Value {
             "label": bound(json!({"type": ["string", "number", "boolean"]})),
             "primary": {"type": "boolean"},
             "action": {
-                "type": "object",
-                "required": ["event"],
-                "properties": {
-                    "event": {
+                "anyOf": [
+                    {
                         "type": "object",
-                        "required": ["name"],
+                        "required": ["event"],
                         "properties": {
-                            "name": {"type": "string", "minLength": 1},
-                            "context": {"type": "object"}
+                            "event": {
+                                "type": "object",
+                                "required": ["name"],
+                                "properties": {
+                                    "name": {"type": "string", "minLength": 1},
+                                    "context": {"type": "object"}
+                                }
+                            }
                         }
+                    },
+                    {
+                        "type": "object",
+                        "required": ["set"],
+                        "properties": {
+                            "set": {
+                                "type": "object",
+                                "required": ["path"],
+                                "properties": {"path": target(), "from": target()}
+                            }
+                        }
+                    },
+                    {
+                        "type": "object",
+                        "required": ["toggle"],
+                        "properties": {"toggle": target()}
                     }
-                }
+                ],
+                "description": "Send an event to the Project Agent, or write the panel's data with no model call: set a value (or copy one with from), or toggle a boolean."
             }
         }),
         &["label"],
@@ -129,6 +154,7 @@ fn container() -> Value {
                         "type": "object",
                         "required": ["path", "componentId"],
                         "properties": {
+                            "file": {"type": "string", "minLength": 1, "description": "A project file holding the array, read as JSON; inside the template, relative paths read its item."},
                             "path": {"type": "string"},
                             "componentId": {"type": "string"}
                         }
@@ -166,6 +192,36 @@ fn text_field() -> Value {
         }),
         &["label", "value"],
     )
+}
+
+fn slider() -> Value {
+    props(
+        json!({
+            "value": bound(json!({"type": "number"})),
+            "min": bound(json!({"type": "number"})),
+            "max": bound(json!({"type": "number"})),
+            "step": {"type": "number", "minimum": 0},
+            "label": bound(json!({"type": ["string", "number", "boolean"]}))
+        }),
+        &["value", "min", "max"],
+    )
+}
+
+/// A place a control writes: a data path, or a binding with a pointer.
+fn target() -> Value {
+    json!({
+        "anyOf": [
+            {"type": "string"},
+            {
+                "type": "object",
+                "required": ["path"],
+                "properties": {
+                    "file": {"type": "string", "minLength": 1},
+                    "path": {"type": "string"}
+                }
+            }
+        ]
+    })
 }
 
 fn markdown() -> Value {
@@ -283,6 +339,84 @@ fn tabs() -> Value {
     )
 }
 
+fn image() -> Value {
+    props(
+        json!({
+            "src": {
+                "anyOf": [
+                    {"type": "string", "minLength": 1},
+                    {
+                        "type": "object",
+                        "required": ["path"],
+                        "properties": {"path": {"type": "string"}}
+                    },
+                    {
+                        "type": "object",
+                        "required": ["file"],
+                        "properties": {
+                            "file": {"type": "string", "minLength": 1},
+                            "path": {"type": "string"}
+                        }
+                    }
+                ],
+                "description": "A .png, .jpg, .jpeg, .gif or .webp file in the project, or a binding that reads one's path."
+            },
+            "alt": bound(json!({"type": ["string", "number", "boolean"]})),
+            "caption": bound(json!({"type": ["string", "number", "boolean"]})),
+            "fit": {"enum": ["contain", "cover"]},
+            "height": {
+                "type": "number",
+                "minimum": MIN_IMAGE_HEIGHT,
+                "maximum": MAX_IMAGE_HEIGHT,
+                "description": "Logical pixels; without it the image keeps its own shape at the container's width."
+            }
+        }),
+        &["src", "alt"],
+    )
+}
+
+/// A project file, as `"path"` or `{"file": "path"}`, described as `what`.
+fn project_file(what: &str) -> Value {
+    json!({
+        "anyOf": [
+            {"type": "string", "minLength": 1},
+            {
+                "type": "object",
+                "required": ["file"],
+                "additionalProperties": false,
+                "properties": {"file": {"type": "string", "minLength": 1}}
+            }
+        ],
+        "description": what
+    })
+}
+
+fn video() -> Value {
+    props(
+        sized(json!({
+            "file": project_file("A .mp4, .m4v, .mov or .webm file in the project."),
+            "poster": project_file("An image file in the project, shown before it plays."),
+            "controls": {"type": "boolean"},
+            "muted": {"type": "boolean"},
+            "trim": {"type": "boolean", "description": "Show trim handles for the in and out points."},
+            "bind": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "Playback, two ways: each a data path, or a file binding with a pointer.",
+                "properties": {
+                    "time": target(),
+                    "playing": target(),
+                    "in": target(),
+                    "out": target(),
+                    "rate": target(),
+                    "muted": target()
+                }
+            }
+        })),
+        &["file"],
+    )
+}
+
 /// A web view's or 3D model's `height` and `aspect` (give one, or neither).
 fn sized(mut properties: Value) -> Value {
     properties["height"] = json!({
@@ -332,18 +466,7 @@ fn web_view() -> Value {
 fn model_3d() -> Value {
     props(
         sized(json!({
-            "file": {
-                "anyOf": [
-                    {"type": "string", "minLength": 1},
-                    {
-                        "type": "object",
-                        "required": ["file"],
-                        "additionalProperties": false,
-                        "properties": {"file": {"type": "string", "minLength": 1}}
-                    }
-                ],
-                "description": "A .glb, .gltf, .obj or .stl file in the project."
-            },
+            "file": project_file("A .glb, .gltf, .obj or .stl file in the project."),
             "toolbar": {"type": "boolean"},
             "details": {
                 "type": "object",

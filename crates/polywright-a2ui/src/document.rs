@@ -5,17 +5,16 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
+use crate::controls::ACTIONS;
 use crate::{
-    A2uiError, Action, Bound, Children, Component, ComponentKind, MAX_COMPONENTS, SUPPORTED,
-    Surface, TextVariant, files, pointer, tree,
+    A2uiError, Action, Bound, Children, Component, ComponentKind, LocalAction, MAX_COMPONENTS,
+    SUPPORTED, Surface, TextVariant, files, pointer, tree,
 };
 
 /// A document's shape, for messages.
 const DOCUMENT: &str = r#"{"components": [...], "data": {...}}"#;
-/// An action's shape, for messages.
-const ACTION: &str = r#"{"event": {"name": "...", "context": {...}}}"#;
 /// A container's children, for messages.
-const CHILDREN: &str = r#"a list of component ids such as ["title", "items"], or a template {"path": "/array", "componentId": "item"}"#;
+const CHILDREN: &str = r#"a list of component ids such as ["title", "items"], or a template {"path": "/array", "componentId": "item"} (with "file" for an array in a project file read as JSON)"#;
 /// A component reference, for messages.
 pub(crate) const ID: &str = "a component id string";
 /// How much of a wrong value a message quotes, in characters.
@@ -162,11 +161,16 @@ fn component(index: usize, item: &Value) -> Result<Component, A2uiError> {
             text: props.bound("text", &TEXT)?,
             variant: props.variant()?,
         },
-        "Button" => ComponentKind::Button {
-            label: props.bound("label", &TEXT)?,
-            primary: props.primary()?,
-            action: props.action()?,
-        },
+        "Button" => {
+            let (action, local) = props.action()?;
+            ComponentKind::Button {
+                label: props.bound("label", &TEXT)?,
+                primary: props.primary()?,
+                action,
+                local,
+            }
+        }
+        "Slider" => props.slider()?,
         "Row" => ComponentKind::Row {
             children: props.children()?,
         },
@@ -195,6 +199,8 @@ fn component(index: usize, item: &Value) -> Result<Component, A2uiError> {
         "Progress" => props.progress()?,
         "Badge" => props.badge()?,
         "Tabs" => props.tabs()?,
+        "Image" => props.image()?,
+        "Video" => props.video()?,
         "WebView" => props.web_view()?,
         "Model3D" => props.model_3d()?,
         _ => {
@@ -278,23 +284,7 @@ impl<'a> Props<'a> {
     /// A `{"file", "path"?}` binding in `prop`: `file` a project path, and
     /// `pointer` an absolute JSON Pointer into the file, or `""`.
     fn file(&self, prop: &str, file: &Value, pointer: Option<&Value>) -> Result<Bound, A2uiError> {
-        let Value::String(path) = file else {
-            return Err(invalid(format!(
-                "component {:?} ({}): {prop:?} binds a file, so its \"file\" must be a path \
-                 string such as \"docs/architecture.md\"; got {}",
-                self.id,
-                self.type_name,
-                describe(file)
-            )));
-        };
-        files::check(path).map_err(|why| {
-            invalid(format!(
-                "component {:?} ({}): {prop:?} binds the file {path:?}, but {why}; {}",
-                self.id,
-                self.type_name,
-                files::RULE
-            ))
-        })?;
+        let path = self.file_path(prop, file)?;
         let pointer = match pointer {
             None => None,
             Some(Value::String(pointer)) if pointer.is_empty() || pointer.starts_with('/') => {
@@ -312,10 +302,29 @@ impl<'a> Props<'a> {
                 )));
             }
         };
-        Ok(Bound::File {
-            path: path.clone(),
-            pointer,
-        })
+        Ok(Bound::File { path, pointer })
+    }
+
+    /// The project file a binding's `"file"` in `prop` names.
+    fn file_path(&self, prop: &str, file: &Value) -> Result<String, A2uiError> {
+        let Value::String(path) = file else {
+            return Err(invalid(format!(
+                "component {:?} ({}): {prop:?} binds a file, so its \"file\" must be a path \
+                 string such as \"docs/architecture.md\"; got {}",
+                self.id,
+                self.type_name,
+                describe(file)
+            )));
+        };
+        files::check(path).map_err(|why| {
+            invalid(format!(
+                "component {:?} ({}): {prop:?} binds the file {path:?}, but {why}; {}",
+                self.id,
+                self.type_name,
+                files::RULE
+            ))
+        })?;
+        Ok(path.clone())
     }
 
     /// Checks the escapes of `path`, found in `prop`.
@@ -355,13 +364,19 @@ impl<'a> Props<'a> {
         }
     }
 
-    /// Button's optional `action`.
-    fn action(&self) -> Result<Option<Action>, A2uiError> {
+    /// Button's optional `action`: an event for the Project Agent, or a
+    /// write of its own.
+    fn action(&self) -> Result<(Option<Action>, Option<LocalAction>), A2uiError> {
         let Some(action) = self.fields.get("action") else {
-            return Ok(None);
+            return Ok((None, None));
         };
+        if let Value::Object(fields) = action
+            && let Some(local) = self.local(fields)?
+        {
+            return Ok((None, Some(local)));
+        }
         let Some(Value::Object(event)) = action.get("event") else {
-            return Err(self.wrong("action", ACTION, action));
+            return Err(self.wrong("action", ACTIONS, action));
         };
         let name = match event.get("name") {
             Some(Value::String(name)) if !name.is_empty() => name.clone(),
@@ -388,7 +403,7 @@ impl<'a> Props<'a> {
                 return Err(self.wrong("action.event.context", "an object of named values", other));
             }
         }
-        Ok(Some(Action { name, context }))
+        Ok((Some(Action { name, context }), None))
     }
 
     /// A container's `children`.
@@ -416,7 +431,12 @@ impl<'a> Props<'a> {
                     "componentId",
                     "the id of the component to repeat for each item",
                 )?;
+                let file = match template.get("file") {
+                    None | Some(Value::Null) => None,
+                    Some(file) => Some(self.file_path("children", file)?),
+                };
                 Ok(Children::Template {
+                    file,
                     path: path.to_owned(),
                     component: component.to_owned(),
                 })

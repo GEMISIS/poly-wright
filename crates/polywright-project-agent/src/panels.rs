@@ -86,6 +86,7 @@ impl Service {
             return None;
         }
         let known = self.state().panel_tasks.remove(&record.id);
+        self.end_plan(&record.id);
         let mut gathered = match known.map(|known| known.phase) {
             Some(Phase::Building(building)) => building.gathered(),
             _ => Gathered::default(),

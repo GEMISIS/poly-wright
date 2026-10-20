@@ -21,7 +21,7 @@ use crate::landing::LandRecord;
 use crate::manifest::ProjectManifest;
 use crate::panel::PanelStorage;
 use crate::progress::Doing;
-use crate::project_file::FileContent;
+use crate::project_file::{FileContent, PictureLoad};
 use crate::secret::Secret;
 use crate::settings::CredentialSource;
 use crate::setup::SetupReport;
@@ -333,6 +333,21 @@ pub enum Command {
         mine: String,
         /// The newer version.
         theirs: String,
+    },
+    /// Read and decode a picture a panel shows, off the UI thread. Answers
+    /// with [`Event::PictureLoaded`].
+    LoadPicture(String),
+    /// Write a panel's own state file, which its controls changed: once
+    /// the changes settle, only JSON, only in the panel's own folder.
+    /// Refused with [`Subject::View`].
+    SavePanelState {
+        /// The panel.
+        view: String,
+        /// The file, relative to the project root, such as
+        /// `.polywright/panels/cut/state.json`.
+        path: String,
+        /// Its new text.
+        text: String,
     },
     /// The user wrote to the Project Agent about part of a project file,
     /// from the editor; the Project Agent is told which file, lines and
@@ -774,6 +789,13 @@ pub enum Event {
         request: u64,
         /// The value, or why there is none.
         result: Result<serde_json::Value, String>,
+    },
+    /// The answer to a [`Command::LoadPicture`].
+    PictureLoaded {
+        /// The picture's file, relative to the project root.
+        path: String,
+        /// What came of it.
+        picture: PictureLoad,
     },
     /// A file the editor opened, as it was read.
     FileOpened {

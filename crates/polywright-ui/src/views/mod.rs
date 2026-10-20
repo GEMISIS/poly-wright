@@ -142,7 +142,9 @@ pub(crate) enum Confirm {
 pub(crate) struct ViewEdit {
     /// The view.
     pub(crate) view: String,
-    /// Where in its data.
+    /// The view's own state file it writes into, or `None` for its data.
+    pub(crate) file: Option<String>,
+    /// Where in its data (or the file).
     pub(crate) path: String,
     /// The new value.
     pub(crate) value: EditValue,

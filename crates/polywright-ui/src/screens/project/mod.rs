@@ -313,6 +313,8 @@ impl ProjectScreen {
     pub(crate) fn show(&mut self, ui: &mut Ui, shell: &mut ShellCtx<'_>) {
         self.ui_state.watch = shell.prefs.agents;
         self.open_landed_panel(ui.ctx());
+        let pictures = self.model.take_pictures();
+        crate::pictures::before(ui.ctx(), &self.project.root, pictures);
         web::before(ui.ctx(), self, shell.prefs);
         let mut ctx = Ctx {
             project: &self.project,
@@ -374,17 +376,28 @@ impl ProjectScreen {
     /// generated panels.
     pub(crate) fn finish_frame(&mut self) {
         conversation::flush_unsent(&self.model, &mut self.ui_state, &mut self.outbox);
+        for edit in std::mem::take(&mut self.ui_state.edits) {
+            let file = edit.file.clone();
+            let written = self.model.workspace.apply_edit(
+                &edit.view,
+                file.as_deref(),
+                &edit.path,
+                edit.value,
+            );
+            if let (Some(path), Some(text)) = (file, written) {
+                self.outbox.push(Command::SavePanelState {
+                    view: edit.view,
+                    path,
+                    text,
+                });
+            }
+        }
         for command in std::mem::take(&mut self.outbox) {
             self.model.sent(&command);
             if !self.worker.send(command.clone()) {
                 tracing::warn!(?command, "the project service has stopped");
                 self.model.send_failed();
             }
-        }
-        for edit in std::mem::take(&mut self.ui_state.edits) {
-            self.model
-                .workspace
-                .apply_edit(&edit.view, &edit.path, edit.value);
         }
         for (view, task) in std::mem::take(&mut self.ui_state.preview_changes) {
             match task {
