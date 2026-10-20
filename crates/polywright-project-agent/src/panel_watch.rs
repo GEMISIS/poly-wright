@@ -193,7 +193,7 @@ impl Service {
         let root = &self.project.root;
         let bound = match &seen {
             Some(seen) if seen.a2ui == view.a2ui => seen.bound.clone(),
-            _ => (self.bound_files)(&view.a2ui),
+            _ => crate::panels::bound_files(&view.a2ui),
         };
         let stamps: Vec<Stamp> = bound.iter().map(|path| stamp(root, path)).collect();
         let (sent, same) = match seen {
@@ -293,7 +293,7 @@ impl Service {
     ) -> BTreeMap<String, FileChange> {
         let mut paths = BTreeSet::new();
         for view in workspace.views.iter().filter(|view| view.error.is_none()) {
-            paths.extend((self.bound_files)(&view.a2ui));
+            paths.extend(crate::panels::bound_files(&view.a2ui));
             paths.insert(panel_file(&view.id));
         }
         let dir = panel::panels_dir(&task.workdir, PanelStorage::Committed);
@@ -304,7 +304,7 @@ impl Service {
                 let own = panel_file(id);
                 let bound = read_text(&task.workdir, &own)
                     .and_then(|text| panel::from_json(&text).ok())
-                    .map(|panel| (self.bound_files)(&panel.a2ui))
+                    .map(|panel| crate::panels::bound_files(&panel.a2ui))
                     .unwrap_or_default();
                 paths.insert(own);
                 paths.extend(bound);
@@ -351,7 +351,7 @@ impl Service {
             .as_deref()
             .and_then(|text| panel::from_json(text).ok())
             .map(|panel| panel.a2ui);
-        let bound = (self.bound_files)(theirs.as_ref().or(a2ui)?);
+        let bound = crate::panels::bound_files(theirs.as_ref().or(a2ui)?);
         if text.is_none() && !bound.iter().any(|path| changed.contains_key(path)) {
             return None;
         }
@@ -386,7 +386,7 @@ impl Service {
             if view.error.is_some() {
                 return Err(BROKEN_PANEL.to_string());
             }
-            let bound = (self.bound_files)(&view.a2ui);
+            let bound = crate::panels::bound_files(&view.a2ui);
             let moves = plan_moves(&root, &bound, files, storage)?;
             move_files(&root, &moves)?;
             for (from, to) in &moves {
@@ -451,7 +451,7 @@ impl Service {
                 "" => format!("the {} panel", view.title),
                 description => format!("the {} panel: {description}", view.title),
             };
-            for path in (self.bound_files)(&view.a2ui) {
+            for path in crate::panels::bound_files(&view.a2ui) {
                 shown.entry(path).or_default().push(what.clone());
             }
         }

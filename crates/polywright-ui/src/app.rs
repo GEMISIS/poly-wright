@@ -149,6 +149,10 @@ pub struct PolyWrightApp {
     background: Vec<ProjectScreen>,
     /// The toast on screen, if one is.
     toast: Option<Toast>,
+    /// The web host's counts at the last frame, when there is a host.
+    web_stats: Option<pipeui_web::WebStats>,
+    /// How often the native menu bar was rebuilt, for the debug window.
+    menu_rebuilds: crate::frame_stats::Rate,
 }
 
 impl PolyWrightApp {
@@ -193,6 +197,8 @@ impl PolyWrightApp {
             measured_frame: None,
             background: Vec::new(),
             toast: None,
+            web_stats: None,
+            menu_rebuilds: crate::frame_stats::Rate::default(),
         };
         app.shell.launcher.extend(Welcome::FIRST_COMMANDS);
         app.shell.launcher.extend(shell::FIRST_COMMANDS);
@@ -362,8 +368,28 @@ impl PolyWrightApp {
         if matches!(self.screen, Screen::Start(_)) {
             web::no_project(ctx);
         }
-        let frame = web::frame(ctx, now);
-        web::failed(ctx, host.sync(window, &frame));
+        let frames = web::frame(ctx, now);
+        web::failed(ctx, host.sync(window, &frames));
+        // pipeui's views: what their elements were given goes to them, what
+        // their pages emitted goes to the elements next frame, and changed
+        // files reload the sites serving them.
+        let (deliveries, files) = web::state(ctx, |web| {
+            let deliveries = std::mem::take(&mut web.deliveries);
+            (deliveries, std::mem::take(&mut web.files_changed))
+        });
+        for (key, port, signal) in &deliveries {
+            if let Err(why) = host.deliver(key, port, signal) {
+                tracing::debug!(%key, %port, %why, "a web view was not given a signal");
+            }
+        }
+        let emitted = host.drain();
+        if !emitted.is_empty() {
+            web::emitted(ctx, emitted);
+            ctx.request_repaint();
+        }
+        if !files.is_empty() {
+            host.files_changed(&files);
+        }
         let asked = host.take_requests();
         let replies = match &mut self.screen {
             Screen::Project(project) => {
@@ -393,6 +419,10 @@ impl PolyWrightApp {
         if host.focused().is_some() {
             ctx.memory_mut(|memory| memory.stop_text_input());
         }
+        if let Some(secs) = host.next_wake() {
+            ctx.request_repaint_after(Duration::from_secs_f64(secs));
+        }
+        self.web_stats = Some(host.stats());
     }
 
     /// Record the CPU time eframe reports during `frame` (it is the previous
@@ -553,7 +583,13 @@ impl PolyWrightApp {
             self.toast = None;
             return;
         }
-        widgets::toast(ctx, &toast.text, (left / TOAST_FADE).min(1.0) as f32);
+        let avoid = web::state(ctx, |web| web.placed.clone());
+        widgets::toast(
+            ctx,
+            &toast.text,
+            (left / TOAST_FADE).min(1.0) as f32,
+            &avoid,
+        );
         let wait = if left > TOAST_FADE {
             left - TOAST_FADE
         } else {
@@ -644,14 +680,18 @@ impl eframe::App for PolyWrightApp {
         };
         let mut debug_out = DebugOut::default();
         if self.dev_build {
-            debug::window(&ctx, &mut self.prefs, &self.stats, &mut debug_out);
+            let jank = debug::Jank {
+                web: self.web_stats,
+                menu_rebuilds_per_s: self.menu_rebuilds.per_second(now),
+            };
+            debug::window(&ctx, &mut self.prefs, &self.stats, &jank, &mut debug_out);
         }
         debug_out.auditioned.extend(auditioned);
 
         self.apply_requests(requests);
         self.send_launcher_commands();
         self.sync_window(&ctx);
-        self.sync_menus(&ctx);
+        self.sync_menus(&ctx, now);
         self.schedule_repaint(&ctx, frame_number, now);
         self.play(&ctx, cues, debug_out.auditioned);
     }

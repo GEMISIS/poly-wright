@@ -88,6 +88,38 @@ impl FrameStats {
     }
 }
 
+/// Over how many seconds a [`Rate`] counts.
+pub(crate) const RATE_SECS: f64 = 1.0;
+
+/// How often something happened over the last [`RATE_SECS`], such as the
+/// native menu bar being rebuilt.
+#[derive(Debug, Default)]
+pub(crate) struct Rate {
+    /// When it happened, oldest first, within the window.
+    recent: VecDeque<f64>,
+}
+
+impl Rate {
+    /// It happened at `now`, in seconds.
+    pub(crate) fn record(&mut self, now: f64) {
+        self.recent.push_back(now);
+        self.forget(now);
+    }
+
+    /// How many times it happened in the [`RATE_SECS`] up to `now`.
+    pub(crate) fn per_second(&mut self, now: f64) -> f64 {
+        self.forget(now);
+        self.recent.len() as f64 / RATE_SECS
+    }
+
+    /// Forget what happened before the window ending at `now`.
+    fn forget(&mut self, now: f64) {
+        while self.recent.front().is_some_and(|at| now - at > RATE_SECS) {
+            self.recent.pop_front();
+        }
+    }
+}
+
 /// The nearest-rank `quantile` (0 to 1) of ascending `sorted`, or 0 when it
 /// is empty.
 fn percentile(sorted: &[f32], quantile: f32) -> f32 {

@@ -41,8 +41,10 @@ polywright-agents = { workspace = true }
 polywright-project-agent = { workspace = true }
 # The real lander: tasks' workspaces and what landed, in the data folder.
 polywright-landing = { workspace = true }
-# The view validator the composition root hands the service.
-polywright-a2ui = { workspace = true }
+# The panel checker the composition root hands the service: pipeui's
+# compiler over PolyWright's catalog, with the wasm transform runner.
+pipeui-core = { workspace = true }
+pipeui-wasm = { workspace = true }
 eframe = { workspace = true }
 rodio = { workspace = true }
 rfd = { workspace = true }
@@ -69,6 +71,7 @@ muda = { workspace = true }
 # Linux draws their placeholders.
 wry = { workspace = true }
 polywright-webview = { workspace = true }
+pipeui-web = { workspace = true }
 
 [dev-dependencies]
 polywright-testkit = { workspace = true }

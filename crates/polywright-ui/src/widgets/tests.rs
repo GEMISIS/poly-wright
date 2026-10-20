@@ -6,6 +6,7 @@ mod close;
 mod display;
 mod menus;
 mod overflow;
+mod pipe;
 
 use eframe::egui;
 use egui::accesskit::{Role, Toggled};

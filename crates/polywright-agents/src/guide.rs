@@ -1,0 +1,36 @@
+//! The panel format, as every panel author is told it: the pipeui catalog's
+//! guide (PolyWright's catalog: the baseline plus `diagram`), then what
+//! PolyWright adds: where panels and their assets are kept, how commands
+//! are approved, that controls never route through chat, the web surfaces'
+//! guide, and the recipes to start from.
+
+use polywright_core::pipe_catalog;
+
+/// What PolyWright adds after the catalog's guide.
+const APPENDIX: &str = r#"# Panels in PolyWright
+
+## Where a panel is kept
+- A committed panel is `.polywright/panels/<id>.json`, kept with the project; a local one is `.polywright/local/panels/<id>.json`, on this machine only. The id names the file: 1-64 lowercase letters, digits and dashes.
+- Its assets live in its own folder beside the file, `.polywright/panels/<id>/` (or `.polywright/local/panels/<id>/`): JS transforms in `transforms/`, web pages and their scripts and styles in `web/`, JSON Schemas in `schemas/`. A document names them relative to that folder, such as `transforms/summarize.js`.
+- Never write under `.polywright/pipeui/` or `.polywright/local/`: that is the panels' stored state, which PolyWright keeps.
+
+## How commands are approved
+A command's `category` decides, under the user's autonomy:
+- testing, build, code and lint are two-way doors. Under Autonomous they run silently. Under Balanced and Guide me every run asks first, and the user may choose "Always allow in this panel"; any edit to the command asks again.
+- external, spending and destructive are one-way doors: every run always asks, whatever the autonomy, and can never be always allowed. Deploying, publishing, pushing or sending anything off the machine is external; spending money is spending; deleting or overwriting work is destructive.
+Declare each command's real category: never a milder one to skip a question.
+
+## Controls do real work
+Buttons and other controls run declared commands or transforms, or write declared files and state, through pipes. Never route an action through chat: the `agent` sink is the one explicit exception, for a message the user means to send to the Project Agent.
+"#;
+
+/// The panel format and PolyWright's rules for it, for every agent that
+/// writes panels.
+pub(crate) fn panel_guide() -> String {
+    format!(
+        "{}\n\n{APPENDIX}\n{}\n\n# Recipes\nComplete, checked panels to start from and adapt:\n{}",
+        pipe_catalog::catalog().guide().trim_end(),
+        pipeui_web::WEBVIEW_GUIDE.trim_end(),
+        pipeui_core::recipes::recipe_brief().trim_end(),
+    )
+}

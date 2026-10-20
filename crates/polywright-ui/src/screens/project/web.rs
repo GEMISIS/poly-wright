@@ -51,8 +51,10 @@ pub(crate) fn after(egui: &Context, ctx: &mut Ctx<'_>) {
             .insert(origin, allow);
     }
     let workspace = &ctx.model.workspace;
+    let pipes = &ctx.model.pipes;
     if !workspace.loading {
-        web::retain_panels(egui, &|panel| workspace.get(panel).is_some());
+        let keep = |panel: &str| workspace.get(panel).is_some() || pipes.get(panel).is_some();
+        web::retain_panels(egui, &keep);
     }
     for action in actions {
         match action {

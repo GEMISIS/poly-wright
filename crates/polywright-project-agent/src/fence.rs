@@ -15,14 +15,19 @@
 //!   cannot be put back, only the paths it allows land, and when what the
 //!   task changed cannot be told, nothing lands and the task says why. A
 //!   panel landed while its siblings were still being built only ever took
-//!   its own files through the fence. A panel's own data lives in
+//!   its own files through the fence. A panel's own data and assets live in
 //!   `.polywright/panels/<id>/`, which only a panel the run may own may
-//!   change; its file, `.polywright/panels/<id>.json`, only PolyWright
-//!   writes, from a builder's checked panel.
-//! - **Recipes first.** Every run gets the recipes in its `recipes` input,
-//!   and starts each panel from one.
+//!   change, and only with files of the types [`ASSET_EXTENSIONS`] lists,
+//!   within [`TEXT_ASSET_CAP`] ([`WASM_ASSET_CAP`] for a wasm component),
+//!   and never a symbolic link. Its file, `.polywright/panels/<id>.json`,
+//!   only PolyWright writes, from a builder's checked panel. Panel state,
+//!   `.polywright/pipeui/` and everything else in `.polywright/local/`
+//!   besides its panels, is never a builder's to write.
+//! - **Recipes first.** Every run gets pipeui's recipes in its `recipes`
+//!   input, and starts each panel from one.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use polywright_core::panel;
 use polywright_core::task::TaskRecord;
@@ -43,6 +48,18 @@ pub(crate) const PANEL_DIRS: [&str; 2] = [".polywright/panels/", ".polywright/lo
 
 /// The folder a panel designer may write any file in.
 pub(crate) const DOCS: &str = "docs/";
+
+/// The file types a panel's folder may hold.
+pub(crate) const ASSET_EXTENSIONS: [&str; 14] = [
+    "js", "mjs", "wasm", "html", "css", "json", "md", "svg", "png", "jpg", "jpeg", "webp", "gif",
+    "txt",
+];
+
+/// The most bytes an asset other than a wasm component may have.
+pub(crate) const TEXT_ASSET_CAP: u64 = 1024 * 1024;
+
+/// The most bytes a wasm component may have.
+pub(crate) const WASM_ASSET_CAP: u64 = 8 * 1024 * 1024;
 
 /// What a panel designer run may change.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -147,6 +164,43 @@ pub(crate) fn fenced(path: &str, written: &BTreeSet<&str>, owned: &BTreeSet<Stri
     }
 }
 
+/// Where `path`, as the workspace in `dir` holds it, falls: as [`fenced`]
+/// says, except that a file in a panel's folder that isn't an allowed
+/// asset ([`asset_allowed`]) is put back as outside the fence.
+pub(crate) fn fenced_in(
+    dir: &Path,
+    path: &str,
+    written: &BTreeSet<&str>,
+    owned: &BTreeSet<String>,
+) -> Fenced {
+    let in_folder = PANEL_DIRS
+        .iter()
+        .find_map(|panels| path.strip_prefix(panels))
+        .is_some_and(|rest| rest.contains('/'));
+    match fenced(path, written, owned) {
+        Fenced::Kept if in_folder && !asset_allowed(&dir.join(path)) => Fenced::Out,
+        other => other,
+    }
+}
+
+/// Whether the file at `file`, in a panel's folder, may stay: gone (a
+/// removal), or a regular file (never a link) of an allowed type within its
+/// size cap.
+pub(crate) fn asset_allowed(file: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(file) else {
+        return true;
+    };
+    let extension = file
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let cap = match extension.as_str() {
+        "wasm" => WASM_ASSET_CAP,
+        _ => TEXT_ASSET_CAP,
+    };
+    meta.is_file() && ASSET_EXTENSIONS.contains(&extension.as_str()) && meta.len() <= cap
+}
+
 impl Service {
     /// The scope of the panel designer task `record`.
     pub(crate) fn scope_of(&self, record: &TaskRecord) -> Scope {
@@ -212,7 +266,7 @@ impl Service {
         let written: BTreeSet<&str> = gathered.added.iter().map(|(id, _)| id.as_str()).collect();
         let (mut kept, mut reverted, mut kept_out) = (Vec::new(), Vec::new(), Vec::new());
         for path in changes.iter().map(|change| changed_file(change).path) {
-            match fenced(&path, &written, &gathered.owned) {
+            match fenced_in(&workspace.dir, &path, &written, &gathered.owned) {
                 Fenced::Kept => kept.push(path),
                 Fenced::Panel => reverted.push(path),
                 Fenced::Out => kept_out.push(path),
@@ -255,10 +309,10 @@ impl Service {
     }
 }
 
-/// The recipes, in brief, for the designer's `recipes` input: each with
-/// when to use it and its guide, which a builder is handed with its panel.
+/// The recipes, in brief, for the designer's `recipes` input: each by name
+/// with what it is for; a builder is handed its recipe whole.
 pub(crate) fn recipe_brief() -> String {
-    polywright_a2ui::recipe_brief()
+    pipeui_core::recipes::recipe_brief()
 }
 
 #[cfg(test)]

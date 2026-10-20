@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use chrono::Utc;
 use polywright_backend::TaskEvent;
-use polywright_backend::tools::PROPOSE_VIEW;
+use polywright_backend::tools::PROPOSE_PANEL;
 use polywright_core::conversation::{ConversationKind, CreatorMode, MessageContent, NoticeTone};
 use polywright_core::creation::{CreationRecord, PANELS_TASK, SCAFFOLD_TASK};
 use polywright_core::landing::Lander;
@@ -98,7 +98,7 @@ fn resumable(record: &CreationRecord, tasks: &[TaskRecord], steps: Vec<Step>) ->
 /// The Project Agent's generation: one panel, then a reply.
 fn generating() -> Vec<Step> {
     vec![
-        calls(vec![call("v", PROPOSE_VIEW, view("roadmap"))]),
+        calls(vec![call("v", PROPOSE_PANEL, view("roadmap"))]),
         reply("Added a roadmap."),
     ]
 }

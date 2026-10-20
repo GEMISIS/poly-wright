@@ -3,8 +3,8 @@
 //! `window.polywright`'s messages.
 //!
 //! Each frame the shell reports every web panel of the open project and
-//! where the one showing is ([`WebFrame`]); a view with no bounds is
-//! hidden, as before. The pages' messages arrive through a [`Messenger`]
+//! where each goes ([`WebFrame`]): shown, parked while covered or clipped,
+//! or hidden. The pages' messages arrive through a [`Messenger`]
 //! the adapter's IPC handlers post to. [`Host::drain`] reads them: only
 //! from the view's own page, checked by [`crate::bridge`], answered at once
 //! when the host can (the theme, a refusal), and otherwise handed to the
@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 
 use pipeui_web::inbox::Inbox;
-use pipeui_web::views::{Frame, Placement, Surface, Views};
+use pipeui_web::views::{Frame, Surface, Views};
 use pipeui_web::{Messenger, PanelView, WebStats};
 use serde_json::Value;
 
@@ -104,7 +104,7 @@ impl<V: PanelView> Host<V> {
                 .iter()
                 .map(|surface| Surface {
                     page: surface.page.to_web(),
-                    placement: surface.bounds.map_or(Placement::Hide, Placement::Show),
+                    placement: surface.placement,
                 })
                 .collect(),
             theme: frame.theme.clone(),

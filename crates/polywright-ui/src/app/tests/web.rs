@@ -73,7 +73,10 @@ fn surfaces(rig: &Rig) -> Vec<(String, bool)> {
         .last()
         .surfaces
         .into_iter()
-        .map(|surface| (surface.page.key, surface.bounds.is_some()))
+        .map(|surface| {
+            let shown = matches!(surface.placement, polywright_webview::Placement::Show(_));
+            (surface.page.key, shown)
+        })
         .collect()
 }
 
@@ -124,7 +127,9 @@ fn the_host_is_told_where_each_view_shows() {
     );
     let frame = rig.web.last();
     let map = &frame.surfaces[0];
-    let bounds = map.bounds.expect("shown");
+    let polywright_webview::Placement::Show(bounds) = map.placement else {
+        unreachable!("shown")
+    };
     assert_eq!(
         bounds.height, 198,
         "200 points at one pixel per point, inside the frame's hairline"

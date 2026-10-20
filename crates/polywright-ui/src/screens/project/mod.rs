@@ -18,6 +18,7 @@ pub(crate) mod drawer;
 pub(crate) mod nav;
 pub(crate) mod panel;
 pub(crate) mod permission;
+pub(crate) mod pipe;
 pub(crate) mod status_bar;
 pub(crate) mod toolbar;
 pub(crate) mod web;
@@ -68,6 +69,8 @@ pub(crate) struct ProjectScreen {
     pub(crate) ui_state: UiState,
     /// Commands to send at the end of the frame.
     pub(crate) outbox: Vec<Command>,
+    /// The pipeui panels' views.
+    pub(crate) pipes: pipe::PipeViews,
     /// Whether the first frame's requests were sent.
     started: bool,
     /// Whether the first setup report was checked for a missing
@@ -85,6 +88,8 @@ pub(crate) struct Ctx<'a> {
     pub(crate) ui_state: &'a mut UiState,
     /// Commands to send at the end of the frame.
     pub(crate) outbox: &'a mut Vec<Command>,
+    /// The pipeui panels' views.
+    pub(crate) pipes: &'a mut pipe::PipeViews,
     /// The user's preferences.
     pub(crate) prefs: &'a mut Prefs,
     /// What the window asks the shell to do after the frame.
@@ -151,6 +156,7 @@ impl ProjectScreen {
             model: Model::default(),
             ui_state,
             outbox: Vec::new(),
+            pipes: pipe::PipeViews::default(),
             started: false,
             setup_checked: false,
         }
@@ -316,11 +322,13 @@ impl ProjectScreen {
         let pictures = self.model.take_pictures();
         crate::pictures::before(ui.ctx(), &self.project.root, pictures);
         web::before(ui.ctx(), self, shell.prefs);
+        self.pipes.sync(ui.ctx(), &mut self.model.pipes);
         let mut ctx = Ctx {
             project: &self.project,
             model: &mut self.model,
             ui_state: &mut self.ui_state,
             outbox: &mut self.outbox,
+            pipes: &mut self.pipes,
             prefs: shell.prefs,
             requests: shell.requests,
             now: shell.now,
@@ -343,6 +351,7 @@ impl ProjectScreen {
         };
         conflict::show(ui, &ctx.model.tasks, ctx.ui_state, &mut out);
         web::after(ui.ctx(), &mut ctx);
+        ctx.pipes.visibility(ui.ctx(), ctx.now, ctx.outbox);
         crate::views::editor::after_frame(ui.ctx(), &mut ctx);
         for url in ctx.model.agents.take_urls() {
             // A sign-in the worker started finishes in the browser.
@@ -408,6 +417,26 @@ impl ProjectScreen {
         for view in std::mem::take(&mut self.ui_state.dismissed_pills) {
             self.model.workspace.dismiss(&view);
         }
+    }
+
+    /// The panels the View menu lists: the pipeui panels first, then the
+    /// generated panels no pipeui panel replaces.
+    pub(crate) fn panel_items(&self) -> Vec<crate::menu::PanelItem> {
+        let pipes = &self.model.pipes;
+        let item = |id: &str, title: &str| crate::menu::PanelItem {
+            id: id.to_owned(),
+            title: title.to_owned(),
+        };
+        let views = &self.model.workspace.views;
+        let older = views
+            .iter()
+            .filter(|view| pipes.get(&view.spec.id).is_none());
+        pipes
+            .panels
+            .iter()
+            .map(|panel| item(&panel.id, &panel.title))
+            .chain(older.map(|view| item(&view.spec.id, &view.spec.title)))
+            .collect()
     }
 
     /// The cues the frame's events queued.

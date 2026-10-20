@@ -112,6 +112,82 @@ fn the_fence_keeps_docs_and_the_panels_the_run_owns() {
     }
 }
 
+#[test]
+fn panel_state_and_local_files_are_never_a_builders() {
+    let written: BTreeSet<&str> = ["roadmap"].into();
+    let owned = ids(&["roadmap"]);
+    for out in [
+        ".polywright/pipeui/state/roadmap/history.json",
+        ".polywright/local/pipeui/approvals.json",
+        ".polywright/local/pipeui/ui/roadmap.json",
+        ".polywright/local/settings.toml",
+    ] {
+        assert_eq!(fenced(out, &written, &owned), Fenced::Out, "{out}");
+    }
+}
+
+#[test]
+fn a_panel_folder_keeps_only_allowed_assets_within_their_caps() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let folder = root.join(".polywright/panels/roadmap");
+    std::fs::create_dir_all(folder.join("transforms")).unwrap();
+    let put =
+        |name: &str, bytes: usize| std::fs::write(folder.join(name), vec![b'x'; bytes]).unwrap();
+    put("transforms/a.js", 10);
+    put("page.HTML", 10);
+    put("logo.png", 10);
+    put("tool.exe", 10);
+    put("noext", 10);
+    put("big.json", TEXT_ASSET_CAP as usize + 1);
+    put("engine.wasm", TEXT_ASSET_CAP as usize + 1);
+    std::fs::create_dir_all(folder.join("sub.js")).unwrap();
+    let written: BTreeSet<&str> = ["roadmap"].into();
+    let owned = ids(&["roadmap"]);
+    let at = |path: &str| fenced_in(root, path, &written, &owned);
+    let panel = |name: &str| format!(".polywright/panels/roadmap/{name}");
+    for kept in [
+        "transforms/a.js",
+        "page.HTML",
+        "logo.png",
+        "engine.wasm",
+        "gone.js",
+    ] {
+        assert_eq!(at(&panel(kept)), Fenced::Kept, "{kept}");
+    }
+    for out in ["tool.exe", "noext", "big.json", "sub.js"] {
+        assert_eq!(at(&panel(out)), Fenced::Out, "{out}");
+    }
+    // The panel's file and paths outside a folder are as `fenced` says.
+    assert_eq!(at(".polywright/panels/roadmap.json"), Fenced::Kept);
+    assert_eq!(at(".polywright/panels/tests/a.js"), Fenced::Panel);
+    assert_eq!(at("docs/a.exe"), Fenced::Kept);
+    assert!(!asset_allowed(&folder.join("big.json")));
+    let wasm = folder.join("huge.wasm");
+    std::fs::write(&wasm, vec![0u8; WASM_ASSET_CAP as usize + 1]).unwrap();
+    assert!(!asset_allowed(&wasm));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_a_panel_folder_is_put_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join(".polywright/panels/roadmap");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::os::unix::fs::symlink("/etc/hosts", folder.join("hosts.txt")).unwrap();
+    let written: BTreeSet<&str> = BTreeSet::new();
+    let owned = ids(&["roadmap"]);
+    assert_eq!(
+        fenced_in(
+            dir.path(),
+            ".polywright/panels/roadmap/hosts.txt",
+            &written,
+            &owned
+        ),
+        Fenced::Out
+    );
+}
+
 fn designer_task(conversation: Option<&str>, title: &str) -> TaskRecord {
     TaskRecord {
         id: TaskId("task_d".to_string()),
@@ -237,19 +313,14 @@ fn a_designer_is_given_its_scope_the_recipes_and_its_storage() {
 #[test]
 fn the_recipes_name_every_starting_recipe() {
     let brief = recipe_brief();
-    for recipe in ["overview", "roadmap", "decisions", "pipeline", "assets"] {
-        assert!(brief.contains(&format!("- {recipe} (")), "{recipe}");
+    for recipe in pipeui_core::recipes::recipes() {
+        assert!(
+            brief.contains(&format!("- {}: ", recipe.name)),
+            "{}",
+            recipe.name
+        );
     }
-    for software in [
-        "test-health",
-        "api-surface",
-        "dependencies",
-        "software only",
-    ] {
-        assert!(!brief.contains(software), "{software}");
-    }
-    assert!(brief.contains("docs/overview.md"));
-    assert!(brief.is_ascii());
+    assert!(brief.contains("- test-runner: "));
 }
 
 #[test]

@@ -15,6 +15,7 @@
 //! says "Updated just now" for [`UPDATED_SECS`], fading at the end.
 
 use eframe::egui::{self, Align, Id, Layout, Margin, Stroke, Ui};
+use polywright_core::worker::PipePanel;
 use polywright_core::{Command, Project};
 
 use super::{Ctx, nav};
@@ -137,6 +138,28 @@ pub(crate) fn page_frame(page: &Page, project: &Project, workspace: &Workspace) 
     }
 }
 
+/// The frame of the pipeui panel `panel`: its title and description, a
+/// `proposed` tag until it is accepted, its "…" menu and ask bar.
+pub(crate) fn pipe_frame(panel: &PipePanel) -> PageFrame {
+    PageFrame {
+        title: Some(panel.title.clone()),
+        description: Some(panel.description.clone()).filter(|d| !d.is_empty()),
+        tag: (!panel.accepted).then_some(("proposed", Tone::Warning)),
+        panel: Some(panel.id.clone()),
+        ask_about: Some(panel.title.clone()),
+        max_width: shell::GRID_WIDTH,
+        web_notes: Vec::new(),
+    }
+}
+
+/// The pipeui panel the current page shows, if it shows one.
+fn pipe_panel(ctx: &Ctx<'_>) -> Option<PipePanel> {
+    match &ctx.ui_state.page {
+        Page::Panel(id) => ctx.model.pipes.get(id).cloned(),
+        _ => None,
+    }
+}
+
 /// How visible the "Updated just now" tag is `age` seconds after the user
 /// saw the change: whole at first, fading out over the last two seconds,
 /// then gone.
@@ -147,7 +170,10 @@ pub(crate) fn updated_opacity(age: f64) -> f32 {
 /// Draw the current page in the container.
 pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     let p = colors(ui);
-    let frame = page_frame(&ctx.ui_state.page, ctx.project, &ctx.model.workspace);
+    let frame = match pipe_panel(ctx) {
+        Some(panel) => pipe_frame(&panel),
+        None => page_frame(&ctx.ui_state.page, ctx.project, &ctx.model.workspace),
+    };
     if let Page::Panel(id) = &ctx.ui_state.page {
         // Seen: new no more.
         ctx.model.workspace.fresh.remove(id);
@@ -379,7 +405,10 @@ fn body(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         Page::Decisions => decisions::show(ui, &ctx.model.ledger, ctx.ui_state, ctx.wall),
         Page::Agents => agents::show(ui, &ctx.model.agents, ctx.ui_state, &mut out),
         Page::Panel(id) => {
-            generated::show(ui, &id, &ctx.model.workspace, ctx.ui_state, &mut out);
+            match ctx.model.pipes.get(&id).cloned() {
+                Some(panel) => super::pipe::scrolled(ui, ctx, &panel),
+                None => generated::show(ui, &id, &ctx.model.workspace, ctx.ui_state, &mut out),
+            }
             diagram_requests(ctx, &id);
         }
         Page::File(path) => editor::show(ui, ctx, &path),

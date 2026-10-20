@@ -351,3 +351,29 @@ fn a_specialist_is_told_the_preferences_in_its_own_words() {
     });
     assert!(ruled.ends_with("always ask about design."), "{ruled}");
 }
+
+#[test]
+fn a_panel_command_follows_its_door_and_the_autonomy_level() {
+    use pipeui_core::host::CommandCategory;
+    for category in CommandCategory::ALL {
+        for level in LEVELS {
+            for remembered in [false, true] {
+                let prefs = preferences(level, DecisionCategory::Code, None);
+                let verdict = panel_command(&prefs, category, remembered);
+                let want = if category.is_one_way() {
+                    Verdict::Ask(AskReason::OneWayCommand(category))
+                } else if level == AutonomyLevel::Autonomous || remembered {
+                    Verdict::Proceed
+                } else {
+                    Verdict::Ask(AskReason::EveryRun)
+                };
+                assert_eq!(verdict, want, "{category:?} {level:?} {remembered}");
+            }
+        }
+    }
+    assert_eq!(
+        AskReason::OneWayCommand(CommandCategory::External).explain(),
+        "external commands are one-way doors, which ask before every run"
+    );
+    assert!(AskReason::EveryRun.explain().contains("always allowed"));
+}

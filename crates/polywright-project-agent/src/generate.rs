@@ -23,8 +23,9 @@
 //! a turn of their own: the conversation is given [`GENERATE`] as a turn's
 //! input once nothing the user sent waits for an answer, and without a
 //! message in the transcript, since it is PolyWright asking, not the user.
-//! Views it proposes during that one turn are accepted at once; from the
-//! next turn on, views wait for the user again unless they chose Autonomous.
+//! Panels it proposes during that one turn are accepted at once; from the
+//! next turn on, panels wait for the user again unless they chose
+//! Autonomous.
 //!
 //! Either way, once the designer's panels are in, or that turn ends however
 //! it ends, the Panels step is reported and then [`Event::CreationFinished`],
@@ -53,19 +54,21 @@ use crate::turn::{End, conversation};
 /// project's panels itself.
 pub(crate) const GENERATE: &str = "PolyWright has just set this project up with the user, and \
     its workspace has no panels yet. Propose 2-4 starting panels that fit this project, each with \
-    propose_view: the views the user will actually reach for while doing this project's work, \
+    propose_panel: the panels the user will actually reach for while doing this project's work, \
     chosen by what the project is (it may be any kind of work, not only code), such as where its \
     work items stand, what is scheduled, the files it keeps, its roadmap or how it fits \
-    together, filled in with what you know about it. Read the project first if you need to. The user approved the project, so \
+    together, reading the project's own files through file sources, and starting from a recipe \
+    where one fits. Read the project first if you need to. The user approved the project, so \
     these panels are added to the workspace straight away. Don't ask the user anything or \
     dispatch specialists for this. When the panels are in, say in a sentence or two what you \
     added and what the user might do next.";
 
 /// The panel designer's task at creation.
 pub(crate) const DESIGN_TASK: &str = "Design and build the starting panels for this new \
-    project: the views the user will reach for while doing its work, chosen by what the project \
+    project: the panels the user will reach for while doing its work, chosen by what the project \
     is (where its work items stand, what is scheduled, the files it keeps, how it fits \
-    together), each bound to the docs and data files you write for it.";
+    together), each reading the docs and data files you write for it, with buttons that run \
+    the project's own declared commands.";
 
 /// The panel designer task's title at creation.
 pub(crate) const DESIGN_TITLE: &str = "Design the starting panels";
@@ -190,7 +193,7 @@ impl Service {
             .is_some_and(|generation| generation.running)
     }
 
-    /// Count the view `view` as one of the generation's panels.
+    /// Count the panel `view` as one of the generation's panels.
     pub(crate) fn generated_panel(&self, id: &ConversationId, view: &str) {
         let mut state = self.state();
         let generation = conversation(&mut state, id).generation.iter_mut();

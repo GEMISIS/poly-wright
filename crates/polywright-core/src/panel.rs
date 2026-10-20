@@ -3,10 +3,11 @@
 //!
 //! A panel is `.polywright/panels/<id>.json`, committed with the project, or
 //! `.polywright/local/panels/<id>.json`, which `.polywright/.gitignore` keeps
-//! on this machine only. The file is `{"id", "title", "description",
-//! "a2ui"}`, pretty-printed with a trailing newline so a change reads well in
-//! a diff. Its A2UI document is validated by polywright-a2ui before it is
-//! drawn; this module only reads and writes the file.
+//! on this machine only. A pipeui panel's file is its document itself,
+//! `{"pipeui": 1, "id", "title", "description", ...}`; an older panel's is
+//! `{"id", "title", "description", "a2ui"}`. Either is pretty-printed with a
+//! trailing newline so a change reads well in a diff. The document is
+//! checked before it is drawn; this module only reads and writes the file.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -37,8 +38,18 @@ pub struct PanelFile {
     /// What the panel is for.
     #[serde(default)]
     pub description: String,
-    /// The panel's A2UI document: `{"components": [...], "data": {...}}`.
+    /// The panel's document: a pipeui document (an object with a `"pipeui"`
+    /// key, which is then the whole file), or an older A2UI document,
+    /// `{"components": [...], "data": {...}}`.
     pub a2ui: serde_json::Value,
+}
+
+/// The key that marks a pipeui document.
+pub const PIPEUI_KEY: &str = "pipeui";
+
+/// Whether `document` is a pipeui document: an object with a `"pipeui"` key.
+pub fn is_pipeui(document: &serde_json::Value) -> bool {
+    document.get(PIPEUI_KEY).is_some()
 }
 
 /// Why a panel file could not be read.
@@ -93,7 +104,17 @@ pub fn valid_panel_id(id: &str) -> bool {
 
 /// The panel as its file holds it: pretty JSON with a trailing newline.
 pub fn to_json(panel: &PanelFile) -> String {
-    let mut text = serde_json::to_string_pretty(panel).unwrap_or_default();
+    let mut text = match &panel.a2ui {
+        serde_json::Value::Object(document) if is_pipeui(&panel.a2ui) => {
+            let mut document = document.clone();
+            document.insert("id".to_string(), panel.id.clone().into());
+            document.insert("title".to_string(), panel.title.clone().into());
+            document.insert("description".to_string(), panel.description.clone().into());
+            serde_json::to_string_pretty(&document)
+        }
+        _ => serde_json::to_string_pretty(panel),
+    }
+    .unwrap_or_default();
     text.push('\n');
     text
 }
@@ -105,12 +126,35 @@ pub fn to_json(panel: &PanelFile) -> String {
 /// [`PanelError::Format`] when the text is not a panel, and
 /// [`PanelError::Id`] when its id cannot name a panel.
 pub fn from_json(text: &str) -> Result<PanelFile, PanelError> {
-    let panel: PanelFile =
+    let value: serde_json::Value =
         serde_json::from_str(text).map_err(|e| PanelError::Format(e.to_string()))?;
+    let panel = match is_pipeui(&value) {
+        true => pipeui_panel(value)?,
+        false => serde_json::from_value::<PanelFile>(value)
+            .map_err(|e| PanelError::Format(e.to_string()))?,
+    };
     match valid_panel_id(&panel.id) {
         true => Ok(panel),
         false => Err(PanelError::Id(panel.id)),
     }
+}
+
+/// The panel a pipeui document's file holds: its id, title and description
+/// are the document's own.
+fn pipeui_panel(document: serde_json::Value) -> Result<PanelFile, PanelError> {
+    let text = |key: &str| {
+        document
+            .get(key)
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+    };
+    let id = text("id").ok_or_else(|| PanelError::Format("missing field `id`".to_string()))?;
+    Ok(PanelFile {
+        id,
+        title: text("title").unwrap_or_default(),
+        description: text("description").unwrap_or_default(),
+        a2ui: document,
+    })
 }
 
 /// Every panel file in the project at `root`, committed and local, sorted by
@@ -244,6 +288,41 @@ mod tests {
         // The description may be left out.
         let bare = r#"{"id": "a", "title": "A", "a2ui": {}}"#;
         assert_eq!(from_json(bare).unwrap().description, "");
+    }
+
+    #[test]
+    fn a_pipeui_panel_is_its_document() {
+        let panel = PanelFile {
+            id: "tests".to_string(),
+            title: "Tests".to_string(),
+            description: "Test health".to_string(),
+            a2ui: json!({"pipeui": 1, "id": "old", "ui": {"kind": "text"}}),
+        };
+        let text = to_json(&panel);
+        assert!(text.ends_with("}\n"));
+        let file: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            file,
+            json!({"pipeui": 1, "id": "tests", "title": "Tests",
+                   "description": "Test health", "ui": {"kind": "text"}})
+        );
+        let read = from_json(&text).unwrap();
+        assert_eq!((read.id.as_str(), read.title.as_str()), ("tests", "Tests"));
+        assert_eq!(read.a2ui, file);
+        assert!(is_pipeui(&read.a2ui));
+        let bare = from_json(r#"{"pipeui": 1, "id": "a"}"#).unwrap();
+        assert_eq!(
+            (bare.title, bare.description),
+            (String::new(), String::new())
+        );
+        assert!(matches!(
+            from_json(r#"{"pipeui": 1}"#),
+            Err(PanelError::Format(m)) if m.contains("id")
+        ));
+        assert_eq!(
+            from_json(r#"{"pipeui": 1, "id": "Bad"}"#),
+            Err(PanelError::Id("Bad".to_string()))
+        );
     }
 
     #[test]

@@ -34,6 +34,10 @@ use crate::{
     QuestionId, SpecialistProposalId, TaskId, TurnId,
 };
 
+mod pipe;
+
+pub use pipe::{DecodedImage, ImageSource, PipeCommand, PipePanel, PipeVerdict};
+
 /// Wakes the UI so it repaints and drains new events.
 ///
 /// In the app this wraps `egui::Context::request_repaint`; tests pass a no-op
@@ -360,6 +364,8 @@ pub enum Command {
         /// What it is about.
         file: FileContext,
     },
+    /// A request to the project's pipeui driver.
+    Pipe(PipeCommand),
 }
 
 /// One step of setting a project up after the user accepts the Project
@@ -468,7 +474,7 @@ pub enum Subject {
 }
 
 /// Something the worker reports back to the UI.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// A command was refused, or failed, and will not produce its usual
     /// answer. Always sent for a command the UI shows as pending, so that
@@ -828,6 +834,27 @@ pub enum Event {
         path: String,
         /// The diff.
         diff: String,
+    },
+    /// What the project's pipeui driver reports: updates, approvals,
+    /// diagnostics, agent messages and notifications.
+    Pipe(pipeui_core::driver::DriverEvent),
+    /// Every pipeui panel, on project open and whenever a panel file
+    /// changes. Panel files in the old A2UI format are left out.
+    PipePanels(Vec<PipePanel>),
+    /// The answer to a [`PipeCommand::DecodeImage`].
+    PipeImage {
+        /// The panel.
+        panel: String,
+        /// The renderer's key for the image.
+        key: String,
+        /// The pixels, or why there are none.
+        image: Result<DecodedImage, String>,
+    },
+    /// Project files changed, relative to the project root: web surfaces
+    /// serving them reload.
+    PipeFilesChanged {
+        /// The files.
+        paths: Vec<String>,
     },
 }
 

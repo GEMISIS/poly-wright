@@ -5,7 +5,7 @@
 use std::sync::atomic::Ordering;
 
 use polywright_backend::tools::{
-    ASK_USER, CHECK_ENVIRONMENT, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL, PROPOSE_VIEW,
+    ASK_USER, CHECK_ENVIRONMENT, PROPOSE_PANEL, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL,
 };
 use polywright_backend::{TaskEvent, TurnItem};
 use polywright_core::conversation::{
@@ -69,13 +69,13 @@ pub(crate) fn start_creator(h: &mut Harness, mode: CreatorMode) -> ConversationI
     }
 }
 
-/// A propose_view argument for a small view.
+/// A propose_panel argument for a small view.
 pub(crate) fn view(id: &str) -> Value {
     json!({
         "id": id,
         "title": format!("{id} panel"),
         "description": "Made for this project",
-        "a2ui": {"components": [{"id": "root", "component": "Text", "text": "Hi"}]}
+        "pipeui": {"pipeui": 1, "ui": {"kind": "text", "text": "Hi"}}
     })
 }
 
@@ -180,14 +180,14 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
         calls(vec![call("p", PROPOSE_PROJECT, proposal())]),
         // The Project Agent's first turn: the message carried over from the
         // interview, which never waits for the panels.
-        calls(vec![call("v5", PROPOSE_VIEW, view("dark-mode"))]),
+        calls(vec![call("v5", PROPOSE_PANEL, view("dark-mode"))]),
         reply("Proposed a dark mode panel."),
         // Then the workspace generation.
         calls(vec![
-            call("v1", PROPOSE_VIEW, view("roadmap")),
-            call("v2", PROPOSE_VIEW, view("architecture")),
-            call("v3", PROPOSE_VIEW, view("roadmap")),
-            call("v4", PROPOSE_VIEW, view("tests")),
+            call("v1", PROPOSE_PANEL, view("roadmap")),
+            call("v2", PROPOSE_PANEL, view("architecture")),
+            call("v3", PROPOSE_PANEL, view("roadmap")),
+            call("v4", PROPOSE_PANEL, view("tests")),
         ]),
         reply("Hello from the Project Agent: I added three panels."),
     ]);
@@ -513,7 +513,7 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     assert_eq!(
         result_of(&requests[6], "v1"),
         (
-            "Added the view \"roadmap panel\" to the workspace.".to_string(),
+            "Added the panel \"roadmap panel\" to the workspace.".to_string(),
             false
         )
     );
@@ -856,7 +856,7 @@ fn a_new_project_with_nothing_to_scaffold_skips_the_scaffolder() {
     empty["starting_setup"] = json!("  ");
     let mut h = creator_rig(vec![
         calls(vec![call("p", PROPOSE_PROJECT, empty)]),
-        calls(vec![call("v", PROPOSE_VIEW, view("roadmap"))]),
+        calls(vec![call("v", PROPOSE_PANEL, view("roadmap"))]),
         reply("Added a roadmap."),
     ])
     .start();

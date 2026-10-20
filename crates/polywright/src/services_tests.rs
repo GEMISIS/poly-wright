@@ -130,8 +130,8 @@ fn the_project_agent_shuts_its_backend_down_before_join_returns() {
             conflict_resolver: specialist("conflict_resolver"),
             panel_builder: specialist("panel_builder"),
         },
-        validate_view: Arc::new(|_| Ok(())),
-        bound_files: Arc::new(|_| Default::default()),
+        validate_panel: Arc::new(|_, _| pipeui_core::Report::new()),
+        transforms: Arc::new(pipeui_wasm::WasmRunner::new(Default::default())),
         surroundings: Default::default(),
         project,
     };

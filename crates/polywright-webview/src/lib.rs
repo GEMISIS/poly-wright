@@ -29,7 +29,7 @@ pub mod url;
 
 pub use bridge::{PanelCall, PanelReply, PanelRequest, Ready};
 pub use host::Host;
-pub use pipeui_web::{Messenger, PanelView, PixelRect, SERVE_CAP, Theme};
+pub use pipeui_web::{Messenger, PanelView, PixelRect, Placement, SERVE_CAP, Theme};
 pub use serve::{Response, serve, serve_range};
 pub use url::UrlStyle;
 
@@ -229,15 +229,15 @@ impl WebPage {
     }
 }
 
-/// One web view in this frame: its page, and where it shows, or `None`
-/// when it is not showing (another page is, it is scrolled away, or an
-/// overlay covers it).
+/// One web view in this frame: its page, and where it goes: shown at a
+/// rectangle, parked off-window while covered or clipped, or hidden when
+/// its page is not shown at all.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebSurface {
     /// The page.
     pub page: WebPage,
-    /// Where it shows, if it does.
-    pub bounds: Option<PixelRect>,
+    /// Where it goes.
+    pub placement: Placement,
 }
 
 /// What the shell reports each frame.

@@ -21,6 +21,7 @@ struct Parts {
     model: Model,
     ui_state: UiState,
     outbox: Vec<Command>,
+    pipes: crate::screens::project::pipe::PipeViews,
     prefs: Prefs,
     requests: Vec<ShellRequest>,
 }
@@ -32,6 +33,7 @@ impl Parts {
             model: &mut self.model,
             ui_state: &mut self.ui_state,
             outbox: &mut self.outbox,
+            pipes: &mut self.pipes,
             prefs: &mut self.prefs,
             requests: &mut self.requests,
             now: 0.0,

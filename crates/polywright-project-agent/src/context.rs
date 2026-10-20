@@ -19,7 +19,6 @@ use polywright_core::store::TranscriptRecord;
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskStatus};
 use polywright_core::workspace::WorkspaceManifest;
 
-use crate::BoundFiles;
 use crate::policy::{self, EffectivePreferences};
 use crate::service::Service;
 use crate::specialists::describe_needs;
@@ -80,7 +79,7 @@ pub(crate) fn request(
     if let Some(panel) = asked_from(records) {
         let workspace = service.store.load_workspace().unwrap_or_default();
         let mut text = panel_block(&panel, &workspace);
-        text.push_str(&shown_files(&panel, &workspace, &service.bound_files));
+        text.push_str(&shown_files(&panel, &workspace));
         context.push(block("panel", text));
     }
     let mine = service.project_specialists();
@@ -316,7 +315,7 @@ pub(crate) fn panel_block(id: &str, workspace: &WorkspaceManifest) -> String {
         let file = panel::panel_path(Path::new(""), view.storage, id);
         return format!(
             "The user is asking from the panel \"{id}\", whose file, {}, has an error: \
-             {error}\nTo fix it, call propose_view with the id \"{id}\" and the whole panel.",
+             {error}\nTo fix it, call propose_panel with the id \"{id}\" and the whole panel.",
             file.display()
         );
     }
@@ -335,12 +334,12 @@ pub(crate) fn panel_block(id: &str, workspace: &WorkspaceManifest) -> String {
 
 /// The line the `panel` block ends with when the panel `id` shows project
 /// files: which ones, so a change to what the panel shows goes to them.
-pub(crate) fn shown_files(id: &str, workspace: &WorkspaceManifest, bound: &BoundFiles) -> String {
+pub(crate) fn shown_files(id: &str, workspace: &WorkspaceManifest) -> String {
     let files: Vec<String> = workspace
         .views
         .iter()
         .filter(|view| view.id == id)
-        .flat_map(|view| bound(&view.a2ui))
+        .flat_map(|view| crate::panels::bound_files(&view.a2ui))
         .collect();
     match files.is_empty() {
         true => String::new(),

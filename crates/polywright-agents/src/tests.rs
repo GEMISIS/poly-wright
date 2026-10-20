@@ -7,18 +7,18 @@ use polywright_backend::tools::{
     ASK_USER, AskUserArgs, BUG_FILER_STAGE, BugFiled, CHECK_CAPABILITY, CHECK_ENVIRONMENT,
     CREATE_SPECIALIST, CheckCapabilityArgs, CheckEnvironmentArgs, CreateSpecialistArgs,
     DISPATCH_SPECIALIST, DispatchArgs, FOLLOW_UP_TASK, FollowUpTaskArgs, LIST_DIR, ListDirArgs,
-    MESSAGE_TASK, MessageTaskArgs, PANEL_BUILDER_STAGE, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL,
-    PROPOSE_VIEW, PanelsDesigned, PanelsPlanned, ProposeProjectArgs, ProposeVersionControlArgs,
-    ProposeViewArgs, READ_FILE, RECORD_ASSUMPTION, REPORT_BUG, ReadFileArgs, RecordAssumptionArgs,
-    ReportBugArgs, SEARCH_FILES, STOP_TASK, ScoutReport, SearchFilesArgs, SpecialistDraft,
-    StopTaskArgs, TASK_STATUS, TaskStatusArgs,
+    MESSAGE_TASK, MessageTaskArgs, PANEL_BUILDER_STAGE, PROPOSE_PANEL, PROPOSE_PROJECT,
+    PROPOSE_VERSION_CONTROL, PanelsDesigned, PanelsPlanned, ProposePanelArgs, ProposeProjectArgs,
+    ProposeVersionControlArgs, READ_FILE, RECORD_ASSUMPTION, REPORT_BUG, ReadFileArgs,
+    RecordAssumptionArgs, ReportBugArgs, SEARCH_FILES, STOP_TASK, ScoutReport, SearchFilesArgs,
+    SpecialistDraft, StopTaskArgs, TASK_STATUS, TaskStatusArgs,
 };
 use polywright_backend::{AgentCatalog, SpecialistDefinition, ToolSpec};
 use polywright_core::capability::{ConnectHow, ContentNeed, Direction};
 use polywright_core::decision::{AutonomyLevel, DecisionCategory, Door, Impact};
-use polywright_core::panel::PanelFile;
-use serde::Serialize;
+use polywright_core::pipe_catalog;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::*;
@@ -288,18 +288,16 @@ fn every_project_agent_tool_matches_its_argument_type() {
         CHECK_CAPABILITY,
         json!({"needs": [{"mime": "image/png", "direction": "write", "why": "it draws sprites"}]}),
     );
-    holds::<ProposeViewArgs>(
+    holds::<ProposePanelArgs>(
         &tools,
-        PROPOSE_VIEW,
+        PROPOSE_PANEL,
         json!({
             "storage": "local",
             "id": "open-todos",
             "title": "Open todos",
             "description": "What is left to do",
-            "a2ui": {
-                "components": [{"id": "root", "component": "Text", "text": "Nothing yet"}],
-                "data": {}
-            }
+            "pipeui": small_panel(),
+            "assets": {"transforms/count.js": "export function run(inputs) { return {}; }"}
         }),
     );
     holds::<ReportBugArgs>(
@@ -317,30 +315,53 @@ fn every_project_agent_tool_matches_its_argument_type() {
     );
 }
 
+/// A small panel document that passes PolyWright's catalog.
+fn small_panel() -> Value {
+    json!({
+        "pipeui": 1,
+        "id": "open-todos",
+        "title": "Open todos",
+        "ui": {"kind": "markdown", "id": "todos"},
+        "sources": {"todos-file": {"kind": "file", "path": "TODO.md"}},
+        "pipes": [{"from": "todos-file.value", "to": "todos.value"}]
+    })
+}
+
 #[test]
-fn propose_view_describes_the_view_with_the_a2ui_schema() {
+fn propose_panel_describes_the_panel_with_the_catalog_schema() {
     let tools = catalog().project_agent.tools;
-    let a2ui = &tool(&tools, PROPOSE_VIEW).parameters["properties"]["a2ui"];
-    let mut whole = polywright_a2ui::json_schema();
-    let declared = whole
-        .as_object_mut()
-        .and_then(|fields| fields.remove("$schema"));
-    assert!(declared.is_some(), "the document schema declares its draft");
-    assert_eq!(a2ui, &whole);
-    assert!(a2ui.get("$schema").is_none(), "a parameter is not a root");
-    // A panel with the new components and a file binding fits it.
-    let panel = json!({
-        "components": [
-            {"id": "root", "component": "Column", "children": ["status", "doc", "runs"]},
-            {"id": "status", "component": "Badge", "text": "Current", "tone": "success"},
-            {"id": "doc", "component": "Markdown", "text": {"file": "docs/architecture.md"}},
-            {"id": "runs", "component": "Chart", "kind": "line", "labels": ["Mon", "Tue"],
-             "series": [{"name": "Passed", "values": {"file": "data/runs.json", "path": "/passed"}}]}
-        ]
-    });
-    assert_eq!(check(a2ui, &panel, "a2ui"), Ok(()));
-    assert!(polywright_a2ui::parse(&panel).is_ok());
-    assert!(check(a2ui, &json!({"data": {}}), "a2ui").is_err());
+    let parameters = &tool(&tools, PROPOSE_PANEL).parameters;
+    let (document, defs) = panels::hoisted(pipe_catalog::catalog().json_schema());
+    assert_eq!(parameters["properties"]["pipeui"], document);
+    assert!(defs.is_some(), "the document schema has definitions");
+    assert_eq!(parameters["$defs"], defs.unwrap());
+    let pipeui = &parameters["properties"]["pipeui"];
+    assert!(pipeui.get("$schema").is_none(), "a parameter is not a root");
+    assert!(
+        pipeui.get("$defs").is_none(),
+        "its definitions sit at the root"
+    );
+    // The catalog includes PolyWright's diagram.
+    let schema = parameters.to_string();
+    assert!(schema.contains("element-diagram"), "names the diagram");
+    // The assets' caps and extensions are in their description.
+    let assets = parameters["properties"]["assets"]["description"]
+        .as_str()
+        .expect("a description");
+    for phrase in [
+        "64 KB",
+        "256 KB",
+        "js, mjs, html, css, json, md, svg, txt",
+        "wasm",
+    ] {
+        assert!(assets.contains(phrase), "assets say {phrase:?}");
+    }
+    assert_eq!(check(pipeui, &small_panel(), "pipeui"), Ok(()));
+    let assets = pipeui_core::recipes::get("json-table")
+        .expect("a recipe")
+        .reader();
+    let report = pipeui_core::check(&small_panel(), &pipe_catalog::catalog(), &assets, None);
+    assert!(report.is_ok(), "{report}");
 }
 
 #[test]
@@ -536,7 +557,7 @@ fn the_agents_have_the_contracted_tools_in_order() {
             STOP_TASK,
             CREATE_SPECIALIST,
             CHECK_CAPABILITY,
-            PROPOSE_VIEW,
+            PROPOSE_PANEL,
             REPORT_BUG
         ]
     );
@@ -641,10 +662,18 @@ fn the_project_agent_names_every_one_way_category_and_tool() {
         "dispatch the `panel_designer`",
         "Make a panel that",
         "name the panel's id in the task",
+        "# Writing a panel for propose_panel",
+        "fix each problem it names",
+        "inline tests",
+        "never a message through chat",
+        "`agent` sink",
     ] {
         assert!(text.contains(phrase), "says {phrase:?}");
     }
-    assert!(text.ends_with(polywright_a2ui::authoring_guide()));
+    for gone in ["propose_view", "[view", "view action", "A2UI"] {
+        assert!(!text.contains(gone), "still says {gone:?}");
+    }
+    assert!(text.ends_with(&guide::panel_guide()));
 }
 
 #[test]
@@ -2017,23 +2046,28 @@ fn the_panel_designer_plans_by_reading_and_hands_back_a_brief_per_panel() {
     }
     let storage = &graph["inputs"].as_array().expect("inputs")[5];
     assert_eq!(storage["default"], json!({"text": "committed"}));
-    // Its guide is polywright-a2ui's, word for word.
+    // Its guide is the panel format, word for word.
     let guide = &region(graph, "guide")["seed"]["literal"];
-    assert_eq!(guide, polywright_a2ui::authoring_guide());
+    assert_eq!(guide, &guide::panel_guide());
     let plan = prompt_words(designer_stage(graph, "plan"));
     for phrase in [
         "2-4 for a new project",
         "docs/architecture.md",
-        "`click` line",
         "Each file belongs to one panel",
-        // The guardrails: scope, recipes first, and a note per WebView.
+        // What a brief must settle: files and schemas, commands, transforms.
+        "its JSON Schema or shape",
+        "its exact argv",
+        "its category",
+        "its input and output media types",
+        "Never plan an action that goes through chat",
+        // The guardrails: scope, recipes first, and a note per webview.
         "Stay inside `scope`",
         "Every other panel is read-only context",
-        "Start each panel from a recipe in `recipes`",
+        "Start each panel from a recipe in `recipes` when one fits",
         "say in its plan entry why none did",
-        "Prefer the native components",
-        "goes in a Model3D, from the model-viewer recipe",
-        "plan a WebView",
+        "Prefer the native elements",
+        "goes in a model3d",
+        "plan a webview",
         "always gets a note saying why nothing native fit",
         ".polywright/panels/<id>/",
     ] {
@@ -2046,9 +2080,8 @@ fn the_panel_designer_plans_by_reading_and_hands_back_a_brief_per_panel() {
     assert!(survey.contains("Never assume it is code"), "{survey}");
     for phrase in [
         "Choose by what the project is, never assuming code",
-        "where each item stands (pipeline), what is scheduled (calendar) and the files it keeps (assets)",
-        "Every recipe fits any kind of project",
-        "and only for a project that is software",
+        "where each item stands, what is scheduled and the files it keeps",
+        "is only for a project that is software",
     ] {
         assert!(plan.contains(phrase), "plan says {phrase:?}");
     }
@@ -2061,6 +2094,8 @@ fn the_panel_designer_plans_by_reading_and_hands_back_a_brief_per_panel() {
     for phrase in [
         "never this run, so each brief must stand alone",
         "where it is kept (`storage`)",
+        "with its exact argv and its category",
+        "any webview and why nothing native fits",
         "recipe: the id of the recipe it starts from",
     ] {
         assert!(words.contains(phrase), "summary says {phrase:?}");
@@ -2128,7 +2163,7 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
         ]
     );
     let guide = &region(graph, "guide")["seed"]["literal"];
-    assert_eq!(guide, polywright_a2ui::authoring_guide());
+    assert_eq!(guide, &guide::panel_guide());
 
     let fan_out = &designer_stage(graph, "build")["mode"]["fan_out"];
     // Every key is one of FanOutDef's, in Leviath's spawn-request schema.
@@ -2185,18 +2220,24 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
         "PolyWright puts your panel in the project as soon as it is accepted, and stops you",
         "The project may be any kind of work, not only code",
         "only when the project is software",
+        "JS transforms in transforms/",
+        "web pages in web/",
+        "JSON Schema files in schemas/",
+        "runs each transform's inline tests",
+        "never under .polywright/pipeui/ or .polywright/local/pipeui/",
+        "Never route an action through chat",
     ] {
         assert!(words.contains(phrase), "the builder says {phrase:?}");
     }
     // A builder PolyWright stopped once its panel was in succeeded.
     let check = prompt_words(designer_stage(graph, "check"));
     assert!(check.contains("A builder PolyWright stopped after its panel was accepted succeeded"));
-    // Its answer is a panel file around polywright-a2ui's view schema; the
+    // Its answer is a panel around the catalog's document schema; the
     // summary's is PanelsDesigned.
     assert_eq!(worker["output"]["format"], "json");
     assert_eq!(
         worker["output"]["schema"],
-        panels::panel_built(polywright_a2ui::json_schema())
+        panels::panel_built(pipe_catalog::catalog().json_schema())
     );
     assert_eq!(
         terminal(graph)["output"]["schema"],
@@ -2296,19 +2337,29 @@ fn the_panel_builder_s_choices_fall_back_forward() {
     }
 }
 
+/// A builder's answer, as PolyWright reads it.
+#[derive(Serialize, Deserialize)]
+struct BuiltPanel {
+    id: String,
+    title: String,
+    #[serde(default)]
+    description: String,
+    pipeui: Value,
+}
+
 #[test]
 fn the_panel_designer_s_answers_match_their_types() {
-    holds::<PanelFile>(
-        &output_spec("panel", panels::panel_built(polywright_a2ui::json_schema())),
+    holds::<BuiltPanel>(
+        &output_spec(
+            "panel",
+            panels::panel_built(pipe_catalog::catalog().json_schema()),
+        ),
         "panel",
         json!({
-            "id": "architecture",
-            "title": "Architecture",
-            "description": "How the parts fit",
-            "a2ui": {
-                "components": [{"id": "root", "component": "Text", "text": "Hi"}],
-                "data": {}
-            }
+            "id": "open-todos",
+            "title": "Open todos",
+            "description": "What is left to do",
+            "pipeui": small_panel()
         }),
     );
     holds::<PanelsDesigned>(
@@ -2348,7 +2399,7 @@ fn the_panel_designer_s_answers_match_their_types() {
 }
 
 #[test]
-fn a_view_schema_s_definitions_move_up_beside_the_panel() {
+fn a_document_schema_s_definitions_move_up_beside_the_panel() {
     let view = json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$defs": {"bound": {"type": "string"}},
@@ -2361,11 +2412,13 @@ fn a_view_schema_s_definitions_move_up_beside_the_panel() {
         panel["$schema"],
         "https://json-schema.org/draft/2020-12/schema"
     );
-    let a2ui = &panel["properties"]["a2ui"];
-    assert!(a2ui.get("$schema").is_none() && a2ui.get("$defs").is_none());
-    assert_eq!(a2ui["properties"]["text"]["$ref"], "#/$defs/bound");
-    // A view schema without definitions adds none.
+    let pipeui = &panel["properties"]["pipeui"];
+    assert!(pipeui.get("$schema").is_none() && pipeui.get("$defs").is_none());
+    assert_eq!(pipeui["properties"]["text"]["$ref"], "#/$defs/bound");
+    // A document schema without definitions adds none.
     let plain = panels::panel_built(json!({"type": "object"}));
     assert!(plain.get("$defs").is_none());
-    assert_eq!(plain["properties"]["a2ui"], json!({"type": "object"}));
+    assert_eq!(plain["properties"]["pipeui"], json!({"type": "object"}));
+    // Nor does a schema that is not an object.
+    assert_eq!(panels::with_defs(json!(true), Some(json!({}))), json!(true));
 }

@@ -6,7 +6,7 @@ use std::path::Path;
 
 use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::tools::{
-    DISPATCH_SPECIALIST, PANEL_BUILDER_STAGE, PROPOSE_PROJECT, PROPOSE_VIEW,
+    DISPATCH_SPECIALIST, PANEL_BUILDER_STAGE, PROPOSE_PANEL, PROPOSE_PROJECT,
 };
 use polywright_backend::{SpecialistDefinition, TaskEvent, TaskRequest, TurnItem, WorkerOutput};
 use polywright_core::conversation::{CreatorMode, MessageContent, NoticeTone};
@@ -49,14 +49,14 @@ pub(crate) fn with_designer(mut rig: Rig) -> Rig {
     rig
 }
 
-/// A view showing `text`.
+/// A panel document showing `text`.
 fn text_view(text: &str) -> Value {
-    json!({"components": [{"id": "root", "component": "Text", "text": text}]})
+    json!({"pipeui": 1, "ui": {"kind": "text", "text": text}})
 }
 
 /// A builder's answer, from the run `run_<id>`: the panel `id` called
-/// `title` showing `a2ui`.
-pub(crate) fn answer(id: &str, title: &str, a2ui: Value, running: bool) -> WorkerOutput {
+/// `title` with the document `pipeui`.
+pub(crate) fn answer(id: &str, title: &str, pipeui: Value, running: bool) -> WorkerOutput {
     WorkerOutput {
         run_id: format!("run_{id}"),
         stage: PANEL_BUILDER_STAGE.to_string(),
@@ -64,7 +64,7 @@ pub(crate) fn answer(id: &str, title: &str, a2ui: Value, running: bool) -> Worke
             "id": id,
             "title": title,
             "description": "Made for this project",
-            "a2ui": a2ui
+            "pipeui": pipeui
         })
         .to_string(),
         running,
@@ -345,7 +345,7 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
         briefs[1]["inputs"]["recipes"]
             .as_str()
             .unwrap()
-            .starts_with("roadmap (Roadmap): ")
+            .starts_with("roadmap: ")
     );
     assert_eq!(record(&h, &task).conversation, Some(fresh.clone()));
     assert_eq!(h.rig.reasoner.request_count(), 1, "nothing to answer");
@@ -356,9 +356,12 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
     let dir = workspace.dir.clone();
     put(&dir, "docs/architecture.md", "# Parts\n");
     put(&dir, "src/App.tsx", "stray");
-    let architecture = json!({"components": [
-        {"id": "root", "component": "Markdown", "text": {"file": "docs/architecture.md"}}
-    ]});
+    let architecture = json!({
+        "pipeui": 1,
+        "ui": {"kind": "markdown", "id": "doc"},
+        "sources": {"file": {"kind": "file", "path": "docs/architecture.md"}},
+        "pipes": [{"from": "file.value", "to": "doc.value"}]
+    });
     h.rig.backend.inner.on_worker_outputs(Ok(vec![answer(
         "architecture",
         "Architecture",
@@ -605,7 +608,7 @@ fn ready() -> BackendStatus {
 /// The Project Agent making the panels itself: one view, then a reply.
 fn generating() -> Vec<Step> {
     vec![
-        calls(vec![call("v", PROPOSE_VIEW, view("roadmap"))]),
+        calls(vec![call("v", PROPOSE_PANEL, view("roadmap"))]),
         reply("Added a roadmap."),
     ]
 }
@@ -1266,21 +1269,12 @@ fn a_weekly_video_channel_gets_a_pipeline_a_calendar_and_assets_and_no_test_pane
     running_in(&h, &scaffold, "run_setup", "build");
     let task = h.task_started();
 
-    // The planner is told what the project is, and only general recipes:
-    // none of them is for software alone.
+    // The planner is told what the project is, and pipeui's recipes.
     let request = h.rig.backend.wait_started(2)[1].clone();
     let asked = context(&request, "request");
     assert!(asked.contains("Kind: a weekly YouTube channel"), "{asked}");
     let recipes = context(&request, "recipes");
-    for software in [
-        "test-health",
-        "api-surface",
-        "dependencies",
-        "software only",
-    ] {
-        assert!(!recipes.contains(software), "{recipes}");
-    }
-    assert!(recipes.contains("- pipeline (Pipeline): when the work moves items through stages"));
+    assert!(recipes.contains("- json-table: "), "{recipes}");
     // It plans the channel's workflow: where each episode stands, what is
     // scheduled, and the footage it keeps.
     finish(
@@ -1298,27 +1292,29 @@ fn a_weekly_video_channel_gets_a_pipeline_a_calendar_and_assets_and_no_test_pane
         .iter()
         .zip(["pipeline", "calendar", "assets"])
     {
-        let guide = item["inputs"]["recipes"].as_str().unwrap();
-        assert!(guide.starts_with(&format!("{id} (")), "{guide}");
+        assert_eq!(item["id"], id);
+        // No pipeui recipe has these names, so no recipe is handed over.
+        assert_eq!(item["inputs"]["recipes"], "");
     }
-    assert!(!context(&builder, "briefs").contains("test-health"));
 
-    // Each builder writes its recipe's file and answers with its view.
+    // Each builder writes its panel's data file and answers with its panel.
     running_in(&h, &task, "run_build", "build");
     let lander = h.rig.fs_lander.clone().unwrap();
     let workspace = polywright_core::landing::Lander::find(lander.as_ref(), &task).unwrap();
     for (path, text) in CHANNEL_FILES {
         put(&workspace.dir, path, text);
     }
-    let answers: Vec<WorkerOutput> = ["pipeline", "calendar", "assets"]
+    let answers: Vec<WorkerOutput> = ["Pipeline", "Calendar", "Assets"]
         .iter()
-        .map(|id| {
-            let recipe = polywright_a2ui::recipes()
-                .iter()
-                .find(|recipe| recipe.id == *id)
-                .unwrap();
-            let view: Value = serde_json::from_str(recipe.example).unwrap();
-            answer(id, recipe.title, view, false)
+        .zip(CHANNEL_FILES)
+        .map(|(title, (path, _))| {
+            let document = json!({
+                "pipeui": 1,
+                "ui": {"kind": "code", "id": "data", "language": "json"},
+                "sources": {"file": {"kind": "file", "path": path}},
+                "pipes": [{"from": "file.value", "to": "data.value"}]
+            });
+            answer(&title.to_lowercase(), title, document, false)
         })
         .collect();
     h.rig.backend.inner.set_worker_outputs(Ok(answers));

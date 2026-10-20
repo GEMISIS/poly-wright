@@ -1,7 +1,8 @@
 //! The nav: the project's own panels, then its tools.
 //!
-//! "NORTHSTAR PANELS" (the project's name), Project start, the generated
-//! panels in workspace order and "New panel"; then a quieter group with
+//! "NORTHSTAR PANELS" (the project's name), Project start, the pipeui
+//! panels, the older generated panels no pipeui panel replaces, in
+//! workspace order, and "New panel"; then a quieter group with
 //! History, Decisions and Agents, each with its count. Settings is not here: it is
 //! a dialog the menu bar opens. The nav is resizable, and its width is
 //! remembered.
@@ -175,9 +176,15 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             section_label(ui, &label);
             ui.add_space(space::S8);
             page_row(ui, ctx, Page::ProjectStart, Icon::Home, None);
+            for index in 0..ctx.model.pipes.panels.len() {
+                pipe_row(ui, ctx, index);
+            }
             let count = ctx.model.workspace.views.len();
             for index in 0..count {
-                panel_row(ui, ctx, index, count);
+                let id = &ctx.model.workspace.views[index].spec.id;
+                if ctx.model.pipes.get(id).is_none() {
+                    panel_row(ui, ctx, index, count);
+                }
             }
             let new_panel = NavItem {
                 label: "New panel",
@@ -228,6 +235,38 @@ fn page_row(ui: &mut Ui, ctx: &mut Ctx<'_>, page: Page, icon: Icon, badge: Optio
         }
         ctx.ui_state.page = page;
     }
+}
+
+/// The row of the pipeui panel at `index`, with its context menu: it
+/// shows the panel, and removes it after a confirmation.
+fn pipe_row(ui: &mut Ui, ctx: &mut Ctx<'_>, index: usize) {
+    let panel = &ctx.model.pipes.panels[index];
+    let (id, title) = (panel.id.clone(), panel.title.clone());
+    let state = match (panel.accepted, panel.compiled.is_some()) {
+        (_, false) => NavState::Failed,
+        (false, true) => NavState::Proposed,
+        (true, true) => NavState::Idle,
+    };
+    let page = Page::Panel(id.clone());
+    let item = NavItem {
+        label: &title,
+        selected: ctx.ui_state.page == page,
+        state,
+        icon: Some(Icon::Panel),
+        ..NavItem::default()
+    };
+    let response = nav_row(ui, item);
+    if response.clicked() {
+        ctx.ui_state.page = page;
+    }
+    let confirm = Id::unique(("polywright-remove-pipe-from-nav", &id));
+    context_menu(&response, |ui| {
+        ui.set_max_width(MENU_WIDTH);
+        if menu_item(ui, None, "Remove panel", true).clicked() {
+            ask_removal(ui, confirm);
+        }
+    });
+    confirm_removal(ui, &response, confirm, &id, &title, ctx.outbox);
 }
 
 /// The row of the panel at `index` of `count`: a field while it is being

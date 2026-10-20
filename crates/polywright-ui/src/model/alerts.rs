@@ -31,6 +31,13 @@ pub(crate) enum Alert {
         /// Why it failed, in its first line, when it did.
         failed: Option<String>,
     },
+    /// A pipeui panel's `notify` sink fired.
+    PanelNotify {
+        /// What it is about.
+        title: String,
+        /// What it says.
+        body: String,
+    },
     /// A task waits for the user.
     TaskNeedsYou {
         /// The task.

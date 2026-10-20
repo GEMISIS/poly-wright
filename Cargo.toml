@@ -150,6 +150,11 @@ sha2 = "0.11"
 # well as the bundled app; the freedesktop notification service over D-Bus
 # (zbus, the default feature) on Linux; WinRT toasts on Windows.
 notify-rust = "4.18"
+# File change notifications for pipeui panels (FSEvents, inotify,
+# ReadDirectoryChangesW), debounced to 50 ms with renames stitched into one
+# event so a panel's attached state follows its file. Worker side only.
+notify = "8.2"
+notify-debouncer-full = "0.7"
 # Random bytes for the `lev serve` sidecar's bearer token.
 getrandom = "0.4"
 # Decoding the pictures a panel's Image shows (contract §17.8), on the

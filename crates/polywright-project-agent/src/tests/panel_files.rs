@@ -1,11 +1,11 @@
 //! Panels as files, end to end: the watcher a project's window starts,
-//! moving a panel, where propose_view keeps a panel, the panel block for a
+//! moving a panel, where propose_panel keeps a panel, the panel block for a
 //! broken panel or one that shows files, and the files a specialist is told
 //! to keep current.
 
 use std::collections::BTreeMap;
 
-use polywright_backend::tools::{DISPATCH_SPECIALIST, PROPOSE_VIEW};
+use polywright_backend::tools::{DISPATCH_SPECIALIST, PROPOSE_PANEL};
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::panel::PanelStorage;
 use polywright_core::settings::{SettingsStore, UserSettings};
@@ -94,16 +94,16 @@ fn propose(id: &str, call_id: &str, storage: Option<&str>) -> polywright_backend
     let mut args = json!({
         "id": id,
         "title": "Notes",
-        "a2ui": {"components": [{"id": "root", "component": "Text", "text": "Hi"}]}
+        "pipeui": {"pipeui": 1, "ui": {"kind": "text", "text": "Hi"}}
     });
     if let Some(storage) = storage {
         args["storage"] = json!(storage);
     }
-    call(call_id, PROPOSE_VIEW, args)
+    call(call_id, PROPOSE_PANEL, args)
 }
 
 #[test]
-fn propose_view_keeps_a_panel_where_it_is_asked_or_already_is_or_the_project_keeps_them() {
+fn propose_panel_keeps_a_panel_where_it_is_asked_or_already_is_or_the_project_keeps_them() {
     let mut manifest = ProjectManifest::named("demo");
     manifest.panel_storage = Some(PanelStorage::Local);
     let rig = Rig::new(vec![
@@ -141,6 +141,85 @@ fn propose_view_keeps_a_panel_where_it_is_asked_or_already_is_or_the_project_kee
     h.stop();
 }
 
+/// A propose_panel call for `id`, whose transform reads `transforms/t.js`,
+/// bringing `assets`.
+fn scripted(
+    call_id: &str,
+    id: &str,
+    assets: Value,
+    description: &str,
+) -> polywright_backend::TurnItem {
+    let args = json!({
+        "id": id,
+        "title": "Tests",
+        "description": description,
+        "pipeui": {
+            "pipeui": 1,
+            "ui": {"kind": "text", "id": "out"},
+            "transforms": {"t": {"kind": "js", "src": "transforms/t.js"}}
+        },
+        "assets": assets
+    });
+    call(call_id, PROPOSE_PANEL, args)
+}
+
+#[test]
+fn propose_panel_checks_its_assets_then_writes_them_into_the_panel_folder() {
+    let script = json!({"transforms/t.js": "export function run() {}"});
+    let rig = Rig::new(vec![
+        calls(vec![
+            scripted("bad", "tests", json!({"transforms/t.exe": "x"}), ""),
+            scripted("missing", "tests", json!({}), ""),
+            scripted("blocked", "blocked", script.clone(), ""),
+            scripted("good", "tests", script, "warn"),
+        ]),
+        reply("Done."),
+    ]);
+    let root = rig.project.root.clone();
+    let panels = root.join(".polywright/panels");
+    std::fs::create_dir_all(&panels).unwrap();
+    std::fs::write(panels.join("blocked"), "").unwrap();
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Make a test panel");
+    h.turn_finished();
+    let request = &h.requests(2)[1];
+    let (bad, error) = result_of(request, "bad");
+    assert!(error && bad.contains("must be one of"), "{bad}");
+    assert!(
+        bad.ends_with("Fix the assets and call propose_panel again."),
+        "{bad}"
+    );
+    let (missing, error) = result_of(request, "missing");
+    assert!(
+        error && missing.contains("error[bad-asset] /transforms/t/src: no transforms/t.js"),
+        "{missing}"
+    );
+    let (blocked, error) = result_of(request, "blocked");
+    assert!(
+        error && blocked.starts_with("Could not write the panel's assets: "),
+        "{blocked}"
+    );
+    let (good, error) = result_of(request, "good");
+    assert!(!error, "{good}");
+    assert!(good.starts_with("Proposed the panel \"Tests\""), "{good}");
+    assert!(
+        good.ends_with(" Worth fixing:\nwarning[unused] (document): a warning"),
+        "{good}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(panels.join("tests/transforms/t.js")).unwrap(),
+        "export function run() {}"
+    );
+    let saved = h.rig.store.inner.load_workspace().unwrap();
+    let document = &saved.views[0].a2ui;
+    assert_eq!(
+        (document["pipeui"].clone(), document["id"].clone()),
+        (json!(1), json!("tests"))
+    );
+    h.stop();
+}
+
 #[test]
 fn the_panel_block_says_which_files_a_panel_shows_and_what_is_wrong_with_a_broken_one() {
     let broken = ViewSpec {
@@ -169,7 +248,7 @@ fn the_panel_block_says_which_files_a_panel_shows_and_what_is_wrong_with_a_broke
         block(&requests[1], "panel"),
         "The user is asking from the panel \"broken\", whose file, \
          .polywright/local/panels/broken.json, has an error: not a panel file: EOF\nTo fix it, \
-         call propose_view with the id \"broken\" and the whole panel."
+         call propose_panel with the id \"broken\" and the whole panel."
     );
     h.stop();
 }

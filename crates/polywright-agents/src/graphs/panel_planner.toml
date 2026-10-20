@@ -5,9 +5,11 @@
 #
 # survey -> plan -> summary
 #
-# A panel is an A2UI document PolyWright draws natively; its content comes
-# from files in the project (Markdown with Mermaid diagrams, JSON data), so it
-# stays current as the project changes. Planning apart from building lets a
+# A panel is a pipeui document PolyWright draws natively: a graph of
+# elements, file sources, transforms, commands and sinks joined by typed
+# pipes. Its content comes from files in the project (Markdown with Mermaid
+# diagrams, JSON data), so it stays current as the project changes, and its
+# buttons run the commands it declares. Planning apart from building lets a
 # new project's panels be planned while the scaffolder is still building it,
 # from the proposal and the scaffolder's own plan in `request`, and built as
 # soon as the scaffold lands.
@@ -16,7 +18,8 @@
 # the project facts its builder needs, and the recipe it starts from.
 # PolyWright keeps it, so it knows how many panels are coming, and hands each
 # brief to one builder. The schema cannot be written in TOML: PolyWright adds
-# it when it builds the catalog, with the A2UI guide in `guide`.
+# it when it builds the catalog, with the panel format (the pipeui catalog's
+# guide and PolyWright's rules) in `guide`.
 #
 # Guardrails (contract 16.7): `scope` names the existing panels the run may
 # change and how many new ones it may create, and `recipes` the recipes it
@@ -104,8 +107,8 @@ regions = [
     { name = "scope", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "recipes", kind = "pinned", budget = "4%", volatility = "stable" },
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
-    # The panel format, from polywright-a2ui: PolyWright fills it in.
-    { name = "guide", kind = "pinned", budget = "6%", volatility = "stable", seed = { literal = "" } },
+    # The panel format, from the pipeui catalog: PolyWright fills it in.
+    { name = "guide", kind = "pinned", budget = "10%", volatility = "stable", seed = { literal = "" } },
     # Loaded at spawn from the working copy. Missing files are skipped.
     { name = "docs", kind = "pinned", budget = "4%", volatility = "stable", seed = { files = ["README.md", "docs/architecture.md", "docs/ARCHITECTURE.md", "ARCHITECTURE.md", ".polywright/project.toml", "package.json", "Cargo.toml", "pyproject.toml", "go.mod"] } },
     { name = "tree", kind = "pinned", budget = "1%", volatility = "stable", seed = { tools = { calls = [{ tool = "list_dir", args = { path = "." } }] } } },
@@ -126,9 +129,9 @@ max_iterations = 12
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
 system_prompt = """
 You are the panel planner working for PolyWright. PolyWright's workspace
-shows panels beside the code: live views of the project, each an A2UI
-document drawn natively, whose content can come from files in the project.
-`guide` describes the format. `task` says what was asked: usually the
+shows panels beside the code: live views of the project, each a pipeui
+document drawn natively, whose content comes from files in the project and
+whose buttons run the commands it declares. `guide` describes the format. `task` says what was asked: usually the
 starting panels for a new project, sometimes one panel the user wants.
 `request` says it in the user's or PolyWright's words; for a new project it
 holds the proposal the user accepted and the scaffolder's plan, since the
@@ -152,10 +155,10 @@ batched reads (read_files takes several paths at once):
    files it keeps, the numbers it watches, the steps it repeats. Only for
    software: the manifests (package.json, Cargo.toml, pyproject.toml, go.mod
    and the like), the main parts and the files that implement each, and the
-   test command.
+   exact commands that build, test, lint or deploy it, as an argv.
 4. What exists already: `.polywright/project.toml`, and the panels in
-   `.polywright/panels/` (one JSON file each), so you add to them rather than
-   repeat them.
+   `.polywright/panels/` (one JSON file each, its assets in a folder of the
+   same name), so you add to them rather than repeat them.
 A new project may hold little more than its starting setup: then the
 proposal and the setup plan in `request` are the source of truth for what
 is planned, and you need not look for files that are not there yet.
@@ -222,47 +225,53 @@ ones: 2-4 for a new project, and one when `task` asks for one panel. Each
 should be a view the user will reach for while doing this project's work.
 
 Choose by what the project is, never assuming code. For a video channel or
-a social media account that is where each item stands (pipeline), what is
-scheduled (calendar) and the files it keeps (assets); for a routine, a
-checklist; for numbers it watches, metrics; for video worth trimming, the
-media-editor. Every recipe fits any kind of project; a panel only software
-needs (its tests, its API) is composed from the components, and only for a
-project that is software.
+a social media account that is where each item stands, what is scheduled
+and the files it keeps; for a routine, a checklist; for numbers it watches,
+a chart or a table; for its plan, a roadmap. A panel only software needs
+(its tests, its deploys, its logs) is only for a project that is software.
 
 Stay inside `scope`: change only the existing panels it names, and create
 no more new panels than it allows. Every other panel is read-only context:
-don't plan changes to it or to the files it binds. PolyWright drops a panel
+don't plan changes to it or to the files it reads or writes. PolyWright drops a panel
 outside the scope, and puts back any file outside docs/ and the panel files.
 
-Start each panel from a recipe in `recipes`. Compose a panel freely only
-when no recipe fits, and then say in its plan entry why none did.
+Start each panel from a recipe in `recipes` when one fits. Compose a panel
+from the catalog in `guide` when none does, and then say in its plan entry
+why none did.
 
 For each panel decide, in a few lines:
 - its id (lowercase letters, digits and dashes; it names the panel's file),
   its title in a word or two, and its purpose in a sentence;
 - its recipe, or none and why;
-- the visualization, as "Choose the visualization" in `guide` says;
-- the files it binds and what each holds. Prose and diagrams go in Markdown
-  under docs/; a panel's own data and assets go in its folder,
-  .polywright/panels/<id>/. Each file belongs to one panel, so builders
-  working at once never write the same file;
-- its actions: buttons whose events ask the Project Agent to do something,
-  and links to files.
+- the elements it shows, from the catalog in `guide`;
+- every file it reads and every file it writes, with its exact path and what
+  it holds; for a JSON file, its JSON Schema or shape, which the panel
+  declares in `schemas`. Prose and diagrams go in Markdown under docs/; a
+  panel's own data goes in its folder, .polywright/panels/<id>/. Each file
+  belongs to one panel, so builders working at once never write the same
+  file;
+- every command it runs: its exact argv (argv[0] a program, never a shell
+  line), what runs it (a button, a file change, a timer) and its category
+  (testing, build, code, lint, external, spending or destructive; deploying
+  or publishing is external, and always asks the user);
+- every transform: what it does, and its input and output media types (a
+  builtin when one fits, else a small JS file in transforms/);
+- its controls: buttons run declared commands or transforms, or write
+  declared files and state. Never plan an action that goes through chat:
+  only an `agent` sink, when the user means to message the Project Agent.
 
-For software, the Architecture panel binds docs/architecture.md: a short
-overview in prose, then a Mermaid flowchart of the parts in a mermaid fence,
-with a `click` line for each node that links it to the file implementing
-that part. Keep Mermaid
-to the subset `guide` names. Bind only files the panel's builder will write
-or that exist (or that the scaffolder's plan creates), and never one under
-.git/ or .polywright/worktrees/.
+For software, the Architecture panel reads docs/architecture.md: a short
+overview in prose, then a Mermaid flowchart of the parts in a diagram. Keep
+Mermaid to the subset `guide` names. Read only files the panel's builder
+will write or that exist (or that the scaffolder's plan creates), and never
+one under .git/ or .polywright/.
 
-Prefer the native components. A 3D model file in the project goes in a
-Model3D, from the model-viewer recipe. If nothing native can show what a panel
-needs (a map, a custom canvas), plan a WebView: an .html page in the panel's
-own folder, .polywright/panels/<id>/, that reads only the files it declares.
-A panel with a WebView always gets a note saying why nothing native fit: that
-note is a request for a component PolyWright does not have yet.
+Prefer the native elements. A 3D model file in the project goes in a
+model3d, a site in the project in a webview that serves its folder. If
+nothing native can show what a panel needs (a map, a custom canvas), plan a
+webview: a page in the panel's own folder, web/, with the ports it takes and
+emits. A panel with a webview always gets a note saying why nothing native
+fit: that note is a request for an element PolyWright does not have yet.
 
 Write the plan to `plan` (context_write, key "plan"), one short section per
 panel. The next stage turns each into its builder's whole brief."""
@@ -302,9 +311,11 @@ Hand back the panels in `plan`, for PolyWright, which gives each brief to
 one builder. A builder sees only its own brief, its facts and its recipe's
 guide, never this run, so each brief must stand alone:
 - id and title, as planned;
-- brief: the panel's purpose; its visualization; the files it writes, with
-  what each holds and its exact path; the files it may read; its actions;
-  its note, for a WebView; and where it is kept (`storage`);
+- brief: the panel's purpose; the elements it shows; every file it reads and
+  writes, with its exact path, what it holds and, for JSON, its schema;
+  every command, with its exact argv and its category; every transform,
+  with its input and output media types; any webview and why nothing native
+  fits; and where it is kept (`storage`);
 - facts: what its builder needs to know about the project: what it is in a
   sentence, and whether it is software; its workflow, its files and how
   they are kept; its commands, if it has any;

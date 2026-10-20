@@ -70,6 +70,15 @@ pub(crate) struct DiagramState {
     selected: Option<usize>,
 }
 
+impl DiagramState {
+    /// The Mermaid id of the node the user selected, if one is.
+    pub(crate) fn selected_node(&self) -> Option<String> {
+        let prepared = self.prepared.as_ref()?;
+        let (chart, _) = prepared.diagram.as_ref().ok()?;
+        chart.nodes.get(self.selected?).map(|node| node.id.clone())
+    }
+}
+
 /// A source parsed and laid out, and what it was made from.
 #[derive(Debug)]
 struct Prepared {

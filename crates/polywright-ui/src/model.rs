@@ -15,6 +15,7 @@ pub(crate) mod creation;
 pub(crate) mod files;
 pub(crate) mod ledger;
 pub(crate) mod notices;
+pub(crate) mod pipe;
 pub(crate) mod setup;
 pub(crate) mod tasks;
 pub(crate) mod workspace;
@@ -81,6 +82,8 @@ pub(crate) struct Model {
     pub(crate) bug_report: BugReport,
     /// The files open in the editor.
     pub(crate) files: Files,
+    /// pipeui panels.
+    pub(crate) pipes: pipe::Pipes,
     /// Whether a command could not be sent because the worker has stopped.
     pub(crate) worker_stopped: bool,
     /// Commands an event calls for, such as a fresh summary once
@@ -120,6 +123,7 @@ impl Default for Model {
             agents: Agents::default(),
             bug_report: BugReport::default(),
             files: Files::default(),
+            pipes: pipe::Pipes::default(),
             worker_stopped: false,
             follow_ups: Vec::new(),
             open_panel: None,
@@ -253,6 +257,10 @@ impl Model {
             Event::Decisions(records) => self.ledger.loaded(records),
             Event::DecisionRecorded(record) => self.ledger.recorded(record),
             Event::Workspace(manifest) => self.workspace.loaded(manifest),
+            Event::PipePanels(panels) => self.pipes.listed(panels),
+            Event::Pipe(event) => self.pipes.driver(event, &mut self.alerts),
+            Event::PipeImage { panel, key, image } => self.pipes.image((panel, key, image)),
+            Event::PipeFilesChanged { paths } => self.pipes.files_changed(paths),
             Event::PanelFiles {
                 view,
                 files,
@@ -504,7 +512,8 @@ impl Model {
             | Command::OpenFile(_)
             | Command::CloseFile(_)
             | Command::SaveFile { .. }
-            | Command::CompareFile { .. } => {}
+            | Command::CompareFile { .. }
+            | Command::Pipe(_) => {}
         }
     }
 
@@ -601,6 +610,7 @@ impl Model {
             Command::CloseFile(path) => self.files.closed(path),
             Command::SaveFile { path, text, .. } => self.files.saving(path, text),
             Command::CompareFile { path, .. } => self.files.comparing(path),
+            Command::Pipe(command) => self.pipes.sent(command),
         }
     }
 
@@ -620,6 +630,7 @@ impl Model {
         self.agents.worker_stopped();
         self.bug_report.filing = false;
         self.files.worker_stopped(WORKER_STOPPED);
+        self.pipes.answering.clear();
     }
 }
 

@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::*;
 use crate::tests::panel_page;
-use crate::{PixelRect, Theme, WebSurface};
+use crate::{PixelRect, Placement, Theme, WebSurface};
 
 /// What every fake webview was told, in order, as `<key> <call>`.
 type Log = Rc<RefCell<Vec<String>>>;
@@ -115,7 +115,10 @@ fn frame(surfaces: Vec<(WebPage, Option<PixelRect>)>) -> WebFrame {
     WebFrame {
         surfaces: surfaces
             .into_iter()
-            .map(|(page, bounds)| WebSurface { page, bounds })
+            .map(|(page, bounds)| WebSurface {
+                page,
+                placement: bounds.map_or(Placement::Hide, Placement::Show),
+            })
             .collect(),
         theme: Theme {
             dark: false,

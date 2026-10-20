@@ -1,0 +1,446 @@
+//! pipeui panels: one [`Driver`] per open project, running every pipeui
+//! panel's engine (accepted panels live, proposals in preview) on the host
+//! ports PolyWright implements here:
+//!
+//! - files ([`ports::PolyFs`]) behind the runtime [`ports::Fence`];
+//! - change notifications ([`watch::Hub`]), which also reload panels whose
+//!   files change and tell web surfaces which project files changed;
+//! - commands ([`runner::PolyRunner`]) under the project's autonomy rules,
+//!   each run an activity; "Always allow" in [`approvals`];
+//! - state ([`state::PolyState`]), written once changes settle;
+//! - transforms, through the runner [`crate::ServiceParts::transforms`]
+//!   brings.
+//!
+//! The driver starts with the workspace ([`polywright_core::Command::LoadWorkspace`])
+//! or the first [`PipeCommand`], and stops when the service closes. Every
+//! time the workspace changes (an accepted or removed panel, a panel file
+//! edited by hand or landed by a task) the panels are synced on the
+//! blocking pool and the UI gets [`Event::PipePanels`] when the list
+//! changed.
+
+mod approvals;
+mod assets;
+mod image;
+mod panels;
+mod ports;
+mod runner;
+mod state;
+mod watch;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+
+use pipeui_core::driver::{Driver, DriverEvent, DriverSink, Ports};
+use pipeui_core::engine::RunId;
+use pipeui_core::host::{ApprovalAnswer, TransformRunner};
+use pipeui_core::std_ports::SystemClock;
+use polywright_core::decision::AutonomyLevel;
+use polywright_core::worker::{Event, NoticeLevel, PipeCommand, PipeVerdict, Subject};
+use polywright_core::{ActivityId, ActivityKind, ActivityOutcome};
+use tokio::runtime::Handle;
+
+use crate::policy::EffectivePreferences;
+use crate::service::{Service, Target};
+use approvals::Approvals;
+use assets::PanelAssets;
+use panels::{Known, Step};
+use ports::{BlockingSpawner, Fence, PolyFs};
+use runner::{PolyRunner, RunHost, RunNodes};
+use state::{Debounced, PolyState};
+use watch::{Hub, Seen};
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Syncs asked for and not yet done.
+#[derive(Debug, Default)]
+struct Dirty {
+    /// Whether a sync is wanted.
+    wanted: bool,
+    /// Panels whose folders changed since the last sync.
+    touched: BTreeSet<String>,
+    /// Whether a sync job is running (it takes what is wanted).
+    running: bool,
+}
+
+/// The project's pipeui driver and everything its ports share.
+pub(crate) struct Pipeui {
+    /// Third-party transforms (JS and wasm).
+    transforms: Arc<dyn TransformRunner>,
+    /// What the running panels may read and write.
+    fence: Arc<Fence>,
+    /// The panels' assets.
+    assets: Arc<PanelAssets>,
+    /// State writes waiting for changes to settle.
+    pub(crate) writes: Arc<Debounced>,
+    /// The panels' persistent state.
+    state: Arc<PolyState>,
+    /// What the user always allowed.
+    approvals: Arc<Approvals>,
+    /// Which node each run is.
+    nodes: Arc<RunNodes>,
+    /// The driver, once started.
+    driver: Mutex<Option<Driver>>,
+    /// The project's watch, once started.
+    hub: Mutex<Option<Arc<Hub>>>,
+    /// The panels as the driver last saw them.
+    known: Mutex<BTreeMap<String, Known>>,
+    /// The panels the UI was last sent.
+    sent: Mutex<Option<Vec<polywright_core::worker::PipePanel>>>,
+    /// The service, once the driver started.
+    service: OnceLock<Weak<Service>>,
+    /// Syncs asked for.
+    dirty: Mutex<Dirty>,
+    /// Whether the driver has stopped for good.
+    stopped: AtomicBool,
+    /// How often the watch polls, when it polls rather than hearing from
+    /// the OS (tests poll).
+    pub(crate) poll: Mutex<Option<std::time::Duration>>,
+    /// Where jobs run.
+    runtime: Handle,
+}
+
+impl Pipeui {
+    /// pipeui for the project at `root`, with `transforms`, on `runtime`.
+    pub(crate) fn new(root: &Path, transforms: Arc<dyn TransformRunner>, runtime: Handle) -> Self {
+        let writes = Arc::new(Debounced::new(runtime.clone()));
+        Self {
+            transforms,
+            fence: Arc::default(),
+            assets: Arc::new(PanelAssets::new(root)),
+            state: Arc::new(PolyState::new(root, Arc::clone(&writes))),
+            writes,
+            approvals: Arc::new(Approvals::new(root)),
+            nodes: Arc::default(),
+            driver: Mutex::new(None),
+            hub: Mutex::new(None),
+            known: Mutex::default(),
+            sent: Mutex::new(None),
+            service: OnceLock::new(),
+            dirty: Mutex::default(),
+            stopped: AtomicBool::new(false),
+            poll: Mutex::new(None),
+            runtime,
+        }
+    }
+
+    /// Run `f` on the driver, if it is running.
+    fn with_driver(&self, f: impl FnOnce(&Driver)) {
+        if let Some(driver) = lock(&self.driver).as_ref() {
+            f(driver);
+        }
+    }
+}
+
+/// Run `f` with the service `weak` names, while it is alive.
+fn with_service(weak: &Weak<Service>, f: impl FnOnce(Arc<Service>)) {
+    if let Some(service) = weak.upgrade() {
+        f(service);
+    }
+}
+
+/// Where the driver's events go: to the service, while it is alive.
+fn driver_sink(weak: Weak<Service>) -> DriverSink {
+    Arc::new(move |event| with_service(&weak, |service| service.pipe_event(event)))
+}
+
+/// The service, as a command runner sees it.
+struct ServiceHost(Weak<Service>);
+
+impl RunHost for ServiceHost {
+    fn preferences(&self) -> EffectivePreferences {
+        let mut preferences = EffectivePreferences {
+            // With no service there is no one to ask, so nothing runs.
+            autonomy: AutonomyLevel::GuideMe,
+            categories: BTreeMap::new(),
+        };
+        with_service(&self.0, |service| preferences = service.preferences());
+        preferences
+    }
+
+    fn started(&self, label: String, panel: &str, run: RunId) -> Option<ActivityId> {
+        let mut started = None;
+        with_service(&self.0, |service| {
+            let id = service.announce(label, ActivityKind::Background, true);
+            let target = Target::Pipe(panel.to_owned(), run);
+            service.state().targets.insert(id, target);
+            started = Some(id);
+        });
+        started
+    }
+
+    fn finished(&self, activity: ActivityId, outcome: ActivityOutcome) {
+        with_service(&self.0, |service| {
+            service.state().targets.remove(&activity);
+            service.emit(Event::ActivityFinished {
+                id: activity,
+                outcome,
+            });
+        });
+    }
+}
+
+impl Service {
+    /// Start the project's driver and watch, once, and sync its panels.
+    pub(crate) fn start_pipeui(self: &Arc<Self>) {
+        let pipeui = &self.pipeui;
+        let weak = Arc::downgrade(self);
+        if pipeui.stopped.load(Ordering::SeqCst) || pipeui.service.set(weak.clone()).is_err() {
+            return;
+        }
+        let root = &self.project.root;
+        let seen = weak.clone();
+        let on_seen = Arc::new(move |what: Seen| {
+            with_service(&seen, |service| service.pipe_files_seen(what));
+        });
+        let poll = *lock(&pipeui.poll);
+        let hub = Hub::start(root, on_seen, poll);
+        let runner = PolyRunner {
+            root: root.clone(),
+            runtime: pipeui.runtime.clone(),
+            host: Arc::new(ServiceHost(weak.clone())),
+            approvals: Arc::clone(&pipeui.approvals),
+            nodes: Arc::clone(&pipeui.nodes),
+        };
+        let ports = Ports {
+            fs: Arc::new(PolyFs::new(root, Arc::clone(&pipeui.fence))),
+            watcher: Arc::new(hub.watcher()),
+            runner: Arc::new(runner),
+            state: pipeui.state.clone(),
+            clock: Arc::new(SystemClock::new()),
+            transforms: Arc::clone(&pipeui.transforms),
+            spawner: Arc::new(BlockingSpawner {
+                runtime: pipeui.runtime.clone(),
+            }),
+            assets: pipeui.assets.clone(),
+        };
+        *lock(&pipeui.hub) = Some(hub);
+        *lock(&pipeui.driver) = Some(Driver::start(ports, driver_sink(weak)));
+        self.pipe_sync(BTreeSet::new());
+    }
+
+    /// Stop the driver (every engine, every run) and the watch, and write
+    /// the state still waiting. Once stopped, it doesn't start again.
+    pub(crate) fn stop_pipeui(&self) {
+        let pipeui = &self.pipeui;
+        pipeui.stopped.store(true, Ordering::SeqCst);
+        if let Some(hub) = lock(&pipeui.hub).take() {
+            hub.stop();
+        }
+        let driver = lock(&pipeui.driver).take();
+        if let Some(driver) = driver {
+            // The driver's thread only stops engines once told; it never
+            // waits on the service.
+            let _ = driver.shutdown().join();
+        }
+        pipeui.writes.flush();
+    }
+
+    /// Note what the UI is told that pipeui must know: a changed workspace
+    /// may add, change or remove panels.
+    pub(crate) fn pipe_observe(&self, event: &Event) {
+        if matches!(event, Event::Workspace(_)) {
+            self.pipe_sync(BTreeSet::new());
+        }
+    }
+
+    /// Ask for a sync of the panels, `touched` among them reloaded whatever
+    /// their documents; one runs at a time, and asks that come while it
+    /// runs are taken by it.
+    pub(crate) fn pipe_sync(&self, touched: BTreeSet<String>) {
+        let Some(weak) = self.pipeui.service.get().cloned() else {
+            return;
+        };
+        {
+            let mut dirty = lock(&self.pipeui.dirty);
+            dirty.wanted = true;
+            dirty.touched.extend(touched);
+            if std::mem::replace(&mut dirty.running, true) {
+                return;
+            }
+        }
+        self.pipeui.runtime.spawn_blocking(move || {
+            with_service(&weak, |service| service.pipe_sync_loop());
+        });
+    }
+
+    /// Sync until no more are wanted.
+    fn pipe_sync_loop(&self) {
+        loop {
+            let touched = {
+                let mut dirty = lock(&self.pipeui.dirty);
+                if !dirty.wanted {
+                    dirty.running = false;
+                    return;
+                }
+                dirty.wanted = false;
+                std::mem::take(&mut dirty.touched)
+            };
+            self.pipe_sync_once(&touched);
+        }
+    }
+
+    /// One sync: the workspace as it is saved, compiled and applied.
+    fn pipe_sync_once(&self, touched: &BTreeSet<String>) {
+        let workspace = match self.store.load_workspace() {
+            Ok(workspace) => workspace,
+            Err(error) => {
+                tracing::debug!(%error, "pipeui could not read the workspace");
+                return;
+            }
+        };
+        let pipeui = &self.pipeui;
+        let state = Arc::clone(&pipeui.state);
+        let ui = move |panel: &str| state.load_ui(panel);
+        let synced = {
+            let mut known = lock(&pipeui.known);
+            panels::sync(&mut known, &workspace, touched, &pipeui.assets, &ui)
+        };
+        pipeui.fence.set(synced.declared);
+        pipeui.with_driver(|driver| {
+            for step in synced.steps {
+                match step {
+                    Step::Open(id, compiled, mode) => driver.open(&id, (*compiled).clone(), mode),
+                    Step::Reload(id, compiled) => driver.reload(&id, (*compiled).clone()),
+                    Step::Close(id) => driver.close(&id),
+                }
+            }
+        });
+        let mut sent = lock(&pipeui.sent);
+        if sent.as_ref() != Some(&synced.panels) {
+            *sent = Some(synced.panels.clone());
+            self.emit(Event::PipePanels(synced.panels));
+        }
+    }
+
+    /// What the watch saw: project files for live reload, and panels to
+    /// reload.
+    fn pipe_files_seen(&self, seen: Seen) {
+        if !seen.files.is_empty() {
+            self.emit(Event::PipeFilesChanged { paths: seen.files });
+        }
+        if seen.workspace || !seen.panels.is_empty() {
+            self.pipe_sync(seen.panels);
+        }
+    }
+
+    /// Handle a [`PipeCommand`] from a panel on screen.
+    pub(crate) fn pipe(self: &Arc<Self>, command: PipeCommand) {
+        self.start_pipeui();
+        let pipeui = &self.pipeui;
+        match command {
+            PipeCommand::Element { panel, event } => {
+                pipeui.with_driver(|driver| driver.element(&panel, event));
+            }
+            PipeCommand::Visible { panel, visible } => {
+                pipeui.with_driver(|driver| driver.visible(&panel, visible));
+            }
+            PipeCommand::Approve {
+                panel,
+                run,
+                verdict,
+            } => {
+                let answer = match verdict {
+                    PipeVerdict::Once => ApprovalAnswer::RunOnce,
+                    PipeVerdict::Always => ApprovalAnswer::AlwaysAllow,
+                    PipeVerdict::Deny => {
+                        pipeui.nodes.forget(run);
+                        ApprovalAnswer::Deny
+                    }
+                };
+                pipeui.with_driver(|driver| driver.approve(&panel, run, answer));
+            }
+            PipeCommand::Cancel { panel, run } => self.pipe_cancel(&panel, run),
+            PipeCommand::AskFix {
+                panel,
+                node,
+                diagnostic,
+            } => {
+                let title = self.pipe_title(&panel);
+                let text = format!(
+                    "The \"{title}\" panel ({panel}) has a problem at its node \"{node}\": \
+                     {diagnostic}. Please fix the panel."
+                );
+                self.pipe_to_agent(&panel, text);
+            }
+            PipeCommand::SaveUiState { panel, state } => pipeui.state.save_ui(&panel, &state),
+            PipeCommand::DecodeImage { panel, key, source } => {
+                let root = self.project.root.clone();
+                self.spawn(Box::new(move |service| {
+                    let image = image::decode(&root, &source);
+                    service.emit(Event::PipeImage { panel, key, image });
+                }));
+            }
+        }
+    }
+
+    /// Cancel the run `run` of the panel `panel`: its command node's
+    /// current run, while it is known.
+    pub(crate) fn pipe_cancel(&self, panel: &str, run: RunId) {
+        match self.pipeui.nodes.node(panel, run) {
+            Some(node) => self
+                .pipeui
+                .with_driver(|driver| driver.cancel(panel, &node)),
+            None => {
+                let run = run.0;
+                tracing::debug!(%panel, run, "cancel ignored: the run is not known");
+            }
+        }
+    }
+
+    /// The title of the panel `panel`, or its id when it isn't known.
+    fn pipe_title(&self, panel: &str) -> String {
+        lock(&self.pipeui.sent)
+            .iter()
+            .flatten()
+            .find(|known| known.id == panel)
+            .map_or_else(|| panel.to_owned(), |known| known.title.clone())
+    }
+
+    /// Send `text` from the panel `panel` to the Project Agent, in the open
+    /// conversation; refused when none is open.
+    fn pipe_to_agent(self: &Arc<Self>, panel: &str, text: String) {
+        let current = self.state().current.clone();
+        match current {
+            Some(id) => self.send_message(&id, text, Some(panel.to_owned()), None),
+            None => self.refuse_with(
+                NoticeLevel::Warning,
+                Subject::View(panel.to_owned()),
+                "Open a conversation before using a panel that talks to the Project Agent."
+                    .to_owned(),
+            ),
+        }
+    }
+
+    /// What the driver reported: to the UI, and an `agent` sink's message
+    /// to the Project Agent, a `notify` sink's as a notice.
+    fn pipe_event(self: &Arc<Self>, event: DriverEvent) {
+        match &event {
+            DriverEvent::Agent {
+                panel,
+                node,
+                message,
+            } => {
+                let title = self.pipe_title(panel);
+                let body = match message.as_text() {
+                    Ok(text) => text.to_owned(),
+                    Err(_) => format!("({} bytes of {})", message.len(), message.mime),
+                };
+                let text = format!("[panel \"{title}\" · {node}] {body}");
+                self.pipe_to_agent(panel, text);
+            }
+            DriverEvent::Notify { title, body, .. } => self.emit(Event::Notice {
+                level: NoticeLevel::Info,
+                text: format!("{title}: {body}"),
+            }),
+            _ => {}
+        }
+        self.emit(Event::Pipe(event));
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -50,10 +50,11 @@ use crate::editor::Editor;
 use crate::panel_state::StateWrites;
 use crate::panel_watch::{POLL_EVERY_MS, Watch};
 use crate::pipeline::{BUILDERS_EVERY_MS, PanelTask};
+use crate::pipeui::Pipeui;
 use crate::policy::{self, EffectivePreferences};
 use crate::specialists::Proposed;
 use crate::tasks::LiveTask;
-use crate::{BoundFiles, ServiceParts, ViewValidator};
+use crate::{PanelValidator, ServiceParts};
 
 /// Work for a blocking thread.
 pub(crate) type Job = Box<dyn FnOnce(&Arc<Service>) + Send>;
@@ -67,6 +68,8 @@ pub(crate) enum Target {
     Turn(ConversationId),
     /// A specialist task.
     Task(TaskId),
+    /// A pipeui panel's command run: the panel and the run.
+    Pipe(String, pipeui_core::engine::RunId),
 }
 
 /// Everything the service tracks in memory.
@@ -125,8 +128,7 @@ pub(crate) struct Service {
     pub(crate) backend: Arc<dyn Backend>,
     pub(crate) reasoner: Arc<dyn Reasoner>,
     pub(crate) catalog: AgentCatalog,
-    pub(crate) validate_view: ViewValidator,
-    pub(crate) bound_files: BoundFiles,
+    pub(crate) validate_panel: PanelValidator,
     pub(crate) runtime: Handle,
     pub(crate) events: EventSender,
     /// Jobs in flight.
@@ -153,6 +155,8 @@ pub(crate) struct Service {
     pub(crate) panel_poll_ms: AtomicU64,
     /// Where to look for evidence of how the user works.
     pub(crate) surroundings: Surroundings,
+    /// The project's pipeui driver and its host ports.
+    pub(crate) pipeui: Pipeui,
     /// Setting the project up, while it runs: kept apart from [`State`] so
     /// a step can be recorded with the state's lock held.
     pub(crate) record: Mutex<Option<CreationRecord>>,
@@ -176,6 +180,11 @@ impl Service {
     /// sending its events to `events`.
     pub(crate) fn new(parts: ServiceParts, runtime: Handle, events: EventSender) -> Arc<Self> {
         let busy = Arc::new(AtomicUsize::new(0));
+        let pipeui = Pipeui::new(
+            &parts.project.root,
+            Arc::clone(&parts.transforms),
+            runtime.clone(),
+        );
         let actions = Actions::new(
             events.clone(),
             runtime.clone(),
@@ -192,8 +201,7 @@ impl Service {
             backend: parts.backend,
             reasoner: parts.reasoner,
             catalog: parts.catalog,
-            validate_view: parts.validate_view,
-            bound_files: parts.bound_files,
+            validate_panel: parts.validate_panel,
             runtime,
             events,
             busy,
@@ -207,6 +215,7 @@ impl Service {
             panels: Watch::default(),
             panel_poll_ms: AtomicU64::new(POLL_EVERY_MS),
             surroundings: parts.surroundings,
+            pipeui,
             record: Mutex::new(None),
             editor: Editor::default(),
             state_writes: StateWrites::default(),
@@ -240,6 +249,7 @@ impl Service {
     pub(crate) fn emit(&self, event: Event) {
         self.panels.observe(&event);
         self.editor.observe(&event);
+        self.pipe_observe(&event);
         self.events.emit(event);
     }
 
@@ -373,6 +383,7 @@ impl Service {
             Command::LoadWorkspace => {
                 self.load_workspace();
                 self.watch_panels();
+                self.start_pipeui();
             }
             Command::AcceptView(id) => self.edit_view(&id, true),
             Command::RemoveView(id) => self.edit_view(&id, false),
@@ -442,6 +453,7 @@ impl Service {
                 text,
                 file,
             } => self.send_message(&conversation, text, None, Some(file)),
+            Command::Pipe(command) => self.pipe(command),
         }
     }
 
@@ -724,6 +736,7 @@ impl Service {
                 self.stop_turn(&conversation, Subject::Activity(id))
             }
             Some(Target::Task(task)) => self.stop_task(&task, Subject::Activity(id)),
+            Some(Target::Pipe(panel, run)) => self.pipe_cancel(&panel, run),
             // Unknown and finished ids are ignored quietly: headless clients
             // send Cancel(ActivityId(0)) as a liveness probe.
             None => {

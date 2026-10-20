@@ -26,8 +26,13 @@ dunce = { workspace = true }
 diffy = { workspace = true }
 zip = { workspace = true }
 image = { workspace = true }
+# pipeui panels: the driver and engine, and their host ports implemented here.
+pipeui-core = { workspace = true, features = ["std-ports"] }
+notify = { workspace = true }
+notify-debouncer-full = { workspace = true }
 
 [dev-dependencies]
+pipeui-core = { workspace = true, features = ["std-ports", "test-support"] }
 polywright-testkit = { workspace = true }
 tempfile = { workspace = true }
 

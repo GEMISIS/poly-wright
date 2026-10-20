@@ -118,6 +118,32 @@ fn labels(menu: &Menu) -> Vec<String> {
 }
 
 #[test]
+fn a_label_change_updates_the_native_bar_in_place_and_a_new_panel_rebuilds_it() {
+    let _trace = tracing_guard();
+    let mut rig = native();
+    rig.harness.run();
+    let rebuilds = *rig.rebuilds.try_lock().expect("rebuilds");
+    assert!(rebuilds >= 1, "built on the first frame");
+    rig.choose(MenuAction::ToggleDrawer);
+    rig.harness.step();
+    assert!(labels(&rig.last_synced()[1]).contains(&"Show Project Agent".to_string()));
+    assert_eq!(
+        *rig.rebuilds.try_lock().expect("rebuilds"),
+        rebuilds,
+        "changed in place"
+    );
+    rig.emit(Event::Workspace(WorkspaceManifest {
+        views: vec![view("todos", "Todos", TODO_VIEW, true)],
+    }));
+    rig.harness.run();
+    assert_eq!(
+        *rig.rebuilds.try_lock().expect("rebuilds"),
+        rebuilds + 1,
+        "a new item is a new structure"
+    );
+}
+
+#[test]
 fn the_native_menu_bar_follows_the_window() {
     let _trace = tracing_guard();
     let mut rig = native();

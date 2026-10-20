@@ -11,8 +11,10 @@
 //! `parameters` is a JSON Schema written to match its argument type in
 //! [`polywright_backend::tools`] exactly: the same field names, the same
 //! required fields, and the same snake_case enum values. The Project Agent's
-//! instructions already end with [`polywright_a2ui::authoring_guide`]; the
-//! service appends the specialist list and the user's preferences after it.
+//! instructions already end with the panel format (PolyWright's pipeui
+//! catalog guide, then where panels are kept, how their commands are
+//! approved, the web surfaces and the recipes); the service appends the
+//! specialist list and the user's preferences after it.
 //!
 //! # The specialists
 //!
@@ -33,9 +35,10 @@
 //! ([`polywright_backend::tools::PanelsPlanned`]). Its task then runs the
 //! panel builder ([`AgentCatalog::panel_builder`]) on those briefs: its
 //! `build` stage fans out to [`polywright_backend::tools::PANEL_BUILDER_STAGE`],
-//! one worker per panel, each worker's answer is a panel file
-//! ([`polywright_core::panel::PanelFile`]), checked by Leviath against the
-//! view schema of polywright-a2ui, and it ends with a
+//! one worker per panel, each worker's answer is a panel,
+//! `{id, title, description, pipeui}`, checked by Leviath against the pipeui
+//! catalog's document schema (its assets it writes into the panel's folder),
+//! and it ends with a
 //! [`polywright_backend::tools::PanelsDesigned`].
 //!
 //! Four more graphs are not dispatchable, and answer in JSON rather than
@@ -58,6 +61,7 @@
 
 use polywright_backend::{AgentCatalog, AgentDefinition};
 
+mod guide;
 mod instructions;
 mod panels;
 mod specialists;

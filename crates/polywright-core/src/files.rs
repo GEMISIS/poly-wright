@@ -19,7 +19,7 @@ pub(crate) fn read_if_exists(path: &Path) -> io::Result<Option<String>> {
 /// new one, never a half-written one: write a temporary file next to it,
 /// flush it to disk, then rename it over `path`. Creates `path`'s parent
 /// directories first. On failure the temporary file is removed.
-pub(crate) fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
+pub fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
     let temp = temp_path(path);
     let result = std::fs::create_dir_all(path.parent().unwrap_or(Path::new("")))
         .and_then(|()| std::fs::File::create(&temp))

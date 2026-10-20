@@ -18,7 +18,10 @@
 //! shell draws it as a strip above the toolbar and handles its shortcuts
 //! itself, through [`shortcuts`].
 
+pub mod diff;
 pub(crate) mod strip;
+
+pub use diff::{ItemChange, MenuChange, MenuPath};
 
 use std::path::PathBuf;
 
@@ -125,8 +128,13 @@ pub struct Menu {
 /// A menu bar the platform draws, such as macOS's. The binary implements
 /// it; the shell keeps it in sync and applies what the user chose.
 pub trait NativeMenu {
-    /// Show `menus`, replacing what was shown.
+    /// Show `menus`, replacing what was shown: the first bar, and any whose
+    /// structure changed ([`diff::diff`]).
     fn sync(&mut self, menus: &[Menu]);
+
+    /// Change the items `changes` name in place, keeping everything else:
+    /// the bar's structure is as last synced.
+    fn update(&mut self, changes: &[ItemChange]);
 
     /// The commands chosen since the last call, oldest first.
     fn take_actions(&mut self) -> Vec<MenuAction>;

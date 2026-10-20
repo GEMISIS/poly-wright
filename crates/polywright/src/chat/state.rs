@@ -326,6 +326,10 @@ impl ChatState {
             | Event::PanelFiles { .. }
             | Event::PanelPending { .. }
             | Event::PanelsBuilding { .. }
+            | Event::Pipe(_)
+            | Event::PipePanels(_)
+            | Event::PipeImage { .. }
+            | Event::PipeFilesChanged { .. }
             | Event::ProjectConfig(_)
             | Event::ActivityStarted { .. }
             | Event::ActivityFinished { .. }

@@ -80,6 +80,18 @@ fn the_hitch_threshold_is_a_60_hz_deadline() {
 }
 
 #[test]
+fn a_rate_counts_the_last_second() {
+    let mut rate = Rate::default();
+    assert_eq!(rate.per_second(0.0), 0.0);
+    rate.record(1.0);
+    rate.record(1.5);
+    assert_eq!(rate.per_second(1.9), 2.0);
+    rate.record(2.4);
+    assert_eq!(rate.per_second(2.4), 2.0, "the first is over a second old");
+    assert_eq!(rate.per_second(10.0), 0.0);
+}
+
+#[test]
 fn percentile_handles_the_edges() {
     assert_eq!(percentile(&[1.0, 2.0], 0.0), 1.0);
     assert_eq!(percentile(&[1.0, 2.0], 1.0), 2.0);

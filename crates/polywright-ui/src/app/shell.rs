@@ -14,8 +14,8 @@ use polywright_core::launcher::{
 
 use super::PolyWrightApp;
 use crate::menu::{
-    self, MenuAction, MenuState, PanelItem, ProjectMenu, RELEASE_NOTES_URL, REPOSITORY_URL,
-    RecentItem, menu_model,
+    self, MenuAction, MenuState, ProjectMenu, RELEASE_NOTES_URL, REPOSITORY_URL, RecentItem,
+    menu_model,
 };
 use crate::screens::Screen;
 use crate::screens::about::{self, About};
@@ -198,16 +198,7 @@ impl PolyWrightApp {
                 workspace: project.mode == ProjectMode::Workspace,
                 drawer_open: project.ui_state.drawer_open,
                 nav_visible: !project.ui_state.nav_hidden,
-                panels: project
-                    .model
-                    .workspace
-                    .views
-                    .iter()
-                    .map(|view| PanelItem {
-                        id: view.spec.id.clone(),
-                        title: view.spec.title.clone(),
-                    })
-                    .collect(),
+                panels: project.panel_items(),
             }),
         };
         MenuState {
@@ -225,14 +216,22 @@ impl PolyWrightApp {
         menu_model(&self.menu_state(ctx))
     }
 
-    /// Send the menus to the native menu bar if they changed this frame.
-    /// Called once the frame is drawn, so the bar shows what the window
-    /// shows without waiting for another frame.
-    pub(super) fn sync_menus(&mut self, ctx: &egui::Context) {
+    /// Send the menus to the native menu bar if they changed this frame:
+    /// in place when only labels, enabled and check states changed, else
+    /// rebuilt (counted at `now`, for the debug window). Called once the
+    /// frame is drawn, so the bar shows what the window shows without
+    /// waiting for another frame.
+    pub(super) fn sync_menus(&mut self, ctx: &egui::Context, now: f64) {
         let menus = self.menus(ctx);
         if menus != self.shell.menus {
             if let Some(native) = self.services.native_menu.as_mut() {
-                native.sync(&menus);
+                match menu::diff::diff(&self.shell.menus, &menus) {
+                    Some(changes) => native.update(&changes),
+                    None => {
+                        native.sync(&menus);
+                        self.menu_rebuilds.record(now);
+                    }
+                }
             }
             self.shell.menus = menus;
         }
