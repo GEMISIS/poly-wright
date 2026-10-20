@@ -1301,8 +1301,14 @@ fn two_tasks_that_add_the_same_panel_page_resolve_and_land() {
         })
         .count();
     assert_eq!(cards, 2);
-    // History holds both, newest first.
-    let history = all
+    // History holds both, newest first. It is sent after the landing, so
+    // wait for it rather than read the events seen so far.
+    h.until("history with both tasks", &|seen| {
+        seen.iter()
+            .any(|e| matches!(e, Event::History(history) if history.len() == 2))
+    });
+    let history = h
+        .all()
         .iter()
         .rev()
         .find_map(|e| match e {
@@ -1310,7 +1316,6 @@ fn two_tasks_that_add_the_same_panel_page_resolve_and_land() {
             _ => None,
         })
         .unwrap();
-    assert_eq!(history.len(), 2);
     assert_eq!(history[0].task, second);
     h.stop();
 }
