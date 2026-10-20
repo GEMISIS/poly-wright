@@ -15,6 +15,10 @@ members = [
     "crates/polywright-webview",
     "crates/polywright-landing",
     "crates/polywright-testkit",
+    "crates/pipeui-core",
+    "crates/pipeui-egui",
+    "crates/pipeui-wasm",
+    "crates/pipeui-web",
     "xtask",
 ]
 # The screenshot gallery renders through egui_kittest's `wgpu` feature, which
@@ -74,6 +78,12 @@ polywright-diagram = { path = "crates/polywright-diagram" }
 polywright-webview = { path = "crates/polywright-webview" }
 polywright-landing = { path = "crates/polywright-landing" }
 polywright-testkit = { path = "crates/polywright-testkit" }
+# pipeui: dynamic, pipe-based agent UIs. Generic crates that never depend on
+# a polywright-* crate (`cargo xtask structure` enforces it).
+pipeui-core = { path = "crates/pipeui-core" }
+pipeui-egui = { path = "crates/pipeui-egui" }
+pipeui-wasm = { path = "crates/pipeui-wasm" }
+pipeui-web = { path = "crates/pipeui-web" }
 
 # The native shell. Default features (wgpu renderer, winit with X11 and Wayland
 # loaded at runtime, accesskit, default fonts) plus `persistence` so settings
@@ -83,6 +93,9 @@ eframe = { version = "0.37", features = ["persistence"] }
 # drive the real `eframe::App`. Never `wgpu`/`snapshot`, which need a GPU and
 # produce per-OS image diffs.
 egui_kittest = { version = "0.37", features = ["eframe"] }
+# pipeui-egui draws panels with egui alone, at the version eframe brings, so
+# a host on eframe shares one egui.
+egui = "0.37"
 # Audio output for UI sound cues. `playback` pulls in cpal (ALSA on Linux);
 # decoders are off because every cue is synthesized in code.
 rodio = { version = "0.23", default-features = false, features = ["playback"] }
@@ -92,6 +105,9 @@ anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# pipeui-core's driver: an unbounded control inbox and a bounded data inbox
+# per project. Already in the tree through eframe.
+crossbeam-channel = "0.5"
 toml = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 # The `log` feature is on for every target. On Linux, eframe's calloop turns it

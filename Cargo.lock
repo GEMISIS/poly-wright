@@ -4052,6 +4052,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "pipeui-core"
+version = "0.1.0"
+dependencies = [
+ "crossbeam-channel",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "pipeui-egui"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "pipeui-core",
+]
+
+[[package]]
+name = "pipeui-wasm"
+version = "0.1.0"
+dependencies = [
+ "pipeui-core",
+]
+
+[[package]]
+name = "pipeui-web"
+version = "0.1.0"
+dependencies = [
+ "pipeui-core",
+]
+
+[[package]]
 name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"

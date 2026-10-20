@@ -490,6 +490,100 @@ fn a_malformed_ui_manifest_is_an_error() {
     assert!(ui_dependency_violations("[dependencies\n").is_err());
 }
 
+// ── pipeui's independence ────────────────────────────────────────────────────
+
+/// A member named `name` with this manifest body.
+fn named(name: &str, body: &str) -> Member {
+    member(
+        &format!("crates/{name}"),
+        format!("[package]\nname = \"{name}\"\n{body}"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn pipeui_may_depend_on_anything_but_polywright() {
+    let members = [
+        named(
+            "pipeui-core",
+            "[dependencies]\nserde = \"1\"\n[dev-dependencies]\nserde_json = \"1\"\n",
+        ),
+        named(
+            "pipeui-egui",
+            "[dependencies]\npipeui-core = { workspace = true }\negui = \"0.37\"\n",
+        ),
+        // PolyWright may depend on pipeui, and on anything else.
+        named(
+            "polywright-ui",
+            "[dependencies]\npipeui-egui = { workspace = true }\negui = \"0.37\"\n",
+        ),
+    ];
+    assert!(pipeui_violations(&members).unwrap().is_empty());
+}
+
+#[test]
+fn a_polywright_dependency_in_any_pipeui_table_is_reported() {
+    let web = named(
+        "pipeui-web",
+        "[dependencies]\npolywright-core = { workspace = true }\n\
+         [dev-dependencies]\npolywright-testkit = { workspace = true }\n\
+         [build-dependencies]\nhelper = { package = \"polywright-xtask\", version = \"1\" }\n\
+         [target.'cfg(unix)'.dev-dependencies]\npolywright-webview = \"0.1\"\n",
+    );
+    let found = pipeui_violations(&[web]).unwrap();
+    assert_eq!(found.len(), 4, "{found:?}");
+    assert!(
+        found[0]
+            .starts_with("crates/pipeui-web/Cargo.toml has `polywright-core` in [dependencies]"),
+        "{found:?}"
+    );
+    assert!(
+        found[1].contains("`polywright-testkit` in [dev-dependencies]"),
+        "{found:?}"
+    );
+    assert!(
+        found[2].contains("`polywright-xtask` in [build-dependencies]"),
+        "{found:?}"
+    );
+    assert!(
+        found[3].contains("`polywright-webview` in [target.'cfg(unix)'.dev-dependencies]"),
+        "{found:?}"
+    );
+    assert!(found[0].contains("stay reusable"), "{found:?}");
+}
+
+#[test]
+fn pipeui_core_stays_ui_agnostic_and_sans_io() {
+    let core = named(
+        "pipeui-core",
+        "[dependencies]\negui = \"0.37\"\nrt = { package = \"tokio\", version = \"1\" }\n\
+         [target.'cfg(target_os = \"macos\")'.dependencies]\nwry = \"0.57\"\n\
+         [dev-dependencies]\neframe = \"0.37\"\n",
+    );
+    let found = pipeui_violations(&[core]).unwrap();
+    assert_eq!(found.len(), 4, "{found:?}");
+    for banned in PIPEUI_CORE_DENYLIST {
+        assert!(
+            found.iter().any(|m| m.contains(&format!("`{banned}`"))),
+            "{banned}: {found:?}"
+        );
+    }
+    assert!(found[0].contains("UI-agnostic and sans-IO"), "{found:?}");
+    // The renderer crates may use them.
+    let egui = named("pipeui-egui", "[dependencies]\negui = \"0.37\"\n");
+    assert!(pipeui_violations(&[egui]).unwrap().is_empty());
+}
+
+#[test]
+fn a_malformed_pipeui_manifest_is_an_error() {
+    let broken = Member {
+        path: "crates/pipeui-core".to_owned(),
+        name: "pipeui-core".to_owned(),
+        manifest: "[dependencies\n".to_owned(),
+    };
+    assert!(pipeui_violations(&[broken]).is_err());
+}
+
 // ── Reporting ────────────────────────────────────────────────────────────────
 
 #[test]
@@ -499,17 +593,24 @@ fn problems_lists_every_rule_in_order() {
             measured("crates/x/src/long.rs", MAX_PRODUCTION_LINES + 1),
             measured("crates/x/src/short.rs", 10),
         ],
-        &[member_with("crates/x", "")],
+        &[
+            member_with("crates/x", ""),
+            named(
+                "pipeui-core",
+                "[dependencies]\npolywright-core = \"0.1\"\n[lints]\nworkspace = true\n",
+            ),
+        ],
         "[dependencies]\nrodio = \"0.23\"\n",
     )
     .unwrap();
-    assert_eq!(found.len(), 3, "{found:?}");
+    assert_eq!(found.len(), 4, "{found:?}");
     assert!(
         found[0].starts_with("crates/x/src/long.rs holds 1201"),
         "{found:?}"
     );
     assert!(found[1].contains("[lints] workspace = true"), "{found:?}");
     assert!(found[2].contains("`rodio`"), "{found:?}");
+    assert!(found[3].contains("`polywright-core`"), "{found:?}");
 }
 
 #[test]
