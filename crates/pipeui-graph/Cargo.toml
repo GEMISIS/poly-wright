@@ -1,5 +1,5 @@
 [package]
-name = "polywright-diagram"
+name = "pipeui-graph"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -7,9 +7,11 @@ authors.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-description = "Mermaid flowcharts for PolyWright's panels: a validated subset, and a deterministic layered layout"
+description = "Graphs for pipeui's panels: the graph+json model, a validated Mermaid subset, and a deterministic layered layout"
 
 [dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [lints]

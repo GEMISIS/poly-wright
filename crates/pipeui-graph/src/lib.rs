@@ -1,6 +1,12 @@
-//! Mermaid flowcharts for PolyWright's panels: a validated subset of
-//! Mermaid's flowchart syntax, and a deterministic layered layout that the
-//! UI draws natively.
+//! Graphs for pipeui's panels: the [`Graph`] model
+//! (`application/vnd.pipeui.graph+json`), a validated subset of Mermaid's
+//! flowchart syntax, and a deterministic layered layout that a UI draws
+//! natively.
+//!
+//! [`Graph::from_json`] reads a graph's JSON, with errors that point at the
+//! problem, and [`Graph::from_mermaid`] reads a Mermaid flowchart as one.
+//! [`layout_graph`] places a graph, leaving nodes with a `position` where
+//! they are.
 //!
 //! [`parse`] reads a diagram's source into a [`Flowchart`], or into a
 //! [`DiagramError`] that gives the line and column of the first problem and
@@ -10,7 +16,7 @@
 //! depends on a UI toolkit, and it does no I/O.
 //!
 //! ```
-//! use polywright_diagram::{Measure, Size, layout, parse};
+//! use pipeui_graph::{Measure, Size, layout, parse};
 //!
 //! let chart = parse("flowchart LR\n  web[Web app] -->|REST| api[API]").unwrap();
 //! let placed = layout(&chart, &|item| match item {
@@ -148,10 +154,15 @@
 //! whatever its direction.
 
 mod geometry;
+mod graph;
 mod layout;
 mod parse;
 
 pub use geometry::{Point, Rect, Size};
+pub use graph::{
+    EdgeArrows, EdgeLine, EdgeStyle, GRAPH, Graph, GraphEdge, GraphError, GraphGroup, GraphMeasure,
+    GraphNode, NodeAction, NodeShape, NodeStyle, Position, layout_graph,
+};
 pub use layout::layout;
 pub use parse::parse;
 
@@ -187,17 +198,24 @@ impl Flowchart {
     }
 }
 
-/// Which way a flowchart flows.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+/// Which way a flowchart or a graph flows. In a graph's JSON it is `TD`
+/// (or `TB`), `BT`, `LR` or `RL`.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Direction {
     /// Top down: `TD` or `TB`.
     #[default]
+    #[serde(rename = "TD", alias = "TB")]
     TopDown,
     /// Bottom up: `BT`.
+    #[serde(rename = "BT")]
     BottomUp,
     /// Left to right: `LR`.
+    #[serde(rename = "LR")]
     LeftRight,
     /// Right to left: `RL`.
+    #[serde(rename = "RL")]
     RightLeft,
 }
 

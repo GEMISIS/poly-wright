@@ -1,7 +1,7 @@
 //! pipeui panels, as the worker reports them: the panel list, each panel's
 //! approvals waiting for the user and the problems found while running,
-//! and what arrived for the views (updates, decoded images, changed files)
-//! until the project screen hands it on.
+//! and what arrived for the views (updates, decoded images, changed files,
+//! what a panel asked to open) until the project screen hands it on.
 //!
 //! The engines run on the worker; nothing here runs a panel. The views
 //! themselves (each panel's element tree and UI state) are the project
@@ -13,6 +13,7 @@ use pipeui_core::diag::Report;
 use pipeui_core::driver::DriverEvent;
 use pipeui_core::engine::{RunId, Update};
 use pipeui_core::host::ApprovalRequest;
+use pipeui_core::open::OpenRequest;
 use polywright_core::worker::{DecodedImage, PipeCommand, PipePanel};
 
 use super::alerts::Alert;
@@ -40,6 +41,8 @@ pub(crate) struct Pipes {
     images: Vec<ImageArrival>,
     /// Project files that changed, not yet handed to the web host.
     files: Vec<String>,
+    /// What panels asked to open, by panel, not yet opened.
+    opens: Vec<(String, OpenRequest)>,
 }
 
 impl Pipes {
@@ -90,6 +93,7 @@ impl Pipes {
             }
             // The worker posts an agent sink's message itself.
             DriverEvent::Agent { .. } => {}
+            DriverEvent::Open { panel, request, .. } => self.opens.push((panel, request)),
         }
     }
 
@@ -129,6 +133,11 @@ impl Pipes {
     /// The changed files since the last call.
     pub(crate) fn take_files(&mut self) -> Vec<String> {
         std::mem::take(&mut self.files)
+    }
+
+    /// What panels asked to open since the last call, by panel.
+    pub(crate) fn take_opens(&mut self) -> Vec<(String, OpenRequest)> {
+        std::mem::take(&mut self.opens)
     }
 }
 

@@ -85,6 +85,26 @@ impl SettingsSection {
         }
     }
 
+    /// What a panel's `open` request calls it, one of
+    /// [`polywright_core::pipe_catalog::SETTINGS_SECTIONS`].
+    pub(crate) fn slug(self) -> &'static str {
+        match self {
+            Self::General => "general",
+            Self::Notifications => "notifications",
+            Self::Model => "model",
+            Self::Project => "project",
+            Self::Workspace => "workspace",
+            Self::Decisions => "decisions",
+            Self::Setup => "setup",
+            Self::Advanced => "advanced",
+        }
+    }
+
+    /// The section a panel's `open` request calls `slug`.
+    pub(crate) fn from_slug(slug: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|section| section.slug() == slug)
+    }
+
     /// The section's icon in the list.
     fn icon(self) -> Icon {
         match self {

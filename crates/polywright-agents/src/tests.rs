@@ -378,10 +378,17 @@ fn propose_panel_takes_the_panel_its_instructions_describe() {
     assert_eq!(pipeui["type"], "object");
     let says = pipeui["description"].as_str().unwrap_or_default();
     assert!(says.contains("instructions"), "points at the format");
-    // The format is in the instructions, PolyWright's diagram included.
+    // The format is in the instructions, PolyWright's open targets included.
     let instructions = &catalog().project_agent.instructions;
     assert!(instructions.contains(&crate::guide::panel_guide()));
-    assert!(instructions.contains("diagram"), "names the diagram");
+    assert!(instructions.contains("## graph"), "names the graph");
+    for target in polywright_core::pipe_catalog::OPEN_TARGETS {
+        assert!(
+            instructions.contains(target.summary),
+            "opens {}",
+            target.name
+        );
+    }
     // The assets' caps and extensions are in their description.
     let assets = parameters["properties"]["assets"]["description"]
         .as_str()
@@ -2255,7 +2262,7 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     for phrase in [
         "`recipes` holds the guide of the recipe",
         "Write nothing outside docs/ and your panel's folder",
-        "PolyWright puts your panel in the project as soon as it is accepted, and stops you",
+        "PolyWright puts your panel in the project as soon as it is accepted, and stops you only if you keep going",
         "The project may be any kind of work, not only code",
         "only when the project is software",
         "JS transforms in transforms/",
@@ -2267,9 +2274,10 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     ] {
         assert!(words.contains(phrase), "the builder says {phrase:?}");
     }
-    // A builder PolyWright stopped once its panel was in succeeded.
+    // A builder stopped a minute after its panel was in may have succeeded.
     let check = prompt_words(designer_stage(graph, "check"));
-    assert!(check.contains("A builder PolyWright stopped after its panel was accepted succeeded"));
+    assert!(check.contains("A builder reported as cancelled may still have succeeded"));
+    assert!(check.contains("if its panel file is in `.polywright/panels/`, it succeeded"));
     // Its answer is a panel around the catalog's document schema; the
     // summary's is PanelsDesigned.
     assert_eq!(worker["output"]["format"], "json");

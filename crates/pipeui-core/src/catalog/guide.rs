@@ -71,6 +71,18 @@ run signal does while it runs: ignore (default), restart, or queue one more.
 state to a button's busy or a progress element.
 ";
 
+/// The open targets section, before the generated targets.
+const OPEN_TARGETS: &str = "\
+# Open targets
+
+An open sink opens {\"target\": <name>, ...the target's fields} \
+(application/vnd.pipeui.open+json). A file ref, a project path (\"src/main.rs#L12C3\" for \
+line 12, column 3) or an event's href or hit opens a file, so a markdown link or a graph's \
+open pipes straight in. It opens only in answer to the user (an element event, directly or \
+through transforms); an open caused by a timer, a file change or a command is dropped. The \
+targets this app opens:
+";
+
 /// The webview section.
 const WEBVIEWS: &str = "\
 # Webviews
@@ -138,6 +150,12 @@ pub(super) fn guide(catalog: &Catalog) -> String {
         }
         text
     });
+    out.push('\n');
+    out.push_str(OPEN_TARGETS);
+    for target in catalog.open_targets() {
+        let _ = writeln!(out, "\n## {}\n{}", target.name, target.summary);
+        field_lines(&mut out, target.fields, "");
+    }
     out.push_str("\n# Pipe fields\n");
     field_lines(&mut out, shape::PIPE, "");
     out.push('\n');
@@ -344,6 +362,7 @@ fn sink_for(kind: &str) -> crate::doc::Sink {
         "file" => serde_json::json!({"kind": "file", "path": "a"}),
         "state" => serde_json::json!({"kind": "state"}),
         "agent" => serde_json::json!({"kind": "agent"}),
+        "open" => serde_json::json!({"kind": "open"}),
         _ => serde_json::json!({"kind": "notify"}),
     };
     serde_json::from_value(json).unwrap_or(crate::doc::Sink::Notify { title: None })
@@ -396,6 +415,25 @@ pub(super) fn markdown(catalog: &Catalog) -> String {
             builtin.name,
             cell(builtin.summary),
             cell(builtin.config)
+        );
+    }
+    out.push_str("\n## Open targets\n\n| Target | Summary | Fields |\n|---|---|---|\n");
+    for target in catalog.open_targets() {
+        let fields: Vec<String> = target
+            .fields
+            .iter()
+            .map(|f| format!("`{}`{}", f.name, if f.required { "*" } else { "" }))
+            .collect();
+        let _ = writeln!(
+            out,
+            "| `{}` | {} | {} |",
+            target.name,
+            cell(target.summary),
+            if fields.is_empty() {
+                "none".to_owned()
+            } else {
+                fields.join(", ")
+            }
         );
     }
     out.push_str("\n## Well-known types\n\n");

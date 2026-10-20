@@ -10,11 +10,11 @@ members = [
     "crates/polywright-llm",
     "crates/polywright-agents",
     "crates/polywright-project-agent",
-    "crates/polywright-diagram",
     "crates/polywright-landing",
     "crates/polywright-testkit",
     "crates/pipeui-core",
     "crates/pipeui-egui",
+    "crates/pipeui-graph",
     "crates/pipeui-wasm",
     "crates/pipeui-web",
     "xtask",
@@ -73,13 +73,13 @@ polywright-leviath = { path = "crates/polywright-leviath" }
 polywright-llm = { path = "crates/polywright-llm" }
 polywright-agents = { path = "crates/polywright-agents" }
 polywright-project-agent = { path = "crates/polywright-project-agent" }
-polywright-diagram = { path = "crates/polywright-diagram" }
 polywright-landing = { path = "crates/polywright-landing" }
 polywright-testkit = { path = "crates/polywright-testkit" }
 # pipeui: dynamic, pipe-based agent UIs. Generic crates that never depend on
 # a polywright-* crate (`cargo xtask structure` enforces it).
 pipeui-core = { path = "crates/pipeui-core" }
 pipeui-egui = { path = "crates/pipeui-egui" }
+pipeui-graph = { path = "crates/pipeui-graph" }
 pipeui-wasm = { path = "crates/pipeui-wasm" }
 pipeui-web = { path = "crates/pipeui-web" }
 

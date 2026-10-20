@@ -4491,6 +4491,7 @@ name = "pipeui-core"
 version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
+ "pipeui-graph",
  "regex",
  "serde",
  "serde_json",
@@ -4504,8 +4505,18 @@ dependencies = [
  "egui",
  "egui_kittest",
  "pipeui-core",
+ "pipeui-graph",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "pipeui-graph"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -4687,13 +4698,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "polywright-diagram"
-version = "0.1.0"
-dependencies = [
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "polywright-landing"
 version = "0.1.0"
 dependencies = [
@@ -4790,7 +4794,6 @@ dependencies = [
  "pipeui-web",
  "polywright-audio",
  "polywright-core",
- "polywright-diagram",
  "polywright-testkit",
  "serde",
  "serde_json",

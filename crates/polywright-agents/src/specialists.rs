@@ -98,7 +98,7 @@ fn panel_designer() -> SpecialistDefinition {
         PANEL_DESIGNER_ID,
         "Panel designer",
         "Designs this project's workspace panels and builds them in parallel, one builder per \
-         panel: plans which panels to make and how each works (diagrams, tables, charts, \
+         panel: plans which panels to make and how each works (graphs, tables, charts, \
          progress), then writes the docs and data files each one shows. Each panel joins the \
          workspace as soon as it is built. Give it what to make: the starting panels, or one \
          panel the user asked for, with what it should show.",

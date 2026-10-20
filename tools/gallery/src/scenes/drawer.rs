@@ -24,8 +24,16 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("drawer-thinking", Launch::Project, thinking),
         Scene::app("drawer-reasoning", Launch::Project, reasoning),
         Scene::app("drawer-question", Launch::Project, question),
-        Scene::app("drawer-question-selected", Launch::Project, question_selected),
-        Scene::app("drawer-question-answered", Launch::Project, question_answered),
+        Scene::app(
+            "drawer-question-selected",
+            Launch::Project,
+            question_selected,
+        ),
+        Scene::app(
+            "drawer-question-answered",
+            Launch::Project,
+            question_answered,
+        ),
         Scene::app("drawer-assumption", Launch::Project, assumption),
         Scene::app("drawer-task-running", Launch::Project, task_running),
         Scene::app("drawer-task-approval", Launch::Project, task_approval),
@@ -592,7 +600,11 @@ fn tell(stage: &mut Stage) {
     stage.settle();
     stage.click("Actions for Add the quick-add bar");
     stage.click("Tell this task…");
-    stage.type_into(A11y::TextInput, "Tell this task", "Put the bar above the quarters");
+    stage.type_into(
+        A11y::TextInput,
+        "Tell this task",
+        "Put the bar above the quarters",
+    );
 }
 
 fn tasks_empty(stage: &mut Stage) {

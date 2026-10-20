@@ -49,5 +49,5 @@ pub use menu::{
 };
 pub use notify::{Notification, NotificationTarget, Notifier};
 pub use screens::settings::SettingsSection;
-pub use views::diagram::preview as diagram_preview;
+pub use views::graph::preview as graph_preview;
 pub use web::WebPanels;

@@ -468,6 +468,12 @@ fn bad_props() {
         "/ui/capabilities/files/0",
         "the glob \"../x\" can't be used",
     );
+    expect(
+        &doc(json!({"ui": {"kind": "graph", "edit": {"move": true, "drag": true}}})),
+        Code::UnknownKey,
+        "/ui/edit/drag",
+        "edit doesn't take \"drag\"",
+    );
     assert!(errors(&doc(json!({"ui": {"kind": "table", "columns": [1, "x"]}}))).is_empty());
 }
 

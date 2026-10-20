@@ -112,9 +112,12 @@ pub const RECIPES: &[Recipe] = &[
     },
     Recipe {
         name: "docs-viewer",
-        summary: "Project Markdown docs in tabs, kept current, with a table of every doc file.",
+        summary: "Project Markdown docs in tabs, kept current, with a table of every doc file; a link or a picked row opens the file (open sink).",
         panel: include_str!("docs-viewer/panel.json"),
-        assets: &[],
+        assets: &[(
+            "transforms/open-row.js",
+            include_str!("docs-viewer/transforms/open-row.js"),
+        )],
     },
     Recipe {
         name: "json-table",
@@ -130,6 +133,12 @@ pub const RECIPES: &[Recipe] = &[
             "transforms/roadmap.js",
             include_str!("roadmap/transforms/roadmap.js"),
         )],
+    },
+    Recipe {
+        name: "architecture-graph",
+        summary: "A Mermaid flowchart file drawn as a graph, kept current; nodes linked to files open them from their menu (graph open piped to an open sink).",
+        panel: include_str!("architecture-graph/panel.json"),
+        assets: &[],
     },
 ];
 

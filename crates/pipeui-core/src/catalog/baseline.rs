@@ -4,7 +4,7 @@
 
 use super::{Children, ElementSpec, PortSpec, PropSpec, PropType, Surface};
 use crate::payload::PortMode::{self, Event, Stream, Value};
-use crate::wellknown::{ERROR, EVENT, FILE_REF, PROGRESS, RUN, SERIES, STATUS, TABLE};
+use crate::wellknown::{ERROR, EVENT, FILE_REF, GRAPH, OPEN, PROGRESS, RUN, SERIES, STATUS, TABLE};
 
 /// A port.
 pub(super) const fn port(
@@ -574,6 +574,107 @@ pub(crate) const SPECS: &[ElementSpec] = &[
         surface: Surface::Native,
         children: Children::None,
         example: r#"{"kind": "chart", "id": "trend", "type": "line", "height": 180}"#,
+    },
+    ElementSpec {
+        kind: "graph",
+        summary: "Nodes and edges, laid out and drawn: an architecture, a flow, a dependency map; editable where the panel allows it.",
+        accepts: &[
+            port(
+                "value",
+                &[GRAPH, "text/vnd.mermaid", "text/plain"],
+                Value,
+                "The graph, or Mermaid flowchart source (text/plain is read as Mermaid).",
+            ),
+            port(
+                "select",
+                JSON,
+                Value,
+                "Select these: {\"nodes\": [ids], \"edges\": [ids]}.",
+            ),
+            port(
+                "focus",
+                &["text/plain", "application/json"],
+                Event,
+                "Scroll to this node id and centre it.",
+            ),
+        ],
+        emits: &[
+            port(
+                "select",
+                JSON,
+                Value,
+                "The selection changed: {\"nodes\": [ids], \"edges\": [ids]}.",
+            ),
+            port(
+                "click",
+                EVENTS,
+                Event,
+                "Any click, the same node again too; hit is the node or edge id, value is {\"on\": \"node\"} (or edge, background).",
+            ),
+            port(
+                "action",
+                JSON,
+                Event,
+                "An item of a node's actions menu: {\"node\": id, \"action\": id}.",
+            ),
+            port(
+                "open",
+                &[OPEN],
+                Event,
+                "A node's open, from its Open menu item; pipe it to an open sink.",
+            ),
+            port(
+                "moved",
+                JSON,
+                Event,
+                "A node was dragged: {\"node\": id, \"x\": 10, \"y\": 20}.",
+            ),
+            port(
+                "connect",
+                JSON,
+                Event,
+                "An edge was drawn: {\"from\": id, \"to\": id}.",
+            ),
+            port(
+                "create",
+                JSON,
+                Event,
+                "A node was asked for: {\"x\": 10, \"y\": 20}, with \"from\" when dragged out of a node.",
+            ),
+            port(
+                "delete",
+                JSON,
+                Event,
+                "Deletion was asked for: {\"nodes\": [ids], \"edges\": [ids]}.",
+            ),
+            port(
+                "rename",
+                JSON,
+                Event,
+                "A node was renamed: {\"node\": id, \"label\": \"New name\"}.",
+            ),
+        ],
+        props: &[
+            prop(
+                "source",
+                PropType::String,
+                "Mermaid flowchart source, shown until value delivers a graph.",
+            ),
+            prop(
+                "edit",
+                PropType::Json,
+                "Which edits it offers: {\"move\", \"connect\", \"create\", \"delete\", \"rename\"}, each true or false (all false by default); one shows only when its port is piped somewhere. Edits are events: the graph changes when new data arrives on value.",
+            ),
+            prop(
+                "fit",
+                PropType::Bool,
+                "Zoom to show the whole graph when new data arrives.",
+            ),
+            HEIGHT,
+        ],
+        surface: Surface::Native,
+        children: Children::None,
+        example: r#"{"kind": "graph", "id": "arch", "source": "flowchart LR\n  ui --> core", "edit": {"move": true}, "height": 320}"#,
     },
     ElementSpec {
         kind: "log",

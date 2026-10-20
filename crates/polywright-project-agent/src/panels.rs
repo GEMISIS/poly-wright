@@ -5,8 +5,9 @@
 //! final output is the panel as its file holds it. PolyWright reads those
 //! answers through the backend (the runs directly below the builder's run)
 //! while it works ([`crate::pipeline`]), checks each panel's pipeui
-//! document against the assets its builder wrote into its folder in the
-//! workspace (running the inline transform tests), and writes the valid
+//! document against the assets its builder wrote into its folder, as the
+//! project will hold them once it lands (running the inline transform
+//! tests), and writes the valid
 //! ones there with [`polywright_core::panel::write_panel`]. When the task
 //! finishes, its summary says what was added. A panel that cannot be used is
 //! reported there, for the Project Agent to fix with propose_panel.
@@ -18,13 +19,13 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use pipeui_core::host::AssetReader;
 use polywright_backend::tools::{PanelsDesigned, PanelsPlanned};
 use polywright_core::panel::{self, PanelFile, PanelStorage};
 use polywright_core::task::{TaskLanding, TaskRecord, TaskResult};
 use serde_json::Value;
 
 use crate::PanelValidator;
-use crate::panel_assets::{FolderAssets, panel_folder};
 use crate::pipeline::Phase;
 use crate::service::Service;
 
@@ -115,14 +116,13 @@ struct Built {
 }
 
 /// The panel in a builder's answer `content`, `{id, title, description,
-/// pipeui}`, when its document checks with `validate` against the assets
-/// in its folder under `root`, kept in `storage`; otherwise its id and why
+/// pipeui}`, when its document checks with `validate` against its assets,
+/// read through what `assets` makes of its id; otherwise its id and why
 /// not.
-pub(crate) fn checked(
+pub(crate) fn checked<R: AssetReader>(
     validate: &PanelValidator,
-    root: &Path,
-    storage: PanelStorage,
     content: &str,
+    assets: impl FnOnce(&str) -> R,
 ) -> Result<PanelFile, (String, String)> {
     let named = |why: String| (answer_id(content), why);
     let built: Built = serde_json::from_str(content.trim())
@@ -131,10 +131,7 @@ pub(crate) fn checked(
         return Err(named(panel::PanelError::Id(built.id).to_string()));
     }
     let document = panel_document(built.pipeui, &built.id, &built.title, &built.description);
-    let assets = FolderAssets {
-        dir: panel_folder(root, storage, &built.id),
-    };
-    let report = validate(&document, &assets);
+    let report = validate(&document, &assets(&built.id));
     if !report.is_ok() {
         return Err((built.id, format!("its panel doesn't check:\n{report}")));
     }
@@ -256,13 +253,21 @@ impl Gathered {
             .iter()
             .map(|(id, why)| format!("- {id}: {why}"))
             .collect();
+        // What PolyWright accepted wins over what the designer says: a
+        // panel it says failed but that was added is not missing, and its
+        // notes, which were written from the same wrong picture, are left
+        // out.
+        let mut contradicted = false;
         if let Some(designed) = &designed {
             let built: BTreeSet<&str> = self.added.iter().map(|(id, _)| id.as_str()).collect();
+            let (wrong, failed): (Vec<_>, Vec<_>) = designed
+                .failed
+                .iter()
+                .partition(|failed| built.contains(failed.id.as_str()));
+            contradicted = !wrong.is_empty() || (designed.panels.is_empty() && !built.is_empty());
             missing.extend(
-                designed
-                    .failed
-                    .iter()
-                    .filter(|failed| !built.contains(failed.id.as_str()))
+                failed
+                    .into_iter()
                     .map(|failed| format!("- {}: {}", failed.id, failed.why)),
             );
         }
@@ -297,7 +302,7 @@ impl Gathered {
         let notes = designed
             .map(|designed| designed.notes)
             .or(planned.map(|planned| planned.notes));
-        parts.extend(notes.filter(|notes| !notes.trim().is_empty()));
+        parts.extend(notes.filter(|notes| !contradicted && !notes.trim().is_empty()));
         result.summary = parts.join("\n\n");
     }
 }

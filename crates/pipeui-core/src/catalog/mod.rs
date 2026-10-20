@@ -30,6 +30,7 @@ pub mod shape;
 
 use serde_json::Value;
 
+use crate::open::{self, OpenTarget};
 use crate::payload::PortMode;
 
 /// Element kinds that take user input and therefore emit value events
@@ -166,19 +167,44 @@ impl ElementSpec {
     }
 }
 
-/// The elements a host offers: the baseline plus its own.
+/// The elements a host offers, the baseline plus its own, and what its
+/// `open` sinks can open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Catalog {
     /// In order: the baseline's, then each extension's.
     specs: Vec<ElementSpec>,
+    /// In order: [`open::FILE`], then each the host added.
+    targets: Vec<OpenTarget>,
 }
 
 impl Catalog {
-    /// Every baseline element.
+    /// Every baseline element, and the `file` open target.
     pub fn baseline() -> Self {
         Self {
             specs: baseline::SPECS.to_vec(),
+            targets: vec![open::FILE],
         }
+    }
+
+    /// Add what a host's `open` sinks can open (PolyWright's panels, tasks
+    /// and settings). A target whose name is already present replaces it in
+    /// place.
+    pub fn add_open_targets(&mut self, targets: &[OpenTarget]) {
+        for target in targets {
+            match self
+                .targets
+                .iter_mut()
+                .find(|have| have.name == target.name)
+            {
+                Some(have) => *have = *target,
+                None => self.targets.push(*target),
+            }
+        }
+    }
+
+    /// Every open target, in order.
+    pub fn open_targets(&self) -> &[OpenTarget] {
+        &self.targets
     }
 
     /// Add a host's elements (PolyWright's `diagram`). A spec whose kind is
@@ -214,8 +240,8 @@ impl Catalog {
     }
 
     /// The agent guide: the format, every element with its ports and props,
-    /// the nodes, builtins and well-known types, and the rules for pipes,
-    /// commands and webviews.
+    /// the nodes, builtins, open targets and well-known types, and the rules
+    /// for pipes, commands and webviews.
     pub fn guide(&self) -> String {
         guide::guide(self)
     }

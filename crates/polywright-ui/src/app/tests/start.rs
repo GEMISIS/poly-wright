@@ -153,6 +153,37 @@ fn the_start_page_asks_for_recents_and_shows_them_as_cards() {
 }
 
 #[test]
+fn a_long_stack_is_cut_before_the_kind() {
+    let _trace = tracing_guard();
+    let mut rig = start_at(false, 1000.0);
+    let tools = [
+        "typescript",
+        "aws-cdk-lib",
+        "html",
+        "javascript",
+        "jest",
+        "eslint",
+    ];
+    rig.answer_launcher(LauncherEvent::Recents(vec![
+        ProjectCard {
+            kind: Some("static web site".to_string()),
+            tools: tools.iter().map(ToString::to_string).collect(),
+            ..card("cdk-static-demo", CardStatus::Ready)
+        },
+        card("beta", CardStatus::Ready),
+    ]));
+    let kind = rig.harness.get_by_label("static web site").rect();
+    assert!(kind.width() > 100.0, "the kind is whole: {kind:?}");
+    // Cut, so hovering it adds a tooltip that says it whole.
+    let whole = tools.join(" · ");
+    let said = |rig: &Rig| rig.harness.query_all_by_label(&whole).count();
+    assert_eq!(said(&rig), 1);
+    rig.harness.get_by_label(&whole).hover();
+    rig.harness.run();
+    assert!(said(&rig) > 1, "the tooltip says the stack whole");
+}
+
+#[test]
 fn hovering_a_card_s_description_shows_all_of_it() {
     let _trace = tracing_guard();
     let mut rig = with_recents();

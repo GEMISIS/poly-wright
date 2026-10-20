@@ -378,10 +378,12 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
     assert!(root.join("docs/architecture.md").exists());
     assert!(!root.join("src/App.tsx").exists(), "only the panel's files");
     assert!(
-        h.rig
+        !h.rig
             .backend
             .calls()
-            .contains(&FakeBackendCall::CancelRun("run_architecture".to_string()))
+            .iter()
+            .any(|call| matches!(call, FakeBackendCall::CancelRun(_))),
+        "a builder whose panel was accepted ends on its own"
     );
     h.until("the countdown", &|seen| {
         panels_steps(seen).contains(&running(&countdown(2, 3)))

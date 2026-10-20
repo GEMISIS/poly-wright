@@ -20,6 +20,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 crossbeam-channel = { workspace = true }
 regex = { workspace = true }
+# The graph model and its Mermaid reader, for the `mermaid-to-graph` builtin.
+pipeui-graph = { workspace = true }
 
 [lints]
 workspace = true

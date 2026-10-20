@@ -16,6 +16,7 @@ use serde_json::{Map, Value};
 use crate::decode::prop_bool;
 use crate::elements::{self, Cx};
 use crate::form::FormState;
+use crate::graph::GraphState;
 use crate::host::RenderHost;
 use crate::log::LogBuffer;
 
@@ -50,6 +51,8 @@ pub(crate) struct ElemState {
     pub log: Option<LogBuffer>,
     /// A form's edits.
     pub form: Option<FormState>,
+    /// A graph's layout, view, selection and edits in progress.
+    pub graph: Option<Box<GraphState>>,
 }
 
 /// What a host saves to restore a panel's UI as the user left it: tabs,
@@ -130,6 +133,8 @@ pub struct PanelView {
     strips: BTreeMap<String, Vec<String>>,
     /// Every element node by id.
     nodes: BTreeMap<String, NodeInfo>,
+    /// For each node, its emit ports that are piped somewhere.
+    piped: BTreeMap<String, BTreeSet<String>>,
     /// What changes.
     store: Store,
 }
@@ -142,6 +147,7 @@ impl PanelView {
             schemas: BTreeMap::new(),
             strips: BTreeMap::new(),
             nodes: BTreeMap::new(),
+            piped: BTreeMap::new(),
             store: Store::default(),
         };
         view.layout(compiled);
@@ -161,7 +167,8 @@ impl PanelView {
         self.store.values.retain(|node, _| nodes.contains_key(node));
     }
 
-    /// Read the tree, schemas and issue routing from `compiled`.
+    /// Read the tree, schemas, issue routing and piped ports from
+    /// `compiled`.
     fn layout(&mut self, compiled: &Compiled) {
         self.root = compiled.doc.ui.clone();
         self.schemas = compiled.doc.schemas.clone();
@@ -177,6 +184,13 @@ impl PanelView {
         });
         self.nodes = nodes;
         self.strips = strips(compiled, &self.nodes);
+        self.piped = BTreeMap::new();
+        for edge in &compiled.edges {
+            self.piped
+                .entry(edge.from.node.clone())
+                .or_default()
+                .insert(edge.from.port.clone());
+        }
     }
 
     /// Apply what the driver presented.
@@ -265,6 +279,7 @@ impl PanelView {
             store: &mut self.store,
             schemas: &self.schemas,
             strips: &self.strips,
+            piped: &self.piped,
             events: Vec::new(),
         };
         elements::element(ui, &self.root, "/ui", &mut cx);

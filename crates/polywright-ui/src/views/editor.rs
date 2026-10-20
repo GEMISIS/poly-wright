@@ -14,7 +14,7 @@
 //!
 //! The file is read, saved and watched on the worker; the page shows where
 //! each of those stands. A file opens from anywhere a project path is
-//! shown: a diagram's node, a panel's "Open file", a web view's
+//! shown: a graph's node, a panel's "Open file", a web view's
 //! `openFile`, a link in the conversation, a file a task changed. Views
 //! that cannot reach the window's state ask for one with [`open_later`].
 //! A file the user leaves without unsaved edits closes, so the worker
@@ -36,7 +36,7 @@ use polywright_core::conversation::FileContext;
 use polywright_core::project_file;
 
 use super::messages::{self, Prose};
-use super::{Page, UiState, Unsent, diagram};
+use super::{Page, UiState, Unsent, graph};
 use crate::icons::Icon;
 use crate::model::files::{Load, OpenFile};
 use crate::screens::project::Ctx;
@@ -82,6 +82,45 @@ pub(crate) struct EditorUi {
     pub(crate) shown: Option<String>,
     /// The selection in the file shown, as it was at the end of the frame.
     pub(crate) selection: Option<CCursorRange>,
+    /// Where to put the cursor in a file once it is shown.
+    pub(crate) go_to: Option<GoTo>,
+}
+
+/// A place in a file to put the cursor, as a panel's `open` asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GoTo {
+    /// The file.
+    pub(crate) path: String,
+    /// The line, from 1.
+    pub(crate) line: u32,
+    /// The column on that line, from 1.
+    pub(crate) column: u32,
+}
+
+/// The character at `line` and `column` of `text`, both from 1: the end of
+/// the line for a column past it, the end of the text for a line past it.
+pub(crate) fn char_at(text: &str, line: u32, column: u32) -> usize {
+    let mut at = 0;
+    for (index, shown) in text.split('\n').enumerate() {
+        let length = shown.chars().count();
+        if index + 1 == line.max(1) as usize {
+            return at + length.min(column.max(1) as usize - 1);
+        }
+        at += length + 1;
+    }
+    at - 1
+}
+
+/// Show the file at `path` with the cursor at `line` and `column` (from 1),
+/// as its code rather than its preview.
+pub(crate) fn go_to(ui_state: &mut UiState, path: &str, line: u32, column: u32) {
+    ui_state.open_file(path);
+    ui_state.editor.preview.remove(path);
+    ui_state.editor.go_to = Some(GoTo {
+        path: path.to_owned(),
+        line,
+        column,
+    });
 }
 
 /// The name of the file at `path`: its last part.
@@ -123,6 +162,10 @@ pub(crate) fn after_frame(egui: &Context, ctx: &mut Ctx<'_>) {
         Page::File(path) => Some(path.clone()),
         _ => None,
     };
+    let editor = &mut ctx.ui_state.editor;
+    if editor.go_to.as_ref().map(|to| &to.path) != showing.as_ref() {
+        editor.go_to = None;
+    }
     if ctx.ui_state.editor.shown != showing {
         ctx.ui_state.editor.find = None;
         ctx.ui_state.editor.selection = None;
@@ -233,7 +276,14 @@ fn editor(ui: &mut Ui, ctx: &mut Ctx<'_>, path: &str) {
     let dark = ui.visuals().dark_mode;
     let focused = ui.memory(|memory| memory.has_focus(id));
     let editor = &mut ctx.ui_state.editor;
-    let reveal = find::take_reveal(editor);
+    let mut reveal = find::take_reveal(editor);
+    if let Some(to) = editor.go_to.take_if(|to| to.path == path) {
+        let file = ctx.model.files.get(path).expect("the page read the file");
+        let at = char_at(&file.text, to.line, to.column);
+        find::select(ui, path, at, at);
+        ui.memory_mut(|memory| memory.request_focus(id));
+        reveal = Some(at);
+    }
     let query = editor
         .find
         .as_ref()
@@ -276,7 +326,7 @@ fn editor(ui: &mut Ui, ctx: &mut Ctx<'_>, path: &str) {
 }
 
 /// A Markdown file as it reads: the app's Markdown, its Mermaid blocks
-/// drawn as diagrams.
+/// drawn as graphs, whose nodes open what they link to.
 fn preview(ui: &mut Ui, ctx: &mut Ctx<'_>, path: &str) {
     let text = ctx
         .model
@@ -284,20 +334,16 @@ fn preview(ui: &mut Ui, ctx: &mut Ctx<'_>, path: &str) {
         .get(path)
         .map(|file| file.text.clone())
         .unwrap_or_default();
+    let root = ctx.project.root.clone();
     let mut asked = Vec::new();
     egui::ScrollArea::vertical()
         .id_salt(("polywright-preview", path))
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.set_max_width(crate::theme::shell::READING_WIDTH);
-            let none = std::collections::BTreeMap::new();
             let mut draw = |ui: &mut Ui, index: usize, source: &str| {
-                let key = Id::unique(("polywright-preview-diagram", path, index));
-                let mut state: diagram::DiagramState =
-                    ui.data_mut(|data| data.get_temp(key)).unwrap_or_default();
-                let id = format!("{path}#mermaid-{index}");
-                asked.extend(diagram::show(ui, &id, source, &none, &mut state));
-                ui.data_mut(|data| data.insert_temp(key, state));
+                let key = Id::unique(("polywright-preview-graph", path, index));
+                asked.extend(graph::show(ui, key, source, &root));
             };
             let prose = Prose {
                 heading: messages::document_heading,
@@ -306,18 +352,8 @@ fn preview(ui: &mut Ui, ctx: &mut Ctx<'_>, path: &str) {
             messages::markdown_with(ui, &text, prose);
             ui.add_space(space::S24);
         });
-    for action in asked {
-        act(ctx, path, action);
-    }
-}
-
-/// Carry out what the user asked of a diagram in the preview of the file
-/// at `path`: open a file or a panel, or ask about the file.
-pub(crate) fn act(ctx: &mut Ctx<'_>, path: &str, action: diagram::DiagramAction) {
-    match action {
-        diagram::DiagramAction::OpenFile(file) => ctx.ui_state.open_file(&file),
-        diagram::DiagramAction::OpenPanel(id) => ctx.ui_state.page = Page::Panel(id),
-        diagram::DiagramAction::Ask(text) => send(ctx, text, FileContext::whole(path)),
+    for request in asked {
+        crate::screens::project::open::request(ui.ctx(), ctx, &request);
     }
 }
 

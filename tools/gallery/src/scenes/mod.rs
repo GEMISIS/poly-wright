@@ -15,7 +15,7 @@
 //! | `onboarding.rs` | first-run setup and the start-up check | onboarding |
 //! | `permissions.rs` | the permission dialog, single-line rows | permissions |
 //! | `components.rs` | the widgets library on its own | foundation |
-//! | `diagram.rs` | native Mermaid diagrams | diagrams |
+//! | `graph.rs` | Mermaid flowcharts drawn as graphs | graphs |
 //! | `panels.rs` | panels as files: pending tasks, broken files | panel files |
 //! | `setup.rs` | setting up in the background, progress detail, notifications | round 5 |
 //! | `editor.rs` | the in-app editor: a file, its menu, a newer version, a preview | editor |
@@ -26,9 +26,9 @@ mod agents;
 mod common;
 mod components;
 mod creator;
-mod diagram;
 mod drawer;
 mod editor;
+mod graph;
 mod landing;
 mod onboarding;
 mod panels;
@@ -133,7 +133,7 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(permissions::scenes());
     scenes.extend(panels::scenes());
     scenes.extend(components::scenes());
-    scenes.extend(diagram::scenes());
+    scenes.extend(graph::scenes());
     scenes.extend(setup::scenes());
     scenes.extend(editor::scenes());
     scenes.extend(pipeline::scenes());

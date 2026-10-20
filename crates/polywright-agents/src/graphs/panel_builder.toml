@@ -171,8 +171,9 @@ posts, assets, chapters), and put code-only content (tests, APIs, modules)
 in a panel only when the project is software.
 
 1. Write the files the panel reads, and only those: write_file for a new
-   one, edit_file for one that exists. Markdown for prose under docs/, with a
-   mermaid fence for a diagram; the panel's data in its folder. Base every
+   one, edit_file for one that exists. Markdown for prose under docs/; a
+   Mermaid flowchart (.mmd) or graph JSON for a `graph`; the panel's data in
+   its folder. Base every
    fact on the project's files or your brief, and say what is planned as
    planned. Keep Mermaid to the subset `guide` names. Write each file once,
    whole.
@@ -184,15 +185,18 @@ in a panel only when the project is software.
 3. Submit the panel with submit_output, as JSON: {"id", "title",
    "description", "pipeui"}, where pipeui is a panel document in `guide`'s
    format whose sources read the files you wrote, whose commands are the
-   brief's (the exact argv and category), and whose buttons run them. The
-   id and title are your brief's. Never route an action through chat: only
-   an `agent` sink, when the brief asks for one.
+   brief's (the exact argv and category), and whose buttons run them. Pipe
+   what the brief says opens something (a markdown link, a table's select, a
+   graph's open) to an `open` sink, with one of the targets `guide` lists.
+   The id and title are your brief's. Never route an action through chat:
+   only an `agent` sink, when the brief asks for one.
 If the submission is refused, fix what the error names and submit again;
 PolyWright checks the document against your assets, and runs each
 transform's inline tests, before it takes it.
 Once it is accepted you are done: end your turn with a short reply and no
 tool call. Never submit again, and don't touch your files after: PolyWright
-puts your panel in the project as soon as it is accepted, and stops you.
+puts your panel in the project as soon as it is accepted, and stops you
+only if you keep going.
 Only your submitted panel reaches PolyWright, which writes the panel's own
 file, .polywright/panels/<id>.json, from it: don't write that file yourself.
 Write nothing outside docs/ and your panel's folder, and never under
@@ -209,14 +213,15 @@ max_iterations = 10
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
 system_prompt = """
 The builders are done: `panel_reports` holds each one's submitted panel, or
-why it failed. A builder PolyWright stopped after its panel was accepted
-succeeded: its panel is in the project already. Check their work, reading
+why it failed. A builder reported as cancelled may still have succeeded:
+PolyWright stops one still going a minute after its panel was accepted; if
+its panel file is in `.polywright/panels/`, it succeeded. Check their work, reading
 the files in one or two batches (read_files). You can read files and edit
 them; you cannot make or resubmit a panel.
 
 - Every file a panel reads exists and holds what its brief in `briefs` says,
   and every JSON file parses and fits its schema.
-- Every Mermaid diagram uses only the subset `guide` names.
+- Every Mermaid flowchart uses only the subset `guide` names.
 - Fix small problems with edit_file: a broken Mermaid line, a wrong path, a
   stray comma. Don't rewrite a panel's files, and leave every file outside
   docs/ and the panels' folders, and every panel outside `scope`, alone.

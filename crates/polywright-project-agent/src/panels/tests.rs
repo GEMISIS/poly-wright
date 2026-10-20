@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::fence::Scope;
+use crate::panel_assets::{FolderAssets, panel_folder};
 use crate::pipeline::{Answer, Building, PanelTask};
 use crate::tests::support::Rig;
 
@@ -34,13 +35,25 @@ fn real() -> PanelValidator {
     )
 }
 
+/// [`checked`] against the assets in the panel's folder under `root`,
+/// kept in `storage`.
+fn checked_in(
+    root: &Path,
+    storage: PanelStorage,
+    content: &str,
+) -> Result<PanelFile, (String, String)> {
+    checked(&real(), content, |id| FolderAssets {
+        dir: panel_folder(root, storage, id),
+    })
+}
+
 #[test]
 fn a_panel_is_checked_against_its_assets_and_says_why_it_cannot_be_used() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let local = PanelStorage::Local;
-    let refused = |content: String| checked(&real(), root, local, &content).unwrap_err();
-    let panel = checked(&real(), root, local, &answer("roadmap", "Roadmap", view())).unwrap();
+    let refused = |content: String| checked_in(root, local, &content).unwrap_err();
+    let panel = checked_in(root, local, &answer("roadmap", "Roadmap", view())).unwrap();
     assert_eq!(panel.title, "Roadmap");
     assert_eq!(panel.doc["id"], "roadmap", "the panel's own id wins");
     assert_eq!(panel.doc["description"], "What it shows");
@@ -65,10 +78,10 @@ fn a_panel_is_checked_against_its_assets_and_says_why_it_cannot_be_used() {
     });
     let (_, why) = refused(answer("tests", "Tests", scripted.clone()));
     assert!(why.contains("transforms/t.js"), "{why}");
-    let folder = crate::panel_assets::panel_folder(root, local, "tests");
+    let folder = panel_folder(root, local, "tests");
     std::fs::create_dir_all(folder.join("transforms")).unwrap();
     std::fs::write(folder.join("transforms/t.js"), "export function run() {}").unwrap();
-    let report = checked(&real(), root, local, &answer("tests", "Tests", scripted));
+    let report = checked_in(root, local, &answer("tests", "Tests", scripted));
     assert!(report.is_ok(), "{report:?}");
 }
 
@@ -76,7 +89,7 @@ fn a_panel_is_checked_against_its_assets_and_says_why_it_cannot_be_used() {
 fn a_panel_whose_file_cannot_be_written_says_so() {
     let dir = tempfile::tempdir().unwrap();
     let content = answer("architecture", "Architecture", view());
-    let panel = checked(&real(), dir.path(), PanelStorage::Local, &content).unwrap();
+    let panel = checked_in(dir.path(), PanelStorage::Local, &content).unwrap();
     assert_eq!(
         write(dir.path(), PanelStorage::Local, panel.clone()).map(|panel| panel.id),
         Ok("architecture".to_string())
@@ -160,11 +173,7 @@ fn the_summary_says_what_was_added_and_what_to_fix() {
     };
     let designed = json!({
         "panels": [{"id": "architecture", "title": "Architecture"}],
-        "failed": [
-            {"id": "tests", "why": "There are no tests yet."},
-            // Built after all: not reported as missing.
-            {"id": "roadmap", "why": "It timed out."}
-        ],
+        "failed": [{"id": "tests", "why": "There are no tests yet."}],
         "notes": "The roadmap waits for docs/roadmap.json."
     });
     assert_eq!(
@@ -218,6 +227,41 @@ fn the_summary_says_what_was_added_and_what_to_fix() {
     assert_eq!(
         summarized(&Gathered::default(), &plan),
         "No panels were added.\n\nNothing fits yet."
+    );
+}
+
+#[test]
+fn what_polywright_accepted_wins_over_what_the_designer_says() {
+    let gathered = Gathered {
+        added: vec![
+            ("build".to_string(), "Build".to_string()),
+            ("docs".to_string(), "Docs".to_string()),
+        ],
+        ..Gathered::default()
+    };
+    // It says a panel that was added failed: that entry and its notes go.
+    let wrong = json!({
+        "panels": [{"id": "docs", "title": "Docs"}],
+        "failed": [
+            {"id": "build", "why": "It was never submitted."},
+            {"id": "tests", "why": "There are no tests yet."}
+        ],
+        "notes": "Build was not submitted."
+    });
+    assert_eq!(
+        summarized(&gathered, &wrong.to_string()),
+        format!("Added Build and Docs.\n\n{FIX_THEM}\n- tests: There are no tests yet.")
+    );
+    // It says none were built, though some were added: its notes go.
+    let none = json!({"panels": [], "failed": [], "notes": "None were submitted."});
+    assert_eq!(
+        summarized(&gathered, &none.to_string()),
+        "Added Build and Docs."
+    );
+    // With nothing added, saying none were built is no contradiction.
+    assert_eq!(
+        summarized(&Gathered::default(), &none.to_string()),
+        "No panels were added.\n\nNone were submitted."
     );
 }
 

@@ -242,8 +242,7 @@ Two live tests are opt-in and spend real tokens or start a real Leviath:
 | `polywright-agents` | The built-in agents' instructions, tools and Leviath graphs |
 | `polywright-llm` | Meta's Responses API with streaming, and the credential store |
 | `polywright-leviath` | The `lev serve` sidecar and its GraphQL client |
-| `polywright-diagram` | Mermaid flowcharts: parsing, and a deterministic layered layout (no I/O, no UI) |
-| `pipeui-core`, `pipeui-egui`, `pipeui-wasm`, `pipeui-web` | pipeui, the panels' engine: the document and its compiler, the egui renderer, the sandbox for JS and wasm transforms, and web surfaces (the `polywright://` protocol, the content policy, the `window.pipeui` bridge and the bundled libraries) |
+| `pipeui-core`, `pipeui-egui`, `pipeui-graph`, `pipeui-wasm`, `pipeui-web` | pipeui, the panels' engine: the document and its compiler, the egui renderer, the graph model with its Mermaid reader and layered layout, the sandbox for JS and wasm transforms, and web surfaces (the `polywright://` protocol, the content policy, the `window.pipeui` bridge and the bundled libraries) |
 | `polywright-ui` | The egui shell |
 | `polywright-audio` | Sound cues synthesized in code |
 | `polywright` | The CLI and the binary; `main.rs` wires in the real implementations |

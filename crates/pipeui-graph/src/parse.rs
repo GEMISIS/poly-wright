@@ -1,5 +1,6 @@
 //! Reading a diagram's source, line by line and statement by statement,
-//! into a [`Flowchart`].
+//! into a [`Flowchart`], keeping each node's style colors as written for
+//! [`crate::Graph::from_mermaid`].
 
 mod scan;
 mod style;
@@ -11,6 +12,7 @@ use crate::{
     Shape, Subgraph, Tone,
 };
 use scan::{ARROWS, Arrow, Line, decode};
+pub(crate) use style::Paint;
 
 /// The words that start a statement other than nodes and edges.
 const KEYWORDS: [&str; 8] = [
@@ -30,6 +32,12 @@ const STATEMENTS: &str = "a node, an edge, `subgraph`, `end`, `classDef`, `class
 
 /// Read `source`, a Mermaid flowchart in the subset the crate documents.
 pub fn parse(source: &str) -> Result<Flowchart, DiagramError> {
+    read(source).map(|(chart, _)| chart)
+}
+
+/// Read `source` into its flowchart and each node's style colors, by the
+/// node's index.
+pub(crate) fn read(source: &str) -> Result<(Flowchart, Vec<Paint>), DiagramError> {
     let mut builder = Builder::default();
     let mut started = false;
     for (index, text) in source.lines().enumerate() {
@@ -86,8 +94,9 @@ struct Reference {
 enum Action {
     /// Give it a class.
     Class(String),
-    /// Give it a tone, unless the style has none.
-    Style(Option<Tone>),
+    /// Give it a tone, unless the style has none, and the colors the
+    /// style names.
+    Style(Option<Tone>, Paint),
     /// Link it.
     Click(Link),
 }
@@ -107,8 +116,8 @@ struct Builder {
     subgraph_ids: Vec<String>,
     /// The subgraphs still open, innermost last.
     open: Vec<Open>,
-    /// The tone of each class `classDef` defines.
-    classes: BTreeMap<String, Option<Tone>>,
+    /// The tone and colors of each class `classDef` defines.
+    classes: BTreeMap<String, (Option<Tone>, Paint)>,
     /// `class`, `:::`, `style` and `click`, in source order.
     references: Vec<Reference>,
 }
@@ -284,9 +293,10 @@ impl Builder {
             line,
             "`classDef` needs a class name, such as `classDef db fill:#fd6`",
         )?;
-        let tone = style::tone(&line.rest());
+        let rest = line.rest();
+        let (tone, paint) = (style::tone(&rest), style::paint(&rest));
         for name in names {
-            self.classes.insert(name, tone);
+            self.classes.insert(name, (tone, paint.clone()));
         }
         Ok(())
     }
@@ -323,11 +333,11 @@ impl Builder {
                 line.found()
             )));
         }
-        let tone = style::tone(&line.rest());
+        let rest = line.rest();
         self.references.push(Reference {
             id,
             at,
-            action: Action::Style(tone),
+            action: Action::Style(style::tone(&rest), style::paint(&rest)),
         });
         Ok(())
     }
@@ -511,7 +521,7 @@ impl Builder {
 
     /// The flowchart, once every subgraph is closed and every reference
     /// names something.
-    fn finish(mut self) -> Result<Flowchart, DiagramError> {
+    fn finish(mut self) -> Result<(Flowchart, Vec<Paint>), DiagramError> {
         if let Some(open) = self.open.last() {
             return Err(DiagramError {
                 line: open.at.0,
@@ -535,9 +545,9 @@ impl Builder {
                 });
             }
         }
-        let default = self.classes.get("default").copied().flatten();
-        let mut classes: Vec<Option<Tone>> = vec![default; self.nodes.len()];
-        let mut styles: Vec<Option<Tone>> = vec![None; self.nodes.len()];
+        let default = self.classes.get("default").cloned().unwrap_or_default();
+        let mut classes: Vec<(Option<Tone>, Paint)> = vec![default; self.nodes.len()];
+        let mut styles: Vec<(Option<Tone>, Paint)> = vec![Default::default(); self.nodes.len()];
         for reference in self.references {
             let Some(&index) = self.ids.get(&reference.id) else {
                 if self.subgraph_ids.contains(&reference.id) {
@@ -554,23 +564,34 @@ impl Builder {
             };
             match reference.action {
                 Action::Class(class) => {
-                    if let Some(&tone) = self.classes.get(&class) {
-                        classes[index] = tone;
+                    if let Some(class) = self.classes.get(&class) {
+                        classes[index] = class.clone();
                     }
                 }
-                Action::Style(tone) => styles[index] = tone.or(styles[index]),
+                Action::Style(tone, paint) => {
+                    let (old_tone, old_paint) = &mut styles[index];
+                    *old_tone = tone.or(*old_tone);
+                    old_paint.fill = paint.fill.or(old_paint.fill.take());
+                    old_paint.stroke = paint.stroke.or(old_paint.stroke.take());
+                }
                 Action::Click(link) => self.nodes[index].link = Some(link),
             }
         }
+        let mut paints = Vec::with_capacity(self.nodes.len());
         for ((node, class), style) in self.nodes.iter_mut().zip(classes).zip(styles) {
-            node.tone = style.or(class);
+            node.tone = style.0.or(class.0);
+            paints.push(Paint {
+                fill: style.1.fill.or(class.1.fill),
+                stroke: style.1.stroke.or(class.1.stroke),
+            });
         }
-        Ok(Flowchart {
+        let chart = Flowchart {
             direction: self.direction,
             nodes: self.nodes,
             edges: self.edges,
             subgraphs: self.subgraphs.into_iter().flatten().collect(),
-        })
+        };
+        Ok((chart, paints))
     }
 }
 

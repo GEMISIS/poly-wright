@@ -1,5 +1,5 @@
 //! Tests for the builtin transforms: preparing (ports and config), running,
-//! the template language and the CSV reader.
+//! the template language, the CSV reader and Mermaid read as a graph.
 
 use std::sync::Arc;
 
@@ -113,7 +113,8 @@ fn every_builtin_is_listed_with_its_ports() {
             "debounce",
             "merge",
             "csv",
-            "to-series"
+            "to-series",
+            "mermaid-to-graph"
         ]
     );
     for builtin in BUILTINS {
@@ -621,6 +622,7 @@ fn every_builtin_checks_its_port_counts_and_call_kind() {
         ("debounce", Value::Null),
         ("merge", Value::Null),
         ("to-series", Value::Null),
+        ("mermaid-to-graph", Value::Null),
     ];
     for (name, config) in configs {
         let (kind, message) = refused(&ported(spec(name, config.clone()), &one_in, &two_out));
@@ -656,4 +658,80 @@ fn every_builtin_checks_its_port_counts_and_call_kind() {
     assert_eq!(lines_call(&mut csv), TransformErrorKind::Interface);
     let mut series = prepare("to-series", &spec("to-series", Value::Null)).unwrap();
     assert_eq!(lines_call(&mut series), TransformErrorKind::Interface);
+    let mut graph = prepare("mermaid-to-graph", &spec("mermaid-to-graph", Value::Null)).unwrap();
+    assert_eq!(lines_call(&mut graph), TransformErrorKind::Interface);
+}
+
+#[test]
+fn mermaid_to_graph_reads_mermaid_or_plain_text_as_a_graph() {
+    let builtin = get("mermaid-to-graph").unwrap();
+    assert_eq!(builtin.inputs[0].1, "text/vnd.mermaid");
+    assert_eq!(
+        builtin.outputs,
+        [("out", "application/vnd.pipeui.graph+json")]
+    );
+    let mut graph = prepare("mermaid-to-graph", &spec("mermaid-to-graph", Value::Null)).unwrap();
+    let source = "flowchart LR\n  a[A] -->|uses| b[(B)]\n  click b \"src/b.rs\"";
+    let mermaid = Named {
+        port: "in".into(),
+        payload: Payload::new(
+            Mime::parse("text/vnd.mermaid").unwrap(),
+            Arc::from(source.as_bytes()),
+        ),
+    };
+    let out = run(&mut graph, vec![mermaid]).unwrap();
+    assert_eq!(out[0].port, "out");
+    assert_eq!(
+        out[0].payload.mime.to_string(),
+        "application/vnd.pipeui.graph+json"
+    );
+    assert_eq!(
+        out_json(&out),
+        json!({
+            "direction": "LR",
+            "nodes": [
+                {"id": "a", "label": "A"},
+                {"id": "b", "label": "B", "shape": "cylinder",
+                 "open": {"target": "file", "path": "src/b.rs"}}
+            ],
+            "edges": [{"id": "a->b#1", "from": "a", "to": "b", "label": "uses"}]
+        })
+    );
+
+    // Declared as text/plain, plain text reads the same way.
+    let plain = ported(
+        spec("mermaid-to-graph", Value::Null),
+        &[("in", "text/plain")],
+        &[("out", "application/vnd.pipeui.graph+json")],
+    );
+    let mut graph = prepare("mermaid-to-graph", &plain).unwrap();
+    let text = Named {
+        port: "in".into(),
+        payload: Payload::text("graph TD\n  x --> y"),
+    };
+    assert_eq!(
+        out_json(&run(&mut graph, vec![text]).unwrap())["edges"][0]["id"],
+        "x->y#1"
+    );
+    let broken = Named {
+        port: "in".into(),
+        payload: Payload::text("sequenceDiagram"),
+    };
+    let error = run(&mut graph, vec![broken]).unwrap_err();
+    assert_eq!(error.kind, TransformErrorKind::Runtime);
+    assert!(
+        error
+            .message
+            .starts_with("the Mermaid doesn't read: line 1, column 1: "),
+        "{}",
+        error.message
+    );
+    let error = run(&mut graph, vec![input("in", json!({"a": 1}))]).unwrap_err();
+    assert_eq!(
+        (error.kind, error.message.as_str()),
+        (
+            TransformErrorKind::Runtime,
+            "mermaid-to-graph needs Mermaid text, not an object {\"a\":1}"
+        )
+    );
 }

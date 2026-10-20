@@ -39,6 +39,7 @@ pub(crate) fn compiled(ui: Value) -> Arc<Compiled> {
         nodes: BTreeMap::new(),
         edges: Vec::new(),
         order: Vec::new(),
+        open_targets: Vec::new(),
         warnings: Report::new(),
     })
 }

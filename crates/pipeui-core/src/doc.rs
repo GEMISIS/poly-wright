@@ -799,6 +799,10 @@ pub enum Sink {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
     },
+    /// Opens what it is sent (accepts `open`; see [`crate::open`]), only
+    /// in answer to the user: an element event, directly or through
+    /// transforms.
+    Open {},
 }
 
 impl Sink {

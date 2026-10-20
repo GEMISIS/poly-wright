@@ -30,10 +30,14 @@ pub const FILES: &str = "application/vnd.pipeui.files+json";
 pub const FILE_REF: &str = "application/vnd.pipeui.file-ref+json";
 /// An error with an optional pointer and hint.
 pub const ERROR: &str = "application/vnd.pipeui.error+json";
+/// Something to open, for an `open` sink ([`crate::open::OpenRequest`]).
+pub const OPEN: &str = "application/vnd.pipeui.open+json";
+/// Nodes, edges and groups, for `graph`.
+pub const GRAPH: &str = "application/vnd.pipeui.graph+json";
 
 /// Every well-known type, in a stable order.
-pub const ALL: [&str; 10] = [
-    TABLE, SERIES, STATUS, PROGRESS, RUN, EXIT, EVENT, FILES, FILE_REF, ERROR,
+pub const ALL: [&str; 12] = [
+    TABLE, SERIES, STATUS, PROGRESS, RUN, EXIT, EVENT, FILES, FILE_REF, ERROR, OPEN, GRAPH,
 ];
 
 /// The JSON Schema of a well-known type, by its media type (essence only).
@@ -49,6 +53,8 @@ pub fn schema(mime: &str) -> Option<Value> {
         FILES => files_schema(),
         FILE_REF => titled(FILE_REF, file_ref_schema()),
         ERROR => error_schema(),
+        OPEN => titled(OPEN, open_schema()),
+        GRAPH => graph_schema(),
         _ => return None,
     };
     Some(schema)
@@ -239,6 +245,82 @@ fn error_schema() -> Value {
                     "type": "object", "required": ["pointer", "message"],
                     "properties": {"pointer": {"type": "string"}, "message": {"type": "string"}}
                 }}
+            }
+        }),
+    )
+}
+
+/// The schema of [`OPEN`]: any target; each target's own fields are
+/// checked when it is opened ([`crate::open::OpenTarget::schema`]).
+fn open_schema() -> Value {
+    json!({
+        "type": "object",
+        "required": ["target"],
+        "properties": {
+            "target": {"type": "string"},
+            "id": {"type": "string"},
+            "path": {"type": "string"},
+            "line": {"type": "integer", "minimum": 1},
+            "column": {"type": "integer", "minimum": 1}
+        }
+    })
+}
+
+/// The schema of [`GRAPH`].
+fn graph_schema() -> Value {
+    let id = json!({"type": "string", "minLength": 1});
+    let node = json!({
+        "type": "object",
+        "required": ["id", "label"],
+        "properties": {
+            "id": id, "label": {"type": "string"}, "text": {"type": "string"},
+            "group": {"type": "string"},
+            "shape": {"enum": ["rect", "round", "stadium", "circle", "diamond", "hexagon",
+                               "cylinder", "subroutine"]},
+            "style": {"type": "object", "properties": {
+                "fill": {"type": "string"}, "stroke": {"type": "string"}
+            }},
+            "position": {"type": "object", "required": ["x", "y"], "properties": {
+                "x": {"type": "number"}, "y": {"type": "number"}
+            }},
+            "data": {},
+            "actions": {"type": "array", "items": {
+                "type": "object", "required": ["id", "label"],
+                "properties": {"id": {"type": "string"}, "label": {"type": "string"}}
+            }},
+            "open": open_schema(),
+            "locked": {"type": "boolean"},
+            "deletable": {"type": "boolean"}
+        }
+    });
+    let edge = json!({
+        "type": "object",
+        "required": ["from", "to"],
+        "properties": {
+            "id": {"type": "string"}, "from": id, "to": id, "label": {"type": "string"},
+            "style": {"type": "object", "properties": {
+                "line": {"enum": ["solid", "dashed", "dotted", "thick"]},
+                "arrows": {"enum": ["none", "end", "start", "both"]}
+            }},
+            "data": {},
+            "deletable": {"type": "boolean"}
+        }
+    });
+    let group = json!({
+        "type": "object",
+        "required": ["id"],
+        "properties": {"id": id, "label": {"type": "string"}, "parent": {"type": "string"}}
+    });
+    titled(
+        GRAPH,
+        json!({
+            "type": "object",
+            "required": ["nodes"],
+            "properties": {
+                "direction": {"enum": ["LR", "TD", "RL", "BT"]},
+                "nodes": {"type": "array", "items": node},
+                "edges": {"type": "array", "items": edge},
+                "groups": {"type": "array", "items": group}
             }
         }),
     )

@@ -35,8 +35,6 @@ fn tree() -> serde_json::Value {
         {"kind": "image", "id": "logo", "src": "logo.png", "alt": "Logo", "height": 40},
         {"kind": "image", "id": "bytes", "alt": "Bytes", "height": 40},
         {"kind": "video", "id": "clip", "src": "clip.mp4", "height": 120},
-        {"kind": "diagram", "id": "arch", "source": "flowchart LR\n  a[Alpha] --> b[Beta]",
-         "details": {"a": {"text": "The first part", "file": "src/a.rs", "panel": "todos"}}},
         {"kind": "sparkle", "id": "odd"}
     ]})
 }
@@ -509,28 +507,6 @@ fn a_web_surface_is_placed_by_the_host_fed_and_heard() {
 }
 
 #[test]
-fn a_diagram_element_selects_and_asks() {
-    let _trace = tracing_guard();
-    let mut rig = rig_with(false, vec![tests_panel()]);
-    pipe_commands(&rig);
-    rig.harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Alpha")
-        .click();
-    rig.harness.step();
-    rig.harness.run();
-    let sent = pipe_commands(&rig);
-    assert!(
-        sent.iter().any(|command| matches!(
-            command,
-            PipeCommand::Element { event, .. } if event.node == "arch" && event.port == "select"
-        )),
-        "{sent:?}"
-    );
-    rig.click("Ask the Project Agent about this");
-    assert!(rig.project_screen().ui_state.drawer_open);
-}
-
-#[test]
 fn a_panel_s_notification_shows_once_as_a_desktop_notification_or_a_toast() {
     let _trace = tracing_guard();
     let mut rig = rig_with(false, vec![tests_panel()]);
@@ -569,8 +545,7 @@ fn edge_cases_of_drawing_a_panel() {
     let odd = compiled(json!({"kind": "column", "children": [
         {"kind": "button", "id": "run", "label": "Run tests"},
         {"kind": "webview", "id": "bad"},
-        {"kind": "diagram", "id": "piped"},
-        {"kind": "diagram", "id": "empty"}
+        {"kind": "graph", "id": "piped"}
     ]}));
     let mut local = panel("odd", Some(odd));
     local.storage = polywright_core::panel::PanelStorage::Local;
@@ -709,30 +684,25 @@ fn ui_state_changed_back_before_it_settles_is_not_saved() {
 }
 
 #[test]
-fn a_diagram_s_details_open_its_file_and_its_panel() {
+fn what_a_panel_opens_is_opened_or_toasted() {
     let _trace = tracing_guard();
-    let mut rig = rig_with(false, vec![tests_panel()]);
-    let alpha = |rig: &mut Rig| {
-        rig.harness
-            .get_by_role_and_label(egui::accesskit::Role::Button, "Alpha")
-            .click();
-        rig.harness.step();
+    let mut rig = rig_with(false, vec![tests_panel(), panel("todos", None)]);
+    rig.set_focused(true);
+    let open = |rig: &mut Rig, request: serde_json::Value| {
+        rig.emit(Event::Pipe(DriverEvent::Open {
+            panel: "tests".to_owned(),
+            node: "go".to_owned(),
+            request: serde_json::from_value(request).expect("a request"),
+        }));
         rig.harness.run();
     };
-    alpha(&mut rig);
-    assert!(rig.has_label("The first part"));
-    rig.click("Open file");
-    assert_eq!(
-        rig.project_screen().ui_state.page,
-        Page::File("src/a.rs".to_owned())
-    );
-    rig.show("Panel tests");
-    alpha(&mut rig);
-    rig.click("Open panel");
+    open(&mut rig, json!({"target": "panel", "id": "todos"}));
     assert_eq!(
         rig.project_screen().ui_state.page,
         Page::Panel("todos".to_owned())
     );
+    open(&mut rig, json!({"target": "task", "id": "t-gone"}));
+    assert!(rig.has_label(&crate::screens::project::open::missing("task", "t-gone")));
 }
 
 #[test]

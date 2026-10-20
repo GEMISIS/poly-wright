@@ -276,13 +276,16 @@ fn panels_land_as_they_are_built_and_their_builders_stop() {
         !root.join("src/stray.ts").exists(),
         "only the panel's own files"
     );
-    assert!(
-        unit.rig
-            .backend
-            .calls()
-            .contains(&FakeBackendCall::CancelRun("run_architecture".to_string()))
+    assert_eq!(
+        stops(&unit),
+        0,
+        "a builder whose panel is in ends on its own"
     );
     let now = known(&unit);
+    assert_eq!(
+        now.accepted.keys().collect::<Vec<_>>(),
+        ["run_architecture"]
+    );
     let architecture = ("architecture".to_string(), "Architecture".to_string());
     assert_eq!(now.built, std::slice::from_ref(&architecture));
     assert_eq!(now.landed, std::slice::from_ref(&architecture));
@@ -323,8 +326,8 @@ fn panels_land_as_they_are_built_and_their_builders_stop() {
     );
 
     // The broken answer's builder ends without fixing it: it is given up on,
-    // and nothing is left to build. Its stopped sibling is not stopped
-    // again.
+    // and nothing is left to build. Its sibling, still going within its
+    // grace, is left alone.
     backend.set_worker_outputs(Ok(vec![
         answer(
             "architecture",
@@ -358,17 +361,128 @@ fn panels_land_as_they_are_built_and_their_builders_stop() {
             },
         ]
     );
-    let stops = unit
-        .rig
-        .backend
-        .calls()
-        .into_iter()
-        .filter(|call| matches!(call, FakeBackendCall::CancelRun(_)))
-        .count();
-    assert_eq!(stops, 1);
-    // Read again, nothing changed: nothing is said.
+    assert_eq!(stops(&unit), 0);
+    // Past its grace and still going, it is stopped, once; and nothing is
+    // said, for nothing changed.
+    set_grace(&unit, Duration::ZERO);
     unit.service.pop_in(&task());
     assert!(told(&unit.events()).is_empty());
+    assert!(
+        unit.rig
+            .backend
+            .calls()
+            .contains(&FakeBackendCall::CancelRun("run_architecture".to_string()))
+    );
+    unit.service.pop_in(&task());
+    assert_eq!(stops(&unit), 1);
+    assert!(known(&unit).accepted.is_empty());
+}
+
+/// How many workers were stopped.
+fn stops(unit: &Unit) -> usize {
+    let calls = unit.rig.backend.calls();
+    calls
+        .iter()
+        .filter(|call| matches!(call, FakeBackendCall::CancelRun(_)))
+        .count()
+}
+
+/// Give the task's builders `grace` after their panel is accepted.
+fn set_grace(unit: &Unit, grace: Duration) {
+    let mut state = unit.service.state();
+    match &mut state.panel_tasks.get_mut(&task()).unwrap().phase {
+        Phase::Building(building) => building.grace = grace,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_builder_whose_panel_was_accepted_is_left_to_end_on_its_own() {
+    let unit = Rig::new(Vec::new()).unit();
+    let dir = tempfile::tempdir().unwrap();
+    live(&unit, record(dir.path(), Some("run_build")));
+    track(&unit, building(1), false);
+    set_grace(&unit, Duration::ZERO);
+    let backend = &unit.rig.backend.inner;
+    backend.set_worker_outputs(Ok(vec![answer("one", "One", showing("docs/one.md"), true)]));
+    unit.service.pop_in(&task());
+    assert_eq!(known(&unit).accepted.len(), 1);
+    // It ends before anything stops it: it is not stopped, nor watched.
+    backend.set_worker_outputs(Ok(vec![answer(
+        "one",
+        "One",
+        showing("docs/one.md"),
+        false,
+    )]));
+    unit.service.pop_in(&task());
+    unit.service.pop_in(&task());
+    assert!(known(&unit).accepted.is_empty());
+    assert_eq!(stops(&unit), 0);
+    assert_eq!(known(&unit).built.len(), 1);
+}
+
+#[test]
+fn a_panel_is_checked_against_its_assets_as_they_will_land() {
+    let unit = Rig::new(Vec::new()).with_lander().unit();
+    let lander = unit.rig.fs_lander.clone().unwrap();
+    // The project ignores `build/`, and the panel is called build.
+    let root = unit.rig.project.root.clone();
+    put(&root, ".gitignore", "build/\n");
+    let workspace = lander.open(&task()).unwrap();
+    let dir = &workspace.dir;
+    let asset = ".polywright/panels/build/transforms/exit-to-status.js";
+    put(dir, asset, "export function run() {}");
+    live(&unit, record(dir, Some("run_build")));
+    track(&unit, building(1), false);
+    let scripted = json!({
+        "pipeui": 1,
+        "ui": {"kind": "text", "id": "out"},
+        "transforms": {"t": {"kind": "js", "src": "transforms/exit-to-status.js"}},
+    });
+    unit.rig
+        .backend
+        .inner
+        .set_worker_outputs(Ok(vec![answer("build", "Build", scripted, false)]));
+    unit.service.pop_in(&task());
+    assert_eq!(known(&unit).landed.len(), 1, "{:?}", known(&unit).workers);
+    assert!(root.join(".polywright/panels/build.json").exists());
+    assert!(root.join(asset).exists(), "its asset lands with it");
+}
+
+#[test]
+fn assets_that_would_not_land_are_read_from_the_project() {
+    let work = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let storage = PanelStorage::Committed;
+    put(work.path(), ".polywright/panels/p/landing.js", "work");
+    put(work.path(), ".polywright/panels/p/kept-out.js", "work");
+    put(work.path(), ".polywright/panels/p/same.js", "same");
+    put(project.path(), ".polywright/panels/p/same.js", "same");
+    let landing = BTreeSet::from([
+        ".polywright/panels/p/landing.js".to_string(),
+        ".polywright/local/panels/p/elsewhere.js".to_string(),
+    ]);
+    let assets = LandingAssets::new(work.path(), project.path(), storage, "p", Some(&landing));
+    assert_eq!(
+        assets.landing,
+        Some(BTreeSet::from(["landing.js".to_string()]))
+    );
+    let read = |path: &str| assets.read("p", path).map(|read| read.map(|b| b.to_vec()));
+    assert_eq!(read("landing.js"), Ok(Some(b"work".to_vec())));
+    assert_eq!(read("same.js"), Ok(Some(b"same".to_vec())));
+    assert_eq!(read("none.js"), Ok(None));
+    let refused = read("kept-out.js").unwrap_err();
+    assert!(refused.to_string().contains("would not land"), "{refused}");
+    // A file of a type PolyWright doesn't read, on either side, says so.
+    put(project.path(), ".polywright/panels/p/theirs.bin", "x");
+    put(work.path(), ".polywright/panels/p/mine.bin", "x");
+    for path in ["theirs.bin", "mine.bin"] {
+        let denied = read(path).unwrap_err();
+        assert!(denied.to_string().contains("not a panel asset"), "{denied}");
+    }
+    // Not knowing what lands, it reads the workspace.
+    let unknown = LandingAssets::new(work.path(), project.path(), storage, "p", None);
+    assert!(matches!(unknown.read("p", "kept-out.js"), Ok(Some(_))));
 }
 
 #[test]
@@ -402,6 +516,9 @@ fn a_panel_that_cannot_land_stays_in_the_workspace() {
         )]))
         .on_cancel_run(Err(BackendError::Transport("offline".to_string())));
     unit.service.pop_in(&task());
+    set_grace(&unit, Duration::ZERO);
+    unit.service.pop_in(&task());
+    assert_eq!(stops(&unit), 1);
     let now = known(&unit);
     let ids: Vec<&str> = now.built.iter().map(|(id, _)| id.as_str()).collect();
     assert_eq!(ids, ["one", "two", "three"]);

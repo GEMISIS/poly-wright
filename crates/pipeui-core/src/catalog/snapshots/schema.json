@@ -55,6 +55,9 @@
           "$ref": "#/$defs/element-chart"
         },
         {
+          "$ref": "#/$defs/element-graph"
+        },
+        {
           "$ref": "#/$defs/element-log"
         },
         {
@@ -403,6 +406,66 @@
       "required": [
         "kind",
         "schema"
+      ],
+      "type": "object"
+    },
+    "element-graph": {
+      "additionalProperties": false,
+      "description": "Nodes and edges, laid out and drawn: an architecture, a flow, a dependency map; editable where the panel allows it.",
+      "properties": {
+        "edit": {
+          "additionalProperties": false,
+          "description": "Which edits it offers: {\"move\", \"connect\", \"create\", \"delete\", \"rename\"}, each true or false (all false by default); one shows only when its port is piped somewhere. Edits are events: the graph changes when new data arrives on value.",
+          "properties": {
+            "connect": {
+              "description": "Draw an edge between nodes (emits connect).",
+              "type": "boolean"
+            },
+            "create": {
+              "description": "Add a node (emits create).",
+              "type": "boolean"
+            },
+            "delete": {
+              "description": "Delete nodes and edges (emits delete).",
+              "type": "boolean"
+            },
+            "move": {
+              "description": "Drag nodes (emits moved).",
+              "type": "boolean"
+            },
+            "rename": {
+              "description": "Rename a node (emits rename).",
+              "type": "boolean"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "fit": {
+          "description": "Zoom to show the whole graph when new data arrives.",
+          "type": "boolean"
+        },
+        "height": {
+          "description": "Height in points.",
+          "maximum": 2000,
+          "minimum": 40,
+          "type": "integer"
+        },
+        "id": {
+          "description": "The node id; needed only when a pipe or param names it.",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "type": "string"
+        },
+        "kind": {
+          "const": "graph"
+        },
+        "source": {
+          "description": "Mermaid flowchart source, shown until value delivers a graph.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
       ],
       "type": "object"
     },
@@ -1122,6 +1185,41 @@
       ],
       "type": "object"
     },
+    "open-request": {
+      "description": "What an open sink opens (application/vnd.pipeui.open+json), by target.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "A project file, scrolled to a line and column when given.",
+          "properties": {
+            "column": {
+              "description": "The column on that line, from 1.",
+              "maximum": 10000000,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "line": {
+              "description": "The line, from 1.",
+              "maximum": 10000000,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "path": {
+              "description": "The file.",
+              "type": "string"
+            },
+            "target": {
+              "const": "file"
+            }
+          },
+          "required": [
+            "target",
+            "path"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "port": {
       "anyOf": [
         {
@@ -1499,6 +1597,19 @@
                 "description": "The notification's title; the panel's when absent.",
                 "minLength": 1,
                 "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Opens a file or another part of the app (accepts open) when the user asks for it; see Open targets.",
+            "properties": {
+              "kind": {
+                "const": "open"
               }
             },
             "required": [

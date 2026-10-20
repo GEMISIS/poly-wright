@@ -15,6 +15,7 @@ use crate::payload::{PortMode, StreamEnd};
 
 mod commands;
 mod lifecycle;
+mod open;
 mod scenarios;
 mod sinks;
 mod sources;
@@ -44,6 +45,7 @@ pub(crate) fn graph() -> G {
         nodes: BTreeMap::new(),
         edges: Vec::new(),
         order: Vec::new(),
+        open_targets: vec![crate::open::FILE],
         warnings: Report::new(),
     })
 }

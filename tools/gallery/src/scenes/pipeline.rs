@@ -86,7 +86,6 @@ fn creation_countdown(stage: &mut Stage) {
             ),
         ],
     );
-
 }
 
 /// Northstar on its start page, two panels the panel designer just landed
@@ -134,7 +133,11 @@ fn new_dot(stage: &mut Stage) {
 /// "Open panel", and the panel opened as it landed.
 fn open_panel(stage: &mut Stage) {
     let messages: Vec<Message> = vec![
-        text(Role::User, "Make a panel that shows how the views are trending.", 3),
+        text(
+            Role::User,
+            "Make a panel that shows how the views are trending.",
+            3,
+        ),
         text(
             Role::Agent,
             "I've asked the panel designer for a Metrics panel: views and subscribers week by \
@@ -172,11 +175,6 @@ fn open_panel(stage: &mut Stage) {
     let mut workspace: WorkspaceManifest = fixtures::workspace();
     workspace.views.push(metrics());
     stage.emit(Event::Workspace(workspace));
-    stage.emit(building(
-        "t_tests",
-        1,
-        &[("metrics", "Metrics")],
-        true,
-    ));
+    stage.emit(building("t_tests", 1, &[("metrics", "Metrics")], true));
     stage.settle();
 }

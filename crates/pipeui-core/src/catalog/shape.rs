@@ -99,7 +99,7 @@ pub struct Variant {
 }
 
 /// An optional field.
-pub(super) const fn opt(name: &'static str, ty: Ty, doc: &'static str) -> Field {
+pub const fn opt(name: &'static str, ty: Ty, doc: &'static str) -> Field {
     Field {
         name,
         ty,
@@ -109,7 +109,7 @@ pub(super) const fn opt(name: &'static str, ty: Ty, doc: &'static str) -> Field 
 }
 
 /// A required field.
-pub(super) const fn req(name: &'static str, ty: Ty, doc: &'static str) -> Field {
+pub const fn req(name: &'static str, ty: Ty, doc: &'static str) -> Field {
     Field {
         name,
         ty,
@@ -535,6 +535,11 @@ pub const SINKS: &[Variant] = &[
             "The notification's title; the panel's when absent.",
         )],
     },
+    Variant {
+        kind: "open",
+        doc: "Opens a file or another part of the app (accepts open) when the user asks for it; see Open targets.",
+        fields: &[],
+    },
 ];
 
 // ── Pipes ────────────────────────────────────────────────────────────────────
@@ -601,6 +606,19 @@ pub const SERVE: &[Field] = &[
         Ty::Bool,
         "Reload when files in it change; CSS-only changes re-link without a flash.",
     ),
+];
+
+/// A graph's `edit` prop.
+pub const GRAPH_EDIT: &[Field] = &[
+    opt("move", Ty::Bool, "Drag nodes (emits moved)."),
+    opt(
+        "connect",
+        Ty::Bool,
+        "Draw an edge between nodes (emits connect).",
+    ),
+    opt("create", Ty::Bool, "Add a node (emits create)."),
+    opt("delete", Ty::Bool, "Delete nodes and edges (emits delete)."),
+    opt("rename", Ty::Bool, "Rename a node (emits rename)."),
 ];
 
 /// A webview's `capabilities` prop.

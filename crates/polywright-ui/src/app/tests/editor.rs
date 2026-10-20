@@ -674,13 +674,29 @@ fn find_starts_with_a_selected_word_but_not_with_lines() {
     assert_eq!(query, "", "two lines are not a query");
 }
 
-/// A Markdown file whose diagram's API node links to a project file.
+#[test]
+fn a_file_opened_at_a_line_puts_the_cursor_there() {
+    let _trace = tracing_guard();
+    let mut rig = opened(FileContent::Text(CODE.to_owned()));
+    crate::views::editor::go_to(&mut screen(&mut rig).ui_state, PATH, 2, 8);
+    rig.harness.run();
+    let at = crate::views::editor::char_at(CODE, 2, 8);
+    let state = egui::TextEdit::load_state(&rig.harness.ctx, field_id(PATH)).expect("a field");
+    assert_eq!(
+        state.cursor.char_range(),
+        Some(CCursorRange::one(CCursor::new(at)))
+    );
+    assert_eq!(rig.project_screen().ui_state.editor.go_to, None);
+}
+
+/// A Markdown file whose graph's API node links to a project file.
 const DOC: &str = "# Sync\n\nHow it works.\n\n```mermaid\nflowchart LR\n  api[API] --> db[(DB)]\n  click api \"src/api.ts\" \"Serves requests.\"\n```\n";
 
 #[test]
-fn a_markdown_file_previews_with_its_diagrams() {
+fn a_markdown_file_previews_with_its_graphs() {
     let _trace = tracing_guard();
     let mut rig = with_reply();
+    rig.set_focused(true);
     rig.click("the doc");
     rig.commands();
     rig.emit(Event::FileOpened {
@@ -691,17 +707,12 @@ fn a_markdown_file_previews_with_its_diagrams() {
     rig.click("Preview");
     assert!(rig.has_label("How it works."));
     assert!(!rig.has_label("sync.md contents"));
-    rig.click("API");
-    rig.click("Ask the Project Agent about this");
-    assert!(matches!(
-        rig.commands().as_slice(),
-        [Command::AskAboutFile { file, .. }] if *file == FileContext::whole("docs/sync.md")
-    ));
-    rig.click(crate::screens::project::drawer::CLOSE);
-    rig.click("API");
-    rig.click("Open file");
+    rig.click("Node API");
+    rig.click("Open");
+    rig.harness.run();
+    // The link opens its file in the editor, which asks the worker for it.
     assert_eq!(
-        rig.project_screen().ui_state.page,
+        screen(&mut rig).ui_state.page,
         Page::File("src/api.ts".to_owned())
     );
     screen(&mut rig).ui_state.page = Page::File("docs/sync.md".to_owned());

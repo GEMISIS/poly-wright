@@ -26,6 +26,7 @@ pub mod decode;
 mod elements;
 pub mod fit;
 pub mod form;
+mod graph;
 pub mod host;
 mod inputs;
 pub mod layout;

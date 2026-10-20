@@ -16,6 +16,7 @@
 
 pub(crate) mod drawer;
 pub(crate) mod nav;
+pub(crate) mod open;
 pub(crate) mod panel;
 pub(crate) mod permission;
 pub(crate) mod pipe;
@@ -354,6 +355,7 @@ impl ProjectScreen {
         };
         conflict::show(ui, &ctx.model.tasks, ctx.ui_state, &mut out);
         web::after(ui.ctx(), &mut ctx);
+        open::opens(ui.ctx(), &mut ctx);
         ctx.pipes.visibility(ui.ctx(), ctx.now, ctx.outbox);
         crate::views::editor::after_frame(ui.ctx(), &mut ctx);
         for url in ctx.model.agents.take_urls() {

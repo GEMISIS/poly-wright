@@ -7,9 +7,10 @@
 #
 # A panel is a pipeui document PolyWright draws natively: a graph of
 # elements, file sources, transforms, commands and sinks joined by typed
-# pipes. Its content comes from files in the project (Markdown with Mermaid
-# diagrams, JSON data), so it stays current as the project changes, and its
-# buttons run the commands it declares. Planning apart from building lets a
+# pipes. Its content comes from files in the project (Markdown, Mermaid
+# flowcharts a `graph` draws, JSON data), so it stays current as the project
+# changes; its buttons run the commands it declares, and what the user clicks
+# can open a file, a panel or a task through an `open` sink. Planning apart from building lets a
 # new project's panels be planned while the scaffolder is still building it,
 # from the proposal and the scaffolder's own plan in `request`, and built as
 # soon as the scaffold lands.
@@ -258,11 +259,18 @@ For each panel decide, in a few lines:
   builtin when one fits, else a small JS file in transforms/);
 - its controls: buttons run declared commands or transforms, or write
   declared files and state. Never plan an action that goes through chat:
-  only an `agent` sink, when the user means to message the Project Agent.
+  only an `agent` sink, when the user means to message the Project Agent;
+- what it opens: a markdown link, a table row, a graph node or a button can
+  open a file (at a line), another panel, a task, History, Decisions, Agents,
+  Settings or the start page by piping to an `open` sink, whose targets
+  `guide` lists. Plan one wherever the user would want to jump to the thing
+  shown, such as a failing test's file and line.
 
-For software, the Architecture panel reads docs/architecture.md: a short
-overview in prose, then a Mermaid flowchart of the parts in a diagram. Keep
-Mermaid to the subset `guide` names. Read only files the panel's builder
+For software, the Architecture panel draws docs/architecture.mmd, a Mermaid
+flowchart of the parts, in a `graph` (the architecture-graph recipe), each
+node linked to its code with a click line so its Open item opens the file;
+prose about the parts goes in docs/architecture.md. Keep Mermaid to the
+subset `guide` names. Read only files the panel's builder
 will write or that exist (or that the scaffolder's plan creates), and never
 one under .git/ or .polywright/.
 

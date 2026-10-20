@@ -1,0 +1,25 @@
+{
+  "pipeui": 1,
+  "id": "architecture",
+  "title": "Architecture",
+  "description": "docs/architecture.mmd (a Mermaid flowchart) drawn as a graph and redrawn when it changes; a node linked with a click line opens its file from its menu.",
+  "ui": {"kind": "column", "gap": 8, "children": [
+    {"kind": "text", "text": "Link a node to its code with click <id> \"<path>\" in the Mermaid file.", "style": "caption"},
+    {"kind": "graph", "id": "map", "fit": true, "height": 480}
+  ]},
+  "sources": {
+    "diagram": {
+      "kind": "file",
+      "path": "docs/architecture.mmd",
+      "mime": "text/vnd.mermaid",
+      "default": "flowchart LR\n  empty[\"No docs/architecture.mmd yet\"]"
+    }
+  },
+  "sinks": {
+    "open-file": {"kind": "open"}
+  },
+  "pipes": [
+    {"from": "diagram.value", "to": "map.value"},
+    {"from": "map.open", "to": "open-file.open"}
+  ]
+}
