@@ -333,7 +333,7 @@ impl Tasks {
         self.refusals.insert(task, message);
     }
 
-    /// The refusal the Changes view shows for `task` beside its actions:
+    /// The refusal History shows for `task` beside its actions:
     /// none when the diff pane already says it.
     pub(crate) fn action_refusal(&self, task: &TaskId) -> Option<&str> {
         let message = self.refusals.get(task)?;

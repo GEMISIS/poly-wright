@@ -58,7 +58,7 @@ impl Detail {
     }
 
     /// Whether the nav shows counts that do not need the user, such as how
-    /// many decisions are recorded. Changes waiting for review always show.
+    /// many decisions are recorded. What waits for the user always shows.
     pub(crate) fn every_badge(self) -> bool {
         self.level != DetailLevel::Focused
     }

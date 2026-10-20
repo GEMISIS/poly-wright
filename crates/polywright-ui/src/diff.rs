@@ -1,4 +1,4 @@
-//! A unified diff, split into lines the Changes view can color.
+//! A unified diff, split into lines History and a conflict's Compare can color.
 //!
 //! Classification follows `git diff`'s layout: a `diff --git` line starts a
 //! file, the lines after it up to the first `@@` describe the file, and

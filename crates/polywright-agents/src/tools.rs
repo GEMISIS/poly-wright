@@ -289,7 +289,7 @@ fn record_assumption() -> ToolSpec {
                 },
                 "revert": {
                     "type": "string",
-                    "description": "How to undo it, such as \"Discard the task's changes\"."
+                    "description": "How to undo it, such as \"Undo the task from History\"."
                 }
             },
             "required": ["summary", "assumption", "rationale", "category", "impact"],

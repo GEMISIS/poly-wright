@@ -241,7 +241,7 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "rationale": "Matches the rest of the app",
             "category": "design",
             "impact": "low",
-            "revert": "Discard the task's changes"
+            "revert": "Undo the task from History"
         }),
     );
     holds::<DispatchArgs>(
