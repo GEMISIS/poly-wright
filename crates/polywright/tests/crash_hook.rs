@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use polywright::crash::{
-    self, CRASHED_EXTENSION, CrashFacts, Recorder, SESSIONS_DIR, TEST_CRASH_MESSAGE,
+    self, CRASHED_EXTENSION, CrashFacts, Keys, Recorder, SESSIONS_DIR, TEST_CRASH_MESSAGE,
 };
 
 fn facts() -> CrashFacts {
@@ -19,6 +19,17 @@ fn facts() -> CrashFacts {
 }
 
 fn no_flush() {}
+
+/// A made-up Meta key, of no shape the redactor knows on its own.
+const FAKE_KEY: &str = "MUSE-fake-7f3a9c2e1b";
+
+/// The keys a window read before it crashed: [`FAKE_KEY`].
+fn keys() -> Keys {
+    let keys = Keys::default();
+    keys.set(vec![polywright_core::Secret::new(FAKE_KEY.to_string())])
+        .unwrap();
+    keys
+}
 
 /// Panic on a thread named `name` with what `panic` does, and wait for it.
 fn panic_on(name: &str, panic: fn()) {
@@ -42,11 +53,15 @@ fn panics_are_recorded_without_stopping_the_process() {
     let temp = tempfile::tempdir().unwrap();
     let log = temp.path().join("logs/polywright.log");
     fs::create_dir_all(log.parent().unwrap()).unwrap();
-    fs::write(&log, "started\nOPENAI_API_KEY=abc123\n").unwrap();
+    fs::write(
+        &log,
+        format!("started\nOPENAI_API_KEY=abc123\npasted {FAKE_KEY} in a note\n"),
+    )
+    .unwrap();
     let dir = crash::crashes_dir(&log);
 
     // With nowhere to keep reports, nothing starts.
-    assert!(crash::start(None, facts(), no_flush).is_none());
+    assert!(crash::start(None, facts(), no_flush, Keys::default()).is_none());
 
     // An earlier window that was killed left its marker behind.
     fs::create_dir_all(dir.join(SESSIONS_DIR)).unwrap();
@@ -54,7 +69,7 @@ fn panics_are_recorded_without_stopping_the_process() {
 
     // A window's start: the killed one is recorded, then a session marker,
     // and the hook.
-    let session = crash::start(Some(log.clone()), facts(), no_flush).expect("a session");
+    let session = crash::start(Some(log.clone()), facts(), no_flush, keys()).expect("a session");
     let unclean = crash::list(&dir);
     assert_eq!(unclean.len(), 1);
     assert!(unclean[0].unclean_exit);
@@ -75,7 +90,14 @@ fn panics_are_recorded_without_stopping_the_process() {
             .contains("crash_hook.rs")
     );
     assert!(!report.backtrace.is_empty());
-    assert_eq!(report.log_tail, ["started", "OPENAI_API_KEY=[redacted]"]);
+    assert_eq!(
+        report.log_tail,
+        [
+            "started",
+            "OPENAI_API_KEY=[redacted]",
+            "pasted [redacted] in a note"
+        ]
+    );
     assert!(
         marker.with_extension(CRASHED_EXTENSION).exists(),
         "the session's panic is marked as reported"
@@ -87,6 +109,11 @@ fn panics_are_recorded_without_stopping_the_process() {
     let messages: Vec<String> = reports(&dir).into_iter().map(|r| r.message).collect();
     assert!(messages.contains(&"plain words".to_string()));
     assert!(messages.contains(&"a panic with no message".to_string()));
+
+    // The stored key never reaches a report.
+    panic_on("keyed", || panic!("Meta refused {FAKE_KEY}"));
+    let messages: Vec<String> = reports(&dir).into_iter().map(|r| r.message).collect();
+    assert!(messages.contains(&"Meta refused [redacted]".to_string()));
 
     // A clean exit takes the marker, and the mark, away.
     drop(session);
@@ -103,6 +130,7 @@ fn panics_are_recorded_without_stopping_the_process() {
         session: Some("gone".to_string()),
         now: chrono::Utc::now,
         flush: no_flush,
+        keys: Keys::default(),
     });
     let before = reports(&dir).len();
     panic_on("unwritable", || panic!("not written here"));
@@ -113,7 +141,7 @@ fn panics_are_recorded_without_stopping_the_process() {
     // A window whose log folder cannot hold reports still starts, with no
     // session.
     let blocked: PathBuf = temp.path().join("file/logs/polywright.log");
-    assert!(crash::start(Some(blocked), facts(), no_flush).is_none());
+    assert!(crash::start(Some(blocked), facts(), no_flush, Keys::default()).is_none());
     // Its hook has no session to mark, and nowhere to write, but the
     // first hook still records the panic.
     let before = reports(&dir).len();
