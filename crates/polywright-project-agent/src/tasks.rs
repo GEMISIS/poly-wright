@@ -597,14 +597,22 @@ impl Service {
         task: &TaskId,
         change: &mut dyn FnMut(&mut LiveTask) -> Option<String>,
     ) {
-        let updated = self.state().tasks.get_mut(task).map(|live| {
-            let detail = change(live);
-            (live.record.clone(), live.activity, live.scaffolds(), detail)
-        });
+        // Saved under the lock that ends a task: a task finishing meanwhile is
+        // either still live here, and saves its final record after this one,
+        // or already gone, and this change is dropped. Saving after letting go
+        // would let a stale "running" record overwrite a finished one.
+        let updated = {
+            let mut state = self.state();
+            state.tasks.get_mut(task).map(|live| {
+                let detail = change(live);
+                let record = live.record.clone();
+                self.save_task(&record);
+                (record, live.activity, live.scaffolds(), detail)
+            })
+        };
         let Some((record, activity, scaffolding, detail)) = updated else {
             return;
         };
-        self.save_task(&record);
         self.emit(Event::TaskUpdated(Box::new(record)));
         if let Some(detail) = detail {
             self.report_detail(activity, scaffolding, detail);
