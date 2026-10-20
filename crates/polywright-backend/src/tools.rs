@@ -290,6 +290,12 @@ pub struct SpecialistDraft {
     /// The content types its model has to read or write.
     #[serde(default)]
     pub needs: Vec<ContentNeed>,
+    /// Why a stage names a model other than Meta's Muse Spark: the user
+    /// asked for it, or its content needs one. Empty when every stage runs
+    /// on Muse alone; PolyWright refuses a design that names another model
+    /// without one.
+    #[serde(default)]
+    pub model_reason: String,
     /// Its Leviath inline run graph, in the built-in graphs' format.
     pub graph: serde_json::Value,
 }
@@ -590,6 +596,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(draft.needs, vec![]);
+        assert_eq!(draft.model_reason, "");
         assert_eq!(draft.graph, json!({"entry": "check"}));
         let report: ScoutReport =
             serde_json::from_value(json!({"summary": "Nothing fits"})).unwrap();

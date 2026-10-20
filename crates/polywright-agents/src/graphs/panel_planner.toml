@@ -86,6 +86,12 @@ type = { kind = "text", multiline = true }
 description = "The recipes panels start from."
 binds = [{ region = "recipes" }]
 
+[[graph.inputs]]
+name = "autonomy"
+type = { kind = "text", multiline = true }
+description = "How much the user wants to be consulted: their autonomy level and per-category rules, in words. It says which choices to ask about."
+binds = [{ region = "autonomy" }]
+
 [graph.layout]
 total_budget_tokens = 0
 regions = [
@@ -97,6 +103,7 @@ regions = [
     { name = "storage", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "scope", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "recipes", kind = "pinned", budget = "4%", volatility = "stable" },
+    { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
     # The panel format, from polywright-a2ui: PolyWright fills it in.
     { name = "guide", kind = "pinned", budget = "6%", volatility = "stable", seed = { literal = "" } },
     # Loaded at spawn from the working copy. Missing files are skipped.
@@ -106,14 +113,14 @@ regions = [
     { name = "plan", kind = "pinned", budget = "5%" },
     { name = "error_report", kind = "pinned", budget = "1%" },
     { name = "reading", kind = "clearable", budget = "21%" },
-    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "30%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "29%" },
 ]
 
 # ─── Stage 1: Survey ─────────────────────────────────────────────────────────
 [[graph.stages]]
 name = "survey"
 description = "Read the project and what is already written about it"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["read_file", "read_files", "list_dir", "context_write", "context_read"]
 max_iterations = 12
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
@@ -127,9 +134,10 @@ starting panels for a new project, sometimes one panel the user wants.
 holds the proposal the user accepted and the scaffolder's plan, since the
 scaffolder may still be building while you plan. `project` is the manifest.
 `scope` says which existing panels may change and how many new ones may be
-made: every other panel is read-only context. Nobody will answer questions
-in this run: decide, and say what you decided. You only read: builders make
-the panels from your briefs.
+made: every other panel is read-only context. `autonomy` says how much the
+user wants to be consulted: the plan stage asks them what only they can
+say; this stage reads. You only read: builders make the panels from your
+briefs.
 
 This stage only reads. Find out what the panels should show, in a few
 batched reads (read_files takes several paths at once):
@@ -181,12 +189,35 @@ when = "dead_end"
 [[graph.stages]]
 name = "plan"
 description = "Decide which panels to make, and how each one works"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-opus-5-5" }, { model = "gpt-5.5" }, { model = "gemini-3.1-pro-preview" }] }
-tools = ["read_file", "list_dir", "context_write", "context_read"]
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
+tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "list_dir", "context_write", "context_read"]
+allow_blocking_tools = true
 max_iterations = 8
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", list_dir = "reading" }, keep_results = true }
 system_prompt = """
-Plan the panels from `survey`. Prefer a few excellent panels to many thin
+Plan the panels from `survey`. First settle what the user asked for: what
+each panel shows, where its data comes from, and what its controls do.
+When `task` or `request` leaves one of these unclear in a way that changes
+the panel, and `survey` does not settle it, that is a question for the
+user; so is anything touching accounts, credentials, money or publishing.
+Asking the user: `autonomy` says how much they want to be consulted.
+Ask only when the answer is not in the inputs, the project's files or
+`task`, and never ask about what the files answer. Ask when the choice is a
+one-way door (hard to undo: accounts, credentials, money, publishing or
+sending anything off the machine, deleting work, the data model, the core
+technology, licenses, the user's own tools), or when `autonomy` says to ask
+about that kind of choice. Otherwise decide, write the assumption into
+the panel's plan entry, under Assumptions, with why it fits and how to revert it, and keep it revertible. To
+ask, call ask_user_choice with 2-4 short options (ask_user_text when the
+answer is open, such as a name; ask_user_confirm for a yes or no): one
+focused question at a time, the one that blocks the most. Recommend an
+option only when the project or the user's words point to it, and name that
+evidence in the question; otherwise recommend none. The run waits for the
+answer. If no answer comes, or you have no ask tool, decide as above; on a
+one-way door, take the choice that changes nothing outside this task, and
+say so.
+
+Prefer a few excellent panels to many thin
 ones: 2-4 for a new project, and one when `task` asks for one panel. Each
 should be a view the user will reach for while doing this project's work.
 
@@ -259,7 +290,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "summary"
 description = "Hand back a brief for each planned panel"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 6

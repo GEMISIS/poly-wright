@@ -18,7 +18,7 @@ use polywright_testkit::tracing_guard;
 use super::{LaunchConfig, Rig, Setup, config, startup_commands, summary};
 use crate::screens::creator::generation::{ANSWERED, REVIEW, WAITING_OK};
 use crate::screens::project::permission::{
-    ANSWER, CANCEL, CLOSE, DENY, NEXT, NOTE, ONE_WAY, PREVIOUS, SENT, TITLE,
+    ANSWER, CANCEL, CHOOSE, CLOSE, DENY, NEXT, NOTE, ONE_WAY, PREVIOUS, SENT, TITLE,
 };
 use crate::tests::fixtures::{conv, ready_report, task};
 use crate::views::answers::{
@@ -235,9 +235,32 @@ fn a_choice_says_what_allow_picks() {
         Door::TwoWay,
     );
     rig.commands();
-    assert!(rig.has_label("Allow picks this"));
+    assert!(rig.has_label(CHOOSE));
+    // The first option is chosen until the user picks another.
     rig.click("Allow: vitest");
-    assert_eq!(rig.commands(), [answer("t2", true, None)]);
+    let vitest = TaskAnswer::Choose {
+        option: "vitest".to_string(),
+    };
+    assert_eq!(rig.commands(), [answered("t2", vitest)]);
+
+    let mut rig = workspace_in(
+        Setup::default(),
+        vec![waiting_task("t3", "Pick a runner", "investigator")],
+    );
+    let prompt = "Which test runner?\nOptions:\n- vitest, in watch mode\n- jest\nApprove \
+                  chooses \"vitest, in watch mode\"";
+    ask(&mut rig, "t3", prompt, Door::OneWay);
+    rig.commands();
+    assert!(
+        rig.has_label("Option: vitest, in watch mode"),
+        "a comma stays in its option"
+    );
+    rig.click("Option: jest");
+    rig.click("Allow: jest");
+    let jest = TaskAnswer::Choose {
+        option: "jest".to_string(),
+    };
+    assert_eq!(rig.commands(), [answered("t3", jest)]);
 }
 
 #[test]

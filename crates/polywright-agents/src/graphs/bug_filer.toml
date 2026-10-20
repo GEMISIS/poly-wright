@@ -63,6 +63,12 @@ type = { kind = "text", multiline = true }
 description = "The report's text files, redacted, each after a `--- file: <name> ---` line."
 binds = [{ region = "gist_files" }]
 
+[[graph.inputs]]
+name = "autonomy"
+type = { kind = "text", multiline = true }
+description = "How much the user wants to be consulted: their autonomy level and per-category rules, in words. It says which choices to ask about."
+binds = [{ region = "autonomy" }]
+
 [graph.layout]
 total_budget_tokens = 0
 regions = [
@@ -70,19 +76,20 @@ regions = [
     { name = "issue_title", kind = "pinned", budget = "1%", required = true, required_message = "The bug filer needs the issue's title.", volatility = "stable" },
     { name = "issue_body", kind = "pinned", budget = "12%", required = true, required_message = "The bug filer needs the issue's body.", volatility = "stable" },
     { name = "gist_files", kind = "pinned", budget = "30%", volatility = "stable" },
+    { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
     # What was created, one line each: `gist: <url>`, `issue: <url>`, or why
     # it could not be. The report is written from this, and the edge into it
     # waits until it holds something.
     { name = "filed", kind = "pinned", budget = "1%", volatility = "grows" },
     { name = "error_report", kind = "pinned", budget = "1%" },
-    { name = "conversation", kind = { kind = "sliding_window", max_items = 30, eviction = { bulk = 10 } }, budget = "30%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 30, eviction = { bulk = 10 } }, budget = "29%" },
 ]
 
 # ─── Stage 1: File ───────────────────────────────────────────────────────────
 [[graph.stages]]
 name = "file"
 description = "Make the gist, if a gist tool is here, then the issue"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["context_write", "context_append", "context_read"]
 max_iterations = 12
 max_revisits = 1
@@ -90,8 +97,8 @@ tool_routing = { default_region = "conversation", keep_results = true }
 system_prompt = """
 You are PolyWright's bug filer. The user confirmed a bug report about
 PolyWright and asked for it to be filed on GitHub, in the repository
-GEMISIS/poly-wright (owner GEMISIS, repository poly-wright). Nobody is
-watching this run, so never wait for an answer.
+GEMISIS/poly-wright (owner GEMISIS, repository poly-wright). The user
+already confirmed this report word for word: never ask them anything.
 
 1. If one of your tools creates a gist, make exactly one secret gist
    (public: false) holding the files in `gist_files`, each under the name on
@@ -138,7 +145,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "report"
 description = "Hand back the issue's address"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 4

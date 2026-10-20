@@ -230,6 +230,7 @@ fn every_project_agent_tool_matches_its_argument_type() {
         SEARCH_FILES,
         json!({"query": "localStorage", "path": "src", "max_results": 20}),
     );
+    holds::<CheckEnvironmentArgs>(&tools, CHECK_ENVIRONMENT, json!({}));
     holds::<AskUserArgs>(&tools, ASK_USER, ask_user_args());
     holds::<RecordAssumptionArgs>(
         &tools,
@@ -525,6 +526,7 @@ fn the_agents_have_the_contracted_tools_in_order() {
             READ_FILE,
             LIST_DIR,
             SEARCH_FILES,
+            CHECK_ENVIRONMENT,
             ASK_USER,
             RECORD_ASSUMPTION,
             DISPATCH_SPECIALIST,
@@ -643,6 +645,49 @@ fn the_project_agent_names_every_one_way_category_and_tool() {
         assert!(text.contains(phrase), "says {phrase:?}");
     }
     assert!(text.ends_with(polywright_a2ui::authoring_guide()));
+}
+
+#[test]
+fn the_project_agent_asks_before_dispatching_an_unclear_request() {
+    let catalog = catalog();
+    let text = &catalog.project_agent.instructions;
+    let at = |phrase: &str| {
+        text.find(phrase)
+            .unwrap_or_else(|| panic!("says {phrase:?}"))
+    };
+    // Any task: understood first, information before questions, then doors.
+    for phrase in [
+        "Before you dispatch any task, check that you know what the user wants",
+        "what it must show or do, where its data comes from, what its controls do",
+        "touches accounts, credentials, money or publishing",
+        "find out what you can first (Information before questions)",
+        "A one-way door: always ask with ask_user before dispatching, whatever the user's autonomy",
+        "Guide me: ask. Balanced: ask when the impact is high, otherwise decide. Autonomous: decide.",
+        "call record_assumption with what you assumed, why it fits, and how to revert it",
+        "Never dispatch on a guess about a one-way door",
+        "never ask about what the project's files or the context already answer",
+        "The specialists ask the user too, under the same rules",
+        "Call check_environment when the answer depends on the user's own setup",
+        "the panels in `.polywright/panels/`",
+    ] {
+        at(phrase);
+    }
+    assert!(at("# Information before questions") < at("Before you dispatch any task"));
+    // A panel: what it shows, its data and its controls, asked about first.
+    for phrase in [
+        "first make sure you know what it should show, where its data comes from, and what its controls do",
+        "Look first: the project's files, check_environment, and the panels that exist",
+        "make a panel to deploy to AWS",
+        "one-way doors always",
+        "Autonomous decides, records the assumption with record_assumption, and keeps it revertible",
+        "and the answers and assumptions it rests on",
+    ] {
+        at(phrase);
+    }
+    assert!(
+        at("ask before dispatching: one-way doors always")
+            < at("Then dispatch the `panel_designer`")
+    );
 }
 
 #[test]
@@ -877,6 +922,13 @@ fn the_existing_project_creator_reads_first_and_proposes_no_starting_setup() {
 
 // ── Specialists ──────────────────────────────────────────────────────────────
 
+/// The one model choice every built-in stage makes: Meta's Muse Spark,
+/// named bare so the user's Leviath provider preference picks its route,
+/// alone, and with no user default standing in behind it.
+fn muse_only() -> Value {
+    json!({"models": [{"model": MUSE_MODEL}], "allow_user_default": false})
+}
+
 fn specialist<'a>(catalog: &'a AgentCatalog, id: &str) -> &'a SpecialistDefinition {
     catalog
         .specialist(id)
@@ -1032,6 +1084,7 @@ fn every_graph_is_a_well_formed_inline_graph() {
         if id == PANEL_DESIGNER_ID {
             expected.extend(["storage", "scope", "recipes"]);
         }
+        expected.push(AUTONOMY_INPUT);
         assert_eq!(input_names, expected, "{id}: inputs");
         assert_eq!(inputs[0]["required"], true, "{id}: task is required");
         let regions: BTreeSet<&str> = graph["layout"]["regions"]
@@ -1069,20 +1122,13 @@ fn every_graph_is_a_well_formed_inline_graph() {
             assert!(text.is_ascii(), "{id}: ASCII only: {text}");
         }
 
-        // The user's Leviath provider preference picks every route: a stage
-        // names models, Meta's Muse Spark first and one from each other
-        // vendor after it, and leaves the user's default allowed.
-        let tiers = [
-            ["claude-sonnet-5-5", "gpt-5.4-mini", "gemini-3.5-flash"],
-            ["claude-opus-5-5", "gpt-5.5", "gemini-3.1-pro-preview"],
-        ]
-        .map(|rest| {
-            let names = std::iter::once("muse-spark-1.3").chain(rest);
-            json!({"models": names.map(|model| json!({"model": model})).collect::<Vec<_>>()})
-        });
+        // Meta's Muse Spark alone on every stage, named bare so the user's
+        // Leviath provider preference picks its route, with no user default
+        // standing in behind it.
         for stage in stages(graph) {
-            assert!(
-                tiers.contains(&stage["model"]),
+            assert_eq!(
+                stage["model"],
+                muse_only(),
                 "{id}: {} names {}",
                 stage["name"],
                 stage["model"]
@@ -1183,12 +1229,19 @@ fn the_coder_and_scaffolder_can_change_files_and_report() {
             tools.contains(&"write_file") && tools.contains(&"edit_file")
         });
         assert!(writes, "{id} has a stage that writes");
+        // They may ask the user while they decide how the work goes, never
+        // while they change files or run commands: those stages follow the
+        // plan the user could still weigh in on.
         for stage in stages(graph) {
-            for tool in tools_of(stage) {
-                assert!(
-                    !tool.starts_with("ask_user"),
-                    "{id} never waits on a person"
-                );
+            let tools = tools_of(stage);
+            if tools.iter().any(|tool| tool.starts_with("ask_user")) {
+                for tool in ["write_file", "edit_file"] {
+                    assert!(
+                        !tools.contains(&tool),
+                        "{id} {}: asks and writes",
+                        stage["name"]
+                    );
+                }
             }
         }
     }
@@ -1611,7 +1664,9 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
         .iter()
         .map(|i| i["name"].as_str().expect("a name"))
         .collect();
-    assert_eq!(inputs, SPECIALIST_INPUTS);
+    let mut expected = SPECIALIST_INPUTS.to_vec();
+    expected.push(AUTONOMY_INPUT);
+    assert_eq!(inputs, expected);
     let examples = graph["layout"]["regions"]
         .as_array()
         .expect("regions")
@@ -1630,9 +1685,13 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
     for phrase in [
         "allows write_file and edit_file",
         "Never \"allow\" the shell",
-        "never a provider",
+        "never with a provider",
         "Leviath's built-in tools only",
-        "task (also \"required\": true), constraints, acceptance, project, request",
+        "task (also \"required\": true), constraints, acceptance, project, request, autonomy",
+        "{\"models\": [{\"model\": \"muse-spark-1.3\"}], \"allow_user_default\": false}",
+        "model_reason",
+        "refuses a design that names any other model with no model_reason",
+        "stages that build, change files or report never ask",
         "\"format\": \"markdown\"",
         "never run it again or get its effect another way",
         "mesh-checker",
@@ -1658,7 +1717,7 @@ fn the_scout_searches_the_web_and_prefers_what_already_exists() {
         .iter()
         .map(|i| i["name"].as_str().expect("a name"))
         .collect();
-    assert_eq!(inputs, ["task", "catalog"]);
+    assert_eq!(inputs, ["task", "catalog", AUTONOMY_INPUT]);
     let report = terminal(graph)["system_prompt"].as_str().expect("a prompt");
     let report = report.split_whitespace().collect::<Vec<_>>().join(" ");
     let order = |phrase: &str| report.find(phrase).unwrap_or_else(|| panic!("{phrase}"));
@@ -1702,7 +1761,8 @@ fn the_bug_filer_files_word_for_word_on_polywright_s_repository_only() {
             ("task", true),
             ("issue_title", true),
             ("issue_body", true),
-            ("gist_files", false)
+            ("gist_files", false),
+            ("autonomy", false)
         ]
     );
     let prompt = file["system_prompt"].as_str().expect("a prompt");
@@ -1715,7 +1775,7 @@ fn the_bug_filer_files_word_for_word_on_polywright_s_repository_only() {
         "never change, shorten, fix or add to them",
         "never file twice",
         "Never touch another repository",
-        "Nobody is watching",
+        "never ask them anything",
     ] {
         assert!(prompt.contains(phrase), "says {phrase:?}");
     }
@@ -1769,6 +1829,158 @@ fn every_graph(catalog: &AgentCatalog) -> Vec<&SpecialistDefinition> {
         &catalog.bug_filer,
     ]);
     all
+}
+
+#[test]
+fn every_stage_of_every_graph_runs_on_meta_muse_alone() {
+    // No fallback to another vendor, and no user default behind Muse: when
+    // Meta cannot be reached, the stage errors rather than running on a
+    // model the owner did not choose.
+    let catalog = catalog();
+    let mut all = every_graph(&catalog);
+    all.push(&catalog.conflict_resolver);
+    for s in all {
+        for stage in stages(&s.graph) {
+            assert_eq!(
+                stage["model"],
+                muse_only(),
+                "{} {}: names {}",
+                s.id,
+                stage["name"],
+                stage["model"]
+            );
+        }
+        let words = serde_json::to_string(&s.graph).expect("a graph serializes");
+        for vendor in ["claude", "gpt-", "gemini"] {
+            assert!(!words.contains(vendor), "{}: mentions {vendor}", s.id);
+        }
+    }
+}
+
+/// The stages of each graph that may ask the user, by graph id.
+fn askers(id: &str) -> &'static [&'static str] {
+    match id {
+        CODER_ID => &["discover", "plan"],
+        SCAFFOLDER_ID => &["plan"],
+        PANEL_DESIGNER_ID => &["plan"],
+        INVESTIGATOR_ID => &["investigate"],
+        AGENT_CREATOR_ID => &["study"],
+        CONFLICT_RESOLVER_ID => &["resolve", "review"],
+        _ => &[],
+    }
+}
+
+#[test]
+fn the_deciding_stages_ask_the_user_and_the_rest_follow_their_brief() {
+    let catalog = catalog();
+    let mut all = every_graph(&catalog);
+    all.push(&catalog.conflict_resolver);
+    let asks = ["ask_user_choice", "ask_user_text", "ask_user_confirm"];
+    for s in all {
+        let mut asking: Vec<&str> = Vec::new();
+        for stage in stages(&s.graph) {
+            let name = stage["name"].as_str().expect("a stage has a name");
+            let tools = tools_of(stage);
+            let offered: Vec<&str> = asks.iter().copied().filter(|t| tools.contains(t)).collect();
+            if offered.is_empty() {
+                assert!(
+                    !tools.iter().any(|tool| tool.starts_with("ask_user")),
+                    "{} {name}",
+                    s.id
+                );
+                continue;
+            }
+            asking.push(name);
+            assert_eq!(offered, asks, "{} {name}: all three ask tools", s.id);
+            // Leviath warns about an autonomous stage that waits on a person
+            // unless it says it means to.
+            assert_eq!(stage["allow_blocking_tools"], true, "{} {name}", s.id);
+            // A fan-out worker and an output stage never ask.
+            assert_ne!(stage["allow_as_worker"], true, "{} {name}", s.id);
+            assert_ne!(stage["mode"], "output", "{} {name}", s.id);
+            let words = prompt_words(stage);
+            assert!(words.contains("ask_user_choice"), "{} {name}", s.id);
+            assert!(
+                words.contains("If no answer comes, or you have no ask tool"),
+                "{} {name}: what happens unanswered",
+                s.id
+            );
+        }
+        assert_eq!(asking, askers(&s.id), "{}: the stages that ask", s.id);
+    }
+}
+
+#[test]
+fn the_ask_policy_weighs_doors_autonomy_and_evidence() {
+    let catalog = catalog();
+    let policy = [
+        "`autonomy` says how much they want to be consulted",
+        "Ask only when the answer is not in the inputs, the project's files or `task`",
+        "never ask about what the files answer",
+        "Ask when the choice is a one-way door",
+        "or when `autonomy` says to ask about that kind of choice",
+        "Otherwise decide, write the assumption into",
+        "keep it revertible",
+        "one focused question at a time",
+        "Recommend an option only when the project or the user's words point to it",
+        "otherwise recommend none",
+    ];
+    let stage = |id: &str, name: &str| {
+        let graph = match id {
+            AGENT_CREATOR_ID => &catalog.agent_creator.graph,
+            _ => &specialist(&catalog, id).graph,
+        };
+        prompt_words(designer_stage(graph, name))
+    };
+    for (id, name) in [
+        (CODER_ID, "discover"),
+        (CODER_ID, "plan"),
+        (SCAFFOLDER_ID, "plan"),
+        (PANEL_DESIGNER_ID, "plan"),
+        (AGENT_CREATOR_ID, "study"),
+    ] {
+        let words = stage(id, name);
+        for phrase in policy {
+            assert!(words.contains(phrase), "{id} {name}: says {phrase:?}");
+        }
+    }
+    // The panel planner asks about what changes the panel.
+    let plan = stage(PANEL_DESIGNER_ID, "plan");
+    for phrase in [
+        "what each panel shows, where its data comes from, and what its controls do",
+        "accounts, credentials, money or publishing",
+    ] {
+        assert!(plan.contains(phrase), "the planner says {phrase:?}");
+    }
+    // The coder asks about a one-way door before it gives up on it.
+    let coder = stage(CODER_ID, "plan");
+    assert!(
+        coder.find("Ask the user with ask_user_choice") < coder.find("take the `blocked` edge")
+    );
+    // The investigator asks only about scope.
+    let investigate = stage(INVESTIGATOR_ID, "investigate");
+    assert!(investigate.contains("Ask the user only about the question's scope"));
+    // The conflict resolver asks a choice rather than giving up on a file.
+    let resolver = &catalog.conflict_resolver.graph;
+    for name in ["resolve", "review"] {
+        let words = prompt_words(designer_stage(resolver, name));
+        for phrase in [
+            "don't give up on",
+            "\"Keep the project's version\" (ours)",
+            "\"Use the task's version\" (theirs)",
+            "\"Leave it for me to compare\"",
+        ] {
+            assert!(words.contains(phrase), "{name}: says {phrase:?}");
+        }
+    }
+    // No graph says nobody will answer any more.
+    let mut all = every_graph(&catalog);
+    all.push(&catalog.conflict_resolver);
+    for s in all {
+        let words = serde_json::to_string(&s.graph).expect("a graph serializes");
+        assert!(!words.contains("Nobody will answer"), "{}", s.id);
+        assert!(!words.contains("never wait for an answer"), "{}", s.id);
+    }
 }
 
 /// The region `name` of `graph`.
@@ -1911,7 +2123,9 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
         .collect();
     assert_eq!(
         names,
-        ["task", "project", "storage", "scope", "recipes", "briefs"]
+        [
+            "task", "project", "storage", "scope", "recipes", "briefs", "autonomy"
+        ]
     );
     let guide = &region(graph, "guide")["seed"]["literal"];
     assert_eq!(guide, polywright_a2ui::authoring_guide());

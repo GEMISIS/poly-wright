@@ -199,7 +199,7 @@ fn progress_requests_and_answers_are_shown_and_passed_on() {
     );
     h.next(
         "the request",
-        &|e| matches!(e, Event::TaskNeedsInput { prompt, .. } if prompt == "Which file?\nOptions: a.js, b.js\nApprove chooses \"a.js\""),
+        &|e| matches!(e, Event::TaskNeedsInput { prompt, .. } if prompt == "Which file?\nOptions:\n- a.js\n- b.js\nApprove chooses \"a.js\""),
     );
     h.next(
         "the waiting record",

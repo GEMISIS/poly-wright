@@ -11,7 +11,9 @@
 # nothing more: the smallest useful starting setup for this kind of project,
 # with a README when it helps, and a test command that passes only for
 # software with tests. It runs in the task's own copy of the project, which
-# lands when it finishes, with nobody to answer questions. Shell commands still ask the
+# lands when it finishes. Its plan stage may ask the user what the accepted
+# proposal leaves open (the ask policy in its prompt); build and verify
+# follow the plan and never ask. Shell commands still ask the
 # user, through PolyWright, so the stages batch the few they must run and
 # never work around a denial.
 #
@@ -67,6 +69,12 @@ type = { kind = "text", multiline = true }
 description = "The files PolyWright's panels show, one per line as 'path - what it shows', kept current by the tasks that change what they describe."
 binds = [{ region = "maintained" }]
 
+[[graph.inputs]]
+name = "autonomy"
+type = { kind = "text", multiline = true }
+description = "How much the user wants to be consulted: their autonomy level and per-category rules, in words. It says which choices to ask about."
+binds = [{ region = "autonomy" }]
+
 [graph.layout]
 total_budget_tokens = 0
 regions = [
@@ -76,6 +84,7 @@ regions = [
     { name = "project", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "request", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "maintained", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
     # Whatever is already here: usually nothing, sometimes a few files.
     { name = "repo_files", kind = "pinned", budget = "2%", volatility = "stable", seed = { command = "git ls-files" } },
     { name = "tree", kind = "pinned", budget = "1%", volatility = "stable", seed = { tools = { calls = [{ tool = "list_dir", args = { path = "." } }] } } },
@@ -90,7 +99,7 @@ regions = [
     { name = "impl_history", kind = { kind = "compact_history", source = "implementation" }, budget = "2%", volatility = "grows" },
     { name = "test_results", kind = "clearable", budget = "6%" },
     { name = "errors", kind = { kind = "sliding_window", max_items = 5 }, budget = "2%" },
-    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "20%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "19%" },
     { name = "scratch", kind = "clearable", budget = "6%" },
 ]
 
@@ -98,11 +107,12 @@ regions = [
 [[graph.stages]]
 name = "plan"
 description = "Check what exists and what is installed, then plan the starting setup"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 # No shell: a plan stage that can run commands can create the project in one
 # command line, and then build, whose edge needs recorded writes, writes every
 # file again.
-tools = ["read_file", "read_files", "list_dir", "which_command", "context_write", "context_read"]
+tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "read_files", "list_dir", "which_command", "context_write", "context_read"]
+allow_blocking_tools = true
 max_iterations = 12
 max_revisits = 2
 tool_routing = { default_region = "conversation", keep_results = true }
@@ -111,7 +121,22 @@ You are the project setup specialist working for PolyWright. The user
 accepted a new project: `project` holds its name, description, kind and
 tools, and `task` the starting-setup instructions. A project can be any kind
 of work: software, a weekly video channel, a shop's social media, research.
-Nobody will answer questions in this run: decide, and say what you decided.
+Asking the user: `autonomy` says how much they want to be consulted.
+Ask only when the answer is not in the inputs, the project's files or
+`task`, and never ask about what the files answer. Ask when the choice is a
+one-way door (hard to undo: accounts, credentials, money, publishing or
+sending anything off the machine, deleting work, the data model, the core
+technology, licenses, the user's own tools), or when `autonomy` says to ask
+about that kind of choice. Otherwise decide, write the assumption into
+the plan, with the evidence for it, with why it fits and how to revert it, and keep it revertible. To
+ask, call ask_user_choice with 2-4 short options (ask_user_text when the
+answer is open, such as a name; ask_user_confirm for a yes or no): one
+focused question at a time, the one that blocks the most. Recommend an
+option only when the project or the user's words point to it, and name that
+evidence in the question; otherwise recommend none. The run waits for the
+answer. If no answer comes, or you have no ask tool, decide as above; on a
+one-way door, take the choice that changes nothing outside this task, and
+say so.
 
 This stage only plans. You can read files and look up installed tools;
 nothing here writes a file or runs a command. The build stage creates every
@@ -168,7 +193,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "build"
 description = "Create the starting setup, with its README when it helps"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-opus-5-5" }, { model = "gpt-5.5" }, { model = "gemini-3.1-pro-preview" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["write_file", "edit_file", "read_file", "read_files", "list_dir", "shell", "context_append", "context_read"]
 max_iterations = 50
 max_revisits = 4
@@ -241,7 +266,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "verify"
 description = "Check the setup against the plan, and run its check command when it has one"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-opus-5-5" }, { model = "gpt-5.5" }, { model = "gemini-3.1-pro-preview" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["read_file", "read_files", "list_dir", "shell", "context_read"]
 max_iterations = 15
 max_revisits = 3
@@ -300,7 +325,7 @@ carry = { compact = { prompt = "Summarize the required fixes as a numbered list.
 [[graph.stages]]
 name = "error_recovery"
 description = "Diagnose an error that stopped a stage"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["read_file", "list_dir", "context_append", "context_read"]
 max_iterations = 8
 max_revisits = 2
@@ -326,7 +351,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "summary"
 description = "Report what was set up"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 8

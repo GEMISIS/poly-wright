@@ -49,11 +49,18 @@ type = { kind = "text", multiline = true }
 description = "Leviath's configured models, with the types each takes and produces, and the providers it knows."
 binds = [{ region = "catalog" }]
 
+[[graph.inputs]]
+name = "autonomy"
+type = { kind = "text", multiline = true }
+description = "How much the user wants to be consulted: their autonomy level and per-category rules, in words. It says which choices to ask about."
+binds = [{ region = "autonomy" }]
+
 [graph.layout]
 total_budget_tokens = 0
 regions = [
     { name = "task", kind = "pinned", budget = "2%", required = true, required_message = "The provider scout needs a task: the content a model must handle.", volatility = "stable" },
     { name = "catalog", kind = "pinned", budget = "6%", volatility = "stable" },
+    { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
     # Each candidate, with what it handles, how it connects and the URL that
     # says so. The report is written from this, and the edge into it waits
     # until it holds something.
@@ -61,14 +68,14 @@ regions = [
     { name = "error_report", kind = "pinned", budget = "1%" },
     { name = "research", kind = "compacting", budget = "40%", compact_at = 0.8, volatility = "grows" },
     { name = "research_history", kind = { kind = "compact_history", source = "research" }, budget = "3%", volatility = "grows" },
-    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "20%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "19%" },
 ]
 
 # ─── Stage 1: Research ───────────────────────────────────────────────────────
 [[graph.stages]]
 name = "research"
 description = "Find a model that handles the content, and how this user can reach it"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["web_search", "web_fetch", "context_write", "context_append", "context_read"]
 max_iterations = 30
 max_revisits = 2
@@ -79,8 +86,8 @@ writes the content `task` names, and nothing the user has set up can, nor
 any provider Leviath knows of, going by `catalog`. `catalog` lists what
 Leviath has: the configured models with the types each takes and produces,
 and every provider it knows, set up or not. Find the best way for this user
-to reach a model that handles the content. Nobody is watching this run, so
-never wait for an answer.
+to reach a model that handles the content. The user already agreed to this
+search: never ask them anything; decide, and say what you decided.
 
 Look in this order, and stop at the first that works well:
 1. A provider in `catalog`. Leviath's record of what a model takes can lag
@@ -130,7 +137,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "report"
 description = "Hand back the one best way to connect a model"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-opus-5-5" }, { model = "gpt-5.5" }, { model = "gemini-3.1-pro-preview" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 8

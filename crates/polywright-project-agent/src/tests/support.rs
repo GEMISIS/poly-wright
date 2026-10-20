@@ -836,6 +836,7 @@ pub(crate) fn catalog() -> AgentCatalog {
                 READ_FILE,
                 LIST_DIR,
                 SEARCH_FILES,
+                CHECK_ENVIRONMENT,
                 ASK_USER,
                 RECORD_ASSUMPTION,
                 DISPATCH_SPECIALIST,

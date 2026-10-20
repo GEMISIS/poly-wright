@@ -81,6 +81,12 @@ type = { kind = "text", multiline = true }
 description = "The fan-out's items, one per planned panel, as JSON. A builder has none."
 binds = [{ region = "briefs" }]
 
+[[graph.inputs]]
+name = "autonomy"
+type = { kind = "text", multiline = true }
+description = "How much the user wants to be consulted: their autonomy level and per-category rules, in words. It says which choices to ask about."
+binds = [{ region = "autonomy" }]
+
 [graph.layout]
 total_budget_tokens = 0
 regions = [
@@ -90,6 +96,7 @@ regions = [
     { name = "scope", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "recipes", kind = "pinned", budget = "3%", volatility = "stable" },
     { name = "briefs", kind = "pinned", budget = "8%", volatility = "stable" },
+    { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
     # The panel format, from polywright-a2ui: PolyWright fills it in.
     { name = "guide", kind = "pinned", budget = "6%", volatility = "stable", seed = { literal = "" } },
     # The builders' submitted panels, one equal share each.
@@ -97,7 +104,7 @@ regions = [
     { name = "failed", kind = "pinned", budget = "1%", volatility = "grows" },
     { name = "error_report", kind = "pinned", budget = "1%" },
     { name = "reading", kind = "clearable", budget = "24%" },
-    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "35%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "34%" },
 ]
 
 # ─── Stage 1: Build (fan-out) ────────────────────────────────────────────────
@@ -107,7 +114,7 @@ regions = [
 [[graph.stages]]
 name = "build"
 description = "Hand each planned panel to a builder, all at once"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 system_prompt = """
 Hand the panels in `briefs` to the builders."""
 
@@ -142,7 +149,7 @@ when = "error"
 [[graph.stages]]
 name = "build_panel"
 description = "Write one panel's files, then submit the panel"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-opus-5-5" }, { model = "gpt-5.5" }, { model = "gemini-3.1-pro-preview" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["read_file", "read_files", "list_dir", "write_file", "edit_file", "submit_output"]
 max_iterations = 12
 allow_as_worker = true
@@ -183,7 +190,7 @@ anything else. Never change a file another panel binds."""
 [[graph.stages]]
 name = "check"
 description = "Check the builders' work, and fix small problems in their files"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 tools = ["read_file", "read_files", "list_dir", "edit_file", "context_append", "context_read"]
 max_iterations = 10
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
@@ -221,7 +228,7 @@ when = "error"
 [[graph.stages]]
 name = "summary"
 description = "Report which panels were built"
-model = { models = [{ model = "muse-spark-1.3" }, { model = "claude-sonnet-5-5" }, { model = "gpt-5.4-mini" }, { model = "gemini-3.5-flash" }] }
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 6

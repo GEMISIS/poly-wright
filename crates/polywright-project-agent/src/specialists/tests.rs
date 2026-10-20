@@ -108,6 +108,66 @@ fn a_shell_is_never_allowed_without_asking() {
 }
 
 #[test]
+fn every_stage_runs_on_muse_unless_a_reason_says_otherwise() {
+    let stage = |name: &str, models: serde_json::Value| json!({"name": name, "model": models});
+    let muse = json!({"models": [{"model": MUSE}]});
+    let graph = json!({"stages": [
+        stage("plan", muse.clone()),
+        stage("build", json!({"models": [{"model": MUSE}, {"model": "claude-opus-5-5"}]})),
+        stage("look", json!({"models": [{"provider": "acme", "model": "mesh-1"}]})),
+        stage("odd", json!({"models": [{"provider": 3}]})),
+        stage("muse elsewhere", json!({"models": [{"provider": "openrouter", "model": MUSE}]})),
+        stage("bare", json!({"models": []})),
+        {"name": "unnamed"},
+        {"model": muse},
+    ]});
+    let problems = model_problems(&graph, "");
+    assert_eq!(problems.len(), 6, "{problems:#?}");
+    assert!(problems[0].starts_with(
+        "Its stage \"build\" names claude-opus-5-5, not Meta's Muse Spark (muse-spark-1.3), and \
+         the design gives no reason."
+    ));
+    assert!(problems[1].starts_with("Its stage \"look\" names acme/mesh-1, not"));
+    assert!(problems[2].starts_with("Its stage \"odd\" names {\"provider\":3}, not"));
+    // Muse pinned to one provider is not the user's route to it.
+    assert!(
+        problems[3].starts_with("Its stage \"muse elsewhere\" names openrouter/muse-spark-1.3")
+    );
+    assert_eq!(
+        problems[4],
+        "Its stage \"bare\" names no model; every stage runs on muse-spark-1.3."
+    );
+    assert_eq!(
+        problems[5],
+        "Its stage \"unnamed\" names no model; every stage runs on muse-spark-1.3."
+    );
+    // A stated reason lets another model through, but never no model.
+    let excused = model_problems(&graph, "The user asked for Claude Opus.");
+    assert_eq!(excused.len(), 2, "{excused:#?}");
+    assert!(
+        excused
+            .iter()
+            .all(|problem| problem.contains("names no model"))
+    );
+    assert!(model_problems(&json!({"stages": [stage("plan", muse)]}), "").is_empty());
+}
+
+#[test]
+fn no_stage_lets_the_users_default_stand_in() {
+    let mut graph = json!({"stages": [
+        {"name": "plan", "model": {"models": [{"model": MUSE}], "allow_user_default": true}},
+        {"name": "report", "model": {"models": [{"model": MUSE}]}},
+        {"name": "bare"},
+        {"name": "odd", "model": "muse-spark-1.3"},
+    ]});
+    no_stand_in(&mut graph);
+    assert_eq!(graph["stages"][0]["model"]["allow_user_default"], false);
+    assert_eq!(graph["stages"][1]["model"]["allow_user_default"], false);
+    assert_eq!(graph["stages"][2].get("model"), None);
+    assert_eq!(graph["stages"][3]["model"], MUSE);
+}
+
+#[test]
 fn a_route_goes_first_in_every_stage_once() {
     let entry = json!({"provider": "acme", "model": "mesh-1"});
     let graph = json!({
@@ -142,6 +202,7 @@ fn a_project_specialist_runs_as_a_definition_routed_when_asked() {
         description: "Checks meshes".to_string(),
         read_only: true,
         needs: Vec::new(),
+        model_reason: String::new(),
         route: None,
         graph: json!({"stages": [{"name": "a"}]}),
         created_at: Utc::now(),

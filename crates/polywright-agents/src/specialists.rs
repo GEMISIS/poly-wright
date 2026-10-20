@@ -9,10 +9,22 @@
 //!
 //! Stages name models and never a provider, so Leviath starts each one on the
 //! user's own provider preference (`default_provider`, `provider_order`,
-//! `override_model`), as it does its bundled agents. Meta's `muse-spark-1.3`
-//! is listed first, then a model from each other vendor. No graph has a
-//! compaction model: Leviath runs one only on the provider it names, which
-//! would bypass that preference.
+//! `override_model`), as it does its bundled agents. Every stage runs on
+//! Meta's `muse-spark-1.3` alone, with `allow_user_default = false`, so
+//! Leviath never puts the user's own fallback model behind it: when Meta
+//! cannot be reached, the stage fails plainly rather than running on another
+//! vendor's model. No graph has a compaction model: Leviath runs one only on
+//! the provider it names, which would bypass that preference.
+//!
+//! The stages that decide how the work goes (the panel planner's plan, the
+//! coder's discover and plan, project setup's plan, the agent creator's
+//! study, the conflict resolver's resolve and review, and the investigator
+//! for a scope question) may ask the user with Leviath's `ask_user_choice`,
+//! `ask_user_text` and `ask_user_confirm`, under the ask policy in their
+//! prompts and the `autonomy` input: only what the inputs and the files
+//! cannot answer, every one-way door, and the two-way doors the user's
+//! autonomy says to ask about. Fan-out workers and the stages that build,
+//! implement or report never ask.
 //!
 //! The panel designer is two graphs: the planner, which only reads and
 //! hands back a brief per panel, and the builder, which fans out to one
@@ -23,9 +35,8 @@
 //! Every output stage submits once and then ends its turn without a tool
 //! call: a model that keeps calling `submit_output` would otherwise keep the
 //! stage going until its iterations run out (Leviath #990). No stage sets a
-//! provider's own parameters, such as a reasoning effort: every stage lists
-//! models from several vendors, and those parameters bind it to one
-//! (Leviath #991).
+//! provider's own parameters, such as a reasoning effort: they would bind it
+//! to one route to Muse rather than the user's (Leviath #991).
 //!
 //! The conflict resolver fans out the same way when a landing leaves more
 //! than two files that did not merge: one `resolve_file` worker per file.
@@ -213,9 +224,9 @@ pub(crate) fn all() -> Vec<SpecialistDefinition> {
             "Makes one bounded code change in its own copy of the project, adds or updates the tests that \
              prove it, runs them, and reports what changed, the files touched, the tests run and \
              any caveats. Give it one change with concrete acceptance criteria. If the change \
-             needs a decision only the user can make, it stops and reports the decision instead. \
-             Each shell command it runs, such as its test command, waits for the user to approve \
-             it.",
+             needs a decision only the user can make, it asks them, and stops and reports the \
+             decision if no answer comes. Each shell command it runs, such as its test \
+             command, waits for the user to approve it.",
             false,
             CODER,
         ),

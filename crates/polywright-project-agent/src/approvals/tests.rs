@@ -134,6 +134,29 @@ fn an_answer_the_request_does_not_offer_is_refused() {
 }
 
 #[test]
+fn a_question_s_option_is_chosen_by_its_words_only_while_it_offers_it() {
+    let choose = |option: &str| TaskAnswer::Choose {
+        option: option.to_string(),
+    };
+    let asked = interaction(InteractionKind::Choice, &["Postgres", "SQLite"], &[]);
+    // Any option, not only the first.
+    assert_eq!(
+        interaction_answer(Some(&asked), choose("SQLite")),
+        Ok(InteractionAnswer::Choice("SQLite".to_string()))
+    );
+    let refused =
+        "That question doesn’t offer “MySQL”; it may have changed. Try again.".to_string();
+    assert_eq!(
+        interaction_answer(Some(&asked), choose("MySQL")),
+        Err(refused)
+    );
+    // Not a question with options, or no question at all: refused.
+    let words = interaction(InteractionKind::FreeText, &["SQLite"], &[]);
+    assert!(interaction_answer(Some(&words), choose("SQLite")).is_err());
+    assert!(interaction_answer(None, choose("SQLite")).is_err());
+}
+
+#[test]
 fn a_call_allowed_without_asking_is_allowed_for_the_rest_of_its_task_when_it_can_be() {
     assert_eq!(unasked_answer(&approval()), option(ALLOW_TASK, None));
     let plain = interaction(InteractionKind::ToolApproval, &[], &[]);

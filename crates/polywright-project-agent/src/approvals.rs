@@ -223,6 +223,21 @@ pub(crate) fn interaction_answer(
             feedback: None,
         }),
         TaskAnswer::Deny { note } => Ok(InteractionAnswer::Deny { feedback: note }),
+        TaskAnswer::Choose { option } => choose(interaction, option),
+    }
+}
+
+/// The user's pick among a question's options: refused unless the question
+/// still offers it, so a stale pick never answers a different question.
+fn choose(interaction: Option<&Interaction>, option: String) -> Result<InteractionAnswer, String> {
+    let offered = interaction.is_some_and(|asked| {
+        asked.kind == InteractionKind::Choice && asked.options.contains(&option)
+    });
+    match offered {
+        true => Ok(InteractionAnswer::Choice(option)),
+        false => Err(format!(
+            "That question doesn’t offer “{option}”; it may have changed. Try again."
+        )),
     }
 }
 

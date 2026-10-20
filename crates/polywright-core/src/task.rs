@@ -311,6 +311,12 @@ pub enum TaskAnswer {
         /// Why, passed to the agent.
         note: Option<String>,
     },
+    /// One of the options a specialist's question offers, by its words: the
+    /// user's choice, whichever it is.
+    Choose {
+        /// The option, exactly as the question words it.
+        option: String,
+    },
 }
 
 impl TaskAnswer {
@@ -328,6 +334,7 @@ impl TaskAnswer {
             Self::Option { id, .. } => !id.starts_with(DENY),
             Self::Allow { .. } => true,
             Self::Deny { .. } => false,
+            Self::Choose { .. } => true,
         }
     }
 }
@@ -620,6 +627,12 @@ mod tests {
             ),
             (TaskAnswer::Allow { note: None }, true),
             (TaskAnswer::Deny { note: None }, false),
+            (
+                TaskAnswer::Choose {
+                    option: "Use Postgres".to_string(),
+                },
+                true,
+            ),
         ];
         for (answer, allows) in cases {
             assert_eq!(answer.allows(), allows, "{answer:?}");

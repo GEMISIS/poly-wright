@@ -276,7 +276,7 @@ fn messages_for_a_conversation_that_is_not_open_are_refused() {
 
 #[test]
 fn unknown_tools_and_bad_arguments_get_errors_the_agent_can_act_on() {
-    let tools = "read_file, list_dir, search_files, ask_user, record_assumption, \
+    let tools = "read_file, list_dir, search_files, check_environment, ask_user, record_assumption, \
                  dispatch_specialist, follow_up_task, task_status, stop_task, message_task, \
                  create_specialist, check_capability, propose_view, report_bug, mystery_tool";
     let got = results(

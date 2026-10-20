@@ -180,22 +180,29 @@ pub fn category_name(category: DecisionCategory) -> &'static str {
     }
 }
 
-/// The preferences in words, for the Project Agent's instructions.
-pub fn describe(preferences: &EffectivePreferences) -> String {
+/// The preferences in words, for a specialist's `autonomy` input: which of
+/// the choices its work raises it asks the user about, and which it decides
+/// itself, recording the assumption. One-way doors always go to the user.
+pub fn for_specialists(preferences: &EffectivePreferences) -> String {
     let autonomy = match preferences.autonomy {
         AutonomyLevel::GuideMe => {
-            "Autonomy: Guide me. Ask the user before every decision, explaining the options, \
-             and before dispatching a specialist."
+            "Autonomy: Guide me. Ask the user before every choice the inputs and the files \
+             don't settle, explaining the options."
         }
         AutonomyLevel::Balanced => {
             "Autonomy: Balanced. Ask the user about high-impact two-way doors; on low-impact \
-             ones, decide and record the assumption with record_assumption."
+             ones, decide, and record the assumption in your output."
         }
         AutonomyLevel::Autonomous => {
-            "Autonomy: Autonomous. Decide every two-way door yourself and record each \
-             assumption with record_assumption."
+            "Autonomy: Autonomous. Decide every two-way door yourself, record each assumption \
+             in your output, and keep it easy to revert."
         }
     };
+    with_rules(autonomy, preferences)
+}
+
+/// `autonomy`, the one-way floor, and the category rules, in words.
+fn with_rules(autonomy: &str, preferences: &EffectivePreferences) -> String {
     let mut text = format!(
         "{autonomy}\nOne-way doors always go to the user: architecture, data, destructive, \
          external, spending, security, licensing and environment decisions, and anything else \
@@ -219,6 +226,25 @@ pub fn describe(preferences: &EffectivePreferences) -> String {
         ));
     }
     text
+}
+
+/// The preferences in words, for the Project Agent's instructions.
+pub fn describe(preferences: &EffectivePreferences) -> String {
+    let autonomy = match preferences.autonomy {
+        AutonomyLevel::GuideMe => {
+            "Autonomy: Guide me. Ask the user before every decision, explaining the options, \
+             and before dispatching a specialist."
+        }
+        AutonomyLevel::Balanced => {
+            "Autonomy: Balanced. Ask the user about high-impact two-way doors; on low-impact \
+             ones, decide and record the assumption with record_assumption."
+        }
+        AutonomyLevel::Autonomous => {
+            "Autonomy: Autonomous. Decide every two-way door yourself and record each \
+             assumption with record_assumption."
+        }
+    };
+    with_rules(autonomy, preferences)
 }
 
 #[cfg(test)]

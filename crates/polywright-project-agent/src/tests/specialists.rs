@@ -102,7 +102,7 @@ fn a_read_only_design_is_saved_as_an_assumption_under_balanced() {
         .iter()
         .map(|(name, _)| name.as_str())
         .collect();
-    assert_eq!(names, ["project", "request"]);
+    assert_eq!(names, ["project", "request", "autonomy"]);
     h.message("the assumption", &|c| {
         matches!(c, MessageContent::Assumption { text, .. } if text == "Save the read-only specialist \"Mesh checker\" for this project")
     });
@@ -236,6 +236,52 @@ fn a_design_with_problems_is_shown_but_cannot_be_accepted() {
             "The task runner found problems with its design: stages.0: no usable provider; {NOT_READ_ONLY}"
         )),
         "{text}"
+    );
+    h.stop();
+}
+
+/// A design whose working stage runs on `models`, with `reason` for it.
+fn on_models(models: serde_json::Value, reason: &str) -> String {
+    let mut design: serde_json::Value =
+        serde_json::from_str(&draft("mesh-checker", true, &["read_file"])).unwrap();
+    design["graph"]["stages"][0]["model"] = json!({"models": models});
+    design["model_reason"] = json!(reason);
+    design.to_string()
+}
+
+#[test]
+fn a_created_specialist_runs_on_muse_unless_it_says_why_not() {
+    // Another vendor's model, with no reason: shown with the problem, and
+    // it can only be declined.
+    let models = json!([{"model": "muse-spark-1.3"}, {"model": "gpt-5.5"}]);
+    let mut h = designed(create(creating(true, vec![])), &on_models(models, ""));
+    let (proposal, specialist, issues) = proposed(&mut h);
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert!(
+        issues[0].starts_with("Its stage \"inspect\" names gpt-5.5, not Meta's Muse Spark"),
+        "{issues:?}"
+    );
+    assert_eq!(specialist.model_reason, "");
+    // Leviath is never asked to put the user's own model behind Muse.
+    for stage in specialist.graph["stages"].as_array().unwrap() {
+        assert_eq!(stage["model"]["allow_user_default"], false);
+    }
+    h.send(Command::AcceptSpecialist(proposal.clone()));
+    assert_eq!(h.refused(&Subject::Specialist(proposal)), CANNOT_RUN);
+    assert!(h.rig.store.inner.load_specialists().unwrap().is_empty());
+    h.stop();
+
+    // The user asked for it: the reason travels with the saved specialist.
+    let reason = "The user asked for GPT-5.5 for its long context.";
+    let models = json!([{"model": "gpt-5.5"}]);
+    let mut h = designed(create(creating(true, vec![])), &on_models(models, reason));
+    let (text, is_error) = result(&mut h);
+    assert!(!is_error, "{text}");
+    let saved = h.rig.store.inner.load_specialists().unwrap();
+    assert_eq!(saved[0].model_reason, reason);
+    assert_eq!(
+        saved[0].graph["stages"][0]["model"]["allow_user_default"],
+        false
     );
     h.stop();
 }
