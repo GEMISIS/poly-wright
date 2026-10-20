@@ -12,7 +12,6 @@ use polywright_backend::tools::{
     PANEL_ASSETS_CAP, PROPOSE_PANEL, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL, READ_FILE,
     RECORD_ASSUMPTION, REPORT_BUG, SEARCH_FILES, STOP_TASK, TASK_STATUS,
 };
-use polywright_core::pipe_catalog;
 use serde_json::{Value, json};
 
 /// `Door`, as serde writes it.
@@ -451,8 +450,12 @@ fn stop_task() -> ToolSpec {
     )
 }
 
+/// `propose_panel`'s `pipeui` is an open object, not the catalog's document
+/// schema: model APIs refuse a schema that refers back to itself or nests
+/// past a few levels, and a panel's element tree does both. The format is in
+/// the agent's instructions, and the call checks the document and reports
+/// each problem by its pointer.
 fn propose_panel() -> ToolSpec {
-    let (document, defs) = crate::panels::hoisted(pipe_catalog::catalog().json_schema());
     let assets = format!(
         "The panel's assets, by path in its folder (such as transforms/summarize.js or \
          web/index.html), as text: the scripts, pages and schema files the document names. Each \
@@ -483,7 +486,10 @@ fn propose_panel() -> ToolSpec {
                 "enum": ["committed", "local"],
                 "description": "Where the panel's file is kept: committed with the project, or local, on this machine only. Leave it out to use the project's choice, or to keep a panel you replace where it is."
             },
-            "pipeui": document,
+            "pipeui": {
+                "type": "object",
+                "description": "The panel document, {\"pipeui\": 1, ...}, in the format your instructions describe."
+            },
             "assets": {
                 "type": "object",
                 "additionalProperties": {"type": "string"},
@@ -499,7 +505,7 @@ fn propose_panel() -> ToolSpec {
          instructions describe, with its assets. It is checked first, its transforms' inline \
          tests included, and an error report says what to fix and where: fix it and call again. \
          Unless the user chose Autonomous, it waits for them to accept it.",
-        crate::panels::with_defs(parameters, defs),
+        parameters,
     )
 }
 
