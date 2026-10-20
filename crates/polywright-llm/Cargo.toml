@@ -12,9 +12,7 @@ description = "PolyWright's model client (Meta's Model API, streaming) and crede
 [dependencies]
 polywright-core = { workspace = true }
 polywright-backend = { workspace = true }
-serde = { workspace = true }
 serde_json = { workspace = true }
-thiserror = { workspace = true }
 tokio = { workspace = true }
 reqwest = { workspace = true }
 futures-util = { workspace = true }
