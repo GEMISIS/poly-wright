@@ -180,7 +180,10 @@ impl<V: PanelView> Host<V> {
             let Some(page) = self.views.page(&message.key) else {
                 continue;
             };
-            if !self.urls.is_own(&message.url, page) {
+            // A served site has no bridge, but the webview still gives it
+            // an IPC channel: nothing it posts counts.
+            let site = matches!(page.source, Source::Site { .. });
+            if site || !self.urls.is_own(&message.url, page) {
                 continue;
             }
             let key = message.key;

@@ -66,13 +66,49 @@ pub fn site_policy(page: &WebPage, urls: Urls) -> String {
     .join("; ")
 }
 
-/// The allowed origins of `page`, each after a space.
+/// The allowed origins of `page` that are origins ([`is_origin`]), each
+/// after a space. Anything else is left out, so a declared "origin" can't
+/// add a directive (`;`), a second source (a space) or a wildcard (`*`,
+/// `https:`) to the policy.
 fn network(page: &WebPage) -> String {
-    page.network.iter().fold(String::new(), |mut out, origin| {
-        out.push(' ');
-        out.push_str(origin);
-        out
-    })
+    page.network
+        .iter()
+        .filter(|origin| is_origin(origin))
+        .fold(String::new(), |mut out, origin| {
+            out.push(' ');
+            out.push_str(origin);
+            out
+        })
+}
+
+/// Whether `origin` is a network origin a policy may name: `https`,
+/// `http`, `wss` or `ws`, then a host of letters, digits and dashes in
+/// dot-separated labels (the first may be `*`, for its subdomains), an
+/// optional port, and at most a trailing `/`.
+pub fn is_origin(origin: &str) -> bool {
+    let Some((scheme, rest)) = origin.split_once("://") else {
+        return false;
+    };
+    if !matches!(scheme, "https" | "http" | "wss" | "ws") {
+        return false;
+    }
+    let rest = rest.strip_suffix('/').unwrap_or(rest);
+    let (host, port) = rest.split_once(':').unwrap_or((rest, "80"));
+    let port_ok = (1..=5).contains(&port.len()) && port.bytes().all(|b| b.is_ascii_digit());
+    let label = |label: &str| {
+        !label.is_empty()
+            && label.len() <= 63
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    };
+    let mut labels = host.split('.');
+    let first_ok = labels
+        .next()
+        .is_some_and(|first| first == "*" || label(first));
+    let rest_ok = labels.all(label);
+    let named = host.split('.').any(|part| part != "*");
+    port_ok && first_ok && rest_ok && named
 }
 
 /// The CSP source for an inline script whose text is `script`:

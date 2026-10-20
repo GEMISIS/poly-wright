@@ -195,6 +195,42 @@ fn bad_params_are_refused_with_an_issue() {
 }
 
 #[test]
+fn a_param_never_turns_an_argument_into_an_option() {
+    let form = |value: Value| Some(element("form", "value", value));
+    let param = json!({"from": "form.value", "pointer": "/a", "pattern": ".*"});
+    for smuggled in [
+        "--upload-pack=touch /tmp/x",
+        "-rf",
+        "-",
+        "-1e5",
+        "-1.",
+        "-.5",
+    ] {
+        let message = refused(with_param(param.clone()), form(json!({"a": smuggled})));
+        assert!(message.contains("would pass an option"), "{message}");
+    }
+    let run = |def: Value, value: Value| {
+        let (mut engine, _) = open(command_graph(def).build());
+        engine.input(element("form", "value", value));
+        requested(&engine.input(click())).1.argv
+    };
+    // Negative numbers are values, and an option the declaration writes
+    // itself may take any value the pattern allows.
+    for number in ["-5", "-2.75"] {
+        assert_eq!(
+            run(with_param(param.clone()), json!({"a": number})),
+            ["echo", number]
+        );
+    }
+    let def = json!({
+        "argv": ["echo", "--name={p}"],
+        "category": "testing",
+        "params": {"p": param}
+    });
+    assert_eq!(run(def, json!({"a": "-x"})), ["echo", "--name=-x"]);
+}
+
+#[test]
 fn placeholders_without_values_are_refused() {
     let def = json!({"argv": ["echo", "{nope}"], "category": "testing"});
     let message = refused(def, None);

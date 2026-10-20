@@ -297,7 +297,7 @@ impl WebPage {
                 .and_then(Value::as_str)
                 .unwrap_or("index.html");
             self.source = Source::Site {
-                dir: plain(dir)?,
+                dir: site_dir(dir)?,
                 page: plain(page)?,
                 live: serve.get("live").and_then(Value::as_bool).unwrap_or(false),
             };
@@ -326,6 +326,20 @@ fn plain(path: &str) -> Result<String, String> {
     match project_path_error(path) {
         None => Ok(path.to_owned()),
         Some(why) => Err(why),
+    }
+}
+
+/// The folder a site may serve: a plain path outside `.polywright/`,
+/// which holds the host's own state, not the project's pages.
+fn site_dir(dir: &str) -> Result<String, String> {
+    let dir = plain(dir)?;
+    let first = dir.split('/').next().unwrap_or_default();
+    match first.eq_ignore_ascii_case(".polywright") {
+        true => Err(format!(
+            "{dir:?} can't be served: .polywright/ belongs to PolyWright; serve a project folder \
+             such as site"
+        )),
+        false => Ok(dir),
     }
 }
 

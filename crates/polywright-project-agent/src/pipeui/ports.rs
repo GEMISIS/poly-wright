@@ -115,14 +115,24 @@ fn denied(path: &str, what: &str) -> PortError {
 
 /// Where `path` is written in the project at `root`, following links: its
 /// real path when it is there, otherwise the path under the deepest folder
-/// of it that is there. Refused when a link leads outside the project or
-/// into `.git`, or the file is a dangling link.
+/// of it that is there. Refused when a link leads outside the project, into
+/// `.git` or into PolyWright's own folder, or the file is a dangling link.
 pub(crate) fn target(root: &Path, path: &str) -> Result<PathBuf, String> {
+    let real_root =
+        dunce::canonicalize(root).map_err(|e| format!("the project can't be read: {e}"))?;
     let mut existing = path;
     let mut rest = Vec::new();
     loop {
         if root.join(existing).symlink_metadata().is_ok() {
             let real = project_file::contained(root, existing)?;
+            // A link may lead into .polywright/, which the path itself
+            // does not name.
+            let inside = real.strip_prefix(&real_root).unwrap_or(&real);
+            if host_owned(&inside.to_string_lossy().replace('\\', "/")) {
+                return Err(format!(
+                    "{path} leads into {MARKER_DIR}/, which belongs to PolyWright"
+                ));
+            }
             return Ok(rest.iter().rev().fold(real, |at, part| at.join(part)));
         }
         match existing.rsplit_once('/') {
@@ -132,9 +142,7 @@ pub(crate) fn target(root: &Path, path: &str) -> Result<PathBuf, String> {
             }
             None => {
                 rest.push(existing);
-                let real = dunce::canonicalize(root)
-                    .map_err(|e| format!("the project can't be read: {e}"))?;
-                return Ok(rest.iter().rev().fold(real, |at, part| at.join(part)));
+                return Ok(rest.iter().rev().fold(real_root, |at, part| at.join(part)));
             }
         }
     }
@@ -212,6 +220,7 @@ impl FileSystem for PolyFs {
         if !self.fence.may_read(path) {
             return Err(denied(path, "reads"));
         }
+        target(&self.root, path).map_err(|why| PortError::new(PortErrorKind::Denied, why))?;
         project_file::read_bytes(&self.root, path, MAX_COLLECT as u64)
             .map(|bytes| bytes.map(Arc::from))
             .map_err(|why| PortError::new(PortErrorKind::Io, why))

@@ -25,6 +25,26 @@ const CANCEL: &str = "cancel";
 /// A command's streams, ended together.
 const STREAMS: [&str; 3] = ["stdout", "stderr", "output"];
 
+/// `filled`, the argument `template` became, unless a param made it a
+/// flag: an argument that starts with `-` only because of a param's value
+/// would let the value pass options the declaration never named (such as
+/// `--upload-pack=...`). A negative number is still a value.
+fn unflagged(template: &str, filled: String) -> Result<String, String> {
+    let negative_number = filled.strip_prefix('-').is_some_and(|rest| {
+        let (whole, fraction) = rest.split_once('.').unwrap_or((rest, "0"));
+        [whole, fraction]
+            .iter()
+            .all(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+    });
+    if filled.starts_with('-') && !template.starts_with('-') && !negative_number {
+        return Err(format!(
+            "{template:?} became {filled:?}, which starts with \"-\" and would pass an option; \
+             write the option in the argument itself, such as \"--name={{param}}\""
+        ));
+    }
+    Ok(filled)
+}
+
 /// What a command node is doing.
 #[derive(Debug, Clone)]
 pub(super) struct CommandState {
@@ -135,7 +155,7 @@ impl Engine {
         let mut argv = def.argv.iter();
         let program = argv.next().cloned().into_iter().map(Ok);
         let argv = program
-            .chain(argv.map(|arg| fill(arg)))
+            .chain(argv.map(|arg| fill(arg).and_then(|filled| unflagged(arg, filled))))
             .collect::<Result<_, _>>()?;
         let env = def
             .env
