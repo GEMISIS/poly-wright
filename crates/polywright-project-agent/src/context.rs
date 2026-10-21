@@ -302,6 +302,17 @@ pub(crate) fn asked_from(records: &[TranscriptRecord]) -> Option<String> {
         .and_then(|message| message.panel)
 }
 
+/// `text` as the model sees it: marked `[from panel <id>]` when the user
+/// wrote it from the panel `panel`, so every message in the history keeps
+/// where it was asked from. A panel's id names its file, so it is clear on
+/// its own.
+pub(crate) fn from_panel(panel: Option<&str>, text: String) -> String {
+    match panel {
+        Some(panel) => format!("[from panel {panel}] {text}"),
+        None => text,
+    }
+}
+
 /// The `panel` block: which panel the user is asking from, with its title,
 /// description and the nodes of its pipeline, each cut to a small size. A
 /// panel that is no longer in the workspace is named by its id alone.
@@ -372,7 +383,7 @@ pub(crate) fn shown_files(id: &str, workspace: &WorkspaceManifest) -> String {
 
 /// `text` cut to at most `limit` bytes at a character boundary, marked
 /// [`CUT`] when anything was left out.
-fn clipped(text: &str, limit: usize) -> String {
+pub(crate) fn clipped(text: &str, limit: usize) -> String {
     if text.len() <= limit {
         return text.to_string();
     }

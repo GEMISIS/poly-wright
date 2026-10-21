@@ -312,12 +312,29 @@ fn a_message_asked_from_a_panel_tells_the_agent_which() {
     );
     assert!(requests[2].context.iter().all(|b| b.label != "panel"));
     assert!(block(&requests[3], "panel").ends_with("Nodes: none"));
-    // The panel is context for the turn, not part of what the user said.
+    // The model sees where each message was asked from, in its history.
     assert_eq!(
         last_item(&requests[0]),
         polywright_backend::TurnItem::User {
-            text: "What is next?".to_string()
+            text: "[from panel roadmap] What is next?".to_string()
         }
+    );
+    let said: Vec<String> = requests[3]
+        .history
+        .iter()
+        .filter_map(|item| match item {
+            polywright_backend::TurnItem::User { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "[from panel roadmap] What is next?",
+            "[from panel ghost] And here?",
+            "Thanks",
+            "[from panel roadmap] Again",
+        ]
     );
 
     let saved = h.rig.store.transcript(&conversation);

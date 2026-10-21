@@ -18,6 +18,7 @@ use polywright_testkit::wait_until;
 use serde_json::json;
 
 use super::support::*;
+use crate::budget::HAND_OFF_NOW;
 use crate::run_service;
 use crate::tasks::{NOT_RUNNING, STOP_FAILED};
 use crate::turn::{CAP_NOTICE, MAX_TOOL_ROUNDS, NOTHING_TO_STOP, STOPPED};
@@ -200,7 +201,7 @@ fn a_message_sent_while_a_question_waits_answers_it() {
     h.say(&conversation, "Make it pretty");
     let question = h.question();
     h.turn_finished();
-    h.say(&conversation, "just pick one");
+    h.say_from(&conversation, "just pick one", "todos");
     h.message("the reply", &|c| {
         *c == MessageContent::Text {
             text: "I'll pick blue.".to_string(),
@@ -209,7 +210,8 @@ fn a_message_sent_while_a_question_waits_answers_it() {
     assert_eq!(
         result_of(&h.requests(2)[1], "q"),
         (
-            "The user did not pick an answer and wrote instead: just pick one".to_string(),
+            "The user did not pick an answer and wrote instead: [from panel todos] just pick one"
+                .to_string(),
             false
         )
     );
@@ -296,7 +298,11 @@ fn a_turn_stops_after_the_step_cap() {
         }
     });
     let last = &h.requests(25)[24];
-    assert_eq!(result_of(last, "c23").0, "src/\nindex.html");
+    // Past the inline budget, every round's result says to hand off.
+    assert_eq!(result_of(last, "c6").0, "src/\nindex.html");
+    let handed = format!("src/\nindex.html{HAND_OFF_NOW}");
+    assert_eq!(result_of(last, "c7").0, handed);
+    assert_eq!(result_of(last, "c23").0, handed);
     assert_eq!(
         last_item(last),
         TurnItem::User {

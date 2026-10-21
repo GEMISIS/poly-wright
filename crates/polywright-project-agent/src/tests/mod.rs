@@ -4,6 +4,7 @@
 mod any_kind;
 mod approvals;
 mod asking;
+mod budget;
 mod bug_report;
 mod capabilities;
 mod control;

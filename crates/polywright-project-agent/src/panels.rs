@@ -143,6 +143,21 @@ pub(crate) fn checked<R: AssetReader>(
     })
 }
 
+/// A panel document as a call sent it: an object as it is, or a string
+/// holding one, as a model sends a large panel at times, parsed. A string
+/// that is not JSON is refused, saying where it goes wrong.
+pub(crate) fn document_of(pipeui: Value) -> Result<Value, String> {
+    let Value::String(text) = pipeui else {
+        return Ok(pipeui);
+    };
+    serde_json::from_str(&text).map_err(|error| {
+        format!(
+            "`pipeui` was sent as a string, and it is not JSON: {error}. Send the panel \
+             document as a JSON object, not a string, and call propose_panel again."
+        )
+    })
+}
+
 /// `document` with the panel's `id`, `title` and `description` as its own,
 /// as its file will hold it.
 pub(crate) fn panel_document(

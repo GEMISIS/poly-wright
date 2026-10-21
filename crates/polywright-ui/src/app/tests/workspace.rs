@@ -547,6 +547,37 @@ fn a_panel_s_header_menu_asks_the_agent_to_change_it() {
 }
 
 #[test]
+fn the_drawer_sends_from_the_panel_the_page_shows() {
+    let _trace = tracing_guard();
+    let mut rig = with_views(three());
+    rig.show("B");
+    rig.click("B actions");
+    rig.click("Ask the agent to change this panel");
+    rig.type_into(Role::MultilineTextInput, "Message", "make it blue");
+    rig.click("Send");
+    assert_eq!(
+        rig.commands(),
+        [Command::SendMessage {
+            conversation: crate::tests::fixtures::conv(),
+            text: "Change the B panel: make it blue".to_string(),
+            panel: Some("b".to_string()),
+        }]
+    );
+    // Away from any panel, the drawer asks about the whole project.
+    rig.show("Project start");
+    rig.type_into(Role::MultilineTextInput, "Message", "And overall?");
+    rig.click("Send");
+    assert_eq!(
+        rig.commands(),
+        [Command::SendMessage {
+            conversation: crate::tests::fixtures::conv(),
+            text: "And overall?".to_string(),
+            panel: None,
+        }]
+    );
+}
+
+#[test]
 fn a_proposed_panel_can_be_removed_from_its_banner() {
     let _trace = tracing_guard();
     let mut rig = with_views(vec![view("todos", "Todos", TODO_VIEW, false)]);

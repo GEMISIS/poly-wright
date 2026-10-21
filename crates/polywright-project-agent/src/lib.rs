@@ -40,6 +40,7 @@ use crate::service::Service;
 
 mod actions;
 mod approvals;
+mod budget;
 mod bugs;
 mod calls;
 mod capabilities;
