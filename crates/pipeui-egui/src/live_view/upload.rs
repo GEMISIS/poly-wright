@@ -97,7 +97,7 @@ impl Shown {
             }
             None => {
                 let whole = region(image, [0, 0, size[0], size[1]]);
-                let handle = ctx.load_texture("pipeui-app-view", whole, options);
+                let handle = ctx.load_texture("pipeui-live-view", whole, options);
                 let id = handle.id();
                 self.owned = Some(Owned(handle));
                 id

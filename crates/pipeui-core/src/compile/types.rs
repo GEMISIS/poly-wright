@@ -231,10 +231,48 @@ fn mimes(ctx: &mut Ctx<'_>, edge: &Edge, produced: &[Mime], to: &ResolvedPort) -
                 edge.to,
                 list(to.mimes.iter().map(MimePattern::to_string).collect()),
             ),
-            Some("reshape the value with a transform in \"via\"".to_owned()),
+            Some(mismatch_hint(produced, to)),
         );
     }
     fits
+}
+
+/// What to do about a pipe whose types never fit: the request an open
+/// sink reads, when that is what takes it, and every builtin that turns
+/// the produced type into one the consumer takes.
+fn mismatch_hint(produced: &[Mime], to: &ResolvedPort) -> String {
+    let mut fixes = Vec::new();
+    if Mime::parse(wellknown::OPEN).is_ok_and(|open| crate::mime::matches(&to.mimes, &open)) {
+        fixes.push(format!(
+            "send {{\"target\": \"file\", \"path\": ...}} as {}",
+            wellknown::OPEN
+        ));
+    }
+    for builtin in builtins::BUILTINS
+        .iter()
+        .filter(|builtin| !builtin.passthrough)
+    {
+        let takes = builtin.input_decls().into_values().any(|decl| {
+            produced
+                .iter()
+                .any(|mime| MimePattern::Exact(decl.mime.clone()).matches(mime))
+        });
+        let gives = builtin
+            .output_decls()
+            .into_values()
+            .any(|decl| crate::mime::matches(&to.mimes, &decl.mime));
+        if takes && gives {
+            fixes.push(format!(
+                "pipe it through the {name} builtin: add {{\"kind\": \"builtin\", \"name\": \"{name}\"}} to \"transforms\" and name it in \"via\"",
+                name = builtin.name
+            ));
+        }
+    }
+    if fixes.is_empty() {
+        "reshape the value with a transform in \"via\"".to_owned()
+    } else {
+        fixes.join(", or ")
+    }
 }
 
 /// The schema check: when the consumer names a schema and the producer

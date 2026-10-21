@@ -25,7 +25,7 @@
 | `tree` | Collapsible rows of folders and items: a file explorer, an outline, a table of contents, any hierarchy. Use it, not a webview, for these. | value (value: application/vnd.pipeui.tree+json, application/vnd.pipeui.files+json), select (value: text/plain, application/json) | select (event: application/vnd.pipeui.event+json), open (event: application/vnd.pipeui.open+json), toggle (event: application/json), click (event: application/vnd.pipeui.event+json) | `source`, `expand`, `root`, `height` |
 | `log` | Streaming text output, ANSI colors kept, following the end. | append (stream: text/plain, text/x-ansi), clear (event: */*) | click (event: application/vnd.pipeui.event+json) | `height`, `fill`, `max_lines`, `follow`, `wrap` |
 | `progress` | A progress bar, or a spinner while indeterminate. | value (value: application/vnd.pipeui.progress+json, application/vnd.pipeui.run+json) | click (event: application/vnd.pipeui.event+json) | `label` |
-| `badge` | A short colored status label. | value (value: application/vnd.pipeui.status+json, text/plain) | click (event: application/vnd.pipeui.event+json) | `text`, `level` |
+| `badge` | A short colored status label. | value (value: application/vnd.pipeui.status+json, application/vnd.pipeui.run+json, text/plain) | click (event: application/vnd.pipeui.event+json) | `text`, `level` |
 | `button` | A button; wire its click to a command's run to make it do something. | busy (value: application/json, application/vnd.pipeui.run+json), label (value: text/plain), disabled (value: application/json) | click (event: application/vnd.pipeui.event+json) | `label`*, `style`, `confirm`, `icon`, `disabled` |
 | `text_input` | A one-line or multi-line text field. | value (value: text/plain) | value (value: text/plain), draft (value: text/plain) | `label`*, `placeholder`, `multiline`, `secret`, `max_length` |
 | `number` | A number field, or a slider. | value (value: application/json) | value (value: application/json) | `label`*, `min`, `max`, `step`, `slider`, `unit` |
@@ -33,7 +33,7 @@
 | `select` | A dropdown of options. | options (value: application/json), value (value: application/json) | value (value: application/json) | `label`*, `options` |
 | `form` | Fields generated from a JSON Schema, validated before submit; bind it to a file source and sink to edit a real file. | value (value: application/json), errors (value: application/vnd.pipeui.error+json), conflict (value: */*) | submit (event: application/json), draft (value: application/json), dirty (value: application/json) | `schema`*, `submit_label`, `fields` |
 | `webview` | A web page, only when no element fits: the panel's own page with declared ports, or a project site served live. | none | ready (event: application/vnd.pipeui.event+json) | `src`, `serve`, `note`, `capabilities`, `height`, `fill` |
-| `app_view` | A live view of an app the panel runs (a game, an editor viewport, a live render) that the user can drive; only for a running app, never for pictures, charts or pages. | src (value: application/vnd.pipeui.surface+json), focus (event: */*), capture (event: */*) | input (stream: application/vnd.pipeui.surface-input+json), size (value: application/vnd.pipeui.surface-size+json), focus (value: application/json), snapshot (value: image/png), state (value: application/vnd.pipeui.surface-state+json) | `src`, `fit`, `resolution`, `focus_on`, `placeholder`, `height`, `fill`, `interactive` |
+| `live_view` | A live view of something the panel runs that draws its own picture (a game, a simulation, a renderer, a visualiser, an editor viewport), to watch or drive; never for still pictures, charts or pages. | src (value: application/vnd.pipeui.surface+json), focus (event: */*), capture (event: */*) | input (stream: application/vnd.pipeui.surface-input+json), size (value: application/vnd.pipeui.surface-size+json), focus (value: application/json), snapshot (value: image/png), state (value: application/vnd.pipeui.surface-state+json) | `src`, `fit`, `resolution`, `focus_on`, `placeholder`, `height`, `fill`, `interactive` |
 
 ## Nodes
 
@@ -64,8 +64,9 @@
 | `debounce` | Passes its input on unchanged once it has been quiet for a while. | {"ms": 300}: the quiet time (default 300). |
 | `merge` | Passes on whichever input changed last, unchanged. | none; declare as many optional inputs as you need. |
 | `csv` | Parses CSV into a table (table) and an array of objects keyed by header (json). | {"delimiter": ","}: the separator (one character, default ","). The first row is the header. |
-| `to-series` | Turns an array of objects into chart series: one series per numeric field. | {"label": "date", "series": ["passed", "failed"]}: the field for x labels (else 1, 2, 3...) and the fields to plot (else every numeric one). |
+| `to-series` | Turns an array of objects into chart series: one series per numeric field (numbers, or text that reads as one, such as the csv builtin's cells). | {"label": "date", "series": ["passed", "failed"]}: the field for x labels (else 1, 2, 3...) and the fields to plot (else every numeric one). |
 | `mermaid-to-graph` | Reads a Mermaid flowchart as graph+json, so pipes and transforms can edit it as data. | none. Declare "in" as text/plain to read plain text as Mermaid. |
+| `to-open` | Turns JSON naming something to open into an open request for an open sink: {"path": ...} (with line and column) or {"href": ...} opens a file, a string is a project path, and a request with a target passes as is. | none. |
 
 ## Open targets
 

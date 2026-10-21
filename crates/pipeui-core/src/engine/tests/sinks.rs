@@ -261,9 +261,11 @@ fn agent_and_notify_sinks_become_effects() {
     let compiled = graph()
         .element("button", &[("click", PortMode::Event)])
         .sink("chat", json!({"kind": "agent", "label": "Fix"}))
+        .sink("apply", json!({"kind": "agent", "mode": "change"}))
         .sink("titled", json!({"kind": "notify", "title": "Tests"}))
         .sink("plain", json!({"kind": "notify"}))
         .edge("button.click", "chat.send")
+        .edge("button.click", "apply.send")
         .edge("button.click", "titled.send")
         .edge("button.click", "plain.send")
         .build();
@@ -280,6 +282,12 @@ fn agent_and_notify_sinks_become_effects() {
         vec![
             Effect::Agent {
                 node: "chat".to_owned(),
+                mode: AgentMode::Ask,
+                message: Payload::json(&message)
+            },
+            Effect::Agent {
+                node: "apply".to_owned(),
+                mode: AgentMode::Change,
                 message: Payload::json(&message)
             },
             notify("titled", "Done", "All green"),
@@ -292,14 +300,14 @@ fn agent_and_notify_sinks_become_effects() {
         signal: Payload::text("3 failed"),
     }));
     assert_eq!(
-        asks(&effects)[1..],
+        asks(&effects)[2..],
         [
             notify("titled", "Tests", "3 failed"),
             notify("plain", "Panel", "3 failed")
         ]
     );
     let effects = engine.input(element("button", "click", json!({"body": 1})));
-    assert_eq!(asks(&effects)[2], notify("plain", "Panel", ""));
+    assert_eq!(asks(&effects)[3], notify("plain", "Panel", ""));
 }
 
 #[test]

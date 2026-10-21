@@ -113,6 +113,11 @@ impl Walk<'_> {
             }
             Ty::UInt { min, max } => self.uint(value, at, name, min, max),
             Ty::Enum(allowed) => self.one_of(value, at, name, allowed),
+            Ty::Renamed(allowed, old) => {
+                if !value.as_str().is_some_and(|text| old.contains(&text)) {
+                    self.one_of(value, at, name, allowed);
+                }
+            }
             Ty::List(item) => match value.as_array() {
                 Some(items) => {
                     for (index, element) in items.iter().enumerate() {

@@ -132,7 +132,7 @@ fn refused(def: Value, form: Option<Input>) -> String {
 
 /// A command with one param `p` read from `form.value` at `pointer`.
 fn with_param(param: Value) -> Value {
-    json!({"argv": ["echo", "{p}"], "category": "testing", "params": {"p": param}})
+    json!({"argv": ["echo", "{p}"], "category": "check", "params": {"p": param}})
 }
 
 #[test]
@@ -224,7 +224,7 @@ fn a_param_never_turns_an_argument_into_an_option() {
     }
     let def = json!({
         "argv": ["echo", "--name={p}"],
-        "category": "testing",
+        "category": "check",
         "params": {"p": param}
     });
     assert_eq!(run(def, json!({"a": "-x"})), ["echo", "--name=-x"]);
@@ -232,17 +232,17 @@ fn a_param_never_turns_an_argument_into_an_option() {
 
 #[test]
 fn placeholders_without_values_are_refused() {
-    let def = json!({"argv": ["echo", "{nope}"], "category": "testing"});
+    let def = json!({"argv": ["echo", "{nope}"], "category": "check"});
     let message = refused(def, None);
     assert!(message.contains("{nope}"), "{message}");
-    let def = json!({"argv": ["echo"], "env": {"X": "{nope}"}, "category": "testing"});
+    let def = json!({"argv": ["echo"], "env": {"X": "{nope}"}, "category": "check"});
     let message = refused(def, None);
     assert!(message.contains("{nope}"), "{message}");
 }
 
 #[test]
 fn a_run_goes_from_approval_to_exit() {
-    let def = json!({"argv": ["npm", "test"], "category": "testing"});
+    let def = json!({"argv": ["npm", "test"], "category": "check"});
     let (mut engine, _) = open(command_graph(def).build());
     let (run, command) = requested(&engine.input(click()));
     assert_eq!(command.title, "cmd");
@@ -317,7 +317,7 @@ fn a_run_goes_from_approval_to_exit() {
 
 #[test]
 fn failures_denials_and_spawn_errors_end_the_run() {
-    let def = json!({"argv": ["npm", "test"], "category": "testing"});
+    let def = json!({"argv": ["npm", "test"], "category": "check"});
     let (mut engine, _) = open(command_graph(def).build());
     let (run, _) = requested(&engine.input(click()));
     engine.input(Input::Approval {
@@ -382,7 +382,7 @@ fn failures_denials_and_spawn_errors_end_the_run() {
 
 #[test]
 fn on_busy_ignores_queues_or_restarts() {
-    let def = |on_busy: &str| json!({"argv": ["make"], "category": "build", "on_busy": on_busy});
+    let def = |on_busy: &str| json!({"argv": ["make"], "category": "make", "on_busy": on_busy});
     // Ignore.
     let (mut engine, _) = open(command_graph(def("ignore")).build());
     let (run, _) = requested(&engine.input(click()));
@@ -431,7 +431,7 @@ fn on_busy_ignores_queues_or_restarts() {
 
 #[test]
 fn cancel_stops_a_run_and_forgets_the_queue() {
-    let def = json!({"argv": ["make"], "category": "build", "on_busy": "queue"});
+    let def = json!({"argv": ["make"], "category": "make", "on_busy": "queue"});
     let (mut engine, _) = open(command_graph(def).build());
     // Nothing running: nothing to do.
     assert_eq!(engine.input(element("button", "stop", json!({}))), vec![]);

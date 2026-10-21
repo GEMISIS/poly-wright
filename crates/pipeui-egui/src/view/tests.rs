@@ -79,7 +79,7 @@ fn custom_hosts_draw_approvals_and_extensions() {
 
 #[test]
 fn hosts_without_live_views_send_app_input_on_the_port() {
-    let ui = json!({"kind": "app_view", "id": "view", "height": 200});
+    let ui = json!({"kind": "live_view", "id": "view", "height": 200});
     let mut view = PanelView::new(&compiled(ui));
     let live = json!({
         "surface": "s1", "panel": "p", "producer": "game", "profile": "file", "width": 200,

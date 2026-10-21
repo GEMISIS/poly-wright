@@ -490,6 +490,7 @@ impl Service {
             panel,
             node,
             message,
+            ..
         } = &event
         {
             let title = self.pipe_title(panel);

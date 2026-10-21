@@ -21,7 +21,6 @@
 //!
 //! It never blocks: no I/O, no decoding, no locks held across frames.
 
-mod app_view;
 pub mod chart;
 pub mod controls;
 pub mod decode;
@@ -33,6 +32,7 @@ mod graph;
 pub mod host;
 mod inputs;
 pub mod layout;
+mod live_view;
 pub mod log;
 mod markdown;
 pub mod mdparse;
@@ -44,7 +44,6 @@ pub mod theme;
 mod tree;
 mod view;
 
-pub use app_view::{NO_APP, UNTITLED};
 pub use controls::{
     ButtonSpec, ButtonStyle, Controls, FieldSpec, NumberSpec, RawControls, paint_icon,
 };
@@ -55,6 +54,7 @@ pub use host::{
     StandaloneHost, Surface, WantedImage,
 };
 pub use inputs::{number_json, options_of};
+pub use live_view::{NO_APP, UNTITLED};
 pub use pipeui_core;
 pub use theme::Theme;
 pub use view::{INBOX_CAP, PanelView, SavedElement, UiState};

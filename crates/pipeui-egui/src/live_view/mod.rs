@@ -1,4 +1,4 @@
-//! The `app_view` element: a live app's frames, placed as `fit` asks in a
+//! The `live_view` element: a live app's frames, placed as `fit` asks in a
 //! box with a 1px "live app" outline, under a strip with the app's title
 //! and status, and the user's input sent back in frame pixels.
 //!
@@ -59,9 +59,9 @@ use snapshot::{Polled, Snapshot};
 use upload::{MAX_SIDE, Shown};
 
 /// What an app view with no `placeholder` says before the first frame.
-pub const NO_APP: &str = "The app isn't showing yet";
+pub const NO_APP: &str = "Nothing is showing yet";
 /// What an app view is called when its app names nothing.
-pub const UNTITLED: &str = "App";
+pub const UNTITLED: &str = "Live view";
 /// The strip above the box.
 const HEADER: f32 = 22.0;
 /// The error strip's height.
@@ -117,10 +117,10 @@ impl Phase {
     pub(crate) fn detail(self) -> Option<&'static str> {
         match self {
             Self::Idle => None,
-            Self::Waiting => Some("Waiting for the app to connect"),
+            Self::Waiting => Some("Waiting for the program to connect"),
             Self::Live => Some("Waiting for the first frame"),
-            Self::Stalled => Some("The app stopped sending frames"),
-            Self::Ended => Some("The app has ended"),
+            Self::Stalled => Some("The program stopped sending frames"),
+            Self::Ended => Some("The program has ended"),
         }
     }
 
@@ -451,7 +451,7 @@ fn interact(
 }
 
 /// Draw an app view: see the module docs.
-pub(crate) fn app_view(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
+pub(crate) fn live_view(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     let theme = cx.host.theme().clone();
     let height = crate::media::surface_height(ui, el);
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), height));
@@ -469,7 +469,7 @@ pub(crate) fn app_view(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     let fit = Fit::parse(el.str("fit"));
     let bad_frame = take_frame(ui, cx, &mut app, fit);
     let problem = match &read {
-        Err(why) => Some(format!("This app view's src isn't a live view: {why}")),
+        Err(why) => Some(format!("This view's src isn't a live view: {why}")),
         Ok(_) => bad_frame,
     };
     let (header, strip, content) = layout(rect, problem.is_some());

@@ -39,7 +39,7 @@ fn brief(id: &str, recipe: &str) -> PanelBrief {
 
 #[test]
 fn each_brief_becomes_one_builder_s_inputs() {
-    let input = briefs_input(&[brief("architecture", "test-runner"), brief("odd", "")]);
+    let input = briefs_input(&[brief("architecture", "check-runner"), brief("odd", "")]);
     let items: Value = serde_json::from_str(&input).unwrap();
     assert_eq!(items[0]["id"], "architecture");
     assert_eq!(
@@ -48,7 +48,7 @@ fn each_brief_becomes_one_builder_s_inputs() {
     );
     assert_eq!(items[0]["inputs"]["project"], "A todo app.");
     let guide = items[0]["inputs"]["recipes"].as_str().unwrap();
-    assert!(guide.starts_with("test-runner: "), "{guide}");
+    assert!(guide.starts_with("check-runner: "), "{guide}");
     assert!(
         guide.contains("A complete panel in this recipe:\n{"),
         "{guide}"

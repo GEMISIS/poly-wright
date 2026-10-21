@@ -1,5 +1,5 @@
 //! Live app views, for the tasks that add or fix the client an app uses to
-//! render into a panel's `app_view`.
+//! render into a panel's `live_view`.
 //!
 //! PolyWright ships no client library: the specialist writes the client in
 //! the app's own language from the protocol text ([`pipeui_surface::PROTOCOL`]).
@@ -19,7 +19,7 @@ use polywright_backend::tools::DispatchArgs;
 
 /// The input that carries the protocol, in the graphs that take it (the
 /// coder's).
-pub(crate) const APP_VIEW_PROTOCOL: &str = "app_view_protocol";
+pub(crate) const LIVE_VIEW_PROTOCOL: &str = "live_view_protocol";
 
 /// The protocol, after how to run its check with `program`, PolyWright's
 /// own program when it is known.
@@ -39,7 +39,7 @@ pub(crate) fn protocol(program: Option<&Path>) -> String {
 }
 
 /// Give `args`' task the protocol when it concerns a live view: as the
-/// [`APP_VIEW_PROTOCOL`] input when `definition`'s graph takes one, else
+/// [`LIVE_VIEW_PROTOCOL`] input when `definition`'s graph takes one, else
 /// appended to the task itself, so a project specialist gets it too.
 pub(crate) fn give(
     args: &mut DispatchArgs,
@@ -53,12 +53,12 @@ pub(crate) fn give(
     let takes = definition.graph["inputs"].as_array().is_some_and(|inputs| {
         inputs
             .iter()
-            .any(|input| input["name"] == APP_VIEW_PROTOCOL)
+            .any(|input| input["name"] == LIVE_VIEW_PROTOCOL)
     });
     if takes {
-        return Some((APP_VIEW_PROTOCOL.to_owned(), text));
+        return Some((LIVE_VIEW_PROTOCOL.to_owned(), text));
     }
-    args.task = format!("{}\n\n# The app view protocol\n\n{text}", args.task);
+    args.task = format!("{}\n\n# The live view protocol\n\n{text}", args.task);
     None
 }
 

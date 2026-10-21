@@ -14,7 +14,7 @@ use polywright_core::{ActivityOutcome, Command, Event, Subject, TaskAnswer, Task
 use polywright_testkit::wait_until;
 
 use super::support::*;
-use crate::live_view::{APP_VIEW_PROTOCOL, protocol};
+use crate::live_view::{LIVE_VIEW_PROTOCOL, protocol};
 use crate::tasks::{LOST_CONTACT, task_report};
 
 fn ready() -> BackendStatus {
@@ -426,7 +426,7 @@ fn an_update_for_a_finished_task_changes_nothing() {
 }
 
 #[test]
-fn a_live_view_task_is_given_the_app_view_protocol() {
+fn a_live_view_task_is_given_the_live_view_protocol() {
     let mut args = dispatch_args("coder");
     args["live_view"] = serde_json::Value::Bool(true);
     let mut rig = Rig::with(
@@ -443,7 +443,7 @@ fn a_live_view_task_is_given_the_app_view_protocol() {
         .iter_mut()
         .find(|specialist| specialist.id == "coder")
         .unwrap();
-    coder.graph = serde_json::json!({"inputs": [{"name": "task"}, {"name": APP_VIEW_PROTOCOL}]});
+    coder.graph = serde_json::json!({"inputs": [{"name": "task"}, {"name": LIVE_VIEW_PROTOCOL}]});
     let mut h = rig.start();
     let conversation = h.open();
     h.say(&conversation, "Show my game live");
@@ -453,7 +453,7 @@ fn a_live_view_task_is_given_the_app_view_protocol() {
     let given = request
         .context
         .iter()
-        .find(|(name, _)| name == APP_VIEW_PROTOCOL)
+        .find(|(name, _)| name == LIVE_VIEW_PROTOCOL)
         .map(|(_, text)| text.clone());
     assert_eq!(given, Some(protocol(Some(&program))));
     h.stop();

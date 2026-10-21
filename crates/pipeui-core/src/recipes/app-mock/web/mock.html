@@ -13,8 +13,13 @@
   borders and the system font), never the panel theme's --pw- variables;
   only the space around the window follows the panel.
 
+  This calculator is the app-mock recipe's worked example: a mock of any
+  visual interface is drawn the same way, from that interface's own source.
+
   When the UI code changes, the agent reads it again and redraws this page
-  and mock.js to match: the mock never guesses at what it can't see.
+  and mock.js to match: the mock never guesses at what it can't see. The
+  panel's edits form changes the title, the Clear label and the width here
+  at once; "Apply to project" asks the agent to change the real code.
 -->
 <style>
   :root {

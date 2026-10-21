@@ -70,11 +70,11 @@ pub(crate) struct PipeView {
     changed_at: Option<f64>,
     /// The elements whose issue is their page's problems.
     paged: BTreeSet<String>,
-    /// The `app_view`s whose input may go on the fast path.
+    /// The `live_view`s whose input may go on the fast path.
     fast: BTreeSet<String>,
 }
 
-/// The `app_view`s of `compiled` whose input may go on the fast path.
+/// The `live_view`s of `compiled` whose input may go on the fast path.
 fn fast_views(compiled: &Compiled) -> BTreeSet<String> {
     let ids = compiled.nodes.keys();
     ids.filter(|id| compiled.fast_input(id)).cloned().collect()

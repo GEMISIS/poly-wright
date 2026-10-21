@@ -609,9 +609,14 @@ impl Loop {
                     }
                 }),
             ),
-            Effect::Agent { node, message } => (self.sink)(DriverEvent::Agent {
+            Effect::Agent {
+                node,
+                mode,
+                message,
+            } => (self.sink)(DriverEvent::Agent {
                 panel: owner,
                 node,
+                mode,
                 message,
             }),
             Effect::Notify { node, title, body } => (self.sink)(DriverEvent::Notify {

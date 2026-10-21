@@ -1,5 +1,5 @@
 //! Panels' commands: approval under the autonomy level, runs as
-//! activities, cancelling, and the test-runner recipe end to end.
+//! activities, cancelling, and the check-runner recipe end to end.
 
 use std::sync::Arc;
 
@@ -61,15 +61,15 @@ fn approve(harness: &Harness, run: RunId, verdict: PipeVerdict) {
 
 #[cfg(unix)]
 #[test]
-fn the_test_runner_recipe_runs_from_a_click_to_its_status() {
-    let recipe = recipes::get("test-runner").unwrap();
+fn the_check_runner_recipe_runs_from_a_click_to_its_status() {
+    let recipe = recipes::get("check-runner").unwrap();
     let mut doc = recipe.document();
     // Braces in an argument are params, so the report comes from a file.
     let script = "echo running >&2; cat report.json";
-    doc["commands"]["jest"]["argv"] = json!(["sh", "-c", script]);
+    doc["commands"]["check"]["argv"] = json!(["sh", "-c", script]);
     let id = doc["id"].as_str().unwrap().to_owned();
     let mut rig = rig(Vec::new(), AutonomyLevel::Balanced, vec![view(doc, true)]);
-    let report = r#"{"numFailedTests":0,"numPassedTests":2,"startTime":0,"testResults":[]}"#;
+    let report = "[]";
     std::fs::write(rig.project.root.join("report.json"), report).unwrap();
     for (path, text) in recipe.assets {
         let file = rig
@@ -82,7 +82,7 @@ fn the_test_runner_recipe_runs_from_a_click_to_its_status() {
         std::fs::write(file, text).unwrap();
     }
     let status = Mime::parse(STATUS).unwrap();
-    let summary = json!({"level": "ok", "text": "0 failing"});
+    let summary = json!({"level": "ok", "text": "No problems"});
     rig.transforms = Arc::new(
         FakeTransforms::new()
             .with(
@@ -102,13 +102,13 @@ fn the_test_runner_recipe_runs_from_a_click_to_its_status() {
     assert_eq!(listed[0].id, id);
     element(&harness, &id, click("run"));
     let request = approval(&mut harness);
-    assert!(request.can_remember(), "tests are a two-way door");
+    assert!(request.can_remember(), "a check is a two-way door");
     harness.send(Command::Pipe(PipeCommand::Approve {
         panel: id.clone(),
         run: request.run,
         verdict: PipeVerdict::Once,
     }));
-    let activity = started(&mut harness, "Run Jest");
+    let activity = started(&mut harness, "Run the check");
     assert_eq!(finished(&mut harness, activity), ActivityOutcome::Succeeded);
     harness.until("the log and the status badge update", &|seen| {
         updated(seen, &id, "log", "append") && updated(seen, &id, "status", "value")

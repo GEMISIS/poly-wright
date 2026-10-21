@@ -86,7 +86,7 @@ use serde_json::Value;
 
 use crate::compile::{Compiled, NodeKind};
 use crate::diag::Diagnostic;
-use crate::doc::PortRef;
+use crate::doc::{AgentMode, PortRef};
 use crate::host::{
     Approval, Base, FileChange, Named, OutStream, PortError, ResolvedCommand, StateKey,
     SurfaceEvent, SurfaceRequest, TransformCall, TransformError, TransformSpec, WriteError,
@@ -362,6 +362,8 @@ pub enum Effect {
     Agent {
         /// The sink node.
         node: String,
+        /// What it asks of the agent: an ask for chat, or a change to make.
+        mode: AgentMode,
         /// The message.
         message: Payload,
     },

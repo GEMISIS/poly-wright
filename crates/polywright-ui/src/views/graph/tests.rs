@@ -107,15 +107,15 @@ impl FrameHost for OneFrame {
 }
 
 #[test]
-fn the_gallery_s_preview_draws_a_live_app_view() {
+fn the_gallery_s_preview_draws_a_live_live_view() {
     let src = json!({
         "surface": "s1", "panel": "preview", "producer": "game", "profile": "file",
         "width": 2, "height": 1, "scale": 1.0, "format": "rgba8", "generation": 1,
         "status": "live", "title": "Spinner"
     });
-    let element = json!({"kind": "app_view", "height": 200, "placeholder": "Press Run"});
+    let element = json!({"kind": "live_view", "height": 200, "placeholder": "Press Run"});
     let mut harness = crate::tests::themed(
-        move |ui, frames: &mut OneFrame| app_view_preview(ui, &element, &src, frames),
+        move |ui, frames: &mut OneFrame| live_view_preview(ui, &element, &src, frames),
         OneFrame(vec![255; 8]),
     );
     harness.run();

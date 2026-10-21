@@ -1,4 +1,4 @@
-//! The app_view element's input: pointer and wheel mapped into frame
+//! The live_view element's input: pointer and wheel mapped into frame
 //! pixels, the fast path, focus and reserved keys, `size`, view-only
 //! mirrors, and visibility.
 
@@ -11,11 +11,11 @@ use pipeui_core::payload::{Payload, Signal};
 use pipeui_core::wellknown::SurfaceInput;
 use serde_json::{Value, json};
 
-use super::app_view_tests::{
+use super::live_view_tests::{
     AppBench, FakeFrame, app_harness, descriptor, drain, element, on, show, src,
 };
 use super::*;
-use crate::app_view::fit::{self, Fit};
+use crate::live_view::fit::{self, Fit};
 
 /// The frame's size in the tests.
 const SIZE: egui::Vec2 = egui::vec2(200.0, 100.0);

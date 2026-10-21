@@ -1,6 +1,6 @@
-//! The app_view element: status overlays, frames from a fake frame host,
+//! The live_view element: status overlays, frames from a fake frame host,
 //! the dimmed last frame, `state`, `snapshot`, and values of the wrong
-//! shape. Input, focus, size and visibility are in `app_input_tests`.
+//! shape. Input, focus, size and visibility are in `live_input_tests`.
 
 use std::collections::BTreeMap;
 
@@ -13,10 +13,10 @@ use pipeui_core::wellknown::{SURFACE, SurfaceInput};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::app_view::{NO_APP, UNTITLED};
 use crate::controls::Controls;
 use crate::frame::{CpuImage, FrameHost, NoFrames};
 use crate::host::{Extension, ImageRequest, Picture, Surface};
+use crate::live_view::{NO_APP, UNTITLED};
 
 /// A frame the fake host holds.
 pub(crate) struct FakeFrame {
@@ -188,7 +188,7 @@ pub(crate) fn app_harness(ui: Value) -> Harness<'static, AppBench> {
 /// The view element most tests draw: `view`, 222 tall, so its box is
 /// 798×198 under the 22-point strip.
 pub(crate) fn element(extra: Value) -> Value {
-    let mut element = json!({"kind": "app_view", "id": "view", "height": 222});
+    let mut element = json!({"kind": "live_view", "id": "view", "height": 222});
     for (key, value) in extra.as_object().into_iter().flatten() {
         element[key] = value.clone();
     }
@@ -277,18 +277,18 @@ fn the_status_shows_until_the_first_frame() {
     harness.get_by_label("Press Run");
     src(&mut harness, descriptor("waiting", json!({})));
     harness.get_by_label("Game: Waiting");
-    harness.get_by_label("Waiting for the app to connect");
+    harness.get_by_label("Waiting for the program to connect");
     harness.get_by_label("Press Run");
     src(&mut harness, descriptor("live", json!({})));
     harness.get_by_label("Game: Live");
     harness.get_by_label("Waiting for the first frame");
     src(&mut harness, descriptor("stalled", json!({"title": null})));
     harness.get_by_label("game: Stalled");
-    harness.get_by_label("The app stopped sending frames");
+    harness.get_by_label("The program stopped sending frames");
     let failed = json!({"error": {"code": "timeout", "message": "The app never connected"}});
     src(&mut harness, descriptor("ended", failed));
     harness.get_by_label("Game: Ended");
-    harness.get_by_label("The app has ended");
+    harness.get_by_label("The program has ended");
     harness.get_by_label("The app never connected");
     src(
         &mut harness,
@@ -333,9 +333,9 @@ fn frames_show_in_place_of_the_status_and_dim_once_ended() {
     src(&mut harness, descriptor("stalled", json!({})));
     assert_eq!(tints(&harness, drawn), [Color32::WHITE]);
     src(&mut harness, descriptor("ended", json!({})));
-    harness.get_by_label("The app has ended");
+    harness.get_by_label("The program has ended");
     assert!(harness.query_by_label("Press Run").is_none());
-    assert_eq!(tints(&harness, drawn), [crate::app_view::overlay::DIMMED]);
+    assert_eq!(tints(&harness, drawn), [crate::live_view::overlay::DIMMED]);
     // A new run keeps the old frame until its own arrives.
     src(
         &mut harness,
@@ -368,7 +368,7 @@ fn values_of_the_wrong_shape_show_an_error_strip() {
     let mut harness = app_harness(element(json!({})));
     let partial = Payload::json_as(decode::mime(SURFACE), &json!({"surface": "s1"}));
     src(&mut harness, partial);
-    harness.get_by_label_contains("This app view's src isn't a live view");
+    harness.get_by_label_contains("This view's src isn't a live view");
     harness.get_by_label(&format!("{UNTITLED}: Not running"));
     src(&mut harness, typed(SURFACE, "not json"));
     harness.get_by_label_contains("isn't a live view");

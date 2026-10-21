@@ -1,4 +1,4 @@
-//! The live-view rules: a surface command's ports, the `app_view` `src`
+//! The live-view rules: a surface command's ports, the `live_view` `src`
 //! shorthand, where descriptors may come from, the input fast path, and
 //! warnings about a view nothing shows or several views driving one app.
 
@@ -17,7 +17,7 @@ use crate::pointer;
 use crate::wellknown::SURFACE;
 
 /// The element kind that shows a live view.
-const APP_VIEW: &str = "app_view";
+const LIVE_VIEW: &str = "live_view";
 
 /// The ports a command accepts and emits: the fixed ones, then, with
 /// `surface`, the live-view ones and its declared `ports`. Declared ports
@@ -37,7 +37,7 @@ pub(super) fn command_ports(
                 &base,
                 format!("{id} declares ports but has no surface"),
                 Some(
-                    "ports are a live app's data ports: add \"surface\": {} and an app_view, or \
+                    "ports are a live app's data ports: add \"surface\": {} and a live_view, or \
                      remove ports"
                         .to_owned(),
                 ),
@@ -77,21 +77,21 @@ fn is_surface_command(ctx: &Ctx<'_>, id: &str) -> bool {
     )
 }
 
-/// Whether `id` is an `app_view`.
+/// Whether `id` is a `live_view`.
 fn is_view(ctx: &Ctx<'_>, id: &str) -> bool {
     ctx.elements
         .get(id)
-        .is_some_and(|element| element.kind == APP_VIEW)
+        .is_some_and(|element| element.kind == LIVE_VIEW)
 }
 
-/// The `src` shorthand: each `app_view` whose `src` names a surface
+/// The `src` shorthand: each `live_view` whose `src` names a surface
 /// command gets the edges a hand-written wiring would have, unless a pipe
 /// already makes them.
 pub(super) fn expand(ctx: &mut Ctx<'_>) {
     let views: Vec<(String, String, bool)> = ctx
         .elements
         .iter()
-        .filter(|(_, element)| element.kind == APP_VIEW)
+        .filter(|(_, element)| element.kind == LIVE_VIEW)
         .filter_map(|(id, element)| {
             let src = element.prop("src").and_then(Value::as_str)?;
             let interactive = element.prop("interactive") != Some(&Value::Bool(false));
@@ -125,7 +125,7 @@ pub(super) fn expand(ctx: &mut Ctx<'_>) {
     }
 }
 
-/// An `app_view`'s `src` that names no surface command.
+/// A `live_view`'s `src` that names no surface command.
 fn refuse(ctx: &mut Ctx<'_>, src: &str, here: &str) {
     let commands: Vec<String> = ctx
         .nodes
@@ -185,7 +185,7 @@ pub(super) fn check(ctx: &mut Ctx<'_>) {
                 Code::Unused,
                 &here,
                 format!(
-                    "nothing shows {id}'s live view; add {{\"kind\": \"app_view\", \"id\": \
+                    "nothing shows {id}'s live view; add {{\"kind\": \"live_view\", \"id\": \
                      \"view\", \"src\": \"{id}\", \"fill\": true}}"
                 ),
             );
@@ -263,7 +263,7 @@ fn passes_on(ctx: &Ctx<'_>, id: &str) -> bool {
         })
 }
 
-/// The `app_view`s whose `input` reaches `to`, directly or through
+/// The `live_view`s whose `input` reaches `to`, directly or through
 /// transforms.
 fn senders(ctx: &Ctx<'_>, to: &PortRef) -> BTreeSet<String> {
     let mut views = BTreeSet::new();

@@ -183,7 +183,7 @@ impl Blit {
 /// draws into, egui samples and [`read_rgba`] reads.
 pub fn target_texture(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("pipeui-app-view"),
+        label: Some("pipeui-live-view"),
         size: wgpu::Extent3d {
             width,
             height,

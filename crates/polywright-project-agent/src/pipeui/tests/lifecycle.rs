@@ -170,6 +170,7 @@ fn a_message_that_isnt_text_is_described() {
     unit.service.pipe_event(DriverEvent::Agent {
         panel: "raw".to_owned(),
         node: "tell".to_owned(),
+        mode: pipeui_core::doc::AgentMode::Ask,
         message: bytes,
     });
     let events = unit.events();

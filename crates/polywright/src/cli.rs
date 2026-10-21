@@ -74,7 +74,7 @@ whichever credential store Leviath keeps its keys in.";
 
 /// Shown after the options in `polywright surface-test --help`.
 const SURFACE_TEST_HELP: &str = "\
-The app is started with the app view protocol's variables (PIPEUI_VIEW,
+The app is started with the live view protocol's variables (PIPEUI_VIEW,
 PIPEUI_VIEW_TOKEN, PIPEUI_VIEW_SIZE) under a test host, which checks the
 handshake, frames, a resize, hiding and showing, input and, with --limits, the
 largest frame. The report names the first problem and how to fix it; the

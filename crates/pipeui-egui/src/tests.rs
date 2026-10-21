@@ -14,14 +14,14 @@ use serde_json::{Value, json};
 
 use super::*;
 
-mod app_input_tests;
-mod app_view_tests;
 mod controls_tests;
 mod data_tests;
 mod form_tests;
 mod graph_edit_tests;
 mod graph_tests;
 mod layout_tests;
+mod live_input_tests;
+mod live_view_tests;
 mod media_tests;
 mod text_tests;
 mod tree_tests;
@@ -169,7 +169,7 @@ fn every_baseline_example_draws() {
         // An app view offers its size from the start, for the app to open at.
         let events = take(&mut harness);
         let offered =
-            |(_, port, _): &(String, String, Value)| spec.kind == "app_view" && port == "size";
+            |(_, port, _): &(String, String, Value)| spec.kind == "live_view" && port == "size";
         assert!(events.iter().all(offered), "{}", spec.kind);
     }
 }

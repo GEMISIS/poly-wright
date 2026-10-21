@@ -15,7 +15,7 @@
 //!     "in": {"report": "application/json", "history": "application/json; schema=history"},
 //!     "out": {"status": "application/vnd.pipeui.status+json"},
 //!     "fire": ["report"]}},
-//!   "commands": {"jest": {"argv": ["npm", "test", "--", "--json"], "category": "testing"}},
+//!   "commands": {"jest": {"argv": ["npm", "test", "--", "--json"], "category": "check"}},
 //!   "sinks": {},
 //!   "pipes": [
 //!     {"from": "run.click", "to": "jest.run"},
@@ -52,7 +52,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::diag::{Code, Diagnostic, Report};
-use crate::host::{CommandCategory, Storage};
+use crate::host::{CategoryName, Storage};
 use crate::mime::Mime;
 use crate::path::{ProjectPath, is_node_id};
 use crate::payload::{ContentHash, PortMode};
@@ -604,7 +604,7 @@ pub struct Command {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, Param>,
     /// What it does, which decides whether it asks first.
-    pub category: CommandCategory,
+    pub category: CategoryName,
     /// When to kill it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_s: Option<u64>,
@@ -615,7 +615,7 @@ pub struct Command {
     /// pipe `{from, to: "<id>.run", min_interval_ms, debounce_ms}`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub triggers: Vec<Trigger>,
-    /// That the app renders live into an `app_view`: adds the `surface`,
+    /// That the app renders live into a `live_view`: adds the `surface`,
     /// `title` and `cursor` ports it emits and the `input` and `size` it
     /// accepts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -874,6 +874,9 @@ pub enum Sink {
         /// What the message is labelled with in chat.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
+        /// What the message asks of the agent.
+        #[serde(default)]
+        mode: AgentMode,
     },
     /// Shows a desktop notification (accepts `send`).
     Notify {
@@ -885,6 +888,30 @@ pub enum Sink {
     /// in answer to the user: an element event, directly or through
     /// transforms.
     Open {},
+}
+
+/// What an `agent` sink's message asks of the agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentMode {
+    /// A message for chat: a question, a note, a request in words (the
+    /// default).
+    #[default]
+    Ask,
+    /// A change to make to the project, such as a mock's edits to apply to
+    /// the real source: the payload describes it, typically JSON saying
+    /// what should differ, and the agent makes the change in the project.
+    Change,
+}
+
+impl AgentMode {
+    /// The lowercase name the document uses.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::Change => "change",
+        }
+    }
 }
 
 impl Sink {

@@ -91,10 +91,10 @@ binds = [{ region = "maintained" }]
 # dispatch with `live_view`): PolyWright ships no client library, so the
 # coder writes one in the app's own language from this text.
 [[graph.inputs]]
-name = "app_view_protocol"
+name = "live_view_protocol"
 type = { kind = "text", multiline = true }
-description = "The PolyWright app view protocol, for a task that adds or fixes the client an app uses to render live into a panel; how to run its check, `surface-test`, comes first."
-binds = [{ region = "app_view_protocol" }]
+description = "The PolyWright live view protocol, for a task that adds or fixes the client an app uses to render live into a panel; how to run its check, `surface-test`, comes first."
+binds = [{ region = "live_view_protocol" }]
 
 # ─── Context layout ──────────────────────────────────────────────────────────
 # Budgets are a share of each stage's model window, as in the bundled coder.
@@ -114,7 +114,7 @@ regions = [
     { name = "project", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "request", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "maintained", kind = "pinned", budget = "1%", volatility = "stable" },
-    { name = "app_view_protocol", kind = "pinned", budget = "4%", volatility = "stable" },
+    { name = "live_view_protocol", kind = "pinned", budget = "4%", volatility = "stable" },
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
     # Loaded at spawn from the working copy. Missing files are skipped.
     { name = "conventions", kind = "pinned", budget = "2%", volatility = "stable", seed = { files = ["AGENTS.md", "CLAUDE.md", "CONVENTIONS.md", "CONTRIBUTING.md", "STYLEGUIDE.md", "STYLE.md", ".editorconfig", "rustfmt.toml", ".rustfmt.toml", ".prettierrc", ".eslintrc.json", "ruff.toml", "pyproject.toml"] } },
@@ -201,7 +201,7 @@ Start from what you already have:
 - `architecture` and `conventions` are pre-loaded with design docs, agent
   notes (AGENTS.md, CLAUDE.md) and style files. Treat agent notes as
   authoritative.
-- `app_view_protocol`, when it is not empty, means the task adds or fixes a
+- `live_view_protocol`, when it is not empty, means the task adds or fixes a
   live view client: the app renders into a PolyWright panel. Then VERIFY
   ends with the protocol's check, `polywright surface-test -- <the app's run
   command, as an argv>` (its first lines say which program to run), and
@@ -387,7 +387,7 @@ You are the implementation stage. Execute the plan in `plan` step by step.
 - `maintained` lists the files PolyWright's panels show. If your change
   alters what one of them describes, update it in this task too, with
   edit_file, and keep any Mermaid diagram in it valid.
-- When `app_view_protocol` is not empty, write the live view client from
+- When `live_view_protocol` is not empty, write the live view client from
   it, in the app's own language and with no new library unless the task
   names one. Put it behind the `PIPEUI_VIEW` check: when the variable is
   unset the app must run exactly as before. Start with the `file` profile:

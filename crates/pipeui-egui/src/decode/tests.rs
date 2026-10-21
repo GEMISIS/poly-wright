@@ -131,6 +131,57 @@ fn levels_and_statuses() {
 }
 
 #[test]
+fn a_badge_reads_a_run_state_and_its_exit() {
+    let read = |value: Value| {
+        let status = status_of(&Payload::json(&value), Level::Info);
+        (status.level, status.text, status.detail)
+    };
+    let exit = |extra: Value| {
+        let mut exit = json!({"success": false, "code": 2, "duration_ms": 10});
+        exit.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        json!({"state": "failed", "exit": exit})
+    };
+    let text = |level, text: &str, detail: Option<&str>| {
+        (level, text.to_owned(), detail.map(str::to_owned))
+    };
+    assert_eq!(
+        read(json!({"state": "idle"})),
+        text(Level::Unknown, "Idle", None)
+    );
+    for state in ["awaiting_approval", "queued", "running"] {
+        assert_eq!(read(json!({"state": state})).0, Level::Pending);
+    }
+    assert_eq!(
+        read(json!({"state": "succeeded", "exit": {"success": true, "code": 0}})),
+        text(Level::Ok, "Succeeded", Some("exit 0"))
+    );
+    assert_eq!(
+        read(exit(json!({}))),
+        text(Level::Error, "Failed (exit 2)", Some("exit 2"))
+    );
+    assert_eq!(
+        read(exit(json!({"timed_out": true}))).1,
+        "Failed (timed out)"
+    );
+    assert_eq!(
+        read(exit(json!({"cancelled": true}))).1,
+        "Failed (cancelled)"
+    );
+    assert_eq!(
+        read(exit(json!({"code": null}))).1,
+        "Failed (ended by a signal)"
+    );
+    assert_eq!(
+        read(json!({"state": "failed", "message": "no such program"})),
+        text(Level::Error, "Failed", Some("no such program"))
+    );
+    assert_eq!(read(json!({"state": "cancelled"})).0, Level::Warn);
+    assert_eq!(read(json!({"state": "denied"})).0, Level::Warn);
+}
+
+#[test]
 fn tables_from_json_arrays_and_csv() {
     let table = typed(
         wellknown::TABLE,

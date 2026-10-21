@@ -2,7 +2,7 @@
   "pipeui": 1,
   "id": "level-editor",
   "title": "Level editor",
-  "description": "The level editor runs live in the panel and restarts when its code changes. Picking a level in the tree loads it; the entity picked in the view fills the form, and saving sends the edit to the editor and keeps it in editor/entity.json. The editor includes an app view client; adding one is a change to the project, so ask first.",
+  "description": "The level editor runs live in the panel and restarts when its code changes. Picking a level in the tree loads it; the entity picked in the view fills the form, and saving sends the edit to the editor and keeps it in editor/entity.json. ./run-editor stands for the project's own command that starts the editor, and editor/src/ for its code. The editor includes a live view client; adding one is a change to the project, so ask first.",
   "schemas": {
     "entity": {
       "type": "object",
@@ -19,19 +19,19 @@
   "ui": {"kind": "split", "ratio": 0.25, "children": [
     {"kind": "tree", "id": "level_list", "root": "Levels", "height": 480},
     {"kind": "split", "direction": "vertical", "ratio": 0.7, "children": [
-      {"kind": "app_view", "id": "view", "src": "editor", "fill": true, "placeholder": "Starting the level editor..."},
+      {"kind": "live_view", "id": "view", "src": "editor", "fill": true, "placeholder": "Starting the level editor..."},
       {"kind": "form", "id": "entity", "schema": "entity", "submit_label": "Apply"}
     ]}
   ]},
   "sources": {
     "levels": {"kind": "files", "globs": ["levels/*.json"]},
-    "code": {"kind": "files", "globs": ["crates/level-editor/src/**/*.rs"]},
+    "code": {"kind": "files", "globs": ["editor/src/**"]},
     "panel": {"kind": "panel"}
   },
   "commands": {
     "editor": {
-      "argv": ["cargo", "run", "-p", "level-editor"],
-      "category": "build",
+      "argv": ["./run-editor"],
+      "category": "run",
       "on_busy": "restart",
       "surface": {},
       "ports": {

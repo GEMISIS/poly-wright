@@ -1188,7 +1188,7 @@ fn every_graph_is_a_well_formed_inline_graph() {
             expected.push(MAINTAINED_INPUT);
         }
         if id == CODER_ID {
-            expected.push(APP_VIEW_PROTOCOL_INPUT);
+            expected.push(LIVE_VIEW_PROTOCOL_INPUT);
         }
         if id == PANEL_DESIGNER_ID {
             expected.extend(["storage", "scope", "recipes"]);
@@ -1410,16 +1410,16 @@ fn the_coder_writes_a_live_view_client_from_the_protocol_and_checks_it() {
         .as_array()
         .expect("inputs")
         .iter()
-        .find(|input| input["name"] == APP_VIEW_PROTOCOL_INPUT)
+        .find(|input| input["name"] == LIVE_VIEW_PROTOCOL_INPUT)
         .expect("a protocol input");
     assert_eq!(input.get("required"), None, "the protocol is optional");
-    assert_eq!(input["binds"][0]["region"], APP_VIEW_PROTOCOL_INPUT);
+    assert_eq!(input["binds"][0]["region"], LIVE_VIEW_PROTOCOL_INPUT);
     let prompts: String = stages(graph)
         .iter()
         .filter_map(|stage| stage["system_prompt"].as_str())
         .collect();
     for words in [
-        "`app_view_protocol`",
+        "`live_view_protocol`",
         "`PIPEUI_VIEW`",
         "run exactly as before",
         "polywright surface-test -- <the app's run command",
@@ -1436,9 +1436,9 @@ fn live_views_are_proposed_with_evidence_and_their_client_is_asked_for() {
     let catalog = catalog();
     let guide = guide::panel_guide();
     for words in [
-        "## Live app views",
-        "all three hold",
-        "a webview with serve for a web app",
+        "## Live views",
+        "draws its own picture",
+        "a webview with serve for a web page",
         "ships no library, plugin or adapter",
         "ask the user before the client is added, every time",
         "A panel author never writes it",
@@ -1464,7 +1464,7 @@ fn live_views_are_proposed_with_evidence_and_their_client_is_asked_for() {
     };
     let planner = prompts(&specialist(&catalog, PANEL_DESIGNER_ID).graph);
     for words in [
-        "ask the user\nwith ask_user_confirm before planning the view",
+        "ask the user with\nask_user_confirm before planning the view",
         "whatever `autonomy` says",
         "plan no live view",
         "whether its client exists yet",

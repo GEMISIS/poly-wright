@@ -139,14 +139,14 @@ pub fn element_preview(ui: &mut Ui, element: &Value) {
     show_element(ui, key, element, Path::new(""));
 }
 
-/// Draw the `app_view` `element` showing the live view `src` (a surface
+/// Draw the `live_view` `element` showing the live view `src` (a surface
 /// descriptor) with frames from `frames`, as a panel does, for the
 /// gallery. Panics when it doesn't compile.
-pub fn app_view_preview(ui: &mut Ui, element: &Value, src: &Value, frames: &mut dyn FrameHost) {
+pub fn live_view_preview(ui: &mut Ui, element: &Value, src: &Value, frames: &mut dyn FrameHost) {
     let mut element = element.clone();
     element["id"] = json!("shown");
     let doc = json!({"pipeui": 1, "id": "preview", "title": "Preview", "ui": element});
-    let key = Id::unique(("polywright-app-view-preview", doc.to_string()));
+    let key = Id::unique(("polywright-live-view-preview", doc.to_string()));
     show_panel(ui, key, &doc, Path::new(""), Some(src), Some(frames));
 }
 
