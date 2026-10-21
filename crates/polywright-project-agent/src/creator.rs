@@ -4,8 +4,10 @@
 //! The creator runs the same loop as the Project Agent, with its own agent
 //! definition for each [`CreatorMode`]. Its proposal is a one-way door, and
 //! the question shows exactly what accepting it does: it saves the
-//! project's configuration in `.polywright/` and, for a new product with a
-//! scaffold, dispatches the scaffolder. It never sets up version control:
+//! project's configuration in `.polywright/` with the kinds of things it
+//! keeps, has each agent it proposes designed, and, for a new product with
+//! a scaffold, dispatches the scaffolder ([`crate::starting`] checks the
+//! kinds, workflow and agents first, and sets them up). It never sets up version control:
 //! the creator asks about that on its own, with the evidence, and only when
 //! the project needs it ([`crate::evidence`]). Each step is reported as
 //! [`Event::CreationProgress`], and kept in the project's creation record
@@ -40,6 +42,7 @@ use crate::context;
 use crate::conversation::{Conversation, Purpose, new_message};
 use crate::generate::{Designer, Generation, Progress, starting_request};
 use crate::service::{Service, State};
+use crate::starting::{FIX_PROPOSAL, workflow_words};
 use crate::turn::conversation;
 
 /// The specialist that sets a new project up.
@@ -99,6 +102,10 @@ impl Service {
         call: &str,
         args: ProposeProjectArgs,
     ) -> Result<Option<String>, String> {
+        let problems = self.proposal_problems(&args);
+        if !problems.is_empty() {
+            return Err(format!("{FIX_PROPOSAL}\n- {}", problems.join("\n- ")));
+        }
         let kind = conversation(&mut self.state(), id).kind;
         let proposal = match kind {
             ConversationKind::Creator(CreatorMode::ExistingProject) => {
@@ -117,10 +124,11 @@ impl Service {
                 }
             }
         };
+        let lines = self.proposal_lines(&proposal.args);
         self.pose(
             id,
             call,
-            project_question(&proposal),
+            project_question(&proposal, &lines),
             Purpose::Create(proposal),
         );
         Ok(None)
@@ -168,6 +176,7 @@ impl Service {
         if proposal.mode == CreatorMode::NewProject {
             record.panels_request = Some(starting_request(&proposal.args));
         }
+        record.workflow = workflow_words(&proposal.args);
         self.begin_record(record);
         let args = proposal.args;
         let manifest = ProjectManifest {
@@ -183,9 +192,13 @@ impl Service {
             panel_storage: None,
         };
         self.progress(CreationStep::SaveConfig, StepState::Running, None);
+        // A new project's kinds get their folders; an existing project's
+        // are where its files already are.
+        let folders = proposal.mode == CreatorMode::NewProject;
         if let Err(error) = self
             .init_state(&manifest)
             .and_then(|()| self.store.save_manifest(&manifest))
+            .and_then(|()| self.save_kinds(&args.kinds, folders))
         {
             let failed = StepState::Failed(SAVE_FAILED.to_string());
             self.progress(CreationStep::SaveConfig, failed, Some(error.to_string()));
@@ -199,6 +212,9 @@ impl Service {
         let tools = args.tools.join(", ");
         let choice = format!("{}: {} ({tools})", args.name, args.kind);
         self.decided(id, question, &choice, DecisionStatus::Accepted);
+        // The kinds are in: the agents are designed while the project is
+        // scaffolded and its panels are planned.
+        self.start_agents(id, call, &args.agents);
         if !scaffolds {
             self.progress(CreationStep::Scaffold, StepState::Skipped, None);
             let notice = format!(
@@ -406,8 +422,9 @@ impl Service {
 }
 
 /// The confirmation question for a proposal: a one-way door, saying in plain
-/// words what accepting it does.
-pub(crate) fn project_question(proposal: &Proposal) -> Question {
+/// words what accepting it does, with `lines` about its kinds, workflow and
+/// agents ([`Service::proposal_lines`]).
+pub(crate) fn project_question(proposal: &Proposal, lines: &str) -> Question {
     let args = &proposal.args;
     let tools = args.tools.join(", ");
     let (title, effect, accept) = match proposal.mode {
@@ -418,10 +435,14 @@ pub(crate) fn project_question(proposal: &Proposal) -> Question {
         ),
         CreatorMode::ExistingProject => ("Set up", EXISTING_EFFECT, "Set it up"),
     };
+    let agents = match args.agents.is_empty() {
+        true => "",
+        false => AGENTS_EFFECT,
+    };
     Question {
         id: QuestionId::generate(),
         prompt: format!(
-            "{title} \"{}\"?\n\n{}\n\nKind: {}\nTools: {tools}\nWhy: {}\n\n{effect}",
+            "{title} \"{}\"?\n\n{}\n\nKind: {}\nTools: {tools}\nWhy: {}{lines}\n\n{effect}{agents}",
             args.name, args.description, args.kind, args.rationale
         ),
         options: vec![
@@ -441,6 +462,10 @@ pub(crate) fn project_question(proposal: &Proposal) -> Question {
         impact: Impact::High,
     }
 }
+
+/// What accepting a proposal with agents does besides.
+pub(crate) const AGENTS_EFFECT: &str = " Each of its agents is designed for it, and saved as \
+    your preferences say, asking you first when it can change files.";
 
 /// What setting up an existing project does.
 pub(crate) const EXISTING_EFFECT: &str = "This saves PolyWright's configuration with your \

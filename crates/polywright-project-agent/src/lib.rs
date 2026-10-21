@@ -75,6 +75,7 @@ mod resume;
 mod service;
 mod setup;
 mod specialists;
+mod starting;
 mod task_messages;
 mod task_tools;
 mod tasks;

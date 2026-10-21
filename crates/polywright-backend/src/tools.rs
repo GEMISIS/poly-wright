@@ -339,6 +339,183 @@ pub struct ProposeProjectArgs {
     /// specialist is skipped. Called `scaffold` before, which still reads.
     #[serde(default, alias = "scaffold")]
     pub starting_setup: String,
+    /// The kinds of things the project keeps and makes, such as a
+    /// character with a picture, a level with its tiles, or a chapter with
+    /// its text: what its panels edit and its agents take in and hand back.
+    #[serde(default)]
+    pub kinds: Vec<ProposedKind>,
+    /// How its work flows, step by step: the kinds each step works from and
+    /// makes, and who does it.
+    #[serde(default)]
+    pub workflow: Vec<WorkflowStep>,
+    /// The agents the project starts with: one per step that makes things
+    /// the Project Agent can't make itself.
+    #[serde(default)]
+    pub agents: Vec<ProposedAgent>,
+}
+
+/// One kind a proposal defines: a project kind
+/// ([`polywright_core::kind::KindDef`]) as the model writes it, kept flat
+/// enough for any model's tool schema.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProposedKind {
+    /// Its id: lowercase letters, digits, `-` and `_`, such as `character`.
+    pub id: String,
+    /// The name people see, such as `Character`.
+    pub name: String,
+    /// What it is, in a sentence.
+    #[serde(default)]
+    pub description: String,
+    /// The core kind it extends, if any, such as `file`.
+    #[serde(default)]
+    pub extends: Option<String>,
+    /// Its typed values, such as a title or a duration.
+    #[serde(default)]
+    pub fields: Vec<ProposedField>,
+    /// The named slots its files go in, such as a picture or a clip.
+    #[serde(default)]
+    pub parts: Vec<ProposedSlot>,
+    /// Its links to other items, such as a scene's characters.
+    #[serde(default)]
+    pub refs: Vec<ProposedRef>,
+    /// The project folder its items' files go in, such as `art/characters`.
+    #[serde(default)]
+    pub folder: Option<String>,
+}
+
+/// One typed value of a [`ProposedKind`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProposedField {
+    /// Its name, such as `title`.
+    pub name: String,
+    /// What it holds.
+    #[serde(rename = "type")]
+    pub value: FieldType,
+    /// What it is for.
+    #[serde(default)]
+    pub description: String,
+}
+
+/// What a [`ProposedField`] holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldType {
+    /// Text.
+    String,
+    /// Any number.
+    Number,
+    /// A whole number.
+    Integer,
+    /// Yes or no.
+    Boolean,
+    /// A list of texts.
+    List,
+}
+
+/// One slot for files of a [`ProposedKind`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProposedSlot {
+    /// Its name, such as `sheet`.
+    pub name: String,
+    /// The mime patterns its files may have, comma-separated, such as
+    /// `image/*` or `audio/wav, audio/mpeg`.
+    pub accepts: String,
+    /// Whether it holds any number of files rather than one.
+    #[serde(default)]
+    pub many: bool,
+    /// What goes in it.
+    #[serde(default)]
+    pub description: String,
+}
+
+/// One link of a [`ProposedKind`] to items of another kind.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProposedRef {
+    /// Its name, such as `characters`.
+    pub name: String,
+    /// The kind it links to, by id.
+    pub kind: String,
+    /// Whether it links to any number of items rather than one.
+    #[serde(default)]
+    pub many: bool,
+    /// What it links to.
+    #[serde(default)]
+    pub description: String,
+}
+
+/// One step of a proposed workflow: the kinds it works from, the kinds it
+/// makes, and who does it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkflowStep {
+    /// What it does, in a few words, such as "draw each frame".
+    pub step: String,
+    /// The kinds it works from, by id.
+    #[serde(default)]
+    pub from: Vec<String>,
+    /// The kinds it makes or changes, by id.
+    #[serde(default)]
+    pub to: Vec<String>,
+    /// Who does it.
+    pub by: StepBy,
+    /// For an agent, its id in the proposal's agents; for a command, the
+    /// program it runs, such as `ffmpeg`; empty otherwise.
+    #[serde(default)]
+    pub who: String,
+}
+
+/// Who does a [`WorkflowStep`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepBy {
+    /// One of the project's agents, which a Leviath run graph drives.
+    Agent,
+    /// The Project Agent, in the conversation: text it reads and writes.
+    ProjectAgent,
+    /// A program on the user's machine, run by a panel's command: the same
+    /// result every time, with no model.
+    Command,
+    /// The user, by hand.
+    User,
+}
+
+/// An agent a proposal sets up: the brief its agent creator works from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProposedAgent {
+    /// Its id, kebab-case, which panels and the workflow name it by.
+    pub id: String,
+    /// Its name, in two or three words.
+    pub name: String,
+    /// What it does, what it works from and what it hands back.
+    pub purpose: String,
+    /// The kinds it takes in.
+    #[serde(default)]
+    pub consumes: Vec<KindRef>,
+    /// The kinds it makes: what its run hands back becomes items of these.
+    #[serde(default)]
+    pub produces: Vec<KindRef>,
+    /// Whether it only reads, never changing files or running commands.
+    #[serde(default)]
+    pub read_only: bool,
+    /// Why it needs an agent of its own rather than the Project Agent, such
+    /// as a type of file Meta's models can't make.
+    pub why: String,
+}
+
+impl ProposedAgent {
+    /// The agent creator's request for it.
+    pub fn create_args(&self) -> CreateSpecialistArgs {
+        CreateSpecialistArgs {
+            purpose: format!(
+                "{}\n\nWhy it needs an agent of its own: {}",
+                self.purpose.trim(),
+                self.why.trim()
+            ),
+            needs: Vec::new(),
+            read_only: self.read_only,
+            consumes: self.consumes.clone(),
+            produces: self.produces.clone(),
+        }
+    }
 }
 
 /// Arguments of [`CREATE_SPECIALIST`].
@@ -972,6 +1149,55 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(args.starting_setup, "");
+        assert!(args.kinds.is_empty() && args.workflow.is_empty() && args.agents.is_empty());
+    }
+
+    #[test]
+    fn a_proposal_s_kinds_workflow_and_agents_read() {
+        let args: ProposeProjectArgs = serde_json::from_value(json!({
+            "name": "n",
+            "description": "d",
+            "kind": "k",
+            "rationale": "r",
+            "kinds": [{
+                "id": "sprite",
+                "name": "Sprite",
+                "fields": [{"name": "frames", "type": "integer"}],
+                "parts": [{"name": "sheet", "accepts": "image/png"}],
+                "refs": [{"name": "palette", "kind": "palette"}],
+            }],
+            "workflow": [
+                {"step": "draw sprites", "to": ["sprite"], "by": "agent", "who": "pixel-artist"},
+                {"step": "pack the atlas", "from": ["sprite"], "by": "command", "who": "packer"},
+            ],
+            "agents": [{
+                "id": "pixel-artist",
+                "name": "Pixel artist",
+                "purpose": "Draws sprites.",
+                "produces": [{"kind": "sprite", "slot": "sheet"}],
+                "why": "It makes pictures.",
+            }],
+        }))
+        .unwrap();
+        let sprite = &args.kinds[0];
+        assert_eq!(sprite.description, "");
+        assert_eq!(
+            (sprite.extends.as_ref(), sprite.folder.as_ref()),
+            (None, None)
+        );
+        assert_eq!(sprite.fields[0].value, FieldType::Integer);
+        assert!(!sprite.parts[0].many && !sprite.refs[0].many);
+        assert_eq!(args.workflow[0].by, StepBy::Agent);
+        assert!(args.workflow[0].from.is_empty() && args.workflow[1].to.is_empty());
+        let artist = &args.agents[0];
+        assert!(!artist.read_only && artist.consumes.is_empty());
+        let create = artist.create_args();
+        assert_eq!(
+            create.purpose,
+            "Draws sprites.\n\nWhy it needs an agent of its own: It makes pictures."
+        );
+        assert_eq!(create.produces, artist.produces);
+        assert!(create.needs.is_empty() && !create.read_only);
     }
 
     #[test]

@@ -198,6 +198,9 @@ fn the_designer_is_told_the_proposal_and_where_panels_are_kept() {
         rationale: "Plain files.".to_string(),
         autonomy: None,
         starting_setup: " index.html and a test ".to_string(),
+        kinds: Vec::new(),
+        workflow: Vec::new(),
+        agents: Vec::new(),
     };
     assert_eq!(
         starting_request(&args),

@@ -230,7 +230,11 @@ what it says is wrong.
    buttons run them. Pipe what the brief says opens something (a markdown
    link, a table's select, a graph's open) to an `open` sink, with one of
    the targets `guide` lists. Never route an action through chat: only an
-   `agent` sink, when the brief asks for one.
+   `agent` sink, when the brief asks for one. A panel that edits the
+   project's kinds reads and changes its items as `guide`'s items section
+   says, never their records as files, and has agents make items through a
+   `dispatch` sink naming the agent id your facts give, even one still
+   being set up.
 4. Check the panel with polywright__check_panel, passing its id, and the
    title and description you will submit. It reads the panel's file and
    checks it as PolyWright will when it lands: its JSON (saying the line and
