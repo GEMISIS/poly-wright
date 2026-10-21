@@ -56,6 +56,7 @@ mod land;
 mod live_view;
 mod migrate;
 mod panel_assets;
+pub mod panel_check;
 mod panel_watch;
 mod panels;
 mod pictures;
@@ -74,6 +75,7 @@ mod task_tools;
 mod tasks;
 mod tools;
 mod turn;
+mod verdict;
 
 pub use bugs::{MAX_ENTRY, read_bundle};
 pub use pipeui::{LiveGpu, Textures};

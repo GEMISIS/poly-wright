@@ -22,6 +22,7 @@
 //! blocking pool and the UI gets [`Event::PipePanels`] when the list
 //! changed.
 
+mod agent_sink;
 mod approvals;
 mod assets;
 mod image;
@@ -41,6 +42,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use pipeui_core::driver::{Driver, DriverEvent, DriverSink, Ports};
 use pipeui_core::engine::RunId;
 use pipeui_core::host::{ApprovalAnswer, TransformRunner};
+use pipeui_core::payload::Payload;
 use pipeui_core::std_ports::SystemClock;
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::worker::{
@@ -51,6 +53,7 @@ use tokio::runtime::Handle;
 
 use crate::policy::EffectivePreferences;
 use crate::service::{Service, Target};
+pub(crate) use agent_sink::SinkMode;
 use approvals::Approvals;
 use assets::PanelAssets;
 use panels::{Known, Step};
@@ -492,15 +495,28 @@ impl Service {
             message,
         } = &event
         {
-            let title = self.pipe_title(panel);
-            let body = match message.as_text() {
-                Ok(text) => text.to_owned(),
-                Err(_) => format!("({} bytes of {})", message.len(), message.mime),
-            };
-            let text = format!("[panel \"{title}\" · {node}] {body}");
-            self.pipe_to_agent(panel, text);
+            let mode = agent_sink::delivered_mode(&event);
+            self.sink_to_agent(panel, node, message, mode);
         }
         self.emit(Event::Pipe(event));
+    }
+
+    /// Send the `agent` sink `node`'s `message` from the panel `panel` to
+    /// the Project Agent, framed by what it asks (`mode`).
+    pub(crate) fn sink_to_agent(
+        self: &Arc<Self>,
+        panel: &str,
+        node: &str,
+        message: &Payload,
+        mode: SinkMode,
+    ) {
+        let title = self.pipe_title(panel);
+        let body = match message.as_text() {
+            Ok(text) => text.to_owned(),
+            Err(_) => format!("({} bytes of {})", message.len(), message.mime),
+        };
+        let text = agent_sink::sink_text(mode, &title, panel, node, &body);
+        self.pipe_to_agent(panel, text);
     }
 }
 

@@ -840,6 +840,25 @@ fn the_project_agent_hands_anything_slow_to_a_task() {
 }
 
 #[test]
+fn the_project_agent_makes_a_mock_s_change_in_the_real_source() {
+    let catalog = catalog();
+    let text = &catalog.project_agent.instructions;
+    for phrase in [
+        // A change request from a mock goes to the real source, then the
+        // mock is redrawn from it.
+        "`[change request from panel \"<title>\" (<id>) ...] ...`",
+        "Dispatch a task that makes the change in the project's real source",
+        "not only for code",
+        "follow it up with the `panel_designer` (follow_up_task) to redraw the mock",
+        "Never only edit the mock.",
+        // What landed is what the task says landed.
+        "What landed is what the task's card and its report (task_status) say landed",
+    ] {
+        assert!(text.contains(phrase), "says {phrase:?}");
+    }
+}
+
+#[test]
 fn the_project_agent_never_assumes_a_project_is_software() {
     let catalog = catalog();
     let text = &catalog.project_agent.instructions;
@@ -2293,7 +2312,7 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     assert_eq!(graph["title"], "PolyWright panel builder");
     assert_eq!(
         stage_order(graph),
-        ["build", PANEL_BUILDER_STAGE, "check", "summary"]
+        ["build", PANEL_BUILDER_STAGE, "check", "repair", "summary"]
     );
     assert_eq!(graph["entry"], "build");
     // Panels are files: writes ask (an unattended task allows them), and
@@ -2361,7 +2380,7 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     let worker = designer_stage(graph, PANEL_BUILDER_STAGE);
     assert_eq!(worker["allow_as_worker"], true);
     assert_eq!(worker["require_output"], true);
-    assert!(worker["max_iterations"].as_u64() <= Some(12));
+    assert!(worker["max_iterations"].as_u64() <= Some(14));
     let tools = tools_of(worker);
     for tool in ["write_file", "edit_file", "submit_output"] {
         assert!(tools.contains(&tool), "{tool}");
@@ -2379,7 +2398,11 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
         "JS transforms in transforms/",
         "web pages in web/",
         "JSON Schema files in schemas/",
-        "runs each transform's inline tests",
+        "running each transform's inline tests",
+        "Check the panel with polywright__check_panel, passing exactly the JSON you will submit",
+        "until it says the panel is clean",
+        "Never submit a panel the check has not called clean",
+        "the submission it refused is in .polywright/local/panel-check/<id>.json",
         "never under .polywright/pipeui/ or .polywright/local/pipeui/",
         "Never route an action through chat",
     ] {
@@ -2389,6 +2412,50 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     let check = prompt_words(designer_stage(graph, "check"));
     assert!(check.contains("A builder reported as cancelled may still have succeeded"));
     assert!(check.contains("if its panel file is in `.polywright/panels/`, it succeeded"));
+    // It reads what PolyWright refused, and sends back what to build again.
+    for phrase in [
+        ".polywright/local/panel-check/refused.md",
+        "A refused panel was never added",
+        "in `repairs`, to have it built again in the repair round",
+        "in `failed`, to give it up",
+        "Never call a refused panel missing",
+    ] {
+        assert!(check.contains(phrase), "the check says {phrase:?}");
+    }
+    // The answer is checked before PolyWright sees it, and refused back to
+    // the builder with the reason.
+    let output = &worker["output"];
+    assert_eq!(output["on_validator_error"], "reject");
+    let validator = output["validator"]["inline"]
+        .as_str()
+        .expect("an inline validator");
+    assert!(validator.contains("fn validate(content)"), "{validator}");
+    assert!(validator.contains("parse_json(content)"), "{validator}");
+    assert!(validator.contains("panel.pipeui.ui == ()"), "{validator}");
+    // The repair round: one more fan-out of builders, entered only with
+    // something in `repairs`, ending at the summary.
+    let repair = &designer_stage(graph, "repair")["mode"]["fan_out"];
+    assert!(keys(repair).is_subset(&known), "{repair}");
+    assert_eq!(repair["stage"], "repair");
+    assert_eq!(repair["merge_stage"], "summary");
+    assert_eq!(repair["workers_available"][0]["stage"], PANEL_BUILDER_STAGE);
+    region(graph, repair["results_region"].as_str().expect("a region"));
+    region(graph, "repairs");
+    let into_repair: Vec<&Value> = edges.iter().filter(|e| e["to"] == "repair").collect();
+    assert_eq!(into_repair.len(), 1);
+    assert_eq!(into_repair[0]["from"], "check");
+    assert_eq!(into_repair[0]["when"], "llm_choice");
+    assert_eq!(
+        into_repair[0]["gate"]["require_regions"],
+        json!(["repairs"])
+    );
+    assert!(
+        !edges
+            .iter()
+            .any(|e| e["from"] == "repair" && e["to"] != "summary")
+    );
+    let summary = prompt_words(terminal(graph));
+    assert!(summary.contains("`repair_reports`"), "{summary}");
     // Its answer is a panel around the catalog's document schema; the
     // summary's is PanelsDesigned.
     assert_eq!(worker["output"]["format"], "json");
@@ -2401,7 +2468,7 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
         panels::panels_designed()
     );
     // Every working stage reports when it fails.
-    for name in ["build", "check"] {
+    for name in ["build", "check", "repair"] {
         assert!(
             edges
                 .iter()

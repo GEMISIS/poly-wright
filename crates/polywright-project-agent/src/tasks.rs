@@ -810,7 +810,7 @@ impl Service {
     ) -> (TaskRecord, TaskResult) {
         // The panel designer's panels are in its workspace already, and it
         // is fenced.
-        let panels = self.gather_panels(&record);
+        let panels = self.gather_panels(&record, result.as_ref());
         let changed = self
             .lander
             .find(&record.id)

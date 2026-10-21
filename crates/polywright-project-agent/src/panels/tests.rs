@@ -179,8 +179,8 @@ fn the_summary_says_what_was_added_and_what_to_fix() {
     assert_eq!(
         summarized(&gathered, &designed.to_string()),
         format!(
-            "Added Architecture and Roadmap.\n\n{FIX_THEM}\n- huge: its view cannot be drawn: too \
-             big\n- tests: There are no tests yet.\n\nThe roadmap waits for docs/roadmap.json."
+            "Added Architecture and Roadmap.\n\n{FIX_THEM}\n- huge: refused: its view cannot be \
+             drawn: too big\n- tests: There are no tests yet.\n\nThe roadmap waits for docs/roadmap.json."
         )
     );
     // Words that are not the designer's JSON are kept, ahead of the rest.
@@ -300,9 +300,12 @@ fn a_designer_task_is_gathered_from_what_its_builder_built() {
         specialist: "coder".to_string(),
         ..record.clone()
     };
-    assert_eq!(service.gather_panels(&coder), None);
+    assert_eq!(service.gather_panels(&coder, None), None);
     // One that never built is only fenced.
-    assert_eq!(service.gather_panels(&record), Some(Gathered::default()));
+    assert_eq!(
+        service.gather_panels(&record, None),
+        Some(Gathered::default())
+    );
     let mut building = Building::new(2, PanelStorage::Committed, Scope::default());
     building.built = vec![("roadmap".to_string(), "Roadmap".to_string())];
     building.workers.insert(
@@ -323,7 +326,7 @@ fn a_designer_task_is_gathered_from_what_its_builder_built() {
             asked: false,
         },
     );
-    let gathered = service.gather_panels(&record).unwrap();
+    let gathered = service.gather_panels(&record, None).unwrap();
     assert_eq!(
         gathered.added,
         [("roadmap".to_string(), "Roadmap".to_string())]

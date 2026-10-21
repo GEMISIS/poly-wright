@@ -12,6 +12,11 @@
 //! | `polywright sandbox reset` | Start the dev sandbox over: stop its Leviath daemon, delete its key, remove its folders ([`crate::profile`]) |
 //! | `polywright surface-test [--size WxH] [--frames N] [--echo] [--limits] [--profile NAME] [--png FILE] -- <ARGV>` | Check an app's live view client against the protocol ([`crate::surface_test`]) |
 //!
+//! One command is hidden, for the task runner to start:
+//! `polywright panel-check-mcp --work DIR --project DIR [--storage WHERE]`
+//! serves the panel builders' check over MCP on stdin and stdout
+//! ([`polywright_project_agent::panel_check`]).
+//!
 //! A window command returns at once, like `code .`: it checks its arguments,
 //! starts the window as a process of its own ([`crate::detach`]) and leaves
 //! the terminal free. `--foreground` (or `--wait`) keeps the window attached
@@ -182,6 +187,26 @@ pub enum CliCommand {
     /// report what to fix
     #[command(name = "surface-test", after_help = SURFACE_TEST_HELP)]
     SurfaceTest(SurfaceTestArgs),
+    /// Serve the panel builders' check over MCP on stdin and stdout, for
+    /// the task runner to start
+    #[command(name = "panel-check-mcp", hide = true)]
+    PanelCheck(PanelCheckArgs),
+}
+
+/// Arguments to the hidden `polywright panel-check-mcp`.
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct PanelCheckArgs {
+    /// The task's workspace, where its builders write
+    #[arg(long, value_name = "DIR")]
+    pub work: PathBuf,
+
+    /// The project
+    #[arg(long, value_name = "DIR")]
+    pub project: PathBuf,
+
+    /// Where the panels are kept: committed or local
+    #[arg(long, value_name = "WHERE", default_value = "committed", value_parser = ["committed", "local"])]
+    pub storage: String,
 }
 
 /// Options for the window, shared by `open`, `new` and the bare command

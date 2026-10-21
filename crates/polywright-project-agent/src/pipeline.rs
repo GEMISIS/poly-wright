@@ -45,6 +45,7 @@ use serde_json::{Value, json};
 use crate::fence::{Fenced, PANEL_DIRS, Scope, fenced_in};
 use crate::generate::{CHECKING, countdown, planned_label, storage_word};
 use crate::panel_assets::{FolderAssets, panel_folder};
+use crate::panel_check::{CheckSite, own_program, with_check_tool};
 use crate::panels::{Gathered, PANEL_DESIGNER, answer_id, bound_files, checked, write};
 use crate::service::{Service, State};
 use crate::tasks::{Begin, failed};
@@ -123,6 +124,11 @@ pub(crate) struct Building {
     /// Why the workers' answers could not be read, the last time they
     /// could not.
     pub(crate) unread: Option<String>,
+    /// The first worker to answer for each panel, by the panel's id: a
+    /// panel built by any other was built again, in the repair round.
+    pub(crate) first: BTreeMap<String, String>,
+    /// The panels built again by a later worker than their first.
+    pub(crate) repaired: BTreeSet<String>,
 }
 
 /// What came of one worker's answer.
@@ -160,7 +166,30 @@ impl Building {
             accepted: BTreeMap::new(),
             grace: ACCEPTED_GRACE,
             unread: None,
+            first: BTreeMap::new(),
+            repaired: BTreeSet::new(),
         }
+    }
+
+    /// The panels refused so far and not built since, inside the run's
+    /// scope: each one's id, why, and what its builder submitted.
+    pub(crate) fn refusals(&self) -> Vec<(String, String, String)> {
+        let built: BTreeSet<&str> = self.built.iter().map(|(id, _)| id.as_str()).collect();
+        self.workers
+            .values()
+            .filter_map(|answer| match answer {
+                Answer::Refused {
+                    content,
+                    id,
+                    why,
+                    outside: false,
+                    ..
+                } if !built.contains(id.as_str()) => {
+                    Some((id.clone(), why.clone(), content.clone()))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// How many answers could not be used, from workers that have ended.
@@ -189,14 +218,19 @@ impl Building {
     pub(crate) fn gathered(self) -> Gathered {
         let mut gathered = Gathered {
             added: self.built,
+            landed: self.landed,
+            repaired: self.repaired,
+            storage: self.storage,
             owned: self.owned,
             unread: self.unread,
             ..Gathered::default()
         };
+        // A panel refused, then built again, was built.
         for answer in self.workers.into_values() {
             if let Answer::Refused {
                 id, why, outside, ..
             } = answer
+                && !gathered.added.iter().any(|(built, _)| *built == id)
             {
                 let list = match outside {
                     true => &mut gathered.outside,
@@ -358,6 +392,15 @@ impl Service {
             .conversation
             .as_ref()
             .map_or(String::new(), |id| id.0.clone());
+        let mut graph = self.catalog.panel_builder.graph.clone();
+        let site = CheckSite {
+            work: record.workdir.clone(),
+            project: self.project.root.clone(),
+            storage,
+        };
+        with_check_tool(&mut graph, &own_program(), &site);
+        // PolyWright's own check only reads, so it never waits on the user.
+        let allow = vec![crate::panel_check::tool_name()];
         let request = TaskRequest {
             task: task.clone(),
             specialist: record.specialist.clone(),
@@ -366,7 +409,7 @@ impl Service {
             constraints: Vec::new(),
             acceptance: Vec::new(),
             workdir: record.workdir.clone(),
-            graph: self.catalog.panel_builder.graph.clone(),
+            graph,
             context: vec![
                 ("project".to_string(), project),
                 ("storage".to_string(), storage_word(storage).to_string()),
@@ -380,7 +423,7 @@ impl Service {
             ]),
             unattended: !self.catalog.panel_builder.read_only,
             run_without_asking: self.user_settings().run_without_asking,
-            allow: Vec::new(),
+            allow,
         };
         record.status = TaskStatus::Starting;
         let building = Building::new(briefs.len(), storage, scope);
@@ -594,6 +637,8 @@ impl Service {
         }
         let root = &record.workdir;
         let id = answer_id(&output.content);
+        let first = building.first.entry(id.clone());
+        let again = *first.or_insert_with(|| output.run_id.clone()) != output.run_id;
         let mut owned = building.owned.clone();
         let mut assets = None;
         let refusal = match building.scope.refuses(&id, &mut owned) {
@@ -613,6 +658,8 @@ impl Service {
         let panel = match refusal {
             Ok(panel) => panel,
             Err((id, why, outside)) => {
+                let task = &record.id.0;
+                tracing::warn!(%task, panel = %id, outside, ended, %why, "a builder's panel was refused");
                 let answer = Answer::Refused {
                     content: output.content.clone(),
                     id,
@@ -621,21 +668,26 @@ impl Service {
                     ended,
                 };
                 building.workers.insert(output.run_id.clone(), answer);
+                self.tell_check(record, building);
                 return News {
                     changed: true,
                     landed: false,
                 };
             }
         };
-        let landed = workspace.is_some_and(|(lander, workspace)| {
-            let storage = building.storage;
-            let landing = Landing {
-                storage,
-                owned: &owned,
-                assets: assets.as_ref(),
-            };
-            self.land_panel(lander.as_ref(), workspace, &panel, &landing)
-        });
+        // A panel that replaces one the project has waits for the builder's
+        // check, and lands with the rest of the task: only a new one pops in.
+        let new = !building.scope.existing.contains(&panel.id);
+        let landed = new
+            && workspace.is_some_and(|(lander, workspace)| {
+                let storage = building.storage;
+                let landing = Landing {
+                    storage,
+                    owned: &owned,
+                    assets: assets.as_ref(),
+                };
+                self.land_panel(lander.as_ref(), workspace, &panel, &landing)
+            });
         let named = (panel.id.clone(), panel.title.clone());
         building.owned = owned;
         building
@@ -645,9 +697,13 @@ impl Service {
         building.built.push(named.clone());
         building.landed.retain(|(id, _)| *id != named.0);
         building.landed.extend(landed.then_some(named));
+        if again {
+            building.repaired.insert(panel.id.clone());
+        }
         let secs = building.started.elapsed().as_secs_f64();
         let task = &record.id.0;
-        tracing::info!(%task, panel = %panel.id, landed, secs, "a panel was built");
+        tracing::info!(%task, panel = %panel.id, landed, again, secs, "a panel was built");
+        self.tell_check(record, building);
         if output.running {
             // Its panel is in, and it ends its turn on its own: stopping it
             // now would have Leviath drop its answer as failed.
@@ -871,7 +927,7 @@ struct Landing<'a> {
 
 /// The folders the panel `id` may keep files in, each ending in `/`,
 /// relative to the project root.
-fn panel_folders(id: &str) -> Vec<String> {
+pub(crate) fn panel_folders(id: &str) -> Vec<String> {
     PANEL_DIRS.iter().map(|dir| format!("{dir}{id}/")).collect()
 }
 

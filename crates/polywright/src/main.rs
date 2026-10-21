@@ -96,6 +96,7 @@ fn run(services: &Arc<ServiceThreads>) -> u8 {
         wait: &wait,
         wake: bell.repaint(),
         spawn_app: &polywright::surface_test::spawn_app,
+        panel_validator: &|| panel_validator().0,
     };
     run_from(std::env::args_os().collect(), host)
 }
@@ -134,9 +135,9 @@ impl SandboxTools for SystemSandboxTools {
     }
 }
 
-/// The real service parts for `project`, in `profile`, sharing `live_gpu`
-/// with its live app views.
-fn service_parts(project: Project, profile: &Profile, live_gpu: Option<LiveGpu>) -> ServiceParts {
+/// How panels are checked: `pipeui_core::check` over PolyWright's catalog,
+/// running inline transform tests on the wasm runner it hands back too.
+fn panel_validator() -> (PanelValidator, Arc<pipeui_wasm::WasmRunner>) {
     let transforms = Arc::new(pipeui_wasm::WasmRunner::new(
         pipeui_wasm::RunnerOptions::default(),
     ));
@@ -145,6 +146,13 @@ fn service_parts(project: Project, profile: &Profile, live_gpu: Option<LiveGpu>)
     let validate_panel: PanelValidator = Arc::new(move |document, assets| {
         pipeui_core::check(document, &catalog, assets, Some(checker.as_ref()))
     });
+    (validate_panel, transforms)
+}
+
+/// The real service parts for `project`, in `profile`, sharing `live_gpu`
+/// with its live app views.
+fn service_parts(project: Project, profile: &Profile, live_gpu: Option<LiveGpu>) -> ServiceParts {
+    let (validate_panel, transforms) = panel_validator();
     let makers = Makers {
         store: &|root| Arc::new(FsStateStore::new(root)),
         vcs: &|root| Arc::new(GitVcs::new(root)),

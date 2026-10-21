@@ -308,10 +308,19 @@ pub(crate) fn asked_from(records: &[TranscriptRecord]) -> Option<String> {
 /// its own.
 pub(crate) fn from_panel(panel: Option<&str>, text: String) -> String {
     match panel {
-        Some(panel) => format!("[from panel {panel}] {text}"),
+        Some(panel) => format!("{PANEL_MARKER}{panel}] {text}"),
         None => text,
     }
 }
+
+/// The panel `text` says it was written from, by [`from_panel`]'s marker.
+pub(crate) fn panel_marker(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix(PANEL_MARKER)?;
+    rest.split_once(']').map(|(panel, _)| panel)
+}
+
+/// What [`from_panel`]'s marker starts with.
+const PANEL_MARKER: &str = "[from panel ";
 
 /// The `panel` block: which panel the user is asking from, with its title,
 /// description and the nodes of its pipeline, each cut to a small size. A
