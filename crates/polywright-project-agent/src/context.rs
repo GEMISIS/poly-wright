@@ -81,6 +81,7 @@ pub(crate) fn request(
         let workspace = service.store.load_workspace().unwrap_or_default();
         let mut text = panel_block(&panel, &workspace);
         text.push_str(&shown_files(&panel, &workspace));
+        text.push_str(&version_line(service.panel_hash(&panel)));
         context.push(block("panel", text));
     }
     let mine = service.project_specialists();
@@ -388,6 +389,13 @@ pub(crate) fn shown_files(id: &str, workspace: &WorkspaceManifest) -> String {
         true => String::new(),
         false => format!("\nIt shows these project files: {}", files.join(", ")),
     }
+}
+
+/// The line the `panel` block ends with when the panel is at `version`.
+pub(crate) fn version_line(version: Option<String>) -> String {
+    version.map_or(String::new(), |version| {
+        format!("\nVersion: {version} (read_panel shows it whole; base a change on it)")
+    })
 }
 
 /// `text` cut to at most `limit` bytes at a character boundary, marked

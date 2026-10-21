@@ -19,6 +19,7 @@ pub mod landing;
 pub mod launcher;
 pub mod manifest;
 pub mod panel;
+pub mod panel_versions;
 pub mod pipe_catalog;
 pub mod pipeline;
 pub mod process;

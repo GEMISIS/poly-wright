@@ -32,6 +32,7 @@ mod start;
 mod tasks;
 mod tell;
 mod unattended;
+mod versions;
 mod welcome;
 mod workspace;
 

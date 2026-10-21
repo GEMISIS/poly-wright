@@ -25,6 +25,7 @@ use polywright_core::decision::DecisionRecord;
 use polywright_core::evidence::Surroundings;
 use polywright_core::landing::Lander;
 use polywright_core::manifest::ProjectManifest;
+use polywright_core::panel_versions::ChangedBy;
 use polywright_core::pipeline::PanelPlan;
 use polywright_core::settings::{SettingsStore, UserSettings};
 use polywright_core::setup::{BackendStatus, ProviderPreference};
@@ -166,6 +167,9 @@ pub(crate) struct Service {
     /// Held while a panel builder's workers are read, so two reads never
     /// land the same panel.
     pub(crate) popping: Mutex<()>,
+    /// Held while a panel changes, from its state before to its state after
+    /// ([`Service::panel_change`]).
+    pub(crate) versioning: Mutex<()>,
     /// When each step of setting the project up started, for the logs.
     pub(crate) step_clock: Mutex<HashMap<CreationStep, Instant>>,
     /// How long a Project Agent turn may work inline before it is told to
@@ -221,6 +225,7 @@ impl Service {
             editor: Editor::default(),
             builders_poll_ms: AtomicU64::new(BUILDERS_EVERY_MS),
             popping: Mutex::new(()),
+            versioning: Mutex::new(()),
             step_clock: Mutex::new(HashMap::new()),
             inline_ms: AtomicU64::new(INLINE_MS),
             settings_warned: AtomicBool::new(false),
@@ -395,6 +400,9 @@ impl Service {
                 storage,
                 files,
             } => self.move_panel(&view, storage, &files),
+            Command::LoadPanelVersions(panel) => self.load_panel_versions(panel),
+            Command::LoadPanelVersion { panel, seq } => self.load_panel_version(panel, seq),
+            Command::RestorePanelVersion { panel, seq } => self.restore_command(&panel, seq),
             Command::SetPanelStorage(storage) => {
                 self.change_settings(&mut |settings| settings.panel_storage = storage);
             }
@@ -605,10 +613,13 @@ impl Service {
     }
 
     /// RenameView: a title of one to [`MAX_TITLE_CHARS`] characters once
-    /// trimmed.
+    /// trimmed. The panel's file changes, so it keeps a version.
     fn rename_view(&self, id: &str, title: &str) {
         let title = title.trim();
-        self.change_view(id, &mut |workspace| {
+        let ids = [id.to_string()];
+        let _changing = self.panel_change();
+        self.before_panel_change(&ids);
+        let renamed = self.change_view(id, &mut |workspace| {
             if title.is_empty() {
                 return Err(TITLE_BLANK.to_string());
             }
@@ -619,6 +630,10 @@ impl Service {
             view.title = title.to_string();
             Ok(())
         });
+        if renamed {
+            let summary = format!("Renamed to “{title}”");
+            self.after_panel_change(&ids, ChangedBy::You, &summary);
+        }
     }
 
     /// MoveView: to `index`, or the end of the list when that is past it.

@@ -14,9 +14,9 @@ use chrono::Utc;
 use polywright_backend::tools::{
     ASK_USER, AskUserArgs, CHECK_CAPABILITY, CHECK_ENVIRONMENT, CREATE_SPECIALIST,
     CheckEnvironmentArgs, DISPATCH_SPECIALIST, DispatchArgs, FOLLOW_UP_TASK, LIST_DIR,
-    MESSAGE_TASK, PROPOSE_PANEL, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL, ProposePanelArgs,
-    READ_FILE, RECORD_ASSUMPTION, REPORT_BUG, RecordAssumptionArgs, SEARCH_FILES, STOP_TASK,
-    TASK_STATUS,
+    MESSAGE_TASK, PANEL_VERSIONS, PROPOSE_PANEL, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL,
+    PanelIdArgs, ProposePanelArgs, READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG,
+    RESTORE_PANEL, RecordAssumptionArgs, RestorePanelArgs, SEARCH_FILES, STOP_TASK, TASK_STATUS,
 };
 use polywright_backend::{AgentDefinition, TurnItem};
 use polywright_core::conversation::{
@@ -26,6 +26,7 @@ use polywright_core::decision::{
     DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
 use polywright_core::panel::valid_panel_id;
+use polywright_core::panel_versions::ChangedBy;
 use polywright_core::worker::Event;
 use polywright_core::workspace::ViewSpec;
 use polywright_core::{ConversationId, DecisionId, MARKER_DIR, QuestionId};
@@ -142,10 +143,22 @@ impl Service {
             CHECK_CAPABILITY => tools::parse(name, args, schema)
                 .and_then(|args| self.check_capability(id, args))
                 .map(Some),
-            PROPOSE_PANEL => self
-                .capped_panel(id, || {
-                    tools::parse(name, args, schema).and_then(|args| self.propose_panel(id, args))
-                })
+            // A replace built on an old version is refused before it counts
+            // as a rejected panel: reading it first is the fix, not another try.
+            PROPOSE_PANEL => match tools::parse::<ProposePanelArgs>(name, args, schema) {
+                Ok(args) => self
+                    .based(&args)
+                    .and_then(|()| self.capped_panel(id, || self.propose_panel(id, args))),
+                Err(error) => self.capped_panel(id, || Err(error)),
+            }
+            .map(Some),
+            READ_PANEL => tools::parse(name, args, schema)
+                .and_then(|args: PanelIdArgs| self.read_panel(&args))
+                .map(Some),
+            PANEL_VERSIONS => tools::parse(name, args, schema)
+                .map(|args: PanelIdArgs| Some(self.panel_versions_call(&args))),
+            RESTORE_PANEL => tools::parse(name, args, schema)
+                .and_then(|args: RestorePanelArgs| self.restore_panel_call(&args))
                 .map(Some),
             PROPOSE_PROJECT => tools::parse(name, args, schema)
                 .and_then(|args| self.propose_project(id, &call.id, args)),
@@ -303,6 +316,9 @@ impl Service {
         if !report.is_ok() {
             return Err(format!("{NOT_CHECKED}{report}"));
         }
+        let ids = [args.id.clone()];
+        let changing = self.panel_change();
+        self.before_panel_change(&ids);
         write_assets(&folder, &assets.assets)
             .map_err(|error| format!("Could not write the panel's assets: {error}"))?;
         let warnings = match report.warnings.is_empty() {
@@ -325,6 +341,9 @@ impl Service {
         self.store
             .save_workspace(&workspace)
             .map_err(|error| format!("Could not save the panel in {MARKER_DIR}/: {error}"))?;
+        self.after_panel_change(&ids, ChangedBy::Agent, "");
+        drop(changing);
+        let version = self.panel_hash(&view_id).unwrap_or_default();
         if generating {
             self.generated_panel(id, &view_id);
         } else if accepted {
@@ -342,11 +361,11 @@ impl Service {
         }
         self.emit(Event::Workspace(workspace));
         Ok(if accepted {
-            format!("Added the panel \"{title}\" to the workspace.{warnings}")
+            format!("Added the panel \"{title}\" to the workspace, at version {version}.{warnings}")
         } else {
             format!(
-                "Proposed the panel \"{title}\"; it shows as Proposed until the user accepts or \
-                 removes it.{warnings}"
+                "Proposed the panel \"{title}\", at version {version}; it shows as Proposed until \
+                 the user accepts or removes it.{warnings}"
             )
         })
     }

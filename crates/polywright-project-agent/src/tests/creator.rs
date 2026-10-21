@@ -186,7 +186,11 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
         calls(vec![
             call("v1", PROPOSE_PANEL, view("roadmap")),
             call("v2", PROPOSE_PANEL, view("architecture")),
-            call("v3", PROPOSE_PANEL, view("roadmap")),
+            call("v3", PROPOSE_PANEL, {
+                let mut again = view("roadmap");
+                again["base"] = json!(version_of(&view("roadmap")));
+                again
+            }),
             call("v4", PROPOSE_PANEL, view("tests")),
         ]),
         reply("Hello from the Project Agent: I added three panels."),
@@ -513,7 +517,10 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     assert_eq!(
         result_of(&requests[6], "v1"),
         (
-            "Added the panel \"roadmap panel\" to the workspace.".to_string(),
+            format!(
+                "Added the panel \"roadmap panel\" to the workspace, at version {}.",
+                version_of(&view("roadmap"))
+            ),
             false
         )
     );
