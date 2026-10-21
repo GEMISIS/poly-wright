@@ -515,6 +515,81 @@ fn routing(h: &mut Harness) -> polywright_core::capability::routing::RoutingView
 }
 
 #[test]
+fn the_routing_settings_connect_a_provider_leviath_supports() {
+    use polywright_core::Secret;
+    use polywright_core::capability::{ConnectHow, ConnectOutcome};
+    use polywright_core::decision::Door;
+    let rig = game(json!({}), AutonomyLevel::Balanced);
+    rig.backend
+        .inner
+        .on_connect(Ok(ConnectOutcome::Done))
+        .on_connect(Ok(ConnectOutcome::OpenInBrowser {
+            url: "https://example.com/sign-in".to_string(),
+        }))
+        .on_connect(Err(polywright_backend::BackendError::Rejected(
+            "That key was not accepted.".to_string(),
+        )));
+    let mut h = rig.start();
+    let connected = |h: &mut Harness| match h.next("the connection", &|e| {
+        matches!(e, Event::ProviderConnected(_))
+    }) {
+        Event::ProviderConnected(outcome) => outcome,
+        other => unreachable!("{other:?}"),
+    };
+    h.send(Command::ConnectRouteProvider {
+        how: ConnectHow::ApiKey {
+            provider: "google".to_string(),
+            get_key_url: None,
+        },
+        key: Some(Secret::new("g-key".to_string())),
+    });
+    let recorded = match h.next("the decision", &|e| matches!(e, Event::DecisionRecorded(_))) {
+        Event::DecisionRecorded(record) => record,
+        other => unreachable!("{other:?}"),
+    };
+    assert_eq!(recorded.door, Door::OneWay);
+    assert_eq!(connected(&mut h), ConnectOutcome::Done);
+    h.send(Command::ConnectRouteProvider {
+        how: ConnectHow::SignIn {
+            provider: "openai".to_string(),
+        },
+        key: None,
+    });
+    assert_eq!(
+        connected(&mut h),
+        ConnectOutcome::OpenInBrowser {
+            url: "https://example.com/sign-in".to_string()
+        }
+    );
+    h.send(Command::ConnectRouteProvider {
+        how: ConnectHow::SignIn {
+            provider: "openai".to_string(),
+        },
+        key: None,
+    });
+    let refused = h.refused(&Subject::Settings);
+    assert_eq!(
+        refused,
+        "Couldn't connect openai: That key was not accepted."
+    );
+    // An endpoint or a script is never connected from Settings.
+    h.send(Command::ConnectRouteProvider {
+        how: ConnectHow::Endpoint {
+            name: "gateway".to_string(),
+            base_url: "https://example.com/v1".to_string(),
+            models: Vec::new(),
+            needs_key: false,
+        },
+        key: None,
+    });
+    assert_eq!(
+        h.refused(&Subject::Settings),
+        crate::model_routing::ONLY_KNOWN
+    );
+    h.stop();
+}
+
+#[test]
 fn the_routing_tables_are_read_set_and_cleared_at_both_levels() {
     let rig = game(json!({}), AutonomyLevel::Balanced);
     let mut h = rig.start();

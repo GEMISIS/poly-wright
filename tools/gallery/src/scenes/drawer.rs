@@ -402,6 +402,7 @@ fn task_done(stage: &mut Stage) {
             task: TaskId("t1".to_string()),
             status: TaskStatus::Succeeded,
             summary,
+            details: None,
         },
         2,
     ));

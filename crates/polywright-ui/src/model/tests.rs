@@ -633,7 +633,7 @@ fn the_routing_tables_and_candidates_are_kept_for_the_settings_screens() {
     let mut model = Model::default();
     let view = RoutingView::default();
     model.apply(Event::Routing(Box::new(view.clone())), 0.0);
-    assert_eq!(model.agents.routing.as_deref(), Some(&view));
+    assert_eq!(model.routing.view.as_deref(), Some(&view));
     model.apply(
         Event::RouteCandidates {
             mime: "video/*".to_string(),
@@ -644,7 +644,7 @@ fn the_routing_tables_and_candidates_are_kept_for_the_settings_screens() {
         },
         0.0,
     );
-    let listed = model.agents.candidates.as_ref().expect("kept");
+    let listed = model.routing.candidates.as_ref().expect("kept");
     assert_eq!(
         (listed.mime.as_str(), listed.direction, listed.scope),
         ("video/*", Direction::Write, Scope::Agent)

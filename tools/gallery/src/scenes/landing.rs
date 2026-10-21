@@ -74,6 +74,7 @@ fn messages(title: &str, finished: Option<TaskStatus>) -> Vec<Message> {
                 task,
                 status,
                 summary: summary.to_string(),
+                details: None,
             },
             2,
         ));

@@ -9,15 +9,23 @@
 
 use chrono::Utc;
 use polywright_core::MARKER_DIR;
+use polywright_core::Secret;
 use polywright_core::capability::resolve::{Catalog, Scope, StageNeed};
 use polywright_core::capability::routing::{
     self, MediaRouting, RouteRule, Routed, RoutingLevel, RoutingView, RuleSource,
 };
-use polywright_core::capability::{Direction, ModelInfo};
+use polywright_core::capability::{ConnectHow, Direction, ModelInfo};
+use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 
-use crate::capabilities::Snapshot;
+use crate::capabilities::{Snapshot, plain};
 use crate::service::Service;
+use crate::specialists::user_decision;
+
+/// Why the routing settings refuse to connect something: only a provider
+/// Leviath already supports, by key or sign-in, is set up from there.
+pub(crate) const ONLY_KNOWN: &str =
+    "Only a provider the task runner already supports can be set up from Settings.";
 
 impl Service {
     /// The project's table and the user's own. The project's is empty
@@ -138,6 +146,38 @@ impl Service {
             models,
             providers,
         });
+    }
+
+    /// ConnectRouteProvider: connect a provider Leviath supports, for the
+    /// routing settings, and say so; connecting it is the user's one-way
+    /// door, recorded as their decision.
+    pub(crate) fn connect_route_provider(&self, how: ConnectHow, key: Option<Secret>) {
+        let provider = match &how {
+            ConnectHow::ApiKey { provider, .. } | ConnectHow::SignIn { provider } => {
+                provider.clone()
+            }
+            ConnectHow::Endpoint { .. } | ConnectHow::Script { .. } => {
+                let problem = ONLY_KNOWN.to_string();
+                return self.refuse_with(NoticeLevel::Warning, Subject::Settings, problem);
+            }
+        };
+        let outcome = match self.runtime.block_on(self.backend.connect(how, key)) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                let problem = format!("Couldn't connect {provider}: {}", plain(&error));
+                return self.refuse_with(NoticeLevel::Error, Subject::Settings, problem);
+            }
+        };
+        let record = user_decision(
+            None,
+            format!("Connect {provider} for the models it offers"),
+            format!("Connect {provider}"),
+            (Door::OneWay, DecisionCategory::Environment, Impact::High),
+            DecisionStatus::Accepted,
+            None,
+        );
+        self.record_decision(&mut self.state(), record);
+        self.emit(Event::ProviderConnected(outcome));
     }
 
     /// The model each of `needs` runs on in `scope`, under the routing

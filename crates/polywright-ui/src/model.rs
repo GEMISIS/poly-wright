@@ -19,6 +19,7 @@ pub(crate) mod ledger;
 pub(crate) mod notices;
 pub(crate) mod panel_versions;
 pub(crate) mod pipe;
+pub(crate) mod routing;
 pub(crate) mod setup;
 pub(crate) mod task_agents;
 pub(crate) mod tasks;
@@ -30,7 +31,7 @@ use polywright_core::{Command, Event, ProjectSummary, Subject};
 
 use crate::activity::Activities;
 use crate::pace::Pace;
-use agents::{Agents, Proposal, ProposalState, RouteCandidates, Step};
+use agents::{Agents, Proposal, ProposalState, Step};
 use alerts::Alert;
 use bug_report::BugReport;
 use conversation::Conversation;
@@ -38,6 +39,7 @@ use creation::Creation;
 use files::Files;
 use ledger::Ledger;
 use notices::Notices;
+use routing::{RouteCandidates, Routing};
 use setup::SetupState;
 use tasks::{DiffState, NeedsInput, PanelsProgress, TaskAction, Tasks};
 use workspace::Workspace;
@@ -80,6 +82,8 @@ pub(crate) struct Model {
     pub(crate) creation: Creation,
     /// The project's agents, proposed specialists and capability requests.
     pub(crate) agents: Agents,
+    /// The routing tables, for the Models & media settings.
+    pub(crate) routing: Routing,
     /// A bug report the Project Agent drafted or filed.
     pub(crate) bug_report: BugReport,
     /// The files open in the editor.
@@ -125,6 +129,7 @@ impl Default for Model {
             project_config: None,
             creation: Creation::default(),
             agents: Agents::default(),
+            routing: Routing::default(),
             bug_report: BugReport::default(),
             files: Files::default(),
             browse: browse::Browse::default(),
@@ -319,21 +324,23 @@ impl Model {
                 self.tasks.notice();
             }
             Event::Agents(list) => self.agents.listed(list),
-            Event::Routing(view) => self.agents.routing = Some(view),
+            Event::Routing(view) => self.routing.loaded(view),
             Event::RouteCandidates {
                 mime,
                 direction,
                 scope,
                 models,
                 providers,
-            } => {
-                self.agents.candidates = Some(RouteCandidates {
-                    mime,
-                    direction,
-                    scope,
-                    models,
-                    providers,
-                });
+            } => self.routing.listed(RouteCandidates {
+                mime,
+                direction,
+                scope,
+                models,
+                providers,
+            }),
+            Event::ProviderConnected(outcome) => {
+                let again = self.routing.provider_connected(outcome);
+                self.follow_ups.extend(again);
             }
             Event::SpecialistProposed {
                 proposal,
@@ -392,7 +399,10 @@ impl Model {
             Subject::View(view) => self.workspace.refused(view, message),
             Subject::Activity(id) => self.activities.cancel_refused(id, message),
             Subject::Settings if self.agents_refused() => self.agents.refused(message),
-            Subject::Settings => self.setup.refused(message),
+            Subject::Settings => {
+                self.routing.refused();
+                self.setup.refused(message);
+            }
             Subject::Conversation(conversation) => {
                 self.conversation.refused(&conversation, message);
             }
@@ -405,12 +415,13 @@ impl Model {
 
     /// Whether a refusal about settings answers listing or removing
     /// agents, which the worker refuses under [`Subject::Settings`]: it does
-    /// when they wait on the worker and no settings change does.
+    /// when they wait on the worker and no settings change, and nothing
+    /// about the routing tables, does.
     fn agents_refused(&self) -> bool {
         let setup = &self.setup;
         let setup_busy =
             setup.saving || setup.saving_key || setup.initializing_state || setup.initializing_git;
-        self.agents.waiting() && !setup_busy
+        self.agents.waiting() && !setup_busy && !self.routing.waiting()
     }
 
     /// The commands events have called for since the last call.
@@ -465,6 +476,7 @@ impl Model {
         self.pending(command);
         self.agents.retrying(command);
         self.agents.pending(command);
+        self.routing.pending(command);
     }
 
     /// Drop the refusal about what `command` is about: the user is trying
@@ -484,6 +496,7 @@ impl Model {
             | Command::InitGit
             | Command::SetRouteRule { .. }
             | Command::ClearRouteRule { .. }
+            | Command::ConnectRouteProvider { .. }
             | Command::LetSpecialistsUseMeta => self.setup.clear_refusal(),
             Command::SendMessage { .. }
             | Command::AskAboutFile { .. }
@@ -628,6 +641,7 @@ impl Model {
             | Command::SetRouteRule { .. }
             | Command::ClearRouteRule { .. }
             | Command::ListRouteCandidates { .. }
+            | Command::ConnectRouteProvider { .. }
             | Command::LoadPanelVersions(_)
             | Command::LoadPanelVersion { .. } => {}
             Command::FileBugReport { .. } => self.bug_report.filing = true,
@@ -665,6 +679,7 @@ impl Model {
         self.ledger.loading = false;
         self.workspace.worker_stopped();
         self.agents.worker_stopped();
+        self.routing.worker_stopped();
         self.bug_report.filing = false;
         self.files.worker_stopped(WORKER_STOPPED);
         self.browse.worker_stopped();
