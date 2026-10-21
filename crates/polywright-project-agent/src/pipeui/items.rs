@@ -18,14 +18,17 @@ use pipeui_core::host::{
 };
 use pipeui_core::mime::Mime;
 use pipeui_core::payload::Payload;
+use pipeui_core::wellknown::STATUS;
+use polywright_core::MARKER_DIR;
 use polywright_core::item::{ItemRecord, PartRef, PartStatus};
 use polywright_core::kind::KindCatalog;
 use polywright_core::pipe_items::{self, Dispatch, ITEM, ITEMS, ItemNew, ItemPatch, ItemView};
+use polywright_core::pipe_status::{AgentStatus, DispatchState};
 use polywright_core::store::{ITEMS_DIR, ItemStore};
-use polywright_core::{MARKER_DIR, TaskId};
 use serde_json::{Map, Value, json};
 use tokio::runtime::Handle;
 
+use super::status::{Dispatched, StatusHub};
 use super::watch::HubWatcher;
 
 /// A panel's `dispatch`, once allowed: the agent, what the sink says about
@@ -42,11 +45,15 @@ pub(crate) struct PanelDispatch {
     pub(crate) request: Dispatch,
 }
 
-/// What the item sinks need from the service.
+/// What the item sinks and the `agent_status` source need from the
+/// service.
 pub(crate) trait ItemHost: Send + Sync {
-    /// Start `dispatch` from the panel `panel` as a task: its id and title,
-    /// or why it can't start.
-    fn dispatch(&self, panel: &str, dispatch: PanelDispatch) -> Result<(TaskId, String), String>;
+    /// Start `dispatch` from the panel `panel` as a task, unless one on
+    /// the same items is going: what it came to, or why it can't start.
+    fn dispatch(&self, panel: &str, dispatch: PanelDispatch) -> Result<Dispatched, String>;
+
+    /// How the agent `agent` stands now.
+    fn agent_status(&self, agent: &str) -> AgentStatus;
 }
 
 /// The project's items as pipeui's host sources and sinks.
@@ -59,8 +66,10 @@ pub(crate) struct PolyItems {
     pub(crate) watcher: HubWatcher,
     /// Where a source's first read runs.
     pub(crate) runtime: Handle,
-    /// The service, for `dispatch`.
+    /// The service, for `dispatch` and `agent_status`.
     pub(crate) host: Arc<dyn ItemHost>,
+    /// The live `agent_status` sources.
+    pub(crate) statuses: Arc<StatusHub>,
 }
 
 /// How a part's file compares with its record, by its size alone, so no
@@ -128,6 +137,23 @@ impl PolyItems {
         }
     }
 
+    /// Start the `agent_status` source `call`: its agent's status now, from
+    /// a thread of its own, then again whenever it changes.
+    fn agent_status(
+        &self,
+        call: &HostCall,
+        output: HostOutput,
+    ) -> Result<Box<dyn Subscription>, PortError> {
+        let agent = needed(call, "agent")?;
+        let (subscription, watch) = self.statuses.watch(agent, output);
+        let host = Arc::clone(&self.host);
+        self.runtime.spawn_blocking(move || {
+            let status = host.agent_status(watch.agent());
+            watch.first(status);
+        });
+        Ok(subscription)
+    }
+
     /// Act on `value` for the item sink `call`.
     fn act(&self, call: &HostCall, value: Value) -> Result<Vec<Named>, PortError> {
         let of = text(call, "of");
@@ -161,7 +187,9 @@ impl PolyItems {
         }
     }
 
-    /// Start the `dispatch` sink `call`'s agent on what `value` names.
+    /// Start the `dispatch` sink `call`'s agent on what `value` names: the
+    /// task it started and its state, or, when a run on the same items is
+    /// going or the agent can't start, why not on `error` and its state.
     fn dispatch(&self, call: &HostCall, value: &Value) -> Result<Vec<Named>, PortError> {
         let dispatch = PanelDispatch {
             agent: needed(call, "agent")?.to_owned(),
@@ -169,14 +197,58 @@ impl PolyItems {
             prompt: text(call, "prompt").map(str::to_owned),
             request: pipe_items::dispatch(value).map_err(invalid)?,
         };
-        let (task, title) = self
-            .host
-            .dispatch(&call.panel, dispatch)
-            .map_err(|why| PortError::new(PortErrorKind::Denied, why))?;
-        Ok(vec![Named {
-            port: "started".to_owned(),
-            payload: Payload::json(&json!({"task": task.0, "title": title})),
-        }])
+        let agent = dispatch.agent.clone();
+        let (state, error) = match self.host.dispatch(&call.panel, dispatch) {
+            Ok(Dispatched::Started(task, title)) => {
+                let state = DispatchState {
+                    started: true,
+                    busy: true,
+                    task: Some(task.0.clone()),
+                    message: format!("Started {title}"),
+                };
+                let started = Named {
+                    port: "started".to_owned(),
+                    payload: Payload::json(&json!({"task": task.0, "title": title})),
+                };
+                return Ok(vec![started, dispatch_state(&state)]);
+            }
+            Ok(Dispatched::Going(task, title)) => {
+                let why = format!(
+                    "{title} is still going on these items: wait for it to finish, or stop it, \
+                     before starting {agent} on them again."
+                );
+                let state = DispatchState {
+                    started: false,
+                    busy: true,
+                    task: Some(task.0),
+                    message: why.clone(),
+                };
+                (state, why)
+            }
+            Err(why) => {
+                let state = DispatchState {
+                    started: false,
+                    busy: false,
+                    task: None,
+                    message: why.clone(),
+                };
+                (state, why)
+            }
+        };
+        let error = Named {
+            port: "error".to_owned(),
+            payload: Payload::text(&error),
+        };
+        Ok(vec![dispatch_state(&state), error])
+    }
+}
+
+/// `state` on a `dispatch` sink's `state` port, as a status.
+fn dispatch_state(state: &DispatchState) -> Named {
+    let badge = serde_json::to_value(state.badge()).unwrap_or_default();
+    Named {
+        port: "state".to_owned(),
+        payload: typed(STATUS, &badge),
     }
 }
 
@@ -267,6 +339,9 @@ impl HostNodes for PolyItems {
         call: &HostCall,
         output: HostOutput,
     ) -> Result<Box<dyn Subscription>, PortError> {
+        if call.kind == "agent_status" {
+            return self.agent_status(call, output);
+        }
         let kind = needed(call, "of")?.to_owned();
         let query = match call.config.get("query") {
             None => None,

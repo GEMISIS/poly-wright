@@ -325,6 +325,8 @@ impl Service {
         let mut state = self.state();
         state.starting_agents.remove(&agent.id);
         if is_error {
+            let why = (agent.name.clone(), output.trim().to_string());
+            state.failed_agents.insert(agent.id.clone(), why);
             let id = self.design_home(&state, caller);
             let text = format!(
                 "The {} agent couldn't be set up: {}",

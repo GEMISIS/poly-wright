@@ -106,6 +106,10 @@ pub(crate) struct State {
     /// The agents the accepted proposal sets up, by id, while they are
     /// designed or wait for the user ([`crate::starting`]).
     pub(crate) starting_agents: BTreeMap<String, polywright_backend::tools::ProposedAgent>,
+    /// The agents the accepted proposal set up whose design failed this
+    /// session, by id: their name and why, which panels' `agent_status`
+    /// sources show.
+    pub(crate) failed_agents: BTreeMap<String, (String, String)>,
     /// Each panel designer task's plan and panels, by task.
     pub(crate) panel_tasks: BTreeMap<TaskId, PanelTask>,
     /// Each panel designer task's plan as it is kept across a restart, by

@@ -6,27 +6,34 @@ use std::time::Duration;
 use std::sync::mpsc::{self, Receiver};
 
 use pipeui_core::path::ProjectPath;
-use polywright_core::ItemId;
 use polywright_core::item::ItemKey;
 use polywright_core::kind::{KindDef, KindId};
 use polywright_core::store::FsStateStore;
+use polywright_core::{ItemId, TaskId};
 use polywright_testkit::{TempProject, tracing_guard};
 
 use super::*;
 use crate::pipeui::watch::Hub;
 
-/// The service, as the sinks see it: it starts every agent but `nobody`.
+/// The service, as the sinks see it: it starts every agent but `nobody`,
+/// and `busy` is always going already.
 #[derive(Default)]
 struct Host(Mutex<Vec<(String, PanelDispatch)>>);
 
 impl ItemHost for Host {
-    fn dispatch(&self, panel: &str, dispatch: PanelDispatch) -> Result<(TaskId, String), String> {
-        let refused = dispatch.agent == "nobody";
+    fn dispatch(&self, panel: &str, dispatch: PanelDispatch) -> Result<Dispatched, String> {
+        let agent = dispatch.agent.clone();
         self.0.lock().unwrap().push((panel.to_owned(), dispatch));
-        match refused {
-            true => Err("There is no agent called \"nobody\".".to_owned()),
-            false => Ok((TaskId("t1".to_owned()), "Made".to_owned())),
+        let task = TaskId("t1".to_owned());
+        match agent.as_str() {
+            "nobody" => Err("There is no agent called \"nobody\".".to_owned()),
+            "busy" => Ok(Dispatched::Going(task, "Make it".to_owned())),
+            _ => Ok(Dispatched::Started(task, "Made".to_owned())),
         }
+    }
+
+    fn agent_status(&self, agent: &str) -> AgentStatus {
+        AgentStatus::missing(agent)
     }
 }
 
@@ -81,6 +88,7 @@ accepts = ["image/*"]
         watcher: hub.watcher(),
         runtime: runtime.handle().clone(),
         host: host.clone(),
+        statuses: Arc::default(),
     };
     Setup {
         temp,
@@ -386,6 +394,12 @@ fn a_dispatch_sink_starts_its_agent_on_the_items_it_is_sent() {
         started[0].payload.as_json().unwrap(),
         json!({"task": "t1", "title": "Made"})
     );
+    assert_eq!(started[1].port, "state");
+    assert_eq!(started[1].payload.mime.essence(), STATUS);
+    assert_eq!(
+        started[1].payload.as_json().unwrap(),
+        json!({"level": "pending", "text": "Started Made"})
+    );
     let asked = setup.host.0.lock().unwrap()[0].clone();
     assert_eq!(asked.0, "board");
     let key = ItemKey {
@@ -405,15 +419,58 @@ fn a_dispatch_sink_starts_its_agent_on_the_items_it_is_sent() {
             },
         }
     );
-    let refused = setup.items.send(
-        &call("dispatch", json!({"agent": "nobody"})),
-        &input(json!({"type": "click"})),
+    // An agent that can't start says why on `error`, and its state.
+    let refused = setup
+        .items
+        .send(
+            &call("dispatch", json!({"agent": "nobody"})),
+            &input(json!({"type": "click"})),
+        )
+        .unwrap();
+    assert_eq!(refused[0].port, "state");
+    assert_eq!(refused[0].payload.as_json().unwrap()["level"], "warn");
+    assert_eq!(refused[1].port, "error");
+    assert!(refused[1].payload.as_text().unwrap().contains("nobody"));
+    // A run on the same items going already is never started again.
+    let going = setup
+        .items
+        .send(
+            &call("dispatch", json!({"agent": "busy"})),
+            &input(json!({"type": "click"})),
+        )
+        .unwrap();
+    let said = going[1].payload.as_text().unwrap();
+    assert!(
+        said.starts_with("Make it is still going on these items"),
+        "{said}"
     );
-    assert_eq!(refused.unwrap_err().kind, PortErrorKind::Denied);
+    assert_eq!(going[0].payload.as_json().unwrap()["text"], said);
     let no_agent = setup
         .items
         .send(&call("dispatch", json!({})), &input(json!({})));
     assert!(no_agent.is_err());
     let bad = setup.items.send(&sink, &input(json!({"items": 1})));
     assert!(bad.is_err());
+}
+
+#[test]
+fn an_agent_status_source_sends_its_agent_s_status_on_every_port() {
+    let setup = setup();
+    let (out, rx) = output();
+    let source = setup
+        .items
+        .subscribe(
+            &call("agent_status", json!({"agent": "painter"})),
+            out.clone(),
+        )
+        .unwrap();
+    let sent = rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+    let ports: Vec<&str> = sent.iter().map(|named| named.port.as_str()).collect();
+    assert_eq!(ports, ["value", "status", "busy", "disabled"]);
+    assert_eq!(sent[0].payload.as_json().unwrap()["state"], "missing");
+    assert_eq!(sent[1].payload.mime.essence(), STATUS);
+    assert_eq!(sent[3].payload.as_json().unwrap(), json!(true));
+    source.cancel();
+    let unnamed = setup.items.subscribe(&call("agent_status", json!({})), out);
+    assert_eq!(unnamed.err().unwrap().message, "n needs \"agent\"");
 }
