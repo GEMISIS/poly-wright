@@ -1,0 +1,77 @@
+{
+  "pipeui": 1,
+  "id": "sprite-editor",
+  "title": "Sprite editor",
+  "description": "Draws a sprite in place with the native pixel canvas: art/hero.png opens as a strip of four animation frames (blank when it doesn't exist yet, and created on the first save), Save or Cmd/Ctrl+S writes it back as PNG, the badge says whether there are unsaved edits, and Regenerate the selection asks the agent to redraw just the selected area. art/hero.png stands for the project's own picture.",
+  "ui": {"kind": "column", "children": [
+    {"kind": "row", "children": [
+      {"kind": "button", "id": "regenerate", "label": "Regenerate the selection", "style": "primary", "disabled": true},
+      {"kind": "badge", "id": "saved", "text": "Saved", "level": "ok"}
+    ]},
+    {"kind": "card", "title": "Hero", "children": [
+      {"kind": "pixel_canvas", "id": "sprite", "src": "art/hero.png", "size": "32x32", "frames": 4, "fps": 8, "label": "Hero sprite"}
+    ]}
+  ]},
+  "transforms": {
+    "saved-status": {
+      "kind": "js",
+      "src": "transforms/saved.js",
+      "in": {"dirty": "application/json"},
+      "out": {"status": "application/vnd.pipeui.status+json"},
+      "tests": [
+        {"name": "unsaved edits warn",
+         "inputs": {"dirty": {"json": true}},
+         "expect": {"status": {"json": {"level": "warn", "text": "Unsaved edits"}}}},
+        {"name": "saved is fine",
+         "inputs": {"dirty": {"json": false}},
+         "expect": {"status": {"json": {"level": "ok", "text": "Saved"}}}}
+      ]
+    },
+    "has-selection": {
+      "kind": "js",
+      "src": "transforms/selected.js",
+      "in": {"selection": "application/json"},
+      "out": {"disabled": "application/json"},
+      "tests": [
+        {"name": "nothing selected disables",
+         "inputs": {"selection": {"json": null}},
+         "expect": {"disabled": {"json": true}}}
+      ]
+    },
+    "regenerate-request": {
+      "kind": "js",
+      "src": "transforms/regenerate.js",
+      "in": {
+        "click": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
+        "selection": {"mime": "application/json", "optional": true}
+      },
+      "out": {"change": {"mime": "application/json", "mode": "event"}},
+      "fire": ["click"],
+      "config": {"picture": "art/hero.png"},
+      "tests": [
+        {"name": "the selected area is asked for",
+         "inputs": {"click": {"json": {"type": "click"}},
+                    "selection": {"json": {"x": 4, "y": 2, "width": 8, "height": 8, "frame": 1}}},
+         "expect": {"change": {"json": {
+           "request": "Redraw only this area of the picture, keeping every pixel outside it as it is.",
+           "picture": "art/hero.png",
+           "area": {"x": 4, "y": 2, "width": 8, "height": 8, "frame": 1}
+         }}}}
+      ]
+    }
+  },
+  "sinks": {
+    "save": {"kind": "file", "path": "art/hero.png", "mime": "image/png", "create": true},
+    "regenerate-change": {"kind": "agent", "label": "Sprite editor", "mode": "change"}
+  },
+  "pipes": [
+    {"from": "sprite.save", "to": "save.write"},
+    {"from": "sprite.dirty", "to": "saved-status.dirty"},
+    {"from": "saved-status.status", "to": "saved.value"},
+    {"from": "sprite.selection", "to": "has-selection.selection"},
+    {"from": "has-selection.disabled", "to": "regenerate.disabled"},
+    {"from": "sprite.selection", "to": "regenerate-request.selection"},
+    {"from": "regenerate.click", "to": "regenerate-request.click"},
+    {"from": "regenerate-request.change", "to": "regenerate-change.send"}
+  ]
+}

@@ -207,6 +207,49 @@ pub const RECIPES: &[Recipe] = &[
         panel: include_str!("level-editor/panel.json"),
         assets: &[],
     },
+    Recipe {
+        name: "sprite-editor",
+        summary: "Draw a picture or sprite in place with the native pixel_canvas (a strip of animation frames here): a file sink saves its PNG, a badge follows its unsaved edits, and a button asks the agent (an agent sink with mode change) to regenerate only the selected area.",
+        panel: include_str!("sprite-editor/panel.json"),
+        assets: &[
+            (
+                "transforms/saved.js",
+                include_str!("sprite-editor/transforms/saved.js"),
+            ),
+            (
+                "transforms/selected.js",
+                include_str!("sprite-editor/transforms/selected.js"),
+            ),
+            (
+                "transforms/regenerate.js",
+                include_str!("sprite-editor/transforms/regenerate.js"),
+            ),
+        ],
+    },
+    Recipe {
+        name: "tile-map",
+        summary: "Edit a level, board or floor plan as JSON in the native tile_map over a tileset picture: a file source and sink bind it to the file, and the picked object's fields are edited in a form beside it and sent back to the map.",
+        panel: include_str!("tile-map/panel.json"),
+        assets: &[(
+            "transforms/saved.js",
+            include_str!("sprite-editor/transforms/saved.js"),
+        )],
+    },
+    Recipe {
+        name: "clip-timeline",
+        summary: "Assemble a sequence of clips (video, sound, pictures) as a JSON edit list in the native timeline, bound to its file; files opened in a media tree are added as clips.",
+        panel: include_str!("clip-timeline/panel.json"),
+        assets: &[
+            (
+                "transforms/saved.js",
+                include_str!("sprite-editor/transforms/saved.js"),
+            ),
+            (
+                "transforms/to-clip.js",
+                include_str!("clip-timeline/transforms/to-clip.js"),
+            ),
+        ],
+    },
 ];
 
 /// Every recipe.

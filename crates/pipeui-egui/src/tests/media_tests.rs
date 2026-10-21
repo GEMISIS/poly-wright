@@ -99,6 +99,7 @@ fn picture_geometry() {
     let request = ImageRequest {
         node: None,
         source: ImageSource::Path("x"),
+        pixels: false,
     };
     let mut cache = ImageCache::new();
     assert_eq!(cache.get(&request), Picture::Loading);

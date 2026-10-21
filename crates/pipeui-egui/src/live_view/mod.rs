@@ -36,8 +36,8 @@ pub(crate) mod fit;
 mod input;
 pub(crate) mod keys;
 pub(crate) mod overlay;
-mod snapshot;
-mod upload;
+pub(crate) mod snapshot;
+pub(crate) mod upload;
 
 use std::time::Duration;
 

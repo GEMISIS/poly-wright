@@ -10,7 +10,9 @@ use crate::elements::{Cx, El, child_pointer, children, element};
 
 /// The divider a split is dragged by, in points.
 pub const HANDLE: f32 = 6.0;
-/// A vertical split's height when its space has no end (in a scroll).
+/// A split's height when its space has no end (on a page that scrolls):
+/// a vertical split's, and the most a side-by-side pane offers a child that
+/// fills.
 pub const SPLIT_HEIGHT: f32 = 400.0;
 /// What a card's fold control says before its title.
 pub const FOLDED: &str = "+";
@@ -45,6 +47,12 @@ pub(crate) fn column(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
 
 /// Children left to right, wrapping onto more lines when narrow; with
 /// `wrap: false`, on one line that scrolls sideways inside the row.
+///
+/// The row takes only the height its children need, as egui's
+/// `horizontal_wrapped` does: it starts one control tall and grows, so a
+/// centred or stretched row on a page that scrolls is never as tall as the
+/// page. A stretched row starts as tall as it was last frame at this width,
+/// so every child stretches to its tallest sibling.
 pub(crate) fn row(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     let gap = gap(el, cx);
     let (cross, stretch) = align(el.str("align"));
@@ -52,11 +60,26 @@ pub(crate) fn row(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     let layout = Layout::left_to_right(cross)
         .with_cross_justify(stretch)
         .with_main_wrap(wrap);
+    let tall = el.id().with("row-height");
     let mut draw = |ui: &mut Ui| {
-        ui.with_layout(layout, |ui| {
-            ui.spacing_mut().item_spacing = vec2(gap, gap);
-            children(ui, el, cx);
-        });
+        let width = ui.available_size_before_wrap().x;
+        let line = ui.spacing().interact_size.y;
+        let height = match stretch {
+            true => remembered(ui, tall, width).unwrap_or(line),
+            false => line,
+        };
+        let drawn = ui
+            .allocate_ui_with_layout(vec2(width, height), layout, |ui| {
+                ui.spacing_mut().item_spacing = vec2(gap, gap);
+                children(ui, el, cx);
+            })
+            .response
+            .rect
+            .height();
+        if stretch && (drawn - height).abs() > 0.5 {
+            ui.data_mut(|data| data.insert_temp(tall, (width, drawn)));
+            ui.ctx().request_repaint();
+        }
     };
     match wrap {
         true => draw(ui),
@@ -67,6 +90,13 @@ pub(crate) fn row(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
                 .show(ui, draw);
         }
     }
+}
+
+/// The height a stretched row at `id` took last frame, when it was `width`
+/// wide then too.
+fn remembered(ui: &Ui, id: egui::Id, width: f32) -> Option<f32> {
+    let (was, height) = ui.data(|data| data.get_temp::<(f32, f32)>(id))?;
+    ((was - width).abs() <= 0.5).then_some(height)
 }
 
 /// Children in equal columns, row by row, each laid out as wide as its
@@ -117,29 +147,39 @@ pub(crate) fn card(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
         .inner_margin(Margin::same(12))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = theme.gap;
-            let title = el.str("title").unwrap_or_default();
-            if collapsible {
-                let mark = if folded { FOLDED } else { UNFOLDED };
-                let text = egui::RichText::new(format!("{mark} {title}"))
-                    .size(theme.heading_size)
-                    .color(theme.text);
-                if ui
-                    .add(egui::Label::new(text).sense(Sense::click()))
-                    .clicked()
-                {
-                    cx.state(el.key).collapsed = Some(!folded);
+            stacked(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = theme.gap;
+                let title = el.str("title").unwrap_or_default();
+                if collapsible {
+                    let mark = if folded { FOLDED } else { UNFOLDED };
+                    let text = egui::RichText::new(format!("{mark} {title}"))
+                        .size(theme.heading_size)
+                        .color(theme.text);
+                    if ui
+                        .add(egui::Label::new(text).sense(Sense::click()))
+                        .clicked()
+                    {
+                        cx.state(el.key).collapsed = Some(!folded);
+                    }
+                } else if !title.is_empty() {
+                    let text = egui::RichText::new(title)
+                        .size(theme.heading_size)
+                        .color(theme.text);
+                    ui.label(text);
                 }
-            } else if !title.is_empty() {
-                let text = egui::RichText::new(title)
-                    .size(theme.heading_size)
-                    .color(theme.text);
-                ui.label(text);
-            }
-            if !folded {
-                children(ui, el, cx);
-            }
+                if !folded {
+                    children(ui, el, cx);
+                }
+            });
         });
+}
+
+/// Draw `add` top to bottom from the left, whatever layout `ui` has: what
+/// a framed element (card, code, badge) shows inside its frame, which would
+/// otherwise take a centred or stretched row's layout and its height.
+pub(crate) fn stacked<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let builder = UiBuilder::new().layout(Layout::top_down(Align::Min));
+    ui.scope_builder(builder, add).inner
 }
 
 /// Two panes with a draggable divider between them.
@@ -153,26 +193,26 @@ pub(crate) fn split(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
         .clamp(0.1, 0.9);
     let space = ui.available_rect_before_wrap();
     let width = space.width();
-    let height = match vertical {
-        true => finite_or(space.height(), SPLIT_HEIGHT),
-        false => f32::INFINITY,
-    };
+    // Finite either way, so a pane's `fill` child takes the pane's height
+    // rather than an endless one.
+    let height = finite_or(space.height(), SPLIT_HEIGHT);
     let total = if vertical { height } else { width } - HANDLE;
     let first = total * ratio;
+    let bottom = space.top() + height;
     let (first_rect, handle, second_rect) = if vertical {
         let top = Rect::from_min_size(space.min, vec2(width, first));
         let handle = Rect::from_min_size(pos2(space.left(), top.bottom()), vec2(width, HANDLE));
-        let bottom = Rect::from_min_max(
+        let rest = Rect::from_min_max(
             pos2(space.left(), handle.bottom()),
-            pos2(space.right(), space.top() + height),
+            pos2(space.right(), bottom),
         );
-        (top, handle, bottom)
+        (top, handle, rest)
     } else {
         let left = Rect::from_min_size(space.min, vec2(first, height));
         let handle = Rect::from_min_size(pos2(left.right(), space.top()), vec2(HANDLE, 0.0));
         let right = Rect::from_min_max(
             pos2(handle.right(), space.top()),
-            pos2(space.right(), height),
+            pos2(space.right(), bottom),
         );
         (left, handle, right)
     };
@@ -182,7 +222,13 @@ pub(crate) fn split(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
             continue;
         };
         let mut pane = ui.new_child(UiBuilder::new().max_rect(rect).id_salt((el.key, index)));
-        pane.shrink_clip_rect(rect);
+        // Side by side, a pane taller than its share grows the split
+        // rather than being cut off.
+        let clip = match vertical {
+            true => rect,
+            false => Rect::from_x_y_ranges(rect.x_range(), pane.clip_rect().y_range()),
+        };
+        pane.shrink_clip_rect(clip);
         element(&mut pane, child, &child_pointer(el.pointer, index), cx);
         used = used.max(pane.min_rect().height());
     }

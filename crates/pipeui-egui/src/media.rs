@@ -85,6 +85,7 @@ pub(crate) fn image(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
             let request = ImageRequest {
                 node: el.node,
                 source,
+                pixels: false,
             };
             cx.host.image(ui.ctx(), &request)
         }
@@ -133,7 +134,7 @@ fn draw(ui: &mut Ui, el: &El<'_>, cx: &Cx<'_>, rect: Rect, picture: &Picture) {
                 .paint_at(ui, at);
             return;
         }
-        Picture::Loading => LOADING.to_owned(),
+        Picture::Loading | Picture::Pixels(_) => LOADING.to_owned(),
         Picture::Missing => format!("Missing: {}", el.str("src").unwrap_or_default()),
         Picture::Failed(why) => why.clone(),
     };

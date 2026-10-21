@@ -1,0 +1,57 @@
+{
+  "pipeui": 1,
+  "id": "tile-map",
+  "title": "Level map",
+  "description": "Edits levels/level-1.json in the native tile map over art/tiles.png: paint its ground and decor layers, place spawns, chests and exits, and edit the picked object's fields in the form beside the map (Apply sends them back to it). Save or Cmd/Ctrl+S writes the map back, creating the file the first time; the badge says whether there are unsaved edits. levels/level-1.json and art/tiles.png stand for the project's own files; the map follows Editor documents, and fields it doesn't know are kept.",
+  "schemas": {
+    "object": {
+      "type": "object",
+      "required": ["id"],
+      "properties": {
+        "id": {"type": "string"},
+        "type": {"enum": ["spawn", "chest", "exit"]},
+        "x": {"type": "number"},
+        "y": {"type": "number"},
+        "properties": {"type": "object"}
+      }
+    }
+  },
+  "ui": {"kind": "column", "children": [
+    {"kind": "row", "children": [
+      {"kind": "badge", "id": "saved", "text": "Saved", "level": "ok"}
+    ]},
+    {"kind": "split", "ratio": 0.7, "children": [
+      {"kind": "tile_map", "id": "map", "tileset": "art/tiles.png", "tile_size": "16x16", "size": "24x16", "layers": ["ground", "decor"], "object_types": ["spawn", "chest", "exit"], "label": "Level 1"},
+      {"kind": "card", "title": "Picked object", "children": [
+        {"kind": "form", "id": "object", "schema": "object", "submit_label": "Apply"}
+      ]}
+    ]}
+  ]},
+  "sources": {
+    "level": {"kind": "file", "path": "levels/level-1.json", "mime": "application/json"}
+  },
+  "transforms": {
+    "saved-status": {
+      "kind": "js",
+      "src": "transforms/saved.js",
+      "in": {"dirty": "application/json"},
+      "out": {"status": "application/vnd.pipeui.status+json"},
+      "tests": [
+        {"name": "unsaved edits warn",
+         "inputs": {"dirty": {"json": true}},
+         "expect": {"status": {"json": {"level": "warn", "text": "Unsaved edits"}}}}
+      ]
+    }
+  },
+  "sinks": {
+    "save": {"kind": "file", "path": "levels/level-1.json", "mime": "application/json", "create": true}
+  },
+  "pipes": [
+    {"from": "level.value", "to": "map.value"},
+    {"from": "map.save", "to": "save.write"},
+    {"from": "map.dirty", "to": "saved-status.dirty"},
+    {"from": "saved-status.status", "to": "saved.value"},
+    {"from": "map.select", "to": "object.value"},
+    {"from": "object.submit", "to": "map.object"}
+  ]
+}
