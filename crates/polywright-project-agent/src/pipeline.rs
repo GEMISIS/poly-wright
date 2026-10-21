@@ -438,6 +438,7 @@ impl Service {
                 ("project".to_string(), project),
                 ("storage".to_string(), storage_word(storage).to_string()),
                 ("scope".to_string(), scope.words()),
+                ("capabilities".to_string(), self.capabilities_text()),
                 (
                     "briefs".to_string(),
                     briefs_input(&record.workdir, &briefs, &current),

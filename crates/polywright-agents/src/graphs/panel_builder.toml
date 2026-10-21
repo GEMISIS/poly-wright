@@ -109,6 +109,12 @@ description = "The fan-out's items, one per planned panel, as JSON. A builder ha
 binds = [{ region = "briefs" }]
 
 [[graph.inputs]]
+name = "capabilities"
+type = { kind = "text", multiline = true }
+description = "Who makes each of the project's kinds: the agent a panel's New and Make again dispatch, and the types of each kind's files."
+binds = [{ region = "capabilities" }]
+
+[[graph.inputs]]
 name = "autonomy"
 type = { kind = "text", multiline = true }
 description = "How much the user wants to be consulted: their autonomy level and per-category rules, in words. It says which choices to ask about."
@@ -124,6 +130,7 @@ regions = [
     { name = "recipes", kind = "pinned", budget = "3%", volatility = "stable" },
     { name = "briefs", kind = "pinned", budget = "8%", volatility = "stable" },
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "capabilities", kind = "pinned", budget = "2%", volatility = "stable" },
     # The panel format, from the pipeui catalog: PolyWright fills it in.
     { name = "guide", kind = "pinned", budget = "10%", volatility = "stable", seed = { literal = "" } },
     # The builders' submitted panels, one equal share each.
@@ -135,7 +142,7 @@ regions = [
     { name = "repair_reports", kind = "clearable", budget = "4%" },
     { name = "error_report", kind = "pinned", budget = "1%" },
     { name = "reading", kind = "clearable", budget = "18%" },
-    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "31%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "29%" },
 ]
 
 # ─── Stage 1: Build (fan-out) ────────────────────────────────────────────────
@@ -202,7 +209,9 @@ posts, assets, chapters), and put code-only content (tests, APIs, modules)
 in a panel only when the project is software. When your brief says an
 earlier build of this panel was not added, start from your panel file (the
 submission it refused is in .polywright/local/panel-check/<id>.json) and fix
-what it says is wrong.
+what it says is wrong. When it says "visual:", your panel was added but its
+screenshot looked wrong: read .polywright/local/panel-check/visual/<id>.md
+and fix the layout it names, keeping what works.
 
 1. Write the files the panel reads, and only those: write_file for a new
    one, edit_file for one that exists. Markdown for prose under docs/; a
@@ -215,13 +224,15 @@ what it says is wrong.
    .polywright/local/panels/<id>/ when `storage` is local): JS transforms in
    transforms/ (each with inline tests in the document), web pages in web/,
    JSON Schema files in schemas/. Prefer a builtin transform to a script,
-   and a native element to a web page, except for a visual editor (a tile
-   map or level editor, sprite or pixel art, drawing, a timeline, a node
-   canvas, image annotation, waveform editing): draw its canvas in a web
-   page with typed ports, keep the forms and tables around it native, and
-   never approximate the canvas with number inputs. To save a binary file
-   it makes (a PNG sprite sheet), emit the bytes on a port typed with the
-   file's media type and pipe them to a file sink, as `guide` says. For a
+   and a native element to a web page. A visual editor is the native one
+   your brief names: pixel_canvas for pixel art and pictures, tile_map for
+   levels and tile maps, timeline for clips in order; never a table or a
+   form of numbers standing in for one, and a web page only when your brief
+   says no native element fits. To save a binary file it makes (a PNG
+   sprite sheet), pipe its bytes to a file sink, or the item's part to an
+   item_update, as `guide` says. Making a new picture or clip, or making
+   one again, is a dispatch to the agent `capabilities` says makes that
+   kind: never write media as text. For a
    preview of an interface with
    no web UI, read the source files your brief names and draw a faithful
    mock of it (the app-mock recipe): its real layout, widgets, sizes,
@@ -242,13 +253,26 @@ what it says is wrong.
    project's kinds reads and changes its items as `guide`'s items section
    says, never their records as files, and has agents make items through a
    `dispatch` sink naming the agent id your facts give, even one still
-   being set up.
+   being set up. Lay it out as `guide`'s Layout section says: a root
+   column; one toolbar row (heading, the primary button first, then the
+   others, then a badge bound to the agent's live status); its status or
+   progress on a line of its own; sections in cards; a list beside its
+   detail in a split. Wire it as its brief's user flow says: the selected
+   row drives the detail (never a fixed /items/0), New works with no items,
+   Make again sends the selected item ({"items": [key], "target": key}),
+   each button does one thing, and the agent's buttons are busy while it
+   works (an agent_status source's busy and disabled ports) with a
+   dispatch's error said in a caption.
 4. Check the panel with polywright__check_panel, passing its id, and the
    title and description you will submit. It reads the panel's file and
    checks it as PolyWright will when it lands: its JSON (saying the line and
    column where it goes wrong), then the document against your assets,
-   running each transform's inline tests. Fix every error it names in the
-   file (the pointer, or the line and column, says where), and check again,
+   running each transform's inline tests, then using it as a user would,
+   with the project's items and with none: it clicks every button, picks
+   the first row and submits every form, and names what doesn't work (a
+   control that reaches nothing, a value a sink can't take, a fixed pick,
+   a static badge, an agent the project lacks). Fix every error it names
+   in the file (the pointer, or the line and column, says where), and check again,
    until it says the panel is clean. If it says the panel looks like a
    placeholder, build what the brief asks for.
 5. Submit {"id", "title", "description"} with submit_output: the id and
@@ -307,6 +331,9 @@ submitted panel's file as it came in: the
 ones it refused are listed, each with why, in
 .polywright/local/panel-check/refused.md (read it first; it is missing when
 none was refused), with what each builder submitted beside it as <id>.json.
+PolyWright also looks at each added panel's screenshot: the panels whose
+look needs work are listed in .polywright/local/panel-check/visual.md
+(missing when none does), each with its critique in visual/<id>.md.
 A refused panel was never added, whatever `panel_reports` says. A builder
 reported as cancelled may still have succeeded: PolyWright stops one still
 going a minute after its panel was accepted; if its panel file is in
@@ -329,11 +356,14 @@ you cannot make or resubmit a panel.
 For each panel that is still wrong (refused, failed, or not what its brief
 says), record it once (context_append), with its id first, then why:
 - in `repairs`, to have it built again in the repair round: a refused panel
-  (say "refused:" and what refused.md says), or one that misses its brief;
+  (say "refused:" and what refused.md says), one that misses its brief, or
+  one visual.md lists (its line exactly as visual.md gives it, starting
+  "visual:"; such a panel stays added if it is not built again);
 - in `failed`, to give it up: it can't be fixed by building it again, such
   as a panel waiting for a file the project doesn't have.
-A panel in either is not added as it stands. Never call a refused panel
-missing. Then take the `repair` edge when `repairs` holds a panel, and the
+A panel in either is not added as it stands, but one sent back with
+"visual:" only: it stays as built unless the repair round builds it again.
+Never call a refused panel missing. Then take the `repair` edge when `repairs` holds a panel, and the
 `summary` edge otherwise. When everything checks out, say so in a sentence
 and take the `summary` edge: there is nothing to record."""
 
@@ -411,11 +441,12 @@ system_prompt = """
 Report what was built, for PolyWright and the user, from `panel_reports`,
 `repair_reports`, `failed`, `repairs` and `briefs`:
 - panels: every panel a builder submitted (in `panel_reports`, or built
-  again in `repair_reports`) that neither `failed` nor `repairs` holds back,
-  as {"id", "title"};
+  again in `repair_reports`) that neither `failed` nor `repairs` holds back
+  (one `repairs` sent back with "visual:" is not held back), as {"id",
+  "title"};
 - failed: every panel in `briefs` that was not built, that `failed`
-  records, or that `repairs` sent back and no builder in `repair_reports`
-  built again, as {"id", "why"}, with why as they say it (a refused panel is
+  records, or that `repairs` sent back (but not with "visual:") and no
+  builder in `repair_reports` built again, as {"id", "why"}, with why as they say it (a refused panel is
   "refused: ..."); if `error_report` says a stage failed, every panel it
   kept from being built;
 - notes: a sentence or two the user should know, such as a panel that waits

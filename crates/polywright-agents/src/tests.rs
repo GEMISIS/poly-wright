@@ -1454,7 +1454,14 @@ fn every_graph_is_a_well_formed_inline_graph() {
             expected.push(LIVE_VIEW_PROTOCOL_INPUT);
         }
         if id == PANEL_DESIGNER_ID {
-            expected.extend(["storage", "scope", "recipes", "kinds", "workflow"]);
+            expected.extend([
+                "storage",
+                "scope",
+                "recipes",
+                "kinds",
+                "workflow",
+                "capabilities",
+            ]);
         }
         expected.push(AUTONOMY_INPUT);
         assert_eq!(input_names, expected, "{id}: inputs");
@@ -2489,8 +2496,18 @@ fn the_panel_designer_plans_by_reading_and_hands_back_a_brief_per_panel() {
         "none merely mirrors the file tree",
         "its panels are editors of those kinds",
         "an `items` source",
-        "a `dispatch` sink naming that agent's id from `kinds`",
-        "an agent still being set up is named the same way",
+        "a `dispatch` sink naming that agent's id, as `capabilities`",
+        "Name only an agent `kinds` lists (one still being set up included)",
+        // Every brief has a user flow, and status is live.
+        "its user flow, which every brief spells out",
+        "its first action, which works with zero items",
+        "never a fixed first item",
+        "never static text",
+        "never plan a control that writes media as text",
+        "pixel_canvas for pixel art",
+        "tile_map for a level",
+        "timeline for clips",
+        "one click never both creates an item and dispatches an agent",
         "Start it from the item-board recipe",
         "never write \"Commands: none\"",
         "Plan one panel per distinct tool or editor the task asks for",
@@ -2512,7 +2529,7 @@ fn the_panel_designer_plans_by_reading_and_hands_back_a_brief_per_panel() {
         "Prefer the native elements",
         "goes in a model3d",
         "plan a webview",
-        "always gets a note saying why nothing native fit",
+        "a note saying why nothing native fit",
         ".polywright/panels/<id>/",
     ] {
         assert!(plan.contains(phrase), "plan says {phrase:?}");
@@ -2540,6 +2557,7 @@ fn the_panel_designer_plans_by_reading_and_hands_back_a_brief_per_panel() {
         "where it is kept (`storage`)",
         "with its exact argv and its category",
         "any webview and why nothing native fits",
+        "its user flow (primary job; empty state and its first action",
         "recipe: the id of the recipe it starts from",
     ] {
         assert!(words.contains(phrase), "summary says {phrase:?}");
@@ -2603,7 +2621,14 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     assert_eq!(
         names,
         [
-            "task", "project", "storage", "scope", "recipes", "briefs", "autonomy"
+            "task",
+            "project",
+            "storage",
+            "scope",
+            "recipes",
+            "briefs",
+            "capabilities",
+            "autonomy"
         ]
     );
     let guide = &region(graph, "guide")["seed"]["literal"];

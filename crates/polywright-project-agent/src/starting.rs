@@ -23,6 +23,16 @@
 //!   kinds and the workflow ([`Service::kinds_input`],
 //!   [`Service::workflow_input`]); a panel that starts an agent still being
 //!   set up says so ([`Service::not_ready`]).
+//! - **Panels don't wait for agents.** The starting panels are built as
+//!   soon as the scaffold lands, while the agents are still designed: an
+//!   agent's design takes minutes, and one may fail. Each panel binds its
+//!   badge and its buttons to the agent's live state (an `agent_status`
+//!   source), so it shows the agent being set up, then ready or failed, as
+//!   it happens, and its dispatch says why it can't start meanwhile. A
+//!   design that fails is remembered as failed for those sources. Waiting
+//!   would hold every panel back on the slowest design, and still leave a
+//!   panel naming an agent that failed; a panel naming an agent the project
+//!   neither has nor is setting up is refused by its smoke test instead.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;

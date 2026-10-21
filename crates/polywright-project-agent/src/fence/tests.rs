@@ -311,9 +311,16 @@ fn a_designer_is_given_its_scope_the_recipes_and_its_storage() {
     assert_eq!(
         names,
         [
-            "project", "scope", "recipes", "storage", "kinds", "workflow"
+            "project",
+            "scope",
+            "recipes",
+            "storage",
+            "kinds",
+            "workflow",
+            "capabilities"
         ]
     );
+    assert_eq!(designer.context[6].1, CAPABILITIES_HEAD);
     assert!(designer.context[1].1.contains("at most 1"));
     assert_eq!(designer.context[2].1, recipe_brief());
     assert_eq!(designer.context[3].1, "committed");
@@ -539,4 +546,50 @@ fn a_fence_that_cannot_tell_what_changed_lands_nothing() {
     let mut free = designer_task(None, "Free");
     clean.hold(&mut free);
     assert_eq!(free.landing, None);
+}
+
+#[test]
+fn the_designer_is_told_who_makes_each_kind_and_its_files() {
+    use polywright_core::kind::{KindDef, KindRef};
+    use polywright_core::store::ItemStore;
+    let rig = Rig::new(Vec::new());
+    for kind in [
+        "id = \"shot\"\nname = \"Shot\"\n[[parts]]\nname = \"frame\"\naccepts = [\"image/*\"]\n",
+        "id = \"note\"\nname = \"Note\"\n",
+        "id = \"clip\"\nname = \"Clip\"\n",
+    ] {
+        let kind: KindDef = toml::from_str(kind).unwrap();
+        rig.store.inner.save_kind(&kind).unwrap();
+    }
+    let mut painter = crate::tests::routing::mine("painter", Vec::new(), false);
+    painter.produces = vec![KindRef {
+        kind: polywright_core::kind::KindId::new("shot").unwrap(),
+        slot: None,
+    }];
+    painter.route = Some(polywright_core::capability::ModelRoute {
+        provider: "meta".to_owned(),
+        model: "muse-image-1.0".to_owned(),
+    });
+    rig.store.inner.save_specialist(&painter).unwrap();
+    let unit = rig.unit();
+    let editor: polywright_backend::tools::ProposedAgent = serde_json::from_value(json!({
+        "id": "editor", "name": "Editor", "purpose": "Cuts.", "why": "Video.",
+        "produces": [{"kind": "clip"}]
+    }))
+    .unwrap();
+    unit.service
+        .state()
+        .starting_agents
+        .insert("editor".to_owned(), editor);
+    let text = unit.service.capabilities_text();
+    assert!(text.starts_with(CAPABILITIES_HEAD), "{text}");
+    assert!(
+        text.contains("- shot: made by the agent painter, with meta/muse-image-1.0; its files: frame (image/*)"),
+        "{text}"
+    );
+    assert!(text.contains("- note: no agent makes it"), "{text}");
+    assert!(
+        text.contains("- clip: made by the agent editor (being set up)"),
+        "{text}"
+    );
 }

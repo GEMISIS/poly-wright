@@ -335,9 +335,77 @@ impl Service {
             ),
             ("kinds".to_string(), self.kinds_input()),
             ("workflow".to_string(), self.workflow_input()),
+            ("capabilities".to_string(), self.capabilities_text()),
         ]);
     }
+
+    /// The panel designer's `capabilities` input: for each of the
+    /// project's kinds, which agent makes it (and the model it makes its
+    /// files with, when it is routed to one), or that none does, so a
+    /// panel's New and Make again start the agent that really makes that
+    /// kind, and the media in its parts is never written as text.
+    ///
+    /// A seam: the models-and-media summary the Project Agent and every
+    /// specialist are given takes its place once it is in.
+    pub(crate) fn capabilities_text(&self) -> String {
+        let kinds = self.kinds().map(|(kinds, _)| kinds).unwrap_or_default();
+        let mut makers: Vec<(String, String, String)> = self
+            .project_specialists()
+            .into_iter()
+            .flat_map(|agent| {
+                let model = agent
+                    .route
+                    .as_ref()
+                    .map(|route| format!(", with {}/{}", route.provider, route.model))
+                    .unwrap_or_default();
+                let made: Vec<String> = agent.produces.iter().map(|k| k.kind.to_string()).collect();
+                made.into_iter()
+                    .map(move |kind| (kind, agent.id.clone(), model.clone()))
+            })
+            .collect();
+        let starting = self.state().starting_agents.clone();
+        for agent in starting.values() {
+            for kind in &agent.produces {
+                let note = format!(" ({})", crate::starting::BEING_SET_UP);
+                makers.push((kind.kind.to_string(), agent.id.clone(), note));
+            }
+        }
+        let own = self.store.load_kinds().unwrap_or_default();
+        let mut lines = vec![CAPABILITIES_HEAD.to_string()];
+        for kind in own.iter().filter_map(|def| kinds.get(def.id.as_str())) {
+            let media: Vec<String> = kind
+                .parts
+                .iter()
+                .map(|slot| format!("{} ({})", slot.name, slot.accepts.join(", ")))
+                .collect();
+            let files = match media.is_empty() {
+                true => String::new(),
+                false => format!("; its files: {}", media.join(", ")),
+            };
+            let by: Vec<String> = makers
+                .iter()
+                .filter(|(made, _, _)| made == kind.id.as_str())
+                .map(|(_, agent, note)| format!("the agent {agent}{note}"))
+                .collect();
+            let who = match by.is_empty() {
+                true => NO_MAKER.to_string(),
+                false => format!("made by {}", by.join(" or ")),
+            };
+            lines.push(format!("- {}: {who}{files}", kind.id));
+        }
+        lines.join("\n")
+    }
 }
+
+/// What the `capabilities` input starts with.
+pub(crate) const CAPABILITIES_HEAD: &str = "Who makes each kind, and its files. A panel's New and \
+    Make again for a kind dispatch the agent that makes it, named here; its media files are made \
+    by that agent's model, never written as text. A panel's native editors (pixel_canvas, \
+    tile_map, timeline) are for the user's own touch-ups.";
+
+/// What the `capabilities` input says of a kind no agent makes.
+pub(crate) const NO_MAKER: &str = "no agent makes it: the user makes it in the panel (a form or a \
+    native editor), or a command does";
 
 /// The constraint that names the new panels `asked`, each a valid id, once
 /// and at most [`MAX_NEW_PANELS`] of them; `None` when none is.
