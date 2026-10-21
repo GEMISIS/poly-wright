@@ -15,7 +15,7 @@ use crate::decode;
 use crate::host::{Extension, RenderHost};
 use crate::view::{ElemState, Store};
 use crate::{
-    chart, form, graph, inputs, layout, live_view, log, markdown, media, table, text, tree,
+    chart, editor, form, graph, inputs, layout, live_view, log, markdown, media, table, text, tree,
 };
 
 /// What "Ask the agent to fix" says.
@@ -168,6 +168,9 @@ pub(crate) const RENDERERS: &[(&str, Draw, Click)] = &[
     ("form", form::form, Click::Own),
     ("webview", media::surface, Click::Own),
     ("live_view", live_view::live_view, Click::Own),
+    ("pixel_canvas", editor::pixel::pixel_canvas, Click::Own),
+    ("tile_map", editor::tiles::tile_map, Click::Own),
+    ("timeline", editor::timeline::timeline, Click::Own),
 ];
 
 /// The renderer for `kind`.
