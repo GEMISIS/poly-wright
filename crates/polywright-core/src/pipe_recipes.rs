@@ -10,6 +10,7 @@ use pipeui_core::recipes::{self, Recipe};
 pub const ITEM_RECIPES: &[Recipe] = &[
     Recipe {
         name: "item-board",
+        categories: &["items"],
         summary: "Every item of one kind in a table beside a preview of the picked one's first picture and clip; New and Make again start the project's agent (dispatch) on nothing or on the picked item, with the agent's live state (agent_status) on a badge and the buttons busy while it works.",
         panel: include_str!("pipe_recipes/item-board/panel.json"),
         assets: &[
@@ -29,6 +30,7 @@ pub const ITEM_RECIPES: &[Recipe] = &[
     },
     Recipe {
         name: "item-editor",
+        categories: &["items"],
         summary: "One item at a time, chosen from a dropdown: its fields in a form saved back to its record (item_update), its first picture, clip and sound beside a table of its files, a New that makes an empty one to fill in (item_create), and a Delete that always asks (item_delete).",
         panel: include_str!("pipe_recipes/item-editor/panel.json"),
         assets: &[
@@ -56,6 +58,7 @@ pub const ITEM_RECIPES: &[Recipe] = &[
     },
     Recipe {
         name: "timeline",
+        categories: &["items", "media"],
         summary: "A kind's items in order with their clips and sounds: play the current one, play through to the next when it ends, pick one from the list, move one earlier or later (its order field, through item_update), and add one at the end (item_create).",
         panel: include_str!("pipe_recipes/timeline/panel.json"),
         assets: &[
@@ -105,35 +108,6 @@ pub fn recipe_brief() -> String {
         .collect()
 }
 
-/// The kinds of project each recipe suits, by its name. A seam: pipeui's
-/// recipes are to carry their own categories, which take its place.
-pub const CATEGORIES: &[(&str, &[&str])] = &[
-    ("check-runner", &["software"]),
-    ("config-editor", &["software"]),
-    ("publish-runner", &["writing", "media", "web"]),
-    ("content-pipeline", &["writing", "media"]),
-    ("checklist", &["any"]),
-    ("reading-list", &["writing", "research"]),
-    ("metrics", &["data"]),
-    ("media-gallery", &["media", "art"]),
-    ("live-site-preview", &["web"]),
-    ("log-tail", &["software"]),
-    ("docs-viewer", &["writing", "any"]),
-    ("json-table", &["data"]),
-    ("roadmap", &["any"]),
-    ("architecture-graph", &["software"]),
-    ("file-explorer", &["any"]),
-    ("app-mock", &["software"]),
-    ("live-preview", &["game", "software"]),
-    ("level-editor", &["game"]),
-    ("sprite-editor", &["art", "game"]),
-    ("tile-map", &["game"]),
-    ("clip-timeline", &["media"]),
-    ("item-board", &["items"]),
-    ("item-editor", &["items"]),
-    ("timeline", &["items", "media"]),
-];
-
 /// The words that say a project is of each category.
 const SIGNS: &[(&str, &[&str])] = &[
     ("game", &["game", "level", "sprite", "player"]),
@@ -173,12 +147,10 @@ const SIGNS: &[(&str, &[&str])] = &[
     ("any", &[]),
 ];
 
-/// The categories recipe `name` suits; none for one not listed.
+/// The categories recipe `name` suits (its own, [`Recipe::categories`]);
+/// none for one there isn't.
 pub fn categories(name: &str) -> &'static [&'static str] {
-    CATEGORIES
-        .iter()
-        .find(|(recipe, _)| *recipe == name)
-        .map_or(&[], |(_, categories)| categories)
+    get(name).map_or(&[], |recipe| recipe.categories)
 }
 
 /// The recipes as a compact index for an agent choosing where to start:

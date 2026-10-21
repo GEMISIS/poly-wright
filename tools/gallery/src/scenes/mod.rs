@@ -25,7 +25,7 @@
 //! | `narrow.rs` | a panel built to run off the side, kept to a narrow width | panel bounds |
 //! | `task_agents.rs` | a task's Agents tree: its runs, their sub-agents, one open | agent trees |
 //! | `files.rs` | the sidebar's file browser, open and filtered | file browser |
-//! | `editors.rs` | pipeui's native editors: a sprite, a level, a cut | native editors |
+//! | `editors.rs` | pipeui's editor recipes: a sprite, a level, a cut | editing primitives |
 //! | `media.rs` | Models & media and Project models: the routing tables, the picker | routing |
 
 mod about;

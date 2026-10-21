@@ -168,9 +168,12 @@ pub(crate) const RENDERERS: &[(&str, Draw, Click)] = &[
     ("form", form::form, Click::Own),
     ("webview", media::surface, Click::Own),
     ("live_view", live_view::live_view, Click::Own),
-    ("pixel_canvas", editor::pixel::pixel_canvas, Click::Own),
-    ("tile_map", editor::tiles::tile_map, Click::Own),
-    ("timeline", editor::timeline::timeline, Click::Own),
+    ("raster", editor::raster::raster, Click::Own),
+    ("tile_grid", editor::tile_grid::tile_grid, Click::Own),
+    ("lanes", editor::lanes::lanes, Click::Own),
+    ("swatches", editor::swatches::swatches, Click::Own),
+    ("segmented", editor::segmented::segmented, Click::Own),
+    ("layer_list", editor::layer_list::layer_list, Click::Own),
 ];
 
 /// The renderer for `kind`.

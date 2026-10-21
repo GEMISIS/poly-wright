@@ -9,7 +9,7 @@ use crate::mime::{Mime, MimePattern};
 use crate::path::{ProjectPath, is_node_id};
 
 /// Every kind in the plan's table, in order.
-const PLAN_KINDS: [&str; 33] = [
+const PLAN_KINDS: [&str; 36] = [
     "column",
     "row",
     "grid",
@@ -40,9 +40,12 @@ const PLAN_KINDS: [&str; 33] = [
     "form",
     "webview",
     "live_view",
-    "pixel_canvas",
-    "tile_map",
-    "timeline",
+    "raster",
+    "tile_grid",
+    "lanes",
+    "swatches",
+    "segmented",
+    "layer_list",
 ];
 
 #[test]
@@ -258,7 +261,7 @@ fn generated_outputs_name_every_kind() {
             .as_array()
             .unwrap()
             .len(),
-        33
+        36
     );
     let guide = catalog.guide();
     let markdown = catalog.markdown();
@@ -270,7 +273,8 @@ fn generated_outputs_name_every_kind() {
             "{kind}"
         );
     }
-    assert!(guide.contains("accepts: none") && guide.contains("props: none"));
+    assert!(!guide.contains("accepts: none") && !guide.contains("props: none"));
+    assert!(guide.contains("* marks a required prop."));
     assert!(guide.contains("label* (string)"));
     assert!(guide.is_ascii(), "the guide is plain ASCII");
     for builtin in crate::builtins::BUILTINS {
@@ -281,11 +285,14 @@ fn generated_outputs_name_every_kind() {
         );
     }
     for mime in crate::wellknown::ALL {
-        assert!(guide.contains(mime), "{mime}");
+        let name = mime
+            .trim_start_matches("application/vnd.pipeui.")
+            .trim_end_matches("+json");
+        assert!(guide.contains(&format!("- {name}: {{")), "{mime}");
     }
     for line in [
         "Use a webview when no catalog element fits, and always include a \"note\" saying why.",
-        "are native editors (pixel_canvas, tile_map, timeline), never webviews",
+        "are composed from native primitives (raster, tile_grid, lanes), never webviews",
         "Never approximate a canvas with number inputs.",
         "a port typed with the file's media type",
         "targets PolyWright opens:",
@@ -368,16 +375,15 @@ fn a_host_adds_sources_and_sinks_and_the_generated_outputs_list_them() {
     assert_eq!(catalog.sink_variants().last(), Some(&REMOVE.variant()));
     let guide = host_catalog().guide();
     assert!(guide.contains(
-        "\n## records\nThe host's records of one kind.\nports: value (value: \
-         application/vnd.test.records+json), changed (event: \
-         application/vnd.pipeui.event+json), log (stream: text/plain)\n- of* (non-empty \
-         string): Which kind.\n"
+        "\n## records\nThe host's records of one kind.\nports: value \
+         (application/vnd.test.records+json), changed (event event), log (stream \
+         text/plain)\n- of* (non-empty string): Which kind.\n"
     ));
     assert!(guide.contains(
-        "\n## remove\nRemoves a record.\nports: accepts remove (event: */*); a destructive \
+        "\n## remove\nRemoves a record.\nports: accepts remove (event any); a destructive \
          action, so it asks first as a destructive command does\n"
     ));
-    assert!(guide.contains("ports: accepts save (event: application/json); emits saved"));
+    assert!(guide.contains("ports: accepts save (event json); emits saved"));
     let markdown = host_catalog().markdown();
     assert!(markdown.contains("| sources | `records` | The host's records of one kind. |"));
     assert!(markdown.contains("| sinks | `remove` | Removes a record. |"));
@@ -578,20 +584,37 @@ fn the_category_field_lists_every_category_and_reads_the_old_names() {
 }
 
 #[test]
-fn the_editors_are_inputs_that_emit_their_documents() {
+fn the_editing_primitives_are_inputs_and_documents_share_their_ports() {
     let catalog = Catalog::baseline();
-    for kind in ["pixel_canvas", "tile_map", "timeline"] {
+    for kind in ["swatches", "segmented", "layer_list"] {
         let spec = catalog.get(kind).unwrap();
         assert!(INPUT_KINDS.contains(&kind) && spec.emit("click").is_none());
-        for port in ["change", "save", "dirty"] {
-            assert!(spec.emit(port).is_some(), "{kind}.{port}");
+    }
+    for kind in ["raster", "tile_grid", "lanes"] {
+        let spec = catalog.get(kind).unwrap();
+        assert!(INPUT_KINDS.contains(&kind) && spec.emit("click").is_none());
+        for port in ["change", "save", "dirty", "can_undo", "can_redo"] {
+            assert!(spec.emit(port).is_some(), "{kind} emits {port}");
+        }
+        for port in ["ops", "undo", "redo", "save"] {
+            assert!(spec.accept(port).is_some(), "{kind} accepts {port}");
         }
         assert_eq!(spec.emit("save").unwrap().mode, PortMode::Event);
+        assert_eq!(spec.accept("undo").unwrap().mimes, ["*/*"]);
     }
-    let png = catalog.get("pixel_canvas").unwrap().emit("save").unwrap();
+    let png = catalog.get("raster").unwrap().emit("save").unwrap();
     assert_eq!(png.mimes, ["image/png"]);
+    let button = catalog.get("button").unwrap();
+    assert!(button.accept("enabled").is_some() && button.prop("value").is_some());
     let guide = catalog.guide();
     assert!(guide.contains("# Editor documents"));
     assert!(guide.contains("- The root is a column."));
-    assert!(!guide.contains("Visual editors are webviews"));
+    for gone in [
+        "pixel_canvas",
+        "tile_map",
+        "## timeline",
+        "Visual editors are webviews",
+    ] {
+        assert!(!guide.contains(gone), "{gone}");
+    }
 }

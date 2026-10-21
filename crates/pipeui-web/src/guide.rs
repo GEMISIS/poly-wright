@@ -14,10 +14,10 @@ saying why (for example "custom force-directed graph"). Prefer native
 elements for forms, tables, lists and buttons: they are faster,
 accessible, and themed.
 
-- Pixel or sprite art, a tile map or level, and a timeline of clips are
-  the native `pixel_canvas`, `tile_map` and `timeline`, never webviews.
-  Only an editor none of them covers is a webview: vector drawing, a node
-  canvas, image annotation, waveform editing. Draw its canvas in a page in
+- Pixel or sprite art, a tile map or level, and clips in time are
+  composed from the native primitives (`raster`, `tile_grid`, `lanes`),
+  never webviews. Only an editor they can't make is a webview: vector
+  drawing, a node canvas, image annotation, waveform editing. Draw its canvas in a page in
   the panel's `web/` with typed ports (the document in, each edit or save
   out), and keep the forms, tables and buttons around it native.
   Never approximate a canvas with number inputs and a "Paint" button.
@@ -99,7 +99,7 @@ mod tests {
             "reported back",
             "app-mock",
             "never reduce it to a text summary",
-            "the native `pixel_canvas`, `tile_map` and `timeline`, never webviews",
+            "composed from the native primitives (`raster`, `tile_grid`, `lanes`),",
             "Never approximate a canvas",
             "Uint8Array",
             "\"mime\": \"image/png\"",

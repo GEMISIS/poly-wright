@@ -5,7 +5,9 @@
 use std::fmt::Write as _;
 
 use super::shape::{self, Field, Key, Ty, Variant};
-use super::{Catalog, ElementSpec, HostKind, PortSpec, PropType, Surface, editors, nodes};
+use super::{
+    Catalog, ElementSpec, HostKind, PortSpec, PropType, Surface, baseline, compact, editors, nodes,
+};
 use crate::builtins::{self, Builtin};
 use crate::doc::TransformMode;
 use crate::wellknown;
@@ -39,9 +41,18 @@ a badge for its status.
 - Master-detail is a split: the list or tree on one side, the picked item's editor or details \
 on the other.
 - Tiles and figures (KPIs) go in a grid.
-- Visual editing uses the native editors: pixel_canvas for pictures and sprites, tile_map for \
-grids of tiles (levels, boards), timeline for sequences of clips. A webview is only the \
-fallback, for an editor none of them covers.
+- Visual editing composes the native primitives (raster for pixels, tile_grid for cells, lanes \
+for spans in time, with swatches, segmented and layer_list around them; see Editor \
+documents). A webview is only the fallback, for an editor they can't make.
+";
+
+/// How the element entries read.
+const ELEMENTS: &str = "\
+Port types: json is application/json, any is */*, a bare name (event, file-ref, status...) is \
+application/vnd.pipeui.<name>+json (Well-known types); spell types in full in a transform's \
+in and out. A port is a value unless marked event or stream. An element with no events of \
+its own emits click (event): modifiers and, where meaningful, what was hit. * marks a \
+required prop. A port or prop already described above is only named.
 ";
 
 /// The rules for pipes, after the generated sections.
@@ -79,8 +90,6 @@ should differ.
 const COMMANDS: &str = "\
 # Commands
 
-- argv is the program and its arguments; argv[0] is a literal and nothing ever runs through \
-a shell.
 - Arguments and env values may hold {param} placeholders ({{ and }} are literal braces); \
 env names are literal. Every placeholder needs a param: {\"from\": \"node.port\", \
 \"pointer\": \"/field\", \"pattern\": \"[a-z0-9-]+\"} or {..., \"enum\": [\"a\", \"b\"]}. A \
@@ -91,8 +100,7 @@ the project's autonomy (the user may \"always allow\" them); external (anything 
 the machine: publish, upload, deploy, send), spending and destructive always ask.
 - Anything can run a command: a click, a trigger (a file change, a timer, another command's \
 exit). Triggers from anything but an element wait min_interval_ms (default 1000) between \
-runs, so a command that rewrites the files that trigger it can't loop. on_busy says what a \
-run signal does while it runs: ignore (default), restart, or queue one more.
+runs, so a command that rewrites the files that trigger it can't loop.
 - Ports: run and cancel in; stdout, stderr, output (text streams), exit and state out. Pipe \
 state to a button's busy or a progress element.
 - With \"surface\" (see Live views) it also emits surface, title and cursor, accepts \
@@ -108,8 +116,8 @@ const LIVE_VIEWS: &str = "\
 game, a simulation, a renderer, a visualiser, a plotter, an editor viewport. Use it when the \
 user wants to watch or drive that picture as it changes. For a still picture use image, for \
 a model model3d, for a clip video, for data table, chart, graph or tree, for a web page a \
-webview with serve, and for an editor the project doesn't draw itself a native editor \
-(pixel_canvas, tile_map, timeline).
+webview with serve, and for an editor the project doesn't draw itself the editing \
+primitives (raster, tile_grid, lanes).
 - Declare \"surface\": {} on the command that runs it (category run, on_busy restart, a \
 panel.open trigger to start it with the panel), and show it with {\"kind\": \"live_view\", \
 \"id\": \"view\", \"src\": \"<command>\", \"fill\": true}: src pipes the command's surface to \
@@ -140,8 +148,8 @@ const WEBVIEWS: &str = "\
 # Webviews
 
 - Use a webview when no catalog element fits, and always include a \"note\" saying why.
-- Pixel or sprite art, a tile map or level, and a timeline of clips are native editors \
-(pixel_canvas, tile_map, timeline), never webviews. Only an editor none of them covers is a \
+- Pixel or sprite art, a tile map or level, and spans in time are composed from native \
+primitives (raster, tile_grid, lanes), never webviews. Only an editor they can't make is a \
 webview: vector drawing, a node canvas, image annotation, waveform editing. Draw its canvas \
 in a page in web/ with typed ports (the document in, each edit or save out), and use native \
 elements around it for the forms, tables and buttons. Never approximate a canvas with number \
@@ -186,8 +194,10 @@ pub(super) fn guide(catalog: &Catalog) -> String {
     out.push_str("\nAn example (the json-table recipe):\n");
     out.push_str(crate::recipes::get("json-table").map_or("", |recipe| recipe.panel));
     out.push_str("\n# Elements\n");
+    out.push_str(ELEMENTS);
+    let mut seen = Vec::new();
     for spec in catalog.specs() {
-        element(&mut out, spec);
+        element(&mut out, spec, &mut seen);
     }
     out.push('\n');
     out.push_str(editors::DOCUMENTS);
@@ -249,14 +259,13 @@ pub(super) fn guide(catalog: &Catalog) -> String {
     out.push('\n');
     out.push_str(PIPES);
     out.push_str("\n# Well-known types\n");
+    out.push_str(
+        "Each is application/vnd.pipeui.<name>+json; a field marked ? may be absent, a|b is \
+         one of them, [T] a list.\n",
+    );
     for mime in wellknown::ALL {
-        let body: serde_json::Map<String, serde_json::Value> = wellknown::schema(mime)
-            .and_then(|schema| schema.as_object().cloned())
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|(key, _)| key != "$schema" && key != "title")
-            .collect();
-        let _ = writeln!(out, "- {mime}: {}", serde_json::Value::Object(body));
+        let schema = wellknown::schema(mime).unwrap_or_default();
+        let _ = writeln!(out, "- {}: {}", short_mime(mime), compact::shape(&schema));
     }
     out.push('\n');
     out.push_str(WEBVIEWS);
@@ -265,8 +274,9 @@ pub(super) fn guide(catalog: &Catalog) -> String {
     out
 }
 
-/// One element's entry.
-fn element(out: &mut String, spec: &ElementSpec) {
+/// One element's entry; a port or prop line in `seen` (described for an
+/// earlier element) is only named.
+fn element(out: &mut String, spec: &ElementSpec, seen: &mut Vec<String>) {
     let _ = writeln!(out, "\n## {}\n{}", spec.kind, spec.summary);
     if let Surface::Web(_) = spec.surface {
         out.push_str("A web surface: give it height or fill; never inside a scroll.\n");
@@ -274,38 +284,60 @@ fn element(out: &mut String, spec: &ElementSpec) {
         out.push_str("A live surface: give it height or fill; never inside a scroll.\n");
     }
     for (side, ports) in [("accepts", spec.accepts), ("emits", spec.emits)] {
+        let ports: Vec<&PortSpec> = ports
+            .iter()
+            .filter(|port| **port != baseline::CLICK)
+            .collect();
         if ports.is_empty() {
-            let _ = writeln!(out, "{side}: none");
             continue;
         }
         let _ = writeln!(out, "{side}:");
         for port in ports {
-            let _ = writeln!(
-                out,
-                "  {} ({}: {}): {}",
-                port.name,
-                port.mode.as_str(),
-                port.mimes.join(", "),
-                port.doc
-            );
+            line(out, seen, port_name(port), port.doc);
         }
     }
-    if spec.props.is_empty() {
-        out.push_str("props: none\n");
-    } else {
-        out.push_str("props (* required):\n");
+    if !spec.props.is_empty() {
+        out.push_str("props:\n");
         for prop in spec.props {
             let star = if prop.required { "*" } else { "" };
-            let _ = writeln!(
-                out,
-                "  {}{star} ({}): {}",
-                prop.name,
-                prop_type(prop.ty),
-                prop.doc
-            );
+            let name = format!("{}{star} ({})", prop.name, prop_type(prop.ty));
+            line(out, seen, name, prop.doc);
         }
     }
     let _ = writeln!(out, "example: {}", spec.example);
+}
+
+/// `  name: doc`, or only `  name` when that line was written before.
+fn line(out: &mut String, seen: &mut Vec<String>, name: String, doc: &str) {
+    let full = format!("  {name}: {doc}");
+    if seen.contains(&full) {
+        let _ = writeln!(out, "  {name}");
+    } else {
+        let _ = writeln!(out, "{full}");
+        seen.push(full);
+    }
+}
+
+/// A media type as the guide writes it: json, any, a well-known type's
+/// bare name, or in full.
+pub(super) fn short_mime(mime: &str) -> &str {
+    match mime {
+        "application/json" => "json",
+        "*/*" => "any",
+        _ => mime
+            .strip_prefix("application/vnd.pipeui.")
+            .and_then(|rest| rest.strip_suffix("+json"))
+            .unwrap_or(mime),
+    }
+}
+
+/// `name (types)`, with its mode before the types unless it is a value.
+fn port_name(port: &PortSpec) -> String {
+    let types: Vec<&str> = port.mimes.iter().map(|mime| short_mime(mime)).collect();
+    match port.mode {
+        crate::payload::PortMode::Value => format!("{} ({})", port.name, types.join(", ")),
+        mode => format!("{} ({} {})", port.name, mode.as_str(), types.join(", ")),
+    }
 }
 
 /// How a prop's type reads.
@@ -324,16 +356,12 @@ fn prop_type(ty: PropType) -> String {
     }
 }
 
-/// `name (mode: types)` for each port, or `none`.
+/// `name (types)` for each port, or `none`.
 pub(super) fn port_list(ports: &[PortSpec]) -> String {
     if ports.is_empty() {
         return "none".to_owned();
     }
-    ports
-        .iter()
-        .map(|p| format!("{} ({}: {})", p.name, p.mode.as_str(), p.mimes.join(", ")))
-        .collect::<Vec<_>>()
-        .join(", ")
+    ports.iter().map(port_name).collect::<Vec<_>>().join(", ")
 }
 
 /// One line per field, `prefix` before each, with the fields of nested
@@ -391,16 +419,33 @@ fn ty_name(ty: Ty) -> String {
 }
 
 /// Each kind of a tagged node with its fields, and `ports(variant)` when
-/// it says something.
+/// it says something. A field just as an earlier kind's is named, not
+/// described again.
 fn variants(out: &mut String, list: &[Variant], ports: &dyn Fn(&Variant) -> String) {
+    let mut seen: Vec<&Field> = Vec::new();
     for variant in list {
         let _ = writeln!(out, "\n## {}\n{}", variant.kind, variant.doc);
         let extra = ports(variant);
         if !extra.is_empty() {
             let _ = writeln!(out, "ports: {extra}");
         }
-        field_lines(out, variant.fields, "");
+        let (again, new): (Vec<&Field>, Vec<&Field>) = variant
+            .fields
+            .iter()
+            .partition(|field| seen.iter().any(|had| same(had, field)));
+        let new: Vec<Field> = new.into_iter().copied().collect();
+        field_lines(out, &new, "");
+        if !again.is_empty() {
+            let names: Vec<&str> = again.iter().map(|field| field.name).collect();
+            let _ = writeln!(out, "- {}: as above", names.join(", "));
+        }
+        seen.extend(variant.fields);
     }
+}
+
+/// Whether two fields read the same.
+fn same(a: &Field, b: &Field) -> bool {
+    (a.name, a.required, a.doc) == (b.name, b.required, b.doc) && ty_name(a.ty) == ty_name(b.ty)
 }
 
 /// One builtin's entry.
@@ -413,13 +458,14 @@ fn builtin_entry(out: &mut String, builtin: &Builtin) {
         .inputs
         .iter()
         .map(|(name, mime, _, optional)| {
-            format!("{name}{} ({mime})", if *optional { "?" } else { "" })
+            let optional = if *optional { "?" } else { "" };
+            format!("{name}{optional} ({})", short_mime(mime))
         })
         .collect();
     let outs: Vec<String> = builtin
         .outputs
         .iter()
-        .map(|(name, mime)| format!("{name} ({mime})"))
+        .map(|(name, mime)| format!("{name} ({})", short_mime(mime)))
         .collect();
     let _ = writeln!(
         out,

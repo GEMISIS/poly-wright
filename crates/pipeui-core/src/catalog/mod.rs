@@ -23,6 +23,7 @@
 //!   sit inside `scroll` and take `height` or `fill`.
 
 mod baseline;
+mod compact;
 mod editors;
 mod guide;
 pub mod nodes;
@@ -38,9 +39,10 @@ use shape::{Field, Variant};
 
 /// Element kinds that take user input and therefore emit value events
 /// instead of `click`. `webview` emits only its declared ports and `ready`;
-/// `live_view` sends its input to the app; the editors (`pixel_canvas`,
-/// `tile_map`, `timeline`) emit their documents.
-pub const INPUT_KINDS: [&str; 11] = [
+/// `live_view` sends its input to the app; the editing primitives
+/// (`raster`, `tile_grid`, `lanes`, `swatches`, `segmented`, `layer_list`)
+/// emit their documents, picks and edits.
+pub const INPUT_KINDS: [&str; 14] = [
     "button",
     "text_input",
     "number",
@@ -49,9 +51,12 @@ pub const INPUT_KINDS: [&str; 11] = [
     "form",
     "webview",
     "live_view",
-    "pixel_canvas",
-    "tile_map",
-    "timeline",
+    "raster",
+    "tile_grid",
+    "lanes",
+    "swatches",
+    "segmented",
+    "layer_list",
 ];
 
 /// One port an element accepts or emits.
@@ -228,7 +233,7 @@ pub struct Catalog {
 }
 
 impl Catalog {
-    /// Every baseline element, the native editors, and the `file` open
+    /// Every baseline element, the editing primitives, and the `file` open
     /// target.
     pub fn baseline() -> Self {
         Self {

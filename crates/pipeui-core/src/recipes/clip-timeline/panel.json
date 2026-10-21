@@ -2,19 +2,34 @@
   "pipeui": 1,
   "id": "clip-timeline",
   "title": "Cut",
-  "description": "Assembles a cut from edit/cut.json in the native timeline: drag clips to move them along or across tracks, drag their ends to trim them, split one at the playhead (S), and play through, the preview showing the clip under the playhead. Double-click a file in the media tree to add it as a clip on a track of its kind. Save or Cmd/Ctrl+S writes the edit list back, creating the file the first time; the badge says whether there are unsaved edits. edit/cut.json and media/ stand for the project's own files; the list follows Editor documents, and fields it doesn't know are kept.",
+  "description": "One way to compose a timeline; adapt it. Transport and edit buttons (play, split, delete, snap, history, Save), a media tree whose double-clicked files are added as spans, a preview (a video or picture tab, and the sound) driven by the lanes' cue, and the lanes editing edit/cut.json: drag spans along or across lanes of their kind, drag their ends to trim, scrub the ruler. Gestures edit natively; the preview changes only when the playhead enters a span, jumps, starts or stops. Save writes the document back, creating the file the first time. edit/cut.json and media/ stand for the project's own files; the document follows Editor documents.",
   "ui": {"kind": "column", "children": [
     {"kind": "row", "children": [
+      {"kind": "button", "id": "play", "label": "Play / Pause", "style": "primary"},
+      {"kind": "button", "id": "split", "label": "Split"},
+      {"kind": "button", "id": "delete", "label": "Delete"},
+      {"kind": "toggle", "id": "snap", "label": "Snap"},
+      {"kind": "button", "id": "undo", "label": "Undo", "disabled": true},
+      {"kind": "button", "id": "redo", "label": "Redo", "disabled": true},
+      {"kind": "button", "id": "save", "label": "Save"},
       {"kind": "badge", "id": "saved", "text": "Saved", "level": "ok"}
     ]},
     {"kind": "split", "ratio": 0.25, "children": [
-      {"kind": "tree", "id": "media", "root": "media", "height": 480},
-      {"kind": "timeline", "id": "cut", "height": 480, "label": "Cut"}
+      {"kind": "tree", "id": "media", "expand": 2, "height": 520},
+      {"kind": "column", "children": [
+        {"kind": "tabs", "id": "preview", "labels": ["Video", "Picture"], "children": [
+          {"kind": "video", "id": "picture-video", "height": 220, "fit": "contain"},
+          {"kind": "image", "id": "picture-still", "alt": "The picture under the playhead", "fit": "contain", "height": 220}
+        ]},
+        {"kind": "audio", "id": "sound", "height": 120},
+        {"kind": "lanes", "id": "cut", "height": 200, "label": "Cut"}
+      ]}
     ]}
   ]},
   "sources": {
     "list": {"kind": "file", "path": "edit/cut.json", "mime": "application/json"},
-    "clips": {"kind": "files", "globs": ["media/**"]}
+    "clips": {"kind": "files", "globs": ["media/**"]},
+    "snapping": {"kind": "state", "initial": true}
   },
   "transforms": {
     "saved-status": {
@@ -28,28 +43,84 @@
          "expect": {"status": {"json": {"level": "ok", "text": "Saved"}}}}
       ]
     },
-    "to-clip": {
+    "to-span": {
       "kind": "js",
-      "src": "transforms/to-clip.js",
+      "src": "transforms/to-span.js",
       "in": {"open": {"mime": "application/vnd.pipeui.open+json", "mode": "event"}},
-      "out": {"clip": {"mime": "application/json", "mode": "event"}},
+      "out": {"op": {"mime": "application/json", "mode": "event"}},
       "tests": [
-        {"name": "an opened file is a clip",
+        {"name": "an opened file is added",
          "inputs": {"open": {"json": {"target": "file", "path": "media/intro.mp4"}}},
-         "expect": {"clip": {"json": {"src": "media/intro.mp4"}}}}
+         "expect": {"op": {"json": {"op": "add", "src": "media/intro.mp4"}}}}
+      ]
+    },
+    "preview-cue": {
+      "kind": "js",
+      "src": "transforms/preview.js",
+      "in": {"cue": {"mime": "application/json", "mode": "event"}},
+      "out": {
+        "video": "application/vnd.pipeui.file-ref+json",
+        "still": "application/vnd.pipeui.file-ref+json",
+        "tab": "application/json",
+        "video_seek": {"mime": "application/json", "mode": "event"},
+        "video_play": {"mime": "application/json", "mode": "event"},
+        "video_pause": {"mime": "application/json", "mode": "event"},
+        "sound": "application/vnd.pipeui.file-ref+json",
+        "sound_seek": {"mime": "application/json", "mode": "event"},
+        "sound_play": {"mime": "application/json", "mode": "event"},
+        "sound_pause": {"mime": "application/json", "mode": "event"}
+      },
+      "tests": [
+        {"name": "a playing video and its music are cued",
+         "inputs": {"cue": {"json": {"time": 6, "playing": true, "spans": [
+           {"lane": "v1", "kind": "video", "span": {"id": "s2", "src": "media/forest.mp4", "start": 4.5, "duration": 6, "in": 2}, "offset": 3.5},
+           {"lane": "a1", "kind": "audio", "span": {"id": "s4", "src": "media/theme.mp3", "start": 0, "duration": 15}, "offset": 6}
+         ]}}},
+         "expect": {"video": {"json": {"path": "media/forest.mp4"}}, "tab": {"json": 0},
+                    "video_seek": {"json": 3.5}, "video_play": {"json": null},
+                    "sound": {"json": {"path": "media/theme.mp3"}}, "sound_seek": {"json": 6},
+                    "sound_play": {"json": null}}},
+        {"name": "a picture shows in its tab and nothing plays",
+         "inputs": {"cue": {"json": {"time": 1, "playing": false, "spans": [
+           {"lane": "t1", "kind": "image", "span": {"id": "s5", "src": "art/title.png", "start": 1, "duration": 3}, "offset": 0}
+         ]}}},
+         "expect": {"still": {"json": {"path": "art/title.png"}}, "tab": {"json": 1},
+                    "video_pause": {"json": null}, "sound_pause": {"json": null}}}
       ]
     }
   },
   "sinks": {
-    "save": {"kind": "file", "path": "edit/cut.json", "mime": "application/json", "create": true}
+    "file": {"kind": "file", "path": "edit/cut.json", "mime": "application/json", "create": true}
   },
   "pipes": [
     {"from": "list.value", "to": "cut.value"},
     {"from": "clips.value", "to": "media.value"},
-    {"from": "media.open", "to": "to-clip.open"},
-    {"from": "to-clip.clip", "to": "cut.add"},
-    {"from": "cut.save", "to": "save.write"},
+    {"from": "media.open", "to": "to-span.open"},
+    {"from": "to-span.op", "to": "cut.ops"},
+    {"from": "play.click", "to": "cut.play"},
+    {"from": "split.click", "to": "cut.split"},
+    {"from": "delete.click", "to": "cut.delete"},
+    {"from": "snapping.value", "to": "snap.value"},
+    {"from": "snapping.value", "to": "cut.snap"},
+    {"from": "snap.value", "to": "cut.snap"},
+    {"from": "undo.click", "to": "cut.undo"},
+    {"from": "redo.click", "to": "cut.redo"},
+    {"from": "save.click", "to": "cut.save"},
+    {"from": "cut.can_undo", "to": "undo.enabled"},
+    {"from": "cut.can_redo", "to": "redo.enabled"},
+    {"from": "cut.save", "to": "file.write"},
     {"from": "cut.dirty", "to": "saved-status.dirty"},
-    {"from": "saved-status.status", "to": "saved.value"}
+    {"from": "saved-status.status", "to": "saved.value"},
+    {"from": "cut.cue", "to": "preview-cue.cue"},
+    {"from": "preview-cue.video", "to": "picture-video.src"},
+    {"from": "preview-cue.still", "to": "picture-still.src"},
+    {"from": "preview-cue.tab", "to": "preview.selected"},
+    {"from": "preview-cue.video_seek", "to": "picture-video.seek"},
+    {"from": "preview-cue.video_play", "to": "picture-video.play"},
+    {"from": "preview-cue.video_pause", "to": "picture-video.pause"},
+    {"from": "preview-cue.sound", "to": "sound.src"},
+    {"from": "preview-cue.sound_seek", "to": "sound.seek"},
+    {"from": "preview-cue.sound_play", "to": "sound.play"},
+    {"from": "preview-cue.sound_pause", "to": "sound.pause"}
   ]
 }

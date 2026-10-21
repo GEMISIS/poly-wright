@@ -94,13 +94,22 @@
           "$ref": "#/$defs/element-live_view"
         },
         {
-          "$ref": "#/$defs/element-pixel_canvas"
+          "$ref": "#/$defs/element-raster"
         },
         {
-          "$ref": "#/$defs/element-tile_map"
+          "$ref": "#/$defs/element-tile_grid"
         },
         {
-          "$ref": "#/$defs/element-timeline"
+          "$ref": "#/$defs/element-lanes"
+        },
+        {
+          "$ref": "#/$defs/element-swatches"
+        },
+        {
+          "$ref": "#/$defs/element-segmented"
+        },
+        {
+          "$ref": "#/$defs/element-layer_list"
         }
       ]
     },
@@ -113,11 +122,11 @@
           "type": "boolean"
         },
         "fill": {
-          "description": "Take the rest of the panel's height; a web surface or live_view needs this or height.",
+          "description": "Take the rest of the panel's height.",
           "type": "boolean"
         },
         "height": {
-          "description": "Height in points; a web surface or live_view needs this or fill.",
+          "description": "Height in points.",
           "maximum": 2000,
           "minimum": 120,
           "type": "integer"
@@ -202,7 +211,7 @@
           "const": "button"
         },
         "label": {
-          "description": "What the control is called; screen readers read it.",
+          "description": "Its name, shown and read aloud.",
           "type": "string"
         },
         "style": {
@@ -213,6 +222,9 @@
             "danger",
             "plain"
           ]
+        },
+        "value": {
+          "description": "JSON its click carries as value: an op for an editor's ops, say."
         }
       },
       "required": [
@@ -342,7 +354,7 @@
       "description": "Stacks its children top to bottom.",
       "properties": {
         "align": {
-          "description": "How children line up across the cross axis (a column's width, a row's height): start (default), center, end, or stretch to fill it.",
+          "description": "Children across the cross axis (a column's width, a row's height); default start.",
           "enum": [
             "start",
             "center",
@@ -561,12 +573,78 @@
       ],
       "type": "object"
     },
+    "element-lanes": {
+      "additionalProperties": false,
+      "description": "Edits spans in time on lanes (clips, shots, tasks): move, trim, split, snap, zoom, scrub and play a playhead. It previews nothing: pipe cue to video, audio or image elements.",
+      "properties": {
+        "height": {
+          "description": "Points (default 360).",
+          "maximum": 2000,
+          "minimum": 120,
+          "type": "integer"
+        },
+        "id": {
+          "description": "The node id; needed only when a pipe or param names it.",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "type": "string"
+        },
+        "kind": {
+          "const": "lanes"
+        },
+        "label": {
+          "description": "Its name, for screen readers.",
+          "type": "string"
+        },
+        "snap": {
+          "description": "Snap at first (default true).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "element-layer_list": {
+      "additionalProperties": false,
+      "description": "Layers in order: show, lock, rename (double-click, F2), reorder, add, remove. Emits each edit as a layer op for tile_grid's ops.",
+      "properties": {
+        "editable": {
+          "description": "Allow edits (default true).",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "The node id; needed only when a pipe or param names it.",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "type": "string"
+        },
+        "items": {
+          "description": "The layers at first."
+        },
+        "kind": {
+          "const": "layer_list"
+        },
+        "label": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "locks": {
+          "description": "Lock toggles (default true).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "label"
+      ],
+      "type": "object"
+    },
     "element-live_view": {
       "additionalProperties": false,
       "description": "A live view of something the panel runs that draws its own picture (a game, a simulation, a renderer, a visualiser, an editor viewport), to watch or drive; never for still pictures, charts or pages.",
       "properties": {
         "fill": {
-          "description": "Take the rest of the panel's height; a web surface or live_view needs this or height.",
+          "description": "Take the rest of the panel's height.",
           "type": "boolean"
         },
         "fit": {
@@ -586,7 +664,7 @@
           ]
         },
         "height": {
-          "description": "Height in points; a web surface or live_view needs this or fill.",
+          "description": "Height in points.",
           "maximum": 2000,
           "minimum": 120,
           "type": "integer"
@@ -626,7 +704,7 @@
       "description": "Streaming text output, ANSI colors kept, following the end.",
       "properties": {
         "fill": {
-          "description": "Take the rest of the panel's height; a web surface or live_view needs this or height.",
+          "description": "Take the rest of the panel's height.",
           "type": "boolean"
         },
         "follow": {
@@ -700,11 +778,11 @@
           "description": "Per-part notes: {\"arm\": {\"text\": \"...\"}}."
         },
         "fill": {
-          "description": "Take the rest of the panel's height; a web surface or live_view needs this or height.",
+          "description": "Take the rest of the panel's height.",
           "type": "boolean"
         },
         "height": {
-          "description": "Height in points; a web surface or live_view needs this or fill.",
+          "description": "Height in points.",
           "maximum": 2000,
           "minimum": 120,
           "type": "integer"
@@ -744,7 +822,7 @@
           "const": "number"
         },
         "label": {
-          "description": "What the control is called; screen readers read it.",
+          "description": "Its name, shown and read aloud.",
           "type": "string"
         },
         "max": {
@@ -774,61 +852,6 @@
       ],
       "type": "object"
     },
-    "element-pixel_canvas": {
-      "additionalProperties": false,
-      "description": "A pixel editor for small pictures (sprites, icons, textures, tiles): pencil, eraser, fill, picker, line, rectangle, selection, palette, zoom, undo; optional animation frames with onion skin and a play preview. Use it, not a webview, to draw or touch up a picture.",
-      "properties": {
-        "fps": {
-          "description": "Frames per second of the play preview (default 8).",
-          "maximum": 60,
-          "minimum": 1,
-          "type": "integer"
-        },
-        "frames": {
-          "description": "Read the picture as a strip of this many equal frames side by side, an animation (default 1).",
-          "maximum": 64,
-          "minimum": 1,
-          "type": "integer"
-        },
-        "grid": {
-          "description": "Show the pixel grid when zoomed in (default true).",
-          "type": "boolean"
-        },
-        "height": {
-          "description": "The editing area's height in points (default 360).",
-          "maximum": 2000,
-          "minimum": 160,
-          "type": "integer"
-        },
-        "id": {
-          "description": "The node id; needed only when a pipe or param names it.",
-          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
-          "type": "string"
-        },
-        "kind": {
-          "const": "pixel_canvas"
-        },
-        "label": {
-          "description": "What screen readers call it.",
-          "type": "string"
-        },
-        "palette": {
-          "description": "The colors to offer until palette delivers some."
-        },
-        "size": {
-          "description": "A blank canvas's size in pixels, \"WxH\" (default 32x32, at most 1024x1024).",
-          "type": "string"
-        },
-        "src": {
-          "description": "A project path or a panel-folder asset, edited until src delivers one; a missing file starts blank, to be created on save.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "kind"
-      ],
-      "type": "object"
-    },
     "element-progress": {
       "additionalProperties": false,
       "description": "A progress bar, or a spinner while indeterminate.",
@@ -851,12 +874,80 @@
       ],
       "type": "object"
     },
+    "element-raster": {
+      "additionalProperties": false,
+      "description": "Edits a picture's pixels (sprites, icons, textures), optionally animation frames, with zoom, grid and onion skin. Gestures apply the tool natively.",
+      "properties": {
+        "color": {
+          "description": "The first color.",
+          "type": "string"
+        },
+        "fps": {
+          "description": "Play speed (default 8).",
+          "maximum": 60,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "frames": {
+          "description": "Frames side by side in the picture.",
+          "maximum": 64,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "grid": {
+          "description": "Pixel grid (default true).",
+          "type": "boolean"
+        },
+        "height": {
+          "description": "Points (default 360).",
+          "maximum": 2000,
+          "minimum": 120,
+          "type": "integer"
+        },
+        "id": {
+          "description": "The node id; needed only when a pipe or param names it.",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "type": "string"
+        },
+        "kind": {
+          "const": "raster"
+        },
+        "label": {
+          "description": "Its name, for screen readers.",
+          "type": "string"
+        },
+        "onion": {
+          "description": "Onion skin at first.",
+          "type": "boolean"
+        },
+        "size": {
+          "description": "Blank size \"WxH\" (default 32x32).",
+          "type": "string"
+        },
+        "src": {
+          "description": "Until src delivers; a missing file starts blank.",
+          "type": "string"
+        },
+        "strip": {
+          "description": "Show the frames as thumbnails.",
+          "type": "boolean"
+        },
+        "tool": {
+          "description": "The first tool.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
     "element-row": {
       "additionalProperties": false,
       "description": "Lays its children out left to right.",
       "properties": {
         "align": {
-          "description": "How children line up across the cross axis (a column's width, a row's height): start (default), center, end, or stretch to fill it.",
+          "description": "Children across the cross axis (a column's width, a row's height); default start.",
           "enum": [
             "start",
             "center",
@@ -924,6 +1015,36 @@
       ],
       "type": "object"
     },
+    "element-segmented": {
+      "additionalProperties": false,
+      "description": "One of a few choices (a tool, a mode) as buttons with optional icon and one-key shortcut (while no text field has focus). Emits its first choice when shown.",
+      "properties": {
+        "id": {
+          "description": "The node id; needed only when a pipe or param names it.",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "type": "string"
+        },
+        "kind": {
+          "const": "segmented"
+        },
+        "label": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "options": {
+          "description": "[{\"value\" (any JSON), \"label\", \"icon\", \"key\": \"B\"}] or values."
+        },
+        "value": {
+          "description": "The first choice."
+        }
+      },
+      "required": [
+        "kind",
+        "label",
+        "options"
+      ],
+      "type": "object"
+    },
     "element-select": {
       "additionalProperties": false,
       "description": "A dropdown of options.",
@@ -937,7 +1058,7 @@
           "const": "select"
         },
         "label": {
-          "description": "What the control is called; screen readers read it.",
+          "description": "Its name, shown and read aloud.",
           "type": "string"
         },
         "options": {
@@ -984,6 +1105,53 @@
       },
       "required": [
         "kind"
+      ],
+      "type": "object"
+    },
+    "element-swatches": {
+      "additionalProperties": false,
+      "description": "A palette of colors, or of an atlas picture's cells. Emits its first pick when shown.",
+      "properties": {
+        "atlas": {
+          "description": "Offer its cells instead.",
+          "type": "string"
+        },
+        "cell": {
+          "description": "Cell pixels \"WxH\" (16x16).",
+          "type": "string"
+        },
+        "count": {
+          "description": "At most this many cells.",
+          "maximum": 4096,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "editable": {
+          "description": "Add and remove colors.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "The node id; needed only when a pipe or param names it.",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "type": "string"
+        },
+        "items": {
+          "description": "The colors at first."
+        },
+        "kind": {
+          "const": "swatches"
+        },
+        "label": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "value": {
+          "description": "The first pick."
+        }
+      },
+      "required": [
+        "kind",
+        "label"
       ],
       "type": "object"
     },
@@ -1103,7 +1271,7 @@
           "const": "text_input"
         },
         "label": {
-          "description": "What the control is called; screen readers read it.",
+          "description": "Its name, shown and read aloud.",
           "type": "string"
         },
         "max_length": {
@@ -1131,14 +1299,14 @@
       ],
       "type": "object"
     },
-    "element-tile_map": {
+    "element-tile_grid": {
       "additionalProperties": false,
-      "description": "A tile map editor over a tileset picture: layers, paint, erase, fill, rectangle, a tile picker, objects (points with a type and properties), zoom, undo. Use it, not a webview, for any grid of tiles: a level, a board, a floor plan.",
+      "description": "Edits layers of cells drawn from an atlas picture (levels, boards, floor plans), with typed objects on top. Gestures apply the tool natively.",
       "properties": {
         "height": {
-          "description": "The editing area's height in points (default 360).",
+          "description": "Points (default 360).",
           "maximum": 2000,
-          "minimum": 160,
+          "minimum": 120,
           "type": "integer"
         },
         "id": {
@@ -1147,73 +1315,34 @@
           "type": "string"
         },
         "kind": {
-          "const": "tile_map"
+          "const": "tile_grid"
         },
         "label": {
-          "description": "What screen readers call it.",
+          "description": "Its name, for screen readers.",
           "type": "string"
         },
         "layers": {
-          "description": "A new map's layer names (default [\"ground\"]).",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "object_types": {
-          "description": "The types an object can be placed as (default [\"marker\"]).",
+          "description": "New map's layers.",
           "items": {
             "type": "string"
           },
           "type": "array"
         },
         "size": {
-          "description": "A new map's size in tiles, \"WxH\" (default 16x12).",
+          "description": "New map's cells \"WxH\" (16x12).",
           "type": "string"
         },
         "tile_size": {
-          "description": "A new map's tile size in pixels, \"WxH\" (default 16x16).",
+          "description": "New map's cell pixels \"WxH\" (16x16).",
           "type": "string"
         },
         "tileset": {
-          "description": "The tileset picture, until the map or the tileset port names one.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "kind"
-      ],
-      "type": "object"
-    },
-    "element-timeline": {
-      "additionalProperties": false,
-      "description": "A timeline editor: tracks of clips (video, audio, pictures, any item) to move, trim, split and reorder across tracks, with snapping, a playhead and a play preview. Use it, not a webview, to assemble a sequence.",
-      "properties": {
-        "height": {
-          "description": "The editing area's height in points (default 360).",
-          "maximum": 2000,
-          "minimum": 160,
-          "type": "integer"
-        },
-        "id": {
-          "description": "The node id; needed only when a pipe or param names it.",
-          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "description": "Until the document names one.",
           "type": "string"
         },
-        "kind": {
-          "const": "timeline"
-        },
-        "label": {
-          "description": "What screen readers call it.",
+        "tool": {
+          "description": "The first tool.",
           "type": "string"
-        },
-        "preview": {
-          "description": "Show the preview above the tracks (default true).",
-          "type": "boolean"
-        },
-        "snap": {
-          "description": "Snap clips to each other's edges and the playhead (default true).",
-          "type": "boolean"
         }
       },
       "required": [
@@ -1234,7 +1363,7 @@
           "const": "toggle"
         },
         "label": {
-          "description": "What the control is called; screen readers read it.",
+          "description": "Its name, shown and read aloud.",
           "type": "string"
         }
       },
@@ -1290,7 +1419,7 @@
           "type": "boolean"
         },
         "fill": {
-          "description": "Take the rest of the panel's height; a web surface or live_view needs this or height.",
+          "description": "Take the rest of the panel's height.",
           "type": "boolean"
         },
         "fit": {
@@ -1301,7 +1430,7 @@
           ]
         },
         "height": {
-          "description": "Height in points; a web surface or live_view needs this or fill.",
+          "description": "Height in points.",
           "maximum": 2000,
           "minimum": 120,
           "type": "integer"
@@ -1360,11 +1489,11 @@
           "type": "object"
         },
         "fill": {
-          "description": "Take the rest of the panel's height; a web surface or live_view needs this or height.",
+          "description": "Take the rest of the panel's height.",
           "type": "boolean"
         },
         "height": {
-          "description": "Height in points; a web surface or live_view needs this or fill.",
+          "description": "Height in points.",
           "maximum": 2000,
           "minimum": 120,
           "type": "integer"

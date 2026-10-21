@@ -1,16 +1,19 @@
-//! pipeui's native editors as a panel shows them, each on its own: a
-//! sprite in `pixel_canvas`, a level in `tile_map` over a made-up tileset,
-//! and a cut in `timeline` with its playhead partway through.
+//! pipeui's editor recipes as a panel shows them, each composed from the
+//! editing primitives and run through its own pipes: a sprite in
+//! sprite-editor, a level in tile-map over a made-up tileset, and a cut in
+//! clip-timeline with its playhead partway through.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use eframe::egui::{Color32, ColorImage, Ui};
-use pipeui_egui::pipeui_core::compile::Compiled;
-use pipeui_egui::pipeui_core::diag::Report;
-use pipeui_egui::pipeui_core::doc;
-use pipeui_egui::pipeui_core::engine::Update;
-use pipeui_egui::pipeui_core::payload::{Payload, Signal};
+use pipeui_egui::pipeui_core::catalog::Catalog;
+use pipeui_egui::pipeui_core::compile::compile;
+use pipeui_egui::pipeui_core::engine::{Effect, Engine, Input, Update};
+use pipeui_egui::pipeui_core::payload::{ContentHash, Payload, Signal};
+use pipeui_egui::pipeui_core::recipes;
+use pipeui_egui::pipeui_core::wellknown::FileRef;
 use pipeui_egui::{ImageKey, ImageRequest, ImageSource, PanelView, StandaloneHost, Theme};
 use polywright_ui::theme::series::{DARK_SERIES, LIGHT_SERIES};
 use polywright_ui::theme::{Text, colors, radius, space};
@@ -22,16 +25,16 @@ use super::{Kind, Scene};
 pub fn scenes() -> Vec<Scene> {
     vec![
         Scene {
-            name: "editor-pixel-canvas",
-            kind: Kind::Ui(pixel_canvas),
+            name: "editor-sprite",
+            kind: Kind::Ui(sprite),
         },
         Scene {
             name: "editor-tile-map",
             kind: Kind::Ui(tile_map),
         },
         Scene {
-            name: "editor-timeline",
-            kind: Kind::Ui(timeline),
+            name: "editor-clip-timeline",
+            kind: Kind::Ui(clip_timeline),
         },
     ]
 }
@@ -57,7 +60,7 @@ const MUSHROOM: [&str; 16] = [
     "................",
 ];
 
-/// The mushroom as a picture.
+/// The mushroom as a strip of four frames, bobbing a pixel up and down.
 fn mushroom() -> ColorImage {
     let color = |letter: char| match letter {
         'k' => Color32::from_rgb(0x2b, 0x1d, 0x2e),
@@ -66,11 +69,18 @@ fn mushroom() -> ColorImage {
         's' => Color32::from_rgb(0xf2, 0xd7, 0xb6),
         _ => Color32::TRANSPARENT,
     };
-    let pixels = MUSHROOM.iter().flat_map(|row| row.chars().map(color)).collect();
-    ColorImage::new([16, 16], pixels)
+    let mut pixels = vec![Color32::TRANSPARENT; 64 * 16];
+    for (frame, lift) in [0usize, 1, 0, 1].into_iter().enumerate() {
+        for (y, row) in MUSHROOM.iter().enumerate().skip(lift) {
+            for (x, letter) in row.chars().enumerate() {
+                pixels[(y - lift) * 64 + frame * 16 + x] = color(letter);
+            }
+        }
+    }
+    ColorImage::new([64, 16], pixels)
 }
 
-/// A tileset of eight 8x8 tiles, four across: grass, dirt, water, stone,
+/// A tileset of eight 16x16 tiles, four across: grass, dirt, water, stone,
 /// wall, flowers, sand, shadow; each speckled so its pattern shows.
 fn tileset() -> ColorImage {
     let tiles: [(Color32, Color32); 8] = [
@@ -83,66 +93,66 @@ fn tileset() -> ColorImage {
         (Color32::from_rgb(0xe3, 0xcf, 0x8a), Color32::from_rgb(0xd2, 0xbb, 0x72)),
         (Color32::from_rgb(0x2e, 0x3a, 0x2e), Color32::from_rgb(0x26, 0x30, 0x26)),
     ];
-    let mut pixels = vec![Color32::TRANSPARENT; 32 * 16];
+    let mut pixels = vec![Color32::TRANSPARENT; 64 * 32];
     for (index, (base, speck)) in tiles.iter().enumerate() {
-        let (left, top) = ((index % 4) * 8, (index / 4) * 8);
-        for y in 0..8 {
-            for x in 0..8 {
+        let (left, top) = ((index % 4) * 16, (index / 4) * 16);
+        for y in 0..16 {
+            for x in 0..16 {
                 let specked = (x * 3 + y * 5 + index) % 7 == 0;
-                pixels[(top + y) * 32 + left + x] = if specked { *speck } else { *base };
+                pixels[(top + y) * 64 + left + x] = if specked { *speck } else { *base };
             }
         }
     }
-    ColorImage::new([32, 16], pixels)
+    ColorImage::new([64, 32], pixels)
 }
 
-/// A 20x12 level: grass with a river and a dirt path, walls and flowers on
+/// A 24x16 level: grass with a river and a dirt path, walls and flowers on
 /// top, a spawn, a chest and an exit.
 fn level() -> Value {
-    let (width, height) = (20, 12);
+    let (width, height) = (24, 16);
     let mut ground = vec![0; width * height];
     let mut top = vec![-1; width * height];
     for y in 0..height {
-        let river = 11 + (y % 3) / 2;
+        let river = 14 + (y % 3) / 2;
         ground[y * width + river] = 2;
         ground[y * width + river + 1] = 2;
     }
     for x in 0..width {
-        ground[6 * width + x] = if (11..=12).contains(&x) { 3 } else { 1 };
+        ground[8 * width + x] = if (14..=15).contains(&x) { 3 } else { 1 };
     }
-    for x in 2..8 {
-        top[2 * width + x] = 4;
-        top[9 * width + x] = 4;
+    for x in 2..9 {
+        top[3 * width + x] = 4;
+        top[12 * width + x] = 4;
     }
-    for at in [3 * width + 15, 4 * width + 17, 9 * width + 14, 10 * width + 16, 1 * width + 3] {
+    for at in [4 * width + 19, 5 * width + 21, 12 * width + 18, 13 * width + 20, width + 3] {
         top[at] = 5;
     }
     json!({
-        "width": width, "height": height, "tile_width": 8, "tile_height": 8,
+        "width": width, "height": height, "tile_width": 16, "tile_height": 16,
         "tileset": "art/tiles.png",
         "layers": [{"name": "ground", "tiles": ground}, {"name": "decor", "tiles": top}],
         "objects": [
-            {"id": "spawn", "type": "spawn", "x": 2.5, "y": 6.5, "properties": {}},
-            {"id": "chest", "type": "chest", "x": 5.5, "y": 4.5, "properties": {"gold": 30}},
-            {"id": "exit", "type": "exit", "x": 18.5, "y": 6.5, "properties": {}}
+            {"id": "spawn", "type": "spawn", "x": 2.5, "y": 8.5, "properties": {}},
+            {"id": "chest", "type": "chest", "x": 6.5, "y": 6.5, "properties": {"gold": 30}},
+            {"id": "exit", "type": "exit", "x": 22.5, "y": 8.5, "properties": {}}
         ]
     })
 }
 
 /// A short cut: three shots, music under them, two title cards.
 fn cut() -> Value {
-    json!({"tracks": [
-        {"id": "v1", "name": "Shots", "kind": "video", "clips": [
-            {"id": "c1", "src": "media/opening.mp4", "name": "Opening", "start": 0, "in": 0, "out": 4.5},
-            {"id": "c2", "src": "media/forest.mp4", "name": "Forest", "start": 4.5, "in": 2, "out": 8},
-            {"id": "c3", "src": "media/village.mp4", "name": "Village", "start": 10.5, "in": 0, "out": 5}
+    json!({"lanes": [
+        {"id": "v1", "name": "Shots", "kind": "video", "spans": [
+            {"id": "c1", "src": "media/opening.mp4", "name": "Opening", "start": 0, "duration": 4.5},
+            {"id": "c2", "src": "media/forest.mp4", "name": "Forest", "start": 4.5, "in": 2, "duration": 6},
+            {"id": "c3", "src": "media/village.mp4", "name": "Village", "start": 10.5, "duration": 5}
         ]},
-        {"id": "a1", "name": "Music", "kind": "audio", "clips": [
-            {"id": "m1", "src": "media/theme.mp3", "name": "Theme", "start": 0, "in": 0, "out": 15.5}
+        {"id": "a1", "name": "Music", "kind": "audio", "spans": [
+            {"id": "m1", "src": "media/theme.mp3", "name": "Theme", "start": 0, "duration": 15.5}
         ]},
-        {"id": "t1", "name": "Titles", "kind": "image", "clips": [
-            {"id": "i1", "src": "art/title.png", "name": "Title card", "start": 1, "out": 3},
-            {"id": "i2", "src": "art/credits.png", "name": "Credits", "start": 12, "out": 3.5}
+        {"id": "t1", "name": "Titles", "kind": "image", "spans": [
+            {"id": "i1", "src": "art/title.png", "name": "Title card", "start": 1, "duration": 3},
+            {"id": "i2", "src": "art/credits.png", "name": "Credits", "start": 12, "duration": 3.5}
         ]}
     ]})
 }
@@ -181,95 +191,169 @@ fn theme(ui: &Ui) -> Theme {
     }
 }
 
-/// Draw `ui` (an element tree) as a panel, with `values` on its ports and
-/// `pictures` decoded, every frame anew.
-fn panel(
-    ui: &mut Ui,
-    element: Value,
-    values: Vec<(&str, &str, Signal)>,
-    pictures: Vec<(&str, ColorImage)>,
-) {
-    // Kept from frame to frame, as a project window keeps its panels: the
-    // editors' textures live as long as their state.
-    let key = format!("{element} {} {}", ui.visuals().dark_mode, ui.available_width());
-    SHOWN.with(|shown| {
-        let mut shown = shown.borrow_mut();
-        let (view, host) = shown
-            .entry(key)
-            .or_insert_with(|| made(ui, element, values, pictures));
-        view.show(ui, host);
-    });
+/// A recipe running: its view, host and engine, and the project's files.
+struct Running {
+    view: PanelView,
+    host: StandaloneHost,
+    engine: Engine,
+    files: BTreeMap<String, Vec<u8>>,
+    /// Updates sent once the panel has drawn: what the user did.
+    script: Vec<Update>,
+}
+
+impl Running {
+    /// Feed `input` to the engine and answer what it asks from memory.
+    fn input(&mut self, input: Input) {
+        let mut queue = vec![input];
+        while let Some(input) = queue.pop() {
+            for effect in self.engine.input(input) {
+                queue.extend(self.effect(effect));
+            }
+        }
+    }
+
+    /// Carry out `effect`; what it answers.
+    fn effect(&mut self, effect: Effect) -> Option<Input> {
+        match effect {
+            Effect::Present(updates) => {
+                self.view.apply(updates);
+                None
+            }
+            Effect::ReadFile { node, path } => {
+                let bytes = self.files.get(path.as_str()).map(|b| Arc::from(&b[..]));
+                Some(Input::FileRead {
+                    node,
+                    path,
+                    result: Ok(bytes),
+                })
+            }
+            Effect::ListFiles { node, globs } => {
+                let listed = |path: &&String| {
+                    globs.iter().any(|glob| path.starts_with(glob.trim_end_matches('*')))
+                };
+                let files = self.files.keys().filter(listed).map(|path| {
+                    serde_json::from_value::<FileRef>(json!({"path": path})).expect("a file ref")
+                });
+                Some(Input::FilesListed {
+                    node,
+                    result: Ok(files.collect()),
+                })
+            }
+            Effect::WriteFile { node, path, data, .. } => Some(Input::FileWritten {
+                node,
+                path,
+                result: Ok(ContentHash::of(&data)),
+            }),
+            Effect::LoadState { node, .. } => Some(Input::StateLoaded {
+                node,
+                result: Ok(None),
+            }),
+            Effect::PrepareTransform(spec) => Some(Input::TransformReady {
+                node: spec.node,
+                error: None,
+            }),
+            Effect::RunTransform { run, .. } => Some(Input::TransformDone {
+                run,
+                result: Ok(Vec::new()),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Draw a frame, handing what the view emitted to the engine.
+    fn show(&mut self, ui: &mut Ui) {
+        let events = self.view.show(ui, &mut self.host);
+        for event in events {
+            self.input(Input::Element(event));
+        }
+        if !self.script.is_empty() {
+            let script = std::mem::take(&mut self.script);
+            self.view.apply(script);
+        }
+    }
 }
 
 thread_local! {
-    /// Each panel drawn, with its host, by its element, theme and width.
-    static SHOWN: RefCell<HashMap<String, (PanelView, StandaloneHost)>> =
-        RefCell::new(HashMap::new());
+    /// Each recipe running, by name, theme and width.
+    static RUNNING: RefCell<HashMap<String, Running>> = RefCell::new(HashMap::new());
 }
 
-/// A panel of `element` with `values` on its ports, and a host holding
-/// `pictures` decoded.
-fn made(
-    ui: &Ui,
-    element: Value,
-    values: Vec<(&str, &str, Signal)>,
+/// Run recipe `name` with `files` in the project, `pictures` decoded and
+/// `script` sent once it has drawn, kept from frame to frame as a project
+/// window keeps its panels.
+fn run(
+    ui: &mut Ui,
+    name: &str,
+    files: Vec<(&str, Vec<u8>)>,
     pictures: Vec<(&str, ColorImage)>,
-) -> (PanelView, StandaloneHost) {
-    let document = json!({"pipeui": 1, "id": "editor", "title": "Editor", "ui": element});
-    let compiled = Compiled {
-        doc: doc::parse_value(&document).expect("the scene's panel parses"),
-        nodes: BTreeMap::new(),
-        edges: Vec::new(),
-        order: Vec::new(),
-        open_targets: Vec::new(),
-        warnings: Report::new(),
-    };
-    let mut view = PanelView::new(&compiled);
-    view.apply(
-        values
-            .into_iter()
-            .map(|(node, port, signal)| Update::Port {
-                node: node.to_owned(),
-                port: port.to_owned(),
-                signal,
-            })
-            .collect(),
-    );
-    let mut host = StandaloneHost::new(theme(ui));
-    for (path, picture) in pictures {
-        // Asked for with its pixels first, as an editor asks, so the cache
-        // keeps them when the picture goes in.
-        let request = ImageRequest {
-            node: None,
-            source: ImageSource::Path(path),
-            pixels: true,
-        };
-        host.images.get(&request);
-        host.images
-            .insert(ui.ctx(), ImageKey::Path(path.to_owned()), picture);
-    }
-    (view, host)
+    script: Vec<Update>,
+) {
+    let key = format!("{name} {} {}", ui.visuals().dark_mode, ui.available_width());
+    RUNNING.with(|running| {
+        let mut running = running.borrow_mut();
+        let panel = running.entry(key).or_insert_with(|| {
+            let recipe = recipes::get(name).expect("a recipe");
+            let compiled = compile(&recipe.document(), &Catalog::baseline(), &recipe.reader())
+                .expect("the recipe compiles");
+            let mut host = StandaloneHost::new(theme(ui));
+            for (path, picture) in pictures {
+                // Asked for with its pixels first, as a raster asks, so the
+                // cache keeps them when the picture goes in.
+                let request = ImageRequest {
+                    node: None,
+                    source: ImageSource::Path(path),
+                    pixels: true,
+                };
+                host.images.get(&request);
+                host.images
+                    .insert(ui.ctx(), ImageKey::Path(path.to_owned()), picture);
+            }
+            let mut panel = Running {
+                view: PanelView::new(&compiled),
+                host,
+                engine: Engine::new(compiled),
+                files: files.into_iter().map(|(p, b)| (p.to_owned(), b)).collect(),
+                script,
+            };
+            panel.input(Input::Tick { now_ms: 0 });
+            panel.input(Input::Open);
+            panel
+        });
+        panel.show(ui);
+    });
 }
 
-fn pixel_canvas(ui: &mut Ui) {
-    let element = json!({"kind": "pixel_canvas", "id": "sprite", "src": "art/mushroom.png",
-        "height": 420, "label": "Mushroom sprite"});
-    panel(ui, element, Vec::new(), vec![("art/mushroom.png", mushroom())]);
+/// An event on `node.port`.
+fn event(node: &str, port: &str, value: Value) -> Update {
+    Update::Port {
+        node: node.to_owned(),
+        port: port.to_owned(),
+        signal: Signal::Event(Payload::json(&value)),
+    }
+}
+
+fn sprite(ui: &mut Ui) {
+    let select = json!({"op": "select", "x": 3, "y": 2, "width": 10, "height": 7});
+    let script = vec![event("sprite", "ops", select)];
+    run(ui, "sprite-editor", Vec::new(), vec![("art/hero.png", mushroom())], script);
 }
 
 fn tile_map(ui: &mut Ui) {
-    let element = json!({"kind": "tile_map", "id": "level", "object_types": ["spawn", "chest", "exit"],
-        "height": 420, "label": "Level"});
-    let values = vec![("level", "value", Signal::Value(Payload::json(&level())))];
-    panel(ui, element, values, vec![("art/tiles.png", tileset())]);
+    let file = serde_json::to_vec(&level()).expect("a level");
+    let files = vec![("levels/level-1.json", file)];
+    run(ui, "tile-map", files, vec![("art/tiles.png", tileset())], Vec::new());
 }
 
-fn timeline(ui: &mut Ui) {
-    let element = json!({"kind": "timeline", "id": "cut", "height": 420, "label": "Cut"});
-    let values = vec![
-        ("cut", "value", Signal::Value(Payload::json(&cut()))),
-        ("cut", "seek", Signal::Event(Payload::json(&json!(6.0)))),
+fn clip_timeline(ui: &mut Ui) {
+    let file = serde_json::to_vec(&cut()).expect("a cut");
+    let files = vec![
+        ("edit/cut.json", file),
+        ("media/opening.mp4", Vec::new()),
+        ("media/forest.mp4", Vec::new()),
+        ("media/village.mp4", Vec::new()),
+        ("media/theme.mp3", Vec::new()),
     ];
     let title = ColorImage::new([16, 9], vec![Color32::from_rgb(0x2e, 0x24, 0x40); 16 * 9]);
-    panel(ui, element, values, vec![("art/title.png", title)]);
+    let script = vec![event("cut", "seek", json!(6.0))];
+    run(ui, "clip-timeline", files, vec![("art/title.png", title)], script);
 }

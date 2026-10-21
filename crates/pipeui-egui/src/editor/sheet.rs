@@ -1,12 +1,11 @@
-//! What `pixel_canvas` edits: a picture of one or more equal frames side by
-//! side (an animation strip), and the edits its tools make.
+//! What `raster` edits: a picture of one or more equal frames side by side
+//! (an animation strip), and the edits its tools and ops make. Edits that
+//! name cells off the picture leave those cells alone.
 
 use egui::{Color32, ColorImage};
 
-use super::view::{line, span};
+use super::view::{line, line_between, span};
 
-/// The most colors a palette read from a picture offers.
-pub const PALETTE: usize = 32;
 /// The largest side a picture may have, in pixels.
 pub const MAX_SIDE: usize = 1024;
 
@@ -106,18 +105,77 @@ impl Sheet {
         cells
     }
 
-    /// Fill the area of `frame` connected to `at` that has its color with
-    /// `color`.
-    pub fn fill(&mut self, frame: usize, at: [usize; 2], color: Color32) {
+    /// The cell `at` names, when it is on the picture.
+    pub fn inside(&self, [x, y]: [i64; 2]) -> Option<[usize; 2]> {
+        let fits = |v: i64, n: usize| usize::try_from(v).ok().filter(|v| *v < n);
+        Some([fits(x, self.width)?, fits(y, self.height)?])
+    }
+
+    /// Set the pixel of `frame` at `at`, when it is on the picture.
+    pub fn put(&mut self, frame: usize, at: [i64; 2], color: Color32) {
+        if let Some(at) = self.inside(at) {
+            self.set(frame, at, color);
+        }
+    }
+
+    /// Draw a line from `a` to `b` in `frame`, either end maybe off it.
+    pub fn line_any(&mut self, frame: usize, a: [i64; 2], b: [i64; 2], color: Color32) {
+        for at in line_between(a, b) {
+            self.put(frame, at, color);
+        }
+    }
+
+    /// The part of the area `[x, y, w, h]` on the picture, if any.
+    pub fn clip(&self, [x, y, w, h]: [i64; 4]) -> Option<[usize; 4]> {
+        let (right, bottom) = (x.saturating_add(w), y.saturating_add(h));
+        let (x, y) = (x.max(0), y.max(0));
+        let right = right.min(self.width as i64);
+        let bottom = bottom.min(self.height as i64);
+        (right > x && bottom > y)
+            .then(|| [x, y, right - x, bottom - y].map(|v| usize::try_from(v).unwrap_or_default()))
+    }
+
+    /// Paint the area `[x, y, w, h]` of `frame` with `color`.
+    pub fn paint(&mut self, frame: usize, [x, y, w, h]: [usize; 4], color: Color32) {
+        for row in y..y + h {
+            for column in x..x + w {
+                self.set(frame, [column, row], color);
+            }
+        }
+    }
+
+    /// The pixels of the area `[x, y, w, h]` of `frame`, row by row.
+    pub fn region(&self, frame: usize, [x, y, w, h]: [usize; 4]) -> Vec<Color32> {
+        (y..y + h)
+            .flat_map(|row| (x..x + w).map(move |column| [column, row]))
+            .map(|at| self.get(frame, at))
+            .collect()
+    }
+
+    /// Put `pixels`, rows `width` long, with their top left at `at` in
+    /// `frame`.
+    pub fn stamp(&mut self, frame: usize, at: [i64; 2], width: usize, pixels: &[Color32]) {
+        for (index, color) in pixels.iter().enumerate() {
+            let (dx, dy) = ((index % width.max(1)) as i64, (index / width.max(1)) as i64);
+            self.put(frame, [at[0] + dx, at[1] + dy], *color);
+        }
+    }
+
+    /// Fill the area of `frame` connected to `at` whose colors are within
+    /// `tolerance` of its color with `color`.
+    pub fn fill(&mut self, frame: usize, at: [usize; 2], color: Color32, tolerance: u8) {
         let from = self.get(frame, at);
         if from == color {
             return;
         }
+        let mut done = vec![false; self.width * self.height];
         let mut stack = vec![at];
         while let Some([x, y]) = stack.pop() {
-            if self.get(frame, [x, y]) != from {
+            let cell = y * self.width + x;
+            if done[cell] || !near(self.get(frame, [x, y]), from, tolerance) {
                 continue;
             }
+            done[cell] = true;
             self.set(frame, [x, y], color);
             if x > 0 {
                 stack.push([x - 1, y]);
@@ -134,28 +192,14 @@ impl Sheet {
         }
     }
 
-    /// Make the area `[x, y, w, h]` of `frame` transparent.
-    pub fn clear(&mut self, frame: usize, [x, y, w, h]: [usize; 4]) {
-        for row in y..y + h {
-            for column in x..x + w {
-                self.set(frame, [column, row], Color32::TRANSPARENT);
+    /// Replace every pixel of `frame` within `tolerance` of `from` with
+    /// `to`.
+    pub fn replace(&mut self, frame: usize, from: Color32, to: Color32, tolerance: u8) {
+        for pixel in &mut self.frames[frame] {
+            if near(*pixel, from, tolerance) {
+                *pixel = to;
             }
         }
-    }
-
-    /// The picture's own colors, in the order they first appear, up to
-    /// [`PALETTE`]; transparency left out.
-    pub fn colors(&self) -> Vec<Color32> {
-        let mut colors: Vec<Color32> = Vec::new();
-        for pixel in self.frames.iter().flatten() {
-            if pixel.a() > 0 && !colors.contains(pixel) {
-                colors.push(*pixel);
-                if colors.len() == PALETTE {
-                    break;
-                }
-            }
-        }
-        colors
     }
 
     /// Add a copy of frame `at` after it; the new frame's index.
@@ -172,6 +216,12 @@ impl Sheet {
         }
         at.min(self.frames.len() - 1)
     }
+}
+
+/// Whether `a` and `b` differ by at most `tolerance` in every channel.
+pub fn near(a: Color32, b: Color32, tolerance: u8) -> bool {
+    let (a, b) = (a.to_srgba_unmultiplied(), b.to_srgba_unmultiplied());
+    a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= tolerance)
 }
 
 /// A color as `#rrggbb`, or `#rrggbbaa` when not opaque.
