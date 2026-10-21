@@ -6,7 +6,8 @@
 //! reads `clicked`, `changed` and `lost_focus` from it. A control must
 //! label itself for screen readers with the `label` it is given.
 
-use egui::{Id, Response, Ui};
+use egui::epaint::PathShape;
+use egui::{Color32, Id, Painter, Pos2, Rect, Response, Stroke, Ui, vec2};
 
 /// How prominent a button is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -118,6 +119,66 @@ pub trait Controls {
         question: &str,
         open: &mut bool,
     ) -> Option<bool>;
+    /// Paint the icon `name` in `rect`, in `color`: a tree's
+    /// `chevron-right`, `chevron-down`, `folder`, `folder-open` and the file
+    /// icons of [`pipeui_core::wellknown::TREE_ICONS`]. [`paint_icon`] by
+    /// default, which a host keeps for the names it has no icon for.
+    fn icon(&self, painter: &Painter, rect: Rect, name: &str, color: Color32) {
+        paint_icon(painter, rect, name, color);
+    }
+}
+
+/// The icon `name` as plain line art in `rect`, drawn on a 16-point grid:
+/// a chevron, a folder, or (for any other name) a page.
+pub fn paint_icon(painter: &Painter, rect: Rect, name: &str, color: Color32) {
+    let scale = rect.width().min(rect.height()) / 16.0;
+    let origin = rect.center() - vec2(8.0, 8.0) * scale;
+    let at = |points: &[(f32, f32)]| -> Vec<Pos2> {
+        points
+            .iter()
+            .map(|&(x, y)| origin + vec2(x, y) * scale)
+            .collect()
+    };
+    let stroke = Stroke::new(1.25 * scale, color);
+    match name {
+        "chevron-right" => {
+            painter.add(PathShape::line(
+                at(&[(6.0, 4.0), (10.0, 8.0), (6.0, 12.0)]),
+                stroke,
+            ));
+        }
+        "chevron-down" => {
+            painter.add(PathShape::line(
+                at(&[(4.0, 6.0), (8.0, 10.0), (12.0, 6.0)]),
+                stroke,
+            ));
+        }
+        "folder" | "folder-open" => {
+            let outline = [
+                (2.0, 4.0),
+                (6.5, 4.0),
+                (8.0, 5.5),
+                (14.0, 5.5),
+                (14.0, 12.5),
+                (2.0, 12.5),
+            ];
+            painter.add(PathShape::closed_line(at(&outline), stroke));
+        }
+        _ => {
+            let page = [
+                (4.0, 2.0),
+                (9.5, 2.0),
+                (12.5, 5.0),
+                (12.5, 14.0),
+                (4.0, 14.0),
+            ];
+            painter.add(PathShape::closed_line(at(&page), stroke));
+            painter.add(PathShape::line(
+                at(&[(9.5, 2.0), (9.5, 5.0), (12.5, 5.0)]),
+                stroke,
+            ));
+        }
+    }
 }
 
 /// What the confirm popover's buttons say.

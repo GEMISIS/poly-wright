@@ -58,6 +58,9 @@
           "$ref": "#/$defs/element-graph"
         },
         {
+          "$ref": "#/$defs/element-tree"
+        },
+        {
           "$ref": "#/$defs/element-log"
         },
         {
@@ -1021,6 +1024,43 @@
       "required": [
         "kind",
         "label"
+      ],
+      "type": "object"
+    },
+    "element-tree": {
+      "additionalProperties": false,
+      "description": "Collapsible rows of folders and items: a file explorer, an outline, a table of contents, any hierarchy. Use it, not a webview, for these.",
+      "properties": {
+        "expand": {
+          "description": "How many levels show at first: 1 (default) the top level, its folders closed; 2 opens those, and so on.",
+          "maximum": 32,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "height": {
+          "description": "Height in points.",
+          "maximum": 2000,
+          "minimum": 40,
+          "type": "integer"
+        },
+        "id": {
+          "description": "The node id; needed only when a pipe or param names it.",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "type": "string"
+        },
+        "kind": {
+          "const": "tree"
+        },
+        "root": {
+          "description": "A row above everything, such as the project's name, that folds the whole tree.",
+          "type": "string"
+        },
+        "source": {
+          "description": "Items as in vnd.pipeui.tree+json (or a files list), shown until value delivers some."
+        }
+      },
+      "required": [
+        "kind"
       ],
       "type": "object"
     },

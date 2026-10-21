@@ -140,6 +140,12 @@ pub const RECIPES: &[Recipe] = &[
         panel: include_str!("architecture-graph/panel.json"),
         assets: &[],
     },
+    Recipe {
+        name: "file-explorer",
+        summary: "Project files in a tree, folders first, kept current; double-click or Enter opens a file (tree open piped to an open sink).",
+        panel: include_str!("file-explorer/panel.json"),
+        assets: &[],
+    },
 ];
 
 /// Every recipe.

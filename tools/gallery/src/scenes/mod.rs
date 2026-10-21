@@ -20,6 +20,7 @@
 //! | `setup.rs` | setting up in the background, progress detail, notifications | round 5 |
 //! | `editor.rs` | the in-app editor: a file, its menu, a newer version, a preview | editor |
 //! | `pipeline.rs` | panels arriving as they're built | panels pipeline |
+//! | `tree.rs` | project files drawn by the tree element | trees |
 
 mod about;
 mod agents;
@@ -39,6 +40,7 @@ mod report;
 mod settings;
 mod setup;
 mod start;
+mod tree;
 
 use eframe::egui;
 
@@ -137,5 +139,6 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(setup::scenes());
     scenes.extend(editor::scenes());
     scenes.extend(pipeline::scenes());
+    scenes.extend(tree::scenes());
     scenes
 }

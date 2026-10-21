@@ -22,6 +22,7 @@
 | `table` | Rows and columns. | value (value: application/vnd.pipeui.table+json, application/json, text/csv) | select (event: application/vnd.pipeui.event+json), click (event: application/vnd.pipeui.event+json) | `columns`, `sortable`, `empty`, `height` |
 | `chart` | A line, bar or area chart of named series. | value (value: application/vnd.pipeui.series+json) | select (event: application/vnd.pipeui.event+json), click (event: application/vnd.pipeui.event+json) | `type`, `stacked`, `title`, `height` |
 | `graph` | Nodes and edges, laid out and drawn: an architecture, a flow, a dependency map; editable where the panel allows it. | value (value: application/vnd.pipeui.graph+json, text/vnd.mermaid, text/plain), select (value: application/json), focus (event: text/plain, application/json) | select (value: application/json), click (event: application/vnd.pipeui.event+json), action (event: application/json), open (event: application/vnd.pipeui.open+json), moved (event: application/json), connect (event: application/json), create (event: application/json), delete (event: application/json), rename (event: application/json) | `source`, `edit`, `fit`, `height` |
+| `tree` | Collapsible rows of folders and items: a file explorer, an outline, a table of contents, any hierarchy. Use it, not a webview, for these. | value (value: application/vnd.pipeui.tree+json, application/vnd.pipeui.files+json), select (value: text/plain, application/json) | select (event: application/vnd.pipeui.event+json), open (event: application/vnd.pipeui.open+json), toggle (event: application/json), click (event: application/vnd.pipeui.event+json) | `source`, `expand`, `root`, `height` |
 | `log` | Streaming text output, ANSI colors kept, following the end. | append (stream: text/plain, text/x-ansi), clear (event: */*) | click (event: application/vnd.pipeui.event+json) | `height`, `fill`, `max_lines`, `follow`, `wrap` |
 | `progress` | A progress bar, or a spinner while indeterminate. | value (value: application/vnd.pipeui.progress+json, application/vnd.pipeui.run+json) | click (event: application/vnd.pipeui.event+json) | `label` |
 | `badge` | A short colored status label. | value (value: application/vnd.pipeui.status+json, text/plain) | click (event: application/vnd.pipeui.event+json) | `text`, `level` |
@@ -85,3 +86,4 @@
 - `application/vnd.pipeui.error+json`
 - `application/vnd.pipeui.open+json`
 - `application/vnd.pipeui.graph+json`
+- `application/vnd.pipeui.tree+json`

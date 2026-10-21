@@ -9,7 +9,7 @@ use crate::mime::{Mime, MimePattern};
 use crate::path::{ProjectPath, is_node_id};
 
 /// Every kind in the plan's table, in order.
-const PLAN_KINDS: [&str; 28] = [
+const PLAN_KINDS: [&str; 29] = [
     "column",
     "row",
     "grid",
@@ -28,6 +28,7 @@ const PLAN_KINDS: [&str; 28] = [
     "table",
     "chart",
     "graph",
+    "tree",
     "log",
     "progress",
     "badge",
@@ -237,7 +238,7 @@ fn generated_outputs_name_every_kind() {
             .as_array()
             .unwrap()
             .len(),
-        28
+        29
     );
     let guide = catalog.guide();
     let markdown = catalog.markdown();
@@ -265,6 +266,7 @@ fn generated_outputs_name_every_kind() {
     for line in [
         "Use a webview only when no catalog element fits, and always include a \"note\" saying why.",
         "Style with the --pw-* variables.",
+        "a file explorer, an outline, a table of contents, any hierarchy. Use it, not a webview, for these.",
     ] {
         assert!(guide.contains(line), "{line}");
     }
@@ -342,6 +344,29 @@ fn every_example_and_a_full_graph_fit_the_generated_schemas() {
     assert_eq!(crate::schema::validate(&fits, &graph), vec![]);
     let bad = json!({"nodes": [{"id": "a", "label": "A", "shape": "blob"}]});
     assert!(!crate::schema::validate(&fits, &bad).is_empty());
+}
+
+#[test]
+fn a_nested_tree_fits_its_schema() {
+    use serde_json::json;
+    let tree = json!({"items": [
+        {"id": "docs", "label": "docs", "icon": "folder", "expanded": true, "children": [
+            {"id": "docs/guide", "label": "Guide", "detail": "3 pages", "badge": "new",
+             "children": [
+                {"id": "docs/guide/start.md", "label": "Getting started", "icon": "file-text",
+                 "open": {"target": "file", "path": "docs/guide/start.md", "line": 1}}
+             ]}
+        ]},
+        {"id": "empty", "label": "Empty", "children": []}
+    ]});
+    let fits = crate::wellknown::schema(crate::wellknown::TREE).unwrap();
+    assert_eq!(crate::schema::check(&fits), Ok(()));
+    assert_eq!(crate::schema::validate(&fits, &tree), vec![]);
+    let deep = json!({"items": [{"id": "a", "label": "A", "children": [
+        {"id": "b", "label": "B", "icon": "spaceship"}
+    ]}]});
+    let problems = crate::schema::validate(&fits, &deep);
+    assert_eq!(problems[0].pointer, "/items/0/children/0/icon");
 }
 
 #[test]
