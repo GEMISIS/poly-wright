@@ -1,5 +1,9 @@
 //! Recipes: complete, checked panels an agent starts from and adapts,
-//! each a document plus the assets (JS transforms) it names.
+//! each a document plus the assets (JS transforms) it names. They are
+//! starting points, not templates: a host shows the compact [`index`]
+//! (name, categories, summary) and hands over a recipe's body ([`get`])
+//! only when one fits, so recipes stay out of an agent's context until
+//! needed.
 //!
 //! Every recipe compiles cleanly against the baseline catalog with its own
 //! assets (a test holds them to it), uses only what the guide documents,
@@ -13,12 +17,39 @@ use serde_json::Value;
 
 use crate::host::{AssetReader, PortError};
 
+/// The kinds of project recipes are sorted into, each with what it
+/// covers.
+pub const CATEGORIES: &[(&str, &str)] = &[
+    ("game", "levels, sprites, live play"),
+    ("art", "pictures, sprites, design"),
+    ("media", "video, audio, clips"),
+    ("writing", "docs, articles, books"),
+    ("research", "sources, papers, notes"),
+    ("data", "tables, series, records"),
+    ("software", "code, checks, tools"),
+    ("web", "sites and publishing"),
+    ("any", "any project"),
+];
+
+/// One recipe in the index: no body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Entry {
+    /// Its name.
+    pub name: &'static str,
+    /// The kinds of project it suits.
+    pub categories: &'static [&'static str],
+    /// What it is a starting point for.
+    pub summary: &'static str,
+}
+
 /// One recipe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Recipe {
     /// Its name: `check-runner`.
     pub name: &'static str,
-    /// What it is for, one sentence.
+    /// The kinds of project it suits ([`CATEGORIES`]).
+    pub categories: &'static [&'static str],
+    /// What it is a starting point for, one sentence.
     pub summary: &'static str,
     /// The panel document, as JSON text.
     pub panel: &'static str,
@@ -61,7 +92,8 @@ impl AssetReader for RecipeAssets {
 pub const RECIPES: &[Recipe] = &[
     Recipe {
         name: "check-runner",
-        summary: "Run the project's own check (tests, a linter, a spelling, link or schema check) from a button or on save: a status badge, a problems table from its JSON status, table or list, a trend from persisted history, streaming log.",
+        categories: &["software"],
+        summary: "A starting point for running the project's own check (tests, a linter, a link or schema check) from a button or on save: a status badge, a problems table, a trend from persisted history, the log.",
         panel: include_str!("check-runner/panel.json"),
         assets: &[
             (
@@ -76,13 +108,15 @@ pub const RECIPES: &[Recipe] = &[
     },
     Recipe {
         name: "config-editor",
-        summary: "A schema-validated form bound to a JSON settings file: outside edits re-render it, saves never overwrite a newer file, the file is created on first save.",
+        categories: &["software"],
+        summary: "A starting point for editing a JSON settings file in a schema-checked form: outside edits re-render it, a save never overwrites a newer file, the file is created on first save.",
         panel: include_str!("config-editor/panel.json"),
         assets: &[],
     },
     Recipe {
         name: "publish-runner",
-        summary: "Publish something off the machine (a site, a release, a newsletter, a submission): a form bound to publish.config.json, a local preview (check) and a publish command (external, so it always asks) with params read from the config, its run state on a badge, step progress and a log.",
+        categories: &["writing", "media", "web"],
+        summary: "A starting point for publishing off the machine (a site, a release, a newsletter): a config form, a local preview, a publish command that always asks, its state, steps and log.",
         panel: include_str!("publish-runner/panel.json"),
         assets: &[(
             "transforms/steps.js",
@@ -91,7 +125,8 @@ pub const RECIPES: &[Recipe] = &[
     },
     Recipe {
         name: "content-pipeline",
-        summary: "Items moving through stages (articles, episodes, chapters, artwork) from a JSON file: a count per stage, a table in stage order, a form that edits the picked item or adds one, saved back through a file sink.",
+        categories: &["writing", "media"],
+        summary: "A starting point for items moving through stages (articles, episodes, artwork) in a JSON file: a count per stage, a table in stage order, a form that edits the picked item or adds one.",
         panel: include_str!("content-pipeline/panel.json"),
         assets: &[(
             "transforms/pipeline.js",
@@ -100,7 +135,8 @@ pub const RECIPES: &[Recipe] = &[
     },
     Recipe {
         name: "checklist",
-        summary: "A checklist kept in shared state: add an item, pick a row to tick it, clear the done ones, and a badge counting what is done.",
+        categories: &["any"],
+        summary: "A starting point for a checklist kept in shared state: add, tick a row, clear the done ones, a done count.",
         panel: include_str!("checklist/panel.json"),
         assets: &[(
             "transforms/checklist.js",
@@ -109,7 +145,8 @@ pub const RECIPES: &[Recipe] = &[
     },
     Recipe {
         name: "reading-list",
-        summary: "Sources and references from a JSON file: a Markdown list whose links open each one's notes, and a sortable table whose picked row opens its file (through the to-open builtin).",
+        categories: &["writing", "research"],
+        summary: "A starting point for sources from a JSON file: a Markdown list whose links open notes, and a sortable table whose picked row opens its file (to-open builtin).",
         panel: include_str!("reading-list/panel.json"),
         assets: &[(
             "transforms/picked-row.js",
@@ -118,13 +155,15 @@ pub const RECIPES: &[Recipe] = &[
     },
     Recipe {
         name: "metrics",
-        summary: "A series from a CSV file (csv then to-series builtins, no script) as a line chart over its rows, redrawn when the file changes.",
+        categories: &["data"],
+        summary: "A starting point for charting a CSV file's columns over its rows (csv and to-series builtins, no script), redrawn when the file changes.",
         panel: include_str!("metrics/panel.json"),
         assets: &[],
     },
     Recipe {
         name: "media-gallery",
-        summary: "The project's pictures and clips from a files source: a table of every file, the picked one shown as an image or a video, and Open (to-open builtin into an open sink).",
+        categories: &["media", "art"],
+        summary: "A starting point for browsing the project's pictures and clips: a table of files, the picked one as an image or a video, and Open.",
         panel: include_str!("media-gallery/panel.json"),
         assets: &[(
             "transforms/show.js",
@@ -133,13 +172,15 @@ pub const RECIPES: &[Recipe] = &[
     },
     Recipe {
         name: "live-site-preview",
-        summary: "Preview the project's site folder in a webview that reloads as files change (serve mode; no agent-written page, no polling).",
+        categories: &["web"],
+        summary: "A starting point for previewing the project's site folder in a webview that reloads as files change (serve mode).",
         panel: include_str!("live-site-preview/panel.json"),
         assets: &[],
     },
     Recipe {
         name: "log-tail",
-        summary: "The end of a log file as it grows, filtered as you type, with an error count badge.",
+        categories: &["software"],
+        summary: "A starting point for following a log file as it grows, filtered as you type, with an error count badge.",
         panel: include_str!("log-tail/panel.json"),
         assets: &[(
             "transforms/tail.js",
@@ -148,7 +189,8 @@ pub const RECIPES: &[Recipe] = &[
     },
     Recipe {
         name: "docs-viewer",
-        summary: "Project Markdown docs in tabs, kept current, with a table of every doc file; a link or a picked row opens the file (open sink).",
+        categories: &["writing", "any"],
+        summary: "A starting point for reading the project's Markdown docs in tabs, with a table of doc files; a link or a row opens the file.",
         panel: include_str!("docs-viewer/panel.json"),
         assets: &[(
             "transforms/open-row.js",
@@ -157,13 +199,15 @@ pub const RECIPES: &[Recipe] = &[
     },
     Recipe {
         name: "json-table",
-        summary: "An array in a JSON file as a sortable table (pick builtin, no script), with the picked row shown in full.",
+        categories: &["data"],
+        summary: "A starting point for an array in a JSON file as a sortable table (pick builtin, no script), with the picked row in full.",
         panel: include_str!("json-table/panel.json"),
         assets: &[],
     },
     Recipe {
         name: "roadmap",
-        summary: "Milestones from roadmap.json: a done badge, a stacked chart of work per quarter by status, and the full table.",
+        categories: &["any"],
+        summary: "A starting point for milestones from a JSON file: a done badge, work per quarter by status, the full table.",
         panel: include_str!("roadmap/panel.json"),
         assets: &[(
             "transforms/roadmap.js",
@@ -172,19 +216,22 @@ pub const RECIPES: &[Recipe] = &[
     },
     Recipe {
         name: "architecture-graph",
-        summary: "A Mermaid flowchart file drawn as a graph, kept current; nodes linked to files open them from their menu (graph open piped to an open sink).",
+        categories: &["software"],
+        summary: "A starting point for a Mermaid flowchart file drawn as a graph, kept current; nodes linked to files open them.",
         panel: include_str!("architecture-graph/panel.json"),
         assets: &[],
     },
     Recipe {
         name: "file-explorer",
-        summary: "Project files in a tree, folders first, kept current; double-click or Enter opens a file (tree open piped to an open sink).",
+        categories: &["any"],
+        summary: "A starting point for project files in a tree, folders first, kept current; Enter or a double-click opens one.",
         panel: include_str!("file-explorer/panel.json"),
         assets: &[],
     },
     Recipe {
         name: "app-mock",
-        summary: "A faithful hand-made mock of something with a visual interface and no web UI, drawn from its source in a webview (worked example: a Qt calculator's window, its layout, widgets, sizes, labels, colours and behaviour), with ports both ways, an edits form, Apply to project (an agent sink with mode change: the agent changes the source and the mock is redrawn from it) and a note when the source changes.",
+        categories: &["software"],
+        summary: "A starting point for a faithful mock of a visual interface with no web UI (worked example: a Qt calculator) drawn from its source in a webview, with an edits form and Apply to project (an agent sink with mode change).",
         panel: include_str!("app-mock/panel.json"),
         assets: &[
             ("web/mock.html", include_str!("app-mock/web/mock.html")),
@@ -197,19 +244,22 @@ pub const RECIPES: &[Recipe] = &[
     },
     Recipe {
         name: "live-preview",
-        summary: "Run something the project draws (a game, a simulation, a renderer, a visualiser) and watch or drive it live (a live_view on a command with surface, category run), with Run and Stop buttons and its log; it needs a live view client, so ask before adding one.",
+        categories: &["game", "software"],
+        summary: "A starting point for running something the project draws (a game, a simulation, a renderer) and watching or driving it live, with Run, Stop and its log; it needs a live view client, so ask first.",
         panel: include_str!("live-preview/panel.json"),
         assets: &[],
     },
     Recipe {
         name: "level-editor",
-        summary: "A live view wired to the panel's data, here a level editor beside a tree of levels/*.json and an entity form: the picked level goes to the program's level port, its selection fills the form, and a save goes to its patch port and a file sink; it restarts when its code changes.",
+        categories: &["game"],
+        summary: "A starting point for editing levels in the project's own running program (a live view) beside a tree of level files and an entity form, saved through its patch port and a file sink.",
         panel: include_str!("level-editor/panel.json"),
         assets: &[],
     },
     Recipe {
         name: "sprite-editor",
-        summary: "Draw a picture or sprite in place with the native pixel_canvas (a strip of animation frames here): a file sink saves its PNG, a badge follows its unsaved edits, and a button asks the agent (an agent sink with mode change) to regenerate only the selected area.",
+        categories: &["art", "game"],
+        summary: "A starting point for a pixel editor composed from primitives: raster with a tool row (segmented), colors (swatches), frames, undo, redo and Save to PNG, and asking the agent to redraw the selection.",
         panel: include_str!("sprite-editor/panel.json"),
         assets: &[
             (
@@ -228,7 +278,8 @@ pub const RECIPES: &[Recipe] = &[
     },
     Recipe {
         name: "tile-map",
-        summary: "Edit a level, board or floor plan as JSON in the native tile_map over a tileset picture: a file source and sink bind it to the file, and the picked object's fields are edited in a form beside it and sent back to the map.",
+        categories: &["game"],
+        summary: "A starting point for a grid map editor (a level, a board, a floor plan) composed from primitives: tile_grid with tools, a tile palette, a layer_list, an object form, saved as JSON.",
         panel: include_str!("tile-map/panel.json"),
         assets: &[(
             "transforms/saved.js",
@@ -237,7 +288,8 @@ pub const RECIPES: &[Recipe] = &[
     },
     Recipe {
         name: "clip-timeline",
-        summary: "Assemble a sequence of clips (video, sound, pictures) as a JSON edit list in the native timeline, bound to its file; files opened in a media tree are added as clips.",
+        categories: &["media"],
+        summary: "A starting point for assembling clips in time composed from primitives: lanes with transport buttons, a media tree that adds clips, and video, audio and picture previews driven by its cue.",
         panel: include_str!("clip-timeline/panel.json"),
         assets: &[
             (
@@ -245,8 +297,12 @@ pub const RECIPES: &[Recipe] = &[
                 include_str!("sprite-editor/transforms/saved.js"),
             ),
             (
-                "transforms/to-clip.js",
-                include_str!("clip-timeline/transforms/to-clip.js"),
+                "transforms/to-span.js",
+                include_str!("clip-timeline/transforms/to-span.js"),
+            ),
+            (
+                "transforms/preview.js",
+                include_str!("clip-timeline/transforms/preview.js"),
             ),
         ],
     },
@@ -262,11 +318,35 @@ pub fn get(name: &str) -> Option<&'static Recipe> {
     RECIPES.iter().find(|recipe| recipe.name == name)
 }
 
-/// One line per recipe, for an agent choosing where to start.
-pub fn recipe_brief() -> String {
+/// Every recipe's name, categories and summary, without its body.
+pub fn index() -> Vec<Entry> {
     RECIPES
         .iter()
-        .map(|recipe| format!("- {}: {}\n", recipe.name, recipe.summary))
+        .map(|recipe| Entry {
+            name: recipe.name,
+            categories: recipe.categories,
+            summary: recipe.summary,
+        })
+        .collect()
+}
+
+/// The recipes in `category`, without their bodies.
+pub fn in_category(category: &str) -> Vec<Entry> {
+    index()
+        .into_iter()
+        .filter(|entry| entry.categories.contains(&category))
+        .collect()
+}
+
+/// One line per recipe, for an agent choosing where to start:
+/// `- name [categories]: summary`.
+pub fn recipe_brief() -> String {
+    index()
+        .iter()
+        .map(|entry| {
+            let categories = entry.categories.join(", ");
+            format!("- {} [{categories}]: {}\n", entry.name, entry.summary)
+        })
         .collect()
 }
 

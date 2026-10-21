@@ -1,4 +1,4 @@
-//! A zoomable, pannable view of a grid (a picture's pixels, a map's tiles)
+//! A zoomable, pannable view of a grid (a picture's pixels, a grid's cells)
 //! on a canvas: fitted until the user zooms or pans, then where they left
 //! it. Cmd/Ctrl-scroll and pinch zoom around the pointer; dragging with
 //! the right or middle button pans; the zoom buttons and `+`, `-` and `0`
@@ -200,12 +200,21 @@ pub(crate) fn grid_lines(view: &View, canvas: Rect, size: [usize; 2], min: f32) 
 /// Every cell on the straight line from `a` to `b` (Bresenham), both ends
 /// included.
 pub(crate) fn line(a: [usize; 2], b: [usize; 2]) -> Vec<[usize; 2]> {
-    let (mut x, mut y) = (a[0] as i64, a[1] as i64);
-    let (x1, y1) = (b[0] as i64, b[1] as i64);
+    let wide = |[x, y]: [usize; 2]| [x as i64, y as i64];
+    line_between(wide(a), wide(b))
+        .into_iter()
+        .map(|[x, y]| [x as usize, y as usize])
+        .collect()
+}
+
+/// [`line`] between any two cells, either of which may be off the grid.
+pub(crate) fn line_between(a: [i64; 2], b: [i64; 2]) -> Vec<[i64; 2]> {
+    let [mut x, mut y] = a;
+    let [x1, y1] = b;
     let (dx, dy) = ((x1 - x).abs(), -(y1 - y).abs());
     let (sx, sy) = ((x1 - x).signum(), (y1 - y).signum());
     let mut error = dx + dy;
-    let mut cells = vec![[x as usize, y as usize]];
+    let mut cells = vec![[x, y]];
     while x != x1 || y != y1 {
         let twice = 2 * error;
         if twice >= dy {
@@ -216,7 +225,7 @@ pub(crate) fn line(a: [usize; 2], b: [usize; 2]) -> Vec<[usize; 2]> {
             error += dx;
             y += sy;
         }
-        cells.push([x as usize, y as usize]);
+        cells.push([x, y]);
     }
     cells
 }

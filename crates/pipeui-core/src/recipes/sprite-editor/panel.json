@@ -2,15 +2,32 @@
   "pipeui": 1,
   "id": "sprite-editor",
   "title": "Sprite editor",
-  "description": "Draws a sprite in place with the native pixel canvas: art/hero.png opens as a strip of four animation frames (blank when it doesn't exist yet, and created on the first save), Save or Cmd/Ctrl+S writes it back as PNG, the badge says whether there are unsaved edits, and Regenerate the selection asks the agent to redraw just the selected area. art/hero.png stands for the project's own picture.",
+  "description": "One way to compose a pixel editor; adapt it. A row of tools (segmented, one key each) and the history and Save buttons, a palette (swatches, editable) with the onion skin, play and frame buttons, and the raster: art/hero.png as a strip of four frames, blank until it exists and created on the first save. Every gesture paints natively; tools, colors and buttons reach the raster through pipes alone. Regenerate the selection asks the agent to redraw just the selected area. art/hero.png stands for the project's own picture.",
   "ui": {"kind": "column", "children": [
     {"kind": "row", "children": [
-      {"kind": "button", "id": "regenerate", "label": "Regenerate the selection", "style": "primary", "disabled": true},
+      {"kind": "segmented", "id": "tool", "label": "Tool", "options": [
+        {"value": "pencil", "label": "Pencil", "key": "B"},
+        {"value": "eraser", "label": "Eraser", "key": "E"},
+        {"value": "fill", "label": "Fill", "key": "G"},
+        {"value": "line", "label": "Line", "key": "L"},
+        {"value": {"tool": "rect", "fill": true}, "label": "Box", "key": "R"},
+        {"value": "picker", "label": "Picker", "key": "I"},
+        {"value": "select", "label": "Select", "key": "M"}
+      ]},
+      {"kind": "button", "id": "undo", "label": "Undo", "disabled": true},
+      {"kind": "button", "id": "redo", "label": "Redo", "disabled": true},
+      {"kind": "button", "id": "save", "label": "Save", "style": "primary"},
       {"kind": "badge", "id": "saved", "text": "Saved", "level": "ok"}
     ]},
-    {"kind": "card", "title": "Hero", "children": [
-      {"kind": "pixel_canvas", "id": "sprite", "src": "art/hero.png", "size": "32x32", "frames": 4, "fps": 8, "label": "Hero sprite"}
-    ]}
+    {"kind": "row", "children": [
+      {"kind": "swatches", "id": "colors", "label": "Colors", "editable": true,
+       "items": ["#2b1d2e", "#d94a4a", "#f4f1e8", "#f2d7b6", "#5da14a", "#3f7fc8", "#f0c83c"]},
+      {"kind": "toggle", "id": "onion", "label": "Onion skin"},
+      {"kind": "button", "id": "play", "label": "Play"},
+      {"kind": "button", "id": "add-frame", "label": "Add frame", "value": {"op": "frame_add"}},
+      {"kind": "button", "id": "regenerate", "label": "Regenerate the selection", "disabled": true}
+    ]},
+    {"kind": "raster", "id": "sprite", "src": "art/hero.png", "size": "32x32", "frames": 4, "strip": true, "label": "Hero sprite"}
   ]},
   "transforms": {
     "saved-status": {
@@ -61,11 +78,22 @@
     }
   },
   "sinks": {
-    "save": {"kind": "file", "path": "art/hero.png", "mime": "image/png", "create": true},
+    "file": {"kind": "file", "path": "art/hero.png", "mime": "image/png", "create": true},
     "regenerate-change": {"kind": "agent", "label": "Sprite editor", "mode": "change"}
   },
   "pipes": [
-    {"from": "sprite.save", "to": "save.write"},
+    {"from": "tool.value", "to": "sprite.tool"},
+    {"from": "colors.value", "to": "sprite.color"},
+    {"from": "sprite.color", "to": "colors.value"},
+    {"from": "onion.value", "to": "sprite.onion"},
+    {"from": "play.click", "to": "sprite.play"},
+    {"from": "add-frame.click", "to": "sprite.ops"},
+    {"from": "undo.click", "to": "sprite.undo"},
+    {"from": "redo.click", "to": "sprite.redo"},
+    {"from": "save.click", "to": "sprite.save"},
+    {"from": "sprite.can_undo", "to": "undo.enabled"},
+    {"from": "sprite.can_redo", "to": "redo.enabled"},
+    {"from": "sprite.save", "to": "file.write"},
     {"from": "sprite.dirty", "to": "saved-status.dirty"},
     {"from": "saved-status.status", "to": "saved.value"},
     {"from": "sprite.selection", "to": "has-selection.selection"},

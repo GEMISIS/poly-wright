@@ -14,9 +14,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::decode::prop_bool;
-use crate::editor::pixel::PixelState;
-use crate::editor::tiles::TileState;
-use crate::editor::timeline::TimelineState;
+use crate::editor::lanes::LanesState;
+use crate::editor::layer_list::LayerListState;
+use crate::editor::raster::RasterState;
+use crate::editor::segmented::SegmentedState;
+use crate::editor::swatches::SwatchState;
+use crate::editor::tile_grid::GridState;
 use crate::elements::{self, Cx};
 use crate::form::FormState;
 use crate::graph::GraphState;
@@ -62,12 +65,18 @@ pub(crate) struct ElemState {
     pub tree: Option<Box<TreeState>>,
     /// An app view's frame, input and ports.
     pub app: Option<Box<AppState>>,
-    /// A pixel canvas's picture, tools and history.
-    pub pixel: Option<Box<PixelState>>,
-    /// A tile map's map, tools and history.
-    pub tiles: Option<Box<TileState>>,
-    /// A timeline's edit list, playhead and history.
-    pub timeline: Option<Box<TimelineState>>,
+    /// A raster's picture, tool and history.
+    pub raster: Option<Box<RasterState>>,
+    /// A tile grid's map, tool and history.
+    pub grid: Option<Box<GridState>>,
+    /// A lanes element's document, playhead and history.
+    pub lanes: Option<Box<LanesState>>,
+    /// A palette's colors and pick.
+    pub swatches: Option<Box<SwatchState>>,
+    /// A segmented control's choice.
+    pub segmented: Option<Box<SegmentedState>>,
+    /// A layer list's layers, pick and rename.
+    pub layers: Option<Box<LayerListState>>,
 }
 
 /// What a host saves to restore a panel's UI as the user left it: tabs,

@@ -10,7 +10,7 @@ use crate::controls::{ButtonSpec, ButtonStyle, FieldSpec, NumberSpec};
 use crate::decode;
 use crate::elements::{Cx, El};
 
-/// A button: label, busy and disabled from ports or props, an optional
+/// A button: label, busy and disabled (or enabled) from ports or props, an optional
 /// confirm popover, and `click` when pressed.
 pub(crate) fn button(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     let label = cx
@@ -18,9 +18,12 @@ pub(crate) fn button(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
         .map(decode::text_of)
         .unwrap_or_else(|| el.str("label").unwrap_or_default().to_owned());
     let busy = cx.value(el.node, "busy").is_some_and(decode::busy_of);
-    let disabled = cx
-        .value(el.node, "disabled")
-        .map_or_else(|| el.bool("disabled", false), decode::bool_of);
+    let disabled = match cx.value(el.node, "enabled") {
+        Some(enabled) => !decode::bool_of(enabled),
+        None => cx
+            .value(el.node, "disabled")
+            .map_or_else(|| el.bool("disabled", false), decode::bool_of),
+    };
     let spec = ButtonSpec {
         label: &label,
         style: ButtonStyle::parse(el.str("style")),
@@ -31,7 +34,7 @@ pub(crate) fn button(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     let response = cx.host.controls().button(ui, &spec);
     let Some(question) = el.str("confirm") else {
         if response.clicked() {
-            cx.pointer(ui, el.node, "click", None);
+            clicked(ui, el, cx);
         }
         return;
     };
@@ -42,8 +45,16 @@ pub(crate) fn button(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
         .confirm(ui, &response, question, &mut open);
     cx.state(el.key).confirm_open = open;
     if answer == Some(true) {
-        cx.pointer(ui, el.node, "click", None);
+        clicked(ui, el, cx);
     }
+}
+
+/// Emit a button's `click`, carrying its `value` prop when it has one.
+fn clicked(ui: &Ui, el: &El<'_>, cx: &mut Cx<'_>) {
+    let modifiers = ui.input(|input| input.modifiers);
+    let value = el.element.prop("value").cloned();
+    let event = decode::event_valued("click", modifiers, None, value);
+    cx.emit(el.node, "click", event);
 }
 
 /// A text field: `draft` on every edit, `value` on Enter or leaving it.

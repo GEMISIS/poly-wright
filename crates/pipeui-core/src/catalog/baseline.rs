@@ -51,7 +51,7 @@ const JSON: &[&str] = &["application/json"];
 const PLAIN: &[&str] = &["text/plain"];
 const EVENTS: &[&str] = &[EVENT];
 
-const CLICK: PortSpec = port(
+pub(super) const CLICK: PortSpec = port(
     "click",
     EVENTS,
     Event,
@@ -67,7 +67,7 @@ const GAP: PropSpec = prop(
 const ALIGN: PropSpec = prop(
     "align",
     PropType::Enum(&["start", "center", "end", "stretch"]),
-    "How children line up across the cross axis (a column's width, a row's height): start (default), center, end, or stretch to fill it.",
+    "Children across the cross axis (a column's width, a row's height); default start.",
 );
 const HEIGHT: PropSpec = prop(
     "height",
@@ -80,23 +80,19 @@ const WEB_HEIGHT: PropSpec = prop(
         min: 120,
         max: 2000,
     },
-    "Height in points; a web surface or live_view needs this or fill.",
+    "Height in points.",
 );
 const FILL: PropSpec = prop(
     "fill",
     PropType::Bool,
-    "Take the rest of the panel's height; a web surface or live_view needs this or height.",
+    "Take the rest of the panel's height.",
 );
 const TEXT: PropSpec = prop(
     "text",
     PropType::String,
     "Literal content, shown until value delivers some.",
 );
-const LABEL: PropSpec = required(
-    "label",
-    PropType::String,
-    "What the control is called; screen readers read it.",
-);
+const LABEL: PropSpec = required("label", PropType::String, "Its name, shown and read aloud.");
 const SRC: PropSpec = prop(
     "src",
     PropType::Path,
@@ -837,6 +833,12 @@ pub(crate) const SPECS: &[ElementSpec] = &[
                 Value,
                 "Whether it can be pressed (true/false).",
             ),
+            port(
+                "enabled",
+                JSON,
+                Value,
+                "The opposite of disabled, which it overrides.",
+            ),
         ],
         emits: &[port(
             "click",
@@ -862,6 +864,11 @@ pub(crate) const SPECS: &[ElementSpec] = &[
                 "An icon name shown before the label.",
             ),
             prop("disabled", PropType::Bool, "Start disabled."),
+            prop(
+                "value",
+                PropType::Json,
+                "JSON its click carries as value: an op for an editor's ops, say.",
+            ),
         ],
         surface: Surface::Native,
         children: Children::None,

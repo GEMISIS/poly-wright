@@ -1,279 +1,346 @@
-//! The native editors: `pixel_canvas`, `tile_map` and `timeline`. Each
-//! edits one document in place (a picture, a map, an edit list), keeps its
-//! own undo history, and emits `change` after each edit, `save` when the
-//! user saves and `dirty` while edits are unsaved, so a file source and a
-//! file sink around it make it edit a real file.
+//! The editing primitives a panel composes into editors: the document
+//! elements `raster`, `tile_grid` and `lanes`, and the pickers `swatches`,
+//! `segmented` and `layer_list`. A document element edits its document
+//! natively, with the tool it is given and the ops it is sent, keeps its
+//! own undo, and emits `change`, `save`, `dirty`, `can_undo` and
+//! `can_redo`; buttons and pickers around it drive it through pipes.
 
-use super::baseline::{IMAGE_MIMES, port, prop};
+use super::baseline::{IMAGE_MIMES, port, prop, required};
 use super::{Children, ElementSpec, PortSpec, PropSpec, PropType, Surface};
 use crate::payload::PortMode::{Event, Value};
+use crate::wellknown::EVENT;
 
+const ANY: &[&str] = &["*/*"];
 const JSON: &[&str] = &["application/json"];
 const PNG: &[&str] = &["image/png"];
+const EVENTS: &[&str] = &[EVENT];
 
-const DIRTY: PortSpec = port(
-    "dirty",
+const OPS: PortSpec = port(
+    "ops",
+    JSON,
+    Event,
+    "Ops (Editor documents); one batch, one undo step.",
+);
+const UNDO: PortSpec = port("undo", ANY, Event, "Undo.");
+const REDO: PortSpec = port("redo", ANY, Event, "Redo.");
+const SAVE_IN: PortSpec = port("save", ANY, Event, "Emit save.");
+const SAVE_JSON: PortSpec = port("save", JSON, Event, "The document, on save or Cmd/Ctrl+S.");
+const CHANGE_JSON: PortSpec = port("change", JSON, Event, "The document, after each edit.");
+const DIRTY: PortSpec = port("dirty", JSON, Value, "Unsaved edits?");
+const CAN_UNDO: PortSpec = port("can_undo", JSON, Value, "For an Undo button's enabled.");
+const CAN_REDO: PortSpec = port("can_redo", JSON, Value, "For a Redo button's enabled.");
+const POINTER: PortSpec = port(
+    "pointer",
+    EVENTS,
+    Event,
+    "down, drag (per cell), up, click (secondary); hit {x, y, button}: for custom tools.",
+);
+const VALUE_DOC: PortSpec = port(
+    "value",
     JSON,
     Value,
-    "Whether there are unsaved edits (true/false).",
+    "The document; with unsaved edits, Reload is offered.",
 );
-const LABEL: PropSpec = prop("label", PropType::String, "What screen readers call it.");
+const LABEL: PropSpec = prop("label", PropType::String, "Its name, for screen readers.");
+const NAMED: PropSpec = required("label", PropType::String, "Its name.");
 const HEIGHT: PropSpec = prop(
     "height",
     PropType::Integer {
-        min: 160,
+        min: 120,
         max: 2000,
     },
-    "The editing area's height in points (default 360).",
+    "Points (default 360).",
 );
+const TOOL: PropSpec = prop("tool", PropType::String, "The first tool.");
 
-/// The native editors, after the baseline's elements.
+/// The editing primitives, after the baseline's elements.
 pub(crate) const SPECS: &[ElementSpec] = &[
     ElementSpec {
-        kind: "pixel_canvas",
-        summary: "A pixel editor for small pictures (sprites, icons, textures, tiles): pencil, eraser, fill, picker, line, rectangle, selection, palette, zoom, undo; optional animation frames with onion skin and a play preview. Use it, not a webview, to draw or touch up a picture.",
+        kind: "raster",
+        summary: "Edits a picture's pixels (sprites, icons, textures), optionally animation frames, with zoom, grid and onion skin. Gestures apply the tool natively.",
         accepts: &[
             port(
                 "src",
                 IMAGE_MIMES,
                 Value,
-                "The picture to edit, or a reference to its file; it replaces the canvas unless there are unsaved edits, which offer Reload instead.",
+                "The picture or its file reference.",
             ),
             port(
-                "palette",
+                "tool",
                 JSON,
                 Value,
-                "The colors to offer: [\"#rrggbb\" or \"#rrggbbaa\", ...]; the picture's own colors otherwise.",
+                "pencil | eraser | fill | line | rect | picker | select | none, or {\"tool\", \"color\", \"fill\": true (rect), \"tolerance\": 0-255 (fill)}.",
             ),
+            port("color", JSON, Value, "\"#rrggbb[aa]\" in hand."),
+            OPS,
+            UNDO,
+            REDO,
+            SAVE_IN,
+            port("play", ANY, Event, "Play or stop the frames."),
+            port("onion", JSON, Value, "Show the frame before faintly."),
         ],
         emits: &[
-            port(
-                "change",
-                PNG,
-                Event,
-                "The edited picture as PNG after each finished edit (a stroke, a fill, an undo).",
-            ),
-            port(
-                "save",
-                PNG,
-                Event,
-                "The edited picture as PNG when the user saves (Save, or Cmd/Ctrl+S); pipe it to a file sink to write the file.",
-            ),
+            port("change", PNG, Event, "The picture, after each edit."),
+            port("save", PNG, Event, "The picture, on save or Cmd/Ctrl+S."),
+            DIRTY,
+            CAN_UNDO,
+            CAN_REDO,
             port(
                 "selection",
                 JSON,
                 Value,
-                "The selected area in pixels, {\"x\", \"y\", \"width\", \"height\", \"frame\"}, or null: for asking to regenerate just that area.",
+                "{\"x\", \"y\", \"width\", \"height\", \"frame\"} or null.",
             ),
-            DIRTY,
+            port("color", JSON, Value, "What the picker took."),
+            POINTER,
         ],
         props: &[
             prop(
                 "src",
                 PropType::Path,
-                "A project path or a panel-folder asset, edited until src delivers one; a missing file starts blank, to be created on save.",
+                "Until src delivers; a missing file starts blank.",
             ),
             prop(
                 "size",
                 PropType::String,
-                "A blank canvas's size in pixels, \"WxH\" (default 32x32, at most 1024x1024).",
+                "Blank size \"WxH\" (default 32x32).",
             ),
             prop(
                 "frames",
                 PropType::Integer { min: 1, max: 64 },
-                "Read the picture as a strip of this many equal frames side by side, an animation (default 1).",
+                "Frames side by side in the picture.",
             ),
             prop(
                 "fps",
                 PropType::Integer { min: 1, max: 60 },
-                "Frames per second of the play preview (default 8).",
+                "Play speed (default 8).",
             ),
-            prop(
-                "palette",
-                PropType::Json,
-                "The colors to offer until palette delivers some.",
-            ),
-            prop(
-                "grid",
-                PropType::Bool,
-                "Show the pixel grid when zoomed in (default true).",
-            ),
+            prop("strip", PropType::Bool, "Show the frames as thumbnails."),
+            prop("onion", PropType::Bool, "Onion skin at first."),
+            prop("grid", PropType::Bool, "Pixel grid (default true)."),
+            TOOL,
+            prop("color", PropType::String, "The first color."),
             LABEL,
             HEIGHT,
         ],
         surface: Surface::Native,
         children: Children::None,
-        example: r#"{"kind": "pixel_canvas", "id": "sprite", "src": "art/hero.png", "frames": 4}"#,
+        example: r#"{"kind": "raster", "id": "sprite", "src": "art/hero.png", "frames": 4, "strip": true}"#,
     },
     ElementSpec {
-        kind: "tile_map",
-        summary: "A tile map editor over a tileset picture: layers, paint, erase, fill, rectangle, a tile picker, objects (points with a type and properties), zoom, undo. Use it, not a webview, for any grid of tiles: a level, a board, a floor plan.",
+        kind: "tile_grid",
+        summary: "Edits layers of cells drawn from an atlas picture (levels, boards, floor plans), with typed objects on top. Gestures apply the tool natively.",
         accepts: &[
-            port(
-                "value",
-                JSON,
-                Value,
-                "The map, as Editor documents describes; it replaces the map unless there are unsaved edits, which offer Reload instead.",
-            ),
+            VALUE_DOC,
             port(
                 "tileset",
                 IMAGE_MIMES,
                 Value,
-                "The tileset picture, or a reference to its file, overriding the map's tileset.",
+                "Overrides the document's tileset.",
             ),
+            port(
+                "tool",
+                JSON,
+                Value,
+                "paint | erase | fill | rect | pick | object | none, or {\"tool\", \"tile\", \"type\" (object's)}.",
+            ),
+            port("tile", JSON, Value, "The tile in hand."),
+            port("layer", JSON, Value, "Edited layer: index or name."),
+            OPS,
             port(
                 "object",
                 JSON,
                 Event,
-                "Update the object with this id, such as from a form editing the selected object.",
+                "Fields merged into the object with its id.",
             ),
+            UNDO,
+            REDO,
+            SAVE_IN,
         ],
         emits: &[
-            port(
-                "change",
-                JSON,
-                Event,
-                "The edited map after each finished edit.",
-            ),
-            port(
-                "save",
-                JSON,
-                Event,
-                "The edited map when the user saves (Save, or Cmd/Ctrl+S); pipe it to a file sink to write the file.",
-            ),
-            port(
-                "select",
-                JSON,
-                Event,
-                "An object was picked: the object, or null when none is.",
-            ),
+            CHANGE_JSON,
+            SAVE_JSON,
             DIRTY,
+            CAN_UNDO,
+            CAN_REDO,
+            port("select", JSON, Event, "The picked object, or null."),
+            port(
+                "layers",
+                JSON,
+                Value,
+                "[{\"name\", \"visible\", \"locked\"}].",
+            ),
+            port("tile", JSON, Value, "What pick took."),
+            POINTER,
         ],
         props: &[
-            prop(
-                "tileset",
-                PropType::Path,
-                "The tileset picture, until the map or the tileset port names one.",
-            ),
+            prop("tileset", PropType::Path, "Until the document names one."),
             prop(
                 "tile_size",
                 PropType::String,
-                "A new map's tile size in pixels, \"WxH\" (default 16x16).",
+                "New map's cell pixels \"WxH\" (16x16).",
             ),
-            prop(
-                "size",
-                PropType::String,
-                "A new map's size in tiles, \"WxH\" (default 16x12).",
-            ),
-            prop(
-                "layers",
-                PropType::Strings,
-                "A new map's layer names (default [\"ground\"]).",
-            ),
-            prop(
-                "object_types",
-                PropType::Strings,
-                "The types an object can be placed as (default [\"marker\"]).",
-            ),
+            prop("size", PropType::String, "New map's cells \"WxH\" (16x12)."),
+            prop("layers", PropType::Strings, "New map's layers."),
+            TOOL,
             LABEL,
             HEIGHT,
         ],
         surface: Surface::Native,
         children: Children::None,
-        example: r#"{"kind": "tile_map", "id": "level", "tileset": "art/tiles.png", "object_types": ["spawn", "exit"]}"#,
+        example: r#"{"kind": "tile_grid", "id": "level", "tileset": "art/tiles.png", "layers": ["ground", "decor"]}"#,
     },
     ElementSpec {
-        kind: "timeline",
-        summary: "A timeline editor: tracks of clips (video, audio, pictures, any item) to move, trim, split and reorder across tracks, with snapping, a playhead and a play preview. Use it, not a webview, to assemble a sequence.",
+        kind: "lanes",
+        summary: "Edits spans in time on lanes (clips, shots, tasks): move, trim, split, snap, zoom, scrub and play a playhead. It previews nothing: pipe cue to video, audio or image elements.",
         accepts: &[
-            port(
-                "value",
-                JSON,
-                Value,
-                "The edit list, as Editor documents describes; it replaces the timeline unless there are unsaved edits, which offer Reload instead.",
-            ),
-            port(
-                "add",
-                JSON,
-                Event,
-                "Add a clip, {\"src\", \"kind\", \"duration\", \"name\"}, at the end of the first track of its kind.",
-            ),
-            port(
-                "seek",
-                JSON,
-                Event,
-                "Move the playhead to this many seconds.",
-            ),
+            VALUE_DOC,
+            OPS,
+            UNDO,
+            REDO,
+            SAVE_IN,
+            port("play", ANY, Event, "Play or pause."),
+            port("seek", JSON, Event, "Playhead to seconds."),
+            port("split", ANY, Event, "Split at the playhead."),
+            port("delete", ANY, Event, "Delete the picked span."),
+            port("snap", JSON, Value, "Snap edges (default true)."),
         ],
         emits: &[
-            port(
-                "change",
-                JSON,
-                Event,
-                "The edited edit list after each finished edit.",
-            ),
-            port(
-                "save",
-                JSON,
-                Event,
-                "The edit list when the user saves (Save, or Cmd/Ctrl+S); pipe it to a file sink to write the file.",
-            ),
-            port(
-                "select",
-                JSON,
-                Event,
-                "A clip was picked: {\"track\": id, \"clip\": the clip}, or null when none is.",
-            ),
+            CHANGE_JSON,
+            SAVE_JSON,
+            DIRTY,
+            CAN_UNDO,
+            CAN_REDO,
+            port("select", JSON, Event, "{\"lane\", \"span\"} or null."),
             port(
                 "time",
                 JSON,
                 Value,
-                "The playhead in seconds, when the user moves it or playback stops.",
+                "Playhead seconds, when moved or stopped.",
             ),
-            DIRTY,
+            port(
+                "cue",
+                JSON,
+                Event,
+                "{\"time\", \"playing\", \"spans\": [{\"lane\", \"kind\", \"span\", \"offset\"}]} on entering or leaving spans, a jump, play or stop (never per frame); offset is seconds into src.",
+            ),
         ],
         props: &[
-            prop(
-                "snap",
-                PropType::Bool,
-                "Snap clips to each other's edges and the playhead (default true).",
-            ),
-            prop(
-                "preview",
-                PropType::Bool,
-                "Show the preview above the tracks (default true).",
-            ),
+            prop("snap", PropType::Bool, "Snap at first (default true)."),
             LABEL,
             HEIGHT,
         ],
         surface: Surface::Native,
         children: Children::None,
-        example: r#"{"kind": "timeline", "id": "cut", "height": 420}"#,
+        example: r#"{"kind": "lanes", "id": "cut", "height": 240}"#,
+    },
+    ElementSpec {
+        kind: "swatches",
+        summary: "A palette of colors, or of an atlas picture's cells. Emits its first pick when shown.",
+        accepts: &[
+            port("items", JSON, Value, "[\"#rrggbb[aa]\", ...]."),
+            port("value", JSON, Value, "Show this pick."),
+        ],
+        emits: &[
+            port("value", JSON, Value, "\"#rrggbb\", or a cell number."),
+            port("change", JSON, Value, "The colors, after an edit."),
+        ],
+        props: &[
+            NAMED,
+            prop("items", PropType::Json, "The colors at first."),
+            prop("atlas", PropType::Path, "Offer its cells instead."),
+            prop("cell", PropType::String, "Cell pixels \"WxH\" (16x16)."),
+            prop(
+                "count",
+                PropType::Integer { min: 1, max: 4096 },
+                "At most this many cells.",
+            ),
+            prop("editable", PropType::Bool, "Add and remove colors."),
+            prop("value", PropType::Json, "The first pick."),
+        ],
+        surface: Surface::Native,
+        children: Children::None,
+        example: r##"{"kind": "swatches", "id": "colors", "label": "Colors", "items": ["#000000", "#ffffff", "#d94a4a"]}"##,
+    },
+    ElementSpec {
+        kind: "segmented",
+        summary: "One of a few choices (a tool, a mode) as buttons with optional icon and one-key shortcut (while no text field has focus). Emits its first choice when shown.",
+        accepts: &[port("value", JSON, Value, "Choose this value.")],
+        emits: &[port("value", JSON, Value, "The chosen option's value.")],
+        props: &[
+            NAMED,
+            required(
+                "options",
+                PropType::Json,
+                "[{\"value\" (any JSON), \"label\", \"icon\", \"key\": \"B\"}] or values.",
+            ),
+            prop("value", PropType::Json, "The first choice."),
+        ],
+        surface: Surface::Native,
+        children: Children::None,
+        example: r#"{"kind": "segmented", "id": "tool", "label": "Tool", "options": [{"value": "pencil", "label": "Pencil", "key": "B"}, {"value": "fill", "label": "Fill", "key": "G"}]}"#,
+    },
+    ElementSpec {
+        kind: "layer_list",
+        summary: "Layers in order: show, lock, rename (double-click, F2), reorder, add, remove. Emits each edit as a layer op for tile_grid's ops.",
+        accepts: &[port(
+            "value",
+            JSON,
+            Value,
+            "[{\"name\", \"visible\", \"locked\"}] or names.",
+        )],
+        emits: &[
+            port("select", JSON, Value, "{\"index\", \"name\"} picked."),
+            port(
+                "change",
+                JSON,
+                Event,
+                "layer_set, layer_move, layer_add or layer_remove.",
+            ),
+        ],
+        props: &[
+            NAMED,
+            prop("items", PropType::Json, "The layers at first."),
+            prop("editable", PropType::Bool, "Allow edits (default true)."),
+            prop("locks", PropType::Bool, "Lock toggles (default true)."),
+        ],
+        surface: Surface::Native,
+        children: Children::None,
+        example: r#"{"kind": "layer_list", "id": "layers", "label": "Layers", "items": ["ground", "decor"]}"#,
     },
 ];
 
-/// The documents `tile_map` and `timeline` edit, for the guide.
+/// The documents and ops of the editing primitives, for the guide.
 pub(super) const DOCUMENTS: &str = "\
 # Editor documents
 
-tile_map edits (and emits) this JSON; fields it doesn't know are kept:
-{\"width\": 16, \"height\": 12, \"tile_width\": 16, \"tile_height\": 16, \"tileset\": \
-\"art/tiles.png\", \"layers\": [{\"name\": \"ground\", \"tiles\": [0, 0, 3, -1, ...], \
-\"visible\": true}], \"objects\": [{\"id\": \"o1\", \"type\": \"spawn\", \"x\": 2, \"y\": 5, \
-\"properties\": {}}]}
-- width and height count tiles; each layer's tiles has width * height tile numbers, row by \
-row from the top left; -1 is empty. A tile number counts the tileset's tiles row by row from \
-its top left, starting at 0.
-- An object's x and y are in tiles (fractions allowed); its properties are any JSON object.
+Compose editors from the primitives: a toolbar row (segmented tools, swatches, buttons into \
+undo, redo and save with enabled from can_undo and can_redo, a badge from dirty), the document \
+element, a layer_list or form beside it. Pipe pickers straight in; no transform on a \
+gesture's path. Recipes sprite-editor, tile-map and clip-timeline are examples to adapt.
 
-timeline edits (and emits) this JSON; fields it doesn't know are kept:
-{\"tracks\": [{\"id\": \"v1\", \"name\": \"Video\", \"kind\": \"video\", \"clips\": [{\"id\": \
-\"c1\", \"src\": \"media/intro.mp4\", \"name\": \"Intro\", \"start\": 0, \"in\": 0, \"out\": \
-4.5}]}]}
-- A track's kind is video, audio, image or any; a clip goes only on a track of its kind or \
-any.
-- start is where the clip begins on the timeline; in and out are the part of its source it \
-plays, all in seconds. A picture has no length of its own: its out is how long it shows.
-- The preview plays the clip under the playhead on the top video or image track, and the \
-audio tracks' clips beside it, one after another; it doesn't mix or composite them.
+ops: {\"op\": ...} or a list; unknown ones are ignored, cells off the document left alone.
+- raster (color \"#rrggbb[aa]\" default in hand, frame default shown): set {points: [[x, \
+y]...] or x, y}; erase {points}; line {from, to}; rect {x, y, width, height, fill}; fill {x, \
+y, tolerance}; clear {x, y, width, height} (else the selection); stamp {x, y, width, pixels: \
+[colors]} or {x, y, from: {x, y, width, height, frame}}; replace {from, to, tolerance}; \
+frame_add; frame_delete; frame_select {frame}; select {x, y, width, height} (none clears).
+- tile_grid (layer default edited, tile default in hand, -1 empty): set {cells, tile}; erase \
+{cells}; fill {x, y}; rect {x, y, width, height}; object_add {type, x, y, properties}; \
+object_move {id, x, y}; object_delete {id}; select {id}; layer_add {name, at}; layer_remove \
+{index}; layer_move {from, to}; layer_set {index, name, visible, locked}.
+- lanes: add {src, name, kind, start, duration, in, lane} (else after the last span of the \
+first lane taking its kind); move {span, lane, start}; trim {span, start, end}; split {span, \
+at}; delete {span}; select {span}; lane_add {name, kind}; lane_remove {index}.
+
+Documents keep fields they don't know. tile_grid: {\"width\": 16, \"height\": 12, \
+\"tile_width\": 16, \"tile_height\": 16, \"tileset\": \"art/tiles.png\", \"layers\": [{\"name\": \
+\"ground\", \"tiles\": [0, 3, -1, ...], \"visible\": true, \"locked\": false}], \"objects\": \
+[{\"id\": \"o1\", \"type\": \"spawn\", \"x\": 2, \"y\": 5.5, \"properties\": {}}]}: tiles is \
+width * height numbers row by row, each counting the tileset's cells row by row from 0; \
+objects sit in cells.
+lanes: {\"lanes\": [{\"id\": \"v1\", \"name\": \"Video\", \"kind\": \"video\", \"spans\": \
+[{\"id\": \"s1\", \"src\": \"media/a.mp4\", \"name\": \"Intro\", \"start\": 0, \"duration\": \
+4.5, \"in\": 0}]}]}: seconds; a lane of kind any takes every span, else spans of its kind (a \
+span's kind, else its src's: video, audio, image); in is where a span starts in its src.
 ";

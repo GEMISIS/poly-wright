@@ -1,6 +1,8 @@
-//! What `tile_map` edits: a grid of tile numbers in layers, over a tileset
-//! picture, with objects placed on it. Fields it doesn't know are kept, so
-//! a map round-trips through the editor unchanged but for the edits.
+//! What `tile_grid` edits: a grid of tile numbers in layers, over a
+//! tileset picture, with objects placed on it, and the edits its tools and
+//! ops make. Fields it doesn't know are kept, so a map round-trips through
+//! the element unchanged but for the edits; edits that name cells off the
+//! map leave those cells alone.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -53,6 +55,9 @@ pub(crate) struct Layer {
     /// Whether it shows.
     #[serde(default = "shown")]
     pub visible: bool,
+    /// Whether its tiles are kept from edits.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub locked: bool,
     /// Every other field, kept as it was.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -108,6 +113,11 @@ fn tile() -> usize {
 /// Layers show unless they say otherwise.
 fn shown() -> bool {
     true
+}
+
+/// Whether `value` is false: a layer that isn't locked says nothing.
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 impl TileMap {
@@ -177,6 +187,29 @@ impl TileMap {
         self.layers[layer].tiles[y * width + x] = tile;
     }
 
+    /// The cell `at` names, when it is on the map.
+    pub fn cell(&self, [x, y]: [i64; 2]) -> Option<[usize; 2]> {
+        let fits = |v: i64, n: usize| usize::try_from(v).ok().filter(|v| *v < n);
+        Some([fits(x, self.width)?, fits(y, self.height)?])
+    }
+
+    /// Set the tile of `layer` at `at`, when it is on the map.
+    pub fn put(&mut self, layer: usize, at: [i64; 2], tile: i64) {
+        if let Some(at) = self.cell(at) {
+            self.set(layer, at, tile);
+        }
+    }
+
+    /// The part of the area `[x, y, w, h]` on the map, if any.
+    pub fn clip(&self, [x, y, w, h]: [i64; 4]) -> Option<[usize; 4]> {
+        let (right, bottom) = (x.saturating_add(w), y.saturating_add(h));
+        let (x, y) = (x.max(0), y.max(0));
+        let right = right.min(self.width as i64);
+        let bottom = bottom.min(self.height as i64);
+        (right > x && bottom > y)
+            .then(|| [x, y, right - x, bottom - y].map(|v| usize::try_from(v).unwrap_or_default()))
+    }
+
     /// Fill the area of `layer` connected to `at` that has its tile.
     pub fn fill(&mut self, layer: usize, at: [usize; 2], tile: i64) {
         let from = self.get(layer, at);
@@ -206,12 +239,86 @@ impl TileMap {
 
     /// Fill the rectangle with corners `a` and `b` on `layer`.
     pub fn rect(&mut self, layer: usize, a: [usize; 2], b: [usize; 2], tile: i64) {
-        let [x, y, w, h] = span(a, b);
+        self.paint(layer, span(a, b), tile);
+    }
+
+    /// Fill the area `[x, y, w, h]` of `layer`.
+    pub fn paint(&mut self, layer: usize, [x, y, w, h]: [usize; 4], tile: i64) {
         for row in y..y + h {
             for column in x..x + w {
                 self.set(layer, [column, row], tile);
             }
         }
+    }
+
+    /// Each layer's name, whether it shows and whether it is locked, for a
+    /// layer list.
+    pub fn layer_list(&self) -> Value {
+        let layers = self.layers.iter().map(|layer| {
+            serde_json::json!({"name": layer.name, "visible": layer.visible, "locked": layer.locked})
+        });
+        Value::Array(layers.collect())
+    }
+
+    /// The layer `value` names: its index, its name, or `{"index"}`.
+    pub fn layer_named(&self, value: &Value) -> Option<usize> {
+        let index = match value {
+            Value::String(name) => self.layers.iter().position(|layer| layer.name == *name),
+            Value::Object(_) => value
+                .get("index")
+                .and_then(Value::as_u64)
+                .map(|n| n as usize),
+            _ => value.as_u64().map(|n| n as usize),
+        };
+        index.filter(|index| *index < self.layers.len())
+    }
+
+    /// Add an empty layer called `name` at `at` (on top when `None`); its
+    /// index.
+    pub fn add_layer(&mut self, name: Option<&str>, at: Option<usize>) -> usize {
+        let fallback = format!("layer {}", self.layers.len() + 1);
+        let mut layer = Layer::named(name.unwrap_or(&fallback));
+        layer.tiles = vec![EMPTY; self.width * self.height];
+        let at = at.unwrap_or(self.layers.len()).min(self.layers.len());
+        self.layers.insert(at, layer);
+        at
+    }
+
+    /// Remove layer `at`, unless it is the only one.
+    pub fn remove_layer(&mut self, at: usize) {
+        if self.layers.len() > 1 && at < self.layers.len() {
+            self.layers.remove(at);
+        }
+    }
+
+    /// Move layer `from` to `to`.
+    pub fn move_layer(&mut self, from: usize, to: usize) {
+        if from < self.layers.len() {
+            let layer = self.layers.remove(from);
+            self.layers.insert(to.min(self.layers.len()), layer);
+        }
+    }
+
+    /// Change layer `at`'s `name`, `visible` and `locked` to what `value`
+    /// says.
+    pub fn set_layer(&mut self, at: usize, value: &Value) {
+        let Some(layer) = self.layers.get_mut(at) else {
+            return;
+        };
+        if let Some(name) = value.get("name").and_then(Value::as_str) {
+            layer.name = name.to_owned();
+        }
+        if let Some(visible) = value.get("visible").and_then(Value::as_bool) {
+            layer.visible = visible;
+        }
+        if let Some(locked) = value.get("locked").and_then(Value::as_bool) {
+            layer.locked = locked;
+        }
+    }
+
+    /// The index of the object with `id`.
+    pub fn object(&self, id: &str) -> Option<usize> {
+        self.objects.iter().position(|object| object.id == id)
     }
 
     /// The object nearest `at` (in tiles) within half a tile of it.
@@ -251,10 +358,7 @@ impl TileMap {
     /// index, if there is one.
     pub fn update_object(&mut self, value: &Value) -> Option<usize> {
         let patch: Patch = serde_json::from_value(value.clone()).ok()?;
-        let at = self
-            .objects
-            .iter()
-            .position(|object| Some(&object.id) == patch.id.as_ref())?;
+        let at = self.object(patch.id.as_deref()?)?;
         let object = &mut self.objects[at];
         if let Some(kind) = patch.kind {
             object.kind = kind;
@@ -280,6 +384,7 @@ impl Layer {
             name: name.to_owned(),
             tiles: Vec::new(),
             visible: true,
+            locked: false,
             extra: Map::new(),
         }
     }
