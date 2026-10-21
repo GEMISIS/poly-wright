@@ -221,6 +221,11 @@ keyring = "4"
 keyring-core = "1"
 # Validates every GraphQL document PolyWright sends against Leviath's schema.
 apollo-compiler = "1"
+# Leviath's light core: mime types, parts, blob references, the layered mime
+# registry and context regions. PolyWright's kinds and items describe their
+# parts with these types rather than restating them, so a part travels to a
+# Leviath run unchanged.
+leviath-core = "0.6.4"
 
 # Bug-report bundles: writing the report's zip, and reading the zips
 # `lev rage` makes so their files can be redacted into it. Deflate only,
