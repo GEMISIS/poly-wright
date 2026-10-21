@@ -428,6 +428,18 @@ impl Service {
             crate::panel_check::tool_name(),
             crate::panel_check::recipe_tool_name(),
         ];
+        let mut context = vec![
+            ("project".to_string(), project),
+            ("storage".to_string(), storage_word(storage).to_string()),
+            ("scope".to_string(), scope.words()),
+            (
+                "briefs".to_string(),
+                briefs_input(&record.workdir, &briefs, &current),
+            ),
+        ];
+        // Who makes each kind's media, for the panels' New and Make again.
+        let media = self.media_text();
+        context.extend(media.map(|text| (crate::media::MEDIA.to_string(), text)));
         let request = TaskRequest {
             task: task.clone(),
             specialist: record.specialist.clone(),
@@ -437,16 +449,7 @@ impl Service {
             acceptance: Vec::new(),
             workdir: record.workdir.clone(),
             graph,
-            context: vec![
-                ("project".to_string(), project),
-                ("storage".to_string(), storage_word(storage).to_string()),
-                ("scope".to_string(), scope.words()),
-                ("capabilities".to_string(), self.capabilities_text()),
-                (
-                    "briefs".to_string(),
-                    briefs_input(&record.workdir, &briefs, &current),
-                ),
-            ],
+            context,
             metadata: BTreeMap::from([
                 ("polywright.project".to_string(), self.project.name.clone()),
                 ("polywright.task".to_string(), task.0.clone()),

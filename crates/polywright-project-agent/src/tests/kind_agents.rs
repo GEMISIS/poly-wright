@@ -7,7 +7,6 @@ use polywright_backend::TaskEvent;
 use polywright_backend::tools::{CREATE_SPECIALIST, CheckCapabilityArgs, DISPATCH_SPECIALIST};
 use polywright_core::capability::{ContentNeed, Direction};
 use polywright_core::conversation::MessageContent;
-use polywright_core::kind::KindRef;
 use polywright_core::store::StateStore;
 use polywright_core::task::{RunOutput, TaskDisposition, TaskResult, TaskStatus};
 use polywright_core::{Command, ConversationId, Event};
@@ -19,7 +18,7 @@ use super::routing::*;
 use super::support::*;
 use crate::capabilities::{NO_SPECIALIST_CAN, named_models, uncovered};
 use crate::items::ITEMS;
-use crate::specialists::{OWN_MODELS, describe_kinds};
+use crate::specialists::describe_kinds;
 
 fn draws() -> ContentNeed {
     ContentNeed {
@@ -47,10 +46,16 @@ fn drawing_with() -> Rig {
         "items": ["character/mira"],
         "target": "shot/opening"
     });
+    // Its runs make pictures on a paid model: under Autonomous they run
+    // without asking, and show their cost.
     let rig = Rig::new(vec![
         calls(vec![call("d", DISPATCH_SPECIALIST, args)]),
         reply("Started."),
-    ]);
+    ])
+    .settings(polywright_core::settings::UserSettings {
+        autonomy: polywright_core::decision::AutonomyLevel::Autonomous,
+        ..polywright_core::settings::UserSettings::default()
+    });
     with_story(&rig);
     rig.store.inner.save_specialist(&artist()).unwrap();
     rig
@@ -107,7 +112,11 @@ fn a_dispatch_hands_its_items_and_its_run_s_frame_lands_as_the_shot_s() {
         items,
         "- character/mira; its sheet is art/mira.png (image/png)"
     );
-    h.rig.backend.inner.on_run_file(Ok(b"\x89PNG".to_vec()));
+    // A real PNG signature: PolyWright keeps media only when its bytes are.
+    h.rig
+        .backend
+        .inner
+        .on_run_file(Ok(b"\x89PNG\r\n\x1a\n".to_vec()));
     running_in(&h, &task, "run_1", "draw");
     h.rig.backend.emit(
         &task,
@@ -131,7 +140,7 @@ fn a_dispatch_hands_its_items_and_its_run_s_frame_lands_as_the_shot_s() {
     let root = h.rig.project.root.clone();
     let frame = root.join("art/shots/opening-frame.png");
     let record = root.join(".polywright/items/shot/opening.toml");
-    assert_eq!(std::fs::read(&frame).unwrap(), b"\x89PNG");
+    assert_eq!(std::fs::read(&frame).unwrap(), b"\x89PNG\r\n\x1a\n");
     let text = std::fs::read_to_string(&record).unwrap();
     assert!(text.contains("agent = \"storyboard-artist\""), "{text}");
     assert!(
@@ -205,19 +214,38 @@ fn a_follow_up_by_the_same_agent_works_on_the_same_items() {
 }
 
 #[test]
-fn a_dispatch_whose_models_can_t_make_its_kinds_is_refused() {
+fn a_dispatch_whose_models_can_t_make_its_kinds_waits_for_one() {
     let rig = drawing_with();
     rig.backend.inner.on_models(Ok(vec![muse()]));
     let mut h = started(rig);
-    let (text, is_error) = result(&mut h, "Started.", "d");
-    assert!(is_error);
+    // Nothing set up draws, and no provider offers a model that does: the
+    // dispatch waits, and the user is asked whether the scout may look.
+    let event = h.next("the request", &|e| {
+        matches!(e, Event::CapabilityNeeded { .. })
+    });
+    let Event::CapabilityNeeded {
+        for_what,
+        needs,
+        status,
+        ..
+    } = event
+    else {
+        unreachable!("{event:?}")
+    };
+    assert_eq!(for_what, "Storyboard artist");
     assert_eq!(
-        text,
-        "The Storyboard artist specialist can't run as it is: the models it names \
-         (muse-spark-1.3, brush-1) can't write image/* (it makes a shot's frame). Nothing \
-         PolyWright knows of can. Have it redesigned with create_specialist, naming the kinds \
-         it consumes and produces, so a stage runs on a model that can."
+        status,
+        polywright_core::capability::CapabilityStatus::Unknown
     );
+    let mimes: Vec<(&str, Direction)> = needs
+        .iter()
+        .map(|need| (need.mime.as_str(), need.direction))
+        .collect();
+    assert_eq!(
+        mimes,
+        [("image/*", Direction::Read), ("image/*", Direction::Write)]
+    );
+    h.sync();
     assert!(h.rig.backend.started().is_empty());
     h.stop();
 }
@@ -242,61 +270,69 @@ fn a_dispatch_naming_an_item_that_isn_t_there_is_refused() {
     h.stop();
 }
 
-/// What [`crate::service::Service::coverage_problem`] says of
-/// `specialist` with `models` in the catalog and Acme known, not set up.
-fn coverage(
+/// What [`crate::service::Service::ready`] makes of `specialist` with
+/// `models` in the catalog and Acme known, not set up.
+fn readied(
     models: Result<Vec<polywright_core::capability::ModelInfo>, polywright_backend::BackendError>,
     specialist: &polywright_core::specialist::ProjectSpecialist,
-) -> Option<String> {
+) -> Result<crate::designing::Ready, String> {
     let rig = Rig::new(Vec::new());
     with_story(&rig);
     rig.backend.inner.on_models(models);
     rig.backend
         .inner
-        .on_providers(Ok((vec![acme(false)], Vec::new())));
-    rig.unit().service.coverage_problem(specialist)
+        .on_providers(Ok((vec![acme(false)], vec!["acme".to_string()])));
+    rig.unit().service.ready(specialist)
+}
+
+/// The model the stage `stage` of a ready graph runs on.
+fn runs_on(ready: crate::designing::Ready, stage: usize) -> serde_json::Value {
+    match ready {
+        crate::designing::Ready::Run(definition) => {
+            definition.graph["stages"][stage]["model"]["models"].clone()
+        }
+        crate::designing::Ready::Hold(waiting) => json!(format!("{:?}", waiting.1)),
+    }
 }
 
 #[test]
-fn coverage_is_checked_only_for_kinds_and_says_what_can() {
+fn a_dispatch_runs_each_stage_on_a_model_that_handles_it_now() {
     let mut plain = artist();
     plain.consumes.clear();
     plain.produces.clear();
-    assert_eq!(coverage(Ok(Vec::new()), &plain), None, "no kinds");
-    let mut text_only = plain.clone();
-    text_only.consumes = vec![KindRef {
-        kind: kind("conversation"),
-        slot: None,
-    }];
+    plain.graph =
+        json!({"stages": [{"name": "plan", "model": {"models": [{"model": "muse-spark-1.3"}]}}]});
+    let ready = readied(Ok(Vec::new()), &plain).unwrap();
     assert_eq!(
-        coverage(Ok(Vec::new()), &text_only),
-        None,
-        "nothing to check"
+        runs_on(ready, 0),
+        json!([{"model": "muse-spark-1.3"}]),
+        "text only"
     );
-    assert_eq!(coverage(Ok(vec![muse(), brush()]), &artist()), None);
+    let ready = readied(Ok(vec![muse(), brush()]), &artist()).unwrap();
+    assert_eq!(runs_on(ready, 1), json!([{"model": "brush-1"}]));
+    // A stage whose model is gone runs on the one that handles it now.
     let mut elsewhere = artist();
     elsewhere.graph["stages"][1]["model"]["models"][0]["model"] = json!("pencil-2");
+    let ready = readied(Ok(vec![muse(), brush()]), &elsewhere).unwrap();
+    assert_eq!(runs_on(ready, 1), json!([{"model": "brush-1"}]));
+    // One only a provider the user hasn't set up has waits for it.
     let mut offered = brush();
     offered.configured = false;
-    let problem = coverage(Ok(vec![muse(), offered]), &elsewhere).unwrap();
+    let ready = readied(Ok(vec![muse(), offered]), &elsewhere).unwrap();
+    let held = runs_on(ready, 1);
     assert!(
-        problem.contains("Acme AI has a model that can, but the user hasn't set it up."),
-        "{problem}"
-    );
-    let problem = coverage(Ok(vec![muse(), brush()]), &elsewhere).unwrap();
-    assert!(
-        problem.contains("acme/brush-1, which the user has set up, can."),
-        "{problem}"
+        held.as_str().unwrap().starts_with("NeedsProvider"),
+        "{held}"
     );
     let lost = polywright_backend::BackendError::Transport("reset".into());
-    let problem = coverage(Err(lost), &artist()).unwrap();
+    let problem = readied(Err(lost), &artist()).unwrap_err();
     assert!(
         problem.starts_with("Could not read which models"),
         "{problem}"
     );
     let rig = Rig::new(Vec::new());
     rig.store.fail.set("load_kinds");
-    let problem = rig.unit().service.coverage_problem(&artist()).unwrap();
+    let problem = rig.unit().service.ready(&artist()).unwrap_err();
     assert!(
         problem.starts_with("PolyWright couldn't read this project's kinds"),
         "{problem}"
@@ -381,7 +417,17 @@ fn the_agent_creator_hears_the_kinds_and_the_models_and_designs_over_kinds() {
     let task = h.task_started();
     let request = h.rig.backend.wait_started(1)[0].clone();
     let names: Vec<&str> = request.context.iter().map(|(n, _)| n.as_str()).collect();
-    assert_eq!(names, ["project", "request", "kinds", "models", "autonomy"]);
+    assert_eq!(
+        names,
+        [
+            "project",
+            "request",
+            "kinds",
+            "models",
+            "resolved_models",
+            "autonomy"
+        ]
+    );
     assert!(request.context[2].1.starts_with("- character (Character)"));
     assert!(
         request.context[3]
@@ -407,31 +453,41 @@ fn the_agent_creator_hears_the_kinds_and_the_models_and_designs_over_kinds() {
         "graph": artist_graph()
     });
     answer(&h, &task, TaskStatus::Succeeded, &draft.to_string());
-    let event = h.next("a proposal", &|e| {
-        matches!(e, Event::SpecialistProposed { .. })
-    });
-    let Event::SpecialistProposed {
-        specialist, issues, ..
-    } = event
-    else {
-        unreachable!("{event:?}")
-    };
+    // Kinds the project doesn't have go back to the creator to fix.
+    let fix = h.task_started();
+    let again = h.rig.backend.wait_started(2)[1].clone();
+    assert!(
+        again.instructions.contains(
+            "- It names prop, which this project's kinds don't have.\n- It names shot.nope, \
+             which this project's kinds don't have."
+        ),
+        "{}",
+        again.instructions
+    );
+    let mut fixed = draft.clone();
+    fixed["produces"] = json!([]);
+    answer(&h, &fix, TaskStatus::Succeeded, &fixed.to_string());
+    // It only reads and draws, so Balanced saves it as an assumption.
+    let (text, is_error) = result(&mut h, "Done.", "c");
+    assert!(!is_error, "{text}");
+    let saved = h.rig.store.inner.load_specialists().unwrap();
+    let specialist = &saved[0];
     assert_eq!(specialist.route, None);
     assert_eq!(specialist.consumes, artist().consumes);
-    assert_eq!(specialist.produces.len(), 3);
+    assert_eq!(specialist.produces, artist().produces);
+    // Each stage on its own pick: the drawing stage on the model that draws.
     assert_eq!(
         specialist.graph["stages"][1]["model"]["models"],
-        json!([{"model": "brush-1"}]),
+        json!([{"provider": "acme", "model": "brush-1"}]),
         "not routed to one model"
     );
-    assert_eq!(
-        issues,
-        vec![
-            "It names prop, which this project's kinds don't have.".to_string(),
-            "It names shot.nope, which this project's kinds don't have.".to_string(),
-        ]
+    assert!(
+        specialist
+            .model_reason
+            .contains("draw runs on acme/brush-1"),
+        "{}",
+        specialist.model_reason
     );
-    assert!(!OWN_MODELS.is_empty());
     h.stop();
 }
 
@@ -458,17 +514,15 @@ fn a_design_over_kinds_that_can_t_be_read_says_why() {
         "graph": artist_graph()
     });
     answer(&h, &task, TaskStatus::Succeeded, &draft.to_string());
-    let event = h.next("a proposal", &|e| {
-        matches!(e, Event::SpecialistProposed { .. })
-    });
-    let Event::SpecialistProposed { issues, .. } = event else {
-        unreachable!("{event:?}")
-    };
-    assert_eq!(issues.len(), 1);
+    // Not the design's fault: the user and the call hear why at once.
+    let notice = h.notice_message();
     assert!(
-        issues[0].starts_with("PolyWright couldn't read this project's kinds"),
-        "{issues:?}"
+        notice.starts_with("PolyWright couldn't read this project's kinds"),
+        "{notice}"
     );
+    let (text, is_error) = result(&mut h, "Done.", "c");
+    assert!(is_error);
+    assert_eq!(text, notice);
     h.stop();
 }
 
@@ -550,6 +604,14 @@ fn a_kinds_specialist_with_needs_is_not_routed_to_one_model() {
     rig.store.inner.save_specialist(&needy).unwrap();
     let h = started(rig);
     let request = h.rig.backend.wait_started(1)[0].clone();
-    assert_eq!(request.graph, artist_graph());
+    // Each stage keeps its own model; the graph only gains the media input.
+    assert_eq!(request.graph["stages"], artist_graph()["stages"]);
+    let inputs: Vec<&str> = request.graph["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|input| input["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(inputs, ["media"]);
     h.stop();
 }

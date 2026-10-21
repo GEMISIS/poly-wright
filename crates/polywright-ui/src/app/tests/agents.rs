@@ -287,6 +287,47 @@ fn a_proposal_shows_what_the_specialist_may_do_and_needs() {
 }
 
 #[test]
+fn a_proposal_over_kinds_shows_what_it_consumes_makes_and_runs_on() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(Vec::new());
+    let mut artist = mesh_specialist();
+    artist.consumes = vec![polywright_core::kind::KindRef {
+        kind: polywright_core::kind::KindId::new("sprite").expect("kind"),
+        slot: None,
+    }];
+    artist.produces = vec![polywright_core::kind::KindRef {
+        kind: polywright_core::kind::KindId::new("sprite").expect("kind"),
+        slot: Some("frames".to_string()),
+    }];
+    artist.model_reason = "render makes image/*, which Muse Spark can't.".to_string();
+    artist.graph = serde_json::json!({"stages": [
+        {"name": "plan", "model": {"models": [{"model": "muse-spark-1.3"}]}},
+        {"name": "render", "model": {"models": [{"model": "muse-image-1.0"}]}},
+        {"name": "check"}
+    ]});
+    propose(&rig, artist, &[]);
+    rig.harness.run();
+    assert!(rig.has_label("sprite"));
+    assert!(rig.has_label("sprite (its frames)"));
+    assert!(rig.has_label_containing("plan: muse-spark-1.3"));
+    assert!(rig.has_label_containing("render: muse-image-1.0"));
+    assert!(rig.has_label_containing("check: no model named"));
+    assert!(rig.has_label("render makes image/*, which Muse Spark can't."));
+    assert!(!rig.has_label("gpt-4o · OpenAI"));
+    rig.reveal_and_click("Details");
+    assert!(rig.has_label("Stage render: muse-image-1.0"));
+    assert!(rig.has_label("Why: render makes image/*, which Muse Spark can't."));
+    let mut nothing = mesh_specialist();
+    nothing.produces = vec![polywright_core::kind::KindRef {
+        kind: polywright_core::kind::KindId::new("level").expect("kind"),
+        slot: None,
+    }];
+    propose(&rig, nothing, &[]);
+    rig.harness.run();
+    assert!(rig.has_label("nothing"));
+}
+
+#[test]
 fn validation_issues_warn_and_are_listed_in_details() {
     let _trace = tracing_guard();
     let mut rig = rig_with(Vec::new());
@@ -345,6 +386,9 @@ fn accepting_waits_for_the_save_then_folds_and_links_to_the_agents() {
     rig.emit(Event::Agents(vec![agent("mesh-checker", "Mesh checker")]));
     rig.harness.run();
     assert!(rig.has_label("Added Mesh checker to this project’s agents."));
+    // What was saved stays a click away.
+    rig.reveal_and_click("Details");
+    assert!(rig.has_label("Saved as .polywright/agents/mesh-checker.toml"));
     rig.reveal_and_click("View agents");
     assert_eq!(rig.commands(), [Command::LoadAgents]);
     assert_eq!(rig.project_screen().ui_state.page, Page::Agents);

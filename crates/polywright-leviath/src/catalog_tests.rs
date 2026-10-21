@@ -95,6 +95,132 @@ async fn models_are_read_page_by_page_and_marked_configured() {
     assert_eq!(pages, [json!({ "after": null }), json!({ "after": "c1" })]);
 }
 
+fn catalog_row(provider: &str, model: &str, configured: bool) -> Value {
+    json!({
+        "modelId": model, "providerName": provider, "displayName": "Shown",
+        "supportsTools": false, "inputTypes": ["text/*"], "outputTypes": ["video/*"],
+        "isConfigured": configured, "auth": "API_KEY",
+    })
+}
+
+fn catalog_page(cursor: Option<&str>, rows: Vec<Value>) -> Reply {
+    data(json!({ "catalog": { "cursor": cursor, "results": rows } }))
+}
+
+#[tokio::test]
+async fn a_routable_model_carries_its_price() {
+    let (mock, client) = mock().await;
+    let mut priced = row("google", "veo", &[]);
+    priced["pricing"] = json!({ "inputPerMtok": "0.4", "outputPerMtok": "0" });
+    let mut unpriced = row("meta", "muse", &[]);
+    unpriced["pricing"] = Value::Null;
+    mock.on("PolywrightConfig", config_reply(&[], "openai"))
+        .on("PolywrightModels", page(None, vec![priced, unpriced]))
+        .on("PolywrightCatalog", catalog_page(None, vec![]));
+    let models = models(&client, T).await.expect("models");
+    assert_eq!(
+        models[0].pricing,
+        Some(ModelPricing {
+            input_per_mtok: "0.4".into(),
+            output_per_mtok: "0".into(),
+        })
+    );
+    assert_eq!(models[1].pricing, None);
+}
+
+#[tokio::test]
+async fn the_catalog_adds_models_on_providers_not_set_up() {
+    let (mock, client) = mock().await;
+    mock.on("PolywrightConfig", config_reply(&[], "openai"))
+        .on(
+            "PolywrightModels",
+            page(None, vec![row("openai", "gpt", &[])]),
+        )
+        .on(
+            "PolywrightCatalog",
+            catalog_page(
+                Some("k1"),
+                vec![
+                    catalog_row("google", "veo", false),
+                    // Already routable: skipped.
+                    catalog_row("openai", "gpt", false),
+                ],
+            ),
+        )
+        .on(
+            "PolywrightCatalog",
+            catalog_page(
+                None,
+                vec![
+                    catalog_row("meshy", "meshy-5", false),
+                    // Set up after all: `models` is the truth for it.
+                    catalog_row("anthropic", "claude", true),
+                ],
+            ),
+        );
+    let models = models(&client, T).await.expect("models");
+    let summary: Vec<(String, String, bool)> = models
+        .iter()
+        .map(|m| (m.provider.clone(), m.model.clone(), m.configured))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("openai".into(), "gpt".into(), true),
+            ("google".into(), "veo".into(), false),
+            ("meshy".into(), "meshy-5".into(), false),
+        ]
+    );
+    assert_eq!(
+        models[1],
+        ModelInfo {
+            provider: "google".into(),
+            model: "veo".into(),
+            display_name: Some("Shown".into()),
+            input_types: vec!["text/*".into()],
+            output_types: vec!["video/*".into()],
+            supports_tools: false,
+            configured: false,
+            pricing: None,
+        }
+    );
+    let pages: Vec<Value> = mock
+        .requests("PolywrightCatalog")
+        .into_iter()
+        .map(|r| r.variables)
+        .collect();
+    assert_eq!(pages, [json!({ "after": null }), json!({ "after": "k1" })]);
+}
+
+#[tokio::test]
+async fn a_catalog_that_cannot_be_read_leaves_the_routable_models() {
+    let _t = polywright_testkit::tracing_guard();
+    let (mock, client) = mock().await;
+    mock.on("PolywrightConfig", config_reply(&[], "openai"))
+        .on(
+            "PolywrightModels",
+            page(None, vec![row("openai", "gpt", &[])]),
+        )
+        .on("PolywrightCatalog", gql_error("INTERNAL", "no catalog"));
+    let models = models(&client, T).await.expect("models");
+    assert_eq!(models.len(), 1);
+}
+
+#[tokio::test]
+async fn a_catalog_cursor_that_never_ends_stops_after_the_page_cap() {
+    let (mock, client) = mock().await;
+    mock.on("PolywrightConfig", config_reply(&[], "openai"))
+        .on("PolywrightModels", page(None, vec![]))
+        .on(
+            "PolywrightCatalog",
+            catalog_page(Some("again"), vec![catalog_row("google", "veo", false)]),
+        );
+    let models = models(&client, T).await.expect("models");
+    // The same row each page: only its first copy is added.
+    assert_eq!(models.len(), 1);
+    assert_eq!(mock.requests("PolywrightCatalog").len(), MAX_MODEL_PAGES);
+}
+
 fn servers(cursor: Option<&str>, rows: Value) -> Reply {
     data(json!({ "mcpServers": { "cursor": cursor, "results": rows } }))
 }

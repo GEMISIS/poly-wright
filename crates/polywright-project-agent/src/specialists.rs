@@ -20,22 +20,22 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use polywright_backend::SpecialistDefinition;
-use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs, SpecialistDraft};
-use polywright_core::capability::{self, CapabilityStatus, ContentNeed, Direction, ModelRoute};
+use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs};
+use polywright_core::capability::{CapabilityStatus, ContentNeed, Direction, ModelRoute};
+use polywright_core::conversation::NoticeTone;
 use polywright_core::decision::{
     DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
-use polywright_core::kind::KindRef;
-use polywright_core::specialist::{AgentSummary, ProjectSpecialist, SPECIALIST_SCHEMA};
-use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
+use polywright_core::kind::{KindCatalog, KindRef};
+use polywright_core::specialist::{AgentSummary, ProjectSpecialist};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{ConversationId, DecisionId, SpecialistProposalId};
 use serde_json::{Value, json};
 
 use crate::calls::agent_decision;
-use crate::capabilities::{catalog_text, status_words};
-use crate::context;
+use crate::capabilities::catalog_text;
 use crate::policy;
+use crate::repair;
 use crate::service::Service;
 use crate::tasks::{After, Caller, Launch};
 use crate::turn::{REVERT_BY_ASKING, STOPPED};
@@ -48,8 +48,6 @@ pub(crate) struct Proposed {
     pub(crate) caller: Caller,
     /// What accepting it saves.
     pub(crate) specialist: ProjectSpecialist,
-    /// What the backend's check found; empty when it can run.
-    pub(crate) issues: Vec<String>,
     /// Which model it routes to, in words for the Project Agent.
     pub(crate) routing: String,
 }
@@ -70,9 +68,6 @@ pub(crate) const RETRY: &str = "Call create_specialist again with a clearer purp
 pub(crate) const NOT_READ_ONLY: &str =
     "It was asked to only read, but some of its stages can change files or run commands.";
 
-/// Why a proposal the backend found problems with cannot be accepted.
-pub(crate) const CANNOT_RUN: &str = "This specialist can't run as it was designed. Decline it, and the Project Agent can try again.";
-
 /// What a command about a proposal that is no longer open is told.
 pub(crate) const NO_PROPOSAL: &str = "That specialist is no longer waiting for an answer.";
 
@@ -88,9 +83,10 @@ pub(crate) const KINDS: &str = "kinds";
 /// The agent creator's input of the models the user can reach.
 pub(crate) const MODELS: &str = "models";
 
-/// How a design that names kinds is routed, in words.
-pub(crate) const OWN_MODELS: &str = "Its stages name their own models for the kinds it \
-    consumes and produces, and PolyWright checked they can handle them.";
+/// The agent creator's input of the models PolyWright picked for the
+/// project's media, and the routing rules in effect, which it uses as they
+/// are.
+pub(crate) const RESOLVED_MODELS: &str = "resolved_models";
 
 impl Service {
     /// create_specialist: run the agent creator as a task. Its design comes
@@ -138,131 +134,8 @@ impl Service {
         launch.context.extend([
             (KINDS.to_string(), self.kinds_text()),
             (MODELS.to_string(), models),
+            (RESOLVED_MODELS.to_string(), self.resolved_models()),
         ]);
-    }
-
-    /// The agent creator's task finished: check and route its design, then
-    /// save it or propose it. A design that cannot be used goes back to the
-    /// call as an error saying why.
-    pub(crate) fn designed(
-        self: &Arc<Self>,
-        caller: &Caller,
-        (args, id): (&CreateSpecialistArgs, Option<&str>),
-        record: &TaskRecord,
-        result: &TaskResult,
-    ) {
-        match self.design(args, id, record, result) {
-            Ok((specialist, issues, routing)) => self.propose(caller, specialist, issues, routing),
-            Err(problem) => self.answer_design(caller, problem, true),
-        }
-    }
-
-    /// The specialist the creator designed, under the id `id` when one was
-    /// asked for, what the backend found wrong with it, and its routing in
-    /// words.
-    fn design(
-        &self,
-        args: &CreateSpecialistArgs,
-        id: Option<&str>,
-        record: &TaskRecord,
-        result: &TaskResult,
-    ) -> Result<(ProjectSpecialist, Vec<String>, String), String> {
-        if record.status != TaskStatus::Succeeded {
-            let status = context::status_label(&record.status);
-            return Err(format!(
-                "The agent creator {status}, so there is no new specialist. {RETRY}"
-            ));
-        }
-        let mut draft: SpecialistDraft =
-            serde_json::from_str(result.summary.trim()).map_err(|error| {
-                format!(
-                    "The agent creator's answer was not a specialist definition ({error}). {RETRY}"
-                )
-            })?;
-        // The project's panels and workflow name it by the id it was
-        // proposed under.
-        if let Some(id) = id {
-            draft.id = id.to_string();
-        }
-        if let Some(problem) = self.id_problem(&draft.id) {
-            return Err(format!(
-                "The agent creator's design cannot be used: {problem} {RETRY}"
-            ));
-        }
-        let mut graph = draft.graph;
-        keep_asking(&mut graph);
-        no_stand_in(&mut graph);
-        family_artifacts(&mut graph);
-        let model_reason = draft.model_reason.trim().to_string();
-        let model_issues = model_problems(&graph, &model_reason);
-        let needs = merged(&args.needs, &draft.needs);
-        let consumes = merged_kinds(&args.consumes, &draft.consumes);
-        let produces = merged_kinds(&args.produces, &draft.produces);
-        // A design over kinds names a model per stage; one route for every
-        // stage would put its text stages on the model that draws.
-        let (route, routing) = match consumes.is_empty() && produces.is_empty() {
-            true => self.route_for(&needs),
-            false => (None, OWN_MODELS.to_string()),
-        };
-        if let Some(route) = &route {
-            graph = routed(graph, route);
-        }
-        let mut issues = self
-            .runtime
-            .block_on(self.backend.validate_graph(graph.clone()))
-            .map_err(|error| {
-                format!(
-                    "Could not check the design with the task runner ({error}). Try \
-                     create_specialist again once it is reachable."
-                )
-            })?;
-        issues.extend(model_issues);
-        let read_only = !changes_things(&graph);
-        if args.read_only && !read_only {
-            issues.push(NOT_READ_ONLY.to_string());
-        }
-        let specialist = ProjectSpecialist {
-            schema: SPECIALIST_SCHEMA,
-            id: draft.id,
-            name: draft.name,
-            description: draft.description,
-            read_only,
-            needs,
-            route,
-            model_reason,
-            graph,
-            created_at: Utc::now(),
-            consumes,
-            produces,
-        };
-        issues.extend(self.kind_issues(&specialist));
-        Ok((specialist, issues, routing))
-    }
-
-    /// What is wrong with the kinds `specialist` names: one this project
-    /// doesn't have, or a slot its kind lacks, then models that can't
-    /// handle them ([`Service::coverage_problem`]).
-    fn kind_issues(&self, specialist: &ProjectSpecialist) -> Vec<String> {
-        if !names_kinds(specialist) {
-            return Vec::new();
-        }
-        let catalog = match self.kinds() {
-            Ok((catalog, _)) => catalog,
-            Err(problem) => return vec![problem],
-        };
-        let mut issues: Vec<String> = specialist
-            .consumes
-            .iter()
-            .chain(&specialist.produces)
-            .filter(|named| {
-                let kind = named.kind.as_str();
-                let slot = named.slot.as_deref();
-                catalog.get(kind).is_none() || slot.is_some_and(|s| catalog.slot(kind, s).is_none())
-            })
-            .map(|named| format!("It names {named}, which this project's kinds don't have."))
-            .collect();
-        issues.extend(self.coverage_problem(specialist));
-        issues
     }
 
     /// Why `id` cannot name a new project specialist, if it cannot.
@@ -286,60 +159,36 @@ impl Service {
         built_in.then(|| format!("its id \"{id}\" is a built-in specialist's."))
     }
 
-    /// The model `needs` route to, when one the user set up handles them,
-    /// and that in words.
-    fn route_for(&self, needs: &[ContentNeed]) -> (Option<ModelRoute>, String) {
-        if needs.is_empty() {
-            let words = "It needs nothing beyond text, so the user's own provider order picks \
-                         its models.";
-            return (None, words.to_string());
-        }
-        match self.capability_status(needs) {
-            Ok(CapabilityStatus::Available { route }) => {
-                let words = format!(
-                    "Its stages try {}/{} first, which handles its content.",
-                    route.provider, route.model
-                );
-                (Some(route), words)
-            }
-            Ok(status) => {
-                let words = format!(
-                    "{} The user is asked to connect one when it is dispatched.",
-                    status_words(needs, &status)
-                );
-                (None, words)
-            }
-            Err(problem) => (None, problem),
-        }
-    }
-
     /// Save the design as an assumption the preferences allow, or propose it
     /// to the user and wait.
-    fn propose(
+    pub(crate) fn propose(
         self: &Arc<Self>,
         caller: &Caller,
         specialist: ProjectSpecialist,
-        issues: Vec<String>,
         routing: String,
     ) {
         let id = &self.design_home(&self.state(), caller);
         let changes = !specialist.read_only;
-        if issues.is_empty() && policy::accept_specialist(&self.preferences(), changes) {
+        if policy::accept_specialist(&self.preferences(), changes) {
             if let Err(error) = self.store.save_specialist(&specialist) {
                 let problem = format!("Could not save the new specialist: {error}");
                 return self.answer_design(caller, problem, true);
             }
             let name = &specialist.name;
+            let (kind, impact) = match changes {
+                true => ("", Impact::High),
+                false => ("read-only ", Impact::Low),
+            };
             self.note_assumption(
                 id,
                 agent_decision(
                     id,
                     format!("Added the specialist \"{name}\""),
-                    format!("Save the read-only specialist \"{name}\" for this project"),
-                    "The user's preferences let the Project Agent add a specialist that only \
-                     reads."
+                    format!("Save the {kind}specialist \"{name}\" for this project"),
+                    "The user's autonomy setting lets the Project Agent add it: it works in its \
+                     own copy of the project, its changes land with undo, and it can be removed."
                         .to_string(),
-                    (DecisionCategory::Code, Impact::Low),
+                    (DecisionCategory::Code, impact),
                     REMOVE_IT.to_string(),
                 ),
             );
@@ -347,7 +196,7 @@ impl Service {
             let output = saved(
                 &specialist,
                 &routing,
-                "Saved it as an assumption, since it only reads",
+                "Saved it as an assumption, as the user's autonomy setting allows",
             );
             return self.answer_design(caller, output, false);
         }
@@ -355,14 +204,15 @@ impl Service {
         let proposed = Proposed {
             caller: caller.clone(),
             specialist: specialist.clone(),
-            issues: issues.clone(),
             routing,
         };
         self.state().proposals.insert(proposal.clone(), proposed);
+        // A design with problems never gets here: it goes back to the
+        // agent creator, or the user is told it failed.
         self.emit(Event::SpecialistProposed {
             proposal,
             specialist,
-            issues,
+            issues: Vec::new(),
         });
     }
 
@@ -373,9 +223,6 @@ impl Service {
         let Some(proposed) = self.state().proposals.get(proposal).cloned() else {
             return self.refuse_with(NoticeLevel::Warning, subject, NO_PROPOSAL.to_string());
         };
-        if !proposed.issues.is_empty() {
-            return self.refuse_with(NoticeLevel::Warning, subject, CANNOT_RUN.to_string());
-        }
         let specialist = ProjectSpecialist {
             created_at: Utc::now(),
             ..proposed.specialist
@@ -401,17 +248,17 @@ impl Service {
         let id = &self.design_home(&self.state(), &proposed.caller);
         let specialist = &proposed.specialist;
         self.answered_proposal(id, specialist, DecisionStatus::Rejected);
-        let mut output = format!(
+        let notice = format!(
+            "You declined the {} agent, so it wasn't added. Work that needs it waits until you ask \
+             the Project Agent for it again.",
+            specialist.name
+        );
+        self.design_notice(&proposed.caller, notice, NoticeTone::Warning);
+        let output = format!(
             "The user declined the specialist \"{}\", so it was not saved. Don't dispatch it; \
              ask what they want instead.",
             specialist.name
         );
-        if !proposed.issues.is_empty() {
-            output.push_str(&format!(
-                " The task runner found problems with its design: {}",
-                proposed.issues.join("; ")
-            ));
-        }
         self.answer_design(&proposed.caller, output, false);
     }
 
@@ -506,20 +353,35 @@ impl Service {
                 status: None,
             })
             .collect();
-        // A specialist over kinds lists what its kinds need too; it names a
-        // model per stage, so no one route is checked for it.
+        // A specialist over kinds lists what its kinds need too. Each stage
+        // that handles media is checked on its own: the first that can't
+        // run now says where it stands, else the first one's model.
         let kinds = self.kinds().ok();
         list.extend(specialists.into_iter().map(|specialist| {
             let needs = match &kinds {
                 Some((catalog, registry)) => specialist.content_needs(catalog, registry),
                 None => specialist.needs.clone(),
             };
-            let status = snapshot
-                .as_ref()
-                .filter(|_| !specialist.needs.is_empty() && !names_kinds(&specialist))
-                .map(|(models, providers, order)| {
-                    capability::check(&specialist.needs, models, providers, order, true)
-                });
+            let status =
+                snapshot
+                    .as_ref()
+                    .zip(kinds.as_ref())
+                    .and_then(|(snapshot, (_, registry))| {
+                        let stages = repair::stage_needs_with(
+                            &specialist.graph,
+                            registry,
+                            &specialist.needs,
+                        );
+                        let statuses: Vec<CapabilityStatus> = stages
+                            .iter()
+                            .filter(|stage| !stage.text_only())
+                            .map(|stage| self.status_for(&stage.content(), snapshot))
+                            .collect();
+                        let waiting = statuses
+                            .iter()
+                            .find(|status| !matches!(status, CapabilityStatus::Available { .. }));
+                        waiting.or(statuses.first()).cloned()
+                    });
             let route = match &status {
                 Some(CapabilityStatus::Available { route }) => Some(route.clone()),
                 _ => specialist.route.clone(),
@@ -558,6 +420,23 @@ impl Service {
             .into_iter()
             .find(|specialist| specialist.id == id)
     }
+}
+
+/// What is wrong with the kinds `specialist` names: one `catalog` doesn't
+/// have, or a slot its kind lacks. Its models are the resolver's, so they
+/// handle them ([`crate::designing`]).
+pub(crate) fn kind_issues(specialist: &ProjectSpecialist, catalog: &KindCatalog) -> Vec<String> {
+    specialist
+        .consumes
+        .iter()
+        .chain(&specialist.produces)
+        .filter(|named| {
+            let kind = named.kind.as_str();
+            let slot = named.slot.as_deref();
+            catalog.get(kind).is_none() || slot.is_some_and(|s| catalog.slot(kind, s).is_none())
+        })
+        .map(|named| format!("It names {named}, which this project's kinds don't have."))
+        .collect()
 }
 
 /// A decision the user made, for the ledger.
@@ -673,11 +552,6 @@ pub(crate) fn merged_kinds(first: &[KindRef], more: &[KindRef]) -> Vec<KindRef> 
     all
 }
 
-/// Whether `specialist` consumes or produces any of the project's kinds.
-pub(crate) fn names_kinds(specialist: &ProjectSpecialist) -> bool {
-    !specialist.consumes.is_empty() || !specialist.produces.is_empty()
-}
-
 /// Every stage of `graph`.
 fn stages(graph: &Value) -> &[Value] {
     graph["stages"].as_array().map_or(&[], Vec::as_slice)
@@ -732,48 +606,6 @@ pub(crate) fn no_stand_in(graph: &mut Value) {
             model.insert("allow_user_default".to_string(), Value::Bool(false));
         }
     }
-}
-
-/// What is wrong with the models `graph`'s stages name: each stage names
-/// Meta's Muse Spark alone, by name and with no provider, unless `reason`
-/// says why it needs another (the user asked for one, or its content does).
-/// A stage that names no model at all would run on the user's default, so
-/// it is refused whatever the reason.
-pub(crate) fn model_problems(graph: &Value, reason: &str) -> Vec<String> {
-    let mut problems = Vec::new();
-    for stage in stages(graph) {
-        let name = stage["name"].as_str().unwrap_or("a stage");
-        let models: Vec<&Value> = stage["model"]["models"]
-            .as_array()
-            .map(|models| models.iter().collect())
-            .unwrap_or_default();
-        if models.is_empty() {
-            problems.push(format!(
-                "Its stage \"{name}\" names no model; every stage runs on {MUSE}."
-            ));
-            continue;
-        }
-        let others: Vec<String> = models
-            .iter()
-            .filter(|entry| entry.get("provider").is_some() || entry["model"] != MUSE)
-            .map(
-                |entry| match (entry["provider"].as_str(), entry["model"].as_str()) {
-                    (Some(provider), Some(model)) => format!("{provider}/{model}"),
-                    (None, Some(model)) => model.to_string(),
-                    _ => entry.to_string(),
-                },
-            )
-            .collect();
-        if !others.is_empty() && reason.is_empty() {
-            problems.push(format!(
-                "Its stage \"{name}\" names {}, not Meta's Muse Spark ({MUSE}), and the design \
-                 gives no reason. Specialists run on Muse unless the user asks for another \
-                 model or their content needs one.",
-                others.join(", ")
-            ));
-        }
-    }
-    problems
 }
 
 /// The media families whose exact format a model that makes files picks

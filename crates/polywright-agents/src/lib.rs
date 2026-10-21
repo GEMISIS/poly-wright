@@ -146,6 +146,17 @@ pub const KINDS_INPUT: &str = "kinds";
 /// the model of a stage that makes a file.
 pub const MODELS_INPUT: &str = "models";
 
+/// One more input of the agent creator: the model PolyWright picked for
+/// each media type the project's kinds keep, read and made, and the routing
+/// rules in effect, which its design uses as they are.
+pub const RESOLVED_MODELS_INPUT: &str = "resolved_models";
+
+/// One more input of the coder, the investigator, the scaffolder and the
+/// panel designer: which models make and read the project's media, which
+/// agents make each kind's media, and the rule never to make media as text
+/// or code.
+pub const MEDIA_INPUT: &str = "media";
+
 /// Every built-in agent.
 pub fn catalog() -> AgentCatalog {
     let specialists = specialists::all();

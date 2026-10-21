@@ -12,9 +12,14 @@
 //! - `models` lists only the providers this machine has set up. The catalog
 //!   is built from the provider registry, which registers a provider from its
 //!   key (or its switch, a gateway, or a provider script) and nothing else, so
-//!   an unconfigured provider's models are not listed at all. Every model here
-//!   therefore reads as configured, unless the config says its provider is
-//!   turned off.
+//!   an unconfigured provider's models are not listed there. Every model it
+//!   lists therefore reads as configured, unless the config says its provider
+//!   is turned off, and carries its price when Leviath's price file knows it.
+//! - `catalog` lists every model this build of Leviath knows, on every
+//!   provider it carries, set up or not. [`models`] adds the ones on
+//!   providers this machine has not set up (`isConfigured: false`) as
+//!   unconfigured, so a need only such a model meets becomes a real offer to
+//!   connect its provider rather than "nothing known".
 //! - A Brave Search key cannot be stored through the API: `updateConfig` has
 //!   no `[security] allow_env_vars` and no tool credentials, and `web_search`
 //!   reads the key from the daemon's own environment.
@@ -26,14 +31,17 @@ use std::time::Duration;
 
 use polywright_backend::{BackendError, McpServer, Providers};
 use polywright_core::Secret;
-use polywright_core::capability::{ConnectHow, ModelInfo, ProviderAuth, ProviderInfo};
+use polywright_core::capability::{
+    ConnectHow, ModelInfo, ModelPricing, ProviderAuth, ProviderInfo,
+};
 use serde_json::{Map, Value, json};
 
 use crate::catalog_ops::{
-    AgentTools, AuthKind, CONFIG, ConfigData, ConfigShape, DELETE_SCRIPT, KIND_PROVIDER, KIND_TOOL,
-    MCP_SERVERS, MODELS, McpServerRow, McpServersData, ModelRow, ModelsData, PROVIDER,
-    ProviderData, ProviderRow, REFRESH, SIGN_IN, SignInData, UPDATE_CONFIG, UPSERT_SCRIPT,
-    UpsertData, VALIDATE, ValidateData, ValidateOutcome, WEB_TOOLS, WebToolsData,
+    AgentTools, AuthKind, CATALOG, CONFIG, CatalogData, CatalogRow, ConfigData, ConfigShape,
+    DELETE_SCRIPT, KIND_PROVIDER, KIND_TOOL, MCP_SERVERS, MODELS, McpServerRow, McpServersData,
+    ModelRow, ModelsData, PROVIDER, ProviderData, ProviderRow, REFRESH, SIGN_IN, SignInData,
+    UPDATE_CONFIG, UPSERT_SCRIPT, UpsertData, VALIDATE, ValidateData, ValidateOutcome, WEB_TOOLS,
+    WebToolsData,
 };
 use crate::gql::{Client, backend_error, decode};
 use crate::ops::Issue;
@@ -83,12 +91,72 @@ pub(crate) async fn config(
     Ok(data.config)
 }
 
-/// Every model Leviath can route to, read page by page.
+/// Every model Leviath can route to, read page by page, then every model on
+/// a provider this machine has not set up, from the catalog.
 ///
-/// A model is configured unless the config names its provider and has it
-/// turned off: `models` lists set-up providers only (see the module docs),
-/// and a provider script or gateway is not in the config's provider list.
+/// A routable model is configured unless the config names its provider and
+/// has it turned off: `models` lists set-up providers only (see the module
+/// docs), and a provider script or gateway is not in the config's provider
+/// list. A catalog model is unconfigured, and one already listed is skipped.
+/// A catalog that can't be read is only warned about: the routable models
+/// still answer.
 pub async fn models(client: &Client, timeout: Duration) -> Result<Vec<ModelInfo>, BackendError> {
+    let mut models = routable(client, timeout).await?;
+    match unconfigured(client, timeout).await {
+        Ok(rows) => {
+            for row in rows {
+                let known = models.iter().any(|model| {
+                    model.provider == row.provider_name && model.model == row.model_id
+                });
+                if !known {
+                    models.push(catalog_info(row));
+                }
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, "could not read Leviath's model catalog");
+        }
+    }
+    Ok(models)
+}
+
+/// The catalog's models on providers this machine has not set up, read page
+/// by page.
+async fn unconfigured(client: &Client, timeout: Duration) -> Result<Vec<CatalogRow>, BackendError> {
+    let mut rows = Vec::new();
+    let mut after: Option<String> = None;
+    for _ in 0..MAX_MODEL_PAGES {
+        let page: CatalogData = ask(client, CATALOG, json!({ "after": after }), timeout).await?;
+        rows.extend(
+            page.catalog
+                .results
+                .into_iter()
+                .filter(|row| !row.is_configured),
+        );
+        after = page.catalog.cursor;
+        if after.is_none() {
+            break;
+        }
+    }
+    Ok(rows)
+}
+
+/// A catalog row on a provider not set up, as a [`ModelInfo`].
+fn catalog_info(row: CatalogRow) -> ModelInfo {
+    ModelInfo {
+        provider: row.provider_name,
+        model: row.model_id,
+        display_name: row.display_name,
+        input_types: row.input_types,
+        output_types: row.output_types,
+        supports_tools: row.supports_tools,
+        configured: false,
+        pricing: None,
+    }
+}
+
+/// Every model Leviath can route to, read page by page.
+async fn routable(client: &Client, timeout: Duration) -> Result<Vec<ModelInfo>, BackendError> {
     let config = config(client, timeout).await?;
     let off: BTreeSet<String> = config
         .providers
@@ -150,10 +218,14 @@ fn mcp_server(row: McpServerRow) -> McpServer {
     }
 }
 
-/// A catalog row as a [`ModelInfo`].
+/// A routable model's row as a [`ModelInfo`].
 fn model_info(row: ModelRow, off: &BTreeSet<String>) -> ModelInfo {
     ModelInfo {
         configured: !off.contains(&row.provider_name),
+        pricing: row.pricing.map(|price| ModelPricing {
+            input_per_mtok: price.input_per_mtok,
+            output_per_mtok: price.output_per_mtok,
+        }),
         provider: row.provider_name,
         model: row.model_id,
         display_name: row.display_name,

@@ -372,6 +372,7 @@ fn a_finished_task_shows_how_long_it_took_and_opens_its_changes() {
             task: id(),
             status: TaskStatus::Succeeded,
             summary: "Added a `footer`.".to_string(),
+            details: None,
         },
         90,
     );
@@ -391,6 +392,23 @@ fn a_finished_task_shows_how_long_it_took_and_opens_its_changes() {
     assert_eq!(rig.project_screen().ui_state.page, Page::History);
     assert_eq!(rig.project_screen().ui_state.selected_task, Some(id()));
     assert_eq!(rig.commands(), [Command::LoadDiff(id())]);
+}
+
+#[test]
+fn a_finished_task_says_what_it_cost() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(vec![started()]);
+    let mut record = landed_task("t1", "Draw a slime", &["slime.png"]);
+    if let Some(result) = record.result.as_mut() {
+        result.cost_micros = Some(290_654);
+    }
+    update(&mut rig, record.clone());
+    assert!(rig.has_label("Cost: $0.29"));
+    if let Some(result) = record.result.as_mut() {
+        result.cost_micros = Some(3);
+    }
+    update(&mut rig, record);
+    assert!(rig.has_label("Cost: <$0.01"));
 }
 
 #[test]

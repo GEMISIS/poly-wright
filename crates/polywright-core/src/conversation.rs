@@ -208,8 +208,12 @@ pub enum MessageContent {
         task: TaskId,
         /// How it ended.
         status: TaskStatus,
-        /// What it did, in the specialist's words.
+        /// What it did, in the specialist's words: one line for an agent
+        /// that answers in JSON.
         summary: String,
+        /// That agent's whole answer, as pretty JSON, behind Details.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        details: Option<String>,
     },
     /// A notice from PolyWright, such as a setup problem, or a project that
     /// was set up.
@@ -285,6 +289,50 @@ pub enum Answer {
     Text(String),
 }
 
+/// The most characters [`shown_summary`]'s line keeps.
+pub const SUMMARY_CHARS: usize = 200;
+
+/// A task's summary as the chat shows it: a line a person reads, and, when
+/// the summary is an agent's JSON answer, that answer as pretty JSON for a
+/// Details disclosure. Anything else is shown as it is.
+pub fn shown_summary(summary: &str) -> (String, Option<String>) {
+    let trimmed = summary.trim();
+    let json = (trimmed.starts_with('{') || trimmed.starts_with('['))
+        .then(|| serde_json::from_str::<serde_json::Value>(trimmed).ok())
+        .flatten();
+    let Some(value) = json else {
+        return (summary.to_string(), None);
+    };
+    let details = serde_json::to_string_pretty(&value).unwrap_or_default();
+    (one_line(&value), Some(details))
+}
+
+/// The line a JSON answer reads as: a design names its agent; otherwise its
+/// first summary, description, title or link.
+fn one_line(value: &serde_json::Value) -> String {
+    let text = |key: &str| {
+        value[key]
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    };
+    let line = match (text("name"), value.get("graph")) {
+        (Some(name), Some(_)) => format!("Designed the {name} agent."),
+        _ => ["summary", "description", "title", "issue_url", "url"]
+            .into_iter()
+            .find_map(text)
+            .map_or_else(|| "Finished. See Details.".to_string(), str::to_string),
+    };
+    let first = line.lines().next().unwrap_or_default();
+    match first.chars().count() > SUMMARY_CHARS {
+        true => {
+            let kept: String = first.chars().take(SUMMARY_CHARS).collect();
+            format!("{}...", kept.trim_end())
+        }
+        false => first.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -338,6 +386,7 @@ mod tests {
                 task: TaskId("task_1".to_string()),
                 status: TaskStatus::Succeeded,
                 summary: "Added".to_string(),
+                details: Some("{}".to_string()),
             },
             MessageContent::Notice {
                 text: "No API key".to_string(),
@@ -607,5 +656,45 @@ mod tests {
         assert!(context.selection.len() <= MAX_SELECTION);
         assert!(context.selection.len() >= MAX_SELECTION - 1);
         assert!(context.selection.chars().all(|c| c == 'é'));
+    }
+
+    #[test]
+    fn a_json_answer_shows_as_a_line_with_its_json_behind_details() {
+        let (line, details) = shown_summary(r#"{"name": "Sprite artist", "graph": {}}"#);
+        assert_eq!(line, "Designed the Sprite artist agent.");
+        assert_eq!(
+            details.as_deref(),
+            Some("{\n  \"graph\": {},\n  \"name\": \"Sprite artist\"\n}")
+        );
+        let scout = r#" {"summary": "Google's Veo makes video.\nMore", "how": null} "#;
+        assert_eq!(shown_summary(scout).0, "Google's Veo makes video.");
+        let filed = r#"{"issue_url": "https://x/1", "description": " "}"#;
+        assert_eq!(shown_summary(filed).0, "https://x/1");
+        assert_eq!(shown_summary("[1, 2]").0, "Finished. See Details.");
+        let long = format!(r#"{{"summary": "{} end"}}"#, "word ".repeat(60));
+        let line = shown_summary(&long).0;
+        assert!(line.ends_with("word..."), "{line}");
+        let named = r#"{"name": "Only a name"}"#;
+        assert_eq!(shown_summary(named).0, "Finished. See Details.");
+    }
+
+    #[test]
+    fn prose_and_broken_json_show_as_they_are() {
+        let added = shown_summary("Added a button.");
+        assert_eq!(added, ("Added a button.".to_string(), None));
+        assert_eq!(shown_summary("{not json"), ("{not json".to_string(), None));
+        let old: MessageContent = serde_json::from_str(
+            r#"{"type": "task_finished", "task": "t", "status": {"state": "succeeded"}, "summary": "s"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            old,
+            MessageContent::TaskFinished {
+                task: TaskId("t".to_string()),
+                status: TaskStatus::Succeeded,
+                summary: "s".to_string(),
+                details: None,
+            }
+        );
     }
 }

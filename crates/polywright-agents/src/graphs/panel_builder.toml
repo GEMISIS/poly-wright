@@ -109,10 +109,10 @@ description = "The fan-out's items, one per planned panel, as JSON. A builder ha
 binds = [{ region = "briefs" }]
 
 [[graph.inputs]]
-name = "capabilities"
+name = "media"
 type = { kind = "text", multiline = true }
-description = "Who makes each of the project's kinds: the agent a panel's New and Make again dispatch, and the types of each kind's files."
-binds = [{ region = "capabilities" }]
+description = "Which models make and read the project's media, which agents make each kind's media (the agent a panel's New and Make again dispatch), and the rule never to make media as text or code."
+binds = [{ region = "media" }]
 
 [[graph.inputs]]
 name = "autonomy"
@@ -130,7 +130,7 @@ regions = [
     { name = "recipes", kind = "pinned", budget = "3%", volatility = "stable" },
     { name = "briefs", kind = "pinned", budget = "8%", volatility = "stable" },
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
-    { name = "capabilities", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "media", kind = "pinned", budget = "2%", volatility = "stable" },
     # The panel format, from the pipeui catalog: PolyWright fills it in.
     { name = "guide", kind = "pinned", budget = "10%", volatility = "stable", seed = { literal = "" } },
     # The builders' submitted panels, one equal share each.
@@ -232,7 +232,7 @@ and fix the layout it names, keeping what works.
    through an `item_part` sink; another file goes to a file sink, as
    `guide` says. Recipes are starting points: read the one your brief names
    whole with polywright__read_recipe, then adapt it. Making a new picture or clip, or making
-   one again, is a dispatch to the agent `capabilities` says makes that
+   one again, is a dispatch to the agent `media` says makes that
    kind: never write media as text. For a
    preview of an interface with
    no web UI, read the source files your brief names and draw a faithful

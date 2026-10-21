@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use polywright_core::task::{ChangedFile, FileChange};
 
 use super::*;
+use crate::task_report::landing_report;
 
 #[test]
 fn a_task_that_cannot_reach_muse_says_to_check_the_meta_key_or_connection() {

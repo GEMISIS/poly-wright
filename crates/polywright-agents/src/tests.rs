@@ -870,8 +870,10 @@ fn the_project_agent_names_every_one_way_category_and_tool() {
         "investigator",
         "# When no specialist fits",
         "# Content a model must handle",
-        "never do that step yourself",
-        "ask the user first with ask_user (door \"one_way\"",
+        "never made as text or code",
+        "dispatch the project agent the `media` context names",
+        "never fall back to the coder",
+        "Creating an agent is a two-way door",
         "# The project's items",
         "set `target` to the item its output fills",
         "not a generic generator",
@@ -1456,14 +1458,12 @@ fn every_graph_is_a_well_formed_inline_graph() {
             expected.push(LIVE_VIEW_PROTOCOL_INPUT);
         }
         if id == PANEL_DESIGNER_ID {
-            expected.extend([
-                "storage",
-                "scope",
-                "recipes",
-                "kinds",
-                "workflow",
-                "capabilities",
-            ]);
+            expected.extend(["storage", "scope", "recipes", "kinds", "workflow"]);
+        }
+        // Every specialist that may touch the project's media hears which
+        // models and agents make it.
+        if [CODER_ID, INVESTIGATOR_ID, SCAFFOLDER_ID, PANEL_DESIGNER_ID].contains(&id.as_str()) {
+            expected.push(MEDIA_INPUT);
         }
         expected.push(AUTONOMY_INPUT);
         assert_eq!(input_names, expected, "{id}: inputs");
@@ -2125,7 +2125,12 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
         .map(|i| i["name"].as_str().expect("a name"))
         .collect();
     let mut expected = SPECIALIST_INPUTS.to_vec();
-    expected.extend([KINDS_INPUT, MODELS_INPUT, AUTONOMY_INPUT]);
+    expected.extend([
+        KINDS_INPUT,
+        MODELS_INPUT,
+        RESOLVED_MODELS_INPUT,
+        AUTONOMY_INPUT,
+    ]);
     assert_eq!(inputs, expected);
     let examples = graph["layout"]["regions"]
         .as_array()
@@ -2145,12 +2150,12 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
     for phrase in [
         "allows write_file and edit_file",
         "Never \"allow\" the shell",
-        "never with a provider",
         "Leviath's built-in tools only",
         "task (also \"required\": true), constraints, acceptance, project, request, autonomy",
-        "{\"models\": [{\"model\": \"muse-spark-1.3\"}], \"allow_user_default\": false}",
-        "model_reason",
-        "refuses a design that names any other model with no model_reason",
+        "the one `resolved_models` gives for what that stage reads and makes",
+        "{\"model\": \"muse-spark-1.3\"} for a stage that only reads and writes text",
+        "model_reason: leave it empty",
+        "PolyWright sets every stage's model from the same table in code",
         "stages that build, change files or report never ask",
         "\"format\": \"markdown\"",
         "never run it again or get its effect another way",
@@ -2162,8 +2167,9 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
         "\"tools\": [\"submit_output\"] (Leviath offers a model that makes files no tool",
         "\"required\": true",
         "with \"accepts\" set to that slot's types",
-        "first in the user's provider order",
-        "never with a provider: the user's Leviath provider order picks the route",
+        "the one `resolved_models` names for making that type",
+        "holds the agent's runs until it is connected",
+        "PolyWright adds any you leave out",
         "{\"require_region_updated\": \"brief\"}",
         "consumes: the kinds in `kinds`",
     ] {
@@ -2498,7 +2504,7 @@ fn the_panel_designer_plans_by_reading_and_hands_back_a_brief_per_panel() {
         "none merely mirrors the file tree",
         "its panels are editors of those kinds",
         "an `items` source",
-        "a `dispatch` sink naming that agent's id, as `capabilities`",
+        "a `dispatch` sink naming that agent's id, as `media`",
         "Name only an agent `kinds` lists (one still being set up included)",
         // Every brief has a user flow, and status is live.
         "its user flow, which every brief spells out",
@@ -2623,14 +2629,7 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     assert_eq!(
         names,
         [
-            "task",
-            "project",
-            "storage",
-            "scope",
-            "recipes",
-            "briefs",
-            "capabilities",
-            "autonomy"
+            "task", "project", "storage", "scope", "recipes", "briefs", "media", "autonomy"
         ]
     );
     let guide = &region(graph, "guide")["seed"]["literal"];

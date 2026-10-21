@@ -20,7 +20,9 @@ use eframe::egui::{
     self, Align, Color32, CornerRadius, Layout, Margin, OpenUrl, Rect, RichText, Role, Sense,
     Stroke, Ui, Vec2, WidgetInfo, WidgetText, text::LayoutJob, vec2,
 };
-use polywright_core::conversation::{Answer, ConversationKind, FileContext, NoticeTone, Question};
+use polywright_core::conversation::{
+    Answer, ConversationKind, FileContext, NoticeTone, Question, shown_summary,
+};
 use polywright_core::decision::{Door, Impact};
 use polywright_core::{Command, ConversationId, DecisionId};
 
@@ -33,7 +35,9 @@ use crate::model::conversation::Conversation;
 use crate::model::ledger::Ledger;
 use crate::screens::settings::SettingsSection;
 use crate::theme::{Text, Tone, Weight, colors, font, radius, space};
-use crate::widgets::{Button, Size, chip, divider, link, spinner, tag, text_field, text_link};
+use crate::widgets::{
+    Button, Size, chip, disclosure, divider, link, spinner, tag, text_field, text_link,
+};
 
 /// How much of the width a user's message may take.
 const BUBBLE_SHARE: f32 = 0.86;
@@ -155,6 +159,27 @@ pub(crate) fn markdown(ui: &mut Ui, text: &str) {
             diagram: &mut diagram,
         },
     );
+}
+
+/// A task's summary: the line a person reads, then an agent's JSON answer
+/// behind a Details disclosure. A summary saved before answers were split
+/// (`details` is `None`) that is JSON is split here, so raw JSON never
+/// leads.
+pub(crate) fn summary(ui: &mut Ui, summary: &str, details: Option<&str>) {
+    let (line, details) = match details {
+        Some(details) => (summary.to_string(), Some(details.to_string())),
+        None => shown_summary(summary),
+    };
+    markdown(ui, &line);
+    if let Some(details) = details {
+        ui.add_space(space::S4);
+        json_details(ui, &details);
+    }
+}
+
+/// `json` behind a Details disclosure, as code.
+pub(crate) fn json_details(ui: &mut Ui, json: &str) {
+    disclosure(ui, "Details", |ui| code_block(ui, json));
 }
 
 /// How a piece of Markdown is set where it is shown.

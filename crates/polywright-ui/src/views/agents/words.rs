@@ -12,6 +12,8 @@
 //! ```
 
 use polywright_core::capability::{ContentNeed, Direction, ModelInfo, ModelRoute};
+use polywright_core::kind::KindRef;
+use polywright_core::specialist::stage_models;
 use serde_json::Value;
 
 /// The essence of `mime`: lowercase, without parameters or space.
@@ -237,6 +239,34 @@ pub(crate) fn service_name(id: &str) -> String {
 /// The model a route names, and its service: `gpt-4o · OpenAI`.
 pub(crate) fn route_text(route: &ModelRoute) -> String {
     format!("{} · {}", route.model, service_name(&route.provider))
+}
+
+/// The kinds a specialist consumes or produces, such as `shot (its frame),
+/// character`; "nothing" when there are none.
+pub(crate) fn kinds_phrase(kinds: &[KindRef]) -> String {
+    if kinds.is_empty() {
+        return "nothing".to_string();
+    }
+    let words: Vec<String> = kinds
+        .iter()
+        .map(|named| match &named.slot {
+            Some(slot) => format!("{} (its {slot})", named.kind),
+            None => named.kind.to_string(),
+        })
+        .collect();
+    words.join(", ")
+}
+
+/// Each stage of `graph` with the models it names, such as
+/// `render: muse-image-1.0`; a stage that names none says so.
+pub(crate) fn stage_lines(graph: &Value) -> Vec<String> {
+    stage_models(graph)
+        .into_iter()
+        .map(|stage| match stage.models.is_empty() {
+            true => format!("{}: no model named", stage.stage),
+            false => format!("{}: {}", stage.stage, stage.models.join(", ")),
+        })
+        .collect()
 }
 
 /// A model's name to show: its display name, else its id.

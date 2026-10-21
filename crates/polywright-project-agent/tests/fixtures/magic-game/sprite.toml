@@ -1,0 +1,24 @@
+id = "sprite"
+name = "Sprite"
+description = "A set of pixel-art frames for a character, enemy, tile, or spell effect."
+
+[fields]
+type = "object"
+
+[fields.properties.style]
+description = "Side-view pixel-art, 16 or 32px style notes."
+type = "string"
+
+[fields.properties.title]
+description = "What it is, e.g. player-idle, slime-walk, fireball."
+type = "string"
+
+[[parts]]
+name = "frames"
+accepts = ["image/*"]
+many = true
+description = "Pixel-art frames."
+
+[layout]
+folder = "art/sprites"
+file = "{id}-{slot}.{ext}"

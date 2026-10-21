@@ -22,7 +22,9 @@ use std::sync::Arc;
 
 use polywright_core::MARKER_DIR;
 use polywright_core::TaskId;
-use polywright_core::landing::{Conflict, LandError, Landing, Workspace};
+use polywright_core::landing::{
+    Conflict, FileChange as LandedChange, LandError, Landing, Workspace,
+};
 use polywright_core::panel_versions::ChangedBy;
 use polywright_core::task::{
     ConflictChoice, OpenConflict, TaskDisposition, TaskLanding, TaskRecord, TaskStatus,
@@ -94,9 +96,11 @@ impl Service {
         let held = record.landing.clone().unwrap_or_default();
         let landed = match (self.lander.find(&record.id), held.unfenced) {
             (Some(_), Some(why)) => return self.not_landed(record, NOT_FENCED, &why),
-            (Some(workspace), None) => self
-                .land_versioned(record, &workspace, held.fence.as_deref())
-                .map(|landing| (workspace, landing)),
+            (Some(workspace), None) => {
+                let fence = self.media_fence(record, &workspace, held.fence);
+                self.land_versioned(record, &workspace, fence.as_deref())
+                    .map(|landing| (workspace, landing))
+            }
             (None, _) => Err(LandError::Missing {
                 what: "workspace".to_string(),
                 task: record.id.0.clone(),
@@ -107,6 +111,43 @@ impl Service {
             Err(LandError::Missing { .. }) => self.not_landed(record, NO_WORKSPACE, ""),
             Err(error) => self.not_landed(record, COULD_NOT_LAND, &error.to_string()),
         }
+    }
+
+    /// `fence`, less the files of `record`'s workspace that are a kind's
+    /// media its models can't make, or not the media they claim to be
+    /// ([`crate::media`]): each is held back, with a note on the task's
+    /// result and a notice saying which agent makes it instead.
+    fn media_fence(
+        &self,
+        record: &mut TaskRecord,
+        workspace: &Workspace,
+        fence: Option<Vec<String>>,
+    ) -> Option<Vec<String>> {
+        let changes = self.lander.changes(workspace).unwrap_or_default();
+        let written: Vec<String> = changes
+            .iter()
+            .filter(|change| !matches!(change, LandedChange::Deleted(_)))
+            .map(|change| crate::pipeline::changed_path(change).to_string())
+            .filter(|path| fence.as_ref().is_none_or(|fence| fence.contains(path)))
+            .collect();
+        let refused = self.media_refusals(&record.specialist, &written, &workspace.dir);
+        if refused.is_empty() {
+            return fence;
+        }
+        let notes: Vec<String> = refused.iter().map(|refusal| refusal.note.clone()).collect();
+        self.emit(Event::Notice {
+            level: NoticeLevel::Warning,
+            text: format!("“{}”: {}", record.title, notes.join(" ")),
+        });
+        if let Some(result) = &mut record.result {
+            result.notes.extend(notes);
+        }
+        let kept = changes
+            .iter()
+            .map(|change| crate::pipeline::changed_path(change).to_string())
+            .filter(|path| fence.as_ref().is_none_or(|fence| fence.contains(path)))
+            .filter(|path| !refused.iter().any(|refusal| refusal.path == *path));
+        Some(kept.collect())
     }
 
     /// Land `workspace`'s changes (or only `fence`) for `record`, keeping a

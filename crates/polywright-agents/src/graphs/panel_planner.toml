@@ -105,10 +105,10 @@ description = "How the project's work flows, one step a line: the kinds it works
 binds = [{ region = "workflow" }]
 
 [[graph.inputs]]
-name = "capabilities"
+name = "media"
 type = { kind = "text", multiline = true }
-description = "Who makes each of the project's kinds: the agent that makes it (and the model it makes its files with), or that none does; and the types of each kind's files."
-binds = [{ region = "capabilities" }]
+description = "Which models make and read the project's media (pictures, audio, video, 3D), which agents make each kind's media, and the rule never to make media as text or code."
+binds = [{ region = "media" }]
 
 [[graph.inputs]]
 name = "autonomy"
@@ -129,7 +129,7 @@ regions = [
     { name = "recipes", kind = "pinned", budget = "4%", volatility = "stable" },
     { name = "kinds", kind = "pinned", budget = "3%", volatility = "stable" },
     { name = "workflow", kind = "pinned", budget = "2%", volatility = "stable" },
-    { name = "capabilities", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "media", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
     # The panel format, from the pipeui catalog: PolyWright fills it in.
     { name = "guide", kind = "pinned", budget = "10%", volatility = "stable", seed = { literal = "" } },
@@ -166,7 +166,7 @@ made: every other panel is read-only context. `kinds` lists the kinds of
 items the project keeps (its own and the core ones: fields, parts with the
 types they take, refs) and its agents, with what each consumes and produces;
 `workflow` says how its work flows, step by step, and who does each step;
-`capabilities` says which agent makes each kind, with which model. `autonomy` says how much the
+`media` says which models make its media and which agents make each kind's media. `autonomy` says how much the
 user wants to be consulted: the plan stage asks them what only they can
 say; this stage reads. You only read: builders make the panels from your
 briefs.
@@ -262,7 +262,7 @@ kinds, not viewers of files about them: plan one for each workflow stage
 that makes or changes a kind, named for that stage. Each reads its kinds
 with an `items` source, changes them with `item_update` and `item_create`,
 declares them in `edits`, and has the agent that makes them make or remake
-items through a `dispatch` sink naming that agent's id, as `capabilities`
+items through a `dispatch` sink naming that agent's id, as `media`
 says who makes each kind, with the items it works from. Name only an agent
 `kinds` lists (one still being set up included); a kind no agent makes is
 made by the user in the panel. Its files (pictures, clips, sounds) are made
@@ -429,7 +429,7 @@ guide, never this run, so each brief must stand alone:
   exact path, what it holds and, for JSON, its schema;
   every command, with its exact argv and its category; every transform,
   with its input and output media types; for a kind it edits, the agent
-  that makes it (from `capabilities`) and the dispatch's items and target
+  that makes it (from `media`) and the dispatch's items and target
   for New and Make again; any webview and why nothing native fits; for a
   preview of an app with no web UI, the UI source files to read
   and a request for a faithful mock of its window; for a live view, the

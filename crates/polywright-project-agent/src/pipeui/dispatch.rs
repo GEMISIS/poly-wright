@@ -12,13 +12,12 @@ use std::sync::Arc;
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::DispatchArgs;
 use polywright_core::TaskId;
-use polywright_core::capability::CapabilityStatus;
 use polywright_core::pipe_items::key_text;
 
 use super::PanelDispatch;
 use crate::context;
+use crate::designing::Ready;
 use crate::service::Service;
-use crate::specialists::{as_definition, names_kinds};
 use crate::tasks::Launch;
 
 /// Why a panel can't start an agent with no conversation open.
@@ -105,15 +104,9 @@ impl Service {
                 .or_else(|| self.dispatch_problem(agent));
             return Err(problem.unwrap_or_default());
         };
-        if let Some(problem) = self.coverage_problem(&specialist) {
-            return Err(problem);
-        }
-        if specialist.needs.is_empty() || names_kinds(&specialist) {
-            return Ok(as_definition(&specialist, None));
-        }
-        match self.capability_status(&specialist.needs)? {
-            CapabilityStatus::Available { route } => Ok(as_definition(&specialist, Some(&route))),
-            _ => Err(format!(
+        match self.ready(&specialist)? {
+            Ready::Run(definition) => Ok(*definition),
+            Ready::Hold(..) => Err(format!(
                 "No model you set up handles what \"{agent}\" works with yet. Ask the Project \
                  Agent to connect one, then try again."
             )),

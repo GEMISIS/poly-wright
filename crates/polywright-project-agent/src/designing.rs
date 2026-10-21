@@ -1,0 +1,462 @@
+//! From the agent creator's answer to an agent PolyWright can run, and from
+//! a saved agent to the graph a dispatch runs.
+//!
+//! **Design.** The creator's JSON is parsed, then repaired in code
+//! ([`crate::repair`]): region shapes, a region per consumed kind's media,
+//! and each stage's model, which the resolver picks from what the stage
+//! reads and writes under the routing tables ([`crate::model_routing`]).
+//! `model_reason` and the agent's `needs` are written from those picks, so
+//! the saved agent says truthfully what it runs on. Leviath then checks the
+//! graph; a bare model Leviath routes to a provider that doesn't serve it
+//! is pinned and checked again. A stage whose model needs a provider
+//! connected (or one nobody offers) doesn't stop the design: the user is
+//! offered the provider (or the provider scout) now, and a dispatch waits
+//! for it.
+//!
+//! **Problems** the code can't fix go back to the agent creator with the
+//! list, up to [`DESIGN_ROUNDS`] times. After that the user gets a notice
+//! saying what failed, why and what to do; nothing fails silently.
+//!
+//! **Dispatch.** [`Service::ready`] checks each stage of a saved agent
+//! against what is set up now: a stage whose named models can't handle its
+//! content runs on the resolver's pick instead, or the dispatch waits for a
+//! provider to be connected.
+
+use std::sync::Arc;
+
+use chrono::Utc;
+use polywright_backend::SpecialistDefinition;
+use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs, SpecialistDraft};
+use polywright_core::capability::resolve::{
+    META, MUSE_SPARK, Scope, StageNeed, StagePick, bare_id,
+};
+use polywright_core::capability::{CapabilityStatus, ModelInfo, ModelRoute, handles};
+use polywright_core::conversation::{MessageContent, NoticeTone, Role};
+use polywright_core::specialist::{
+    ProjectSpecialist, SPECIALIST_SCHEMA, StageModels, stage_models,
+};
+use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
+use serde_json::Value;
+
+use crate::capabilities::Snapshot;
+use crate::context;
+use crate::repair;
+use crate::service::Service;
+use crate::specialists::{
+    NOT_READ_ONLY, RETRY, as_definition, changes_things, creator_task, family_artifacts,
+    keep_asking, kind_issues, merged, merged_kinds, no_stand_in,
+};
+use crate::starting::starting_task;
+use crate::tasks::{After, Caller};
+
+/// How many times a design with problems goes back to the agent creator.
+pub(crate) const DESIGN_ROUNDS: u32 = 2;
+
+/// A design, repaired and checked.
+pub(crate) struct Design {
+    /// What accepting it saves.
+    pub(crate) specialist: ProjectSpecialist,
+    /// What is still wrong with it; empty when it can run.
+    pub(crate) issues: Vec<String>,
+    /// Which model each stage runs on, in words for the Project Agent.
+    pub(crate) routing: String,
+    /// The stages that wait for a provider, and where each stands.
+    pub(crate) waiting: Vec<(StageNeed, CapabilityStatus)>,
+}
+
+/// Why a design can't be used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Unusable {
+    /// The answer itself is wrong: the agent creator can fix it.
+    Design(String),
+    /// Something else failed (the run, the kinds, the catalog, the check):
+    /// sending the design back would not help.
+    Elsewhere(String),
+}
+
+/// What a dispatch of a saved agent comes to.
+#[derive(Debug)]
+pub(crate) enum Ready {
+    /// It runs on this graph.
+    Run(Box<SpecialistDefinition>),
+    /// A stage waits for a model: the stage, and where that stands.
+    Hold(Box<(StageNeed, CapabilityStatus)>),
+}
+
+impl Service {
+    /// The agent creator's task finished: repair and check its design, then
+    /// save it or propose it, send it back with its problems, or say plainly
+    /// that it failed.
+    pub(crate) fn designed(
+        self: &Arc<Self>,
+        caller: &Caller,
+        (args, id): (&CreateSpecialistArgs, Option<&str>),
+        record: &TaskRecord,
+        result: &TaskResult,
+    ) {
+        let key = format!("{}#{}", caller.call, id.unwrap_or_default());
+        let problems = match self.design(args, id, record, result) {
+            Ok(design) if design.issues.is_empty() => {
+                self.state().design_rounds.remove(&key);
+                self.offer_waiting(caller, &design);
+                return self.propose(caller, design.specialist, design.routing);
+            }
+            Ok(design) => design.issues,
+            Err(Unusable::Design(problem)) => vec![problem],
+            Err(Unusable::Elsewhere(problem)) => {
+                self.state().design_rounds.remove(&key);
+                return self.answer_design(caller, problem, true);
+            }
+        };
+        let round = {
+            let mut state = self.state();
+            let rounds = state.design_rounds.entry(key.clone()).or_insert(0);
+            *rounds += 1;
+            *rounds
+        };
+        if round <= DESIGN_ROUNDS
+            && self.redesign(caller, (args, id), &result.summary, &problems, round)
+        {
+            return;
+        }
+        self.state().design_rounds.remove(&key);
+        let why = format!(
+            "its design still had problems after {round} tries ({}). Ask the Project Agent to \
+             design it again, saying what it should do differently.",
+            problems.join("; ")
+        );
+        // An agent the project starts with is named by its notice.
+        let text = match &caller.after {
+            After::Starting(_) => why,
+            _ => format!("The new agent couldn't be set up: {why}"),
+        };
+        self.answer_design(caller, text, true);
+    }
+
+    /// Send the design back to the agent creator with `problems`, as a new
+    /// task for the same call; whether it started. The user sees why.
+    fn redesign(
+        self: &Arc<Self>,
+        caller: &Caller,
+        (args, id): (&CreateSpecialistArgs, Option<&str>),
+        answer: &str,
+        problems: &[String],
+        round: u32,
+    ) -> bool {
+        let brief = match &caller.after {
+            After::Starting(agent) => starting_task(agent),
+            _ => creator_task(args),
+        };
+        let listed: Vec<String> = problems
+            .iter()
+            .map(|problem| format!("- {problem}"))
+            .collect();
+        let task = format!(
+            "{brief}\n\nYour last design could not be used. Fix every one of these problems and \
+             submit the whole corrected definition:\n{}\n\nYour last answer was:\n{}",
+            listed.join("\n"),
+            answer.trim()
+        );
+        let creator = self.catalog.agent_creator.clone();
+        let dispatch = DispatchArgs {
+            specialist: creator.id.clone(),
+            title: format!("Fix the {} design", id.unwrap_or("agent")),
+            task,
+            constraints: Vec::new(),
+            acceptance: Vec::new(),
+            live_view: false,
+            items: Vec::new(),
+            target: None,
+            new_panels: Vec::new(),
+        };
+        let started = match self.run_problem() {
+            Some(_) => false,
+            None => {
+                let after = caller.after.clone();
+                self.begin_call(&caller.conversation, &caller.call, dispatch, after, creator)
+                    .is_ok()
+            }
+        };
+        if started {
+            let text = format!(
+                "The agent creator's design had problems, so it is fixing them (try {round} of \
+                 {DESIGN_ROUNDS}): {}",
+                problems.join("; ")
+            );
+            self.design_notice(caller, text, NoticeTone::Warning);
+        }
+        started
+    }
+
+    /// Post `text` where the design's news goes.
+    pub(crate) fn design_notice(&self, caller: &Caller, text: String, tone: NoticeTone) {
+        let mut state = self.state();
+        let id = self.design_home(&state, caller);
+        let notice = MessageContent::Notice { text, tone };
+        let conversation = crate::turn::conversation(&mut state, &id);
+        self.post(&id, conversation, Role::System, notice);
+    }
+
+    /// Offer the user what each waiting stage needs: a provider to connect,
+    /// or a search for one.
+    fn offer_waiting(&self, caller: &Caller, design: &Design) {
+        let id = self.design_home(&self.state(), caller);
+        for (need, status) in &design.waiting {
+            let for_what = format!("{} ({} stage)", design.specialist.name, need.stage);
+            self.raise(&id, for_what, need.content(), status.clone(), None);
+        }
+    }
+
+    /// The agent the creator designed, under the id `id` when one was asked
+    /// for, repaired and checked.
+    pub(crate) fn design(
+        &self,
+        args: &CreateSpecialistArgs,
+        id: Option<&str>,
+        record: &TaskRecord,
+        result: &TaskResult,
+    ) -> Result<Design, Unusable> {
+        if record.status != TaskStatus::Succeeded {
+            let status = context::status_label(&record.status);
+            return Err(Unusable::Elsewhere(format!(
+                "The agent creator {status}, so there is no new specialist. {RETRY}"
+            )));
+        }
+        let mut draft: SpecialistDraft =
+            serde_json::from_str(result.summary.trim()).map_err(|error| {
+                Unusable::Design(format!(
+                    "The agent creator's answer was not a specialist definition ({error}). {RETRY}"
+                ))
+            })?;
+        // The project's panels and workflow name it by the id it was
+        // proposed under.
+        if let Some(id) = id {
+            draft.id = id.to_string();
+        }
+        if let Some(problem) = self.id_problem(&draft.id) {
+            return Err(Unusable::Design(format!(
+                "The agent creator's design cannot be used: {problem} {RETRY}"
+            )));
+        }
+        let (kinds, registry) = self.kinds().map_err(Unusable::Elsewhere)?;
+        let snapshot = self.snapshot().map_err(Unusable::Elsewhere)?;
+        let consumes = merged_kinds(&args.consumes, &draft.consumes);
+        let produces = merged_kinds(&args.produces, &draft.produces);
+        let mut graph = draft.graph;
+        repair::region_shapes(&mut graph);
+        keep_asking(&mut graph);
+        no_stand_in(&mut graph);
+        repair::kind_regions(&mut graph, &consumes, &kinds, &registry);
+        family_artifacts(&mut graph);
+        let declared = merged(&args.needs, &draft.needs);
+        let needs = repair::stage_needs_with(&graph, &registry, &declared);
+        let mut routed = self.route_stages(&needs, Scope::Agent, &snapshot);
+        // A stage that only handles text runs on Muse Spark, named bare,
+        // like every built-in stage, even when the catalog lists none: it
+        // never waits for a provider, nor runs on another vendor's model.
+        for (need, routed) in needs.iter().zip(routed.iter_mut()) {
+            let spark = routed
+                .pick
+                .route()
+                .is_some_and(|route| bare_id(&route.model) == MUSE_SPARK);
+            if need.text_only() && !spark {
+                routed.pick = StagePick::Model {
+                    route: ModelRoute {
+                        provider: META.to_string(),
+                        model: MUSE_SPARK.to_string(),
+                    },
+                    bare: true,
+                };
+            }
+        }
+        let picks: Vec<(String, StagePick)> = needs
+            .iter()
+            .zip(&routed)
+            .map(|(need, routed)| (need.stage.clone(), routed.pick.clone()))
+            .collect();
+        repair::apply_picks(&mut graph, &picks);
+        let waiting: Vec<(StageNeed, CapabilityStatus)> = needs
+            .iter()
+            .zip(&routed)
+            .filter_map(|(need, routed)| waits(&routed.pick).map(|status| (need.clone(), status)))
+            .collect();
+        let model_reason: Vec<&str> = needs
+            .iter()
+            .zip(&routed)
+            .filter(|(need, _)| !need.text_only())
+            .map(|(_, routed)| routed.reason.as_str())
+            .collect();
+        let mut issues = self
+            .checked(&mut graph, &picks, &waiting)
+            .map_err(Unusable::Elsewhere)?;
+        let read_only = !changes_things(&graph);
+        if args.read_only && !read_only {
+            issues.push(NOT_READ_ONLY.to_string());
+        }
+        let specialist = ProjectSpecialist {
+            schema: SPECIALIST_SCHEMA,
+            id: draft.id,
+            name: draft.name,
+            description: draft.description,
+            read_only,
+            needs: merged(&declared, &repair::all_content(&needs)),
+            route: None,
+            model_reason: model_reason.join(" "),
+            graph,
+            created_at: Utc::now(),
+            consumes,
+            produces,
+        };
+        issues.extend(kind_issues(&specialist, &kinds));
+        Ok(Design {
+            routing: routing_words(&picks),
+            specialist,
+            issues,
+            waiting,
+        })
+    }
+
+    /// What Leviath finds wrong with `graph`, less what a waiting stage's
+    /// model can't help: a bare model Leviath routes somewhere that doesn't
+    /// serve it is pinned to its pick, and the graph checked again.
+    fn checked(
+        &self,
+        graph: &mut Value,
+        picks: &[(String, StagePick)],
+        waiting: &[(StageNeed, CapabilityStatus)],
+    ) -> Result<Vec<String>, String> {
+        let stages: Vec<String> = picks.iter().map(|(stage, _)| stage.clone()).collect();
+        let mut issues = self.validated(graph)?;
+        let unserved: Vec<&String> = issues
+            .iter()
+            .flat_map(|issue| repair::unserved(issue, &stages))
+            .collect();
+        if !unserved.is_empty() {
+            for (stage, pick) in picks.iter().filter(|(stage, _)| unserved.contains(&stage)) {
+                repair::pin(graph, stage, pick);
+            }
+            issues = self.validated(graph)?;
+        }
+        let waits = |issue: &String| {
+            waiting.iter().any(|(need, _)| {
+                let stage = &need.stage;
+                issue.contains(&format!("stages.{stage}.model"))
+                    || issue.contains(&format!("'{stage}'"))
+            })
+        };
+        Ok(issues.into_iter().filter(|issue| !waits(issue)).collect())
+    }
+
+    /// What Leviath's dry run of `graph` finds.
+    fn validated(&self, graph: &Value) -> Result<Vec<String>, String> {
+        self.runtime
+            .block_on(self.backend.validate_graph(graph.clone()))
+            .map_err(|error| {
+                format!(
+                    "Could not check the design with the task runner ({error}). Try \
+                     create_specialist again once it is reachable."
+                )
+            })
+    }
+
+    /// The graph a dispatch of `specialist` runs, with each stage on a model
+    /// that can handle its content now; or where a stage waits.
+    pub(crate) fn ready(&self, specialist: &ProjectSpecialist) -> Result<Ready, String> {
+        let mut definition = as_definition(specialist, None);
+        let (kinds, registry) = self.kinds()?;
+        repair::region_shapes(&mut definition.graph);
+        repair::text_input(&mut definition.graph, crate::media::MEDIA);
+        repair::kind_regions(
+            &mut definition.graph,
+            &specialist.consumes,
+            &kinds,
+            &registry,
+        );
+        let needs = repair::stage_needs_with(&definition.graph, &registry, &specialist.needs);
+        let named = stage_models(&definition.graph);
+        let media: Vec<StageNeed> = needs.into_iter().filter(|need| !need.text_only()).collect();
+        if media.is_empty() {
+            return Ok(Ready::Run(Box::new(definition)));
+        }
+        let snapshot = self.snapshot()?;
+        let uncovered: Vec<StageNeed> = media
+            .into_iter()
+            .filter(|need| !covered(need, &named, &snapshot))
+            .collect();
+        let routed = self.route_stages(&uncovered, Scope::Agent, &snapshot);
+        let mut picks = Vec::new();
+        for (need, routed) in uncovered.iter().zip(routed) {
+            if let Some(status) = waits(&routed.pick) {
+                return Ok(Ready::Hold(Box::new((need.clone(), status))));
+            }
+            picks.push((need.stage.clone(), routed.pick));
+        }
+        repair::apply_picks(&mut definition.graph, &picks);
+        Ok(Ready::Run(Box::new(definition)))
+    }
+}
+
+impl Service {
+    /// Whether a run of the agent `id` spends money on what it makes: a
+    /// project agent with a stage that makes media.
+    pub(crate) fn spends(&self, id: &str) -> bool {
+        let Some(specialist) = self.project_specialist(id) else {
+            return false;
+        };
+        let registry = leviath_core::mime::MimeRegistry::builtin();
+        repair::stage_needs(&specialist.graph, &registry)
+            .iter()
+            .any(|need| !need.writes.is_empty())
+    }
+}
+
+/// Where a stage on `pick` stands when it has no model to run on yet.
+fn waits(pick: &StagePick) -> Option<CapabilityStatus> {
+    match pick {
+        StagePick::Model { .. } => None,
+        StagePick::Connect { offer } => Some(CapabilityStatus::NeedsProvider {
+            offer: offer.clone(),
+        }),
+        StagePick::Offload { .. } | StagePick::Unknown { .. } => Some(CapabilityStatus::Unknown),
+    }
+}
+
+/// Whether a model `need`'s stage names, set up now, handles its content.
+fn covered(need: &StageNeed, named: &[StageModels], (models, _, _): &Snapshot) -> bool {
+    let names = named
+        .iter()
+        .find(|stage| stage.stage == need.stage)
+        .map(|stage| stage.models.as_slice())
+        .unwrap_or_default();
+    let content = need.content();
+    models
+        .iter()
+        .filter(|model| model.configured && handles(model, &content))
+        .any(|model| names.iter().any(|name| is_named(model, name)))
+}
+
+/// Whether `name`, as a stage's model list writes it, names `model`.
+fn is_named(model: &ModelInfo, name: &str) -> bool {
+    match name.split_once('/') {
+        Some((provider, id)) if provider == model.provider => model.model == id,
+        _ => model.model == name || bare_id(&model.model) == name,
+    }
+}
+
+/// Which model each stage runs on, in words.
+fn routing_words(picks: &[(String, StagePick)]) -> String {
+    let stages: Vec<String> = picks
+        .iter()
+        .map(|(stage, pick)| match pick.name() {
+            Some(name) => format!("{stage} on {name}"),
+            None => format!("{stage} waits for a model"),
+        })
+        .collect();
+    format!(
+        "PolyWright chose each stage's model: {}.",
+        stages.join(", ")
+    )
+}
+
+#[cfg(test)]
+mod tests;

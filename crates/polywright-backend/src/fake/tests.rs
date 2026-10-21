@@ -413,6 +413,7 @@ fn mesh_model() -> ModelInfo {
         output_types: vec!["text/*".to_string()],
         supports_tools: true,
         configured: true,
+        pricing: None,
     }
 }
 

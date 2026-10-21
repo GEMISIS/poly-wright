@@ -718,6 +718,7 @@ fn a_turn_with_a_picture_asks_the_models_input_types_and_reads_from_the_cache() 
         [
             "project",
             "kinds",
+            "media",
             "files",
             "decisions",
             "tasks",
@@ -726,6 +727,11 @@ fn a_turn_with_a_picture_asks_the_models_input_types_and_reads_from_the_cache() 
             "focus"
         ]
     );
+    // The story's kinds keep pictures and clips: the media region says who
+    // makes and reads them, and never to make them as text.
+    let media = &turn.context[2];
+    let media = format!("{media:?}");
+    assert!(media.contains("Never make media"), "{media}");
     assert_eq!(turn.blobs.fetch(&pic.blob).as_deref(), Some(&[1u8][..]));
     let sheet = crate::tests::kinds::part("sheet", "art/mira.png", "image/png", b"mira").blob;
     assert_eq!(turn.blobs.fetch(&sheet).as_deref(), Some(&b"mira"[..]));

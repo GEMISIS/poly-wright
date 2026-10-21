@@ -31,6 +31,8 @@ use std::time::Duration;
 
 use polywright_backend::BackendError;
 use polywright_backend::tools::{CheckCapabilityArgs, DispatchArgs, ScoutReport};
+use polywright_core::capability::resolve::{Catalog, Scope, StageNeed, StagePick};
+use polywright_core::capability::routing::{self, MediaRouting};
 use polywright_core::capability::{
     self, CapabilityStatus, ConnectHow, ConnectOutcome, ContentNeed, Direction, ModelInfo,
     ModelRoute, ProviderAuth, ProviderInfo, ProviderOffer, ScoutFinding,
@@ -43,10 +45,10 @@ use polywright_core::{CapabilityRequestId, ConversationId, Secret};
 use serde_json::Value;
 
 use crate::conversation::Outstanding;
+use crate::designing::Ready;
 use crate::service::Service;
-use crate::setup::META_PROVIDER;
-use crate::specialists::{MUSE, as_definition, describe_needs, names_kinds, user_decision};
-use crate::task_tools::started;
+use crate::specialists::{MUSE, describe_needs, user_decision};
+use crate::task_tools::started as started_words;
 use crate::tasks::{After, Launch};
 use crate::turn::conversation;
 
@@ -153,14 +155,24 @@ impl Service {
         }
     }
 
-    /// Whether a model handles `needs` now, for a specialist that uses
-    /// tools.
+    /// Whether a model handles `needs`, one agent stage's, now.
     pub(crate) fn capability_status(
         &self,
         needs: &[ContentNeed],
     ) -> Result<CapabilityStatus, String> {
-        let (models, providers, order) = self.snapshot()?;
-        Ok(capability::check(needs, &models, &providers, &order, true))
+        let snapshot = self.snapshot()?;
+        Ok(self.status_for(needs, &snapshot))
+    }
+
+    /// Where `needs`, one agent stage's, stand as the resolver picks under
+    /// the routing tables ([`stage_status`]).
+    pub(crate) fn status_for(
+        &self,
+        needs: &[ContentNeed],
+        snapshot: &Snapshot,
+    ) -> CapabilityStatus {
+        let (project, user) = self.routing_tables();
+        stage_status(needs, snapshot, (&project, &user))
     }
 
     /// check_capability: the status in words, led by whether Meta's Muse
@@ -179,13 +191,16 @@ impl Service {
         if self.creating(id) {
             return Ok(self.setup_capability(id, args.needs, &snapshot));
         }
-        let (models, providers, order) = snapshot;
-        // A model named here makes the files in an agent's output stage,
-        // which needs no tools: Meta's own fits first, as Muse does for text.
-        let order = meta_first(&order);
-        let status = capability::check(&args.needs, &models, &providers, &order, false);
-        let muse = self.muse_words(&args.needs, &models);
+        // The model an agent's stage would run on: Meta's own first, then
+        // the user's order, as every agent's stages are picked.
+        let status = self.status_for(&args.needs, &snapshot);
+        let muse = self.muse_words(&args.needs, &snapshot.0);
+        let makers = self.maker_line(&args.needs);
         let words = format!("{muse} {}", status_words(&args.needs, &status));
+        let words = match makers.is_empty() {
+            true => words,
+            false => format!("{words} {makers}"),
+        };
         if let CapabilityStatus::Available { .. } = status {
             return Ok(words);
         }
@@ -236,53 +251,15 @@ impl Service {
         )
     }
 
-    /// Why `specialist`, which names the project's kinds, can't run: the
-    /// models its graph names can't read or write a type it needs
-    /// ([`ProjectSpecialist::content_needs`]), in words that say which, and
-    /// what can; `None` when they can, or it names no kinds. A specialist
-    /// over kinds names a model per stage rather than being routed to one.
-    pub(crate) fn coverage_problem(&self, specialist: &ProjectSpecialist) -> Option<String> {
-        if !names_kinds(specialist) {
-            return None;
-        }
-        let (catalog, registry) = match self.kinds() {
-            Ok(kinds) => kinds,
-            Err(problem) => return Some(problem),
-        };
-        let needs = specialist.content_needs(&catalog, &registry);
-        if needs.is_empty() {
-            return None;
-        }
-        let (models, providers, order) = match self.snapshot() {
-            Ok(snapshot) => snapshot,
-            Err(problem) => return Some(problem),
-        };
-        let missing = uncovered(&specialist.graph, &needs, &models);
-        if missing.is_empty() {
-            return None;
-        }
-        let status = capability::check(&missing, &models, &providers, &order, false);
-        Some(format!(
-            "The {} specialist can't run as it is: the models it names ({}) can't {}. {} \
-             Have it redesigned with create_specialist, naming the kinds it consumes and \
-             produces, so a stage runs on a model that can.",
-            specialist.name,
-            listed(&named_models(&specialist.graph)),
-            describe_needs(&missing),
-            what_can(&status)
-        ))
-    }
-
     /// Hold the dispatch of `specialist` for `call` until a model handles
-    /// its needs, and ask the user for one.
+    /// `needs`, a stage's, and ask the user for one.
     pub(crate) fn hold(
         &self,
-        id: &ConversationId,
-        call: &str,
+        (id, call): (&ConversationId, &str),
         args: DispatchArgs,
         after: After,
         specialist: ProjectSpecialist,
-        status: CapabilityStatus,
+        (needs, status): (Vec<ContentNeed>, CapabilityStatus),
     ) {
         {
             let mut state = self.state();
@@ -293,7 +270,7 @@ impl Service {
                 asked: None,
             });
         }
-        let (for_what, needs) = (specialist.name.clone(), specialist.needs.clone());
+        let for_what = specialist.name.clone();
         let held = Held {
             conversation: id.clone(),
             call: call.to_string(),
@@ -479,13 +456,25 @@ impl Service {
                     after,
                     specialist,
                 } = held;
-                let definition = as_definition(&specialist, Some(&route));
                 let title = args.title.clone();
                 // Only the Project Agent's dispatches are held, and each runs
                 // on its own once it starts: its call hears that it started.
-                let (output, failed) = match service.begin_call(&id, &call, args, after, definition)
-                {
-                    Ok(task) => (started(&title, &task), false),
+                // Each stage is checked again, on what is set up now.
+                // Another stage that still waits is held again, for its own
+                // provider.
+                let started = match service.ready(&specialist) {
+                    Ok(Ready::Run(definition)) => {
+                        service.begin_call(&id, &call, args, after, *definition)
+                    }
+                    Ok(Ready::Hold(waiting)) => {
+                        let (need, status) = *waiting;
+                        let needs = (need.content(), status);
+                        return service.hold((&id, &call), args, after, specialist, needs);
+                    }
+                    Err(problem) => Err(problem),
+                };
+                let (output, failed) = match started {
+                    Ok(task) => (started_words(&title, &task), false),
                     Err(problem) => (problem, true),
                 };
                 service.complete(&id, &call, output, failed);
@@ -762,19 +751,17 @@ impl Service {
     /// because of `why`, which the user is told in a notice and the Project
     /// Agent in the call's result.
     fn release(self: &Arc<Self>, request: &CapabilityRequestId, why: &str) {
-        let held = self
-            .state()
-            .capabilities
-            .remove(request)
-            .and_then(|closed| closed.held);
-        if let Some(held) = held {
+        let closed = self.state().capabilities.remove(request);
+        if let Some((held, needs)) =
+            closed.and_then(|closed| closed.held.map(|held| (held, closed.needs)))
+        {
             let specialist = &held.specialist;
             self.emit(Event::Notice {
                 level: NoticeLevel::Info,
                 text: format!(
                     "{} didn't run: it needs a model that can {}.",
                     specialist.name,
-                    describe_needs(&specialist.needs)
+                    describe_needs(&needs)
                 ),
             });
             let output = format!(
@@ -786,14 +773,37 @@ impl Service {
     }
 }
 
-/// The user's provider `order` with Meta first: an agent's stage that
-/// makes a type Muse Spark can't runs on Meta's own model when one makes
-/// it (muse-image-1.0 for pictures), as text stays on Muse, and goes to
-/// another provider, in the user's order, only for a type Meta's don't.
-pub(crate) fn meta_first(order: &[String]) -> Vec<String> {
-    std::iter::once(META_PROVIDER.to_string())
-        .chain(order.iter().filter(|name| *name != META_PROVIDER).cloned())
-        .collect()
+/// Where `needs`, one agent stage's, stand as the resolver picks them
+/// under `tables`: the model to route to, a provider to connect, or
+/// nothing known.
+pub(crate) fn stage_status(
+    needs: &[ContentNeed],
+    (models, providers, order): &Snapshot,
+    tables: (&MediaRouting, &MediaRouting),
+) -> CapabilityStatus {
+    let side = |direction: Direction| {
+        needs
+            .iter()
+            .filter(|need| need.direction == direction)
+            .map(|need| need.mime.clone())
+            .collect()
+    };
+    let need = StageNeed {
+        stage: "the stage".to_string(),
+        reads: side(Direction::Read),
+        writes: side(Direction::Write),
+        tools: false,
+    };
+    let catalog = Catalog {
+        models,
+        providers,
+        order,
+    };
+    match routing::resolve_routed(&need, &catalog, Scope::Agent, tables).pick {
+        StagePick::Model { route, .. } => CapabilityStatus::Available { route },
+        StagePick::Connect { offer } => CapabilityStatus::NeedsProvider { offer },
+        StagePick::Offload { .. } | StagePick::Unknown { .. } => CapabilityStatus::Unknown,
+    }
 }
 
 /// `status` for `needs`, in words for the Project Agent.
@@ -826,9 +836,9 @@ pub(crate) fn status_words(needs: &[ContentNeed], status: &CapabilityStatus) -> 
 
 /// What the Project Agent is told to do when no project specialist handles
 /// what Muse can't.
-pub(crate) const NO_SPECIALIST_CAN: &str = "No project specialist in your list can: propose one \
-    with create_specialist, naming the kinds it consumes and produces, after asking the user \
-    with ask_user (door \"one_way\"), since it may run on another provider's model.";
+pub(crate) const NO_SPECIALIST_CAN: &str = "No project specialist in your list can: create one \
+    with create_specialist, naming the kinds it consumes and produces, as the user's autonomy \
+    setting allows; PolyWright picks the model each of its stages runs on.";
 
 /// Every model `graph`'s stages name, as `provider/model` or the bare
 /// model, each once, in the order they are named.
@@ -876,21 +886,6 @@ pub(crate) fn uncovered(
         })
         .cloned()
         .collect()
-}
-
-/// What can handle what `status` was checked for, in a sentence.
-fn what_can(status: &CapabilityStatus) -> String {
-    match status {
-        CapabilityStatus::Available { route } => format!(
-            "{}/{}, which the user has set up, can.",
-            route.provider, route.model
-        ),
-        CapabilityStatus::NeedsProvider { offer } => format!(
-            "{} has a model that can, but the user hasn't set it up.",
-            offer.provider.name
-        ),
-        CapabilityStatus::Unknown => "Nothing PolyWright knows of can.".to_string(),
-    }
 }
 
 /// The name a way to connect goes by: the provider, or the endpoint's or
@@ -961,6 +956,7 @@ pub(crate) fn offer_for(
                     output_types: types(needs, Direction::Write),
                     supports_tools: false,
                     configured: false,
+                    pricing: None,
                 })
                 .collect();
             (provider, models)

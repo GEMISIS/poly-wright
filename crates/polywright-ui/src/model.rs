@@ -30,7 +30,7 @@ use polywright_core::{Command, Event, ProjectSummary, Subject};
 
 use crate::activity::Activities;
 use crate::pace::Pace;
-use agents::{Agents, Proposal, ProposalState, Step};
+use agents::{Agents, Proposal, ProposalState, RouteCandidates, Step};
 use alerts::Alert;
 use bug_report::BugReport;
 use conversation::Conversation;
@@ -319,6 +319,22 @@ impl Model {
                 self.tasks.notice();
             }
             Event::Agents(list) => self.agents.listed(list),
+            Event::Routing(view) => self.agents.routing = Some(view),
+            Event::RouteCandidates {
+                mime,
+                direction,
+                scope,
+                models,
+                providers,
+            } => {
+                self.agents.candidates = Some(RouteCandidates {
+                    mime,
+                    direction,
+                    scope,
+                    models,
+                    providers,
+                });
+            }
             Event::SpecialistProposed {
                 proposal,
                 specialist,
@@ -466,6 +482,8 @@ impl Model {
             | Command::InitProjectState
             | Command::SaveProjectConfig(_)
             | Command::InitGit
+            | Command::SetRouteRule { .. }
+            | Command::ClearRouteRule { .. }
             | Command::LetSpecialistsUseMeta => self.setup.clear_refusal(),
             Command::SendMessage { .. }
             | Command::AskAboutFile { .. }
@@ -515,6 +533,8 @@ impl Model {
             | Command::AllowWebResearch { .. }
             | Command::ApproveScript { .. }
             | Command::DismissCapability(_)
+            | Command::LoadRouting
+            | Command::ListRouteCandidates { .. }
             | Command::LoadPanelVersions(_)
             | Command::LoadPanelVersion { .. } => {}
             Command::FileBugReport { .. } => self.bug_report.refusal = None,
@@ -604,6 +624,10 @@ impl Model {
             | Command::AllowWebResearch { .. }
             | Command::ApproveScript { .. }
             | Command::DismissCapability(_)
+            | Command::LoadRouting
+            | Command::SetRouteRule { .. }
+            | Command::ClearRouteRule { .. }
+            | Command::ListRouteCandidates { .. }
             | Command::LoadPanelVersions(_)
             | Command::LoadPanelVersion { .. } => {}
             Command::FileBugReport { .. } => self.bug_report.filing = true,

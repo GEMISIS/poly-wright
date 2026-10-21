@@ -166,9 +166,23 @@ pub fn panel_command(
 }
 
 /// Whether to ask the user before dispatching a specialist: Guide me asks
-/// first; Balanced and Autonomous proceed (the work lands on its own branch).
-pub fn ask_before_dispatch(preferences: &EffectivePreferences) -> bool {
-    preferences.autonomy == AutonomyLevel::GuideMe
+/// first; Balanced and Autonomous proceed (the work lands in its own copy,
+/// with undo). A run that `spends` (an agent that makes media on a paid
+/// model) is a spending decision: Balanced asks first too, Autonomous runs
+/// it and shows its cost, and a spending rule decides over both.
+pub fn ask_before_dispatch(preferences: &EffectivePreferences, spends: bool) -> bool {
+    if spends {
+        match preferences.categories.get(&DecisionCategory::Spending) {
+            Some(CategoryRule::AlwaysAsk) => return true,
+            Some(CategoryRule::Proceed) => return false,
+            None => {}
+        }
+    }
+    match preferences.autonomy {
+        AutonomyLevel::GuideMe => true,
+        AutonomyLevel::Balanced => spends,
+        AutonomyLevel::Autonomous => false,
+    }
 }
 
 /// Whether a proposed view is accepted without asking: only under Autonomous.
@@ -177,18 +191,20 @@ pub fn accept_view(preferences: &EffectivePreferences) -> bool {
 }
 
 /// Whether a project specialist the agent creator designed is saved without
-/// asking. Saving one is a two-way door (it can be removed again), decided
-/// like a low-impact `code` assumption under the preferences, except that a
-/// specialist that can change files or run commands always goes to the
-/// user first, whatever the preferences.
+/// asking. Saving one is a two-way door: it can be removed again, and it
+/// works in a private copy of the project whose changes land with undo, so
+/// it is decided as a `code` assumption under the preferences. One that
+/// only reads is low impact; one that can change files or run commands
+/// (each command still asks) is high impact. So Autonomous saves both,
+/// Balanced saves one that only reads, and Guide me asks about both.
+/// Creating one spends nothing: its runs that do ask as spending
+/// ([`ask_before_dispatch`]).
 pub fn accept_specialist(preferences: &EffectivePreferences, changes_things: bool) -> bool {
-    !changes_things
-        && assumption(
-            preferences,
-            DecisionCategory::Code,
-            Door::TwoWay,
-            Impact::Low,
-        ) == Verdict::Proceed
+    let impact = match changes_things {
+        true => Impact::High,
+        false => Impact::Low,
+    };
+    assumption(preferences, DecisionCategory::Code, Door::TwoWay, impact) == Verdict::Proceed
 }
 
 /// The door of anything a specialist still asks the user about, such as a tool
