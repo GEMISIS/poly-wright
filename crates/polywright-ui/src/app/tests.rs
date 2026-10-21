@@ -29,6 +29,7 @@ mod report;
 mod screens;
 mod settings;
 mod start;
+mod task_agents;
 mod tasks;
 mod tell;
 mod unattended;

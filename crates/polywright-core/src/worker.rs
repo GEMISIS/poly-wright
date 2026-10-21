@@ -13,6 +13,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use serde::{Deserialize, Serialize};
 
 use crate::activity::{ActivityIds, ActivityKind, ActivityOutcome};
+use crate::agents::{AgentDetail, AgentTree};
 use crate::capability::{CapabilityStatus, ConnectHow, ContentNeed, ModelRoute, ScoutFinding};
 use crate::conversation::{Answer, ConversationKind, CreatorMode, FileContext, Message};
 use crate::decision::{AutonomyLevel, DecisionRecord, Door};
@@ -154,6 +155,25 @@ pub enum Command {
         task: TaskId,
         /// What to tell it.
         text: String,
+    },
+    /// Read what one of a task's agents handed in and the end of its log,
+    /// for its open row in the task's Agents tree; answers with
+    /// [`Event::AgentDetail`]. Sent again while the row stays open, for a
+    /// live tail.
+    LoadAgentDetail {
+        /// The task.
+        task: TaskId,
+        /// The agent's run.
+        run: String,
+    },
+    /// Stop one of a task's agents, as the user confirmed on its row: only
+    /// that run is cancelled, and the task goes on. A refusal comes back
+    /// with [`Subject::Task`].
+    StopAgent {
+        /// The task.
+        task: TaskId,
+        /// The agent's run.
+        run: String,
     },
     /// Read every task record; answers with [`Event::Tasks`].
     LoadTasks,
@@ -571,6 +591,24 @@ pub enum Event {
     TaskUpdated(Box<TaskRecord>),
     /// Every task record.
     Tasks(Vec<TaskRecord>),
+    /// A task's agents as they stand: its runs, their sub-agents and
+    /// theirs. Sent whole, at most four times a second while they change.
+    TaskAgents {
+        /// The task.
+        task: TaskId,
+        /// Its agents.
+        tree: AgentTree,
+    },
+    /// What one of a task's agents handed in and the end of its log, or why
+    /// they could not be read.
+    AgentDetail {
+        /// The task.
+        task: TaskId,
+        /// The agent's run.
+        run: String,
+        /// What it wrote.
+        detail: Result<AgentDetail, String>,
+    },
     /// A message went to a running task, from the user or the Project
     /// Agent, and this became of it.
     TaskMessaged {

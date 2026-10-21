@@ -7,6 +7,7 @@
 //! freeze a frame.
 
 pub mod activity;
+pub mod agents;
 pub mod capability;
 pub mod conversation;
 pub mod creation;

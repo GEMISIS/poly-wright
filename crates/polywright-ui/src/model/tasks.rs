@@ -11,6 +11,7 @@ use polywright_core::progress::Doing;
 use polywright_core::task::TaskRecord;
 use polywright_core::{AnswerChoice, MessageDelivery, TaskStatus};
 
+use super::task_agents::TaskAgents;
 use crate::detail::AgentView;
 use crate::diff::{self, DiffLine};
 
@@ -142,6 +143,8 @@ pub(crate) struct Tasks {
     pub(crate) messages: BTreeMap<TaskId, Vec<SentMessage>>,
     /// Running tasks whose current step does not take messages.
     pub(crate) closed: BTreeSet<TaskId>,
+    /// Each task's agents, and what their opened rows read.
+    pub(crate) agents: TaskAgents,
 }
 
 impl Tasks {
@@ -326,6 +329,7 @@ impl Tasks {
         self.answering.remove(&task);
         self.cancelling.remove(&task);
         self.acting.remove(&task);
+        self.agents.refused(&task);
         if self.diffs.get(&task) == Some(&DiffState::Loading) {
             self.diffs
                 .insert(task.clone(), DiffState::Failed(message.clone()));

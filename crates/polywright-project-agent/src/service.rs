@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use polywright_backend::{AgentCatalog, AgentDefinition, Backend, CredentialProvider, Reasoner};
+use polywright_core::agents::AgentTree;
 use polywright_core::conversation::{ConversationKind, CreatorMode};
 use polywright_core::creation::CreationRecord;
 use polywright_core::decision::DecisionRecord;
@@ -106,6 +107,9 @@ pub(crate) struct State {
     /// Each panel designer task's plan as it is kept across a restart, by
     /// task ([`crate::kept`]).
     pub(crate) plans: BTreeMap<TaskId, PanelPlan>,
+    /// Each task's agents, by task, as last sent: its runs and every run
+    /// below them ([`crate::agents`]).
+    pub(crate) agents: BTreeMap<TaskId, AgentTree>,
 }
 
 /// Counts work in flight; dropping it marks the work done.
@@ -371,6 +375,8 @@ impl Service {
                 self.stop_task(&task, Subject::Task(task.clone()));
             }
             Command::MessageTask { task, text } => self.message_task(task, text),
+            Command::LoadAgentDetail { task, run } => self.load_agent_detail(task, run),
+            Command::StopAgent { task, run } => self.stop_agent(task, run),
             Command::LoadTasks => self.load_tasks(),
             Command::LoadDiff(task) => self.load_diff(task),
             Command::LandTask(task) => self.land_command(task),

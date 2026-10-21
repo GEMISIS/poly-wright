@@ -18,6 +18,7 @@ pub(crate) mod notices;
 pub(crate) mod panel_versions;
 pub(crate) mod pipe;
 pub(crate) mod setup;
+pub(crate) mod task_agents;
 pub(crate) mod tasks;
 pub(crate) mod workspace;
 
@@ -214,6 +215,10 @@ impl Model {
                     self.workspace.task_changed(record);
                 }
                 self.tasks.loaded(records);
+            }
+            Event::TaskAgents { task, tree } => self.tasks.agents.tree_arrived(task, tree),
+            Event::AgentDetail { task, run, detail } => {
+                self.tasks.agents.detail_arrived(task, run, detail);
             }
             Event::History(records) => self.tasks.landed(records),
             Event::TaskMessaged {
@@ -467,7 +472,8 @@ impl Model {
             | Command::LoadDiff(task)
             | Command::LandTask(task)
             | Command::UndoTask(task)
-            | Command::ResolveConflict { task, .. } => {
+            | Command::ResolveConflict { task, .. }
+            | Command::StopAgent { task, .. } => {
                 self.tasks.refusals.remove(task);
             }
             Command::AcceptView(view)
@@ -484,6 +490,7 @@ impl Model {
             | Command::LoadProjectConfig
             | Command::OpenConversation
             | Command::LoadTasks
+            | Command::LoadAgentDetail { .. }
             | Command::LoadHistory
             | Command::LoadDecisions
             | Command::LoadWorkspace
@@ -554,6 +561,8 @@ impl Model {
             }
             Command::MessageTask { task, text } => self.tasks.sending(task, text),
             Command::LoadTasks => self.tasks.loading = true,
+            Command::LoadAgentDetail { task, run } => self.tasks.agents.asked(task, run),
+            Command::StopAgent { task, run } => self.tasks.agents.stop_sent(task, run),
             Command::LoadHistory => self.tasks.history_loading = true,
             Command::LoadDiff(task) => {
                 self.tasks.diffs.insert(task.clone(), DiffState::Loading);
@@ -609,6 +618,7 @@ impl Model {
         self.setup.worker_stopped();
         self.conversation.worker_stopped();
         self.tasks.worker_stopped();
+        self.tasks.agents.worker_stopped(WORKER_STOPPED);
         self.ledger.loading = false;
         self.workspace.worker_stopped();
         self.agents.worker_stopped();

@@ -599,6 +599,12 @@ impl Backend for TestBackend {
     fn stage_times(&self, run_id: String) -> BoxFuture<'_, Result<Vec<StageTime>, BackendError>> {
         self.inner.stage_times(run_id)
     }
+    fn agent_detail(
+        &self,
+        run_id: String,
+    ) -> BoxFuture<'_, Result<polywright_core::agents::AgentDetail, BackendError>> {
+        self.inner.agent_detail(run_id)
+    }
 }
 
 /// How a scripted turn waits before it answers.

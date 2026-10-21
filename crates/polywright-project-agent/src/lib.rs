@@ -39,6 +39,7 @@ use polywright_core::{Command, Project, WorkerEndpoint};
 use crate::service::Service;
 
 mod actions;
+mod agents;
 mod approvals;
 mod budget;
 mod bugs;
