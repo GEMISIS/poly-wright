@@ -19,8 +19,8 @@ pub const LAUNCH_WAIT: Duration = Duration::from_secs(5);
 
 /// The app a view's GPU profile answers: the launched process, once the
 /// host knows it. On macOS it is the `iosurface` profile's
-/// [`crate::iosurface::PidCheck`]: that process and its descendants
-/// ([`crate::iosurface::Descendants`]), waiting up to [`LAUNCH_WAIT`] for
+/// `iosurface::PidCheck` (macOS-only, so not linked): that process and its
+/// descendants (`iosurface::Descendants`), waiting up to [`LAUNCH_WAIT`] for
 /// the pid. Elsewhere the profiles need no pid, and it is only noted.
 #[derive(Debug, Default)]
 pub struct Launched {
