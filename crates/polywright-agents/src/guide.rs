@@ -27,7 +27,7 @@ Buttons and other controls run declared commands or transforms, or write declare
 
 ## Live views
 - A live_view is a live view of something the project runs that draws its own picture: a game, a simulation, a renderer, a visualiser, a plotter, an editor viewport. Choose one when the project's files show such a program (a game in Godot, a physics simulation, a generative-art sketch, a music visualiser, a CAD or scene viewport), the user wants to watch or drive it, and the picture changes all the time or answers input, so a still image would not do.
-- Otherwise: image for a picture or rendered file that changes now and then, model3d for a model file, video for a clip, table, chart, graph, tree or log for data, a webview with serve for a web page or web game, a webview editor (see "Web surfaces") for a canvas the user edits that the project does not draw itself, such as a tile map or sprite art, and the app-mock recipe for a picture of an interface that need not run. A project that runs nothing that draws, or whose user declined the client, gets no live view.
+- Otherwise: image for a picture or rendered file that changes now and then, model3d for a model file, video for a clip, table, chart, graph, tree or log for data, a webview with serve for a web page or web game, a native editor composed from the catalog's primitives for what the user edits that the project does not draw itself (pictures, tile maps, clips in order: start from the sprite-editor, tile-map or clip-timeline recipe), a webview editor (see "Web surfaces") only for a canvas nothing native fits, and the app-mock recipe for a picture of an interface that need not run. A project that runs nothing that draws, or whose user declined the client, gets no live view.
 - The program needs a client: a little code in its own language, written from PolyWright's live view protocol, that does nothing unless `PIPEUI_VIEW` is set, so normal runs are unchanged. PolyWright ships no library, plugin or adapter for it. Adding it changes the user's project: you may propose a live view, but ask the user before the client is added, every time. A panel author never writes it: a coder task does, and checks it with `polywright surface-test`.
 - Start from the live-preview recipe (Run and Stop, the view and a log) or level-editor (the program's data ports wired to a tree and a form). The command that runs it is category run, with on_busy restart.
 
@@ -36,8 +36,28 @@ A project keeps typed items, each of a kind with fields, parts (files) and refs 
 - Say which kinds it edits in the document's `edits`, by kind id, such as `"edits": ["shot"]`. Every kind it names there, and the `of` of each `items` source and item sink, must be one of the project's kinds, or the panel is refused.
 - Read them with an `items` source (`{"kind": "items", "of": "<kind>"}`, optionally with a `query` of field values). Its `value` is application/vnd.polywright.items+json: `{"kind", "items": [{"key": "<kind>/<id>", "id", "fields", "parts", "refs", "provenance"}]}`, by id, sent again whenever a record or a part's file changes. Each part is a file ref with its `slot`, `mime`, `size`, `sha256` and `status` (present, changed or missing), so pipe one straight to an image, video, audio or model3d element's `src`.
 - Change them with sinks, never by writing their records as files: `item_update` (`{"key", "fields", "refs"}`; fields merge, null removes one), `item_create` (`{"id"?, "fields", "refs"}` for its `of` kind) and `item_delete` (`{"key"}`; a one-way door that always asks). Each change is checked against the kind; one that doesn't fit is refused with why, on the sink.
-- Have the project's agents make or remake items with a `dispatch` sink (`{"kind": "dispatch", "agent": "<agent id>", "title", "prompt"}`): send it `{"items": ["<kind>/<id>", ...]}` (an items value or one item fits too) or a click for none, and `"target": "<kind>/<id>"` to have its output fill (remake) that item. The items' files are attached for the agent. It starts the agent as a task, asking first as the user's autonomy says, and what the agent makes lands as items the panel's `items` source then shows. Name only agents the project has or is setting up; until one is ready, its dispatch says so.
-- Start from the item-board (a kind's items with previews and generate or regenerate), item-editor (one item's fields and files) or timeline (an ordered sequence of clips that plays through) recipe, and set its kind, agent and fields schema.
+- Show each agent the panel starts live with an `agent_status` source (`{"kind": "agent_status", "agent": "<agent id>"}`): pipe its `status` to a badge, and its `busy` and `disabled` to the busy and disabled ports of the buttons that start it. Never write an agent's state ("being set up", "ready") as static text.
+- Have the project's agents make or remake items with a `dispatch` sink (`{"kind": "dispatch", "agent": "<agent id>", "title", "prompt"}`): send it `{"items": ["<kind>/<id>", ...]}` (an items value or one item fits too) or a click for none, and `"target": "<kind>/<id>"` to have its output fill (remake) that item. The items' files are attached for the agent. It starts the agent as a task, asking first as the user's autonomy says (under Autonomous it runs at once, even when its model costs money), and what the agent makes lands as items the panel's `items` source then shows. While a run of the same agent on the same items is going, another is refused: the sink says why on its `error` port (pipe it to a caption) and its `state` (a status for a badge). Name only agents the project has or is setting up, as the `media` input says who makes each kind; a panel naming another is refused. New dispatches with no items; Make again sends the selected item as items and target. The agent's model makes the item's files: a panel never writes a picture, clip or sound as text, and never asks the Project Agent for one.
+- An editor of an item's file (a picture, a map, an edit list) loads and saves it through an `item_part` sink: send its `target` the selected item (or `{"key", "slot"}`); a JSON file comes back on `content`, and each save sent to `write` is written and recorded on the item.
+- Recipes are starting points to adapt, never templates: item-board, item-editor and timeline fit a kind's items. Compose from the catalog when none fits.
+
+## A panel's user flow
+Every panel is built around what the user does in it:
+- Its primary job, which its primary button does.
+- Its empty state says what to do first, and that first action works with zero items (New creates an item or dispatches the agent that makes them).
+- Its main loop: select, edit, save, generate or regenerate. The selected row drives the detail: feed the table's `select` (`{"type": "select", "hit": {"row": n}}`, never an item or a path) and the items to a transform that returns the selected item; never `pick` a fixed `/items/0`.
+- One control does one thing: no click both creates an item and dispatches (pipe item_create's `created` to the dispatch instead), and no two buttons send the same request.
+- Busy, error and empty states are bound to live sources (`agent_status`, a dispatch's `state` and `error`, a command's state), never static text.
+
+## Layout
+- The root is a column with a gap of 8 to 12.
+- One toolbar row at the top: a heading, then the primary button (style primary), the other buttons, and a badge bound to the agent's live status. Nothing else goes in it.
+- A status line or progress bar sits on a line of its own under the toolbar, never inside a row with other controls.
+- Sections are cards with short titles; a list beside its detail is a split (the list in the first pane), and the detail is a column of cards.
+- The primary action and the list show without scrolling at 1200x800; give tall elements (images, editors, logs) a height.
+
+## How a panel is checked
+`polywright__check_panel`, and PolyWright when the panel lands, check its document and transforms' tests, then use it headless with the project's items and with none (every button clicked, first row picked, form submitted): engine errors, controls that never reach their sinks, values a sink can't take, the rules above and an agent the project lacks are errors. Its screenshot is then reviewed for layout, hierarchy and empty-state guidance; one that needs work is built again once.
 
 ## Opening things
 An `open` sink takes the user to what a panel shows: a file at a line, another panel, a task in the drawer, a History entry, a decision, the Agents page, a Settings section or the project's start page (the open targets above). Pipe a markdown `link`, a table's `select`, a graph's or a tree's `open` or a button's `click` (through a transform that builds the request) to it. It opens only when the user clicked, and never asks for approval.
@@ -47,9 +67,9 @@ An `open` sink takes the user to what a panel shows: a file at a line, another p
 /// writes panels.
 pub(crate) fn panel_guide() -> String {
     format!(
-        "{}\n\n{APPENDIX}\n{}\n\n# Recipes\nComplete, checked panels to start from and adapt:\n{}",
+        "{}\n\n{APPENDIX}\n{}\n\n# Recipes\nStarting points to adapt, by the kinds of project they suit; a builder reads one whole with read_recipe:\n{}",
         pipe_catalog::catalog().guide().trim_end(),
         pipeui_web::WEBVIEW_GUIDE.trim_end(),
-        pipe_recipes::recipe_brief().trim_end(),
+        pipe_recipes::recipe_index("").trim_end(),
     )
 }

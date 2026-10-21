@@ -24,7 +24,7 @@ use super::creator::{
 };
 use super::support::*;
 use crate::creator::SCAFFOLD_WAITING;
-use crate::fence::recipe_brief;
+use crate::fence::recipe_index;
 use crate::generate::{
     ASK_ANY_TIME, CHECKING, DESIGN_TASK, DESIGN_TITLE, GENERATE, PANELS_WAITING, PLANNING,
     STARTING_REQUEST, added_card, countdown, planned_label,
@@ -287,7 +287,10 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
         "{}",
         context(&request, "scope")
     );
-    assert_eq!(context(&request, "recipes"), recipe_brief());
+    assert_eq!(
+        context(&request, "recipes").lines().count(),
+        recipe_index("").lines().count()
+    );
 
     // Its plan is in before the scaffold lands: it waits.
     running_in(&h, &task, "run_plan", "survey");
@@ -359,7 +362,7 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
     );
     let whole = std::fs::read_to_string(workspace.dir.join(&path)).unwrap();
     assert!(
-        whole.contains("# The recipe your panel starts from: follow it\n\nroadmap: "),
+        whole.contains("# Where to start\n\nYour panel starts from the recipe `roadmap`"),
         "{whole}"
     );
     assert_eq!(record(&h, &task).conversation, Some(fresh.clone()));
@@ -1277,7 +1280,10 @@ fn a_weekly_video_channel_gets_a_pipeline_a_calendar_and_assets_and_no_test_pane
     let asked = context(&request, "request");
     assert!(asked.contains("Kind: a weekly YouTube channel"), "{asked}");
     let recipes = context(&request, "recipes");
-    assert!(recipes.contains("- json-table: "), "{recipes}");
+    assert!(recipes.contains("- json-table (data): "), "{recipes}");
+    // What suits a channel's media comes before what suits software.
+    let at = |name: &str| recipes.find(&format!("- {name} (")).unwrap();
+    assert!(at("content-pipeline") < at("check-runner"), "{recipes}");
     // It plans the channel's workflow: where each episode stands, what is
     // scheduled, and the footage it keeps.
     finish(

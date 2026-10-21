@@ -326,9 +326,12 @@ impl Service {
         let mut texts = vec![args.title.as_str(), args.task.as_str()];
         texts.extend(args.constraints.iter().map(String::as_str));
         let scope = self.designer_scope(&texts);
+        // The recipes that suit what the project is come first.
+        let project = crate::context::project_block(self.manifest().as_ref(), &self.project.name);
+        let about = format!("{}\n{project}\n{}", texts.join("\n"), self.kinds_input());
         launch.context.extend([
             ("scope".to_string(), scope.words()),
-            ("recipes".to_string(), recipe_brief()),
+            ("recipes".to_string(), recipe_index(&about)),
             (
                 "storage".to_string(),
                 storage_word(self.panel_storage()).to_string(),
@@ -368,10 +371,11 @@ pub(crate) fn new_panels_in(texts: &[&str]) -> BTreeSet<String> {
         .collect()
 }
 
-/// The recipes, in brief, for the designer's `recipes` input: each by name
-/// with what it is for; a builder is handed its recipe whole.
-pub(crate) fn recipe_brief() -> String {
-    polywright_core::pipe_recipes::recipe_brief()
+/// The recipes, as a compact index for the designer's `recipes` input,
+/// those suiting what the project is (`about`) first; a builder reads its
+/// recipe whole with the read_recipe tool.
+pub(crate) fn recipe_index(about: &str) -> String {
+    polywright_core::pipe_recipes::recipe_index(about)
 }
 
 #[cfg(test)]

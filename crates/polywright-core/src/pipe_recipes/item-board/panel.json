@@ -2,18 +2,21 @@
   "pipeui": 1,
   "id": "item-board",
   "title": "Board",
-  "description": "Every item of one kind with its pictures and clips: pick one to preview it, ask the project's agent for a new one, or for the picked one again.",
+  "description": "Every item of one kind with its pictures and clips: pick one to preview it, ask the project's agent for a new one, or for the picked one again, with the agent's state live beside the buttons.",
   "edits": ["entry"],
-  "ui": {"kind": "column", "gap": 8, "children": [
+  "ui": {"kind": "column", "gap": 12, "children": [
     {"kind": "row", "gap": 8, "children": [
       {"kind": "text", "text": "Entries", "style": "heading"},
-      {"kind": "button", "id": "make", "label": "New"},
-      {"kind": "button", "id": "remake", "label": "Make again"},
-      {"kind": "text", "id": "status", "style": "caption"}
+      {"kind": "button", "id": "make", "label": "New entry", "style": "primary"},
+      {"kind": "button", "id": "remake", "label": "Make again", "style": "secondary"},
+      {"kind": "badge", "id": "agent", "text": "Checking the agent", "level": "unknown"}
     ]},
-    {"kind": "split", "ratio": 0.5, "children": [
-      {"kind": "table", "id": "board", "empty": "No entries yet", "sortable": true},
-      {"kind": "column", "gap": 8, "children": [
+    {"kind": "text", "id": "status", "style": "caption", "text": "Pick an entry to preview it, or press New entry to have the agent make one."},
+    {"kind": "split", "ratio": 0.45, "children": [
+      {"kind": "card", "title": "Entries", "children": [
+        {"kind": "table", "id": "board", "empty": "No entries yet: press New entry to have the agent make the first one.", "sortable": true}
+      ]},
+      {"kind": "card", "title": "Picked", "children": [
         {"kind": "image", "id": "picture", "alt": "The picked entry's picture", "fit": "contain", "height": 240},
         {"kind": "video", "id": "clip", "height": 240},
         {"kind": "markdown", "id": "details", "text": "Pick an entry to see it."}
@@ -21,7 +24,8 @@
     ]}
   ]},
   "sources": {
-    "entries": {"kind": "items", "of": "entry"}
+    "entries": {"kind": "items", "of": "entry"},
+    "maker": {"kind": "agent_status", "agent": "entry-maker"}
   },
   "transforms": {
     "rows": {
@@ -120,6 +124,13 @@
     {"from": "picked.item", "to": "again.item"},
     {"from": "again.request", "to": "make-again.dispatch"},
     {"from": "make-new.started", "to": "status.value", "via": ["started-note"]},
-    {"from": "make-again.started", "to": "status.value", "via": ["started-note"]}
+    {"from": "make-again.started", "to": "status.value", "via": ["started-note"]},
+    {"from": "make-new.error", "to": "status.value"},
+    {"from": "make-again.error", "to": "status.value"},
+    {"from": "maker.status", "to": "agent.value"},
+    {"from": "maker.busy", "to": "make.busy"},
+    {"from": "maker.busy", "to": "remake.busy"},
+    {"from": "maker.disabled", "to": "make.disabled"},
+    {"from": "maker.disabled", "to": "remake.disabled"}
   ]
 }

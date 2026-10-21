@@ -335,3 +335,173 @@ fn dispatches_name_items_by_key_or_by_item() {
     assert!(dispatch(&json!({"items": [1]})).is_err());
     assert!(dispatch(&json!({"items": ["nope"]})).is_err());
 }
+
+/// Levels kept in `levels/`, each a map and a tileset picture; and notes,
+/// kept nowhere in particular.
+fn maps() -> KindCatalog {
+    let level: KindDef = toml::from_str(
+        r#"
+id = "level"
+name = "Level"
+[[parts]]
+name = "map"
+accepts = ["application/json"]
+[[parts]]
+name = "tileset"
+accepts = ["image/*"]
+[layout]
+folder = "levels"
+"#,
+    )
+    .unwrap();
+    let note: KindDef = toml::from_str(
+        "id = \"note\"\nname = \"Note\"\n[[parts]]\nname = \"text\"\naccepts = [\"text/plain\"]\n",
+    )
+    .unwrap();
+    // Titled boards.
+    let board: KindDef = toml::from_str(
+        r#"
+id = "board"
+name = "Board"
+fields = { type = "object", properties = { title = { type = "string" } }, required = ["title"] }
+[[parts]]
+name = "plan"
+accepts = ["application/json"]
+[layout]
+folder = "boards"
+"#,
+    )
+    .unwrap();
+    KindCatalog::with_project(vec![level, note, board]).0
+}
+
+#[test]
+fn a_part_s_file_is_named_read_and_written_and_recorded() {
+    let root = tempfile::tempdir().unwrap();
+    let store = MemoryStateStore::default();
+    let catalog = maps();
+    let level = ItemRecord::new(KindId::new("level").unwrap(), ItemId("one".to_owned()));
+    store.save_item(&level).unwrap();
+    // A part is named by key and slot, or by an item.
+    let target = part_target(&json!({"key": "level/one", "slot": "map"})).unwrap();
+    assert_eq!(target.slot.as_deref(), Some("map"));
+    let item = part_target(&json!({"key": "level/one", "fields": {}})).unwrap();
+    assert_eq!(item.slot, None);
+    assert!(part_target(&json!({"slot": "map"})).is_err());
+    assert!(part_target(&json!({"key": "nope"})).is_err());
+    // Nothing to read yet.
+    assert_eq!(read_part(&store, &catalog, root.path(), &target), Ok(None));
+    // The first write goes where the kind keeps it, and is recorded.
+    let map = br#"{"tiles": []}"#;
+    fn write<'a>(target: &'a PartTarget, mime: &'a str, bytes: &'a [u8]) -> PartWrite<'a> {
+        PartWrite {
+            target,
+            mime,
+            bytes,
+        }
+    }
+    let saved = write_part(
+        &store,
+        &catalog,
+        root.path(),
+        write(&item, "application/json", map),
+        Some("level"),
+        now(),
+    )
+    .unwrap();
+    assert_eq!(saved.parts[0].path.as_str(), "levels/one-map.json");
+    assert_eq!(saved.updated, Some(now()));
+    assert_eq!(
+        read_part(&store, &catalog, root.path(), &target)
+            .unwrap()
+            .as_deref(),
+        Some(&map[..])
+    );
+    // The next goes where the part's file is.
+    let edited = br#"{"tiles": [1]}"#;
+    let again = write_part(
+        &store,
+        &catalog,
+        root.path(),
+        write(&target, "application/json", edited),
+        None,
+        now(),
+    )
+    .unwrap();
+    assert_eq!(again.parts.len(), 1);
+    assert_eq!(
+        std::fs::read(root.path().join("levels/one-map.json")).unwrap(),
+        edited
+    );
+    // A picture fills the tileset, the kind's first slot taking it.
+    let tiles = write_part(
+        &store,
+        &catalog,
+        root.path(),
+        write(&item, "image/png", b"png"),
+        None,
+        now(),
+    )
+    .unwrap();
+    assert_eq!(tiles.parts[1].slot, "tileset");
+    // A file gone reads as nothing.
+    std::fs::remove_file(root.path().join("levels/one-map.json")).unwrap();
+    assert_eq!(read_part(&store, &catalog, root.path(), &target), Ok(None));
+}
+
+#[test]
+fn a_part_that_can_t_be_written_says_why() {
+    let root = tempfile::tempdir().unwrap();
+    let store = MemoryStateStore::default();
+    let catalog = maps();
+    for (kind, id) in [("level", "one"), ("note", "n")] {
+        let record = ItemRecord::new(KindId::new(kind).unwrap(), ItemId(id.to_owned()));
+        store.save_item(&record).unwrap();
+    }
+    let attempt = |named: &str, mime: &str, of: Option<&str>| {
+        let (key, slot) = named.split_once('#').unwrap_or((named, ""));
+        let target = PartTarget {
+            key: parse_key(key).unwrap(),
+            slot: (!slot.is_empty()).then(|| slot.to_owned()),
+        };
+        let write = PartWrite {
+            target: &target,
+            mime,
+            bytes: b"x",
+        };
+        write_part(&store, &catalog, root.path(), write, of, now()).unwrap_err()
+    };
+    assert!(attempt("level/one", "application/json", Some("note")).contains("only note"));
+    assert!(attempt("level/one", "not a type", None).contains("is not a file type"));
+    assert!(attempt("level/zzz", "application/json", None).contains("no item level/zzz"));
+    assert!(attempt("level/one", "audio/wav", None).contains("has no slot"));
+    assert!(attempt("level/one#map", "image/png", None).contains("doesn't take"));
+    assert!(attempt("level/one#nope", "image/png", None).contains("has no slot"));
+    assert!(attempt("note/n", "text/plain", None).contains("keeps no folder"));
+    // A board with no title doesn't fit its kind.
+    let board = ItemRecord::new(KindId::new("board").unwrap(), ItemId("b".to_owned()));
+    store.save_item(&board).unwrap();
+    assert!(attempt("board/b", "application/json", None).contains("doesn't fit"));
+    let unslotted = PartTarget {
+        key: parse_key("board/b").unwrap(),
+        slot: Some("nope".to_owned()),
+    };
+    assert!(read_part(&store, &catalog, root.path(), &unslotted).is_err());
+    // A folder that can't be made.
+    std::fs::write(root.path().join("levels"), "in the way").unwrap();
+    assert!(attempt("level/one", "application/json", None).contains("couldn't write"));
+    // A store that can't be read, or written.
+    let target = part_target(&json!({"key": "level/one"})).unwrap();
+    let unreadable = Failing(MemoryStateStore::default(), "load_item");
+    assert!(read_part(&unreadable, &catalog, root.path(), &target).is_err());
+    std::fs::remove_file(root.path().join("levels")).unwrap();
+    let unsaved = Failing(MemoryStateStore::default(), "save_item");
+    let level = ItemRecord::new(KindId::new("level").unwrap(), ItemId("one".to_owned()));
+    unsaved.0.save_item(&level).unwrap();
+    let write = PartWrite {
+        target: &target,
+        mime: "application/json",
+        bytes: b"{}",
+    };
+    assert!(write_part(&unsaved, &catalog, root.path(), write, None, now()).is_err());
+}

@@ -106,6 +106,10 @@ pub(crate) struct State {
     /// The agents the accepted proposal sets up, by id, while they are
     /// designed or wait for the user ([`crate::starting`]).
     pub(crate) starting_agents: BTreeMap<String, polywright_backend::tools::ProposedAgent>,
+    /// The agents the accepted proposal set up whose design failed this
+    /// session, by id: their name and why, which panels' `agent_status`
+    /// sources show.
+    pub(crate) failed_agents: BTreeMap<String, (String, String)>,
     /// How many times each design went back to the agent creator with its
     /// problems, by its call and agent ([`crate::designing`]).
     pub(crate) design_rounds: BTreeMap<String, u32>,
@@ -138,6 +142,8 @@ pub(crate) struct Service {
     pub(crate) credentials: Arc<dyn CredentialProvider>,
     pub(crate) backend: Arc<dyn Backend>,
     pub(crate) reasoner: Arc<dyn Reasoner>,
+    /// Draws built panels off screen, for their visual check.
+    pub(crate) camera: Option<Arc<dyn crate::PanelCamera>>,
     pub(crate) catalog: AgentCatalog,
     pub(crate) validate_panel: PanelValidator,
     pub(crate) runtime: Handle,
@@ -222,6 +228,7 @@ impl Service {
             credentials: parts.credentials,
             backend: parts.backend,
             reasoner: parts.reasoner,
+            camera: parts.panel_camera,
             catalog: parts.catalog,
             validate_panel: parts.validate_panel,
             runtime,

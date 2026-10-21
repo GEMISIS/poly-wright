@@ -1,0 +1,265 @@
+{
+  "description": "Where the Magic Game Demo stands, what files it keeps, and how the demo fits together.",
+  "edits": [],
+  "id": "overview",
+  "pipes": [
+    {
+      "from": "arch-md-file.value",
+      "to": "arch-md.value"
+    },
+    {
+      "from": "arch-mmd-file.value",
+      "to": "arch-graph.value",
+      "via": [
+        "mmd-graph"
+      ]
+    },
+    {
+      "from": "arch-graph.open",
+      "to": "opener.open"
+    },
+    {
+      "from": "arch-md.link",
+      "to": "opener.open"
+    },
+    {
+      "from": "file-tree.open",
+      "to": "opener.open"
+    },
+    {
+      "from": "level-file.value",
+      "to": "level-code.value"
+    },
+    {
+      "from": "readme-file.value",
+      "to": "readme-md.value"
+    },
+    {
+      "from": "readme-md.link",
+      "to": "opener.open"
+    },
+    {
+      "from": "spell-file.value",
+      "to": "spell-code.value"
+    }
+  ],
+  "pipeui": 1,
+  "sinks": {
+    "opener": {
+      "kind": "open"
+    }
+  },
+  "sources": {
+    "arch-md-file": {
+      "default": "# Architecture\n\nArchitecture notes are being written.",
+      "kind": "file",
+      "mime": "text/markdown",
+      "path": "docs/architecture.md"
+    },
+    "arch-mmd-file": {
+      "default": "flowchart LR\n  main --> game",
+      "kind": "file",
+      "mime": "text/plain",
+      "path": "docs/architecture.mmd"
+    },
+    "level-file": {
+      "default": {
+        "enemies": [],
+        "exit": {
+          "x": 0,
+          "y": 0
+        },
+        "height": 600,
+        "name": "demo (planned)",
+        "platforms": [],
+        "player_spawn": {
+          "x": 0,
+          "y": 0
+        },
+        "width": 800
+      },
+      "kind": "file",
+      "mime": "application/json",
+      "path": "levels/demo.json"
+    },
+    "readme-file": {
+      "default": "# Magic Game Demo\n\nThe README is being written.",
+      "kind": "file",
+      "mime": "text/markdown",
+      "path": "README.md"
+    },
+    "spell-file": {
+      "default": {
+        "behavior": "projectile",
+        "cooldown": 0.4,
+        "damage": 10,
+        "description": "Planned spell shape.",
+        "name": "firebolt"
+      },
+      "kind": "file",
+      "mime": "application/json",
+      "path": "data/spells/firebolt.json"
+    }
+  },
+  "title": "Overview",
+  "transforms": {
+    "mmd-graph": {
+      "in": {
+        "in": "text/plain"
+      },
+      "kind": "builtin",
+      "name": "mermaid-to-graph",
+      "out": {
+        "out": "application/vnd.pipeui.graph+json"
+      }
+    }
+  },
+  "ui": {
+    "children": [
+      {
+        "expand": 2,
+        "height": 360,
+        "id": "file-tree",
+        "kind": "tree",
+        "root": "Magic Game Demo",
+        "source": {
+          "items": [
+            {
+              "children": [
+                {
+                  "id": "src/game.cpp",
+                  "label": "game.cpp",
+                  "open": {
+                    "path": "src/game.cpp",
+                    "target": "file"
+                  }
+                },
+                {
+                  "id": "src/game.h",
+                  "label": "game.h",
+                  "open": {
+                    "path": "src/game.h",
+                    "target": "file"
+                  }
+                },
+                {
+                  "id": "src/main.cpp",
+                  "label": "main.cpp",
+                  "open": {
+                    "path": "src/main.cpp",
+                    "target": "file"
+                  }
+                }
+              ],
+              "id": "src",
+              "label": "src/"
+            },
+            {
+              "children": [
+                {
+                  "id": "levels/demo.json",
+                  "label": "demo.json",
+                  "open": {
+                    "path": "levels/demo.json",
+                    "target": "file"
+                  }
+                }
+              ],
+              "id": "levels",
+              "label": "levels/"
+            },
+            {
+              "children": [
+                {
+                  "children": [
+                    {
+                      "id": "data/spells/firebolt.json",
+                      "label": "firebolt.json",
+                      "open": {
+                        "path": "data/spells/firebolt.json",
+                        "target": "file"
+                      }
+                    }
+                  ],
+                  "id": "data/spells",
+                  "label": "spells/"
+                }
+              ],
+              "id": "data",
+              "label": "data/"
+            },
+            {
+              "children": [],
+              "detail": "empty for now",
+              "id": "art/sprites",
+              "label": "art/sprites/"
+            },
+            {
+              "id": "CMakeLists.txt",
+              "label": "CMakeLists.txt",
+              "open": {
+                "path": "CMakeLists.txt",
+                "target": "file"
+              }
+            },
+            {
+              "id": "README.md",
+              "label": "README.md",
+              "open": {
+                "path": "README.md",
+                "target": "file"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "children": [
+          {
+            "id": "readme-md",
+            "kind": "markdown",
+            "text": "# Magic Game Demo\n\nThe README is being written."
+          },
+          {
+            "children": [
+              {
+                "id": "arch-md",
+                "kind": "markdown",
+                "text": "Architecture notes are being written."
+              },
+              {
+                "height": 320,
+                "id": "arch-graph",
+                "kind": "graph",
+                "source": "flowchart LR\n  main --> game"
+              }
+            ],
+            "gap": 8,
+            "kind": "column"
+          },
+          {
+            "id": "level-code",
+            "kind": "code",
+            "language": "json",
+            "text": "{\"name\": \"demo (planned)\"}"
+          },
+          {
+            "id": "spell-code",
+            "kind": "code",
+            "language": "json",
+            "text": "{\"name\": \"firebolt\"}"
+          }
+        ],
+        "kind": "tabs",
+        "labels": [
+          "Readme",
+          "Architecture",
+          "Level",
+          "Spell"
+        ]
+      }
+    ],
+    "kind": "split",
+    "ratio": 0.35
+  }
+}

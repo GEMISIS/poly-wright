@@ -24,14 +24,18 @@ use std::collections::BTreeSet;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
+use pipeui_core::host::TransformRunner;
 use polywright_backend::tools::PanelBrief;
+use polywright_core::kind::KindCatalog;
 use polywright_core::panel::{PanelStorage, valid_panel_id};
+use polywright_core::store::{FsStateStore, ItemStore};
 use serde_json::{Value, json};
 
 use crate::PanelValidator;
 use crate::fence::asset_allowed;
 use crate::generate::storage_word;
 use crate::panel_assets::panel_folder;
+use crate::panel_smoke::{World, read_agents, reader, refusal, smoke_document};
 use crate::panels::{PanelAt, checked_with_report};
 use crate::pipeline::{LandingAssets, panel_file};
 
@@ -80,6 +84,49 @@ pub fn tool_name() -> String {
     format!("{SERVER}__{TOOL}")
 }
 
+/// The recipe tool, as the server names it: a recipe's whole panel and
+/// assets, read when a builder needs it rather than given to every one.
+pub const RECIPE_TOOL: &str = "read_recipe";
+
+/// The recipe tool's name as a builder's stage lists it.
+pub fn recipe_tool_name() -> String {
+    format!("{SERVER}__{RECIPE_TOOL}")
+}
+
+/// The recipe tool as `tools/list` describes it.
+pub fn recipe_tool_spec() -> Value {
+    json!({
+        "name": RECIPE_TOOL,
+        "description": "Read a recipe whole: what it is for, its complete, checked panel \
+            document and its assets. Recipes are starting points to adapt; the `recipes` \
+            index names them.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"id": {"type": "string", "description": "The recipe's id, as the index names it."}},
+            "required": ["id"]
+        }
+    })
+}
+
+/// The recipe `args` names, whole, and whether it is an error: one that
+/// isn't there says which there are.
+pub fn read_recipe(args: &Value) -> (String, bool) {
+    let id = args["id"].as_str().unwrap_or_default();
+    let guide = crate::builder_briefs::recipe_guide(id);
+    if !guide.is_empty() {
+        return (guide, false);
+    }
+    let names: Vec<&str> = polywright_core::pipe_recipes::recipes()
+        .iter()
+        .map(|recipe| recipe.name)
+        .collect();
+    let known = names.join(", ");
+    (
+        format!("There is no recipe {id:?}. The recipes are: {known}."),
+        true,
+    )
+}
+
 /// Where a check reads a panel's assets from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckSite {
@@ -106,6 +153,19 @@ impl CheckSite {
     }
 }
 
+impl CheckSite {
+    /// The project as a smoke run's world: its kinds and items as its store
+    /// holds them, the agents PolyWright left in the workspace (none called
+    /// missing when it left none), and files from the workspace first.
+    fn world(&self) -> World {
+        let store = FsStateStore::new(&self.project);
+        let kinds = store.load_kinds().unwrap_or_default();
+        let kinds = KindCatalog::with_project(kinds).0;
+        let read = reader(Some(self.work.clone()), self.project.clone());
+        World::of_project(&store, &self.project, &kinds, read_agents(&self.work), read)
+    }
+}
+
 /// What a check is asked: the panel's id, its title and description when
 /// the builder gives them, and the file to check when it is not the
 /// panel's own.
@@ -129,7 +189,15 @@ struct Asked {
 /// and description when given) in its file at `site`, and whether it is an
 /// error: as PolyWright will check it when it lands, with a warning when it
 /// looks like a placeholder for what its brief asked for ([`placeholder`]).
-pub fn check(validate: &PanelValidator, site: &CheckSite, args: &Value) -> (String, bool) {
+/// With `runner`, a panel that checks is also used, headless, as
+/// PolyWright's smoke test uses it when it lands,
+/// with the project's items and agents, and what doesn't work is an error.
+pub fn check(
+    validate: &PanelValidator,
+    runner: Option<&dyn TransformRunner>,
+    site: &CheckSite,
+    args: &Value,
+) -> (String, bool) {
     let asked: Asked = match serde_json::from_value(args.clone()) {
         Ok(asked) => asked,
         Err(error) => return (format!("{ASK_BY_ID} ({error})"), true),
@@ -161,7 +229,18 @@ pub fn check(validate: &PanelValidator, site: &CheckSite, args: &Value) -> (Stri
         let landing = landing(&site.work, site.storage, id);
         LandingAssets::new(&site.work, &site.project, site.storage, id, Some(&landing))
     };
-    let checked = checked_with_report(validate, &content.to_string(), at, assets);
+    let checked = checked_with_report(validate, &content.to_string(), at, assets).and_then(
+        |(panel, report)| {
+            let Some(runner) = runner else {
+                return Ok((panel, report));
+            };
+            let smoke = smoke_document(&panel.doc, &assets(&panel.id), runner, &site.world());
+            match smoke.report.is_ok() {
+                true => Ok((panel, report)),
+                false => Err((panel.id, refusal(&smoke.report))),
+            }
+        },
+    );
     match checked {
         Ok((panel, report)) => {
             let brief = std::fs::read_to_string(site.work.join(brief_file(&panel.id)));
@@ -343,6 +422,7 @@ pub fn tool_spec() -> Value {
 /// Reading `input` or writing `output` failed.
 pub fn serve(
     validate: &PanelValidator,
+    runner: Option<&dyn TransformRunner>,
     site: &CheckSite,
     input: impl BufRead,
     output: &mut dyn Write,
@@ -352,7 +432,7 @@ pub fn serve(
         if line.trim().is_empty() {
             continue;
         }
-        if let Some(answer) = answer(validate, site, &line) {
+        if let Some(answer) = answer(validate, runner, site, &line) {
             writeln!(output, "{answer}")?;
             output.flush()?;
         }
@@ -361,7 +441,12 @@ pub fn serve(
 }
 
 /// The answer to the JSON-RPC message `line`; `None` for a notification.
-fn answer(validate: &PanelValidator, site: &CheckSite, line: &str) -> Option<Value> {
+fn answer(
+    validate: &PanelValidator,
+    runner: Option<&dyn TransformRunner>,
+    site: &CheckSite,
+    line: &str,
+) -> Option<Value> {
     let Ok(message) = serde_json::from_str::<Value>(line) else {
         return Some(failure(Value::Null, -32700, "not JSON"));
     };
@@ -374,9 +459,13 @@ fn answer(validate: &PanelValidator, site: &CheckSite, line: &str) -> Option<Val
             "serverInfo": {"name": SERVER, "version": env!("CARGO_PKG_VERSION")}
         })),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({"tools": [tool_spec()]})),
+        "tools/list" => Ok(json!({"tools": [tool_spec(), recipe_tool_spec()]})),
+        "tools/call" if params["name"] == RECIPE_TOOL => {
+            let (text, error) = read_recipe(&params["arguments"]);
+            Ok(json!({"content": [{"type": "text", "text": text}], "isError": error}))
+        }
         "tools/call" if params["name"] == TOOL => {
-            let (text, error) = check(validate, site, &params["arguments"]);
+            let (text, error) = check(validate, runner, site, &params["arguments"]);
             Ok(json!({"content": [{"type": "text", "text": text}], "isError": error}))
         }
         "tools/call" => Err((-32602, format!("there is no tool {}", params["name"]))),
@@ -402,12 +491,14 @@ pub fn with_check_tool(graph: &mut Value, program: &Path, site: &CheckSite) {
         "command": program.display().to_string(),
         "args": site.args(),
     }]);
-    let tool = tool_name();
-    graph["tool_permissions"][&tool] = json!("allow");
+    let names = [tool_name(), recipe_tool_name()];
+    for name in &names {
+        graph["tool_permissions"][name] = json!("allow");
+    }
     let stages = graph["stages"].as_array_mut().into_iter().flatten();
     for stage in stages.filter(|stage| CHECKING_STAGES.contains(&stage["name"].as_str())) {
         if let Some(tools) = stage.get_mut("tools").and_then(Value::as_array_mut) {
-            tools.push(json!(tool));
+            tools.extend(names.iter().map(|name| json!(name)));
         }
     }
 }

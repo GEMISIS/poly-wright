@@ -461,8 +461,10 @@ fn propose_panel_takes_the_panel_its_instructions_describe() {
         "## item_delete\n",
         "## dispatch\n",
         "application/vnd.polywright.items+json",
-        "- item-board: ",
-        "- timeline: ",
+        "- item-board (items): ",
+        "- timeline (items, media): ",
+        "Recipes are starting points to adapt",
+        "an `item_part` sink",
     ] {
         assert!(instructions.contains(phrase), "says {phrase:?}");
     }
@@ -2502,9 +2504,19 @@ fn the_panel_designer_plans_by_reading_and_hands_back_a_brief_per_panel() {
         "none merely mirrors the file tree",
         "its panels are editors of those kinds",
         "an `items` source",
-        "a `dispatch` sink naming that agent's id from `kinds`",
-        "an agent still being set up is named the same way",
-        "Start it from the item-board recipe",
+        "a `dispatch` sink naming that agent's id, as `media`",
+        "Name only an agent `kinds` lists (one still being set up included)",
+        // Every brief has a user flow, and status is live.
+        "its user flow, which every brief spells out",
+        "its first action, which works with zero items",
+        "never a fixed first item",
+        "never static text",
+        "never plan a control that writes media as text",
+        "compose it from the catalog's primitives",
+        "through an `item_part` sink",
+        "recipes are starting points to adapt",
+        "one click never both creates an item and dispatches an agent",
+        "`recipes` indexes starting points",
         "never write \"Commands: none\"",
         "Plan one panel per distinct tool or editor the task asks for",
         "never one tabbed panel",
@@ -2525,7 +2537,7 @@ fn the_panel_designer_plans_by_reading_and_hands_back_a_brief_per_panel() {
         "Prefer the native elements",
         "goes in a model3d",
         "plan a webview",
-        "always gets a note saying why nothing native fit",
+        "a note saying why nothing native fit",
         ".polywright/panels/<id>/",
     ] {
         assert!(plan.contains(phrase), "plan says {phrase:?}");
@@ -2553,6 +2565,7 @@ fn the_panel_designer_plans_by_reading_and_hands_back_a_brief_per_panel() {
         "where it is kept (`storage`)",
         "with its exact argv and its category",
         "any webview and why nothing native fits",
+        "its user flow (primary job; empty state and its first action",
         "recipe: the id of the recipe it starts from",
     ] {
         assert!(words.contains(phrase), "summary says {phrase:?}");
@@ -2616,7 +2629,7 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     assert_eq!(
         names,
         [
-            "task", "project", "storage", "scope", "recipes", "briefs", "autonomy"
+            "task", "project", "storage", "scope", "recipes", "briefs", "media", "autonomy"
         ]
     );
     let guide = &region(graph, "guide")["seed"]["literal"];
@@ -2676,7 +2689,7 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     let words = prompt_words(worker);
     for phrase in [
         "When `task` names the file that holds your brief, read that file first",
-        "`project` holds the facts and `recipes` the recipe's guide",
+        "`recipes` names the recipe",
         "Write nothing outside docs/, your panel's file and your panel's folder",
         "Write the panel document to the panel's file, .polywright/panels/<id>.json",
         "never the document, which PolyWright reads from the panel's file",

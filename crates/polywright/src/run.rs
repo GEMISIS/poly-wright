@@ -117,8 +117,9 @@ pub struct Host<'a> {
     /// [`surface_test::spawn_app`].
     pub spawn_app: &'a SpawnApp,
     /// Makes the panel check `panel-check-mcp` serves: the binary passes
-    /// the one the service checks panels with.
-    pub panel_validator: &'a dyn Fn() -> PanelValidator,
+    /// the one the service checks panels with, and the transform runner
+    /// its smoke test uses the panels with (none skips the smoke test).
+    pub panel_validator: &'a dyn Fn() -> PanelChecks,
 }
 
 /// What a headless command needs to reach the service.
@@ -365,7 +366,7 @@ fn run_surface_test(
 /// Serve the panel builders' check over MCP until stdin ends.
 fn run_panel_check(
     args: PanelCheckArgs,
-    validate: PanelValidator,
+    (validate, runner): PanelChecks,
     stdin: Box<dyn BufRead + Send>,
     out: &mut dyn Write,
 ) -> anyhow::Result<()> {
@@ -374,8 +375,16 @@ fn run_panel_check(
         project: args.project,
         storage: panel_check::storage_of(&args.storage).unwrap_or_default(),
     };
-    Ok(panel_check::serve(&validate, &site, stdin, out)?)
+    let runner = runner.as_deref();
+    Ok(panel_check::serve(&validate, runner, &site, stdin, out)?)
 }
+
+/// What checks a panel: its validator, and the transform runner its smoke
+/// test uses it with.
+pub type PanelChecks = (
+    PanelValidator,
+    Option<Arc<dyn pipeui_core::host::TransformRunner>>,
+);
 
 /// What `chat` reads from.
 struct Typing {

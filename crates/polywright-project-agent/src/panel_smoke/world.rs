@@ -1,0 +1,216 @@
+//! The fake host a smoke run uses: the project's items of each kind (or
+//! samples made from the kind, for a kind with none yet), its agents, and
+//! its files.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
+
+use pipeui_core::host::{HostCall, Named, PortError};
+use polywright_core::kind::{KindCatalog, KindDef};
+use polywright_core::pipe_items;
+use polywright_core::pipe_status::{AgentState, AgentStatus};
+use polywright_core::store::ItemStore;
+use serde_json::{Map, Value, json};
+
+use super::{ReadFile, items_named, status_named};
+use crate::pipeui::part_status;
+
+/// How many sample items a kind with none gets.
+pub(crate) const SAMPLES: usize = 2;
+
+/// What a smoke run's host holds.
+#[derive(Clone)]
+pub(crate) struct World {
+    /// Each kind's items, as an `items` source sends them, by kind.
+    items: BTreeMap<String, Value>,
+    /// The project's agents and how each stands; `None` when they aren't
+    /// known, and then no agent is called missing.
+    agents: Option<BTreeMap<String, AgentState>>,
+    /// Reads a project file.
+    read: ReadFile,
+}
+
+impl World {
+    /// A world of `items` (each kind's items value, by kind), `agents`, and
+    /// files read through `read`.
+    pub(crate) fn new(
+        items: BTreeMap<String, Value>,
+        agents: Option<BTreeMap<String, AgentState>>,
+        read: ReadFile,
+    ) -> Self {
+        Self {
+            items,
+            agents,
+            read,
+        }
+    }
+
+    /// The project at `root` as its store holds it: every kind of `kinds`,
+    /// each with its items, or [`SAMPLES`] samples when it has none.
+    pub(crate) fn of_project(
+        store: &dyn ItemStore,
+        root: &Path,
+        kinds: &KindCatalog,
+        agents: Option<BTreeMap<String, AgentState>>,
+        read: ReadFile,
+    ) -> Self {
+        let status = |part: &_| part_status(root, part);
+        let items = kinds
+            .kinds()
+            .into_iter()
+            .map(|kind| {
+                let id = kind.id.as_str();
+                let read = pipe_items::read(store, id, None, &status).ok();
+                let value = read
+                    .filter(|items| !items.items.is_empty())
+                    .and_then(|items| serde_json::to_value(items).ok())
+                    .unwrap_or_else(|| samples(kind));
+                (id.to_owned(), value)
+            })
+            .collect();
+        Self::new(items, agents, read)
+    }
+
+    /// This world with no items of any kind.
+    pub(crate) fn emptied(&self) -> Self {
+        let items = self
+            .items
+            .keys()
+            .map(|kind| (kind.clone(), json!({"kind": kind, "items": []})))
+            .collect();
+        Self {
+            items,
+            ..self.clone()
+        }
+    }
+
+    /// Whether `agent` is one the project has or is setting up; any agent
+    /// is when they aren't known.
+    pub(crate) fn has_agent(&self, agent: &str) -> bool {
+        self.agents.as_ref().is_none_or(|agents| {
+            agents
+                .get(agent)
+                .is_some_and(|state| matches!(state, AgentState::Ready | AgentState::BeingSetUp))
+        })
+    }
+
+    /// The agents the project has or is setting up, by id.
+    pub(crate) fn agent_names(&self) -> Vec<String> {
+        let agents = self.agents.iter().flatten();
+        agents
+            .filter(|(agent, _)| self.has_agent(agent))
+            .map(|(agent, _)| agent.clone())
+            .collect()
+    }
+
+    /// The project file at `path`, when there is one.
+    pub(crate) fn file(&self, path: &str) -> Option<Arc<[u8]>> {
+        (self.read)(path)
+    }
+
+    /// What the host source `call` sends first: an `items` source its
+    /// kind's items, an `agent_status` source its agent's status.
+    pub(crate) fn subscribe(&self, call: &HostCall) -> Result<Vec<Named>, PortError> {
+        let named = |field: &str| call.config.get(field).and_then(Value::as_str);
+        // PolyWright's catalog has these two host sources and no other.
+        if call.kind == "items" {
+            let kind = named("of").unwrap_or_default();
+            let none = json!({"kind": kind, "items": []});
+            return Ok(items_named(self.items.get(kind).unwrap_or(&none)));
+        }
+        let agent = named("agent").unwrap_or_default();
+        let mut status = AgentStatus::missing(agent);
+        status.state = match &self.agents {
+            Some(agents) => agents.get(agent).copied().unwrap_or(AgentState::Missing),
+            None => AgentState::Ready,
+        };
+        Ok(status_named(&status))
+    }
+}
+
+/// [`SAMPLES`] sample items of `kind`, as an `items` source sends them:
+/// each field a sample of its type, each part a file of the type its slot
+/// takes.
+pub(crate) fn samples(kind: &KindDef) -> Value {
+    let id = kind.id.as_str();
+    let folder = kind
+        .layout
+        .as_ref()
+        .map_or_else(|| id.to_owned(), |layout| layout.folder.clone());
+    let properties = kind
+        .fields
+        .as_ref()
+        .and_then(|fields| fields.get("properties"))
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let items: Vec<Value> = (1..=SAMPLES)
+        .map(|n| {
+            let item = format!("sample-{n}");
+            let fields: Map<String, Value> = properties
+                .iter()
+                .map(|(name, schema)| (name.clone(), sample_value(name, schema, n)))
+                .collect();
+            let parts: Vec<Value> = kind
+                .parts
+                .iter()
+                .map(|slot| {
+                    let mime = sample_mime(slot.accepts.first().map_or("", String::as_str));
+                    json!({
+                        "path": format!("{folder}/{item}-{}.{}", slot.name, extension(mime)),
+                        "mime": mime,
+                        "size": 0,
+                        "slot": slot.name,
+                        "sha256": "0".repeat(64),
+                        "status": "present"
+                    })
+                })
+                .collect();
+            json!({
+                "key": format!("{id}/{item}"),
+                "kind": id,
+                "id": item,
+                "fields": fields,
+                "parts": parts,
+                "refs": []
+            })
+        })
+        .collect();
+    json!({"kind": id, "items": items})
+}
+
+/// A sample of the field `name` of `schema`'s type, the `n`th.
+fn sample_value(name: &str, schema: &Value, n: usize) -> Value {
+    match schema.get("type").and_then(Value::as_str) {
+        Some("number" | "integer") => json!(n),
+        Some("boolean") => json!(true),
+        Some("array") => json!([]),
+        Some("object") => json!({}),
+        _ => json!(format!("Sample {name} {n}")),
+    }
+}
+
+/// A concrete type for a slot that takes `pattern`.
+fn sample_mime(pattern: &str) -> &str {
+    match pattern.split_once('/') {
+        Some(("image", _)) => "image/png",
+        Some(("video", _)) => "video/mp4",
+        Some(("audio", _)) => "audio/wav",
+        Some((_, sub)) if sub != "*" => pattern,
+        _ => "application/octet-stream",
+    }
+}
+
+/// A file extension for `mime`.
+fn extension(mime: &str) -> &str {
+    match mime {
+        "image/png" => "png",
+        "video/mp4" => "mp4",
+        "audio/wav" => "wav",
+        "application/json" => "json",
+        "text/markdown" => "md",
+        "text/plain" => "txt",
+        _ => "bin",
+    }
+}

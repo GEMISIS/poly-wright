@@ -1,0 +1,537 @@
+{
+  "description": "Make and review MapleStory-style pixel-art sprites, tiles and effects.",
+  "edits": [
+    "sprite"
+  ],
+  "id": "sprites",
+  "pipes": [
+    {
+      "from": "sprites.value",
+      "to": "rows.items"
+    },
+    {
+      "from": "rows.table",
+      "to": "board.value"
+    },
+    {
+      "from": "board.select",
+      "to": "picked.select"
+    },
+    {
+      "from": "sprites.value",
+      "to": "picked.items"
+    },
+    {
+      "from": "picked.picture",
+      "to": "preview.src"
+    },
+    {
+      "from": "picked.files",
+      "to": "files.value"
+    },
+    {
+      "from": "picked.details",
+      "to": "details.value"
+    },
+    {
+      "from": "picked.formfields",
+      "to": "tweak.value"
+    },
+    {
+      "from": "picked.item",
+      "to": "again.item"
+    },
+    {
+      "from": "picked.item",
+      "to": "tweakform.item"
+    },
+    {
+      "from": "new-btn.click",
+      "to": "make-new.dispatch"
+    },
+    {
+      "from": "again-btn.click",
+      "to": "again.click"
+    },
+    {
+      "from": "again.request",
+      "to": "make-again.dispatch"
+    },
+    {
+      "from": "tweak.submit",
+      "to": "tweakform.submit"
+    },
+    {
+      "from": "tweakform.update",
+      "to": "tweak-save.update"
+    },
+    {
+      "from": "picked.picture",
+      "to": "opener.open",
+      "via": [
+        "to-open"
+      ]
+    },
+    {
+      "from": "make-new.started",
+      "to": "status.value",
+      "via": [
+        "started-note"
+      ]
+    },
+    {
+      "from": "make-again.started",
+      "to": "status.value",
+      "via": [
+        "started-note"
+      ]
+    }
+  ],
+  "pipeui": 1,
+  "schemas": {
+    "sprite-fields": {
+      "properties": {
+        "style": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "sinks": {
+    "make-again": {
+      "agent": "sprite-artist",
+      "kind": "dispatch",
+      "prompt": "MapleStory-style side-view pixel art from brief, consistent with linked sprites",
+      "title": "Make pixel art"
+    },
+    "make-new": {
+      "agent": "sprite-artist",
+      "kind": "dispatch",
+      "prompt": "MapleStory-style side-view pixel art from brief, consistent with linked sprites",
+      "title": "Make pixel art"
+    },
+    "opener": {
+      "kind": "open"
+    },
+    "tweak-save": {
+      "kind": "item_update",
+      "of": "sprite"
+    }
+  },
+  "sources": {
+    "sprites": {
+      "kind": "items",
+      "of": "sprite"
+    }
+  },
+  "title": "Sprites",
+  "transforms": {
+    "again": {
+      "fire": [
+        "click"
+      ],
+      "in": {
+        "click": {
+          "mime": "application/vnd.pipeui.event+json",
+          "mode": "event"
+        },
+        "item": {
+          "mime": "application/json",
+          "optional": true
+        }
+      },
+      "kind": "js",
+      "out": {
+        "request": {
+          "mime": "application/json",
+          "mode": "event"
+        }
+      },
+      "src": "transforms/again.js",
+      "tests": [
+        {
+          "expect": {
+            "request": {
+              "json": {
+                "items": [
+                  "sprite/slime-walk"
+                ],
+                "target": "sprite/slime-walk"
+              }
+            }
+          },
+          "inputs": {
+            "click": {
+              "json": {
+                "type": "click"
+              }
+            },
+            "item": {
+              "json": {
+                "key": "sprite/slime-walk"
+              }
+            }
+          },
+          "name": "asks for the picked sprite again"
+        }
+      ]
+    },
+    "picked": {
+      "fire": [
+        "select"
+      ],
+      "in": {
+        "items": {
+          "mime": "application/vnd.polywright.items+json",
+          "optional": true
+        },
+        "select": {
+          "mime": "application/vnd.pipeui.event+json",
+          "mode": "event"
+        }
+      },
+      "kind": "js",
+      "out": {
+        "details": "text/markdown",
+        "files": "application/json",
+        "formfields": "application/json",
+        "item": "application/json",
+        "picture": "application/vnd.pipeui.file-ref+json"
+      },
+      "src": "transforms/picked.js",
+      "tests": [
+        {
+          "expect": {
+            "files": {
+              "json": [
+                {
+                  "file": "art/sprites/slime-walk-frames.png",
+                  "size": 10,
+                  "slot": "frames"
+                }
+              ]
+            },
+            "picture": {
+              "json": {
+                "mime": "image/png",
+                "path": "art/sprites/slime-walk-frames.png",
+                "sha256": "x",
+                "size": 10,
+                "slot": "frames",
+                "status": "present"
+              }
+            }
+          },
+          "inputs": {
+            "items": {
+              "json": {
+                "items": [
+                  {
+                    "fields": {
+                      "style": "side-view 16px",
+                      "title": "slime-walk"
+                    },
+                    "id": "slime-walk",
+                    "key": "sprite/slime-walk",
+                    "kind": "sprite",
+                    "parts": [
+                      {
+                        "mime": "image/png",
+                        "path": "art/sprites/slime-walk-frames.png",
+                        "sha256": "x",
+                        "size": 10,
+                        "slot": "frames",
+                        "status": "present"
+                      }
+                    ],
+                    "refs": []
+                  }
+                ],
+                "kind": "sprite"
+              }
+            },
+            "select": {
+              "json": {
+                "hit": {
+                  "row": 0
+                },
+                "type": "select"
+              }
+            }
+          },
+          "name": "picks first frames picture and files"
+        }
+      ]
+    },
+    "rows": {
+      "in": {
+        "items": "application/vnd.polywright.items+json"
+      },
+      "kind": "js",
+      "out": {
+        "table": "application/vnd.pipeui.table+json"
+      },
+      "src": "transforms/rows.js",
+      "tests": [
+        {
+          "expect": {
+            "table": {
+              "json": {
+                "columns": [
+                  {
+                    "key": "title",
+                    "label": "Title"
+                  },
+                  {
+                    "key": "style",
+                    "label": "Style"
+                  },
+                  {
+                    "key": "status",
+                    "label": "Status"
+                  }
+                ],
+                "rows": [
+                  {
+                    "status": "ready",
+                    "style": "side-view 16px",
+                    "title": "slime-walk"
+                  }
+                ]
+              }
+            }
+          },
+          "inputs": {
+            "items": {
+              "json": {
+                "items": [
+                  {
+                    "fields": {
+                      "style": "side-view 16px",
+                      "title": "slime-walk"
+                    },
+                    "id": "slime-walk",
+                    "key": "sprite/slime-walk",
+                    "kind": "sprite",
+                    "parts": [
+                      {
+                        "mime": "image/png",
+                        "path": "art/sprites/slime-walk-frames.png",
+                        "sha256": "x",
+                        "size": 10,
+                        "slot": "frames",
+                        "status": "present"
+                      }
+                    ],
+                    "refs": []
+                  }
+                ],
+                "kind": "sprite"
+              }
+            }
+          },
+          "name": "one row per sprite"
+        }
+      ]
+    },
+    "started-note": {
+      "config": {
+        "template": "Started {{title}}"
+      },
+      "in": {
+        "in": "application/json"
+      },
+      "kind": "builtin",
+      "name": "template",
+      "out": {
+        "out": "text/plain"
+      },
+      "tests": [
+        {
+          "expect": {
+            "out": {
+              "text": "Started Make pixel art"
+            }
+          },
+          "inputs": {
+            "in": {
+              "json": {
+                "title": "Make pixel art"
+              }
+            }
+          },
+          "name": "names what started"
+        }
+      ]
+    },
+    "to-open": {
+      "in": {
+        "in": "application/json"
+      },
+      "kind": "builtin",
+      "name": "to-open",
+      "out": {
+        "out": "application/vnd.pipeui.open+json"
+      },
+      "tests": [
+        {
+          "expect": {
+            "out": {
+              "json": {
+                "path": "art/sprites/slime-walk-frames.png",
+                "target": "file"
+              }
+            }
+          },
+          "inputs": {
+            "in": {
+              "json": {
+                "path": "art/sprites/slime-walk-frames.png"
+              }
+            }
+          },
+          "name": "opens the picked png"
+        }
+      ]
+    },
+    "tweakform": {
+      "fire": [
+        "submit"
+      ],
+      "in": {
+        "item": {
+          "mime": "application/json",
+          "optional": true
+        },
+        "submit": {
+          "mime": "application/json",
+          "mode": "event"
+        }
+      },
+      "kind": "js",
+      "out": {
+        "update": {
+          "mime": "application/json",
+          "mode": "event"
+        }
+      },
+      "src": "transforms/tweak.js",
+      "tests": [
+        {
+          "expect": {
+            "update": {
+              "json": {
+                "fields": {
+                  "style": "side-view 16px",
+                  "title": "slime-hop"
+                },
+                "key": "sprite/slime-walk"
+              }
+            }
+          },
+          "inputs": {
+            "item": {
+              "json": {
+                "key": "sprite/slime-walk"
+              }
+            },
+            "submit": {
+              "json": {
+                "style": "side-view 16px",
+                "title": "slime-hop"
+              }
+            }
+          },
+          "name": "merges title and style into an update"
+        }
+      ]
+    }
+  },
+  "ui": {
+    "children": [
+      {
+        "children": [
+          {
+            "kind": "text",
+            "style": "heading",
+            "text": "Sprites"
+          },
+          {
+            "id": "new-btn",
+            "kind": "button",
+            "label": "New sprites",
+            "style": "primary"
+          },
+          {
+            "id": "again-btn",
+            "kind": "button",
+            "label": "Make again",
+            "style": "secondary"
+          },
+          {
+            "id": "artist-status",
+            "kind": "badge",
+            "level": "pending",
+            "text": "sprite-artist: being set up"
+          }
+        ],
+        "gap": 8,
+        "kind": "row"
+      },
+      {
+        "id": "status",
+        "kind": "text",
+        "style": "caption",
+        "text": "Nothing started yet."
+      },
+      {
+        "children": [
+          {
+            "empty": "No sprites yet",
+            "id": "board",
+            "kind": "table",
+            "sortable": true
+          },
+          {
+            "children": [
+              {
+                "alt": "Picked sprite frames",
+                "fit": "contain",
+                "height": 240,
+                "id": "preview",
+                "kind": "image",
+                "src": "art/sprites/.keep"
+              },
+              {
+                "empty": "No files for this sprite",
+                "id": "files",
+                "kind": "table"
+              },
+              {
+                "id": "details",
+                "kind": "markdown",
+                "text": "Pick a sprite to see it."
+              },
+              {
+                "id": "tweak",
+                "kind": "form",
+                "schema": "sprite-fields",
+                "submit_label": "Save title/style"
+              }
+            ],
+            "gap": 8,
+            "kind": "column"
+          }
+        ],
+        "kind": "split",
+        "ratio": 0.5
+      }
+    ],
+    "gap": 8,
+    "kind": "column"
+  }
+}
