@@ -120,6 +120,76 @@ fn a_panel_reads_changes_and_dispatches_the_project_s_items() {
     harness.stop();
 }
 
+/// What the update to `node.port` of the panel `panel` in `seen` held
+/// last, as JSON, or text as a string.
+fn last_value(seen: &[Event], panel: &str, node: &str, port: &str) -> Option<Value> {
+    seen.iter()
+        .rev()
+        .filter_map(|event| match event {
+            Event::Pipe(DriverEvent::Updates { panel: at, updates }) if at == panel => {
+                updates.iter().rev().find_map(|update| match update {
+                    Update::Port {
+                        node: n,
+                        port: p,
+                        signal,
+                    } if n == node && p == port => signal.payload().map(|payload| {
+                        payload
+                            .as_json()
+                            .unwrap_or_else(|_| json!(payload.as_text().unwrap()))
+                    }),
+                    _ => None,
+                })
+            }
+            _ => None,
+        })
+        .next()
+}
+
+#[test]
+fn a_panel_shows_its_agent_live_and_never_starts_it_twice_on_the_same_items() {
+    let doc = json!({
+        "pipeui": 1, "id": "maker", "title": "Maker",
+        "ui": {"kind": "column", "children": [
+            {"kind": "row", "children": [
+                {"kind": "button", "id": "make", "label": "Make"},
+                {"kind": "badge", "id": "agent"}
+            ]},
+            {"kind": "text", "id": "said", "style": "caption"}
+        ]},
+        "sources": {"coder": {"kind": "agent_status", "agent": "coder"}},
+        "sinks": {"start": {"kind": "dispatch", "agent": "coder", "title": "Make cards"}},
+        "pipes": [
+            {"from": "coder.status", "to": "agent.value"},
+            {"from": "coder.busy", "to": "make.busy"},
+            {"from": "make.click", "to": "start.dispatch"},
+            {"from": "start.error", "to": "said.value"}
+        ]
+    });
+    let rig = rig(Vec::new(), AutonomyLevel::Autonomous, vec![view(doc, true)]);
+    let mut harness = rig.start();
+    harness.open();
+    panels(&mut harness);
+    harness.until("the agent's status reaches the badge", &|events| {
+        last_value(events, "maker", "agent", "value")
+            .is_some_and(|status| status["text"] == "coder: ready")
+    });
+    // Under Autonomous a click starts the agent at once; the badge then
+    // says it is working, and the button is busy.
+    element(&harness, "maker", click("make"));
+    harness.rig.backend.wait_started(1);
+    harness.until("the button is busy", &|events| {
+        last_value(events, "maker", "make", "busy") == Some(json!(true))
+    });
+    // A second click while it goes is refused, saying why.
+    element(&harness, "maker", click("make"));
+    harness.until("the refusal is said", &|events| {
+        last_value(events, "maker", "said", "value")
+            .is_some_and(|said| said.as_str().unwrap().contains("is still going"))
+    });
+    assert_eq!(harness.rig.backend.started().len(), 1);
+    harness.stop();
+}
+
 #[test]
 fn a_dispatch_starts_its_agent_on_its_items_in_the_open_conversation() {
     let unit = TestRig::new(Vec::new()).unit();

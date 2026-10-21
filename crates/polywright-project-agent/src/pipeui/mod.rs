@@ -35,6 +35,7 @@ mod panels;
 mod ports;
 mod runner;
 mod state;
+mod status;
 mod surfaces;
 mod watch;
 mod web_files;
@@ -62,13 +63,16 @@ use crate::service::{Service, Target};
 use approvals::Approvals;
 use assets::PanelAssets;
 pub(crate) use items::PanelDispatch;
+pub(crate) use items::part_status;
 use items::{ItemHost, PolyItems};
 use panels::{Known, Step};
-use polywright_core::TaskId;
+use polywright_core::pipe_status::AgentStatus;
 use polywright_core::store::ItemStore;
 use ports::{BlockingSpawner, Fence, PolyFs};
 use runner::{PolyRunner, RunHost, RunNodes};
 use state::{Debounced, PolyState};
+pub(crate) use status::{Dispatched, status_outputs};
+use status::{Going, StatusHub};
 use surfaces::gpu::GpuBackends;
 pub use surfaces::gpu::{LiveGpu, Textures};
 use surfaces::{Backends, FileOnly, POLL, PolySurfaceHost, StopRun, SurfaceParts};
@@ -93,7 +97,7 @@ struct Dirty {
 /// The project's pipeui driver and everything its ports share.
 pub(crate) struct Pipeui {
     /// Third-party transforms (JS and wasm).
-    transforms: Arc<dyn TransformRunner>,
+    pub(crate) transforms: Arc<dyn TransformRunner>,
     /// What the running panels may read and write.
     fence: Arc<Fence>,
     /// The panels' assets.
@@ -132,6 +136,10 @@ pub(crate) struct Pipeui {
     runtime: Handle,
     /// The window's GPU, for live views' GPU profiles.
     pub(crate) live_gpu: Option<LiveGpu>,
+    /// The live `agent_status` sources.
+    pub(crate) statuses: Arc<StatusHub>,
+    /// The runs panels' dispatches started, for the busy guard.
+    pub(crate) going: Going,
 }
 
 impl Pipeui {
@@ -158,6 +166,8 @@ impl Pipeui {
             poll: Mutex::new(None),
             runtime,
             live_gpu: None,
+            statuses: Arc::default(),
+            going: Going::default(),
         }
     }
 
@@ -218,12 +228,18 @@ impl RunHost for ServiceHost {
 }
 
 impl ItemHost for ServiceHost {
-    fn dispatch(&self, panel: &str, dispatch: PanelDispatch) -> Result<(TaskId, String), String> {
+    fn dispatch(&self, panel: &str, dispatch: PanelDispatch) -> Result<Dispatched, String> {
         let mut started = Err("PolyWright is closing this project.".to_owned());
         with_service(&self.0, |service| {
-            started = service.dispatch_items(panel, dispatch);
+            started = service.dispatch_once(panel, dispatch);
         });
         started
+    }
+
+    fn agent_status(&self, agent: &str) -> AgentStatus {
+        let mut status = AgentStatus::missing(agent);
+        with_service(&self.0, |service| status = service.agent_status(agent));
+        status
     }
 }
 
@@ -259,6 +275,8 @@ impl Service {
             watcher: hub.watcher(),
             runtime: pipeui.runtime.clone(),
             host: Arc::new(ServiceHost(weak.clone())),
+            statuses: Arc::clone(&pipeui.statuses),
+            targets: Mutex::default(),
         };
         let ports = Ports {
             fs: Arc::new(PolyFs::new(root, Arc::clone(&pipeui.fence))),
@@ -336,6 +354,7 @@ impl Service {
     /// Note what the UI is told that pipeui must know: a changed workspace
     /// may add, change or remove panels.
     pub(crate) fn pipe_observe(&self, event: &Event) {
+        self.status_observe(event);
         if matches!(event, Event::Workspace(_)) {
             self.pipe_sync(BTreeSet::new());
         }

@@ -409,6 +409,7 @@ impl Service {
             .collect();
         self.fresh_workspace(&mut record)?;
         write_briefs(&record.workdir, &briefs);
+        crate::panel_smoke::write_agents(&record.workdir, &self.known_agents());
         let storage = self.panel_storage();
         let project = context::project_block(self.manifest().as_ref(), &self.project.name);
         let conversation = record
@@ -423,7 +424,22 @@ impl Service {
         };
         with_check_tool(&mut graph, &own_program(), &site);
         // PolyWright's own check only reads, so it never waits on the user.
-        let allow = vec![crate::panel_check::tool_name()];
+        let allow = vec![
+            crate::panel_check::tool_name(),
+            crate::panel_check::recipe_tool_name(),
+        ];
+        let mut context = vec![
+            ("project".to_string(), project),
+            ("storage".to_string(), storage_word(storage).to_string()),
+            ("scope".to_string(), scope.words()),
+            (
+                "briefs".to_string(),
+                briefs_input(&record.workdir, &briefs, &current),
+            ),
+        ];
+        // Who makes each kind's media, for the panels' New and Make again.
+        let media = self.media_text();
+        context.extend(media.map(|text| (crate::media::MEDIA.to_string(), text)));
         let request = TaskRequest {
             task: task.clone(),
             specialist: record.specialist.clone(),
@@ -433,15 +449,7 @@ impl Service {
             acceptance: Vec::new(),
             workdir: record.workdir.clone(),
             graph,
-            context: vec![
-                ("project".to_string(), project),
-                ("storage".to_string(), storage_word(storage).to_string()),
-                ("scope".to_string(), scope.words()),
-                (
-                    "briefs".to_string(),
-                    briefs_input(&record.workdir, &briefs, &current),
-                ),
-            ],
+            context,
             metadata: BTreeMap::from([
                 ("polywright.project".to_string(), self.project.name.clone()),
                 ("polywright.task".to_string(), task.0.clone()),
@@ -677,20 +685,28 @@ impl Service {
         let refusal = match building.scope.refuses(&id, &mut owned) {
             Some(why) => Err((id, why, true)),
             None => {
+                // A file that isn't JSON is mended first, not dropped.
+                self.mend_panel(&at, &id);
                 assets = workspace
                     .and_then(|(lander, workspace)| landing_assets(lander, workspace, &id, &owned));
                 let storage = building.storage;
                 let project = &self.project.root;
-                checked(&self.validate_panel, &output.content, at, |id| {
-                    LandingAssets::new(root, project, storage, id, assets.as_ref())
-                })
-                .and_then(|panel| self.kinds_fit(panel))
-                .and_then(|panel| write(root, building.storage, panel))
-                .map_err(|(id, why)| (id, why, false))
+                let landing =
+                    |id: &str| LandingAssets::new(root, project, storage, id, assets.as_ref());
+                checked(&self.validate_panel, &output.content, at, landing)
+                    .and_then(|panel| self.kinds_fit(panel))
+                    .and_then(|panel| {
+                        let smoke = self.smoke_fit(&panel, &landing(&panel.id), root)?;
+                        Ok((panel, smoke))
+                    })
+                    .and_then(|(panel, smoke)| {
+                        write(root, building.storage, panel).map(|panel| (panel, smoke))
+                    })
+                    .map_err(|(id, why)| (id, why, false))
             }
         };
-        let panel = match refusal {
-            Ok(panel) => panel,
+        let (panel, smoke) = match refusal {
+            Ok(built) => built,
             Err((id, why, outside)) => {
                 let task = &record.id.0;
                 tracing::warn!(%task, panel = %id, outside, ended, %why, "a builder's panel was refused");
@@ -736,6 +752,7 @@ impl Service {
         if again {
             building.repaired.insert(panel.id.clone());
         }
+        self.inspect_panel(root, &panel, smoke, again);
         let secs = building.started.elapsed().as_secs_f64();
         let task = &record.id.0;
         tracing::info!(%task, panel = %panel.id, landed, again, secs, "a panel was built");

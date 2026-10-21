@@ -45,6 +45,8 @@ pipeui-surface = { workspace = true, features = ["test-support"] }
 pipeui-sys = { workspace = true, features = ["test-support"] }
 polywright-testkit = { workspace = true }
 tempfile = { workspace = true }
+# The real JS sandbox, so the smoke test runs a panel's JS transforms.
+pipeui-wasm = { workspace = true }
 
 [lints]
 workspace = true

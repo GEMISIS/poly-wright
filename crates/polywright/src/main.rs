@@ -96,7 +96,13 @@ fn run(services: &Arc<ServiceThreads>) -> u8 {
         wait: &wait,
         wake: bell.repaint(),
         spawn_app: &polywright::surface_test::spawn_app,
-        panel_validator: &|| panel_validator().0,
+        panel_validator: &|| {
+            let (validate, runner) = panel_validator();
+            (
+                validate,
+                Some(runner as Arc<dyn pipeui_core::host::TransformRunner>),
+            )
+        },
     };
     run_from(std::env::args_os().collect(), host)
 }
@@ -176,8 +182,12 @@ fn service_parts(project: Project, profile: &Profile, live_gpu: Option<LiveGpu>)
                 .unwrap_or_default(),
         },
     };
+    // Built panels are drawn on the window's GPU when it shares one.
+    let gpu = live_gpu.as_ref().map(|live| live.gpu.clone());
+    let camera = polywright::panel_shot::OffscreenCamera::new(gpu);
     ServiceParts {
         live_gpu,
+        panel_camera: Some(Arc::new(camera)),
         ..parts::build(project, &SystemEnv, makers)
     }
 }

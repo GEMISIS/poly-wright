@@ -60,7 +60,7 @@ pub(crate) fn briefs_input(
                 let now = panel_body(&brief.id, state, CURRENT_BYTES);
                 task.push_str(&format!("\n\n{BUILD_ON}\n\n{now}"));
             }
-            let recipes = recipe_guide(&brief.recipe);
+            let recipes = recipe_pointer(&brief.recipe);
             match write_builder_brief(work, &brief.id, &task, &brief.facts, &recipes) {
                 Some(path) => json!({
                     "id": brief.id,
@@ -95,9 +95,7 @@ fn write_builder_brief(
         text.push_str(&format!("\n# The project\n\n{facts}\n"));
     }
     if !recipes.trim().is_empty() {
-        text.push_str(&format!(
-            "\n# The recipe your panel starts from: follow it\n\n{recipes}\n"
-        ));
+        text.push_str(&format!("\n# Where to start\n\n{recipes}\n"));
     }
     let written = std::fs::create_dir_all(work.join(BUILDER_BRIEFS_DIR))
         .and_then(|()| std::fs::write(work.join(&path), text));
@@ -107,6 +105,20 @@ fn write_builder_brief(
             tracing::warn!(%error, panel = %id, "a panel builder's brief goes in its item whole");
             None
         }
+    }
+}
+
+/// Where a builder whose brief names the recipe `id` starts: a pointer to
+/// read it whole, on demand; empty when there is no such recipe.
+pub(crate) fn recipe_pointer(id: &str) -> String {
+    match polywright_core::pipe_recipes::get(id) {
+        Some(recipe) => format!(
+            "Your panel starts from the recipe `{}`: read it whole with \
+             polywright__read_recipe {{\"id\": \"{}\"}}, then adapt it to your brief. It is \
+             a starting point, not a template: change, drop and add what your brief needs.",
+            recipe.name, recipe.name
+        ),
+        None => String::new(),
     }
 }
 

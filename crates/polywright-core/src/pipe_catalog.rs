@@ -9,6 +9,7 @@ use pipeui_core::catalog::{HostKind, PortSpec};
 use pipeui_core::host::CommandCategory;
 use pipeui_core::open::{FILE, OpenTarget};
 use pipeui_core::payload::PortMode;
+use pipeui_core::wellknown::STATUS;
 
 use crate::pipe_items;
 
@@ -217,22 +218,104 @@ pub const DISPATCH: HostKind = HostKind {
         "dispatch",
         JSON,
         PortMode::Event,
-        "{\"items\": [\"kind/id\", ...], \"prompt\", \"target\": \"kind/id\"}: the items' files are attached; target is the item its output fills (for an agent that makes that kind); an items value or one item fits too; anything else (a click) starts it on no items.",
+        "{\"items\": [\"kind/id\", ...], \"prompt\", \"target\": \"kind/id\"}: the items' files are attached; target is the item its output fills (for an agent that makes that kind); an items value or one item fits too; anything else (a click) starts it on no items. While a run of the same agent on the same items is going, a value is refused, never started twice.",
     )],
-    emits: &[port(
-        "started",
-        JSON,
-        PortMode::Event,
-        "{\"task\": id, \"title\"}: the task it started.",
-    )],
+    emits: &[
+        port(
+            "started",
+            JSON,
+            PortMode::Event,
+            "{\"task\": id, \"title\"}: the task it started.",
+        ),
+        port(
+            "state",
+            &[STATUS],
+            PortMode::Value,
+            "A status for a badge: the run it started (pending), or why it refused one (warn).",
+        ),
+        port(
+            "error",
+            &["text/plain"],
+            PortMode::Event,
+            "Why it refused a value, in a sentence: a run on the same items is going, or the agent can't start. Pipe it to a caption beside the button.",
+        ),
+    ],
+    // A two-way door: under Autonomous it runs at once, even an agent whose
+    // model costs money; under Balanced and Guide me it asks first.
     category: Some(CommandCategory::Edit),
 };
 
+/// Reads and writes the file of one of an item's parts.
+pub const ITEM_PART: HostKind = HostKind {
+    kind: "item_part",
+    summary: "Reads and writes the file of one of an item's parts, for a native editor: send it the part to edit, and the editor's saves; each save is recorded on the item.",
+    fields: &[OF],
+    accepts: &[
+        port(
+            "target",
+            JSON,
+            PortMode::Value,
+            "The part to edit: {\"key\": \"kind/id\", \"slot\"}, or the item itself (its kind's first slot that takes the file is used); a JSON part's file comes back on content.",
+        ),
+        port(
+            "write",
+            &["*/*"],
+            PortMode::Event,
+            "The edited file, of its own type: a native editor's save. It is written where the part's file is (or where the kind keeps it) and recorded on the item.",
+        ),
+    ],
+    emits: &[
+        port(
+            "content",
+            JSON,
+            PortMode::Value,
+            "The part's file, when it is JSON (a map, an edit list), for the editor's value; nothing while the part has no file.",
+        ),
+        port("written", ONE_ITEM, PortMode::Event, "The item as saved."),
+    ],
+    category: None,
+};
+
+/// One of the project's agents as it stands, live.
+pub const AGENT_STATUS: HostKind = HostKind {
+    kind: "agent_status",
+    summary: "One of the project's agents as it stands, sent again whenever that changes: ready, being set up, missing or failed, and the runs it has going. Bind badges and buttons to it; never write an agent's state as static text.",
+    fields: &[req("agent", Ty::Text, "The agent, by its id.")],
+    accepts: &[],
+    emits: &[
+        port(
+            "value",
+            JSON,
+            PortMode::Value,
+            "{\"agent\", \"name\", \"state\": \"ready\"|\"being_set_up\"|\"missing\"|\"failed\", \"why\", \"running\": n, \"tasks\": [{\"task\", \"title\", \"items\"}], \"last\": {\"task\", \"title\", \"outcome\", \"cost_micros\"}}.",
+        ),
+        port(
+            "status",
+            &[STATUS],
+            PortMode::Value,
+            "The same as a status, for a badge's value: ok when ready, pending while set up or working, error when missing or failed; its last run and what it cost on hover.",
+        ),
+        port(
+            "busy",
+            JSON,
+            PortMode::Value,
+            "true while a run is going: pipe it to the busy port of the buttons that start the agent.",
+        ),
+        port(
+            "disabled",
+            JSON,
+            PortMode::Value,
+            "true until the agent is ready: pipe it to the disabled port of the buttons that start it.",
+        ),
+    ],
+    category: None,
+};
+
 /// The sources PolyWright adds.
-pub const HOST_SOURCES: [HostKind; 1] = [ITEMS_SOURCE];
+pub const HOST_SOURCES: [HostKind; 2] = [ITEMS_SOURCE, AGENT_STATUS];
 
 /// The sinks PolyWright adds.
-pub const HOST_SINKS: [HostKind; 4] = [ITEM_UPDATE, ITEM_CREATE, ITEM_DELETE, DISPATCH];
+pub const HOST_SINKS: [HostKind; 5] = [ITEM_UPDATE, ITEM_CREATE, ITEM_DELETE, ITEM_PART, DISPATCH];
 
 /// The baseline catalog, opening [`OPEN_TARGETS`], with the project's
 /// items as sources and sinks.
@@ -280,6 +363,12 @@ mod tests {
             );
         }
         assert!(guide.contains(pipe_items::ITEMS));
+        // An agent's state is live, and a dispatch says why it refused.
+        assert!(guide.contains("\n## agent_status\n"));
+        let emitted: Vec<&str> = DISPATCH.emits.iter().map(|port| port.name).collect();
+        assert_eq!(emitted, ["started", "state", "error"]);
+        let status: Vec<&str> = AGENT_STATUS.emits.iter().map(|port| port.name).collect();
+        assert_eq!(status, ["value", "status", "busy", "disabled"]);
         // The table helper builds what it says, at run time too.
         let built = port("updated", ONE_ITEM, PortMode::Event, "The item as saved.");
         assert_eq!(built, ITEM_UPDATE.emits[0]);

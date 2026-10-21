@@ -68,6 +68,9 @@ mod model_routing;
 mod outputs;
 mod panel_assets;
 pub mod panel_check;
+mod panel_look;
+mod panel_mend;
+mod panel_smoke;
 mod panel_watch;
 mod panels;
 mod pictures;
@@ -95,6 +98,8 @@ mod version_tools;
 mod versions;
 
 pub use bugs::{MAX_ENTRY, read_bundle};
+pub use panel_look::{PanelCamera, SHOT_SIZE};
+pub use panel_smoke::{PanelStates, panel_states};
 pub use pipeui::{LiveGpu, Textures};
 pub use turn::MAX_TOOL_ROUNDS;
 
@@ -133,6 +138,9 @@ pub struct ServiceParts {
     /// window that renders without wgpu, or none) leaves them the `file`
     /// profile.
     pub live_gpu: Option<LiveGpu>,
+    /// Draws built panels off screen for their visual check and preview;
+    /// `None` skips both.
+    pub panel_camera: Option<Arc<dyn PanelCamera>>,
 }
 
 /// Checks a pipeui panel document, reading its assets (transform sources,

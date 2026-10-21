@@ -1,0 +1,354 @@
+//! The smoke test on real panels: the ones a test project's setup built
+//! (its Levels panel's wiring defects, its Sprites panel's missing agent),
+//! and PolyWright's own item recipes, which it must pass.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+
+use pipeui_core::compile;
+use pipeui_core::host::AssetReader;
+use pipeui_core::recipes::Recipe;
+use polywright_core::kind::{KindCatalog, KindDef};
+use polywright_core::pipe_catalog::catalog;
+use polywright_core::pipe_recipes::ITEM_RECIPES;
+use polywright_core::pipe_status::AgentState;
+use serde_json::json;
+
+use super::world::samples;
+use super::*;
+use crate::panel_assets::FolderAssets;
+
+/// The fixtures: a test project's kinds and the panels its setup built.
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("src/panel_smoke/fixtures")
+}
+
+/// The JS sandbox, shared: making it compiles the engine once.
+pub(crate) fn runner() -> &'static pipeui_wasm::WasmRunner {
+    static RUNNER: OnceLock<pipeui_wasm::WasmRunner> = OnceLock::new();
+    RUNNER.get_or_init(|| pipeui_wasm::WasmRunner::new(pipeui_wasm::RunnerOptions::default()))
+}
+
+/// The fixture project's kinds.
+fn kinds() -> Vec<KindDef> {
+    ["level", "spell", "sprite"]
+        .iter()
+        .map(|id| {
+            let text = std::fs::read_to_string(fixtures().join(format!("kinds/{id}.toml")));
+            toml::from_str(&text.unwrap()).unwrap()
+        })
+        .collect()
+}
+
+/// A world of `kinds`' samples, `agents` ready, and no files.
+fn world(kinds: &[KindDef], agents: &[(&str, AgentState)]) -> World {
+    let items = kinds
+        .iter()
+        .map(|kind| (kind.id.as_str().to_owned(), samples(kind)))
+        .collect();
+    let agents = agents
+        .iter()
+        .map(|(agent, state)| ((*agent).to_owned(), *state))
+        .collect();
+    World::new(items, Some(agents), Arc::new(|_| None))
+}
+
+/// The fixture panel `id`, compiled.
+fn panel(id: &str) -> (Compiled, FolderAssets) {
+    let text = std::fs::read_to_string(fixtures().join(format!("panels/{id}.json"))).unwrap();
+    let doc: Value = serde_json::from_str(&text).unwrap();
+    let assets = FolderAssets {
+        dir: fixtures().join(format!("panels/{id}")),
+    };
+    let compiled = compile(&doc, &catalog(), &assets).unwrap();
+    (compiled, assets)
+}
+
+/// The errors of `smoke` that `rule` names.
+fn broken(smoke: &Smoke, rule: Rule) -> Vec<String> {
+    smoke
+        .report
+        .errors
+        .iter()
+        .filter(|error| error.message.starts_with(rule.word()))
+        .map(|error| format!("{} {}", error.pointer, error.message))
+        .collect()
+}
+
+#[test]
+fn the_levels_panel_s_wiring_defects_are_all_found() {
+    let (compiled, assets) = panel("levels");
+    let world = world(&kinds(), &[("gameplay-builder", AgentState::Ready)]);
+    let smoke = smoke(&compiled, &assets, runner(), &world);
+    // The form and the refs line always show the first level.
+    let fixed = broken(&smoke, Rule::FixedPick);
+    assert!(
+        fixed.iter().any(|e| e.contains("/transforms/picked/")),
+        "{fixed:?}"
+    );
+    assert!(
+        fixed.iter().any(|e| e.contains("/transforms/refs/")),
+        "{fixed:?}"
+    );
+    // A table's select reaches to-open, which wants a path, not a row.
+    let engine = broken(&smoke, Rule::Engine);
+    assert!(engine.iter().any(|e| e.contains("open-req")), "{engine:?}");
+    // New level both creates a record and starts the agent.
+    let fan = broken(&smoke, Rule::FanOut);
+    assert!(fan.iter().any(|e| e.contains("New level")), "{fan:?}");
+    // Build again asks for what New level asks: nothing picked is sent.
+    let same = broken(&smoke, Rule::Duplicate);
+    assert!(
+        same.iter()
+            .any(|e| e.contains("New level") && e.contains("Build again")),
+        "{same:?}"
+    );
+    // Its badge says "Being set up" forever.
+    assert_eq!(broken(&smoke, Rule::StaticBadge).len(), 1);
+    assert!(broken(&smoke, Rule::MissingAgent).is_empty());
+    // Both states were drawn.
+    assert!(!smoke.empty.is_empty());
+    assert!(smoke.populated.len() >= smoke.empty.len());
+}
+
+#[test]
+fn the_sprites_panel_names_an_agent_that_was_never_made() {
+    let (compiled, assets) = panel("sprites");
+    let world = world(&kinds(), &[("gameplay-builder", AgentState::Ready)]);
+    let smoke = smoke(&compiled, &assets, runner(), &world);
+    let missing = broken(&smoke, Rule::MissingAgent);
+    assert_eq!(missing.len(), 2, "{missing:?}");
+    assert!(missing[0].contains("\"sprite-artist\""));
+    let hint = smoke.report.errors[0].hint.clone().unwrap_or_default();
+    assert!(
+        hint.contains("gameplay-builder"),
+        "the known ones are named: {hint}"
+    );
+    // Its JS transforms ran: picking a sprite shows it, with no errors.
+    assert!(
+        broken(&smoke, Rule::Engine).is_empty(),
+        "{:?}",
+        smoke.report
+    );
+    // While the agent is being set up, it is no error.
+    let setting_up = world_with_artist(AgentState::BeingSetUp);
+    let smoke = super::smoke(&compiled, &assets, runner(), &setting_up);
+    assert!(broken(&smoke, Rule::MissingAgent).is_empty());
+    // A failed one is.
+    let failed = world_with_artist(AgentState::Failed);
+    let smoke = super::smoke(&compiled, &assets, runner(), &failed);
+    assert_eq!(broken(&smoke, Rule::MissingAgent).len(), 2);
+}
+
+fn world_with_artist(state: AgentState) -> World {
+    world(
+        &kinds(),
+        &[
+            ("gameplay-builder", AgentState::Ready),
+            ("sprite-artist", state),
+        ],
+    )
+}
+
+#[test]
+fn panels_that_edit_no_items_pass() {
+    for id in ["build-play", "overview"] {
+        let (compiled, assets) = panel(id);
+        let world = world(&kinds(), &[]);
+        let smoke = smoke(&compiled, &assets, runner(), &world);
+        let errors: Vec<&str> = smoke
+            .report
+            .errors
+            .iter()
+            .map(|error| error.message.as_str())
+            .filter(|message| !message.starts_with(Rule::StaticBadge.word()))
+            .collect();
+        assert!(errors.is_empty(), "{id}: {errors:?}");
+    }
+}
+
+/// The kind every item recipe edits.
+fn entry() -> KindDef {
+    toml::from_str(
+        r#"
+id = "entry"
+name = "Entry"
+[fields]
+type = "object"
+[fields.properties.name]
+type = "string"
+[fields.properties.order]
+type = "number"
+[[parts]]
+name = "picture"
+accepts = ["image/*"]
+[[parts]]
+name = "clip"
+accepts = ["video/*"]
+"#,
+    )
+    .unwrap()
+}
+
+/// `recipe`'s panel, compiled, with its assets.
+fn recipe_panel(recipe: &Recipe) -> (Compiled, impl AssetReader) {
+    let reader = recipe.reader();
+    let compiled = compile(&recipe.document(), &catalog(), &reader).unwrap();
+    (compiled, reader)
+}
+
+#[test]
+fn every_item_recipe_passes_the_smoke_test() {
+    let world = world(&[entry()], &[("entry-maker", AgentState::Ready)]);
+    for recipe in ITEM_RECIPES {
+        let (compiled, assets) = recipe_panel(recipe);
+        let smoke = smoke(&compiled, &assets, runner(), &world);
+        assert!(smoke.report.is_ok(), "{}:\n{}", recipe.name, smoke.report);
+        // Their scripts' own tests pass in the real sandbox.
+        let checked = pipeui_core::check(&recipe.document(), &catalog(), &assets, Some(runner()));
+        assert!(checked.is_ok(), "{}:\n{checked}", recipe.name);
+    }
+}
+
+#[test]
+fn a_panel_with_nothing_to_do_when_empty_says_so() {
+    let doc = json!({
+        "pipeui": 1, "id": "picky", "title": "Picky", "edits": ["entry"],
+        "ui": {"kind": "column", "children": [
+            {"kind": "table", "id": "list"},
+            {"kind": "button", "id": "again", "label": "Again"}
+        ]},
+        "sources": {"entries": {"kind": "items", "of": "entry"}},
+        "transforms": {
+            "rows": {"kind": "builtin", "name": "pick",
+                     "in": {"in": "application/json"}, "out": {"out": "application/json"},
+                     "config": {"pointer": "/items", "default": []}},
+            "first": {"kind": "builtin", "name": "pick",
+                      "in": {"in": "application/json"}, "out": {"out": "application/json"},
+                      "config": {"pointer": "/items/0/key"}},
+            "wrap": {"kind": "builtin", "name": "template",
+                     "in": {"in": "application/json"}, "out": {"out": "text/plain"},
+                     "config": {"template": "{{.}}"}}
+        },
+        "sinks": {"forget": {"kind": "item_delete", "of": "entry"}},
+        "pipes": [
+            {"from": "entries.value", "to": "list.value", "via": ["rows"]},
+            {"from": "again.click", "to": "forget.delete", "via": ["first", "wrap"]}
+        ]
+    });
+    let compiled = compile(
+        &doc,
+        &catalog(),
+        &pipeui_core::test_support::FakeAssets::new(),
+    )
+    .unwrap();
+    let world = world(&[entry()], &[]);
+    let smoke = smoke(
+        &compiled,
+        &pipeui_core::test_support::FakeAssets::new(),
+        runner(),
+        &world,
+    );
+    assert_eq!(broken(&smoke, Rule::FixedPick).len(), 1, "{}", smoke.report);
+    assert_eq!(
+        broken(&smoke, Rule::NoFirstAction).len(),
+        1,
+        "{}",
+        smoke.report
+    );
+}
+
+#[test]
+fn rules_read_their_words_and_fixed_indexes_are_told_apart() {
+    assert!(fixed_index("/items/0"));
+    assert!(fixed_index("/0/fields"));
+    assert!(!fixed_index("/items"));
+    assert!(!fixed_index(""));
+    assert!(!fixed_index("/items/x0"));
+    assert_eq!(rows_of(&json!({"rows": [1, 2]})), 2);
+    assert_eq!(rows_of(&json!([1])), 1);
+    assert_eq!(rows_of(&json!("x")), 0);
+    let tree = json!([{"label": "a", "children": [{"id": "b"}]}, {"id": "c"}]);
+    assert_eq!(ids_of(&tree), ["b", "c"]);
+    assert!(ids_of(&json!(3)).is_empty());
+    assert_eq!(Pick::First.of(0), None);
+    assert_eq!(Pick::Last.of(3), Some(2));
+    assert!(ill_formed("item_update", &json!({"fields": 1})).is_some());
+    assert!(ill_formed("item_create", &json!({"fields": 1})).is_some());
+    assert!(ill_formed("item_delete", &json!(3)).is_some());
+    assert!(ill_formed("dispatch", &json!({"items": 1})).is_some());
+    assert!(ill_formed("open", &json!({})).is_none());
+    let _ = KindCatalog::with_project(Vec::new());
+}
+
+#[test]
+fn samples_fill_every_field_type_and_every_slot() {
+    let kind: KindDef = toml::from_str(
+        r#"
+id = "thing"
+name = "Thing"
+[fields]
+type = "object"
+[fields.properties.count]
+type = "integer"
+[fields.properties.done]
+type = "boolean"
+[fields.properties.tags]
+type = "array"
+[fields.properties.extra]
+type = "object"
+[fields.properties.name]
+type = "string"
+[[parts]]
+name = "clip"
+accepts = ["video/*"]
+[[parts]]
+name = "voice"
+accepts = ["audio/*"]
+[[parts]]
+name = "data"
+accepts = ["application/json"]
+[[parts]]
+name = "notes"
+accepts = ["text/markdown"]
+[[parts]]
+name = "text"
+accepts = ["text/plain"]
+[[parts]]
+name = "any"
+accepts = ["*/*"]
+[[parts]]
+name = "raw"
+accepts = ["application/zip"]
+"#,
+    )
+    .unwrap();
+    let made = samples(&kind);
+    let first = &made["items"][0];
+    assert_eq!(first["key"], "thing/sample-1");
+    assert_eq!(
+        first["fields"],
+        json!({"count": 1, "done": true, "tags": [], "extra": {}, "name": "Sample name 1"})
+    );
+    let paths: Vec<&str> = first["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|part| part["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "thing/sample-1-clip.mp4",
+            "thing/sample-1-voice.wav",
+            "thing/sample-1-data.json",
+            "thing/sample-1-notes.md",
+            "thing/sample-1-text.txt",
+            "thing/sample-1-any.bin",
+            "thing/sample-1-raw.bin"
+        ]
+    );
+}
+
+mod effects;
+mod service;

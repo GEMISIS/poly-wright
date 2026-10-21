@@ -117,6 +117,7 @@ pub fn build(project: Project, env: &dyn Env, makers: Makers<'_>) -> ServicePart
         transforms: makers.transforms,
         surroundings: makers.surroundings,
         live_gpu: None,
+        panel_camera: None,
     }
 }
 

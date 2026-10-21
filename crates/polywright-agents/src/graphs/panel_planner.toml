@@ -89,7 +89,7 @@ binds = [{ region = "scope" }]
 [[graph.inputs]]
 name = "recipes"
 type = { kind = "text", multiline = true }
-description = "The recipes panels start from."
+description = "An index of the recipes panels may start from, those suiting the project first."
 binds = [{ region = "recipes" }]
 
 [[graph.inputs]]
@@ -165,7 +165,8 @@ scaffolder may still be building while you plan. `project` is the manifest.
 made: every other panel is read-only context. `kinds` lists the kinds of
 items the project keeps (its own and the core ones: fields, parts with the
 types they take, refs) and its agents, with what each consumes and produces;
-`workflow` says how its work flows, step by step, and who does each step. `autonomy` says how much the
+`workflow` says how its work flows, step by step, and who does each step;
+`media` says which models make its media and which agents make each kind's media. `autonomy` says how much the
 user wants to be consulted: the plan stage asks them what only they can
 say; this stage reads. You only read: builders make the panels from your
 briefs.
@@ -261,17 +262,25 @@ kinds, not viewers of files about them: plan one for each workflow stage
 that makes or changes a kind, named for that stage. Each reads its kinds
 with an `items` source, changes them with `item_update` and `item_create`,
 declares them in `edits`, and has the agent that makes them make or remake
-items through a `dispatch` sink naming that agent's id from `kinds`, with
-the items it works from; an agent still being set up is named the same way,
-and its panel says so until it is ready. Start it from the item-board
-recipe (a kind's items with previews, generate and regenerate), item-editor
-(one item's fields and files) or timeline (an ordered sequence of clips
-that plays through), whichever fits the stage. A workflow step done by a
+items through a `dispatch` sink naming that agent's id, as `media`
+says who makes each kind, with the items it works from. Name only an agent
+`kinds` lists (one still being set up included); a kind no agent makes is
+made by the user in the panel. Its files (pictures, clips, sounds) are made
+by that agent's model: never plan a control that writes media as text, and
+never route making media through the Project Agent or an `agent` sink. An
+agent's state is always live: an `agent_status` source feeds the panel's
+badge and its buttons' busy and disabled ports, never static words like
+"being set up". `recipes` indexes starting points, by the kind of project
+each suits (item-board, item-editor and timeline for a kind's items; an
+editor's for pictures, maps or clips): name the one closest to the stage,
+to adapt, or none and compose from the catalog. A workflow step done by a
 command is a button that runs it, with its exact argv and category (make,
 for a program that writes the project's files). Never plan a panel of
 Markdown templates standing in for a kind, and never write "Commands: none"
 or that a panel must not start an agent: making things runs through the
 agents, asking first as `autonomy` says.
+Each control does one thing: one click never both creates an item and
+dispatches an agent, and no two buttons ask for the same thing.
 Plan one panel per distinct tool or editor the task asks for: a level
 editor and a sprite editor are two panels, never one tabbed panel. When
 `constraints` names the new panels the task asks for, plan each of them,
@@ -288,13 +297,29 @@ no more new panels than it allows. Every other panel is read-only context:
 don't plan changes to it or to the files it reads or writes. PolyWright drops a panel
 outside the scope, and puts back any file outside docs/ and the panel files.
 
-Start each panel from a recipe in `recipes` when one fits. Compose a panel
-from the catalog in `guide` when none does, and then say in its plan entry
-why none did.
+Start each panel from a recipe in `recipes` when one fits: recipes are
+starting points to adapt, never templates to copy, and the ones suiting
+this kind of project come first. Compose a panel from the catalog in
+`guide` when none does, and then say in its plan entry why none did.
 
 For each panel decide, in a few lines:
 - its id (lowercase letters, digits and dashes; it names the panel's file),
   its title in a word or two, and its purpose in a sentence;
+- its user flow, which every brief spells out:
+  - its primary job, in a sentence: the one thing the user comes to do;
+  - its empty state: what it shows with no items yet, and its first
+    action, which works with zero items (New, which creates an item or
+    dispatches the agent that makes them), named in the empty text;
+  - its main loop: select an item (the selected row drives the detail,
+    never a fixed first item), edit it (in the native editor or a form),
+    save it (item_update), and generate or regenerate it (a dispatch with
+    that item as items and target; New dispatches with none);
+  - the element at its core: a native editor for pictures, maps or clips,
+    or a form, table, image or video when no editor fits, and why;
+  - its states: busy (the agent's run going: buttons busy, the badge
+    working), error (a refused dispatch or save, said in a caption) and
+    empty; every status is bound to a live source (agent_status, a
+    dispatch's state or error, a command's state), never static text;
 - its recipe, or none and why;
 - the elements it shows, from the catalog in `guide`;
 - every file it reads and every file it writes, with its exact path and what
@@ -327,18 +352,18 @@ will write or that exist (or that the scaffolder's plan creates), and never
 one under .git/ or .polywright/.
 
 Prefer the native elements. A 3D model file in the project goes in a
-model3d, a site in the project in a webview that serves its folder. If
-nothing native can show what a panel needs (a map, a custom canvas), plan a
-webview: a page in the panel's own folder, web/, with the ports it takes and
-emits. A panel with a webview always gets a note saying why nothing native
-fit: that note is a request for an element PolyWright does not have yet.
-A visual editor is always a webview, whatever else `request` says about
-web views: a tile map or level editor, sprite or pixel art, drawing, a
-timeline, a node canvas, image annotation, waveform editing. Plan its
-canvas as a page in web/ with typed ports (the document in, each edit or
-save out), with native forms, tables and buttons around it, and never as
-number inputs. When it saves a binary file (a PNG sprite sheet, a WAV),
-plan a port typed with that file's media type piped to a file sink for it.
+model3d, a site in the project in a webview that serves its folder. A
+visual editor is native, never a table or a form of numbers: compose it
+from the catalog's primitives in `guide`, starting from the editor recipe
+`recipes` lists for pictures (sprite-editor), tile maps (tile-map) or clips
+in order (clip-timeline). The editor is for the user's own edits; making a
+new picture or clip, or making one again, is still a dispatch to the agent
+that makes that kind. An editor of an item's file loads and saves it
+through an `item_part` sink. Only when nothing native can show what a
+panel needs plan a webview: a page in the panel's own folder, web/, with
+typed ports (the document in, each edit or save out) and native controls
+around it, and a note saying why nothing native fit: that note is a
+request for an element PolyWright does not have yet.
 To preview an interface with no web UI (a desktop app, a device screen, a
 plugin's window, built in code), plan a faithful mock from the app-mock
 recipe: name the source files to read (layouts, widgets, sizes, labels,
@@ -397,11 +422,16 @@ Hand back the panels in `plan`, for PolyWright, which gives each brief to
 one builder. A builder sees only its own brief, its facts and its recipe's
 guide, never this run, so each brief must stand alone:
 - id and title, as planned;
-- brief: the panel's purpose; the elements it shows; every file it reads and
-  writes, with its exact path, what it holds and, for JSON, its schema;
+- brief: the panel's purpose; its user flow (primary job; empty state and
+  its first action; main loop of select, edit, save and generate; the
+  element at its core; busy, error and empty states, each bound to a live
+  source); the elements it shows; every file it reads and writes, with its
+  exact path, what it holds and, for JSON, its schema;
   every command, with its exact argv and its category; every transform,
-  with its input and output media types; any webview and why nothing native
-  fits; for a preview of an app with no web UI, the UI source files to read
+  with its input and output media types; for a kind it edits, the agent
+  that makes it (from `media`) and the dispatch's items and target
+  for New and Make again; any webview and why nothing native fits; for a
+  preview of an app with no web UI, the UI source files to read
   and a request for a faithful mock of its window; for a live view, the
   argv that runs the app and whether its client exists yet; and where it
   is kept (`storage`);
