@@ -27,6 +27,8 @@ zip = { workspace = true }
 image = { workspace = true }
 # pipeui panels: the driver and engine, and their host ports implemented here.
 pipeui-core = { workspace = true, features = ["std-ports"] }
+# Live app views: the protocol text a task writes an app's client from.
+pipeui-surface = { workspace = true }
 notify = { workspace = true }
 notify-debouncer-full = { workspace = true }
 

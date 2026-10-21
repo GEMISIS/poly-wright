@@ -181,6 +181,7 @@ impl Service {
                 task: filer_task(),
                 constraints: Vec::new(),
                 acceptance: Vec::new(),
+                live_view: false,
             },
             definition,
             conversation: owner,

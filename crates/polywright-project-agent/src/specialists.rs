@@ -105,6 +105,7 @@ impl Service {
             task: creator_task(&args),
             constraints: Vec::new(),
             acceptance: Vec::new(),
+            live_view: false,
         };
         let after = After::Design(Box::new(args));
         self.begin_call(id, call, task, after, creator)

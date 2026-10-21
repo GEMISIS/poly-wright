@@ -4793,6 +4793,7 @@ dependencies = [
  "notify",
  "notify-debouncer-full",
  "pipeui-core",
+ "pipeui-surface",
  "polywright-backend",
  "polywright-core",
  "polywright-landing",

@@ -53,6 +53,7 @@ mod fence;
 mod generate;
 mod kept;
 mod land;
+mod live_view;
 mod migrate;
 mod panel_assets;
 mod panel_watch;

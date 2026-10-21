@@ -184,7 +184,11 @@ in a panel only when the project is software.
    and a native element to a web page. For a preview of an app with no web
    UI, read the UI source files your brief names and draw a faithful mock
    of its window (the app-mock recipe): its real layout, widgets, sizes,
-   labels, colours and fonts, never a text summary.
+   labels, colours and fonts, never a text summary. For a live view (an
+   app_view), follow the game-preview or level-editor recipe: the command
+   with `surface` runs the exact argv your brief gives. Never write the
+   app's client or any of its code: if your brief says the client is
+   missing, build the panel anyway, and its view waits for the app.
 3. Submit the panel with submit_output, as JSON: {"id", "title",
    "description", "pipeui"}, where pipeui is a panel document in `guide`'s
    format whose sources read the files you wrote, whose commands are the

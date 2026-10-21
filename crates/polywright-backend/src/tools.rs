@@ -162,6 +162,11 @@ pub struct DispatchArgs {
     /// How to tell it is done.
     #[serde(default)]
     pub acceptance: Vec<String>,
+    /// Whether the task concerns a live app view (adding or fixing the
+    /// client an app uses to render into an `app_view`): the specialist is
+    /// then given the app view protocol to write it from.
+    #[serde(default)]
+    pub live_view: bool,
 }
 
 /// Arguments of [`TASK_STATUS`].
@@ -208,6 +213,10 @@ pub struct FollowUpTaskArgs {
     /// How to tell it is done.
     #[serde(default)]
     pub acceptance: Vec<String>,
+    /// Whether the new task concerns a live app view, as for
+    /// [`DispatchArgs::live_view`].
+    #[serde(default)]
+    pub live_view: bool,
 }
 
 /// The most bytes one asset of a [`PROPOSE_PANEL`] call may have.
@@ -589,6 +598,7 @@ mod tests {
                 task: "Point the preview at dist/index.html".to_string(),
                 constraints: vec![],
                 acceptance: vec![],
+                live_view: false,
             }
         );
     }
@@ -767,6 +777,7 @@ mod tests {
                 task: "Add a clear-done button".to_string(),
                 constraints: vec![],
                 acceptance: vec![],
+                live_view: false,
             }
         );
     }
@@ -969,6 +980,7 @@ mod tests {
             task: "do it".to_string(),
             constraints: vec!["no deps".to_string()],
             acceptance: vec!["tests pass".to_string()],
+            live_view: true,
         };
         let back: DispatchArgs =
             serde_json::from_value(serde_json::to_value(&args).unwrap()).unwrap();
