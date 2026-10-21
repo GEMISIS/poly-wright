@@ -184,15 +184,29 @@ fn the_task_filter_names_the_task_and_widens_on_status() {
         "RUN_COMPLETED"
     ]);
     assert_eq!(
-        events_variables(&task, None),
+        events_variables(&task, None, None),
         json!({ "filter": named, "types": types })
     );
     // Once the run is known, the runs already below it are named too.
     assert_eq!(
-        events_variables(&task, Some("r1")),
+        events_variables(&task, Some("r1"), None),
         json!({
             "filter": { "or": [named, { "ancestorIds": { "has": "r1" } }] },
             "types": types,
+        })
+    );
+    // A reconnect resumes where the last stream got to.
+    let resume = Resume {
+        seq: 41,
+        server_instance: "s1".into(),
+    };
+    assert_eq!(
+        events_variables(&task, Some("r1"), Some(&resume)),
+        json!({
+            "filter": { "or": [named, { "ancestorIds": { "has": "r1" } }] },
+            "types": types,
+            "since": 41,
+            "serverInstance": "s1",
         })
     );
 }
@@ -364,13 +378,28 @@ fn check_variables(document: &str, variables: &Value) -> Result<(), String> {
 #[test]
 fn the_filters_for_runs_below_match_leviath_s_schema() {
     let task = TaskId("task_9".into());
-    for run in [None, Some("r1")] {
-        let variables = events_variables(&task, run);
+    let resume = Resume {
+        seq: 41,
+        server_instance: "s1".into(),
+    };
+    for (run, resume) in [
+        (None, None),
+        (Some("r1"), None),
+        (Some("r1"), Some(&resume)),
+    ] {
+        let variables = events_variables(&task, run, resume);
         assert_eq!(
             check_variables(crate::ops::EVENTS, &variables),
             Ok(()),
             "{variables}"
         );
+    }
+    let ids = json!({ "filter": ids_filter(&["r1".into(), "r2".into()]) });
+    for document in [
+        crate::agent_reads::PLACEMENTS,
+        crate::agent_reads::LAST_TOOLS,
+    ] {
+        assert_eq!(check_variables(document, &ids), Ok(()), "{ids}");
     }
     let read = json!({ "id": "r1", "below": running_below("r1") });
     assert_eq!(check_variables(crate::ops::RUN, &read), Ok(()), "{read}");

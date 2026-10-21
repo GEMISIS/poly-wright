@@ -200,6 +200,8 @@ fn result(status: RunStatus, output: Option<&str>, error: Option<&str>) -> RunRe
         },
         cost: Cost {
             cost_usd: Some("0.25".into()),
+            cost_priced_usd: None,
+            unpriced_calls: 0,
         },
     }
 }
@@ -301,7 +303,10 @@ fn a_tracker_ignores_other_runs_and_transport_frames() {
     let mut out = Vec::new();
     for frame in [
         status_frame("r2", RunStatus::Running, "plan"),
-        Frame::SubscriptionOpenedEvent {},
+        Frame::SubscriptionOpenedEvent {
+            seq: 3,
+            server_instance: "s".into(),
+        },
         Frame::Other,
         Frame::ToolCallFinishedEvent {
             run_id: "r1".into(),
@@ -549,6 +554,7 @@ fn spawn(run: &str, parent: Option<&str>) -> Frame {
         parent_id: parent.map(str::to_string),
         blueprint_name: String::new(),
         at: None,
+        run: None,
     }
 }
 

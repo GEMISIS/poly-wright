@@ -36,6 +36,7 @@ pub mod isolate;
 pub mod rage;
 pub mod spawn;
 
+mod agent_reads;
 mod agents;
 mod capability;
 mod catalog;
@@ -61,8 +62,7 @@ use crate::gql::{Client, backend_error, decode};
 use crate::inputs::{answer_write, spawn_request, task_filter};
 use crate::ops::{ANSWER, AnswerData, CANCEL, FIND, FindData, SPAWN, SpawnData, SpawnOutcome};
 use crate::sidecar::{Ctx, Live, Phase, Sidecar};
-use crate::watch::{Watcher, open, read_run};
-use crate::ws::Socket;
+use crate::watch::{Stream, Watcher, open, read_run};
 
 pub use check::{check, check_now};
 pub use isolate::Isolation;
@@ -316,7 +316,7 @@ impl LeviathBackend {
         serial: u64,
         run_id: String,
         sink: TaskSink,
-        socket: Option<Socket>,
+        socket: Option<Stream>,
     ) {
         let watcher = Watcher::new(Arc::clone(&self.sidecar), sink, task.clone(), run_id);
         let watcher = tokio::spawn(watcher.run(socket));
@@ -351,10 +351,10 @@ impl LeviathBackend {
     /// its spawn so no frame is missed, or before following `run`; `None`
     /// when the sidecar has none or it will not open (the watcher then tries
     /// again, reading the run meanwhile).
-    async fn subscribe(&self, live: &Live, task: &TaskId, run: Option<&str>) -> Option<Socket> {
+    async fn subscribe(&self, live: &Live, task: &TaskId, run: Option<&str>) -> Option<Stream> {
         let endpoint = live.client.endpoint();
         match endpoint.subscriptions {
-            true => open(endpoint, task, run, self.sidecar.timings().ws)
+            true => open(endpoint, task, run, None, self.sidecar.timings().ws)
                 .await
                 .inspect_err(|error| {
                     tracing::warn!(%error, "could not subscribe before the spawn");

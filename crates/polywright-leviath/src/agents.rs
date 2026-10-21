@@ -9,7 +9,9 @@
 //! watcher sends the tree only then, and at most four times a second.
 //!
 //! What a run handed in and the end of its log are read apart from the
-//! tree, by [`detail`], only for a row the user opens.
+//! tree, by [`detail`], only for a row the user opens. The work item a
+//! fan-out worker runs, which names its row, and the tool a run was in when
+//! frames were lost, are read once ([`crate::agent_reads`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -22,7 +24,7 @@ use serde_json::json;
 use crate::events::{cap, cost_micros};
 use crate::gql::{Client, GqlError, backend_error, decode};
 use crate::inputs::below;
-use crate::ops::{Below, Cost, RunState, RunStatus, StageName, WaitReason};
+use crate::ops::{Below, Cost, RunState, RunStatus, Specced, StageName, WaitReason};
 
 /// A run and a page of the runs below it, oldest first, with what the tree
 /// shows of each.
@@ -46,7 +48,7 @@ fragment PolywrightAgent on RunOutput {
   startedAt updatedAt workingSecs
   active { bankedSecs since }
   usage { promptTokens completionTokens }
-  cost { costUsd }
+  cost { costUsd costPricedUsd unpricedCalls }
 }";
 
 /// What a run handed in, and the end of its current stage's log.
@@ -258,11 +260,16 @@ fn note(state: AgentState, wait: Option<&WaitReason>, error: Option<&str>) -> Op
     note.map(|note| cap(&note, 200))
 }
 
-/// What to call a run: its title, else its graph's name, else its id.
-fn label(title: Option<&str>, blueprint: &str, run: &str) -> String {
-    let title = title.map(str::trim).filter(|title| !title.is_empty());
-    let blueprint = Some(blueprint.trim()).filter(|name| !name.is_empty());
-    title.or(blueprint).unwrap_or(run).to_string()
+/// What to call a run: the work item it runs, for a fan-out worker, else
+/// its title, else its graph's name, else its id.
+fn label(item: Option<&str>, title: Option<&str>, blueprint: &str, run: &str) -> String {
+    let found = named(item).or(named(title)).or(named(Some(blueprint)));
+    found.unwrap_or(run).to_string()
+}
+
+/// `name`, trimmed, unless that leaves nothing.
+fn named(name: Option<&str>) -> Option<&str> {
+    name.map(str::trim).filter(|name| !name.is_empty())
 }
 
 /// The tree of one run, as frames, re-reads and [`TREE`] built it.
@@ -277,6 +284,11 @@ pub struct AgentBook {
     /// Runs below still going that the last re-read counted but did not
     /// list, past the page it reads.
     unlisted: u32,
+    /// The work item each fan-out worker runs, by run.
+    items: BTreeMap<String, String>,
+    /// The runs whose spec was read, so whose work item is known or known
+    /// to be none.
+    placed: BTreeSet<String>,
     /// Whether it changed since it was last taken.
     dirty: bool,
 }
@@ -289,6 +301,8 @@ impl AgentBook {
             nodes: BTreeMap::new(),
             order: Vec::new(),
             unlisted: 0,
+            items: BTreeMap::new(),
+            placed: BTreeSet::new(),
             dirty: false,
         };
         book.join(AgentNode::new(root, None, root));
@@ -318,12 +332,25 @@ impl AgentBook {
         self.dirty |= *node != before;
     }
 
-    /// `run` spawned below `parent`, at `at`, running `blueprint`.
-    pub fn spawned(&mut self, run: &str, parent: &str, blueprint: &str, at: Option<u64>) {
+    /// `run` spawned below `parent`, at `at`, running `blueprint`; `spec`,
+    /// when the frame read it, says what it runs.
+    pub fn spawned(
+        &mut self,
+        run: &str,
+        parent: &str,
+        blueprint: &str,
+        at: Option<u64>,
+        spec: Option<&Specced>,
+    ) {
         if !self.contains(run) {
-            let mut node = AgentNode::new(run, Some(parent), &label(None, blueprint, run));
-            node.started_at = at;
-            return self.join(node);
+            let node = AgentNode::new(run, Some(parent), &label(None, None, blueprint, run));
+            self.join(AgentNode {
+                started_at: at,
+                ..node
+            });
+        }
+        if let Some(spec) = spec.filter(|spec| spec.spec.is_some()) {
+            self.place(run, spec.work_item());
         }
         self.edit(run, |node| {
             node.parent = Some(parent.to_string());
@@ -343,10 +370,12 @@ impl AgentBook {
         title: Option<&str>,
     ) {
         let state = agent_state(status, wait);
+        let named = self.items.contains_key(run);
+        let title = title.filter(|title| !title.trim().is_empty() && !named);
         self.edit(run, |node| {
             node.state = state;
             node.note = note(state, wait, None);
-            if let Some(title) = title.filter(|title| !title.trim().is_empty()) {
+            if let Some(title) = title {
                 node.label = title.trim().to_string();
             }
             moved_to(node, Some(stage));
@@ -361,6 +390,42 @@ impl AgentBook {
     /// `run` called `tool`.
     pub fn tool(&mut self, run: &str, tool: &str) {
         self.edit(run, |node| node.tool = Some(tool.to_string()));
+    }
+
+    /// `run`'s journal says it called `tool` last, as read after frames were
+    /// lost: taken unless it ended meanwhile or a frame named a tool since.
+    pub fn last_tool(&mut self, run: &str, tool: &str) {
+        self.edit(run, |node| {
+            if node.tool.is_none() && !node.state.is_terminal() {
+                node.tool = Some(tool.to_string());
+            }
+        });
+    }
+
+    /// The runs still going whose tool is not known, the task's included,
+    /// in the order they joined.
+    pub fn toolless(&self) -> Vec<String> {
+        let unknown = |node: &&AgentNode| !node.state.is_terminal() && node.tool.is_none();
+        let nodes = self.order.iter().filter_map(|run| self.nodes.get(run));
+        nodes.filter(unknown).map(|node| node.run.clone()).collect()
+    }
+
+    /// `run`'s spec was read: it runs `item`, or, with `None`, no work item.
+    /// A worker's row is named by its item from then on.
+    pub fn place(&mut self, run: &str, item: Option<&str>) {
+        self.placed.insert(run.to_string());
+        let Some(item) = named(item) else {
+            return;
+        };
+        self.items.insert(run.to_string(), item.to_string());
+        self.edit(run, |node| node.label = item.to_string());
+    }
+
+    /// The runs below the task's whose spec is not read yet, in the order
+    /// they joined.
+    pub fn unplaced(&self) -> Vec<String> {
+        let unread = |run: &&String| **run != self.root && !self.placed.contains(*run);
+        self.order.iter().filter(unread).cloned().collect()
     }
 
     /// `run` ended in `status`, at `at`.
@@ -451,7 +516,10 @@ impl AgentBook {
             if !self.contains(&run.id) {
                 self.join(AgentNode::new(&run.id, parent.as_deref(), &run.id));
             }
-            self.edit(&run.id, |node| read_into(node, run, parent));
+            let item = self.items.get(&run.id).cloned();
+            self.edit(&run.id, |node| {
+                read_into(node, run, parent, item.as_deref());
+            });
         }
         if fetched.whole {
             self.unlisted = 0;
@@ -502,12 +570,13 @@ fn ended(node: &mut AgentNode, state: AgentState, error: Option<&str>, at: Optio
     }
 }
 
-/// Take what [`TREE`] read of `run` into `node`.
-fn read_into(node: &mut AgentNode, run: &AgentRun, parent: Option<String>) {
+/// Take what [`TREE`] read of `run` into `node`, a worker on `item` when it
+/// is one.
+fn read_into(node: &mut AgentNode, run: &AgentRun, parent: Option<String>, item: Option<&str>) {
     let wait = run.wait_reason.as_ref();
     let state = agent_state(run.status, wait);
     node.parent = parent;
-    node.label = label(run.title.as_deref(), &run.blueprint_name, &run.id);
+    node.label = label(item, run.title.as_deref(), &run.blueprint_name, &run.id);
     node.state = state;
     node.note = note(state, wait, run.error.as_deref());
     let stage = run.current_stage.as_ref().map(|stage| stage.name.as_str());
@@ -526,8 +595,13 @@ fn read_into(node: &mut AgentNode, run: &AgentRun, parent: Option<String>) {
     node.tokens = run.usage.map_or(node.tokens, |usage| {
         usage.prompt_tokens.saturating_add(usage.completion_tokens)
     });
-    let cost = run.cost.as_ref().and_then(|cost| cost.cost_usd.as_deref());
-    node.cost_micros = cost.and_then(cost_micros);
+    let cost = run.cost.as_ref();
+    let usd = |usd: Option<&String>| usd.map(String::as_str).and_then(cost_micros);
+    node.cost_micros = cost.and_then(|cost| usd(cost.cost_usd.as_ref()));
+    let priced = cost.and_then(|cost| usd(cost.cost_priced_usd.as_ref()));
+    node.priced_micros = priced.unwrap_or(0);
+    // Leviath's rule: no whole cost means some call went unpriced.
+    node.unpriced = cost.is_some_and(|cost| cost.cost_usd.is_none() || cost.unpriced_calls > 0);
 }
 
 #[cfg(test)]

@@ -1,12 +1,17 @@
 //! Following one task's run until it ends.
 //!
 //! Over the `runEvents` subscription when the sidecar serves it, otherwise by
-//! reading the run once a second. Delivery on the subscription is
-//! at-most-once and Leviath keeps no replay (gap G9), so the run is read
-//! again whenever something may have been missed: after every (re)connect, on
-//! `EventsDroppedEvent` and `DaemonLinkChangedEvent`, and on a slow timer.
-//! When the sidecar dies the watcher waits for its restart and picks up where
-//! the run is.
+//! reading the run once a second. The watcher keeps the number of the last
+//! frame it read and the server that numbered it, and a new subscription
+//! resumes from there: the server replays the frames it kept since, so a
+//! blip loses none. When it cannot (another server process, or frames older
+//! than it keeps) it says so with an `EventsDroppedEvent`, and the watcher
+//! reads again what frames would have told it: the tool each live run is in
+//! ([`crate::agent_reads`]), as it does once when it starts. The run itself
+//! is read again whenever something may have been missed: after every
+//! (re)connect, on `EventsDroppedEvent` and `DaemonLinkChangedEvent`, and on
+//! a slow timer. When the sidecar dies the watcher waits for its restart and
+//! picks up where the run is.
 //!
 //! When the subscription will not open, or is lost, while the sidecar is up,
 //! the run is read on the poll timer until the next try at the subscription,
@@ -15,7 +20,8 @@
 //!
 //! The task's tree of agents ([`crate::agents`]) is read whole when the
 //! watcher starts, every [`crate::Timings::agents`] while it follows, and
-//! once more as the run ends; the frames move it in between. It goes to the
+//! once more as the run ends; the frames move it in between. After each
+//! read, the work item of any worker not seen yet names its row. It goes to the
 //! sink as a [`TaskEvent::Agents`] when it changed, at most once per
 //! [`crate::Timings::agents_flush`], and always just before the task's last
 //! event. A tree that cannot be read is tried again on the next tick; it
@@ -31,11 +37,14 @@ use polywright_core::task::TaskStatus;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
+use crate::agent_reads::{MAX_READS, last_tools, placements};
 use crate::agents::fetch;
 use crate::events::{Next, Tracker};
 use crate::gql::{Client, Endpoint, GqlError, decode, read_response};
 use crate::inputs::{events_variables, running_below};
-use crate::ops::{EVENTS, EventData, Frame, RESULT, RUN, ResultData, RunData, RunResult};
+use crate::ops::{
+    EVENTS, EventData, Frame, RESULT, RUN, ResultData, Resume, RunData, RunResult, frame_seq,
+};
 use crate::preflight::describe;
 use crate::sidecar::{Live, Phase, Sidecar, backoff};
 use crate::ws::{Incoming, Socket};
@@ -44,31 +53,49 @@ use crate::ws::{Incoming, Socket};
 /// is lost.
 pub const STREAM_FAILURES: u32 = 5;
 
+/// A live subscription, and where its stream starts.
+pub struct Stream {
+    /// The socket that carries it.
+    pub socket: Socket,
+    /// The opening frame's number, and the server that numbered it.
+    pub opened: Resume,
+}
+
 /// Open a socket subscribed to `task`'s runs and the runs below them, and
 /// wait for the opening frame, which says the subscription is live. `run` is
-/// the task's run, once Leviath has named it.
+/// the task's run, once Leviath has named it; `resume`, where an earlier
+/// stream got to, replays the frames since.
 pub async fn open(
     endpoint: &Endpoint,
     task: &TaskId,
     run: Option<&str>,
+    resume: Option<&Resume>,
     timeout: Duration,
-) -> Result<Socket, String> {
+) -> Result<Stream, String> {
     let mut socket = Socket::connect(endpoint, timeout).await?;
+    let variables = events_variables(task, run, resume);
     // A write that fails here shows as the wait below failing.
-    let _ = socket.subscribe(EVENTS, events_variables(task, run)).await;
-    tokio::time::timeout(timeout, opened(&mut socket))
+    let _ = socket.subscribe(EVENTS, variables).await;
+    let opened = tokio::time::timeout(timeout, opened(&mut socket))
         .await
         .map_err(|_| "the subscription did not open in time".to_string())??;
-    Ok(socket)
+    Ok(Stream { socket, opened })
 }
 
-/// Read until the opening frame.
-async fn opened(socket: &mut Socket) -> Result<(), String> {
+/// Read until the opening frame, and say where its stream starts.
+async fn opened(socket: &mut Socket) -> Result<Resume, String> {
     loop {
         match socket.recv().await {
             Incoming::Next(payload) => {
-                if let Ok(Frame::SubscriptionOpenedEvent {}) = frame(&payload) {
-                    return Ok(());
+                if let Ok(Frame::SubscriptionOpenedEvent {
+                    seq,
+                    server_instance,
+                }) = frame(&payload)
+                {
+                    return Ok(Resume {
+                        seq,
+                        server_instance,
+                    });
                 }
             }
             Incoming::Ping => {
@@ -136,6 +163,11 @@ pub struct Watcher {
     next_tree: Instant,
     /// The earliest the tree may be sent next.
     next_flush: Instant,
+    /// Where the stream got to, for the next subscription to resume from.
+    resume: Option<Resume>,
+    /// Whether frames were lost that no replay brings back, so the tool
+    /// each live run is in is read on the next read of the tree.
+    resync: bool,
 }
 
 impl Watcher {
@@ -148,12 +180,15 @@ impl Watcher {
             failures: 0,
             next_tree: Instant::now(),
             next_flush: Instant::now(),
+            resume: None,
+            // Started, or started again: what any frame said before is lost.
+            resync: true,
         }
     }
 
     /// Follow the run until it ends or the window closes. `socket` is the
     /// subscription opened before the run was spawned, when there is one.
-    pub async fn run(mut self, mut socket: Option<Socket>) {
+    pub async fn run(mut self, mut socket: Option<Stream>) {
         let reconnect = self.sidecar.timings().reconnect;
         while let Some(live) = self.wait_live().await {
             let step = match live.client.endpoint().subscriptions {
@@ -169,7 +204,7 @@ impl Watcher {
 
     /// Follow over subscriptions, reading the run on a timer whenever one
     /// will not open or is lost, until the run ends or the sidecar is lost.
-    async fn subscribed(&mut self, live: &Live, mut socket: Option<Socket>) -> Step {
+    async fn subscribed(&mut self, live: &Live, mut socket: Option<Stream>) -> Step {
         loop {
             let step = self.follow(live, socket.take()).await;
             if step != Step::Stream {
@@ -221,18 +256,20 @@ impl Watcher {
     }
 
     /// Follow over the subscription until the run ends or the socket is lost.
-    async fn follow(&mut self, live: &Live, socket: Option<Socket>) -> Step {
+    async fn follow(&mut self, live: &Live, stream: Option<Stream>) -> Step {
         let timings = self.sidecar.timings().clone();
-        let mut socket = match socket {
-            Some(socket) => socket,
+        let stream = match stream {
+            Some(stream) => stream,
             None => match self.subscribe(live, timings.ws).await {
-                Ok(socket) => socket,
+                Ok(stream) => stream,
                 Err(error) => {
                     tracing::warn!(%error, "could not subscribe to a Leviath run");
                     return Step::Stream;
                 }
             },
         };
+        let mut socket = stream.socket;
+        self.opened(stream.opened);
         self.failures = 0;
         self.tracker.set_stream_lost(false);
         let step = self.reread(live).await;
@@ -291,10 +328,29 @@ impl Watcher {
     }
 
     /// Subscribe again to the task's runs, the runs already below its own
-    /// included.
-    async fn subscribe(&self, live: &Live, timeout: Duration) -> Result<Socket, String> {
-        let run = Some(self.tracker.run_id());
-        open(live.client.endpoint(), self.tracker.task(), run, timeout).await
+    /// included, resuming where the last stream got to.
+    async fn subscribe(&self, live: &Live, timeout: Duration) -> Result<Stream, String> {
+        let (task, run) = (self.tracker.task(), Some(self.tracker.run_id()));
+        let resume = self.resume.as_ref();
+        open(live.client.endpoint(), task, run, resume, timeout).await
+    }
+
+    /// Take in where a new stream starts. One served by another process
+    /// than the last cannot take up where it left off: what it missed is
+    /// read again. (Frames too old to replay are announced by a frame.)
+    fn opened(&mut self, opened: Resume) {
+        let last = self.resume.as_ref();
+        if last.is_some_and(|last| last.server_instance != opened.server_instance) {
+            self.resynced();
+        }
+        self.resume = Some(opened);
+    }
+
+    /// Frames were lost for good: read the tool each live run is in, with
+    /// the tree, at once.
+    fn resynced(&mut self) {
+        self.resync = true;
+        self.next_tree = Instant::now();
     }
 
     /// Follow by reading the run on a timer: for good, for a sidecar without
@@ -315,10 +371,17 @@ impl Watcher {
         }
     }
 
-    /// Take in one `next` payload.
+    /// Take in one `next` payload, noting how far the stream got.
     fn on_payload(&mut self, payload: &Value) -> Next {
+        let seq = payload.get("data").and_then(frame_seq);
+        if let (Some(seq), Some(resume)) = (seq, self.resume.as_mut()) {
+            resume.seq = resume.seq.max(seq);
+        }
         match frame(payload) {
             Ok(frame) => {
+                if let Frame::EventsDroppedEvent { .. } = frame {
+                    self.resynced();
+                }
                 let mut out = Vec::new();
                 let next = self.tracker.frame(&frame, &mut out);
                 self.emit(out);
@@ -401,9 +464,10 @@ impl Watcher {
     /// Read the task's tree of agents whole, and take it in.
     async fn read_tree(&mut self, live: &Live) {
         let timings = self.sidecar.timings();
+        let request = timings.request;
         self.next_tree = Instant::now() + timings.agents;
         let root = self.tracker.run_id().to_string();
-        match fetch(&live.client, &root, timings.request).await {
+        match fetch(&live.client, &root, request).await {
             Ok(fetched) => {
                 let mut out = Vec::new();
                 self.tracker.fetched(&fetched, &mut out);
@@ -411,6 +475,52 @@ impl Watcher {
             }
             Err(error) => tracing::warn!(%error, "could not read a Leviath run's agents"),
         }
+        self.read_placements(live, request).await;
+        if self.resync {
+            self.read_last_tools(live, request).await;
+        }
+    }
+
+    /// Read the work item of each worker in the tree whose spec is not read
+    /// yet, the first [`MAX_READS`] of them. A worker asked about is never
+    /// asked again, listed or not: its spec does not change.
+    async fn read_placements(&mut self, live: &Live, timeout: Duration) {
+        let unplaced = self.tracker.agents().unplaced();
+        if unplaced.is_empty() {
+            return;
+        }
+        let found = match placements(&live.client, &unplaced, timeout).await {
+            Ok(found) => found,
+            Err(error) => {
+                tracing::warn!(%error, "could not read what Leviath's workers work on");
+                return;
+            }
+        };
+        let book = self.tracker.agents();
+        for run in unplaced.iter().take(MAX_READS) {
+            let item = found.iter().find(|(id, _)| id == run);
+            book.place(run, item.and_then(|(_, item)| item.as_deref()));
+        }
+    }
+
+    /// Read the tool each live run whose tool is not known called last, the
+    /// first [`MAX_READS`] of them, once after frames were lost.
+    async fn read_last_tools(&mut self, live: &Live, timeout: Duration) {
+        let toolless = self.tracker.agents().toolless();
+        let found = match toolless.is_empty() {
+            true => Vec::new(),
+            false => match last_tools(&live.client, &toolless, timeout).await {
+                Ok(found) => found,
+                Err(error) => {
+                    tracing::warn!(%error, "could not read the tools Leviath's runs are in");
+                    return;
+                }
+            },
+        };
+        self.resync = false;
+        let mut out = Vec::new();
+        self.tracker.last_tools(&found, &mut out);
+        self.emit(out);
     }
 
     /// Send the tree when it changed, and either `now` says to or it has
@@ -434,3 +544,7 @@ mod tests;
 #[cfg(test)]
 #[path = "sub_agents_tests.rs"]
 mod sub_agents_tests;
+
+#[cfg(test)]
+#[path = "resume_tests.rs"]
+mod resume_tests;

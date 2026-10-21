@@ -97,9 +97,12 @@ fn a_run_s_state_reads_as_an_agent_s() {
 
 #[test]
 fn a_run_is_called_by_its_title_then_its_graph_then_its_id() {
-    assert_eq!(label(Some(" Build docs "), "builder", "r"), "Build docs");
-    assert_eq!(label(Some("  "), "builder", "r"), "builder");
-    assert_eq!(label(None, " ", "r"), "r");
+    assert_eq!(
+        label(None, Some(" Build docs "), "builder", "r"),
+        "Build docs"
+    );
+    assert_eq!(label(None, Some("  "), "builder", "r"), "builder");
+    assert_eq!(label(None, None, " ", "r"), "r");
 }
 
 #[test]
@@ -193,16 +196,16 @@ fn sub_agents_end_by_status_or_completion_with_what_went_wrong() {
     tracker.frame(&spawned("r2", "r1", "a", 1), &mut out);
     assert_eq!(node(&tracker.agents().take(), "r2").state, AgentState::Done);
     let mut book = AgentBook::new("r1");
-    book.spawned("r2", "r1", "a", None);
+    book.spawned("r2", "r1", "a", None, None);
     book.status("r2", RunStatus::Running, "", None, None);
-    book.spawned("r2", "r1", "a", None);
+    book.spawned("r2", "r1", "a", None, None);
     assert_eq!(node(&book.take(), "r2").state, AgentState::Starting);
 }
 
 #[test]
 fn a_parked_run_says_what_it_waits_for_and_a_title_names_it() {
     let mut book = AgentBook::new("r1");
-    book.spawned("r2", "r1", "worker", None);
+    book.spawned("r2", "r1", "worker", None, None);
     let long = "x".repeat(300);
     let remedy = wait(true, Some(&long));
     book.status(
@@ -284,8 +287,8 @@ fn below(total: u32, ids: &[&str]) -> Below {
 #[test]
 fn a_re_read_says_which_runs_below_are_still_going() {
     let mut book = AgentBook::new("r1");
-    book.spawned("r2", "r1", "a", None);
-    book.spawned("r3", "r1", "b", None);
+    book.spawned("r2", "r1", "a", None, None);
+    book.spawned("r3", "r1", "b", None, None);
     book.completed("r2", RunStatus::Complete, None, None);
     // r2 is going after all, r4 was missed, and r3 is past the page.
     book.listed(&below(3, &["r2", "r4"]));

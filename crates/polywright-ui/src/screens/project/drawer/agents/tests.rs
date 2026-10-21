@@ -1,7 +1,7 @@
 //! The Agents tree's words: states, what an agent is doing, times, tokens
 //! and cost, and how answers and logs are cut.
 
-use polywright_core::agents::{AgentNode, AgentState, Rollup};
+use polywright_core::agents::{AgentNode, AgentState, Rollup, Spend};
 
 use super::*;
 
@@ -72,9 +72,34 @@ fn a_row_adds_up_its_own_spend_or_its_subtree_s() {
         running: 1,
         working_secs: 130,
         tokens: 0,
-        cost_micros: None,
+        cost: Spend::default(),
     };
     assert_eq!(spent(&own, Some(&rollup), 0), "3 agents · worked 2m 10s");
+}
+
+#[test]
+fn a_cost_with_an_unpriced_call_reads_as_at_least_or_unknown() {
+    let whole = Spend {
+        priced_micros: 40_000,
+        unpriced: false,
+        read: true,
+    };
+    assert_eq!(spend(&whole).as_deref(), Some("$0.04"));
+    let part = Spend {
+        unpriced: true,
+        ..whole
+    };
+    assert_eq!(spend(&part).as_deref(), Some("\u{2265} $0.04"));
+    let none = Spend {
+        priced_micros: 0,
+        ..part
+    };
+    assert_eq!(spend(&none).as_deref(), Some(COST_UNKNOWN));
+    assert_eq!(spend(&Spend::default()), None);
+    let mut own = node(AgentState::Running);
+    own.priced_micros = 40_000;
+    own.unpriced = true;
+    assert_eq!(spent(&own, None, 0), "worked 0s · \u{2265} $0.04");
 }
 
 #[test]

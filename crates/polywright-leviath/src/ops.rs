@@ -67,13 +67,30 @@ pub const ANSWER: &str = "mutation PolywrightAnswer($request: AnswerInteractionR
 }";
 
 /// The frames of one task's runs and of every run below them, its
-/// specialist's sub-agents, as they spawn.
-pub const EVENTS: &str =
-    "subscription PolywrightEvents($filter: RunInput, $types: [RunEventType!]) {
-  runEvents(filter: $filter, types: $types, includeDescendants: true) {
+/// specialist's sub-agents, as they spawn. `$since` and `$serverInstance`
+/// resume a stream: the frames the server kept past `$since` come first.
+/// A spawn carries the work item a fan-out worker runs, read once, here,
+/// and never in the polled tree, because it opens the run's file.
+pub const EVENTS: &str = "subscription PolywrightEvents(
+  $filter: RunInput
+  $types: [RunEventType!]
+  $since: BigInt
+  $serverInstance: ID
+) {
+  runEvents(
+    filter: $filter
+    types: $types
+    includeDescendants: true
+    since: $since
+    serverInstance: $serverInstance
+  ) {
     __typename
-    ... on SubscriptionOpenedEvent { seq serverInstance }
-    ... on RunSpawnedEvent { runId parentId blueprintName at }
+    ... on Event { seq }
+    ... on SubscriptionOpenedEvent { serverInstance }
+    ... on RunSpawnedEvent {
+      runId parentId blueprintName at
+      run { spec { placement { workItem } } }
+    }
     ... on RunStatusChangedEvent {
       runId status stage title
       waitReason { reason remedy needsAPerson }
@@ -312,6 +329,48 @@ pub struct Artifacts {
 pub struct Cost {
     /// In dollars, as a decimal string; `None` when some call went unpriced.
     pub cost_usd: Option<String>,
+    /// What the priced calls cost, in dollars, kept while `cost_usd` is
+    /// `None`; `None` from an answer without it.
+    #[serde(default)]
+    pub cost_priced_usd: Option<String>,
+    /// How many calls no provider priced.
+    #[serde(default)]
+    pub unpriced_calls: u32,
+}
+
+/// Where a run sits, as far as PolyWright reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Placement {
+    /// For a fan-out worker, the id of the work item it runs.
+    #[serde(default)]
+    pub work_item: Option<String>,
+}
+
+/// A run as it was resolved, which never changes.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Spec {
+    /// Where it sits.
+    pub placement: Placement,
+}
+
+/// A run, by its spec alone.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Specced {
+    /// Its spec; `None` for a run with no run file yet.
+    #[serde(default)]
+    pub spec: Option<Spec>,
+}
+
+impl Specced {
+    /// The work item it runs, when it is a fan-out worker.
+    pub fn work_item(&self) -> Option<&str> {
+        let placement = &self.spec.as_ref()?.placement;
+        placement
+            .work_item
+            .as_deref()
+            .filter(|item| !item.is_empty())
+    }
 }
 
 /// A run as [`RESULT`] reads it.
@@ -485,7 +544,15 @@ pub struct ProbeData {
 #[serde(tag = "__typename", rename_all_fields = "camelCase")]
 pub enum Frame {
     /// The subscription is live.
-    SubscriptionOpenedEvent {},
+    SubscriptionOpenedEvent {
+        /// The number of the last frame before it, or the `since` it
+        /// resumed from.
+        #[serde(default)]
+        seq: u64,
+        /// The server process numbering the frames.
+        #[serde(default)]
+        server_instance: String,
+    },
     /// A run started: the task's own, or one spawned below it.
     RunSpawnedEvent {
         /// The run.
@@ -498,6 +565,9 @@ pub enum Frame {
         /// When it was sent, in unix seconds.
         #[serde(default)]
         at: Option<u64>,
+        /// The run, for what its spec says; `None` once it is deleted.
+        #[serde(default)]
+        run: Option<Specced>,
     },
     /// A run's status changed.
     RunStatusChangedEvent {
@@ -576,6 +646,20 @@ pub enum Frame {
     /// A frame this build has no name for.
     #[serde(other)]
     Other,
+}
+
+/// Where a stream of frames got to, to resume it from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resume {
+    /// The number of the last frame read.
+    pub seq: u64,
+    /// The server process that numbered it.
+    pub server_instance: String,
+}
+
+/// The number a frame's `data` carries, when it carries one.
+pub fn frame_seq(data: &Value) -> Option<u64> {
+    data.get("runEvents")?.get("seq")?.as_u64()
 }
 
 /// `{ runEvents }`: one frame's `data`.

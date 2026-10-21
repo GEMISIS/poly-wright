@@ -1036,6 +1036,13 @@ input BlueprintInput {
 	"""
 	readPaths: StringListFilter
 	"""
+	Filter on `BlueprintOutput.writePaths`.
+	
+	Globs, relative to the workdir, that every write of a run of this must
+	match. Empty is no limit beyond the workdir; a stage can narrow it.
+	"""
+	writePaths: StringListFilter
+	"""
 	Filter on `BlueprintOutput.dependencies`.
 	
 	What must be on the machine before a run of this will start. A required
@@ -1223,6 +1230,11 @@ type BlueprintOutput implements Node {
 	granting: an entry takes effect only where the host grants it.
 	"""
 	readPaths: [String!]!
+	"""
+	Globs, relative to the workdir, that every write of a run of this must
+	match. Empty is no limit beyond the workdir; a stage can narrow it.
+	"""
+	writePaths: [String!]!
 	"""
 	What must be on the machine before a run of this will start. A required
 	one missing fails the spawn with its remedy; the rest are warnings.
@@ -1452,6 +1464,37 @@ type BuiltinToolOutput implements Tool {
 	origin: ToolOrigin!
 }
 
+"What installing did to the global copy."
+enum BundledToolOutcome {
+	"There was no global tool by that name, and now there is."
+	INSTALLED
+	"The global copy was already this build's, byte for byte."
+	UNCHANGED
+	"""
+	A different global copy was there, an older build's or an edited one,
+	and this build's replaced it.
+	"""
+	REPLACED
+}
+
+"""
+A tool the bundled agents ship that `installBundledTool` can install
+globally, and where this machine stands with it.
+"""
+type BundledToolOutput {
+	"The name a stage grants it by, and the name `installBundledTool` takes."
+	name: String!
+	"What the tool says it does."
+	description: String!
+	"Whether a global tool by this name is on the machine."
+	isInstalled: Boolean!
+	"""
+	Whether that global copy is this build's, byte for byte. False when it
+	is missing, older, or edited, which is when an install changes it.
+	"""
+	isCurrent: Boolean!
+}
+
 "How a failed model call failed, and what happened next."
 type CallFailureOutput {
 	"The kind of failure, as the provider layer names it."
@@ -1577,6 +1620,170 @@ type CapturedRequestOutput {
 	toolCatalogVersion: String!
 	"The version of the assembly that built it."
 	assemblyVersion: String!
+}
+
+"""
+One page of a listing: the items, where to resume, and how many there are
+altogether.
+"""
+type CatalogModelConnection {
+	"The items on this page, at most `first` of them."
+	results: [CatalogModelOutput!]!
+	"Pass as `after` to read the next page. Null when this is the last one."
+	cursor: Cursor
+	"""
+	How many items match, across every page.
+	
+	Counted only when it is selected. For a filter answerable from memory
+	that is free; for one that reads files it is a pass over the store, so
+	ask for it on the first page rather than on every one.
+	"""
+	total: Int!
+}
+
+"""
+Filter on `CatalogModelOutput`. Every field here mirrors the same-named field there; set the ones that have to hold.
+
+`and`, `or` and `not` compose filters of this same type, and `isNull` asks about the value being absent rather than about its contents.
+"""
+input CatalogModelInput {
+	"""
+	Filter on `CatalogModelOutput.modelId`.
+	
+	The model id, as the provider names it.
+	"""
+	modelId: StringFilter
+	"""
+	Filter on `CatalogModelOutput.providerName`.
+	
+	The registry name of the provider that serves it, which is what a
+	blueprint writes and the left half of `provider/model`.
+	"""
+	providerName: StringFilter
+	"""
+	Filter on `CatalogModelOutput.displayName`.
+	
+	The name to show.
+	"""
+	displayName: StringFilter
+	"""
+	Filter on `CatalogModelOutput.inputTypes`.
+	
+	Mime type patterns it takes.
+	"""
+	inputTypes: StringListFilter
+	"""
+	Filter on `CatalogModelOutput.outputTypes`.
+	
+	Mime type patterns it produces.
+	"""
+	outputTypes: StringListFilter
+	"""
+	Filter on `CatalogModelOutput.maxContextTokens`.
+	
+	Context window in tokens, from this build's table.
+	"""
+	maxContextTokens: IntFilter
+	"""
+	Filter on `CatalogModelOutput.maxOutputTokens`.
+	
+	The most one reply may be, in tokens, from this build's table.
+	"""
+	maxOutputTokens: IntFilter
+	"""
+	Filter on `CatalogModelOutput.supportsTools`.
+	
+	Whether the model takes tool definitions.
+	"""
+	supportsTools: BooleanFilter
+	"""
+	Filter on `CatalogModelOutput.isConfigured`.
+	
+	Whether this machine has its provider set up, so a run can route to it.
+	False means connecting the provider is what it takes.
+	
+	For a browser sign-in provider this means turned on, not signed in:
+	`providers` says whether a credential is stored (`signedIn`).
+	"""
+	isConfigured: BooleanFilter
+	"""
+	Filter on `CatalogModelOutput.auth`.
+	
+	How its provider proves who this machine is, which is what connecting
+	it takes: an API key, a browser sign-in, or neither.
+	"""
+	auth: ProviderAuthKindFilter
+	"Every filter in this list has to hold."
+	and: [CatalogModelInput!]
+	"At least one filter in this list has to hold."
+	or: [CatalogModelInput!]
+	"This filter must not hold."
+	not: CatalogModelInput
+	"""
+	Match where the value itself is absent.
+	
+	`true` matches only where there is no value, `false` only where there is one.
+	"""
+	isNull: Boolean
+}
+
+"One sort key a listing of `CatalogModelOutput` runs in, and its direction."
+input CatalogModelOrder {
+	"Which field to order by."
+	field: CatalogModelOrderField!
+	"Which way it runs. Newest or largest first unless you say otherwise."
+	direction: OrderDirection! = DESC
+}
+
+"The fields a listing of `CatalogModelOutput` can be sorted by."
+enum CatalogModelOrderField {
+	"Sort by `CatalogModelOutput.modelId`."
+	MODEL_ID
+	"Sort by `CatalogModelOutput.providerName`."
+	PROVIDER_NAME
+}
+
+"""
+One model this build knows about, whether or not this machine can route to
+it yet.
+
+Read from the tables compiled into the binary, so building the list asks no
+provider anything. A provider this machine has configured may serve more
+than this, or newer models: `models` is what it actually serves.
+"""
+type CatalogModelOutput {
+	"The model id, as the provider names it."
+	modelId: String!
+	"""
+	The registry name of the provider that serves it, which is what a
+	blueprint writes and the left half of `provider/model`.
+	"""
+	providerName: String!
+	"The name to show."
+	displayName: String!
+	"Mime type patterns it takes."
+	inputTypes: [String!]!
+	"Mime type patterns it produces."
+	outputTypes: [String!]!
+	"Context window in tokens, from this build's table."
+	maxContextTokens: Int!
+	"The most one reply may be, in tokens, from this build's table."
+	maxOutputTokens: Int!
+	"Whether the model takes tool definitions."
+	supportsTools: Boolean!
+	"""
+	Whether this machine has its provider set up, so a run can route to it.
+	False means connecting the provider is what it takes.
+	
+	For a browser sign-in provider this means turned on, not signed in:
+	`providers` says whether a credential is stored (`signedIn`).
+	"""
+	isConfigured: Boolean!
+	"""
+	How its provider proves who this machine is, which is what connecting
+	it takes: an API key, a browser sign-in, or neither.
+	"""
+	auth: ProviderAuthKind!
 }
 
 "Arguments for the `check_agent` tool."
@@ -1842,16 +2049,25 @@ input CompactionConfigInput {
 	"""
 	Filter on `CompactionConfigOutput.provider`.
 	
-	The provider that serves the summarizer. Empty when the blueprint
-	names the model alone and the machine's provider order picks one.
+	The provider of the first model it names. Empty when that model is
+	named alone and the machine's provider order picks one, or when it
+	names none.
 	"""
 	provider: StringFilter
 	"""
 	Filter on `CompactionConfigOutput.model`.
 	
-	The model it runs on.
+	The first model it names. Empty when it names none and summarizes on
+	each stage's own model.
 	"""
 	model: StringFilter
+	"""
+	Filter on `CompactionConfigOutput.models`.
+	
+	Every model it names, best first, each written `provider/model` or as
+	a bare model name. Empty when it summarizes on each stage's own model.
+	"""
+	models: StringListFilter
 	"""
 	Filter on `CompactionConfigOutput.systemPrompt`.
 	
@@ -1893,17 +2109,27 @@ input CompactionConfigInput {
 """
 The model that summarizes a region when it fills.
 
-Its own model on purpose: compaction is cheap, frequent and not the work, so
-a run on an expensive model usually summarizes on a small one.
+Usually its own model: compaction is cheap, frequent and not the work, so a
+run on an expensive model usually summarizes on a small one. A blueprint
+that names none summarizes on each stage's own model.
 """
 type CompactionConfigOutput {
 	"""
-	The provider that serves the summarizer. Empty when the blueprint
-	names the model alone and the machine's provider order picks one.
+	The provider of the first model it names. Empty when that model is
+	named alone and the machine's provider order picks one, or when it
+	names none.
 	"""
 	provider: String!
-	"The model it runs on."
+	"""
+	The first model it names. Empty when it names none and summarizes on
+	each stage's own model.
+	"""
 	model: String!
+	"""
+	Every model it names, best first, each written `provider/model` or as
+	a bare model name. Empty when it summarizes on each stage's own model.
+	"""
+	models: [String!]!
 	"What the summarizer is told it is for."
 	systemPrompt: String
 	"The template the region's content is wrapped in."
@@ -2054,6 +2280,11 @@ type ConfigOutput {
 	providers: [ProviderConfigOutput!]!
 	"The custom model gateways `[model_providers]` declares, name-sorted."
 	gateways: [GatewayOutput!]!
+	"""
+	The names of the secrets script tools read by name, sorted. A secret
+	itself never crosses the wire.
+	"""
+	toolCredentials: [String!]!
 	"""
 	Whether providers may be handed files rather than text. Zero data
 	retention turns uploads off whatever this says.
@@ -3261,6 +3492,16 @@ type DaemonIdentityOutput {
 	"Its process id."
 	pid: Int!
 	"""
+	The path of the executable it is running. Null from a daemon too old
+	to report it.
+	"""
+	exe: String
+	"""
+	Its working directory, which is the data directory. Null from a daemon
+	too old to report it.
+	"""
+	cwd: String
+	"""
 	Which tool credentials it can see, by name. Names only: no value ever
 	crosses the wire.
 	
@@ -3330,6 +3571,17 @@ type DaemonStatusOutput {
 	build: String
 	"Its process id."
 	pid: Int
+	"""
+	The path of the executable it is running. Null before any daemon has
+	introduced itself, or from a daemon too old to report it.
+	"""
+	exe: String
+	"""
+	The daemon's working directory, which is the data directory. Null
+	before any daemon has introduced itself, or from a daemon too old to
+	report it.
+	"""
+	cwd: String
 	"""
 	Which tool credentials the daemon can see, by name. Names only: no
 	value crosses the wire.
@@ -3510,9 +3762,22 @@ input DeliveryWrite {
 	callback: CallbackWrite
 	"""
 	Labels for whoever started the run, such as a ticket or a tenant. The
-	run reads none of them, and the run search looks through them.
+	run reads one of them: `leviath.context_scope` puts it in a scope whose
+	runs share the `shared_intents` region. The run search looks through
+	them all.
 	"""
 	metadata: [KeyValueWrite!]
+	"""
+	Your name for this spawn: 1 to 128 letters, digits, `.`, `_`, `:` or
+	`-`. Sent again with the same key and nothing else changed, the
+	request is answered with the run the first one started, marked
+	`deduplicated`, and starts nothing. The same key with a different
+	request is refused with a `CONFLICT` naming the run that holds it. A
+	key is held for as long as its run's record exists. `validateSpawn`
+	only checks its shape. Announced as the `spawn.idempotency`
+	capability.
+	"""
+	idempotencyKey: String
 }
 
 "Refuse the call an ask is about."
@@ -3708,6 +3973,18 @@ type DirectoryOutput {
 	home: String!
 	"This server's own working directory, for a \"here\" shortcut."
 	cwd: String!
+	"""
+	The deepest `--workdir-root` the listed directory sits under, as the
+	server resolved it at startup. Null when the server sets none.
+	"""
+	root: String
+	"""
+	Every `--workdir-root` the server sets, in the order given, each as
+	the server resolved it at startup. A run's workdir may sit under any
+	one of them. Empty when it sets none, so any directory may be listed
+	and named.
+	"""
+	roots: [String!]!
 	"The directories inside, by name."
 	entries: [String!]!
 }
@@ -3882,6 +4159,35 @@ type EffectiveStageSettingsOutput {
 	turn it off.
 	"""
 	tracksTaint: Boolean!
+}
+
+"One `end_conversation` call, which takes nothing."
+type EndConversationCallOutput implements ToolCall {
+	"Tool name, exactly as the model called it."
+	toolName: String!
+	"What the tool does, as this build describes it."
+	toolDescription: String
+	"""
+	The arguments as the model sent them, which for this tool is
+	an empty object unless the model sent something it should not
+	have.
+	"""
+	rawArguments: JSON!
+}
+
+"Which run's conversation to end."
+input EndConversationRequest {
+	"The run in the interactive stage."
+	runId: ID!
+}
+
+"What ending a conversation answers with."
+type EndConversationResult {
+	"""
+	The run, as its record stands. The record can lag the daemon by a
+	moment, so it may still read `WAITING_INPUT` while the stage moves on.
+	"""
+	run: RunOutput!
 }
 
 "Whether a step added entries to a region or replaced them all."
@@ -4966,6 +5272,36 @@ input GatewayWrite {
 	models: [String!]
 }
 
+"Arguments for the `glob` tool."
+type GlobArgsOutput {
+	"The glob each path under `path` is matched against."
+	pattern: String!
+	"""
+	The directory to look under, relative to the working directory. Left
+	out means the working directory itself.
+	"""
+	path: String
+	"Most paths returned."
+	maxResults: Int
+	"Also return what `.gitignore`, `.ignore` or a leading dot hides."
+	includeIgnored: Boolean
+}
+
+"One `glob` call."
+type GlobCallOutput implements ToolCall {
+	"Tool name, exactly as the model called it."
+	toolName: String!
+	"What the tool does, as this build describes it."
+	toolDescription: String
+	"""
+	The arguments as the model sent them, untouched. The typed
+	form beside this is a reading of it, not a replacement.
+	"""
+	rawArguments: JSON!
+	"The call's arguments."
+	args: GlobArgsOutput!
+}
+
 """
 A person approved a call for the run or its stage, or a stage grant
 ended.
@@ -5495,6 +5831,23 @@ input InputValueWrite @oneOf {
 	`provider` and `model`.
 	"""
 	record: [InputEntryWrite!]
+}
+
+"Which bundled tool to install."
+input InstallBundledToolRequest {
+	"""
+	The tool, by the name a stage grants it by: `web_search`, say. A name
+	this build ships no tool under is a miss that lists the ones it does.
+	"""
+	name: String!
+}
+
+"The global tool as it now stands."
+type InstallBundledToolResult {
+	"The global script that was written, with `compiles` on it."
+	script: ScriptOutput!
+	"What installing did to the global copy."
+	outcome: BundledToolOutcome!
 }
 
 """
@@ -6142,6 +6495,43 @@ input InteractionPointStyleFilter {
 }
 
 """
+An ask the run raised was settled: answered, timed out, cancelled,
+or refused before it opened.
+
+A status frame cannot stand in for this, because a run with two
+open asks stays waiting after one is answered.
+"""
+type InteractionSettledEvent implements Event & RunEvent {
+	"""
+	Where this frame sits in this server's own numbering of
+	frames, counting from one.
+	
+	One counter for the server, not one per subscription. Two
+	subscriptions open at once see the same frame under the
+	same number, and a subscription that asked for some frame
+	types sees only those numbers, so gaps are ordinary and say
+	nothing. `EventsDroppedEvent` is what announces a drop.
+	"""
+	seq: BigInt!
+	"When the server sent it, in unix seconds."
+	at: Timestamp!
+	"The run this is about."
+	runId: ID!
+	"The agent's live id in the world, which a run outlives."
+	agentId: ID!
+	"""
+	The ask in the shape every listing serves it in, with
+	`settlement` set to how it ended.
+	"""
+	interaction: InteractionOutput!
+	"""
+	The run this frame is about, as the rest of the API reads
+	it. Null once the run has been deleted.
+	"""
+	run: RunOutput
+}
+
+"""
 Arbitrary JSON, for the few places where the shape is the caller's rather
 than ours: a model's provider-specific parameters, a tool call's arguments,
 an output schema. A typed field is better wherever the type is ours to
@@ -6296,6 +6686,12 @@ type LaunchPolicyOutput {
 	seedCommands: Boolean!
 	"Whether every model request is recorded in the run's journal."
 	captureModelInput: Boolean!
+	"""
+	Write-path layers the run inherited: its request's `writePaths`, and
+	the limits in force where the run that started it was. A write must
+	match a glob of every layer, and of the graph's and its stage's own.
+	"""
+	writePaths: [[String!]!]!
 }
 
 "How much a run is trusted with."
@@ -6327,6 +6723,22 @@ input LaunchWrite {
 	attempt. Read it back on `InferenceAttempt.modelInput`.
 	"""
 	captureModelInput: Boolean! = false
+	"""
+	Globs, relative to the workdir, that every `write_file`, `edit_file`
+	and shell redirect of the run must match, on top of any the graph and
+	its stages set. Child runs and fan-out workers inherit them. A glob
+	that leaves the workdir is refused.
+	"""
+	writePaths: [String!]
+	"""
+	Keep the model's own questions (`ask_user_*` and the like) for a
+	person while `unattended` waives the rest. The tools that ask are
+	offered, and a question waits for an answer as in an attended run.
+	Every child run and fan-out worker keeps its questions too. Nothing
+	changes for an attended run. Allowed on a server started with
+	`--no-remote-yolo`, since it only asks a person more.
+	"""
+	allowQuestions: Boolean! = false
 }
 
 "One line of the ledger was written."
@@ -6359,6 +6771,11 @@ type LedgerStageOutput {
 	runawayWarned: Boolean!
 	"Whether its output cap was raised."
 	outputCapRaised: Boolean!
+	"""
+	`submit_output` calls it made once a visit to it already held an
+	answer.
+	"""
+	resubmissions: Int!
 	"When it started."
 	startedAt: Timestamp
 	"When it ended."
@@ -7977,7 +8394,7 @@ type ModelValueOutput {
 
 """
 The whole write side: the acts on runs and blueprints, plus the ones
-`--allow-admin` opens.
+`--allow-admin` or an admin token opens.
 
 Merged rather than nested, so an admin mutation reads the same as every
 other mutation to a client that is allowed to use it, and does not exist to
@@ -8102,6 +8519,20 @@ type Mutation {
 		"The run, the words, and anything to send with them."
 		request: SendMessageRequest!
 	): SendMessageResult!
+	"""
+	End the conversation of the interactive stage a run is in.
+	
+	An interactive stage waits for the next message after each reply
+	(`WAITING_INPUT`, `waitReason` `AWAITING_MESSAGE`). Ending its
+	conversation moves it on through its ordinary transition, and a final
+	stage completes the run. A stage mid-turn moves on once it has
+	replied. A run that is not in an interactive stage, or has stopped, is
+	a `CONFLICT`.
+	"""
+	endConversation(
+		"The run whose conversation ends."
+		request: EndConversationRequest!
+	): EndConversationResult!
 	"""
 	Delete run records.
 	
@@ -8241,10 +8672,11 @@ type Mutation {
 	"""
 	Change the machine's config.
 	
-	A partial edit in four parts: `set` names the settings to change,
+	A partial edit in six parts: `set` names the settings to change,
 	`clear` the ones to take back to nothing, `providers` the per-provider
-	settings, and the two gateway lists what to add and what to remove.
-	What none of them mentions is left alone. Every refusal happens before
+	settings, the two gateway lists what to add and what to remove, and
+	`toolCredentials` the secrets script tools read by name. What none of
+	them mentions is left alone. Every refusal happens before
 	anything is written, so a request that is going to fail leaves the file
 	as it was.
 	"""
@@ -8269,6 +8701,19 @@ type Mutation {
 		request: DeleteScriptRequest!
 	): DeleteScriptResult!
 	"""
+	Install a tool the bundled agents ship, such as `web_search`, as a
+	global tool every agent and every inline graph can be granted.
+	
+	The source is this build's own copy, so no agent that ships it has to
+	be installed, and calling this again after an upgrade brings the global
+	copy level with the binary. It writes code a run then executes, which
+	is why it sits behind the same flag as `upsertScript`.
+	"""
+	installBundledTool(
+		"The tool to install."
+		request: InstallBundledToolRequest!
+	): InstallBundledToolResult!
+	"""
 	Run the diagnostics that reach the network.
 	
 	The plain `doctor` field answers from the config alone. This one asks a
@@ -8284,9 +8729,9 @@ type Mutation {
 	Make one directory, so a picker can offer "New Folder" rather than one
 	that refuses.
 	
-	The three refusals are told apart on purpose: a path outside
-	`--workdir-root`, a parent that is not there, and a name already taken are
-	three different things to show somebody.
+	The three refusals are told apart on purpose: a path outside every
+	`--workdir-root`, a parent that is not there, and a name already taken
+	are three different things to show somebody.
 	"""
 	createDirectory(
 		"Where to make it, and what to call it."
@@ -8884,6 +9329,48 @@ type OutputSpecOutput {
 	artifacts: [OutputArtifactOutput!]!
 }
 
+"""
+The run's answer was recorded: a `submit_output` call was
+accepted, or an output stage's produced files were taken as its
+answer.
+
+The call is answered inline, so it sends no tool-call frames, and
+without this the answer first shows on `RunCompletedEvent`. A
+refused submission sends nothing; each accepted one sends a frame,
+and the last one is the run's answer.
+"""
+type OutputSubmittedEvent implements Event & RunEvent {
+	"""
+	Where this frame sits in this server's own numbering of
+	frames, counting from one.
+	
+	One counter for the server, not one per subscription. Two
+	subscriptions open at once see the same frame under the
+	same number, and a subscription that asked for some frame
+	types sees only those numbers, so gaps are ordinary and say
+	nothing. `EventsDroppedEvent` is what announces a drop.
+	"""
+	seq: BigInt!
+	"When the server sent it, in unix seconds."
+	at: Timestamp!
+	"The run this is about."
+	runId: ID!
+	"The agent's live id in the world, which a run outlives."
+	agentId: ID!
+	"The stage that submitted it."
+	stage: String!
+	"""
+	What was submitted. `content` is cut to 16 KiB here, with
+	`truncated` set when it was; the run keeps the whole answer.
+	"""
+	finalOutput: FinalOutputOutput!
+	"""
+	The run this frame is about, as the rest of the API reads
+	it. Null once the run has been deleted.
+	"""
+	run: RunOutput
+}
+
 "A `path` input: a path inside the run's working directory."
 type PathInputTypeOutput {
 	"What the path must name."
@@ -9163,6 +9650,8 @@ enum PipelinePhaseKind {
 	PAUSED
 	"Finished."
 	DONE
+	"An interactive stage replied and waits for the next message."
+	AWAITING_MESSAGE
 }
 
 "Arguments for the `present_for_review` tool."
@@ -9216,6 +9705,20 @@ enum ProviderAuthKind {
 	SIGN_IN
 	"Neither: a server on this machine or one that asks for nothing."
 	NONE
+}
+
+"Exact and set tests on `ProviderAuthKind` (API_KEY, SIGN_IN, NONE)."
+input ProviderAuthKindFilter {
+	"Exactly this value."
+	eq: ProviderAuthKind
+	"Anything but this value."
+	ne: ProviderAuthKind
+	"One of these values."
+	in: [ProviderAuthKind!]
+	"None of these values."
+	notIn: [ProviderAuthKind!]
+	"Match where there is no value at all."
+	isNull: Boolean
 }
 
 "One provider this build knows, as this machine has it set up."
@@ -9604,8 +10107,8 @@ type Query {
 	"""
 	The directories under a path, for a file picker.
 	
-	Confined to `--workdir-root` when the operator set one, which is also
-	why `parent` is null at that fence rather than leading above it.
+	Confined to the `--workdir-root`s when the operator set any, which is
+	also why `parent` is null at that fence rather than leading above it.
 	"""
 	directory(
 		"The directory to list. Omitted means this server's own."
@@ -9644,6 +10147,26 @@ type Query {
 		"The model's id: `model:<provider>/<modelId>`."
 		id: ID!
 	): ModelOutput
+	"""
+	Every model this build knows about, on every provider it carries,
+	whether or not this machine has that provider set up.
+	
+	Read from the tables compiled into the binary, so it asks no provider
+	anything. `isConfigured` says whether a run here can route to the
+	model now, and `auth` says what connecting its provider takes. A
+	configured provider may serve more than this: `models` is what it
+	actually serves.
+	"""
+	catalog(
+		"Which models to list. Omitted means all of them."
+		filter: CatalogModelInput,
+		"Sort keys, in priority order. Omitted means provider, then model id, ascending."
+		orderBy: [CatalogModelOrder!],
+		"Page size; capped by the server's page-size cap."
+		first: Int! = 50,
+		"Cursor from the previous page."
+		after: Cursor
+	): CatalogModelConnection!
 	"""
 	The providers a person signs in to through a browser, signed in or not.
 	
@@ -9705,6 +10228,15 @@ type Query {
 	code rather than by anything on the machine.
 	"""
 	toolGroups: [ToolGroupOutput!]!
+	"""
+	The tools the bundled agents ship that `installBundledTool` can
+	install globally, with whether each is installed and current.
+	
+	A bare list: this build carries the set, so it is bounded by the
+	binary rather than by anything on the machine. Readable without
+	`--allow-admin`, so a console can show what an operator could turn on.
+	"""
+	bundledTools: [BundledToolOutput!]!
 	"""
 	Who is on the other end of the control socket.
 	
@@ -11280,8 +11812,17 @@ type RunDeliveryOutput {
 	callbackUrl: String
 	"Whether that post is signed. The secret itself is never read back."
 	callbackSigned: Boolean!
-	"The caller's labels, carried through untouched."
+	"""
+	The caller's labels, carried through untouched. The run reads one of
+	them, `leviath.context_scope`, the scope it shares `shared_intents` in.
+	"""
 	metadata: [MetadataEntryOutput!]!
+	"""
+	The `delivery.idempotencyKey` the run was spawned under, which it
+	holds for as long as its record exists. Null for a run spawned
+	without one.
+	"""
+	idempotencyKey: String
 }
 
 """
@@ -11310,7 +11851,7 @@ The run frames, plus the link frame - a scoped subscriber has to
 learn why its run's frames stopped - plus the two this server
 produces about the subscription itself.
 """
-union RunEventFrame = RunSpawnedEvent | RunStatusChangedEvent | RunRenamedEvent | TokensUpdatedEvent | ContextUpdatedEvent | StageTransitionedEvent | ToolCallStartedEvent | ToolCallFinishedEvent | LogLineWrittenEvent | SpendThresholdCrossedEvent | InteractionOpenedEvent | RunCompletedEvent | DaemonLinkChangedEvent | SubscriptionOpenedEvent | EventsDroppedEvent
+union RunEventFrame = RunSpawnedEvent | RunStatusChangedEvent | RunRenamedEvent | TokensUpdatedEvent | ContextUpdatedEvent | StageTransitionedEvent | ToolCallStartedEvent | ToolCallFinishedEvent | LogLineWrittenEvent | SpendThresholdCrossedEvent | InteractionOpenedEvent | InteractionSettledEvent | OutputSubmittedEvent | RunCompletedEvent | DaemonLinkChangedEvent | SubscriptionOpenedEvent | EventsDroppedEvent
 
 """
 One frame type a run subscription can ask for.
@@ -11344,6 +11885,25 @@ enum RunEventType {
 	SPEND_THRESHOLD_CROSSED
 	"A run parked on a prompt somebody has to answer."
 	INTERACTION_OPENED
+	"""
+	An ask the run raised was settled: answered, timed out, cancelled,
+	or refused before it opened.
+	
+	A status frame cannot stand in for this, because a run with two
+	open asks stays waiting after one is answered.
+	"""
+	INTERACTION_SETTLED
+	"""
+	The run's answer was recorded: a `submit_output` call was
+	accepted, or an output stage's produced files were taken as its
+	answer.
+	
+	The call is answered inline, so it sends no tool-call frames, and
+	without this the answer first shows on `RunCompletedEvent`. A
+	refused submission sends nothing; each accepted one sends a frame,
+	and the last one is the run's answer.
+	"""
+	OUTPUT_SUBMITTED
 	"A run reached a terminal status."
 	RUN_COMPLETED
 }
@@ -11885,8 +12445,9 @@ input RunInput {
 	Caller-supplied metadata from spawn. Values are always strings.
 	
 	Labels for whoever started the run, such as a ticket or a tenant. They
-	are searched by `filter.query` and read back unchanged, and nothing in
-	the run reads them: not a typed extension point.
+	are searched by `filter.query` and read back unchanged. The run reads
+	one of them, `leviath.context_scope`, which puts it in a scope whose
+	runs share the `shared_intents` region; it reads no other.
 	
 	Sorted by key: the daemon keeps these in a hash map, and a listing
 	whose order changes between two identical requests is a diff nobody
@@ -12435,8 +12996,9 @@ type RunOutput implements Node {
 	Caller-supplied metadata from spawn. Values are always strings.
 	
 	Labels for whoever started the run, such as a ticket or a tenant. They
-	are searched by `filter.query` and read back unchanged, and nothing in
-	the run reads them: not a typed extension point.
+	are searched by `filter.query` and read back unchanged. The run reads
+	one of them, `leviath.context_scope`, which puts it in a scope whose
+	runs share the `shared_intents` region; it reads no other.
 	
 	Sorted by key: the daemon keeps these in a hash map, and a listing
 	whose order changes between two identical requests is a diff nobody
@@ -12726,14 +13288,22 @@ enum RunStatus {
 	STARTING
 	"Moving: inferring, calling tools, transitioning."
 	RUNNING
-	"Parked: on a prompt somebody has to answer, or holding for children."
+	"""
+	Parked: on a prompt somebody has to answer, on the next message of an
+	interactive stage (`waitReason` `AWAITING_MESSAGE`), or holding for
+	children.
+	"""
 	WAITING_INPUT
 	"Paused by `lev pause`; resumes with `lev resume`."
 	PAUSED
 	"Finished with an answer or a terminal state."
 	COMPLETE
-	"Every required stage finished but the run still accepts messages."
-	COMPLETE_INTERACTIVE
+	"""
+	No run reaches this state. A run waiting for the next message of an
+	interactive stage is `WAITING_INPUT` with `waitReason`
+	`AWAITING_MESSAGE`.
+	"""
+	COMPLETE_INTERACTIVE @deprecated(reason: "No run reaches this state; an interactive stage waiting for a message is WAITING_INPUT with waitReason AWAITING_MESSAGE. Removed in 0.8.0.")
 	"Unrecoverable failure; `Run.error` carries what went wrong."
 	ERROR
 	"Stopped from outside. Nothing went wrong; somebody decided."
@@ -13338,6 +13908,47 @@ type ScriptVerdictOutput {
 	error: String
 }
 
+"Arguments for the `search_files` tool."
+type SearchFilesArgsOutput {
+	"""
+	What to look for: a regular expression, or plain text when `regex` is
+	false.
+	"""
+	pattern: String!
+	"""
+	The directory or file to search, relative to the working directory.
+	Left out means the working directory itself.
+	"""
+	path: String
+	"Only files whose path matches this glob are searched."
+	glob: String
+	"Read `pattern` as a regular expression. Left out means yes."
+	regex: Boolean
+	"Match regardless of case. Left out means no."
+	caseInsensitive: Boolean
+	"Lines shown before and after each match. Left out means none."
+	contextLines: Int
+	"Most matching lines returned."
+	maxResults: Int
+	"Also search what `.gitignore`, `.ignore` or a leading dot hides."
+	includeIgnored: Boolean
+}
+
+"One `search_files` call."
+type SearchFilesCallOutput implements ToolCall {
+	"Tool name, exactly as the model called it."
+	toolName: String!
+	"What the tool does, as this build describes it."
+	toolDescription: String
+	"""
+	The arguments as the model sent them, untouched. The typed
+	form beside this is a reading of it, not a replacement.
+	"""
+	rawArguments: JSON!
+	"The call's arguments."
+	args: SearchFilesArgsOutput!
+}
+
 """
 Where a run search looks.
 
@@ -13783,6 +14394,11 @@ type ServeLimitsOutput {
 	maxUploadBytes: BigInt!
 	"The per-request deadline, in seconds."
 	requestTimeoutSecs: Int!
+	"""
+	The deadline for `spawnRun` and `validateSpawn`, in seconds, in place
+	of `requestTimeoutSecs`. `0` is none.
+	"""
+	spawnTimeoutSecs: Int!
 }
 
 "What this server itself is, rather than what it is configured to route to."
@@ -13790,13 +14406,22 @@ type ServerInfoOutput {
 	"The API version this server speaks."
 	apiVersion: String!
 	"""
+	The build id of this server: the short git hash it was built from,
+	with `-dirty-` and a digest appended when the tree had uncommitted
+	changes, or `v<version>` when it was built without git. An unreleased
+	build reports the last release's `apiVersion`, so this is how a client
+	tells it apart from that release.
+	"""
+	build: String!
+	"""
 	What this server can do. Check these rather than calling a route and
 	reading a 404, which also means "no such run".
 	"""
 	capabilities: [String!]!
 	"""
-	Whether this server was started with `--allow-admin`, so the mutations
-	that change the machine will run rather than answer `FORBIDDEN`. Worth
+	Whether this request may run the mutations that change the machine,
+	rather than have them answer `FORBIDDEN`: the server was started with
+	`--allow-admin`, or with an admin token this request presented. Worth
 	asking before offering a settings screen that cannot save.
 	"""
 	isAdminEnabled: Boolean!
@@ -14364,8 +14989,9 @@ input SpawnRunRequest {
 	"The final-output shape the caller wants, over the graph's."
 	output: OutputShapeWrite
 	"""
-	Where the run's tools work. Defaults to this server's own directory,
-	and is refused outside `--workdir-root` when the operator set one.
+	Where the run's tools work. Defaults to this server's own directory.
+	When the operator set `--workdir-root`, once or more, it must sit under
+	one of those roots and is refused otherwise.
 	"""
 	workdir: String
 	"How much the run is trusted with."
@@ -14436,6 +15062,13 @@ type SpawnSummaryOutput {
 	inputs: [InputEntryOutput!]!
 	"What it would be trusted with."
 	launch: LaunchPolicyOutput!
+	"What it would answer for itself instead of asking a person."
+	autoAnswers: AutoAnswersOutput!
+	"""
+	Who would answer its prompts, in a line: "approvals waived; questions
+	still reach the user", say.
+	"""
+	attention: String!
 	"The directory its tools would work in."
 	workdir: String!
 	"""
@@ -14459,6 +15092,27 @@ type SpawnedOutput {
 	Empty for most runs.
 	"""
 	warnings: [SpawnIssueOutput!]!
+	"""
+	The event stream's number before the run started. Every frame of the
+	run is numbered above it, so `runEvents(since:)` with this number and
+	the run's id hands over the run from its `RunSpawnedEvent` on. A
+	spawn answered with a run that already existed, rather than a new
+	one, has that run's `RunSpawnedEvent` below this number.
+	"""
+	seq: BigInt!
+	"""
+	The server process that numbered `seq`: pass it as `serverInstance`
+	beside `since`.
+	"""
+	serverInstance: ID!
+	"""
+	True when this answers a request sent again under its
+	`delivery.idempotencyKey`: the run is the one the first request
+	started, nothing new started, and `warnings` are the ones it started
+	with. `seq` is then where the stream stood when this request was
+	asked, above that run's `RunSpawnedEvent`.
+	"""
+	deduplicated: Boolean!
 	"""
 	The run as its record stands. Null in the moment between the daemon
 	starting it and writing its first record; read `runId` then, and ask
@@ -14876,6 +15530,13 @@ input StageInput {
 	"""
 	toolAccepts: ToolAcceptRuleListInput
 	"""
+	Filter on `StageOutput.writePaths`.
+	
+	Globs, relative to the workdir, that this stage's writes must match as
+	well as the blueprint's `writePaths`. Empty adds no limit.
+	"""
+	writePaths: StringListFilter
+	"""
 	Filter on `StageOutput.toolRouting`.
 	
 	Where this stage's tool results land in its context. Null leaves the
@@ -14974,7 +15635,10 @@ enum StageMode {
 	fires.
 	"""
 	AUTONOMOUS
-	"Pauses for a person at every step."
+	"""
+	Takes turns with a person: after each reply it waits for the next
+	message, until the conversation is ended or its idle limit runs out.
+	"""
 	INTERACTIVE
 	"Holds at each declared interaction point instead of at every step."
 	INTERACTIVE_POINTS
@@ -15031,6 +15695,14 @@ input StageModelConfigInput {
 	Null leaves the daemon's own deadline in place.
 	"""
 	requestTimeoutSecs: IntFilter
+	"""
+	Filter on `StageModelConfigOutput.effort`.
+	
+	How hard the stage asks its model to think: low, medium or high. Each
+	provider sends it in its own field, and only to a model that takes one.
+	Null leaves each model at its own default.
+	"""
+	effort: StringFilter
 	"Every filter in this list has to hold."
 	and: [StageModelConfigInput!]
 	"At least one filter in this list has to hold."
@@ -15064,6 +15736,12 @@ type StageModelConfigOutput {
 	Null leaves the daemon's own deadline in place.
 	"""
 	requestTimeoutSecs: Int
+	"""
+	How hard the stage asks its model to think: low, medium or high. Each
+	provider sends it in its own field, and only to a model that takes one.
+	Null leaves each model at its own default.
+	"""
+	effort: String
 }
 
 """
@@ -15264,6 +15942,11 @@ type StageOutput {
 	toolPermissions: [ToolPermissionRuleOutput!]!
 	"What each tool may be handed here, as mime patterns."
 	toolAccepts: [ToolAcceptRuleOutput!]!
+	"""
+	Globs, relative to the workdir, that this stage's writes must match as
+	well as the blueprint's `writePaths`. Empty adds no limit.
+	"""
+	writePaths: [String!]!
 	"""
 	Where this stage's tool results land in its context. Null leaves the
 	daemon's own routing.
@@ -15525,6 +16208,12 @@ input StageRecordInput {
 	"""
 	runawayWarned: BooleanFilter
 	"""
+	Filter on `StageRecordOutput.resubmissions`.
+	
+	`submit_output` calls made here after a visit already held an answer.
+	"""
+	resubmissions: IntFilter
+	"""
 	Filter on `StageRecordOutput.startedAt`.
 	
 	First entry, unix epoch seconds.
@@ -15623,6 +16312,8 @@ type StageRecordOutput {
 	regionPeaks: [RegionPeakOutput!]!
 	"Whether the runaway detector fired here."
 	runawayWarned: Boolean!
+	"`submit_output` calls made here after a visit already held an answer."
+	resubmissions: Int!
 	"First entry, unix epoch seconds."
 	startedAt: Timestamp
 	"Last exit; null while the stage is active."
@@ -15733,6 +16424,17 @@ type StageTransitionedEvent implements Event & RunEvent {
 	included.
 	"""
 	iteration: BigInt!
+	"""
+	The edge it took, by name. Null when the move took no declared
+	edge: a person moved the run, or a fan-out handed it on.
+	"""
+	edge: String
+	"""
+	Why it took that edge: its condition held, a gate let it
+	through, the model chose it, and so on. Null from a daemon that
+	does not say.
+	"""
+	reason: TransitionReason
 	"""
 	The run this frame is about, as the rest of the API reads
 	it. Null once the run has been deleted.
@@ -16293,8 +16995,10 @@ questions: what runs are doing, what the machine is doing, and how one
 update is going. Each opens with a `SubscriptionOpenedEvent` and then
 carries only the frames it is about.
 
-Delivery is at-most-once, so a stream is how a client stays current and not
-how it reconstructs the past: for that, read the run.
+Delivery is at-most-once. A client that was away resumes with `since` and
+the `serverInstance` it was numbered by, and is handed what the server
+still keeps; anything older is announced as a gap, and the run itself is
+how a client reconstructs that.
 """
 type Subscription {
 	"""
@@ -16316,7 +17020,19 @@ type Subscription {
 	
 	Only the filter's in-memory half decides those later checks. A
 	condition that would have to open a file reads as "not matching" for
-	now, and is asked again on that run's next frame.
+	now, and is asked again on that run's next status change.
+	
+	A run whose spawn frame arrives before the server has its record is
+	asked again on each of its frames, whatever the filter names, and its
+	frames are held meanwhile. Once the record is there the run joins with
+	those frames, spawn first, or is dropped with them.
+	
+	`since` resumes a stream: the frames this server still keeps that are
+	numbered above it arrive first, in order, and then the live ones, with
+	nothing missed or repeated between. Pass the `serverInstance` that
+	numbered `since`. When it names another process, or `since` is older
+	than what is kept, an `EventsDroppedEvent` follows the opening frame:
+	re-read what you show.
 	
 	Filter fields that describe a listing rather than a run - `query`,
 	`sort` and their neighbours - have nothing to describe on a stream and
@@ -16332,7 +17048,11 @@ type Subscription {
 		"Only these frame types; omitted or empty means all of them."
 		types: [RunEventType!],
 		"Include the sub-agents of the runs in scope, as they spawn."
-		includeDescendants: Boolean! = false
+		includeDescendants: Boolean! = false,
+		"Resume after this frame number: replay the kept frames above it first."
+		since: BigInt,
+		"The `serverInstance` that numbered `since`."
+		serverInstance: ID
 	): RunEventFrame!
 	"""
 	What is happening to the machine this server runs on.
@@ -16341,10 +17061,17 @@ type Subscription {
 	the config file, and the progress of a self-update. `/ws` mixes these
 	in with everything else; here they are their own stream, so a settings
 	screen subscribes to them without seeing a fleet's worth of log lines.
+	
+	`since` and `serverInstance` resume it the way they resume
+	`runEvents`.
 	"""
 	machineEvents(
 		"Only these frame types; omitted or empty means all of them."
-		types: [MachineEventType!]
+		types: [MachineEventType!],
+		"Resume after this frame number: replay the kept frames above it first."
+		since: BigInt,
+		"The `serverInstance` that numbered `since`."
+		serverInstance: ID
 	): MachineEventFrame!
 	"""
 	How one update started by `startUpdate` is going.
@@ -16370,8 +17097,10 @@ without a second request.
 type SubscriptionOpenedEvent implements Event {
 	"""
 	The number the last frame before this subscription carried, or zero on
-	a server that has sent none. Every frame on this subscription has a
-	number above it, though not every number above it arrives here.
+	a server that has sent none. A subscription resumed with `since` on
+	this server carries that number instead. Every frame on this
+	subscription has a number above it, though not every number above it
+	arrives here.
 	"""
 	seq: BigInt!
 	"When the subscription opened, in unix seconds."
@@ -16852,6 +17581,16 @@ type ToolCallStartedEvent implements Event & RunEvent {
 	"The tool called."
 	tool: String!
 	"""
+	The arguments the model sent, cut to fit 4 KiB serialized. Long
+	strings are shortened first, so a path beside a large file's
+	content stays whole. The journal keeps them uncut, on
+	`Run.executions`. Always an object: a daemon too old to send
+	arguments gives `{}`.
+	"""
+	arguments: JSON!
+	"Whether `arguments` was cut to fit."
+	argumentsTruncated: Boolean!
+	"""
 	The run this frame is about, as the rest of the API reads
 	it. Null once the run has been deleted.
 	"""
@@ -16884,6 +17623,25 @@ type ToolConnection {
 	same directories could not use.
 	"""
 	skipped: [SkippedToolOutput!]!
+}
+
+"""
+A secret a script tool reads by name, to store or remove.
+
+A tool asking for `env_var("NAME")` gets the secret stored under `NAME`
+on its next call. The value is never read back: `Config.toolCredentials`
+lists the names.
+"""
+input ToolCredentialWrite {
+	"The name a tool asks for, spelled like an environment variable."
+	name: String!
+	"The secret to store under it. Never read back."
+	value: String
+	"""
+	Remove the name and its secret. Refused together with `value`, because
+	the two say opposite things.
+	"""
+	clear: Boolean! = false
 }
 
 "A tool as a stage gets it, frozen when the run was resolved."
@@ -18527,8 +19285,9 @@ type UpdateBlueprintResult {
 """
 What `updateConfig` takes.
 
-Four lists over one file, applied in one write: what to set, what to clear,
-which providers to change, and which gateways to add or take away. Every
+Lists over one file, applied in one write: what to set, what to clear,
+which providers to change, which gateways to add or take away, and which
+tool credentials to store or remove. Every
 refusal happens before anything is written, so a request that is going to
 fail leaves the file as it was.
 """
@@ -18546,6 +19305,11 @@ input UpdateConfigRequest {
 	request that does both does not depend on the order.
 	"""
 	deleteGateways: [String!]
+	"""
+	Secrets script tools read by name, to store or remove. A name left out
+	is left alone, and one named twice is refused.
+	"""
+	toolCredentials: [ToolCredentialWrite!]
 }
 
 "What changing the config left behind."
@@ -19166,6 +19930,11 @@ enum WaitReasonKind {
 	TAINT_GATE
 	"Waiting at a blueprint interaction point."
 	INTERACTION_POINT
+	"""
+	An interactive stage replied and waits for the next message:
+	`sendMessage` resumes it, `endConversation` moves it on.
+	"""
+	AWAITING_MESSAGE
 	"Fan-out workers are still running. Healthy; it resolves on its own."
 	FAN_OUT_WORKERS
 	"Child runs are still running. Healthy; it resolves on its own."
@@ -19174,7 +19943,7 @@ enum WaitReasonKind {
 	NEEDS_SETUP
 }
 
-"Exact and set tests on `WaitReasonKind` (TOOL_APPROVAL, USER_PROMPT, TAINT_GATE, INTERACTION_POINT, FAN_OUT_WORKERS, CHILDREN, NEEDS_SETUP)."
+"Exact and set tests on `WaitReasonKind` (TOOL_APPROVAL, USER_PROMPT, TAINT_GATE, INTERACTION_POINT, AWAITING_MESSAGE, FAN_OUT_WORKERS, CHILDREN, NEEDS_SETUP)."
 input WaitReasonKindFilter {
 	"Exactly this value."
 	eq: WaitReasonKind
@@ -19709,6 +20478,8 @@ input YoloWaiverFilter {
 	isNull: Boolean
 }
 
+"Marks an element of a GraphQL schema as no longer supported."
+directive @deprecated(reason: String = "No longer supported") on FIELD_DEFINITION | ARGUMENT_DEFINITION | INPUT_FIELD_DEFINITION | ENUM_VALUE
 "Directs the executor to include this field or fragment only when the `if` argument is true."
 directive @include(if: Boolean!) on FIELD | FRAGMENT_SPREAD | INLINE_FRAGMENT
 "Indicates that an Input Object is a OneOf Input Object (and thus requires exactly one of its field be provided)"

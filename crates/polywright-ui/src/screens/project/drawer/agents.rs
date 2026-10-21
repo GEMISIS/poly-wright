@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{self, Align, Layout, Ui};
-use polywright_core::agents::{AgentNode, AgentState, AgentTree, Rollup};
+use polywright_core::agents::{AgentNode, AgentState, AgentTree, Rollup, Spend};
 use polywright_core::progress::{stage_word, tool_phrase};
 use polywright_core::task::TaskRecord;
 use polywright_core::{Command, TaskId};
@@ -68,6 +68,9 @@ pub(crate) const SHOW_LESS: &str = "Show less";
 
 /// What a row says once its agent was asked to stop.
 pub(crate) const STOPPING_AGENT: &str = "Stopping...";
+
+/// What a cost says when some call went unpriced and none was priced.
+pub(crate) const COST_UNKNOWN: &str = "cost unknown";
 
 /// What an answer the backend cut short adds.
 pub(crate) const CUT: &str = "The backend kept only the start of it.";
@@ -288,6 +291,18 @@ pub(crate) fn cost(micros: u64) -> String {
     format!("${:.2}", micros as f64 / 1_000_000.0)
 }
 
+/// What a cost says on a row: the whole of it; at least the priced part,
+/// when some call went unpriced; or that it is not known. `None` before the
+/// backend has said anything.
+pub(crate) fn spend(total: &Spend) -> Option<String> {
+    match (total.micros(), total.unpriced, total.priced_micros) {
+        (Some(micros), ..) => Some(cost(micros)),
+        (None, true, 0) => Some(COST_UNKNOWN.to_string()),
+        (None, true, micros) => Some(format!("\u{2265} {}", cost(micros))),
+        (None, false, _) => None,
+    }
+}
+
 /// What a row adds up on its second line: how many agents it holds when
 /// it holds more than itself, and what they worked, used and cost.
 pub(crate) fn spent(node: &AgentNode, rollup: Option<&Rollup>, wall: u64) -> String {
@@ -296,7 +311,7 @@ pub(crate) fn spent(node: &AgentNode, rollup: Option<&Rollup>, wall: u64) -> Str
         running: 0,
         working_secs: node.working(wall),
         tokens: node.tokens,
-        cost_micros: node.cost_micros,
+        cost: node.spend(),
     };
     let sum = rollup.copied().unwrap_or(own);
     let mut parts = Vec::new();
@@ -307,7 +322,7 @@ pub(crate) fn spent(node: &AgentNode, rollup: Option<&Rollup>, wall: u64) -> Str
     if sum.tokens > 0 {
         parts.push(tokens(sum.tokens));
     }
-    parts.extend(sum.cost_micros.map(cost));
+    parts.extend(spend(&sum.cost));
     parts.join(" · ")
 }
 
