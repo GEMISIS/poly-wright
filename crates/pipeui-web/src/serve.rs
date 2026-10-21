@@ -18,7 +18,9 @@
 //!   bridge.
 //!
 //! Each is at most [`SERVE_CAP`] bytes, with its MIME type, and every
-//! response carries the view's content security policy. Only `GET` and
+//! response carries the view's content security policy; an HTML page from
+//! the panel's folder or the site is also allowed its own inline scripts,
+//! by their hashes ([`csp::inline_hashes`]). Only `GET` and
 //! `HEAD` are answered. A project file, a piped payload or a site file may
 //! also be asked for in part, with one `Range: bytes=…`, as a media
 //! element does: the part is read on its own, so a long video plays from a
@@ -109,9 +111,12 @@ impl Server {
     pub fn serve(&self, page: &WebPage, method: &str, uri: &str, range: Option<&str>) -> Response {
         let wanted = range.and_then(parse_range);
         let mut extra = Vec::new();
+        let mut own_page = false;
         let found = match method {
-            "GET" | "HEAD" => route(uri, page, self.urls)
-                .and_then(|route| self.read(page, &route, wanted, &mut extra)),
+            "GET" | "HEAD" => route(uri, page, self.urls).and_then(|route| {
+                own_page = matches!(route, Route::Panel { .. } | Route::Site { .. });
+                self.read(page, &route, wanted, &mut extra)
+            }),
             other => Err(Refusal::new(
                 405,
                 format!("{other} is not served; only GET is"),
@@ -124,6 +129,12 @@ impl Server {
                 refusal.why.into_bytes(),
             )
         });
+        // A page from the panel's folder or the site runs its own inline
+        // scripts: the policy allows each by its hash.
+        let inline = match own_page && status == 200 && content_type.starts_with("text/html") {
+            true => csp::inline_hashes(&body),
+            false => Vec::new(),
+        };
         if method == "HEAD" {
             body.clear();
         }
@@ -134,7 +145,10 @@ impl Server {
         };
         let mut headers = vec![
             ("Content-Type", content_type),
-            ("Content-Security-Policy", csp::policy(page, self.urls)),
+            (
+                "Content-Security-Policy",
+                csp::policy_with(page, self.urls, &inline),
+            ),
             ("X-Content-Type-Options", "nosniff".to_owned()),
             ("Cache-Control", "no-cache".to_owned()),
             ("Access-Control-Allow-Origin", origin),

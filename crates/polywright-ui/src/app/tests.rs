@@ -195,6 +195,8 @@ pub(crate) struct WebLog {
     pub(crate) delivered: Arc<Mutex<Vec<(String, String, pipeui_core::payload::Signal)>>>,
     /// What its pipeui pages emit next.
     pub(crate) emitting: Arc<Mutex<Vec<pipeui_web::Emitted>>>,
+    /// What its pipeui pages report as having gone wrong next.
+    pub(crate) problems: Arc<Mutex<Vec<pipeui_web::PageProblems>>>,
     /// Every batch of changed files the shell passed on, oldest first.
     pub(crate) files: Arc<Mutex<Vec<Vec<String>>>>,
     /// The counts it reports.
@@ -261,6 +263,10 @@ impl crate::web::WebPanels for FakeWeb {
 
     fn drain(&mut self) -> Vec<pipeui_web::Emitted> {
         std::mem::take(&mut *self.0.emitting.lock().expect("emitting"))
+    }
+
+    fn take_page_problems(&mut self) -> Vec<pipeui_web::PageProblems> {
+        std::mem::take(&mut *self.0.problems.lock().expect("problems"))
     }
 
     fn files_changed(&mut self, paths: &[String]) {

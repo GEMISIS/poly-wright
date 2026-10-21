@@ -638,5 +638,7 @@ A project file, scrolled to a line and column when given.
 - To preview a site, use "serve": {"dir": "site", "page": "index.html", "live": true}.
 - For a custom renderer, put the page in the panel folder's web/, declare its "ports", call pipeui.on(port, callback) then pipeui.ready(), and send results with pipeui.emit(port, value).
 - Style with the --pw-* variables.
+- Inline <script> blocks run; inline on*= handlers and javascript: URLs are blocked (use addEventListener). The page's errors are reported back on the element.
+- To preview an app with no web UI, draw a faithful mock of its UI code with the app-mock recipe, with ports for its interactive parts; never reduce it to a text summary.
 - Use bundled libraries by name; there's no network unless declared in "capabilities" and the user allows it.
 - Give it a "height" or "fill"; a web surface never sits inside a scroll.

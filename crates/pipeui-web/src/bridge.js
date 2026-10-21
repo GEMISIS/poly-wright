@@ -8,8 +8,10 @@
 //   pipeui.theme() / pipeui.onTheme(cb)   the theme, and its changes
 //   pipeui.objectUrl(value, info)         an address for a delivered value
 //
-// Every message is checked again by the host, so nothing here is a
-// security line.
+// The page's own failures (uncaught errors, unhandled rejections, files
+// that didn't load, code the security policy blocked) go to the host,
+// which shows them on the element for the agent to fix. Every message is
+// checked again by the host, so nothing here is a security line.
 (() => {
   "use strict";
   if (window.pipeui) return;
@@ -17,6 +19,50 @@
   // This view's ports: {accepts: {name: {mimes, mode}}, emits: {…}}.
   const PORTS = __PIPEUI_PORTS__;
   const post = (message) => window.ipc.postMessage(JSON.stringify(message));
+
+  // A problem for the host: each distinct one once, at most MAX_PROBLEMS a
+  // load, each cut to MAX_TEXT characters, so a failing frame loop can't
+  // flood it.
+  const MAX_PROBLEMS = 20;
+  const MAX_TEXT = 500;
+  const reported = new Set();
+  const report = (kind, text) => {
+    const line = String(text).slice(0, MAX_TEXT);
+    if (reported.size >= MAX_PROBLEMS || reported.has(kind + line)) return;
+    reported.add(kind + line);
+    post({ t: "problem", kind, text: line });
+  };
+  const at = (file, line, column) => {
+    if (!file) return "";
+    const name = String(file).split("/").pop();
+    return ` (${name}${line ? `:${line}` : ""}${column ? `:${column}` : ""})`;
+  };
+  const describe = (error) =>
+    error && error.stack ? String(error.stack) : error instanceof Error ? error.message : String(error);
+  addEventListener("securitypolicyviolation", (event) => {
+    const blocked = event.blockedURI || "";
+    const kind =
+      blocked === "inline" ? "csp-inline" : blocked === "eval" || blocked === "wasm-eval" ? "csp-eval" : "csp-url";
+    const sample = event.sample ? `: ${event.sample}` : "";
+    const directive = event.effectiveDirective || event.violatedDirective;
+    report(kind, `${directive} blocked ${blocked || "a resource"}${sample}${at(event.sourceFile, event.lineNumber, event.columnNumber)}`);
+  });
+  addEventListener(
+    "error",
+    (event) => {
+      if (event instanceof ErrorEvent) {
+        report("error", `${event.message}${at(event.filename, event.lineno, event.colno)}`);
+        return;
+      }
+      const target = event.target;
+      if (target && target !== window && target.localName) {
+        const url = target.currentSrc || target.src || target.href || "its file";
+        report("load", `<${target.localName}> couldn't load ${url}`);
+      }
+    },
+    true,
+  );
+  addEventListener("unhandledrejection", (event) => report("rejection", describe(event.reason)));
 
   // The theme: CSS variables on the root element, light or dark, and a
   // small base style so a page looks native before it styles anything.
@@ -65,6 +111,7 @@
       listener(value, info);
     } catch (error) {
       console.error(error);
+      report("error", describe(error));
     }
   };
   const decode = (delivery) => {

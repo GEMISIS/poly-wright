@@ -298,7 +298,7 @@ fn launch_gui(cfg: LaunchConfig, services: Arc<ServiceThreads>) -> anyhow::Resul
             launcher,
             open_project,
             native_menu: native_menu(&cc.egui_ctx),
-            web_panels: web_panels(),
+            web_panels: web_panels(&cc.egui_ctx),
             notifier: Some(notifier(&cc.egui_ctx)),
         };
         let app = PolyWrightApp::new(&cc.egui_ctx, cc.storage, cfg, services, cues);
@@ -384,15 +384,15 @@ fn attribute_notifications() {
 /// Web views' host: the system webview (WKWebView, WebView2) as children of
 /// the window. Linux has none yet: its web views draw as placeholders.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-fn web_panels() -> Option<Box<dyn WebPanels>> {
-    Some(Box::new(web_host::WryPanels::new()))
+fn web_panels(ctx: &eframe::egui::Context) -> Option<Box<dyn WebPanels>> {
+    Some(Box::new(web_host::WryPanels::new(ctx.clone())))
 }
 
 /// Web views' host: Linux has none yet (WebKitGTK child webviews need GTK's
 /// event loop beside winit's, and X11), so its web views draw as
 /// placeholders.
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn web_panels() -> Option<Box<dyn WebPanels>> {
+fn web_panels(_ctx: &eframe::egui::Context) -> Option<Box<dyn WebPanels>> {
     None
 }
 
@@ -606,8 +606,8 @@ mod web_host {
 
     use pipeui_web::pipeui_core::payload::Signal;
     use pipeui_web::{
-        Emitted, Frame, Host, Messenger, PanelView, PixelRect, Response, Server, UrlStyle, Urls,
-        WebPage, WebStats,
+        Emitted, Frame, Host, Messenger, PageProblems, PanelView, PixelRect, Response, Server,
+        UrlStyle, Urls, WebPage, WebStats,
     };
     use polywright_ui::WebPanels;
     use wry::dpi::{PhysicalPosition, PhysicalSize};
@@ -635,13 +635,16 @@ mod web_host {
         pipe: Host<WryView>,
         /// What answers the protocol, cloned into each view's handler.
         server: Server,
+        /// The window, woken by each page message so an emit (a 60 Hz
+        /// cursor) reaches its pipes while egui would otherwise sleep.
+        wake: eframe::egui::Context,
     }
 
     impl WryPanels {
-        pub(crate) fn new() -> Self {
+        pub(crate) fn new(wake: eframe::egui::Context) -> Self {
             let pipe = Host::new(Urls::new(SCHEME, STYLE));
             let server = pipe.server();
-            Self { pipe, server }
+            Self { pipe, server, wake }
         }
     }
 
@@ -649,8 +652,9 @@ mod web_host {
         fn sync(&mut self, window: &eframe::Frame, frame: &Frame) -> Vec<(String, String)> {
             let messenger = self.pipe.messenger();
             let server = &self.server;
+            let wake = &self.wake;
             let failures = self.pipe.sync(frame, &mut |page, script| {
-                build(window, page, script, &messenger, server)
+                build(window, page, script, &messenger, server, wake)
             });
             for (view, why) in &failures {
                 tracing::warn!(%view, %why, "a web view could not be made");
@@ -672,6 +676,10 @@ mod web_host {
                 tracing::warn!(view = %problem.key, why = %problem.why, "a web view's message was refused");
             }
             emitted
+        }
+
+        fn take_page_problems(&mut self) -> Vec<PageProblems> {
+            self.pipe.take_page_problems()
         }
 
         fn files_changed(&mut self, paths: &[String]) {
@@ -792,14 +800,16 @@ mod web_host {
     /// Make `page`'s webview, hidden, as a child of `window`, with its
     /// bridge `script` run before the page (none for a served site),
     /// answering the protocol with `server` and posting its messages to
-    /// `messenger`.
+    /// `messenger`, each waking `wake`.
     fn build(
         window: &eframe::Frame,
         page: &WebPage,
         script: Option<String>,
         messenger: &Messenger,
         server: &Server,
+        wake: &eframe::egui::Context,
     ) -> Result<WryView, String> {
+        let wake = wake.clone();
         let urls = server.urls();
         let served = page.clone();
         let own = page.clone();
@@ -824,6 +834,7 @@ mod web_host {
             .with_ipc_handler(move |request| {
                 let url = request.uri().to_string();
                 messenger.post(&key, &url, request.into_body());
+                wake.request_repaint();
             })
             .with_navigation_handler(move |url| urls.is_own(&url, &own))
             .with_url(urls.page_url(page));

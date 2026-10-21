@@ -388,6 +388,11 @@ impl PolyWrightApp {
             web::emitted(ctx, emitted);
             ctx.request_repaint();
         }
+        let problems = host.take_page_problems();
+        if !problems.is_empty() {
+            web::page_problems(ctx, problems);
+            ctx.request_repaint();
+        }
         if !files.is_empty() {
             host.files_changed(&files);
         }

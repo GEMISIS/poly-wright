@@ -23,6 +23,7 @@ pub mod doc;
 pub mod driver;
 pub mod engine;
 pub mod host;
+pub mod html;
 pub mod mime;
 pub mod open;
 pub mod path;

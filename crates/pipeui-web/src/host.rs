@@ -12,6 +12,8 @@
 //!   to the engine as element events;
 //! - [`Host::files_changed`] when project files change, which reloads
 //!   live sites;
+//! - [`Host::take_page_problems`] for what went wrong in the pages since
+//!   the last call, to show on their elements;
 //! - [`Host::stats`] and [`Host::next_wake`] for the debug window and the
 //!   next repaint.
 //!
@@ -19,12 +21,15 @@
 //! [`Host::server`], and posts the pages' IPC messages to
 //! [`Host::messenger`].
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use pipeui_core::payload::Signal;
 use pipeui_core::wellknown::EVENT;
 
 use crate::bridge::{self, Emitted, Encoder, PageMessage};
 use crate::inbox::{Inbox, Messenger};
 use crate::pipe::PipeStore;
+use crate::problems::PageProblems;
 use crate::registry::Registry;
 use crate::script::{deliver_script, init_script, refused_script, reload_script, theme_script};
 use crate::serve::Server;
@@ -60,6 +65,11 @@ pub struct Host<V> {
     emitted: Vec<Emitted>,
     /// What was refused since the last [`Host::take_problems`].
     problems: Vec<Problem>,
+    /// What went wrong in each view's page since it last loaded.
+    page_problems: BTreeMap<String, PageProblems>,
+    /// The views whose page problems changed since the last
+    /// [`Host::take_page_problems`].
+    page_changed: BTreeSet<String>,
     /// How many live reloads it has sent, for cache-busting.
     reloads: u64,
 }
@@ -75,6 +85,8 @@ impl<V: PanelView> Host<V> {
             pipes: PipeStore::new(),
             emitted: Vec::new(),
             problems: Vec::new(),
+            page_problems: BTreeMap::new(),
+            page_changed: BTreeSet::new(),
             reloads: 0,
         }
     }
@@ -140,6 +152,9 @@ impl<V: PanelView> Host<V> {
         }
         for key in &synced.closed {
             self.pipes.forget(key);
+            if self.page_problems.remove(key).is_some() {
+                self.page_changed.insert(key.clone());
+            }
         }
         synced.failures
     }
@@ -174,7 +189,8 @@ impl<V: PanelView> Host<V> {
 
     /// Read what the pages posted, answering what the host can (the
     /// theme, the replay, refusals), and return what they emitted, each
-    /// checked against the view's declared ports.
+    /// checked against the view's declared ports, with only the latest of
+    /// each value port kept.
     pub fn drain(&mut self) -> Vec<Emitted> {
         for message in self.inbox.take() {
             let Some(page) = self.views.page(&message.key) else {
@@ -191,6 +207,9 @@ impl<V: PanelView> Host<V> {
                 Ok(PageMessage::Hello) => {
                     self.registry.set_ready(&key, false);
                     self.views.evaluate(&key, &theme_script(self.views.theme()));
+                    if self.page_problems.remove(&key).is_some() {
+                        self.page_changed.insert(key);
+                    }
                 }
                 Ok(PageMessage::Ready) => self.ready(&key),
                 Ok(PageMessage::Focus) => self.views.focus(&key),
@@ -201,10 +220,22 @@ impl<V: PanelView> Host<V> {
                     encoding,
                     data,
                 }) => self.emit(&key, &port, &mime, encoding, &data),
+                Ok(PageMessage::Problem(problem)) => {
+                    let kept =
+                        self.page_problems
+                            .entry(key.clone())
+                            .or_insert_with(|| PageProblems {
+                                key: key.clone(),
+                                ..PageProblems::default()
+                            });
+                    if kept.add(problem) {
+                        self.page_changed.insert(key);
+                    }
+                }
                 Err(why) => self.problem(&key, why),
             }
         }
-        std::mem::take(&mut self.emitted)
+        coalesced(std::mem::take(&mut self.emitted))
     }
 
     /// The view `key`'s page is listening: replay its latest values, and
@@ -272,6 +303,24 @@ impl<V: PanelView> Host<V> {
         std::mem::take(&mut self.problems)
     }
 
+    /// Each view whose page's problems changed since the last call, with
+    /// all of them since it last loaded (none when it reloaded).
+    pub fn take_page_problems(&mut self) -> Vec<PageProblems> {
+        let changed = std::mem::take(&mut self.page_changed);
+        changed
+            .into_iter()
+            .map(|key| {
+                self.page_problems
+                    .get(&key)
+                    .cloned()
+                    .unwrap_or(PageProblems {
+                        key,
+                        ..PageProblems::default()
+                    })
+            })
+            .collect()
+    }
+
     /// The project files `paths` changed: reload each live site they are
     /// in, only its stylesheets when every changed file of it is one.
     pub fn files_changed(&mut self, paths: &[String]) {
@@ -303,6 +352,24 @@ impl<V: PanelView> Host<V> {
                 .evaluate(&key, &reload_script(css_only, self.reloads));
         }
     }
+}
+
+/// `emitted` with only the latest of each view's values on a port (a value
+/// port is hot: only its latest counts), so a page sending a 60 Hz cursor
+/// or state between two frames costs one delivery, never a stale one.
+/// Events and stream chunks all pass, in order.
+fn coalesced(emitted: Vec<Emitted>) -> Vec<Emitted> {
+    let mut later: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut kept: Vec<Emitted> = emitted
+        .into_iter()
+        .rev()
+        .filter(|emit| {
+            let value = matches!(emit.signal, Signal::Value(_));
+            !value || later.insert((emit.key.clone(), emit.port.clone()))
+        })
+        .collect();
+    kept.reverse();
+    kept
 }
 
 #[cfg(test)]
