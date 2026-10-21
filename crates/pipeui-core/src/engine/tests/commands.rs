@@ -31,7 +31,7 @@ fn click() -> Input {
 /// The one run the effects asked for.
 fn requested(effects: &[Effect]) -> (RunId, ResolvedCommand) {
     match &asks(effects)[..] {
-        [Effect::RequestRun { run, command }] => (*run, command.clone()),
+        [Effect::RequestRun { run, command, .. }] => (*run, command.clone()),
         other => panic!("{other:?}"),
     }
 }

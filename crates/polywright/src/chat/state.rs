@@ -330,6 +330,7 @@ impl ChatState {
             | Event::PipePanels(_)
             | Event::PipeImage { .. }
             | Event::PipeFilesChanged { .. }
+            | Event::PipeSurfaces(_)
             | Event::ProjectConfig(_)
             | Event::ActivityStarted { .. }
             | Event::ActivityFinished { .. }

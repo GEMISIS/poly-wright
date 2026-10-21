@@ -219,6 +219,7 @@ impl Service {
                     task: args.starting_setup,
                     constraints: Vec::new(),
                     acceptance: Vec::new(),
+                    live_view: false,
                 };
                 match self.begin_task(id, call, scaffold, Some(args.name.clone())) {
                     Ok(_) => return Ok(()),

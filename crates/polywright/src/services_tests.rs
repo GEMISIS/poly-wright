@@ -133,6 +133,7 @@ fn the_project_agent_shuts_its_backend_down_before_join_returns() {
         validate_panel: Arc::new(|_, _| pipeui_core::Report::new()),
         transforms: Arc::new(pipeui_wasm::WasmRunner::new(Default::default())),
         surroundings: Default::default(),
+        live_gpu: None,
         project,
     };
     let threads = ServiceThreads::default();

@@ -1,6 +1,6 @@
 //! The pipeui host ports over PolyWright's fenced file access: project
-//! files ([`PolyFs`]) behind the runtime [`Fence`], and the blocking pool
-//! the driver hands its jobs to ([`BlockingSpawner`]).
+//! files ([`PolyFs`]) behind the runtime [`Fence`], the blocking pool the
+//! driver hands its jobs to ([`BlockingSpawner`]).
 
 use std::io;
 use std::path::{Path, PathBuf};

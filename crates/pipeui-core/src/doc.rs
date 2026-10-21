@@ -184,8 +184,8 @@ impl Element {
     }
 }
 
-/// Ports a node declares for itself (webviews; transforms use `in`/`out`
-/// directly).
+/// Ports a node declares for itself (webviews and live-view commands;
+/// transforms use `in`/`out` directly).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct DeclaredPorts {
     /// What it accepts.
@@ -580,7 +580,8 @@ pub enum TestValue {
 
 /// A process a panel runs, under the project's autonomy rules. Ports:
 /// accepts `run`, `cancel`; emits `stdout`, `stderr`, `output`, `exit`,
-/// `state` ([`crate::catalog::nodes`]).
+/// `state` ([`crate::catalog::nodes`]); with `surface`, its live-view ports
+/// and declared `ports` too.
 ///
 /// `argv` items and `env` values may hold `{param}` placeholders (`{{` and
 /// `}}` are literal braces); `argv[0]` is always a literal, nothing ever
@@ -614,6 +615,87 @@ pub struct Command {
     /// pipe `{from, to: "<id>.run", min_interval_ms, debounce_ms}`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub triggers: Vec<Trigger>,
+    /// That the app renders live into an `app_view`: adds the `surface`,
+    /// `title` and `cursor` ports it emits and the `input` and `size` it
+    /// accepts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<SurfaceOptions>,
+    /// The app's own data ports (only with `surface`): what the panel sends
+    /// it and what it emits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ports: Option<DeclaredPorts>,
+}
+
+/// How long an app has to connect after its process starts, when
+/// [`SurfaceOptions::connect_timeout_s`] is absent.
+pub const DEFAULT_CONNECT_TIMEOUT_S: u64 = 20;
+
+/// A command's live view: how its frames may travel and what happens
+/// while the panel is hidden or the app crashes.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SurfaceOptions {
+    /// The frame paths to try, in order; `gpu` then `file` when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<ProfileChoice>,
+    /// The most frames a second the view shows; the display's rate when
+    /// absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_fps: Option<u32>,
+    /// What a hidden panel does to the app.
+    #[serde(default)]
+    pub hidden: Hidden,
+    /// Whether a crashed app starts again.
+    #[serde(default)]
+    pub restart: Restart,
+    /// How long the app has to connect ([`DEFAULT_CONNECT_TIMEOUT_S`]
+    /// when absent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connect_timeout_s: Option<u64>,
+}
+
+impl SurfaceOptions {
+    /// The frame paths to try, in order, defaults filled in.
+    pub fn profile_order(&self) -> Vec<ProfileChoice> {
+        if self.profiles.is_empty() {
+            vec![ProfileChoice::Gpu, ProfileChoice::File]
+        } else {
+            self.profiles.clone()
+        }
+    }
+}
+
+/// A frame path a command allows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProfileChoice {
+    /// The platform's shared GPU surfaces (IOSurface, DXGI, DMA-BUF).
+    Gpu,
+    /// The core: a shared file of frame slots.
+    File,
+}
+
+/// What a hidden panel does to its live app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Hidden {
+    /// Withhold frames, so the app idles (the default).
+    #[default]
+    Throttle,
+    /// Withhold frames and tell the app it is hidden.
+    Pause,
+    /// End the run.
+    Stop,
+}
+
+/// Whether a crashed live app starts again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Restart {
+    /// Only when asked (the default).
+    #[default]
+    Manual,
+    /// After a crash, with backoff, under the same approval.
+    OnCrash,
 }
 
 impl Command {

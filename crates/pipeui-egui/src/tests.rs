@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 
 use super::*;
 
+mod app_input_tests;
+mod app_view_tests;
 mod controls_tests;
 mod data_tests;
 mod form_tests;
@@ -164,6 +166,10 @@ fn every_baseline_example_draws() {
         let example: Value = serde_json::from_str(spec.example).unwrap();
         let mut harness = harness(example);
         harness.run_steps(2);
-        assert!(take(&mut harness).is_empty(), "{}", spec.kind);
+        // An app view offers its size from the start, for the app to open at.
+        let events = take(&mut harness);
+        let offered =
+            |(_, port, _): &(String, String, Value)| spec.kind == "app_view" && port == "size";
+        assert!(events.iter().all(offered), "{}", spec.kind);
     }
 }

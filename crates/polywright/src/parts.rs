@@ -116,6 +116,7 @@ pub fn build(project: Project, env: &dyn Env, makers: Makers<'_>) -> ServicePart
         validate_panel: makers.validate_panel,
         transforms: makers.transforms,
         surroundings: makers.surroundings,
+        live_gpu: None,
     }
 }
 

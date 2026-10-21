@@ -18,6 +18,8 @@ polywright-audio = { workspace = true }
 pipeui-core = { workspace = true }
 pipeui-egui = { workspace = true }
 pipeui-web = { workspace = true }
+# The live app views' frames and fast path, shared with the worker.
+pipeui-surface = { workspace = true }
 eframe = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -28,6 +30,10 @@ chrono = { workspace = true }
 [dev-dependencies]
 polywright-testkit = { workspace = true }
 egui_kittest = { workspace = true }
+# A scripted fake app, for live app views end to end.
+pipeui-surface = { workspace = true, features = ["test-support"] }
+# Waits for the machine's wgpu adapters, to check which the window picks.
+pollster = { workspace = true }
 
 [lints]
 workspace = true

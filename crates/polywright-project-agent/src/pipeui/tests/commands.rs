@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use pipeui_core::engine::RunId;
+use pipeui_core::engine::{NodeState, RunId};
 use pipeui_core::host::Named;
 use pipeui_core::recipes;
 use pipeui_core::test_support::FakeTransforms;
@@ -33,6 +33,22 @@ fn finished(harness: &mut Harness, id: ActivityId) -> ActivityOutcome {
         unreachable!("waited for it")
     };
     outcome
+}
+
+/// Whether `seen` holds the engine's word that `node` of `panel` ran to
+/// success.
+fn ended(seen: &[Event], panel: &str, node: &str) -> bool {
+    seen.iter().any(|event| {
+        match event {
+        Event::Pipe(DriverEvent::Updates { panel: at, updates }) => {
+            at == panel
+                && updates.iter().any(|update| {
+                    matches!(update, Update::State { node: n, state: NodeState::Ok } if n == node)
+                })
+        }
+        _ => false,
+    }
+    })
 }
 
 fn approve(harness: &Harness, run: RunId, verdict: PipeVerdict) {
@@ -117,6 +133,13 @@ fn always_allow_runs_without_asking_and_deny_runs_nothing() {
     approve(&harness, always.run, PipeVerdict::Always);
     let first = started(&mut harness, "Work");
     assert_eq!(finished(&mut harness, first), ActivityOutcome::Succeeded);
+    // The activity ends as the exit is sent to the driver, which handles
+    // its control messages (the next click) before its data (the exit).
+    // Until the engine has the exit the run is busy and a click is
+    // dropped, so wait for the engine to say the run is over.
+    harness.until("the engine to end the first run", &|seen| {
+        ended(seen, "runner", "work")
+    });
     element(&harness, "runner", click("go"));
     let second = started(&mut harness, "Work");
     assert_eq!(finished(&mut harness, second), ActivityOutcome::Succeeded);

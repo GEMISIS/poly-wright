@@ -17,6 +17,8 @@ members = [
     "crates/pipeui-graph",
     "crates/pipeui-wasm",
     "crates/pipeui-web",
+    "crates/pipeui-surface",
+    "crates/pipeui-sys",
     "xtask",
 ]
 # The screenshot gallery renders through egui_kittest's `wgpu` feature, which
@@ -45,7 +47,8 @@ publish = false
 #
 # - `unsafe_code = "forbid"` cannot be re-enabled by a local `#[allow]`. If a
 #   platform call ever needs unsafe, it goes in one audited crate that restates
-#   these tables minus that lint.
+#   these tables minus that lint. That crate is `pipeui-sys`, and `cargo
+#   xtask structure` checks its restated tables against these.
 # - `missing_docs` is a warning that CI's `RUSTFLAGS=-D warnings` makes
 #   blocking: every public item carries a doc comment.
 [workspace.lints.rust]
@@ -82,6 +85,8 @@ pipeui-egui = { path = "crates/pipeui-egui" }
 pipeui-graph = { path = "crates/pipeui-graph" }
 pipeui-wasm = { path = "crates/pipeui-wasm" }
 pipeui-web = { path = "crates/pipeui-web" }
+pipeui-surface = { path = "crates/pipeui-surface" }
+pipeui-sys = { path = "crates/pipeui-sys" }
 
 # The native shell. Default features (wgpu renderer, winit with X11 and Wayland
 # loaded at runtime, accesskit, default fonts) plus `persistence` so settings
@@ -158,6 +163,36 @@ getrandom = "0.4"
 # GIF and WebP need the `gif` and `webp` features, whose crates are not
 # vendored yet, so those files show a placeholder until then.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+# pipeui-surface's conformance harness saves an app view's last frame as a
+# PNG. Already in the tree through `image`.
+png = "0.18"
+# pipeui-surface: binary port values and emits travel as base64 in the app
+# view protocol. Already in the tree.
+base64 = "0.22"
+# pipeui-surface's app view transport on Windows: named pipes, through a
+# safe API. Windows only.
+interprocess = "2.4"
+# Unix only: pipeui-surface sends a GPU profile's fds with SCM_RIGHTS
+# through rustix's safe sendmsg; pipeui-sys maps DMA-BUFs in its Linux test
+# producer. Already in the tree.
+rustix = { version = "1.1", default-features = false, features = ["std", "net", "fs"] }
+# pipeui-sys: the app view's GPU profiles, all at the versions eframe's
+# renderer already brings. wgpu with the backends whose textures it imports
+# (Metal, Vulkan, DX12 for its own headless tests) and WGSL for the swizzle;
+# pollster to wait on a headless adapter.
+wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "metal", "vulkan", "dx12"] }
+pollster = "0.4"
+# macOS: IOSurfaces, their Metal textures and the Mach rendezvous.
+objc2 = "0.6"
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFBase", "CFDictionary", "CFNumber", "CFString"] }
+objc2-io-surface = { version = "0.3", default-features = false, features = ["std", "IOSurfaceRef", "IOSurfaceTypes", "libc", "objc2-core-foundation"] }
+objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLAllocation", "MTLDevice", "MTLResource", "MTLTexture", "MTLPixelFormat", "MTLTypes", "objc2-io-surface"] }
+mach2 = "0.6"
+libc = "0.2"
+# Linux: the raw Vulkan calls behind DMA-BUF export, at wgpu-hal's version.
+ash = "0.38"
+# Windows: D3D11 shared textures with keyed mutexes.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Security"] }
 
 # The async runtime behind every network client. It lives on the worker side
 # only: `cargo xtask structure` keeps it out of polywright-ui.

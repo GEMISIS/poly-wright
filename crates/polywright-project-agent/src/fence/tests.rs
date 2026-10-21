@@ -273,6 +273,7 @@ fn launch(specialist: &str) -> Launch {
             task: "Show how the tests stand.".to_string(),
             constraints: vec!["Nothing else".to_string()],
             acceptance: Vec::new(),
+            live_view: false,
         },
         definition: polywright_backend::SpecialistDefinition {
             id: specialist.to_string(),

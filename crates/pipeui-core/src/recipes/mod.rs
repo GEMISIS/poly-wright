@@ -155,6 +155,18 @@ pub const RECIPES: &[Recipe] = &[
             ("web/mock.js", include_str!("app-mock/web/mock.js")),
         ],
     },
+    Recipe {
+        name: "game-preview",
+        summary: "Run a game the project builds and play it live in the panel (app_view on a command with surface), with Run and Stop buttons and its log; the game needs an app view client, so ask before adding one.",
+        panel: include_str!("game-preview/panel.json"),
+        assets: &[],
+    },
+    Recipe {
+        name: "level-editor",
+        summary: "A level editor running live beside a tree of levels/*.json and an entity form: the picked level goes to the app's level port, its selection fills the form, and a save goes to its patch port and a file sink; it restarts when its code changes.",
+        panel: include_str!("level-editor/panel.json"),
+        assets: &[],
+    },
 ];
 
 /// Every recipe.

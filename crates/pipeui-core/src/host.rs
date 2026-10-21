@@ -5,8 +5,8 @@
 //!
 //! Every trait is `Send + Sync` and is called from the driver's thread or a
 //! job it hands to the [`Spawner`]. Blocking calls (`read`, `write`,
-//! `spawn`, `prepare`, `run`) are made only inside spawned jobs, never on
-//! the driver's own loop.
+//! `spawn`, `prepare`, `run`, a surface's `open`) are made only inside
+//! spawned jobs, never on the driver's own loop.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -16,11 +16,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::doc::Transform as TransformDef;
+use crate::doc::{DeclaredPorts, SurfaceOptions, Transform as TransformDef};
 use crate::engine::RunId;
 use crate::path::ProjectPath;
 use crate::payload::{ContentHash, Payload};
-use crate::wellknown::{Exit, FileRef};
+use crate::wellknown::{Cursor, Exit, FileRef, SurfaceDescriptor};
 
 // ── Errors ───────────────────────────────────────────────────────────────────
 
@@ -348,6 +348,95 @@ pub trait CommandRunner: Send + Sync {
         command: &ResolvedCommand,
         sink: StreamSink,
     ) -> Result<Box<dyn RunHandle>, PortError>;
+}
+
+// ── Live app views ───────────────────────────────────────────────────────────
+
+/// A live view to open for one run of a command with `surface`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SurfaceRequest {
+    /// The panel it belongs to.
+    pub panel: String,
+    /// The command node.
+    pub node: String,
+    /// The run it serves.
+    pub run: RunId,
+    /// The command's `surface`.
+    pub options: SurfaceOptions,
+    /// The app's declared data ports (empty when it declares none).
+    pub ports: DeclaredPorts,
+}
+
+/// How bad a line the app logged is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogLevel {
+    /// For information.
+    Info,
+    /// Worth a look.
+    Warn,
+    /// Something failed.
+    Error,
+}
+
+/// What a live view session reports, for the engine
+/// ([`crate::engine::Input::Surface`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum SurfaceEvent {
+    /// The view's descriptor changed (opened, connected, resized, stalled,
+    /// fell back to another profile): emitted on the command's `surface`.
+    Descriptor(SurfaceDescriptor),
+    /// The app emitted on one of its declared `ports.out`.
+    Emit {
+        /// The port.
+        port: String,
+        /// What it sent, labelled with the type the app gave.
+        payload: Payload,
+    },
+    /// The app's title, sanitized and capped by the host.
+    Title(String),
+    /// The pointer shape the app asks for.
+    Cursor(Cursor),
+    /// A line the app logged.
+    Log {
+        /// How bad it is.
+        level: LogLevel,
+        /// The line.
+        text: String,
+    },
+    /// The session failed: it couldn't open, the app never connected, or
+    /// it broke the protocol or a limit.
+    Error(PortError),
+}
+
+/// Where a session delivers its events. It may be called from any thread,
+/// and may block briefly (the driver's bounded data channel).
+pub type SurfaceSink = Arc<dyn Fn(SurfaceEvent) + Send + Sync>;
+
+/// Live app views: the sessions, sockets and frames between a command's
+/// running app and the `app_view`s showing it. The engine never sees a
+/// frame; it sees descriptors, data and the app's emits.
+pub trait SurfaceHost: Send + Sync {
+    /// Prepare `request`'s session before its process starts, delivering
+    /// what happens to it to `sink` (its `waiting` descriptor first), and
+    /// return the variables to add to the process's environment. Called in
+    /// the job that spawns the run, after approval, so the variables never
+    /// touch the approved template. On an error the run still starts, with
+    /// no view.
+    fn open(
+        &self,
+        request: &SurfaceRequest,
+        sink: SurfaceSink,
+    ) -> Result<BTreeMap<String, String>, PortError>;
+
+    /// Deliver `payload` on `port` (`input`, `size` or a declared
+    /// `ports.in`) to `run`'s app. Never blocks; a run with no session
+    /// drops it.
+    fn send(&self, run: RunId, port: &str, payload: &Payload);
+
+    /// End `run`'s session: tell the app, then forget it. Never blocks;
+    /// idempotent, and a run with no session is ignored.
+    fn close(&self, run: RunId);
 }
 
 // ── State ────────────────────────────────────────────────────────────────────

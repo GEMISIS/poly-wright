@@ -49,7 +49,7 @@ fn unflagged(template: &str, filled: String) -> Result<String, String> {
 #[derive(Debug, Clone)]
 pub(super) struct CommandState {
     /// Its declaration.
-    def: Command,
+    pub(super) def: Command,
     /// The current run: awaiting approval, or running.
     pub(super) run: Option<RunId>,
     /// When the current run was approved and started.
@@ -58,6 +58,14 @@ pub(super) struct CommandState {
     queued: bool,
     /// When the last run ended, for the loop guard.
     pub(super) last_end: Option<u64>,
+    /// Whether the current run's live view has reported its first
+    /// descriptor, so values for the app go to it.
+    pub(super) live: bool,
+    /// When a crashed live app starts again (`restart: on_crash`).
+    pub(super) restart_at: Option<u64>,
+    /// When its recent crash restarts started, for the backoff and the
+    /// cap.
+    pub(super) restarts: Vec<u64>,
 }
 
 impl From<Command> for CommandState {
@@ -68,26 +76,31 @@ impl From<Command> for CommandState {
             started_ms: None,
             queued: false,
             last_end: None,
+            live: false,
+            restart_at: None,
+            restarts: Vec::new(),
         }
     }
 }
 
 impl Engine {
     /// `node`'s command state.
-    fn command(&mut self, node: &str) -> &mut CommandState {
+    pub(super) fn command(&mut self, node: &str) -> &mut CommandState {
         self.commands.get_mut(node).expect("a command node")
     }
 
     /// The command whose current run is `run`.
-    fn command_of(&self, run: RunId) -> Option<String> {
+    pub(super) fn command_of(&self, run: RunId) -> Option<String> {
         self.commands
             .iter()
             .find(|(_, command)| command.run == Some(run))
             .map(|(id, _)| id.clone())
     }
 
-    /// Signals reached a command's `run` or `cancel`.
+    /// Signals reached a command's `run`, `cancel` or (for a live app) its
+    /// other ports.
     pub(super) fn command_inputs(&mut self, node: &str, deliveries: &[(String, Signal)]) {
+        self.surface_inputs(node, deliveries);
         let has = |port: &str| deliveries.iter().any(|(p, _)| p == port);
         if has(CANCEL) {
             self.cancel_command(node);
@@ -103,6 +116,7 @@ impl Engine {
             return;
         }
         let state = self.command(node);
+        state.restart_at = None;
         if let Some(run) = state.run {
             match state.def.on_busy {
                 OnBusy::Ignore => return,
@@ -115,14 +129,16 @@ impl Engine {
                     state.started_ms = None;
                     self.out.push(Effect::CancelRun { run });
                     self.end_streams(node, Some("restarted"));
+                    self.end_surface(node, run);
                 }
             }
         }
-        self.start(node);
+        self.start(node, false);
     }
 
-    /// Sample the params and ask to run, or refuse with an issue.
-    fn start(&mut self, node: &str) {
+    /// Sample the params and ask to run, or refuse with an issue;
+    /// `approved` for a restart under an earlier run's approval.
+    pub(super) fn start(&mut self, node: &str, approved: bool) {
         let def = self.command(node).def.clone();
         match self.resolve(node, &def) {
             Ok(command) => {
@@ -130,7 +146,13 @@ impl Engine {
                 let run = self.run_ids.next();
                 self.command(node).run = Some(run);
                 self.set_state(node, NodeState::Waiting);
-                self.out.push(Effect::RequestRun { run, command });
+                let surface = self.surface_request(node, run, &def);
+                self.out.push(Effect::RequestRun {
+                    run,
+                    command,
+                    surface,
+                    approved,
+                });
             }
             Err(message) => {
                 self.issue(node, message.clone());
@@ -291,11 +313,12 @@ impl Engine {
         let command = self.command(node);
         run.started_ms = command.started_ms.take();
         run.ended_ms = Some(now);
-        command.run = None;
+        let ended = command.run.take().expect("only a current run ends");
         command.last_end = Some(now);
         let queued = std::mem::take(&mut command.queued);
         self.set_state(node, state);
         self.run_state(node, run);
+        self.end_surface(node, ended);
         if queued {
             self.request(node);
         }
@@ -331,6 +354,8 @@ impl Engine {
                 NodeState::Failed(format!("exit code {code}")),
             )
         };
+        // A timeout is the panel's own limit, not a crash.
+        let crashed = !exit.cancelled && !exit.success && !exit.timed_out;
         self.end_streams(&node, exit.cancelled.then_some("cancelled"));
         let value = serde_json::to_value(&exit).unwrap_or_default();
         let payload = Payload::json_as(typed(wellknown::EXIT), &value);
@@ -342,6 +367,9 @@ impl Engine {
             ..Run::default()
         };
         self.end_run(&node, run, node_state);
+        if crashed {
+            self.crashed(&node);
+        }
     }
 
     /// A run never started.
@@ -366,6 +394,7 @@ impl Engine {
     pub(super) fn cancel_command(&mut self, node: &str) {
         let command = self.command(node);
         command.queued = false;
+        command.restart_at = None;
         let Some(run) = command.run else {
             return;
         };

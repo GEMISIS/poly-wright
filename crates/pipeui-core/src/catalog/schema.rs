@@ -182,20 +182,7 @@ fn element(spec: &ElementSpec) -> Value {
         }
     }
     if spec.kind == "webview" {
-        let mut ports = fields(&[
-            Field {
-                name: "in",
-                ty: Ty::Map(Key::Id, &Ty::PortDecl),
-                required: false,
-                doc: "What the page accepts (pipeui.on).",
-            },
-            Field {
-                name: "out",
-                ty: Ty::Map(Key::Id, &Ty::PortDecl),
-                required: false,
-                doc: "What the page emits (pipeui.emit).",
-            },
-        ]);
+        let mut ports = fields(shape::PORTS);
         ports["description"] = json!("The page's own ports.");
         properties.insert("ports".to_owned(), ports);
     }

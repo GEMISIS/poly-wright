@@ -45,6 +45,10 @@ polywright-landing = { workspace = true }
 # compiler over PolyWright's catalog, with the wasm transform runner.
 pipeui-core = { workspace = true }
 pipeui-wasm = { workspace = true }
+# `surface-test`: the app view protocol's conformance harness, and the GPU
+# profiles it and the window's live views use.
+pipeui-surface = { workspace = true }
+pipeui-sys = { workspace = true }
 eframe = { workspace = true }
 rodio = { workspace = true }
 rfd = { workspace = true }
@@ -74,6 +78,9 @@ pipeui-web = { workspace = true }
 
 [dev-dependencies]
 polywright-testkit = { workspace = true }
+pipeui-surface = { workspace = true, features = ["test-support"] }
+# A real app on the GPU profile, for `surface-test --profile`.
+pipeui-sys = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
 temp-env = { workspace = true }
 

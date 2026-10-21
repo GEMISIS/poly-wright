@@ -180,11 +180,12 @@ impl Service {
     /// sending its events to `events`.
     pub(crate) fn new(parts: ServiceParts, runtime: Handle, events: EventSender) -> Arc<Self> {
         let busy = Arc::new(AtomicUsize::new(0));
-        let pipeui = Pipeui::new(
+        let mut pipeui = Pipeui::new(
             &parts.project.root,
             Arc::clone(&parts.transforms),
             runtime.clone(),
         );
+        pipeui.live_gpu = parts.live_gpu;
         let actions = Actions::new(
             events.clone(),
             runtime.clone(),

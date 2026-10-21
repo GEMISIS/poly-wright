@@ -235,6 +235,7 @@ fn run_seams(list: &[&str], env: &FakeEnv, seams: &Seams, out: &mut dyn Write) -
             run_service: &start,
             wait: &wait,
             wake: Arc::new(|| {}),
+            spawn_app: &crate::surface_test::tests::fake_spawn,
         },
     );
     Outcome {
@@ -1058,6 +1059,33 @@ fn key_never_asks_the_service_to_check_leviath() {
         "{:?}",
         outcome.commands
     );
+}
+
+#[test]
+fn surface_test_reports_and_succeeds_only_when_the_client_passes() {
+    let passed = run(&[
+        "surface-test",
+        "--size",
+        "64x48",
+        "--frames",
+        "2",
+        "--echo",
+        "--",
+        "fake",
+        "--echo",
+    ]);
+    assert_eq!(passed.code, EXIT_OK, "{}", passed.err);
+    assert!(passed.out.contains("handshake"), "{}", passed.out);
+    let failed = run(&["surface-test", "--", "missing-app"]);
+    assert_eq!(failed.code, EXIT_FAILURE);
+    assert_eq!(
+        failed.err,
+        "error: missing-app failed the app view conformance test\n"
+    );
+    let shapeless = run(&["surface-test", "--size", "big", "--", "fake"]);
+    assert_eq!(shapeless.code, EXIT_USAGE);
+    let nothing = run(&["surface-test"]);
+    assert_eq!(nothing.code, EXIT_USAGE);
 }
 
 #[path = "run_window_tests.rs"]

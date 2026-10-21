@@ -38,7 +38,7 @@ use crate::diag::Report;
 use crate::engine::{ElementEvent, EngineMode, RunId, Update};
 use crate::host::{
     ApprovalAnswer, ApprovalRequest, AssetReader, Clock, CommandRunner, FileSystem, Spawner,
-    StateStore, TransformRunner, Watcher,
+    StateStore, SurfaceHost, TransformRunner, Watcher,
 };
 use crate::open::OpenRequest;
 use crate::payload::Payload;
@@ -74,6 +74,8 @@ pub struct Ports {
     pub spawner: Arc<dyn Spawner>,
     /// Panels' own assets.
     pub assets: Arc<dyn AssetReader>,
+    /// Live app views.
+    pub surfaces: Arc<dyn SurfaceHost>,
 }
 
 /// What a driver reports to the UI.

@@ -15,13 +15,14 @@ use crate::host::{
 };
 use crate::payload::{PortMode, Signal};
 use crate::test_support::{
-    FakeAssets, FakeClock, FakeFs, FakeRunner, FakeState, FakeTransforms, FakeWatcher,
-    InlineSpawner, TransformFn, exited, stderr, stdout,
+    FakeAssets, FakeClock, FakeFs, FakeRunner, FakeState, FakeSurfaces, FakeTransforms,
+    FakeWatcher, InlineSpawner, TransformFn, exited, stderr, stdout,
 };
 use crate::wellknown::Exit;
 
 mod backpressure;
 mod scenarios;
+mod surface;
 
 /// A driver over fakes, and the fakes.
 pub(super) struct Rig {
@@ -41,6 +42,8 @@ pub(super) struct Rig {
     pub(super) clock: Arc<FakeClock>,
     /// Transforms.
     pub(super) transforms: Arc<FakeTransforms>,
+    /// Live views.
+    pub(super) surfaces: FakeSurfaces,
     /// The latest JSON presented on each element port.
     latest: std::cell::RefCell<std::collections::BTreeMap<(String, String), Value>>,
 }
@@ -70,6 +73,7 @@ pub(super) fn rig_full(
     let (tx, events) = crossbeam_channel::unbounded();
     let watcher = Arc::new(FakeWatcher::new());
     let runner = FakeRunner::new();
+    let surfaces = FakeSurfaces::new();
     let clock = Arc::new(FakeClock::new(0));
     let transforms = Arc::new(transforms);
     let ports = Ports {
@@ -81,6 +85,7 @@ pub(super) fn rig_full(
         transforms: transforms.clone(),
         spawner,
         assets: Arc::new(FakeAssets::new()),
+        surfaces: Arc::new(surfaces.clone()),
     };
     let sink: DriverSink = Arc::new(move |event| {
         let _ = tx.send(event);
@@ -94,6 +99,7 @@ pub(super) fn rig_full(
         state,
         clock,
         transforms,
+        surfaces,
         latest: Default::default(),
     }
 }

@@ -4,7 +4,7 @@
 use serde_json::{Map, Value};
 
 use super::structure::Walk;
-use crate::catalog::shape::{CAPABILITIES, Field, GRAPH_EDIT, Key, SERVE, Ty};
+use crate::catalog::shape::{CAPABILITIES, GRAPH_EDIT, PORTS, SERVE, Ty};
 use crate::catalog::{Children, ElementSpec, PropType, Surface};
 use crate::diag::{Code, did_you_mean};
 use crate::path;
@@ -12,22 +12,6 @@ use crate::pointer;
 
 /// Keys every element may have besides its props.
 const RESERVED: [&str; 3] = ["kind", "id", "children"];
-
-/// The fields of a webview's `ports`.
-const WEB_PORTS: &[Field] = &[
-    Field {
-        name: "in",
-        ty: Ty::Map(Key::Id, &Ty::PortDecl),
-        required: false,
-        doc: "What the page accepts (pipeui.on).",
-    },
-    Field {
-        name: "out",
-        ty: Ty::Map(Key::Id, &Ty::PortDecl),
-        required: false,
-        doc: "What the page emits (pipeui.emit).",
-    },
-];
 
 /// Check the element at `at` and its subtree; `in_scroll` is whether a
 /// `scroll` encloses it.
@@ -68,6 +52,8 @@ pub(super) fn element(walk: &mut Walk<'_>, value: &Value, at: &str, in_scroll: b
     children(walk, &spec, map, at, in_scroll);
     if let Surface::Web(_) = spec.surface {
         web(walk, &spec, map, at, in_scroll);
+    } else if spec.kind == "app_view" {
+        app_view(walk, &spec, map, at, in_scroll);
     }
 }
 
@@ -80,7 +66,7 @@ fn props(walk: &mut Walk<'_>, spec: &ElementSpec, map: &Map<String, Value>, at: 
         }
         if key == "ports" && spec.kind == "webview" {
             if let Some(ports) = walk.object(value, &here, "ports") {
-                walk.fields(ports, &here, WEB_PORTS, "ports");
+                walk.fields(ports, &here, PORTS, "ports");
             }
             continue;
         }
@@ -269,23 +255,20 @@ fn children(
     }
 }
 
-/// The web-surface rules: not in `scroll`, `height` or `fill`, and a
-/// webview's `src`/`serve`/`note`.
-fn web(
+/// The layout rules of a surface the host places over the panel (`what`):
+/// not in `scroll`, and `height` or `fill`.
+fn placed(
     walk: &mut Walk<'_>,
     spec: &ElementSpec,
     map: &Map<String, Value>,
-    at: &str,
+    (at, what): (&str, &str),
     in_scroll: bool,
 ) {
     if in_scroll {
         walk.error_hint(
             Code::WebLayout,
             at,
-            format!(
-                "a {} is a web surface and can't sit inside a scroll",
-                spec.kind
-            ),
+            format!("a {} is a {what} and can't sit inside a scroll", spec.kind),
             Some("move it out of the scroll and give it a height or fill".to_owned()),
         );
     }
@@ -298,6 +281,60 @@ fn web(
             Some("add \"height\": 360, or \"fill\": true to take the rest of the panel".to_owned()),
         );
     }
+}
+
+/// An `app_view`'s rules: placed like a web surface, a `resolution` of
+/// `auto` or `WxH`, and an id when its `src` names a command.
+fn app_view(
+    walk: &mut Walk<'_>,
+    spec: &ElementSpec,
+    map: &Map<String, Value>,
+    at: &str,
+    in_scroll: bool,
+) {
+    placed(walk, spec, map, (at, "live app view"), in_scroll);
+    if let Some(text) = map.get("resolution").and_then(Value::as_str)
+        && text != "auto"
+        && resolution(text).is_none()
+    {
+        walk.error_hint(
+            Code::BadProp,
+            &pointer::push(at, "resolution"),
+            format!("app_view's resolution is {text:?}; it is \"auto\" or \"WxH\""),
+            Some("such as \"1280x720\", from 1 to 8192 pixels each way".to_owned()),
+        );
+    }
+    if map.contains_key("src") && !map.contains_key("id") {
+        walk.error_hint(
+            Code::MissingKey,
+            at,
+            "an app_view whose src names a command needs an id".to_owned(),
+            Some("add \"id\": \"view\"; src pipes the command's surface to it".to_owned()),
+        );
+    }
+}
+
+/// The width and height of a `"WxH"` resolution, each 1 to 8192.
+fn resolution(text: &str) -> Option<(u32, u32)> {
+    let (width, height) = text.split_once('x')?;
+    let side = |part: &str| {
+        part.parse::<u32>()
+            .ok()
+            .filter(|n| (1..=8192).contains(n) && !part.starts_with('+'))
+    };
+    Some((side(width)?, side(height)?))
+}
+
+/// The web-surface rules: [`placed`], and a webview's
+/// `src`/`serve`/`note`.
+fn web(
+    walk: &mut Walk<'_>,
+    spec: &ElementSpec,
+    map: &Map<String, Value>,
+    at: &str,
+    in_scroll: bool,
+) {
+    placed(walk, spec, map, (at, "web surface"), in_scroll);
     if spec.kind != "webview" {
         return;
     }

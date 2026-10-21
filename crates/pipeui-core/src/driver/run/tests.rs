@@ -9,8 +9,8 @@ use crate::driver::DriverEvent;
 use crate::engine::tests::graph;
 use crate::host::{CommandRunner, TransformCall};
 use crate::test_support::{
-    FakeAssets, FakeClock, FakeFs, FakeRunner, FakeState, FakeTransforms, FakeWatcher,
-    InlineSpawner,
+    FakeAssets, FakeClock, FakeFs, FakeRunner, FakeState, FakeSurfaces, FakeTransforms,
+    FakeWatcher, InlineSpawner,
 };
 
 /// A loop (not running) over fakes, its watcher, and what it reported.
@@ -25,6 +25,7 @@ fn looped() -> (Loop, Arc<FakeWatcher>, Arc<Mutex<Vec<DriverEvent>>>) {
         transforms: Arc::new(FakeTransforms::new()),
         spawner: Arc::new(InlineSpawner::new()),
         assets: Arc::new(FakeAssets::new()),
+        surfaces: Arc::new(FakeSurfaces::new()),
     };
     let seen = Arc::new(Mutex::new(Vec::new()));
     let sink_seen = seen.clone();

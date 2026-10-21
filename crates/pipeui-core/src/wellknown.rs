@@ -10,6 +10,14 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+mod surface;
+
+pub use surface::{
+    Cursor, KeyKind, KeyMod, PixelFormat, PointerButton, PointerKind, Profile, SURFACE,
+    SURFACE_INPUT, SURFACE_SIZE, SURFACE_STATE, SurfaceDescriptor, SurfaceInput, SurfaceProblem,
+    SurfaceSize, SurfaceState, SurfaceStatus, WheelUnit,
+};
+
 /// Rows and columns, for `table`.
 pub const TABLE: &str = "application/vnd.pipeui.table+json";
 /// Named numeric series over shared labels, for `chart`.
@@ -38,8 +46,24 @@ pub const GRAPH: &str = "application/vnd.pipeui.graph+json";
 pub const TREE: &str = "application/vnd.pipeui.tree+json";
 
 /// Every well-known type, in a stable order.
-pub const ALL: [&str; 13] = [
-    TABLE, SERIES, STATUS, PROGRESS, RUN, EXIT, EVENT, FILES, FILE_REF, ERROR, OPEN, GRAPH, TREE,
+pub const ALL: [&str; 17] = [
+    TABLE,
+    SERIES,
+    STATUS,
+    PROGRESS,
+    RUN,
+    EXIT,
+    EVENT,
+    FILES,
+    FILE_REF,
+    ERROR,
+    OPEN,
+    GRAPH,
+    TREE,
+    SURFACE,
+    SURFACE_INPUT,
+    SURFACE_SIZE,
+    SURFACE_STATE,
 ];
 
 /// The icons a [`TreeItem`] may name; a host draws its own where it has
@@ -71,6 +95,10 @@ pub fn schema(mime: &str) -> Option<Value> {
         OPEN => titled(OPEN, open_schema()),
         GRAPH => graph_schema(),
         TREE => tree_schema(),
+        SURFACE => surface::surface_schema(),
+        SURFACE_INPUT => surface::input_schema(),
+        SURFACE_SIZE => surface::size_schema(),
+        SURFACE_STATE => surface::state_schema(),
         _ => return None,
     };
     Some(schema)

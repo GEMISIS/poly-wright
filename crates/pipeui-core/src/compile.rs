@@ -34,6 +34,14 @@
 //!   so it gets only what the pipe sets.
 //! - An edge into a `debounce` builtin carries its `config.ms` (default
 //!   300) as `debounce_ms` unless the pipe sets one.
+//! - A command with `surface` has the live-view ports
+//!   ([`crate::catalog::nodes::SURFACE_ACCEPTS`] and `SURFACE_EMITS`) and
+//!   its declared `ports` after its fixed ones. An `app_view` whose `src`
+//!   prop names such a command gains the edges `<command>.surface ->
+//!   <view>.src` and, unless `interactive` is false, `<view>.input ->
+//!   <command>.input` and `<view>.size -> <command>.size`, each unless a
+//!   pipe already makes it. A direct `app_view.input -> command.input` edge
+//!   is marked [`Edge::fast`].
 //! - A collected stream whose type the consumer doesn't take is labelled
 //!   with [`Compiled::collect_label`] (a command's `text/plain` stdout
 //!   collected into an `application/json` input is parsed as JSON).
@@ -50,6 +58,7 @@ mod commands;
 mod graph;
 mod prepare;
 mod structure;
+mod surface;
 mod types;
 mod ui;
 mod usage;
@@ -106,6 +115,26 @@ impl Compiled {
         let produced = types::exact(&patterns);
         let consumer = to.accepts.iter().find(|port| port.name == edge.to.port)?;
         types::collect_label(&produced, consumer)
+    }
+
+    /// Whether the `app_view` `view`'s input may go on a host's fast path:
+    /// its `input` goes nowhere but a fast edge into one command's `input`,
+    /// and its `src` comes from nowhere but that command's `surface`. Then
+    /// the app showing in the view is the one the engine would reach, and
+    /// nothing else on the graph misses the input. Anything else (a
+    /// transform between, a second consumer, a view of another command's
+    /// surface) goes through the engine.
+    pub fn fast_input(&self, view: &str) -> bool {
+        let edges = |keep: &dyn Fn(&Edge) -> bool| -> Vec<&Edge> {
+            self.edges.iter().filter(|edge| keep(edge)).collect()
+        };
+        let input = PortRef::new(view, "input");
+        let src = PortRef::new(view, "src");
+        let [out] = edges(&|edge| edge.from == input)[..] else {
+            return false;
+        };
+        let surface = PortRef::new(&out.to.node, "surface");
+        out.fast && matches!(edges(&|edge| edge.to == src)[..], [shown] if shown.from == surface)
     }
 }
 
@@ -170,6 +199,12 @@ pub struct Edge {
     pub min_interval_ms: Option<u64>,
     /// A JSON Pointer to the pipe or trigger it came from.
     pub pointer: String,
+    /// An `app_view`'s `input` straight into its command's `input`. A
+    /// host may deliver the view's input to the app itself, beside the
+    /// engine, only where [`Compiled::fast_input`] holds, and then sends it
+    /// as no element event. The engine still routes this edge for what the
+    /// host didn't deliver, so each event takes exactly one path.
+    pub fast: bool,
 }
 
 /// Compile `doc`, reading the panel's assets (transform sources, web pages,
@@ -197,8 +232,10 @@ pub fn compile(
     graph::nodes(&mut ctx);
     types::schema_names(&mut ctx);
     graph::edges(&mut ctx);
+    surface::expand(&mut ctx);
     commands::check(&mut ctx);
     types::edges(&mut ctx);
+    surface::check(&mut ctx);
     let order = graph::order(&mut ctx);
     assets::check(&mut ctx, assets);
     usage::check(&mut ctx);

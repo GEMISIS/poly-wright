@@ -166,6 +166,7 @@ impl Service {
                 task,
                 constraints: Vec::new(),
                 acceptance: Vec::new(),
+                live_view: false,
             },
             definition: self.catalog.conflict_resolver.clone(),
             conversation: record

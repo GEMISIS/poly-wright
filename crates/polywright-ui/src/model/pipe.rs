@@ -14,7 +14,7 @@ use pipeui_core::driver::DriverEvent;
 use pipeui_core::engine::{RunId, Update};
 use pipeui_core::host::ApprovalRequest;
 use pipeui_core::open::OpenRequest;
-use polywright_core::worker::{DecodedImage, PipeCommand, PipePanel};
+use polywright_core::worker::{DecodedImage, PipeCommand, PipePanel, PipeSurfaces};
 
 use super::alerts::Alert;
 
@@ -43,6 +43,9 @@ pub(crate) struct Pipes {
     files: Vec<String>,
     /// What panels asked to open, by panel, not yet opened.
     opens: Vec<(String, OpenRequest)>,
+    /// The project's live app views, once its pipeui started: what an
+    /// `app_view` draws from and sends its input to.
+    pub(crate) surfaces: Option<PipeSurfaces>,
 }
 
 impl Pipes {

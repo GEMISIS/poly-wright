@@ -5,7 +5,8 @@
 use super::{Children, ElementSpec, PortSpec, PropSpec, PropType, Surface};
 use crate::payload::PortMode::{self, Event, Stream, Value};
 use crate::wellknown::{
-    ERROR, EVENT, FILE_REF, FILES, GRAPH, OPEN, PROGRESS, RUN, SERIES, STATUS, TABLE, TREE,
+    ERROR, EVENT, FILE_REF, FILES, GRAPH, OPEN, PROGRESS, RUN, SERIES, STATUS, SURFACE,
+    SURFACE_INPUT, SURFACE_SIZE, SURFACE_STATE, TABLE, TREE,
 };
 
 /// A port.
@@ -79,12 +80,12 @@ const WEB_HEIGHT: PropSpec = prop(
         min: 120,
         max: 2000,
     },
-    "Height in points; a web surface needs this or fill.",
+    "Height in points; a web surface or app_view needs this or fill.",
 );
 const FILL: PropSpec = prop(
     "fill",
     PropType::Bool,
-    "Take the rest of the panel's height; a web surface needs this or height.",
+    "Take the rest of the panel's height; a web surface or app_view needs this or height.",
 );
 const TEXT: PropSpec = prop(
     "text",
@@ -1059,5 +1060,83 @@ pub(crate) const SPECS: &[ElementSpec] = &[
         surface: Surface::Web("webview"),
         children: Children::None,
         example: r#"{"kind": "webview", "serve": {"dir": "site", "page": "index.html", "live": true}, "fill": true}"#,
+    },
+    ElementSpec {
+        kind: "app_view",
+        summary: "A live view of an app the panel runs (a game, an editor viewport, a live render) that the user can drive; only for a running app, never for pictures, charts or pages.",
+        accepts: &[
+            port(
+                "src",
+                &[SURFACE],
+                Value,
+                "The live view: a surface command's surface.",
+            ),
+            port("focus", ANY, Event, "Take keyboard focus."),
+            port("capture", ANY, Event, "Take a snapshot of the frame."),
+        ],
+        emits: &[
+            port(
+                "input",
+                &[SURFACE_INPUT],
+                Stream,
+                "The user's pointer, wheel, key and text input, in frame pixels.",
+            ),
+            port(
+                "size",
+                &[SURFACE_SIZE],
+                Value,
+                "The frame size it offers: how a resize reaches the app.",
+            ),
+            port(
+                "focus",
+                JSON,
+                Value,
+                "Whether it has keyboard focus (true/false).",
+            ),
+            port("snapshot", &["image/png"], Value, "The frame, for capture."),
+            port(
+                "state",
+                &[SURFACE_STATE],
+                Value,
+                "How the view is doing: status, fps, dropped frames, profile, size.",
+            ),
+        ],
+        props: &[
+            prop(
+                "src",
+                PropType::String,
+                "A command with surface, by id: pipes its surface here and this input and size back.",
+            ),
+            prop(
+                "fit",
+                PropType::Enum(&["contain", "cover", "stretch", "pixel"]),
+                "How the frame fills its box (default contain).",
+            ),
+            prop(
+                "resolution",
+                PropType::String,
+                "\"auto\" (default) renders at the view's size; \"WxH\" fixes it.",
+            ),
+            prop(
+                "focus_on",
+                PropType::Enum(&["click", "hover"]),
+                "What gives it keyboard focus (default click).",
+            ),
+            prop(
+                "placeholder",
+                PropType::String,
+                "What it says before the first frame.",
+            ),
+            WEB_HEIGHT,
+            FILL,
+            prop(
+                "interactive",
+                PropType::Bool,
+                "Send input to the app (default true); false is a view-only mirror.",
+            ),
+        ],
+        surface: Surface::Native,
+        children: Children::None,
+        example: r#"{"kind": "app_view", "id": "view", "src": "game", "fill": true}"#,
     },
 ];

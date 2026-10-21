@@ -454,6 +454,59 @@ pub const COMMAND: &[Field] = &[
         Ty::List(&Ty::Shape(TRIGGER)),
         "Ports that run it besides pipes into run, such as a files source's changed.",
     ),
+    opt(
+        "surface",
+        Ty::Shape(SURFACE),
+        "The app renders live into an app_view: adds the surface, title and cursor ports it emits and the input and size it accepts.",
+    ),
+    opt(
+        "ports",
+        Ty::Shape(PORTS),
+        "The app's own data ports, only with surface: what the panel sends it and what it emits.",
+    ),
+];
+
+/// A command's `surface` fields.
+pub const SURFACE: &[Field] = &[
+    opt(
+        "profiles",
+        Ty::List(&Ty::Enum(&["gpu", "file"])),
+        "Frame paths to try, in order: gpu (shared GPU surfaces), file (a shared file); both when absent.",
+    ),
+    opt(
+        "max_fps",
+        Ty::UInt { min: 1, max: 240 },
+        "The most frames a second shown; the display's rate when absent.",
+    ),
+    opt(
+        "hidden",
+        Ty::Enum(&["throttle", "pause", "stop"]),
+        "While the panel is hidden: throttle (default) withholds frames, pause also tells the app, stop ends the run.",
+    ),
+    opt(
+        "restart",
+        Ty::Enum(&["manual", "on_crash"]),
+        "manual (default), or on_crash: start again after a crash, with backoff, under the same approval.",
+    ),
+    opt(
+        "connect_timeout_s",
+        Ty::UInt { min: 1, max: 600 },
+        "How long the app has to connect after it starts (default 20).",
+    ),
+];
+
+/// Declared ports: a webview's and a live-view command's `ports`.
+pub const PORTS: &[Field] = &[
+    opt(
+        "in",
+        Ty::Map(Key::Id, &Ty::PortDecl),
+        "What it accepts, by name: a media type, or {\"mime\", \"mode\"}.",
+    ),
+    opt(
+        "out",
+        Ty::Map(Key::Id, &Ty::PortDecl),
+        "What it emits, by name, likewise.",
+    ),
 ];
 
 /// A command param's fields.

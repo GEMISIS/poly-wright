@@ -318,6 +318,15 @@ fn every_event_reaches_its_part_of_the_model() {
 }
 
 #[test]
+fn the_live_views_registry_is_kept_for_the_panels() {
+    let mut model = Model::default();
+    let registry = pipeui_surface::SurfaceRegistry::new(std::sync::Arc::new(|| {}));
+    let surfaces = polywright_core::worker::PipeSurfaces(std::sync::Arc::new(registry));
+    model.apply(Event::PipeSurfaces(surfaces.clone()), 1.0);
+    assert_eq!(model.pipes.surfaces, Some(surfaces));
+}
+
+#[test]
 fn a_notice_ends_a_pending_undo() {
     let mut model = Model::default();
     let id = TaskId("t1".to_string());

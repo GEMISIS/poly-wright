@@ -158,3 +158,33 @@ fn the_clock_spawner_assets_and_transforms() {
     assert_eq!(error.kind, TransformErrorKind::Cancelled);
     assert_eq!(lock(&calls).len(), 1);
 }
+
+#[test]
+fn the_fake_surfaces_record_sessions_sends_and_closes() {
+    let surfaces = FakeSurfaces::new();
+    surfaces.env("PIPEUI_VIEW", "unix:/s");
+    let request = SurfaceRequest {
+        panel: "p".to_owned(),
+        node: "game".to_owned(),
+        run: RunId(1),
+        options: crate::doc::SurfaceOptions::default(),
+        ports: crate::doc::DeclaredPorts::default(),
+    };
+    let seen: Arc<Mutex<Vec<SurfaceEvent>>> = Arc::default();
+    let into = seen.clone();
+    let sink: SurfaceSink = Arc::new(move |event| lock(&into).push(event));
+    surfaces.fail_open(PortError::new(PortErrorKind::Unsupported, "no views"));
+    assert!(surfaces.open(&request, sink.clone()).is_err());
+    let env = surfaces.open(&request, sink).unwrap();
+    assert_eq!(env["PIPEUI_VIEW"], "unix:/s");
+    assert_eq!(surfaces.opened(), [request]);
+    let payload = Payload::text("x");
+    surfaces.send(RunId(1), "size", &payload);
+    surfaces.send(RunId(2), "size", &payload);
+    assert_eq!(surfaces.sent(), [(RunId(1), "size".to_owned(), payload)]);
+    assert!(surfaces.report(RunId(1), SurfaceEvent::Title("t".to_owned())));
+    assert_eq!(lock(&seen).len(), 1);
+    surfaces.close(RunId(1));
+    assert!(!surfaces.report(RunId(1), SurfaceEvent::Title("t".to_owned())));
+    assert_eq!(surfaces.closed(), [RunId(1)]);
+}

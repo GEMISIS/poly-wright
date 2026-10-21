@@ -362,6 +362,44 @@ fn template_hashes_change_with_any_edit() {
 }
 
 #[test]
+fn a_live_view_command_reads_its_options_and_ports() {
+    let command: Command = serde_json::from_value(json!({
+        "argv": ["game"], "category": "build",
+        "surface": {"profiles": ["file"], "max_fps": 120, "hidden": "pause",
+                    "restart": "on_crash", "connect_timeout_s": 5},
+        "ports": {"in": {"level": "text/plain"}, "out": {"pick": {"mime": "application/json", "mode": "event"}}}
+    }))
+    .unwrap();
+    let surface = command.surface.clone().unwrap();
+    assert_eq!(surface.profile_order(), [ProfileChoice::File]);
+    assert_eq!(
+        (surface.max_fps, surface.hidden, surface.restart),
+        (Some(120), Hidden::Pause, Restart::OnCrash)
+    );
+    assert_eq!(surface.connect_timeout_s, Some(5));
+    let ports = command.ports.clone().unwrap();
+    assert_eq!(ports.outputs["pick"].mode, PortMode::Event);
+    let plain = SurfaceOptions::default();
+    assert_eq!(
+        plain.profile_order(),
+        [ProfileChoice::Gpu, ProfileChoice::File]
+    );
+    assert_eq!(
+        (plain.hidden, plain.restart),
+        (Hidden::Throttle, Restart::Manual)
+    );
+    assert_eq!(serde_json::to_value(Hidden::Stop).unwrap(), "stop");
+    assert_eq!(DEFAULT_CONNECT_TIMEOUT_S, 20);
+    let mut without = command.clone();
+    without.surface = None;
+    without.ports = None;
+    assert_ne!(without.template_hash(), command.template_hash());
+    let bare: Command =
+        serde_json::from_value(json!({"argv": ["game"], "category": "build"})).unwrap();
+    assert_eq!(bare.template_hash(), without.template_hash());
+}
+
+#[test]
 fn only_state_nodes_have_state_keys() {
     assert_eq!(Sink::Agent { label: None }.state_key("x"), None);
     assert_eq!(Sink::Notify { title: None }.state_key("x"), None);

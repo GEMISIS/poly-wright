@@ -301,7 +301,8 @@ impl Engine {
         out
     }
 
-    /// When the engine next needs a tick: a debounce, a timer, or a write.
+    /// When the engine next needs a tick: a debounce, a timer, a write, or a
+    /// crash restart.
     fn next_due(&self) -> Option<u64> {
         let edges = self
             .edges
@@ -313,6 +314,7 @@ impl Engine {
             .values()
             .filter(|sink| sink.writing.is_none())
             .filter_map(|sink| sink.pending.as_ref().map(|pending| pending.1));
-        edges.chain(timers).chain(writes).min()
+        let restart = self.next_restart();
+        edges.chain(timers).chain(writes).chain(restart).min()
     }
 }

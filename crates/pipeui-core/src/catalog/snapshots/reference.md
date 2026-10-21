@@ -33,6 +33,7 @@
 | `select` | A dropdown of options. | options (value: application/json), value (value: application/json) | value (value: application/json) | `label`*, `options` |
 | `form` | Fields generated from a JSON Schema, validated before submit; bind it to a file source and sink to edit a real file. | value (value: application/json), errors (value: application/vnd.pipeui.error+json), conflict (value: */*) | submit (event: application/json), draft (value: application/json), dirty (value: application/json) | `schema`*, `submit_label`, `fields` |
 | `webview` | A web page, only when no element fits: the panel's own page with declared ports, or a project site served live. | none | ready (event: application/vnd.pipeui.event+json) | `src`, `serve`, `note`, `capabilities`, `height`, `fill` |
+| `app_view` | A live view of an app the panel runs (a game, an editor viewport, a live render) that the user can drive; only for a running app, never for pictures, charts or pages. | src (value: application/vnd.pipeui.surface+json), focus (event: */*), capture (event: */*) | input (stream: application/vnd.pipeui.surface-input+json), size (value: application/vnd.pipeui.surface-size+json), focus (value: application/json), snapshot (value: image/png), state (value: application/vnd.pipeui.surface-state+json) | `src`, `fit`, `resolution`, `focus_on`, `placeholder`, `height`, `fill`, `interactive` |
 
 ## Nodes
 
@@ -87,3 +88,7 @@
 - `application/vnd.pipeui.open+json`
 - `application/vnd.pipeui.graph+json`
 - `application/vnd.pipeui.tree+json`
+- `application/vnd.pipeui.surface+json`
+- `application/vnd.pipeui.surface-input+json`
+- `application/vnd.pipeui.surface-size+json`
+- `application/vnd.pipeui.surface-state+json`

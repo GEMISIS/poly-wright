@@ -14,7 +14,9 @@ use crate::controls::{ButtonSpec, ButtonStyle};
 use crate::decode;
 use crate::host::{Extension, RenderHost};
 use crate::view::{ElemState, Store};
-use crate::{chart, form, graph, inputs, layout, log, markdown, media, table, text, tree};
+use crate::{
+    app_view, chart, form, graph, inputs, layout, log, markdown, media, table, text, tree,
+};
 
 /// What "Ask the agent to fix" says.
 pub const ASK_FIX: &str = "Ask the agent to fix";
@@ -165,6 +167,7 @@ pub(crate) const RENDERERS: &[(&str, Draw, Click)] = &[
     ("select", inputs::select, Click::Own),
     ("form", form::form, Click::Own),
     ("webview", media::surface, Click::Own),
+    ("app_view", app_view::app_view, Click::Own),
 ];
 
 /// The renderer for `kind`.

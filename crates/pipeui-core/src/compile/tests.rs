@@ -3,6 +3,7 @@
 
 mod check_tests;
 mod graph_tests;
+mod surface_tests;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

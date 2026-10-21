@@ -42,6 +42,7 @@ use crate::calls::NO_STATE;
 use crate::context;
 use crate::conversation::{Outstanding, Purpose};
 use crate::land::landing_outcome;
+use crate::live_view;
 use crate::panel_watch::MAINTAINED;
 use crate::policy;
 use crate::record::part_of;
@@ -293,7 +294,7 @@ impl Service {
         self: &Arc<Self>,
         id: &ConversationId,
         call: &str,
-        args: DispatchArgs,
+        mut args: DispatchArgs,
         after: After,
         definition: SpecialistDefinition,
     ) -> Result<TaskId, String> {
@@ -306,6 +307,9 @@ impl Service {
         // The files panels show, for the specialists that keep them current.
         let maintained = self.maintained(&definition);
         context.extend(maintained.map(|files| (MAINTAINED.to_string(), files)));
+        // The app view protocol, for a task that writes a live view's client.
+        let program = std::env::current_exe().ok();
+        context.extend(live_view::give(&mut args, &definition, program.as_deref()));
         self.launch_task(Launch {
             args,
             definition,

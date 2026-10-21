@@ -540,6 +540,7 @@ impl Service {
                 ),
                 constraints: Vec::new(),
                 acceptance: Vec::new(),
+                live_view: false,
             },
             definition: scout,
             conversation: known.conversation.clone(),

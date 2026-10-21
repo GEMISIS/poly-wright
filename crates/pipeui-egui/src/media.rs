@@ -140,15 +140,21 @@ fn draw(ui: &mut Ui, el: &El<'_>, cx: &Cx<'_>, rect: Rect, picture: &Picture) {
     placeholder(ui, theme, el.id().with("note"), rect, &note);
 }
 
-/// A web surface: a rectangle of the asked height (or the rest of the
-/// panel, with `fill`) the host places a webview over.
-pub(crate) fn surface(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
+/// The height a surface takes: its `height`, the rest of the panel with
+/// `fill`, else [`SURFACE_HEIGHT`].
+pub(crate) fn surface_height(ui: &Ui, el: &El<'_>) -> f32 {
     let available = ui.available_height();
-    let height = match el.f64("height") {
+    match el.f64("height") {
         Some(height) => height as f32,
         None if el.bool("fill", false) && available.is_finite() => available.max(120.0),
         None => SURFACE_HEIGHT,
-    };
+    }
+}
+
+/// A web surface: a rectangle of the asked height (or the rest of the
+/// panel, with `fill`) the host places a webview over.
+pub(crate) fn surface(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
+    let height = surface_height(ui, el);
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), height));
     let inbox = el
         .node

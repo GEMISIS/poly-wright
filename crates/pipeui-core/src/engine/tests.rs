@@ -16,9 +16,11 @@ use crate::payload::{PortMode, StreamEnd};
 mod commands;
 mod lifecycle;
 mod open;
+mod restart;
 mod scenarios;
 mod sinks;
 mod sources;
+mod surface;
 mod transforms;
 
 /// A port reference.
@@ -138,6 +140,7 @@ impl G {
             debounce_ms: None,
             min_interval_ms: None,
             pointer: "/pipes/0".to_owned(),
+            fast: false,
         };
         adjust(&mut edge);
         self.0.edges.push(edge);

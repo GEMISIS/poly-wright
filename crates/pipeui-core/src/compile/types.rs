@@ -34,6 +34,13 @@ pub(super) fn schema_names(ctx: &mut Ctx<'_>) {
         uses.extend(decls(&base, "in", &def.inputs));
         uses.extend(decls(&base, "out", &def.outputs));
     }
+    for (id, command) in &ctx.doc.commands {
+        if let Some(ports) = &command.ports {
+            let base = pointer::push(&at("commands", id), "ports");
+            uses.extend(decls(&base, "in", &ports.inputs));
+            uses.extend(decls(&base, "out", &ports.outputs));
+        }
+    }
     ctx.doc.ui.walk("/ui", &mut |here, element| {
         if let Some(ports) = &element.ports {
             let base = pointer::push(here, "ports");

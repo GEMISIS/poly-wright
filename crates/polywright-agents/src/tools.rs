@@ -44,6 +44,11 @@ pub(crate) const CONNECT_KINDS: [&str; 4] = ["api_key", "sign_in", "endpoint", "
 /// `Resolution`, as serde writes it.
 pub(crate) const RESOLUTIONS: [&str; 4] = ["merged", "ours", "theirs", "unresolved"];
 
+/// What `live_view` on a dispatch means.
+const LIVE_VIEW_HELP: &str = "True when the task adds or fixes the client the user's app uses to \
+    render live into a panel's app_view: the specialist is then given the app view protocol to \
+    write the client from, and checks it with `polywright surface-test`. False otherwise.";
+
 const CATEGORY_HELP: &str = "What the decision is about. product: behaviour and scope. design: \
     user-facing design and copy. code: structure inside the existing architecture. testing: tests \
     and verification. dependencies: adding, removing or upgrading them. architecture: core \
@@ -332,6 +337,10 @@ fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                     "type": "array",
                     "items": { "type": "string" },
                     "description": "How to tell it is done, one concrete, checkable criterion each, including the tests that must pass."
+                },
+                "live_view": {
+                    "type": "boolean",
+                    "description": LIVE_VIEW_HELP
                 }
             },
             "required": ["specialist", "title", "task"],
@@ -377,6 +386,10 @@ fn follow_up_task(specialists: &[&str]) -> ToolSpec {
                     "type": "array",
                     "items": { "type": "string" },
                     "description": "How to tell it is done, one concrete, checkable criterion each."
+                },
+                "live_view": {
+                    "type": "boolean",
+                    "description": LIVE_VIEW_HELP
                 }
             },
             "required": ["from", "title", "task"],

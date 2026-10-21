@@ -252,7 +252,8 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "title": "Add due dates",
             "task": "Add an optional due date to each todo in src/app.js.",
             "constraints": ["No new dependencies"],
-            "acceptance": ["npm test passes", "A todo without a date still renders"]
+            "acceptance": ["npm test passes", "A todo without a date still renders"],
+            "live_view": false
         }),
     );
     holds::<FollowUpTaskArgs>(
@@ -264,7 +265,8 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "title": "Fix the preview path",
             "task": "Point the app preview panel at dist/index.html.",
             "constraints": ["Keep the panel's id"],
-            "acceptance": ["The preview shows the built app"]
+            "acceptance": ["The preview shows the built app"],
+            "live_view": true
         }),
     );
     holds::<TaskStatusArgs>(&tools, TASK_STATUS, json!({"task": "task_0192"}));
@@ -1185,6 +1187,9 @@ fn every_graph_is_a_well_formed_inline_graph() {
         if [CODER_ID, SCAFFOLDER_ID].contains(&id.as_str()) {
             expected.push(MAINTAINED_INPUT);
         }
+        if id == CODER_ID {
+            expected.push(APP_VIEW_PROTOCOL_INPUT);
+        }
         if id == PANEL_DESIGNER_ID {
             expected.extend(["storage", "scope", "recipes"]);
         }
@@ -1395,6 +1400,82 @@ fn the_coder_and_scaffolder_keep_the_files_panels_show_current() {
             assert!(prompt.contains(words), "{id}: {words}");
         }
     }
+}
+
+#[test]
+fn the_coder_writes_a_live_view_client_from_the_protocol_and_checks_it() {
+    let catalog = catalog();
+    let graph = &specialist(&catalog, CODER_ID).graph;
+    let input = graph["inputs"]
+        .as_array()
+        .expect("inputs")
+        .iter()
+        .find(|input| input["name"] == APP_VIEW_PROTOCOL_INPUT)
+        .expect("a protocol input");
+    assert_eq!(input.get("required"), None, "the protocol is optional");
+    assert_eq!(input["binds"][0]["region"], APP_VIEW_PROTOCOL_INPUT);
+    let prompts: String = stages(graph)
+        .iter()
+        .filter_map(|stage| stage["system_prompt"].as_str())
+        .collect();
+    for words in [
+        "`app_view_protocol`",
+        "`PIPEUI_VIEW`",
+        "run exactly as before",
+        "polywright surface-test -- <the app's run command",
+        "Start with the `file` profile",
+        "only when the user wants more speed",
+        "`--profile <that profile>`",
+    ] {
+        assert!(prompts.contains(words), "{words}");
+    }
+}
+
+#[test]
+fn live_views_are_proposed_with_evidence_and_their_client_is_asked_for() {
+    let catalog = catalog();
+    let guide = guide::panel_guide();
+    for words in [
+        "## Live app views",
+        "all three hold",
+        "a webview with serve for a web app",
+        "ships no library, plugin or adapter",
+        "ask the user before the client is added, every time",
+        "A panel author never writes it",
+    ] {
+        assert!(guide.contains(words), "guide: {words}");
+    }
+    let agent = &catalog.project_agent.instructions;
+    for words in [
+        "# Live views of the user's app",
+        "search_files for `PIPEUI_VIEW`",
+        "whatever their autonomy",
+        "dispatch the `coder` with live_view true",
+        "`polywright surface-test -- <the run command>` passes",
+        "follow it up with the `panel_designer`",
+    ] {
+        assert!(agent.contains(words), "instructions: {words}");
+    }
+    let prompts = |graph: &Value| -> String {
+        stages(graph)
+            .iter()
+            .filter_map(|stage| stage["system_prompt"].as_str())
+            .collect()
+    };
+    let planner = prompts(&specialist(&catalog, PANEL_DESIGNER_ID).graph);
+    for words in [
+        "ask the user\nwith ask_user_confirm before planning the view",
+        "whatever `autonomy` says",
+        "plan no live view",
+        "whether its client exists yet",
+    ] {
+        assert!(planner.contains(words), "planner: {words}");
+    }
+    let builder = prompts(&catalog.panel_builder.graph);
+    assert!(
+        builder.contains("Never write the\n   app's client"),
+        "builder"
+    );
 }
 
 #[test]

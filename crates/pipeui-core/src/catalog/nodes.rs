@@ -4,7 +4,9 @@
 use super::PortSpec;
 use crate::doc::{Sink, Source};
 use crate::payload::PortMode::{self, Event, Stream, Value};
-use crate::wellknown::{ERROR, EVENT, EXIT, FILE_REF, FILES, OPEN, RUN};
+use crate::wellknown::{
+    ERROR, EVENT, EXIT, FILE_REF, FILES, OPEN, RUN, SURFACE, SURFACE_INPUT, SURFACE_SIZE,
+};
 
 /// A port.
 pub(super) const fn port(
@@ -52,6 +54,41 @@ pub const COMMAND_EMITS: &[PortSpec] = &[
         &[RUN],
         Value,
         "The run state: awaiting approval, running, succeeded...",
+    ),
+];
+
+/// What a command with `surface` accepts besides [`COMMAND_ACCEPTS`] (and
+/// its declared `ports.in`).
+pub const SURFACE_ACCEPTS: &[PortSpec] = &[
+    port(
+        "input",
+        &[SURFACE_INPUT],
+        Stream,
+        "The user's input from an app_view, for the app.",
+    ),
+    port(
+        "size",
+        &[SURFACE_SIZE],
+        Value,
+        "The frame size an app_view offers; the app resizes to it.",
+    ),
+];
+
+/// What a command with `surface` emits besides [`COMMAND_EMITS`] (and its
+/// declared `ports.out`).
+pub const SURFACE_EMITS: &[PortSpec] = &[
+    port(
+        "surface",
+        &[SURFACE],
+        Value,
+        "The current run's live view, for an app_view's src.",
+    ),
+    port("title", PLAIN, Value, "The title the app gives itself."),
+    port(
+        "cursor",
+        JSON,
+        Value,
+        "The pointer shape the app asks for: \"default\", \"pointer\", \"text\"...",
     ),
 ];
 

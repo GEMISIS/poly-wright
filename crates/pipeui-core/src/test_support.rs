@@ -1,9 +1,9 @@
 //! In-memory fakes of every host port (`test-support` feature), for this
 //! crate's tests and for hosts' tests: a map-backed `FileSystem` with
 //! scriptable conflicts, a manual `Watcher`, a `CommandRunner` that replays
-//! recorded transcripts, a map `StateStore`, a hand-advanced `Clock`, an
-//! inline `Spawner`, scripted transforms, and a map `AssetReader`. No
-//! timing, no threads.
+//! recorded transcripts, a recording `SurfaceHost`, a map `StateStore`, a
+//! hand-advanced `Clock`, an inline `Spawner`, scripted transforms, and a
+//! map `AssetReader`. No timing, no threads.
 //!
 //! Every failure a fake can script is one-shot: it applies to the next
 //! call, then the fake behaves again.
@@ -18,12 +18,13 @@ use crate::engine::RunId;
 use crate::host::{
     Approval, ApprovalRequest, AssetReader, Base, CancelToken, ChangeSink, Clock, CommandRunner,
     FileChange, FileSystem, Named, OutStream, PortError, PortErrorKind, ResolvedCommand, RunHandle,
-    Spawner, StateKey, StateStore, StreamEvent, StreamSink, Subscription, Transform, TransformCall,
-    TransformError, TransformErrorKind, TransformRunner, TransformSpec, Watcher, WriteError,
+    Spawner, StateKey, StateStore, StreamEvent, StreamSink, Subscription, SurfaceEvent,
+    SurfaceHost, SurfaceRequest, SurfaceSink, Transform, TransformCall, TransformError,
+    TransformErrorKind, TransformRunner, TransformSpec, Watcher, WriteError,
 };
 use crate::mime::Mime;
 use crate::path::{ProjectPath, glob_matches};
-use crate::payload::ContentHash;
+use crate::payload::{ContentHash, Payload};
 use crate::wellknown::{Exit, FileRef};
 
 /// Lock `mutex`; a fake whose lock is poisoned already failed a test.
@@ -435,6 +436,105 @@ impl RunHandle for FakeHandle {
             };
             self.runner.send(self.run, StreamEvent::Exit(exit));
         }
+    }
+}
+
+// ── Live app views ───────────────────────────────────────────────────────────
+
+/// [`FakeSurfaces`]'s state.
+#[derive(Default)]
+struct SurfacesInner {
+    /// The variables every `open` returns.
+    env: BTreeMap<String, String>,
+    /// The next `open` fails with this.
+    fail_open: Option<PortError>,
+    /// Open sessions, with where their events go.
+    open: BTreeMap<RunId, (SurfaceRequest, SurfaceSink)>,
+    /// Every session opened, in order.
+    opened: Vec<SurfaceRequest>,
+    /// Everything sent to an open session, in order.
+    sent: Vec<(RunId, String, Payload)>,
+    /// Every close, in order.
+    closed: Vec<RunId>,
+}
+
+/// A live view host with no app behind it: it records what it is sent,
+/// and a test plays the app with [`FakeSurfaces::report`].
+#[derive(Default, Clone)]
+pub struct FakeSurfaces {
+    /// Its state.
+    inner: Arc<Mutex<SurfacesInner>>,
+}
+
+impl FakeSurfaces {
+    /// A host whose sessions open with no variables.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Return `name=value` from every `open` from now on.
+    pub fn env(&self, name: &str, value: &str) {
+        let mut inner = lock(&self.inner);
+        inner.env.insert(name.to_owned(), value.to_owned());
+    }
+
+    /// Fail the next `open`.
+    pub fn fail_open(&self, error: PortError) {
+        lock(&self.inner).fail_open = Some(error);
+    }
+
+    /// Report `event` as `run`'s app would; `false` when `run` has no open
+    /// session.
+    pub fn report(&self, run: RunId, event: SurfaceEvent) -> bool {
+        let sink = lock(&self.inner)
+            .open
+            .get(&run)
+            .map(|(_, sink)| sink.clone());
+        sink.map(|sink| sink(event)).is_some()
+    }
+
+    /// Every session opened so far.
+    pub fn opened(&self) -> Vec<SurfaceRequest> {
+        lock(&self.inner).opened.clone()
+    }
+
+    /// Everything sent to an open session so far: run, port, payload.
+    pub fn sent(&self) -> Vec<(RunId, String, Payload)> {
+        lock(&self.inner).sent.clone()
+    }
+
+    /// Every run closed so far.
+    pub fn closed(&self) -> Vec<RunId> {
+        lock(&self.inner).closed.clone()
+    }
+}
+
+impl SurfaceHost for FakeSurfaces {
+    fn open(
+        &self,
+        request: &SurfaceRequest,
+        sink: SurfaceSink,
+    ) -> Result<BTreeMap<String, String>, PortError> {
+        let mut inner = lock(&self.inner);
+        if let Some(error) = inner.fail_open.take() {
+            return Err(error);
+        }
+        inner.opened.push(request.clone());
+        inner.open.insert(request.run, (request.clone(), sink));
+        Ok(inner.env.clone())
+    }
+
+    fn send(&self, run: RunId, port: &str, payload: &Payload) {
+        let mut inner = lock(&self.inner);
+        if inner.open.contains_key(&run) {
+            inner.sent.push((run, port.to_owned(), payload.clone()));
+        }
+    }
+
+    fn close(&self, run: RunId) {
+        let mut inner = lock(&self.inner);
+        inner.open.remove(&run);
+        inner.closed.push(run);
     }
 }
 

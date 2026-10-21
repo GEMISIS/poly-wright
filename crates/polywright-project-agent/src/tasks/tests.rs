@@ -292,6 +292,7 @@ fn guide_me_asks_before_running_a_specialist() {
         task: "Fix the bug".to_string(),
         constraints: Vec::new(),
         acceptance: Vec::new(),
+        live_view: false,
     };
     let question = dispatch_question(&args);
     assert_eq!(

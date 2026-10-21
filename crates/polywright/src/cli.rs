@@ -10,6 +10,7 @@
 //! | `polywright setup [DIR] [--json]` | Print what PolyWright needs and what is missing ([`crate::setup`]) |
 //! | `polywright key [--share] < FILE` | Store the model API key read from stdin ([`crate::key`]) |
 //! | `polywright sandbox reset` | Start the dev sandbox over: stop its Leviath daemon, delete its key, remove its folders ([`crate::profile`]) |
+//! | `polywright surface-test [--size WxH] [--frames N] [--echo] [--limits] [--profile NAME] [--png FILE] -- <ARGV>` | Check an app's live view client against the protocol ([`crate::surface_test`]) |
 //!
 //! A window command returns at once, like `code .`: it checks its arguments,
 //! starts the window as a process of its own ([`crate::detach`]) and leaves
@@ -40,6 +41,8 @@ use std::path::PathBuf;
 
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 
+use crate::surface_test::ViewSize;
+
 /// The hidden flag that marks a window's own process: the one a terminal
 /// command or a running window started. It opens its window in the
 /// foreground, since it is already on its own, and logs to the log file.
@@ -68,6 +71,19 @@ The key is always stored as PolyWright's own, and PolyWright reads its own key
 from then on. With --share, it is also given to Leviath through Leviath's own
 settings (`lev serve --allow-admin`, briefly), so specialists can use it
 whichever credential store Leviath keeps its keys in.";
+
+/// Shown after the options in `polywright surface-test --help`.
+const SURFACE_TEST_HELP: &str = "\
+The app is started with the app view protocol's variables (PIPEUI_VIEW,
+PIPEUI_VIEW_TOKEN, PIPEUI_VIEW_SIZE) under a test host, which checks the
+handshake, frames, a resize, hiding and showing, input and, with --limits, the
+largest frame. The report names the first problem and how to fix it; the
+command succeeds only when every check passes:
+`polywright surface-test --echo -- cargo run -p my-game`.
+
+--profile file (the default) checks the core every client needs. Name this
+platform's GPU profile (iosurface on macOS, dmabuf on Linux, dxgi on Windows)
+to check that the app is welcomed on it and draws through it.";
 
 /// PolyWright's command line.
 #[derive(Debug, Clone, PartialEq, Eq, Parser)]
@@ -162,6 +178,10 @@ pub enum CliCommand {
     Key(KeyArgs),
     /// Manage the dev sandbox that --sandbox runs in
     Sandbox(SandboxArgs),
+    /// Check an app's live view client: run it under a test host and
+    /// report what to fix
+    #[command(name = "surface-test", after_help = SURFACE_TEST_HELP)]
+    SurfaceTest(SurfaceTestArgs),
 }
 
 /// Options for the window, shared by `open`, `new` and the bare command
@@ -264,4 +284,36 @@ pub enum SandboxAction {
     /// Start the sandbox over: stop its Leviath daemon, delete its key and
     /// remove its folders, so the next --sandbox run is a first launch
     Reset,
+}
+
+/// Arguments to `polywright surface-test`.
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct SurfaceTestArgs {
+    /// The view's size in pixels
+    #[arg(long, value_name = "WxH", default_value = "800x600", value_parser = ViewSize::parse)]
+    pub size: ViewSize,
+
+    /// How many frames to wait for
+    #[arg(long, value_name = "N", default_value_t = 120)]
+    pub frames: u32,
+
+    /// Check that the app emits each input back on an `echo` out port
+    #[arg(long)]
+    pub echo: bool,
+
+    /// Also check the largest frame, 8192x8192
+    #[arg(long)]
+    pub limits: bool,
+
+    /// How frames travel: file, or this platform's GPU profile
+    #[arg(long, value_name = "NAME", default_value = "file", value_parser = crate::surface_test::PROFILES)]
+    pub profile: String,
+
+    /// Save the last frame as a PNG
+    #[arg(long, value_name = "FILE")]
+    pub png: Option<PathBuf>,
+
+    /// The app's command and its arguments, after `--`
+    #[arg(last = true, required = true, value_name = "ARGV")]
+    pub argv: Vec<String>,
 }

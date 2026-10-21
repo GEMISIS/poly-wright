@@ -68,6 +68,10 @@ impl RunNodes {
     }
 }
 
+/// Told each run's process id as it starts: a live view's GPU profile
+/// answers only the app launched for it.
+pub(crate) type Launch = Arc<dyn Fn(RunId, u32) + Send + Sync>;
+
 /// Runs panels' commands in the project at `root`.
 pub(crate) struct PolyRunner {
     /// The project root.
@@ -80,6 +84,8 @@ pub(crate) struct PolyRunner {
     pub(crate) approvals: Arc<Approvals>,
     /// Which node each run is.
     pub(crate) nodes: Arc<RunNodes>,
+    /// Told each run's process id.
+    pub(crate) launched: Launch,
 }
 
 impl CommandRunner for PolyRunner {
@@ -113,8 +119,12 @@ impl CommandRunner for PolyRunner {
         sink: StreamSink,
     ) -> Result<Box<dyn RunHandle>, PortError> {
         let started = Instant::now();
+        // A crashed live app's restart spawns under its first run's
+        // approval, never asking: note its node here too.
+        self.nodes.note(run, &command.panel, &command.node);
         let mut child = start(&self.root, command, &self.runtime)?;
         let pid = child.id().expect("a child that just started has an id");
+        (self.launched)(run, pid);
         let stop = Arc::new(Stop {
             cancelled: AtomicBool::new(false),
             pid,

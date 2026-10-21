@@ -1,0 +1,48 @@
+[package]
+name = "pipeui-surface"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+description = "The host side of pipeui's app view protocol: the line codec, a sans-IO session, the shared frames file, the transport and a conformance harness"
+
+[features]
+# A scripted fake client (`FakeApp`), an in-memory transport and a fake
+# clock, for this crate's tests and for hosts'.
+test-support = []
+
+# A fake app as a program of its own, for trying `polywright surface-test`
+# and hosts' tests by hand (`fake::run_cli`).
+[[bin]]
+name = "pipeui-fakeapp"
+path = "src/bin/pipeui-fakeapp/main.rs"
+required-features = ["test-support"]
+doc = false
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+crossbeam-channel = { workspace = true }
+# Session tokens and descriptor ids.
+getrandom = { workspace = true }
+# Binary port values and emits.
+base64 = { workspace = true }
+# The conformance report's last frame.
+png = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+# A GPU profile's fds, sent with SCM_RIGHTS through a safe sendmsg.
+rustix = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# Named pipes, the Windows transport.
+interprocess = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

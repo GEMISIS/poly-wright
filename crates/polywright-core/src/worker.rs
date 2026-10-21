@@ -35,7 +35,7 @@ use crate::{
 
 mod pipe;
 
-pub use pipe::{DecodedImage, ImageSource, PipeCommand, PipePanel, PipeVerdict};
+pub use pipe::{DecodedImage, ImageSource, PipeCommand, PipePanel, PipeSurfaces, PipeVerdict};
 
 /// Wakes the UI so it repaints and drains new events.
 ///
@@ -798,6 +798,8 @@ pub enum Event {
         /// The files.
         paths: Vec<String>,
     },
+    /// The project's live app views, once, when its pipeui starts.
+    PipeSurfaces(PipeSurfaces),
 }
 
 /// The UI's end of the worker channel. No method ever waits.
@@ -877,6 +879,12 @@ impl EventSender {
         let sent = self.events.send(event).is_ok();
         (self.repaint)();
         sent
+    }
+
+    /// Wake the UI with no event: something it shares with the worker
+    /// changed (a live view's frame landed).
+    pub fn wake(&self) {
+        (self.repaint)();
     }
 }
 
@@ -1021,6 +1029,16 @@ mod tests {
 
     fn noop() -> Repaint {
         Arc::new(|| {})
+    }
+
+    #[test]
+    fn an_event_sender_wakes_the_ui_without_an_event() {
+        let (repaint, count) = counting_repaint();
+        let (link, endpoint) = channel(repaint);
+        let (_commands, events) = endpoint.split();
+        events.wake();
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        assert!(link.drain().is_empty());
     }
 
     #[test]

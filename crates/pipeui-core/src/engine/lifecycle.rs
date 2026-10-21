@@ -200,8 +200,13 @@ impl Engine {
     /// Stop one node: cancel its run, drop its watch and transform, and
     /// forget its values.
     fn drop_node(&mut self, id: &str) {
-        if let Some(run) = self.commands.remove(id).and_then(|command| command.run) {
+        if let Some(command) = self.commands.remove(id)
+            && let Some(run) = command.run
+        {
             self.out.push(Effect::CancelRun { run });
+            if command.def.surface.is_some() {
+                self.out.push(Effect::CloseSurface { run });
+            }
         }
         if let Some(transform) = self.transforms.remove(id) {
             if let Some(run) = transform.in_flight {
@@ -225,7 +230,8 @@ impl Engine {
         self.clear_issue(id);
     }
 
-    /// The time moved on: release debounced signals, tick timers, write.
+    /// The time moved on: release debounced signals, tick timers, write,
+    /// restart crashed apps.
     pub(super) fn tick(&mut self) {
         let now = self.now_ms;
         if self.timer_at.is_some_and(|at| at <= now) {
@@ -251,6 +257,7 @@ impl Engine {
             self.emit(&id, "tick", Signal::Event(event("tick")));
         }
         self.flush_writes();
+        self.restart_due();
     }
 
     /// The panel went on or off screen.

@@ -115,6 +115,7 @@ impl Service {
             task: format!("{}\n\n{}", args.task, seed(earlier)),
             constraints: args.constraints,
             acceptance: args.acceptance,
+            live_view: args.live_view,
         };
         self.dispatch(id, call, dispatch)
     }
