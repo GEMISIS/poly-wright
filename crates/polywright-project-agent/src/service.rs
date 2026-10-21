@@ -469,6 +469,9 @@ impl Service {
                 }));
             }
             Command::DeclineSpecialist(proposal) => self.decline_specialist(&proposal),
+            Command::ConnectRouteProvider { how, key } => self.spawn(Box::new(move |service| {
+                service.connect_route_provider(how, key);
+            })),
             Command::ConnectProvider { request, how, key } => {
                 self.connect_provider(request, how, key);
             }

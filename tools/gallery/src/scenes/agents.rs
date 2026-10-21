@@ -303,6 +303,7 @@ fn model(id: &str, name: &str) -> ModelInfo {
         output_types: vec!["text/plain".to_string()],
         supports_tools: true,
         configured: false,
+        pricing: None,
     }
 }
 

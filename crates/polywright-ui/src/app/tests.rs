@@ -21,6 +21,7 @@ mod files;
 mod filing;
 mod history;
 mod live_view_tests;
+mod media;
 mod menus;
 mod panel_files;
 mod permissions;

@@ -347,6 +347,7 @@ impl ChatState {
             | Event::Agents(_)
             | Event::Routing(_)
             | Event::RouteCandidates { .. }
+            | Event::ProviderConnected(_)
             | Event::SpecialistProposed { .. }
             | Event::CapabilityNeeded { .. }
             | Event::ScoutStarted { .. }

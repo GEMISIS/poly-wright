@@ -517,6 +517,8 @@ impl PolyWrightApp {
                 let mut ctx = ProjectCtx {
                     setup: &screen.model.setup,
                     config: screen.model.project_config.as_ref(),
+                    routing: &screen.model.routing,
+                    agents: &screen.model.agents,
                     ui_state: &mut screen.ui_state,
                     out: &mut out,
                 };

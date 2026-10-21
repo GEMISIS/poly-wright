@@ -346,6 +346,14 @@ pub enum Command {
         /// The use.
         scope: Scope,
     },
+    /// Connect a provider for the routing settings, the key passed straight
+    /// through; answers [`Event::ProviderConnected`], refuses as Settings.
+    ConnectRouteProvider {
+        /// How: [`ConnectHow::ApiKey`] or [`ConnectHow::SignIn`].
+        how: ConnectHow,
+        /// Its key, for a provider that takes one.
+        key: Option<Secret>,
+    },
     /// Connect a provider in Leviath, passing the key straight through:
     /// PolyWright stores nothing. Refusals use [`Subject::Capability`].
     ConnectProvider {
@@ -826,6 +834,9 @@ pub enum Event {
     Agents(Vec<AgentSummary>),
     /// The routing tables and what is in effect.
     Routing(Box<RoutingView>),
+    /// The provider the routing settings asked for was connected, or waits
+    /// for the user to finish signing in in their browser.
+    ProviderConnected(crate::capability::ConnectOutcome),
     /// The models that could handle a content type, set up ones first, with
     /// the providers they come from (how each connects).
     RouteCandidates {

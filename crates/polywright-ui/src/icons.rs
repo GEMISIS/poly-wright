@@ -28,8 +28,10 @@ pub enum Icon {
     ArrowLeft,
     /// Forward, "go".
     ArrowRight,
-    /// Send.
+    /// Send; move up.
     ArrowUp,
+    /// Move down.
+    ArrowDown,
     /// A collapsed disclosure, a crumb separator.
     ChevronRight,
     /// An expanded disclosure, a menu.
@@ -96,10 +98,11 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon.
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::ArrowLeft,
         Self::ArrowRight,
         Self::ArrowUp,
+        Self::ArrowDown,
         Self::ChevronRight,
         Self::ChevronDown,
         Self::Plus,
@@ -237,6 +240,10 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::ArrowUp => {
             g.line(&[(8.0, 13.0), (8.0, 3.0)]);
             g.line(&[(3.5, 7.5), (8.0, 3.0), (12.5, 7.5)]);
+        }
+        Icon::ArrowDown => {
+            g.line(&[(8.0, 3.0), (8.0, 13.0)]);
+            g.line(&[(3.5, 8.5), (8.0, 13.0), (12.5, 8.5)]);
         }
         Icon::ChevronRight => g.line(&[(6.0, 3.5), (10.5, 8.0), (6.0, 12.5)]),
         Icon::ChevronDown => g.line(&[(3.5, 6.0), (8.0, 10.5), (12.5, 6.0)]),
