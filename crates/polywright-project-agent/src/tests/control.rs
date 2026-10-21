@@ -201,7 +201,7 @@ fn a_message_sent_while_a_question_waits_answers_it() {
     h.say(&conversation, "Make it pretty");
     let question = h.question();
     h.turn_finished();
-    h.say_from(&conversation, "just pick one", "todos");
+    h.say(&conversation, "just pick one");
     h.message("the reply", &|c| {
         *c == MessageContent::Text {
             text: "I'll pick blue.".to_string(),
@@ -210,8 +210,7 @@ fn a_message_sent_while_a_question_waits_answers_it() {
     assert_eq!(
         result_of(&h.requests(2)[1], "q"),
         (
-            "The user did not pick an answer and wrote instead: [from panel todos] just pick one"
-                .to_string(),
+            "The user did not pick an answer and wrote instead: just pick one".to_string(),
             false
         )
     );
@@ -233,6 +232,83 @@ fn a_message_sent_while_a_question_waits_answers_it() {
         last_item(&h.requests(3)[2]),
         TurnItem::User {
             text: "About your earlier question \"Which colour?\": Blue".to_string()
+        }
+    );
+    h.stop();
+}
+
+#[test]
+fn a_message_from_the_panel_a_question_was_asked_from_answers_it() {
+    let mut h = Rig::new(vec![
+        calls(vec![call("q", ASK_USER, ask_args("Which colour?"))]),
+        reply("I'll pick blue."),
+    ])
+    .start();
+    let conversation = h.open();
+    h.say_from(&conversation, "Make it pretty", "todos");
+    h.question();
+    h.turn_finished();
+    h.say_from(&conversation, "just pick one", "todos");
+    h.message("the reply", &|c| {
+        *c == MessageContent::Text {
+            text: "I'll pick blue.".to_string(),
+        }
+    });
+    assert_eq!(
+        result_of(&h.requests(2)[1], "q").0,
+        "The user did not pick an answer and wrote instead: [from panel todos] just pick one"
+    );
+    h.stop();
+}
+
+#[test]
+fn a_message_from_another_panel_is_its_own_and_the_question_stays_open() {
+    // Asked about one panel, then written in another panel's ask bar: the
+    // message is not the answer.
+    let mut h = Rig::new(vec![
+        calls(vec![call("q", ASK_USER, ask_args("Live or mock?"))]),
+        reply("Adding a Run button."),
+        reply("Red it is."),
+    ])
+    .start();
+    let conversation = h.open();
+    h.say_from(&conversation, "Redo the preview", "app-preview");
+    let question = h.question();
+    h.turn_finished();
+    h.say_from(&conversation, "add a run button", "build");
+    h.message("the reply", &|c| {
+        *c == MessageContent::Text {
+            text: "Adding a Run button.".to_string(),
+        }
+    });
+    let second = &h.requests(2)[1];
+    assert_eq!(
+        result_of(second, "q"),
+        (crate::turn::STILL_OPEN.to_string(), false)
+    );
+    assert_eq!(
+        last_item(second),
+        TurnItem::User {
+            text: "[from panel build] add a run button".to_string()
+        }
+    );
+    // The question is still there to answer, and its answer comes as a
+    // message of its own.
+    h.turn_finished();
+    h.send(Command::AnswerQuestion {
+        conversation: conversation.clone(),
+        question: question.id,
+        answer: Answer::Option(1),
+    });
+    h.message("the last reply", &|c| {
+        *c == MessageContent::Text {
+            text: "Red it is.".to_string(),
+        }
+    });
+    assert_eq!(
+        last_item(&h.requests(3)[2]),
+        TurnItem::User {
+            text: "About your earlier question \"Live or mock?\": Red".to_string()
         }
     );
     h.stop();

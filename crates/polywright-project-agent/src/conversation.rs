@@ -59,6 +59,9 @@ pub(crate) struct Asked {
     pub(crate) question: Question,
     /// What answering it does.
     pub(crate) purpose: Purpose,
+    /// The panel the user last wrote from when it was asked, if they wrote
+    /// from one: a message from any other panel is not its answer.
+    pub(crate) from: Option<String>,
 }
 
 /// A tool call whose result is not in yet.
@@ -140,6 +143,19 @@ impl Conversation {
         })?;
         let call = slot.call.clone();
         slot.asked.take().map(|asked| (call, *asked))
+    }
+
+    /// Whether `text`, a message the user sent while questions wait, was
+    /// written from a panel none of them was asked from: then it is a
+    /// message of its own, not their answer.
+    pub(crate) fn written_elsewhere(&self, text: &str) -> bool {
+        let Some(panel) = context::panel_marker(text) else {
+            return false;
+        };
+        self.outstanding
+            .iter()
+            .filter_map(|call| call.asked.as_ref())
+            .all(|asked| asked.from.as_deref() != Some(panel))
     }
 }
 

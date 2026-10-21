@@ -16,6 +16,7 @@ pub(crate) mod creation;
 pub(crate) mod files;
 pub(crate) mod ledger;
 pub(crate) mod notices;
+pub(crate) mod panel_versions;
 pub(crate) mod pipe;
 pub(crate) mod setup;
 pub(crate) mod task_agents;
@@ -86,6 +87,8 @@ pub(crate) struct Model {
     pub(crate) browse: browse::Browse,
     /// pipeui panels.
     pub(crate) pipes: pipe::Pipes,
+    /// The panels' kept versions.
+    pub(crate) panel_versions: panel_versions::PanelVersions,
     /// Whether a command could not be sent because the worker has stopped.
     pub(crate) worker_stopped: bool,
     /// Commands an event calls for, such as a fresh summary once
@@ -123,6 +126,7 @@ impl Default for Model {
             files: Files::default(),
             browse: browse::Browse::default(),
             pipes: pipe::Pipes::default(),
+            panel_versions: panel_versions::PanelVersions::default(),
             worker_stopped: false,
             follow_ups: Vec::new(),
             open_panel: None,
@@ -257,7 +261,16 @@ impl Model {
             Event::Diff { task, diff } => self.tasks.diff(task, diff),
             Event::Decisions(records) => self.ledger.loaded(records),
             Event::DecisionRecorded(record) => self.ledger.recorded(record),
-            Event::Workspace(manifest) => self.workspace.loaded(manifest),
+            Event::Workspace(manifest) => {
+                self.panel_versions.workspace_changed();
+                self.workspace.loaded(manifest);
+            }
+            Event::PanelVersions { panel, versions } => {
+                self.panel_versions.listed(panel, versions);
+            }
+            Event::PanelVersionPreview { panel, seq, diff } => {
+                self.panel_versions.previewed(panel, seq, diff.as_deref());
+            }
             Event::PipePanels(panels) => self.pipes.listed(panels),
             Event::Pipe(event) => self.pipes.driver(event, &mut self.alerts),
             Event::Browse(event) => self.browse.apply(event, &mut self.alerts),
@@ -472,7 +485,8 @@ impl Model {
             | Command::RemoveView(view)
             | Command::RenameView { view, .. }
             | Command::MoveView { view, .. }
-            | Command::MovePanel { view, .. } => {
+            | Command::MovePanel { view, .. }
+            | Command::RestorePanelVersion { panel: view, .. } => {
                 self.workspace.refusals.remove(view);
             }
             Command::LoadSummary
@@ -492,7 +506,9 @@ impl Model {
             | Command::ConnectProvider { .. }
             | Command::AllowWebResearch { .. }
             | Command::ApproveScript { .. }
-            | Command::DismissCapability(_) => {}
+            | Command::DismissCapability(_)
+            | Command::LoadPanelVersions(_)
+            | Command::LoadPanelVersion { .. } => {}
             Command::FileBugReport { .. } => self.bug_report.refusal = None,
             // A file's own pending state clears its refusal.
             Command::OpenFile(_)
@@ -577,13 +593,16 @@ impl Model {
             | Command::ConnectProvider { .. }
             | Command::AllowWebResearch { .. }
             | Command::ApproveScript { .. }
-            | Command::DismissCapability(_) => {}
+            | Command::DismissCapability(_)
+            | Command::LoadPanelVersions(_)
+            | Command::LoadPanelVersion { .. } => {}
             Command::FileBugReport { .. } => self.bug_report.filing = true,
             Command::AcceptView(view)
             | Command::RemoveView(view)
             | Command::RenameView { view, .. }
             | Command::MoveView { view, .. }
-            | Command::MovePanel { view, .. } => {
+            | Command::MovePanel { view, .. }
+            | Command::RestorePanelVersion { panel: view, .. } => {
                 self.workspace.pending.insert(view.clone());
             }
             Command::OpenFile(path) => self.files.opening(path),

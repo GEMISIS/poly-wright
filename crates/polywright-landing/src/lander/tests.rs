@@ -1024,3 +1024,36 @@ fn a_workspace_diff_that_cannot_be_read_says_so() {
         "couldn't read history/t1.json: ",
     );
 }
+
+#[test]
+fn tool_state_holding_the_workspace_s_path_stays_behind() {
+    let rig = app();
+    let workspace = rig.open("t1");
+    let dir = workspace.dir.display().to_string();
+    // A configure step's cache, written where the task ran it.
+    let cache = format!("# This is the CMakeCache file.\nCMAKE_HOME_DIRECTORY:INTERNAL={dir}\n");
+    rig.task_writes(&workspace, "build/CMakeCache.txt", &cache);
+    rig.task_writes(&workspace, "build/Makefile", "all:\n\techo built\n");
+    // A source file naming some other absolute path lands.
+    let source = "const home = \"/usr/local/share\";\n";
+    rig.task_writes(&workspace, "src/paths.js", source);
+    let landing = rig.lander.land(&workspace, None).unwrap();
+    assert_eq!(landing.left_out, ["build/CMakeCache.txt"]);
+    assert_eq!(landing.landed, ["build/Makefile", "src/paths.js"]);
+    assert_eq!(rig.project_file("build/CMakeCache.txt"), None);
+    assert_eq!(rig.project_file("src/paths.js").unwrap(), source);
+    let history = rig.lander.history().unwrap();
+    assert_eq!(
+        history[0].files,
+        [added("build/Makefile"), added("src/paths.js")],
+        "what stayed behind is not recorded as landed"
+    );
+    // It stays in the workspace, and stays behind again.
+    assert_eq!(
+        rig.lander.changes(&workspace),
+        Ok(vec![added("build/CMakeCache.txt")])
+    );
+    let again = rig.lander.land(&workspace, None).unwrap();
+    assert_eq!(again.left_out, ["build/CMakeCache.txt"]);
+    assert!(again.landed.is_empty());
+}

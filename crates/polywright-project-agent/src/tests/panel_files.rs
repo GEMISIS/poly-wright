@@ -247,8 +247,10 @@ fn the_panel_block_says_which_files_a_panel_shows_and_what_is_wrong_with_a_broke
     h.turn_finished();
     let requests = h.requests(2);
     assert!(
-        block(&requests[0], "panel")
-            .ends_with("\nIt shows these project files: docs/a.md, docs/b.md"),
+        block(&requests[0], "panel").ends_with(&format!(
+            "\nIt shows these project files: docs/a.md, docs/b.md{}",
+            version_line_of(&panel("arch", &["docs/a.md", "docs/b.md"]))
+        )),
         "{}",
         block(&requests[0], "panel")
     );

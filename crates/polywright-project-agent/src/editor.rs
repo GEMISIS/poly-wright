@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use polywright_core::conversation::FileContext;
+use polywright_core::panel_versions::ChangedBy;
 use polywright_core::project_file::{self, FileContent, Stamp};
 use polywright_core::task::{TaskDisposition, TaskRecord};
 use polywright_core::worker::{Event, Subject};
@@ -221,9 +222,15 @@ impl Service {
         let crlf = lock(&self.editor.open)
             .get(&path)
             .map_or(now.crlf, |open| open.crlf);
+        // A panel's file or asset changes the panel: it keeps a version.
+        let ids = crate::versions::touched_panels([path.as_str()]);
+        let changing = self.panel_change();
+        self.before_panel_change(&ids);
         if let Err(why) = project_file::write(root, &path, &text, crlf) {
             return self.refuse(subject, why);
         }
+        self.after_panel_change(&ids, ChangedBy::You, "Edited in the editor");
+        drop(changing);
         let open = Open {
             stamp: project_file::stamp(root, &path),
             content: FileContent::Text(text.clone()),

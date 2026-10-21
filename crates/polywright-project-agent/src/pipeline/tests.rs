@@ -39,7 +39,10 @@ fn brief(id: &str, recipe: &str) -> PanelBrief {
 
 #[test]
 fn each_brief_becomes_one_builder_s_inputs() {
-    let input = briefs_input(&[brief("architecture", "check-runner"), brief("odd", "")]);
+    let input = briefs_input(
+        &[brief("architecture", "check-runner"), brief("odd", "")],
+        &BTreeMap::new(),
+    );
     let items: Value = serde_json::from_str(&input).unwrap();
     assert_eq!(items[0]["id"], "architecture");
     assert_eq!(
@@ -636,6 +639,13 @@ fn a_builder_starts_in_a_fresh_copy_or_says_why_it_cannot() {
     track(&unit, plan(), false);
     let request = unit.service.prepare_builder(&task()).unwrap().unwrap();
     assert!(request.workdir.exists());
+    // Its builders can check their panels, in its copy, without asking.
+    let tool = crate::panel_check::tool_name();
+    assert_eq!(request.allow, std::slice::from_ref(&tool));
+    let server = &request.graph["mcp_servers"][0];
+    assert_eq!(server["name"], crate::panel_check::SERVER);
+    assert_eq!(server["args"][2], request.workdir.display().to_string());
+    assert_eq!(request.graph["tool_permissions"][&tool], "allow");
     // A copy that cannot be made says why.
     track(&unit, plan(), false);
     lander.fail.set("open");
@@ -722,4 +732,367 @@ fn a_fence_that_cannot_check_or_put_back_the_workspace_says_why() {
     unit.service.fence(&record, &mut gathered);
     assert_eq!(gathered.kept_out, ["src/stray.ts"]);
     assert!(!workspace.dir.join("src/stray.ts").exists());
+}
+
+// ── The builder's verdict ────────────────────────────────────────────────────
+
+/// Building two panels: a new one, and the existing `roadmap`, which the
+/// task names.
+fn replacing() -> Phase {
+    let scope = Scope {
+        panels: ["roadmap".to_string()].into(),
+        new: 1,
+        existing: ["roadmap".to_string()].into(),
+    };
+    Phase::Building(Box::new(Building::new(2, PanelStorage::Committed, scope)))
+}
+
+#[test]
+fn what_the_builder_s_check_rejects_never_lands() {
+    let unit = Rig::new(Vec::new()).with_lander().unit();
+    let lander = unit.rig.fs_lander.clone().unwrap();
+    let root = unit.rig.project.root.clone();
+    let old = "{\"pipeui\": 1, \"id\": \"roadmap\", \"title\": \"Roadmap\"}\n";
+    put(&root, ".polywright/panels/roadmap.json", old);
+    let workspace = lander.open(&task()).unwrap();
+    let dir = workspace.dir.clone();
+    put(&dir, ".polywright/panels/fresh/data.json", "{}");
+    let record = record(&dir, Some("run_build"));
+    live(&unit, record.clone());
+    track(&unit, replacing(), false);
+    let backend = &unit.rig.backend.inner;
+    backend.set_worker_outputs(Ok(vec![
+        built("fresh", "Fresh"),
+        built("roadmap", "Roadmap v2"),
+    ]));
+    unit.service.pop_in(&task());
+    // The new panel pops in; the replacement waits for the verdict.
+    assert!(root.join(".polywright/panels/fresh.json").exists());
+    assert!(root.join(".polywright/panels/fresh/data.json").exists());
+    let roadmap = root.join(".polywright/panels/roadmap.json");
+    assert_eq!(std::fs::read_to_string(&roadmap).unwrap(), old);
+    let now = known(&unit);
+    assert_eq!(now.built.len(), 2);
+    assert_eq!(now.landed, [("fresh".to_string(), "Fresh".to_string())]);
+    // The check rejected the new one.
+    backend
+        .on_run_region(Ok(Some("- fresh: shows the wrong file".to_string())))
+        .on_run_region(Ok(None));
+    let mut gathered = unit.service.gather_panels(&record, None).unwrap();
+    assert_eq!(
+        gathered.added,
+        [("roadmap".to_string(), "Roadmap v2".to_string())]
+    );
+    assert_eq!(
+        gathered.rejected,
+        [("fresh".to_string(), "shows the wrong file".to_string())]
+    );
+    assert_eq!(gathered.taken_out, ["fresh"]);
+    assert!(
+        !root.join(".polywright/panels/fresh.json").exists(),
+        "taken out"
+    );
+    assert!(!root.join(".polywright/panels/fresh/data.json").exists());
+    assert!(
+        unit.rig
+            .backend
+            .calls()
+            .contains(&FakeBackendCall::RunRegion {
+                run_id: "run_build".to_string(),
+                region: crate::verdict::REPAIRS_REGION.to_string(),
+            })
+    );
+    // The rest lands with the task: the replacement, and nothing of the
+    // rejected panel.
+    lander.land(&workspace, None).unwrap();
+    assert!(
+        std::fs::read_to_string(&roadmap)
+            .unwrap()
+            .contains("Roadmap v2")
+    );
+    assert!(!root.join(".polywright/panels/fresh.json").exists());
+    let mut result = polywright_core::task::TaskResult::default();
+    gathered.report(&mut result);
+    assert!(
+        result.summary.starts_with("Added Roadmap v2."),
+        "{}",
+        result.summary
+    );
+    assert!(
+        result.summary.contains(
+            "- fresh: the builder's check rejected it, so it was taken out again: shows the \
+             wrong file"
+        ),
+        "{}",
+        result.summary
+    );
+    gathered.taken_out.clear();
+    gathered.report(&mut result);
+    assert!(
+        result
+            .summary
+            .contains("- fresh: the builder's check rejected it: shows the wrong file"),
+        "{}",
+        result.summary
+    );
+}
+
+#[test]
+fn a_rejected_panel_that_cannot_be_taken_out_says_so() {
+    let unit = Rig::new(Vec::new()).with_lander().unit();
+    let lander = unit.rig.fs_lander.clone().unwrap();
+    // It shows a project file it changed: that one stays.
+    put(&unit.rig.project.root, "docs/fresh.md", "old");
+    let workspace = lander.open(&task()).unwrap();
+    put(&workspace.dir, "docs/fresh.md", "new");
+    let record = record(&workspace.dir, Some("run_build"));
+    live(&unit, record.clone());
+    track(&unit, building(1), false);
+    let backend = &unit.rig.backend.inner;
+    let shown = answer("fresh", "Fresh", showing("docs/fresh.md"), false);
+    backend.set_worker_outputs(Ok(vec![shown]));
+    unit.service.pop_in(&task());
+    lander.fail.set("resolve");
+    let ids = ["fresh".to_string()];
+    assert!(
+        unit.service
+            .take_out(&record, PanelStorage::Committed, &ids)
+            .is_empty()
+    );
+    lander.fail.clear("resolve");
+    assert_eq!(
+        unit.service
+            .take_out(&record, PanelStorage::Committed, &ids),
+        ids
+    );
+    let root = &unit.rig.project.root;
+    assert!(!root.join(".polywright/panels/fresh.json").exists());
+    assert_eq!(
+        std::fs::read_to_string(root.join("docs/fresh.md")).unwrap(),
+        "new"
+    );
+    assert!(
+        unit.service
+            .take_out(&record, PanelStorage::Committed, &[])
+            .is_empty()
+    );
+    let other = TaskRecord {
+        id: TaskId("task_gone".to_string()),
+        ..record
+    };
+    assert!(
+        unit.service
+            .take_out(&other, PanelStorage::Committed, &ids)
+            .is_empty()
+    );
+}
+
+#[test]
+fn the_verdict_falls_back_on_the_summary_and_counts_what_was_built_again() {
+    let unit = Rig::new(Vec::new()).unit();
+    let dir = tempfile::tempdir().unwrap();
+    let record = record(dir.path(), Some("run_build"));
+    let built = vec![
+        ("board".to_string(), "Board".to_string()),
+        ("chart".to_string(), "Chart".to_string()),
+    ];
+    let none = BTreeSet::new();
+    let designed = polywright_core::task::TaskResult {
+        summary: json!({
+            "panels": [],
+            "failed": [{"id": "chart", "why": "empty"}],
+            "notes": ""
+        })
+        .to_string(),
+        ..Default::default()
+    };
+    // Nothing built: nothing is read.
+    assert!(unit.service.verdict(&record, &[], &none, None).is_empty());
+    assert!(unit.rig.backend.calls().is_empty());
+    // Sent back and built again: it stands.
+    unit.rig
+        .backend
+        .inner
+        .on_run_region(Ok(None))
+        .on_run_region(Ok(Some("board: wrong\nchart: wrong".to_string())));
+    let again = BTreeSet::from(["board".to_string()]);
+    assert_eq!(
+        unit.service.verdict(&record, &built, &again, None),
+        [("chart".to_string(), "wrong".to_string())]
+    );
+    // The region can't be read: the summary's list stands in.
+    let unit = Rig::new(Vec::new()).unit();
+    unit.rig
+        .backend
+        .inner
+        .on_run_region(Err(BackendError::Transport("offline".to_string())));
+    assert_eq!(
+        unit.service
+            .verdict(&record, &built, &none, Some(&designed)),
+        [("chart".to_string(), "empty".to_string())]
+    );
+    // No run to read: the same.
+    let unrun = TaskRecord {
+        run_id: None,
+        ..record.clone()
+    };
+    assert_eq!(
+        unit.service
+            .verdict(&unrun, &built, &none, Some(&designed))
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn refusals_are_told_to_the_check_and_a_panel_built_again_is_repaired() {
+    let unit = Rig::new(Vec::new()).unit();
+    let dir = tempfile::tempdir().unwrap();
+    live(&unit, record(dir.path(), Some("run_build")));
+    track(&unit, building(2), false);
+    let refused = answer("board", "Board", json!({"pipeui": 1}), false);
+    let backend = &unit.rig.backend.inner;
+    backend.set_worker_outputs(Ok(vec![refused.clone()]));
+    unit.service.pop_in(&task());
+    let list = dir
+        .path()
+        .join(crate::verdict::CHECK_DIR)
+        .join(crate::verdict::REFUSED_FILE);
+    let told = std::fs::read_to_string(&list).unwrap();
+    assert!(told.contains("## board"), "{told}");
+    assert_eq!(known(&unit).refusals().len(), 1);
+    // The repair round builds it again, from another worker.
+    let repaired = WorkerOutput {
+        run_id: "run_repair".to_string(),
+        ..built("board", "Board")
+    };
+    backend.set_worker_outputs(Ok(vec![refused, repaired]));
+    unit.service.pop_in(&task());
+    let now = known(&unit);
+    assert!(now.repaired.contains("board"));
+    assert!(now.refusals().is_empty());
+    assert!(!list.exists(), "nothing is refused any more");
+    // A workspace that can't be told is passed over.
+    let mut refusing = Building::new(1, PanelStorage::Committed, Scope::default());
+    refusing.workers.insert(
+        "run_x".to_string(),
+        Answer::Refused {
+            content: "{}".to_string(),
+            id: "board".to_string(),
+            why: "broken".to_string(),
+            outside: false,
+            ended: true,
+        },
+    );
+    let file = dir.path().join("a-file");
+    std::fs::write(&file, "").unwrap();
+    unit.service.tell_check(&record(&file, None), &refusing);
+    assert!(!file.join(crate::verdict::CHECK_DIR).exists());
+}
+
+// ── Rebuilding a panel the project has ──────────────────────────────────────
+
+#[test]
+fn a_builder_rebuilding_a_panel_is_given_it_as_it_is_now() {
+    let state = PanelState {
+        storage: PanelStorage::Committed,
+        panel: "{\"pipeui\": 1, \"id\": \"roadmap\"}\n".to_string(),
+        assets: BTreeMap::from([("transforms/t.js".to_string(), b"run()".to_vec())]),
+    };
+    let current = BTreeMap::from([("roadmap".to_string(), state.clone())]);
+    let input = briefs_input(&[brief("roadmap", ""), brief("fresh", "")], &current);
+    let items: Value = serde_json::from_str(&input).unwrap();
+    let task = items[0]["inputs"]["task"].as_str().unwrap();
+    assert!(
+        task.starts_with("The roadmap (roadmap)\n\nShow the roadmap.\n\n"),
+        "{task}"
+    );
+    assert!(task.contains(BUILD_ON), "{task}");
+    assert!(
+        task.contains(&format!("at version {}", state.hash())),
+        "{task}"
+    );
+    assert!(task.contains("\"id\": \"roadmap\""), "{task}");
+    assert!(task.contains("transforms/t.js"), "{task}");
+    assert!(!task.contains("propose_panel"), "a builder submits: {task}");
+    assert_eq!(
+        items[1]["inputs"]["task"],
+        "The fresh (fresh)\n\nShow the fresh."
+    );
+}
+
+#[test]
+fn a_builder_named_on_an_existing_panel_starts_from_its_version() {
+    let unit = Rig::new(Vec::new()).with_lander().unit();
+    let lander = unit.rig.fs_lander.clone().unwrap();
+    let root = unit.rig.project.root.clone();
+    put(
+        &root,
+        ".polywright/panels/roadmap.json",
+        "{\"pipeui\": 1, \"id\": \"roadmap\", \"title\": \"Roadmap\"}\n",
+    );
+    let old = lander.open(&task()).unwrap();
+    let named = TaskRecord {
+        instructions: "Change the roadmap panel.".to_string(),
+        ..record(&old.dir, Some("run_plan"))
+    };
+    live(&unit, named);
+    track(&unit, Phase::Planned(vec![brief("roadmap", "")]), false);
+    let request = unit.service.prepare_builder(&task()).unwrap().unwrap();
+    let base = unit.service.panel_hash("roadmap").unwrap();
+    let briefs = &request
+        .context
+        .iter()
+        .find(|(name, _)| name == "briefs")
+        .unwrap()
+        .1;
+    assert!(briefs.contains(&format!("at version {base}")), "{briefs}");
+    assert_eq!(
+        known(&unit).bases,
+        BTreeMap::from([("roadmap".to_string(), base)])
+    );
+}
+
+#[test]
+fn a_rebuild_lands_only_on_the_version_it_built_on() {
+    let unit = Rig::new(Vec::new()).unit();
+    let root = unit.rig.project.root.clone();
+    for id in ["roadmap", "board"] {
+        put(
+            &root,
+            &format!(".polywright/panels/{id}.json"),
+            &format!("{{\"pipeui\": 1, \"id\": \"{id}\", \"title\": \"{id}\"}}\n"),
+        );
+    }
+    let board = unit.service.panel_hash("board").unwrap();
+    let roadmap = unit.service.panel_hash("roadmap").unwrap();
+    let named = |id: &str| (id.to_string(), id.to_string());
+    let mut gathered = Gathered {
+        added: vec![
+            named("roadmap"),
+            named("chart"),
+            named("board"),
+            named("gone"),
+        ],
+        bases: BTreeMap::from([
+            ("roadmap".to_string(), "00000000".to_string()),
+            ("board".to_string(), board),
+            ("chart".to_string(), "11111111".to_string()),
+            ("gone".to_string(), "22222222".to_string()),
+        ]),
+        ..Gathered::default()
+    };
+    let already = vec![("chart".to_string(), "broken".to_string())];
+    let moved = unit.service.moved_on(&gathered, &already);
+    let ids: Vec<&str> = moved.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids, ["roadmap", "gone"]);
+    assert!(
+        moved[0]
+            .1
+            .contains(&format!("from version 00000000 to {roadmap}")),
+        "{}",
+        moved[0].1
+    );
+    gathered.bases.clear();
+    assert!(unit.service.moved_on(&gathered, &[]).is_empty());
 }

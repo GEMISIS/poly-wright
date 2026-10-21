@@ -104,6 +104,11 @@ pub struct TaskLanding {
     /// not: then nothing it changed lands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unfenced: Option<String>,
+    /// What its card says about the files that stayed behind because they
+    /// hold its workspace's own path, such as "Left out 214 generated files
+    /// tied to the task's copy (build/…)."; `None` when none did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<String>,
 }
 
 /// A file a task and the project both changed, in ways that did not merge.
@@ -475,6 +480,7 @@ mod tests {
             details: Some("disk full".to_string()),
             fence: Some(vec!["a.css".to_string()]),
             unfenced: Some("the workspace could not be read".to_string()),
+            left_out: Some("Left out 1 generated file tied to the task's copy (a.o).".to_string()),
         });
         record.resolves = Some(TaskId("task_0".to_string()));
         assert_eq!(record.landed_files(), 2);

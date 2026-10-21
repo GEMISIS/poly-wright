@@ -12,12 +12,13 @@ use clap::error::ErrorKind;
 use polywright_core::profile::{BaseDirs, Profile};
 use polywright_core::recents::{self, RecentsStore};
 use polywright_core::{Project, Repaint, WorkerLink};
+use polywright_project_agent::{PanelValidator, panel_check};
 use polywright_ui::LaunchConfig;
 
 use crate::chat::{Session, StdinKeyboard};
 use crate::cli::{
-    self, ChatArgs, Cli, CliCommand, InfoArgs, KeyArgs, NewArgs, SandboxAction, SetupArgs,
-    SurfaceTestArgs, WindowArgs,
+    self, ChatArgs, Cli, CliCommand, InfoArgs, KeyArgs, NewArgs, PanelCheckArgs, SandboxAction,
+    SetupArgs, SurfaceTestArgs, WindowArgs,
 };
 use crate::headless::ServiceRequest;
 use crate::logging::{self, LogSpec, LogTarget};
@@ -115,6 +116,9 @@ pub struct Host<'a> {
     /// Starts the app `surface-test` checks. The binary passes
     /// [`surface_test::spawn_app`].
     pub spawn_app: &'a SpawnApp,
+    /// Makes the panel check `panel-check-mcp` serves: the binary passes
+    /// the one the service checks panels with.
+    pub panel_validator: &'a dyn Fn() -> PanelValidator,
 }
 
 /// What a headless command needs to reach the service.
@@ -169,6 +173,7 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
         wait,
         wake,
         spawn_app,
+        panel_validator,
     } = host;
     let args = detach::without_process_serial(args);
     let child_args = detach::child_args(&args);
@@ -249,6 +254,7 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
             SandboxAction::Reset => profile::reset(&profile, os, sandbox_tools, out),
         },
         Some(CliCommand::SurfaceTest(args)) => run_surface_test(args, spawn_app, out),
+        Some(CliCommand::PanelCheck(args)) => run_panel_check(args, panel_validator(), stdin, out),
         None => run_start(cli.window, cli.new_project, &gui),
     };
     match result {
@@ -354,6 +360,21 @@ fn run_surface_test(
         argv: args.argv,
     };
     surface_test::run(&request, spawn, out)
+}
+
+/// Serve the panel builders' check over MCP until stdin ends.
+fn run_panel_check(
+    args: PanelCheckArgs,
+    validate: PanelValidator,
+    stdin: Box<dyn BufRead + Send>,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
+    let site = panel_check::CheckSite {
+        work: args.work,
+        project: args.project,
+        storage: panel_check::storage_of(&args.storage).unwrap_or_default(),
+    };
+    Ok(panel_check::serve(&validate, &site, stdin, out)?)
 }
 
 /// What `chat` reads from.

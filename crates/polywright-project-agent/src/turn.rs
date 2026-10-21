@@ -9,8 +9,10 @@
 //! arrives mid-turn, is picked up exactly once. Turns are one at a time: what
 //! the user sends during a turn is queued and handled when it ends, and a
 //! message that arrives while questions wait answers them in the user's own
-//! words. The specialist tasks the Project Agent dispatches run on their own
-//! ([`crate::tasks`]), so a message sent while they work is answered at once.
+//! words, unless it was written from a panel the questions were not asked
+//! from: then it is a message of its own, and they stay open. The specialist
+//! tasks the Project Agent dispatches run on their own ([`crate::tasks`]),
+//! so a message sent while they work is answered at once.
 
 use std::sync::Arc;
 
@@ -54,6 +56,12 @@ pub(crate) const REVERT_BY_ASKING: &str = "Tell the Project Agent you changed yo
 
 /// What a command for a conversation that is not open is told.
 pub(crate) const NOT_OPEN: &str = "That conversation is not open.";
+
+/// The result of a question still open when the user wrote from another
+/// panel: their message follows it, on its own.
+pub(crate) const STILL_OPEN: &str = "Not answered yet: the question stays open on screen, and \
+    the user's answer will come later as a message. Meanwhile they wrote from another panel, in \
+    the message after this: answer that on its own.";
 
 /// Why a stop is refused when no turn runs.
 pub(crate) const NOTHING_TO_STOP: &str =
@@ -358,12 +366,21 @@ impl Service {
         }
         if !conversation.outstanding.is_empty() {
             let text = conversation.queue.pop_front()?;
-            let output = format!("The user did not pick an answer and wrote instead: {text}");
-            let items: Vec<TurnItem> = conversation
+            // Written from another panel, it is a message of its own: the
+            // questions stay open, and their answers come later as messages.
+            let elsewhere = conversation.written_elsewhere(&text);
+            let output = match elsewhere {
+                true => STILL_OPEN.to_string(),
+                false => format!("The user did not pick an answer and wrote instead: {text}"),
+            };
+            let mut items: Vec<TurnItem> = conversation
                 .outstanding
                 .drain(..)
                 .map(|waiting| tool_result(&waiting.call, output.clone(), false))
                 .collect();
+            if elsewhere {
+                items.push(TurnItem::User { text });
+            }
             self.record_items(id, conversation, &items);
             conversation.rounds = 0;
         } else if conversation.resume {

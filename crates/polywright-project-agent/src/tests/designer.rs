@@ -327,7 +327,15 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
     );
     let builder = h.rig.backend.wait_started(3)[2].clone();
     assert_eq!(builder.task, task, "one task, two runs");
-    assert_eq!(builder.graph, h.rig.catalog.panel_builder.graph);
+    // The catalog's graph, with the builders' own check added.
+    assert_eq!(
+        builder.graph["stages"],
+        h.rig.catalog.panel_builder.graph["stages"]
+    );
+    assert_eq!(
+        builder.graph["mcp_servers"][0]["name"],
+        crate::panel_check::SERVER
+    );
     assert_eq!(builder.instructions, BUILD_TASK);
     assert!(builder.unattended);
     let lander = h.rig.fs_lander.clone().unwrap();
@@ -434,7 +442,7 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
     let summary = landed.result.unwrap().summary;
     assert!(
         summary.starts_with(&format!(
-            "Added Architecture and Roadmap.\n\n{FIX_THEM}\n- a panel: "
+            "Added Architecture and Roadmap.\n\n{FIX_THEM}\n- a panel: refused: "
         )),
         "{summary}"
     );

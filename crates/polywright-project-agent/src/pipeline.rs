@@ -36,6 +36,7 @@ use polywright_backend::{StageTime, TaskRequest, WorkerOutput};
 use polywright_core::conversation::ConversationKind;
 use polywright_core::landing::{FileChange, Lander, Workspace};
 use polywright_core::panel::{self, PanelFile, PanelStorage};
+use polywright_core::panel_versions::{ChangedBy, PanelState};
 use polywright_core::pipeline::PlanPhase;
 use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
 use polywright_core::worker::{CreationStep, Event, StepState};
@@ -45,9 +46,11 @@ use serde_json::{Value, json};
 use crate::fence::{Fenced, PANEL_DIRS, Scope, fenced_in};
 use crate::generate::{CHECKING, countdown, planned_label, storage_word};
 use crate::panel_assets::{FolderAssets, panel_folder};
+use crate::panel_check::{CheckSite, own_program, with_check_tool};
 use crate::panels::{Gathered, PANEL_DESIGNER, answer_id, bound_files, checked, write};
 use crate::service::{Service, State};
 use crate::tasks::{Begin, failed};
+use crate::version_tools::panel_body;
 use crate::{context, kept};
 
 /// How often a panel builder's workers are read, in milliseconds.
@@ -56,6 +59,16 @@ pub(crate) const BUILDERS_EVERY_MS: u64 = 2_500;
 /// How long a builder whose panel was accepted may keep going before it is
 /// stopped.
 pub(crate) const ACCEPTED_GRACE: Duration = Duration::from_secs(60);
+
+/// What a builder rebuilding a panel the project has is told, before the
+/// panel as it is now.
+pub(crate) const BUILD_ON: &str = "This panel exists already: build on it as it is now, below. \
+    Keep everything your brief doesn't ask you to change (its elements and their ids, its \
+    sources, pipes, commands, transforms and their files), and change what it asks for. Never \
+    start it over from memory or from the recipe.";
+
+/// The most bytes of a panel's assets a builder rebuilding it is shown.
+pub(crate) const CURRENT_BYTES: usize = 24 * 1024;
 
 /// What the panel builder is asked to do.
 pub(crate) const BUILD_TASK: &str =
@@ -123,6 +136,14 @@ pub(crate) struct Building {
     /// Why the workers' answers could not be read, the last time they
     /// could not.
     pub(crate) unread: Option<String>,
+    /// The first worker to answer for each panel, by the panel's id: a
+    /// panel built by any other was built again, in the repair round.
+    pub(crate) first: BTreeMap<String, String>,
+    /// The panels built again by a later worker than their first.
+    pub(crate) repaired: BTreeSet<String>,
+    /// The version each existing panel it rebuilds was at when it started,
+    /// by id: its builder built on that one.
+    pub(crate) bases: BTreeMap<String, String>,
 }
 
 /// What came of one worker's answer.
@@ -160,7 +181,31 @@ impl Building {
             accepted: BTreeMap::new(),
             grace: ACCEPTED_GRACE,
             unread: None,
+            first: BTreeMap::new(),
+            repaired: BTreeSet::new(),
+            bases: BTreeMap::new(),
         }
+    }
+
+    /// The panels refused so far and not built since, inside the run's
+    /// scope: each one's id, why, and what its builder submitted.
+    pub(crate) fn refusals(&self) -> Vec<(String, String, String)> {
+        let built: BTreeSet<&str> = self.built.iter().map(|(id, _)| id.as_str()).collect();
+        self.workers
+            .values()
+            .filter_map(|answer| match answer {
+                Answer::Refused {
+                    content,
+                    id,
+                    why,
+                    outside: false,
+                    ..
+                } if !built.contains(id.as_str()) => {
+                    Some((id.clone(), why.clone(), content.clone()))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// How many answers could not be used, from workers that have ended.
@@ -189,14 +234,20 @@ impl Building {
     pub(crate) fn gathered(self) -> Gathered {
         let mut gathered = Gathered {
             added: self.built,
+            landed: self.landed,
+            repaired: self.repaired,
+            bases: self.bases,
+            storage: self.storage,
             owned: self.owned,
             unread: self.unread,
             ..Gathered::default()
         };
+        // A panel refused, then built again, was built.
         for answer in self.workers.into_values() {
             if let Answer::Refused {
                 id, why, outside, ..
             } = answer
+                && !gathered.added.iter().any(|(built, _)| *built == id)
             {
                 let list = match outside {
                     true => &mut gathered.outside,
@@ -351,6 +402,15 @@ impl Service {
             (briefs, live.record.clone(), live.activity, asked)
         };
         let scope = self.scope_of(&record);
+        // A builder that rebuilds an existing panel builds on it as it is now.
+        let current: BTreeMap<String, PanelState> = briefs
+            .iter()
+            .filter(|brief| scope.panels.contains(&brief.id))
+            .filter_map(|brief| {
+                self.panel_state(&brief.id)
+                    .map(|state| (brief.id.clone(), state))
+            })
+            .collect();
         self.fresh_workspace(&mut record)?;
         let storage = self.panel_storage();
         let project = context::project_block(self.manifest().as_ref(), &self.project.name);
@@ -358,6 +418,15 @@ impl Service {
             .conversation
             .as_ref()
             .map_or(String::new(), |id| id.0.clone());
+        let mut graph = self.catalog.panel_builder.graph.clone();
+        let site = CheckSite {
+            work: record.workdir.clone(),
+            project: self.project.root.clone(),
+            storage,
+        };
+        with_check_tool(&mut graph, &own_program(), &site);
+        // PolyWright's own check only reads, so it never waits on the user.
+        let allow = vec![crate::panel_check::tool_name()];
         let request = TaskRequest {
             task: task.clone(),
             specialist: record.specialist.clone(),
@@ -366,12 +435,12 @@ impl Service {
             constraints: Vec::new(),
             acceptance: Vec::new(),
             workdir: record.workdir.clone(),
-            graph: self.catalog.panel_builder.graph.clone(),
+            graph,
             context: vec![
                 ("project".to_string(), project),
                 ("storage".to_string(), storage_word(storage).to_string()),
                 ("scope".to_string(), scope.words()),
-                ("briefs".to_string(), briefs_input(&briefs)),
+                ("briefs".to_string(), briefs_input(&briefs, &current)),
             ],
             metadata: BTreeMap::from([
                 ("polywright.project".to_string(), self.project.name.clone()),
@@ -380,10 +449,14 @@ impl Service {
             ]),
             unattended: !self.catalog.panel_builder.read_only,
             run_without_asking: self.user_settings().run_without_asking,
-            allow: Vec::new(),
+            allow,
         };
         record.status = TaskStatus::Starting;
-        let building = Building::new(briefs.len(), storage, scope);
+        let mut building = Building::new(briefs.len(), storage, scope);
+        building.bases = current
+            .iter()
+            .map(|(id, state)| (id.clone(), state.hash()))
+            .collect();
         let starting = {
             let mut state = self.state();
             let known = state.panel_tasks.get_mut(task).into_iter();
@@ -594,6 +667,8 @@ impl Service {
         }
         let root = &record.workdir;
         let id = answer_id(&output.content);
+        let first = building.first.entry(id.clone());
+        let again = *first.or_insert_with(|| output.run_id.clone()) != output.run_id;
         let mut owned = building.owned.clone();
         let mut assets = None;
         let refusal = match building.scope.refuses(&id, &mut owned) {
@@ -613,6 +688,8 @@ impl Service {
         let panel = match refusal {
             Ok(panel) => panel,
             Err((id, why, outside)) => {
+                let task = &record.id.0;
+                tracing::warn!(%task, panel = %id, outside, ended, %why, "a builder's panel was refused");
                 let answer = Answer::Refused {
                     content: output.content.clone(),
                     id,
@@ -621,21 +698,27 @@ impl Service {
                     ended,
                 };
                 building.workers.insert(output.run_id.clone(), answer);
+                self.tell_check(record, building);
                 return News {
                     changed: true,
                     landed: false,
                 };
             }
         };
-        let landed = workspace.is_some_and(|(lander, workspace)| {
-            let storage = building.storage;
-            let landing = Landing {
-                storage,
-                owned: &owned,
-                assets: assets.as_ref(),
-            };
-            self.land_panel(lander.as_ref(), workspace, &panel, &landing)
-        });
+        // A panel that replaces one the project has waits for the builder's
+        // check, and lands with the rest of the task: only a new one pops in.
+        let new = !building.scope.existing.contains(&panel.id);
+        let landed = new
+            && workspace.is_some_and(|(lander, workspace)| {
+                let storage = building.storage;
+                let landing = Landing {
+                    storage,
+                    owned: &owned,
+                    assets: assets.as_ref(),
+                    task: &record.title,
+                };
+                self.land_panel(lander.as_ref(), workspace, &panel, &landing)
+            });
         let named = (panel.id.clone(), panel.title.clone());
         building.owned = owned;
         building
@@ -645,9 +728,13 @@ impl Service {
         building.built.push(named.clone());
         building.landed.retain(|(id, _)| *id != named.0);
         building.landed.extend(landed.then_some(named));
+        if again {
+            building.repaired.insert(panel.id.clone());
+        }
         let secs = building.started.elapsed().as_secs_f64();
         let task = &record.id.0;
-        tracing::info!(%task, panel = %panel.id, landed, secs, "a panel was built");
+        tracing::info!(%task, panel = %panel.id, landed, again, secs, "a panel was built");
+        self.tell_check(record, building);
         if output.running {
             // Its panel is in, and it ends its turn on its own: stopping it
             // now would have Leviath drop its answer as failed.
@@ -698,6 +785,7 @@ impl Service {
             storage,
             owned,
             assets,
+            task,
         } = *landing;
         let file = panel_file(storage, &panel.id);
         let bound = bound_files(&panel.doc);
@@ -716,7 +804,17 @@ impl Service {
                 .filter(|path| fenced_in(&workspace.dir, path, &written, owned) == Fenced::Kept)
                 .map(str::to_string)
                 .collect();
-            lander.land(workspace, Some(&paths))
+            // The panel it replaces, if any, and the one it lands, are kept
+            // as versions.
+            let ids = [panel.id.clone()];
+            let _changing = self.panel_change();
+            self.before_panel_change(&ids);
+            let landed = lander.land(workspace, Some(&paths));
+            let by = ChangedBy::Task {
+                title: task.to_string(),
+            };
+            self.after_panel_change(&ids, by, "");
+            landed
         });
         match landing {
             Ok(landing) => !landing
@@ -867,11 +965,13 @@ struct Landing<'a> {
     /// The files in its folders it was checked against, by path in the
     /// project ([`landing_assets`]), when they are known.
     assets: Option<&'a BTreeSet<String>>,
+    /// The title of the task that lands it.
+    task: &'a str,
 }
 
 /// The folders the panel `id` may keep files in, each ending in `/`,
 /// relative to the project root.
-fn panel_folders(id: &str) -> Vec<String> {
+pub(crate) fn panel_folders(id: &str) -> Vec<String> {
     PANEL_DIRS.iter().map(|dir| format!("{dir}{id}/")).collect()
 }
 
@@ -986,15 +1086,24 @@ pub(crate) fn panel_file(storage: PanelStorage, id: &str) -> String {
 
 /// The builder's `briefs` input: its fan-out's items, one per planned
 /// panel, each with the brief, the facts and its recipe's guide as the
-/// builder's own inputs.
-pub(crate) fn briefs_input(briefs: &[PanelBrief]) -> String {
+/// builder's own inputs. A brief for a panel the project has, in
+/// `current`, carries that panel as it is now, to build on.
+pub(crate) fn briefs_input(
+    briefs: &[PanelBrief],
+    current: &BTreeMap<String, PanelState>,
+) -> String {
     let items: Vec<Value> = briefs
         .iter()
         .map(|brief| {
+            let mut task = format!("{} ({})\n\n{}", brief.title, brief.id, brief.brief);
+            if let Some(state) = current.get(&brief.id) {
+                let now = panel_body(&brief.id, state, CURRENT_BYTES);
+                task.push_str(&format!("\n\n{BUILD_ON}\n\n{now}"));
+            }
             json!({
                 "id": brief.id,
                 "inputs": {
-                    "task": format!("{} ({})\n\n{}", brief.title, brief.id, brief.brief),
+                    "task": task,
                     "project": brief.facts,
                     "recipes": recipe_guide(&brief.recipe),
                 }

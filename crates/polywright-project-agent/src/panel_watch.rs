@@ -27,6 +27,7 @@ use std::time::{Duration, SystemTime};
 
 use polywright_backend::SpecialistDefinition;
 use polywright_core::panel::{self, PanelStorage};
+use polywright_core::panel_versions::ChangedBy;
 use polywright_core::task::{FileChange, TaskDisposition, TaskRecord};
 use polywright_core::worker::Event;
 use polywright_core::workspace::{
@@ -378,6 +379,9 @@ impl Service {
     pub(crate) fn move_panel(&self, id: &str, storage: PanelStorage, files: &[String]) {
         let root = self.project.root.clone();
         let mut moved = Vec::new();
+        let ids = [id.to_string()];
+        let _changing = self.panel_change();
+        self.before_panel_change(&ids);
         let saved = self.change_view(id, &mut |workspace| {
             let view = workspace
                 .views
@@ -397,7 +401,13 @@ impl Service {
             moved = moves;
             Ok(())
         });
-        if !saved {
+        if saved {
+            let summary = match storage {
+                PanelStorage::Committed => "Moved into the project",
+                PanelStorage::Local => "Moved to this machine only",
+            };
+            self.after_panel_change(&ids, ChangedBy::You, summary);
+        } else {
             let back: Vec<(String, String)> = moved
                 .into_iter()
                 .rev()

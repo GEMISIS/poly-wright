@@ -84,6 +84,34 @@ fn a_panel_talks_to_the_project_agent_only_in_an_open_conversation() {
 }
 
 #[test]
+fn a_mock_s_change_request_reaches_the_agent_framed_as_one() {
+    let steps = vec![reply("Dispatching the change.")];
+    let unit = rig(steps, AutonomyLevel::Balanced, vec![view(talk_doc(), true)]).unit();
+    unit.service.handle(Command::OpenConversation);
+    unit.events();
+    let changes = Payload::new(
+        Mime::parse("text/plain").unwrap(),
+        Arc::from(&b"title: Calc"[..]),
+    );
+    unit.service.pipe_event(DriverEvent::Agent {
+        panel: "talk".to_owned(),
+        node: "apply".to_owned(),
+        mode: pipeui_core::doc::AgentMode::Change,
+        message: changes,
+    });
+    unit.events();
+    let requests = unit.rig.reasoner.requests();
+    let sent = format!("{:?}", requests[0].history.last());
+    assert!(
+        sent.contains(
+            "[from panel talk] [change request from panel \\\"talk\\\" (talk) · apply] \
+             title: Calc"
+        ),
+        "{sent}"
+    );
+}
+
+#[test]
 fn the_driver_starts_once_and_stays_stopped() {
     let unit = rig(
         Vec::new(),

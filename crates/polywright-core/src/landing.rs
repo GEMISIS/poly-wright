@@ -72,6 +72,11 @@ pub struct Landing {
     pub merged: Vec<String>,
     /// Files that did not merge. Nothing was written for them.
     pub conflicts: Vec<Conflict>,
+    /// Files left out because they hold the task workspace's own path: tool
+    /// state generated in that copy, which works nowhere else. Nothing was
+    /// written for them, and they stay in the workspace.
+    #[serde(default)]
+    pub left_out: Vec<String>,
 }
 
 /// One landed task, for the History list and for undo.
@@ -323,9 +328,14 @@ mod tests {
                 marked: None,
                 binary: false,
             }],
+            left_out: vec!["build/cache".to_string()],
         };
         let json = serde_json::to_string(&landing).unwrap();
         assert_eq!(serde_json::from_str::<Landing>(&json).unwrap(), landing);
+        // A landing written before files were left out reads with none.
+        let old: Landing =
+            serde_json::from_str(r#"{"landed":[],"merged":[],"conflicts":[]}"#).unwrap();
+        assert!(old.left_out.is_empty());
         let workspace = Workspace {
             task: TaskId("task_1".to_string()),
             dir: PathBuf::from("/w/task_1"),
