@@ -1,7 +1,7 @@
 //! A view's threads: the driver loop around its [`Session`], the accept
 //! loop, and a reader loop per connection.
 
-use std::io::Read;
+use std::io::{self, Read};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -10,6 +10,7 @@ use crossbeam_channel::{Receiver, Sender, bounded};
 
 use crate::codec::encode;
 use crate::event::{ErrorCode, Event, Problem};
+use crate::frames::Handle;
 use crate::model::{PortData, Size};
 use crate::proto::{HostMsg, RefuseCode};
 use crate::seams::{Clock, Spawner};
@@ -175,12 +176,11 @@ impl Driver {
     /// Write the session's output, close the connection if it asks, and
     /// pass its events on.
     fn flush(&mut self) {
-        let bytes = self.session.take_output();
-        if let Some(writer) = self.writer.as_mut().filter(|_| !bytes.is_empty()) {
-            let written = writer.write_all(&bytes).and_then(|()| writer.flush());
-            if let Err(error) = written {
-                self.session.write_failed(&error.to_string());
-            }
+        let (bytes, handles) = self.session.take_output_with_handles();
+        if let Some(writer) = self.writer.as_mut().filter(|_| !bytes.is_empty())
+            && let Err(error) = write_out(writer.as_mut(), &bytes, handles)
+        {
+            self.session.write_failed(&error.to_string());
         }
         if self.session.take_close() {
             self.drop_conn();
@@ -190,6 +190,23 @@ impl Driver {
             let _ = self.events.send(event);
         }
     }
+}
+
+/// Write `bytes`, sending each set of `handles` with the first byte of the
+/// line at its offset, then flush.
+pub(crate) fn write_out(
+    writer: &mut dyn Writer,
+    bytes: &[u8],
+    handles: Vec<(usize, Vec<Handle>)>,
+) -> io::Result<()> {
+    let mut at = 0;
+    for (offset, handles) in handles {
+        writer.write_all(bytes.get(at..offset).unwrap_or_default())?;
+        writer.write_with_handles(bytes.get(offset..=offset).unwrap_or_default(), handles)?;
+        at = offset + 1;
+    }
+    writer.write_all(bytes.get(at..).unwrap_or_default())?;
+    writer.flush()
 }
 
 /// Read connection `id` until it closes, one chunk per credit.

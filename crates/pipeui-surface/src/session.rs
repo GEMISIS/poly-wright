@@ -22,7 +22,7 @@ pub use live::MAX_DAMAGE;
 
 use crate::codec::{LineDecoder, MAX_LINE, MAX_LONG_LINE, TooLong, decode};
 use crate::event::{Descriptor, EndReason, ErrorCode, Event, Status};
-use crate::frames::{Backend, FrameStore};
+use crate::frames::{Backend, FrameStore, Handle};
 use crate::model::{Hidden, PortData, PortKind, Ports, Size, Timing};
 use crate::proto::{AppMsg, ByeReason, Format, Hello, HostMsg, RefuseCode, VERSION};
 use crate::seams::constant_time_eq;
@@ -407,9 +407,20 @@ impl Session {
         self.sync();
     }
 
-    /// Bytes to write to the app.
+    /// Bytes to write to the app. Handles waiting to go with them are
+    /// dropped: a driver that sends handles takes
+    /// [`Session::take_output_with_handles`] instead.
     pub fn take_output(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.out.bytes)
+        self.take_output_with_handles().0
+    }
+
+    /// Bytes to write to the app, and the handles to send with them: each
+    /// goes with the line that starts at its offset into the bytes.
+    pub fn take_output_with_handles(&mut self) -> (Vec<u8>, Vec<(usize, Vec<Handle>)>) {
+        (
+            std::mem::take(&mut self.out.bytes),
+            std::mem::take(&mut self.out.handles),
+        )
     }
 
     /// Events for the embedder.
@@ -596,7 +607,7 @@ impl Session {
             backends: self.backends.as_mut_slice(),
             generation: &mut self.generation,
         };
-        let Some(setup) = live::setup(&mut ctx, backend, format, size, slots) else {
+        let Some(mut setup) = live::setup(&mut ctx, backend, format, size, slots) else {
             return self.refuse(
                 RefuseCode::Host,
                 ErrorCode::Io,
@@ -610,7 +621,8 @@ impl Session {
             Throttle::new(self.config.timing.emit),
             now,
         );
-        self.out.send(&live.welcome(setup));
+        let handles = std::mem::take(&mut setup.handles);
+        self.out.send_with(&live.welcome(setup), handles);
         for (name, data) in &self.values {
             let mime = self
                 .config

@@ -4,7 +4,8 @@
 //! 1. A source file holds at most [`MAX_PRODUCTION_LINES`] lines of production
 //!    code. Clippy has no file-length lint and the answer is a count, not a
 //!    syntax match, so it lives here rather than in clippy or ast-grep.
-//! 2. Every member inherits the workspace lints (`[lints] workspace = true`).
+//! 2. Every member inherits the workspace lints (`[lints] workspace = true`),
+//!    except [`UNSAFE_EXCEPTION`], which restates them minus `unsafe_code`.
 //! 3. `polywright-ui` depends on none of [`UI_DENYLIST`]: the UI thread never
 //!    blocks, so async runtimes, HTTP clients and audio devices stay out of it.
 //! 4. A member with more than one binary names its `default-run`, so
@@ -62,6 +63,12 @@ pub const PIPEUI_PREFIX: &str = "pipeui-";
 
 /// The prefix of PolyWright's own crates, which pipeui must never name.
 pub const POLYWRIGHT_PREFIX: &str = "polywright-";
+
+/// The one audited crate allowed `unsafe` (root `Cargo.toml`: "if a platform
+/// call ever needs unsafe, it goes in one audited crate that restates these
+/// tables minus that lint"). It cannot say `[lints] workspace = true`, so its
+/// restated tables are checked against the workspace's instead.
+pub const UNSAFE_EXCEPTION: &str = "pipeui-sys";
 
 /// The UI-agnostic pipeui core.
 pub const PIPEUI_CORE: &str = "pipeui-core";
@@ -337,10 +344,11 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<()> {
 
 // ── Lints and the UI dependency ban ──────────────────────────────────────────
 
-/// Members whose manifest does not say `[lints] workspace = true`.
+/// Members whose manifest does not say `[lints] workspace = true`, except
+/// [`UNSAFE_EXCEPTION`], which [`unsafe_exception_gaps`] checks instead.
 pub fn lint_gaps(members: &[Member]) -> Result<Vec<String>> {
     let mut gaps = Vec::new();
-    for member in members {
+    for member in members.iter().filter(|m| m.name != UNSAFE_EXCEPTION) {
         let path = member.manifest_path();
         let table = workspace::parse_manifest(&member.manifest, &path)?;
         let inherits = table
@@ -353,6 +361,46 @@ pub fn lint_gaps(members: &[Member]) -> Result<Vec<String>> {
                 "{path} has no `[lints] workspace = true`, so none of the workspace \
                  lints (unsafe_code, missing_docs, string_slice, allow_attributes) apply"
             ));
+        }
+    }
+    Ok(gaps)
+}
+
+/// How [`UNSAFE_EXCEPTION`]'s `[lints]` differ from the workspace's minus
+/// `rust.unsafe_code`: each workspace lint must be restated at its level,
+/// and `unsafe_code` must not be. Extra lints are fine: they only add.
+pub fn unsafe_exception_gaps(root_manifest: &str, members: &[Member]) -> Result<Vec<String>> {
+    let root = workspace::parse_manifest(root_manifest, workspace::ROOT_MANIFEST)?;
+    let empty = toml::Table::new();
+    let wanted = root
+        .get("workspace")
+        .and_then(|w| w.get("lints"))
+        .and_then(toml::Value::as_table)
+        .unwrap_or(&empty);
+    let mut gaps = Vec::new();
+    for member in members.iter().filter(|m| m.name == UNSAFE_EXCEPTION) {
+        let path = member.manifest_path();
+        let table = workspace::parse_manifest(&member.manifest, &path)?;
+        let lints = table
+            .get("lints")
+            .and_then(toml::Value::as_table)
+            .unwrap_or(&empty);
+        for (group, wanted_group) in wanted.iter().filter_map(|(g, t)| Some((g, t.as_table()?))) {
+            for (lint, level) in wanted_group {
+                let restated = lints.get(group).and_then(|g| g.get(lint));
+                let allowed = (group.as_str(), lint.as_str()) == ("rust", "unsafe_code");
+                if allowed && restated.is_some() {
+                    gaps.push(format!(
+                        "{path} sets rust.unsafe_code: it is the one crate allowed unsafe, so \
+                         it leaves that lint out"
+                    ));
+                } else if !allowed && restated != Some(level) {
+                    gaps.push(format!(
+                        "{path} must restate the workspace lint {group}.{lint} = {level}: it \
+                         holds the workspace's only unsafe code, so it restates every other lint"
+                    ));
+                }
+            }
         }
     }
     Ok(gaps)
@@ -492,6 +540,7 @@ pub fn pipeui_violations(members: &[Member]) -> Result<Vec<String>> {
 /// dependency violations.
 pub fn problems(
     measured: &[Measured],
+    root_manifest: &str,
     members: &[Member],
     ui_manifest: &str,
 ) -> Result<Vec<String>> {
@@ -507,6 +556,7 @@ pub fn problems(
         })
         .collect();
     out.extend(lint_gaps(members)?);
+    out.extend(unsafe_exception_gaps(root_manifest, members)?);
     out.extend(default_run_gaps(members)?);
     out.extend(ui_dependency_violations(ui_manifest)?);
     out.extend(pipeui_violations(members)?);
@@ -570,10 +620,10 @@ pub fn run_in(root: &Path, mode: StructureMode) -> Result<()> {
         print_list(&measured);
         return Ok(());
     }
-    let (_, members) = workspace::read_members(root)?;
+    let (root_manifest, members) = workspace::read_members(root)?;
     let ui_manifest = workspace::read(root, UI_MANIFEST)?;
     report(
-        &problems(&measured, &members, &ui_manifest)?,
+        &problems(&measured, &root_manifest, &members, &ui_manifest)?,
         measured.len(),
     )
 }

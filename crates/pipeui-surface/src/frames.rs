@@ -43,7 +43,24 @@ pub trait Backend: Send {
 
     /// Take in `slot`'s frame, so that the slot can be released.
     fn frame(&mut self, slot: u32, damage: Option<&[Rect]>) -> Result<(), String>;
+
+    /// The OS handles to send with the `welcome` or `resize` line that
+    /// announces the generation [`Backend::create`] just set up, such as
+    /// `dmabuf`'s fds. Taken once per generation; none by default.
+    fn take_handles(&mut self) -> Vec<Handle> {
+        Vec::new()
+    }
 }
+
+/// An OS handle sent with a line: a file descriptor, passed with
+/// `SCM_RIGHTS` on the Unix socket.
+#[cfg(unix)]
+pub type Handle = std::os::fd::OwnedFd;
+
+/// An OS handle sent with a line. Named pipes carry none, so a Windows
+/// backend names its objects instead.
+#[cfg(windows)]
+pub type Handle = std::os::windows::io::OwnedHandle;
 
 /// The host's copy of the latest frame, RGBA8, straight alpha.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

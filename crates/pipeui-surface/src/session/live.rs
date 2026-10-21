@@ -8,7 +8,7 @@ use serde_json::Map;
 
 use crate::codec::encode;
 use crate::event::{EndReason, ErrorCode, Event, FrameReady, Problem};
-use crate::frames::{Backend, FrameStore};
+use crate::frames::{Backend, FrameStore, Handle};
 use crate::model::{Layout, Size};
 use crate::proto::{ByeReason, Format, Frame, HostMsg, Rect, Resize};
 use crate::session::timers::Throttle;
@@ -23,12 +23,23 @@ pub(crate) struct Outbox {
     pub(crate) bytes: Vec<u8>,
     /// Events for the embedder.
     pub(crate) events: Vec<Event>,
+    /// Handles to send, each with the line starting at its offset in
+    /// `bytes`.
+    pub(crate) handles: Vec<(usize, Vec<Handle>)>,
 }
 
 impl Outbox {
     /// Queue `message` for the app.
     pub(crate) fn send(&mut self, message: &HostMsg) {
         self.bytes.extend(encode(message));
+    }
+
+    /// Queue `message` for the app, with `handles` attached to its line.
+    pub(crate) fn send_with(&mut self, message: &HostMsg, handles: Vec<Handle>) {
+        if !handles.is_empty() {
+            self.handles.push((self.bytes.len(), handles));
+        }
+        self.send(message);
     }
 
     /// Report a problem.
@@ -70,6 +81,8 @@ pub(crate) struct Setup {
     pub(crate) file: Option<String>,
     /// The backend's extra `welcome` or `resize` fields.
     pub(crate) extra: Map<String, serde_json::Value>,
+    /// The backend's handles for the announcing line.
+    pub(crate) handles: Vec<Handle>,
 }
 
 /// Set up the next generation on `backend`, falling back to `file` when it
@@ -93,6 +106,7 @@ pub(crate) fn setup(
                     backend: Some(index),
                     file: None,
                     extra,
+                    handles: gpu.take_handles(),
                 });
             }
             Err(error) => ctx.out.problem(
@@ -112,6 +126,7 @@ pub(crate) fn setup(
             backend: None,
             file: Some(path),
             extra: Map::new(),
+            handles: Vec::new(),
         }),
         Err(error) => {
             ctx.out.problem(
@@ -219,7 +234,8 @@ impl Live {
         backend: Option<usize>,
         ctx: &mut Ctx<'_>,
     ) -> Result<(), Fatal> {
-        let Some(setup) = setup(ctx, backend, self.layout.format, size, self.layout.slots) else {
+        let Some(mut setup) = setup(ctx, backend, self.layout.format, size, self.layout.slots)
+        else {
             return Err(Fatal {
                 reason: EndReason::Io,
                 bye: ByeReason::Closed,
@@ -235,7 +251,8 @@ impl Live {
         self.owned.fill(true);
         self.needs_full = true;
         self.stale = 0;
-        ctx.out.send(&HostMsg::Resize(Resize {
+        let handles = std::mem::take(&mut setup.handles);
+        let resize = HostMsg::Resize(Resize {
             width: self.layout.width,
             height: self.layout.height,
             scale: self.layout.scale,
@@ -245,7 +262,8 @@ impl Live {
             generation: self.generation,
             profile,
             extra: setup.extra,
-        }));
+        });
+        ctx.out.send_with(&resize, handles);
         Ok(())
     }
 

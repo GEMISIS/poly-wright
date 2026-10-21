@@ -21,7 +21,7 @@ pub use client::{
     FakeClient, FilePixels, Misbehaviour, Pixels, Script, decode_seq, expected_pixel,
 };
 
-use crate::frames::{Backend, FrameStore};
+use crate::frames::{Backend, FrameStore, Handle};
 use crate::model::Layout;
 use crate::proto::Rect;
 use crate::seams::{Clock, Rng};
@@ -148,6 +148,8 @@ pub struct FakeBackend {
     pub fail_create: Switch,
     /// Whether `frame` fails.
     pub fail_frame: Switch,
+    /// Whether each generation comes with a handle (this executable, open).
+    pub send_handles: Switch,
 }
 
 impl FakeBackend {
@@ -187,6 +189,17 @@ impl Backend for FakeBackend {
             return Err("the fake backend's frame was told to fail".to_owned());
         }
         Ok(())
+    }
+
+    fn take_handles(&mut self) -> Vec<Handle> {
+        let wanted = self.send_handles.load(Ordering::SeqCst);
+        std::env::current_exe()
+            .and_then(std::fs::File::open)
+            .ok()
+            .filter(|_| wanted)
+            .map(Handle::from)
+            .into_iter()
+            .collect()
     }
 }
 

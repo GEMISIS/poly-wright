@@ -36,13 +36,21 @@ runs:
     # at run time, and the UI tests are headless, so there is no xvfb either.
     # Here rather than in each job so that every job that compiles the
     # workspace - and every one added later - gets it.
+    #
+    # pipeui-sys's tests render through wgpu, so they also need a Vulkan
+    # driver: Mesa's lavapipe, in software. lavapipe exports DMA-BUFs through
+    # /dev/udmabuf, so the module is loaded where the kernel has it, and the
+    # `dmabuf` profile's export path runs too; where it can't load, that path
+    # reports why and the tests accept it (`cargo xtask linux-test` is the
+    # same, in a container).
     - name: Install the Linux build dependencies
       if: runner.os == 'Linux'
       shell: bash
       run: |
         set -euo pipefail
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+        sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config mesa-vulkan-drivers libvulkan1
+        if sudo modprobe udmabuf; then sudo chmod 666 /dev/udmabuf; fi
     - name: Install the pinned toolchain
       shell: bash
       env:

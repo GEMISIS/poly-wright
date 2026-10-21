@@ -708,3 +708,36 @@ fn a_backend_carries_frames_and_falls_back_when_one_fails() {
         matches!(&t.sent()[..], [HostMsg::Resize(r)] if r.profile.is_none() && r.extra.get("mach") == Some(&json!("fake.2")))
     );
 }
+
+#[test]
+fn a_backends_handles_go_with_the_line_announcing_its_generation() {
+    let gpu = FakeBackend::new("dmabuf");
+    gpu.send_handles.store(true, Ordering::SeqCst);
+    let mut c = config();
+    c.profiles = vec!["dmabuf".to_owned()];
+    let mut t = t_with(c, vec![Box::new(gpu.clone())]);
+    t.s.input(vec![Input::Focus(true)]);
+    t.s.connect(t.now);
+    t.send(&hello_with(&["bgra8"], &["dmabuf"]));
+    let (bytes, handles) = t.s.take_output_with_handles();
+    assert!(matches!(&handles[..], [(0, one)] if one.len() == 1));
+    assert!(bytes.starts_with(b"{\"t\":\"welcome\""));
+    // A resize's handles start at its own line; take_output drops them.
+    t.s.receive(&encode(&frame(0, 1, 1)), t.now);
+    t.s.resize(Size::new(20, 20, 1.0), t.now);
+    let (bytes, handles) = t.s.take_output_with_handles();
+    let at = handles[0].0;
+    assert!(bytes[at..].starts_with(b"{\"t\":\"resize\"") && at > 0);
+    t.now += Duration::from_secs(1);
+    t.s.resize(Size::new(30, 20, 1.0), t.now);
+    assert!(!t.s.take_output().is_empty());
+    assert!(t.s.take_output_with_handles().1.is_empty());
+    // A backend without handles adds none.
+    gpu.send_handles.store(false, Ordering::SeqCst);
+    t.now += Duration::from_secs(1);
+    t.s.resize(Size::new(40, 20, 1.0), t.now);
+    assert!(!t.s.take_output_with_handles().0.is_empty());
+    t.now += Duration::from_secs(1);
+    t.s.resize(Size::new(50, 20, 1.0), t.now);
+    assert!(t.s.take_output_with_handles().1.is_empty());
+}

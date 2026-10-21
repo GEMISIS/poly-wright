@@ -405,6 +405,59 @@ fn a_malformed_member_manifest_is_an_error() {
     assert!(lint_gaps(&[broken]).is_err());
 }
 
+const ROOT_LINTS: &str = "[workspace.lints.rust]\nunsafe_code = \"forbid\"\nmissing_docs = \"warn\"\n\
+                          [workspace.lints.clippy]\nstring_slice = \"deny\"\n";
+
+#[test]
+fn the_unsafe_exception_restates_every_lint_but_unsafe_code() {
+    let restated = "[lints.rust]\nmissing_docs = \"warn\"\n[lints.clippy]\nstring_slice = \"deny\"\n\
+                    undocumented_unsafe_blocks = \"deny\"\n";
+    let fine = named(UNSAFE_EXCEPTION, restated);
+    assert!(lint_gaps(std::slice::from_ref(&fine)).unwrap().is_empty());
+    assert!(
+        unsafe_exception_gaps(ROOT_LINTS, &[fine])
+            .unwrap()
+            .is_empty()
+    );
+    let forbids = named(
+        UNSAFE_EXCEPTION,
+        "[lints.rust]\nunsafe_code = \"forbid\"\nmissing_docs = \"warn\"\n[lints.clippy]\nstring_slice = \"deny\"\n",
+    );
+    let gaps = unsafe_exception_gaps(ROOT_LINTS, &[forbids]).unwrap();
+    assert!(
+        matches!(&gaps[..], [one] if one.contains("unsafe_code")),
+        "{gaps:?}"
+    );
+    let loose = named(UNSAFE_EXCEPTION, "[lints.rust]\nmissing_docs = \"allow\"\n");
+    let gaps = unsafe_exception_gaps(ROOT_LINTS, &[loose]).unwrap();
+    assert_eq!(gaps.len(), 2, "{gaps:?}");
+    assert!(
+        gaps.iter().any(|g| g.contains("rust.missing_docs")),
+        "{gaps:?}"
+    );
+    assert!(
+        gaps.iter().any(|g| g.contains("clippy.string_slice")),
+        "{gaps:?}"
+    );
+    // Nothing to restate, and any other member is left to lint_gaps.
+    assert!(
+        unsafe_exception_gaps("", &[named(UNSAFE_EXCEPTION, "")])
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        unsafe_exception_gaps(ROOT_LINTS, &[member_with("crates/a", "")])
+            .unwrap()
+            .is_empty()
+    );
+    let broken = Member {
+        path: "crates/pipeui-sys".to_owned(),
+        name: UNSAFE_EXCEPTION.to_owned(),
+        manifest: "[lints\n".to_owned(),
+    };
+    assert!(unsafe_exception_gaps(ROOT_LINTS, &[broken]).is_err());
+}
+
 // ── Default binaries ─────────────────────────────────────────────────────────
 
 /// Two binaries, the way `crates/polywright` declares them.
@@ -593,6 +646,7 @@ fn problems_lists_every_rule_in_order() {
             measured("crates/x/src/long.rs", MAX_PRODUCTION_LINES + 1),
             measured("crates/x/src/short.rs", 10),
         ],
+        "",
         &[
             member_with("crates/x", ""),
             named(
@@ -620,8 +674,9 @@ fn problems_propagates_a_malformed_manifest() {
         name: "x".to_owned(),
         manifest: "[lints\n".to_owned(),
     };
-    assert!(problems(&[], &[broken], "").is_err());
-    assert!(problems(&[], &[], "[dependencies\n").is_err());
+    assert!(problems(&[], "", &[broken], "").is_err());
+    assert!(problems(&[], "", &[], "[dependencies\n").is_err());
+    assert!(problems(&[], "[workspace\n", &[], "").is_err());
 }
 
 #[test]
