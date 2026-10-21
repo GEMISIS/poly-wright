@@ -45,6 +45,8 @@ fn nodes_get_their_ports() {
         "sinks": {
             "save": {"kind": "file", "path": "c.json", "mime": "application/json; schema=cfg"},
             "raw": {"kind": "file", "path": "notes.md"},
+            "sheet": {"kind": "file", "path": "art/sheet.png"},
+            "blob": {"kind": "file", "path": "art/level.bin"},
             "set": {"kind": "state", "key": "st"},
             "other": {"kind": "state"},
             "ask": {"kind": "agent"},
@@ -96,6 +98,15 @@ fn nodes_get_their_ports() {
         port(&compiled, "raw", "write", false).mimes,
         [MimePattern::Any]
     );
+    // A binary file takes only its own type; raw bytes take anything.
+    assert_eq!(
+        port(&compiled, "sheet", "write", false).mimes,
+        [MimePattern::parse("image/png").unwrap()]
+    );
+    assert_eq!(
+        port(&compiled, "blob", "write", false).mimes,
+        [MimePattern::Any]
+    );
     assert_eq!(
         port(&compiled, "raw", "conflict", true).mimes,
         [MimePattern::parse("text/markdown").unwrap()]
@@ -127,7 +138,7 @@ fn pipes_expand_into_edges() {
             "slow": {"kind": "builtin", "name": "debounce"}
         },
         "commands": {
-            "c": {"argv": ["make"], "category": "build",
+            "c": {"argv": ["make"], "category": "make",
                   "triggers": [{"from": "src.changed"}, {"from": "cfg.changed", "min_interval_ms": 50, "debounce_ms": 9}]}
         },
         "pipes": [
@@ -259,7 +270,7 @@ fn pipe_ends_must_exist() {
     );
     expect(
         &doc(
-            json!({"commands": {"c": {"argv": ["x"], "category": "build", "triggers": [{"from": "nope.x"}]}}}),
+            json!({"commands": {"c": {"argv": ["x"], "category": "make", "triggers": [{"from": "nope.x"}]}}}),
         ),
         Code::UnknownNode,
         "/commands/c/triggers/0/from",
@@ -355,12 +366,80 @@ fn types_must_fit() {
 }
 
 #[test]
+fn a_mismatch_hint_names_the_fix() {
+    let assets = Assets::with(&[("transforms/a.js", "x")]);
+    let to = |sink: Value, port: &str, element: Value| {
+        doc(json!({
+            "ui": column(json!([element])),
+            "transforms": {"a": {"kind": "js", "src": "transforms/a.js", "in": {}, "out": {"o": "application/json"}}},
+            "sinks": {"s": sink},
+            "pipes": [{"from": "a.o", "to": port}]
+        }))
+    };
+    let hint = |doc: &Value| {
+        let found = errors_with(doc, &assets);
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(found[0].code, Code::MimeMismatch);
+        found[0].hint.clone().unwrap()
+    };
+    let open = to(
+        json!({"kind": "open"}),
+        "s.open",
+        json!({"kind": "divider"}),
+    );
+    assert_eq!(
+        hint(&open),
+        "send {\"target\": \"file\", \"path\": ...} as application/vnd.pipeui.open+json, or pipe \
+         it through the to-open builtin: add {\"kind\": \"builtin\", \"name\": \"to-open\"} to \
+         \"transforms\" and name it in \"via\""
+    );
+    let chart = to(
+        json!({"kind": "notify"}),
+        "c.value",
+        json!({"kind": "chart", "id": "c"}),
+    );
+    let found = hint(&chart);
+    assert!(
+        found.starts_with("pipe it through the to-series builtin"),
+        "{found}"
+    );
+}
+
+#[test]
+fn a_command_may_still_use_an_old_category_name() {
+    for name in ["testing", "build", "code", "lint"] {
+        let panel = doc(json!({"commands": {"c": {"argv": ["x"], "category": name}}}));
+        let found = errors_with(&panel, &Assets::with(&[]));
+        assert!(found.is_empty(), "{name}: {found:#?}");
+    }
+}
+
+#[test]
+fn an_env_name_may_start_with_and_hold_underscores() {
+    let env = json!({"_PRIVATE": "1", "PREVIEW_PORT": "8080"});
+    let panel = doc(json!({"commands": {"c": {"argv": ["x"], "category": "run", "env": env}}}));
+    let found = errors_with(&panel, &Assets::with(&[]));
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+#[test]
+fn a_commands_state_pipes_straight_into_a_badge() {
+    let panel = doc(json!({
+        "ui": column(json!([{"kind": "badge", "id": "status"}])),
+        "commands": {"c": {"argv": ["x"], "category": "check"}},
+        "pipes": [{"from": "c.state", "to": "status.value"}]
+    }));
+    let found = errors_with(&panel, &Assets::with(&[]));
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+#[test]
 fn modes_must_fit() {
     let base = |pipe: Value| {
         doc(json!({
             "ui": column(json!([{"kind": "badge", "id": "b"}, {"kind": "log", "id": "log", "height": 100}, {"kind": "code", "id": "code"}])),
             "sources": {"p": {"kind": "panel"}},
-            "commands": {"c": {"argv": ["x"], "category": "build"}},
+            "commands": {"c": {"argv": ["x"], "category": "make"}},
             "pipes": [{"from": "p.open", "to": "c.run"}, pipe]
         }))
     };
@@ -392,7 +471,7 @@ fn collected_text_takes_the_consumers_type() {
     let compiled = ok(&doc(json!({
         "ui": column(json!([{"kind": "button", "id": "go", "label": "Go"}, {"kind": "code", "id": "code"}, {"kind": "table", "id": "table"}])),
         "transforms": {"parse": {"kind": "builtin", "name": "pick", "config": {"pointer": ""}}},
-        "commands": {"c": {"argv": ["x"], "category": "build"}},
+        "commands": {"c": {"argv": ["x"], "category": "make"}},
         "pipes": [
             {"from": "go.click", "to": "c.run"},
             {"from": "c.stdout", "to": "parse.in", "collect": true},
@@ -630,26 +709,26 @@ fn commands_follow_their_rules() {
         }))
     };
     let d = expect(
-        &command(json!({"argv": [], "category": "build"})),
+        &command(json!({"argv": [], "category": "make"})),
         Code::BadArgv,
         "/commands/c/argv",
         "c's argv is empty",
     );
     assert!(d.hint.unwrap().contains("argv[0] is the program"));
     expect(
-        &command(json!({"argv": ["{tool}"], "category": "build"})),
+        &command(json!({"argv": ["{tool}"], "category": "make"})),
         Code::BadArgv,
         "/commands/c/argv/0",
         "c's program \"{tool}\" must be a literal name",
     );
     expect(
-        &command(json!({"argv": [""], "category": "build"})),
+        &command(json!({"argv": [""], "category": "make"})),
         Code::BadArgv,
         "/commands/c/argv/0",
         "must be a literal name",
     );
     let d = expect(
-        &command(json!({"argv": ["echo", "{nme}"], "category": "build",
+        &command(json!({"argv": ["echo", "{nme}"], "category": "make",
         "params": {"name": {"from": "name.value", "pattern": "[a-z]+"}}})),
         Code::BadPlaceholder,
         "/commands/c/argv/1",
@@ -657,20 +736,20 @@ fn commands_follow_their_rules() {
     );
     assert_eq!(d.hint.as_deref(), Some("did you mean \"name\"?"));
     let d = expect(
-        &command(json!({"argv": ["echo"], "category": "build", "env": {"X": "{zzzzzz}"}})),
+        &command(json!({"argv": ["echo"], "category": "make", "env": {"X": "{zzzzzz}"}})),
         Code::BadPlaceholder,
         "/commands/c/env/X",
         "{zzzzzz} names no param",
     );
     assert!(d.hint.unwrap().contains("declare it in params"));
     expect(
-        &command(json!({"argv": ["echo", "{oops"], "category": "build"})),
+        &command(json!({"argv": ["echo", "{oops"], "category": "make"})),
         Code::BadPlaceholder,
         "/commands/c/argv/1",
         "has a \"{\" with no \"}\"",
     );
     let d = expect(
-        &command(json!({"argv": ["echo", "{name}"], "category": "build",
+        &command(json!({"argv": ["echo", "{name}"], "category": "make",
         "params": {"name": {"from": "name.value"}}})),
         Code::UnguardedParam,
         "/commands/c/params/name",
@@ -678,20 +757,20 @@ fn commands_follow_their_rules() {
     );
     assert!(d.hint.unwrap().contains("pattern"));
     expect(
-        &command(json!({"argv": ["echo", "{name}"], "category": "build",
+        &command(json!({"argv": ["echo", "{name}"], "category": "make",
         "params": {"name": {"from": "name.value", "enum": []}}})),
         Code::BadValue,
         "/commands/c/params/name/enum",
         "allows no values",
     );
     expect(
-        &command(json!({"argv": ["echo", "{name}"], "category": "build",
+        &command(json!({"argv": ["echo", "{name}"], "category": "make",
         "params": {"name": {"from": "name.nope", "enum": ["a"]}}})),
         Code::UnknownPort,
         "/commands/c/params/name/from",
         "name has no port \"nope\" it emits",
     );
-    let unused = command(json!({"argv": ["echo", "{{literal}}"], "category": "build",
+    let unused = command(json!({"argv": ["echo", "{{literal}}"], "category": "make",
         "params": {"spare": {"from": "name.value", "enum": ["a"]}}}));
     let found = warnings(&unused);
     expect_in(
@@ -803,8 +882,8 @@ fn unused_nodes_are_warned_about() {
         "ui": column(json!([{"kind": "text", "id": "lonely"}, {"kind": "button", "id": "go", "label": "Go"}])),
         "sources": {"p": {"kind": "panel"}},
         "transforms": {"t": {"kind": "builtin", "name": "pick", "config": {"pointer": ""}}},
-        "commands": {"c": {"argv": ["x"], "category": "build"},
-                     "d": {"argv": ["y", "{n}"], "category": "build", "params": {"n": {"from": "go.click", "enum": ["a"]}}}},
+        "commands": {"c": {"argv": ["x"], "category": "make"},
+                     "d": {"argv": ["y", "{n}"], "category": "make", "params": {"n": {"from": "go.click", "enum": ["a"]}}}},
         "sinks": {"s": {"kind": "notify"}},
         "pipes": [{"from": "go.click", "to": "d.run"}]
     })));

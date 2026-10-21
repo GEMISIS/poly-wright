@@ -117,7 +117,7 @@ fn ty(of: Ty) -> Value {
         Ty::Pointer => json!({"type": "string", "pattern": "^(/.*)?$"}),
         Ty::Schema => json!({"type": ["object", "boolean"]}),
         Ty::Json => json!({}),
-        Ty::Enum(allowed) => json!({"enum": allowed}),
+        Ty::Enum(allowed) | Ty::Renamed(allowed, _) => json!({"enum": allowed}),
         Ty::List(item) => json!({"type": "array", "items": ty(*item)}),
         Ty::Map(key, item) => {
             let pattern = match key {

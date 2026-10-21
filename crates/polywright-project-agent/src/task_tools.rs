@@ -118,6 +118,7 @@ impl Service {
             live_view: args.live_view,
             items: Vec::new(),
             target: None,
+            new_panels: args.new_panels,
         };
         self.dispatch(id, call, dispatch)
     }

@@ -8,7 +8,7 @@ use crate::theme::Theme;
 
 /// What kind of file an icon shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     /// Anything else.
     Plain,
     /// Source code.
@@ -27,7 +27,7 @@ pub(crate) enum Kind {
 
 /// A row's icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Glyph {
+pub enum Glyph {
     /// A folder.
     Folder,
     /// A file of a kind.
@@ -115,7 +115,7 @@ impl Glyph {
         Self::File(kind.or(named).unwrap_or(Kind::Plain))
     }
 
-    /// Its name for [`Controls::icon`]: `folder-open` for an open folder.
+    /// Its name for [`crate::Controls::icon`]: `folder-open` for an open folder.
     pub fn name(self, open: bool) -> &'static str {
         match self {
             Self::Folder if open => "folder-open",

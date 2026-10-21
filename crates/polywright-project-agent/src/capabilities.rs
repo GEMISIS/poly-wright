@@ -627,6 +627,7 @@ impl Service {
                 live_view: false,
                 items: Vec::new(),
                 target: None,
+                new_panels: Vec::new(),
             },
             definition: scout,
             conversation: known.conversation.clone(),

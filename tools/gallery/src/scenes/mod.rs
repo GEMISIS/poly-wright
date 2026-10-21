@@ -21,18 +21,23 @@
 //! | `editor.rs` | the in-app editor: a file, its menu, a newer version, a preview | editor |
 //! | `pipeline.rs` | panels arriving as they're built | panels pipeline |
 //! | `tree.rs` | project files drawn by the tree element | trees |
-//! | `app_view.rs` | a live app's frame, one waiting to connect, and a fake app's real frame | app views |
+//! | `live_view.rs` | a live view's frame, one waiting to connect, and a fake app's real frame | live views |
+//! | `narrow.rs` | a panel built to run off the side, kept to a narrow width | panel bounds |
+//! | `task_agents.rs` | a task's Agents tree: its runs, their sub-agents, one open | agent trees |
+//! | `files.rs` | the sidebar's file browser, open and filtered | file browser |
 
 mod about;
 mod agents;
-mod app_view;
 mod common;
 mod components;
 mod creator;
 mod drawer;
 mod editor;
+mod files;
 mod graph;
 mod landing;
+mod live_view;
+mod narrow;
 mod onboarding;
 mod panels;
 mod permissions;
@@ -42,6 +47,7 @@ mod report;
 mod settings;
 mod setup;
 mod start;
+mod task_agents;
 mod tree;
 
 use eframe::egui;
@@ -142,6 +148,9 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(editor::scenes());
     scenes.extend(pipeline::scenes());
     scenes.extend(tree::scenes());
-    scenes.extend(app_view::scenes());
+    scenes.extend(live_view::scenes());
+    scenes.extend(narrow::scenes());
+    scenes.extend(task_agents::scenes());
+    scenes.extend(files::scenes());
     scenes
 }

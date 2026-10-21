@@ -21,7 +21,6 @@
 //!
 //! It never blocks: no I/O, no decoding, no locks held across frames.
 
-mod app_view;
 pub mod chart;
 pub mod controls;
 pub mod decode;
@@ -33,10 +32,12 @@ mod graph;
 pub mod host;
 mod inputs;
 pub mod layout;
+mod live_view;
 pub mod log;
 mod markdown;
 pub mod mdparse;
 pub mod media;
+pub mod page;
 pub mod schema;
 pub mod table;
 pub mod text;
@@ -44,7 +45,15 @@ pub mod theme;
 mod tree;
 mod view;
 
-pub use app_view::{NO_APP, UNTITLED};
+/// The look of a tree element's rows, for a host that draws a tree of its
+/// own, such as a file browser, so both look the same: [`tree_look::paint`]
+/// paints a [`tree_look::Row`], with its indent guides, chevron, icon
+/// ([`tree_look::Glyph`], by a file's extension) and tints.
+pub mod tree_look {
+    pub use crate::tree::icon::{Glyph, Kind};
+    pub use crate::tree::row::{INDENT, Look, ROW, Row, paint};
+}
+
 pub use controls::{
     ButtonSpec, ButtonStyle, Controls, FieldSpec, NumberSpec, RawControls, paint_icon,
 };
@@ -55,6 +64,7 @@ pub use host::{
     StandaloneHost, Surface, WantedImage,
 };
 pub use inputs::{number_json, options_of};
+pub use live_view::{NO_APP, UNTITLED};
 pub use pipeui_core;
 pub use theme::Theme;
 pub use view::{INBOX_CAP, PanelView, SavedElement, UiState};

@@ -312,6 +312,43 @@ fn only_a_user_section_with_a_name_or_email_counts() {
 }
 
 #[test]
+fn projects_of_any_kind_give_their_tools_away() {
+    let world = world();
+    world.project("novel", &["Draft.scriv"], &["SUMMARY.md", "act-1.FOUNTAIN"]);
+    world.project("album", &["Songs.logicx"], &["mix.als", "notes.txt"]);
+    world.project(
+        "study",
+        &["data"],
+        &["study.Rproj", "DESCRIPTION", "fit.ipynb"],
+    );
+    fs::write(world.projects.join("study/data/trial.csv"), "").unwrap();
+    world.project(
+        "game",
+        &["ProjectSettings"],
+        &["project.godot", "hero.blend"],
+    );
+    fs::write(
+        world
+            .projects
+            .join("game/ProjectSettings/ProjectVersion.txt"),
+        "",
+    )
+    .unwrap();
+    // A bare extension names nothing.
+    world.project("odd", &[], &[".tex", "readme.texts"]);
+    let evidence = world.gather();
+    let tools = |name: &str| {
+        let other = evidence.others.iter().find(|other| other.name == name);
+        other.unwrap().tools.clone()
+    };
+    assert_eq!(tools("novel"), ["Markdown book", "Scrivener", "Fountain"]);
+    assert_eq!(tools("album"), ["Logic Pro", "Ableton Live"]);
+    assert_eq!(tools("study"), ["Jupyter", "R", "CSV data"]);
+    assert_eq!(tools("game"), ["Blender", "Godot", "Unity"]);
+    assert!(tools("odd").is_empty());
+}
+
+#[test]
 fn installed_tools_are_found_along_path() {
     let world = world();
     fs::write(world.bin.join("git"), "").unwrap();

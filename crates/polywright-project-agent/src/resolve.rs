@@ -169,6 +169,7 @@ impl Service {
                 live_view: false,
                 items: Vec::new(),
                 target: None,
+                new_panels: Vec::new(),
             },
             definition: self.catalog.conflict_resolver.clone(),
             conversation: record

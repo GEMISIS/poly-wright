@@ -98,7 +98,7 @@ fn requests_that_dont_fit_are_refused_with_a_reason() {
     ));
     assert_eq!(
         unknown,
-        "there is no open target \"task\"; this app opens file, panel"
+        "there is no open target \"task\"; the host opens file, panel"
     );
     let missing = refused(&typed(wellknown::OPEN, &json!({"target": "file"})));
     assert!(

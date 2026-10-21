@@ -44,7 +44,7 @@ fn request(category: CommandCategory) -> ApprovalRequest {
 
 #[test]
 fn only_two_way_requests_can_be_remembered() {
-    assert!(request(CommandCategory::Testing).can_remember());
+    assert!(request(CommandCategory::Check).can_remember());
     assert!(!request(CommandCategory::External).can_remember());
 }
 

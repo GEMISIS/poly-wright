@@ -35,6 +35,7 @@ use crossbeam_channel::Sender;
 
 use crate::compile::Compiled;
 use crate::diag::Report;
+use crate::doc::AgentMode;
 use crate::engine::{ElementEvent, EngineMode, RunId, Update};
 use crate::host::{
     ApprovalAnswer, ApprovalRequest, AssetReader, Clock, CommandRunner, FileSystem, Spawner,
@@ -116,6 +117,10 @@ pub enum DriverEvent {
         panel: String,
         /// The sink node.
         node: String,
+        /// What it asks: [`AgentMode::Ask`], a message for chat, or
+        /// [`AgentMode::Change`], a change to make to the project that
+        /// `message` describes.
+        mode: AgentMode,
         /// The message.
         message: Payload,
     },

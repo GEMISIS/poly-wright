@@ -52,8 +52,8 @@ pub(super) fn element(walk: &mut Walk<'_>, value: &Value, at: &str, in_scroll: b
     children(walk, &spec, map, at, in_scroll);
     if let Surface::Web(_) = spec.surface {
         web(walk, &spec, map, at, in_scroll);
-    } else if spec.kind == "app_view" {
-        app_view(walk, &spec, map, at, in_scroll);
+    } else if spec.kind == "live_view" {
+        live_view(walk, &spec, map, at, in_scroll);
     }
 }
 
@@ -283,16 +283,16 @@ fn placed(
     }
 }
 
-/// An `app_view`'s rules: placed like a web surface, a `resolution` of
+/// A `live_view`'s rules: placed like a web surface, a `resolution` of
 /// `auto` or `WxH`, and an id when its `src` names a command.
-fn app_view(
+fn live_view(
     walk: &mut Walk<'_>,
     spec: &ElementSpec,
     map: &Map<String, Value>,
     at: &str,
     in_scroll: bool,
 ) {
-    placed(walk, spec, map, (at, "live app view"), in_scroll);
+    placed(walk, spec, map, (at, "live picture"), in_scroll);
     if let Some(text) = map.get("resolution").and_then(Value::as_str)
         && text != "auto"
         && resolution(text).is_none()
@@ -300,7 +300,7 @@ fn app_view(
         walk.error_hint(
             Code::BadProp,
             &pointer::push(at, "resolution"),
-            format!("app_view's resolution is {text:?}; it is \"auto\" or \"WxH\""),
+            format!("live_view's resolution is {text:?}; it is \"auto\" or \"WxH\""),
             Some("such as \"1280x720\", from 1 to 8192 pixels each way".to_owned()),
         );
     }
@@ -308,7 +308,7 @@ fn app_view(
         walk.error_hint(
             Code::MissingKey,
             at,
-            "an app_view whose src names a command needs an id".to_owned(),
+            "a live_view whose src names a command needs an id".to_owned(),
             Some("add \"id\": \"view\"; src pipes the command's surface to it".to_owned()),
         );
     }
@@ -351,7 +351,11 @@ fn web(
             at,
             "a webview with its own page needs a note saying why no catalog element fits"
                 .to_owned(),
-            Some("use a webview only when no element fits, and say why in \"note\"".to_owned()),
+            Some(
+                "say why in \"note\", such as \"a sprite editor's canvas\"; use a webview only \
+                 when no element fits"
+                    .to_owned(),
+            ),
         ),
         _ => {}
     }

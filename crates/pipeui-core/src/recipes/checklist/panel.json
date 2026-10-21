@@ -1,0 +1,113 @@
+{
+  "pipeui": 1,
+  "id": "checklist",
+  "title": "Checklist",
+  "description": "A checklist kept in the panel's shared state, so everyone on the project sees the same one: add an item, pick a row to tick it or untick it, and clear the done ones. A badge counts what is done.",
+  "schemas": {
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["text", "done"],
+        "properties": {
+          "text": {"type": "string", "minLength": 1},
+          "done": {"type": "boolean"}
+        }
+      }
+    }
+  },
+  "ui": {"kind": "column", "gap": 8, "children": [
+    {"kind": "row", "gap": 8, "children": [
+      {"kind": "text_input", "id": "new", "label": "New item", "placeholder": "What needs doing"},
+      {"kind": "button", "id": "add", "label": "Add", "style": "primary"},
+      {"kind": "button", "id": "clear", "label": "Clear done", "style": "secondary"},
+      {"kind": "badge", "id": "done", "text": "Nothing yet", "level": "unknown"}
+    ]},
+    {"kind": "table", "id": "list", "empty": "Nothing on the list", "height": 320,
+     "columns": [{"key": "done", "label": "Done", "type": "bool"}, {"key": "text", "label": "Item"}]}
+  ]},
+  "sources": {
+    "items": {"kind": "state", "storage": "shared", "initial": [], "schema": "items"}
+  },
+  "transforms": {
+    "add-item": {
+      "kind": "js",
+      "src": "transforms/checklist.js",
+      "in": {
+        "add": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
+        "text": {"mime": "text/plain", "optional": true},
+        "items": "application/json; schema=items"
+      },
+      "out": {"items": {"mime": "application/json; schema=items", "mode": "event"}},
+      "fire": ["add"],
+      "config": {"action": "add"},
+      "tests": [
+        {"name": "adds the typed item, not done",
+         "inputs": {"add": {"json": {"type": "click"}}, "text": {"text": " Book the venue "}, "items": {"json": []}},
+         "expect": {"items": {"json": [{"text": "Book the venue", "done": false}]}}}
+      ]
+    },
+    "tick-item": {
+      "kind": "js",
+      "src": "transforms/checklist.js",
+      "in": {
+        "select": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
+        "items": "application/json; schema=items"
+      },
+      "out": {"items": {"mime": "application/json; schema=items", "mode": "event"}},
+      "fire": ["select"],
+      "config": {"action": "tick"},
+      "tests": [
+        {"name": "the picked row flips",
+         "inputs": {"select": {"json": {"type": "select", "hit": {"row": 0}}},
+                    "items": {"json": [{"text": "A", "done": false}]}},
+         "expect": {"items": {"json": [{"text": "A", "done": true}]}}}
+      ]
+    },
+    "clear-done": {
+      "kind": "js",
+      "src": "transforms/checklist.js",
+      "in": {
+        "clear": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
+        "items": "application/json; schema=items"
+      },
+      "out": {"items": {"mime": "application/json; schema=items", "mode": "event"}},
+      "fire": ["clear"],
+      "config": {"action": "clear"},
+      "tests": [
+        {"inputs": {"clear": {"json": {"type": "click"}},
+                    "items": {"json": [{"text": "A", "done": true}, {"text": "B", "done": false}]}},
+         "expect": {"items": {"json": [{"text": "B", "done": false}]}}}
+      ]
+    },
+    "count": {
+      "kind": "js",
+      "src": "transforms/checklist.js",
+      "in": {"items": "application/json; schema=items"},
+      "out": {"done": "application/vnd.pipeui.status+json"},
+      "config": {"action": "count"},
+      "tests": [
+        {"inputs": {"items": {"json": [{"text": "A", "done": true}, {"text": "B", "done": false}]}},
+         "expect": {"done": {"json": {"level": "info", "text": "1 of 2 done"}}}}
+      ]
+    }
+  },
+  "sinks": {
+    "keep": {"kind": "state", "key": "items", "storage": "shared"}
+  },
+  "pipes": [
+    {"from": "items.value", "to": "list.value"},
+    {"from": "items.value", "to": "count.items"},
+    {"from": "count.done", "to": "done.value"},
+    {"from": "add.click", "to": "add-item.add"},
+    {"from": "new.draft", "to": "add-item.text"},
+    {"from": "items.value", "to": "add-item.items"},
+    {"from": "add-item.items", "to": "keep.set"},
+    {"from": "list.select", "to": "tick-item.select"},
+    {"from": "items.value", "to": "tick-item.items"},
+    {"from": "tick-item.items", "to": "keep.set"},
+    {"from": "clear.click", "to": "clear-done.clear"},
+    {"from": "items.value", "to": "clear-done.items"},
+    {"from": "clear-done.items", "to": "keep.set"}
+  ]
+}

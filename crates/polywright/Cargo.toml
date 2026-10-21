@@ -45,7 +45,7 @@ polywright-landing = { workspace = true }
 # compiler over PolyWright's catalog, with the wasm transform runner.
 pipeui-core = { workspace = true }
 pipeui-wasm = { workspace = true }
-# `surface-test`: the app view protocol's conformance harness, and the GPU
+# `surface-test`: the live view protocol's conformance harness, and the GPU
 # profiles it and the window's live views use.
 pipeui-surface = { workspace = true }
 pipeui-sys = { workspace = true }

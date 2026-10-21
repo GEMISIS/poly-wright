@@ -7,6 +7,7 @@
 //! freeze a frame.
 
 pub mod activity;
+pub mod agents;
 pub mod capability;
 pub mod conversation;
 pub mod creation;
@@ -21,12 +22,14 @@ pub mod landing;
 pub mod launcher;
 pub mod manifest;
 pub mod panel;
+pub mod panel_versions;
 pub mod pipe_catalog;
 pub mod pipeline;
 pub mod process;
 pub mod profile;
 pub mod progress;
 pub mod project;
+pub mod project_dir;
 pub mod project_file;
 pub mod recents;
 pub mod secret;

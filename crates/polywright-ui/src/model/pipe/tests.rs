@@ -69,7 +69,7 @@ fn the_list_replaces_the_last_and_forgets_what_went() {
     assert!(!pipes.take_listed());
     let mut alerts = Vec::new();
     for id in ["a", "b"] {
-        let request = request(1, CommandCategory::Testing);
+        let request = request(1, CommandCategory::Check);
         let panel = id.to_owned();
         pipes.driver(DriverEvent::Approval { panel, request }, &mut alerts);
         let report = Report::new();
@@ -100,7 +100,7 @@ fn approvals_wait_until_the_worker_closes_them() {
     let mut alerts = Vec::new();
     let ask = |run| DriverEvent::Approval {
         panel: "p".to_owned(),
-        request: request(run, CommandCategory::Testing),
+        request: request(run, CommandCategory::Check),
     };
     pipes.driver(ask(1), &mut alerts);
     pipes.driver(ask(2), &mut alerts);
@@ -170,6 +170,7 @@ fn a_notify_sink_is_an_alert_and_an_agent_sink_is_the_worker_s() {
         DriverEvent::Agent {
             panel: "p".to_owned(),
             node: "n".to_owned(),
+            mode: pipeui_core::doc::AgentMode::Ask,
             message: pipeui_core::payload::Payload::text("hi"),
         },
         &mut alerts,

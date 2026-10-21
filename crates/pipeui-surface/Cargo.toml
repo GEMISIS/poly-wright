@@ -7,7 +7,7 @@ authors.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 publish = false
-description = "The host side of pipeui's app view protocol: the line codec, a sans-IO session, the shared frames file, the transport and a conformance harness"
+description = "The host side of pipeui's live view protocol: the line codec, a sans-IO session, the shared frames file, the transport and a conformance harness"
 
 [features]
 # A scripted fake client (`FakeApp`), an in-memory transport and a fake

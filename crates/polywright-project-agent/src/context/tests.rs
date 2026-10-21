@@ -567,6 +567,30 @@ fn a_panels_data_and_description_are_cut_to_a_small_size() {
 }
 
 #[test]
+fn the_panels_block_lists_every_panel_with_its_version() {
+    assert_eq!(
+        panels_block(&WorkspaceManifest::default(), |_| None),
+        NO_PANELS
+    );
+    let mut all = workspace(json!({"pipeui": 1}), "");
+    let mut sketch = all.views[0].clone();
+    sketch.id = "sketch".to_string();
+    sketch.title = "Sketch".to_string();
+    sketch.accepted = false;
+    sketch.storage = panel::PanelStorage::Local;
+    sketch.error = Some("not JSON".to_string());
+    all.views.push(sketch);
+    let version = |id: &str| (id == "roadmap").then(|| "1a2b3c4d".to_string());
+    assert_eq!(
+        panels_block(&all, version),
+        format!(
+            "{PANELS_HEAD}\n- roadmap · Roadmap · 1a2b3c4d\n- sketch · Sketch · local · proposed · \
+             its file is broken"
+        )
+    );
+}
+
+#[test]
 fn a_panel_that_is_gone_is_named_by_its_id() {
     let text = panel_block("removed-panel", &WorkspaceManifest::default());
     assert_eq!(

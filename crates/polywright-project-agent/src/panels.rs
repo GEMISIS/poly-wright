@@ -1,14 +1,16 @@
 //! The panel designer's panels: from its builders' answers to panel files in
 //! its task's workspace, and what the task's summary says about them.
 //!
-//! The panel builder fans out, one builder per panel, and each builder's
-//! final output is the panel as its file holds it. PolyWright reads those
-//! answers through the backend (the runs directly below the builder's run)
-//! while it works ([`crate::pipeline`]), checks each panel's pipeui
-//! document against the assets its builder wrote into its folder, as the
-//! project will hold them once it lands (running the inline transform
-//! tests), and writes the valid
-//! ones there with [`polywright_core::panel::write_panel`]. When the task
+//! The panel builder fans out, one builder per panel, and each builder
+//! writes its panel's document to the panel's file in the task's workspace
+//! ([`PanelAt`]), then answers with the panel's id, title and description
+//! alone: a large panel sent as JSON inside a JSON answer slips a brace too
+//! easily. PolyWright reads those answers through the backend (the runs
+//! directly below the builder's run) while it works ([`crate::pipeline`]),
+//! reads each panel's file, checks its pipeui document against the assets
+//! its builder wrote into its folder, as the project will hold them once it
+//! lands (running the inline transform tests), and writes the valid ones
+//! back with [`polywright_core::panel::write_panel`]. When the task
 //! finishes, its summary says what was added. A panel that cannot be used is
 //! reported there, for the Project Agent to fix with propose_panel.
 //!
@@ -26,7 +28,8 @@ use polywright_core::task::{TaskLanding, TaskRecord, TaskResult};
 use serde_json::Value;
 
 use crate::PanelValidator;
-use crate::pipeline::Phase;
+use crate::json_error;
+use crate::pipeline::{Phase, panel_file};
 use crate::service::Service;
 
 /// The panel designer's id.
@@ -45,6 +48,9 @@ pub(crate) const REVERTED: &str = "Put back panel files outside this run's scope
 /// What the summary says after the files it kept out.
 pub(crate) const KEPT_OUT: &str = "Panel designers only write docs/ and panel files.";
 
+/// What the summary says of a panel the builder's own check rejected.
+pub(crate) const REJECTED: &str = "the builder's check rejected it";
+
 /// The note when a designer task's workspace could not be checked.
 pub(crate) const UNFENCED: &str = "PolyWright couldn't check what the panel designer wrote: ";
 
@@ -58,6 +64,20 @@ pub(crate) struct Gathered {
     /// The panels written into the worktree, as their id and title, in the
     /// order the builders answered.
     pub(crate) added: Vec<(String, String)>,
+    /// Those of them that landed while their siblings were built: new
+    /// panels, which pop in.
+    pub(crate) landed: Vec<(String, String)>,
+    /// The panels a later builder built again, in the repair round.
+    pub(crate) repaired: BTreeSet<String>,
+    /// The version each existing panel it rebuilt was at when it started.
+    pub(crate) bases: std::collections::BTreeMap<String, String>,
+    /// Where the run's panels are kept.
+    pub(crate) storage: PanelStorage,
+    /// The panels built that the builder's own check rejected
+    /// ([`crate::verdict`]), and why: none of them lands.
+    pub(crate) rejected: Vec<(String, String)>,
+    /// Those of them that had landed already, and were taken out again.
+    pub(crate) taken_out: Vec<String>,
     /// The panels that could not be used: their id (or [`UNNAMED`]), and why.
     pub(crate) refused: Vec<(String, String)>,
     /// Why the builders' answers could not be read, when they could not.
@@ -82,10 +102,15 @@ pub(crate) struct Gathered {
 }
 
 impl Service {
-    /// For a panel designer task that ended: what its builder built, read
-    /// as it worked ([`crate::pipeline`]), with its workspace fenced. `None`
-    /// for any other task.
-    pub(crate) fn gather_panels(&self, record: &TaskRecord) -> Option<Gathered> {
+    /// For a panel designer task that ended with `result`: what its builder
+    /// built, read as it worked ([`crate::pipeline`]), less what its own
+    /// check rejected ([`crate::verdict`]), taken out again if it had
+    /// landed, with its workspace fenced. `None` for any other task.
+    pub(crate) fn gather_panels(
+        &self,
+        record: &TaskRecord,
+        result: Option<&TaskResult>,
+    ) -> Option<Gathered> {
         if record.specialist != PANEL_DESIGNER {
             return None;
         }
@@ -95,13 +120,29 @@ impl Service {
             Some(Phase::Building(building)) => building.gathered(),
             _ => Gathered::default(),
         };
+        let mut rejected = self.verdict(record, &gathered.added, &gathered.repaired, result);
+        rejected.extend(self.moved_on(&gathered, &rejected));
+        gathered.reject(rejected);
+        let landed: Vec<String> = gathered
+            .rejected
+            .iter()
+            .filter(|(id, _)| gathered.landed.iter().any(|(landed, _)| landed == id))
+            .map(|(id, _)| id.clone())
+            .collect();
+        gathered.taken_out = self.take_out(record, gathered.storage, &landed);
+        if !gathered.taken_out.is_empty() {
+            self.load_workspace();
+        }
         self.fence(record, &mut gathered);
         self.designer_gathered(record, &gathered);
         Some(gathered)
     }
 }
 
-/// A builder's answer: the panel, with its pipeui document under `pipeui`.
+/// A builder's answer: the panel's id, title and description, and its
+/// pipeui document under `pipeui` when the answer carries it, as an answer
+/// from before builders wrote their panel files does; otherwise the
+/// document is in its panel file, which the builder wrote in its workspace.
 #[derive(Debug, serde::Deserialize)]
 struct Built {
     /// The panel's id.
@@ -111,36 +152,111 @@ struct Built {
     /// What it is for.
     #[serde(default)]
     description: String,
-    /// Its pipeui document.
-    pipeui: Value,
+    /// Its pipeui document, when the answer carries it.
+    #[serde(default)]
+    pipeui: Option<Value>,
 }
 
-/// The panel in a builder's answer `content`, `{id, title, description,
-/// pipeui}`, when its document checks with `validate` against its assets,
-/// read through what `assets` makes of its id; otherwise its id and why
-/// not.
+/// Where a builder wrote its panel file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PanelAt<'a> {
+    /// The task's workspace.
+    pub(crate) work: &'a Path,
+    /// Where the run keeps its panels.
+    pub(crate) storage: PanelStorage,
+    /// The file, by path in the workspace, when it is not the panel's own
+    /// file there.
+    pub(crate) path: Option<&'a str>,
+}
+
+impl PanelAt<'_> {
+    /// The panel's file in the workspace at `work`, kept in `storage`.
+    pub(crate) fn own(work: &Path, storage: PanelStorage) -> PanelAt<'_> {
+        PanelAt {
+            work,
+            storage,
+            path: None,
+        }
+    }
+
+    /// The panel `id`'s file, by path in the workspace.
+    pub(crate) fn file(&self, id: &str) -> String {
+        self.path
+            .map_or_else(|| panel_file(self.storage, id), str::to_string)
+    }
+
+    /// The text of the panel `id`'s file, when it can be read.
+    pub(crate) fn text(&self, id: &str) -> Option<String> {
+        std::fs::read_to_string(self.work.join(self.file(id))).ok()
+    }
+
+    /// The panel document in the panel `id`'s file, or why it can't be had,
+    /// saying where its JSON goes wrong. A file that holds a whole answer
+    /// (`{id, title, pipeui: {...}}`) gives the document under `pipeui`.
+    pub(crate) fn document(&self, id: &str) -> Result<Value, String> {
+        let file = self.file(id);
+        let read = std::fs::read_to_string(self.work.join(&file));
+        let text = read.map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => format!(
+                "its panel file, {file}, isn't there: write the panel document to it, check it \
+                 with polywright__check_panel, then submit"
+            ),
+            _ => format!("its panel file, {file}, can't be read: {error}"),
+        })?;
+        let document: Value = json_error::parse(&text)
+            .map_err(|error| format!("its panel file, {file}, isn't JSON: {error}"))?;
+        Ok(match document.get(panel::PIPEUI_KEY) {
+            Some(inner @ Value::Object(_)) => inner.clone(),
+            _ => document,
+        })
+    }
+}
+
+/// The panel in a builder's answer `content`, `{id, title, description}`
+/// with its document in its file `at` (or under `pipeui` in the answer),
+/// when the document checks with `validate` against its assets, read
+/// through what `assets` makes of its id; otherwise its id and why not.
 pub(crate) fn checked<R: AssetReader>(
     validate: &PanelValidator,
     content: &str,
+    at: PanelAt<'_>,
     assets: impl FnOnce(&str) -> R,
 ) -> Result<PanelFile, (String, String)> {
+    checked_with_report(validate, content, at, assets).map(|(panel, _)| panel)
+}
+
+/// [`checked`], with the whole report on a panel that checks: its
+/// warnings and hints.
+pub(crate) fn checked_with_report<R: AssetReader>(
+    validate: &PanelValidator,
+    content: &str,
+    at: PanelAt<'_>,
+    assets: impl FnOnce(&str) -> R,
+) -> Result<(PanelFile, pipeui_core::Report), (String, String)> {
     let named = |why: String| (answer_id(content), why);
-    let built: Built = serde_json::from_str(content.trim())
+    let built: Built = json_error::parse(content.trim())
         .map_err(|error| named(format!("not a panel: {error}")))?;
     if !panel::valid_panel_id(&built.id) {
         return Err(named(panel::PanelError::Id(built.id).to_string()));
     }
-    let document = panel_document(built.pipeui, &built.id, &built.title, &built.description);
+    let document = match built.pipeui {
+        Some(document) => document,
+        None => at
+            .document(&built.id)
+            .map_err(|why| (built.id.clone(), why))?,
+    };
+    let document = panel_document(document, &built.id, &built.title, &built.description);
     let report = validate(&document, &assets(&built.id));
     if !report.is_ok() {
         return Err((built.id, format!("its panel doesn't check:\n{report}")));
     }
-    Ok(PanelFile {
+    let panel = PanelFile {
         id: built.id,
         title: built.title,
         description: built.description,
         doc: document,
-    })
+    };
+    Ok((panel, report))
 }
 
 /// A panel document as a call sent it: an object as it is, or a string
@@ -150,9 +266,9 @@ pub(crate) fn document_of(pipeui: Value) -> Result<Value, String> {
     let Value::String(text) = pipeui else {
         return Ok(pipeui);
     };
-    serde_json::from_str(&text).map_err(|error| {
+    json_error::parse(&text).map_err(|error| {
         format!(
-            "`pipeui` was sent as a string, and it is not JSON: {error}. Send the panel \
+            "`pipeui` was sent as a string, and it is not JSON: {error}\nSend the panel \
              document as a JSON object, not a string, and call propose_panel again."
         )
     })
@@ -231,6 +347,17 @@ pub(crate) fn write(
 }
 
 impl Gathered {
+    /// Take the `rejected` panels, each with why, out of those added, and
+    /// keep only the added panels' folders: nothing a panel that is not
+    /// added wrote in its folder lands.
+    pub(crate) fn reject(&mut self, rejected: Vec<(String, String)>) {
+        let out: BTreeSet<&str> = rejected.iter().map(|(id, _)| id.as_str()).collect();
+        self.added.retain(|(id, _)| !out.contains(id.as_str()));
+        let added: BTreeSet<&str> = self.added.iter().map(|(id, _)| id.as_str()).collect();
+        self.owned.retain(|id| added.contains(id.as_str()));
+        self.rejected = rejected;
+    }
+
     /// Hold `record`'s landing to what the fence lets through, when the
     /// fence could not put back what the run may not keep: only
     /// [`Gathered::allowed`] lands, or, when even that could not be told,
@@ -266,7 +393,22 @@ impl Gathered {
         let mut missing: Vec<String> = self
             .refused
             .iter()
-            .map(|(id, why)| format!("- {id}: {why}"))
+            .map(|(id, why)| format!("- {id}: refused: {why}"))
+            .collect();
+        missing.extend(
+            self.rejected
+                .iter()
+                .map(|(id, why)| match self.taken_out.contains(id) {
+                    true => format!("- {id}: {REJECTED}, so it was taken out again: {why}"),
+                    false => format!("- {id}: {REJECTED}: {why}"),
+                }),
+        );
+        // Each panel is said once: what PolyWright found comes first.
+        let said: BTreeSet<&str> = self
+            .refused
+            .iter()
+            .chain(&self.rejected)
+            .map(|(id, _)| id.as_str())
             .collect();
         // What PolyWright accepted wins over what the designer says: a
         // panel it says failed but that was added is not missing, and its
@@ -283,6 +425,7 @@ impl Gathered {
             missing.extend(
                 failed
                     .into_iter()
+                    .filter(|failed| !said.contains(failed.id.as_str()))
                     .map(|failed| format!("- {}: {}", failed.id, failed.why)),
             );
         }

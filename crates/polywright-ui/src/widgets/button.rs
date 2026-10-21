@@ -50,6 +50,7 @@ pub struct Button {
     value: Option<String>,
     min_width: f32,
     fill_width: bool,
+    fit: bool,
 }
 
 impl Button {
@@ -67,6 +68,7 @@ impl Button {
             value: None,
             min_width: 0.0,
             fill_width: false,
+            fit: false,
         }
     }
 
@@ -149,6 +151,13 @@ impl Button {
         self
     }
 
+    /// No wider than the space it is in: a label too long for it is cut
+    /// short with an ellipsis, and shows whole on hover.
+    pub fn fit(mut self) -> Self {
+        self.fit = true;
+        self
+    }
+
     /// The label's font: SemiBold on a primary, Medium otherwise.
     pub(crate) fn font(&self) -> eframe::egui::FontId {
         let weight = if self.variant == Variant::Primary {
@@ -162,15 +171,20 @@ impl Button {
 
     /// Draw the button and return what the user did with it.
     pub fn show(self, ui: &mut Ui) -> Response {
-        let galley = WidgetText::from(self.label.as_str()).into_galley(
-            ui,
-            Some(eframe::egui::TextWrapMode::Extend),
-            f32::INFINITY,
-            self.font(),
-        );
         let icon_side = self.size.icon();
         let gap = 6.0;
         let icon_width = self.icon.map_or(0.0, |_| icon_side + gap);
+        let room = match self.fit {
+            true => ui.available_width() - icon_width - 2.0 * self.size.padding(),
+            false => f32::INFINITY,
+        };
+        let galley = WidgetText::from(self.label.as_str()).into_galley(
+            ui,
+            Some(eframe::egui::TextWrapMode::Truncate),
+            room.max(0.0),
+            self.font(),
+        );
+        let cut = galley.elided;
         let content = galley.size().x + icon_width;
         let mut width = (content + 2.0 * self.size.padding()).max(self.min_width);
         if self.fill_width {
@@ -194,6 +208,10 @@ impl Button {
             let looks_enabled = self.enabled && ui.is_enabled();
             self.paint(ui, &response, rect, &galley, looks_enabled);
         }
+        let response = match cut {
+            true => response.on_hover_text(self.label.as_str()),
+            false => response,
+        };
         hand(ui, response)
     }
 

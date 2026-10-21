@@ -114,7 +114,8 @@ fn every_builtin_is_listed_with_its_ports() {
             "merge",
             "csv",
             "to-series",
-            "mermaid-to-graph"
+            "mermaid-to-graph",
+            "to-open"
         ]
     );
     for builtin in BUILTINS {
@@ -564,6 +565,16 @@ fn to_series_plots_numeric_fields() {
         err.message,
         "to-series needs an array of objects, not an object {}"
     );
+    // The csv builtin's cells are text: those that read as numbers plot.
+    let csv = json!([
+        {"run": "a", "sales": " 12.5", "flag": true},
+        {"run": "b", "sales": "NaN"}
+    ]);
+    let out = run(&mut series, vec![input("in", csv)]).unwrap();
+    assert_eq!(
+        out_json(&out),
+        json!({"labels": ["a", "b"], "series": [{"name": "sales", "values": [12.5, null]}]})
+    );
 }
 
 /// Render `template` over `root`.
@@ -623,6 +634,7 @@ fn every_builtin_checks_its_port_counts_and_call_kind() {
         ("merge", Value::Null),
         ("to-series", Value::Null),
         ("mermaid-to-graph", Value::Null),
+        ("to-open", Value::Null),
     ];
     for (name, config) in configs {
         let (kind, message) = refused(&ported(spec(name, config.clone()), &one_in, &two_out));
@@ -660,6 +672,50 @@ fn every_builtin_checks_its_port_counts_and_call_kind() {
     assert_eq!(lines_call(&mut series), TransformErrorKind::Interface);
     let mut graph = prepare("mermaid-to-graph", &spec("mermaid-to-graph", Value::Null)).unwrap();
     assert_eq!(lines_call(&mut graph), TransformErrorKind::Interface);
+    let mut open = prepare("to-open", &spec("to-open", Value::Null)).unwrap();
+    assert_eq!(lines_call(&mut open), TransformErrorKind::Interface);
+}
+
+#[test]
+fn to_open_turns_json_naming_a_file_into_an_open_request() {
+    let builtin = get("to-open").unwrap();
+    assert_eq!(
+        builtin.outputs,
+        [("out", "application/vnd.pipeui.open+json")]
+    );
+    let mut open = prepare("to-open", &spec("to-open", Value::Null)).unwrap();
+    let mut read = |value: Value| {
+        let out = run(&mut open, vec![input("in", value)]);
+        out.map(|out| {
+            assert_eq!(
+                out[0].payload.mime.to_string(),
+                "application/vnd.pipeui.open+json"
+            );
+            out_json(&out)
+        })
+    };
+    assert_eq!(
+        read(json!({"path": "notes/a.md", "line": 3, "size": 9})).unwrap(),
+        json!({"target": "file", "path": "notes/a.md", "line": 3})
+    );
+    assert_eq!(
+        read(json!({"href": "notes/a.md#L4C2"})).unwrap(),
+        json!({"target": "file", "path": "notes/a.md", "line": 4, "column": 2})
+    );
+    assert_eq!(
+        read(json!("media/cover.png")).unwrap(),
+        json!({"target": "file", "path": "media/cover.png"})
+    );
+    let request = json!({"target": "panel", "id": "reading"});
+    assert_eq!(read(request.clone()).unwrap(), request);
+    let error = read(json!({"title": "Dune"})).unwrap_err();
+    assert_eq!(
+        (error.kind, error.message.as_str()),
+        (
+            TransformErrorKind::Runtime,
+            "to-open needs a path, an href or a target to open, not an object {\"title\":\"Dune\"}"
+        )
+    );
 }
 
 #[test]

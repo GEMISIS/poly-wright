@@ -430,6 +430,11 @@ fn every_way_a_task_s_changes_can_stand_reads_on_its_card() {
     update(&mut rig, landed_task("t1", "Add a footer", &[]));
     assert!(rig.has_label("Done · no files changed"));
     assert!(!rig.has_label(UNDO_BUTTON));
+    let note = "Left out 214 generated files tied to the task's copy (build/…).";
+    let mut generated = landed_task("t1", "Add a footer", &["footer.html"]);
+    generated.landing.as_mut().unwrap().left_out = Some(note.to_string());
+    update(&mut rig, generated);
+    assert!(rig.has_label(note), "what stayed behind is on the card");
 
     let resolving = conflicted_task(
         "t1",

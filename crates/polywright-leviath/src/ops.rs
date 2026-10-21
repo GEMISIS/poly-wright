@@ -73,9 +73,9 @@ pub const EVENTS: &str =
   runEvents(filter: $filter, types: $types, includeDescendants: true) {
     __typename
     ... on SubscriptionOpenedEvent { seq serverInstance }
-    ... on RunSpawnedEvent { runId parentId }
+    ... on RunSpawnedEvent { runId parentId blueprintName at }
     ... on RunStatusChangedEvent {
-      runId status stage
+      runId status stage title
       waitReason { reason remedy needsAPerson }
     }
     ... on StageTransitionedEvent { runId from to }
@@ -89,7 +89,7 @@ pub const EVENTS: &str =
         toolCall { toolName rawArguments }
       }
     }
-    ... on RunCompletedEvent { runId status error }
+    ... on RunCompletedEvent { runId status error at }
     ... on DaemonLinkChangedEvent { connected restarted restartAdvised }
     ... on EventsDroppedEvent { count }
   }
@@ -492,6 +492,12 @@ pub enum Frame {
         run_id: String,
         /// The run that spawned it; `None` at the root.
         parent_id: Option<String>,
+        /// The graph it runs, by name.
+        #[serde(default)]
+        blueprint_name: String,
+        /// When it was sent, in unix seconds.
+        #[serde(default)]
+        at: Option<u64>,
     },
     /// A run's status changed.
     RunStatusChangedEvent {
@@ -503,6 +509,9 @@ pub enum Frame {
         stage: String,
         /// Why it is parked, when it is.
         wait_reason: Option<WaitReason>,
+        /// Its title, once it has one.
+        #[serde(default)]
+        title: Option<String>,
     },
     /// A run moved to another stage.
     StageTransitionedEvent {
@@ -546,6 +555,9 @@ pub enum Frame {
         status: RunStatus,
         /// What went wrong, when it failed.
         error: Option<String>,
+        /// When it was sent, in unix seconds.
+        #[serde(default)]
+        at: Option<u64>,
     },
     /// The server's link to the daemon changed.
     DaemonLinkChangedEvent {

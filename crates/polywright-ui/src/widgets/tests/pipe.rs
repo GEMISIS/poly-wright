@@ -361,6 +361,37 @@ fn icons_are_the_shells_where_it_has_them() {
 }
 
 #[test]
+fn a_label_too_long_for_its_panel_is_cut_short_and_shown_whole_on_hover() {
+    const LONG: &str = "Export every sprite sheet and tile map to the build folder";
+    let draw = |ui: &mut Ui, widths: &mut Vec<f32>| {
+        ui.allocate_ui(eframe::egui::vec2(160.0, 40.0), |ui| {
+            for label in [LONG, "Save"] {
+                let spec = ButtonSpec {
+                    label,
+                    style: ButtonStyle::Secondary,
+                    icon: Some("plus"),
+                    busy: false,
+                    enabled: true,
+                };
+                widths.push(PipeControls.button(ui, &spec).rect.width());
+            }
+        });
+    };
+    let mut harness = themed(draw, Vec::new());
+    harness.run();
+    let widths = harness.state().clone();
+    assert!(widths.iter().all(|width| *width <= 160.0), "{widths:?}");
+    assert!(widths[1] < 100.0, "a short label keeps its own width");
+    // The button keeps its whole label as its name.
+    harness.get_by_role_and_label(Role::Button, LONG).hover();
+    harness.run_steps(4);
+    assert!(harness.query_all_by_label(LONG).count() >= 2, "the tooltip");
+    harness.get_by_label("Save").hover();
+    harness.run_steps(4);
+    assert_eq!(harness.query_all_by_label("Save").count(), 1, "no tooltip");
+}
+
+#[test]
 fn numbers_snap_and_read_back() {
     let spec = |min, max, step, integer| NumberSpec {
         label: "n",

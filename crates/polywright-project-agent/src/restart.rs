@@ -48,6 +48,7 @@ impl Service {
     pub(crate) fn close(&self) {
         self.closing.store(true, Ordering::SeqCst);
         self.stop_pipeui();
+        self.browser.stop();
         let mut state = self.state();
         let running: Vec<_> = state
             .tasks

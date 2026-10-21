@@ -1,0 +1,123 @@
+{
+  "pipeui": 1,
+  "id": "checks",
+  "title": "Checks",
+  "description": "Runs the project's check on demand or when its files change, and shows its status, the problems it found and a trend of the last runs. ./check stands for the project's own command: a test suite, a linter, a spelling, link or schema check, a validator. It prints a status, a table or a list of problems as JSON.",
+  "schemas": {
+    "history": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["run", "problems"],
+        "properties": {
+          "run": {"type": "string"},
+          "problems": {"type": "integer", "minimum": 0}
+        }
+      }
+    }
+  },
+  "ui": {"kind": "column", "gap": 8, "children": [
+    {"kind": "row", "gap": 8, "children": [
+      {"kind": "button", "id": "run", "label": "Run the check", "style": "primary"},
+      {"kind": "toggle", "id": "on-save", "label": "Check on save"},
+      {"kind": "badge", "id": "status", "text": "Not run", "level": "unknown"},
+      {"kind": "progress", "id": "busy"}
+    ]},
+    {"kind": "card", "title": "Problems", "children": [
+      {"kind": "table", "id": "problems", "empty": "No problems", "height": 200}
+    ]},
+    {"kind": "chart", "id": "trend", "type": "bar", "title": "Last runs", "height": 160},
+    {"kind": "log", "id": "log", "height": 240}
+  ]},
+  "sources": {
+    "history": {"kind": "state", "initial": [], "schema": "history"},
+    "src": {"kind": "files", "globs": ["src/**", "docs/**"]},
+    "watch": {"kind": "state", "key": "on-save", "initial": false}
+  },
+  "transforms": {
+    "summarize": {
+      "kind": "js",
+      "src": "transforms/summarize.js",
+      "in": {
+        "report": "application/json",
+        "history": {"mime": "application/json; schema=history", "optional": true}
+      },
+      "out": {
+        "status": "application/vnd.pipeui.status+json",
+        "problems": "application/vnd.pipeui.table+json",
+        "history": "application/json; schema=history"
+      },
+      "fire": ["report"],
+      "tests": [
+        {
+          "name": "an empty list is healthy",
+          "inputs": {"report": {"json": []}, "history": {"json": []}},
+          "expect": {"status": {"json": {"level": "ok", "text": "No problems"}},
+                     "history": {"json": [{"run": "#1", "problems": 0}]}}
+        },
+        {
+          "name": "a list of problems is counted and listed",
+          "inputs": {"report": {"json": [{"where": "chapter-2.md:14", "message": "\"teh\" is misspelt"}]},
+                     "history": {"json": [{"run": "#1", "problems": 0}]}},
+          "expect": {"status": {"json": {"level": "error", "text": "1 problem"}},
+                     "problems": {"json": {"columns": [{"key": "where", "label": "Where"}, {"key": "message", "label": "Problem"}],
+                                           "rows": [{"where": "chapter-2.md:14", "message": "\"teh\" is misspelt"}]}},
+                     "history": {"json": [{"run": "#1", "problems": 0}, {"run": "#2", "problems": 1}]}}
+        },
+        {
+          "name": "a status passes through",
+          "inputs": {"report": {"json": {"level": "warn", "text": "2 broken links", "detail": "see the log"}}},
+          "expect": {"status": {"json": {"level": "warn", "text": "2 broken links", "detail": "see the log"}}}
+        },
+        {
+          "name": "a table's rows are the problems",
+          "inputs": {"report": {"json": {"rows": [{"file": "a.csv"}, {"file": "b.csv"}]}}},
+          "expect": {"status": {"json": {"level": "error", "text": "2 problems"}}}
+        }
+      ]
+    },
+    "to-series": {
+      "kind": "builtin",
+      "name": "to-series",
+      "in": {"in": "application/json; schema=history"},
+      "config": {"label": "run", "series": ["problems"]}
+    },
+    "when-watching": {
+      "kind": "js",
+      "src": "transforms/when-watching.js",
+      "in": {"changed": {"mime": "application/vnd.pipeui.files+json", "mode": "event"}, "watch": "application/json"},
+      "out": {"run": {"mime": "application/vnd.pipeui.event+json", "mode": "event"}},
+      "fire": ["changed"]
+    }
+  },
+  "commands": {
+    "check": {
+      "title": "Run the check",
+      "argv": ["./check", "--json"],
+      "category": "check",
+      "on_busy": "restart",
+      "timeout_s": 900
+    }
+  },
+  "sinks": {
+    "save-history": {"kind": "state", "key": "history"},
+    "save-watch": {"kind": "state", "key": "on-save"}
+  },
+  "pipes": [
+    {"from": "run.click", "to": "check.run"},
+    {"from": "src.changed", "to": "when-watching.changed"},
+    {"from": "watch.value", "to": "when-watching.watch"},
+    {"from": "when-watching.run", "to": "check.run", "debounce_ms": 500, "min_interval_ms": 5000},
+    {"from": "watch.value", "to": "on-save.value"},
+    {"from": "on-save.value", "to": "save-watch.set"},
+    {"from": "check.stderr", "to": "log.append"},
+    {"from": "check.stdout", "to": "summarize.report", "collect": true},
+    {"from": "check.state", "to": "busy.value"},
+    {"from": "check.state", "to": "run.busy"},
+    {"from": "history.value", "to": "summarize.history"},
+    {"from": "summarize.status", "to": "status.value"},
+    {"from": "summarize.problems", "to": "problems.value"},
+    {"from": "summarize.history", "to": "save-history.set"},
+    {"from": "history.value", "to": "trend.value", "via": ["to-series"]}
+  ]
+}

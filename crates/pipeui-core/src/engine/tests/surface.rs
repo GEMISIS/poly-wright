@@ -14,7 +14,7 @@ fn panel() -> Compiled {
         "schemas": {"entity": {"type": "object", "required": ["id"]}},
         "ui": {"kind": "column", "children": [
             {"kind": "button", "id": "go", "label": "Go"},
-            {"kind": "app_view", "id": "view", "src": "game", "fill": true},
+            {"kind": "live_view", "id": "view", "src": "game", "fill": true},
             {"kind": "tree", "id": "levels", "height": 100},
             {"kind": "form", "id": "entity", "schema": "entity"},
             {"kind": "text", "id": "title"},
@@ -23,7 +23,7 @@ fn panel() -> Compiled {
             {"kind": "log", "id": "log", "height": 100}
         ]},
         "commands": {"game": {
-            "argv": ["game"], "category": "build", "on_busy": "restart", "surface": {},
+            "argv": ["game"], "category": "run", "on_busy": "restart", "surface": {},
             "ports": {
                 "in": {"level": "application/json",
                        "patch": {"mime": "application/json", "mode": "event"}},
@@ -44,7 +44,7 @@ fn panel() -> Compiled {
             {"from": "game.trace", "to": "log.append"}
         ]
     });
-    let reader = crate::recipes::get("game-preview").unwrap().reader();
+    let reader = crate::recipes::get("live-preview").unwrap().reader();
     crate::compile::compile(&doc, &Catalog::baseline(), &reader).unwrap()
 }
 

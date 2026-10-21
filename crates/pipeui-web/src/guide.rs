@@ -9,9 +9,17 @@ pub const WEBVIEW_GUIDE: &str = r#"## Web surfaces
 their HTML. Drive them only through their ports: a button's `click` piped
 to `play`, a file source piped to `src`. They show no controls of their own.
 
-`webview` is the fallback. Use it only when no catalog element fits, and
-always give it a `note` saying why (for example "custom force-directed
-graph"). Prefer native elements: they are faster, accessible, and themed.
+`webview` is for what no catalog element does, and always gets a `note`
+saying why (for example "custom force-directed graph"). Prefer native
+elements for forms, tables, lists and buttons: they are faster,
+accessible, and themed.
+
+- Visual editors are webviews: a tile map or level editor, pixel or
+  sprite art, drawing, a timeline, a node canvas, image annotation,
+  waveform editing. Draw the canvas in a page in the panel's `web/` with
+  typed ports (the document in, each edit or save out), and keep the
+  forms, tables and buttons around it native. Never approximate a canvas
+  with number inputs and a "Paint" button.
 
 - To preview a site from the project, use `serve` and nothing else:
   `{"kind": "webview", "serve": {"dir": "site", "page": "index.html", "live": true}, "fill": true}`.
@@ -39,14 +47,16 @@ graph"). Prefer native elements: they are faster, accessible, and themed.
 - What goes wrong in the page (an uncaught error, an unhandled rejection, a
   file that didn't load, blocked code) is reported back: it shows on the
   element and reaches you when the user asks you to fix it.
-- To preview an app with no web UI, read its UI code (layouts, widgets,
-  sizes, labels, styles) and draw a faithful mock with the app-mock recipe;
-  never reduce it to a text summary. Use the app's own colours and fonts
-  for the mocked window, not `--pw-` variables, and mirror its simple
+- To preview something with a visual interface and no web UI (a desktop
+  app, a device screen, a plugin's window), read its source (layouts,
+  widgets, sizes, labels, styles) and draw a faithful mock with the
+  app-mock recipe; never reduce it to a text summary. Use its own colours
+  and fonts for the mock, not `--pw-` variables, and mirror its simple
   behaviour in JS. A custom-rendered mock declares ports for its
   interactive parts (`out`: the widget used and the mock's state; `in`: a
   state to show) so pipes, transforms, sinks and commands can drive it and
-  react to it like any element.
+  react to it like any element. Its edits reach the real thing through an
+  "Apply to project" button and an `agent` sink with `mode: change`.
 - Style with the theme's CSS variables (`var(--pw-base)`, `var(--pw-text)`,
   `var(--pw-accent)`, `var(--pw-font)`, ...); `pipeui.theme()` and
   `pipeui.onTheme(cb)` give the values and their changes.
@@ -57,6 +67,13 @@ graph"). Prefer native elements: they are faster, accessible, and themed.
   origins may serve data, images and media, never scripts.
 - Read project files only through declared `capabilities.files` (paths or
   globs), at the `project/` address relative to the page's scheme.
+- To save a binary file (a PNG sprite sheet, a WAV), emit its bytes as a
+  `Uint8Array` on an output port typed with the file's media type
+  (`{"out": {"sheet": {"mime": "image/png", "mode": "event"}}}`) and pipe
+  it to a `file` sink for that file (`"create": true` for a new one). A
+  binary file takes only its own type and bytes that start as its files
+  do (a real PNG), at most 2 MB from a page; a canvas gives them with
+  `canvas.toBlob` then `blob.arrayBuffer()`.
 - A web surface can't sit inside `scroll`: give it a `height` or `fill`.
 "#;
 
@@ -81,6 +98,10 @@ mod tests {
             "reported back",
             "app-mock",
             "never reduce it to a text summary",
+            "Visual editors are webviews",
+            "Never approximate a canvas",
+            "Uint8Array",
+            "\"mime\": \"image/png\"",
         ] {
             assert!(WEBVIEW_GUIDE.contains(rule), "{rule}");
         }

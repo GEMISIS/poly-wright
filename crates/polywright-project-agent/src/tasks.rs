@@ -585,6 +585,7 @@ impl Service {
                     None
                 });
             }
+            TaskEvent::Agents { tree, .. } => self.agents_moved(task, tree),
             TaskEvent::Actions { count, .. } => self.actions.add(count),
             TaskEvent::NeedsInput { interaction, .. } => self.needs_input(task, interaction),
             TaskEvent::Messages { accepts, .. } => self.takes_messages(task, accepts),
@@ -730,6 +731,9 @@ impl Service {
             return self.resolver_finished(record, &result);
         }
         self.settle(&mut record);
+        // Landing keeps only what reached the project among its changed
+        // files.
+        let result = record.result.clone().unwrap_or(result);
         let finished = MessageContent::TaskFinished {
             task: task.clone(),
             status: record.status.clone(),
@@ -818,7 +822,7 @@ impl Service {
     ) -> (TaskRecord, TaskResult) {
         // The panel designer's panels are in its workspace already, and it
         // is fenced.
-        let panels = self.gather_panels(&record);
+        let panels = self.gather_panels(&record, result.as_ref());
         let mut result = result.unwrap_or_default();
         // What its run handed back joins the workspace's changes as items.
         self.keep_outputs(&record, &status, &mut result);
@@ -1116,8 +1120,22 @@ pub(crate) fn task_report(record: &TaskRecord, result: &TaskResult) -> String {
     report
 }
 
-/// What became of a task's changes, for the Project Agent.
+/// What became of a task's changes, for the Project Agent, with what
+/// stayed behind as generated in its copy.
 pub(crate) fn landing_report(record: &TaskRecord) -> String {
+    let report = standing_report(record);
+    match record
+        .landing
+        .as_ref()
+        .and_then(|landing| landing.left_out.as_ref())
+    {
+        Some(note) => format!("{report} {note}"),
+        None => report,
+    }
+}
+
+/// Where a task's changes stand, in words.
+fn standing_report(record: &TaskRecord) -> String {
     let conflicts = record.open_conflicts().len();
     match record.disposition {
         TaskDisposition::Landed => match record.landed_files() {

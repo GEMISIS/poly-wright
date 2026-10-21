@@ -7,6 +7,7 @@
 //! it slides open and closed over [`motion::DRAWER`], and whether it is
 //! open and how wide it is are remembered per project.
 
+pub(crate) mod agents;
 pub(crate) mod tasks;
 
 use eframe::egui::{

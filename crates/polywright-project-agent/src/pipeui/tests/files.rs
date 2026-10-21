@@ -29,7 +29,7 @@ fn a_form_writes_its_file_and_outside_edits_reach_it() {
         updated(seen, "config-editor", "editor", "value")
     });
     let schema = Mime::parse("application/json; schema=settings").unwrap();
-    let settings = json!({"name": "app", "port": 8080, "debug": true, "mode": "staging"});
+    let settings = json!({"title": "Notes", "per_page": 80, "drafts": true, "theme": "dark"});
     element(
         &harness,
         "config-editor",
@@ -41,7 +41,7 @@ fn a_form_writes_its_file_and_outside_edits_reach_it() {
     );
     let file = root.join("config/settings.json");
     wait_until("the form's file is written", &mut || {
-        std::fs::read_to_string(&file).is_ok_and(|text| text.contains("8080"))
+        std::fs::read_to_string(&file).is_ok_and(|text| text.contains("Notes"))
     });
     harness.until("the save is noted", &|seen| {
         updated(seen, "config-editor", "saved", "value")
@@ -54,7 +54,7 @@ fn a_form_writes_its_file_and_outside_edits_reach_it() {
             "value",
         )
     });
-    std::fs::write(&file, r#"{"name": "edited", "port": 9090}"#).unwrap();
+    std::fs::write(&file, r#"{"title": "Edited", "per_page": 90}"#).unwrap();
     harness.until("the outside edit reaches the form", &|seen| {
         let values = seen
             .iter()

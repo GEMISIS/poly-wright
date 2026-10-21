@@ -1,4 +1,4 @@
-//! Live app views end to end: the game-preview recipe, its command a real
+//! Live app views end to end: the live-preview recipe, its command a real
 //! child process (this test binary, run as a fake app through the panel
 //! runner and `polywright_core::process`), driven through the UI's channel
 //! and the window's registry.
@@ -95,11 +95,11 @@ fn framed(live: &LiveView) {
     });
 }
 
-/// The game-preview recipe, its command this test binary as a fake app.
-fn game_preview() -> serde_json::Value {
+/// The live-preview recipe, its command this test binary as a fake app.
+fn live_preview() -> serde_json::Value {
     let exe = std::env::current_exe().unwrap();
-    let mut doc = recipes::get("game-preview").unwrap().document();
-    doc["commands"]["game"]["argv"] = json!([
+    let mut doc = recipes::get("live-preview").unwrap().document();
+    doc["commands"]["preview"]["argv"] = json!([
         exe.to_string_lossy(),
         "--exact",
         "pipeui::tests::surfaces::fake_app_child",
@@ -123,7 +123,7 @@ impl crate::Textures for NoTextures {
 
 #[test]
 fn a_window_sharing_its_gpu_still_runs_a_file_only_app() {
-    let doc = game_preview();
+    let doc = live_preview();
     let id = doc["id"].as_str().unwrap().to_owned();
     let mut rig = rig(Vec::new(), AutonomyLevel::Autonomous, vec![view(doc, true)]);
     rig.live_gpu = Some(crate::LiveGpu {
@@ -154,9 +154,9 @@ fn a_window_sharing_its_gpu_still_runs_a_file_only_app() {
 }
 
 #[test]
-fn the_game_preview_recipe_runs_a_live_app_end_to_end() {
-    let mut doc = game_preview();
-    let game = &mut doc["commands"]["game"];
+fn the_live_preview_recipe_runs_a_live_app_end_to_end() {
+    let mut doc = live_preview();
+    let game = &mut doc["commands"]["preview"];
     game["surface"]["restart"] = json!("on_crash");
     game["surface"]["hidden"] = json!("stop");
     game["ports"] = json!({"out": {"echo": "application/json"}});
@@ -167,7 +167,7 @@ fn the_game_preview_recipe_runs_a_live_app_end_to_end() {
     doc["pipes"]
         .as_array_mut()
         .unwrap()
-        .push(json!({"from": "game.echo", "to": "last.value"}));
+        .push(json!({"from": "preview.echo", "to": "last.value"}));
     let id = doc["id"].as_str().unwrap().to_owned();
     let rig = rig(Vec::new(), AutonomyLevel::Autonomous, vec![view(doc, true)]);
     let root = rig.project.root.clone();

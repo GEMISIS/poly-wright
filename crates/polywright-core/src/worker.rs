@@ -13,6 +13,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use serde::{Deserialize, Serialize};
 
 use crate::activity::{ActivityIds, ActivityKind, ActivityOutcome};
+use crate::agents::{AgentDetail, AgentTree};
 use crate::capability::{CapabilityStatus, ConnectHow, ContentNeed, ModelRoute, ScoutFinding};
 use crate::conversation::{Answer, ConversationKind, CreatorMode, FileContext, Message};
 use crate::decision::{AutonomyLevel, DecisionRecord, Door};
@@ -20,6 +21,7 @@ use crate::diagnostics::{BugDraft, BundleResult};
 use crate::landing::LandRecord;
 use crate::manifest::ProjectManifest;
 use crate::panel::PanelStorage;
+use crate::panel_versions::PanelVersion;
 use crate::progress::Doing;
 use crate::project_file::FileContent;
 use crate::secret::Secret;
@@ -33,8 +35,10 @@ use crate::{
     QuestionId, SpecialistProposalId, TaskId, TurnId,
 };
 
+mod browse;
 mod pipe;
 
+pub use browse::{BrowseCommand, BrowseEvent};
 pub use pipe::{DecodedImage, ImageSource, PipeCommand, PipePanel, PipeSurfaces, PipeVerdict};
 
 /// Wakes the UI so it repaints and drains new events.
@@ -154,6 +158,25 @@ pub enum Command {
         /// What to tell it.
         text: String,
     },
+    /// Read what one of a task's agents handed in and the end of its log,
+    /// for its open row in the task's Agents tree; answers with
+    /// [`Event::AgentDetail`]. Sent again while the row stays open, for a
+    /// live tail.
+    LoadAgentDetail {
+        /// The task.
+        task: TaskId,
+        /// The agent's run.
+        run: String,
+    },
+    /// Stop one of a task's agents, as the user confirmed on its row: only
+    /// that run is cancelled, and the task goes on. A refusal comes back
+    /// with [`Subject::Task`].
+    StopAgent {
+        /// The task.
+        task: TaskId,
+        /// The agent's run.
+        run: String,
+    },
     /// Read every task record; answers with [`Event::Tasks`].
     LoadTasks,
     /// Read what a task changed; answers with [`Event::Diff`]: what its
@@ -218,6 +241,26 @@ pub enum Command {
         storage: PanelStorage,
         /// The bound files to move with it, as the panel names them.
         files: Vec<String>,
+    },
+    /// Read a panel's kept versions; answers with [`Event::PanelVersions`].
+    LoadPanelVersions(String),
+    /// Read what restoring one of a panel's versions would change; answers
+    /// with [`Event::PanelVersionPreview`].
+    LoadPanelVersion {
+        /// The panel.
+        panel: String,
+        /// The version's number.
+        seq: u64,
+    },
+    /// Put one of a panel's versions back. The panel as it was is kept as
+    /// a version first, so a restore can be undone. Answers with
+    /// [`Event::Workspace`] and [`Event::PanelVersions`], or refuses with
+    /// [`Subject::View`].
+    RestorePanelVersion {
+        /// The panel.
+        panel: String,
+        /// The version's number.
+        seq: u64,
     },
     /// Keep new panels' files committed with the project, or on this machine
     /// only: the user's default, for projects that do not choose for
@@ -324,6 +367,8 @@ pub enum Command {
     },
     /// A request to the project's pipeui driver.
     Pipe(PipeCommand),
+    /// A request from the file browser.
+    Browse(BrowseCommand),
 }
 
 /// One step of setting a project up after the user accepts the Project
@@ -550,6 +595,24 @@ pub enum Event {
     TaskUpdated(Box<TaskRecord>),
     /// Every task record.
     Tasks(Vec<TaskRecord>),
+    /// A task's agents as they stand: its runs, their sub-agents and
+    /// theirs. Sent whole, at most four times a second while they change.
+    TaskAgents {
+        /// The task.
+        task: TaskId,
+        /// Its agents.
+        tree: AgentTree,
+    },
+    /// What one of a task's agents handed in and the end of its log, or why
+    /// they could not be read.
+    AgentDetail {
+        /// The task.
+        task: TaskId,
+        /// The agent's run.
+        run: String,
+        /// What it wrote.
+        detail: Result<AgentDetail, String>,
+    },
     /// A message went to a running task, from the user or the Project
     /// Agent, and this became of it.
     TaskMessaged {
@@ -627,6 +690,24 @@ pub enum Event {
         /// when the task changes it, under the committed panel file's path
         /// (`.polywright/panels/<id>.json`) wherever the panel is kept.
         files: BTreeMap<String, String>,
+    },
+    /// A panel's kept versions, newest first.
+    PanelVersions {
+        /// The panel.
+        panel: String,
+        /// Its versions.
+        versions: Vec<PanelVersion>,
+    },
+    /// What restoring one of a panel's versions would change, as a unified
+    /// diff from the panel as it is to that version (empty when they are
+    /// the same); `None` when the version is gone.
+    PanelVersionPreview {
+        /// The panel.
+        panel: String,
+        /// The version's number.
+        seq: u64,
+        /// The diff.
+        diff: Option<String>,
     },
     /// A panel designer task's panels as they are built: how many it
     /// planned, and which have landed in the project so far. Sent when its
@@ -777,6 +858,8 @@ pub enum Event {
         /// The diff.
         diff: String,
     },
+    /// News for the file browser.
+    Browse(BrowseEvent),
     /// What the project's pipeui driver reports: updates, approvals,
     /// diagnostics, agent messages and notifications.
     Pipe(pipeui_core::driver::DriverEvent),

@@ -111,7 +111,7 @@ pub enum Code {
     /// anything but a command's `surface` port or a transform passing one
     /// on.
     SurfaceOrigin,
-    /// More than one `app_view` sends input to the same command.
+    /// More than one `live_view` sends input to the same command.
     SurfaceInput,
     /// A command's declared `ports` without `surface`, or one that reuses a
     /// command port's name.

@@ -44,7 +44,7 @@ pub(crate) struct Pipes {
     /// What panels asked to open, by panel, not yet opened.
     opens: Vec<(String, OpenRequest)>,
     /// The project's live app views, once its pipeui started: what an
-    /// `app_view` draws from and sends its input to.
+    /// `live_view` draws from and sends its input to.
     pub(crate) surfaces: Option<PipeSurfaces>,
 }
 

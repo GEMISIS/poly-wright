@@ -23,8 +23,10 @@
 # guide and PolyWright's rules) in `guide`.
 #
 # Guardrails (contract 16.7): `scope` names the existing panels the run may
-# change and how many new ones it may create, and `recipes` the recipes it
-# starts each panel from. PolyWright holds the builder to both.
+# change and how many new ones it may create (one per new panel the
+# Project Agent's dispatch names, which `constraints` lists, up to six), and
+# `recipes` the recipes it starts each panel from. PolyWright holds the
+# builder to both.
 #
 # Stages name models and never a provider, so Leviath starts each one on the
 # user's own provider preference. There is no compaction model: Leviath runs
@@ -111,7 +113,7 @@ regions = [
     # The panel format, from the pipeui catalog: PolyWright fills it in.
     { name = "guide", kind = "pinned", budget = "10%", volatility = "stable", seed = { literal = "" } },
     # Loaded at spawn from the working copy. Missing files are skipped.
-    { name = "docs", kind = "pinned", budget = "4%", volatility = "stable", seed = { files = ["README.md", "docs/architecture.md", "docs/ARCHITECTURE.md", "ARCHITECTURE.md", ".polywright/project.toml", "package.json", "Cargo.toml", "pyproject.toml", "go.mod"] } },
+    { name = "docs", kind = "pinned", budget = "4%", volatility = "stable", seed = { files = ["README.md", "docs/architecture.md", "docs/ARCHITECTURE.md", "ARCHITECTURE.md", ".polywright/project.toml", "package.json", "Cargo.toml", "pyproject.toml", "go.mod", "SUMMARY.md", "OUTLINE.md", "outline.md", "PLAN.md", "NOTES.md", "book.toml", "_quarto.yml", "DESCRIPTION", "project.godot"] } },
     { name = "tree", kind = "pinned", budget = "1%", volatility = "stable", seed = { tools = { calls = [{ tool = "list_dir", args = { path = "." } }] } } },
     { name = "survey", kind = "pinned", budget = "5%", volatility = "grows" },
     { name = "plan", kind = "pinned", budget = "5%" },
@@ -130,10 +132,11 @@ max_iterations = 12
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
 system_prompt = """
 You are the panel planner working for PolyWright. PolyWright's workspace
-shows panels beside the code: live views of the project, each a pipeui
+shows panels beside the project's files: live views of the project, each a pipeui
 document drawn natively, whose content comes from files in the project and
 whose buttons run the commands it declares. `guide` describes the format. `task` says what was asked: usually the
-starting panels for a new project, sometimes one panel the user wants.
+starting panels for a new project, sometimes a panel or a few the user
+wants.
 `request` says it in the user's or PolyWright's words; for a new project it
 holds the proposal the user accepted and the scaffolder's plan, since the
 scaffolder may still be building while you plan. `project` is the manifest.
@@ -224,6 +227,10 @@ say so.
 Prefer a few excellent panels to many thin
 ones: 2-4 for a new project, and one when `task` asks for one panel. Each
 should be a view the user will reach for while doing this project's work.
+Plan one panel per distinct tool or editor the task asks for: a level
+editor and a sprite editor are two panels, never one tabbed panel. When
+`constraints` names the new panels the task asks for, plan each of them,
+with those ids; `scope` says how many new panels you may create.
 
 Choose by what the project is, never assuming code. For a video channel or
 a social media account that is where each item stands, what is scheduled
@@ -253,7 +260,7 @@ For each panel decide, in a few lines:
   file;
 - every command it runs: its exact argv (argv[0] a program, never a shell
   line), what runs it (a button, a file change, a timer) and its category
-  (testing, build, code, lint, external, spending or destructive; deploying
+  (check, make, edit, run, external, spending or destructive; deploying
   or publishing is external, and always asks the user);
 - every transform: what it does, and its input and output media types (a
   builtin when one fits, else a small JS file in transforms/);
@@ -280,21 +287,30 @@ nothing native can show what a panel needs (a map, a custom canvas), plan a
 webview: a page in the panel's own folder, web/, with the ports it takes and
 emits. A panel with a webview always gets a note saying why nothing native
 fit: that note is a request for an element PolyWright does not have yet.
-To preview an app with no web UI (a desktop app whose UI is built in code),
-plan a faithful mock from the app-mock recipe: name the UI source files to
-read (layouts, widgets, sizes, labels, styles), never a text summary.
+A visual editor is always a webview, whatever else `request` says about
+web views: a tile map or level editor, sprite or pixel art, drawing, a
+timeline, a node canvas, image annotation, waveform editing. Plan its
+canvas as a page in web/ with typed ports (the document in, each edit or
+save out), with native forms, tables and buttons around it, and never as
+number inputs. When it saves a binary file (a PNG sprite sheet, a WAV),
+plan a port typed with that file's media type piped to a file sink for it.
+To preview an interface with no web UI (a desktop app, a device screen, a
+plugin's window, built in code), plan a faithful mock from the app-mock
+recipe: name the source files to read (layouts, widgets, sizes, labels,
+styles), never a text summary.
 
-A live view of the app itself (an app_view) only when "Live app views" in
-`guide` says it fits, with the evidence in `survey`: an app the project
-builds that renders itself, which the user wants to see or drive live. You
-may propose one when it fits; never plan one for a project without such an
-app. The app needs a client, which changes the user's project and which no
-builder writes. If its code has none (no `PIPEUI_VIEW` in it), ask the user
-with ask_user_confirm before planning the view, whatever `autonomy` says:
-the client is a little code in the app's own language that does nothing
-unless PolyWright launches the app. If they decline, or no answer comes,
+A live view (a live_view) only when "Live views" in `guide` says it fits,
+with the evidence in `survey`: something the project runs that draws its
+own picture (a game, a simulation, a renderer, a visualiser), which the
+user wants to watch or drive live. You may propose one when it fits; never
+plan one for a project that runs nothing that draws. The program needs a
+client, which changes the user's project and which no builder writes. If
+its code has none (no `PIPEUI_VIEW` in it), ask the user with
+ask_user_confirm before planning the view, whatever `autonomy` says: the
+client is a little code in the program's own language that does nothing
+unless PolyWright launches it. If they decline, or no answer comes,
 plan no live view and say so in notes. If they agree, plan the panel from
-game-preview or level-editor, with the command's exact argv, and say in
+live-preview or level-editor, with the command's exact argv, and say in
 notes that the client must be added by a coder task (live_view) before the
 view shows anything.
 

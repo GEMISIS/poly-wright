@@ -1,0 +1,422 @@
+//! `check_panel`: the panel builders' own check, the one PolyWright runs on
+//! their panels as they land, for them to run before they submit.
+//!
+//! Leviath runs a run's tools itself, and has no tool a host answers, so the
+//! check reaches the builders as an MCP server their graph declares
+//! ([`with_check_tool`]): PolyWright's own program, started by Leviath as
+//! `polywright panel-check-mcp --work <workspace> --project <root> --storage
+//! <committed|local>`, speaking MCP over stdio ([`serve`]). Its one tool,
+//! [`TOOL`], takes the panel's id (with the title and description the
+//! builder will submit), reads the panel file the builder wrote in its
+//! workspace, checks it with PolyWright's own panel check against its
+//! assets as the project will hold them once it lands, and answers with
+//! where its JSON goes wrong, or the whole report: every error, warning and
+//! hint, each at its JSON pointer. A panel drastically smaller than its
+//! brief asked for is warned about as a likely placeholder
+//! ([`placeholder`]). It only reads.
+//!
+//! Which assets land is told here from the files alone, the way the write
+//! fence tells them: the server has no landing engine.
+//! PolyWright checks the panel again when it lands, against what the
+//! engine says lands, so this check is the builder's help, never the gate.
+
+use std::collections::BTreeSet;
+use std::io::{self, BufRead, Write};
+use std::path::{Path, PathBuf};
+
+use polywright_backend::tools::PanelBrief;
+use polywright_core::panel::{PanelStorage, valid_panel_id};
+use serde_json::{Value, json};
+
+use crate::PanelValidator;
+use crate::fence::asset_allowed;
+use crate::generate::storage_word;
+use crate::panel_assets::panel_folder;
+use crate::panels::{PanelAt, checked_with_report};
+use crate::pipeline::{LandingAssets, panel_file};
+
+/// The server's name, which Leviath puts before its tool's.
+pub const SERVER: &str = "polywright";
+
+/// The check's tool, as the server names it.
+pub const TOOL: &str = "check_panel";
+
+/// PolyWright's subcommand that serves the check.
+pub const COMMAND: &str = "panel-check-mcp";
+
+/// The MCP version answered when a client offers none.
+pub const PROTOCOL: &str = "2024-11-05";
+
+/// What the tool answers for a panel that checks.
+pub const CLEAN: &str = "Clean: it checks as PolyWright will check it when it lands. Submit it \
+    exactly as you checked it.";
+
+/// What the tool answers before the report of a panel that does not check.
+pub const NOT_CLEAN: &str = "Not clean yet: fix every error below (each pointer says where), \
+    then check it again before you submit.";
+
+/// The program Leviath starts the check from: this one, or the AppImage it
+/// came in; `polywright` on the `PATH` when neither can be told.
+pub fn own_program() -> PathBuf {
+    let image = std::env::var_os("APPIMAGE").map(PathBuf::from);
+    let program = image.or_else(|| std::env::current_exe().ok());
+    program.unwrap_or(PathBuf::from(PROGRAM))
+}
+
+/// PolyWright's program, by name.
+pub const PROGRAM: &str = "polywright";
+
+/// Where panels are kept, by the word [`CheckSite::args`] gives it.
+pub fn storage_of(word: &str) -> Option<PanelStorage> {
+    match word {
+        "committed" => Some(PanelStorage::Committed),
+        "local" => Some(PanelStorage::Local),
+        _ => None,
+    }
+}
+
+/// The tool's name as a builder's stage lists it: `<server>__<tool>`.
+pub fn tool_name() -> String {
+    format!("{SERVER}__{TOOL}")
+}
+
+/// Where a check reads a panel's assets from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckSite {
+    /// The task's workspace, where the builder writes.
+    pub work: PathBuf,
+    /// The project, which holds what the workspace does not change.
+    pub project: PathBuf,
+    /// Where the run keeps its panels.
+    pub storage: PanelStorage,
+}
+
+impl CheckSite {
+    /// The server's arguments for this site, after [`COMMAND`].
+    pub fn args(&self) -> Vec<String> {
+        vec![
+            COMMAND.to_string(),
+            "--work".to_string(),
+            self.work.display().to_string(),
+            "--project".to_string(),
+            self.project.display().to_string(),
+            "--storage".to_string(),
+            storage_word(self.storage).to_string(),
+        ]
+    }
+}
+
+/// What a check is asked: the panel's id, its title and description when
+/// the builder gives them, and the file to check when it is not the
+/// panel's own.
+#[derive(Debug, serde::Deserialize)]
+struct Asked {
+    /// The panel's id; by default the name of `path`'s file.
+    #[serde(default)]
+    id: Option<String>,
+    /// Its title; by default its file's own, else its id.
+    #[serde(default)]
+    title: Option<String>,
+    /// What it is for; by default its file's own.
+    #[serde(default)]
+    description: Option<String>,
+    /// The file, by path in the workspace.
+    #[serde(default)]
+    path: Option<String>,
+}
+
+/// The report on the panel `args` names (`{id}` or `{path}`, with its title
+/// and description when given) in its file at `site`, and whether it is an
+/// error: as PolyWright will check it when it lands, with a warning when it
+/// looks like a placeholder for what its brief asked for ([`placeholder`]).
+pub fn check(validate: &PanelValidator, site: &CheckSite, args: &Value) -> (String, bool) {
+    let asked: Asked = match serde_json::from_value(args.clone()) {
+        Ok(asked) => asked,
+        Err(error) => return (format!("{ASK_BY_ID} ({error})"), true),
+    };
+    let path = asked.path.as_deref();
+    if let Some(path) = path.filter(|path| !inside(path)) {
+        return (
+            format!("{path} is not a path inside the workspace. {ASK_BY_ID}"),
+            true,
+        );
+    }
+    let from_path = path
+        .and_then(|path| Path::new(path).file_stem())
+        .map(|stem| stem.to_string_lossy().into_owned());
+    let Some(id) = asked.id.or(from_path) else {
+        return (ASK_BY_ID.to_string(), true);
+    };
+    let at = PanelAt {
+        work: &site.work,
+        storage: site.storage,
+        path,
+    };
+    let own = at.document(&id).unwrap_or_default();
+    let said = |key: &str| own.get(key).and_then(Value::as_str).map(str::to_string);
+    let title = asked.title.or_else(|| said("title")).unwrap_or(id.clone());
+    let description = asked.description.or_else(|| said("description"));
+    let content = json!({"id": id, "title": title, "description": description.unwrap_or_default()});
+    let assets = |id: &str| {
+        let landing = landing(&site.work, site.storage, id);
+        LandingAssets::new(&site.work, &site.project, site.storage, id, Some(&landing))
+    };
+    let checked = checked_with_report(validate, &content.to_string(), at, assets);
+    match checked {
+        Ok((panel, report)) => {
+            let brief = std::fs::read_to_string(site.work.join(brief_file(&panel.id)));
+            let stub = brief.ok().and_then(|brief| placeholder(&panel.doc, &brief));
+            let mut text = format!("{}: {CLEAN}", panel.id);
+            if let Some(stub) = stub {
+                text = format!("{}: {stub}\n{CLEAN}", panel.id);
+            }
+            if !report.warnings.is_empty() {
+                text.push_str(&format!(" Worth fixing first:\n{report}"));
+            }
+            (text, false)
+        }
+        Err((id, why)) => (format!("{id}: {NOT_CLEAN}\n{why}"), true),
+    }
+}
+
+/// What a check asked for no panel is told.
+pub const ASK_BY_ID: &str = "Pass the panel's id (its file is .polywright/panels/<id>.json, or \
+    .polywright/local/panels/<id>.json when panels are kept locally), or `path`, the file's path \
+    in the workspace.";
+
+/// Whether `path` is a relative path that stays inside the workspace.
+fn inside(path: &str) -> bool {
+    let path = Path::new(path);
+    !path.as_os_str().is_empty()
+        && path
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+}
+
+/// Where, in the task's workspace, the check finds each panel's brief, as
+/// `<id>.md`: PolyWright leaves them there when the builder starts.
+pub const BRIEFS_DIR: &str = ".polywright/local/panel-check/briefs";
+
+/// The brief of the panel `id`, by path in the workspace.
+fn brief_file(id: &str) -> String {
+    format!("{BRIEFS_DIR}/{id}.md")
+}
+
+/// Leave each of `briefs` in the workspace at `work` ([`BRIEFS_DIR`]), for
+/// the check to weigh a panel against what its brief asked for. A brief
+/// that cannot be written is only logged: the check then has no brief to
+/// weigh that panel against.
+pub(crate) fn write_briefs(work: &Path, briefs: &[PanelBrief]) {
+    let dir = work.join(BRIEFS_DIR);
+    let valid = briefs.iter().filter(|brief| valid_panel_id(&brief.id));
+    for brief in valid {
+        let file = dir.join(format!("{}.md", brief.id));
+        let written =
+            std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(file, &brief.brief));
+        if let Err(error) = written {
+            tracing::warn!(%error, panel = %brief.id, "the panel check has no brief");
+        }
+    }
+}
+
+/// Element kinds that are everyday words as well, so a brief naming them
+/// may not mean the element.
+const EVERYDAY: [&str; 6] = ["text", "number", "select", "split", "code", "log"];
+
+/// A warning when the panel document `doc` is drastically smaller than its
+/// `brief` asked for: the brief names at least two element kinds, and the
+/// panel has no more than half as many elements. A heuristic, never an
+/// error: a builder that gave up and submitted a stub hears so before it
+/// submits.
+pub fn placeholder(doc: &Value, brief: &str) -> Option<String> {
+    let catalog = polywright_core::pipe_catalog::catalog();
+    let kinds = catalog.kinds();
+    let named = |word: &str| {
+        let word = word.to_lowercase();
+        let single = word.strip_suffix('s').unwrap_or(&word).to_string();
+        let found = kinds
+            .iter()
+            .find(|kind| **kind == word || **kind == single)?;
+        (!EVERYDAY.contains(found)).then_some(*found)
+    };
+    let mut asked: Vec<&str> = Vec::new();
+    let words = brief.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+    for kind in words.filter_map(named) {
+        if !asked.contains(&kind) {
+            asked.push(kind);
+        }
+    }
+    let mut has: Vec<&str> = Vec::new();
+    elements(&doc["ui"], &kinds, &mut has);
+    if asked.len() < 2 || has.len() * 2 > asked.len() {
+        return None;
+    }
+    let quoted =
+        |kinds: &[&str]| -> Vec<String> { kinds.iter().map(|kind| format!("`{kind}`")).collect() };
+    let asked = quoted(&asked);
+    let asked: Vec<&str> = asked.iter().map(String::as_str).collect();
+    let shown = quoted(&has).join(", ");
+    let count = match has.len() {
+        0 => "no elements".to_string(),
+        1 => format!("1 element ({shown})"),
+        many => format!("{many} elements ({shown})"),
+    };
+    Some(format!(
+        "This looks like a placeholder; the brief asked for {}, but the panel has {count}. \
+         Build what the brief describes before you submit.",
+        crate::panels::join(&asked)
+    ))
+}
+
+/// The element kinds in `ui`, one per element, among `kinds`, into `found`.
+fn elements<'a>(ui: &Value, kinds: &[&'a str], found: &mut Vec<&'a str>) {
+    match ui {
+        Value::Object(fields) => {
+            let kind = fields.get("kind").and_then(Value::as_str);
+            if let Some(kind) = kind.and_then(|kind| kinds.iter().find(|known| **known == kind)) {
+                found.push(kind);
+            }
+            fields
+                .values()
+                .for_each(|value| elements(value, kinds, found));
+        }
+        Value::Array(items) => items.iter().for_each(|item| elements(item, kinds, found)),
+        _ => {}
+    }
+}
+
+/// The files in the panel `id`'s folder, kept in `storage`, in the
+/// workspace at `work` that would land, by path in the project: regular
+/// files of an allowed type within their caps.
+fn landing(work: &Path, storage: PanelStorage, id: &str) -> BTreeSet<String> {
+    let folder = panel_folder(work, storage, id);
+    let prefix = panel_file(storage, id);
+    let prefix = prefix.trim_end_matches(".json");
+    let mut found = BTreeSet::new();
+    let mut dirs = vec![folder.clone()];
+    while let Some(dir) = dirs.pop() {
+        let entries = std::fs::read_dir(&dir).into_iter().flatten().flatten();
+        for path in entries.map(|entry| entry.path()) {
+            if path.is_dir() && !path.is_symlink() {
+                dirs.push(path);
+            } else if asset_allowed(&path)
+                && let Ok(rest) = path.strip_prefix(&folder)
+            {
+                let parts: Vec<String> = rest
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                    .collect();
+                found.insert(format!("{prefix}/{}", parts.join("/")));
+            }
+        }
+    }
+    found
+}
+
+/// The tool as `tools/list` describes it.
+pub fn tool_spec() -> Value {
+    json!({
+        "name": TOOL,
+        "description": "Check your panel's file as PolyWright will check it when it lands: \
+            the document you wrote to .polywright/panels/<id>.json (or \
+            .polywright/local/panels/<id>.json) against the panel format and the assets you \
+            wrote, running each transform's inline tests. Pass the panel's id, and the title \
+            and description you will submit. Answers that it is clean, or where its JSON goes \
+            wrong, or every error, warning and hint at its JSON pointer.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "The panel's id, as your brief gives it: it names the panel's file."},
+                "title": {"type": "string", "description": "Its title, as you will submit it."},
+                "description": {"type": "string", "description": "What it is for, in a line, as you will submit it."},
+                "path": {"type": "string", "description": "Only to check another file than the panel's own: its path in the workspace."}
+            }
+        }
+    })
+}
+
+/// Serve the check over MCP: one JSON-RPC message per line from `input`,
+/// each answer one line to `output`, until `input` ends.
+///
+/// # Errors
+///
+/// Reading `input` or writing `output` failed.
+pub fn serve(
+    validate: &PanelValidator,
+    site: &CheckSite,
+    input: impl BufRead,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    for line in input.lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Some(answer) = answer(validate, site, &line) {
+            writeln!(output, "{answer}")?;
+            output.flush()?;
+        }
+    }
+    Ok(())
+}
+
+/// The answer to the JSON-RPC message `line`; `None` for a notification.
+fn answer(validate: &PanelValidator, site: &CheckSite, line: &str) -> Option<Value> {
+    let Ok(message) = serde_json::from_str::<Value>(line) else {
+        return Some(failure(Value::Null, -32700, "not JSON"));
+    };
+    let id = message.get("id")?.clone();
+    let params = &message["params"];
+    let result = match message["method"].as_str().unwrap_or_default() {
+        "initialize" => Ok(json!({
+            "protocolVersion": params["protocolVersion"].as_str().unwrap_or(PROTOCOL),
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": SERVER, "version": env!("CARGO_PKG_VERSION")}
+        })),
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(json!({"tools": [tool_spec()]})),
+        "tools/call" if params["name"] == TOOL => {
+            let (text, error) = check(validate, site, &params["arguments"]);
+            Ok(json!({"content": [{"type": "text", "text": text}], "isError": error}))
+        }
+        "tools/call" => Err((-32602, format!("there is no tool {}", params["name"]))),
+        method => Err((-32601, format!("there is no method {method:?}"))),
+    };
+    Some(match result {
+        Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+        Err((code, message)) => failure(id, code, &message),
+    })
+}
+
+/// A JSON-RPC error answer to `id`.
+fn failure(id: Value, code: i64, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+/// `graph`, a panel builder's, with the check: its server, started from
+/// the program `program` for `site`, its tool on the stages that build or
+/// check panels, and allowed there without asking.
+pub fn with_check_tool(graph: &mut Value, program: &Path, site: &CheckSite) {
+    graph["mcp_servers"] = json!([{
+        "name": SERVER,
+        "command": program.display().to_string(),
+        "args": site.args(),
+    }]);
+    let tool = tool_name();
+    graph["tool_permissions"][&tool] = json!("allow");
+    let stages = graph["stages"].as_array_mut().into_iter().flatten();
+    for stage in stages.filter(|stage| CHECKING_STAGES.contains(&stage["name"].as_str())) {
+        if let Some(tools) = stage.get_mut("tools").and_then(Value::as_array_mut) {
+            tools.push(json!(tool));
+        }
+    }
+}
+
+/// The panel builder's stages that are given the check.
+const CHECKING_STAGES: [Option<&str>; 2] = [
+    Some(polywright_backend::tools::PANEL_BUILDER_STAGE),
+    Some("check"),
+];
+
+#[cfg(test)]
+mod tests;

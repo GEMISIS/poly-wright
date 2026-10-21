@@ -75,12 +75,20 @@ pub(crate) fn request(
         ),
         block("decisions", decisions_block(&ledger)),
     ];
+    // Its panels, which it reads through its panel tools, never in
+    // `.polywright/`.
+    if service.store.exists() {
+        let workspace = service.store.load_workspace().unwrap_or_default();
+        let text = panels_block(&workspace, |id| service.panel_hash(id));
+        context.push(block("panels", text));
+    }
     // Last, because it changes with the user's latest message and the blocks
     // before it stay the same for the provider's cache.
     if let Some(panel) = asked_from(records) {
         let workspace = service.store.load_workspace().unwrap_or_default();
         let mut text = panel_block(&panel, &workspace);
         text.push_str(&shown_files(&panel, &workspace));
+        text.push_str(&version_line(service.panel_hash(&panel)));
         context.push(block("panel", text));
     }
     let mine = service.project_specialists();
@@ -308,9 +316,56 @@ pub(crate) fn asked_from(records: &[TranscriptRecord]) -> Option<String> {
 /// its own.
 pub(crate) fn from_panel(panel: Option<&str>, text: String) -> String {
     match panel {
-        Some(panel) => format!("[from panel {panel}] {text}"),
+        Some(panel) => format!("{PANEL_MARKER}{panel}] {text}"),
         None => text,
     }
+}
+
+/// The panel `text` says it was written from, by [`from_panel`]'s marker.
+pub(crate) fn panel_marker(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix(PANEL_MARKER)?;
+    rest.split_once(']').map(|(panel, _)| panel)
+}
+
+/// What [`from_panel`]'s marker starts with.
+const PANEL_MARKER: &str = "[from panel ";
+
+/// What the `panels` block starts with.
+pub(crate) const PANELS_HEAD: &str = "The workspace's panels, by id · title · version. read_panel \
+    shows one whole (its file and assets); propose_panel with that version as `base` changes it; \
+    panel_versions lists the versions kept.";
+
+/// What the `panels` block says when there are none.
+pub(crate) const NO_PANELS: &str = "The workspace has no panels yet.";
+
+/// The `panels` block: every panel in `workspace`, by id, with its title,
+/// the version `version` gives it, where it is kept when that is this
+/// machine only, and whether it is only proposed or its file is broken.
+pub(crate) fn panels_block(
+    workspace: &WorkspaceManifest,
+    version: impl Fn(&str) -> Option<String>,
+) -> String {
+    if workspace.views.is_empty() {
+        return NO_PANELS.to_string();
+    }
+    let lines: Vec<String> = workspace
+        .views
+        .iter()
+        .map(|view| {
+            let mut line = format!("- {} · {}", view.id, view.title);
+            let notes = [
+                version(&view.id).map(|hash| format!(" · {hash}")),
+                (view.storage == panel::PanelStorage::Local).then(|| " · local".to_string()),
+                (!view.accepted).then(|| " · proposed".to_string()),
+                view.error
+                    .as_ref()
+                    .map(|_| " · its file is broken".to_string()),
+            ];
+            line.extend(notes.into_iter().flatten());
+            line
+        })
+        .collect();
+    format!("{PANELS_HEAD}\n{}", lines.join("\n"))
 }
 
 /// The `panel` block: which panel the user is asking from, with its title,
@@ -379,6 +434,13 @@ pub(crate) fn shown_files(id: &str, workspace: &WorkspaceManifest) -> String {
         true => String::new(),
         false => format!("\nIt shows these project files: {}", files.join(", ")),
     }
+}
+
+/// The line the `panel` block ends with when the panel is at `version`.
+pub(crate) fn version_line(version: Option<String>) -> String {
+    version.map_or(String::new(), |version| {
+        format!("\nVersion: {version} (read_panel shows it whole; base a change on it)")
+    })
 }
 
 /// `text` cut to at most `limit` bytes at a character boundary, marked

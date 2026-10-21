@@ -17,11 +17,13 @@
 //! Details ([`polywright_core::worker::with_details`]); raw tool output never
 //! leads.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use polywright_core::MARKER_DIR;
 use polywright_core::TaskId;
 use polywright_core::landing::{Conflict, LandError, Landing, Workspace};
+use polywright_core::panel_versions::ChangedBy;
 use polywright_core::task::{
     ConflictChoice, OpenConflict, TaskDisposition, TaskLanding, TaskRecord, TaskStatus,
 };
@@ -30,6 +32,7 @@ use polywright_core::workspace::LOCAL_FILES;
 use polywright_landing::merge;
 
 use crate::service::Service;
+use crate::versions::touched_panels;
 
 /// Why a task's changes could not land.
 pub(crate) const COULD_NOT_LAND: &str =
@@ -92,8 +95,7 @@ impl Service {
         let landed = match (self.lander.find(&record.id), held.unfenced) {
             (Some(_), Some(why)) => return self.not_landed(record, NOT_FENCED, &why),
             (Some(workspace), None) => self
-                .lander
-                .land(&workspace, held.fence.as_deref())
+                .land_versioned(record, &workspace, held.fence.as_deref())
                 .map(|landing| (workspace, landing)),
             (None, _) => Err(LandError::Missing {
                 what: "workspace".to_string(),
@@ -105,6 +107,30 @@ impl Service {
             Err(LandError::Missing { .. }) => self.not_landed(record, NO_WORKSPACE, ""),
             Err(error) => self.not_landed(record, COULD_NOT_LAND, &error.to_string()),
         }
+    }
+
+    /// Land `workspace`'s changes (or only `fence`) for `record`, keeping a
+    /// version of each panel they touch before and after, by the task.
+    fn land_versioned(
+        &self,
+        record: &TaskRecord,
+        workspace: &Workspace,
+        fence: Option<&[String]>,
+    ) -> Result<Landing, LandError> {
+        let changes = self.lander.changes(workspace).unwrap_or_default();
+        let paths = changes.iter().map(crate::pipeline::changed_path);
+        let paths: Vec<&str> = paths
+            .filter(|path| fence.is_none_or(|fence| fence.iter().any(|kept| kept == path)))
+            .collect();
+        let ids = touched_panels(paths);
+        let _changing = self.panel_change();
+        self.before_panel_change(&ids);
+        let landing = self.lander.land(workspace, fence);
+        let by = ChangedBy::Task {
+            title: record.title.clone(),
+        };
+        self.after_panel_change(&ids, by, "");
+        landing
     }
 
     /// `record` could not land: say why, plainly, and keep it waiting.
@@ -151,6 +177,21 @@ impl Service {
             }
         }
         entry.files.extend(new);
+        // Tool state the task generated in its copy stayed behind: its card
+        // says how much, and where.
+        if let Some(note) = polywright_landing::left_out_note(&landing.left_out) {
+            entry.left_out = Some(note);
+        }
+        // Its changed files are what landed, or waits to be settled: what
+        // stayed behind, left out or held back by its fence, is not among
+        // them.
+        let settling = landing.conflicts.iter().map(|conflict| &conflict.path);
+        let reached: BTreeSet<&String> = entry.files.iter().chain(settling).collect();
+        if let Some(result) = &mut record.result {
+            result
+                .changed_files
+                .retain(|file| reached.contains(&file.path));
+        }
         self.reload_panels(&landing);
         if landing.conflicts.is_empty() {
             return self.finish_landing(record, workspace);
@@ -303,7 +344,15 @@ impl Service {
         let Some(mut record) = landed else {
             return self.refuse_with(NoticeLevel::Warning, subject, NOTHING_TO_UNDO.to_string());
         };
-        let landing = match self.lander.undo(task) {
+        let files = record.landing.as_ref().map(|landing| landing.files.clone());
+        let ids = touched_panels(files.iter().flatten().map(String::as_str));
+        let changing = self.panel_change();
+        self.before_panel_change(&ids);
+        let undone = self.lander.undo(task);
+        let summary = format!("Undid “{}”", record.title);
+        self.after_panel_change(&ids, ChangedBy::You, &summary);
+        drop(changing);
+        let landing = match undone {
             Ok(landing) => landing,
             Err(LandError::Missing { .. }) => {
                 return self.refuse_with(

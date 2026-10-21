@@ -39,6 +39,8 @@ fn every_document_is_valid_against_leviath_s_schema() {
         ("send message", crate::messages::SEND),
         ("run status", crate::messages::STATUS),
         ("progress", crate::messages::PROGRESS),
+        ("tree", crate::agents::TREE),
+        ("agent detail", crate::agents::DETAIL),
     ] {
         if let Err(errors) = ExecutableDocument::parse_and_validate(&schema, document, name) {
             panic!("{name} does not match Leviath's schema:\n{errors}");
@@ -182,17 +184,24 @@ fn frames_read_by_their_typename() {
         Frame::SubscriptionOpenedEvent {}
     );
     assert_eq!(
-        read(json!({ "__typename": "RunSpawnedEvent", "runId": "r2", "parentId": "r1" })),
+        read(json!({
+            "__typename": "RunSpawnedEvent", "runId": "r2", "parentId": "r1",
+            "blueprintName": "coder", "at": 1_700_000_000u64,
+        })),
         Frame::RunSpawnedEvent {
             run_id: "r2".into(),
-            parent_id: Some("r1".into())
+            parent_id: Some("r1".into()),
+            blueprint_name: "coder".into(),
+            at: Some(1_700_000_000),
         }
     );
     assert_eq!(
         read(json!({ "__typename": "RunSpawnedEvent", "runId": "r1", "parentId": null })),
         Frame::RunSpawnedEvent {
             run_id: "r1".into(),
-            parent_id: None
+            parent_id: None,
+            blueprint_name: String::new(),
+            at: None,
         }
     );
     assert_eq!(
@@ -203,7 +212,8 @@ fn frames_read_by_their_typename() {
             run_id: "r".into(),
             status: RunStatus::Running,
             stage: "plan".into(),
-            wait_reason: None
+            wait_reason: None,
+            title: None,
         }
     );
     assert_eq!(

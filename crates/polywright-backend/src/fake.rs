@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Mutex, PoisonError};
 
 use polywright_core::Secret;
+use polywright_core::agents::AgentDetail;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
 use polywright_core::settings::CredentialSource;
 use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin, ProviderPreference};
@@ -113,6 +114,8 @@ pub enum FakeBackendCall {
         /// The file.
         file: RunFile,
     },
+    /// `agent_detail`, with the run.
+    AgentDetail(String),
 }
 
 /// What `models` answers.
@@ -135,6 +138,8 @@ pub type WorkerOutputsReply = Result<Vec<WorkerOutput>, BackendError>;
 pub type RegionReply = Result<Option<String>, BackendError>;
 /// What `stage_times` answers.
 pub type StageTimesReply = Result<Vec<StageTime>, BackendError>;
+/// What `agent_detail` answers.
+pub type AgentDetailReply = Result<AgentDetail, BackendError>;
 /// What `send_message` answers.
 pub type MessageReply = Result<MessageDelivery, BackendError>;
 /// What `progress` answers.
@@ -163,6 +168,7 @@ struct Replies {
     cancel_run: VecDeque<DoneReply>,
     regions: VecDeque<RegionReply>,
     stage_times: VecDeque<StageTimesReply>,
+    details: VecDeque<AgentDetailReply>,
     messages: VecDeque<MessageReply>,
     progress: VecDeque<ProgressReply>,
     files: VecDeque<RunFileReply>,
@@ -293,6 +299,12 @@ impl FakeBackend {
     /// Queue an answer to `stage_times`.
     pub fn on_stage_times(&self, reply: StageTimesReply) -> &Self {
         self.replies().stage_times.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `agent_detail`.
+    pub fn on_agent_detail(&self, reply: AgentDetailReply) -> &Self {
+        self.replies().details.push_back(reply);
         self
     }
 
@@ -513,6 +525,12 @@ impl Backend for FakeBackend {
         let missing = Err(BackendError::NotFound(format!("{run_id} has no {file:?}")));
         self.record(FakeBackendCall::RunFile { run_id, file });
         let reply = next(&mut self.replies().files, missing);
+        Box::pin(async move { reply })
+    }
+
+    fn agent_detail(&self, run_id: String) -> BoxFuture<'_, AgentDetailReply> {
+        self.record(FakeBackendCall::AgentDetail(run_id));
+        let reply = next(&mut self.replies().details, Ok(AgentDetail::default()));
         Box::pin(async move { reply })
     }
 }

@@ -40,6 +40,18 @@ pub(crate) struct Item {
 }
 
 impl Item {
+    /// What its row shows.
+    pub fn row(&self) -> super::row::Row<'_> {
+        super::row::Row {
+            label: &self.label,
+            depth: self.depth,
+            folder: self.folder,
+            glyph: self.glyph,
+            detail: self.detail.as_deref(),
+            badge: self.badge.as_deref(),
+        }
+    }
+
     /// An item called `label` at `id`.
     fn new(id: &str, label: &str, folder: bool) -> Self {
         Self {

@@ -35,7 +35,7 @@ impl Input {
 }
 
 /// An input message in the protocol's JSON (as a host's UI spells it, an
-/// `app_view`'s `input`), read: input for the app, or the view shown or
+/// `live_view`'s `input`), read: input for the app, or the view shown or
 /// hidden, which is the host's business.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Arrived {

@@ -1,6 +1,6 @@
-# pipeui app view protocol, v1
+# pipeui live view protocol, v1
 
-This spec is for **agents writing a client inside a user's app**, in any language. The client lets the app render live into a PolyWright panel (`app_view` element) and receive the user's input. PolyWright ships no client library: write the client from this page, then check it with `polywright surface-test -- <argv>`.
+This spec is for **agents writing a client inside a user's app**, in any language. The client lets the app render live into a PolyWright panel (`live_view` element) and receive the user's input. PolyWright ships no client library: write the client from this page, then check it with `polywright surface-test -- <argv>`.
 
 Design rule: **the required core is plain text over a socket and a shared file.** It needs no binary framing, no handle passing and no platform APIs beyond "open a socket" and "map a file". GPU sharing is an optional profile that only makes frames faster. If a profile fails, the host falls back to the core.
 
@@ -25,7 +25,7 @@ Each message is **one line of UTF-8 JSON** ending in `\n`, at most 64 KiB, with 
 The app sends `hello` first:
 
 ```json
-{"t":"hello","v":1,"token":"<PIPEUI_VIEW_TOKEN>","name":"my-game","formats":["bgra8","rgba8"],"profiles":["iosurface"]}
+{"t":"hello","v":1,"token":"<PIPEUI_VIEW_TOKEN>","name":"my-sketch","formats":["bgra8","rgba8"],"profiles":["iosurface"]}
 ```
 
 - `v` is the protocol major version (1).

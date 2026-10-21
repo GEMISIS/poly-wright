@@ -4,6 +4,8 @@
 //
 //   in  display  {"display": "0", ...}: the state to show (restored)
 //   in  dark     true or false: the app's dark appearance
+//   in  edits    {"title", "clear_label", "width"}: the user's edits, shown
+//                at once; "Apply to project" asks the agent to make them real
 //   in  changed  the UI code changed: this mock may be out of date
 //   out widget   an event for each button pressed: {"widget", "display"}
 //   out state    the state after each press, to keep
@@ -76,6 +78,18 @@ document.getElementById("grid").addEventListener("click", (event) => {
 pipeui.on("display", (saved) => {
   if (saved && typeof saved.display === "string") Object.assign(state, saved);
   show();
+});
+pipeui.on("edits", (edits) => {
+  if (!edits) return;
+  if (typeof edits.title === "string") {
+    document.querySelector(".title").textContent = edits.title;
+  }
+  if (typeof edits.clear_label === "string") {
+    document.querySelector('[data-key="Clear"]').textContent = edits.clear_label;
+  }
+  if (Number.isInteger(edits.width)) {
+    document.querySelector(".window").style.width = `${edits.width}px`;
+  }
 });
 pipeui.on("dark", (dark) => {
   document.documentElement.dataset.app = dark ? "dark" : "light";

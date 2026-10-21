@@ -1,4 +1,4 @@
-//! The host side of pipeui's app view protocol: a running app renders live
+//! The host side of pipeui's live view protocol: a running app renders live
 //! into a panel and receives the user's input. CPU and file profile; GPU
 //! profiles plug in through [`Backend`].
 //!

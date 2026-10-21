@@ -1,4 +1,4 @@
-//! Tests for the live-view rules: surface command ports, the `app_view`
+//! Tests for the live-view rules: surface command ports, the `live_view`
 //! shorthand and placement, descriptor origins, the fast path, and the
 //! warnings.
 
@@ -23,7 +23,7 @@ fn errs(doc: &Value) -> Vec<Diagnostic> {
 
 /// A game command with `surface`, and `extra` merged into it.
 fn game(extra: Value) -> Value {
-    let mut command = json!({"argv": ["game"], "category": "build", "surface": {}});
+    let mut command = json!({"argv": ["game"], "category": "run", "surface": {}});
     if let (Some(command), Some(extra)) = (command.as_object_mut(), extra.as_object()) {
         command.extend(extra.clone());
     }
@@ -60,7 +60,7 @@ fn edges(compiled: &Compiled) -> Vec<String> {
 fn a_surface_command_has_live_view_and_declared_ports() {
     let compiled = ok(&doc(json!({
         "schemas": {"entity": {"type": "object"}},
-        "ui": viewed(json!({"kind": "app_view", "id": "view", "src": "game", "fill": true})),
+        "ui": viewed(json!({"kind": "live_view", "id": "view", "src": "game", "fill": true})),
         "commands": {"game": game(json!({"ports": {
             "in": {"level": "text/plain"},
             "out": {"selection": "application/json; schema=entity"}
@@ -87,7 +87,7 @@ fn a_surface_command_has_live_view_and_declared_ports() {
     assert_eq!(selection.schema.as_deref(), Some("entity"));
     let plain = ok(&doc(json!({
         "ui": viewed(json!({"kind": "text", "id": "out"})),
-        "commands": {"game": {"argv": ["game"], "category": "build"}},
+        "commands": {"game": {"argv": ["game"], "category": "run"}},
         "pipes": [runs(), {"from": "game.stdout", "to": "out.value", "collect": true}]
     })));
     assert_eq!(names(&plain, "game").0, ["run", "cancel"]);
@@ -97,7 +97,7 @@ fn a_surface_command_has_live_view_and_declared_ports() {
 fn declared_ports_need_a_surface_and_names_of_their_own() {
     let found = errs(&doc(json!({
         "commands": {
-            "plain": {"argv": ["x"], "category": "build", "ports": {"in": {"a": "text/plain"}}},
+            "plain": {"argv": ["x"], "category": "run", "ports": {"in": {"a": "text/plain"}}},
             "game": game(json!({"ports": {"in": {"run": "text/plain"}, "out": {"title": "text/plain"}}}))
         }
     })));
@@ -151,7 +151,7 @@ fn declared_ports_need_a_surface_and_names_of_their_own() {
 #[test]
 fn src_expands_into_the_wiring_once() {
     let compiled = ok(&doc(json!({
-        "ui": viewed(json!({"kind": "app_view", "id": "view", "src": "game", "fill": true})),
+        "ui": viewed(json!({"kind": "live_view", "id": "view", "src": "game", "fill": true})),
         "commands": {"game": game(json!({}))},
         "pipes": [runs(), {"from": "view.size", "to": "game.size"}]
     })));
@@ -168,7 +168,7 @@ fn src_expands_into_the_wiring_once() {
     assert_eq!(shorthand.pointer, "/ui/children/0/src");
     assert!(!shorthand.collect && shorthand.min_interval_ms.is_none());
     let mirror = ok(&doc(json!({
-        "ui": viewed(json!({"kind": "app_view", "id": "view", "src": "game", "height": 200,
+        "ui": viewed(json!({"kind": "live_view", "id": "view", "src": "game", "height": 200,
                             "interactive": false})),
         "commands": {"game": game(json!({}))},
         "pipes": [runs()]
@@ -178,7 +178,7 @@ fn src_expands_into_the_wiring_once() {
         ["go.click -> game.run", "game.surface -> view.src"]
     );
     let by_hand = ok(&doc(json!({
-        "ui": viewed(json!({"kind": "app_view", "id": "view", "fill": true})),
+        "ui": viewed(json!({"kind": "live_view", "id": "view", "fill": true})),
         "commands": {"game": game(json!({}))},
         "pipes": [runs(), {"from": "game.surface", "to": "view.src"},
                   {"from": "view.input", "to": "game.input"}]
@@ -197,12 +197,12 @@ fn src_expands_into_the_wiring_once() {
 fn src_names_a_surface_command() {
     let found = errs(&doc(json!({
         "ui": column(json!([
-            {"kind": "app_view", "id": "a", "src": "plain", "fill": true},
-            {"kind": "app_view", "id": "b", "src": "game.surface", "fill": true},
-            {"kind": "app_view", "id": "c", "src": "gmae", "fill": true},
-            {"kind": "app_view", "id": "d", "src": "nothing.at", "fill": true}
+            {"kind": "live_view", "id": "a", "src": "plain", "fill": true},
+            {"kind": "live_view", "id": "b", "src": "game.surface", "fill": true},
+            {"kind": "live_view", "id": "c", "src": "gmae", "fill": true},
+            {"kind": "live_view", "id": "d", "src": "nothing.at", "fill": true}
         ])),
-        "commands": {"game": game(json!({})), "plain": {"argv": ["x"], "category": "build"}}
+        "commands": {"game": game(json!({})), "plain": {"argv": ["x"], "category": "run"}}
     })));
     let plain = expect_in(
         &found,
@@ -226,37 +226,37 @@ fn src_names_a_surface_command() {
 }
 
 #[test]
-fn an_app_view_is_placed_like_a_web_surface() {
+fn a_live_view_is_placed_like_a_web_surface() {
     let found = errs(&doc(json!({
         "ui": column(json!([
-            {"kind": "scroll", "children": [{"kind": "app_view", "id": "a", "height": 200}]},
-            {"kind": "app_view", "id": "b"},
-            {"kind": "app_view", "src": "game", "fill": true},
-            {"kind": "app_view", "id": "c", "fill": true, "resolution": "wide"},
-            {"kind": "app_view", "id": "d", "fill": true, "resolution": "0x10"},
-            {"kind": "app_view", "id": "e", "fill": true, "resolution": "+5x10"},
-            {"kind": "app_view", "id": "f", "fill": true, "resolution": "10x99999"},
-            {"kind": "app_view", "id": "g", "fill": true, "resolution": "1280x720"},
-            {"kind": "app_view", "id": "h", "fill": true, "resolution": "auto"}
+            {"kind": "scroll", "children": [{"kind": "live_view", "id": "a", "height": 200}]},
+            {"kind": "live_view", "id": "b"},
+            {"kind": "live_view", "src": "game", "fill": true},
+            {"kind": "live_view", "id": "c", "fill": true, "resolution": "wide"},
+            {"kind": "live_view", "id": "d", "fill": true, "resolution": "0x10"},
+            {"kind": "live_view", "id": "e", "fill": true, "resolution": "+5x10"},
+            {"kind": "live_view", "id": "f", "fill": true, "resolution": "10x99999"},
+            {"kind": "live_view", "id": "g", "fill": true, "resolution": "1280x720"},
+            {"kind": "live_view", "id": "h", "fill": true, "resolution": "auto"}
         ]))
     })));
     expect_in(
         &found,
         Code::WebLayout,
         "/ui/children/0/children/0",
-        "a app_view is a live app view and can't sit inside a scroll",
+        "a live_view is a live picture and can't sit inside a scroll",
     );
     expect_in(
         &found,
         Code::WebLayout,
         "/ui/children/1",
-        "a app_view needs a height or fill",
+        "a live_view needs a height or fill",
     );
     expect_in(
         &found,
         Code::MissingKey,
         "/ui/children/2",
-        "an app_view whose src names a command needs an id",
+        "a live_view whose src names a command needs an id",
     );
     for index in 3..=6 {
         expect_in(
@@ -278,7 +278,7 @@ fn only_a_surface_command_makes_a_live_view() {
         "ui": column(json!([
             {"kind": "webview", "id": "page", "src": "web/a.html", "note": "custom", "fill": true,
              "ports": {"out": {"fake": surface}}},
-            {"kind": "app_view", "id": "view", "fill": true}
+            {"kind": "live_view", "id": "view", "fill": true}
         ])),
         "sources": {"saved": {"kind": "file", "path": "view.json", "mime": surface}},
         "transforms": {"forge": {"kind": "js", "src": "transforms/t.js",
@@ -313,7 +313,7 @@ fn only_a_surface_command_makes_a_live_view() {
             .any(|d| d.code == Code::SurfaceOrigin && d.pointer.contains("/game/surface"))
     );
     let passed_on = ok(&doc(json!({
-        "ui": viewed(json!({"kind": "app_view", "id": "view", "fill": true})),
+        "ui": viewed(json!({"kind": "live_view", "id": "view", "fill": true})),
         "transforms": {"pass": {"kind": "js", "src": "transforms/t.js",
                                 "in": {"a": surface}, "out": {"v": surface}}},
         "commands": {"game": game(json!({}))},
@@ -340,9 +340,9 @@ fn a_view_nothing_shows_and_views_that_share_an_app_are_warned_about() {
     let stream = json!({"mime": input, "mode": "stream"});
     let shared = ok(&doc(json!({
         "ui": column(json!([
-            {"kind": "app_view", "id": "big", "src": "game", "fill": true},
-            {"kind": "app_view", "id": "mini", "height": 120},
-            {"kind": "app_view", "id": "solo", "src": "game", "height": 120, "interactive": false},
+            {"kind": "live_view", "id": "big", "src": "game", "fill": true},
+            {"kind": "live_view", "id": "mini", "height": 120},
+            {"kind": "live_view", "id": "solo", "src": "game", "height": 120, "interactive": false},
             {"kind": "button", "id": "go", "label": "Go"}
         ])),
         "transforms": {"relay": {"kind": "js", "src": "transforms/t.js",
@@ -380,11 +380,11 @@ fn only_a_view_wired_straight_to_the_app_it_shows_takes_the_fast_path() {
                       "in": {"a": surface}, "out": {"v": surface}});
     let compiled = ok(&doc(json!({
         "ui": column(json!([
-            {"kind": "app_view", "id": "big", "src": "game", "fill": true},
-            {"kind": "app_view", "id": "mini", "height": 120},
-            {"kind": "app_view", "id": "solo", "src": "game", "height": 120, "interactive": false},
-            {"kind": "app_view", "id": "tapped", "src": "game", "height": 120},
-            {"kind": "app_view", "id": "passed", "height": 120},
+            {"kind": "live_view", "id": "big", "src": "game", "fill": true},
+            {"kind": "live_view", "id": "mini", "height": 120},
+            {"kind": "live_view", "id": "solo", "src": "game", "height": 120, "interactive": false},
+            {"kind": "live_view", "id": "tapped", "src": "game", "height": 120},
+            {"kind": "live_view", "id": "passed", "height": 120},
             {"kind": "button", "id": "go", "label": "Go"}
         ])),
         "transforms": {"relay": relay, "pass": pass},

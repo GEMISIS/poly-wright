@@ -289,7 +289,7 @@ fn outputs_follow_their_named_schema() {
 fn lines_tests_feed_lines() {
     let doc = doc(json!({
         "ui": {"kind": "text", "id": "out"},
-        "commands": {"c": {"argv": ["x"], "category": "build", "triggers": [{"from": "out.click"}]}},
+        "commands": {"c": {"argv": ["x"], "category": "make", "triggers": [{"from": "out.click"}]}},
         "transforms": {"t": {"kind": "js", "src": "transforms/t.js", "mode": "lines",
             "in": {"l": {"mime": "text/plain", "mode": "stream"}}, "out": {"o": "text/plain"},
             "tests": [

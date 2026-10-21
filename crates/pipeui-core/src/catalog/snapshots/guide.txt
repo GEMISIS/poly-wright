@@ -6,6 +6,8 @@ A panel is a graph. Elements draw; sources read files, state, timers and the pan
 
 Only elements that a pipe or param names need an "id". Ids are 1-64 lowercase letters, digits, "-" and "_", starting with a letter, and are shared by elements, sources, transforms, commands and sinks.
 
+A panel lays out to its width, which may be a phone's: rows wrap and tables cut long cells short, so never rely on fixed widths.
+
 Top-level keys:
 - pipeui* (1): Always 1: marks the file as a pipeui panel.
 - id* (panel id): The panel id; the file is .polywright/panels/<id>.json.
@@ -72,7 +74,7 @@ emits:
 props (* required):
   gap (integer 0-64): Space between children, in points.
   align (start | center | end | stretch): How children line up across the main axis.
-  wrap (bool): Wrap onto more lines when narrow.
+  wrap (bool): Wrap onto more lines when narrow (default true); false keeps one line, which scrolls sideways inside the row.
 example: {"kind": "row", "children": [{"kind": "button", "id": "run", "label": "Run"}]}
 
 ## grid
@@ -202,8 +204,8 @@ emits:
   click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
 props (* required):
   src (path): A project path or a panel-folder asset, shown until src delivers one.
-  height (integer 120-2000): Height in points; a web surface or app_view needs this or fill.
-  fill (bool): Take the rest of the panel's height; a web surface or app_view needs this or height.
+  height (integer 120-2000): Height in points; a web surface or live_view needs this or fill.
+  fill (bool): Take the rest of the panel's height; a web surface or live_view needs this or height.
   fit (contain | cover): How it fills its box.
   loop (bool): Start again at the end.
   autoplay (bool): Start playing once loaded.
@@ -230,8 +232,8 @@ emits:
 props (* required):
   src (path): A project path or a panel-folder asset, shown until src delivers one.
   meter (bool): Show a level meter and emit level.
-  height (integer 120-2000): Height in points; a web surface or app_view needs this or fill.
-  fill (bool): Take the rest of the panel's height; a web surface or app_view needs this or height.
+  height (integer 120-2000): Height in points; a web surface or live_view needs this or fill.
+  fill (bool): Take the rest of the panel's height; a web surface or live_view needs this or height.
   autoplay (bool): Start playing once loaded.
 example: {"kind": "audio", "id": "take", "src": "audio/take-3.flac", "meter": true, "height": 120}
 
@@ -246,8 +248,8 @@ emits:
   click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
 props (* required):
   src (path): A project path or a panel-folder asset, shown until src delivers one.
-  height (integer 120-2000): Height in points; a web surface or app_view needs this or fill.
-  fill (bool): Take the rest of the panel's height; a web surface or app_view needs this or height.
+  height (integer 120-2000): Height in points; a web surface or live_view needs this or fill.
+  fill (bool): Take the rest of the panel's height; a web surface or live_view needs this or height.
   toolbar (bool): Show the view toolbar (default true).
   details (json): Per-part notes: {"arm": {"text": "..."}}.
 example: {"kind": "model3d", "src": "models/robot.glb", "height": 420}
@@ -329,7 +331,7 @@ emits:
   click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
 props (* required):
   height (integer 40-2000): Height in points.
-  fill (bool): Take the rest of the panel's height; a web surface or app_view needs this or height.
+  fill (bool): Take the rest of the panel's height; a web surface or live_view needs this or height.
   max_lines (integer 100-1000000): Lines kept before the oldest are dropped (default 10000).
   follow (bool): Keep the end in view (default true).
   wrap (bool): Wrap long lines.
@@ -348,7 +350,7 @@ example: {"kind": "progress", "id": "busy"}
 ## badge
 A short colored status label.
 accepts:
-  value (value: application/vnd.pipeui.status+json, text/plain): A status, or plain text.
+  value (value: application/vnd.pipeui.status+json, application/vnd.pipeui.run+json, text/plain): A status, a command's run state (running, succeeded, or failed with its exit status), or plain text.
 emits:
   click (event: application/vnd.pipeui.event+json): The user clicked it: an event with modifiers and, where meaningful, what was hit.
 props (* required):
@@ -451,12 +453,12 @@ props (* required):
   serve (json): Serve a project folder instead: {"dir": "site", "page": "index.html", "live": true}.
   note (string): Why no catalog element fits (needed with src).
   capabilities (json): {"network": ["https://..."], "files": ["data/*.json"]}.
-  height (integer 120-2000): Height in points; a web surface or app_view needs this or fill.
-  fill (bool): Take the rest of the panel's height; a web surface or app_view needs this or height.
+  height (integer 120-2000): Height in points; a web surface or live_view needs this or fill.
+  fill (bool): Take the rest of the panel's height; a web surface or live_view needs this or height.
 example: {"kind": "webview", "serve": {"dir": "site", "page": "index.html", "live": true}, "fill": true}
 
-## app_view
-A live view of an app the panel runs (a game, an editor viewport, a live render) that the user can drive; only for a running app, never for pictures, charts or pages.
+## live_view
+A live view of something the panel runs that draws its own picture (a game, a simulation, a renderer, a visualiser, an editor viewport), to watch or drive; never for still pictures, charts or pages.
 A live surface: give it height or fill; never inside a scroll.
 accepts:
   src (value: application/vnd.pipeui.surface+json): The live view: a surface command's surface.
@@ -474,10 +476,10 @@ props (* required):
   resolution (string): "auto" (default) renders at the view's size; "WxH" fixes it.
   focus_on (click | hover): What gives it keyboard focus (default click).
   placeholder (string): What it says before the first frame.
-  height (integer 120-2000): Height in points; a web surface or app_view needs this or fill.
-  fill (bool): Take the rest of the panel's height; a web surface or app_view needs this or height.
+  height (integer 120-2000): Height in points; a web surface or live_view needs this or fill.
+  fill (bool): Take the rest of the panel's height; a web surface or live_view needs this or height.
   interactive (bool): Send input to the app (default true); false is a view-only mirror.
-example: {"kind": "app_view", "id": "view", "src": "game", "fill": true}
+example: {"kind": "live_view", "id": "view", "src": "preview", "fill": true}
 
 # Sources
 
@@ -572,17 +574,18 @@ Ports are declared in "in" and "out". JS: export function run(inputs) where each
 - debounce [value]: Passes its input on unchanged once it has been quiet for a while. in: in (application/json); out: out (application/json). config: {"ms": 300}: the quiet time (default 300).
 - merge [value]: Passes on whichever input changed last, unchanged. in: a? (application/json), b? (application/json); out: out (application/json). config: none; declare as many optional inputs as you need.
 - csv [value]: Parses CSV into a table (table) and an array of objects keyed by header (json). in: in (text/csv); out: table (application/vnd.pipeui.table+json), json (application/json). config: {"delimiter": ","}: the separator (one character, default ","). The first row is the header.
-- to-series [value]: Turns an array of objects into chart series: one series per numeric field. in: in (application/json); out: out (application/vnd.pipeui.series+json). config: {"label": "date", "series": ["passed", "failed"]}: the field for x labels (else 1, 2, 3...) and the fields to plot (else every numeric one).
+- to-series [value]: Turns an array of objects into chart series: one series per numeric field (numbers, or text that reads as one, such as the csv builtin's cells). in: in (application/json); out: out (application/vnd.pipeui.series+json). config: {"label": "date", "series": ["passed", "failed"]}: the field for x labels (else 1, 2, 3...) and the fields to plot (else every numeric one).
 - mermaid-to-graph [value]: Reads a Mermaid flowchart as graph+json, so pipes and transforms can edit it as data. in: in (text/vnd.mermaid); out: out (application/vnd.pipeui.graph+json). config: none. Declare "in" as text/plain to read plain text as Mermaid.
+- to-open [value]: Turns JSON naming something to open into an open request for an open sink: {"path": ...} (with line and column) or {"href": ...} opens a file, a string is a project path, and a request with a target passes as is. in: in (application/json); out: out (application/vnd.pipeui.open+json). config: none.
 
 # Commands
 
 - argv is the program and its arguments; argv[0] is a literal and nothing ever runs through a shell.
 - Arguments and env values may hold {param} placeholders ({{ and }} are literal braces); env names are literal. Every placeholder needs a param: {"from": "node.port", "pointer": "/field", "pattern": "[a-z0-9-]+"} or {..., "enum": ["a", "b"]}. A value that doesn't fully match is refused, and the command doesn't run.
-- category decides approval: testing, build, code and lint follow the project's autonomy (the user may "always allow" them); external, spending and destructive always ask.
+- category decides approval. check (verify or test anything), make (build, render, export or convert locally), edit (change the project's files) and run (run something locally) follow the project's autonomy (the user may "always allow" them); external (anything that leaves the machine: publish, upload, deploy, send), spending and destructive always ask.
 - Anything can run a command: a click, a trigger (a file change, a timer, another command's exit). Triggers from anything but an element wait min_interval_ms (default 1000) between runs, so a command that rewrites the files that trigger it can't loop. on_busy says what a run signal does while it runs: ignore (default), restart, or queue one more.
 - Ports: run and cancel in; stdout, stderr, output (text streams), exit and state out. Pipe state to a button's busy or a progress element.
-- With "surface" (see Live app views) it also emits surface, title and cursor, accepts input and size, and takes its app's own "ports": {"in": {...}, "out": {...}}, declared like a webview's. ports without surface is an error.
+- With "surface" (see Live views) it also emits surface, title and cursor, accepts input and size, and takes its app's own "ports": {"in": {...}, "out": {...}}, declared like a webview's. ports without surface is an error.
 
 Command fields:
 - title (non-empty string): What the approval strip calls it; its id when absent.
@@ -594,14 +597,14 @@ Command fields:
   - pointer (JSON Pointer): A JSON Pointer into that value; the whole value when absent.
   - pattern (regex): A regular expression the whole value must match.
   - enum (list of string): The values allowed.
-- category* (testing | build | code | lint | external | spending | destructive): What it does; external, spending and destructive always ask first.
+- category* (check | make | edit | run | external | spending | destructive): What it does: check, make, edit or run locally follow the autonomy; external, spending and destructive always ask first.
 - timeout_s (integer 1-86400): Kill it after this many seconds.
 - on_busy (ignore | restart | queue): What a run signal does while it runs: ignore (default), restart, or queue one more.
 - triggers (list of object): Ports that run it besides pipes into run, such as a files source's changed.
   - from* (node.port): The port whose signals run the command.
   - min_interval_ms (integer 0-3600000): The least time between runs it starts (default 1000): the feedback-loop guard.
   - debounce_ms (integer 0-3600000): Wait this long after the last signal before running.
-- surface (object): The app renders live into an app_view: adds the surface, title and cursor ports it emits and the input and size it accepts.
+- surface (object): The app renders live into a live_view: adds the surface, title and cursor ports it emits and the input and size it accepts.
   - profiles (list of gpu | file): Frame paths to try, in order: gpu (shared GPU surfaces), file (a shared file); both when absent.
   - max_fps (integer 1-240): The most frames a second shown; the display's rate when absent.
   - hidden (throttle | pause | stop): While the panel is hidden: throttle (default) withholds frames, pause also tells the app, stop ends the run.
@@ -631,6 +634,7 @@ ports: accepts set (value: application/json)
 Sends a message to the project's agent (accepts send): the one explicit escape hatch to chat.
 ports: accepts send (event: */*)
 - label (non-empty string): What the message is labelled with in chat.
+- mode (ask | change): ask (default): a message for chat; change: a change to make to the project, such as a mock's edits as JSON saying what should differ.
 
 ## notify
 Shows a desktop notification (accepts send).
@@ -643,7 +647,7 @@ ports: accepts open (event: application/vnd.pipeui.open+json, application/vnd.pi
 
 # Open targets
 
-An open sink opens {"target": <name>, ...the target's fields} (application/vnd.pipeui.open+json). A file ref, a project path ("src/main.rs#L12C3" for line 12, column 3) or an event's href or hit opens a file, so a markdown link, a graph's open or a tree's open pipes straight in. It opens only in answer to the user (an element event, directly or through transforms); an open caused by a timer, a file change or a command is dropped. The targets this app opens:
+An open sink opens {"target": <name>, ...the target's fields} (application/vnd.pipeui.open+json). A file ref, a project path ("chapters/02.md#L12C3" for line 12, column 3) or an event's href or hit opens a file, so a markdown link, a graph's open or a tree's open pipes straight in. It opens only in answer to the user (an element event, directly or through transforms); an open caused by a timer, a file change or a command is dropped. The targets PolyWright opens:
 
 ## file
 A project file, scrolled to a line and column when given.
@@ -664,10 +668,11 @@ A project file, scrolled to a line and column when given.
 - Modes: value ports are hot (the latest value is replayed to late subscribers), stream ports send chunks then an end, event ports send discrete signals.
 - A stream reaches a value or event port only with "collect": true on the pipe (the whole stream as one value, up to 16 MB) or through a lines-mode transform. collect on a non-stream is an error. A collected text stream may feed a JSON port: it is parsed as JSON.
 - Types: an accepted application/json also takes every +json type; text/* takes any text type; */* takes anything. A file source's value has the type of its "mime" (or its extension).
+- A command's state (vnd.pipeui.run+json) pipes straight into a badge (running, succeeded, or failed with its exit status), a progress or a button's busy. An open sink takes an open request, a file ref, a path or an element event: pipe other JSON that names a file ({"path": ...} or {"href": ...}) through the to-open builtin. When types don't fit, the check's hint names a builtin that converts them, when there is one.
 - "application/json; schema=<name>" names a schema in "schemas". When both ends name a schema (or the producer is a well-known type), the producer's must be at least as strict as the consumer's. Otherwise values are checked when they arrive; file sinks always validate.
 - "via": ["t1", "t2"] runs a pipe through transforms that each have one input and one output. "debounce_ms" waits for quiet before passing a value on.
 - Cycles are allowed only through storage: a state or file sink and the source that reads it back. Anything else that feeds itself is an error.
-- Buttons do things by piping click to a command's run; never route actions through chat. The agent sink is the one explicit way to message the agent.
+- Buttons do things by piping click to a command's run; never route actions through chat. The agent sink is the one explicit way to message the agent. Its mode says what the message is: ask (the default), a message for chat; change, a change for the agent to make to the project, such as an "Apply to project" button sending a mock's edits as JSON saying what should differ.
 
 # Well-known types
 - application/vnd.pipeui.table+json: {"properties":{"columns":{"items":{"properties":{"align":{"enum":["start","center","end"]},"key":{"type":"string"},"label":{"type":"string"},"type":{"enum":["text","number","bool","date","status","code"]}},"required":["key"],"type":"object"},"type":"array"},"rows":{"items":{"type":["object","array"]},"type":"array"}},"required":["rows"],"type":"object"}
@@ -690,18 +695,20 @@ A project file, scrolled to a line and column when given.
 
 # Webviews
 
-- Use a webview only when no catalog element fits, and always include a "note" saying why.
+- Use a webview when no catalog element fits, and always include a "note" saying why.
+- Visual editors are webviews: a tile map or level editor, pixel or sprite art, drawing, a timeline, a node canvas, image annotation, waveform editing. Draw the canvas in a page in web/ with typed ports (the document in, each edit or save out), and use native elements around it for the forms, tables and buttons. Never approximate a canvas with number inputs.
+- To save what an editor makes (a PNG sprite sheet, a WAV), emit the bytes (a Uint8Array) on a port typed with the file's media type ("image/png") and pipe it to a file sink for that file. A binary file takes only its own type, and bytes that start as its files do: at most 2 MB from a page, 16 MB in all.
 - To preview a site, use "serve": {"dir": "site", "page": "index.html", "live": true}.
 - For a custom renderer, put the page in the panel folder's web/, declare its "ports", call pipeui.on(port, callback) then pipeui.ready(), and send results with pipeui.emit(port, value).
 - Style with the --pw-* variables.
 - Inline <script> blocks run; inline on*= handlers and javascript: URLs are blocked (use addEventListener). The page's errors are reported back on the element.
-- To preview an app with no web UI, draw a faithful mock of its UI code with the app-mock recipe, with ports for its interactive parts; never reduce it to a text summary.
+- To preview something with a visual interface and no web UI (a desktop app, a device screen, a plugin's window), draw a faithful mock of it from its source with the app-mock recipe, with ports for its interactive parts; never reduce it to a text summary. To apply the mock's edits to the real thing, pipe them to an agent sink with mode change: the agent changes the source, and the mock is redrawn from it.
 - Use bundled libraries by name; there's no network unless declared in "capabilities" and the user allows it.
 - Give it a "height" or "fill"; a web surface never sits inside a scroll.
 
-# Live app views
+# Live views
 
-- Use an app_view only for an app the project builds that renders itself (a game engine, a GPU or immediate-mode canvas, a native UI toolkit), when the user wants to see or drive it live: a game preview, a level or scene editor, a simulation viewport, a live render. For pictures use image, for models model3d, for clips video, for data table, chart, graph or tree, and for a web app a webview with serve.
-- Declare "surface": {} on the command that runs the app (category build, on_busy restart, a panel.open trigger to start it with the panel), and show it with {"kind": "app_view", "id": "view", "src": "<command>", "fill": true}: src pipes the command's surface to the view and the view's input and size back. Declare the app's data ports in the command's "ports" and pipe tree, form or select values in and its emits out like any port. Pipe the command's output to a log.
-- The app needs a small client, written in its own language from the PolyWright app view protocol spec you are given, that does nothing unless PolyWright launches it. It is a change to the user's project: ask the user before adding it, and never offer a live view to a project with no such app.
-- Start from the game-preview or level-editor recipe.
+- A live_view is a live view of something the project runs that draws its own picture: a game, a simulation, a renderer, a visualiser, a plotter, an editor viewport. Use it when the user wants to watch or drive that picture as it changes. For a still picture use image, for a model model3d, for a clip video, for data table, chart, graph or tree, for a web page a webview with serve, and for an editor the project doesn't draw itself (a tile map, sprite art) a webview editor.
+- Declare "surface": {} on the command that runs it (category run, on_busy restart, a panel.open trigger to start it with the panel), and show it with {"kind": "live_view", "id": "view", "src": "<command>", "fill": true}: src pipes the command's surface to the view and the view's input and size back. Declare the program's data ports in the command's "ports" and pipe tree, form or select values in and its emits out like any port. Pipe the command's output to a log.
+- The program needs a small client, written in its own language from the PolyWright live view protocol spec you are given, that does nothing unless PolyWright launches it. It is a change to the user's project: ask the user before adding it, and never offer a live view to a project that runs nothing that draws its own picture.
+- Start from the live-preview recipe, or level-editor for a view wired to the panel's data.

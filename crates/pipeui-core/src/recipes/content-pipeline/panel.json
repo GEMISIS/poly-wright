@@ -1,0 +1,134 @@
+{
+  "pipeui": 1,
+  "id": "pipeline",
+  "title": "Pipeline",
+  "description": "Items moving through stages (articles, episodes, illustrations, chapters), from content/pipeline.json: a count per stage, a table in stage order, and a form that edits the picked item or adds one; a save writes the file back, so outside edits show at once. A CSV file works the same through the csv builtin.",
+  "schemas": {
+    "item": {
+      "type": "object",
+      "required": ["id", "title", "stage"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9-]+$", "title": "Id"},
+        "title": {"type": "string", "minLength": 1, "title": "Title"},
+        "stage": {"enum": ["idea", "drafting", "review", "scheduled", "published"], "title": "Stage"},
+        "owner": {"type": "string", "title": "Owner"},
+        "due": {"type": "string", "title": "Due"}
+      }
+    },
+    "pipeline": {
+      "type": "object",
+      "required": ["items"],
+      "properties": {
+        "items": {"type": "array", "items": {"type": "object", "required": ["id", "title", "stage"]}}
+      }
+    }
+  },
+  "ui": {"kind": "column", "gap": 8, "children": [
+    {"kind": "row", "gap": 8, "children": [
+      {"kind": "text", "text": "Pipeline", "style": "heading"},
+      {"kind": "badge", "id": "summary", "text": "No items", "level": "unknown"}
+    ]},
+    {"kind": "chart", "id": "stages", "type": "bar", "title": "Items per stage", "height": 160},
+    {"kind": "split", "ratio": 0.6, "children": [
+      {"kind": "table", "id": "board", "empty": "content/pipeline.json has no items", "height": 320},
+      {"kind": "card", "title": "Item", "children": [
+        {"kind": "form", "id": "item", "schema": "item", "submit_label": "Save item"}
+      ]}
+    ]}
+  ]},
+  "sources": {
+    "pipeline-file": {
+      "kind": "file",
+      "path": "content/pipeline.json",
+      "mime": "application/json; schema=pipeline",
+      "default": {"items": []}
+    }
+  },
+  "transforms": {
+    "board-view": {
+      "kind": "js",
+      "src": "transforms/pipeline.js",
+      "in": {"doc": "application/json; schema=pipeline"},
+      "out": {
+        "table": "application/vnd.pipeui.table+json",
+        "stages": "application/vnd.pipeui.series+json",
+        "summary": "application/vnd.pipeui.status+json"
+      },
+      "config": {"action": "view", "stages": ["idea", "drafting", "review", "scheduled", "published"]},
+      "tests": [
+        {"name": "counts per stage, in stage order",
+         "inputs": {"doc": {"json": {"items": [
+           {"id": "b", "title": "B", "stage": "review"},
+           {"id": "a", "title": "A", "stage": "idea"}
+         ]}}},
+         "expect": {
+           "stages": {"json": {"labels": ["idea", "drafting", "review", "scheduled", "published"],
+                               "series": [{"name": "items", "values": [1, 0, 1, 0, 0]}]}},
+           "summary": {"json": {"level": "info", "text": "0 of 2 published"}}
+         }}
+      ]
+    },
+    "pick-item": {
+      "kind": "js",
+      "src": "transforms/pipeline.js",
+      "in": {
+        "select": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
+        "doc": "application/json; schema=pipeline"
+      },
+      "out": {"item": "application/json; schema=item"},
+      "fire": ["select"],
+      "config": {"action": "pick", "stages": ["idea", "drafting", "review", "scheduled", "published"]},
+      "tests": [
+        {"name": "the picked row is its item",
+         "inputs": {"select": {"json": {"type": "select", "hit": {"row": 1}}},
+                    "doc": {"json": {"items": [
+                      {"id": "b", "title": "B", "stage": "review"},
+                      {"id": "a", "title": "A", "stage": "idea"}
+                    ]}}},
+         "expect": {"item": {"json": {"id": "b", "title": "B", "stage": "review"}}}}
+      ]
+    },
+    "save-item": {
+      "kind": "js",
+      "src": "transforms/pipeline.js",
+      "in": {
+        "item": {"mime": "application/json; schema=item", "mode": "event"},
+        "doc": "application/json; schema=pipeline"
+      },
+      "out": {"doc": "application/json; schema=pipeline"},
+      "fire": ["item"],
+      "config": {"action": "save"},
+      "tests": [
+        {"name": "an item replaces the one with its id, or is added",
+         "inputs": {"item": {"json": {"id": "a", "title": "A", "stage": "drafting"}},
+                    "doc": {"json": {"items": [{"id": "a", "title": "A", "stage": "idea"}]}}},
+         "expect": {"doc": {"json": {"items": [{"id": "a", "title": "A", "stage": "drafting"}]}}}},
+        {"inputs": {"item": {"json": {"id": "c", "title": "C", "stage": "idea"}},
+                    "doc": {"json": {"items": []}}},
+         "expect": {"doc": {"json": {"items": [{"id": "c", "title": "C", "stage": "idea"}]}}}}
+      ]
+    }
+  },
+  "sinks": {
+    "pipeline-save": {
+      "kind": "file",
+      "path": "content/pipeline.json",
+      "mime": "application/json; schema=pipeline",
+      "create": true
+    }
+  },
+  "pipes": [
+    {"from": "pipeline-file.value", "to": "board-view.doc"},
+    {"from": "board-view.table", "to": "board.value"},
+    {"from": "board-view.stages", "to": "stages.value"},
+    {"from": "board-view.summary", "to": "summary.value"},
+    {"from": "board.select", "to": "pick-item.select"},
+    {"from": "pipeline-file.value", "to": "pick-item.doc"},
+    {"from": "pick-item.item", "to": "item.value"},
+    {"from": "item.submit", "to": "save-item.item"},
+    {"from": "pipeline-file.value", "to": "save-item.doc"},
+    {"from": "save-item.doc", "to": "pipeline-save.write"},
+    {"from": "pipeline-save.conflict", "to": "item.conflict"},
+    {"from": "pipeline-save.error", "to": "item.errors"}
+  ]
+}

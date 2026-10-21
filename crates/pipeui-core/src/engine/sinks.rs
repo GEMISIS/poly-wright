@@ -1,5 +1,6 @@
-//! Sinks: `file` (validated, debounced, conflict-checked writes), `state`,
-//! `agent`, `notify` and `open`. A preview engine's sinks do nothing.
+//! Sinks: `file` (validated, type- and size-checked, debounced,
+//! conflict-checked writes, text or binary), `state`, `agent`, `notify`
+//! and `open`. A preview engine's sinks do nothing.
 
 use std::sync::Arc;
 
@@ -7,7 +8,7 @@ use serde_json::Value;
 
 use super::lifecycle::typed;
 use super::sources::file_ref;
-use super::{Effect, Engine, EngineMode, FILE_SINK_DEBOUNCE_MS, NodeState};
+use super::{Effect, Engine, EngineMode, FILE_SINK_DEBOUNCE_MS, MAX_WRITE, NodeState};
 use crate::doc::Sink;
 use crate::host::{Base, WriteError};
 use crate::mime::Mime;
@@ -57,6 +58,40 @@ fn pretty(value: &Value) -> Arc<[u8]> {
     Arc::from(text)
 }
 
+/// The type that names bytes of no particular kind.
+const OCTET: &str = "application/octet-stream";
+
+/// Why `payload` can't be written to `path`, a file of type `mime`: more
+/// than [`MAX_WRITE`] bytes, binary content of another type (or text for a
+/// binary file), or bytes that don't start as that type's files do.
+fn refusal(path: &ProjectPath, mime: &Mime, payload: &Payload) -> Option<String> {
+    let size = payload.data.len();
+    if size > MAX_WRITE {
+        return Some(format!(
+            "{size} bytes is more than a file sink writes ({MAX_WRITE}), so nothing was written \
+             to {path}"
+        ));
+    }
+    let (sent, kind) = (payload.mime.essence(), mime.essence());
+    let fits = match (mime.is_binary(), payload.mime.is_binary()) {
+        (false, false) => true,
+        (true, _) if kind == OCTET => true,
+        (true, true) => sent == kind || sent == OCTET,
+        _ => false,
+    };
+    if !fits {
+        return Some(format!(
+            "{path} is {kind}, and {sent} can't be written to it, so nothing was written"
+        ));
+    }
+    if !mime.signature_fits(&payload.data) {
+        return Some(format!(
+            "the bytes aren't {kind} data, so nothing was written to {path}"
+        ));
+    }
+    None
+}
+
 impl Engine {
     /// Signals reached a sink.
     pub(super) fn sink_inputs(
@@ -87,10 +122,15 @@ impl Engine {
                     self.save_state(node, key, &last);
                 }
             }
-            Sink::Agent { .. } => {
+            Sink::Agent { mode, .. } => {
                 for message in payloads {
                     let node = node.to_owned();
-                    self.out.push(Effect::Agent { node, message });
+                    let mode = *mode;
+                    self.out.push(Effect::Agent {
+                        node,
+                        mode,
+                        message,
+                    });
                 }
             }
             Sink::Notify { title } => {
@@ -129,6 +169,9 @@ impl Engine {
     /// debounce; refuse it with `error` when it doesn't fit.
     fn queue_write(&mut self, node: &str, payload: &Payload) {
         let mime = self.file_sinks[node].mime.clone();
+        if let Some(message) = refusal(&self.file_sinks[node].path, &mime, payload) {
+            return self.write_failed(node, message, Vec::new());
+        }
         let typed = Payload::new(mime.clone(), payload.data.clone());
         let schemas = &self.compiled.doc.schemas;
         let errors = schema::validate_payload(&typed, &|name| schemas.get(name).cloned());

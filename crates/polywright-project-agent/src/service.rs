@@ -19,12 +19,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use polywright_backend::{AgentCatalog, AgentDefinition, Backend, CredentialProvider, Reasoner};
+use polywright_core::agents::AgentTree;
 use polywright_core::conversation::{ConversationKind, CreatorMode};
 use polywright_core::creation::CreationRecord;
 use polywright_core::decision::DecisionRecord;
 use polywright_core::evidence::Surroundings;
 use polywright_core::landing::Lander;
 use polywright_core::manifest::ProjectManifest;
+use polywright_core::panel_versions::ChangedBy;
 use polywright_core::pipeline::PanelPlan;
 use polywright_core::settings::{SettingsStore, UserSettings};
 use polywright_core::setup::{BackendStatus, ProviderPreference};
@@ -43,6 +45,7 @@ use polywright_core::{
 use tokio::runtime::Handle;
 
 use crate::actions::{Actions, REPORT_EVERY};
+use crate::browse::Browser;
 use crate::budget::INLINE_MS;
 use crate::capabilities::{Request, SIGN_IN_EVERY_MS, SIGN_IN_TRIES};
 use crate::conversation::Conversation;
@@ -105,6 +108,9 @@ pub(crate) struct State {
     /// Each panel designer task's plan as it is kept across a restart, by
     /// task ([`crate::kept`]).
     pub(crate) plans: BTreeMap<TaskId, PanelPlan>,
+    /// Each task's agents, by task, as last sent: its runs and every run
+    /// below them ([`crate::agents`]).
+    pub(crate) agents: BTreeMap<TaskId, AgentTree>,
 }
 
 /// Counts work in flight; dropping it marks the work done.
@@ -161,11 +167,16 @@ pub(crate) struct Service {
     pub(crate) record: Mutex<Option<CreationRecord>>,
     /// The files open in the editor.
     pub(crate) editor: Editor,
+    /// The file browser's open folders.
+    pub(crate) browser: Browser,
     /// How often a panel builder's workers are read, in milliseconds.
     pub(crate) builders_poll_ms: AtomicU64,
     /// Held while a panel builder's workers are read, so two reads never
     /// land the same panel.
     pub(crate) popping: Mutex<()>,
+    /// Held while a panel changes, from its state before to its state after
+    /// ([`Service::panel_change`]).
+    pub(crate) versioning: Mutex<()>,
     /// When each step of setting the project up started, for the logs.
     pub(crate) step_clock: Mutex<HashMap<CreationStep, Instant>>,
     /// How long a Project Agent turn may work inline before it is told to
@@ -186,6 +197,7 @@ impl Service {
             runtime.clone(),
         );
         pipeui.live_gpu = parts.live_gpu;
+        let browser = Browser::new(&parts.project.root, events.clone());
         let actions = Actions::new(
             events.clone(),
             runtime.clone(),
@@ -219,8 +231,10 @@ impl Service {
             pipeui,
             record: Mutex::new(None),
             editor: Editor::default(),
+            browser,
             builders_poll_ms: AtomicU64::new(BUILDERS_EVERY_MS),
             popping: Mutex::new(()),
+            versioning: Mutex::new(()),
             step_clock: Mutex::new(HashMap::new()),
             inline_ms: AtomicU64::new(INLINE_MS),
             settings_warned: AtomicBool::new(false),
@@ -366,6 +380,8 @@ impl Service {
                 self.stop_task(&task, Subject::Task(task.clone()));
             }
             Command::MessageTask { task, text } => self.message_task(task, text),
+            Command::LoadAgentDetail { task, run } => self.load_agent_detail(task, run),
+            Command::StopAgent { task, run } => self.stop_agent(task, run),
             Command::LoadTasks => self.load_tasks(),
             Command::LoadDiff(task) => self.load_diff(task),
             Command::LandTask(task) => self.land_command(task),
@@ -395,6 +411,9 @@ impl Service {
                 storage,
                 files,
             } => self.move_panel(&view, storage, &files),
+            Command::LoadPanelVersions(panel) => self.load_panel_versions(panel),
+            Command::LoadPanelVersion { panel, seq } => self.load_panel_version(panel, seq),
+            Command::RestorePanelVersion { panel, seq } => self.restore_command(&panel, seq),
             Command::SetPanelStorage(storage) => {
                 self.change_settings(&mut |settings| settings.panel_storage = storage);
             }
@@ -430,6 +449,7 @@ impl Service {
                 file,
             } => self.send_message(&conversation, text, None, Some(file)),
             Command::Pipe(command) => self.pipe(command),
+            Command::Browse(command) => self.browse(command),
         }
     }
 
@@ -605,10 +625,13 @@ impl Service {
     }
 
     /// RenameView: a title of one to [`MAX_TITLE_CHARS`] characters once
-    /// trimmed.
+    /// trimmed. The panel's file changes, so it keeps a version.
     fn rename_view(&self, id: &str, title: &str) {
         let title = title.trim();
-        self.change_view(id, &mut |workspace| {
+        let ids = [id.to_string()];
+        let _changing = self.panel_change();
+        self.before_panel_change(&ids);
+        let renamed = self.change_view(id, &mut |workspace| {
             if title.is_empty() {
                 return Err(TITLE_BLANK.to_string());
             }
@@ -619,6 +642,10 @@ impl Service {
             view.title = title.to_string();
             Ok(())
         });
+        if renamed {
+            let summary = format!("Renamed to “{title}”");
+            self.after_panel_change(&ids, ChangedBy::You, &summary);
+        }
     }
 
     /// MoveView: to `index`, or the end of the list when that is past it.
