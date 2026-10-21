@@ -26,6 +26,9 @@ error with a pointer to it.
 Only elements that a pipe or param names need an \"id\". Ids are 1-64 lowercase letters, \
 digits, \"-\" and \"_\", starting with a letter, and are shared by elements, sources, \
 transforms, commands and sinks.
+
+A panel lays out to its width, which may be a phone's: rows wrap and tables cut long cells \
+short, so never rely on fixed widths.
 ";
 
 /// The rules for pipes, after the generated sections.

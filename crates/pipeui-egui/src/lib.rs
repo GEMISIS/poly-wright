@@ -37,6 +37,7 @@ pub mod log;
 mod markdown;
 pub mod mdparse;
 pub mod media;
+pub mod page;
 pub mod schema;
 pub mod table;
 pub mod text;

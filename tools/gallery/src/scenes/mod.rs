@@ -22,10 +22,10 @@
 //! | `pipeline.rs` | panels arriving as they're built | panels pipeline |
 //! | `tree.rs` | project files drawn by the tree element | trees |
 //! | `live_view.rs` | a live view's frame, one waiting to connect, and a fake app's real frame | live views |
+//! | `narrow.rs` | a panel built to run off the side, kept to a narrow width | panel bounds |
 
 mod about;
 mod agents;
-mod live_view;
 mod common;
 mod components;
 mod creator;
@@ -33,6 +33,8 @@ mod drawer;
 mod editor;
 mod graph;
 mod landing;
+mod live_view;
+mod narrow;
 mod onboarding;
 mod panels;
 mod permissions;
@@ -143,5 +145,6 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(pipeline::scenes());
     scenes.extend(tree::scenes());
     scenes.extend(live_view::scenes());
+    scenes.extend(narrow::scenes());
     scenes
 }

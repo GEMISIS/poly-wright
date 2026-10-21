@@ -43,33 +43,60 @@ pub(crate) fn column(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     });
 }
 
-/// Children left to right, wrapping when asked.
+/// Children left to right, wrapping onto more lines when narrow; with
+/// `wrap: false`, on one line that scrolls sideways inside the row.
 pub(crate) fn row(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     let gap = gap(el, cx);
     let (cross, stretch) = align(el.str("align"));
+    let wrap = el.bool("wrap", true);
     let layout = Layout::left_to_right(cross)
         .with_cross_justify(stretch)
-        .with_main_wrap(el.bool("wrap", false));
-    ui.with_layout(layout, |ui| {
-        ui.spacing_mut().item_spacing = vec2(gap, gap);
-        children(ui, el, cx);
-    });
+        .with_main_wrap(wrap);
+    let mut draw = |ui: &mut Ui| {
+        ui.with_layout(layout, |ui| {
+            ui.spacing_mut().item_spacing = vec2(gap, gap);
+            children(ui, el, cx);
+        });
+    };
+    match wrap {
+        true => draw(ui),
+        false => {
+            egui::ScrollArea::horizontal()
+                .id_salt(el.id().with("across"))
+                .auto_shrink([true, true])
+                .show(ui, draw);
+        }
+    }
 }
 
-/// Children in equal columns, row by row.
+/// Children in equal columns, row by row, each laid out as wide as its
+/// cell and cut off at its edge.
 pub(crate) fn grid(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     let gap = gap(el, cx);
     let columns = el.f64("columns").unwrap_or(1.0).clamp(1.0, 12.0) as usize;
     let kids = &el.element.children;
+    let width = ui.available_width();
+    let cell = ((width - gap * (columns - 1) as f32) / columns as f32).max(0.0);
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing = vec2(gap, gap);
         for (row, chunk) in kids.chunks(columns).enumerate() {
-            ui.columns(columns, |cells| {
-                for (at, child) in chunk.iter().enumerate() {
-                    let pointer = child_pointer(el.pointer, row * columns + at);
-                    element(&mut cells[at], child, &pointer, cx);
-                }
-            });
+            let space = ui.available_rect_before_wrap();
+            let mut height = 0.0_f32;
+            for (at, child) in chunk.iter().enumerate() {
+                let index = row * columns + at;
+                let left = space.left() + at as f32 * (cell + gap);
+                let rect = Rect::from_min_size(pos2(left, space.top()), vec2(cell, space.height()));
+                let builder = UiBuilder::new()
+                    .max_rect(rect)
+                    .layout(Layout::top_down(Align::Min))
+                    .id_salt((el.key, index));
+                let mut pane = ui.new_child(builder);
+                let clip = Rect::from_x_y_ranges(rect.x_range(), pane.clip_rect().y_range());
+                pane.shrink_clip_rect(clip);
+                element(&mut pane, child, &child_pointer(el.pointer, index), cx);
+                height = height.max(pane.min_rect().height());
+            }
+            ui.advance_cursor_after_rect(Rect::from_min_size(space.min, vec2(width, height)));
         }
     });
 }

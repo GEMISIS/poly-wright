@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use super::*;
 
+mod bounds_tests;
 mod controls_tests;
 mod data_tests;
 mod form_tests;

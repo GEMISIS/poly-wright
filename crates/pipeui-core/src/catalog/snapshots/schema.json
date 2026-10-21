@@ -821,7 +821,7 @@
           "const": "row"
         },
         "wrap": {
-          "description": "Wrap onto more lines when narrow.",
+          "description": "Wrap onto more lines when narrow (default true); false keeps one line, which scrolls sideways inside the row.",
           "type": "boolean"
         }
       },

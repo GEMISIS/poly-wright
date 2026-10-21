@@ -180,7 +180,11 @@ pub(crate) const SPECS: &[ElementSpec] = &[
         &[
             GAP,
             ALIGN,
-            prop("wrap", PropType::Bool, "Wrap onto more lines when narrow."),
+            prop(
+                "wrap",
+                PropType::Bool,
+                "Wrap onto more lines when narrow (default true); false keeps one line, which scrolls sideways inside the row.",
+            ),
         ],
         r#"{"kind": "row", "children": [{"kind": "button", "id": "run", "label": "Run"}]}"#,
     ),
