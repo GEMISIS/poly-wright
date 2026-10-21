@@ -12,7 +12,7 @@
 //! assembles the real service from the constructors `main.rs` passes in, and
 //! [`services`] runs each service on a thread the process waits for before
 //! it exits, so the backend always shuts down (and Leviath's sidecar with
-//! it).
+//! it). [`gpu`] shares the window's GPU with live app views.
 
 pub mod audio_out;
 pub mod chat;
@@ -20,6 +20,7 @@ pub mod cli;
 pub mod crash;
 pub mod detach;
 pub mod env;
+pub mod gpu;
 pub mod headless;
 pub mod info;
 pub mod key;

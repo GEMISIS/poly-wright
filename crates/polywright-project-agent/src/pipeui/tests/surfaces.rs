@@ -95,17 +95,68 @@ fn framed(live: &LiveView) {
     });
 }
 
-#[test]
-fn the_game_preview_recipe_runs_a_live_app_end_to_end() {
+/// The game-preview recipe, its command this test binary as a fake app.
+fn game_preview() -> serde_json::Value {
     let exe = std::env::current_exe().unwrap();
     let mut doc = recipes::get("game-preview").unwrap().document();
-    let game = &mut doc["commands"]["game"];
-    game["argv"] = json!([
+    doc["commands"]["game"]["argv"] = json!([
         exe.to_string_lossy(),
         "--exact",
         "pipeui::tests::surfaces::fake_app_child",
         "--nocapture"
     ]);
+    doc
+}
+
+/// A window renderer that registers nothing.
+struct NoTextures;
+
+impl crate::Textures for NoTextures {
+    fn register(&self, _texture: &pipeui_sys::wgpu::Texture) -> u64 {
+        1
+    }
+
+    fn update(&self, _id: u64, _texture: &pipeui_sys::wgpu::Texture) {}
+
+    fn free(&self, _id: u64) {}
+}
+
+#[test]
+fn a_window_sharing_its_gpu_still_runs_a_file_only_app() {
+    let doc = game_preview();
+    let id = doc["id"].as_str().unwrap().to_owned();
+    let mut rig = rig(Vec::new(), AutonomyLevel::Autonomous, vec![view(doc, true)]);
+    rig.live_gpu = Some(crate::LiveGpu {
+        gpu: pipeui_sys::Gpu::headless().expect("a wgpu adapter"),
+        textures: Arc::new(NoTextures),
+        settings: pipeui_sys::Settings::default(),
+    });
+    let mut harness = rig.start();
+    panels(&mut harness);
+    let surfaces = harness
+        .all()
+        .into_iter()
+        .find_map(|event| match event {
+            Event::PipeSurfaces(surfaces) => Some(surfaces.0),
+            _ => None,
+        })
+        .expect("the window is sent its live views");
+    element(&harness, &id, click("run"));
+    harness.next("the view goes live", &|e| {
+        shows(e, &id, SurfaceStatus::Live)
+    });
+    let live = open_view(&surfaces, None);
+    framed(&live);
+    assert!(matches!(live.texture(), Some(None)));
+    element(&harness, &id, click("stop"));
+    harness.next("the view ends", &|e| shows(e, &id, SurfaceStatus::Ended));
+    harness.stop();
+}
+
+#[test]
+fn the_game_preview_recipe_runs_a_live_app_end_to_end() {
+    let mut doc = game_preview();
+    let game = &mut doc["commands"]["game"];
     game["surface"]["restart"] = json!("on_crash");
     game["surface"]["hidden"] = json!("stop");
     game["ports"] = json!({"out": {"echo": "application/json"}});

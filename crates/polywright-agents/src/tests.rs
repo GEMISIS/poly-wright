@@ -1423,6 +1423,9 @@ fn the_coder_writes_a_live_view_client_from_the_protocol_and_checks_it() {
         "`PIPEUI_VIEW`",
         "run exactly as before",
         "polywright surface-test -- <the app's run command",
+        "Start with the `file` profile",
+        "only when the user wants more speed",
+        "`--profile <that profile>`",
     ] {
         assert!(prompts.contains(words), "{words}");
     }

@@ -131,3 +131,32 @@ fn the_fast_path_reaches_the_view_and_only_visibility_changes_reach_the_host() {
     let first = live.view.wait_event(Duration::from_secs(5));
     assert!(matches!(first, Some(crate::Event::Descriptor(_))));
 }
+
+#[test]
+fn a_gpu_texture_is_published_once_and_read_without_waiting() {
+    let base = tempfile::tempdir().unwrap();
+    let plain = LiveView::new(view(base.path()), Box::new(|_| {}));
+    assert!(matches!(plain.texture(), Some(None)));
+    let slot = Arc::new(TextureSlot::default());
+    let live = LiveView::new(view(base.path()), Box::new(|_| {})).with_texture(Arc::clone(&slot));
+    assert!(matches!(live.texture(), Some(None)));
+    slot.set(Some(GpuTexture {
+        id: 7,
+        size: [4, 2],
+        readback: Arc::new(|| Ok(Canvas::new(4, 2))),
+        lease: Arc::new(()),
+    }));
+    let texture = live.texture().flatten().unwrap();
+    assert_eq!((texture.id, texture.size), (7, [4, 2]));
+    assert_eq!((texture.readback)().unwrap().width, 4);
+    assert_eq!(
+        format!("{texture:?}"),
+        "GpuTexture { id: 7, size: [4, 2], .. }"
+    );
+    // The UI never waits on the host's publishing.
+    let held = slot.0.lock().unwrap();
+    assert!(live.texture().is_none());
+    drop(held);
+    slot.set(None);
+    assert!(matches!(live.texture(), Some(None)));
+}

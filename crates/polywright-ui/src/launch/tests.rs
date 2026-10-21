@@ -121,3 +121,35 @@ fn a_zero_budget_closes_on_the_first_frame() {
     assert_eq!(budget.step(1), BudgetStep::Close);
     assert_eq!(budget.step(2), BudgetStep::Closed);
 }
+
+#[test]
+fn the_window_renders_on_hardware_and_the_backend_live_views_share() {
+    use wgpu::{Backend, DeviceType};
+    let platform = VIEWS_BACKEND.unwrap_or(Backend::Dx12);
+    let other = Backend::Gl;
+    let rank = adapter_rank;
+    assert!(rank(other, DeviceType::IntegratedGpu) > rank(platform, DeviceType::Cpu));
+    assert!(rank(platform, DeviceType::VirtualGpu) < rank(other, DeviceType::DiscreteGpu));
+    assert_eq!(
+        rank(platform, DeviceType::Other),
+        rank(platform, DeviceType::Cpu)
+    );
+    assert_eq!(
+        rank(platform, DeviceType::IntegratedGpu) > rank(other, DeviceType::DiscreteGpu),
+        VIEWS_BACKEND.is_some()
+    );
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
+    let chosen = select_adapter(&adapters, None).expect("an adapter");
+    assert!(adapters.contains(&chosen));
+    assert!(select_adapter(&[], None).is_err());
+    assert!(pick_adapter(&adapters, Some(&()), |_, ()| true).is_ok());
+    let none = pick_adapter(&adapters, Some(&()), |_, ()| false).unwrap_err();
+    assert_eq!(none, "no GPU adapter can draw this window");
+    let options = native_options(&config(None));
+    let WgpuSetup::CreateNew(setup) = &options.wgpu_options.wgpu_setup else {
+        unreachable!("eframe makes its own device")
+    };
+    let select = setup.native_adapter_selector.as_ref().expect("ours");
+    assert!(select(&adapters, None).is_ok());
+}

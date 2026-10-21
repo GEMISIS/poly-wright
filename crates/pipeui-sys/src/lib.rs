@@ -18,6 +18,10 @@
 //! texture and hands it to a [`GpuSink`], so the compositor owns the egui
 //! registration. [`read_rgba`] reads one back for snapshots.
 //!
+//! A host builds one backend per view with [`platform_backend`], and notes
+//! the launched app's pid in its [`Launched`], which the `iosurface`
+//! profile answers by.
+//!
 //! ```text
 //! app ── frame ──▶ Session ──▶ Backend::frame ── blit slot ─▶ target ──▶ GpuSink (egui)
 //!  ▲                              │                                        │
@@ -26,6 +30,7 @@
 
 pub mod dxgi;
 pub mod gpu;
+pub mod platform;
 
 #[cfg(target_os = "linux")]
 pub mod dmabuf;
@@ -38,6 +43,9 @@ pub use gpu::{
     Blit, Gpu, GpuSink, SLOT_FORMAT, TARGET_FORMAT, read_rgba, slot_texture, target_texture,
     write_texture,
 };
+pub use platform::{LAUNCH_WAIT, Launched, platform_backend};
+/// The wgpu this crate's textures are, for a host to name them by.
+pub use wgpu;
 
 /// The `dxgi` profile's name.
 pub const DXGI: &str = "dxgi";

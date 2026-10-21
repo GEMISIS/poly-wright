@@ -37,7 +37,7 @@ use polywright_landing::FsLander;
 use polywright_leviath::Rage;
 use polywright_leviath::{LeviathBackend, LeviathParts};
 use polywright_llm::{KeyScope, KeyringCredentials, MetaReasoner};
-use polywright_project_agent::{PanelValidator, ServiceParts};
+use polywright_project_agent::{LiveGpu, PanelValidator, ServiceParts};
 use polywright_ui::{
     APP_ID, APP_NAME, LaunchConfig, NativeMenu, Notification, Notifier, PolyWrightApp, Services,
     WebPanels, native_options,
@@ -67,7 +67,7 @@ fn run(services: &Arc<ServiceThreads>) -> u8 {
     // window would repaint, and `chat` rings it for each line typed.
     let bell = Doorbell::default();
     let run_service = |request: ServiceRequest| {
-        let parts = service_parts(request.project, &request.profile);
+        let parts = service_parts(request.project, &request.profile, None);
         services.spawn(parts, bell.repaint())
     };
     let wait = || bell.wait(POLL_INTERVAL);
@@ -134,8 +134,9 @@ impl SandboxTools for SystemSandboxTools {
     }
 }
 
-/// The real service parts for `project`, in `profile`.
-fn service_parts(project: Project, profile: &Profile) -> ServiceParts {
+/// The real service parts for `project`, in `profile`, sharing `live_gpu`
+/// with its live app views.
+fn service_parts(project: Project, profile: &Profile, live_gpu: Option<LiveGpu>) -> ServiceParts {
     let transforms = Arc::new(pipeui_wasm::WasmRunner::new(
         pipeui_wasm::RunnerOptions::default(),
     ));
@@ -167,7 +168,10 @@ fn service_parts(project: Project, profile: &Profile) -> ServiceParts {
                 .unwrap_or_default(),
         },
     };
-    parts::build(project, &SystemEnv, makers)
+    ServiceParts {
+        live_gpu,
+        ..parts::build(project, &SystemEnv, makers)
+    }
 }
 
 /// The system's folder dialog. `rfd` shows the native one on macOS and Windows,
@@ -290,10 +294,15 @@ fn launch_gui(cfg: LaunchConfig, services: Arc<ServiceThreads>) -> anyhow::Resul
         // which holds this link, is dropped.
         let launcher = services.spawn_launcher(launcher_parts(&profile), repaint);
         let threads = Arc::clone(&services);
+        // Live app views share the window's GPU when it renders with wgpu.
+        let live_gpu = cc
+            .wgpu_render_state
+            .as_ref()
+            .map(|state| polywright::gpu::live_gpu(&state.device, &state.queue, &state.renderer));
         let open_project = Box::new(move |project: Project| {
             let ctx = ctx.clone();
             let repaint: Repaint = Arc::new(move || ctx.request_repaint());
-            threads.spawn(service_parts(project, &profile), repaint)
+            threads.spawn(service_parts(project, &profile, live_gpu.clone()), repaint)
         });
         let services = Services {
             launcher,

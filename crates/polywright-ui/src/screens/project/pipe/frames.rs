@@ -8,6 +8,14 @@
 //!   the app's file), so the copy is plain. The board is only ever
 //!   `try_lock`ed: while the hub writes it the last mirrored frame shows,
 //!   and the window draws again to look.
+//! - **GPU frames:** a frame whose layout names a GPU profile is in the
+//!   texture the host registered with the renderer ([`GpuTexture`]), which
+//!   is handed over as it is. A view that falls back to `file` is mirrored
+//!   from its board again, whole. Snapshots read the texture back on a
+//!   thread of their own. When a GPU view closes, its last frame is read
+//!   back the same way and mirrored as pixels, so the renderer keeps it in
+//!   a texture of its own; only then does the mirror let go of the host's
+//!   registration.
 //! - **Presented:** once a panel is drawn, each frame handed to it is
 //!   reported on screen ([`LiveFrames::finish`]), so the app hears `shown`.
 //! - **Fast path:** input from a view whose input goes nowhere but the app
@@ -18,12 +26,59 @@
 //! - **Reserved:** the window's own menu shortcuts never reach an app.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-use eframe::egui::{ColorImage, Context, KeyboardShortcut};
+use eframe::egui::{ColorImage, Context, KeyboardShortcut, TextureId};
 use pipeui_core::wellknown::SurfaceInput;
 use pipeui_egui::{CpuImage, Damage, Frame, FrameHost, FrameImage};
-use pipeui_surface::{Arrived, Canvas, FrameReady, LiveView, SurfaceRegistry};
+use pipeui_surface::{Arrived, Canvas, FrameReady, GpuTexture, LiveView, SurfaceRegistry};
+
+/// The profile whose frames are on the board.
+const FILE: &str = "file";
+
+/// A readback's answer, once there is one.
+type Answer = Arc<OnceLock<Result<Canvas, String>>>;
+
+/// Answers a readback that never did, as it is dropped: a thread that
+/// couldn't start, or one that stopped short.
+struct Unanswered(Answer);
+
+impl Drop for Unanswered {
+    fn drop(&mut self) {
+        let _ = self.0.set(Err("the readback didn't finish".to_owned()));
+    }
+}
+
+/// A readback in flight, on a thread of its own: polled, never waited on.
+#[derive(Debug)]
+struct Reading(Answer);
+
+impl Reading {
+    /// Read `texture` back.
+    fn start(texture: &GpuTexture) -> Self {
+        let answer = Answer::default();
+        let (unanswered, readback) = (
+            Unanswered(Arc::clone(&answer)),
+            Arc::clone(&texture.readback),
+        );
+        let thread = std::thread::Builder::new().name("pipeui-readback".to_owned());
+        let _started = thread.spawn(move || {
+            let _ = unanswered.0.set(readback());
+        });
+        Self(answer)
+    }
+
+    /// The pixels, or why there are none; `None` while reading.
+    fn poll(&self) -> Option<Result<Canvas, String>> {
+        self.0.get().cloned()
+    }
+}
+
+/// `canvas` as an egui image.
+fn image(canvas: &Canvas) -> ColorImage {
+    let size = [canvas.width as usize, canvas.height as usize];
+    ColorImage::from_rgba_unmultiplied(size, &canvas.rgba)
+}
 
 /// Where a view's input may go beside the engine: the window's live views,
 /// and the views (of the panel being drawn) wired straight to their app.
@@ -90,6 +145,16 @@ struct Mirror {
     unshown: Option<u64>,
     /// Whether it was handed to the renderer since the last report.
     handed: bool,
+    /// The newest frame's texture, when it came by a GPU profile.
+    gpu: Option<GpuTexture>,
+    /// A snapshot's readback, in flight.
+    snapshot: Option<Reading>,
+    /// A closed view's last GPU frame, being read back to keep.
+    keeping: Option<Reading>,
+    /// Whether these pixels are a closed view's last GPU frame, kept.
+    kept: bool,
+    /// Whether the pixels were handed to the renderer since they were kept.
+    taken: bool,
 }
 
 impl Mirror {
@@ -100,7 +165,7 @@ impl Mirror {
         let rects = ready
             .damage
             .as_ref()
-            .filter(|_| self.size == size && self.version > 0);
+            .filter(|_| self.size == size && self.version > 0 && self.gpu.is_none());
         self.damage = match rects {
             Some(rects) => {
                 let row = size[0] * 4;
@@ -123,11 +188,46 @@ impl Mirror {
                 Vec::new()
             }
         };
+        self.gpu = None;
         self.size = size;
         self.base = self.version;
         self.version = version;
         self.dropped = ready.dropped;
         self.unshown = Some(ready.seq);
+    }
+
+    /// Show `ready`, a GPU frame in `texture`. It becomes `version`.
+    fn texture(&mut self, texture: GpuTexture, ready: &FrameReady, version: u64) {
+        self.size = texture.size.map(|side| side as usize);
+        self.gpu = Some(texture);
+        self.damage.clear();
+        self.base = self.version;
+        self.version = version;
+        self.dropped = ready.dropped;
+        self.unshown = Some(ready.seq);
+    }
+
+    /// A closed view's mirror: whether to keep it, asking `egui` to draw
+    /// again while there is more to do. A GPU frame is read back first and
+    /// becomes these pixels, as the next of `versions`; the mirror goes
+    /// once the renderer has taken them, or straight away for pixels it
+    /// already has.
+    fn keep(&mut self, egui: &Context, versions: &mut u64) -> bool {
+        let Some(texture) = &self.gpu else {
+            return self.kept && !self.taken;
+        };
+        let reading = self.keeping.get_or_insert_with(|| Reading::start(texture));
+        let canvas = reading.poll().transpose().map_err(drop);
+        if let Ok(Some(canvas)) = &canvas {
+            *versions += 1;
+            self.size = [canvas.width as usize, canvas.height as usize];
+            self.rgba.clone_from(&canvas.rgba);
+            self.damage.clear();
+            (self.base, self.version) = (self.version, *versions);
+            (self.gpu, self.keeping, self.kept, self.taken) = (None, None, true, false);
+        }
+        egui.request_repaint();
+        canvas.is_ok()
     }
 }
 
@@ -157,7 +257,9 @@ impl LiveFrames {
             .as_ref()
             .and_then(|registry| registry.try_surfaces());
         if let Some(open) = open {
-            self.mirrors.retain(|surface, _| open.contains(surface));
+            let (egui, versions) = (&self.egui, &mut self.versions);
+            self.mirrors
+                .retain(|surface, mirror| open.contains(surface) || mirror.keep(egui, versions));
         }
         self.fast.registry = registry;
     }
@@ -196,20 +298,23 @@ impl LiveFrames {
         }
     }
 
-    /// Bring `surface`'s mirror up to its newest frame, if the registry
-    /// and the board are free; else ask to draw again.
+    /// Bring `surface`'s mirror up to its newest frame, if the registry,
+    /// the board and the texture are free; else ask to draw again.
     fn refresh(&mut self, surface: &str) {
         let Some(live) = self.fast.live(surface) else {
             return;
         };
-        let Some(canvas) = live.board().try_lock() else {
+        let (Some(canvas), Some(texture)) = (live.board().try_lock(), live.texture()) else {
             self.egui.request_repaint();
             return;
         };
         if let Some(ready) = live.take_frame() {
             self.versions += 1;
             let mirror = self.mirrors.entry(surface.to_owned()).or_default();
-            mirror.copy(&canvas, &ready, self.versions);
+            match texture.filter(|_| ready.layout.profile != FILE) {
+                Some(texture) => mirror.texture(texture, &ready, self.versions),
+                None => mirror.copy(&canvas, &ready, self.versions),
+            }
         }
     }
 }
@@ -219,16 +324,23 @@ impl FrameHost for LiveFrames {
         self.refresh(surface);
         let mirror = self.mirrors.get_mut(surface)?;
         mirror.handed = true;
+        let image = match &mirror.gpu {
+            Some(texture) => FrameImage::Texture(TextureId::User(texture.id)),
+            None => {
+                mirror.taken = true;
+                FrameImage::Cpu(CpuImage {
+                    rgba: &mirror.rgba,
+                    stride: mirror.size[0] * 4,
+                    base: mirror.base,
+                    damage: &mirror.damage,
+                })
+            }
+        };
         Some(Frame {
             size: mirror.size,
             version: mirror.version,
             dropped: mirror.dropped,
-            image: FrameImage::Cpu(CpuImage {
-                rgba: &mirror.rgba,
-                stride: mirror.size[0] * 4,
-                base: mirror.base,
-                damage: &mirror.damage,
-            }),
+            image,
         })
     }
 
@@ -236,12 +348,22 @@ impl FrameHost for LiveFrames {
         self.fast.deliver(view, surface, event)
     }
 
+    /// A CPU frame's pixels at once; a GPU frame's once its readback,
+    /// started by the first ask, is done.
     fn readback(&mut self, surface: &str) -> Option<ColorImage> {
-        let mirror = self.mirrors.get(surface)?;
-        Some(ColorImage::from_rgba_unmultiplied(
-            mirror.size,
-            &mirror.rgba,
-        ))
+        let mirror = self.mirrors.get_mut(surface)?;
+        let Some(texture) = &mirror.gpu else {
+            return Some(ColorImage::from_rgba_unmultiplied(
+                mirror.size,
+                &mirror.rgba,
+            ));
+        };
+        let reading = mirror
+            .snapshot
+            .get_or_insert_with(|| Reading::start(texture));
+        let done = reading.poll()?;
+        mirror.snapshot = None;
+        done.ok().map(|canvas| image(&canvas))
     }
 
     fn reserved(&self) -> &[KeyboardShortcut] {

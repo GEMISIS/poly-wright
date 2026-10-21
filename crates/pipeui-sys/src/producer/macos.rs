@@ -1,7 +1,8 @@
 //! The `iosurface` app side, exactly as protocol §4.1 says: look the
 //! service up, send one request with a send-once reply right, take the
 //! surfaces from the reply's port descriptors, and draw with the CPU under
-//! `IOSurfaceLock`.
+//! `IOSurfaceLock`. [`run`] shows one frame and leaves; [`serve`] is a
+//! whole conformant app, for `surface-test`'s GPU checks.
 
 use std::ffi::CString;
 
@@ -15,6 +16,7 @@ use mach2::message::{
 use mach2::port::{MACH_PORT_NULL, MACH_PORT_RIGHT_RECEIVE};
 use mach2::traps::mach_task_self;
 use objc2_io_surface::IOSurfaceLockOptions;
+use serde_json::{Value, json};
 
 use super::{App, bgra};
 use crate::iosurface::{PROFILE, REPLY_ID, REQUEST_ID, STATUS_OK, Surface};
@@ -112,6 +114,64 @@ pub fn draw(surface: &Surface, seq: u64) {
     }
     // SAFETY: unlocks the lock taken above.
     unsafe { raw.unlock(IOSurfaceLockOptions::empty(), std::ptr::null_mut()) };
+}
+
+/// One generation's surfaces, and which slots the app owns.
+struct Ring {
+    /// The generation.
+    generation: u64,
+    /// Its surfaces, in slot order.
+    surfaces: Vec<Surface>,
+    /// Per slot: whether the app owns it.
+    owned: Vec<bool>,
+}
+
+impl Ring {
+    /// Fetch the generation a `welcome` or `resize` announces.
+    fn fetch(line: &Value) -> Self {
+        let generation = line["generation"].as_u64().unwrap_or_default();
+        let name = line["mach"].as_str().unwrap_or_default();
+        let surfaces = fetch(name, generation).expect("fetch the surfaces");
+        let owned = vec![true; surfaces.len()];
+        Self {
+            generation,
+            surfaces,
+            owned,
+        }
+    }
+}
+
+/// A conformant app on the profile, as `surface-test` checks one, from the
+/// launch environment `env`: a frame per `shown` into a slot it owns, each
+/// `resize` followed, until the host says `bye`. Returns the frames sent.
+pub fn serve(env: &[(String, String)]) -> u64 {
+    let (mut app, welcome) = App::launch(env, &[PROFILE]);
+    let mut ring = Ring::fetch(&welcome);
+    let (mut seq, mut want) = (0, true);
+    loop {
+        let free = ring.owned.iter().position(|&owned| owned);
+        if let Some(slot) = free.filter(|_| want) {
+            (seq, want) = (seq + 1, false);
+            draw(&ring.surfaces[slot], seq);
+            ring.owned[slot] = false;
+            let generation = ring.generation;
+            app.send(&json!({"t": "frame", "slot": slot, "seq": seq, "generation": generation}));
+        }
+        let line = app.receive();
+        match line["t"].as_str().unwrap_or_default() {
+            "release" => {
+                let slot = line["slot"].as_u64().unwrap_or_default() as usize;
+                ring.owned
+                    .get_mut(slot)
+                    .into_iter()
+                    .for_each(|owned| *owned = true);
+            }
+            "shown" => want = true,
+            "resize" => (ring, want) = (Ring::fetch(&line), true),
+            "bye" => return seq,
+            _ => {}
+        }
+    }
 }
 
 /// A whole app, as a launched child runs it: hello, fetch, draw frame 1

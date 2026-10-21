@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use eframe::egui;
+use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew, wgpu};
 use polywright_core::Project;
 use polywright_core::profile::Profile;
 
@@ -136,11 +137,77 @@ pub fn native_options(config: &LaunchConfig) -> eframe::NativeOptions {
     eframe::NativeOptions {
         viewport,
         renderer: eframe::Renderer::Wgpu,
+        wgpu_options: wgpu_options(),
         centered: true,
         persist_window: true,
         persistence_path: config.profile.storage_file(),
         ..Default::default()
     }
+}
+
+/// The wgpu backend live app views' GPU profile needs the window to render
+/// with, since the window's device makes their surfaces: Vulkan on Linux
+/// (`dmabuf`), Metal on macOS (`iosurface`). Windows' `dxgi` copies through
+/// the CPU, so any backend does there.
+const VIEWS_BACKEND: Option<wgpu::Backend> = if cfg!(target_os = "linux") {
+    Some(wgpu::Backend::Vulkan)
+} else if cfg!(target_os = "macos") {
+    Some(wgpu::Backend::Metal)
+} else {
+    None
+};
+
+/// eframe's wgpu settings, with [`select_adapter`] choosing the adapter.
+fn wgpu_options() -> WgpuConfiguration {
+    let setup = WgpuSetupCreateNew {
+        native_adapter_selector: Some(Arc::new(select_adapter)),
+        ..WgpuSetupCreateNew::without_display_handle()
+    };
+    WgpuConfiguration {
+        wgpu_setup: WgpuSetup::CreateNew(setup),
+        ..WgpuConfiguration::default()
+    }
+}
+
+/// How much an adapter is wanted, of those that can draw the window: real
+/// hardware first, then [`VIEWS_BACKEND`] (so a Linux window with Vulkan
+/// never settles for GL), then a discrete GPU over an integrated one.
+pub(crate) fn adapter_rank(backend: wgpu::Backend, device: wgpu::DeviceType) -> (bool, bool, u8) {
+    let kind = match device {
+        wgpu::DeviceType::DiscreteGpu => 3,
+        wgpu::DeviceType::IntegratedGpu => 2,
+        wgpu::DeviceType::VirtualGpu => 1,
+        wgpu::DeviceType::Cpu | wgpu::DeviceType::Other => 0,
+    };
+    (kind > 1, Some(backend) == VIEWS_BACKEND, kind)
+}
+
+/// The adapter the window renders with: of `adapters` that can draw to
+/// `surface`, the one [`adapter_rank`] wants most.
+fn select_adapter(
+    adapters: &[wgpu::Adapter],
+    surface: Option<&wgpu::Surface<'_>>,
+) -> Result<wgpu::Adapter, String> {
+    pick_adapter(adapters, surface, wgpu::Adapter::is_surface_supported)
+}
+
+/// Of `adapters` that can draw to `surface` (as `draws` says), the one
+/// [`adapter_rank`] wants most.
+pub(crate) fn pick_adapter<S>(
+    adapters: &[wgpu::Adapter],
+    surface: Option<&S>,
+    draws: impl Fn(&wgpu::Adapter, &S) -> bool,
+) -> Result<wgpu::Adapter, String> {
+    let usable = adapters
+        .iter()
+        .filter(|adapter| surface.is_none_or(|surface| draws(adapter, surface)));
+    usable
+        .max_by_key(|adapter| {
+            let info = adapter.get_info();
+            adapter_rank(info.backend, info.device_type)
+        })
+        .cloned()
+        .ok_or_else(|| "no GPU adapter can draw this window".to_owned())
 }
 
 /// What the frame loop should do about `--exit-after-frames` this frame.

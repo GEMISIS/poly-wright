@@ -50,7 +50,7 @@ pub use hub::{Hub, HubConfig, Seams, View, ViewConfig};
 pub use model::{
     Hidden, InPort, Layout, MAX_SIDE, MimeClass, OutPort, PortData, PortKind, Ports, Size, Timing,
 };
-pub use registry::{LiveView, OnVisible, SurfaceRegistry, Wake};
+pub use registry::{GpuTexture, LiveView, OnVisible, Readback, SurfaceRegistry, TextureSlot, Wake};
 pub use seams::{Clock, OsRng, Rng, Spawner, SystemClock, ThreadSpawner};
 pub use session::{Arrived, Input, Session, SessionConfig};
 pub use transport::{Conn, Listener, PlatformTransport, Transport, Writer};

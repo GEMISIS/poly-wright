@@ -1,21 +1,34 @@
 //! `polywright surface-test [--size WxH] [--frames N] [--echo] [--limits]
-//! [--png FILE] -- <argv>`: run an app under a test host and check its app
-//! view client against the protocol (pipeui-surface's conformance harness).
+//! [--profile NAME] [--png FILE] -- <argv>`: run an app under a test host
+//! and check its app view client against the protocol (pipeui-surface's
+//! conformance harness).
 //!
 //! It prints the report: each check, the first problem and how to fix it.
 //! With `--png` it saves the last frame. It succeeds only when every check
 //! passes, which is what an agent that wrote the client looks for. The app
 //! is started through [`polywright_core::process`], in a process group of
 //! its own that is stopped when the checks end.
+//!
+//! `--profile` picks how frames travel: `file` (the default, and what
+//! every client must do), or this platform's GPU profile (`iosurface`,
+//! `dmabuf` or `dxgi`), which the test host offers on a GPU of its own and
+//! the app must be welcomed on; its last frame is read back from the GPU.
 
 use std::ffi::OsStr;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::Child;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use pipeui_surface::conformance::{self, AppProcess, Options};
+use anyhow::Context;
+use pipeui_surface::conformance::{self, AppProcess, GpuProfile, Options};
+use pipeui_surface::proto::Rect;
 use pipeui_surface::{Hub, HubConfig, Seams, Size};
+use pipeui_sys::{Gpu, GpuSink, Launched, Settings, wgpu};
 use polywright_core::process;
+
+/// The profiles `--profile` takes.
+pub const PROFILES: [&str; 4] = ["file", "iosurface", "dmabuf", "dxgi"];
 
 /// Starts the app: its program and arguments, and the variables the test
 /// host adds. The binary passes [`spawn_app`]; tests pass a fake app.
@@ -54,17 +67,93 @@ pub struct Request {
     pub echo: bool,
     /// Whether to check the largest frame too.
     pub limits: bool,
+    /// How frames travel: `file`, or this platform's GPU profile.
+    pub profile: String,
     /// Where to save the last frame.
     pub png: Option<PathBuf>,
     /// The app's program and arguments.
     pub argv: Vec<String>,
 }
 
+/// Keeps the newest texture a GPU profile was handed.
+struct Newest(Arc<Mutex<Option<wgpu::Texture>>>);
+
+impl GpuSink for Newest {
+    fn frame(&mut self, texture: &wgpu::Texture, _damage: Option<&[Rect]>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(texture.clone());
+    }
+}
+
+/// A GPU profile under test, and the app it answers.
+struct UnderTest {
+    /// The profile.
+    gpu: GpuProfile,
+    /// The app, once launched.
+    app: Arc<Launched>,
+}
+
+/// `profile`'s backend on a GPU of the test host's own, when it is this
+/// platform's.
+fn gpu_profile(profile: &str, gpu: Option<Gpu>) -> anyhow::Result<UnderTest> {
+    // An explicit `--profile dxgi` is the setting that turns it on.
+    let settings = Settings { dxgi: true };
+    let platform = pipeui_sys::profiles(settings);
+    if !platform.iter().any(|offered| offered == profile) {
+        let here = platform.join(" or ");
+        anyhow::bail!("the {profile} profile isn't on this platform: test {here}");
+    }
+    let gpu = gpu.with_context(|| {
+        format!("this machine has no GPU adapter to test the {profile} profile on; test file")
+    })?;
+    let newest = Arc::new(Mutex::new(None));
+    let app = Arc::new(Launched::default());
+    let sink = Box::new(Newest(Arc::clone(&newest)));
+    let made = pipeui_sys::platform_backend(settings, gpu.clone(), sink, Arc::clone(&app));
+    let last_frame = Box::new(move || {
+        let texture = newest
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        texture.and_then(|texture| pipeui_sys::read_rgba(&gpu, &texture).ok())
+    });
+    let unable = format!("this GPU can't do the {profile} profile; test file");
+    made.map_err(anyhow::Error::msg)
+        .and_then(|backend| backend.context(unable))
+        .map(|backend| UnderTest {
+            gpu: GpuProfile {
+                backend,
+                last_frame,
+            },
+            app,
+        })
+}
+
 /// Run the checks against the app `spawn` starts, print the report to
 /// `out`, save the last frame when asked, and fail unless every check
 /// passed.
 pub fn run(request: &Request, spawn: &SpawnApp, out: &mut dyn Write) -> anyhow::Result<()> {
-    let hub = Hub::new(HubConfig::default(), Seams::default());
+    run_on(request, spawn, out, &Gpu::headless)
+}
+
+/// [`run`], a GPU profile on the GPU `gpu` gives.
+pub fn run_on(
+    request: &Request,
+    spawn: &SpawnApp,
+    out: &mut dyn Write,
+    gpu: &dyn Fn() -> Option<Gpu>,
+) -> anyhow::Result<()> {
+    let profile = request.profile.as_str();
+    let under = match profile {
+        "file" => None,
+        gpu_name => Some(gpu_profile(gpu_name, gpu())?),
+    };
+    let mut profiles = vec![profile.to_owned(), "file".to_owned()];
+    profiles.dedup();
+    let config = HubConfig {
+        profiles,
+        ..HubConfig::default()
+    };
+    let hub = Hub::new(config, Seams::default());
     let size = request.size;
     let options = Options {
         size: Size::new(size.width, size.height, 1.0),
@@ -73,8 +162,14 @@ pub fn run(request: &Request, spawn: &SpawnApp, out: &mut dyn Write) -> anyhow::
         limits: request.limits,
         ..Options::default()
     };
-    let launch = |env: &[(String, String)]| spawn(&request.argv, env);
-    let report = conformance::run(&hub, &launch, &options);
+    let (gpu, app) = under.map(|under| (under.gpu, under.app)).unzip();
+    let launch = |env: &[(String, String)]| {
+        let launched = spawn(&request.argv, env)?;
+        let pid = launched.pid();
+        app.iter().zip(pid).for_each(|(app, pid)| app.started(pid));
+        Ok(launched)
+    };
+    let report = conformance::run_gpu(&hub, &launch, &options, gpu);
     write!(out, "{}", report.text())?;
     if let Some(path) = &request.png {
         match report.png() {
@@ -119,6 +214,10 @@ impl AppProcess for App {
     fn kill(&mut self) {
         process::kill_group(self.0.id());
         let _ = self.0.wait();
+    }
+
+    fn pid(&self) -> Option<u32> {
+        Some(self.0.id())
     }
 }
 

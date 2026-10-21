@@ -1,11 +1,13 @@
 use std::process::Command;
 
+use pipeui_surface::conformance::{AppProcess, GpuProfile, Options, run_gpu};
 use pipeui_surface::model::{Layout, Size};
 use pipeui_surface::proto::Format;
 use pipeui_surface::{Hub, HubConfig, Seams, ViewConfig};
 
 use super::*;
-use crate::producer::macos::{draw, fetch, run};
+use crate::producer::macos::{draw, fetch, run, serve};
+use crate::read_rgba;
 use crate::tests::{CHILD, WAIT, assert_pattern, first_frame, gpu, launch, sink};
 
 fn layout(width: u32, height: u32) -> Layout {
@@ -52,6 +54,62 @@ fn a_launched_app_fetches_the_hosts_surfaces_and_its_frame_arrives_pixel_for_pix
     assert_eq!((texture.width(), texture.height()), (40, 24));
     assert_pattern(&gpu, &texture, 1);
     assert!(child.wait().unwrap().success());
+}
+
+/// An app on its own thread, as surface-test launches one.
+struct Served(Option<std::thread::JoinHandle<u64>>);
+
+impl AppProcess for Served {
+    fn kill(&mut self) {
+        let sent = self.0.take().map(|thread| thread.join().unwrap());
+        assert!(sent.is_some_and(|sent| sent > 3), "{sent:?}");
+    }
+
+    fn pid(&self) -> Option<u32> {
+        Some(std::process::id())
+    }
+}
+
+#[test]
+fn a_conformant_app_passes_every_check_on_the_profile() {
+    let gpu = gpu();
+    let (sink, shown) = sink();
+    let app = Arc::new(crate::Launched::default());
+    let backend = crate::platform_backend(crate::Settings::default(), gpu.clone(), sink, {
+        Arc::clone(&app)
+    });
+    let base = tempfile::tempdir().unwrap();
+    let hub = Hub::new(
+        HubConfig {
+            base_dir: base.path().to_owned(),
+            profiles: crate::profiles(crate::Settings::default()),
+        },
+        Seams::default(),
+    );
+    let spawn = |env: &[(String, String)]| {
+        let env = env.to_vec();
+        let served = Served(Some(std::thread::spawn(move || serve(&env))));
+        app.started(served.pid().unwrap());
+        Ok(Box::new(served) as Box<dyn AppProcess>)
+    };
+    let options = Options {
+        size: Size::new(32, 24, 1.0),
+        frames: 3,
+        ..Options::default()
+    };
+    let last = Box::new(move || {
+        let texture = shown.try_iter().last().map(|(texture, _)| texture);
+        texture.and_then(|texture| read_rgba(&gpu, &texture).ok())
+    });
+    let gpu = GpuProfile {
+        backend: backend.unwrap().unwrap(),
+        last_frame: last,
+    };
+    let report = run_gpu(&hub, &spawn, &options, Some(gpu));
+    assert!(report.passed(), "{}", report.text());
+    let frame = report.last_frame.unwrap();
+    assert_eq!((frame.width, frame.height), (24, 18));
+    assert!(pipeui_surface::fake::decode_seq(&frame).is_some_and(|seq| seq > 3));
 }
 
 #[test]

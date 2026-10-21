@@ -349,6 +349,7 @@ fn run_surface_test(
         frames: args.frames,
         echo: args.echo,
         limits: args.limits,
+        profile: args.profile,
         png: args.png,
         argv: args.argv,
     };

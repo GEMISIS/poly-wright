@@ -21,8 +21,14 @@
 //!   error on its descriptor and in the error strip, with what to check.
 //!
 //! `restart: on_crash` is the engine's, since it starts runs.
+//!
+//! GPU profiles ([`gpu`]): with the window's GPU, a view whose command
+//! allows `gpu` gets the platform's backend, which answers only the app the
+//! runner launched for it ([`PolySurfaceHost::started`]), and publishes
+//! its texture for the UI in the view's [`TextureSlot`].
 
 mod convert;
+pub(crate) mod gpu;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -38,8 +44,9 @@ use pipeui_core::payload::Payload;
 use pipeui_core::wellknown::SurfaceProblem;
 use pipeui_surface::{
     Backend, Clock, Descriptor, Event, Hub, LiveView, Ports, Size, Spawner, Status,
-    SurfaceRegistry, View, ViewConfig,
+    SurfaceRegistry, TextureSlot, View, ViewConfig,
 };
+use pipeui_sys::Launched;
 
 use pipeui_surface::Arrived;
 
@@ -54,19 +61,28 @@ pub(crate) const FIRST_SIZE: Size = Size {
 /// flags and its connect deadline again.
 pub(crate) const POLL: Duration = Duration::from_millis(50);
 
+/// What a view's GPU backend reports to.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct ViewLink {
+    /// Where its texture is published, for the UI.
+    pub(crate) texture: Arc<TextureSlot>,
+    /// The app it answers, once the runner launched it.
+    pub(crate) app: Arc<Launched>,
+}
+
 /// The frame paths this build can offer, and the backends behind them.
 pub(crate) trait Backends: Send + Sync {
     /// The host's profile preference, best first, for the hub; `file` is
     /// always possible.
     fn profiles(&self) -> Vec<String>;
 
-    /// Fresh backends for a view whose command allows `order`, best first.
-    fn backends(&self, order: &[ProfileChoice]) -> Vec<Box<dyn Backend>>;
+    /// Fresh backends for a view whose command allows `order`, best first,
+    /// reporting to `link`.
+    fn backends(&self, order: &[ProfileChoice], link: &ViewLink) -> Vec<Box<dyn Backend>>;
 }
 
-/// The `file` profile only: what every platform has until pipeui-sys
-/// brings its GPU backends. `gpu` then expands to the platform's own
-/// (IOSurface on macOS) here: offered when `order` puts it before `file`.
+/// The `file` profile only: a window with no GPU of its own to share
+/// (glow, headless, tests). [`gpu::GpuBackends`] is the rest.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct FileOnly;
 
@@ -75,7 +91,7 @@ impl Backends for FileOnly {
         vec!["file".to_owned()]
     }
 
-    fn backends(&self, _order: &[ProfileChoice]) -> Vec<Box<dyn Backend>> {
+    fn backends(&self, _order: &[ProfileChoice], _link: &ViewLink) -> Vec<Box<dyn Backend>> {
         Vec::new()
     }
 }
@@ -112,6 +128,8 @@ struct Open {
     ports: Ports,
     /// Whether the host closed it.
     closed: Arc<AtomicBool>,
+    /// The app its GPU profile answers.
+    app: Arc<Launched>,
 }
 
 /// pipeui's live app views, for one project window. See the
@@ -142,6 +160,14 @@ impl PolySurfaceHost {
         Arc::clone(&self.parts.registry)
     }
 
+    /// The runner launched `run`'s app as process `pid`: its GPU profile
+    /// answers that process and its descendants.
+    pub(crate) fn started(&self, run: RunId, pid: u32) {
+        if let Some(open) = self.views().get(&run) {
+            open.app.started(pid);
+        }
+    }
+
     /// Close every view: the window is closing.
     pub(crate) fn close_all(&self) {
         let runs: Vec<RunId> = self.views().keys().copied().collect();
@@ -167,7 +193,8 @@ impl SurfaceHost for PolySurfaceHost {
         };
         config.ports = ports.clone();
         config.max_fps = options.max_fps;
-        let backends = parts.backends.backends(&options.profile_order());
+        let link = ViewLink::default();
+        let backends = parts.backends.backends(&options.profile_order(), &link);
         let view = parts.hub.open(config, backends).map_err(|error| {
             let message = format!("the live view couldn't be set up: {error}");
             PortError::new(PortErrorKind::Io, message)
@@ -183,7 +210,8 @@ impl SurfaceHost for PolySurfaceHost {
                 }
             })
         };
-        let live = Arc::new(LiveView::new(Arc::clone(&view), on_visible));
+        let live = LiveView::new(Arc::clone(&view), on_visible).with_texture(link.texture);
+        let live = Arc::new(live);
         let closed = Arc::new(AtomicBool::new(false));
         let env = convert::env(view.env());
         self.views().insert(
@@ -193,6 +221,7 @@ impl SurfaceHost for PolySurfaceHost {
                 live: Arc::clone(&live),
                 ports,
                 closed: Arc::clone(&closed),
+                app: link.app,
             },
         );
         parts.registry.insert(Arc::clone(&live));

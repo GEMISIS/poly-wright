@@ -12,15 +12,20 @@
 //! [`Wake`], so a lookup that met a writer is simply tried again next
 //! frame.
 //!
-//! A GPU profile's texture joins [`LiveView`] when its backend lands; the
-//! `file` profile's pixels are on the board.
+//! The `file` profile's pixels are on the board. A GPU profile's frames
+//! are in a texture the host registered with the UI's renderer: its sink
+//! publishes the [`GpuTexture`] in the view's [`TextureSlot`] once per
+//! generation, and a frame whose layout names a GPU profile is drawn from
+//! it.
 
+use std::any::Any;
 use std::collections::BTreeMap;
+use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 
 use crate::event::FrameReady;
-use crate::frames::FrameBoard;
+use crate::frames::{Canvas, FrameBoard};
 use crate::hub::View;
 use crate::session::{Input, MAX_DAMAGE};
 
@@ -41,10 +46,59 @@ fn try_take<T>(mutex: &Mutex<T>) -> Option<std::sync::MutexGuard<'_, T>> {
     }
 }
 
+/// Reads a GPU frame's pixels back, waiting for the GPU: for a snapshot,
+/// on a thread of its own, never per frame.
+pub type Readback = Arc<dyn Fn() -> Result<Canvas, String> + Send + Sync>;
+
+/// A GPU profile's frames, as the host registered them with the UI's
+/// renderer.
+#[derive(Clone)]
+pub struct GpuTexture {
+    /// The renderer's id for the texture: egui's `TextureId::User`.
+    pub id: u64,
+    /// Its size in pixels: width, height.
+    pub size: [u32; 2],
+    /// Its pixels, read back.
+    pub readback: Readback,
+    /// Keeps the registration: the host frees `id` once every copy of
+    /// this is gone, so a UI that still draws the frame keeps it.
+    pub lease: Arc<dyn Any + Send + Sync>,
+}
+
+impl fmt::Debug for GpuTexture {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GpuTexture")
+            .field("id", &self.id)
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Where a view's [`GpuTexture`] is published: by the host's sink, once
+/// per generation, and read by the UI without waiting.
+#[derive(Debug, Default)]
+pub struct TextureSlot(Mutex<Option<GpuTexture>>);
+
+impl TextureSlot {
+    /// Publish `texture`, or say there is none. The host's side: it may
+    /// wait for a UI read to finish, which never takes long.
+    pub fn set(&self, texture: Option<GpuTexture>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = texture;
+    }
+
+    /// The texture: `Some(None)` when there is none, `None` while the host
+    /// is publishing one (it wakes the UI after).
+    pub fn try_get(&self) -> Option<Option<GpuTexture>> {
+        try_take(&self.0).map(|texture| texture.clone())
+    }
+}
+
 /// One live view, as the UI sees it.
 pub struct LiveView {
     /// The view.
     view: Arc<View>,
+    /// Its GPU profile's texture.
+    texture: Arc<TextureSlot>,
     /// The latest frame the UI hasn't taken yet.
     frame: Mutex<Option<FrameReady>>,
     /// Whether the UI last said the view shows.
@@ -58,10 +112,23 @@ impl LiveView {
     pub fn new(view: Arc<View>, on_visible: OnVisible) -> Self {
         Self {
             view,
+            texture: Arc::default(),
             frame: Mutex::new(None),
             visible: AtomicBool::new(true),
             on_visible,
         }
+    }
+
+    /// This view, with its GPU texture published in `slot`, which the
+    /// host's sink holds.
+    pub fn with_texture(mut self, slot: Arc<TextureSlot>) -> Self {
+        self.texture = slot;
+        self
+    }
+
+    /// The GPU profile's texture, as [`TextureSlot::try_get`] gives it.
+    pub fn texture(&self) -> Option<Option<GpuTexture>> {
+        self.texture.try_get()
     }
 
     /// The view's surface id.

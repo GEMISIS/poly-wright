@@ -962,6 +962,8 @@ pub(crate) struct Rig {
     pub(crate) world: tempfile::TempDir,
     /// What runs pipeui panels' JS and wasm transforms.
     pub(crate) transforms: Arc<dyn pipeui_core::host::TransformRunner>,
+    /// The window's GPU, for live views' GPU profiles.
+    pub(crate) live_gpu: Option<crate::LiveGpu>,
 }
 
 impl Rig {
@@ -1036,6 +1038,7 @@ impl Rig {
             fs_lander: None,
             world: tempfile::tempdir().unwrap(),
             transforms: Arc::new(pipeui_core::test_support::FakeTransforms::new()),
+            live_gpu: None,
         }
     }
 
@@ -1086,6 +1089,7 @@ impl Rig {
             validate_panel: validator(),
             surroundings: self.surroundings(),
             transforms: Arc::clone(&self.transforms),
+            live_gpu: self.live_gpu.clone(),
         }
     }
 

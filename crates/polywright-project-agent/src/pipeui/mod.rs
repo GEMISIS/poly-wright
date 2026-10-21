@@ -57,6 +57,8 @@ use panels::{Known, Step};
 use ports::{BlockingSpawner, Fence, PolyFs};
 use runner::{PolyRunner, RunHost, RunNodes};
 use state::{Debounced, PolyState};
+use surfaces::gpu::GpuBackends;
+pub use surfaces::gpu::{LiveGpu, Textures};
 use surfaces::{Backends, FileOnly, POLL, PolySurfaceHost, StopRun, SurfaceParts};
 use watch::{Hub, Seen};
 use web_files::WebFiles;
@@ -116,6 +118,8 @@ pub(crate) struct Pipeui {
     pub(crate) poll: Mutex<Option<std::time::Duration>>,
     /// Where jobs run.
     runtime: Handle,
+    /// The window's GPU, for live views' GPU profiles.
+    pub(crate) live_gpu: Option<LiveGpu>,
 }
 
 impl Pipeui {
@@ -141,6 +145,7 @@ impl Pipeui {
             stopped: AtomicBool::new(false),
             poll: Mutex::new(None),
             runtime,
+            live_gpu: None,
         }
     }
 
@@ -215,15 +220,17 @@ impl Service {
         });
         let poll = *lock(&pipeui.poll);
         let hub = Hub::start(root, on_seen, poll);
+        let surfaces = Arc::new(self.surface_host(&weak));
+        *lock(&pipeui.surfaces) = Some(Arc::clone(&surfaces));
+        let launched = Arc::clone(&surfaces);
         let runner = PolyRunner {
             root: root.clone(),
             runtime: pipeui.runtime.clone(),
             host: Arc::new(ServiceHost(weak.clone())),
             approvals: Arc::clone(&pipeui.approvals),
             nodes: Arc::clone(&pipeui.nodes),
+            launched: Arc::new(move |run, pid| launched.started(run, pid)),
         };
-        let surfaces = Arc::new(self.surface_host(&weak));
-        *lock(&pipeui.surfaces) = Some(Arc::clone(&surfaces));
         let ports = Ports {
             fs: Arc::new(PolyFs::new(root, Arc::clone(&pipeui.fence))),
             watcher: Arc::new(hub.watcher()),
@@ -245,14 +252,18 @@ impl Service {
     }
 
     /// The project's live app views: one hub in the per-user temp folder,
-    /// the `file` profile until pipeui-sys brings GPU backends, waking the
-    /// window for each frame and stopping a run through the driver.
+    /// the platform's GPU profile when the window shares its GPU and the
+    /// `file` profile always, waking the window for each frame and stopping
+    /// a run through the driver.
     fn surface_host(&self, weak: &Weak<Service>) -> PolySurfaceHost {
         let events = self.events.clone();
         let registry = Arc::new(pipeui_surface::SurfaceRegistry::new(Arc::new(move || {
             events.wake();
         })));
-        let backends: Arc<dyn Backends> = Arc::new(FileOnly);
+        let backends: Arc<dyn Backends> = match &self.pipeui.live_gpu {
+            Some(live) => Arc::new(GpuBackends::new(live.clone())),
+            None => Arc::new(FileOnly),
+        };
         let config = pipeui_surface::HubConfig {
             profiles: backends.profiles(),
             ..pipeui_surface::HubConfig::default()

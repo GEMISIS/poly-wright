@@ -423,7 +423,11 @@ fn the_app_s_title_cursor_log_problems_and_ends_reach_the_engine() {
     assert!(
         matches!(&events[5], SurfaceEvent::Error(error) if error.kind == PortErrorKind::NotFound)
     );
-    assert!(FileOnly.backends(&[ProfileChoice::Gpu]).is_empty());
+    assert!(
+        FileOnly
+            .backends(&[ProfileChoice::Gpu], &ViewLink::default())
+            .is_empty()
+    );
 }
 
 #[test]

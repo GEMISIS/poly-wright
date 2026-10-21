@@ -390,9 +390,14 @@ You are the implementation stage. Execute the plan in `plan` step by step.
 - When `app_view_protocol` is not empty, write the live view client from
   it, in the app's own language and with no new library unless the task
   names one. Put it behind the `PIPEUI_VIEW` check: when the variable is
-  unset the app must run exactly as before. Before you finish, run
+  unset the app must run exactly as before. Start with the `file` profile:
+  every client needs it, and it is the simplest. Add the platform's GPU
+  profile (`iosurface`, `dmabuf` or `dxgi`; the protocol's section 4)
+  only when the user wants more speed or the app already renders on the
+  GPU, and keep `file` working beside it. Before you finish, run
   `polywright surface-test -- <the app's run command>` and fix what its
-  report names until it passes.
+  report names until it passes; with a GPU profile, run it again with
+  `--profile <that profile>` before the `--`.
 
 Shell commands ask the user. Each command outside Leviath's read-only list
 (ls, cat, grep, git status, git diff and the like) waits for the user to

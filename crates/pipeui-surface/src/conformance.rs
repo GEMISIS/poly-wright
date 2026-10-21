@@ -6,6 +6,10 @@
 //! `hide_show`, `input` (with `echo`, each input must come back on the
 //! `echo` out port) and, when asked, `limits`, which resizes to the largest
 //! frame. After the first failure the rest are skipped.
+//!
+//! On a GPU profile ([`run_gpu`]) the view offers that profile's backend,
+//! `handshake` also checks the app was welcomed on it, and the last frame
+//! is read back from the GPU.
 
 mod report;
 
@@ -15,6 +19,7 @@ use std::time::{Duration, Instant};
 pub use report::{Check, Outcome, Report, encode_png};
 
 use crate::event::{Event, FrameReady, Status};
+use crate::frames::{Backend, Canvas};
 use crate::hub::{Hub, View, ViewConfig};
 use crate::model::{MAX_SIDE, PortData, Ports, Size, Timing};
 use crate::proto::{Button, Key, KeyKind, Pointer, PointerKind, Wheel, WheelUnit};
@@ -24,6 +29,21 @@ use crate::session::Input;
 pub trait AppProcess: Send {
     /// Stop it.
     fn kill(&mut self);
+
+    /// Its process id, when it is a process of its own: a GPU profile
+    /// answers only the launched app and its descendants.
+    fn pid(&self) -> Option<u32> {
+        None
+    }
+}
+
+/// A GPU profile under test: the backend the view offers, and how its
+/// last frame is read back.
+pub struct GpuProfile {
+    /// The profile's backend.
+    pub backend: Box<dyn Backend>,
+    /// The last frame the backend was handed, read back from the GPU.
+    pub last_frame: Box<dyn Fn() -> Option<Canvas>>,
 }
 
 /// Launches the app with the view's environment.
@@ -87,15 +107,30 @@ impl Failure {
     }
 }
 
-/// Run the checks against the app `spawn` launches, on `hub`.
+/// Run the checks against the app `spawn` launches, on `hub`, on the
+/// `file` profile.
 pub fn run(hub: &Hub, spawn: Spawn<'_>, options: &Options) -> Report {
+    run_gpu(hub, spawn, options, None)
+}
+
+/// Run the checks on `gpu`'s profile, which `hub`'s profiles must put
+/// first, or on `file` for `None`.
+pub fn run_gpu(hub: &Hub, spawn: Spawn<'_>, options: &Options, gpu: Option<GpuProfile>) -> Report {
+    let (backends, last_frame) = match gpu {
+        Some(gpu) => (vec![gpu.backend], Some(gpu.last_frame)),
+        None => (Vec::new(), None),
+    };
+    let profile = backends
+        .first()
+        .map_or("file", |backend| backend.profile())
+        .to_owned();
     let mut config = ViewConfig::new(options.size);
     config.timing = options.timing;
     if options.echo {
         config.ports = Ports::default().output("echo", "application/json");
     }
     let mut report = Report::default();
-    let view = match hub.open(config, Vec::new()) {
+    let view = match hub.open(config, backends) {
         Ok(view) => view,
         Err(error) => {
             report.fail(
@@ -125,6 +160,7 @@ pub fn run(hub: &Hub, spawn: Spawn<'_>, options: &Options) -> Report {
     let mut driver = Driver {
         view,
         options,
+        profile,
         present: None,
         generation: 0,
     };
@@ -143,7 +179,10 @@ pub fn run(hub: &Hub, spawn: Spawn<'_>, options: &Options) -> Report {
     } else {
         report.skip("limits");
     }
-    report.last_frame = driver.last_frame();
+    report.last_frame = match last_frame {
+        Some(read) => read(),
+        None => driver.last_frame(),
+    };
     driver.view.close();
     app.kill();
     report
@@ -158,6 +197,8 @@ struct Driver<'a> {
     view: View,
     /// The settings.
     options: &'a Options,
+    /// The profile the app should be welcomed on.
+    profile: String,
     /// The frame to present, and when.
     present: Option<(u64, Instant)>,
     /// The latest generation seen.
@@ -165,17 +206,31 @@ struct Driver<'a> {
 }
 
 impl Driver<'_> {
-    /// The app connects and is welcomed.
+    /// The app connects and is welcomed, on the profile under test.
     fn handshake(&mut self) -> Result<(), Failure> {
         let timeout = self.options.connect_timeout;
         let live =
             |event: &Event| matches!(event, Event::Descriptor(d) if d.status == Status::Live);
-        self.wait(timeout, &live)?.map(drop).ok_or_else(|| {
+        let welcomed = self.wait(timeout, &live)?.ok_or_else(|| {
             Failure::new(
                 format!("the app didn't connect and say hello within {timeout:?}"),
                 "read PIPEUI_VIEW, connect to it and send hello as the first line",
             )
-        })
+        })?;
+        let want = &self.profile;
+        match welcomed {
+            Event::Descriptor(descriptor) if &descriptor.profile != want => Err(Failure::new(
+                format!(
+                    "the app was welcomed on the {} profile, not {want}",
+                    descriptor.profile
+                ),
+                &format!(
+                    "offer \"{want}\" in hello's profiles, and implement it as §4 says; \
+                     or test the file profile with --profile file"
+                ),
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// The app sends frames, one per `shown`.

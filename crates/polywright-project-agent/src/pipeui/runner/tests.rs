@@ -54,6 +54,7 @@ impl RunHost for FakeHost {
 struct Rig {
     temp: TempProject,
     host: Arc<FakeHost>,
+    launched: Arc<Mutex<Vec<(RunId, u32)>>>,
     runner: PolyRunner,
     _runtime: tokio::runtime::Runtime,
 }
@@ -62,16 +63,20 @@ fn rig(autonomy: AutonomyLevel, activities: bool) -> Rig {
     let temp = TempProject::named("t").with_dir("sub");
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let host = FakeHost::new(autonomy, activities);
+    let launched: Arc<Mutex<Vec<(RunId, u32)>>> = Arc::default();
+    let noted = Arc::clone(&launched);
     let runner = PolyRunner {
         root: temp.path().to_path_buf(),
         runtime: runtime.handle().clone(),
         host: host.clone(),
         approvals: Arc::new(Approvals::new(temp.path())),
         nodes: Arc::default(),
+        launched: Arc::new(move |run, pid| noted.lock().unwrap().push((run, pid))),
     };
     Rig {
         temp,
         host,
+        launched,
         runner,
         _runtime: runtime,
     }
@@ -192,6 +197,11 @@ fn a_run_streams_its_output_and_reports_its_exit_as_an_activity() {
         started,
         [("Run Jest".to_owned(), "tests".to_owned(), RunId(9))]
     );
+    let launched = rig.launched.lock().unwrap().clone();
+    assert!(
+        matches!(launched[..], [(RunId(9), pid)] if pid > 0),
+        "{launched:?}"
+    );
     polywright_testkit::wait_until("the activity ends", &mut || !rig.host.finished().is_empty());
     let message = "it exited with code 3".to_owned();
     assert_eq!(
@@ -309,6 +319,7 @@ fn a_run_that_cant_start_says_why() {
         rig.host.started.lock().unwrap().is_empty(),
         "nothing started, so no activity"
     );
+    assert!(rig.launched.lock().unwrap().is_empty(), "and no process");
 }
 
 #[test]

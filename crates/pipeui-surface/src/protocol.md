@@ -248,8 +248,9 @@ The host creates `slots` D3D11 textures per generation: `DXGI_FORMAT_B8G8R8A8_UN
 
 ## 5. Checking a client
 
-`polywright surface-test [--size 800x600] [--frames 120] -- <argv>` runs `<argv>` under a test host.
+`polywright surface-test [--size 800x600] [--frames 120] [--profile file] -- <argv>` runs `<argv>` under a test host.
 
 - It checks the handshake, slot ownership, generations, a resize, a hide and show cycle, scripted input (with `--echo`, input emitted back on an `echo` out port is checked), and the limits.
+- `--profile` is `file` (the default) or this platform's GPU profile: `iosurface`, `dmabuf` or `dxgi`. With a GPU profile the test host offers it, fails the handshake unless the app is welcomed on it, and reads the last frame back from the GPU. Pass `file` first: every client needs it, and a GPU profile only adds to it.
 - It prints a pass or fail report with the first problem and how to fix it, and saves the last frame as a PNG.
 - It exits 0 only when everything passes.

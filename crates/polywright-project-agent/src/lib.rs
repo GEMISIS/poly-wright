@@ -76,6 +76,7 @@ mod tools;
 mod turn;
 
 pub use bugs::{MAX_ENTRY, read_bundle};
+pub use pipeui::{LiveGpu, Textures};
 pub use turn::MAX_TOOL_ROUNDS;
 
 /// Everything the service runs on.
@@ -109,6 +110,10 @@ pub struct ServiceParts {
     /// Runs pipeui panels' JS and wasm transforms. The composition root
     /// passes pipeui-wasm's runner; tests pass pipeui-core's fakes.
     pub transforms: Arc<dyn pipeui_core::host::TransformRunner>,
+    /// The window's GPU, for live app views' GPU profiles; `None` (a
+    /// window that renders without wgpu, or none) leaves them the `file`
+    /// profile.
+    pub live_gpu: Option<LiveGpu>,
 }
 
 /// Checks a pipeui panel document, reading its assets (transform sources,

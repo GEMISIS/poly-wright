@@ -30,12 +30,17 @@ pipeui-core = { workspace = true, features = ["std-ports"] }
 # Live app views: the app view protocol's host, and the protocol text a
 # task writes an app's client from.
 pipeui-surface = { workspace = true }
+# Their GPU profiles: the platform's backend per view, and the textures it
+# hands over, registered with the window's renderer.
+pipeui-sys = { workspace = true }
 notify = { workspace = true }
 notify-debouncer-full = { workspace = true }
 
 [dev-dependencies]
 pipeui-core = { workspace = true, features = ["std-ports", "test-support"] }
 pipeui-surface = { workspace = true, features = ["test-support"] }
+# A real app on the GPU profile, for live views end to end.
+pipeui-sys = { workspace = true, features = ["test-support"] }
 polywright-testkit = { workspace = true }
 tempfile = { workspace = true }
 

@@ -253,3 +253,53 @@ fn reports_and_pngs_handle_the_edges() {
     let defaults = Options::default();
     assert_eq!((defaults.frames, defaults.limits_size.width), (120, 8192));
 }
+
+/// A hub preferring the fake GPU profile, and the checks run on it.
+fn check_gpu(script: Script, last: Option<Canvas>) -> (Report, crate::fake::Calls) {
+    let base = tempfile::tempdir().unwrap();
+    let hub = Hub::new(
+        HubConfig {
+            base_dir: base.path().to_owned(),
+            profiles: vec!["fakegpu".to_owned(), "file".to_owned()],
+        },
+        crate::hub::Seams::default(),
+    );
+    let backend = crate::fake::FakeBackend::new("fakegpu");
+    let calls = backend.calls.clone();
+    let spawn = move |env: &[(String, String)]| {
+        Ok(Box::new(FakeApp::launch(env, script.clone())) as Box<dyn AppProcess>)
+    };
+    let gpu = GpuProfile {
+        backend: Box::new(backend),
+        last_frame: Box::new(move || last.clone()),
+    };
+    (run_gpu(&hub, &spawn, &options(), Some(gpu)), calls)
+}
+
+#[test]
+fn a_gpu_profile_is_checked_on_its_backend_and_read_back() {
+    let offers = Script {
+        profiles: vec!["fakegpu".to_owned()],
+        ..Script::default()
+    };
+    let (report, calls) = check_gpu(offers, Some(Canvas::new(3, 2)));
+    assert!(report.passed(), "{}", report.text());
+    let calls = crate::fake::calls(&calls);
+    assert!(calls.contains(&"create 1 fakegpu".to_owned()), "{calls:?}");
+    assert!(calls.iter().any(|call| call.starts_with("frame ")));
+    assert_eq!(report.last_frame.unwrap().width, 3);
+    assert_eq!(Idle.pid(), None);
+}
+
+#[test]
+fn an_app_welcomed_on_file_fails_a_gpu_check() {
+    let (report, _) = check_gpu(Script::default(), None);
+    let (name, message, hint) = problem(&report);
+    assert_eq!(name, "handshake");
+    assert_eq!(
+        message,
+        "the app was welcomed on the file profile, not fakegpu"
+    );
+    assert!(hint.contains("offer \"fakegpu\""), "{hint}");
+    assert_eq!(report.last_frame, None);
+}

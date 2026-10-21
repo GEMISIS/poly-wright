@@ -10,7 +10,7 @@
 //! | `polywright setup [DIR] [--json]` | Print what PolyWright needs and what is missing ([`crate::setup`]) |
 //! | `polywright key [--share] < FILE` | Store the model API key read from stdin ([`crate::key`]) |
 //! | `polywright sandbox reset` | Start the dev sandbox over: stop its Leviath daemon, delete its key, remove its folders ([`crate::profile`]) |
-//! | `polywright surface-test [--size WxH] [--frames N] [--echo] [--limits] [--png FILE] -- <ARGV>` | Check an app's live view client against the protocol ([`crate::surface_test`]) |
+//! | `polywright surface-test [--size WxH] [--frames N] [--echo] [--limits] [--profile NAME] [--png FILE] -- <ARGV>` | Check an app's live view client against the protocol ([`crate::surface_test`]) |
 //!
 //! A window command returns at once, like `code .`: it checks its arguments,
 //! starts the window as a process of its own ([`crate::detach`]) and leaves
@@ -79,7 +79,11 @@ PIPEUI_VIEW_TOKEN, PIPEUI_VIEW_SIZE) under a test host, which checks the
 handshake, frames, a resize, hiding and showing, input and, with --limits, the
 largest frame. The report names the first problem and how to fix it; the
 command succeeds only when every check passes:
-`polywright surface-test --echo -- cargo run -p my-game`.";
+`polywright surface-test --echo -- cargo run -p my-game`.
+
+--profile file (the default) checks the core every client needs. Name this
+platform's GPU profile (iosurface on macOS, dmabuf on Linux, dxgi on Windows)
+to check that the app is welcomed on it and draws through it.";
 
 /// PolyWright's command line.
 #[derive(Debug, Clone, PartialEq, Eq, Parser)]
@@ -300,6 +304,10 @@ pub struct SurfaceTestArgs {
     /// Also check the largest frame, 8192x8192
     #[arg(long)]
     pub limits: bool,
+
+    /// How frames travel: file, or this platform's GPU profile
+    #[arg(long, value_name = "NAME", default_value = "file", value_parser = crate::surface_test::PROFILES)]
+    pub profile: String,
 
     /// Save the last frame as a PNG
     #[arg(long, value_name = "FILE")]
