@@ -132,7 +132,7 @@ impl Driver {
             Msg::Port(name, data) => self.session.port(&name, data),
             Msg::Resize(size) => self.session.resize(size, now),
             Msg::Visible(visible) => self.session.set_visible(visible, now),
-            Msg::Presented(seq) => self.session.presented(seq),
+            Msg::Presented(seq) => self.session.presented(seq, now),
             Msg::Shutdown => {
                 self.session.end();
                 return true;

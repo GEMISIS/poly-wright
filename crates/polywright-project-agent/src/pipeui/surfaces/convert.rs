@@ -15,7 +15,7 @@ use pipeui_core::wellknown::{
 };
 use pipeui_surface::proto::{self, Format};
 use pipeui_surface::{
-    Descriptor, EndReason, ErrorCode, Input, MimeClass, PortData, PortKind, Ports, Problem, Size,
+    Arrived, Descriptor, EndReason, ErrorCode, MimeClass, PortData, PortKind, Ports, Problem, Size,
     Status,
 };
 use serde_json::Value;
@@ -52,6 +52,7 @@ pub(super) fn descriptor(
         generation: descriptor.generation,
         status,
         error,
+        title: None,
     }
 }
 
@@ -146,37 +147,11 @@ pub(super) fn ports(declared: &DeclaredPorts) -> Ports {
     })
 }
 
-/// What reached a command's `input`: one input event, or its view going
-/// on or off screen.
-#[derive(Debug, Clone, PartialEq)]
-pub(super) enum Arrived {
-    /// Input for the app.
-    Input(Input),
-    /// Shown or hidden.
-    Visible(bool),
-}
-
-/// `payload` on `input`, read as the protocol's message; why not, when it
-/// isn't one.
+/// `payload` on `input`, read as the protocol's message: one input event,
+/// or its view going on or off screen; why not, when it isn't one.
 pub(super) fn input(payload: &Payload) -> Result<Arrived, String> {
     let value = payload.as_json().map_err(|e| e.to_string())?;
-    let field = |name: &str| value.get(name).cloned().unwrap_or(Value::Null);
-    let whole = || value.clone();
-    let parsed = match value.get("t").and_then(Value::as_str) {
-        Some("pointer") => serde_json::from_value(whole()).map(Input::Pointer),
-        Some("wheel") => serde_json::from_value(whole()).map(Input::Wheel),
-        Some("key") => serde_json::from_value(whole()).map(Input::Key),
-        Some("text") => serde_json::from_value(field("text")).map(Input::Text),
-        Some("focus") => serde_json::from_value(field("focused")).map(Input::Focus),
-        Some("visible") => {
-            let visible = field("visible").as_bool();
-            return visible
-                .map(Arrived::Visible)
-                .ok_or_else(|| "visible needs a boolean `visible`".to_owned());
-        }
-        other => return Err(format!("{other:?} is not an input message")),
-    };
-    parsed.map(Arrived::Input).map_err(|e| e.to_string())
+    Arrived::parse(&value)
 }
 
 /// `payload` on `size`, as the size the view offers.

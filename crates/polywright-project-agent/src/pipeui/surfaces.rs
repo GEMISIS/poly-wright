@@ -41,7 +41,7 @@ use pipeui_surface::{
     SurfaceRegistry, View, ViewConfig,
 };
 
-use convert::Arrived;
+use pipeui_surface::Arrived;
 
 /// The size a view offers before its `app_view` says its own.
 pub(crate) const FIRST_SIZE: Size = Size {
@@ -166,6 +166,7 @@ impl SurfaceHost for PolySurfaceHost {
             Hidden::Throttle | Hidden::Stop => pipeui_surface::Hidden::Throttle,
         };
         config.ports = ports.clone();
+        config.max_fps = options.max_fps;
         let backends = parts.backends.backends(&options.profile_order());
         let view = parts.hub.open(config, backends).map_err(|error| {
             let message = format!("the live view couldn't be set up: {error}");
@@ -214,6 +215,7 @@ impl SurfaceHost for PolySurfaceHost {
             timeout,
             poll: parts.poll,
             last: None,
+            title: None,
         };
         let started = parts
             .spawner
@@ -292,6 +294,8 @@ struct Forward {
     poll: Duration,
     /// The last descriptor the view reported.
     last: Option<Descriptor>,
+    /// The title the app last gave itself, carried on its descriptors.
+    title: Option<String>,
 }
 
 impl Forward {
@@ -322,20 +326,19 @@ impl Forward {
                 if matches!(descriptor.status, Status::Live | Status::Stalled) {
                     self.deadline = None;
                 }
-                sink(SurfaceEvent::Descriptor(convert::descriptor(
-                    &descriptor,
-                    &self.panel,
-                    &self.node,
-                    None,
-                )));
                 self.last = Some(descriptor);
+                self.show(None);
             }
             Event::FrameReady(ready) => {
                 self.live.frame_ready(ready);
                 self.registry.wake();
             }
             Event::Emit { port, mime, data } => sink(convert::emit(port, &mime, data)),
-            Event::Title(title) => sink(SurfaceEvent::Title(title)),
+            Event::Title(title) => {
+                sink(SurfaceEvent::Title(title.clone()));
+                self.title = Some(title).filter(|title| !title.is_empty());
+                self.show(None);
+            }
             Event::Cursor(cursor) => sink(convert::cursor(cursor)),
             Event::Log { level, text } => sink(convert::log(level, text)),
             Event::Error(problem) => sink(convert::problem(&problem)),
@@ -357,16 +360,23 @@ impl Forward {
              reads PIPEUI_VIEW and connects with hello, or run `polywright surface-test -- \
              <its command>` to see what is missing"
         );
-        if let Some(last) = &self.last {
-            let problem = SurfaceProblem {
-                code: "timeout".to_owned(),
-                message: message.clone(),
-            };
-            let descriptor = convert::descriptor(last, &self.panel, &self.node, Some(problem));
-            (self.sink)(SurfaceEvent::Descriptor(descriptor));
-        }
+        self.show(Some(SurfaceProblem {
+            code: "timeout".to_owned(),
+            message: message.clone(),
+        }));
         let error = PortError::new(PortErrorKind::NotFound, message);
         (self.sink)(SurfaceEvent::Error(error));
+    }
+
+    /// Show the last descriptor, with the app's title and `error`, once
+    /// the view has reported one.
+    fn show(&self, error: Option<SurfaceProblem>) {
+        let Some(last) = &self.last else {
+            return;
+        };
+        let mut descriptor = convert::descriptor(last, &self.panel, &self.node, error);
+        descriptor.title = self.title.clone();
+        (self.sink)(SurfaceEvent::Descriptor(descriptor));
     }
 }
 

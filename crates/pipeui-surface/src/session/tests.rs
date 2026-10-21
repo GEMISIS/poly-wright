@@ -13,6 +13,7 @@ use crate::proto::{
     WheelUnit,
 };
 
+mod arrived;
 mod frames;
 mod ports;
 

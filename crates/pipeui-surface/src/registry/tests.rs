@@ -61,7 +61,9 @@ fn a_busy_registry_answers_nothing_rather_than_wait() {
     let held = registry.views.lock().unwrap();
     assert!(registry.get("s_x").is_none());
     assert!(registry.surfaces().is_empty());
+    assert_eq!(registry.try_surfaces(), None);
     drop(held);
+    assert_eq!(registry.try_surfaces(), Some(Vec::new()));
     // A poisoned lock still answers.
     let poisoned = Arc::new(SurfaceRegistry::new(Arc::new(|| {})));
     let inner = Arc::clone(&poisoned);

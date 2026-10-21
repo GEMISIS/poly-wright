@@ -54,6 +54,8 @@ pub(crate) struct Fake {
     pub fast: bool,
     /// What went on the fast path.
     pub delivered: Vec<SurfaceInput>,
+    /// The views it came from.
+    pub from: Vec<String>,
     /// The host's own reserved shortcuts.
     pub reserved: Vec<KeyboardShortcut>,
     /// What a GPU readback gives.
@@ -80,9 +82,10 @@ impl FrameHost for Fake {
         })
     }
 
-    fn input(&mut self, _surface: &str, event: &SurfaceInput) -> bool {
+    fn input(&mut self, view: &str, _surface: &str, event: &SurfaceInput) -> bool {
         if self.fast {
             self.delivered.push(event.clone());
+            self.from.push(view.to_owned());
         }
         self.fast
     }
@@ -492,7 +495,7 @@ fn hosts_without_frames_show_status_only() {
     let frames = host.frames().unwrap();
     assert!(frames.frame("s1").is_none());
     let focus = SurfaceInput::Focus { focused: true };
-    assert!(!frames.input("s1", &focus));
+    assert!(!frames.input("view", "s1", &focus));
     assert!(frames.readback("s1").is_none());
     assert!(frames.reserved().is_empty());
     let view = PanelView::new(&compiled(element(json!({}))));

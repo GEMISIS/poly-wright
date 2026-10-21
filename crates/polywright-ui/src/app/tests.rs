@@ -18,6 +18,7 @@ mod drawer;
 mod editor;
 mod filing;
 mod history;
+mod live_view_tests;
 mod menus;
 mod panel_files;
 mod permissions;

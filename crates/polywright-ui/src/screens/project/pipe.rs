@@ -15,6 +15,7 @@
 //! What goes wrong in a web surface's page shows as that element's issue
 //! ([`PipeView::page_issue`]), so "Ask the agent to fix" sends it on.
 
+pub(crate) mod frames;
 pub(crate) mod host;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,7 +26,7 @@ use pipeui_core::Catalog;
 use pipeui_core::compile::Compiled;
 use pipeui_core::diag::{Diagnostic, Report};
 use pipeui_core::engine::{NodeState, RunId, Update};
-use pipeui_egui::{ImageCache, ImageKey, PanelView, Picture, UiState};
+use pipeui_egui::{ImageCache, ImageKey, PanelView, Picture, StandaloneHost, UiState};
 use pipeui_web::PageProblems;
 use polywright_core::Command;
 use polywright_core::panel::PanelStorage;
@@ -69,6 +70,14 @@ pub(crate) struct PipeView {
     changed_at: Option<f64>,
     /// The elements whose issue is their page's problems.
     paged: BTreeSet<String>,
+    /// The `app_view`s whose input may go on the fast path.
+    fast: BTreeSet<String>,
+}
+
+/// The `app_view`s of `compiled` whose input may go on the fast path.
+fn fast_views(compiled: &Compiled) -> BTreeSet<String> {
+    let ids = compiled.nodes.keys();
+    ids.filter(|id| compiled.fast_input(id)).cloned().collect()
 }
 
 impl PipeView {
@@ -89,6 +98,7 @@ impl PipeView {
             saved,
             changed_at: None,
             paged: BTreeSet::new(),
+            fast: fast_views(compiled),
         }
     }
 
@@ -213,6 +223,8 @@ pub(crate) struct PipeViews {
     visible: Option<String>,
     /// The panel drawn this frame.
     drawn: Option<String>,
+    /// The live app views' frames and fast path.
+    pub(crate) frames: frames::LiveFrames,
 }
 
 impl PipeViews {
@@ -220,6 +232,11 @@ impl PipeViews {
     /// last frame.
     pub(crate) fn sync(&mut self, egui: &Context, pipes: &mut Pipes) {
         self.drawn = None;
+        let registry = pipes
+            .surfaces
+            .as_ref()
+            .map(|surfaces| Arc::clone(&surfaces.0));
+        self.frames.set_registry(registry);
         if pipes.take_listed() {
             self.listed(&pipes.panels);
         }
@@ -266,6 +283,7 @@ impl PipeViews {
                 Some(view) => {
                     view.view.reload(compiled);
                     view.compiled = Arc::clone(compiled);
+                    view.fast = fast_views(compiled);
                 }
                 None => {
                     let view = PipeView::new(compiled, panel.ui_state.as_ref());
@@ -280,6 +298,7 @@ impl PipeViews {
     /// until it is shown again).
     pub(crate) fn hidden(&mut self, outbox: &mut Vec<Command>) {
         if let Some(left) = self.visible.take() {
+            self.hide(&left, outbox);
             outbox.push(Command::Pipe(PipeCommand::Visible {
                 panel: left,
                 visible: false,
@@ -301,6 +320,7 @@ impl PipeViews {
             {
                 outbox.push(save);
             }
+            self.hide(&left, outbox);
             outbox.push(Command::Pipe(PipeCommand::Visible {
                 panel: left,
                 visible: false,
@@ -313,6 +333,25 @@ impl PipeViews {
             }));
         }
         self.visible = self.drawn.clone();
+    }
+
+    /// The panel `panel` stopped drawing: its live app views' apps hear
+    /// they are hidden, as the renderer tells a view it stopped drawing.
+    fn hide(&mut self, panel: &str, outbox: &mut Vec<Command>) {
+        let Some(view) = self.views.get_mut(panel) else {
+            return;
+        };
+        let mut host = StandaloneHost {
+            frames: Some(Box::new(self.frames.fast_path(&view.fast))),
+            ..StandaloneHost::default()
+        };
+        let events = view.view.hidden(&mut host);
+        outbox.extend(events.into_iter().map(|event| {
+            Command::Pipe(PipeCommand::Element {
+                panel: panel.to_owned(),
+                event,
+            })
+        }));
     }
 }
 
@@ -382,6 +421,8 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &PipePanel) {
         .filter(|(of, _)| of == id)
         .map(|(_, run)| *run)
         .collect();
+    let surfaces = &mut ctx.pipes.frames;
+    surfaces.begin(ui.ctx(), &view.fast);
     let mut host = PipeHost {
         place: Place {
             panel: id,
@@ -397,7 +438,7 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &PipePanel) {
         theme: host::theme(ui.ctx()),
         commands: Vec::new(),
         asked_fix: false,
-        frames: None,
+        frames: Some(surfaces),
     };
     let events = view.view.show(ui, &mut host);
     let PipeHost {
@@ -405,6 +446,7 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &PipePanel) {
         mut asked_fix,
         ..
     } = host;
+    ctx.pipes.frames.finish();
     ctx.outbox.extend(events.into_iter().map(|event| {
         Command::Pipe(PipeCommand::Element {
             panel: id.to_owned(),

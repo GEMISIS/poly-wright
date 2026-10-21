@@ -2,6 +2,8 @@
 //! coalesced, non-finite coordinates dropped, and keys and text kept only
 //! while the view has focus.
 
+use serde_json::Value;
+
 use crate::proto::{HostMsg, Key, Pointer, PointerKind, Wheel};
 
 /// One input event, in frame pixels.
@@ -29,6 +31,40 @@ impl Input {
             Self::Text(text) => HostMsg::Text { text },
             Self::Focus(focused) => HostMsg::Focus { focused },
         }
+    }
+}
+
+/// An input message in the protocol's JSON (as a host's UI spells it, an
+/// `app_view`'s `input`), read: input for the app, or the view shown or
+/// hidden, which is the host's business.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Arrived {
+    /// Input for the app.
+    Input(Input),
+    /// The view was shown (`true`) or hidden.
+    Visible(bool),
+}
+
+impl Arrived {
+    /// Read `value`; why not, when it isn't an input message.
+    pub fn parse(value: &Value) -> Result<Self, String> {
+        let field = |name: &str| value.get(name).cloned().unwrap_or(Value::Null);
+        let whole = || value.clone();
+        let parsed = match value.get("t").and_then(Value::as_str) {
+            Some("pointer") => serde_json::from_value(whole()).map(Input::Pointer),
+            Some("wheel") => serde_json::from_value(whole()).map(Input::Wheel),
+            Some("key") => serde_json::from_value(whole()).map(Input::Key),
+            Some("text") => serde_json::from_value(field("text")).map(Input::Text),
+            Some("focus") => serde_json::from_value(field("focused")).map(Input::Focus),
+            Some("visible") => {
+                let visible = field("visible").as_bool();
+                return visible
+                    .map(Self::Visible)
+                    .ok_or_else(|| "visible needs a boolean `visible`".to_owned());
+            }
+            other => return Err(format!("{other:?} is not an input message")),
+        };
+        parsed.map(Self::Input).map_err(|e| e.to_string())
     }
 }
 

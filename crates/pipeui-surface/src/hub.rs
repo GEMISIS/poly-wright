@@ -65,11 +65,14 @@ pub struct ViewConfig {
     pub ports: Ports,
     /// The timers.
     pub timing: Timing,
+    /// The most frames a second the app is paced to; `None` for as many
+    /// as the UI draws.
+    pub max_fps: Option<u32>,
 }
 
 impl ViewConfig {
     /// A view of `size`, triple-buffered, throttled while hidden, with no
-    /// ports and the protocol's timers.
+    /// ports, the protocol's timers and no frame rate cap.
     pub fn new(size: Size) -> Self {
         Self {
             size,
@@ -77,6 +80,7 @@ impl ViewConfig {
             hidden: Hidden::Throttle,
             ports: Ports::default(),
             timing: Timing::default(),
+            max_fps: None,
         }
     }
 }
@@ -139,6 +143,7 @@ impl Hub {
             profiles: self.config.profiles.clone(),
             ports: view.ports,
             timing: view.timing,
+            max_fps: view.max_fps,
         };
         let size = view.size.clamped();
         let store = Box::new(FileStore::new(dir, Arc::clone(&board)));

@@ -116,6 +116,26 @@ impl Compiled {
         let consumer = to.accepts.iter().find(|port| port.name == edge.to.port)?;
         types::collect_label(&produced, consumer)
     }
+
+    /// Whether the `app_view` `view`'s input may go on a host's fast path:
+    /// its `input` goes nowhere but a fast edge into one command's `input`,
+    /// and its `src` comes from nowhere but that command's `surface`. Then
+    /// the app showing in the view is the one the engine would reach, and
+    /// nothing else on the graph misses the input. Anything else (a
+    /// transform between, a second consumer, a view of another command's
+    /// surface) goes through the engine.
+    pub fn fast_input(&self, view: &str) -> bool {
+        let edges = |keep: &dyn Fn(&Edge) -> bool| -> Vec<&Edge> {
+            self.edges.iter().filter(|edge| keep(edge)).collect()
+        };
+        let input = PortRef::new(view, "input");
+        let src = PortRef::new(view, "src");
+        let [out] = edges(&|edge| edge.from == input)[..] else {
+            return false;
+        };
+        let surface = PortRef::new(&out.to.node, "surface");
+        out.fast && matches!(edges(&|edge| edge.to == src)[..], [shown] if shown.from == surface)
+    }
 }
 
 /// One node of the graph.
@@ -179,9 +199,11 @@ pub struct Edge {
     pub min_interval_ms: Option<u64>,
     /// A JSON Pointer to the pipe or trigger it came from.
     pub pointer: String,
-    /// An `app_view`'s `input` straight into its command's `input`: a host
-    /// may deliver it to the app itself, beside the engine, and then
-    /// doesn't also send it as an element event.
+    /// An `app_view`'s `input` straight into its command's `input`. A
+    /// host may deliver the view's input to the app itself, beside the
+    /// engine, only where [`Compiled::fast_input`] holds, and then sends it
+    /// as no element event. The engine still routes this edge for what the
+    /// host didn't deliver, so each event takes exactly one path.
     pub fast: bool,
 }
 

@@ -39,6 +39,7 @@ fn descriptors_carry_their_panel_command_and_problem() {
             generation: 3,
             status: SurfaceStatus::Live,
             error: Some(problem),
+            title: None,
         }
     );
     let cases = [

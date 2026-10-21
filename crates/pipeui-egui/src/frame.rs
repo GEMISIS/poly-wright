@@ -63,10 +63,14 @@ pub trait FrameHost {
     /// `None` before the first or when the host has none.
     fn frame(&mut self, surface: &str) -> Option<Frame<'_>>;
 
-    /// Deliver `event` to `surface`'s app on the fast path. `true` when
+    /// Deliver `event`, from the `app_view` `view` (its node id; empty for
+    /// one without), to `surface`'s app on the fast path. `true` when
     /// delivered; on `false` the renderer emits it on the element's `input`
-    /// port instead.
-    fn input(&mut self, _surface: &str, _event: &SurfaceInput) -> bool {
+    /// port instead, so a host returns `true` only where the engine would
+    /// have reached the same app and nothing else
+    /// ([`pipeui_core::compile::Compiled::fast_input`]). `visible` is the
+    /// host's own business and may always be taken.
+    fn input(&mut self, _view: &str, _surface: &str, _event: &SurfaceInput) -> bool {
         false
     }
 

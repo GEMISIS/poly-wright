@@ -368,3 +368,38 @@ fn a_view_nothing_shows_and_views_that_share_an_app_are_warned_about() {
         .collect();
     assert_eq!(relayed, [false, false, true]);
 }
+
+#[test]
+fn only_a_view_wired_straight_to_the_app_it_shows_takes_the_fast_path() {
+    let input = "application/vnd.pipeui.surface-input+json";
+    let stream = json!({"mime": input, "mode": "stream"});
+    let relay = json!({"kind": "js", "src": "transforms/t.js",
+                       "in": {"a": stream}, "out": {"b": stream}});
+    let surface = "application/vnd.pipeui.surface+json";
+    let pass = json!({"kind": "js", "src": "transforms/t.js",
+                      "in": {"a": surface}, "out": {"v": surface}});
+    let compiled = ok(&doc(json!({
+        "ui": column(json!([
+            {"kind": "app_view", "id": "big", "src": "game", "fill": true},
+            {"kind": "app_view", "id": "mini", "height": 120},
+            {"kind": "app_view", "id": "solo", "src": "game", "height": 120, "interactive": false},
+            {"kind": "app_view", "id": "tapped", "src": "game", "height": 120},
+            {"kind": "app_view", "id": "passed", "height": 120},
+            {"kind": "button", "id": "go", "label": "Go"}
+        ])),
+        "transforms": {"relay": relay, "pass": pass},
+        "commands": {"game": game(json!({}))},
+        "pipes": [runs(), {"from": "game.surface", "to": "mini.src"},
+                  {"from": "mini.input", "to": "relay.a"},
+                  {"from": "relay.b", "to": "game.input"},
+                  {"from": "tapped.input", "to": "relay.a"},
+                  {"from": "game.surface", "to": "pass.a"},
+                  {"from": "pass.v", "to": "passed.src"},
+                  {"from": "passed.input", "to": "game.input"}]
+    })));
+    let fast: Vec<&str> = ["big", "mini", "solo", "tapped", "passed", "go", "nope"]
+        .into_iter()
+        .filter(|view| compiled.fast_input(view))
+        .collect();
+    assert_eq!(fast, ["big"]);
+}

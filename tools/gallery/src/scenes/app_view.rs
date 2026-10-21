@@ -1,10 +1,19 @@
 //! pipeui's `app_view` element as a panel shows it: a game's live frame
-//! (a deterministic picture standing in for the app's), and a view whose
-//! app hasn't connected yet.
+//! (a deterministic picture standing in for the app's), a view whose app
+//! hasn't connected yet, and a real fake app's frame, through a hub view
+//! and the window's own frame host.
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use eframe::egui::{self, Margin, Ui};
 use pipeui_egui::{CpuImage, Frame, FrameHost, FrameImage, NoFrames};
-use polywright_ui::app_view_preview;
+use pipeui_surface::fake::{FakeApp, Script};
+use pipeui_surface::{
+    Event, Hub, HubConfig, LiveView, Seams, Size, SurfaceRegistry, View, ViewConfig,
+};
+use polywright_ui::{LiveFrames, app_view_preview};
 use polywright_ui::theme::{Tone, space};
 use polywright_ui::widgets::{Header, page_header, tag};
 use serde_json::{Value, json};
@@ -21,6 +30,10 @@ pub fn scenes() -> Vec<Scene> {
         Scene {
             name: "app-view-waiting",
             kind: Kind::Ui(waiting),
+        },
+        Scene {
+            name: "app-view-fakeapp",
+            kind: Kind::Ui(fake_app),
         },
     ]
 }
@@ -127,4 +140,67 @@ fn live(ui: &mut Ui) {
 fn waiting(ui: &mut Ui) {
     let subtitle = "Starting the game. It shows here once it connects.";
     page(ui, subtitle, &descriptor("waiting"), &mut NoFrames);
+}
+
+/// A fake app drawing into a hub view, and the frames the window keeps.
+struct Running {
+    /// The view.
+    view: Arc<View>,
+    /// The UI's side of it.
+    live: Arc<LiveView>,
+    /// The window's frame host, over the registry.
+    frames: LiveFrames,
+    /// The app, kept running.
+    _app: FakeApp,
+}
+
+/// The fake app, started on first use, with its first frame in.
+fn running() -> &'static Mutex<Running> {
+    static RUNNING: OnceLock<Mutex<Running>> = OnceLock::new();
+    RUNNING.get_or_init(|| {
+        let size = Size::new(SIZE[0] as u32, SIZE[1] as u32, 1.0);
+        let hub = Hub::new(HubConfig::default(), Seams::default());
+        let view = Arc::new(hub.open(ViewConfig::new(size), Vec::new()).expect("a view"));
+        let live = Arc::new(LiveView::new(Arc::clone(&view), Box::new(|_| {})));
+        let registry = Arc::new(SurfaceRegistry::new(Arc::new(|| {})));
+        registry.insert(Arc::clone(&live));
+        let app = FakeApp::launch(view.env(), Script::default());
+        loop {
+            match view.wait_event(Duration::from_secs(20)) {
+                Some(Event::FrameReady(ready)) => {
+                    live.frame_ready(ready);
+                    break;
+                }
+                Some(_) => {}
+                None => panic!("the fake app sent no frame"),
+            }
+        }
+        let mut frames = LiveFrames::default();
+        frames.set_registry(Some(registry));
+        Mutex::new(Running {
+            view,
+            live,
+            frames,
+            _app: app,
+        })
+    })
+}
+
+fn fake_app(ui: &mut Ui) {
+    let mut running = running().lock().expect("the fake app");
+    let Running {
+        view, live, frames, ..
+    } = &mut *running;
+    for event in view.poll_events() {
+        if let Event::FrameReady(ready) = event {
+            live.frame_ready(ready);
+        }
+    }
+    let mut src = descriptor("live");
+    src["surface"] = live.surface().into();
+    src["title"] = "pipeui-fakeapp".into();
+    frames.begin(ui.ctx(), &BTreeSet::new());
+    let subtitle = "A fake app on its own thread, drawing into the shared frames file.";
+    page(ui, subtitle, &src, frames);
+    frames.finish();
 }

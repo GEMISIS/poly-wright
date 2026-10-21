@@ -21,7 +21,7 @@
 //! | `editor.rs` | the in-app editor: a file, its menu, a newer version, a preview | editor |
 //! | `pipeline.rs` | panels arriving as they're built | panels pipeline |
 //! | `tree.rs` | project files drawn by the tree element | trees |
-//! | `app_view.rs` | a live app's frame, and one waiting to connect | app views |
+//! | `app_view.rs` | a live app's frame, one waiting to connect, and a fake app's real frame | app views |
 
 mod about;
 mod agents;

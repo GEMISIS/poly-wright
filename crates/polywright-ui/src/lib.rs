@@ -48,6 +48,7 @@ pub use menu::{
     ItemChange, Menu, MenuAction, MenuChange, MenuItem, MenuPath, NativeMenu, StandardItem,
 };
 pub use notify::{Notification, NotificationTarget, Notifier};
+pub use screens::project::pipe::frames::LiveFrames;
 pub use screens::settings::SettingsSection;
 pub use views::graph::preview as graph_preview;
 pub use views::graph::{app_view_preview, element_preview};

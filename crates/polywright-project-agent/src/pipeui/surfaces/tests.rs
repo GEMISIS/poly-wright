@@ -371,6 +371,7 @@ fn forwarder(base: &Path, sink: SurfaceSink) -> Forward {
         timeout: 20,
         poll: Duration::from_millis(10),
         last: None,
+        title: None,
     }
 }
 
@@ -423,4 +424,29 @@ fn the_app_s_title_cursor_log_problems_and_ends_reach_the_engine() {
         matches!(&events[5], SurfaceEvent::Error(error) if error.kind == PortErrorKind::NotFound)
     );
     assert!(FileOnly.backends(&[ProfileChoice::Gpu]).is_empty());
+}
+
+#[test]
+fn the_app_s_title_labels_its_descriptor() {
+    let base = tempfile::tempdir().unwrap();
+    let (sink, rx) = sink();
+    let mut forward = forwarder(base.path(), sink);
+    let first = forward.view.wait_event(WAIT).unwrap();
+    forward.forward(first);
+    assert_eq!(shown(rx.try_recv().unwrap()).title, None);
+    forward.forward(Event::Title("Level 3".to_owned()));
+    let events: Vec<SurfaceEvent> = rx.try_iter().collect();
+    assert_eq!(events[0], SurfaceEvent::Title("Level 3".to_owned()));
+    let titled = shown(events[1].clone());
+    assert_eq!(
+        (titled.title.as_deref(), titled.status),
+        (Some("Level 3"), SurfaceStatus::Waiting)
+    );
+    // Later descriptors keep it, and an empty title clears it.
+    forward.never_connected();
+    let events: Vec<SurfaceEvent> = rx.try_iter().collect();
+    assert_eq!(shown(events[0].clone()).title.as_deref(), Some("Level 3"));
+    forward.forward(Event::Title(String::new()));
+    let events: Vec<SurfaceEvent> = rx.try_iter().collect();
+    assert_eq!(shown(events[1].clone()).title, None);
 }

@@ -52,7 +52,7 @@ pub use model::{
 };
 pub use registry::{LiveView, OnVisible, SurfaceRegistry, Wake};
 pub use seams::{Clock, OsRng, Rng, Spawner, SystemClock, ThreadSpawner};
-pub use session::{Input, Session, SessionConfig};
+pub use session::{Arrived, Input, Session, SessionConfig};
 pub use transport::{Conn, Listener, PlatformTransport, Transport, Writer};
 
 /// The protocol text, for agents writing a client.

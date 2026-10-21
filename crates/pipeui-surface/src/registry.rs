@@ -157,7 +157,13 @@ impl SurfaceRegistry {
     /// Every open view's surface id; empty while the host is adding or
     /// removing one.
     pub fn surfaces(&self) -> Vec<String> {
-        try_take(&self.views).map_or_else(Vec::new, |views| views.keys().cloned().collect())
+        self.try_surfaces().unwrap_or_default()
+    }
+
+    /// Every open view's surface id, or `None` while the host is adding or
+    /// removing one, so that a caller can tell "none open" from "busy".
+    pub fn try_surfaces(&self) -> Option<Vec<String>> {
+        try_take(&self.views).map(|views| views.keys().cloned().collect())
     }
 
     /// Add `view`, and wake the UI.

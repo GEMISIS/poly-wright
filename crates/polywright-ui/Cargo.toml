@@ -30,6 +30,8 @@ chrono = { workspace = true }
 [dev-dependencies]
 polywright-testkit = { workspace = true }
 egui_kittest = { workspace = true }
+# A scripted fake app, for live app views end to end.
+pipeui-surface = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

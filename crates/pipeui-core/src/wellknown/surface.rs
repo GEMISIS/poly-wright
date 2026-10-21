@@ -44,7 +44,8 @@ pub(super) fn surface_schema() -> Value {
                 "status": {"enum": STATUSES},
                 "error": {"type": "object", "required": ["code", "message"], "properties": {
                     "code": {"type": "string"}, "message": {"type": "string"}
-                }}
+                }},
+                "title": {"type": "string"}
             }
         }),
     )
@@ -200,6 +201,10 @@ pub struct SurfaceDescriptor {
     /// Why it failed, when it did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<SurfaceProblem>,
+    /// The title the app gave itself (sanitised by the host), which an
+    /// `app_view` labels the view with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 /// A modifier key held during an input event.

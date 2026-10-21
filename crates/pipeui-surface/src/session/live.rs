@@ -2,7 +2,7 @@
 //! checks, latest-wins, pacing, hidden holds, regeneration and the GPU
 //! backend's fallback to `file`.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::Map;
 
@@ -169,6 +169,12 @@ pub(crate) struct Live {
     awaiting: Option<u64>,
     /// A `shown` withheld while hidden.
     withheld: Option<u64>,
+    /// The least time between two `shown`s, when the rate is capped.
+    pub(crate) pace: Option<Duration>,
+    /// When the last `shown` went.
+    last_shown: Option<Instant>,
+    /// A `shown` withheld by the cap.
+    paced: Option<u64>,
     /// When the last frame arrived, or the view was last shown.
     last_frame: Instant,
     /// Whether the view is stalled.
@@ -195,6 +201,9 @@ impl Live {
             last_seq: 0,
             awaiting: None,
             withheld: None,
+            pace: None,
+            last_shown: None,
+            paced: None,
             last_frame: now,
             stalled: false,
             needs_full: true,
@@ -460,17 +469,47 @@ impl Live {
             .map(|entry| std::mem::replace(entry, owned));
     }
 
-    /// The embedder put frame `seq` on screen.
-    pub(crate) fn presented(&mut self, seq: u64, visible: bool, out: &mut Outbox) {
+    /// The embedder put frame `seq` on screen at `now`. Its `shown` goes
+    /// at once, or once the rate cap's gap has passed ([`Live::paced`]),
+    /// or when the view is shown again.
+    pub(crate) fn presented(&mut self, seq: u64, visible: bool, now: Instant, out: &mut Outbox) {
         if self.awaiting != Some(seq) {
             return;
         }
         self.awaiting = None;
-        if visible {
-            out.send(&HostMsg::Shown { seq });
-        } else {
+        if !visible {
             self.withheld = Some(seq);
+        } else if self.pace_due().is_some_and(|due| due > now) {
+            self.paced = Some(seq);
+        } else {
+            self.shown(seq, now, out);
         }
+    }
+
+    /// Send `shown` for `seq` at `now`.
+    fn shown(&mut self, seq: u64, now: Instant, out: &mut Outbox) {
+        self.last_shown = Some(now);
+        out.send(&HostMsg::Shown { seq });
+    }
+
+    /// When the cap next lets a `shown` go, if it holds one back now.
+    fn pace_due(&self) -> Option<Instant> {
+        Some(self.last_shown? + self.pace?)
+    }
+
+    /// The `shown` the cap held back, once its gap has passed by `now`,
+    /// while the view is `visible`; a hidden view keeps it until shown.
+    pub(crate) fn paced(&mut self, now: Instant, visible: bool) -> Option<u64> {
+        let due = self.pace_deadline(visible).is_some_and(|due| due <= now);
+        let seq = self.paced.filter(|_| due)?;
+        self.paced = None;
+        self.last_shown = Some(now);
+        Some(seq)
+    }
+
+    /// When a `shown` the cap held back goes, while the view is `visible`.
+    pub(crate) fn pace_deadline(&self, visible: bool) -> Option<Instant> {
+        self.paced.filter(|_| visible).and(self.pace_due())
     }
 
     /// The view was shown again: send what was withheld and copy what was

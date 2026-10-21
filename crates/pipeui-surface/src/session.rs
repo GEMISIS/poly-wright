@@ -15,9 +15,9 @@ mod live;
 mod ports;
 mod timers;
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-pub use input::Input;
+pub use input::{Arrived, Input};
 pub use live::MAX_DAMAGE;
 
 use crate::codec::{LineDecoder, MAX_LINE, MAX_LONG_LINE, TooLong, decode};
@@ -57,11 +57,16 @@ pub struct SessionConfig {
     pub ports: Ports,
     /// The timers.
     pub timing: Timing,
+    /// The most frames a second: each `shown` is withheld until a
+    /// `1 / max_fps` gap has passed since the last, so an app that renders
+    /// on `shown` is paced to it. `None` (or 0) for no cap.
+    pub max_fps: Option<u32>,
 }
 
 impl SessionConfig {
     /// Settings with `token` and `size`, triple-buffered, throttled while
-    /// hidden, `file` only, no ports and the protocol's timers.
+    /// hidden, `file` only, no ports, the protocol's timers and no frame
+    /// rate cap.
     pub fn new(token: impl Into<String>, size: Size) -> Self {
         Self {
             token: token.into(),
@@ -71,7 +76,14 @@ impl SessionConfig {
             profiles: vec!["file".to_owned()],
             ports: Ports::default(),
             timing: Timing::default(),
+            max_fps: None,
         }
+    }
+
+    /// The least time between two `shown`s, when the rate is capped.
+    fn pace(&self) -> Option<Duration> {
+        let fps = self.max_fps.filter(|fps| *fps > 0)?;
+        Some(Duration::from_secs(1) / fps)
     }
 }
 
@@ -282,7 +294,11 @@ impl Session {
         if let Some(live) = self.live() {
             live.check_stall(now, visible, stall);
             let due = live.emits.poll(now);
+            let shown = live.paced(now, visible);
             self.out.events.extend(due.into_iter().map(emit_event));
+            if let Some(seq) = shown {
+                self.out.send(&HostMsg::Shown { seq });
+            }
         }
         self.sync();
     }
@@ -292,10 +308,14 @@ impl Session {
         let (visible, stall) = (self.visible, self.config.timing.stall);
         let link = match self.link.as_ref().map(|link| &link.phase) {
             Some(Phase::Hello(deadline)) => Some(*deadline),
-            Some(Phase::Live(live)) => [live.stall_deadline(visible, stall), live.emits.deadline()]
-                .into_iter()
-                .flatten()
-                .min(),
+            Some(Phase::Live(live)) => [
+                live.stall_deadline(visible, stall),
+                live.emits.deadline(),
+                live.pace_deadline(visible),
+            ]
+            .into_iter()
+            .flatten()
+            .min(),
             None => None,
         };
         [link, self.resize.deadline()].into_iter().flatten().min()
@@ -378,8 +398,8 @@ impl Session {
         self.sync();
     }
 
-    /// The embedder drew frame `seq` on screen.
-    pub fn presented(&mut self, seq: u64) {
+    /// The embedder drew frame `seq` on screen at `now`.
+    pub fn presented(&mut self, seq: u64, now: Instant) {
         let visible = self.visible;
         let Self { link, out, .. } = self;
         if let Some(Link {
@@ -387,7 +407,7 @@ impl Session {
             ..
         }) = link
         {
-            live.presented(seq, visible, out);
+            live.presented(seq, visible, now, out);
         }
     }
 
@@ -615,12 +635,13 @@ impl Session {
                 "this is not the app's fault; try again, or report it",
             );
         };
-        let live = Live::new(
+        let mut live = Live::new(
             &setup,
             self.generation,
             Throttle::new(self.config.timing.emit),
             now,
         );
+        live.pace = self.config.pace();
         let handles = std::mem::take(&mut setup.handles);
         self.out.send_with(&live.welcome(setup), handles);
         for (name, data) in &self.values {

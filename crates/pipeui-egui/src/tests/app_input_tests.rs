@@ -8,6 +8,7 @@ use egui::{
 use egui_kittest::kittest::Queryable;
 use pipeui_core::engine::Update;
 use pipeui_core::payload::{Payload, Signal};
+use pipeui_core::wellknown::SurfaceInput;
 use serde_json::{Value, json};
 
 use super::app_view_tests::{
@@ -228,6 +229,7 @@ fn the_fast_path_takes_input_before_the_port() {
         .map(|event| serde_json::to_value(event).unwrap()["kind"].clone())
         .collect();
     assert_eq!(kinds, [json!("enter"), json!("move")]);
+    assert_eq!(harness.state().host.fake.from, ["view", "view"]);
     harness.state_mut().host.fake.fast = false;
     harness.hover_at(at(content, 30.0, 20.0));
     harness.run_ok();
@@ -478,6 +480,15 @@ fn a_view_only_mirror_sends_nothing() {
         .map(|(port, _)| port)
         .collect();
     assert_eq!(ports, ["state"]);
+    // Only the host hears it hidden, on the fast path; the port never.
+    harness.state_mut().host.fake.fast = true;
+    let bench = harness.state_mut();
+    assert!(bench.view.hidden(&mut bench.host).is_empty());
+    let delivered = std::mem::take(&mut harness.state_mut().host.fake.delivered);
+    assert_eq!(delivered, [SurfaceInput::Visible { visible: false }]);
+    harness.state_mut().host.fake.fast = false;
+    harness.run_ok();
+    assert!(drain(&mut harness).iter().all(|(port, _)| port == "state"));
 }
 
 #[test]

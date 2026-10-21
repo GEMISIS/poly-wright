@@ -155,7 +155,7 @@ fn read(payload: Option<&Payload>) -> Result<Option<View>, String> {
     let value: Value = payload.as_json().map_err(|why| why.to_string())?;
     let desc: SurfaceDescriptor =
         serde_json::from_value(value.clone()).map_err(|why| why.to_string())?;
-    let title = value["title"].as_str().map(|title| {
+    let title = desc.title.as_deref().map(|title| {
         crate::fit::one_line(title)
             .chars()
             .take(TITLE_CHARS)
@@ -218,18 +218,22 @@ pub(crate) struct AppState {
 }
 
 /// Send `event` to the app: the host's fast path, else the `input` port.
-/// Nothing goes while the app isn't connected or the view isn't
-/// interactive.
+/// Nothing goes while the app isn't connected, and only `visible` (the
+/// host's, on the fast path alone) while the view isn't interactive.
 fn send(cx: &mut Cx<'_>, app: &AppState, event: SurfaceInput) {
-    if !(app.connected && app.interactive) {
+    let visibility = matches!(event, SurfaceInput::Visible { .. });
+    if !(app.connected && (app.interactive || visibility)) {
         return;
     }
-    let surface = app.surface.as_deref().unwrap_or_default();
+    let (view, surface) = (
+        app.node.as_deref().unwrap_or_default(),
+        app.surface.as_deref().unwrap_or_default(),
+    );
     let fast = cx
         .host
         .frames()
-        .is_some_and(|frames| frames.input(surface, &event));
-    if !fast {
+        .is_some_and(|frames| frames.input(view, surface, &event));
+    if !fast && app.interactive {
         let value = serde_json::to_value(&event).unwrap_or_default();
         let payload = Payload::json_as(decode::mime(SURFACE_INPUT), &value);
         cx.emit(app.node.as_deref(), "input", payload);

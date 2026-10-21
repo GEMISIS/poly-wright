@@ -58,15 +58,61 @@ fn presented_sends_shown_for_the_newest_frame_only() {
     t.send(&frame(0, 1, 1));
     t.send(&frame(1, 2, 1));
     t.sent();
-    t.s.presented(1);
+    t.s.presented(1, t.now);
     assert!(t.sent().is_empty());
-    t.s.presented(2);
+    t.s.presented(2, t.now);
     assert_eq!(t.sent(), vec![HostMsg::Shown { seq: 2 }]);
-    t.s.presented(2);
+    t.s.presented(2, t.now);
     assert!(t.sent().is_empty());
     // Not connected: nothing to do.
     t.s.close(ByeReason::Closed);
-    t.s.presented(3);
+    t.s.presented(3, t.now);
+}
+
+#[test]
+fn max_fps_spaces_shown_out() {
+    let mut capped = config();
+    capped.max_fps = Some(10);
+    let mut t = t_with(capped, Vec::new()).live();
+    let start = t.now;
+    let ms = Duration::from_millis;
+    t.send(&frame(0, 1, 1));
+    t.sent();
+    t.s.presented(1, t.now);
+    assert_eq!(t.sent(), vec![HostMsg::Shown { seq: 1 }]);
+    // The next waits for the 100 ms gap.
+    t.advance(ms(10));
+    t.send(&frame(1, 2, 1));
+    t.sent();
+    t.s.presented(2, t.now);
+    assert!(t.sent().is_empty());
+    assert_eq!(t.s.deadline(), Some(start + ms(100)));
+    t.advance(ms(50));
+    assert!(t.sent().is_empty());
+    t.advance(ms(40));
+    assert_eq!(t.sent(), vec![HostMsg::Shown { seq: 2 }]);
+    // Hidden, a held-back shown waits until the view shows again.
+    t.advance(ms(20));
+    t.send(&frame(2, 3, 1));
+    t.sent();
+    t.s.presented(3, t.now);
+    t.s.set_visible(false, t.now);
+    assert_eq!(t.s.deadline(), None);
+    t.advance(ms(200));
+    assert!(t.sent().is_empty());
+    t.s.set_visible(true, t.now);
+    t.s.tick(t.now);
+    assert_eq!(t.sent(), vec![HostMsg::Shown { seq: 3 }]);
+    // A cap of 0 is none.
+    let mut uncapped = config();
+    uncapped.max_fps = Some(0);
+    let mut t = t_with(uncapped, Vec::new()).live();
+    for seq in 1..=2 {
+        t.send(&frame(seq as u32 - 1, seq, 1));
+        t.sent();
+        t.s.presented(seq, t.now);
+        assert_eq!(t.sent(), vec![HostMsg::Shown { seq }]);
+    }
 }
 
 #[test]
@@ -180,7 +226,7 @@ fn hidden_throttle_holds_frames_and_withholds_shown() {
     t.s.set_visible(false, t.now);
     assert!(t.sent().is_empty());
     // Presented while hidden: the shown waits.
-    t.s.presented(1);
+    t.s.presented(1, t.now);
     t.send(&frame(1, 2, 1));
     t.send(&frame(2, 3, 1));
     assert!(t.sent().is_empty());
