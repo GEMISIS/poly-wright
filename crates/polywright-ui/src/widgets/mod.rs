@@ -32,6 +32,7 @@
 //! | [`split`] | [`SplitButton`], [`warning_link`] |
 //! | [`toast`](mod@toast) | [`toast()`] |
 //! | [`pipe`] | [`PipeControls`] (pipeui's controls), [`dropdown`] |
+//! | [`tree`](mod@tree) | [`tree_row`], [`TreeRow`]: a row of a tree with its guides and chevron |
 
 pub mod banner;
 pub mod button;
@@ -51,6 +52,7 @@ pub mod picture;
 pub mod pipe;
 pub mod split;
 pub mod toast;
+pub mod tree;
 
 use eframe::egui::{Color32, CornerRadius, CursorIcon, Rect, Response, Stroke, StrokeKind, Ui};
 
@@ -86,6 +88,7 @@ pub use picture::{Picture, picture_choice};
 pub use pipe::{PipeControls, dropdown};
 pub use split::{SplitButton, SplitOutput, warning_link};
 pub use toast::toast;
+pub use tree::{TreeRow, tree_row};
 
 /// How big a control is. Everything in a row lines up on one of these
 /// heights.

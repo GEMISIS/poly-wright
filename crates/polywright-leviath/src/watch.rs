@@ -12,6 +12,14 @@
 //! the run is read on the poll timer until the next try at the subscription,
 //! the tries backing off. After [`STREAM_FAILURES`] failures in a row the task
 //! says so ([`crate::events::STREAM_LOST`]) until a subscription opens again.
+//!
+//! The task's tree of agents ([`crate::agents`]) is read whole when the
+//! watcher starts, every [`crate::Timings::agents`] while it follows, and
+//! once more as the run ends; the frames move it in between. It goes to the
+//! sink as a [`TaskEvent::Agents`] when it changed, at most once per
+//! [`crate::Timings::agents_flush`], and always just before the task's last
+//! event. A tree that cannot be read is tried again on the next tick; it
+//! never stops the task being followed.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,6 +31,7 @@ use polywright_core::task::TaskStatus;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
+use crate::agents::fetch;
 use crate::events::{Next, Tracker};
 use crate::gql::{Client, Endpoint, GqlError, decode, read_response};
 use crate::inputs::{events_variables, running_below};
@@ -123,6 +132,10 @@ pub struct Watcher {
     tracker: Tracker,
     /// Failures of the event stream since a subscription last opened.
     failures: u32,
+    /// When the task's tree of agents is read next.
+    next_tree: Instant,
+    /// The earliest the tree may be sent next.
+    next_flush: Instant,
 }
 
 impl Watcher {
@@ -133,6 +146,8 @@ impl Watcher {
             sink,
             tracker: Tracker::new(task, run_id),
             failures: 0,
+            next_tree: Instant::now(),
+            next_flush: Instant::now(),
         }
     }
 
@@ -224,10 +239,11 @@ impl Watcher {
         if step != Step::Go {
             return step;
         }
+        self.tick(live).await;
         let mut next_ping = Instant::now() + timings.ping;
         let mut next_read = Instant::now() + timings.reread;
         loop {
-            let deadline = next_ping.min(next_read);
+            let deadline = next_ping.min(next_read).min(self.agents_due());
             let woke = match select(
                 Box::pin(socket.recv()),
                 Box::pin(tokio::time::sleep_until(deadline)),
@@ -270,6 +286,7 @@ impl Watcher {
             if step != Step::Go {
                 return step;
             }
+            self.tick(live).await;
         }
     }
 
@@ -287,6 +304,9 @@ impl Watcher {
         let every = self.sidecar.timings().poll;
         loop {
             let step = self.reread(live).await;
+            if step == Step::Go {
+                self.tick(live).await;
+            }
             let over = until.is_some_and(|until| Instant::now() >= until);
             if step != Step::Go || over {
                 return step;
@@ -343,7 +363,10 @@ impl Watcher {
         let timeout = self.sidecar.timings().request;
         match read_result(&live.client, self.tracker.run_id(), timeout).await {
             Ok(Some(result)) if result.status.is_terminal() => {
-                (self.sink)(self.tracker.finished(&result));
+                self.read_tree(live).await;
+                let finished = self.tracker.finished(&result);
+                self.flush(true);
+                (self.sink)(finished);
                 Step::Done
             }
             Ok(Some(_)) => Step::Go,
@@ -356,6 +379,51 @@ impl Watcher {
                 Step::Lost
             }
         }
+    }
+
+    /// When the tree next needs the watcher: to be read, or to be sent.
+    fn agents_due(&mut self) -> Instant {
+        match self.tracker.agents().dirty() {
+            true => self.next_tree.min(self.next_flush),
+            false => self.next_tree,
+        }
+    }
+
+    /// Read the tree when it is due, and send it when it changed and may
+    /// be sent.
+    async fn tick(&mut self, live: &Live) {
+        if Instant::now() >= self.next_tree {
+            self.read_tree(live).await;
+        }
+        self.flush(false);
+    }
+
+    /// Read the task's tree of agents whole, and take it in.
+    async fn read_tree(&mut self, live: &Live) {
+        let timings = self.sidecar.timings();
+        self.next_tree = Instant::now() + timings.agents;
+        let root = self.tracker.run_id().to_string();
+        match fetch(&live.client, &root, timings.request).await {
+            Ok(fetched) => {
+                let mut out = Vec::new();
+                self.tracker.fetched(&fetched, &mut out);
+                self.emit(out);
+            }
+            Err(error) => tracing::warn!(%error, "could not read a Leviath run's agents"),
+        }
+    }
+
+    /// Send the tree when it changed, and either `now` says to or it has
+    /// not been sent within [`crate::Timings::agents_flush`].
+    fn flush(&mut self, now: bool) {
+        let due = now || Instant::now() >= self.next_flush;
+        if !(self.tracker.agents().dirty() && due) {
+            return;
+        }
+        self.next_flush = Instant::now() + self.sidecar.timings().agents_flush;
+        let tree = self.tracker.agents().take();
+        let task = self.tracker.task().clone();
+        (self.sink)(TaskEvent::Agents { task, tree });
     }
 }
 

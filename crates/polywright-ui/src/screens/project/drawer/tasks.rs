@@ -8,6 +8,7 @@ use polywright_core::TaskStatus;
 use polywright_core::task::TaskRecord;
 
 use super::Ctx;
+use super::agents::{self, Clock};
 use crate::icons::Icon;
 use crate::model::tasks::Tasks;
 use crate::theme::{Text, colors, space};
@@ -83,6 +84,7 @@ fn list(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     let mut records: Vec<&TaskRecord> = tasks.records.iter().collect();
     records.sort_by_key(|record| std::cmp::Reverse(record.created_at));
     let mut chosen = None;
+    let mut reveal = false;
     egui::ScrollArea::vertical()
         .id_salt("polywright-drawer-tasks")
         .auto_shrink([false, false])
@@ -100,9 +102,11 @@ fn list(ui: &mut Ui, ctx: &mut Ctx<'_>) {
                 ui.add_space(space::S8);
                 for record in group {
                     let finished = ctx.model.conversation.finished.get(&record.id).copied();
-                    if row(ui, record, finished, ctx.wall).clicked() {
+                    let (card, agents) = row(ui, record, tasks, finished, ctx.wall);
+                    if card.clicked() || agents {
                         chosen = Some(record.id.clone());
                     }
+                    reveal |= agents;
                     ui.add_space(space::S8);
                 }
             }
@@ -110,16 +114,19 @@ fn list(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     if chosen.is_some() {
         ctx.ui_state.chat.task = chosen;
         ctx.ui_state.chat.confirm_stop = None;
+        ctx.ui_state.chat.agents.reveal = reveal;
     }
 }
 
-/// One task in the list, as a card that opens its details.
+/// One task in the list, as a card that opens its details, and whether
+/// its sub-agents link was clicked, which opens them at its Agents tree.
 fn row(
     ui: &mut Ui,
     record: &TaskRecord,
+    tasks: &Tasks,
     finished: Option<std::time::SystemTime>,
     wall: std::time::SystemTime,
-) -> egui::Response {
+) -> (egui::Response, bool) {
     let elapsed = task_elapsed(record, finished, wall).map(elapsed_text);
     let opts = CardOpts {
         interactive: true,
@@ -127,19 +134,23 @@ fn row(
         name: &record.title,
         ..CardOpts::default()
     };
-    card(ui, opts, |ui| {
-        task_card::header(
+    let mut agents = false;
+    let card = card(ui, opts, |ui| {
+        let clicked = task_card::header(
             ui,
             Header {
                 title: &record.title,
                 specialist: &record.specialist,
                 status: Some(&record.status),
                 sub_agents: record.sub_agents,
+                agents: tasks.agents.tree(&record.id).is_some(),
                 elapsed: elapsed.as_deref(),
                 details: false,
             },
         );
-    })
+        agents = clicked.agents;
+    });
+    (card, agents)
 }
 
 /// One task in detail.
@@ -161,6 +172,7 @@ fn detail(ui: &mut Ui, ctx: &mut Ctx<'_>, record: &TaskRecord) {
     let mut out = Out {
         outbox: &mut *ctx.outbox,
     };
+    let clock = Clock::new(ctx.now, ctx.wall);
     egui::ScrollArea::vertical()
         .id_salt("polywright-drawer-task")
         .auto_shrink([false, false])
@@ -170,17 +182,19 @@ fn detail(ui: &mut Ui, ctx: &mut Ctx<'_>, record: &TaskRecord) {
                 ..CardOpts::default()
             };
             card(ui, opts, |ui| {
-                task_card::header(
+                let clicked = task_card::header(
                     ui,
                     Header {
                         title: &record.title,
                         specialist: &record.specialist,
                         status: Some(&record.status),
                         sub_agents: record.sub_agents,
+                        agents: model.tasks.agents.tree(&record.id).is_some(),
                         elapsed: elapsed.as_deref(),
                         details: false,
                     },
                 );
+                ui_state.chat.agents.reveal |= clicked.agents;
                 if let Some(detail) = task_detail(&model.tasks, record, ui_state.watch) {
                     task_card::indented(ui, &mut |ui| {
                         let line = Text::Callout.color(&detail, p.text_secondary);
@@ -188,7 +202,7 @@ fn detail(ui: &mut Ui, ctx: &mut Ctx<'_>, record: &TaskRecord) {
                     });
                 }
             });
-            body(ui, record, &model.tasks, ui_state, &mut out);
+            body(ui, record, &model.tasks, ui_state, &mut out, clock);
         });
 }
 
@@ -199,6 +213,7 @@ fn body(
     tasks: &Tasks,
     ui_state: &mut UiState,
     out: &mut Out<'_>,
+    clock: Clock,
 ) {
     let p = colors(ui);
     if let Some(request) = tasks.needs_input.get(&record.id) {
@@ -219,7 +234,9 @@ fn body(
             .collect();
         markdown(ui, &list.join("\n"));
     }
-    if let Some(line) = sub_agents_line(record.sub_agents) {
+    let tree_ui = &mut ui_state.chat.agents;
+    let shown = agents::section(ui, record, tasks, tree_ui, out, clock);
+    if let (false, Some(line)) = (shown, sub_agents_line(record.sub_agents)) {
         section(ui, "Sub-agents");
         ui.label(Text::Callout.color(line, p.text_secondary));
     }

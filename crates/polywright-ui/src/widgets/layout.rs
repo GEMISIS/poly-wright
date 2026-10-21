@@ -353,7 +353,7 @@ fn disclosure_column(ui: &mut Ui, label: &str, add: Box<dyn FnOnce(&mut Ui) + '_
 }
 
 /// A right-pointing chevron in `rect`, turned clockwise by `angle` radians.
-fn paint_chevron(ui: &Ui, rect: Rect, angle: f32, color: egui::Color32) {
+pub(crate) fn paint_chevron(ui: &Ui, rect: Rect, angle: f32, color: egui::Color32) {
     let scale = rect.width() / 16.0;
     let (sin, cos) = angle.sin_cos();
     let points = [(6.0_f32, 3.5_f32), (10.5, 8.0), (6.0, 12.5)]

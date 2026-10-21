@@ -22,7 +22,7 @@ use crate::screens::project::permission::request::{self, Action, Request, ToolKi
 use crate::screens::project::permission::{ANSWER, ANSWER_HINT, OPTION, chosen_option};
 use crate::theme::{Text, Tone, colors, radius, space};
 use crate::widgets::{
-    Button, Confirm, IconButton, Size, chip, confirm_popover_keep, divider, text_field,
+    Button, Confirm, IconButton, Size, chip, confirm_popover_keep, divider, text_field, text_link,
 };
 
 /// What a task card reads.
@@ -81,20 +81,24 @@ fn contents(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut 
         .and_then(|record| common::task_elapsed(record, card.finished, card.wall))
         .map(elapsed_text);
     let sub_agents = record.map_or(0, |record| record.sub_agents);
-    let details = header(
+    let clicked = header(
         ui,
         Header {
             title: card.title,
             specialist: card.specialist,
             status,
             sub_agents,
+            agents: card.tasks.agents.tree(card.task).is_some(),
             elapsed: elapsed.as_deref(),
             details: record.is_some(),
         },
     );
-    if details {
+    if clicked.details {
         ui_state.drawer_tab = DrawerTab::Tasks;
         ui_state.chat.task = Some(card.task.clone());
+    }
+    if clicked.agents {
+        reveal_agents(ui_state, card.task);
     }
     let Some(record) = record else {
         indented(ui, &mut |ui| {
@@ -233,19 +237,44 @@ pub(crate) struct Header<'a> {
     pub(crate) status: Option<&'a TaskStatus>,
     /// How many sub-agents it runs now.
     pub(crate) sub_agents: u32,
+    /// Whether its agents' tree is known, so the sub-agents it runs are a
+    /// link to it.
+    pub(crate) agents: bool,
     /// How long it has run, in words.
     pub(crate) elapsed: Option<&'a str>,
     /// Whether a chevron after the status leads to the task's details.
     pub(crate) details: bool,
 }
 
+/// What was clicked on a task's header.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Clicked {
+    /// The way to its details.
+    pub(crate) details: bool,
+    /// Its sub-agents, the way to its Agents tree.
+    pub(crate) agents: bool,
+}
+
+/// Open the drawer on `task`'s details, at its Agents tree, as its
+/// sub-agents link does.
+pub(crate) fn reveal_agents(ui_state: &mut UiState, task: &TaskId) {
+    ui_state.drawer_open = true;
+    ui_state.drawer_tab = DrawerTab::Tasks;
+    ui_state.chat.task = Some(task.clone());
+    ui_state.chat.agents.reveal = true;
+}
+
+/// What screen readers call the sub-agents link of a task's header.
+pub(crate) const SEE_AGENTS: &str = "See its agents";
+
 /// A task's header: the specialist's icon, the title, the specialist with
 /// its sub-agents and the time, and the status pill on the right, with the
-/// way to its details after it when asked for. Returns whether that was
-/// clicked.
-pub(crate) fn header(ui: &mut Ui, header: Header<'_>) -> bool {
+/// way to its details after it when asked for. The sub-agents are a link
+/// to its Agents tree once that is known. Returns what was clicked.
+pub(crate) fn header(ui: &mut Ui, header: Header<'_>) -> Clicked {
     let p = colors(ui);
     let mut details = false;
+    let mut agents = false;
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = space::S12;
         icon_tile(ui, specialist_icon(header.specialist), TILE, Tone::Neutral);
@@ -266,8 +295,15 @@ pub(crate) fn header(ui: &mut Ui, header: Header<'_>) -> bool {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = space::S4 + 2.0;
                     ui.label(Text::Mono.color(header.specialist, p.text_tertiary));
-                    if let Some(more) = sub_agents_text(header.sub_agents) {
-                        ui.label(Text::Mono.color(more, p.info));
+                    match (sub_agents_text(header.sub_agents), header.agents) {
+                        (Some(more), true) => {
+                            let link = text_link(ui, &more, Text::Mono);
+                            agents = link.on_hover_text(SEE_AGENTS).clicked();
+                        }
+                        (Some(more), false) => {
+                            ui.label(Text::Mono.color(more, p.info));
+                        }
+                        (None, _) => {}
                     }
                     if let Some(elapsed) = header.elapsed {
                         ui.label(Text::Mono.color("·", p.text_tertiary));
@@ -277,7 +313,7 @@ pub(crate) fn header(ui: &mut Ui, header: Header<'_>) -> bool {
             });
         });
     });
-    details
+    Clicked { details, agents }
 }
 
 /// Lay `add` out under a task's title, past its icon.

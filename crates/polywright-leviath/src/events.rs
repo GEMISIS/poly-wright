@@ -4,13 +4,15 @@
 //! leaving out repeats, and says when the run needs re-reading or has ended.
 //!
 //! It also follows the runs below the task's run, its specialist's
-//! sub-agents. A spawn frame whose parent is the task's run, or a run already
-//! known to be below it, adds a run below; a terminal status frame, or a
-//! completion frame, says one of them ended; and each re-read replaces the
-//! running ones with the list Leviath gives, which mends anything a dropped
-//! frame or a reconnect missed. The running count goes out as a
-//! [`TaskEvent::SubAgents`] whenever it changes, and the tool calls, stage
-//! changes and spawns of the whole tree as [`TaskEvent::Actions`].
+//! sub-agents, in an [`AgentBook`]: the task's tree of agents. A spawn frame
+//! whose parent is the task's run, or a run already in the tree, adds a run
+//! below; status, stage, tool and completion frames move the runs in it;
+//! and each re-read says which of them are still going, which mends
+//! anything a dropped frame or a reconnect missed. The count of those still
+//! going comes from the tree, and goes out as a [`TaskEvent::SubAgents`]
+//! whenever it changes, and the tool calls, stage changes and spawns of the
+//! whole tree as [`TaskEvent::Actions`]. The tree itself is the watcher's
+//! to send ([`Tracker::agents`]).
 //!
 //! Whether the run takes messages is its current stage's say, so a stage
 //! change asks for a re-read, and each re-read that finds it changed sends a
@@ -24,6 +26,7 @@ use polywright_core::progress::{sentence, tool_phrase};
 use polywright_core::task::{TaskResult, TaskStatus};
 use serde_json::Value;
 
+use crate::agents::{AgentBook, Fetched};
 use crate::ops::{Ask, AskKind, Below, Frame, RunResult, RunState, RunStatus, WaitReason};
 
 /// The arguments a tool approval is summarised by, in order of preference.
@@ -184,13 +187,8 @@ pub struct Tracker {
     last: Option<TaskStatus>,
     asked: BTreeSet<String>,
     stream_lost: bool,
-    /// Every run known to be below the task's run, ended or not.
-    below: BTreeSet<String>,
-    /// The ones of them still going.
-    running: BTreeSet<String>,
-    /// Runs still going below the task's that the last re-read counted but
-    /// did not list, past the page it reads.
-    unlisted: u32,
+    /// The task's run and every run known to be below it.
+    book: AgentBook,
     /// The sub-agent count reported last.
     reported: u32,
     /// Whether the run took messages when last read; `None` until it says.
@@ -202,13 +200,11 @@ impl Tracker {
     pub fn new(task: TaskId, run_id: String) -> Self {
         Self {
             task,
+            book: AgentBook::new(&run_id),
             run_id,
             last: None,
             asked: BTreeSet::new(),
             stream_lost: false,
-            below: BTreeSet::new(),
-            running: BTreeSet::new(),
-            unlisted: 0,
             reported: 0,
             accepts: None,
         }
@@ -269,12 +265,21 @@ impl Tracker {
         });
     }
 
+    /// The task's tree of agents.
+    pub fn agents(&mut self) -> &mut AgentBook {
+        &mut self.book
+    }
+
+    /// Take in the task's tree as [`crate::agents::fetch`] read it.
+    pub fn fetched(&mut self, fetched: &Fetched, out: &mut Vec<TaskEvent>) {
+        self.book.fetched(fetched);
+        self.count(out);
+    }
+
     /// Report how many runs below the task's are going, unless that is the
     /// number reported last.
     fn count(&mut self, out: &mut Vec<TaskEvent>) {
-        let running = u32::try_from(self.running.len())
-            .unwrap_or(u32::MAX)
-            .saturating_add(self.unlisted);
+        let running = self.book.running_below();
         if running != self.reported {
             self.reported = running;
             out.push(TaskEvent::SubAgents {
@@ -284,33 +289,48 @@ impl Tracker {
         }
     }
 
-    /// Note whether `run`, a run below the task's, is still going.
-    fn going(&mut self, run: &str, going: bool, out: &mut Vec<TaskEvent>) {
-        match going {
-            true => self.running.insert(run.to_string()),
-            false => self.running.remove(run),
-        };
-        self.count(out);
-    }
-
     /// Take in a frame about `run`, which is not the task's own run: one of
     /// its sub-agents, or a run that has nothing to do with the task.
     fn descendant(&mut self, run: &str, frame: &Frame, out: &mut Vec<TaskEvent>) {
         match frame {
             Frame::RunSpawnedEvent {
                 parent_id: Some(parent),
+                blueprint_name,
+                at,
                 ..
-            } if *parent == self.run_id || self.below.contains(parent) => {
-                self.below.insert(run.to_string());
-                self.going(run, true, out);
+            } if self.book.contains(parent) => {
+                self.book.spawned(run, parent, blueprint_name, *at);
+                self.count(out);
                 self.acted(1, out);
             }
-            _ if !self.below.contains(run) => {}
-            Frame::RunStatusChangedEvent { status, .. } => {
-                self.going(run, !status.is_terminal(), out);
+            _ if !self.book.contains(run) => {}
+            Frame::RunStatusChangedEvent {
+                status,
+                stage,
+                wait_reason,
+                title,
+                ..
+            } => {
+                let wait = wait_reason.as_ref();
+                self.book
+                    .status(run, *status, stage, wait, title.as_deref());
+                if status.is_terminal() {
+                    self.book.completed(run, *status, None, None);
+                }
+                self.count(out);
             }
-            Frame::RunCompletedEvent { .. } => self.going(run, false, out),
-            Frame::StageTransitionedEvent { .. } | Frame::ToolCallStartedEvent { .. } => {
+            Frame::RunCompletedEvent {
+                status, error, at, ..
+            } => {
+                self.book.completed(run, *status, error.as_deref(), *at);
+                self.count(out);
+            }
+            Frame::StageTransitionedEvent { to, .. } => {
+                self.book.stage(run, to);
+                self.acted(1, out);
+            }
+            Frame::ToolCallStartedEvent { tool, .. } => {
+                self.book.tool(run, tool);
                 self.acted(1, out);
             }
             _ => {}
@@ -320,10 +340,7 @@ impl Tracker {
     /// Take in the runs below the task's still going, as a re-read listed
     /// them.
     fn listed(&mut self, below: &Below, out: &mut Vec<TaskEvent>) {
-        self.running = below.results.iter().map(|run| run.id.clone()).collect();
-        self.below.extend(self.running.iter().cloned());
-        let listed = u32::try_from(below.results.len()).unwrap_or(u32::MAX);
-        self.unlisted = below.total.saturating_sub(listed);
+        self.book.listed(below);
         self.count(out);
     }
 
@@ -338,11 +355,15 @@ impl Tracker {
                 status,
                 stage,
                 wait_reason,
+                title,
                 ..
             } => match status.is_terminal() {
                 true => Next::Complete,
                 false => {
-                    let status = task_status(*status, Some(stage), wait_reason.as_ref(), None);
+                    let (run, wait) = (self.run_id.clone(), wait_reason.as_ref());
+                    self.book
+                        .status(&run, *status, stage, wait, title.as_deref());
+                    let status = task_status(*status, Some(stage), wait, None);
                     self.status(status, out);
                     Next::Continue
                 }
@@ -350,12 +371,16 @@ impl Tracker {
             // A new stage may take messages where the last did not: read
             // the run for it.
             Frame::StageTransitionedEvent { to, .. } => {
+                let run = self.run_id.clone();
+                self.book.stage(&run, to);
                 let stage = Some(to.clone()).filter(|s| !s.is_empty());
                 self.status(TaskStatus::Running { stage }, out);
                 self.acted(1, out);
                 Next::Reread
             }
             Frame::ToolCallStartedEvent { tool, .. } => {
+                let run = self.run_id.clone();
+                self.book.tool(&run, tool);
                 out.push(TaskEvent::Tool {
                     task: self.task.clone(),
                     tool: tool.clone(),
@@ -400,6 +425,7 @@ impl Tracker {
         below: Option<&Below>,
         out: &mut Vec<TaskEvent>,
     ) -> Next {
+        self.book.root_read(run);
         if run.status.is_terminal() {
             return Next::Complete;
         }
@@ -435,8 +461,11 @@ impl Tracker {
         Next::Continue
     }
 
-    /// The last event: how the run ended and what it produced.
-    pub fn finished(&self, result: &RunResult) -> TaskEvent {
+    /// The last event: how the run ended and what it produced. The task's
+    /// own run ends in its tree too.
+    pub fn finished(&mut self, result: &RunResult) -> TaskEvent {
+        let (run, error) = (self.run_id.clone(), result.error.as_deref());
+        self.book.completed(&run, result.status, error, None);
         TaskEvent::Finished {
             task: self.task.clone(),
             status: task_status(result.status, None, None, result.error.as_deref()),

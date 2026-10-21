@@ -22,6 +22,7 @@ use polywright_backend::{
     Backend, BackendError, BackendStatus, BoxFuture, InteractionAnswer, McpServer, Providers,
     StageTime, TaskEvent, TaskRequest, TaskSink, WorkerOutput,
 };
+use polywright_core::agents::AgentDetail;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
 use polywright_core::setup::ProviderPreference;
 use polywright_core::task::TaskStatus;
@@ -35,6 +36,7 @@ pub mod isolate;
 pub mod rage;
 pub mod spawn;
 
+mod agents;
 mod capability;
 mod catalog;
 mod catalog_ops;
@@ -110,6 +112,10 @@ pub struct Timings {
     pub reread: Duration,
     /// Between reads of a run, without subscriptions or while one is lost.
     pub poll: Duration,
+    /// Between reads of a followed task's whole tree of agents.
+    pub agents: Duration,
+    /// The least time between two trees of agents sent for one task.
+    pub agents_flush: Duration,
     /// Before reconnecting to a sidecar that went away.
     pub reconnect: Duration,
     /// Before the first restart of a sidecar that exited, and before the first
@@ -142,6 +148,8 @@ impl Default for Timings {
             ping: Duration::from_secs(20),
             reread: Duration::from_secs(30),
             poll: Duration::from_secs(1),
+            agents: Duration::from_secs(2),
+            agents_flush: Duration::from_millis(250),
             reconnect: Duration::from_secs(1),
             restart_base: Duration::from_secs(1),
             restart_max: Duration::from_secs(30),
@@ -762,6 +770,14 @@ impl Backend for LeviathBackend {
             let live = self.live().await?;
             let timeout = self.sidecar.timings().request;
             inspect::stage_times(&live.client, &run_id, timeout).await
+        })
+    }
+
+    fn agent_detail(&self, run_id: String) -> BoxFuture<'_, Result<AgentDetail, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            agents::detail(&live.client, &run_id, timeout).await
         })
     }
 }

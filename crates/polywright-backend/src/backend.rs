@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use polywright_core::agents::{AgentDetail, AgentTree};
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo, ProviderInfo};
 use polywright_core::setup::{BackendStatus, ProviderPreference};
 use polywright_core::task::{TaskResult, TaskStatus};
@@ -91,6 +92,15 @@ pub enum TaskEvent {
         task: TaskId,
         /// How many are running.
         running: u32,
+    },
+    /// Its agents as they stand: its run, the sub-agents below it and
+    /// theirs, whole. Sent while they change, at most four times a second,
+    /// and once more as the run ends.
+    Agents {
+        /// The task.
+        task: TaskId,
+        /// The run's tree, its root the task's run.
+        tree: AgentTree,
     },
     /// It did `count` things since its last report: tool calls, stage
     /// changes and sub-agent spawns, its sub-agents' included.
@@ -403,6 +413,10 @@ pub trait Backend: Send + Sync {
         run_id: String,
         region: String,
     ) -> BoxFuture<'_, Result<Option<String>, BackendError>>;
+    /// What the run `run_id`, one of a task's agents, handed in and the end
+    /// of its current stage's log, for its open row in the task's Agents
+    /// tree.
+    fn agent_detail(&self, run_id: String) -> BoxFuture<'_, Result<AgentDetail, BackendError>>;
     /// How long each stage of the run `run_id` took, and how much of that
     /// was its model calls, in the order the run entered them.
     fn stage_times(&self, run_id: String) -> BoxFuture<'_, Result<Vec<StageTime>, BackendError>>;
