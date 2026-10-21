@@ -15,17 +15,20 @@
 //!   [`RawControls`] draws them with plain egui.
 //! - [`RenderHost`]: what the host provides: controls, [`Theme`], web
 //!   surfaces (video, audio, model3d, webview), decoded pictures, the
-//!   approval strip, "Ask the agent to fix", and extension elements.
-//!   [`StandaloneHost`] is a complete host for standalone use and tests.
+//!   approval strip, "Ask the agent to fix", extension elements, and live
+//!   app views' frames ([`FrameHost`]). [`StandaloneHost`] is a complete
+//!   host for standalone use and tests.
 //!
 //! It never blocks: no I/O, no decoding, no locks held across frames.
 
+mod app_view;
 pub mod chart;
 pub mod controls;
 pub mod decode;
 mod elements;
 pub mod fit;
 pub mod form;
+pub mod frame;
 mod graph;
 pub mod host;
 mod inputs;
@@ -41,10 +44,12 @@ pub mod theme;
 mod tree;
 mod view;
 
+pub use app_view::{NO_APP, UNTITLED};
 pub use controls::{
     ButtonSpec, ButtonStyle, Controls, FieldSpec, NumberSpec, RawControls, paint_icon,
 };
 pub use elements::ASK_FIX;
+pub use frame::{CpuImage, Damage, Frame, FrameHost, FrameImage, NoFrames, RESERVED};
 pub use host::{
     Extension, ImageCache, ImageKey, ImageRequest, ImageSource, Picture, RenderHost,
     StandaloneHost, Surface, WantedImage,

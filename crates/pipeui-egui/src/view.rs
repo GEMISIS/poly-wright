@@ -13,6 +13,7 @@ use pipeui_core::payload::Signal;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::app_view::{self, AppState};
 use crate::decode::prop_bool;
 use crate::elements::{self, Cx};
 use crate::form::FormState;
@@ -56,6 +57,8 @@ pub(crate) struct ElemState {
     pub graph: Option<Box<GraphState>>,
     /// A tree's data, folds, selection and scroll.
     pub tree: Option<Box<TreeState>>,
+    /// An app view's frame, input and ports.
+    pub app: Option<Box<AppState>>,
 }
 
 /// What a host saves to restore a panel's UI as the user left it: tabs,
@@ -289,6 +292,24 @@ impl PanelView {
             events: Vec::new(),
         };
         elements::element(ui, &self.root, "/ui", &mut cx);
+        app_view::sweep(&mut cx, Some(ui.ctx().cumulative_pass_nr()));
+        cx.events
+    }
+
+    /// The host stopped drawing this panel (its tab was switched away, its
+    /// window hidden): tell every live app view's app it is hidden, as
+    /// [`PanelView::show`] does for a view it no longer draws. Returns the
+    /// events to send, as `show` does.
+    pub fn hidden(&mut self, host: &mut dyn RenderHost) -> Vec<ElementEvent> {
+        let mut cx = Cx {
+            host,
+            store: &mut self.store,
+            schemas: &self.schemas,
+            strips: &self.strips,
+            piped: &self.piped,
+            events: Vec::new(),
+        };
+        app_view::sweep(&mut cx, None);
         cx.events
     }
 

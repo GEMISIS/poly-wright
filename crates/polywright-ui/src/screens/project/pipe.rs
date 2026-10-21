@@ -397,6 +397,7 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &PipePanel) {
         theme: host::theme(ui.ctx()),
         commands: Vec::new(),
         asked_fix: false,
+        frames: None,
     };
     let events = view.view.show(ui, &mut host);
     let PipeHost {

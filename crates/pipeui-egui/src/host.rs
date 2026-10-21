@@ -1,6 +1,6 @@
 //! What a host gives the renderer: its controls and theme, the web
-//! surfaces it places, decoded pictures, the approval strip, and where
-//! "Ask the agent to fix" goes. [`StandaloneHost`] is a complete host for
+//! surfaces it places, decoded pictures, live app views' frames, the
+//! approval strip, and where "Ask the agent to fix" goes. [`StandaloneHost`] is a complete host for
 //! standalone use and tests.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -14,6 +14,7 @@ use pipeui_core::doc::Element;
 use pipeui_core::payload::{ContentHash, Payload, Signal};
 
 use crate::controls::{Controls, RawControls};
+use crate::frame::FrameHost;
 use crate::theme::Theme;
 
 /// One web-surface element (`video`, `audio`, `model3d`, `webview`) to
@@ -208,6 +209,12 @@ pub trait RenderHost {
     /// Draw an element of a kind the baseline doesn't have; what it
     /// emitted, as `(port, payload)`.
     fn extension(&mut self, ui: &mut Ui, extension: Extension<'_>) -> Vec<(String, Payload)>;
+    /// Where live app views get their frames and send input first; `None`
+    /// (the default) for a host with no live views, whose `app_view`s show
+    /// their status and send input on their `input` port.
+    fn frames(&mut self) -> Option<&mut dyn FrameHost> {
+        None
+    }
 }
 
 /// What a standalone host's surface placeholder says.
@@ -239,6 +246,8 @@ pub struct StandaloneHost {
     pub surface_events: BTreeMap<String, Vec<(String, Payload)>>,
     /// Every signal surfaces received, by key, in order.
     pub surface_inbox: BTreeMap<String, Vec<(String, Signal)>>,
+    /// Live app views' frames, when it has any.
+    pub frames: Option<Box<dyn FrameHost>>,
 }
 
 impl StandaloneHost {
@@ -322,5 +331,11 @@ impl RenderHost for StandaloneHost {
         let note = unknown_note(&extension.element.kind);
         ui.label(egui::RichText::new(note).color(theme.warn));
         Vec::new()
+    }
+
+    fn frames(&mut self) -> Option<&mut dyn FrameHost> {
+        self.frames
+            .as_mut()
+            .map(|frames| frames.as_mut() as &mut dyn FrameHost)
     }
 }

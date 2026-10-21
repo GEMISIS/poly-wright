@@ -4523,6 +4523,7 @@ dependencies = [
  "eframe",
  "egui",
  "egui_kittest",
+ "image",
  "pipeui-core",
  "pipeui-graph",
  "serde",

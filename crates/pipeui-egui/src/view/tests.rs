@@ -78,6 +78,42 @@ fn custom_hosts_draw_approvals_and_extensions() {
 }
 
 #[test]
+fn hosts_without_live_views_send_app_input_on_the_port() {
+    let ui = json!({"kind": "app_view", "id": "view", "height": 200});
+    let mut view = PanelView::new(&compiled(ui));
+    let live = json!({
+        "surface": "s1", "panel": "p", "producer": "game", "profile": "file", "width": 200,
+        "height": 100, "scale": 1.0, "format": "bgra8", "generation": 1, "status": "live"
+    });
+    let mime = crate::decode::mime(pipeui_core::wellknown::SURFACE);
+    view.apply(vec![value("view", "src", Payload::json_as(mime, &live))]);
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(400.0, 300.0))
+        .build_ui_state(
+            |ui, state: &mut (PanelView, Host, Vec<ElementEvent>)| {
+                let events = state.0.show(ui, &mut state.1);
+                state.2.extend(events);
+            },
+            (view, Host::default(), Vec::new()),
+        );
+    harness.run_ok();
+    harness.get_by_label("Waiting for the first frame");
+    harness.get_by_label("game: Live").click();
+    harness.run_ok();
+    let events = std::mem::take(&mut harness.state_mut().2);
+    let input: Vec<_> = events
+        .iter()
+        .filter(|event| event.port == "input")
+        .collect();
+    let focus = json!({"t": "focus", "focused": true});
+    assert!(
+        input
+            .iter()
+            .any(|event| event.signal.as_json().unwrap() == focus)
+    );
+}
+
+#[test]
 fn issues_show_on_their_element_and_downstream_with_ask_fix() {
     let mut doc = compiled_doc(
         json!({"pipeui": 1, "id": "t", "title": "T", "ui": {"kind": "column", "children": [

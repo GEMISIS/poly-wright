@@ -1,6 +1,6 @@
 //! Pictures and web surfaces: `image` draws a texture the host decoded;
 //! `video`, `audio`, `model3d` and `webview` are rectangles the host places
-//! a webview over; `app_view` is a placeholder for a live app's frames.
+//! a webview over.
 
 use egui::{Rect, Sense, Ui, Vec2, pos2, vec2};
 use pipeui_core::payload::Payload;
@@ -20,8 +20,6 @@ pub const SURFACE_HEIGHT: f32 = 240.0;
 pub const LOADING: &str = "Loading...";
 /// What an image with no picture says.
 pub const NO_PICTURE: &str = "No picture";
-/// What an app view with no `placeholder` says.
-pub const NO_APP: &str = "The app isn't showing yet";
 
 /// The path a `src` port's file reference names.
 pub fn file_path(port: Option<&Payload>) -> Option<String> {
@@ -144,31 +142,13 @@ fn draw(ui: &mut Ui, el: &El<'_>, cx: &Cx<'_>, rect: Rect, picture: &Picture) {
 
 /// The height a surface takes: its `height`, the rest of the panel with
 /// `fill`, else [`SURFACE_HEIGHT`].
-fn surface_height(ui: &Ui, el: &El<'_>) -> f32 {
+pub(crate) fn surface_height(ui: &Ui, el: &El<'_>) -> f32 {
     let available = ui.available_height();
     match el.f64("height") {
         Some(height) => height as f32,
         None if el.bool("fill", false) && available.is_finite() => available.max(120.0),
         None => SURFACE_HEIGHT,
     }
-}
-
-/// A live app view, a placeholder for now: its `placeholder` text (or
-/// [`NO_APP`]), with the view's status once its command reports one. Its
-/// frames and input come in a later renderer.
-pub(crate) fn app_view(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
-    let height = surface_height(ui, el);
-    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), height));
-    let note = el.str("placeholder").unwrap_or(NO_APP);
-    let status = cx
-        .value(el.node, "src")
-        .and_then(|payload| payload.as_json().ok())
-        .and_then(|descriptor| descriptor["status"].as_str().map(str::to_owned));
-    let note = match status {
-        Some(status) => format!("{note} ({status})"),
-        None => note.to_owned(),
-    };
-    placeholder(ui, cx.host.theme(), el.id().with("note"), rect, &note);
 }
 
 /// A web surface: a rectangle of the asked height (or the rest of the

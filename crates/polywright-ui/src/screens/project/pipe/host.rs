@@ -13,7 +13,7 @@ use pipeui_core::engine::RunId;
 use pipeui_core::host::{ApprovalRequest, ResolvedCommand};
 use pipeui_core::payload::Payload;
 use pipeui_egui::{
-    Controls, Extension, ImageCache, ImageRequest, Picture, RenderHost, Surface, Theme,
+    Controls, Extension, FrameHost, ImageCache, ImageRequest, Picture, RenderHost, Surface, Theme,
 };
 use pipeui_web::{ElementContext, WebPage};
 use polywright_core::worker::{PipeCommand, PipeVerdict};
@@ -63,6 +63,8 @@ pub(crate) struct PipeHost<'a> {
     pub(crate) commands: Vec<PipeCommand>,
     /// Whether the user asked the agent to fix something this frame.
     pub(crate) asked_fix: bool,
+    /// Live app views' frames; none until the window hosts live views.
+    pub(crate) frames: Option<&'a mut dyn FrameHost>,
 }
 
 /// The shell's palette and type scale as pipeui's theme.
@@ -261,6 +263,12 @@ impl RenderHost for PipeHost<'_> {
         let note = pipeui_egui::host::unknown_note(&extension.element.kind);
         banner(ui, Banner::new(Tone::Warning, &note));
         Vec::new()
+    }
+
+    fn frames(&mut self) -> Option<&mut dyn FrameHost> {
+        self.frames
+            .as_mut()
+            .map(|frames| &mut **frames as &mut dyn FrameHost)
     }
 }
 
