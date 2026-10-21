@@ -365,16 +365,11 @@ pub(crate) fn kind_problems(document: &Value, kinds: &KindCatalog) -> Vec<Diagno
 }
 
 impl Service {
-    /// The project's kinds; one that can't be used is left out.
-    pub(crate) fn kinds(&self) -> KindCatalog {
-        let project = self.pipeui.items.load_kinds().unwrap_or_default();
-        KindCatalog::with_project(project).0
-    }
-
     /// Add to `report` the kinds `document` names that the project doesn't
-    /// have.
+    /// have; only the core kinds count when the project's can't be read.
     pub(crate) fn check_kinds(&self, document: &Value, report: &mut Report) {
-        for problem in kind_problems(document, &self.kinds()) {
+        let kinds = self.kinds().map(|(kinds, _)| kinds).unwrap_or_default();
+        for problem in kind_problems(document, &kinds) {
             report.error(problem);
         }
     }

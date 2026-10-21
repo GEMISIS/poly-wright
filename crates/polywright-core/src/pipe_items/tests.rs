@@ -321,9 +321,16 @@ fn dispatches_name_items_by_key_or_by_item() {
         click,
         Dispatch {
             items: Vec::new(),
-            prompt: None
+            prompt: None,
+            target: None
         }
     );
+    let again = dispatch(&json!({"items": ["card/a"], "target": "card/a"})).unwrap();
+    assert_eq!(
+        again.target.as_ref().map(key_text).as_deref(),
+        Some("card/a")
+    );
+    assert!(dispatch(&json!({"target": 1})).is_err());
     assert!(dispatch(&json!({"items": "card/a"})).is_err());
     assert!(dispatch(&json!({"items": [1]})).is_err());
     assert!(dispatch(&json!({"items": ["nope"]})).is_err());

@@ -149,7 +149,7 @@ fn a_panel_names_only_kinds_the_project_has() {
 fn the_service_holds_panels_to_the_project_s_kinds() {
     let unit = Rig::new(Vec::new()).unit();
     let service = &unit.service;
-    assert!(service.kinds().get("file").is_some());
+    assert!(service.kinds().unwrap().0.get("file").is_some());
     let panel = |edits: Value| PanelFile {
         id: "board".to_owned(),
         title: "Board".to_owned(),

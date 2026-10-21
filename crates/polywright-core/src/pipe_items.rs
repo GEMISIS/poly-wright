@@ -407,12 +407,15 @@ pub struct Dispatch {
     pub items: Vec<ItemKey>,
     /// What to ask the agent this time.
     pub prompt: Option<String>,
+    /// The item the agent's output fills (replacing its files of the same
+    /// slot), for an agent that makes that kind; a new item when absent.
+    pub target: Option<ItemKey>,
 }
 
-/// The dispatch `value` asks for: `{"items": [...], "prompt": "..."}`,
-/// where each item is a key or an item with one (so an items value fits);
-/// one item alone; or anything else (a click) for none, so the agent makes
-/// new items from the prompt.
+/// The dispatch `value` asks for: `{"items": [...], "prompt": "...",
+/// "target": "kind/id"}`, where each item is a key or an item with one (so
+/// an items value fits); one item alone; or anything else (a click) for
+/// none, so the agent makes new items from the prompt.
 pub fn dispatch(value: &Value) -> Result<Dispatch, String> {
     let picked = match value.get("items") {
         Some(Value::Array(items)) => items.clone(),
@@ -437,7 +440,15 @@ pub fn dispatch(value: &Value) -> Result<Dispatch, String> {
         .get("prompt")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    Ok(Dispatch { items, prompt })
+    let target = match value.get("target") {
+        None => None,
+        Some(target) => Some(parse_key(target.as_str().unwrap_or_default())?),
+    };
+    Ok(Dispatch {
+        items,
+        prompt,
+        target,
+    })
 }
 
 #[cfg(test)]

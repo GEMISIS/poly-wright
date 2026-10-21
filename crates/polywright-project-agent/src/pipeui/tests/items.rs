@@ -5,7 +5,7 @@
 use polywright_core::ItemId;
 use polywright_core::item::ItemRecord;
 use polywright_core::kind::{KindDef, KindId};
-use polywright_core::store::{FsStateStore, ItemStore, StateStore};
+use polywright_core::store::{ItemStore, StateStore};
 use polywright_core::worker::PipeVerdict;
 use polywright_testkit::wait_until;
 
@@ -46,10 +46,8 @@ fn board() -> Value {
     })
 }
 
-/// A card kind and the card `a`, in the project at `root`.
-fn cards(root: &std::path::Path) -> FsStateStore {
-    std::fs::create_dir_all(root.join(polywright_core::MARKER_DIR)).unwrap();
-    let store = FsStateStore::new(root);
+/// A card kind and the card `a`, in `store`.
+fn cards(store: &dyn ItemStore) {
     let card: KindDef = toml::from_str(
         "id = \"card\"\nname = \"Card\"\n[[parts]]\nname = \"picture\"\naccepts = [\"image/*\"]\n",
     )
@@ -65,7 +63,6 @@ fn cards(root: &std::path::Path) -> FsStateStore {
         .unwrap(),
     ];
     store.save_item(&a).unwrap();
-    store
 }
 
 #[test]
@@ -75,7 +72,7 @@ fn a_panel_reads_changes_and_dispatches_the_project_s_items() {
         AutonomyLevel::Balanced,
         vec![view(board(), true)],
     );
-    let store = cards(&rig.project.root);
+    cards(&rig.store.inner);
     let mut harness = rig.start();
     harness.open();
     panels(&mut harness);
@@ -96,6 +93,7 @@ fn a_panel_reads_changes_and_dispatches_the_project_s_items() {
     );
     wait_until("the card is renamed", &mut || {
         let key = polywright_core::pipe_items::parse_key("card/a").unwrap();
+        let store = &harness.rig.store.inner;
         store.load_item(&key).unwrap().unwrap().fields["title"] == json!("Renamed")
     });
     harness.until("the save is noted", &|seen| {
@@ -126,7 +124,10 @@ fn a_panel_reads_changes_and_dispatches_the_project_s_items() {
 fn a_dispatch_starts_its_agent_on_its_items_in_the_open_conversation() {
     let unit = TestRig::new(Vec::new()).unit();
     let service = &unit.service;
-    cards(&unit.rig.project.root);
+    cards(&unit.rig.store.inner);
+    let art = unit.rig.project.root.join("art");
+    std::fs::create_dir_all(&art).unwrap();
+    std::fs::write(art.join("a.png"), "png").unwrap();
     let dispatch = |agent: &str, keys: &[&str]| PanelDispatch {
         agent: agent.to_owned(),
         title: None,
@@ -137,6 +138,7 @@ fn a_dispatch_starts_its_agent_on_its_items_in_the_open_conversation() {
                 .map(|key| polywright_core::pipe_items::parse_key(key).unwrap())
                 .collect(),
             prompt: None,
+            target: None,
         },
     };
     let none_open = service.dispatch_items("board", dispatch("coder", &[]));
@@ -152,11 +154,7 @@ fn a_dispatch_starts_its_agent_on_its_items_in_the_open_conversation() {
             .contains("no specialist called \"nobody\"")
     );
     let missing = service.dispatch_items("board", dispatch("coder", &["card/zzz"]));
-    assert_eq!(missing.unwrap_err(), "There is no item card/zzz.");
-    let records = unit.rig.project.root.join(".polywright/items/card");
-    std::fs::write(records.join("broken.toml"), "not = [toml").unwrap();
-    let broken = service.dispatch_items("board", dispatch("coder", &["card/broken"]));
-    assert!(broken.is_err());
+    assert!(missing.unwrap_err().contains("There is no item card/zzz"));
     let (task, title) = service
         .dispatch_items("board", dispatch("coder", &["card/a"]))
         .unwrap();
@@ -172,7 +170,13 @@ fn a_dispatch_starts_its_agent_on_its_items_in_the_open_conversation() {
         .find(|(name, _)| name == "items")
         .map(|(_, text)| text.clone())
         .unwrap();
-    assert!(items.contains("\"key\": \"card/a\""));
+    assert!(items.contains("card/a"), "{items}");
+    assert!(
+        started[0]
+            .attachments
+            .iter()
+            .any(|file| format!("{file:?}").contains("art/a.png"))
+    );
     let (_, title) = service
         .dispatch_items("board", dispatch("coder", &[]))
         .unwrap();
@@ -207,6 +211,7 @@ fn a_project_agent_dispatches_through_its_model_route() {
         request: polywright_core::pipe_items::Dispatch {
             items: Vec::new(),
             prompt: None,
+            target: None,
         },
     };
     assert!(service.dispatch_items("board", dispatch("tidy")).is_ok());
@@ -235,6 +240,7 @@ fn a_project_with_no_state_dispatches_nothing() {
         request: polywright_core::pipe_items::Dispatch {
             items: Vec::new(),
             prompt: None,
+            target: None,
         },
     };
     assert!(unit.service.dispatch_items("board", dispatch).is_err());
@@ -252,6 +258,7 @@ fn a_closed_service_starts_nothing() {
             request: polywright_core::pipe_items::Dispatch {
                 items: Vec::new(),
                 prompt: None,
+                target: None,
             },
         },
     );

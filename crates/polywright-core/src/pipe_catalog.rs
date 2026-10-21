@@ -217,7 +217,7 @@ pub const DISPATCH: HostKind = HostKind {
         "dispatch",
         JSON,
         PortMode::Event,
-        "{\"items\": [\"kind/id\", ...], \"prompt\"}: an items value or one item fits too; anything else (a click) starts it on no items.",
+        "{\"items\": [\"kind/id\", ...], \"prompt\", \"target\": \"kind/id\"}: the items' files are attached; target is the item its output fills (for an agent that makes that kind); an items value or one item fits too; anything else (a click) starts it on no items.",
     )],
     emits: &[port(
         "started",

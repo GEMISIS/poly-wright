@@ -65,7 +65,7 @@ pub(crate) use items::PanelDispatch;
 use items::{ItemHost, PolyItems};
 use panels::{Known, Step};
 use polywright_core::TaskId;
-use polywright_core::store::{FsStateStore, ItemStore};
+use polywright_core::store::ItemStore;
 use ports::{BlockingSpawner, Fence, PolyFs};
 use runner::{PolyRunner, RunHost, RunNodes};
 use state::{Debounced, PolyState};
@@ -102,10 +102,6 @@ pub(crate) struct Pipeui {
     pub(crate) writes: Arc<Debounced>,
     /// The panels' persistent state.
     state: Arc<PolyState>,
-    /// The project's kinds and items' records, which `items` sources read
-    /// and item sinks change. In the project's own folder, as the panels'
-    /// files are.
-    pub(crate) items: Arc<dyn ItemStore>,
     /// What the user always allowed.
     approvals: Arc<Approvals>,
     /// Which node each run is.
@@ -147,7 +143,6 @@ impl Pipeui {
             fence: Arc::default(),
             assets: Arc::new(PanelAssets::new(root)),
             state: Arc::new(PolyState::new(root, Arc::clone(&writes))),
-            items: Arc::new(FsStateStore::new(root)),
             writes,
             approvals: Arc::new(Approvals::new(root)),
             nodes: Arc::default(),
@@ -260,7 +255,7 @@ impl Service {
         };
         let items = PolyItems {
             root: root.clone(),
-            store: Arc::clone(&pipeui.items),
+            store: Arc::clone(&self.store) as Arc<dyn ItemStore>,
             watcher: hub.watcher(),
             runtime: pipeui.runtime.clone(),
             host: Arc::new(ServiceHost(weak.clone())),

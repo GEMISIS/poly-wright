@@ -88,7 +88,7 @@
       "tests": [
         {"name": "asks for the picked item again",
          "inputs": {"click": {"json": {"type": "click"}}, "item": {"json": {"key": "entry/a"}}},
-         "expect": {"request": {"json": {"items": ["entry/a"]}}}}
+         "expect": {"request": {"json": {"items": ["entry/a"], "target": "entry/a"}}}}
       ]
     },
     "started-note": {

@@ -379,7 +379,7 @@ fn a_dispatch_sink_starts_its_agent_on_the_items_it_is_sent() {
         .items
         .send(
             &sink,
-            &input(json!({"items": ["card/a"], "prompt": "Brighter."})),
+            &input(json!({"items": ["card/a"], "prompt": "Brighter.", "target": "card/a"})),
         )
         .unwrap();
     assert_eq!(
@@ -399,8 +399,9 @@ fn a_dispatch_sink_starts_its_agent_on_the_items_it_is_sent() {
             title: Some("Paint it".to_owned()),
             prompt: Some("Paint.".to_owned()),
             request: Dispatch {
-                items: vec![key],
+                items: vec![key.clone()],
                 prompt: Some("Brighter.".to_owned()),
+                target: Some(key),
             },
         }
     );
