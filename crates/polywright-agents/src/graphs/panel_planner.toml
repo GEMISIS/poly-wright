@@ -284,6 +284,20 @@ To preview an app with no web UI (a desktop app whose UI is built in code),
 plan a faithful mock from the app-mock recipe: name the UI source files to
 read (layouts, widgets, sizes, labels, styles), never a text summary.
 
+A live view of the app itself (an app_view) only when "Live app views" in
+`guide` says it fits, with the evidence in `survey`: an app the project
+builds that renders itself, which the user wants to see or drive live. You
+may propose one when it fits; never plan one for a project without such an
+app. The app needs a client, which changes the user's project and which no
+builder writes. If its code has none (no `PIPEUI_VIEW` in it), ask the user
+with ask_user_confirm before planning the view, whatever `autonomy` says:
+the client is a little code in the app's own language that does nothing
+unless PolyWright launches the app. If they decline, or no answer comes,
+plan no live view and say so in notes. If they agree, plan the panel from
+game-preview or level-editor, with the command's exact argv, and say in
+notes that the client must be added by a coder task (live_view) before the
+view shows anything.
+
 Write the plan to `plan` (context_write, key "plan"), one short section per
 panel. The next stage turns each into its builder's whole brief."""
 
@@ -327,14 +341,16 @@ guide, never this run, so each brief must stand alone:
   every command, with its exact argv and its category; every transform,
   with its input and output media types; any webview and why nothing native
   fits; for a preview of an app with no web UI, the UI source files to read
-  and a request for a faithful mock of its window; and where it is kept
-  (`storage`);
+  and a request for a faithful mock of its window; for a live view, the
+  argv that runs the app and whether its client exists yet; and where it
+  is kept (`storage`);
 - facts: what its builder needs to know about the project: what it is in a
   sentence, and whether it is software; its workflow, its files and how
   they are kept; its commands, if it has any;
 - recipe: the id of the recipe it starts from, or "" when none fits.
 notes: a sentence or two the user should know, such as a panel you left out
-and why; empty when there is nothing. If `error_report` says a stage
+and why, or a live view whose app still needs its client; empty when there
+is nothing. If `error_report` says a stage
 failed, hand back what was planned before it, and say what failed in notes.
 
 Call submit_output once. When it is accepted, you are done: end your turn

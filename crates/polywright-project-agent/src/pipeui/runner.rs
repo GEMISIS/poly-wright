@@ -113,6 +113,9 @@ impl CommandRunner for PolyRunner {
         sink: StreamSink,
     ) -> Result<Box<dyn RunHandle>, PortError> {
         let started = Instant::now();
+        // A crashed live app's restart spawns under its first run's
+        // approval, never asking: note its node here too.
+        self.nodes.note(run, &command.panel, &command.node);
         let mut child = start(&self.root, command, &self.runtime)?;
         let pid = child.id().expect("a child that just started has an id");
         let stop = Arc::new(Stop {

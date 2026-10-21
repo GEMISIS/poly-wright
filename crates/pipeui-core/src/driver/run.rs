@@ -554,7 +554,8 @@ impl Loop {
                 run,
                 command,
                 surface,
-            } => self.request(panel, run, command, surface),
+                approved,
+            } => self.request(panel, run, command, surface, approved),
             Effect::CancelRun { run } => self.cancel(run),
             Effect::SurfaceSend { run, port, payload } => {
                 self.ports.surfaces.send(run, &port, &payload);
@@ -638,16 +639,21 @@ impl Loop {
     }
 
     /// Ask the runner about `run`: start it, surface the request, or tell
-    /// the engine it was denied.
+    /// the engine it was denied. An `approved` run (a crash restart) starts
+    /// without asking.
     fn request(
         &mut self,
         panel: &str,
         run: RunId,
         command: ResolvedCommand,
         surface: Option<SurfaceRequest>,
+        approved: bool,
     ) {
         let request = ApprovalRequest { run, command };
-        let approval = self.ports.runner.approve(&request);
+        let approval = match approved {
+            true => Approval::Allow,
+            false => self.ports.runner.approve(&request),
+        };
         if approval == Approval::Ask {
             let pending = (panel.to_owned(), request.clone(), surface.clone());
             self.approvals.insert(run, pending);

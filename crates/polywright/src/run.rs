@@ -17,11 +17,12 @@ use polywright_ui::LaunchConfig;
 use crate::chat::{Session, StdinKeyboard};
 use crate::cli::{
     self, ChatArgs, Cli, CliCommand, InfoArgs, KeyArgs, NewArgs, SandboxAction, SetupArgs,
-    WindowArgs,
+    SurfaceTestArgs, WindowArgs,
 };
 use crate::headless::ServiceRequest;
 use crate::logging::{self, LogSpec, LogTarget};
 use crate::profile::SandboxTools;
+use crate::surface_test::{self, SpawnApp};
 use crate::{Env, detach, headless, info, key, profile, setup};
 
 /// The exit code for success.
@@ -111,6 +112,9 @@ pub struct Host<'a> {
     /// Ends a `wait` in progress early, from another thread: `chat` calls it
     /// after each line typed. The binary rings the doorbell `wait` waits on.
     pub wake: Repaint,
+    /// Starts the app `surface-test` checks. The binary passes
+    /// [`surface_test::spawn_app`].
+    pub spawn_app: &'a SpawnApp,
 }
 
 /// What a headless command needs to reach the service.
@@ -164,6 +168,7 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
         run_service,
         wait,
         wake,
+        spawn_app,
     } = host;
     let args = detach::without_process_serial(args);
     let child_args = detach::child_args(&args);
@@ -243,6 +248,7 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
         Some(CliCommand::Sandbox(args)) => match args.action {
             SandboxAction::Reset => profile::reset(&profile, os, sandbox_tools, out),
         },
+        Some(CliCommand::SurfaceTest(args)) => run_surface_test(args, spawn_app, out),
         None => run_start(cli.window, cli.new_project, &gui),
     };
     match result {
@@ -330,6 +336,23 @@ fn project_dir(dir: Option<PathBuf>, env: &dyn Env) -> anyhow::Result<PathBuf> {
 fn run_info(args: InfoArgs, env: &dyn Env, out: &mut dyn Write) -> anyhow::Result<()> {
     let dir = project_dir(args.dir, env)?;
     info::run(&dir, args.json, out)
+}
+
+/// Check an app's live view client.
+fn run_surface_test(
+    args: SurfaceTestArgs,
+    spawn: &SpawnApp,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
+    let request = surface_test::Request {
+        size: args.size,
+        frames: args.frames,
+        echo: args.echo,
+        limits: args.limits,
+        png: args.png,
+        argv: args.argv,
+    };
+    surface_test::run(&request, spawn, out)
 }
 
 /// What `chat` reads from.

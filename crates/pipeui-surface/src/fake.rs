@@ -1,9 +1,11 @@
 //! Test support (feature `test-support`): [`FakeClient`], a scripted
 //! client implementing the protocol sans-IO; [`FakeApp`], which runs one
-//! on a thread over the real transport; and fake seams: [`FakeClock`],
-//! [`FakeRng`], [`FakeStore`] and [`FakeBackend`].
+//! on a thread over the real transport; [`run_cli`], which runs one as a
+//! program of its own; and fake seams: [`FakeClock`], [`FakeRng`],
+//! [`FakeStore`] and [`FakeBackend`].
 
 mod app;
+mod cli;
 mod client;
 
 use std::io;
@@ -14,6 +16,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value};
 
 pub use app::{FakeApp, FakeReport};
+pub use cli::run_cli;
 pub use client::{
     FakeClient, FilePixels, Misbehaviour, Pixels, Script, decode_seq, expected_pixel,
 };

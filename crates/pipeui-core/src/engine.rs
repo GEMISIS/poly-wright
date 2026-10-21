@@ -22,6 +22,15 @@
 //! every case it feeds [`Input::Approval`] back (`Ask` = waiting, `Allow` =
 //! started, `Deny` = refused) so the command's `state` port is right.
 //!
+//! # Restarts
+//!
+//! A live app's command with `restart: on_crash` whose run crashes (it
+//! exited unsuccessfully and wasn't cancelled) runs again after a backoff
+//! of 1, 2 then 4 s, at most 3 times in any 60 s, with
+//! [`Effect::RequestRun`]'s `approved` set: the restart reuses its first
+//! run's approval. A run signal, a cancel, a reload that changes the
+//! command and closing the panel each forget a pending restart.
+//!
 //! # Live app views
 //!
 //! A command with `surface` asks for its session with its
@@ -297,6 +306,11 @@ pub enum Effect {
         /// ([`crate::host::SurfaceHost::open`]) when it spawns, whose
         /// variables join the environment after approval.
         surface: Option<SurfaceRequest>,
+        /// Already approved: a crashed live app's restart under the
+        /// approval its first run had (`restart: on_crash`). The driver
+        /// spawns it without asking the runner, so it never asks again and
+        /// never escalates.
+        approved: bool,
     },
     /// Cancel a run.
     CancelRun {
@@ -694,6 +708,7 @@ fn target(input: &Input) -> Option<&str> {
 mod commands;
 mod flow;
 mod lifecycle;
+mod restart;
 mod sinks;
 mod sources;
 mod surface;

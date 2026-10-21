@@ -311,6 +311,7 @@ impl Service {
                 task: DESIGN_TASK.to_string(),
                 constraints: Vec::new(),
                 acceptance: Vec::new(),
+                live_view: false,
             },
             definition,
             conversation: id.clone(),

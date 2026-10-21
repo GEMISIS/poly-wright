@@ -14,6 +14,14 @@ description = "The host side of pipeui's app view protocol: the line codec, a sa
 # clock, for this crate's tests and for hosts'.
 test-support = []
 
+# A fake app as a program of its own, for trying `polywright surface-test`
+# and hosts' tests by hand (`fake::run_cli`).
+[[bin]]
+name = "pipeui-fakeapp"
+path = "src/bin/pipeui-fakeapp/main.rs"
+required-features = ["test-support"]
+doc = false
+
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }

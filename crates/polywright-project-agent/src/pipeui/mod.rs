@@ -10,8 +10,10 @@
 //! - state ([`state::PolyState`]), written once changes settle;
 //! - transforms, through the runner [`crate::ServiceParts::transforms`]
 //!   brings;
-//! - live app views ([`ports::NoSurfaces`]), not hosted yet: a command
-//!   with `surface` runs with no view and says so.
+//! - live app views ([`surfaces::PolySurfaceHost`]) over one
+//!   pipeui-surface hub, their frames and fast path in the window's
+//!   [`pipeui_surface::SurfaceRegistry`], which the UI is sent once
+//!   ([`Event::PipeSurfaces`]).
 //!
 //! The driver starts with the workspace ([`polywright_core::Command::LoadWorkspace`])
 //! or the first [`PipeCommand`], and stops when the service closes. Every
@@ -27,6 +29,7 @@ mod panels;
 mod ports;
 mod runner;
 mod state;
+mod surfaces;
 mod watch;
 mod web_files;
 
@@ -40,7 +43,9 @@ use pipeui_core::engine::RunId;
 use pipeui_core::host::{ApprovalAnswer, TransformRunner};
 use pipeui_core::std_ports::SystemClock;
 use polywright_core::decision::AutonomyLevel;
-use polywright_core::worker::{Event, NoticeLevel, PipeCommand, PipeVerdict, Subject};
+use polywright_core::worker::{
+    Event, NoticeLevel, PipeCommand, PipeSurfaces, PipeVerdict, Subject,
+};
 use polywright_core::{ActivityId, ActivityKind, ActivityOutcome};
 use tokio::runtime::Handle;
 
@@ -49,9 +54,10 @@ use crate::service::{Service, Target};
 use approvals::Approvals;
 use assets::PanelAssets;
 use panels::{Known, Step};
-use ports::{BlockingSpawner, Fence, NoSurfaces, PolyFs};
+use ports::{BlockingSpawner, Fence, PolyFs};
 use runner::{PolyRunner, RunHost, RunNodes};
 use state::{Debounced, PolyState};
+use surfaces::{Backends, FileOnly, POLL, PolySurfaceHost, StopRun, SurfaceParts};
 use watch::{Hub, Seen};
 use web_files::WebFiles;
 
@@ -90,6 +96,8 @@ pub(crate) struct Pipeui {
     driver: Mutex<Option<Driver>>,
     /// The project's watch, once started.
     hub: Mutex<Option<Arc<Hub>>>,
+    /// The project's live app views, once started.
+    surfaces: Mutex<Option<Arc<PolySurfaceHost>>>,
     /// The panels as the driver last saw them.
     known: Mutex<BTreeMap<String, Known>>,
     /// The panels the UI was last sent.
@@ -124,6 +132,7 @@ impl Pipeui {
             nodes: Arc::default(),
             driver: Mutex::new(None),
             hub: Mutex::new(None),
+            surfaces: Mutex::new(None),
             known: Mutex::default(),
             sent: Mutex::new(None),
             web: Mutex::default(),
@@ -213,6 +222,8 @@ impl Service {
             approvals: Arc::clone(&pipeui.approvals),
             nodes: Arc::clone(&pipeui.nodes),
         };
+        let surfaces = Arc::new(self.surface_host(&weak));
+        *lock(&pipeui.surfaces) = Some(Arc::clone(&surfaces));
         let ports = Ports {
             fs: Arc::new(PolyFs::new(root, Arc::clone(&pipeui.fence))),
             watcher: Arc::new(hub.watcher()),
@@ -224,11 +235,41 @@ impl Service {
                 runtime: pipeui.runtime.clone(),
             }),
             assets: pipeui.assets.clone(),
-            surfaces: Arc::new(NoSurfaces),
+            surfaces: surfaces.clone(),
         };
         *lock(&pipeui.hub) = Some(hub);
         *lock(&pipeui.driver) = Some(Driver::start(ports, driver_sink(weak)));
+        let registry = surfaces.registry();
+        self.emit(Event::PipeSurfaces(PipeSurfaces(registry)));
         self.pipe_sync(BTreeSet::new());
+    }
+
+    /// The project's live app views: one hub in the per-user temp folder,
+    /// the `file` profile until pipeui-sys brings GPU backends, waking the
+    /// window for each frame and stopping a run through the driver.
+    fn surface_host(&self, weak: &Weak<Service>) -> PolySurfaceHost {
+        let events = self.events.clone();
+        let registry = Arc::new(pipeui_surface::SurfaceRegistry::new(Arc::new(move || {
+            events.wake();
+        })));
+        let backends: Arc<dyn Backends> = Arc::new(FileOnly);
+        let config = pipeui_surface::HubConfig {
+            profiles: backends.profiles(),
+            ..pipeui_surface::HubConfig::default()
+        };
+        let stopper = weak.clone();
+        let stop: StopRun = Arc::new(move |panel, run| {
+            with_service(&stopper, |service| service.pipe_cancel(panel, run));
+        });
+        PolySurfaceHost::new(SurfaceParts {
+            hub: pipeui_surface::Hub::new(config, pipeui_surface::Seams::default()),
+            registry,
+            backends,
+            stop,
+            clock: Arc::new(pipeui_surface::SystemClock),
+            spawner: Arc::new(pipeui_surface::ThreadSpawner),
+            poll: POLL,
+        })
     }
 
     /// Stop the driver (every engine, every run) and the watch, and write
@@ -244,6 +285,9 @@ impl Service {
             // The driver's thread only stops engines once told; it never
             // waits on the service.
             let _ = driver.shutdown().join();
+        }
+        if let Some(surfaces) = lock(&pipeui.surfaces).take() {
+            surfaces.close_all();
         }
         pipeui.writes.flush();
     }

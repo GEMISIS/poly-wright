@@ -95,6 +95,7 @@ fn run(services: &Arc<ServiceThreads>) -> u8 {
         run_service: &run_service,
         wait: &wait,
         wake: bell.repaint(),
+        spawn_app: &polywright::surface_test::spawn_app,
     };
     run_from(std::env::args_os().collect(), host)
 }

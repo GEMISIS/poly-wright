@@ -18,8 +18,11 @@
 //!   without ever blocking the embedder.
 //! - [`conformance`]: the harness behind `surface-test`, which drives a
 //!   client through the protocol and reports what to fix.
+//! - [`registry`]: the [`SurfaceRegistry`] a host's UI reaches each view's
+//!   frames and fast path by, keyed by surface id.
 //! - `fake` (feature `test-support`): a scripted client, `FakeApp`, with
-//!   misbehaviours, and fake seams.
+//!   misbehaviours, and fake seams; the `pipeui-fakeapp` binary runs one as
+//!   a program of its own.
 //!
 //! ```text
 //! app ── hello, frame, emit ──▶ transport ──▶ Hub thread: Session ──▶ Event
@@ -36,6 +39,7 @@ pub mod frames;
 pub mod hub;
 pub mod model;
 pub mod proto;
+pub mod registry;
 pub mod seams;
 pub mod session;
 pub mod transport;
@@ -46,6 +50,7 @@ pub use hub::{Hub, HubConfig, Seams, View, ViewConfig};
 pub use model::{
     Hidden, InPort, Layout, MAX_SIDE, MimeClass, OutPort, PortData, PortKind, Ports, Size, Timing,
 };
+pub use registry::{LiveView, OnVisible, SurfaceRegistry, Wake};
 pub use seams::{Clock, OsRng, Rng, Spawner, SystemClock, ThreadSpawner};
 pub use session::{Input, Session, SessionConfig};
 pub use transport::{Conn, Listener, PlatformTransport, Transport, Writer};

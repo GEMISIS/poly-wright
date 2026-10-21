@@ -16,6 +16,7 @@ use crate::payload::{PortMode, StreamEnd};
 mod commands;
 mod lifecycle;
 mod open;
+mod restart;
 mod scenarios;
 mod sinks;
 mod sources;

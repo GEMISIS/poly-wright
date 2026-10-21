@@ -135,3 +135,52 @@ fn fake_calls_are_recorded() {
     record(&store.calls, "x".to_owned());
     assert_eq!(calls(&store.calls), vec!["x".to_owned()]);
 }
+
+fn args(list: &[&str]) -> Vec<String> {
+    list.iter().map(|arg| (*arg).to_owned()).collect()
+}
+
+#[test]
+fn the_fake_program_refuses_arguments_it_does_not_know() {
+    assert_eq!(run_cli(&args(&["--nope"]), &[]), 64);
+    assert_eq!(run_cli(&args(&["--frames"]), &[]), 64);
+    assert_eq!(run_cli(&args(&["--frames", "many"]), &[]), 64);
+    assert_eq!(run_cli(&args(&["--exit-after-ms"]), &[]), 64);
+    assert_eq!(run_cli(&args(&["--exit-code", "-1"]), &[]), 64);
+    // Not under a host: it can't connect.
+    assert_eq!(run_cli(&[], &[]), 2);
+}
+
+#[test]
+fn the_fake_program_runs_until_the_host_says_bye_or_it_crashes() {
+    use crate::hub::{Hub, HubConfig, Seams, ViewConfig};
+    use crate::model::Size;
+    let base = tempfile::tempdir().unwrap();
+    let hub = Hub::new(
+        HubConfig {
+            base_dir: base.path().to_owned(),
+            profiles: vec!["file".to_owned()],
+        },
+        Seams::default(),
+    );
+    let open = || {
+        hub.open(ViewConfig::new(Size::new(8, 4, 1.0)), Vec::new())
+            .unwrap()
+    };
+    let view = open();
+    let env = view.env().to_vec();
+    let crash = args(&["--exit-after-ms", "100", "--exit-code", "99999999999"]);
+    let crashed = std::thread::spawn(move || run_cli(&crash, &env));
+    assert_eq!(crashed.join().unwrap(), 1);
+    let view = open();
+    let env = view.env().to_vec();
+    let echo = args(&["--echo", "--frames", "2", "--exit-after-ms", "5000"]);
+    let running = std::thread::spawn(move || run_cli(&echo, &env));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let framed = |event| matches!(event, Some(crate::Event::FrameReady(_)));
+    while !framed(view.wait_event(Duration::from_millis(50))) {
+        assert!(Instant::now() < deadline, "no frame came");
+    }
+    view.close();
+    assert_eq!(running.join().unwrap(), 0);
+}

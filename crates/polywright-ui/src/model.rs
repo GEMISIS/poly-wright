@@ -253,6 +253,7 @@ impl Model {
             Event::Pipe(event) => self.pipes.driver(event, &mut self.alerts),
             Event::PipeImage { panel, key, image } => self.pipes.image((panel, key, image)),
             Event::PipeFilesChanged { paths } => self.pipes.files_changed(paths),
+            Event::PipeSurfaces(surfaces) => self.pipes.surfaces = Some(surfaces),
             Event::PanelFiles {
                 view,
                 files,
