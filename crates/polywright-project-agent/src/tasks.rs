@@ -976,13 +976,19 @@ const MODEL_TROUBLE: [&str; 9] = [
     "timed out",
 ];
 
+/// Words in a task's error that say the provider was reached and refused
+/// the request itself, such as a setting it doesn't take: its key and the
+/// connection work, so there is nothing about them to check.
+const REFUSED: [&str; 2] = ["bad-request", "rejected the request"];
+
 /// `status`, with [`CHECK_META`] after a failure whose message says its
 /// model or provider could not be reached.
 pub(crate) fn with_model_hint(status: TaskStatus) -> TaskStatus {
     match status {
         TaskStatus::Failed { message } => {
             let lower = message.to_lowercase();
-            let trouble = MODEL_TROUBLE.iter().any(|word| lower.contains(word));
+            let says = |words: &[&str]| words.iter().any(|word| lower.contains(word));
+            let trouble = says(&MODEL_TROUBLE) && !says(&REFUSED);
             match trouble && !message.contains(CHECK_META) {
                 true => failed(format!("{} {CHECK_META}", message.trim_end())),
                 false => failed(message),

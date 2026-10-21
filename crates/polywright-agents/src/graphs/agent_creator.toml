@@ -332,7 +332,10 @@ same. Build it as Leviath runs media:
   ["conversation"], so its prompt is just what to make. Give a video or 3D
   stage "request_timeout_secs": 900 in its "model", and the model's own
   settings in "params": {"extra": {...}} when `models` or the task names
-  them (a size, a length).
+  them, as values the provider takes: a length in whole seconds
+  ({"duration": 4}), a resolution such as "720p" or an aspect ratio such
+  as "16:9". Never a word such as "lowest", "shortest" or "draft", which a
+  provider refuses: leave a setting out to get its default.
 - Its model: one from `models` whose "produces" covers the type, first in
   the user's provider order among those that fit, preferring Meta's own
   models (such as muse-image-1.0 for pictures) when one fits. Name it bare,
