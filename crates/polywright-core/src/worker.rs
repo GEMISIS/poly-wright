@@ -15,7 +15,12 @@ use serde::{Deserialize, Serialize};
 use crate::activity::{ActivityIds, ActivityKind, ActivityOutcome};
 use crate::agents::{AgentDetail, AgentTree};
 use crate::attachment::{AttachmentSource, StagedAttachment};
-use crate::capability::{CapabilityStatus, ConnectHow, ContentNeed, ModelRoute, ScoutFinding};
+use crate::capability::resolve::Scope;
+use crate::capability::routing::{RouteRule, RoutingLevel, RoutingView};
+use crate::capability::{
+    CapabilityStatus, ConnectHow, ContentNeed, Direction, ModelInfo, ModelRoute, ProviderInfo,
+    ScoutFinding,
+};
 use crate::conversation::{Answer, ConversationKind, CreatorMode, FileContext, Message};
 use crate::decision::{AutonomyLevel, DecisionRecord, Door};
 use crate::diagnostics::{BugDraft, BundleResult};
@@ -308,6 +313,39 @@ pub enum Command {
     DeclineSpecialist(SpecialistProposalId),
     /// Remove a project specialist, by its id; answers with [`Event::Agents`].
     RemoveSpecialist(String),
+    /// Read the routing tables, the user's and the project's, and what is
+    /// in effect; answers with [`Event::Routing`].
+    LoadRouting,
+    /// Set a rule in one table, as the user's own: an automatic choice
+    /// never overwrites it. Answers with [`Event::Routing`], or refuses
+    /// with [`Subject::Settings`].
+    SetRouteRule {
+        /// Which table.
+        level: RoutingLevel,
+        /// The rule.
+        rule: RouteRule,
+    },
+    /// Take a rule out of one table; answers with [`Event::Routing`].
+    ClearRouteRule {
+        /// Which table.
+        level: RoutingLevel,
+        /// Its content type.
+        mime: String,
+        /// Its direction.
+        direction: Direction,
+        /// Its use.
+        scope: Scope,
+    },
+    /// List every model Leviath knows that could handle a content type, set
+    /// up or not; answers with [`Event::RouteCandidates`].
+    ListRouteCandidates {
+        /// The content type.
+        mime: String,
+        /// The direction.
+        direction: Direction,
+        /// The use.
+        scope: Scope,
+    },
     /// Connect a provider in Leviath, passing the key straight through:
     /// PolyWright stores nothing. Refusals use [`Subject::Capability`].
     ConnectProvider {
@@ -786,6 +824,22 @@ pub enum Event {
     SummaryLoaded(Result<ProjectSummary, String>),
     /// Every specialist: the built-in ones, then the project's own.
     Agents(Vec<AgentSummary>),
+    /// The routing tables and what is in effect.
+    Routing(Box<RoutingView>),
+    /// The models that could handle a content type, set up ones first, with
+    /// the providers they come from (how each connects).
+    RouteCandidates {
+        /// The content type.
+        mime: String,
+        /// The direction.
+        direction: Direction,
+        /// The use.
+        scope: Scope,
+        /// The models.
+        models: Vec<ModelInfo>,
+        /// Their providers.
+        providers: Vec<ProviderInfo>,
+    },
     /// The agent creator designed a project specialist for the user to accept
     /// or decline.
     SpecialistProposed {

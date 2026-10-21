@@ -53,6 +53,12 @@ description = "The user's latest messages, for intent. The task says what to fin
 binds = [{ region = "request" }]
 
 [[graph.inputs]]
+name = "media"
+type = { kind = "text", multiline = true }
+description = "Which models make and read the project's media (pictures, audio, video, 3D), which agents make each kind's media, and the rule never to make media as text or code."
+binds = [{ region = "media" }]
+
+[[graph.inputs]]
 name = "autonomy"
 type = { kind = "text", multiline = true }
 description = "How much the user wants to be consulted: their autonomy level and per-category rules, in words. It says which choices to ask about."
@@ -66,6 +72,7 @@ regions = [
     { name = "acceptance", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "project", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "request", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "media", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
     # Loaded at spawn from the working copy. Missing files are skipped.
     { name = "architecture", kind = "pinned", budget = "4%", volatility = "stable", seed = { files = ["AGENTS.md", "CLAUDE.md", "ARCHITECTURE.md", "DESIGN.md", "docs/ARCHITECTURE.md", "README.md"] } },

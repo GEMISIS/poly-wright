@@ -23,8 +23,9 @@ use polywright_backend::{
     BackendStatus, Interaction, InteractionKind, SpecialistDefinition, TaskEvent, TaskRequest,
     TaskSink,
 };
-use polywright_core::capability::CapabilityStatus;
-use polywright_core::conversation::{MessageContent, Question, QuestionOption, Role};
+use polywright_core::conversation::{
+    MessageContent, Question, QuestionOption, Role, shown_summary,
+};
 use polywright_core::decision::{DecisionCategory, Door, Impact};
 use polywright_core::landing::{FileChange as LandedChange, Workspace};
 use polywright_core::progress::Doing;
@@ -41,6 +42,7 @@ use polywright_core::{
 use crate::calls::NO_STATE;
 use crate::context;
 use crate::conversation::{Outstanding, Purpose};
+use crate::designing::Ready;
 use crate::land::landing_outcome;
 use crate::live_view;
 use crate::panel_watch::MAINTAINED;
@@ -48,7 +50,7 @@ use crate::policy;
 use crate::record::part_of;
 use crate::resolve::Resolving;
 use crate::service::{Service, Target};
-use crate::specialists::{as_definition, names_kinds};
+pub(crate) use crate::task_report::{plural, task_report};
 use crate::task_tools::started;
 use crate::turn::{STOPPED, conversation};
 
@@ -217,7 +219,7 @@ impl Service {
         if self.stopped(id) {
             return Err(STOPPED.to_string());
         }
-        if policy::ask_before_dispatch(&self.preferences()) {
+        if policy::ask_before_dispatch(&self.preferences(), self.spends(&args.specialist)) {
             self.pose(id, call, dispatch_question(&args), Purpose::Dispatch(args));
             return Ok(None);
         }
@@ -288,20 +290,14 @@ impl Service {
                 args.specialist
             )
         })?;
-        if let Some(problem) = self.coverage_problem(&specialist) {
-            return Err(problem);
-        }
-        if specialist.needs.is_empty() || names_kinds(&specialist) {
-            let definition = as_definition(&specialist, None);
-            return self.begin_call(id, call, args, after, definition).map(Some);
-        }
-        match self.capability_status(&specialist.needs)? {
-            CapabilityStatus::Available { route } => {
-                let definition = as_definition(&specialist, Some(&route));
-                self.begin_call(id, call, args, after, definition).map(Some)
-            }
-            status => {
-                self.hold(id, call, args, after, specialist, status);
+        match self.ready(&specialist)? {
+            Ready::Run(definition) => self
+                .begin_call(id, call, args, after, *definition)
+                .map(Some),
+            Ready::Hold(waiting) => {
+                let (need, status) = *waiting;
+                let needs = (need.content(), status);
+                self.hold((id, call), args, after, specialist, needs);
                 Ok(None)
             }
         }
@@ -360,6 +356,7 @@ impl Service {
     pub(crate) fn launch_task(self: &Arc<Self>, mut launch: Launch) -> Result<TaskId, String> {
         self.designer_inputs(&mut launch);
         self.creator_inputs(&mut launch);
+        self.media_input(&mut launch);
         // Every specialist hears how much the user wants to be consulted, so
         // it asks about what they would want a say in, and decides the rest.
         let autonomy = policy::for_specialists(&self.preferences());
@@ -752,10 +749,13 @@ impl Service {
         // Landing keeps only what reached the project among its changed
         // files.
         let result = record.result.clone().unwrap_or(result);
+        // An agent that answers in JSON shows a line, its answer behind Details.
+        let (summary, details) = shown_summary(&result.summary);
         let finished = MessageContent::TaskFinished {
             task: task.clone(),
             status: record.status.clone(),
-            summary: result.summary.clone(),
+            summary,
+            details,
         };
         let outcome = activity_outcome(&record.status);
         let Some(caller) = live.caller else {
@@ -1113,88 +1113,6 @@ pub(crate) fn activity_outcome(status: &TaskStatus) -> ActivityOutcome {
         other => ActivityOutcome::Failed {
             message: context::status_label(other),
         },
-    }
-}
-
-/// The dispatch call's result: the status, the summary, the changed files
-/// and any notes.
-pub(crate) fn task_report(record: &TaskRecord, result: &TaskResult) -> String {
-    let status = context::status_label(&record.status);
-    let summary = if result.summary.trim().is_empty() {
-        "(the specialist gave no summary)"
-    } else {
-        result.summary.as_str()
-    };
-    let mut report = format!(
-        "The {} task \"{}\" {status}.\nSummary: {summary}\n",
-        record.specialist, record.title
-    );
-    if result.changed_files.is_empty() {
-        report.push_str("Changed files: none\n");
-    } else {
-        report.push_str("Changed files:\n");
-        for file in &result.changed_files {
-            let change = format!("{:?}", file.change).to_lowercase();
-            report.push_str(&format!("- {change} {}\n", file.path));
-        }
-    }
-    for note in &result.notes {
-        report.push_str(&format!("Note: {note}\n"));
-    }
-    report.push_str(&landing_report(record));
-    report
-}
-
-/// What became of a task's changes, for the Project Agent, with what
-/// stayed behind as generated in its copy.
-pub(crate) fn landing_report(record: &TaskRecord) -> String {
-    let report = standing_report(record);
-    match record
-        .landing
-        .as_ref()
-        .and_then(|landing| landing.left_out.as_ref())
-    {
-        Some(note) => format!("{report} {note}"),
-        None => report,
-    }
-}
-
-/// Where a task's changes stand, in words.
-fn standing_report(record: &TaskRecord) -> String {
-    let conflicts = record.open_conflicts().len();
-    match record.disposition {
-        TaskDisposition::Landed => match record.landed_files() {
-            0 => "It changed no files.".to_string(),
-            files => format!(
-                "Its changes ({files} {}) are in the project now; the user can undo them in \
-                 History.",
-                plural(files, "file", "files")
-            ),
-        },
-        TaskDisposition::Resolving => format!(
-            "Some of its changes are in the project; PolyWright's conflict resolver is settling \
-             {conflicts} {} that also changed in the project meanwhile.",
-            plural(conflicts, "file", "files")
-        ),
-        TaskDisposition::NeedsYou => format!(
-            "Some of its changes are in the project; {conflicts} {} also changed in the project \
-             in ways that don't merge, and the user decides in PolyWright.",
-            plural(conflicts, "file", "files")
-        ),
-        TaskDisposition::Discarded => {
-            "It was stopped; nothing it did is in the project.".to_string()
-        }
-        _ => "Its changes did not land in the project. The user can see what it did and land \
-              it anyway from its card."
-            .to_string(),
-    }
-}
-
-/// `one` for 1, `many` otherwise.
-pub(crate) fn plural<'a>(count: usize, one: &'a str, many: &'a str) -> &'a str {
-    match count {
-        1 => one,
-        _ => many,
     }
 }
 

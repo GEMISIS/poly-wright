@@ -29,6 +29,7 @@ fn model(provider: &str, id: &str, configured: bool, tools: bool) -> ModelInfo {
         output_types: vec!["text/*".to_string()],
         supports_tools: tools,
         configured,
+        pricing: None,
     }
 }
 
@@ -189,6 +190,7 @@ fn an_endpoint_is_offered_with_its_models_taken_to_fit() {
             output_types: vec!["image/png".to_string()],
             supports_tools: false,
             configured: false,
+            pricing: None,
         }]
     );
     assert_eq!(

@@ -25,7 +25,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use polywright_core::conversation::{Answer, Message, MessageContent, Question, Role};
+use polywright_core::conversation::{
+    Answer, Message, MessageContent, Question, Role, shown_summary,
+};
 use polywright_core::decision::{DecisionRecord, Door};
 use polywright_core::setup::SetupReport;
 use polywright_core::task::{ALLOW_ONCE, ALLOW_STEP, ALLOW_TASK};
@@ -343,6 +345,8 @@ impl ChatState {
             | Event::CreationFinished { .. }
             | Event::SummaryLoaded(_)
             | Event::Agents(_)
+            | Event::Routing(_)
+            | Event::RouteCandidates { .. }
             | Event::SpecialistProposed { .. }
             | Event::CapabilityNeeded { .. }
             | Event::ScoutStarted { .. }
@@ -537,14 +541,18 @@ impl ChatState {
             // A finished task's card is its whole say: no turn follows it,
             // and the Project Agent reads its result when the user next
             // writes.
+            // An agent's JSON answer reads as its line; the terminal leaves
+            // out the Details behind it.
             MessageContent::TaskFinished {
                 task,
                 status,
                 summary,
+                ..
             } => self.block(format!(
-                "task {} finished, {}: {summary}\n",
+                "task {} finished, {}: {}\n",
                 render::short_id(&task.0),
-                render::status(&status)
+                render::status(&status),
+                shown_summary(&summary).0
             )),
             MessageContent::Notice { text, .. } => {
                 self.end_waits();

@@ -99,6 +99,12 @@ binds = [{ region = "live_view_protocol" }]
 # ─── Context layout ──────────────────────────────────────────────────────────
 # Budgets are a share of each stage's model window, as in the bundled coder.
 [[graph.inputs]]
+name = "media"
+type = { kind = "text", multiline = true }
+description = "Which models make and read the project's media (pictures, audio, video, 3D), which agents make each kind's media, and the rule never to make media as text or code."
+binds = [{ region = "media" }]
+
+[[graph.inputs]]
 name = "autonomy"
 type = { kind = "text", multiline = true }
 description = "How much the user wants to be consulted: their autonomy level and per-category rules, in words. It says which choices to ask about."
@@ -115,6 +121,7 @@ regions = [
     { name = "request", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "maintained", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "live_view_protocol", kind = "pinned", budget = "4%", volatility = "stable" },
+    { name = "media", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
     # Loaded at spawn from the working copy. Missing files are skipped.
     { name = "conventions", kind = "pinned", budget = "2%", volatility = "stable", seed = { files = ["AGENTS.md", "CLAUDE.md", "CONVENTIONS.md", "CONTRIBUTING.md", "STYLEGUIDE.md", "STYLE.md", ".editorconfig", "rustfmt.toml", ".rustfmt.toml", ".prettierrc", ".eslintrc.json", "ruff.toml", "pyproject.toml"] } },
@@ -373,6 +380,10 @@ tool_routing = { default_region = "conversation", tool_regions = { read_file = "
 system_prompt = """
 You are the implementation stage. Execute the plan in `plan` step by step.
 
+- Never make media (pictures, audio, video, 3D models) as text or code: no
+  ASCII art, hand-written PPM or SVG sprites, or scripts that draw them.
+  `media` says which agent makes each kind's media; leave that file to it
+  and say so in your summary. PolyWright holds back media you write.
 - Create files with write_file and change them with edit_file. Do NOT edit
   files through shell (no `sed -i`, `tee`, `>` redirection or here-docs): only
   write_file and edit_file are recorded for the review.

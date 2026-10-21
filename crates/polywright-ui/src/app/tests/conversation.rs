@@ -647,6 +647,7 @@ fn finished(status: TaskStatus) -> polywright_core::conversation::Message {
             task: TaskId("t1".to_string()),
             status,
             summary: "Added the footer.".to_string(),
+            details: None,
         },
     )
 }
@@ -676,9 +677,41 @@ fn a_task_finishing_posts_how_it_ended_and_its_summary() {
         task: TaskId("t1".to_string()),
         status: TaskStatus::Succeeded,
         summary: "  ".to_string(),
+        details: None,
     };
     let rig = rig_with(vec![quiet]);
     assert!(rig.has_label("Done: A task"));
+}
+
+#[test]
+fn an_agent_s_json_answer_shows_as_a_line_with_its_json_behind_details() {
+    let _trace = tracing_guard();
+    let mut split = finished(TaskStatus::Succeeded);
+    split.content = MessageContent::TaskFinished {
+        task: TaskId("t1".to_string()),
+        status: TaskStatus::Succeeded,
+        summary: "Designed the Sprite artist agent.".to_string(),
+        details: Some("{\n  \"id\": \"sprite-artist\"\n}".to_string()),
+    };
+    let mut rig = rig_with(vec![split]);
+    assert!(rig.has_label("Designed the Sprite artist agent."));
+    assert!(!rig.has_label_containing("\"id\""));
+    rig.reveal_and_click("Details");
+    assert!(rig.has_label_containing("\"id\": \"sprite-artist\""));
+
+    // A transcript saved before answers were split never shows raw JSON.
+    let mut old = finished(TaskStatus::Succeeded);
+    old.content = MessageContent::TaskFinished {
+        task: TaskId("t1".to_string()),
+        status: TaskStatus::Succeeded,
+        summary: r#"{"summary": "Google's Veo makes video."}"#.to_string(),
+        details: None,
+    };
+    let mut rig = rig_with(vec![old]);
+    assert!(rig.has_label("Google's Veo makes video."));
+    assert!(!rig.has_label_containing("{\"summary\""));
+    rig.reveal_and_click("Details");
+    assert!(rig.has_label_containing("\"summary\": \"Google's Veo makes video.\""));
 }
 
 #[test]

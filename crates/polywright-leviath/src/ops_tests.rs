@@ -24,6 +24,7 @@ fn every_document_is_valid_against_leviath_s_schema() {
         ("events", EVENTS),
         ("validate", VALIDATE_SPAWN),
         ("models", catalog_ops::MODELS),
+        ("catalog", catalog_ops::CATALOG),
         ("config", catalog_ops::CONFIG),
         ("update config", catalog_ops::UPDATE_CONFIG),
         ("upsert script", catalog_ops::UPSERT_SCRIPT),

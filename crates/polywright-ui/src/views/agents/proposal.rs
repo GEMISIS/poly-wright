@@ -7,7 +7,11 @@
 //! │     Checks 3D models for holes and flipped faces.                   │
 //! │     Can          Reads files · edits files … only with your approval │
 //! │     Works with   Reads 3D models (.obj)                             │
-//! │     Model        gpt-4o · OpenAI                                    │
+//! │     Consumes     character (its sheet)                              │
+//! │     Produces     shot (its frame)                                   │
+//! │     Models       plan: muse-spark-1.3                               │
+//! │                  render: muse-image-1.0                             │
+//! │                  render makes image/*, which Muse Spark can't.      │
 //! │     ⚠ Validation found 1 issue. Read it before you accept.          │
 //! │     ▸ Details                                                       │
 //! │                                               [Decline] [Accept]    │
@@ -15,12 +19,14 @@
 //! ```
 //!
 //! Accepting shows at once and holds until the specialist is saved; then,
-//! as after declining, the card folds to one line.
+//! as after declining, the card folds to one line, and an accepted one keeps
+//! its Details.
 
 use eframe::egui::{self, Ui};
 use polywright_core::Command;
+use polywright_core::specialist::stage_models;
 
-use super::{fact, folded, words};
+use super::{FACT_LABEL, fact, folded, words};
 use crate::icons::{self, Icon};
 use crate::model::agents::{Proposal, ProposalState};
 use crate::theme::{Text, Tone, colors, space};
@@ -43,6 +49,9 @@ pub(crate) fn show(ui: &mut Ui, proposal: &Proposal, ui_state: &mut UiState, out
                 ui_state.page = Page::Agents;
                 out.outbox.push(Command::LoadAgents);
             }
+            indented(ui, &mut |ui| {
+                disclosure(ui, "Details", |ui| details(ui, proposal));
+            });
         }
         ProposalState::Declined => {
             let text = format!("Declined the {name} specialist.");
@@ -88,11 +97,11 @@ fn contents(ui: &mut Ui, proposal: &Proposal, out: &mut Out<'_>) {
             let needs: Vec<String> = specialist.needs.iter().map(words::need_phrase).collect();
             fact(ui, "Works with", &needs.join(" · "));
         }
-        let model = specialist
-            .route
-            .as_ref()
-            .map_or_else(|| "Your default model".to_string(), words::route_text);
-        fact(ui, "Model", &model);
+        if !specialist.consumes.is_empty() || !specialist.produces.is_empty() {
+            fact(ui, "Consumes", &words::kinds_phrase(&specialist.consumes));
+            fact(ui, "Produces", &words::kinds_phrase(&specialist.produces));
+        }
+        models(ui, proposal);
         ui.add_space(space::S4);
         if !proposal.issues.is_empty() {
             issues_line(ui, proposal.issues.len());
@@ -129,6 +138,34 @@ fn contents(ui: &mut Ui, proposal: &Proposal, out: &mut Out<'_>) {
             ui.label(Text::Caption.color(SAVING, p.text_tertiary));
         }
     });
+}
+
+/// The models each stage runs on, and why any runs on another than Muse
+/// Spark; a design that names none per stage shows its route, or the
+/// user's default.
+fn models(ui: &mut Ui, proposal: &Proposal) {
+    let specialist = &proposal.specialist;
+    let named = stage_models(&specialist.graph)
+        .iter()
+        .any(|stage| !stage.models.is_empty());
+    if !named {
+        let model = specialist
+            .route
+            .as_ref()
+            .map_or_else(|| "Your default model".to_string(), words::route_text);
+        fact(ui, "Model", &model);
+    } else {
+        let stages = words::stage_lines(&specialist.graph);
+        fact(ui, "Models", &stages.join("\n"));
+    }
+    if !specialist.model_reason.is_empty() {
+        let p = colors(ui);
+        let reason = Text::Caption.color(&specialist.model_reason, p.text_secondary);
+        ui.horizontal_top(|ui| {
+            ui.add_space(FACT_LABEL + space::S12);
+            ui.add(egui::Label::new(reason).wrap());
+        });
+    }
 }
 
 /// What the card says while an accepted specialist is being saved.
@@ -180,6 +217,14 @@ fn details(ui: &mut Ui, proposal: &Proposal) {
     }
     if let Some(route) = &specialist.route {
         lines.push(format!("First model: {}/{}", route.provider, route.model));
+    }
+    lines.extend(
+        words::stage_lines(&specialist.graph)
+            .into_iter()
+            .map(|line| format!("Stage {line}")),
+    );
+    if !specialist.model_reason.is_empty() {
+        lines.push(format!("Why: {}", specialist.model_reason));
     }
     for line in lines {
         ui.add(egui::Label::new(Text::Mono.color(line, p.text_secondary)).wrap());

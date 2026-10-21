@@ -82,6 +82,14 @@ pub(crate) fn request(
             project_block(manifest.as_ref(), &service.project.name),
         ),
         text_region("kinds", Stable, kinds_block(&service.kinds_text(), &mine)),
+    ];
+    // Which model makes and reads each of the kinds' media, and which agent.
+    context.extend(
+        service
+            .media_text()
+            .map(|text| text_region(crate::media::MEDIA, Stable, text)),
+    );
+    context.extend([
         text_region("files", Stable, tools::tree(&service.project.root, &LIMITS)),
         text_region("decisions", Stable, decisions_block(&ledger)),
         text_region(
@@ -89,7 +97,7 @@ pub(crate) fn request(
             Rewritten,
             tasks_block(&service.store.load_tasks().unwrap_or_default()),
         ),
-    ];
+    ]);
     // Its panels, which it reads through its panel tools, never in
     // `.polywright/`.
     if service.store.exists() {

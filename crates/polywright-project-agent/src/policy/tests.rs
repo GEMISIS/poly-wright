@@ -228,9 +228,27 @@ fn project_preferences_override_the_user_default() {
 #[test]
 fn dispatch_and_views_follow_the_autonomy_level() {
     let at = |level| preferences(level, DecisionCategory::Code, None);
-    assert!(ask_before_dispatch(&at(AutonomyLevel::GuideMe)));
-    assert!(!ask_before_dispatch(&at(AutonomyLevel::Balanced)));
-    assert!(!ask_before_dispatch(&at(AutonomyLevel::Autonomous)));
+    assert!(ask_before_dispatch(&at(AutonomyLevel::GuideMe), false));
+    assert!(!ask_before_dispatch(&at(AutonomyLevel::Balanced), false));
+    assert!(!ask_before_dispatch(&at(AutonomyLevel::Autonomous), false));
+    // A run that spends asks under Balanced too, and a spending rule decides.
+    assert!(ask_before_dispatch(&at(AutonomyLevel::GuideMe), true));
+    assert!(ask_before_dispatch(&at(AutonomyLevel::Balanced), true));
+    assert!(!ask_before_dispatch(&at(AutonomyLevel::Autonomous), true));
+    let spending = |level, rule| preferences(level, DecisionCategory::Spending, Some(rule));
+    assert!(ask_before_dispatch(
+        &spending(AutonomyLevel::Autonomous, CategoryRule::AlwaysAsk),
+        true
+    ));
+    assert!(!ask_before_dispatch(
+        &spending(AutonomyLevel::GuideMe, CategoryRule::Proceed),
+        true
+    ));
+    // A spending rule says nothing about a run that spends nothing.
+    assert!(ask_before_dispatch(
+        &spending(AutonomyLevel::GuideMe, CategoryRule::Proceed),
+        false
+    ));
     assert!(!accept_view(&at(AutonomyLevel::GuideMe)));
     assert!(!accept_view(&at(AutonomyLevel::Balanced)));
     assert!(accept_view(&at(AutonomyLevel::Autonomous)));
@@ -242,7 +260,12 @@ fn a_specialist_that_changes_things_always_goes_to_the_user() {
     for level in LEVELS {
         for rule in RULES {
             let prefs = preferences(level, DecisionCategory::Code, rule);
-            assert!(!accept_specialist(&prefs, true), "{level:?} {rule:?}");
+            let changing = assumption(&prefs, DecisionCategory::Code, Door::TwoWay, Impact::High);
+            assert_eq!(
+                accept_specialist(&prefs, true),
+                changing == Verdict::Proceed,
+                "{level:?} {rule:?}"
+            );
             let assumed = assumption(&prefs, DecisionCategory::Code, Door::TwoWay, Impact::Low);
             assert_eq!(
                 accept_specialist(&prefs, false),
@@ -255,6 +278,11 @@ fn a_specialist_that_changes_things_always_goes_to_the_user() {
     assert!(!accept_specialist(&at(AutonomyLevel::GuideMe), false));
     assert!(accept_specialist(&at(AutonomyLevel::Balanced), false));
     assert!(accept_specialist(&at(AutonomyLevel::Autonomous), false));
+    // An agent that changes files works in its own copy with undo: a
+    // two-way door Autonomous takes, Balanced asks about as high impact.
+    assert!(!accept_specialist(&at(AutonomyLevel::GuideMe), true));
+    assert!(!accept_specialist(&at(AutonomyLevel::Balanced), true));
+    assert!(accept_specialist(&at(AutonomyLevel::Autonomous), true));
 }
 
 #[test]

@@ -144,6 +144,7 @@ fn opening_shows_the_history_and_who_is_talking() {
                 task: TaskId("task_abc123".to_string()),
                 status: TaskStatus::Succeeded,
                 summary: "Added due dates.".to_string(),
+                details: None,
             },
         ),
     ];
@@ -537,7 +538,8 @@ fn a_task_streams_its_status_until_it_ends() {
                 MessageContent::TaskFinished {
                     task: TaskId("task_abc123".to_string()),
                     status: TaskStatus::Succeeded,
-                    summary: "Added due dates.".to_string(),
+                    summary: r#"{"summary": "Added due dates."}"#.to_string(),
+                    details: Some("{}".to_string()),
                 },
             )),
         ],

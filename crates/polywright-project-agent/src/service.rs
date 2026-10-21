@@ -106,6 +106,9 @@ pub(crate) struct State {
     /// The agents the accepted proposal sets up, by id, while they are
     /// designed or wait for the user ([`crate::starting`]).
     pub(crate) starting_agents: BTreeMap<String, polywright_backend::tools::ProposedAgent>,
+    /// How many times each design went back to the agent creator with its
+    /// problems, by its call and agent ([`crate::designing`]).
+    pub(crate) design_rounds: BTreeMap<String, u32>,
     /// Each panel designer task's plan and panels, by task.
     pub(crate) panel_tasks: BTreeMap<TaskId, PanelTask>,
     /// Each panel designer task's plan as it is kept across a restart, by
@@ -434,6 +437,25 @@ impl Service {
             Command::StartCreator(mode) => self.start_creator(mode),
             Command::LoadAgents => self.load_agents(),
             Command::RemoveSpecialist(id) => self.remove_specialist(id),
+            Command::LoadRouting => self.spawn(Box::new(|service| service.load_routing())),
+            Command::SetRouteRule { level, rule } => {
+                self.spawn(Box::new(move |service| service.set_route_rule(level, rule)));
+            }
+            Command::ClearRouteRule {
+                level,
+                mime,
+                direction,
+                scope,
+            } => self.spawn(Box::new(move |service| {
+                service.clear_route_rule(level, (&mime, direction, scope));
+            })),
+            Command::ListRouteCandidates {
+                mime,
+                direction,
+                scope,
+            } => self.spawn(Box::new(move |service| {
+                service.list_route_candidates((mime, direction, scope));
+            })),
             Command::AcceptSpecialist(proposal) => {
                 self.spawn(Box::new(move |service| {
                     service.accept_specialist(&proposal);

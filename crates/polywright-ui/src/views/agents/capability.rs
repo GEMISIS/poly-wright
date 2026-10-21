@@ -352,6 +352,7 @@ fn id_tags(ui: &mut Ui, ids: &[String]) {
             output_types: Vec::new(),
             supports_tools: false,
             configured: false,
+            pricing: None,
         })
         .collect();
     model_tags(ui, &models);

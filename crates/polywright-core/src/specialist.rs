@@ -111,13 +111,45 @@ impl ProjectSpecialist {
 /// Whether handling `pattern` takes a model that says it can: it names a
 /// type or a family, not anything (`*/*`), and `registry` does not say its
 /// bytes are text.
-fn needs_a_model(pattern: &str, registry: &MimeRegistry) -> bool {
+pub fn needs_a_model(pattern: &str, registry: &MimeRegistry) -> bool {
     let typed = match pattern.split_once('/') {
         Some(("*", _)) => return false,
         Some((family, "*")) => format!("{family}/x"),
         _ => pattern.to_owned(),
     };
     MimeType::parse(&typed).is_ok_and(|mime| !registry.info(&mime).text)
+}
+
+/// One stage of a run graph and the models it names, each as
+/// `provider/model` or the bare model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StageModels {
+    /// The stage's name.
+    pub stage: String,
+    /// The models its list names, in order.
+    pub models: Vec<String>,
+}
+
+/// Every stage of `graph` with the models it names, in order.
+pub fn stage_models(graph: &serde_json::Value) -> Vec<StageModels> {
+    let stages = graph["stages"].as_array().into_iter().flatten();
+    stages
+        .map(|stage| StageModels {
+            stage: stage["name"].as_str().unwrap_or_default().to_string(),
+            models: stage["model"]["models"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| {
+                    let model = entry["model"].as_str()?;
+                    Some(match entry["provider"].as_str() {
+                        Some(provider) => format!("{provider}/{model}"),
+                        None => model.to_string(),
+                    })
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 /// One agent the Agents page lists: a built-in specialist or a project one.
@@ -187,6 +219,34 @@ mod tests {
         let json: ProjectSpecialist =
             serde_json::from_str(&serde_json::to_string(&specialist).unwrap()).unwrap();
         assert_eq!(json, specialist);
+    }
+
+    #[test]
+    fn each_stage_lists_the_models_it_names() {
+        let graph = serde_json::json!({"stages": [
+            {"name": "plan", "model": {"models": [{"model": "muse-spark-1.3"}]}},
+            {"name": "render", "model": {"models": [
+                {"provider": "meta", "model": "muse-image-1.0"}, {"provider": "x"}
+            ]}},
+            {}
+        ]});
+        let listed = stage_models(&graph);
+        let names: Vec<(&str, Vec<&str>)> = listed
+            .iter()
+            .map(|stage| {
+                let models = stage.models.iter().map(String::as_str).collect();
+                (stage.stage.as_str(), models)
+            })
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                ("plan", vec!["muse-spark-1.3"]),
+                ("render", vec!["meta/muse-image-1.0"]),
+                ("", vec![]),
+            ]
+        );
+        assert_eq!(stage_models(&serde_json::Value::Null), vec![]);
     }
 
     #[test]

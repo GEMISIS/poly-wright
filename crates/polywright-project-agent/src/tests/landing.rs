@@ -233,7 +233,7 @@ fn what_stayed_behind_as_generated_in_the_task_s_copy_is_on_its_card() {
         Some(&task),
         "saved and shown"
     );
-    assert!(crate::tasks::landing_report(&task).ends_with(note));
+    assert!(crate::task_report::landing_report(&task).ends_with(note));
 }
 
 #[test]
