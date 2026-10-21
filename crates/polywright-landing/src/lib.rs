@@ -43,13 +43,17 @@
 //! the rest) lands only what is left. Every landing is recorded, with the
 //! file's contents before and after, so it can be undone: a file nobody
 //! changed since goes back as it was, and one changed since is merged back.
+//! A file that holds the workspace's own path is left out, and stays there: it
+//! is tool state generated in that copy, which works nowhere else.
 
 pub mod merge;
 
+mod bound;
 mod history;
 mod lander;
 mod layout;
 mod tree;
 
+pub use bound::left_out_note;
 pub use lander::FsLander;
 pub use layout::{project_dir, work_root};

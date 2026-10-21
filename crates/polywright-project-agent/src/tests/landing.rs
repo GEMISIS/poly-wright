@@ -194,6 +194,35 @@ fn finish_resolver(unit: &Unit, mut resolver: TaskRecord, status: TaskStatus, re
 // ── Landing on finish ───────────────────────────────────────────────────
 
 #[test]
+fn what_stayed_behind_as_generated_in_the_task_s_copy_is_on_its_card() {
+    let unit = Rig::new(Vec::new()).unit();
+    unit.rig.vcs.repo.store(false, Ordering::SeqCst);
+    unit.rig.lander.open(&id("t1")).unwrap();
+    unit.rig.lander.script_land(Landing {
+        landed: vec!["src/main.c".to_string()],
+        left_out: vec![
+            "build/CMakeCache.txt".to_string(),
+            "build/Makefile".to_string(),
+        ],
+        ..Landing::default()
+    });
+    let mut task = record("t1", TaskStatus::Succeeded);
+    unit.service.settle(&mut task);
+    let note = "Left out 2 generated files tied to the task's copy (build/…).";
+    assert_eq!(task.disposition, TaskDisposition::Landed);
+    assert_eq!(
+        task.landing.as_ref().unwrap().left_out.as_deref(),
+        Some(note)
+    );
+    assert_eq!(
+        updates(&unit.events()).last(),
+        Some(&task),
+        "saved and shown"
+    );
+    assert!(crate::tasks::landing_report(&task).ends_with(note));
+}
+
+#[test]
 fn a_task_that_succeeds_lands_and_its_workspace_closes() {
     let unit = Rig::new(Vec::new()).unit();
     unit.rig.vcs.repo.store(false, Ordering::SeqCst);
