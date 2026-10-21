@@ -45,8 +45,7 @@ use pipeui_core::diag::{Code, Diagnostic, Report};
 use pipeui_core::doc::{Element, Sink, Source, TransformEngine};
 use pipeui_core::engine::{Effect, ElementEvent, Engine, Input, Update};
 use pipeui_core::host::{
-    Approval, AssetReader, CancelToken, HostCall, Named, PortError, PortErrorKind, Transform,
-    TransformRunner,
+    Approval, AssetReader, CancelToken, HostCall, Named, Transform, TransformRunner,
 };
 use pipeui_core::mime::Mime;
 use pipeui_core::payload::{ContentHash, Payload};
@@ -432,14 +431,11 @@ impl Graph {
         let mut seen = BTreeSet::new();
         let mut stack = vec![from.to_owned()];
         while let Some(at) = stack.pop() {
-            for next in self.next.get(&at).into_iter().flatten() {
-                if next == to {
-                    return true;
-                }
-                if seen.insert(next.clone()) {
-                    stack.push(next.clone());
-                }
+            if at == to {
+                return true;
             }
+            let next = self.next.get(&at).into_iter().flatten();
+            stack.extend(next.filter(|node| seen.insert((*node).clone())).cloned());
         }
         false
     }
@@ -475,6 +471,8 @@ struct Run<'a> {
     fired: Fired,
     /// Effects carried out so far.
     effects: usize,
+    /// The most it carries out: [`MAX_EFFECTS`].
+    limit: usize,
 }
 
 impl<'a> Run<'a> {
@@ -497,6 +495,7 @@ impl<'a> Run<'a> {
             timer: None,
             fired: Fired::default(),
             effects: 0,
+            limit: MAX_EFFECTS,
         };
         run.feed(Input::Tick { now_ms: 0 });
         run.feed(Input::Open);
@@ -548,10 +547,8 @@ impl<'a> Run<'a> {
                 }
             }
             for (control, left) in &mut unfired {
-                if let Some(event) = self.event_of(control, Pick::First) {
-                    let fired = self.use_control(event);
-                    left.retain(|sink| !fired.acts.iter().any(|(node, _)| node == sink));
-                }
+                let fired = self.use_control(self.act_event(control));
+                left.retain(|sink| !fired.acts.iter().any(|(node, _)| node == sink));
             }
         }
         for (control, left) in unfired {
@@ -590,10 +587,7 @@ impl<'a> Run<'a> {
             .iter()
             .any(|control| !graph.reaches(&control.id, &elements).is_empty());
         for control in &uses {
-            let Some(event) = self.event_of(control, Pick::First) else {
-                continue;
-            };
-            let fired = self.use_control(event);
+            let fired = self.use_control(self.act_event(control));
             let doing = format!("using {} ({}) with no items", control.label, control.id);
             engine_errors(&fired, &doing, report);
             acted |= !fired.acts.is_empty();
@@ -617,7 +611,6 @@ impl<'a> Run<'a> {
     fn event_of(&self, control: &Control, pick: Pick) -> Option<ElementEvent> {
         let shown = |port: &str| self.shown.get(&(control.id.clone(), port.to_owned()));
         let (port, payload) = match control.kind.as_str() {
-            "button" => ("click", event("click", None, None)),
             "table" => {
                 let rows = shown("value").map(rows_of).unwrap_or_default();
                 let row = pick.of(rows)?;
@@ -625,26 +618,41 @@ impl<'a> Run<'a> {
             }
             "tree" => {
                 let ids = shown("value").map(ids_of).unwrap_or_default();
-                let id = ids.get(pick.of(ids.len())?)?.clone();
+                let id = pick.from(&ids)?.clone();
                 let value = json!({"id": id, "label": id, "folder": false});
                 ("select", event("select", Some(json!(id)), Some(value)))
             }
             "select" => {
                 let options = shown("options").and_then(Value::as_array)?;
-                let option = options.get(pick.of(options.len())?)?;
+                let option = pick.from(options)?;
                 let value = option.get("value").unwrap_or(option);
                 ("value", Payload::json(value))
             }
-            _ => {
-                let value = shown("value").cloned().unwrap_or_else(|| json!({}));
-                ("submit", Payload::json(&value))
-            }
+            _ => return Some(self.act_event(control)),
         };
         Some(ElementEvent {
             node: control.id.clone(),
             port: port.to_owned(),
             signal: payload,
         })
+    }
+
+    /// The event using the button or form `control` sends: a click, or
+    /// the form's value submitted.
+    fn act_event(&self, control: &Control) -> ElementEvent {
+        let shown = self.shown.get(&(control.id.clone(), "value".to_owned()));
+        let (port, payload) = match control.kind == "button" {
+            true => ("click", event("click", None, None)),
+            false => {
+                let value = shown.cloned().unwrap_or_else(|| json!({}));
+                ("submit", Payload::json(&value))
+            }
+        };
+        ElementEvent {
+            node: control.id.clone(),
+            port: port.to_owned(),
+            signal: payload,
+        }
     }
 
     /// Send `event` and say what it set off.
@@ -662,7 +670,7 @@ impl<'a> Run<'a> {
         loop {
             while let Some(effect) = queue.pop_front() {
                 self.effects += 1;
-                if self.effects > MAX_EFFECTS {
+                if self.effects > self.limit {
                     let why = "the panel kept going past the smoke test's limit".to_owned();
                     self.fired.errors.push((String::new(), why));
                     return;
@@ -723,7 +731,7 @@ impl<'a> Run<'a> {
                     .as_json()
                     .ok()
                     .or_else(|| input.payload.as_text().ok().map(|text| json!(text)));
-                self.fired.acts.push((call.node.clone(), value));
+                self.fired.acts.push((call.node.clone(), value.clone()));
                 let mut inputs = Vec::new();
                 if approval.is_some() {
                     inputs.push(Input::Approval {
@@ -731,7 +739,7 @@ impl<'a> Run<'a> {
                         approval: Approval::Allow,
                     });
                 }
-                let result = Ok(host_answer(&call));
+                let result = Ok(host_answer(&call, value.as_ref()));
                 inputs.push(Input::HostDone { run, result });
                 inputs
             }
@@ -764,10 +772,6 @@ impl<'a> Run<'a> {
                     Err(error) => Some(error),
                 };
                 vec![Input::TransformReady { node, error }]
-            }
-            Effect::DropTransform { node } => {
-                self.prepared.remove(&node);
-                Vec::new()
             }
             Effect::RunTransform { run, node, call } => {
                 let result = match self.prepared.get_mut(&node) {
@@ -840,6 +844,14 @@ impl Pick {
             Self::Last => last,
         })
     }
+
+    /// The one it picks of `items`; none when there are none.
+    fn from<T>(self, items: &[T]) -> Option<&T> {
+        match self {
+            Self::First => items.first(),
+            Self::Last => items.last(),
+        }
+    }
 }
 
 impl Control {
@@ -907,14 +919,35 @@ fn check_acts(control: &Control, fired: &Fired, graph: &Graph, report: &mut Repo
 
 /// What a host sink answers in a smoke run: a dispatch starts a task, an
 /// item sink saves nothing.
-fn host_answer(call: &HostCall) -> Vec<Named> {
-    match call.kind.as_str() {
-        "dispatch" => vec![Named {
-            port: "started".to_owned(),
-            payload: Payload::json(&json!({"task": "smoke", "title": "Smoke test"})),
-        }],
-        _ => Vec::new(),
-    }
+fn host_answer(call: &HostCall, value: Option<&Value>) -> Vec<Named> {
+    let port = match call.kind.as_str() {
+        "dispatch" => {
+            return vec![Named {
+                port: "started".to_owned(),
+                payload: Payload::json(&json!({"task": "smoke", "title": "Smoke test"})),
+            }];
+        }
+        "item_create" => "created",
+        "item_update" => "updated",
+        _ => "deleted",
+    };
+    // The item as saved: the one named, or a new one of the sink's kind.
+    let of = call
+        .config
+        .get("of")
+        .and_then(Value::as_str)
+        .unwrap_or("item");
+    let named = value
+        .and_then(|value| value.get("key"))
+        .and_then(Value::as_str);
+    let key = named.map_or_else(|| format!("{of}/smoke"), str::to_owned);
+    let (kind, id) = key.split_once('/').unwrap_or((of, "smoke"));
+    let item = json!({"key": key, "kind": kind, "id": id, "fields": {}, "parts": [], "refs": []});
+    let mime = Mime::parse(pipe_items::ITEM).expect("PolyWright's types parse");
+    vec![Named {
+        port: port.to_owned(),
+        payload: Payload::json_as(mime, &item),
+    }]
 }
 
 /// `fired`'s engine errors, while `doing`, as errors in `report`.
@@ -965,12 +998,13 @@ fn dispatches(
         .acts
         .iter()
         .filter_map(|(node, value)| {
-            let NodeKind::Sink(Sink::Host(host)) = &compiled.nodes.get(node)?.kind else {
-                return None;
+            let host = match compiled.nodes.get(node).map(|node| &node.kind) {
+                Some(NodeKind::Sink(Sink::Host(host))) if host.kind == "dispatch" => host,
+                _ => return None,
             };
-            (host.kind == "dispatch").then_some(())?;
-            let asked = pipe_items::dispatch(value.as_ref()?).ok()?;
-            let agent = host.config.get("agent")?.as_str()?.to_owned();
+            let asked = pipe_items::dispatch(value.as_ref().unwrap_or(&Value::Null)).ok()?;
+            let agent = host.config.get("agent").and_then(Value::as_str);
+            let agent = agent.unwrap_or_default().to_owned();
             let items: Vec<String> = asked.items.iter().map(pipe_items::key_text).collect();
             let request = json!({
                 "items": items,
@@ -1058,14 +1092,6 @@ pub(crate) fn items_named(items: &Value) -> Vec<Named> {
         port: "value".to_owned(),
         payload: Payload::json_as(mime, items),
     }]
-}
-
-/// A refusal of a host source the smoke run's world doesn't have.
-pub(crate) fn unsupported(kind: &str) -> PortError {
-    PortError::new(
-        PortErrorKind::Unsupported,
-        format!("the smoke test has no {kind} source"),
-    )
 }
 
 /// Shared so the world's file reads can be handed around.

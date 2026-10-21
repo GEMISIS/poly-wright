@@ -141,7 +141,43 @@ fn the_service_knows_its_agents_and_its_project_as_a_world() {
     put(work.path(), "notes.md", "from the workspace");
     put(&unit.rig.project.root, "notes.md", "from the project");
     put(&unit.rig.project.root, "only.md", "the project's");
+    // A kind with items is read as it is; one with none gets samples.
+    let card: polywright_core::kind::KindDef =
+        toml::from_str("id = \"card\"\nname = \"Card\"\n").unwrap();
+    let blank: polywright_core::kind::KindDef =
+        toml::from_str("id = \"blank\"\nname = \"Blank\"\n").unwrap();
+    let store = &unit.rig.store.inner;
+    polywright_core::store::ItemStore::save_kind(store, &card).unwrap();
+    polywright_core::store::ItemStore::save_kind(store, &blank).unwrap();
+    let mut item = polywright_core::item::ItemRecord::new(
+        polywright_core::kind::KindId::new("card").unwrap(),
+        polywright_core::ItemId("real".to_owned()),
+    );
+    item.parts = vec![
+        serde_json::from_value(json!({
+            "slot": "picture", "path": "art/real.png", "sha256": "0".repeat(64),
+            "mime_type": "image/png", "size": 3
+        }))
+        .unwrap(),
+    ];
+    polywright_core::store::ItemStore::save_item(store, &item).unwrap();
     let world = service.smoke_world(Some(work.path()));
+    let call = |of: &str| pipeui_core::host::HostCall {
+        panel: "p".to_owned(),
+        node: "n".to_owned(),
+        kind: "items".to_owned(),
+        config: json!({"of": of}).as_object().cloned().unwrap(),
+    };
+    let cards = world.subscribe(&call("card")).unwrap();
+    assert_eq!(
+        cards[0].payload.as_json().unwrap()["items"][0]["id"],
+        "real"
+    );
+    let blanks = world.subscribe(&call("blank")).unwrap();
+    assert_eq!(
+        blanks[0].payload.as_json().unwrap()["items"][0]["id"],
+        "sample-1"
+    );
     assert_eq!(
         world.file("notes.md").as_deref(),
         Some(&b"from the workspace"[..])

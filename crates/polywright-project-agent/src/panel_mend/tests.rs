@@ -37,6 +37,7 @@ fn edits_apply_only_where_they_are_exact_and_once() {
     );
     assert!(edits_of("none").is_none());
     assert!(edits_of("] [").is_none());
+    assert!(edits_of("[ never closed").is_none());
 }
 
 #[test]
@@ -88,7 +89,23 @@ fn a_file_is_mended_in_at_most_two_rounds() {
 #[test]
 fn a_builder_s_broken_panel_file_is_mended_before_it_is_checked() {
     let fixed = r#"[{"old": "}}, \"inputs\"", "new": "}}], \"inputs\""}]"#;
-    let unit = Rig::new(vec![reply(fixed), reply("no")]).unit();
+    // Its reply carries a reasoning item beside its text.
+    let reasoned = crate::tests::support::Step {
+        gate: crate::tests::support::Gate::Open,
+        events: Vec::new(),
+        outcome: crate::tests::support::outcome(
+            vec![
+                TurnItem::Opaque {
+                    item: json!({"type": "reasoning"}),
+                },
+                TurnItem::Agent {
+                    text: fixed.to_owned(),
+                },
+            ],
+            polywright_backend::StopReason::EndTurn,
+        ),
+    };
+    let unit = Rig::new(vec![reasoned, reply("no")]).unit();
     let work = tempfile::tempdir().unwrap();
     let at = PanelAt::own(work.path(), PanelStorage::Committed);
     // No file, or a file that parses, asks nothing.

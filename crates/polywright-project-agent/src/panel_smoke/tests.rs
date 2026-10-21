@@ -278,4 +278,74 @@ fn rules_read_their_words_and_fixed_indexes_are_told_apart() {
     let _ = KindCatalog::with_project(Vec::new());
 }
 
+#[test]
+fn samples_fill_every_field_type_and_every_slot() {
+    let kind: KindDef = toml::from_str(
+        r#"
+id = "thing"
+name = "Thing"
+[fields]
+type = "object"
+[fields.properties.count]
+type = "integer"
+[fields.properties.done]
+type = "boolean"
+[fields.properties.tags]
+type = "array"
+[fields.properties.extra]
+type = "object"
+[fields.properties.name]
+type = "string"
+[[parts]]
+name = "clip"
+accepts = ["video/*"]
+[[parts]]
+name = "voice"
+accepts = ["audio/*"]
+[[parts]]
+name = "data"
+accepts = ["application/json"]
+[[parts]]
+name = "notes"
+accepts = ["text/markdown"]
+[[parts]]
+name = "text"
+accepts = ["text/plain"]
+[[parts]]
+name = "any"
+accepts = ["*/*"]
+[[parts]]
+name = "raw"
+accepts = ["application/zip"]
+"#,
+    )
+    .unwrap();
+    let made = samples(&kind);
+    let first = &made["items"][0];
+    assert_eq!(first["key"], "thing/sample-1");
+    assert_eq!(
+        first["fields"],
+        json!({"count": 1, "done": true, "tags": [], "extra": {}, "name": "Sample name 1"})
+    );
+    let paths: Vec<&str> = first["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|part| part["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "thing/sample-1-clip.mp4",
+            "thing/sample-1-voice.wav",
+            "thing/sample-1-data.json",
+            "thing/sample-1-notes.md",
+            "thing/sample-1-text.txt",
+            "thing/sample-1-any.bin",
+            "thing/sample-1-raw.bin"
+        ]
+    );
+}
+
+mod effects;
 mod service;

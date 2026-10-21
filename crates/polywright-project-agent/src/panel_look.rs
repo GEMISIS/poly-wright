@@ -189,9 +189,11 @@ impl Look {
             return;
         };
         let shoot = |updates: &[Update]| self.camera.shoot(compiled, updates, SHOT_SIZE);
-        let (populated, empty) = match (shoot(&self.smoke.populated), shoot(&self.smoke.empty)) {
-            (Ok(populated), Ok(empty)) => (populated, empty),
-            (Err(error), _) | (_, Err(error)) => {
+        let shots = shoot(&self.smoke.populated)
+            .and_then(|populated| Ok((populated, shoot(&self.smoke.empty)?)));
+        let (populated, empty) = match shots {
+            Ok(shots) => shots,
+            Err(error) => {
                 tracing::warn!(panel = %id, %error, "a built panel could not be drawn");
                 return;
             }

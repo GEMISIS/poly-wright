@@ -24,7 +24,11 @@ impl PanelCamera for FakeCamera {
     fn shoot(&self, _: &Compiled, updates: &[Update], size: [u32; 2]) -> Result<Vec<u8>, String> {
         assert_eq!(size, SHOT_SIZE);
         self.shots.lock().unwrap().push(updates.len());
-        self.picture.clone()
+        // A failing camera still draws a panel with something on it.
+        match updates.is_empty() {
+            true => self.picture.clone(),
+            false => Ok(b"png".to_vec()),
+        }
     }
 }
 
@@ -125,8 +129,24 @@ impl PartOf {
 #[test]
 fn a_panel_that_looks_right_or_can_t_be_judged_leaves_nothing() {
     let good = r#"{"verdict": "good", "problems": [], "summary": "Clear."}"#;
+    // A reply may carry reasoning items beside its text.
+    let reasoned = Step {
+        gate: crate::tests::support::Gate::Open,
+        events: Vec::new(),
+        outcome: crate::tests::support::outcome(
+            vec![
+                TurnItem::Opaque {
+                    item: json!({"type": "reasoning"}),
+                },
+                TurnItem::Agent {
+                    text: good.to_owned(),
+                },
+            ],
+            polywright_backend::StopReason::EndTurn,
+        ),
+    };
     let steps = vec![
-        reply(good),
+        reasoned,
         reply("I can't tell."),
         fails(ReasonerError::Transport("down".to_owned())),
     ];
@@ -161,11 +181,22 @@ fn a_panel_built_again_is_only_drawn_and_one_that_can_t_be_is_left_alone() {
     unit.events();
     assert_eq!(camera.shots.lock().unwrap().len(), 2);
 
-    let (rig, _) = rig_failing();
+    let (rig, camera) = rig_failing();
     let unit = rig.unit();
     unit.service
         .inspect_panel(work.path(), &panel, smoke.clone(), false);
     unit.events();
+    assert!(!unit.rig.project.root.join(PREVIEWS_DIR).exists());
+    // Drawn with items, but not empty: still nothing is kept.
+    let mut drawn = smoke.clone();
+    drawn.populated = vec![Update::State {
+        node: "n".to_owned(),
+        state: pipeui_core::engine::NodeState::Idle,
+    }];
+    unit.service
+        .inspect_panel(work.path(), &panel, drawn, false);
+    unit.events();
+    assert_eq!(camera.shots.lock().unwrap().len(), 3);
     assert!(!unit.rig.project.root.join(PREVIEWS_DIR).exists());
     // With no camera, nothing is drawn at all.
     let unit = Rig::new(Vec::new()).unit();
@@ -196,9 +227,17 @@ fn a_preview_or_critique_that_can_t_be_written_is_only_logged() {
     .unwrap();
     let (panel, smoke) = panel();
     unit.service
-        .inspect_panel(work.path(), &panel, smoke, false);
+        .inspect_panel(work.path(), &panel, smoke.clone(), false);
     unit.events();
     assert_eq!(unit.rig.reasoner.request_count(), 1);
+    // A list that can't be opened, beside a folder that could be made.
+    unit.rig.reasoner.push(reply(REPAIR));
+    let other = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(other.path().join(CHECK_DIR).join(VISUAL_LIST)).unwrap();
+    unit.service
+        .inspect_panel(other.path(), &panel, smoke, false);
+    unit.events();
+    assert!(other.path().join(VISUAL_DIR).join("board.md").exists());
 }
 
 #[test]
@@ -208,6 +247,7 @@ fn critiques_are_read_from_the_reply_s_json() {
     assert_eq!(critique.problems.len(), 1);
     assert!(critique_of("no json").is_none());
     assert!(critique_of("} backwards {").is_none());
+    assert!(critique_of("{ never closed").is_none());
     assert!(!critique_of("{}").unwrap().repair());
     let text = Critique {
         verdict: "REPAIR".to_owned(),

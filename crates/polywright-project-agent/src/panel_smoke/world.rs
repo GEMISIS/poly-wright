@@ -13,7 +13,7 @@ use polywright_core::pipe_status::{AgentState, AgentStatus};
 use polywright_core::store::ItemStore;
 use serde_json::{Map, Value, json};
 
-use super::{ReadFile, items_named, status_named, unsupported};
+use super::{ReadFile, items_named, status_named};
 use crate::pipeui::part_status;
 
 /// How many sample items a kind with none gets.
@@ -113,23 +113,19 @@ impl World {
     /// kind's items, an `agent_status` source its agent's status.
     pub(crate) fn subscribe(&self, call: &HostCall) -> Result<Vec<Named>, PortError> {
         let named = |field: &str| call.config.get(field).and_then(Value::as_str);
-        match call.kind.as_str() {
-            "items" => {
-                let kind = named("of").unwrap_or_default();
-                let none = json!({"kind": kind, "items": []});
-                Ok(items_named(self.items.get(kind).unwrap_or(&none)))
-            }
-            "agent_status" => {
-                let agent = named("agent").unwrap_or_default();
-                let mut status = AgentStatus::missing(agent);
-                status.state = match &self.agents {
-                    Some(agents) => agents.get(agent).copied().unwrap_or(AgentState::Missing),
-                    None => AgentState::Ready,
-                };
-                Ok(status_named(&status))
-            }
-            other => Err(unsupported(other)),
+        // PolyWright's catalog has these two host sources and no other.
+        if call.kind == "items" {
+            let kind = named("of").unwrap_or_default();
+            let none = json!({"kind": kind, "items": []});
+            return Ok(items_named(self.items.get(kind).unwrap_or(&none)));
         }
+        let agent = named("agent").unwrap_or_default();
+        let mut status = AgentStatus::missing(agent);
+        status.state = match &self.agents {
+            Some(agents) => agents.get(agent).copied().unwrap_or(AgentState::Missing),
+            None => AgentState::Ready,
+        };
+        Ok(status_named(&status))
     }
 }
 
