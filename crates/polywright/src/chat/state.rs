@@ -329,6 +329,8 @@ impl ChatState {
             | Event::PanelVersionPreview { .. }
             | Event::PanelsBuilding { .. }
             | Event::Browse(_)
+            | Event::AttachmentStaged { .. }
+            | Event::AttachmentPicture { .. }
             | Event::Pipe(_)
             | Event::PipePanels(_)
             | Event::PipeImage { .. }
@@ -711,6 +713,7 @@ impl ChatState {
                     conversation,
                     text,
                     panel: None,
+                    attachments: Vec::new(),
                 },
                 Wait::Turn,
             ),

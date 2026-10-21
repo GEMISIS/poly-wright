@@ -506,6 +506,7 @@ fn chat_with_agent_attaches_the_selection_and_sends_it_with_the_message() {
             conversation: conv(),
             text: "What does this do?".to_owned(),
             file: attached,
+            attachments: Vec::new(),
         }]
     );
     assert!(rig.project_screen().ui_state.attached.is_none());
@@ -573,6 +574,7 @@ fn the_ask_bar_asks_about_the_file_or_its_selection() {
             conversation: conv(),
             text: "Explain it".to_owned(),
             file: FileContext::whole(PATH),
+            attachments: Vec::new(),
         }]
     );
     assert!(rig.project_screen().ui_state.drawer_open);
@@ -586,6 +588,7 @@ fn the_ask_bar_asks_about_the_file_or_its_selection() {
             conversation: conv(),
             text: "Why?".to_owned(),
             file: FileContext::selected(PATH, (1, 1), "import"),
+            attachments: Vec::new(),
         }]
     );
 }

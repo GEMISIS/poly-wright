@@ -352,5 +352,6 @@ fn ask(ctx: &mut Ctx<'_>, step: CreationStep, name: &str) {
         text,
         panel: None,
         file: None,
+        attachments: Vec::new(),
     });
 }

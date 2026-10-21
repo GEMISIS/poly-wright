@@ -111,6 +111,7 @@ fn a_conversation_streams_replies_and_answers_commands() {
                 conversation: conversation(),
                 text: "hello".to_string(),
                 panel: None,
+                attachments: Vec::new(),
             },
             Command::LoadTasks,
         ]
@@ -350,6 +351,7 @@ fn stop_typed_during_a_turn_stops_it_at_once() {
                 conversation: conversation(),
                 text: "hello".to_string(),
                 panel: None,
+                attachments: Vec::new(),
             },
             Command::StopTurn(conversation()),
         ]

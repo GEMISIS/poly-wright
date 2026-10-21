@@ -294,6 +294,7 @@ fn a_refused_message_goes_back_to_the_composer() {
             conversation: conv(),
             text: "Add a footer\n\nAnd a header".to_string(),
             panel: None,
+            attachments: Vec::new(),
         }]
     );
     assert!(!rig.has_label("That conversation is not open."));

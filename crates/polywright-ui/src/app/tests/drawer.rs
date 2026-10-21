@@ -211,6 +211,7 @@ fn the_ask_bar_on_project_start_asks_about_the_whole_project() {
             conversation: crate::tests::fixtures::conv(),
             text: "What is this?".to_string(),
             panel: None,
+            attachments: Vec::new(),
         }]
     );
 }

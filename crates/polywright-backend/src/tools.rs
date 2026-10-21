@@ -359,6 +359,25 @@ pub struct CreateSpecialistArgs {
     pub produces: Vec<KindRef>,
 }
 
+/// Keep something the user attached as part of the project: as a file
+/// where a kind keeps its items' files, in an item of that kind.
+pub const KEEP_ATTACHMENT: &str = "keep_attachment";
+
+/// Arguments of [`KEEP_ATTACHMENT`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeepAttachmentArgs {
+    /// The attachment, as `attachment/<id>` or its id alone.
+    pub attachment: String,
+    /// The project kind it is kept as, such as `character`.
+    pub kind: String,
+    /// The item it goes in, by id: an existing one is updated, and a new
+    /// id makes one.
+    pub item: String,
+    /// The kind's part it fills; left out, the first that takes its type.
+    #[serde(default)]
+    pub slot: Option<String>,
+}
+
 /// Arguments of [`CHECK_CAPABILITY`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckCapabilityArgs {

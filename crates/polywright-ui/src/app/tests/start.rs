@@ -631,6 +631,7 @@ fn a_created_project_opens_on_the_interview_with_its_brief() {
             conversation: conv(),
             text: "A planning app for small teams.".to_string(),
             panel: None,
+            attachments: Vec::new(),
         }]
     );
     assert!(rig.has_label("A planning app for small teams."));

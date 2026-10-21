@@ -8,6 +8,7 @@
 
 pub mod activity;
 pub mod agents;
+pub mod attachment;
 pub mod capability;
 pub mod conversation;
 pub mod creation;

@@ -341,7 +341,9 @@ impl Service {
             },
         );
         for text in &carried {
-            let content = MessageContent::Text { text: text.clone() };
+            let content = MessageContent::Text {
+                text: text.text.clone(),
+            };
             self.record(
                 &id,
                 &mut fresh,

@@ -7,6 +7,7 @@
 
 pub(crate) mod agents;
 pub(crate) mod answers;
+pub(crate) mod attachments;
 pub(crate) mod banners;
 pub(crate) mod common;
 pub(crate) mod conflict;
@@ -226,6 +227,9 @@ pub(crate) struct UiState {
     /// What the editor keeps between frames: find, the preview, the file
     /// shown.
     pub(crate) editor: editor::EditorUi,
+    /// What the composer holds to attach, the attachment the viewer shows,
+    /// and the pictures made textures.
+    pub(crate) attachments: attachments::AttachmentsUi,
 }
 
 impl UiState {
@@ -332,6 +336,8 @@ pub(crate) struct Unsent {
     pub(crate) panel: Option<String>,
     /// The part of a file it is about, if any.
     pub(crate) file: Option<FileContext>,
+    /// What was attached to it, as the worker staged it.
+    pub(crate) attachments: Vec<polywright_core::attachment::StagedAttachment>,
 }
 
 /// Where views send what they do: commands for the worker.

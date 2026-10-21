@@ -11,6 +11,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use chrono::Utc;
+use leviath_core::mime::Part;
 use polywright_backend::tools::DispatchArgs;
 use polywright_backend::{CancelToken, TurnItem};
 use polywright_core::conversation::{
@@ -64,6 +65,35 @@ pub(crate) struct Asked {
     pub(crate) from: Option<String>,
 }
 
+/// What the user sent while the loop was busy: what the model is told, and
+/// what was attached to it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Queued {
+    /// The text, marked with where it was asked from.
+    pub(crate) text: String,
+    /// What was attached, by reference.
+    pub(crate) parts: Vec<Part>,
+}
+
+impl From<String> for Queued {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            parts: Vec::new(),
+        }
+    }
+}
+
+impl Queued {
+    /// It as the user's item in the model history.
+    pub(crate) fn item(self) -> TurnItem {
+        TurnItem::User {
+            text: self.text,
+            parts: self.parts,
+        }
+    }
+}
+
 /// A tool call whose result is not in yet.
 #[derive(Debug, Clone)]
 pub(crate) struct Outstanding {
@@ -88,7 +118,7 @@ pub(crate) struct Conversation {
     /// Tool calls waiting for the user or a task.
     pub(crate) outstanding: Vec<Outstanding>,
     /// What the user sent while the loop was busy, oldest first.
-    pub(crate) queue: VecDeque<String>,
+    pub(crate) queue: VecDeque<Queued>,
     /// Whether every outstanding call now has its result and the loop
     /// should continue.
     pub(crate) resume: bool,
@@ -326,7 +356,7 @@ impl Service {
             let next = {
                 let mut state = self.state();
                 let interview = crate::turn::conversation(&mut state, &id);
-                interview.queue.push_back(READ_FIRST.to_string());
+                interview.queue.push_back(READ_FIRST.to_string().into());
                 self.decide(&mut state, &id)
             };
             self.resume(&id, next);

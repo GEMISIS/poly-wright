@@ -277,6 +277,7 @@ fn actions(
             text,
             running: false,
             stopping: false,
+            held: crate::views::attachments::Held::Nothing,
         };
         if let Some(ComposerAction::Send(text)) = composer_card(ui, composer) {
             answer = Some(Answer::Text(text));

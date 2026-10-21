@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::activity::{ActivityIds, ActivityKind, ActivityOutcome};
 use crate::agents::{AgentDetail, AgentTree};
+use crate::attachment::{AttachmentSource, StagedAttachment};
 use crate::capability::{CapabilityStatus, ConnectHow, ContentNeed, ModelRoute, ScoutFinding};
 use crate::conversation::{Answer, ConversationKind, CreatorMode, FileContext, Message};
 use crate::decision::{AutonomyLevel, DecisionRecord, Door};
@@ -23,7 +24,7 @@ use crate::manifest::ProjectManifest;
 use crate::panel::PanelStorage;
 use crate::panel_versions::PanelVersion;
 use crate::progress::Doing;
-use crate::project_file::FileContent;
+use crate::project_file::{FileContent, PictureLoad};
 use crate::secret::Secret;
 use crate::settings::CredentialSource;
 use crate::setup::SetupReport;
@@ -109,6 +110,27 @@ pub enum Command {
         /// The id of the panel they asked from, if they asked from one; the
         /// Project Agent is told which panel it is.
         panel: Option<String>,
+        /// What they attached, as the worker staged it: each becomes an
+        /// `attachment` item, and the Project Agent is sent its bytes when
+        /// its model takes them.
+        attachments: Vec<StagedAttachment>,
+    },
+    /// The user added something to the composer: keep its bytes in the blob
+    /// cache, off the UI thread. Answers with [`Event::AttachmentStaged`],
+    /// and [`Event::AttachmentPicture`] too for a picture.
+    StageAttachment {
+        /// The window's id for it, which the answer carries.
+        id: u64,
+        /// Where its bytes come from.
+        source: AttachmentSource,
+    },
+    /// Decode the picture an attachment holds, to show; answers with
+    /// [`Event::AttachmentPicture`].
+    LoadAttachmentPicture {
+        /// Its bytes' SHA-256.
+        sha256: String,
+        /// Where they are kept, relative to the project root.
+        path: String,
     },
     /// The user answered a question.
     AnswerQuestion {
@@ -364,6 +386,8 @@ pub enum Command {
         text: String,
         /// What it is about.
         file: FileContext,
+        /// What they attached, as for [`Command::SendMessage`].
+        attachments: Vec<StagedAttachment>,
     },
     /// A request to the project's pipeui driver.
     Pipe(PipeCommand),
@@ -857,6 +881,21 @@ pub enum Event {
         path: String,
         /// The diff.
         diff: String,
+    },
+    /// The answer to a [`Command::StageAttachment`]: what was kept, or why
+    /// nothing could be.
+    AttachmentStaged {
+        /// The window's id for it.
+        id: u64,
+        /// What was kept, or why not, in words for the user.
+        attachment: Result<StagedAttachment, String>,
+    },
+    /// The picture an attachment holds, by its bytes' SHA-256.
+    AttachmentPicture {
+        /// Its bytes' SHA-256.
+        sha256: String,
+        /// The picture, or why there is none.
+        picture: PictureLoad,
     },
     /// News for the file browser.
     Browse(BrowseEvent),

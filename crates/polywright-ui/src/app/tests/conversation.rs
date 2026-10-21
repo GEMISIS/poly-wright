@@ -45,6 +45,7 @@ fn send(text: &str) -> Command {
         conversation: conv(),
         text: text.to_string(),
         panel: None,
+        attachments: Vec::new(),
     }
 }
 

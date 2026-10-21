@@ -9,6 +9,7 @@
 
 pub(crate) mod agents;
 pub(crate) mod alerts;
+pub(crate) mod attachments;
 pub(crate) mod browse;
 pub(crate) mod bug_report;
 pub(crate) mod conversation;
@@ -89,6 +90,8 @@ pub(crate) struct Model {
     pub(crate) pipes: pipe::Pipes,
     /// The panels' kept versions.
     pub(crate) panel_versions: panel_versions::PanelVersions,
+    /// What the worker said about attachments.
+    pub(crate) attachments: attachments::Attachments,
     /// Whether a command could not be sent because the worker has stopped.
     pub(crate) worker_stopped: bool,
     /// Commands an event calls for, such as a fresh summary once
@@ -127,6 +130,7 @@ impl Default for Model {
             browse: browse::Browse::default(),
             pipes: pipe::Pipes::default(),
             panel_versions: panel_versions::PanelVersions::default(),
+            attachments: attachments::Attachments::default(),
             worker_stopped: false,
             follow_ups: Vec::new(),
             open_panel: None,
@@ -275,6 +279,10 @@ impl Model {
             Event::Pipe(event) => self.pipes.driver(event, &mut self.alerts),
             Event::Browse(event) => self.browse.apply(event, &mut self.alerts),
             Event::PipeImage { panel, key, image } => self.pipes.image((panel, key, image)),
+            Event::AttachmentStaged { id, attachment } => self.attachments.staged(id, attachment),
+            Event::AttachmentPicture { sha256, picture } => {
+                self.attachments.picture(sha256, picture);
+            }
             Event::PipeFilesChanged { paths } => self.pipes.files_changed(paths),
             Event::PipeSurfaces(surfaces) => self.pipes.surfaces = Some(surfaces),
             Event::PanelFiles {
@@ -515,6 +523,8 @@ impl Model {
             | Command::CloseFile(_)
             | Command::SaveFile { .. }
             | Command::CompareFile { .. }
+            | Command::StageAttachment { .. }
+            | Command::LoadAttachmentPicture { .. }
             | Command::Pipe(_)
             | Command::Browse(_) => {}
         }
@@ -610,6 +620,8 @@ impl Model {
             Command::SaveFile { path, text, .. } => self.files.saving(path, text),
             Command::CompareFile { path, .. } => self.files.comparing(path),
             Command::Pipe(command) => self.pipes.sent(command),
+            Command::StageAttachment { .. } => {}
+            Command::LoadAttachmentPicture { sha256, .. } => self.attachments.asked(sha256),
             Command::Browse(command) => self.browse.sent(command),
         }
     }

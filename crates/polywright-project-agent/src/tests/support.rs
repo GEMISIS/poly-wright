@@ -122,12 +122,14 @@ impl ItemStore for TestStore {
         self.inner.load_all_items()
     }
     fn save_item(&self, item: &ItemRecord) -> Result<(), StoreError> {
+        self.check("save_item")?;
         self.inner.save_item(item)
     }
     fn remove_item(&self, key: &ItemKey) -> Result<(), StoreError> {
         self.inner.remove_item(key)
     }
     fn put_blob(&self, sha256: &str, bytes: &[u8]) -> Result<ProjectPath, StoreError> {
+        self.check("put_blob")?;
         self.inner.put_blob(sha256, bytes)
     }
     fn load_blob(&self, sha256: &str) -> Result<Option<Vec<u8>>, StoreError> {
@@ -908,6 +910,7 @@ pub(crate) fn catalog() -> AgentCatalog {
                 MESSAGE_TASK,
                 CREATE_SPECIALIST,
                 CHECK_CAPABILITY,
+                KEEP_ATTACHMENT,
                 PROPOSE_PANEL,
                 READ_PANEL,
                 PANEL_VERSIONS,
@@ -1304,6 +1307,7 @@ impl Harness {
             conversation: conversation.clone(),
             text: text.to_string(),
             panel: None,
+            attachments: Vec::new(),
         });
     }
 
@@ -1313,6 +1317,7 @@ impl Harness {
             conversation: conversation.clone(),
             text: text.to_string(),
             panel: Some(panel.to_string()),
+            attachments: Vec::new(),
         });
     }
 

@@ -84,11 +84,19 @@ pub enum Icon {
     Spinner,
     /// A project file: a page with its corner folded.
     File,
+    /// A picture: a frame with a sun over hills.
+    Picture,
+    /// A clip: a frame with a play mark.
+    Film,
+    /// A sound: a waveform.
+    Sound,
+    /// A 3D model: a cube.
+    Cube,
 }
 
 impl Icon {
     /// Every icon.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 34] = [
         Self::ArrowLeft,
         Self::ArrowRight,
         Self::ArrowUp,
@@ -119,6 +127,10 @@ impl Icon {
         Self::Dot,
         Self::Spinner,
         Self::File,
+        Self::Picture,
+        Self::Film,
+        Self::Sound,
+        Self::Cube,
     ];
 }
 
@@ -402,6 +414,40 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             g.line(&[(9.5, 2.0), (9.5, 5.0), (12.5, 5.0)]);
             g.line(&[(6.0, 8.5), (10.0, 8.5)]);
             g.line(&[(6.0, 11.0), (10.0, 11.0)]);
+        }
+        Icon::Picture => {
+            g.frame((2.0, 3.0), (14.0, 13.0), 1.5);
+            g.ring(5.75, 6.25, 1.25);
+            g.line(&[
+                (2.75, 11.75),
+                (6.5, 8.5),
+                (9.0, 10.5),
+                (11.0, 8.75),
+                (13.25, 10.75),
+            ]);
+        }
+        Icon::Film => {
+            g.frame((2.0, 3.0), (14.0, 13.0), 1.5);
+            g.outline(&[(6.75, 5.75), (10.5, 8.0), (6.75, 10.25)]);
+        }
+        Icon::Sound => {
+            g.line(&[(3.0, 7.0), (3.0, 9.0)]);
+            g.line(&[(5.5, 5.0), (5.5, 11.0)]);
+            g.line(&[(8.0, 2.75), (8.0, 13.25)]);
+            g.line(&[(10.5, 5.5), (10.5, 10.5)]);
+            g.line(&[(13.0, 7.0), (13.0, 9.0)]);
+        }
+        Icon::Cube => {
+            g.outline(&[
+                (8.0, 1.75),
+                (13.5, 4.75),
+                (13.5, 11.25),
+                (8.0, 14.25),
+                (2.5, 11.25),
+                (2.5, 4.75),
+            ]);
+            g.line(&[(2.5, 4.75), (8.0, 7.75), (13.5, 4.75)]);
+            g.line(&[(8.0, 7.75), (8.0, 14.25)]);
         }
     }
 }

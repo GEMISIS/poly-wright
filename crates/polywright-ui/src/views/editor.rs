@@ -447,11 +447,13 @@ pub(crate) fn send(ctx: &mut Ctx<'_>, text: String, file: FileContext) {
             conversation: conversation.clone(),
             text,
             file,
+            attachments: Vec::new(),
         }),
         None => ctx.ui_state.unsent.push(Unsent {
             text,
             panel: None,
             file: Some(file),
+            attachments: Vec::new(),
         }),
     }
 }

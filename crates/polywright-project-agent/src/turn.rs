@@ -19,8 +19,9 @@ use std::sync::Arc;
 use chrono::Utc;
 use polywright_backend::CancelToken;
 use polywright_backend::{ReasonerError, StopReason, TurnEvent, TurnItem, TurnSink};
+use polywright_core::attachment::StagedAttachment;
 use polywright_core::conversation::{
-    Answer, FileContext, Message, MessageContent, NoticeTone, Question, Role,
+    Answer, Attachment, FileContext, Message, MessageContent, NoticeTone, Question, Role,
 };
 use polywright_core::decision::{DecidedBy, DecisionRecord, DecisionStatus, Door};
 use polywright_core::progress::Doing;
@@ -32,7 +33,7 @@ use polywright_core::{
 use crate::budget::{self, Budget};
 use crate::calls::Call;
 use crate::context;
-use crate::conversation::{Asked, Purpose, Turn, new_message, tool_result};
+use crate::conversation::{Asked, Purpose, Queued, Turn, new_message, tool_result};
 use crate::generate::generation_outcome;
 use crate::service::{Service, State, Target};
 
@@ -56,6 +57,10 @@ pub(crate) const REVERT_BY_ASKING: &str = "Tell the Project Agent you changed yo
 
 /// What a command for a conversation that is not open is told.
 pub(crate) const NOT_OPEN: &str = "That conversation is not open.";
+
+/// What the model is told with what the user attached to a message that
+/// answered its questions in their own words.
+pub(crate) const ATTACHED_WITH_IT: &str = "What the user attached to that message:";
 
 /// The result of a question still open when the user wrote from another
 /// panel: their message follows it, on its own.
@@ -109,7 +114,8 @@ impl Service {
     /// and queue it for the loop. What the model sees starts with
     /// [`context::from_panel`]'s marker, so its history keeps where each
     /// message was asked from; the transcript shows the panel's title
-    /// instead.
+    /// instead. What was attached becomes `attachment` items first; the
+    /// message is refused when they can't be kept.
     pub(crate) fn send_message(
         self: &Arc<Self>,
         id: &ConversationId,
@@ -117,21 +123,39 @@ impl Service {
         panel: Option<String>,
         file: Option<FileContext>,
     ) {
+        self.send_attached(id, text, panel, file, Vec::new());
+    }
+
+    /// [`Service::send_message`], with what the user attached.
+    pub(crate) fn send_attached(
+        self: &Arc<Self>,
+        id: &ConversationId,
+        text: String,
+        panel: Option<String>,
+        file: Option<FileContext>,
+        staged: Vec<StagedAttachment>,
+    ) {
         let next = {
             let mut state = self.state();
+            let subject = Subject::Conversation(id.clone());
             let Some(conversation) = state.conversations.get_mut(id) else {
-                let subject = Subject::Conversation(id.clone());
                 return self.refuse_with(NoticeLevel::Warning, subject, NOT_OPEN.to_string());
+            };
+            let attachments = match self.attachment_items(id, staged) {
+                Ok(attachments) => attachments,
+                Err(why) => return self.refuse_with(NoticeLevel::Warning, subject, why),
             };
             let asked = crate::editor::with_file(&text, file.as_ref());
             let asked = context::from_panel(panel.as_deref(), asked);
+            let parts = attachments.iter().map(Attachment::part).collect();
             let message = Message {
                 panel,
                 file: file.map(Box::new),
+                attachments,
                 ..new_message(Role::User, MessageContent::Text { text })
             };
             self.post_message(id, conversation, message);
-            conversation.queue.push_back(asked);
+            conversation.queue.push_back(Queued { text: asked, parts });
             self.decide(&mut state, id)
         };
         self.resume(id, next);
@@ -176,9 +200,9 @@ impl Service {
             }
             None => {
                 let prompt = asked.prompt;
-                conversation.queue.push_back(format!(
-                    "About your earlier question \"{prompt}\": {choice}"
-                ));
+                conversation.queue.push_back(
+                    format!("About your earlier question \"{prompt}\": {choice}").into(),
+                );
                 let next = self.decide(&mut state, id);
                 drop(state);
                 self.resume(id, next);
@@ -365,13 +389,16 @@ impl Service {
             return None;
         }
         if !conversation.outstanding.is_empty() {
-            let text = conversation.queue.pop_front()?;
+            let queued = conversation.queue.pop_front()?;
             // Written from another panel, it is a message of its own: the
             // questions stay open, and their answers come later as messages.
-            let elsewhere = conversation.written_elsewhere(&text);
+            let elsewhere = conversation.written_elsewhere(&queued.text);
             let output = match elsewhere {
                 true => STILL_OPEN.to_string(),
-                false => format!("The user did not pick an answer and wrote instead: {text}"),
+                false => format!(
+                    "The user did not pick an answer and wrote instead: {}",
+                    queued.text
+                ),
             };
             let mut items: Vec<TurnItem> = conversation
                 .outstanding
@@ -379,7 +406,14 @@ impl Service {
                 .map(|waiting| tool_result(&waiting.call, output.clone(), false))
                 .collect();
             if elsewhere {
-                items.push(TurnItem::user(text));
+                items.push(queued.item());
+            } else if !queued.parts.is_empty() {
+                // What they attached still reaches the model, after the
+                // results that carry their words.
+                items.push(TurnItem::User {
+                    text: ATTACHED_WITH_IT.to_string(),
+                    parts: queued.parts,
+                });
             }
             self.record_items(id, conversation, &items);
             conversation.rounds = 0;
@@ -388,16 +422,16 @@ impl Service {
         } else {
             // What the user sent comes first: the workspace generation's
             // turn never keeps them waiting.
-            let text = match conversation.queue.pop_front() {
-                Some(text) => text,
-                None => self.start_generation(conversation)?,
+            let queued = match conversation.queue.pop_front() {
+                Some(queued) => queued,
+                None => self.start_generation(conversation)?.into(),
             };
             let history = context::history(&conversation.records);
             let mut items: Vec<TurnItem> = context::dangling_calls(&history)
                 .iter()
                 .map(|call| tool_result(call, INTERRUPTED.to_string(), true))
                 .collect();
-            items.push(TurnItem::user(text));
+            items.push(queued.item());
             self.record_items(id, conversation, &items);
             conversation.rounds = 0;
         }

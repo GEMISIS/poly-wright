@@ -19,6 +19,7 @@ use eframe::egui::{
 };
 use polywright_core::Command;
 
+use super::super::attachments::{self, Held};
 use super::super::messages::{self, icon_tile};
 use super::super::{Out, UiState};
 use super::send;
@@ -52,6 +53,9 @@ pub(crate) struct Composer<'a> {
     pub(crate) running: bool,
     /// Whether Stop was asked for and the turn has not ended.
     pub(crate) stopping: bool,
+    /// What it holds to attach: Send waits while any is being added, and
+    /// sends with no text once they all are.
+    pub(crate) held: Held,
 }
 
 /// What the user did with a composer this frame.
@@ -106,6 +110,8 @@ pub(crate) fn composer_card(ui: &mut Ui, composer: Composer<'_>) -> Option<Compo
             action = Some(ComposerAction::Send(String::new()));
         }
         focused = field.inner.response.has_focus();
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(attachments::focus_id(), focused));
         // Send and Stop sit at the field's bottom right, however tall it
         // grows.
         let area = field.response.rect;
@@ -119,7 +125,7 @@ pub(crate) fn composer_card(ui: &mut Ui, composer: Composer<'_>) -> Option<Compo
             .layout(Layout::right_to_left(Align::Center));
         ui.scope_builder(builder, |ui| {
             ui.spacing_mut().item_spacing.x = space::S8;
-            let ready = !composer.text.trim().is_empty();
+            let ready = sendable(composer.text, composer.held);
             let send = IconButton::new(Icon::ArrowUp, "Send")
                 .filled()
                 .enabled(ready)
@@ -158,12 +164,23 @@ pub(crate) fn composer_card(ui: &mut Ui, composer: Composer<'_>) -> Option<Compo
         ui.label(Text::Caption.color(COMPOSER_KEYS, p.text_tertiary));
     });
     match action {
-        Some(ComposerAction::Send(_)) => {
+        Some(ComposerAction::Send(_)) if sendable(composer.text, composer.held) => {
             let text = composer.text.trim().to_string();
             composer.text.clear();
-            (!text.is_empty()).then_some(ComposerAction::Send(text))
+            Some(ComposerAction::Send(text))
         }
+        Some(ComposerAction::Send(_)) => None,
         other => other,
+    }
+}
+
+/// Whether a composer holding `text` and `held` can send: something to
+/// say or to attach, and nothing still being added.
+fn sendable(text: &str, held: Held) -> bool {
+    match held {
+        Held::Staging => false,
+        Held::Ready => true,
+        Held::Nothing => !text.trim().is_empty(),
     }
 }
 
@@ -190,6 +207,15 @@ pub(crate) fn composer(ui: &mut Ui, model: &Model, ui_state: &mut UiState, out: 
         return;
     }
     crate::views::editor::attached(ui, ui_state);
+    let was_focused = ui
+        .ctx()
+        .data(|data| data.get_temp::<bool>(attachments::focus_id()))
+        .unwrap_or(false);
+    attachments::take_input(ui.ctx(), was_focused, &mut ui_state.attachments, out);
+    let hovering = ui.ctx().input(|input| !input.raw.hovered_files.is_empty());
+    let top = ui.cursor().top();
+    attachments::chips(ui, model, &mut ui_state.attachments, out);
+    let held = attachments::held(model, &ui_state.attachments);
     let focus = std::mem::take(&mut ui_state.focus_composer);
     // Only a running turn of an open conversation can be stopped.
     let stoppable = conversation.turn.as_ref().and(conversation.id.as_ref());
@@ -204,14 +230,38 @@ pub(crate) fn composer(ui: &mut Ui, model: &Model, ui_state: &mut UiState, out: 
         focus,
         running: stoppable.is_some(),
         stopping: conversation.stopping,
+        held,
     };
-    match composer_card(ui, card) {
+    let action = composer_card(ui, card);
+    if hovering {
+        drop_target(ui, top);
+    }
+    match action {
         Some(ComposerAction::Send(text)) => send(model, ui_state, out, text),
         Some(ComposerAction::Stop) => out
             .outbox
             .extend(stoppable.map(|id| Command::StopTurn(id.clone()))),
         None => {}
     }
+}
+
+/// While files are dragged over the window: the composer, from `top` down,
+/// outlined in the accent over a tint, saying a drop attaches them.
+fn drop_target(ui: &mut Ui, top: f32) {
+    let p = colors(ui);
+    let area = ui.min_rect();
+    let rect = Rect::from_min_max(pos2(area.left(), top), area.max).shrink(1.0);
+    let corner = CornerRadius::same(radius::CARD);
+    let painter = ui.painter();
+    painter.rect_filled(rect, corner, p.accent_subtle);
+    painter.rect_stroke(rect, corner, Stroke::new(2.0, p.accent), StrokeKind::Inside);
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        attachments::DROP_HINT,
+        egui::FontId::proportional(14.0),
+        p.accent_text,
+    );
 }
 
 /// In the composer's place without a model: what is missing, and Connect,

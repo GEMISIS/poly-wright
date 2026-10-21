@@ -72,6 +72,7 @@ fn a_turn_that_runs_long_is_told_to_hand_off() {
         conversation,
         text: "Look around".to_string(),
         panel: None,
+        attachments: Vec::new(),
     });
     unit.events();
     let requests = unit.rig.reasoner.requests();

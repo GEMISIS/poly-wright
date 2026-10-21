@@ -391,6 +391,7 @@ fn a_plain_message_starts_a_turn() {
                 conversation: conversation(),
                 text: "add due dates".to_string(),
                 panel: None,
+                attachments: Vec::new(),
             },
             wait: Wait::Turn,
         }
