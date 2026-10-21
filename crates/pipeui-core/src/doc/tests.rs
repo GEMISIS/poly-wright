@@ -4,6 +4,9 @@
 use super::*;
 use serde_json::json;
 
+use crate::host::{CategoryName, CommandCategory, OldCategory};
+use crate::payload::ContentHash;
+
 /// The Test health design.
 pub(crate) fn test_health() -> Value {
     json!({
@@ -38,7 +41,7 @@ pub(crate) fn test_health() -> Value {
                 "in": {"in": "application/json"}, "out": {"out": "application/vnd.pipeui.series+json"}}
         },
         "commands": {
-            "jest": {"argv": ["npm", "test", "--", "--json"], "category": "testing",
+            "jest": {"argv": ["npm", "test", "--", "--json"], "category": "check",
                      "on_busy": "restart", "timeout_s": 600,
                      "triggers": [{"from": "src.changed", "min_interval_ms": 2000}]}
         },
@@ -110,7 +113,7 @@ pub(crate) fn deploy() -> Value {
                            "stack": {"from": "config-file.value", "pointer": "/stack", "pattern": "[A-Za-z][A-Za-z0-9-]*"},
                            "profile": {"from": "config-file.value", "pointer": "/profile", "enum": ["default", "prod"]}}},
             "describe": {"argv": ["aws", "cloudformation", "describe-stacks", "--stack-name", "{stack}"],
-                         "category": "testing",
+                         "category": "check",
                          "params": {"stack": {"from": "config-file.value", "pointer": "/stack", "pattern": "[A-Za-z][A-Za-z0-9-]*"}}}
         },
         "sinks": {
@@ -201,7 +204,7 @@ fn the_deploy_design_reads_as_typed() {
     };
     assert!(*create);
     let deploy = &doc.commands["deploy"];
-    assert_eq!(deploy.category, CommandCategory::External);
+    assert_eq!(deploy.category.category(), CommandCategory::External);
     assert_eq!(
         deploy.params["profile"].one_of,
         Some(vec!["default".to_owned(), "prod".to_owned()])
@@ -364,7 +367,7 @@ fn template_hashes_change_with_any_edit() {
 #[test]
 fn a_live_view_command_reads_its_options_and_ports() {
     let command: Command = serde_json::from_value(json!({
-        "argv": ["game"], "category": "build",
+        "argv": ["game"], "category": "make",
         "surface": {"profiles": ["file"], "max_fps": 120, "hidden": "pause",
                     "restart": "on_crash", "connect_timeout_s": 5},
         "ports": {"in": {"level": "text/plain"}, "out": {"pick": {"mime": "application/json", "mode": "event"}}}
@@ -395,12 +398,49 @@ fn a_live_view_command_reads_its_options_and_ports() {
     without.ports = None;
     assert_ne!(without.template_hash(), command.template_hash());
     let bare: Command =
-        serde_json::from_value(json!({"argv": ["game"], "category": "build"})).unwrap();
+        serde_json::from_value(json!({"argv": ["game"], "category": "make"})).unwrap();
     assert_eq!(bare.template_hash(), without.template_hash());
 }
 
 #[test]
 fn only_state_nodes_have_state_keys() {
-    assert_eq!(Sink::Agent { label: None }.state_key("x"), None);
+    let agent = Sink::Agent {
+        label: None,
+        mode: AgentMode::default(),
+    };
+    assert_eq!(agent.state_key("x"), None);
+    assert_eq!(AgentMode::Ask.as_str(), "ask");
+    assert_eq!(AgentMode::Change.as_str(), "change");
     assert_eq!(Sink::Notify { title: None }.state_key("x"), None);
+}
+
+#[test]
+fn an_old_category_name_still_reads_and_keeps_its_hash() {
+    for old in OldCategory::ALL {
+        let command: Command =
+            serde_json::from_value(json!({"argv": ["x"], "category": old.as_str()})).unwrap();
+        assert_eq!(command.category, CategoryName::Old(old));
+        assert_eq!(command.category.category(), old.now());
+        // Hashed as written, as before the rename: an "always allow"
+        // pinned to it still matches.
+        let written = format!(
+            "{{\"argv\":[\"x\"],\"category\":\"{}\",\"on_busy\":\"ignore\"}}",
+            old.as_str()
+        );
+        assert_eq!(command.template_hash(), ContentHash::of(written.as_bytes()));
+    }
+    let now = |old: OldCategory| old.now();
+    assert_eq!(
+        OldCategory::ALL.map(now),
+        [
+            CommandCategory::Check,
+            CommandCategory::Make,
+            CommandCategory::Edit,
+            CommandCategory::Check
+        ]
+    );
+    let command: Command =
+        serde_json::from_value(json!({"argv": ["x"], "category": "run"})).unwrap();
+    assert_eq!(command.category, CategoryName::from(CommandCategory::Run));
+    assert_eq!(command.category.category(), CommandCategory::Run);
 }

@@ -70,7 +70,7 @@ fn the_fake_runner_streams_held_runs() {
         argv: vec!["serve".to_owned()],
         cwd: None,
         env: Default::default(),
-        category: crate::host::CommandCategory::Build,
+        category: crate::host::CommandCategory::Make,
         timeout_ms: None,
         template: ContentHash(0),
     };

@@ -86,7 +86,7 @@ fn image(canvas: &Canvas) -> ColorImage {
 pub(crate) struct FastPath {
     /// The window's live views, once the worker sent them.
     registry: Option<Arc<SurfaceRegistry>>,
-    /// The `app_view`s whose input may go on the fast path.
+    /// The `live_view`s whose input may go on the fast path.
     views: BTreeSet<String>,
 }
 

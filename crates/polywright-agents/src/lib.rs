@@ -23,7 +23,7 @@
 //! blueprint's `[graph]` table, embedded from `src/graphs/*.toml`. Every
 //! graph declares the same text inputs, [`SPECIALIST_INPUTS`] (the coder and
 //! the scaffolder also [`MAINTAINED_INPUT`], and the coder
-//! [`APP_VIEW_PROTOCOL_INPUT`]), then [`AUTONOMY_INPUT`], and
+//! [`LIVE_VIEW_PROTOCOL_INPUT`]), then [`AUTONOMY_INPUT`], and
 //! ends in an output stage that submits a Markdown summary. Every stage runs
 //! on [`MUSE_MODEL`] alone and never names a provider, so it runs on
 //! whichever route to Muse the user prefers in Leviath, and never on another
@@ -36,9 +36,9 @@
 //! ([`polywright_backend::tools::PanelsPlanned`]). Its task then runs the
 //! panel builder ([`AgentCatalog::panel_builder`]) on those briefs: its
 //! `build` stage fans out to [`polywright_backend::tools::PANEL_BUILDER_STAGE`],
-//! one worker per panel, each worker's answer is a panel,
-//! `{id, title, description, pipeui}`, checked by Leviath against the pipeui
-//! catalog's document schema (its assets it writes into the panel's folder),
+//! one worker per panel, each worker writes its panel's document to the
+//! panel's file and its assets into the panel's folder, and answers with
+//! `{id, title, description}` alone, which PolyWright reads the file for;
 //! and it ends with a
 //! [`polywright_backend::tools::PanelsDesigned`].
 //!
@@ -76,7 +76,7 @@ pub const PROJECT_AGENT_ID: &str = "project-agent";
 pub const PROJECT_CREATOR_ID: &str = "project-creator";
 /// The coder specialist's id: one bounded code change, with tests.
 pub const CODER_ID: &str = "coder";
-/// The investigator specialist's id: read-only answers about the codebase.
+/// The investigator specialist's id: read-only answers about the project.
 pub const INVESTIGATOR_ID: &str = "investigator";
 /// The project setup specialist's id: a new project's starting setup, for
 /// any kind of project.
@@ -130,10 +130,10 @@ pub const MUSE_MODEL: &str = "muse-spark-1.3";
 /// describes updates too.
 pub const MAINTAINED_INPUT: &str = "maintained";
 
-/// One more input of the coder: the app view protocol (and how to run its
+/// One more input of the coder: the live view protocol (and how to run its
 /// check), given only to a task that adds or fixes the client an app uses
-/// to render live into a panel's `app_view`.
-pub const APP_VIEW_PROTOCOL_INPUT: &str = "app_view_protocol";
+/// to render live into a panel's `live_view`.
+pub const LIVE_VIEW_PROTOCOL_INPUT: &str = "live_view_protocol";
 
 /// Every built-in agent.
 pub fn catalog() -> AgentCatalog {

@@ -1,9 +1,9 @@
-//! The frame seam: how an `app_view` gets a live app's newest frame from
+//! The frame seam: how a `live_view` gets a live app's newest frame from
 //! its host, and hands the host the user's input on the fast path.
 //!
 //! A host reaches it through [`crate::RenderHost::frames`]; one with no
 //! live views returns `None` (the default) or [`NoFrames`]. Every method
-//! is called on the UI thread every frame an `app_view` draws, so none may
+//! is called on the UI thread every frame a `live_view` draws, so none may
 //! block: hand over what is already there and nothing more.
 //!
 //! - **CPU path:** [`FrameImage::Cpu`] lends the host's canvas; the
@@ -63,7 +63,7 @@ pub trait FrameHost {
     /// `None` before the first or when the host has none.
     fn frame(&mut self, surface: &str) -> Option<Frame<'_>>;
 
-    /// Deliver `event`, from the `app_view` `view` (its node id; empty for
+    /// Deliver `event`, from the `live_view` `view` (its node id; empty for
     /// one without), to `surface`'s app on the fast path. `true` when
     /// delivered; on `false` the renderer emits it on the element's `input`
     /// port instead, so a host returns `true` only where the engine would

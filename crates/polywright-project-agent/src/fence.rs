@@ -4,8 +4,9 @@
 //! - **Scope lock.** Every run is told, in its `scope` input, the existing
 //!   panels it may change and how many new ones it may create: up to
 //!   [`STARTING_PANELS`] new ones and no existing one for a new project's
-//!   starting panels, otherwise one new panel plus the existing panels its
-//!   task names by id. Collection holds it to that: a builder's panel
+//!   starting panels, otherwise as many new panels as its dispatch names
+//!   (one when it names none, at most [`MAX_NEW_PANELS`]) plus the existing
+//!   panels its task names by id. Collection holds it to that: a builder's panel
 //!   outside the scope is not added, and a panel file outside it is put
 //!   back.
 //! - **Write fence.** Before the task lands, every path its workspace
@@ -20,7 +21,8 @@
 //!   change, and only with files of the types [`ASSET_EXTENSIONS`] lists,
 //!   within [`TEXT_ASSET_CAP`] ([`WASM_ASSET_CAP`] for a wasm component),
 //!   and never a symbolic link. Its file, `.polywright/panels/<id>.json`,
-//!   only PolyWright writes, from a builder's checked panel. Panel state,
+//!   its builder writes, and PolyWright reads, checks and writes again as
+//!   it keeps panels: one PolyWright never accepted is put back. Panel state,
 //!   `.polywright/pipeui/` and everything else in `.polywright/local/`
 //!   besides its panels, is never a builder's to write.
 //! - **Recipes first.** Every run gets pipeui's recipes in its `recipes`
@@ -40,8 +42,20 @@ use crate::tasks::{Launch, changed_file};
 /// The most panels a new project starts with.
 pub(crate) const STARTING_PANELS: usize = 4;
 
-/// The panels a run may create later, beside the ones its task names.
+/// The panels a run may create later when its task names none to create,
+/// beside the existing ones it names.
 pub(crate) const NEW_PANELS: usize = 1;
+
+/// The most new panels a later run may create, however many its task asks
+/// for: as many as the builder fans out to at once.
+pub(crate) const MAX_NEW_PANELS: usize = 6;
+
+/// What starts the constraint that names the new panels a designer task
+/// asks for ([`DispatchArgs::new_panels`]), kept with its record so its
+/// scope is the same after a restart.
+///
+/// [`DispatchArgs::new_panels`]: polywright_backend::tools::DispatchArgs::new_panels
+pub(crate) const NEW_PANELS_LINE: &str = "New panels this task asks for, one per tool: ";
 
 /// Where panel files live, committed and local.
 pub(crate) const PANEL_DIRS: [&str; 2] = [".polywright/panels/", ".polywright/local/panels/"];
@@ -212,7 +226,9 @@ impl Service {
     /// The scope of a panel designer task asked for in `texts`, its title,
     /// task and constraints: a new project's starting panels when its task
     /// is PolyWright's own [`DESIGN_TASK`], even after a restart, otherwise
-    /// [`NEW_PANELS`] new panels and the existing panels `texts` name by id.
+    /// the existing panels `texts` name by id, and as many new panels as
+    /// its [`NEW_PANELS_LINE`] names ([`NEW_PANELS`] when it names none, at
+    /// most [`MAX_NEW_PANELS`]).
     pub(crate) fn designer_scope(&self, texts: &[&str]) -> Scope {
         let existing = self.existing_panels();
         if texts.contains(&DESIGN_TASK) {
@@ -231,9 +247,11 @@ impl Service {
                     .collect::<Vec<_>>()
             })
             .collect();
+        let asked = new_panels_in(texts);
+        let new = asked.difference(&existing).count();
         Scope {
             panels: existing.intersection(&words).cloned().collect(),
-            new: NEW_PANELS,
+            new: new.clamp(NEW_PANELS, MAX_NEW_PANELS),
             existing,
         }
     }
@@ -294,6 +312,10 @@ impl Service {
         if launch.args.specialist != PANEL_DESIGNER {
             return;
         }
+        // The new panels it asks for go with its constraints, which its
+        // record keeps, and which the planner reads.
+        let asked = std::mem::take(&mut launch.args.new_panels);
+        launch.args.constraints.extend(new_panels_line(&asked));
         let args = &launch.args;
         let mut texts = vec![args.title.as_str(), args.task.as_str()];
         texts.extend(args.constraints.iter().map(String::as_str));
@@ -307,6 +329,35 @@ impl Service {
             ),
         ]);
     }
+}
+
+/// The constraint that names the new panels `asked`, each a valid id, once
+/// and at most [`MAX_NEW_PANELS`] of them; `None` when none is.
+pub(crate) fn new_panels_line(asked: &[String]) -> Option<String> {
+    let mut ids: Vec<&str> = Vec::new();
+    let valid = asked
+        .iter()
+        .map(|id| id.trim())
+        .filter(|id| panel::valid_panel_id(id));
+    for id in valid {
+        if !ids.contains(&id) && ids.len() < MAX_NEW_PANELS {
+            ids.push(id);
+        }
+    }
+    (!ids.is_empty()).then(|| format!("{NEW_PANELS_LINE}{}.", ids.join(", ")))
+}
+
+/// The new panels a [`new_panels_line`] among `texts` names.
+pub(crate) fn new_panels_in(texts: &[&str]) -> BTreeSet<String> {
+    texts
+        .iter()
+        .flat_map(|text| text.lines())
+        .filter_map(|line| line.trim().strip_prefix(NEW_PANELS_LINE))
+        .flat_map(|ids| ids.trim_end_matches('.').split(','))
+        .map(str::trim)
+        .filter(|id| panel::valid_panel_id(id))
+        .map(str::to_string)
+        .collect()
 }
 
 /// The recipes, in brief, for the designer's `recipes` input: each by name

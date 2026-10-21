@@ -12,17 +12,17 @@ fn panel(surface: Value, on_busy: &str) -> Compiled {
         "ui": {"kind": "column", "children": [
             {"kind": "button", "id": "go", "label": "Go"},
             {"kind": "button", "id": "stop", "label": "Stop"},
-            {"kind": "app_view", "id": "view", "src": "game", "fill": true}
+            {"kind": "live_view", "id": "view", "src": "game", "fill": true}
         ]},
         "commands": {"game": {
-            "argv": ["game"], "category": "build", "on_busy": on_busy, "surface": surface
+            "argv": ["game"], "category": "run", "on_busy": on_busy, "surface": surface
         }},
         "pipes": [
             {"from": "go.click", "to": "game.run"},
             {"from": "stop.click", "to": "game.cancel"}
         ]
     });
-    let reader = crate::recipes::get("game-preview").unwrap().reader();
+    let reader = crate::recipes::get("live-preview").unwrap().reader();
     crate::compile::compile(&doc, &Catalog::baseline(), &reader).unwrap()
 }
 

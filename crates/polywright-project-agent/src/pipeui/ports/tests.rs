@@ -189,6 +189,36 @@ fn panels_write_only_declared_files_against_their_base() {
     assert!(matches!(folder, WriteError::Port(_)), "{folder:?}");
 }
 
+#[test]
+fn binary_files_are_written_whole_when_they_are_what_their_name_says() {
+    let temp = TempProject::named("t");
+    let fs = PolyFs::new(temp.path(), fence(&[], &["art/*.png", "art/*.bin"]));
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\xff\0\x01";
+    let hash = fs.write(&path("art/sheet.png"), png, Base::Absent).unwrap();
+    assert_eq!(hash, ContentHash::of(png));
+    assert_eq!(
+        std::fs::read(temp.path().join("art/sheet.png")).unwrap(),
+        png
+    );
+    let refused = |name: &str, data: &[u8]| match fs.write(&path(name), data, Base::Any) {
+        Err(WriteError::Port(error)) if error.kind == PortErrorKind::Denied => error.message,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        refused("art/sheet.png", b"{}"),
+        "art/sheet.png: the bytes aren't image/png data"
+    );
+    assert_eq!(
+        refused("art/big.bin", &vec![0; MAX_WRITE + 1]),
+        format!("art/big.bin: a panel writes at most {MAX_WRITE} bytes to a file")
+    );
+    assert_eq!(
+        std::fs::read(temp.path().join("art/sheet.png")).unwrap(),
+        png
+    );
+    assert!(!temp.path().join("art/big.bin").exists());
+}
+
 #[cfg(unix)]
 #[test]
 fn a_write_that_leaves_the_project_or_fails_says_why() {

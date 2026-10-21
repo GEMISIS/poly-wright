@@ -14,12 +14,12 @@ fn panel() -> Compiled {
         "pipeui": 1, "id": "p", "title": "P",
         "ui": {"kind": "column", "children": [
             {"kind": "button", "id": "go", "label": "Go"},
-            {"kind": "app_view", "id": "view", "src": "game", "fill": true}
+            {"kind": "live_view", "id": "view", "src": "game", "fill": true}
         ]},
-        "commands": {"game": {"argv": ["game"], "category": "build", "surface": {}}},
+        "commands": {"game": {"argv": ["game"], "category": "run", "surface": {}}},
         "pipes": [{"from": "go.click", "to": "game.run"}, {"from": "game.state", "to": "go.busy"}]
     });
-    let reader = crate::recipes::get("game-preview").unwrap().reader();
+    let reader = crate::recipes::get("live-preview").unwrap().reader();
     crate::compile::compile(&doc, &Catalog::baseline(), &reader).unwrap()
 }
 

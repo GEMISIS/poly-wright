@@ -357,10 +357,11 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
     );
     assert!(first.instructions.contains("Autonomy: Balanced."));
     let labels: Vec<&str> = first.context.iter().map(|b| b.label.as_str()).collect();
-    assert_eq!(labels, ["project", "files", "tasks", "decisions"]);
+    assert_eq!(labels, ["project", "files", "tasks", "decisions", "panels"]);
     assert_eq!(block(first, "files"), "src/\n  app.js\nindex.html");
     assert_eq!(block(first, "tasks"), "No tasks yet.");
     assert_eq!(block(first, "decisions"), "No decisions recorded yet.");
+    assert_eq!(block(first, "panels"), crate::context::NO_PANELS);
     assert_eq!(
         first.history,
         vec![TurnItem::User {

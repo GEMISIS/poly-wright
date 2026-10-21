@@ -1,19 +1,19 @@
-//! The live app view types: a command's surface descriptor, the input an
-//! `app_view` sends back, the size it offers, and the state it reports.
-//! The input shapes are the app view protocol's input messages, exactly.
+//! The live view types: a command's surface descriptor, the input an
+//! `live_view` sends back, the size it offers, and the state it reports.
+//! The input shapes are the live view protocol's input messages, exactly.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::titled;
 
-/// A command's live view, from its `surface` port, for `app_view`'s `src`.
+/// A command's live view, from its `surface` port, for `live_view`'s `src`.
 pub const SURFACE: &str = "application/vnd.pipeui.surface+json";
-/// One input event an `app_view` sends its command's `input`.
+/// One input event a `live_view` sends its command's `input`.
 pub const SURFACE_INPUT: &str = "application/vnd.pipeui.surface-input+json";
-/// The size an `app_view` offers its command's `size`.
+/// The size a `live_view` offers its command's `size`.
 pub const SURFACE_SIZE: &str = "application/vnd.pipeui.surface-size+json";
-/// What an `app_view` reports on its `state` port.
+/// What a `live_view` reports on its `state` port.
 pub const SURFACE_STATE: &str = "application/vnd.pipeui.surface-state+json";
 
 /// The frame paths a view may use.
@@ -202,7 +202,7 @@ pub struct SurfaceDescriptor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<SurfaceProblem>,
     /// The title the app gave itself (sanitised by the host), which an
-    /// `app_view` labels the view with.
+    /// `live_view` labels the view with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
 }
@@ -275,7 +275,7 @@ pub enum KeyKind {
     Up,
 }
 
-/// [`SURFACE_INPUT`]: one input message of the app view protocol, with
+/// [`SURFACE_INPUT`]: one input message of the live view protocol, with
 /// coordinates in frame pixels.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "lowercase")]

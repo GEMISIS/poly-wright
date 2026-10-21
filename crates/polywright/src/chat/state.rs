@@ -325,7 +325,10 @@ impl ChatState {
             | Event::Workspace(_)
             | Event::PanelFiles { .. }
             | Event::PanelPending { .. }
+            | Event::PanelVersions { .. }
+            | Event::PanelVersionPreview { .. }
             | Event::PanelsBuilding { .. }
+            | Event::Browse(_)
             | Event::Pipe(_)
             | Event::PipePanels(_)
             | Event::PipeImage { .. }
@@ -348,6 +351,8 @@ impl ChatState {
             | Event::BugReportFiled { .. }
             | Event::Integrations { .. }
             | Event::TaskTakesMessages { .. }
+            | Event::TaskAgents { .. }
+            | Event::AgentDetail { .. }
             | Event::FileOpened { .. }
             | Event::FileChanged { .. }
             | Event::FileSaved { .. }

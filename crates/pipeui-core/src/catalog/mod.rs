@@ -19,7 +19,7 @@
 //!   that port's value until a pipe delivers one (`button`'s `label`,
 //!   `video`'s `src`). `text`, `markdown` and `code` take their literal
 //!   content as the `text` prop, which seeds `value`.
-//! - **Web surfaces** ([`Surface::Web`]) and the native `app_view` can't
+//! - **Web surfaces** ([`Surface::Web`]) and the native `live_view` can't
 //!   sit inside `scroll` and take `height` or `fill`.
 
 mod baseline;
@@ -35,7 +35,7 @@ use crate::payload::PortMode;
 
 /// Element kinds that take user input and therefore emit value events
 /// instead of `click`. `webview` emits only its declared ports and `ready`;
-/// `app_view` sends its input to the app.
+/// `live_view` sends its input to the app.
 pub const INPUT_KINDS: [&str; 8] = [
     "button",
     "text_input",
@@ -44,7 +44,7 @@ pub const INPUT_KINDS: [&str; 8] = [
     "select",
     "form",
     "webview",
-    "app_view",
+    "live_view",
 ];
 
 /// One port an element accepts or emits.

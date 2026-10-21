@@ -15,6 +15,7 @@
 //! [`shell::DOCK_DRAWER_FROM`] wide, and floats over it in a narrower one.
 
 pub(crate) mod drawer;
+pub(crate) mod files;
 pub(crate) mod nav;
 pub(crate) mod open;
 pub(crate) mod panel;

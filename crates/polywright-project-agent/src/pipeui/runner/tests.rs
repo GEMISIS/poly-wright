@@ -145,7 +145,7 @@ fn approval_follows_the_autonomy_level_and_what_was_remembered() {
     let autonomous = rig(AutonomyLevel::Autonomous, true);
     let runner = &autonomous.runner;
     assert_eq!(
-        runner.approve(&request(1, CommandCategory::Testing)),
+        runner.approve(&request(1, CommandCategory::Check)),
         Approval::Allow
     );
     assert_eq!(
@@ -161,7 +161,7 @@ fn approval_follows_the_autonomy_level_and_what_was_remembered() {
     assert_eq!(runner.nodes.node("tests", RunId(1)), None);
     let balanced = rig(AutonomyLevel::Balanced, true);
     let runner = &balanced.runner;
-    let testing = request(3, CommandCategory::Testing);
+    let testing = request(3, CommandCategory::Check);
     assert_eq!(runner.approve(&testing), Approval::Ask);
     runner.remember(&testing).unwrap();
     assert_eq!(runner.approve(&testing), Approval::Allow, "always allowed");
@@ -182,7 +182,7 @@ fn a_run_streams_its_output_and_reports_its_exit_as_an_activity() {
     let (sink, events) = sink();
     let script = command(
         &["sh", "-c", "echo out; echo err >&2; exit 3"],
-        CommandCategory::Testing,
+        CommandCategory::Check,
     );
     rig.runner.spawn(RunId(9), &script, sink).unwrap();
     let exit = exit_of(&events);
@@ -215,10 +215,7 @@ fn a_run_streams_its_output_and_reports_its_exit_as_an_activity() {
 fn a_run_gets_its_folder_and_variables_and_succeeds() {
     let rig = rig(AutonomyLevel::Autonomous, true);
     let (sink, events) = sink();
-    let mut script = command(
-        &["sh", "-c", "echo $POLY_TEST; pwd"],
-        CommandCategory::Build,
-    );
+    let mut script = command(&["sh", "-c", "echo $POLY_TEST; pwd"], CommandCategory::Make);
     script.cwd = Some(ProjectPath::new("sub").unwrap());
     script.env.insert("POLY_TEST".to_owned(), "bar".to_owned());
     rig.runner.spawn(RunId(1), &script, sink).unwrap();
@@ -237,7 +234,7 @@ fn a_run_gets_its_folder_and_variables_and_succeeds() {
 fn a_run_past_its_time_limit_is_stopped() {
     let rig = rig(AutonomyLevel::Autonomous, true);
     let (sink, events) = sink();
-    let mut script = command(&["sleep", "30"], CommandCategory::Testing);
+    let mut script = command(&["sleep", "30"], CommandCategory::Check);
     script.timeout_ms = Some(100);
     rig.runner.spawn(RunId(1), &script, sink).unwrap();
     let exit = exit_of(&events);
@@ -258,10 +255,7 @@ fn a_run_past_its_time_limit_is_stopped() {
 fn a_cancelled_run_stops_its_whole_group() {
     let rig = rig(AutonomyLevel::Autonomous, false);
     let (sink, events) = sink();
-    let script = command(
-        &["sh", "-c", "sleep 30 & sleep 30"],
-        CommandCategory::Testing,
-    );
+    let script = command(&["sh", "-c", "sleep 30 & sleep 30"], CommandCategory::Check);
     let handle = rig.runner.spawn(RunId(1), &script, sink).unwrap();
     std::thread::sleep(Duration::from_millis(100));
     handle.cancel();
@@ -277,7 +271,7 @@ fn a_cancelled_run_stops_its_whole_group() {
 fn a_run_a_signal_ends_says_so() {
     let rig = rig(AutonomyLevel::Autonomous, true);
     let (sink, events) = sink();
-    let script = command(&["sh", "-c", "kill -9 $$"], CommandCategory::Testing);
+    let script = command(&["sh", "-c", "kill -9 $$"], CommandCategory::Check);
     rig.runner.spawn(RunId(1), &script, sink).unwrap();
     assert_eq!(exit_of(&events).code, None);
     polywright_testkit::wait_until("the activity ends", &mut || !rig.host.finished().is_empty());
@@ -292,14 +286,14 @@ fn a_run_a_signal_ends_says_so() {
 fn a_run_that_cant_start_says_why() {
     let rig = rig(AutonomyLevel::Autonomous, true);
     let (sink, _) = sink();
-    let empty = command(&[], CommandCategory::Testing);
+    let empty = command(&[], CommandCategory::Check);
     let error = rig
         .runner
         .spawn(RunId(1), &empty, sink.clone())
         .err()
         .unwrap();
     assert_eq!(error.kind, PortErrorKind::Invalid);
-    let missing = command(&["polywright-no-such-program"], CommandCategory::Testing);
+    let missing = command(&["polywright-no-such-program"], CommandCategory::Check);
     let error = rig
         .runner
         .spawn(RunId(2), &missing, sink.clone())
@@ -310,7 +304,7 @@ fn a_run_that_cant_start_says_why() {
             .message
             .starts_with("polywright-no-such-program couldn't start")
     );
-    let mut elsewhere = command(&["true"], CommandCategory::Testing);
+    let mut elsewhere = command(&["true"], CommandCategory::Check);
     elsewhere.cwd = Some(ProjectPath::new("no-such-folder").unwrap());
     let error = rig.runner.spawn(RunId(3), &elsewhere, sink).err().unwrap();
     assert_eq!(error.kind, PortErrorKind::Denied);

@@ -391,25 +391,21 @@ fn commands_run_with_args_env_and_folder() {
     let runner = StdRunner::new(&temp.0, factory());
     let (out, err, exit) = run(
         &runner,
-        &command(&["echo", "extra"], CommandCategory::Testing),
+        &command(&["echo", "extra"], CommandCategory::Check),
         false,
     );
     assert!(out.contains("hello"), "{out}");
     assert!(err.contains("oops"), "{err}");
     assert!(exit.success);
     assert_eq!(exit.code, Some(0));
-    let mut env = command(&["env"], CommandCategory::Testing);
+    let mut env = command(&["env"], CommandCategory::Check);
     env.env.insert("GREETING".to_owned(), "hi".to_owned());
     assert!(run(&runner, &env, false).0.contains("[hi]"));
-    let mut cwd = command(&["cwd"], CommandCategory::Testing);
+    let mut cwd = command(&["cwd"], CommandCategory::Check);
     cwd.cwd = Some(path("sub"));
     let (out, _, _) = run(&runner, &cwd, false);
     assert!(out.contains("sub]"), "{out}");
-    let (_, _, exit) = run(
-        &runner,
-        &command(&["fail"], CommandCategory::Testing),
-        false,
-    );
+    let (_, _, exit) = run(&runner, &command(&["fail"], CommandCategory::Check), false);
     assert_eq!((exit.success, exit.code), (false, Some(3)));
 }
 
@@ -417,12 +413,12 @@ fn commands_run_with_args_env_and_folder() {
 fn commands_are_cancelled_and_timed_out() {
     let temp = Temp::new();
     let runner = StdRunner::new(&temp.0, factory());
-    let (_, _, exit) = run(&runner, &command(&["sleep"], CommandCategory::Build), true);
+    let (_, _, exit) = run(&runner, &command(&["sleep"], CommandCategory::Make), true);
     assert!(
         exit.cancelled && !exit.success && !exit.timed_out,
         "{exit:?}"
     );
-    let mut slow = command(&["sleep"], CommandCategory::Build);
+    let mut slow = command(&["sleep"], CommandCategory::Make);
     slow.timeout_ms = Some(200);
     let (_, _, exit) = run(&runner, &slow, false);
     assert!(
@@ -439,11 +435,11 @@ fn spawn_failures_are_port_errors() {
     let sink: crate::host::StreamSink = Arc::new(|_| {});
     let error = runner.spawn(
         RunId(1),
-        &command(&["x"], CommandCategory::Build),
+        &command(&["x"], CommandCategory::Make),
         sink.clone(),
     );
     assert_eq!(error.err().unwrap().kind, PortErrorKind::NotFound);
-    let empty = runner.spawn(RunId(1), &command(&[], CommandCategory::Build), sink);
+    let empty = runner.spawn(RunId(1), &command(&[], CommandCategory::Make), sink);
     assert_eq!(empty.err().unwrap().kind, PortErrorKind::Invalid);
 }
 
@@ -455,17 +451,14 @@ fn approvals_follow_the_policy() {
         run: RunId(1),
         command: command(&["x"], category),
     };
-    assert_eq!(
-        ask.approve(&request(CommandCategory::Testing)),
-        Approval::Ask
-    );
+    assert_eq!(ask.approve(&request(CommandCategory::Check)), Approval::Ask);
     assert_eq!(
         ask.approve(&request(CommandCategory::External)),
         Approval::Ask
     );
-    ask.remember(&request(CommandCategory::Testing)).unwrap();
+    ask.remember(&request(CommandCategory::Check)).unwrap();
     assert_eq!(
-        ask.approve(&request(CommandCategory::Testing)),
+        ask.approve(&request(CommandCategory::Check)),
         Approval::Allow
     );
     let error = ask
@@ -474,7 +467,7 @@ fn approvals_follow_the_policy() {
     assert_eq!(error.kind, PortErrorKind::Denied);
     let allow = StdRunner::new(&temp.0, factory()).with_two_way(Approval::Allow);
     assert_eq!(
-        allow.approve(&request(CommandCategory::Lint)),
+        allow.approve(&request(CommandCategory::Check)),
         Approval::Allow
     );
     assert_eq!(

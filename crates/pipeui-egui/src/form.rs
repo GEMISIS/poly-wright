@@ -207,7 +207,7 @@ fn conflict_strip(ui: &mut Ui, theme: &Theme, cx: &mut Cx<'_>) -> Option<bool> {
         .corner_radius(theme.radius)
         .inner_margin(Margin::same(8))
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new(CHANGED_ON_DISK).color(theme.warn));
                 let reload = button(ui, cx, RELOAD, ButtonStyle::Secondary);
                 let keep = button(ui, cx, KEEP_MINE, ButtonStyle::Plain);
@@ -375,7 +375,7 @@ impl FormUi<'_, '_> {
         let mut removed = None;
         ui.label(egui::RichText::new(&field.label).color(self.theme.text));
         for (at, item) in items.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if button(ui, self.cx, REMOVE, ButtonStyle::Plain) {
                     removed = Some(at);
                 }

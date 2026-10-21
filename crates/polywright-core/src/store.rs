@@ -17,6 +17,7 @@
 //!   local/blobs/<sha256>  bytes not yet kept as a project file, such as
 //!                         what was dropped into a conversation
 //!   local/creation.json   setting the project up, while it runs
+//!   local/panel-versions/ the last versions of each panel (crate::panel_versions)
 //! ```
 //!
 //! [`StateStore`] keeps what PolyWright itself runs on; [`ItemStore`] keeps

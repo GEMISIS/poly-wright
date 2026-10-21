@@ -274,6 +274,7 @@ fn launch(specialist: &str) -> Launch {
             constraints: vec!["Nothing else".to_string()],
             acceptance: Vec::new(),
             live_view: false,
+            new_panels: Vec::new(),
         },
         definition: polywright_backend::SpecialistDefinition {
             id: specialist.to_string(),
@@ -312,6 +313,55 @@ fn a_designer_is_given_its_scope_the_recipes_and_its_storage() {
 }
 
 #[test]
+fn a_designer_may_create_each_new_panel_its_dispatch_names() {
+    let unit = Rig::new(Vec::new()).unit();
+    let mut designer = launch(PANEL_DESIGNER);
+    designer.args.new_panels = ["level-editor", "sprite-editor", "level-editor", "Bad Id"]
+        .map(str::to_string)
+        .to_vec();
+    unit.service.designer_inputs(&mut designer);
+    let line = format!("{NEW_PANELS_LINE}level-editor, sprite-editor.");
+    assert_eq!(
+        designer.args.constraints,
+        ["Nothing else".to_string(), line.clone()]
+    );
+    assert!(
+        designer.args.new_panels.is_empty(),
+        "kept as its constraint"
+    );
+    assert!(
+        designer.context[1].1.contains("at most 2"),
+        "{:?}",
+        designer.context
+    );
+    // Read back from its record's constraints, as after a restart.
+    let record = TaskRecord {
+        constraints: vec![line],
+        ..designer_task(Some("c1"), "Editors")
+    };
+    assert_eq!(unit.service.scope_of(&record).new, 2);
+    // Never more than the cap, and never fewer than one.
+    let many: Vec<String> = (0..9).map(|n| format!("tool-{n}")).collect();
+    let line = new_panels_line(&many).unwrap();
+    assert_eq!(new_panels_in(&[&line]).len(), MAX_NEW_PANELS);
+    let named = format!("{NEW_PANELS_LINE}a, b, c, d, e, f, g, h.");
+    assert_eq!(unit.service.designer_scope(&[&named]).new, MAX_NEW_PANELS);
+    assert_eq!(new_panels_line(&["Bad Id".to_string()]), None);
+    assert_eq!(unit.service.designer_scope(&["A panel"]).new, NEW_PANELS);
+}
+
+#[test]
+fn a_new_panel_named_that_exists_already_is_one_to_change() {
+    let unit = Rig::new(Vec::new()).unit();
+    let root = &unit.rig.project.root;
+    write_panel(root, PanelStorage::Committed, &panel("roadmap")).unwrap();
+    let line = format!("{NEW_PANELS_LINE}roadmap, level-editor, sprite-editor.");
+    let scope = unit.service.designer_scope(&[&line]);
+    assert_eq!(scope.panels, ids(&["roadmap"]));
+    assert_eq!(scope.new, 2);
+}
+
+#[test]
 fn the_recipes_name_every_starting_recipe() {
     let brief = recipe_brief();
     for recipe in pipeui_core::recipes::recipes() {
@@ -321,7 +371,7 @@ fn the_recipes_name_every_starting_recipe() {
             recipe.name
         );
     }
-    assert!(brief.contains("- test-runner: "));
+    assert!(brief.contains("- check-runner: "));
 }
 
 #[test]

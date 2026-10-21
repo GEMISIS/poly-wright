@@ -3,7 +3,7 @@
 //! like the rest of the shell; and [`dropdown`], the one control pipeui
 //! needs that the shell had no widget for.
 
-use eframe::egui::{Color32, Id, Painter, Popup, Rect, Response, Sense, Ui};
+use eframe::egui::{Color32, Id, Painter, Popup, Rect, Response, ScrollArea, Sense, Ui};
 use pipeui_egui::{ButtonSpec, ButtonStyle, Controls, FieldSpec, NumberSpec};
 
 use super::button::{Button, icon_button, link};
@@ -59,6 +59,7 @@ impl Controls for PipeControls {
         };
         button
             .size(Size::Small)
+            .fit()
             .loading(spec.busy)
             .enabled(spec.enabled && !spec.busy)
             .show(ui)
@@ -131,8 +132,16 @@ impl Controls for PipeControls {
 
     fn tabs(&self, ui: &mut Ui, id: Id, labels: &[String], selected: &mut usize) -> Response {
         let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
-        ui.push_id(id, |ui| segmented(ui, selected, &labels, "Tabs"))
-            .inner
+        // A strip longer than the panel is wide scrolls sideways inside
+        // itself, fading at the edge it continues past.
+        ui.push_id(id, |ui| {
+            ScrollArea::horizontal()
+                .id_salt("polywright-pipe-tabs")
+                .auto_shrink([true, true])
+                .show(ui, |ui| segmented(ui, selected, &labels, "Tabs"))
+                .inner
+        })
+        .inner
     }
 
     fn link(&self, ui: &mut Ui, text: &str) -> Response {
@@ -205,7 +214,7 @@ fn number_slider(
     let mut at = *value as f32;
     let range = bounds.0 as f32..=bounds.1 as f32;
     let mut response = ui
-        .horizontal(|ui| {
+        .horizontal_wrapped(|ui| {
             let response = slider(ui, &mut at, range, named(spec.label, "Number"));
             let shown = format!("{}{}", number_text(snap(spec, f64::from(at))), unit(spec));
             ui.label(Text::Mono.color(shown, colors(ui).text_secondary));

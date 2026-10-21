@@ -46,6 +46,8 @@ pub fn fast() -> Timings {
         ping: Duration::from_secs(600),
         reread: Duration::from_secs(600),
         poll: Duration::from_millis(10),
+        agents: Duration::from_secs(600),
+        agents_flush: Duration::ZERO,
         reconnect: Duration::from_millis(10),
         restart_base: Duration::from_millis(10),
         restart_max: Duration::from_millis(40),
@@ -768,12 +770,31 @@ pub async fn wait_finished(events: &Arc<Mutex<Vec<TaskEvent>>>) -> Vec<TaskEvent
             .any(|e| matches!(e, TaskEvent::Finished { .. }))
     })
     .await;
+    recorded(events)
+}
+
+/// Everything recorded so far, but the trees of agents ([`trees`]).
+pub fn recorded(events: &Arc<Mutex<Vec<TaskEvent>>>) -> Vec<TaskEvent> {
+    let all = lock(events).clone();
+    all.into_iter()
+        .filter(|event| !matches!(event, TaskEvent::Agents { .. }))
+        .collect()
+}
+
+/// Everything recorded so far, the trees of agents included.
+pub fn recorded_all(events: &Arc<Mutex<Vec<TaskEvent>>>) -> Vec<TaskEvent> {
     lock(events).clone()
 }
 
-/// Everything recorded so far.
-pub fn recorded(events: &Arc<Mutex<Vec<TaskEvent>>>) -> Vec<TaskEvent> {
-    lock(events).clone()
+/// The trees of agents recorded so far, in order.
+pub fn trees(events: &Arc<Mutex<Vec<TaskEvent>>>) -> Vec<polywright_core::agents::AgentTree> {
+    let all = lock(events).clone();
+    all.into_iter()
+        .filter_map(|event| match event {
+            TaskEvent::Agents { tree, .. } => Some(tree),
+            _ => None,
+        })
+        .collect()
 }
 
 // ─── A whole rig: mock sidecar, scripted preflight, fake serve process ──────

@@ -145,7 +145,7 @@ pub fn task_filter(task: &TaskId) -> Value {
 }
 
 /// The filter that names every run below `run`, at any depth.
-fn below(run: &str) -> Value {
+pub(crate) fn below(run: &str) -> Value {
     json!({ "ancestorIds": { "has": run } })
 }
 

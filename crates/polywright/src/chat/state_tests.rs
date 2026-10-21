@@ -453,6 +453,16 @@ fn a_message_to_a_task_says_what_became_of_it() {
                 task: TaskId("task_abc123".to_string()),
                 accepts: Some(true),
             },
+            // A task's agents are for the window's tree, not the chat.
+            Event::TaskAgents {
+                task: TaskId("task_abc123".to_string()),
+                tree: polywright_core::agents::AgentTree::default(),
+            },
+            Event::AgentDetail {
+                task: TaskId("task_abc123".to_string()),
+                run: "run_1".to_string(),
+                detail: Err("gone".to_string()),
+            },
         ],
     );
     assert_eq!(

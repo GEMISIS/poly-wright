@@ -50,7 +50,7 @@ use pipeui_sys::Launched;
 
 use pipeui_surface::Arrived;
 
-/// The size a view offers before its `app_view` says its own.
+/// The size a view offers before its `live_view` says its own.
 pub(crate) const FIRST_SIZE: Size = Size {
     width: 1280,
     height: 720,

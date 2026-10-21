@@ -69,7 +69,7 @@ pub(crate) const VIEWS: [&str; 2] = ["Edit", "Preview"];
 pub(crate) const UNSAVED: &str = "edited";
 
 /// What the nav's group of open files is called.
-pub(crate) const FILES: &str = "Files";
+pub(crate) const FILES: &str = "Open files";
 
 /// What the editor keeps between frames.
 #[derive(Debug, Default)]

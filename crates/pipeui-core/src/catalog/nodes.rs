@@ -64,13 +64,13 @@ pub const SURFACE_ACCEPTS: &[PortSpec] = &[
         "input",
         &[SURFACE_INPUT],
         Stream,
-        "The user's input from an app_view, for the app.",
+        "The user's input from a live_view, for the app.",
     ),
     port(
         "size",
         &[SURFACE_SIZE],
         Value,
-        "The frame size an app_view offers; the app resizes to it.",
+        "The frame size a live_view offers; the app resizes to it.",
     ),
 ];
 
@@ -81,7 +81,7 @@ pub const SURFACE_EMITS: &[PortSpec] = &[
         "surface",
         &[SURFACE],
         Value,
-        "The current run's live view, for an app_view's src.",
+        "The current run's live view, for a live_view's src.",
     ),
     port("title", PLAIN, Value, "The title the app gives itself."),
     port(

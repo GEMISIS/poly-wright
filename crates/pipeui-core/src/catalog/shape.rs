@@ -47,6 +47,10 @@ pub enum Ty {
     Json,
     /// One of these strings.
     Enum(&'static [&'static str]),
+    /// One of the first strings, or one of the second: old names still
+    /// read, so older documents keep working, but never taught (the schema
+    /// and the guide show only the first).
+    Renamed(&'static [&'static str], &'static [&'static str]),
     /// An array of this.
     List(&'static Ty),
     /// An object whose keys follow `key` and whose values are this.
@@ -425,16 +429,19 @@ pub const COMMAND: &[Field] = &[
     ),
     req(
         "category",
-        Ty::Enum(&[
-            "testing",
-            "build",
-            "code",
-            "lint",
-            "external",
-            "spending",
-            "destructive",
-        ]),
-        "What it does; external, spending and destructive always ask first.",
+        Ty::Renamed(
+            &[
+                "check",
+                "make",
+                "edit",
+                "run",
+                "external",
+                "spending",
+                "destructive",
+            ],
+            &["testing", "build", "code", "lint"],
+        ),
+        "What it does: check, make, edit or run locally follow the autonomy; external, spending and destructive always ask first.",
     ),
     opt(
         "timeout_s",
@@ -457,7 +464,7 @@ pub const COMMAND: &[Field] = &[
     opt(
         "surface",
         Ty::Shape(SURFACE),
-        "The app renders live into an app_view: adds the surface, title and cursor ports it emits and the input and size it accepts.",
+        "The app renders live into a live_view: adds the surface, title and cursor ports it emits and the input and size it accepts.",
     ),
     opt(
         "ports",
@@ -573,11 +580,18 @@ pub const SINKS: &[Variant] = &[
     Variant {
         kind: "agent",
         doc: "Sends a message to the project's agent (accepts send): the one explicit escape hatch to chat.",
-        fields: &[opt(
-            "label",
-            Ty::Text,
-            "What the message is labelled with in chat.",
-        )],
+        fields: &[
+            opt(
+                "label",
+                Ty::Text,
+                "What the message is labelled with in chat.",
+            ),
+            opt(
+                "mode",
+                Ty::Enum(&["ask", "change"]),
+                "ask (default): a message for chat; change: a change to make to the project, such as a mock's edits as JSON saying what should differ.",
+            ),
+        ],
     },
     Variant {
         kind: "notify",

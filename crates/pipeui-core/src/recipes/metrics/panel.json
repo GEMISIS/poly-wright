@@ -1,0 +1,33 @@
+{
+  "pipeui": 1,
+  "id": "metrics",
+  "title": "Metrics",
+  "description": "A series from data/metrics.csv (one row per date, a column per measure: visitors, sales, word count, render time) as a line chart, with the rows below; it redraws whenever the file changes. A JSON array of objects pipes into to-series the same way, without the csv step.",
+  "ui": {"kind": "column", "gap": 8, "children": [
+    {"kind": "chart", "id": "trend", "type": "line", "title": "Over time", "height": 240},
+    {"kind": "table", "id": "rows", "sortable": true, "empty": "data/metrics.csv has no rows", "height": 240}
+  ]},
+  "sources": {
+    "metrics-file": {"kind": "file", "path": "data/metrics.csv", "mime": "text/csv", "default": "date,value\n"}
+  },
+  "transforms": {
+    "parse": {
+      "kind": "builtin",
+      "name": "csv",
+      "tests": [
+        {"inputs": {"in": {"text": "date,visitors\n2026-10-01,120\n"}},
+         "expect": {"json": {"json": [{"date": "2026-10-01", "visitors": "120"}]}}}
+      ]
+    },
+    "series": {
+      "kind": "builtin",
+      "name": "to-series",
+      "config": {"label": "date"}
+    }
+  },
+  "pipes": [
+    {"from": "metrics-file.value", "to": "parse.in"},
+    {"from": "parse.table", "to": "rows.value"},
+    {"from": "parse.json", "to": "trend.value", "via": ["series"]}
+  ]
+}

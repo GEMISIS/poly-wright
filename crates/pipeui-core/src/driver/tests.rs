@@ -263,7 +263,7 @@ fn a_command_runs_and_streams_its_output() {
     );
     rig.driver.open(
         "p",
-        command_graph(&["npm", "test"], "testing"),
+        command_graph(&["npm", "test"], "check"),
         EngineMode::Live,
     );
     rig.driver.element("p", event("button", "click", json!({})));

@@ -524,7 +524,7 @@ fn debounce_holds_the_latest_value_until_quiet() {
 fn the_loop_guard_spaces_runs_from_the_last_pass_and_the_last_end() {
     let compiled = graph()
         .element("src", &[("changed", PortMode::Event)])
-        .command("cmd", json!({"argv": ["true"], "category": "testing"}))
+        .command("cmd", json!({"argv": ["true"], "category": "check"}))
         .edge_with("src.changed", "cmd.run", |e| e.min_interval_ms = Some(1000))
         .build();
     let (mut engine, _) = open(compiled);

@@ -665,7 +665,7 @@ fn the_new_project_page_can_open_at_launch_and_go_back() {
 
 #[test]
 fn the_start_screen_takes_nothing_from_home() {
-    let mut screen = StartScreen::new(false);
+    let mut screen = StartScreen::new();
     assert_eq!(screen.take_created(), None);
     assert_eq!(screen.outbox, [LauncherCommand::LoadRecents]);
     // Opening is the shell's: the page only ignores it.

@@ -293,6 +293,7 @@ fn guide_me_asks_before_running_a_specialist() {
         constraints: Vec::new(),
         acceptance: Vec::new(),
         live_view: false,
+        new_panels: Vec::new(),
     };
     let question = dispatch_question(&args);
     assert_eq!(

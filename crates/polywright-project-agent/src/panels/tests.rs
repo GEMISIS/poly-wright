@@ -42,9 +42,80 @@ fn checked_in(
     storage: PanelStorage,
     content: &str,
 ) -> Result<PanelFile, (String, String)> {
-    checked(&real(), content, |id| FolderAssets {
-        dir: panel_folder(root, storage, id),
+    checked(&real(), content, PanelAt::own(root, storage), |id| {
+        FolderAssets {
+            dir: panel_folder(root, storage, id),
+        }
     })
+}
+
+#[test]
+fn a_builder_s_panel_is_read_from_its_file_and_its_json_slips_are_pointed_at() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let committed = PanelStorage::Committed;
+    let named = json!({"id": "board", "title": "Board", "description": "Cards"}).to_string();
+    // No file yet: it says where to write it.
+    let (id, why) = checked_in(root, committed, &named).unwrap_err();
+    assert_eq!(id, "board");
+    assert!(
+        why.starts_with("its panel file, .polywright/panels/board.json, isn't there: write"),
+        "{why}"
+    );
+    // One closing brace too many, at the very end.
+    let file = root.join(".polywright/panels/board.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let document = view().to_string();
+    std::fs::write(&file, format!("{document}}}")).unwrap();
+    let (_, why) = checked_in(root, committed, &named).unwrap_err();
+    let column = document.len() + 1;
+    assert!(
+        why.starts_with(&format!(
+            "its panel file, .polywright/panels/board.json, isn't JSON: line 1, column \
+             {column}: trailing characters\n"
+        )),
+        "{why}"
+    );
+    assert!(why.contains("an extra closing `}` at the end"), "{why}");
+    // Fixed, it checks, with the answer's id, title and description.
+    std::fs::write(&file, &document).unwrap();
+    let panel = checked_in(root, committed, &named).unwrap();
+    assert_eq!(
+        (panel.doc["id"].as_str(), panel.doc["title"].as_str()),
+        (Some("board"), Some("Board"))
+    );
+    assert_eq!(panel.doc["ui"], view()["ui"]);
+    // A file that holds a whole answer gives its document.
+    std::fs::write(&file, answer("board", "Board", view())).unwrap();
+    let panel = checked_in(root, committed, &named).unwrap();
+    assert_eq!(panel.doc["ui"], view()["ui"]);
+    // One that can't be read says so.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let (_, why) = checked_in(root, committed, &named).unwrap_err();
+    assert!(why.contains("board.json, can't be read: "), "{why}");
+    assert_eq!(PanelAt::own(root, committed).text("board"), None);
+    // Another file, by its path.
+    std::fs::write(root.join("other.json"), &document).unwrap();
+    let other = PanelAt {
+        path: Some("other.json"),
+        ..PanelAt::own(root, committed)
+    };
+    assert_eq!(other.file("board"), "other.json");
+    assert_eq!(other.text("board"), Some(document));
+    // An answer that is not JSON says where.
+    let (_, why) = checked_in(root, committed, r#"{"id": "board",}"#).unwrap_err();
+    assert!(why.contains("There is a trailing comma"), "{why}");
+}
+
+#[test]
+fn a_document_sent_as_a_string_that_is_not_json_says_where() {
+    let why = document_of(Value::String(r#"{"pipeui": 1}}"#.to_string())).unwrap_err();
+    assert!(
+        why.starts_with("`pipeui` was sent as a string, and it is not JSON: line 1, column 14"),
+        "{why}"
+    );
+    assert!(why.contains("an extra closing `}`"), "{why}");
 }
 
 #[test]
@@ -179,8 +250,8 @@ fn the_summary_says_what_was_added_and_what_to_fix() {
     assert_eq!(
         summarized(&gathered, &designed.to_string()),
         format!(
-            "Added Architecture and Roadmap.\n\n{FIX_THEM}\n- huge: its view cannot be drawn: too \
-             big\n- tests: There are no tests yet.\n\nThe roadmap waits for docs/roadmap.json."
+            "Added Architecture and Roadmap.\n\n{FIX_THEM}\n- huge: refused: its view cannot be \
+             drawn: too big\n- tests: There are no tests yet.\n\nThe roadmap waits for docs/roadmap.json."
         )
     );
     // Words that are not the designer's JSON are kept, ahead of the rest.
@@ -300,15 +371,19 @@ fn a_designer_task_is_gathered_from_what_its_builder_built() {
         specialist: "coder".to_string(),
         ..record.clone()
     };
-    assert_eq!(service.gather_panels(&coder), None);
+    assert_eq!(service.gather_panels(&coder, None), None);
     // One that never built is only fenced.
-    assert_eq!(service.gather_panels(&record), Some(Gathered::default()));
+    assert_eq!(
+        service.gather_panels(&record, None),
+        Some(Gathered::default())
+    );
     let mut building = Building::new(2, PanelStorage::Committed, Scope::default());
     building.built = vec![("roadmap".to_string(), "Roadmap".to_string())];
     building.workers.insert(
         "run_a".to_string(),
         Answer::Refused {
             content: "{}".to_string(),
+            panel: None,
             id: UNNAMED.to_string(),
             why: "not a panel".to_string(),
             outside: false,
@@ -323,7 +398,7 @@ fn a_designer_task_is_gathered_from_what_its_builder_built() {
             asked: false,
         },
     );
-    let gathered = service.gather_panels(&record).unwrap();
+    let gathered = service.gather_panels(&record, None).unwrap();
     assert_eq!(
         gathered.added,
         [("roadmap".to_string(), "Roadmap".to_string())]

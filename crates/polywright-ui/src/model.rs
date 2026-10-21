@@ -9,14 +9,17 @@
 
 pub(crate) mod agents;
 pub(crate) mod alerts;
+pub(crate) mod browse;
 pub(crate) mod bug_report;
 pub(crate) mod conversation;
 pub(crate) mod creation;
 pub(crate) mod files;
 pub(crate) mod ledger;
 pub(crate) mod notices;
+pub(crate) mod panel_versions;
 pub(crate) mod pipe;
 pub(crate) mod setup;
+pub(crate) mod task_agents;
 pub(crate) mod tasks;
 pub(crate) mod workspace;
 
@@ -80,8 +83,12 @@ pub(crate) struct Model {
     pub(crate) bug_report: BugReport,
     /// The files open in the editor.
     pub(crate) files: Files,
+    /// The file browser's folders.
+    pub(crate) browse: browse::Browse,
     /// pipeui panels.
     pub(crate) pipes: pipe::Pipes,
+    /// The panels' kept versions.
+    pub(crate) panel_versions: panel_versions::PanelVersions,
     /// Whether a command could not be sent because the worker has stopped.
     pub(crate) worker_stopped: bool,
     /// Commands an event calls for, such as a fresh summary once
@@ -117,7 +124,9 @@ impl Default for Model {
             agents: Agents::default(),
             bug_report: BugReport::default(),
             files: Files::default(),
+            browse: browse::Browse::default(),
             pipes: pipe::Pipes::default(),
+            panel_versions: panel_versions::PanelVersions::default(),
             worker_stopped: false,
             follow_ups: Vec::new(),
             open_panel: None,
@@ -211,6 +220,10 @@ impl Model {
                 }
                 self.tasks.loaded(records);
             }
+            Event::TaskAgents { task, tree } => self.tasks.agents.tree_arrived(task, tree),
+            Event::AgentDetail { task, run, detail } => {
+                self.tasks.agents.detail_arrived(task, run, detail);
+            }
             Event::History(records) => self.tasks.landed(records),
             Event::TaskMessaged {
                 task,
@@ -248,9 +261,19 @@ impl Model {
             Event::Diff { task, diff } => self.tasks.diff(task, diff),
             Event::Decisions(records) => self.ledger.loaded(records),
             Event::DecisionRecorded(record) => self.ledger.recorded(record),
-            Event::Workspace(manifest) => self.workspace.loaded(manifest),
+            Event::Workspace(manifest) => {
+                self.panel_versions.workspace_changed();
+                self.workspace.loaded(manifest);
+            }
+            Event::PanelVersions { panel, versions } => {
+                self.panel_versions.listed(panel, versions);
+            }
+            Event::PanelVersionPreview { panel, seq, diff } => {
+                self.panel_versions.previewed(panel, seq, diff.as_deref());
+            }
             Event::PipePanels(panels) => self.pipes.listed(panels),
             Event::Pipe(event) => self.pipes.driver(event, &mut self.alerts),
+            Event::Browse(event) => self.browse.apply(event, &mut self.alerts),
             Event::PipeImage { panel, key, image } => self.pipes.image((panel, key, image)),
             Event::PipeFilesChanged { paths } => self.pipes.files_changed(paths),
             Event::PipeSurfaces(surfaces) => self.pipes.surfaces = Some(surfaces),
@@ -454,14 +477,16 @@ impl Model {
             | Command::LoadDiff(task)
             | Command::LandTask(task)
             | Command::UndoTask(task)
-            | Command::ResolveConflict { task, .. } => {
+            | Command::ResolveConflict { task, .. }
+            | Command::StopAgent { task, .. } => {
                 self.tasks.refusals.remove(task);
             }
             Command::AcceptView(view)
             | Command::RemoveView(view)
             | Command::RenameView { view, .. }
             | Command::MoveView { view, .. }
-            | Command::MovePanel { view, .. } => {
+            | Command::MovePanel { view, .. }
+            | Command::RestorePanelVersion { panel: view, .. } => {
                 self.workspace.refusals.remove(view);
             }
             Command::LoadSummary
@@ -470,6 +495,7 @@ impl Model {
             | Command::LoadProjectConfig
             | Command::OpenConversation
             | Command::LoadTasks
+            | Command::LoadAgentDetail { .. }
             | Command::LoadHistory
             | Command::LoadDecisions
             | Command::LoadWorkspace
@@ -480,14 +506,17 @@ impl Model {
             | Command::ConnectProvider { .. }
             | Command::AllowWebResearch { .. }
             | Command::ApproveScript { .. }
-            | Command::DismissCapability(_) => {}
+            | Command::DismissCapability(_)
+            | Command::LoadPanelVersions(_)
+            | Command::LoadPanelVersion { .. } => {}
             Command::FileBugReport { .. } => self.bug_report.refusal = None,
             // A file's own pending state clears its refusal.
             Command::OpenFile(_)
             | Command::CloseFile(_)
             | Command::SaveFile { .. }
             | Command::CompareFile { .. }
-            | Command::Pipe(_) => {}
+            | Command::Pipe(_)
+            | Command::Browse(_) => {}
         }
     }
 
@@ -538,6 +567,8 @@ impl Model {
             }
             Command::MessageTask { task, text } => self.tasks.sending(task, text),
             Command::LoadTasks => self.tasks.loading = true,
+            Command::LoadAgentDetail { task, run } => self.tasks.agents.asked(task, run),
+            Command::StopAgent { task, run } => self.tasks.agents.stop_sent(task, run),
             Command::LoadHistory => self.tasks.history_loading = true,
             Command::LoadDiff(task) => {
                 self.tasks.diffs.insert(task.clone(), DiffState::Loading);
@@ -562,13 +593,16 @@ impl Model {
             | Command::ConnectProvider { .. }
             | Command::AllowWebResearch { .. }
             | Command::ApproveScript { .. }
-            | Command::DismissCapability(_) => {}
+            | Command::DismissCapability(_)
+            | Command::LoadPanelVersions(_)
+            | Command::LoadPanelVersion { .. } => {}
             Command::FileBugReport { .. } => self.bug_report.filing = true,
             Command::AcceptView(view)
             | Command::RemoveView(view)
             | Command::RenameView { view, .. }
             | Command::MoveView { view, .. }
-            | Command::MovePanel { view, .. } => {
+            | Command::MovePanel { view, .. }
+            | Command::RestorePanelVersion { panel: view, .. } => {
                 self.workspace.pending.insert(view.clone());
             }
             Command::OpenFile(path) => self.files.opening(path),
@@ -576,6 +610,7 @@ impl Model {
             Command::SaveFile { path, text, .. } => self.files.saving(path, text),
             Command::CompareFile { path, .. } => self.files.comparing(path),
             Command::Pipe(command) => self.pipes.sent(command),
+            Command::Browse(command) => self.browse.sent(command),
         }
     }
 
@@ -590,11 +625,13 @@ impl Model {
         self.setup.worker_stopped();
         self.conversation.worker_stopped();
         self.tasks.worker_stopped();
+        self.tasks.agents.worker_stopped(WORKER_STOPPED);
         self.ledger.loading = false;
         self.workspace.worker_stopped();
         self.agents.worker_stopped();
         self.bug_report.filing = false;
         self.files.worker_stopped(WORKER_STOPPED);
+        self.browse.worker_stopped();
         self.pipes.answering.clear();
     }
 }

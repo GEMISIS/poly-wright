@@ -19,12 +19,14 @@
 //! | `csv` | value | CSV text as a `table` and as a JSON array of objects (`json`) |
 //! | `to-series` | value | an array of objects as `series+json` for a chart |
 //! | `mermaid-to-graph` | value | a Mermaid flowchart as `graph+json`, to edit as data |
+//! | `to-open` | value | `{path}`, `{href}` or a path as an `open+json` request |
 //!
 //! `debounce` and `merge` pass payloads through untouched, so the compiler
 //! infers their output types from what feeds them.
 
 mod csv;
 mod graph;
+mod open;
 mod template;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -37,7 +39,7 @@ use crate::host::{
 };
 use crate::mime::Mime;
 use crate::payload::{ContentHash, Payload, PortMode};
-use crate::wellknown::{SERIES, TABLE};
+use crate::wellknown::{OPEN, SERIES, TABLE};
 
 pub use template::Template;
 
@@ -164,7 +166,7 @@ pub const BUILTINS: &[Builtin] = &[
     },
     Builtin {
         name: "to-series",
-        summary: "Turns an array of objects into chart series: one series per numeric field.",
+        summary: "Turns an array of objects into chart series: one series per numeric field (numbers, or text that reads as one, such as the csv builtin's cells).",
         mode: TransformMode::Value,
         inputs: &[("in", JSON, PortMode::Value, false)],
         outputs: &[("out", SERIES)],
@@ -179,6 +181,15 @@ pub const BUILTINS: &[Builtin] = &[
         outputs: &[("out", pipeui_graph::GRAPH)],
         passthrough: false,
         config: "none. Declare \"in\" as text/plain to read plain text as Mermaid.",
+    },
+    Builtin {
+        name: "to-open",
+        summary: "Turns JSON naming something to open into an open request for an open sink: {\"path\": ...} (with line and column) or {\"href\": ...} opens a file, a string is a project path, and a request with a target passes as is.",
+        mode: TransformMode::Value,
+        inputs: &[("in", JSON, PortMode::Value, false)],
+        outputs: &[("out", OPEN)],
+        passthrough: false,
+        config: "none.",
     },
 ];
 
@@ -331,6 +342,10 @@ pub fn prepare(name: &str, spec: &TransformSpec) -> Result<Box<dyn Transform>, T
         "mermaid-to-graph" => {
             one_in()?;
             Box::new(graph::MermaidToGraph { out: one_out()? })
+        }
+        "to-open" => {
+            one_in()?;
+            Box::new(open::ToOpen { out: one_out()? })
         }
         _ => {
             one_in()?;
@@ -643,7 +658,7 @@ impl Transform for ToSeries {
             let mut fields: Vec<String> = Vec::new();
             for row in rows.iter().filter_map(Value::as_object) {
                 for (key, value) in row {
-                    if value.is_number()
+                    if number(value).is_some()
                         && Some(key) != self.label.as_ref()
                         && !fields.contains(key)
                     {
@@ -668,18 +683,28 @@ impl Transform for ToSeries {
             .map(|field| {
                 let values: Vec<Value> = rows
                     .iter()
-                    .map(|row| {
-                        row.get(field)
-                            .filter(|v| v.is_number())
-                            .cloned()
-                            .unwrap_or(Value::Null)
-                    })
+                    .map(|row| row.get(field).and_then(number).unwrap_or(Value::Null))
                     .collect();
                 json!({"name": field, "values": values})
             })
             .collect();
         let value = json!({"labels": labels, "series": series});
         Ok(vec![emit(&self.out.0, &self.out.1, &value)])
+    }
+}
+
+/// `value` as a chart number: a number, or text that reads as a finite
+/// one (as the `csv` builtin's cells are).
+fn number(value: &Value) -> Option<Value> {
+    match value {
+        Value::Number(_) => Some(value.clone()),
+        Value::String(text) => text
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .and_then(serde_json::Number::from_f64)
+            .map(Value::Number),
+        _ => None,
     }
 }
 

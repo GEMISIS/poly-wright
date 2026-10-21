@@ -9,6 +9,7 @@ use std::time::UNIX_EPOCH;
 
 use pipeui_core::compile::{Compiled, NodeKind};
 use pipeui_core::doc::{Sink, Source};
+use pipeui_core::engine::MAX_WRITE;
 use pipeui_core::host::{Base, FileSystem, PortError, PortErrorKind, Spawner, WriteError};
 use pipeui_core::mime::Mime;
 use pipeui_core::path::{ProjectPath, declares, glob_matches};
@@ -111,6 +112,19 @@ fn denied(path: &str, what: &str) -> PortError {
         false => format!("no running panel declares {path} as a file it {what}"),
     };
     PortError::new(PortErrorKind::Denied, message)
+}
+
+/// Why `data` may not be written to `path`, whatever the engine already
+/// checked: more than [`MAX_WRITE`] bytes, or not what a file of its
+/// extension holds (a `.png` that isn't a PNG).
+fn unfit(path: &str, data: &[u8]) -> Option<String> {
+    let mime = Mime::for_path(path);
+    if data.len() > MAX_WRITE {
+        return Some(format!(
+            "{path}: a panel writes at most {MAX_WRITE} bytes to a file"
+        ));
+    }
+    (!mime.signature_fits(data)).then(|| format!("{path}: the bytes aren't {mime} data"))
 }
 
 /// Where `path` is written in the project at `root`, following links: its
@@ -235,6 +249,9 @@ impl FileSystem for PolyFs {
         let path = path.as_str();
         if !self.fence.may_write(path) {
             return Err(WriteError::Port(denied(path, "writes")));
+        }
+        if let Some(why) = unfit(path, data) {
+            return Err(WriteError::Port(PortError::new(PortErrorKind::Denied, why)));
         }
         let at = target(&self.root, path)
             .map_err(|why| WriteError::Port(PortError::new(PortErrorKind::Denied, why)))?;

@@ -9,8 +9,9 @@ use polywright_backend::ToolSpec;
 use polywright_backend::tools::{
     ASK_USER, CHECK_CAPABILITY, CHECK_ENVIRONMENT, CREATE_SPECIALIST, DISPATCH_SPECIALIST,
     FOLLOW_UP_TASK, LIST_DIR, MESSAGE_TASK, PANEL_ASSET_CAP, PANEL_ASSET_EXTENSIONS,
-    PANEL_ASSETS_CAP, PROPOSE_PANEL, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL, READ_FILE,
-    RECORD_ASSUMPTION, REPORT_BUG, SEARCH_FILES, STOP_TASK, TASK_STATUS,
+    PANEL_ASSETS_CAP, PANEL_VERSIONS, PROPOSE_PANEL, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL,
+    READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL, SEARCH_FILES, STOP_TASK,
+    TASK_STATUS,
 };
 use serde_json::{Value, json};
 
@@ -46,8 +47,14 @@ pub(crate) const RESOLUTIONS: [&str; 4] = ["merged", "ours", "theirs", "unresolv
 
 /// What `live_view` on a dispatch means.
 const LIVE_VIEW_HELP: &str = "True when the task adds or fixes the client the user's app uses to \
-    render live into a panel's app_view: the specialist is then given the app view protocol to \
+    render live into a panel's live_view: the specialist is then given the live view protocol to \
     write the client from, and checks it with `polywright surface-test`. False otherwise.";
+
+/// What `new_panels` on a dispatch means.
+const NEW_PANELS_HELP: &str = "For the panel_designer: the id of each new panel the task asks for, \
+    one per distinct tool or editor (a level editor and a sprite editor are two panels, never one \
+    tabbed panel), at most 6. It may create that many new panels, and one when this is left out; \
+    an existing panel it may change is named by its id in the task.";
 
 const CATEGORY_HELP: &str = "What the decision is about. product: behaviour and scope. design: \
     user-facing design and copy. code: structure inside the existing architecture. testing: tests \
@@ -79,6 +86,9 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         create_specialist(),
         check_capability(),
         propose_panel(),
+        read_panel(),
+        panel_versions(),
+        restore_panel(),
         report_bug(),
     ]
 }
@@ -341,6 +351,12 @@ fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                 "live_view": {
                     "type": "boolean",
                     "description": LIVE_VIEW_HELP
+                },
+                "new_panels": {
+                    "type": "array",
+                    "items": { "type": "string", "pattern": "^[a-z0-9-]{1,64}$" },
+                    "maxItems": 6,
+                    "description": NEW_PANELS_HELP
                 }
             },
             "required": ["specialist", "title", "task"],
@@ -390,6 +406,12 @@ fn follow_up_task(specialists: &[&str]) -> ToolSpec {
                 "live_view": {
                     "type": "boolean",
                     "description": LIVE_VIEW_HELP
+                },
+                "new_panels": {
+                    "type": "array",
+                    "items": { "type": "string", "pattern": "^[a-z0-9-]{1,64}$" },
+                    "maxItems": 6,
+                    "description": NEW_PANELS_HELP
                 }
             },
             "required": ["from", "title", "task"],
@@ -507,6 +529,10 @@ fn propose_panel() -> ToolSpec {
                 "type": "object",
                 "additionalProperties": {"type": "string"},
                 "description": assets
+            },
+            "base": {
+                "type": "string",
+                "description": "The version of the panel this replaces, as read_panel gives it. Needed when the id is a panel already; leave it out for a new panel."
             }
         },
         "required": ["id", "title", "pipeui"],
@@ -518,8 +544,69 @@ fn propose_panel() -> ToolSpec {
          instructions describe, with its assets. It is checked first, its transforms' inline \
          tests included, and an error report says what to fix and where: fix it and call again. \
          After two rejected calls in one turn it refuses more: dispatch the panel_designer. \
-         Unless the user chose Autonomous, it waits for them to accept it.",
+         Unless the user chose Autonomous, it waits for them to accept it. To replace a panel, \
+         read it with read_panel first and pass its version as `base`.",
         parameters,
+    )
+}
+
+/// The parameters of a tool that names one panel.
+fn panel_id() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]{1,64}$",
+                "description": "The panel's id, such as open-todos."
+            }
+        },
+        "required": ["id"],
+        "additionalProperties": false
+    })
+}
+
+fn read_panel() -> ToolSpec {
+    spec(
+        READ_PANEL,
+        "Read a panel as it is now: its version, its file and its assets (web/, transforms/, \
+         schemas/). Read it before you change it, and pass its version to propose_panel as \
+         `base`.",
+        panel_id(),
+    )
+}
+
+fn panel_versions() -> ToolSpec {
+    spec(
+        PANEL_VERSIONS,
+        "List the versions PolyWright kept of a panel, newest first: each with its number, \
+         when, who changed it and what changed. The newest is the panel as it is now.",
+        panel_id(),
+    )
+}
+
+fn restore_panel() -> ToolSpec {
+    spec(
+        RESTORE_PANEL,
+        "Put one of a panel's versions back, by its number from panel_versions. The panel as it \
+         is now is kept as a version too, so this can be undone.",
+        json!({
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9-]{1,64}$",
+                    "description": "The panel's id."
+                },
+                "version": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The version's number, as panel_versions lists it."
+                }
+            },
+            "required": ["id", "version"],
+            "additionalProperties": false
+        }),
     )
 }
 

@@ -6,7 +6,7 @@ use pipeui_core::doc::Element;
 use pipeui_core::mime::Mime;
 use pipeui_core::payload::Payload;
 use pipeui_core::wellknown::{
-    self, Column, Event, Level, Modifiers, Progress, Run, RunState, Series, Status, Table,
+    self, Column, Event, Exit, Level, Modifiers, Progress, Run, RunState, Series, Status, Table,
 };
 use serde_json::Value;
 
@@ -182,13 +182,54 @@ pub fn level_named(name: &str) -> Level {
     serde_json::from_value(Value::String(name.to_owned())).unwrap_or(Level::Unknown)
 }
 
-/// A badge's status: a status payload, or plain text at `level`.
+/// A badge's status: a status payload, a command's run state, or plain
+/// text at `level`.
 pub fn status_of(payload: &Payload, level: Level) -> Status {
-    payload.from_json::<Status>().unwrap_or_else(|_| Status {
+    if let Ok(status) = payload.from_json::<Status>() {
+        return status;
+    }
+    if let Ok(run) = payload.from_json::<Run>() {
+        return run_status(&run);
+    }
+    Status {
         level,
         text: text_of(payload),
         detail: None,
-    })
+    }
+}
+
+/// How a run reads on a badge: running, succeeded, or failed with its
+/// exit status; its message, or how it exited, on hover.
+pub fn run_status(run: &Run) -> Status {
+    let level = match run.state {
+        RunState::Idle => Level::Unknown,
+        RunState::Succeeded => Level::Ok,
+        RunState::Failed => Level::Error,
+        RunState::Cancelled | RunState::Denied => Level::Warn,
+        RunState::AwaitingApproval | RunState::Queued | RunState::Running => Level::Pending,
+    };
+    let exit = run.exit.as_ref().map(exit_text);
+    let text = match (run.state, &exit) {
+        (RunState::Failed, Some(exit)) => format!("Failed ({exit})"),
+        (state, _) => run_label(state),
+    };
+    let detail = run.message.clone().or(exit);
+    Status {
+        level,
+        text,
+        detail,
+    }
+}
+
+/// How a run ended, in a few words: `exit 2`, `timed out`, `cancelled` or
+/// `ended by a signal`.
+fn exit_text(exit: &Exit) -> String {
+    match exit.code {
+        _ if exit.timed_out => "timed out".to_owned(),
+        _ if exit.cancelled => "cancelled".to_owned(),
+        Some(code) => format!("exit {code}"),
+        None => "ended by a signal".to_owned(),
+    }
 }
 
 /// A table ready to draw: headings and cells as text.

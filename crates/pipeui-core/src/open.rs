@@ -113,7 +113,7 @@ impl OpenRequest {
         let Some(target) = targets.iter().find(|target| target.name == name) else {
             let known: Vec<&str> = targets.iter().map(|target| target.name).collect();
             return Err(format!(
-                "there is no open target {name:?}; this app opens {}",
+                "there is no open target {name:?}; the host opens {}",
                 known.join(", ")
             ));
         };
@@ -163,6 +163,34 @@ fn request_json(payload: &Payload) -> Result<Value, String> {
             payload.as_text().map_err(|error| error.to_string())?.trim(),
         )),
         _ => Err(format!("an open sink can't read {essence}")),
+    }
+}
+
+/// An open request from JSON that names something to open, for the
+/// `to-open` builtin: a request (it has a `target`) as is, `{"path"}` (with
+/// any `line` and `column`) or `{"href"}` as a file, or a string as a
+/// project path; the message says what is missing otherwise.
+pub fn request_from_json(value: &Value) -> Result<Value, String> {
+    let text = |key: &str| value.get(key).and_then(Value::as_str);
+    if value.get("target").is_some() {
+        return Ok(value.clone());
+    }
+    if let Some(path) = text("path") {
+        let mut request = location(path);
+        for key in ["line", "column"] {
+            if let (Some(number), Value::Object(fields)) = (value.get(key), &mut request) {
+                fields.insert(key.to_owned(), number.clone());
+            }
+        }
+        return Ok(request);
+    }
+    match (text("href"), value.as_str()) {
+        (Some(href), _) => Ok(location(href)),
+        (None, Some(path)) => Ok(location(path)),
+        (None, None) => Err(format!(
+            "to-open needs a path, an href or a target to open, not {}",
+            crate::pointer::describe(value)
+        )),
     }
 }
 

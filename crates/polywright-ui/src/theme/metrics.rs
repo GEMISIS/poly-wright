@@ -65,6 +65,12 @@ pub mod shell {
     pub const NAV_MIN: f32 = 200.0;
     /// The widest the nav can be dragged.
     pub const NAV_MAX: f32 = 320.0;
+    /// How much of the nav's height its file browser takes on first open.
+    pub const FILES_SHARE: f32 = 0.42;
+    /// The least of the nav's height the file browser can be dragged to.
+    pub const FILES_SHARE_MIN: f32 = 0.15;
+    /// The most of the nav's height the file browser can be dragged to.
+    pub const FILES_SHARE_MAX: f32 = 0.85;
     /// The drawer's width on first open.
     pub const DRAWER_WIDTH: f32 = 420.0;
     /// The narrowest the drawer can be dragged.

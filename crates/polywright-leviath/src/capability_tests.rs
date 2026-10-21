@@ -104,6 +104,10 @@ async fn reads_go_to_the_window_s_own_sidecar() {
             ] } } })),
         )
         .on(
+            "PolywrightAgentDetail",
+            data(json!({ "run": { "finalOutput": null, "logs": "checking\n" } })),
+        )
+        .on(
             "PolywrightStageTimes",
             data(json!({ "run": {
                 "stages": { "results": [{ "name": "plan", "startedAt": 10, "endedAt": 49 }] },
@@ -151,6 +155,8 @@ async fn reads_go_to_the_window_s_own_sidecar() {
         (times[0].wall_ms, times[0].model_ms, times[0].calls),
         (Some(39_000), 30_000, 1)
     );
+    let detail = backend.agent_detail("run_w".into()).await.expect("detail");
+    assert_eq!(detail.log, "checking\n");
     assert_eq!(serve_args(&rig).len(), 1, "no settings server for reads");
     backend.shutdown().await;
 }
@@ -184,6 +190,7 @@ async fn nothing_is_asked_of_a_leviath_that_is_not_ready() {
             .map(drop),
     );
     unavailable(backend.stage_times("run_1".into()).await.map(drop));
+    unavailable(backend.agent_detail("run_1".into()).await.map(drop));
     unavailable(backend.connect(api_key(), Some(key())).await.map(drop));
     unavailable(backend.install_web_tools(None).await);
     unavailable(backend.share_key("meta".into(), key()).await.map(drop));

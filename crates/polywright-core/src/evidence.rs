@@ -68,9 +68,13 @@ impl VcsKind {
     }
 }
 
-/// The files that give a project's stack and package manager away, and the
-/// word each one stands for.
-pub const STACK_FILES: [(&str, &str); 22] = [
+/// The files that give a project's kind and tools away, and the word each
+/// one stands for: language manifests and lockfiles for software, and the
+/// project files of writing, research, data, design, music, video and game
+/// tools. A name is a path from the project's root; `*.ext` is any file or
+/// folder at the root with that extension (macOS keeps a Logic or
+/// Scrivener project as a folder), in any letter case.
+pub const PROJECT_FILES: [(&str, &str); 61] = [
     ("Cargo.toml", "Rust"),
     ("package.json", "JavaScript"),
     ("tsconfig.json", "TypeScript"),
@@ -93,15 +97,62 @@ pub const STACK_FILES: [(&str, &str); 22] = [
     ("bun.lockb", "Bun"),
     ("uv.lock", "uv"),
     ("poetry.lock", "Poetry"),
+    // Writing and publishing.
+    ("*.tex", "LaTeX"),
+    ("latexmkrc", "LaTeX"),
+    (".latexmkrc", "LaTeX"),
+    ("*.typ", "Typst"),
+    ("_quarto.yml", "Quarto"),
+    ("book.toml", "mdBook"),
+    ("SUMMARY.md", "Markdown book"),
+    ("*.scriv", "Scrivener"),
+    ("*.fountain", "Fountain"),
+    ("*.fdx", "Final Draft"),
+    ("*.indd", "InDesign"),
+    // Research and data.
+    ("*.ipynb", "Jupyter"),
+    ("*.Rproj", "R"),
+    ("DESCRIPTION", "R"),
+    ("*.csv", "CSV data"),
+    ("data/*.csv", "CSV data"),
+    ("*.qgz", "QGIS"),
+    ("*.qgs", "QGIS"),
+    // Design and images.
+    ("*.psd", "Photoshop"),
+    ("*.kra", "Krita"),
+    ("*.xcf", "GIMP"),
+    ("*.afdesign", "Affinity"),
+    ("*.afphoto", "Affinity"),
+    ("*.sketch", "Sketch"),
+    ("*.fig", "Figma"),
+    ("*.blend", "Blender"),
+    // Music and audio.
+    ("*.logicx", "Logic Pro"),
+    ("*.als", "Ableton Live"),
+    ("*.flp", "FL Studio"),
+    ("*.rpp", "REAPER"),
+    ("*.aup3", "Audacity"),
+    // Video.
+    ("*.fcpbundle", "Final Cut Pro"),
+    ("*.fcpxml", "Final Cut Pro"),
+    ("*.prproj", "Premiere Pro"),
+    ("*.aep", "After Effects"),
+    ("*.kdenlive", "Kdenlive"),
+    // Games.
+    ("project.godot", "Godot"),
+    ("*.uproject", "Unreal Engine"),
+    ("ProjectSettings/ProjectVersion.txt", "Unity"),
 ];
 
 /// The tools looked for along `PATH`: version control, toolchains, package
-/// managers and build tools.
-pub const TOOLS: [&str; 34] = [
+/// managers and build tools, and the command-line tools of documents, data,
+/// images, audio, video and games.
+pub const TOOLS: [&str; 49] = [
     "git", "jj", "hg", "svn", "cargo", "rustc", "node", "npm", "pnpm", "yarn", "bun", "deno",
     "python3", "pip3", "uv", "poetry", "go", "java", "mvn", "gradle", "dotnet", "swift", "ruby",
     "bundle", "php", "composer", "dart", "flutter", "elixir", "mix", "docker", "make", "cmake",
-    "just",
+    "just", "ffmpeg", "pandoc", "latexmk", "pdflatex", "typst", "quarto", "R", "Rscript",
+    "jupyter", "blender", "inkscape", "magick", "gimp", "sox", "godot",
 ];
 
 /// The most of the user's other projects looked at.
@@ -206,13 +257,34 @@ fn tools_of(dir: &Path) -> Vec<String> {
         .and_then(|text| toml::from_str::<ProjectManifest>(&text).ok())
         .map(|manifest| manifest.tools)
         .unwrap_or_default();
-    for (file, word) in STACK_FILES {
+    let mut listed = BTreeMap::new();
+    for (file, word) in PROJECT_FILES {
         let known = tools.iter().any(|item| item.eq_ignore_ascii_case(word));
-        if !known && dir.join(file).is_file() {
+        if !known && has(dir, file, &mut listed) {
             tools.push(word.to_string());
         }
     }
     tools
+}
+
+/// Whether the project at `dir` has `file` (see [`PROJECT_FILES`]), with
+/// each folder a pattern looks in `listed` once.
+fn has<'a>(dir: &Path, file: &'a str, listed: &mut BTreeMap<&'a str, Vec<String>>) -> bool {
+    let Some((folder, ext)) = file.split_once('*') else {
+        return dir.join(file).is_file();
+    };
+    let names = listed.entry(folder).or_insert_with(|| {
+        std::fs::read_dir(dir.join(folder))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_lowercase())
+            .collect()
+    });
+    let ext = ext.to_lowercase();
+    names
+        .iter()
+        .any(|name| name.len() > ext.len() && name.ends_with(&ext))
 }
 
 /// Whether git's global configuration under `home` names the user.

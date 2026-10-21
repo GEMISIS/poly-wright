@@ -278,7 +278,8 @@ fn messages_for_a_conversation_that_is_not_open_are_refused() {
 fn unknown_tools_and_bad_arguments_get_errors_the_agent_can_act_on() {
     let tools = "read_file, list_dir, search_files, check_environment, ask_user, record_assumption, \
                  dispatch_specialist, follow_up_task, task_status, stop_task, message_task, \
-                 create_specialist, check_capability, propose_panel, report_bug, mystery_tool";
+                 create_specialist, check_capability, propose_panel, read_panel, panel_versions, \
+                 restore_panel, report_bug, mystery_tool";
     let got = results(
         Rig::new(Vec::new()),
         vec![
@@ -286,6 +287,7 @@ fn unknown_tools_and_bad_arguments_get_errors_the_agent_can_act_on() {
             call("project", PROPOSE_PROJECT, json!({})),
             call("mystery", MYSTERY_TOOL, json!({})),
             call("string", READ_FILE, Value::String("{not json".to_string())),
+            call("parses", READ_FILE, Value::String("[1]".to_string())),
         ],
     );
     assert_eq!(
@@ -301,7 +303,14 @@ fn unknown_tools_and_bad_arguments_get_errors_the_agent_can_act_on() {
                 "There is no tool called \"mystery_tool\". The tools you can call are: {tools}."
             )),
             error(
-                "The arguments for read_file are not a JSON object: {not json. Call read_file again with a JSON object that matches its schema: {\"type\":\"object\"}"
+                "The arguments for read_file are not a JSON object: line 1, column 2: key must \
+                 be a string\n    {not json\n     ^\nAn object's key must be a string in double \
+                 quotes here.\nCall read_file again with a JSON object that matches its schema: \
+                 {\"type\":\"object\"}"
+            ),
+            error(
+                "The arguments for read_file are not a JSON object: [1]\nCall read_file again \
+                 with a JSON object that matches its schema: {\"type\":\"object\"}"
             ),
         ]
     );

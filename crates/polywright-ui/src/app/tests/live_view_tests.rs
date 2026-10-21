@@ -1,6 +1,6 @@
 //! A live app view end to end in the project window: a real hub view and
 //! a scripted fake app over the real transport, its frames drawn by the
-//! panel's `app_view` and a click reaching the app once, on the fast path.
+//! panel's `live_view` and a click reaching the app once, on the fast path.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -31,8 +31,8 @@ use crate::screens::Screen;
 fn document() -> Value {
     json!({
         "pipeui": 1, "id": "game-preview", "title": "Game preview",
-        "ui": {"kind": "app_view", "id": "view", "src": "game", "height": 240},
-        "commands": {"game": {"title": "Game", "argv": ["game"], "category": "build",
+        "ui": {"kind": "live_view", "id": "view", "src": "game", "height": 240},
+        "commands": {"game": {"title": "Game", "argv": ["game"], "category": "run",
                               "surface": {}}}
     })
 }
@@ -204,7 +204,7 @@ fn a_live_app_shows_in_its_panel_and_a_click_reaches_it_once() {
     let uploaded = textures
         .read()
         .allocated()
-        .any(|(_, meta)| meta.name == "pipeui-app-view" && meta.size == [64, 32]);
+        .any(|(_, meta)| meta.name == "pipeui-live-view" && meta.size == [64, 32]);
     assert!(uploaded, "the view uploaded the frame into its texture");
     // Frames keep coming: each shown asks the app for the next.
     live.until("a later frame", &|live| {

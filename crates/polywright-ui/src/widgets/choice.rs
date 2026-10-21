@@ -38,16 +38,22 @@ pub fn switch(ui: &mut Ui, on: &mut bool, name: &str) -> Response {
 
 fn switch_with(ui: &mut Ui, on: &mut bool, label: &str, show_label: bool) -> Response {
     let p = colors(ui);
+    // On one line beside the switch when it fits, else wrapped beside it.
+    let room = (ui.available_width() - TRACK.x - 10.0).max(0.0);
     let galley = show_label.then(|| {
         WidgetText::from(Text::Body.rich(label)).into_galley(
             ui,
-            Some(eframe::egui::TextWrapMode::Extend),
-            f32::INFINITY,
+            Some(eframe::egui::TextWrapMode::Wrap),
+            room,
             Text::Body.font(),
         )
     });
     let label_width = galley.as_ref().map_or(0.0, |g| g.size().x + 10.0);
-    let size = vec2(TRACK.x + label_width, Size::Small.height());
+    let label_height = galley.as_ref().map_or(0.0, |g| g.size().y);
+    let size = vec2(
+        TRACK.x + label_width,
+        Size::Small.height().max(label_height),
+    );
     let enabled = ui.is_enabled();
     let (rect, mut response) = ui.allocate_exact_size(size, Sense::click());
     if response.clicked() {

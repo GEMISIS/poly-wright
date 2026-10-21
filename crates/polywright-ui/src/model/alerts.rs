@@ -43,6 +43,12 @@ pub(crate) enum Alert {
         /// Why, in a sentence.
         why: String,
     },
+    /// A file or folder the user made, renamed or deleted in the file
+    /// browser wasn't.
+    CantChange {
+        /// Why, in a sentence.
+        why: String,
+    },
     /// A task waits for the user.
     TaskNeedsYou {
         /// The task.
@@ -57,10 +63,14 @@ pub(crate) enum Alert {
 impl Alert {
     /// Whether it is said in the window, as a toast, even for the project
     /// on screen when no desktop notification goes out: a panel's
-    /// notification, and what it asked to open that can't be, have
-    /// nowhere else to show. The rest show in the project itself.
+    /// notification, what it asked to open that can't be, and a change
+    /// in the file browser that didn't happen have nowhere else to show.
+    /// The rest show in the project itself.
     pub(crate) fn toasts_in_sight(&self) -> bool {
-        matches!(self, Self::PanelNotify { .. } | Self::CantOpen { .. })
+        matches!(
+            self,
+            Self::PanelNotify { .. } | Self::CantOpen { .. } | Self::CantChange { .. }
+        )
     }
 }
 

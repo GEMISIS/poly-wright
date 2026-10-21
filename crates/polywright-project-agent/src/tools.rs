@@ -115,13 +115,42 @@ pub(crate) fn confine(root: &Path, relative: &str) -> Result<(PathBuf, String), 
         ));
     }
     let inside = canonical.strip_prefix(root).unwrap_or(canonical.as_path());
-    if let Some(name) = inside.components().find_map(private) {
-        return Err(format!(
-            "{shown} is inside {name}/, which the Project Agent does not read"
-        ));
+    let parts: Vec<Component<'_>> = inside.components().collect();
+    if let Some((at, name)) = parts
+        .iter()
+        .enumerate()
+        .find_map(|(at, part)| Some((at, private(*part)?)))
+    {
+        if name != ".polywright" {
+            return Err(format!(
+                "{shown} is inside {name}/, which the Project Agent does not read"
+            ));
+        }
+        let rest: Vec<String> = parts[at + 1..]
+            .iter()
+            .map(|part| part.as_os_str().to_string_lossy().to_lowercase())
+            .collect();
+        let panels = match rest.as_slice() {
+            [first, ..] if first == "panels" => true,
+            [first, second, ..] => first == "local" && second == "panels",
+            _ => false,
+        };
+        return Err(match panels {
+            true => format!("{shown} holds the project's panels. {PANEL_TOOLS}"),
+            false => format!(
+                "{shown} is inside .polywright/, which the Project Agent does not read. For its \
+                 panels: {PANEL_TOOLS}"
+            ),
+        });
     }
     Ok((canonical, shown))
 }
+
+/// Where the Project Agent finds its panels, as it is told when it looks
+/// for them as files.
+pub(crate) const PANEL_TOOLS: &str = "The `panels` context lists each panel's id, title and \
+    version; read_panel shows one whole, its file and its assets; panel_versions lists the \
+    versions kept. Use those: the panels are not read as files.";
 
 /// The private name `component` is, in lower case, if it is one.
 fn private(component: Component<'_>) -> Option<String> {

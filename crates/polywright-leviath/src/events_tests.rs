@@ -245,6 +245,7 @@ fn status_frame(run: &str, status: RunStatus, stage: &str) -> Frame {
         status,
         stage: stage.into(),
         wait_reason: None,
+        title: None,
     }
 }
 
@@ -377,6 +378,7 @@ fn a_tracker_says_when_to_reread_and_when_it_ended() {
         run_id: "r1".into(),
         status: RunStatus::Complete,
         error: None,
+        at: None,
     };
     assert_eq!(tracker.frame(&done, &mut out), Next::Complete);
     let terminal = status_frame("r1", RunStatus::Cancelled, "plan");
@@ -510,7 +512,7 @@ fn a_lost_event_stream_shows_on_a_moving_run_only() {
 
 #[test]
 fn the_last_event_is_terminal() {
-    let tracker = Tracker::new(task(), "r1".into());
+    let mut tracker = Tracker::new(task(), "r1".into());
     assert_eq!(
         tracker.finished(&result(RunStatus::Complete, Some("ok"), None)),
         TaskEvent::Finished {
@@ -535,6 +537,8 @@ fn spawn(run: &str, parent: Option<&str>) -> Frame {
     Frame::RunSpawnedEvent {
         run_id: run.into(),
         parent_id: parent.map(str::to_string),
+        blueprint_name: String::new(),
+        at: None,
     }
 }
 
@@ -550,6 +554,7 @@ fn completed(run: &str) -> Frame {
         run_id: run.into(),
         status: RunStatus::Complete,
         error: None,
+        at: None,
     }
 }
 

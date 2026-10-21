@@ -13,7 +13,7 @@ fn the_approval_strip_shows_variables_quoted_arguments_and_folder() {
             .to_vec(),
         cwd: None,
         env: BTreeMap::new(),
-        category: pipeui_core::host::CommandCategory::Testing,
+        category: pipeui_core::host::CommandCategory::Check,
         timeout_ms: None,
         template: ContentHash(1),
     };
