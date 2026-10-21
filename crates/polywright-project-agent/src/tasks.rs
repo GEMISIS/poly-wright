@@ -1106,8 +1106,22 @@ pub(crate) fn task_report(record: &TaskRecord, result: &TaskResult) -> String {
     report
 }
 
-/// What became of a task's changes, for the Project Agent.
+/// What became of a task's changes, for the Project Agent, with what
+/// stayed behind as generated in its copy.
 pub(crate) fn landing_report(record: &TaskRecord) -> String {
+    let report = standing_report(record);
+    match record
+        .landing
+        .as_ref()
+        .and_then(|landing| landing.left_out.as_ref())
+    {
+        Some(note) => format!("{report} {note}"),
+        None => report,
+    }
+}
+
+/// Where a task's changes stand, in words.
+fn standing_report(record: &TaskRecord) -> String {
     let conflicts = record.open_conflicts().len();
     match record.disposition {
         TaskDisposition::Landed => match record.landed_files() {

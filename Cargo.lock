@@ -4763,7 +4763,9 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "diffy",
+ "dunce",
  "ignore",
+ "memchr",
  "polywright-core",
  "polywright-testkit",
  "reflink-copy",

@@ -151,6 +151,11 @@ impl Service {
             }
         }
         entry.files.extend(new);
+        // Tool state the task generated in its copy stayed behind: its card
+        // says how much, and where.
+        if let Some(note) = polywright_landing::left_out_note(&landing.left_out) {
+            entry.left_out = Some(note);
+        }
         self.reload_panels(&landing);
         if landing.conflicts.is_empty() {
             return self.finish_landing(record, workspace);

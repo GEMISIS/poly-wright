@@ -331,6 +331,15 @@ pub(crate) fn card_line(
         }
         actions(ui, record, standing, ui_state, out);
     });
+    // What stayed behind as generated in the task's copy.
+    let left_out = record
+        .landing
+        .as_ref()
+        .and_then(|landing| landing.left_out.as_deref());
+    if let Some(note) = left_out {
+        let p = colors(ui);
+        ui.add(egui::Label::new(Text::Caption.color(note, p.text_tertiary)).wrap());
+    }
 }
 
 /// The ways to act on a task's changes, from its card, after its words.

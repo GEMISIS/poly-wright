@@ -207,6 +207,8 @@ Create the starting setup in `plan`.
   the install it names, and its check command when it has one. Install only
   the dependencies the plan names, pinned in the project's own manifest. No
   global installs.
+- Build in a scratch or out-of-tree folder when the tool allows it; when the
+  project uses git, make sure `.gitignore` lists the tool's output folder.
 - Stay inside this working copy. Never touch `.polywright/`: it is
   PolyWright's own state. The files `maintained` names are the one
   exception.
