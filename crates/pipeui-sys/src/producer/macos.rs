@@ -144,10 +144,14 @@ impl Ring {
 /// A conformant app on the profile, as `surface-test` checks one, from the
 /// launch environment `env`: a frame per `shown` into a slot it owns, each
 /// `resize` followed, until the host says `bye`. Returns the frames sent.
+///
+/// The host closes the connection right after `bye`, so a frame drawn for
+/// a `shown` sent just before it can meet a closed socket. That frame
+/// doesn't count, and the `bye` already waiting to be read ends the loop.
 pub fn serve(env: &[(String, String)]) -> u64 {
     let (mut app, welcome) = App::launch(env, &[PROFILE]);
     let mut ring = Ring::fetch(&welcome);
-    let (mut seq, mut want) = (0, true);
+    let (mut seq, mut sent, mut want) = (0, 0, true);
     loop {
         let free = ring.owned.iter().position(|&owned| owned);
         if let Some(slot) = free.filter(|_| want) {
@@ -155,7 +159,8 @@ pub fn serve(env: &[(String, String)]) -> u64 {
             draw(&ring.surfaces[slot], seq);
             ring.owned[slot] = false;
             let generation = ring.generation;
-            app.send(&json!({"t": "frame", "slot": slot, "seq": seq, "generation": generation}));
+            let frame = json!({"t": "frame", "slot": slot, "seq": seq, "generation": generation});
+            sent += u64::from(app.try_send(&frame).is_ok());
         }
         let line = app.receive();
         match line["t"].as_str().unwrap_or_default() {
@@ -168,7 +173,7 @@ pub fn serve(env: &[(String, String)]) -> u64 {
             }
             "shown" => want = true,
             "resize" => (ring, want) = (Ring::fetch(&line), true),
-            "bye" => return seq,
+            "bye" => return sent,
             _ => {}
         }
     }

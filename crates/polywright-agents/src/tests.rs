@@ -909,8 +909,17 @@ fn the_project_agent_never_assumes_a_project_is_software() {
         "create one with create_specialist",
         "for software, the tests that must pass",
         "the investigator answers questions about the project's files",
+        "the user's partner for this project",
+        "You don't do the work yourself",
+        "a button that runs a project command",
+        "\"keep the intro under a minute\"",
+        // A visual editor gets a web view canvas, never number inputs.
+        "never tell it to avoid a web view or to make do with number inputs",
     ] {
         assert!(text.contains(phrase), "says {phrase:?}");
+    }
+    for skew in ["building this product", "write code yourself", "App.tsx"] {
+        assert!(!text.contains(skew), "{skew}");
     }
     assert!(
         !text.contains("including the tests that must pass"),

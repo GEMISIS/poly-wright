@@ -355,8 +355,9 @@ fn source_ports(source: &Source) -> Vec<ResolvedPort> {
     ports
 }
 
-/// A sink's ports: a `file` sink typed by its `mime` (accepting anything
-/// without one), a `state` sink by its source's schema.
+/// A sink's ports: a `file` sink typed by its `mime`, else by a binary
+/// file's own type (accepting anything for a text file), a `state` sink
+/// by its source's schema.
 fn sink_ports(ctx: &Ctx<'_>, id: &str, sink: &Sink) -> (Vec<ResolvedPort>, Vec<ResolvedPort>) {
     let mut accepts = fixed_ports(fixed::sink_accepts(sink));
     let mut emits = fixed_ports(fixed::sink_emits(sink));
@@ -365,7 +366,8 @@ fn sink_ports(ctx: &Ctx<'_>, id: &str, sink: &Sink) -> (Vec<ResolvedPort>, Vec<R
             let on_disk = mime
                 .clone()
                 .unwrap_or_else(|| Mime::for_path(path.as_str()));
-            if let Some(mime) = mime {
+            let binary = on_disk.is_binary() && on_disk != Mime::octet_stream();
+            if let Some(mime) = mime.as_ref().or(binary.then_some(&on_disk)) {
                 accepts[0] = typed(&fixed::FILE_SINK_ACCEPTS[0], mime);
             }
             emits[1] = typed(&fixed::FILE_SINK_EMITS[1], &on_disk);

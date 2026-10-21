@@ -225,6 +225,98 @@ fn text_files_are_written_as_they_are() {
 }
 
 #[test]
+fn binary_files_are_written_byte_for_byte_when_type_signature_and_size_fit() {
+    let compiled = graph()
+        .element("editor", &[("sheet", PortMode::Event)])
+        .sink(
+            "png",
+            json!({"kind": "file", "path": "art/sheet.png", "create": true}),
+        )
+        .sink(
+            "blob",
+            json!({"kind": "file", "path": "art/sheet.bin", "create": true}),
+        )
+        .sink("notes", json!({"kind": "file", "path": "notes.md"}))
+        .edge("editor.sheet", "png.write")
+        .edge("editor.sheet", "blob.write")
+        .edge("editor.sheet", "notes.write")
+        .build();
+    let (mut engine, _) = open(compiled);
+    let mut send = |mime: &str, bytes: &[u8]| {
+        let mime = Mime::parse(mime).unwrap();
+        engine.input(Input::Element(ElementEvent {
+            node: "editor".to_owned(),
+            port: "sheet".to_owned(),
+            signal: Payload::new(mime, Arc::from(bytes)),
+        }))
+    };
+    let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\xff\0";
+    let effects = send("image/png", png);
+    let refused = issues(&effects);
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(
+        refused[0].1.as_deref().is_some_and(|why| why
+            == "notes.md is text/markdown, and image/png can't be written to it, so nothing \
+                was written"),
+        "{refused:?}"
+    );
+    let effects = engine.input(Input::Tick { now_ms: 300 });
+    let mut wrote: Vec<(String, Vec<u8>)> = asks(&effects)
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::WriteFile { path, data, .. } => Some((path.to_string(), data.to_vec())),
+            _ => None,
+        })
+        .collect();
+    wrote.sort();
+    assert_eq!(
+        wrote,
+        vec![
+            ("art/sheet.bin".to_owned(), png.to_vec()),
+            ("art/sheet.png".to_owned(), png.to_vec()),
+        ]
+    );
+    let mut why = |mime: &str, bytes: &[u8]| {
+        let effects = engine.input(Input::Element(ElementEvent {
+            node: "editor".to_owned(),
+            port: "sheet".to_owned(),
+            signal: Payload::new(Mime::parse(mime).unwrap(), Arc::from(bytes)),
+        }));
+        issues(&effects)
+            .into_iter()
+            .filter(|(node, _)| node == "png")
+            .find_map(|(_, why)| why)
+    };
+    // Raw bytes may be any binary file's, but must look like it.
+    assert_eq!(
+        why("application/octet-stream", b"not a png").as_deref(),
+        Some("the bytes aren't image/png data, so nothing was written to art/sheet.png")
+    );
+    assert_eq!(
+        why("image/jpeg", b"\xff\xd8\xff").as_deref(),
+        Some(
+            "art/sheet.png is image/png, and image/jpeg can't be written to it, so nothing was written"
+        )
+    );
+    assert_eq!(
+        why("text/plain", b"hello").as_deref(),
+        Some(
+            "art/sheet.png is image/png, and text/plain can't be written to it, so nothing was written"
+        )
+    );
+    let huge = vec![0; crate::engine::MAX_WRITE + 1];
+    assert_eq!(
+        why("image/png", &huge),
+        Some(format!(
+            "{} bytes is more than a file sink writes ({}), so nothing was written to \
+             art/sheet.png",
+            huge.len(),
+            crate::engine::MAX_WRITE
+        ))
+    );
+}
+
+#[test]
 fn state_sinks_store_json_and_refuse_anything_else() {
     let compiled = graph()
         .element("input", &[("value", PortMode::Value)])

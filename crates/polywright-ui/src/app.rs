@@ -177,7 +177,7 @@ impl PolyWrightApp {
         crate::launch::remember_sandbox(ctx, sandbox);
         let new_project = config.creator && config.project.is_none();
         let mut app = Self {
-            screen: Screen::Start(StartScreen::new(new_project)),
+            screen: Screen::Start(StartScreen::opened(new_project)),
             settings: None,
             shell: Shell::new(Locations::for_profile(&config.profile)),
             welcome: Welcome::default(),
@@ -274,7 +274,7 @@ impl PolyWrightApp {
     /// unless its setting up or interview is under way: then it goes on in
     /// the background, and opening the project again comes back to it.
     pub fn close_project(&mut self) {
-        let left = std::mem::replace(&mut self.screen, Screen::Start(StartScreen::new(false)));
+        let left = std::mem::replace(&mut self.screen, Screen::Start(StartScreen::opened(false)));
         self.leave(left);
     }
 

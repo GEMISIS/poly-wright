@@ -84,7 +84,7 @@ PIPEUI_VIEW_TOKEN, PIPEUI_VIEW_SIZE) under a test host, which checks the
 handshake, frames, a resize, hiding and showing, input and, with --limits, the
 largest frame. The report names the first problem and how to fix it; the
 command succeeds only when every check passes:
-`polywright surface-test --echo -- cargo run -p my-game`.
+`polywright surface-test --echo -- cargo run -p my-sketch`.
 
 --profile file (the default) checks the core every client needs. Name this
 platform's GPU profile (iosurface on macOS, dmabuf on Linux, dxgi on Windows)

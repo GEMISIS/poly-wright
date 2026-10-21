@@ -76,7 +76,7 @@ pub const PROJECT_AGENT_ID: &str = "project-agent";
 pub const PROJECT_CREATOR_ID: &str = "project-creator";
 /// The coder specialist's id: one bounded code change, with tests.
 pub const CODER_ID: &str = "coder";
-/// The investigator specialist's id: read-only answers about the codebase.
+/// The investigator specialist's id: read-only answers about the project.
 pub const INVESTIGATOR_ID: &str = "investigator";
 /// The project setup specialist's id: a new project's starting setup, for
 /// any kind of project.

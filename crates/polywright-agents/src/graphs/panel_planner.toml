@@ -113,7 +113,7 @@ regions = [
     # The panel format, from the pipeui catalog: PolyWright fills it in.
     { name = "guide", kind = "pinned", budget = "10%", volatility = "stable", seed = { literal = "" } },
     # Loaded at spawn from the working copy. Missing files are skipped.
-    { name = "docs", kind = "pinned", budget = "4%", volatility = "stable", seed = { files = ["README.md", "docs/architecture.md", "docs/ARCHITECTURE.md", "ARCHITECTURE.md", ".polywright/project.toml", "package.json", "Cargo.toml", "pyproject.toml", "go.mod"] } },
+    { name = "docs", kind = "pinned", budget = "4%", volatility = "stable", seed = { files = ["README.md", "docs/architecture.md", "docs/ARCHITECTURE.md", "ARCHITECTURE.md", ".polywright/project.toml", "package.json", "Cargo.toml", "pyproject.toml", "go.mod", "SUMMARY.md", "OUTLINE.md", "outline.md", "PLAN.md", "NOTES.md", "book.toml", "_quarto.yml", "DESCRIPTION", "project.godot"] } },
     { name = "tree", kind = "pinned", budget = "1%", volatility = "stable", seed = { tools = { calls = [{ tool = "list_dir", args = { path = "." } }] } } },
     { name = "survey", kind = "pinned", budget = "5%", volatility = "grows" },
     { name = "plan", kind = "pinned", budget = "5%" },
@@ -132,7 +132,7 @@ max_iterations = 12
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
 system_prompt = """
 You are the panel planner working for PolyWright. PolyWright's workspace
-shows panels beside the code: live views of the project, each a pipeui
+shows panels beside the project's files: live views of the project, each a pipeui
 document drawn natively, whose content comes from files in the project and
 whose buttons run the commands it declares. `guide` describes the format. `task` says what was asked: usually the
 starting panels for a new project, sometimes a panel or a few the user
@@ -287,6 +287,13 @@ nothing native can show what a panel needs (a map, a custom canvas), plan a
 webview: a page in the panel's own folder, web/, with the ports it takes and
 emits. A panel with a webview always gets a note saying why nothing native
 fit: that note is a request for an element PolyWright does not have yet.
+A visual editor is always a webview, whatever else `request` says about
+web views: a tile map or level editor, sprite or pixel art, drawing, a
+timeline, a node canvas, image annotation, waveform editing. Plan its
+canvas as a page in web/ with typed ports (the document in, each edit or
+save out), with native forms, tables and buttons around it, and never as
+number inputs. When it saves a binary file (a PNG sprite sheet, a WAV),
+plan a port typed with that file's media type piped to a file sink for it.
 To preview an interface with no web UI (a desktop app, a device screen, a
 plugin's window, built in code), plan a faithful mock from the app-mock
 recipe: name the source files to read (layouts, widgets, sizes, labels,

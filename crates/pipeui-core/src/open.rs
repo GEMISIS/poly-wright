@@ -113,7 +113,7 @@ impl OpenRequest {
         let Some(target) = targets.iter().find(|target| target.name == name) else {
             let known: Vec<&str> = targets.iter().map(|target| target.name).collect();
             return Err(format!(
-                "there is no open target {name:?}; this app opens {}",
+                "there is no open target {name:?}; the host opens {}",
                 known.join(", ")
             ));
         };

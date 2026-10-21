@@ -450,6 +450,12 @@ pub const LINES_QUEUE: usize = 8 * LINES_BATCH;
 /// How long a `file` sink waits after its last value before writing.
 pub const FILE_SINK_DEBOUNCE_MS: u64 = 300;
 
+/// The most bytes one `file` sink write holds: what a `file` source reads
+/// back ([`crate::payload::MAX_COLLECT`], 16 MB), so a panel never saves
+/// a file it can't open again. Room for a large sprite sheet, a long WAV
+/// or a scanned page; video and project archives stay with their tools.
+pub const MAX_WRITE: usize = crate::payload::MAX_COLLECT;
+
 /// The shortest `timer` period; a shorter `every_ms` is raised to it.
 pub const MIN_TIMER_MS: u64 = 1000;
 

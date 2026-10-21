@@ -59,6 +59,7 @@ impl Controls for PipeControls {
         };
         button
             .size(Size::Small)
+            .fit()
             .loading(spec.busy)
             .enabled(spec.enabled && !spec.busy)
             .show(ui)

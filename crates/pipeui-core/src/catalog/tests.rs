@@ -281,7 +281,11 @@ fn generated_outputs_name_every_kind() {
         assert!(guide.contains(mime), "{mime}");
     }
     for line in [
-        "Use a webview only when no catalog element fits, and always include a \"note\" saying why.",
+        "Use a webview when no catalog element fits, and always include a \"note\" saying why.",
+        "Visual editors are webviews",
+        "Never approximate a canvas with number inputs.",
+        "a port typed with the file's media type",
+        "targets PolyWright opens:",
         "Style with the --pw-* variables.",
         "a file explorer, an outline, a table of contents, any hierarchy. Use it, not a webview, for these.",
         "ask the user before adding it",

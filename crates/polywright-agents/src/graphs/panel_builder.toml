@@ -207,7 +207,14 @@ what it says is wrong.
    .polywright/local/panels/<id>/ when `storage` is local): JS transforms in
    transforms/ (each with inline tests in the document), web pages in web/,
    JSON Schema files in schemas/. Prefer a builtin transform to a script,
-   and a native element to a web page. For a preview of an interface with
+   and a native element to a web page, except for a visual editor (a tile
+   map or level editor, sprite or pixel art, drawing, a timeline, a node
+   canvas, image annotation, waveform editing): draw its canvas in a web
+   page with typed ports, keep the forms and tables around it native, and
+   never approximate the canvas with number inputs. To save a binary file
+   it makes (a PNG sprite sheet), emit the bytes on a port typed with the
+   file's media type and pipe them to a file sink, as `guide` says. For a
+   preview of an interface with
    no web UI, read the source files your brief names and draw a faithful
    mock of it (the app-mock recipe): its real layout, widgets, sizes,
    labels, colours and fonts, never a text summary. For a live view (an

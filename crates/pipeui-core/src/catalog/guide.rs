@@ -94,8 +94,9 @@ const LIVE_VIEWS: &str = "\
 - A live_view is a live view of something the project runs that draws its own picture: a \
 game, a simulation, a renderer, a visualiser, a plotter, an editor viewport. Use it when the \
 user wants to watch or drive that picture as it changes. For a still picture use image, for \
-a model model3d, for a clip video, for data table, chart, graph or tree, and for a web page a \
-webview with serve.
+a model model3d, for a clip video, for data table, chart, graph or tree, for a web page a \
+webview with serve, and for an editor the project doesn't draw itself (a tile map, sprite \
+art) a webview editor.
 - Declare \"surface\": {} on the command that runs it (category run, on_busy restart, a \
 panel.open trigger to start it with the panel), and show it with {\"kind\": \"live_view\", \
 \"id\": \"view\", \"src\": \"<command>\", \"fill\": true}: src pipes the command's surface to \
@@ -114,18 +115,26 @@ const OPEN_TARGETS: &str = "\
 # Open targets
 
 An open sink opens {\"target\": <name>, ...the target's fields} \
-(application/vnd.pipeui.open+json). A file ref, a project path (\"src/main.rs#L12C3\" for \
-line 12, column 3) or an event's href or hit opens a file, so a markdown link, a graph's \
+(application/vnd.pipeui.open+json). A file ref, a project path (\"chapters/02.md#L12C3\" \
+for line 12, column 3) or an event's href or hit opens a file, so a markdown link, a graph's \
 open or a tree's open pipes straight in. It opens only in answer to the user (an element event, directly or \
 through transforms); an open caused by a timer, a file change or a command is dropped. The \
-targets this app opens:
+targets PolyWright opens:
 ";
 
 /// The webview section.
 const WEBVIEWS: &str = "\
 # Webviews
 
-- Use a webview only when no catalog element fits, and always include a \"note\" saying why.
+- Use a webview when no catalog element fits, and always include a \"note\" saying why.
+- Visual editors are webviews: a tile map or level editor, pixel or sprite art, drawing, a \
+timeline, a node canvas, image annotation, waveform editing. Draw the canvas in a page in \
+web/ with typed ports (the document in, each edit or save out), and use native elements \
+around it for the forms, tables and buttons. Never approximate a canvas with number inputs.
+- To save what an editor makes (a PNG sprite sheet, a WAV), emit the bytes (a Uint8Array) on \
+a port typed with the file's media type (\"image/png\") and pipe it to a file sink for that \
+file. A binary file takes only its own type, and bytes that start as its files do: at most \
+2 MB from a page, 16 MB in all.
 - To preview a site, use \"serve\": {\"dir\": \"site\", \"page\": \"index.html\", \"live\": \
 true}.
 - For a custom renderer, put the page in the panel folder's web/, declare its \"ports\", call \

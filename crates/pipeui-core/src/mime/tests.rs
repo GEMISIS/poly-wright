@@ -198,3 +198,44 @@ fn patterns_overlap() {
     assert!(json.overlaps(&table) && table.overlaps(&json));
     assert!(!csv.overlaps(&json));
 }
+
+#[test]
+fn binary_types_and_their_signatures() {
+    for binary in [
+        "image/png",
+        "audio/wav",
+        "video/mp4",
+        "font/woff2",
+        "model/gltf-binary",
+        "application/octet-stream",
+        "application/pdf",
+    ] {
+        assert!(mime(binary).is_binary(), "{binary}");
+    }
+    for text in [
+        "text/plain",
+        "application/json",
+        "image/svg+xml",
+        "model/obj",
+        "model/gltf+json",
+        "application/yaml",
+        "message/rfc822",
+    ] {
+        assert!(!mime(text).is_binary(), "{text}");
+    }
+    let fits = |ty: &str, bytes: &[u8]| mime(ty).signature_fits(bytes);
+    assert!(fits("image/png", b"\x89PNG\r\n\x1a\n...."));
+    assert!(!fits("image/png", b"{\"not\": \"a png\"}"));
+    assert!(!fits("image/png", b""));
+    assert!(fits("image/jpeg", b"\xff\xd8\xff\xe0"));
+    assert!(fits("image/gif", b"GIF89a") && fits("image/gif", b"GIF87a"));
+    assert!(!fits("image/gif", b"GIF88a"));
+    assert!(fits("image/webp", b"RIFF\0\0\0\0WEBPVP8 "));
+    assert!(!fits("image/webp", b"RIFF\0\0\0\0WAVE"));
+    assert!(fits("audio/wav", b"RIFF\0\0\0\0WAVEfmt "));
+    assert!(fits("audio/flac", b"fLaC") && fits("audio/ogg", b"OggS"));
+    assert!(fits("model/gltf-binary", b"glTF\x02"));
+    assert!(fits("application/pdf", b"%PDF-1.7") && fits("application/wasm", b"\0asm"));
+    // A type with no known signature takes any bytes.
+    assert!(fits("video/mp4", b"") && fits("text/plain", b"\xff"));
+}

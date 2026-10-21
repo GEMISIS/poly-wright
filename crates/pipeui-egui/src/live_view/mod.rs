@@ -3,7 +3,7 @@
 //! and status, and the user's input sent back in frame pixels.
 //!
 //! ```text
-//!   my-game                          60 fps ● Live
+//!   my-sketch                        60 fps ● Live
 //! ┌────────────────────────────────────────────────┐
 //! │░░░░░░░░┌──────────────────────────────┐░░░░░░░░│
 //! │░░░░░░░░│        the app's frame       │░░░░░░░░│

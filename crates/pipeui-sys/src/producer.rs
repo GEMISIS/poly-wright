@@ -73,10 +73,13 @@ impl App {
 
     /// Send one message.
     pub fn send(&mut self, message: &Value) {
+        self.try_send(message).expect("write a line");
+    }
+
+    /// Send one message, failing once the host has closed the connection.
+    pub fn try_send(&mut self, message: &Value) -> std::io::Result<()> {
         let line = format!("{message}\n");
-        self.writer
-            .write_all(line.as_bytes())
-            .expect("write a line");
+        self.writer.write_all(line.as_bytes())
     }
 
     /// The next message.
