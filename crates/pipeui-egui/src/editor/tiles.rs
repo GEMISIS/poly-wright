@@ -142,7 +142,6 @@ enum Act {
     Kind(usize),
     Delete,
     Deselect,
-    Reload,
 }
 
 /// The tileset as drawn: its texture, its size in pixels and how many
@@ -188,8 +187,9 @@ fn show(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>, state: &mut TileState) {
     let focused = super::focus(ui, canvas_id, &mut state.refocus);
     let mut acts = toolbar(ui, el, cx, state, &map, &kinds);
     acts.extend(picker(ui, cx, state, tileset));
-    if state.incoming.is_some() && reload_bar(ui, cx) {
-        acts.push(Act::Reload);
+    if let Some(incoming) = state.incoming.clone().filter(|_| reload_bar(ui, cx)) {
+        replace(state);
+        map = incoming;
     }
     // A press on the toolbar took focus from the canvas; it gets it back next
     // frame.
@@ -506,12 +506,6 @@ fn apply(el: &El<'_>, cx: &mut Cx<'_>, state: &mut TileState, map: &mut TileMap,
             }
         }
         Act::Deselect => pick(el, cx, state, map, None),
-        Act::Reload => {
-            if let Some(incoming) = state.incoming.take() {
-                replace(state);
-                *map = incoming;
-            }
-        }
     }
 }
 

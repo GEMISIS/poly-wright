@@ -19,8 +19,8 @@ accessible, and themed.
   Only an editor none of them covers is a webview: vector drawing, a node
   canvas, image annotation, waveform editing. Draw its canvas in a page in
   the panel's `web/` with typed ports (the document in, each edit or save
-  out), and keep the forms, tables and buttons around it native. Never
-  approximate a canvas with number inputs and a "Paint" button.
+  out), and keep the forms, tables and buttons around it native.
+  Never approximate a canvas with number inputs and a "Paint" button.
 
 - To preview a site from the project, use `serve` and nothing else:
   `{"kind": "webview", "serve": {"dir": "site", "page": "index.html", "live": true}, "fill": true}`.

@@ -180,7 +180,6 @@ enum Act {
     Deselect,
     Clear,
     Color(Color32),
-    Reload,
 }
 
 /// Draw a pixel canvas.
@@ -210,8 +209,9 @@ fn show(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>, state: &mut PixelState) {
         .get_or_insert(palette.first().copied().unwrap_or(Color32::BLACK));
     let mut acts = toolbar(ui, cx, state, &sheet);
     acts.extend(swatches(ui, el, cx, state, &palette));
-    if state.offered && reload_bar(ui, cx) {
-        acts.push(Act::Reload);
+    let offer = state.loaded.clone().filter(|_| state.offered);
+    if let Some(image) = offer.filter(|_| reload_bar(ui, cx)) {
+        sheet = replace(state, &image, frames);
     }
     // A press on the toolbar took focus from the canvas; it gets it back next
     // frame.
@@ -225,7 +225,7 @@ fn show(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>, state: &mut PixelState) {
         _ => None,
     });
     for act in acts {
-        apply(ui, el, cx, state, &mut sheet, act, frames);
+        apply(ui, el, cx, state, &mut sheet, act);
     }
     let (response, view) = canvas(ui, el, cx, state, &mut sheet, canvas_id, nudge);
     status(ui, cx, state, &sheet, &response, &view);
@@ -473,7 +473,6 @@ fn apply(
     state: &mut PixelState,
     sheet: &mut Sheet,
     act: Act,
-    frames: usize,
 ) {
     let count = sheet.frames.len();
     match act {
@@ -528,11 +527,6 @@ fn apply(
                 state.tool = Tool::Pencil;
             }
         }
-        Act::Reload => {
-            if let Some(image) = state.loaded.clone() {
-                *sheet = replace(state, &image, frames);
-            }
-        }
     }
 }
 
@@ -566,24 +560,33 @@ fn send(state: &mut PixelState, sheet: &Sheet, port: &'static str) {
     });
 }
 
-/// Emit every PNG that finished encoding; draw again soon while any is
-/// still encoding.
+/// Emit every PNG that finished encoding; while any was in flight, draw
+/// again soon to look for the rest.
 fn poll(ui: &Ui, el: &El<'_>, cx: &mut Cx<'_>, state: &mut PixelState) {
+    if state.encoding.is_empty() {
+        return;
+    }
+    ui.ctx().request_repaint_after_secs(0.01);
+    let (done, waiting) = finished(std::mem::take(&mut state.encoding));
+    for (encoding, png) in done {
+        let payload = Payload::new(decode::mime("image/png"), png.into());
+        cx.emit(el.node, encoding.port, payload);
+        state.echoes.sent(encoding.pixels);
+    }
+    state.encoding = waiting;
+}
+
+/// The encodings that are done, each with its PNG, and those still going.
+fn finished(encodings: Vec<Encoding>) -> (Vec<(Encoding, Vec<u8>)>, Vec<Encoding>) {
+    let mut done = Vec::new();
     let mut waiting = Vec::new();
-    for encoding in std::mem::take(&mut state.encoding) {
+    for encoding in encodings {
         match encoding.done.try_recv() {
-            Ok(png) => {
-                let payload = Payload::new(decode::mime("image/png"), png.into());
-                cx.emit(el.node, encoding.port, payload);
-                state.echoes.sent(encoding.pixels);
-            }
+            Ok(png) => done.push((encoding, png)),
             Err(_) => waiting.push(encoding),
         }
     }
-    if !waiting.is_empty() {
-        ui.ctx().request_repaint_after_secs(0.01);
-    }
-    state.encoding = waiting;
+    (done, waiting)
 }
 
 /// Select `area` (or nothing) and emit it.
@@ -832,4 +835,25 @@ fn status(
         .size(theme.caption_size)
         .color(theme.text_secondary);
     ui.label(text);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_encoding_waits_until_its_png_arrives() {
+        let (send, done) = mpsc::channel();
+        let encoding = Encoding {
+            port: "save",
+            done,
+            pixels: Vec::new(),
+        };
+        let (finished_now, waiting) = finished(vec![encoding]);
+        assert!(finished_now.is_empty());
+        send.send(vec![1]).unwrap();
+        let (finished_now, waiting) = finished(waiting);
+        assert_eq!(finished_now[0].1, [1]);
+        assert!(waiting.is_empty());
+    }
 }

@@ -152,7 +152,6 @@ enum Act {
     Step(f64),
     Home,
     Deselect,
-    Reload,
 }
 
 /// Where things are on the tracks.
@@ -226,8 +225,9 @@ fn show(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>, state: &mut TimelineState) {
     let area = el.id().with("tracks");
     let focused = super::focus(ui, area, &mut state.refocus);
     let mut acts = toolbar(ui, cx, state, &list);
-    if state.incoming.is_some() && reload_bar(ui, cx) {
-        acts.push(Act::Reload);
+    if let Some(incoming) = state.incoming.clone().filter(|_| reload_bar(ui, cx)) {
+        replace(state);
+        list = incoming;
     }
     // A press on the toolbar took focus from the tracks; they get it back
     // next frame.
@@ -421,12 +421,6 @@ fn apply(el: &El<'_>, cx: &mut Cx<'_>, state: &mut TimelineState, list: &mut Edi
         Act::Step(by) => seek(el, cx, state, state.playhead + by),
         Act::Home => seek(el, cx, state, 0.0),
         Act::Deselect => pick(el, cx, state, list, None),
-        Act::Reload => {
-            if let Some(incoming) = state.incoming.take() {
-                replace(state);
-                *list = incoming;
-            }
-        }
     }
 }
 
@@ -653,7 +647,7 @@ fn tracks(
             grab: 0.0,
         });
     }
-    clips(ui, el, cx, state, list, &geometry);
+    clips(ui, el, cx, state, list, (&geometry, id));
     drag(ui, el, cx, state, list, &geometry);
     paint(ui, cx, state, list, rect, &geometry);
 }
@@ -692,12 +686,16 @@ fn clips(
     cx: &mut Cx<'_>,
     state: &mut TimelineState,
     list: &EditList,
-    geometry: &Geometry,
+    (geometry, area): (&Geometry, egui::Id),
 ) {
     let mut started = None;
     let mut clicked = None;
     for (track, t) in list.tracks.iter().enumerate() {
         let row = geometry.row(track);
+        let header = Rect::from_min_max(pos2(row.left() - HEADER, row.top()), row.left_bottom());
+        let name = t.name.clone();
+        ui.interact(header, el.id().with(("track", &t.id)), Sense::hover())
+            .widget_info(move || egui::WidgetInfo::labeled(egui::Role::Label, true, name.clone()));
         for clip in &t.clips {
             let body = clip_rect(geometry, row, clip);
             let edge = |left: bool| {
@@ -735,6 +733,10 @@ fn clips(
             }
         }
     }
+    // A clip pressed gives the tracks keyboard focus.
+    if clicked.is_some() || started.is_some() {
+        ui.memory_mut(|memory| memory.request_focus(area));
+    }
     if let Some(id) = clicked {
         pick(el, cx, state, list, Some(&id));
     }
@@ -771,7 +773,8 @@ fn drag(
     };
     let (pointer, down) =
         ui.input(|input| (input.pointer.interact_pos(), input.pointer.primary_down()));
-    if let Some(pos) = pointer {
+    {
+        let pos = pointer.unwrap_or(geometry.lanes.min);
         let time = geometry.time(pos.x);
         let mut targets = list.edges(&drag.clip);
         targets.extend([0.0, state.playhead]);

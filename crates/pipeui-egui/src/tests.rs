@@ -17,6 +17,7 @@ use super::*;
 mod bounds_tests;
 mod controls_tests;
 mod data_tests;
+mod editor_tests;
 mod form_tests;
 mod graph_edit_tests;
 mod graph_tests;
@@ -27,6 +28,7 @@ mod media_tests;
 mod pixel_tests;
 mod text_tests;
 mod tile_tests;
+mod timeline_tests;
 mod tree_tests;
 
 /// A panel under test, its host, and every event it emitted.
