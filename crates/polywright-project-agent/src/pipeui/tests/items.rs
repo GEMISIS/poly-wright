@@ -231,6 +231,36 @@ fn a_project_agent_dispatches_through_its_model_route() {
 }
 
 #[test]
+fn an_agent_over_kinds_its_models_can_t_serve_is_refused() {
+    use crate::tests::routing::mine;
+    let rig = TestRig::new(Vec::new());
+    let mut painter = mine("painter", Vec::new(), false);
+    painter.produces = vec![polywright_core::kind::KindRef {
+        kind: KindId::new("card").unwrap(),
+        slot: None,
+    }];
+    rig.store.inner.save_specialist(&painter).unwrap();
+    rig.store.fail.set("load_kinds");
+    let unit = rig.unit();
+    unit.service.open_conversation();
+    let dispatch = PanelDispatch {
+        agent: "painter".to_owned(),
+        title: None,
+        prompt: None,
+        request: polywright_core::pipe_items::Dispatch {
+            items: Vec::new(),
+            prompt: None,
+            target: None,
+        },
+    };
+    let refused = unit.service.dispatch_items("board", dispatch).unwrap_err();
+    assert!(
+        refused.starts_with("PolyWright couldn't read this project's kinds"),
+        "{refused}"
+    );
+}
+
+#[test]
 fn a_project_with_no_state_dispatches_nothing() {
     let unit = TestRig::new(Vec::new()).without_state().unit();
     let dispatch = PanelDispatch {
