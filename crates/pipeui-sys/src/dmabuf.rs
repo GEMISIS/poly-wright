@@ -8,7 +8,9 @@
 //! Export needs `VK_KHR_external_memory_fd` and
 //! `VK_EXT_external_memory_dma_buf`, which wgpu enables by itself when the
 //! driver has them, and a driver that can export linear BGRA8 images. When
-//! it can't, `create` fails and the view uses the `file` profile.
+//! it can't, `create` fails and the view uses the `file` profile. Mesa's
+//! lavapipe (software Vulkan) exports through the kernel's `/dev/udmabuf`,
+//! so its DMA-BUFs are real ones too, and the tests run this path on it.
 
 use std::os::fd::{FromRawFd, OwnedFd};
 
@@ -54,31 +56,6 @@ pub struct Dmabuf {
     pub modifier: u64,
     /// The host's [`SLOT_FORMAT`] texture of the same memory.
     pub texture: wgpu::Texture,
-}
-
-/// Allocates slots, behind a seam so the backend can run where no driver
-/// exports DMA-BUFs.
-pub trait Allocator: Send {
-    /// One slot of `width × height`.
-    fn allocate(&mut self, gpu: &Gpu, width: u32, height: u32) -> Result<Dmabuf, String>;
-
-    /// Make `texture`, one of this allocator's, hold what the app wrote,
-    /// before it is blitted. GPU memory needs nothing; a CPU stand-in
-    /// uploads here.
-    fn before_frame(&mut self, gpu: &Gpu, texture: &wgpu::Texture) -> Result<(), String> {
-        let _ = (gpu, texture);
-        Ok(())
-    }
-}
-
-/// The real allocator: [`export_dmabuf`] on the host's Vulkan device.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct VulkanExport;
-
-impl Allocator for VulkanExport {
-    fn allocate(&mut self, gpu: &Gpu, width: u32, height: u32) -> Result<Dmabuf, String> {
-        export_dmabuf(&gpu.device, width, height)
-    }
 }
 
 /// Allocate a linear B8G8R8A8 image of `width × height` on `device`'s
@@ -179,17 +156,18 @@ fn bind_and_export(
     memory: vk::DeviceMemory,
 ) -> VkResult<OwnedFd> {
     let device = hal.raw_device();
-    // SAFETY: the memory was allocated for this image, at offset 0.
-    unsafe { device.bind_image_memory(image, memory, 0) }?;
     let fds =
         ash::khr::external_memory_fd::Device::new(hal.shared_instance().raw_instance(), device);
     let get = vk::MemoryGetFdInfoKHR::default()
         .memory(memory)
         .handle_type(DMA_BUF);
-    // SAFETY: the memory was allocated exportable as a DMA-BUF.
-    let fd = unsafe { fds.get_memory_fd(&get) }?;
-    // SAFETY: vkGetMemoryFdKHR returned a new fd that this process owns.
-    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    // SAFETY: the memory was allocated for this image, at offset 0.
+    let bound = unsafe { device.bind_image_memory(image, memory, 0) };
+    bound
+        // SAFETY: the memory was allocated exportable as a DMA-BUF.
+        .and_then(|()| unsafe { fds.get_memory_fd(&get) })
+        // SAFETY: vkGetMemoryFdKHR returned a new fd that this process owns.
+        .map(|fd| unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
 /// [`export_dmabuf`]'s Vulkan side: the hal texture, the fd and the
@@ -283,36 +261,20 @@ fn export(
 }
 
 /// The `dmabuf` backend. See the [module docs](self).
+#[derive(Debug)]
 pub struct DmabufBackend {
     /// The blit and the sink.
     compositor: Compositor,
-    /// Where slots come from.
-    allocator: Box<dyn Allocator>,
     /// The fds for the next `welcome` or `resize`.
     fds: Vec<OwnedFd>,
-}
-
-impl std::fmt::Debug for DmabufBackend {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DmabufBackend")
-            .field("compositor", &self.compositor)
-            .field("fds", &self.fds)
-            .finish_non_exhaustive()
-    }
 }
 
 impl DmabufBackend {
     /// A backend on `gpu` handing frames to `sink`, exporting from the
     /// host's Vulkan device.
     pub fn new(gpu: Gpu, sink: Box<dyn GpuSink>) -> Self {
-        Self::with_allocator(gpu, sink, Box::new(VulkanExport))
-    }
-
-    /// As [`DmabufBackend::new`], with slots from `allocator`.
-    pub fn with_allocator(gpu: Gpu, sink: Box<dyn GpuSink>, allocator: Box<dyn Allocator>) -> Self {
         Self {
             compositor: Compositor::new(gpu, sink),
-            allocator,
             fds: Vec::new(),
         }
     }
@@ -325,9 +287,9 @@ impl Backend for DmabufBackend {
 
     fn create(&mut self, _generation: u64, layout: &Layout) -> Result<Map<String, Value>, String> {
         let (width, height) = (layout.width, layout.height);
-        let gpu = &self.compositor.gpu;
+        let device = &self.compositor.gpu.device;
         let made: Result<Vec<Dmabuf>, String> = (0..layout.slots)
-            .map(|_| self.allocator.allocate(gpu, width, height))
+            .map(|_| export_dmabuf(device, width, height))
             .collect();
         made.map(|slots| {
             let modifier = slots.first().map_or(MODIFIER_LINEAR, |slot| slot.modifier);
@@ -351,10 +313,7 @@ impl Backend for DmabufBackend {
     }
 
     fn frame(&mut self, slot: u32, damage: Option<&[Rect]>) -> Result<(), String> {
-        let texture = self.compositor.slots.get(slot as usize).cloned();
-        let gpu = &self.compositor.gpu;
-        let ready = texture.map_or(Ok(()), |texture| self.allocator.before_frame(gpu, &texture));
-        ready.and_then(|()| self.compositor.frame(slot, damage))
+        self.compositor.frame(slot, damage)
     }
 
     fn take_handles(&mut self) -> Vec<Handle> {

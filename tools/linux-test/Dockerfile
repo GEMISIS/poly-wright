@@ -1,6 +1,9 @@
 # `cargo xtask linux-test`: the Linux leg of pipeui-surface and pipeui-sys,
 # run in a container. Rust at rust-toolchain.toml's version, and Mesa's
-# lavapipe (software Vulkan) so wgpu has an adapter without a GPU.
+# lavapipe (software Vulkan) so wgpu has an adapter without a GPU. lavapipe
+# exports DMA-BUFs through /dev/udmabuf, which the container is given: it
+# runs in the Lima VM lima.yaml describes, since Docker Desktop's kernel has
+# no udmabuf driver.
 FROM rust:1.97.1-trixie
 
 RUN apt-get update \

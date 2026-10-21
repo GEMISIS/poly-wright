@@ -41,6 +41,10 @@ windows = { workspace = true }
 pipeui-surface = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
 
+# The `dmabuf` tests cap the open-file limit to make export fail for real.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rustix = { workspace = true, features = ["process"] }
+
 # The workspace's lints minus `unsafe_code`: this is the one crate allowed
 # unsafe (root Cargo.toml). `cargo xtask structure` checks every other
 # workspace lint is restated here at its level. `undocumented_unsafe_blocks`

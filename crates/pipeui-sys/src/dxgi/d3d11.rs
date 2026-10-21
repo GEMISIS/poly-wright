@@ -41,7 +41,8 @@ impl Drop for Slot {
     }
 }
 
-/// The D3D11 side of `dxgi`. See the [module docs](self).
+/// The D3D11 side of `dxgi`: a device, one named shared texture with a
+/// keyed mutex per slot, and a staging texture to read through.
 pub struct D3d11 {
     /// The device.
     device: ID3D11Device,
