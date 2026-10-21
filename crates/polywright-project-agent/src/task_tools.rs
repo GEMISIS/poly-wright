@@ -107,17 +107,32 @@ impl Service {
                 earlier.title, earlier.id.0
             ));
         }
+        let specialist = args
+            .specialist
+            .unwrap_or_else(|| earlier.specialist.clone());
+        // The same agent again works on the same items: what it was handed,
+        // and the item its output fills, so a retry fills that item rather
+        // than one named after the retry.
+        let plan = earlier
+            .landing
+            .as_ref()
+            .and_then(|landing| landing.items.as_ref())
+            .filter(|plan| plan.agent == specialist);
+        let items = plan.map_or_else(Vec::new, |plan| {
+            plan.from.iter().map(ToString::to_string).collect()
+        });
+        let target = plan
+            .and_then(|plan| plan.target.as_ref())
+            .map(ToString::to_string);
         let dispatch = DispatchArgs {
-            specialist: args
-                .specialist
-                .unwrap_or_else(|| earlier.specialist.clone()),
+            specialist,
             title: args.title,
             task: format!("{}\n\n{}", args.task, seed(earlier)),
             constraints: args.constraints,
             acceptance: args.acceptance,
             live_view: args.live_view,
-            items: Vec::new(),
-            target: None,
+            items,
+            target,
             new_panels: args.new_panels,
         };
         self.dispatch(id, call, dispatch)
