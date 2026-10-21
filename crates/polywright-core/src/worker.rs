@@ -33,8 +33,10 @@ use crate::{
     QuestionId, SpecialistProposalId, TaskId, TurnId,
 };
 
+mod browse;
 mod pipe;
 
+pub use browse::{BrowseCommand, BrowseEvent};
 pub use pipe::{DecodedImage, ImageSource, PipeCommand, PipePanel, PipeSurfaces, PipeVerdict};
 
 /// Wakes the UI so it repaints and drains new events.
@@ -324,6 +326,8 @@ pub enum Command {
     },
     /// A request to the project's pipeui driver.
     Pipe(PipeCommand),
+    /// A request from the file browser.
+    Browse(BrowseCommand),
 }
 
 /// One step of setting a project up after the user accepts the Project
@@ -777,6 +781,8 @@ pub enum Event {
         /// The diff.
         diff: String,
     },
+    /// News for the file browser.
+    Browse(BrowseEvent),
     /// What the project's pipeui driver reports: updates, approvals,
     /// diagnostics, agent messages and notifications.
     Pipe(pipeui_core::driver::DriverEvent),

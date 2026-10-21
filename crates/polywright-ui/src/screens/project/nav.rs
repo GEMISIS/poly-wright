@@ -7,13 +7,28 @@
 //! a dialog the menu bar opens. The nav is resizable, and its width is
 //! remembered.
 //!
+//! Under them, the project's files ([`super::files`]): a section of its
+//! own, the two sharing the nav's height across a divider the user drags,
+//! or folded down to its header. Both are remembered.
+//!
+//! ```text
+//! ┌ nav ───────────────┐
+//! │ NORTHSTAR PANELS   │  pages and panels, scrolling
+//! │ …                  │
+//! ├──── drag ──────────┤
+//! │ ▾ FILES      ⌕  +  │  the file browser, scrolling
+//! │ …                  │
+//! └────────────────────┘
+//! ```
+//!
 //! A panel's row shows its state (proposed, being saved, updated since the
 //! user last looked, failed), and its context menu renames it in place,
 //! moves it, or removes it after a confirmation. Rows can be dragged to
 //! reorder them too.
 
 use eframe::egui::{
-    self, Id, LayerId, Margin, Order, Pos2, Rect, Response, Sense, Stroke, Ui, pos2, vec2,
+    self, Id, LayerId, Margin, Order, Pos2, Rect, Response, Sense, Stroke, Ui, UiBuilder, pos2,
+    vec2,
 };
 use polywright_core::Command;
 use polywright_core::task::TaskDisposition;
@@ -24,9 +39,18 @@ use crate::model::workspace::{GeneratedView, Workspace};
 use crate::theme::{Text, colors, control, radius, shell, space};
 use crate::views::Page;
 use crate::widgets::{
-    Confirm, NavItem, NavState, confirm_popover, context_menu, divider, menu_item, nav_row,
-    section_label, text_field,
+    Confirm, NavItem, NavState, SECTION_HEADER, TREE_ROW, confirm_popover, context_menu, divider,
+    menu_item, nav_row, section_label, splitter, text_field,
 };
+
+/// What the divider between the pages and the files is called.
+pub(crate) const RESIZE_FILES: &str = "Resize Files";
+
+/// The least room the pages keep above the files.
+const PAGES_MIN: f32 = 120.0;
+
+/// The space either side of the divider.
+const SPLIT_GAP: f32 = 6.0;
 
 /// How wide a panel's menus are.
 pub(crate) const MENU_WIDTH: f32 = 220.0;
@@ -170,7 +194,55 @@ pub(crate) fn show(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     ctx.prefs.nav_width = response.response.rect.width().round();
 }
 
+/// The nav's two sections, the pages over the files, sharing its height.
 fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
+    let full = ui.available_rect_before_wrap();
+    let files = files_height(full.height(), ctx.prefs.files);
+    let split = full.bottom() - files - SPLIT_GAP;
+    let top = Rect::from_min_max(full.min, pos2(full.right(), split - SPLIT_GAP));
+    let bottom = Rect::from_min_max(pos2(full.left(), split + SPLIT_GAP), full.max);
+    ui.scope_builder(UiBuilder::new().max_rect(top), |ui| pages(ui, ctx));
+    ui.scope_builder(UiBuilder::new().max_rect(bottom), |ui| {
+        super::files::show(ui, ctx);
+    });
+    let line = Rect::from_min_max(
+        pos2(full.left(), split - SPLIT_GAP),
+        pos2(full.right(), split + SPLIT_GAP),
+    );
+    let id = Id::unique("polywright-nav-files-split");
+    match ctx.prefs.files.folded {
+        true => {
+            let hairline = Stroke::new(1.0, colors(ui).hairline);
+            ui.painter()
+                .hline(line.x_range(), split.round() + 0.5, hairline);
+        }
+        false => {
+            let divider = splitter(ui, line, id, RESIZE_FILES);
+            if divider.dragged()
+                && let Some(pointer) = divider.interact_pointer_pos()
+            {
+                let share = (full.bottom() - pointer.y - SPLIT_GAP) / full.height();
+                ctx.prefs.files.share = share.clamp(shell::FILES_SHARE_MIN, shell::FILES_SHARE_MAX);
+            }
+        }
+    }
+    ui.advance_cursor_after_rect(full);
+}
+
+/// How tall the files are in a nav `height` tall: their share of it,
+/// keeping room for a few rows and for the pages above; just their header
+/// while folded.
+pub(crate) fn files_height(height: f32, files: crate::prefs::FilesPrefs) -> f32 {
+    if files.folded {
+        return SECTION_HEADER;
+    }
+    let least = SECTION_HEADER + 3.0 * TREE_ROW;
+    let most = (height - PAGES_MIN - 2.0 * SPLIT_GAP).max(least);
+    (height * files.share).clamp(least, most)
+}
+
+/// The project's pages and panels, scrolling in their room.
+fn pages(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     ui.spacing_mut().item_spacing.y = 2.0;
     let label = format!("{} panels", ctx.project.name);
     egui::ScrollArea::vertical()

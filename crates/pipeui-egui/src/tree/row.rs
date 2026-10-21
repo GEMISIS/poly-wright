@@ -12,15 +12,15 @@ use egui::{
     Align2, Color32, Id, Rect, Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 
-use super::model::Item;
+use super::icon::Glyph;
 use crate::controls::Controls;
 use crate::fit;
 use crate::theme::Theme;
 
 /// A row's height.
-pub(crate) const ROW: f32 = 24.0;
+pub const ROW: f32 = 24.0;
 /// How far each level is indented.
-pub(crate) const INDENT: f32 = 14.0;
+pub const INDENT: f32 = 14.0;
 /// The space at the row's ends.
 const PAD: f32 = 6.0;
 /// An icon's square.
@@ -30,9 +30,27 @@ const GAP: f32 = 6.0;
 /// The least room a detail is shown in.
 const MIN_DETAIL: f32 = 24.0;
 
+/// What a row shows: its label, how deep it is, whether it is a folder,
+/// its icon, the quieter text after its label and the tag at its end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Row<'a> {
+    /// What it says.
+    pub label: &'a str,
+    /// How deep it is: 0 at the top.
+    pub depth: usize,
+    /// Whether it is a folder, with a disclosure chevron.
+    pub folder: bool,
+    /// Its icon, when the tree shows icons.
+    pub glyph: Option<Glyph>,
+    /// Quieter text after the label.
+    pub detail: Option<&'a str>,
+    /// A short tag at the row's end.
+    pub badge: Option<&'a str>,
+}
+
 /// How a row looks this frame.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct Look {
+pub struct Look {
     /// Whether it is an open folder.
     pub open: bool,
     /// Whether it is selected.
@@ -46,13 +64,14 @@ pub(crate) struct Look {
 }
 
 /// Paint `item` in `rect`, drawing icons through `controls`. Whether its
-/// label was cut to fit.
-pub(crate) fn paint(
+/// label was cut to fit. Its parts sit on `rect`'s middle, so a host's
+/// rows may be taller than [`ROW`].
+pub fn paint(
     ui: &Ui,
     controls: &dyn Controls,
     theme: &Theme,
     rect: Rect,
-    item: &Item,
+    item: &Row<'_>,
     look: Look,
 ) -> bool {
     let painter = ui.painter();
@@ -92,7 +111,7 @@ pub(crate) fn paint(
         x += ICON + GAP;
     }
     let mut right = rect.right() - PAD;
-    if let Some(badge) = &item.badge {
+    if let Some(badge) = item.badge {
         let (text, _) = fit::line(ui, badge, theme.font(theme.caption_size), 96.0);
         let size = text.size() + vec2(12.0, 4.0);
         let pill = Rect::from_min_size(pos2(right - size.x, mid - size.y / 2.0), size);
@@ -100,15 +119,11 @@ pub(crate) fn paint(
         painter.galley(pill.min + vec2(6.0, 2.0), text, theme.text_secondary);
         right = pill.left() - GAP;
     }
-    let (label, cut) = fit::line(ui, &item.label, theme.font(theme.body_size), right - x);
+    let (label, cut) = fit::line(ui, item.label, theme.font(theme.body_size), right - x);
     let width = label.size().x;
     painter.galley(pos2(x, mid - label.size().y / 2.0), label, theme.text);
     let start = x + width + GAP;
-    if let Some(detail) = item
-        .detail
-        .as_deref()
-        .filter(|_| right - start >= MIN_DETAIL)
-    {
+    if let Some(detail) = item.detail.filter(|_| right - start >= MIN_DETAIL) {
         let font = theme.font(theme.caption_size);
         let (detail, _) = fit::line(ui, detail, font, right - start);
         let at = pos2(start, mid - detail.size().y / 2.0);

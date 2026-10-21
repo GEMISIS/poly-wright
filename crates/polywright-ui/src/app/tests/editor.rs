@@ -147,7 +147,7 @@ fn a_link_in_the_conversation_opens_the_file_in_the_editor() {
     rig.harness.run();
     assert!(rig.has_label(FIELD));
     assert!(rig.has_label(PATH), "the header names its path");
-    assert!(rig.has_label("FILES"));
+    assert!(rig.has_label("OPEN FILES"));
     assert_eq!(rig.nav_value("App.tsx"), "");
     assert!(rig.has_label("Question about App.tsx"));
     rig.click("the doc");
@@ -265,7 +265,7 @@ fn a_file_with_edits_stays_in_the_nav_until_saved_or_discarded() {
     });
     rig.harness.run();
     assert_eq!(rig.commands(), [Command::CloseFile(PATH.to_owned())]);
-    assert!(!rig.has_label("FILES"));
+    assert!(!rig.has_label("OPEN FILES"));
 }
 
 #[test]

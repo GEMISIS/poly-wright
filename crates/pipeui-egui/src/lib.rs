@@ -44,6 +44,15 @@ pub mod theme;
 mod tree;
 mod view;
 
+/// The look of a tree element's rows, for a host that draws a tree of its
+/// own, such as a file browser, so both look the same: [`tree_look::paint`]
+/// paints a [`tree_look::Row`], with its indent guides, chevron, icon
+/// ([`tree_look::Glyph`], by a file's extension) and tints.
+pub mod tree_look {
+    pub use crate::tree::icon::{Glyph, Kind};
+    pub use crate::tree::row::{INDENT, Look, ROW, Row, paint};
+}
+
 pub use app_view::{NO_APP, UNTITLED};
 pub use controls::{
     ButtonSpec, ButtonStyle, Controls, FieldSpec, NumberSpec, RawControls, paint_icon,

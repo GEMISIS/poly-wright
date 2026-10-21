@@ -4,8 +4,10 @@
 use polywright_core::conversation::{ConversationKind, Message};
 use polywright_core::decision::DecisionRecord;
 use polywright_core::manifest::ProjectManifest;
+use polywright_core::project_dir::Listing;
 use polywright_core::setup::SetupReport;
 use polywright_core::task::TaskRecord;
+use polywright_core::worker::BrowseEvent;
 use polywright_core::workspace::WorkspaceManifest;
 use polywright_core::{Entry, EntryKind, Event, ProjectSummary};
 
@@ -60,6 +62,40 @@ pub fn summary() -> ProjectSummary {
     }
 }
 
+/// Northstar's folder `dir` as the file browser lists it: folders first,
+/// then files, by name ignoring case.
+pub fn listed(dir: &str) -> Event {
+    let (dirs, files): (&[&str], &[&str]) = match dir {
+        "" => (
+            &[".git", ".polywright", "node_modules", "src", "src-tauri"],
+            &[
+                ".gitignore",
+                "package.json",
+                "README.md",
+                "tsconfig.json",
+                "vite.config.ts",
+            ],
+        ),
+        "src" => (
+            &["components", "hooks", "styles"],
+            &["App.tsx", "main.tsx", "types.ts"],
+        ),
+        "src/components" => (&[], &["PlanCard.tsx", "PlanList.tsx", "QuickAdd.tsx"]),
+        "src/hooks" => (&[], &["usePlans.ts", "useSync.ts"]),
+        _ => (&[], &[]),
+    };
+    let entries: Vec<Entry> = dirs
+        .iter()
+        .map(|name| entry(name, EntryKind::Dir))
+        .chain(files.iter().map(|name| entry(name, EntryKind::File)))
+        .collect();
+    let total = entries.len();
+    Event::Browse(BrowseEvent::Listed {
+        dir: dir.to_owned(),
+        listing: Ok(Listing { entries, total }),
+    })
+}
+
 /// Answer every first-frame request with `startup`.
 pub fn answer(stage: &mut Stage, startup: Startup) {
     stage.drain_commands();
@@ -74,6 +110,7 @@ pub fn answer(stage: &mut Stage, startup: Startup) {
     stage.emit(Event::Tasks(startup.tasks));
     stage.emit(Event::Decisions(startup.decisions));
     stage.emit(Event::Workspace(startup.workspace));
+    stage.emit(listed(""));
     stage.settle();
     stage.drain_commands();
 }

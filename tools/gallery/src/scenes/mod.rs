@@ -22,6 +22,7 @@
 //! | `pipeline.rs` | panels arriving as they're built | panels pipeline |
 //! | `tree.rs` | project files drawn by the tree element | trees |
 //! | `app_view.rs` | a live app's frame, one waiting to connect, and a fake app's real frame | app views |
+//! | `files.rs` | the sidebar's file browser, open and filtered | file browser |
 
 mod about;
 mod agents;
@@ -31,6 +32,7 @@ mod components;
 mod creator;
 mod drawer;
 mod editor;
+mod files;
 mod graph;
 mod landing;
 mod onboarding;
@@ -143,5 +145,6 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(pipeline::scenes());
     scenes.extend(tree::scenes());
     scenes.extend(app_view::scenes());
+    scenes.extend(files::scenes());
     scenes
 }

@@ -17,12 +17,13 @@
 //! |---|---|
 //! | [`button`] | [`Button`], [`icon_button`], [`IconButton`], [`link`], [`text_link`], [`menu_item`], [`menu_item_keys`] |
 //! | [`code`] | [`CodeEditor`] |
-//! | [`field`] | [`text_field`], [`secret_field`], [`search_field`], [`text_area`], [`TextArea`] |
+//! | [`field`] | [`text_field`], [`compact_field`], [`secret_field`], [`search_field`], [`search_field_sized`], [`text_area`], [`TextArea`] |
 //! | [`choice`] | [`toggle`], [`switch`], [`checkbox`], [`segmented`], [`segmented_with`], [`chip`], [`slider`] |
 //! | [`indicator`] | [`tag`], [`status_dot`], [`status_pill`], [`spinner`], [`skeleton`], [`monogram`], [`progress_ring`], [`progress_row`], [`ProgressRow`], [`step_list`] |
 //! | [`layout`] | [`card`], [`section_label`], [`page_header`], [`key_value`], [`empty_state`], [`breadcrumb`], [`disclosure`], [`divider`] |
 //! | [`mod@banner`] | [`banner()`], [`Banner`]: a calm notice in a sentence, wrapping under its icon, with Details |
 //! | [`nav`] | [`nav_row`] |
+//! | [`sidebar`] | [`section_header`], [`splitter`], [`tree_row`] |
 //! | [`live`] | [`agent_pill`], [`sparkline`], [`add_tile`] |
 //! | [`menu`] | [`more_menu`], [`context_menu`], [`confirm_popover`], [`confirm_popover_end`], [`confirm_popover_keep`], [`confirm_popover_keep_start`] |
 //! | [`option`] | [`option_row`], [`warned_option_row`] |
@@ -49,6 +50,7 @@ pub mod nav;
 pub mod option;
 pub mod picture;
 pub mod pipe;
+pub mod sidebar;
 pub mod split;
 pub mod toast;
 
@@ -65,7 +67,10 @@ pub use choice::{
 };
 pub use close::{CloseStyle, dialog_close};
 pub use code::{CodeEditor, CodeOutput};
-pub use field::{TextArea, TextAreaOutput, search_field, secret_field, text_area, text_field};
+pub use field::{
+    TextArea, TextAreaOutput, compact_field, search_field, search_field_sized, secret_field,
+    text_area, text_field,
+};
 pub use indicator::{
     AgentStatus, ProgressOutput, ProgressRow, ProgressState, monogram, progress_ring, progress_row,
     skeleton, spinner, status_dot, status_pill, step_list, tag,
@@ -84,6 +89,7 @@ pub use nav::{NavItem, NavState, nav_row};
 pub use option::{option_row, warned_option_row};
 pub use picture::{Picture, picture_choice};
 pub use pipe::{PipeControls, dropdown};
+pub use sidebar::{SECTION_HEADER, TREE_ROW, TreeRow, section_header, splitter, tree_row};
 pub use split::{SplitButton, SplitOutput, warning_link};
 pub use toast::toast;
 

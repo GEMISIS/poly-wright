@@ -9,6 +9,7 @@
 
 pub(crate) mod agents;
 pub(crate) mod alerts;
+pub(crate) mod browse;
 pub(crate) mod bug_report;
 pub(crate) mod conversation;
 pub(crate) mod creation;
@@ -80,6 +81,8 @@ pub(crate) struct Model {
     pub(crate) bug_report: BugReport,
     /// The files open in the editor.
     pub(crate) files: Files,
+    /// The file browser's folders.
+    pub(crate) browse: browse::Browse,
     /// pipeui panels.
     pub(crate) pipes: pipe::Pipes,
     /// Whether a command could not be sent because the worker has stopped.
@@ -117,6 +120,7 @@ impl Default for Model {
             agents: Agents::default(),
             bug_report: BugReport::default(),
             files: Files::default(),
+            browse: browse::Browse::default(),
             pipes: pipe::Pipes::default(),
             worker_stopped: false,
             follow_ups: Vec::new(),
@@ -251,6 +255,7 @@ impl Model {
             Event::Workspace(manifest) => self.workspace.loaded(manifest),
             Event::PipePanels(panels) => self.pipes.listed(panels),
             Event::Pipe(event) => self.pipes.driver(event, &mut self.alerts),
+            Event::Browse(event) => self.browse.apply(event, &mut self.alerts),
             Event::PipeImage { panel, key, image } => self.pipes.image((panel, key, image)),
             Event::PipeFilesChanged { paths } => self.pipes.files_changed(paths),
             Event::PipeSurfaces(surfaces) => self.pipes.surfaces = Some(surfaces),
@@ -487,7 +492,8 @@ impl Model {
             | Command::CloseFile(_)
             | Command::SaveFile { .. }
             | Command::CompareFile { .. }
-            | Command::Pipe(_) => {}
+            | Command::Pipe(_)
+            | Command::Browse(_) => {}
         }
     }
 
@@ -576,6 +582,7 @@ impl Model {
             Command::SaveFile { path, text, .. } => self.files.saving(path, text),
             Command::CompareFile { path, .. } => self.files.comparing(path),
             Command::Pipe(command) => self.pipes.sent(command),
+            Command::Browse(command) => self.browse.sent(command),
         }
     }
 
@@ -595,6 +602,7 @@ impl Model {
         self.agents.worker_stopped();
         self.bug_report.filing = false;
         self.files.worker_stopped(WORKER_STOPPED);
+        self.browse.worker_stopped();
         self.pipes.answering.clear();
     }
 }

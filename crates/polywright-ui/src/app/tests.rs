@@ -16,6 +16,7 @@ mod conversation;
 mod decisions;
 mod drawer;
 mod editor;
+mod files;
 mod filing;
 mod history;
 mod live_view_tests;
@@ -303,6 +304,19 @@ pub(crate) struct Rig {
     pub(crate) web: WebLog,
     /// What the fake notifier showed, when the setup gave it one.
     pub(crate) notes: NotifyLog,
+    /// The commands drained from the latest service but not yet taken:
+    /// the file browser's, and the rest.
+    pub(crate) drained: std::cell::RefCell<Drained>,
+}
+
+/// Commands drained from a service, sorted: the file browser's, which the
+/// nav sends as folders show, apart from the rest.
+#[derive(Default)]
+pub(crate) struct Drained {
+    /// The file browser's.
+    browse: Vec<polywright_core::worker::BrowseCommand>,
+    /// The rest.
+    rest: Vec<Command>,
 }
 
 pub(crate) struct Setup {
@@ -425,6 +439,7 @@ impl Setup {
             launcher,
             web,
             notes,
+            drained: std::cell::RefCell::default(),
         }
     }
 }
@@ -465,16 +480,31 @@ impl Rig {
         assert!(endpoint.emit(event), "the shell dropped its link");
     }
 
-    /// Every command the latest service was sent since the last call.
-    pub(crate) fn commands(&self) -> Vec<Command> {
-        let endpoints = self.endpoint();
-        let mut commands = Vec::new();
-        if let Some(endpoint) = endpoints.last() {
+    /// Sort what the latest service was sent into [`Rig::drained`].
+    fn drain(&self) -> std::cell::RefMut<'_, Drained> {
+        let mut drained = self.drained.borrow_mut();
+        if let Some(endpoint) = self.endpoint().last() {
             while let Some(command) = endpoint.try_recv() {
-                commands.push(command);
+                match command {
+                    Command::Browse(browse) => drained.browse.push(browse),
+                    command => drained.rest.push(command),
+                }
             }
         }
-        commands
+        drained
+    }
+
+    /// Every command the latest service was sent since the last call, but
+    /// the file browser's, which the nav sends as folders show:
+    /// [`Rig::browse_commands`] has those.
+    pub(crate) fn commands(&self) -> Vec<Command> {
+        std::mem::take(&mut self.drain().rest)
+    }
+
+    /// The file browser's commands the latest service was sent since the
+    /// last call.
+    pub(crate) fn browse_commands(&self) -> Vec<polywright_core::worker::BrowseCommand> {
+        std::mem::take(&mut self.drain().browse)
     }
 
     pub(crate) fn start(&self, id: u64, label: &str, kind: ActivityKind, cancellable: bool) {
