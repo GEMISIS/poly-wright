@@ -72,6 +72,7 @@ mod record;
 mod resolve;
 mod restart;
 mod resume;
+mod selector;
 mod service;
 mod setup;
 mod specialists;

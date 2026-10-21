@@ -473,14 +473,14 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
             .instructions
             .starts_with("You are the Project Agent.")
     );
-    assert!(requests[3].history.contains(&TurnItem::User {
-        text: "Also add dark mode".to_string()
-    }));
+    assert!(
+        requests[3]
+            .history
+            .contains(&TurnItem::user("Also add dark mode".to_string()))
+    );
     assert_eq!(
         requests[5].history.last(),
-        Some(&TurnItem::User {
-            text: GENERATE.to_string()
-        })
+        Some(&TurnItem::user(GENERATE.to_string()))
     );
     assert!(block(&requests[5], "project").contains("name = \"Todo\""));
     // The generation's instruction is not shown as a message.

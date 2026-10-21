@@ -224,8 +224,10 @@ apollo-compiler = "1"
 # Leviath's light core: mime types, parts, blob references, the layered mime
 # registry and context regions. PolyWright's kinds and items describe their
 # parts with these types rather than restating them, so a part travels to a
-# Leviath run unchanged.
-leviath-core = "0.6.4"
+# Leviath run unchanged. Pinned to a rev for the shared context assembly
+# (`context`) and hydration (`mime::hydrate`) of Leviath #1012 until a
+# release carries them; deny.toml allows this one git source.
+leviath-core ={ git = "https://github.com/GEMISIS/leviath", rev = "ef9635cc73161bdd206250926949e06efd605b73" }
 
 # Bug-report bundles: writing the report's zip, and reading the zips
 # `lev rage` makes so their files can be redacted into it. Deflate only,

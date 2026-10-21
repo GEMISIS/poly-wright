@@ -379,7 +379,7 @@ impl Service {
                 .map(|waiting| tool_result(&waiting.call, output.clone(), false))
                 .collect();
             if elsewhere {
-                items.push(TurnItem::User { text });
+                items.push(TurnItem::user(text));
             }
             self.record_items(id, conversation, &items);
             conversation.rounds = 0;
@@ -397,7 +397,7 @@ impl Service {
                 .iter()
                 .map(|call| tool_result(call, INTERRUPTED.to_string(), true))
                 .collect();
-            items.push(TurnItem::User { text });
+            items.push(TurnItem::user(text));
             self.record_items(id, conversation, &items);
             conversation.rounds = 0;
         }

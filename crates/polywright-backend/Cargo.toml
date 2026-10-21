@@ -11,6 +11,7 @@ description = "The interfaces PolyWright's agents run behind: specialist backend
 
 [dependencies]
 polywright-core = { workspace = true }
+leviath-core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

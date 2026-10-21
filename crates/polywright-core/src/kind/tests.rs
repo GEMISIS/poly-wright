@@ -194,19 +194,24 @@ fn mime_patterns_are_exact_types_families_or_anything() {
         "Image/PNG",
         "application/vnd.pipeui+json",
     ] {
-        assert_eq!(mime_pattern_error(good), None, "{good}");
+        let slot = PartSlot {
+            name: "frame".to_owned(),
+            accepts: vec![good.to_owned()],
+            many: false,
+            description: String::new(),
+        };
+        assert_eq!(slot.check(), Ok(()), "{good}");
     }
-    for bad in [
-        "*/png",
-        "im*/*",
-        "im age/*",
-        "image/p*g",
-        "png",
-        " image/png",
-        "a/b/c",
-    ] {
-        let error = mime_pattern_error(bad).unwrap();
+    for bad in ["im age/*", "png", "a/b/c", "image/png; q=1"] {
+        let slot = PartSlot {
+            name: "frame".to_owned(),
+            accepts: vec!["image/*".to_owned(), bad.to_owned()],
+            many: false,
+            description: String::new(),
+        };
+        let error = slot.check().unwrap_err();
         assert!(error.contains("is not a mime pattern"), "{error}");
+        assert!(error.contains(&format!("{bad:?}")), "{error}");
     }
 }
 

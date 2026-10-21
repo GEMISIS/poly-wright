@@ -1,17 +1,25 @@
-//! What the Project Agent sees on each turn: its instructions, context blocks
-//! (stable ones first, so providers can cache the prefix), and the
-//! conversation's history, rebuilt verbatim from the transcript, with older
-//! tool results trimmed in the request only.
+//! What the Project Agent sees on each turn: its instructions, its context
+//! as Leviath regions (`project`, `kinds`, `files`, `decisions`, `tasks`,
+//! `panels`, then the ones that follow the user's latest message: `panel`,
+//! `attachments` and `focus`, from [`crate::selector`]), stable ones first so
+//! providers can cache the prefix, and the conversation's history, rebuilt
+//! verbatim from the transcript, with older tool results trimmed in the
+//! request only. Pictures and files travel by reference; the reasoner reads
+//! their bytes right before it sends.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
+use leviath_core::mime::{BlobRef, Part};
+use leviath_core::region::Volatility::{Rewritten, Stable};
 use polywright_backend::tools::{DISPATCH_SPECIALIST, FOLLOW_UP_TASK};
 use polywright_backend::{
-    AgentDefinition, CancelToken, ContextBlock, SpecialistDefinition, ToolSpec, TurnItem,
-    TurnRequest,
+    AgentDefinition, CancelToken, SpecialistDefinition, ToolSpec, TurnItem, TurnRequest,
+    text_region,
 };
 use polywright_core::conversation::{Message, MessageContent, Role};
 use polywright_core::decision::{DecisionRecord, DecisionStatus};
+use polywright_core::kind::{self, KindRef};
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::panel;
 use polywright_core::specialist::ProjectSpecialist;
@@ -21,6 +29,7 @@ use polywright_core::workspace::WorkspaceManifest;
 use serde_json::Value;
 
 use crate::policy::{self, EffectivePreferences};
+use crate::selector::Asked;
 use crate::service::Service;
 use crate::specialists::describe_needs;
 use crate::tools::{self, LIMITS};
@@ -63,35 +72,54 @@ pub(crate) fn request(
         &settings,
     );
     let ledger = service.ledger();
+    let mine = service.project_specialists();
+    // Most stable first, in the order they are sent: the provider caches
+    // the prefix that stays the same from one turn to the next.
     let mut context = vec![
-        block(
+        text_region(
             "project",
+            Stable,
             project_block(manifest.as_ref(), &service.project.name),
         ),
-        block("files", tools::tree(&service.project.root, &LIMITS)),
-        block(
+        text_region("kinds", Stable, kinds_block(&service.kinds_text(), &mine)),
+        text_region("files", Stable, tools::tree(&service.project.root, &LIMITS)),
+        text_region("decisions", Stable, decisions_block(&ledger)),
+        text_region(
             "tasks",
+            Rewritten,
             tasks_block(&service.store.load_tasks().unwrap_or_default()),
         ),
-        block("decisions", decisions_block(&ledger)),
     ];
     // Its panels, which it reads through its panel tools, never in
     // `.polywright/`.
     if service.store.exists() {
         let workspace = service.store.load_workspace().unwrap_or_default();
         let text = panels_block(&workspace, |id| service.panel_hash(id));
-        context.push(block("panels", text));
+        context.push(text_region("panels", Rewritten, text));
     }
-    // Last, because it changes with the user's latest message and the blocks
-    // before it stay the same for the provider's cache.
-    if let Some(panel) = asked_from(records) {
+    // Last, because these change with the user's latest message and the
+    // regions before them stay the same for the provider's cache.
+    let asked = Asked::latest(records);
+    if let Some(panel) = &asked.panel {
         let workspace = service.store.load_workspace().unwrap_or_default();
-        let mut text = panel_block(&panel, &workspace);
-        text.push_str(&shown_files(&panel, &workspace));
-        text.push_str(&version_line(service.panel_hash(&panel)));
-        context.push(block("panel", text));
+        let mut text = panel_block(panel, &workspace);
+        text.push_str(&shown_files(panel, &workspace));
+        text.push_str(&version_line(service.panel_hash(panel)));
+        context.push(text_region("panel", Rewritten, text));
     }
-    let mine = service.project_specialists();
+    if let Some(text) = attachments_block(records) {
+        context.push(text_region(ATTACHMENTS, Rewritten, text));
+    }
+    let history = trimmed(history(records));
+    let sent: BTreeSet<String> = attached(&history).map(|part| part.sha256.clone()).collect();
+    let focus = service.focus(&asked, &sent);
+    let media = !focus.paths.is_empty() || !sent.is_empty();
+    context.extend(focus.region);
+    // Asked only when there is something besides text to send.
+    let input_types = match media {
+        true => service.model_inputs(&settings.model),
+        false => Vec::new(),
+    };
     let ids: Vec<String> = mine
         .iter()
         .map(|specialist| specialist.id.clone())
@@ -99,19 +127,93 @@ pub(crate) fn request(
     TurnRequest {
         instructions: instructions(agent, &service.catalog.specialists, &mine, &preferences),
         context,
-        history: trimmed(history(records)),
+        history,
         tools: dispatchable(&agent.tools, &ids),
         model: settings.model,
+        input_types,
+        blobs: service.blob_source(focus.paths),
         effort: Some(settings.effort),
         max_output_tokens: Some(MAX_OUTPUT_TOKENS),
         cancel,
     }
 }
 
-fn block(label: &str, text: String) -> ContextBlock {
-    ContextBlock {
-        label: label.to_string(),
-        text,
+/// The references of everything attached to the user's messages in
+/// `history`.
+fn attached(history: &[TurnItem]) -> impl Iterator<Item = &BlobRef> {
+    history
+        .iter()
+        .flat_map(|item| match item {
+            TurnItem::User { parts, .. } => parts.as_slice(),
+            _ => &[],
+        })
+        .filter_map(Part::blob)
+}
+
+/// The region that lists what the user attached in this conversation.
+pub(crate) const ATTACHMENTS: &str = "attachments";
+
+/// How many of the latest attachments the `attachments` region lists.
+pub(crate) const RECENT_ATTACHMENTS: usize = 20;
+
+/// The `attachments` region: what the user attached in this conversation,
+/// the latest [`RECENT_ATTACHMENTS`] of it, oldest first, each as its item
+/// and its stand-in; `None` when nothing was.
+pub(crate) fn attachments_block(records: &[TranscriptRecord]) -> Option<String> {
+    let all: Vec<String> = messages(records)
+        .iter()
+        .flat_map(|message| &message.attachments)
+        .map(|attachment| {
+            format!(
+                "- {}/{}: {}",
+                kind::ATTACHMENT,
+                attachment.item.0,
+                attachment.blob.stand_in
+            )
+        })
+        .collect();
+    if all.is_empty() {
+        return None;
+    }
+    let skip = all.len().saturating_sub(RECENT_ATTACHMENTS);
+    Some(format!(
+        "What the user attached in this conversation, by item, oldest first; a picture \
+         or clip is sent with the message it came with.\n{}",
+        all[skip..].join("\n")
+    ))
+}
+
+/// The `kinds` region: the project's kinds (`kinds`, from
+/// [`Service::kinds_text`]), then the project's agents that take in or
+/// make items, with the kinds they consume and produce.
+pub(crate) fn kinds_block(kinds: &str, agents: &[ProjectSpecialist]) -> String {
+    let lines: Vec<String> = agents
+        .iter()
+        .filter(|agent| !agent.consumes.is_empty() || !agent.produces.is_empty())
+        .map(|agent| {
+            let list = |kinds: &[KindRef]| match kinds.is_empty() {
+                true => "nothing".to_string(),
+                false => kinds
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            };
+            format!(
+                "- {} ({}): consumes {}; produces {}",
+                agent.id,
+                agent.name,
+                list(&agent.consumes),
+                list(&agent.produces)
+            )
+        })
+        .collect();
+    match lines.is_empty() {
+        true => kinds.to_string(),
+        false => format!(
+            "{kinds}\n\nThe project's agents that work on items:\n{}",
+            lines.join("\n")
+        ),
     }
 }
 

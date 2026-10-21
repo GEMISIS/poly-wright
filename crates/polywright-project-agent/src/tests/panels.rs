@@ -313,7 +313,7 @@ fn a_message_asked_from_a_panel_tells_the_agent_which() {
         "The user is asking from the panel \"ghost\", which is not in the workspace (it may \
          have been removed)."
     );
-    assert!(requests[2].context.iter().all(|b| b.label != "panel"));
+    assert!(requests[2].context.iter().all(|r| r.name != "panel"));
     // Every turn lists the panels, each with its version.
     let line = version_line_of(&panel("roadmap", json!({"items": ["ship v1"]})));
     let hash = line.split_whitespace().nth(1).unwrap();
@@ -334,15 +334,13 @@ fn a_message_asked_from_a_panel_tells_the_agent_which() {
     // The model sees where each message was asked from, in its history.
     assert_eq!(
         last_item(&requests[0]),
-        polywright_backend::TurnItem::User {
-            text: "[from panel roadmap] What is next?".to_string()
-        }
+        polywright_backend::TurnItem::user("[from panel roadmap] What is next?".to_string())
     );
     let said: Vec<String> = requests[3]
         .history
         .iter()
         .filter_map(|item| match item {
-            polywright_backend::TurnItem::User { text } => Some(text.clone()),
+            polywright_backend::TurnItem::User { text, .. } => Some(text.clone()),
             _ => None,
         })
         .collect();

@@ -1,10 +1,12 @@
 //! Conversations with the Project Agent.
 
 use chrono::{DateTime, Utc};
+use leviath_core::mime::{BlobRef, Part};
+use pipeui_core::path::ProjectPath;
 use serde::{Deserialize, Serialize};
 
 use crate::decision::{DecisionCategory, Door, Impact};
-use crate::{DecisionId, MessageId, QuestionId, TaskId, TaskStatus};
+use crate::{DecisionId, ItemId, MessageId, QuestionId, TaskId, TaskStatus};
 
 /// Who wrote a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -74,10 +76,39 @@ pub struct Message {
     /// one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<Box<FileContext>>,
+    /// What the user attached to it, such as pictures dropped into the
+    /// composer, each kept as an `attachment` item. Empty for everything
+    /// else.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
     /// When it was written.
     pub at: DateTime<Utc>,
     /// What it says.
     pub content: MessageContent,
+}
+
+/// Something the user attached to a message: an `attachment` item
+/// ([`crate::kind::ATTACHMENT`]), with what a transcript shows of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attachment {
+    /// The attachment item's id.
+    pub item: ItemId,
+    /// The name to show, such as the dropped file's.
+    pub name: String,
+    /// Where its bytes are, relative to the project root: the blob cache's
+    /// file until it is kept as part of the project.
+    pub path: ProjectPath,
+    /// Leviath's reference to its bytes: their SHA-256, type, size, and what
+    /// probes read of them.
+    #[serde(flatten)]
+    pub blob: BlobRef,
+}
+
+impl Attachment {
+    /// It as a part a model is sent: its bytes by reference, under its name.
+    pub fn part(&self) -> Part {
+        Part::stored(self.blob.clone()).named(self.name.clone())
+    }
 }
 
 /// The part of a project file a message is about: the file, and the lines
@@ -328,6 +359,7 @@ mod tests {
                 role: [Role::User, Role::Agent, Role::System][index % 3],
                 author: (index == 0).then(|| "ada".to_string()),
                 panel: (index % 2 == 1).then(|| "open-todos".to_string()),
+                attachments: Vec::new(),
                 file: None,
                 at,
                 content,
@@ -336,6 +368,36 @@ mod tests {
             let back: Message = serde_json::from_str(&json).unwrap();
             assert_eq!(back, message);
         }
+    }
+
+    #[test]
+    fn an_attachment_is_kept_by_reference_and_sent_as_a_named_part() {
+        let blob = leviath_core::mime::Blob::new("image/png".parse().unwrap(), b"png".to_vec())
+            .describe(&leviath_core::mime::MimeRegistry::builtin());
+        let attachment = Attachment {
+            item: ItemId("cat".to_string()),
+            name: "cat.png".to_string(),
+            path: ProjectPath::new(&format!(".polywright/local/blobs/{}", blob.sha256)).unwrap(),
+            blob: blob.clone(),
+        };
+        let message = Message {
+            id: MessageId("msg".to_string()),
+            role: Role::User,
+            author: None,
+            panel: None,
+            attachments: vec![attachment.clone()],
+            file: None,
+            at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
+            content: MessageContent::Text {
+                text: "this".into(),
+            },
+        };
+        let json = serde_json::to_value(&message).unwrap();
+        assert_eq!(json["attachments"][0]["sha256"], blob.sha256);
+        assert_eq!(serde_json::from_value::<Message>(json).unwrap(), message);
+        let part = attachment.part();
+        assert_eq!(part.name.as_deref(), Some("cat.png"));
+        assert_eq!(part.blob(), Some(&blob));
     }
 
     #[test]
@@ -456,6 +518,7 @@ mod tests {
             role: Role::User,
             author: None,
             panel: None,
+            attachments: Vec::new(),
             file: None,
             at: DateTime::from_timestamp(0, 0).unwrap(),
             content: MessageContent::Text {
@@ -473,6 +536,7 @@ mod tests {
             role: Role::User,
             author: None,
             panel: Some("roadmap".to_string()),
+            attachments: Vec::new(),
             file: None,
             at: DateTime::from_timestamp(0, 0).unwrap(),
             content: MessageContent::Text {
@@ -502,6 +566,7 @@ mod tests {
             role: Role::User,
             author: None,
             panel: None,
+            attachments: Vec::new(),
             file: Some(Box::new(FileContext::selected(
                 "src/App.tsx",
                 (12, 18),

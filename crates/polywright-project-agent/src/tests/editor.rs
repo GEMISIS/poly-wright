@@ -67,6 +67,7 @@ fn a_message_about_part_of_a_file_shows_the_file_and_tells_the_agent_the_selecti
         text: "About `src/app.js`, line 1 (selected in the editor):\n```\n\
                const accent = 'red';\n```\n\nWhat does this do?"
             .to_owned(),
+        parts: Vec::new(),
     };
     assert!(
         requests[0].history.contains(&asked),

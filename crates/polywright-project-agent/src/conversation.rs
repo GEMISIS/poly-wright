@@ -166,6 +166,7 @@ pub(crate) fn new_message(role: Role, content: MessageContent) -> Message {
         role,
         author: None,
         panel: None,
+        attachments: Vec::new(),
         file: None,
         at: Utc::now(),
         content,

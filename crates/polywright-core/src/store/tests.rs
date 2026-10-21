@@ -60,6 +60,7 @@ fn message(text: &str) -> TranscriptRecord {
             role: Role::User,
             author: None,
             panel: None,
+            attachments: Vec::new(),
             file: None,
             at: at(1),
             content: MessageContent::Text {

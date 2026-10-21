@@ -653,9 +653,7 @@ fn a_designer_that_fails_or_makes_nothing_leaves_the_panels_to_the_project_agent
         let requests = h.requests(2);
         assert_eq!(
             requests[1].history,
-            vec![TurnItem::User {
-                text: GENERATE.to_string()
-            }]
+            vec![TurnItem::user(GENERATE.to_string())]
         );
         // A failed one keeps its workspace for "Land anyway"; one that made
         // nothing lands what it did.
@@ -766,9 +764,7 @@ fn a_message_sent_while_the_starting_panels_build_is_answered_at_once() {
     let requests = h.requests(2);
     assert_eq!(
         requests[1].history.last(),
-        Some(&TurnItem::User {
-            text: "How is it going?".to_string()
-        })
+        Some(&TurnItem::user("How is it going?".to_string()))
     );
     assert!(
         !h.all()
@@ -837,15 +833,11 @@ fn the_project_agent_s_own_panels_never_keep_a_message_waiting() {
     let requests = h.requests(5);
     assert_eq!(
         requests[2].history.last(),
-        Some(&TurnItem::User {
-            text: "Second question".to_string()
-        })
+        Some(&TurnItem::user("Second question".to_string()))
     );
     assert_eq!(
         requests[3].history.last(),
-        Some(&TurnItem::User {
-            text: GENERATE.to_string()
-        })
+        Some(&TurnItem::user(GENERATE.to_string()))
     );
     assert_eq!(
         panels_steps(&h.all()).last(),
@@ -986,9 +978,7 @@ fn a_planned_designer_waiting_for_its_scaffold_can_be_stopped() {
     finished(&mut h);
     assert_eq!(
         h.requests(2)[1].history,
-        vec![TurnItem::User {
-            text: GENERATE.to_string()
-        }]
+        vec![TurnItem::user(GENERATE.to_string())]
     );
     assert_eq!(h.rig.backend.started().len(), 2, "no builder");
     h.stop();
@@ -1023,9 +1013,7 @@ fn a_planner_that_ends_before_the_scaffold_lands_leaves_the_panels_to_the_projec
     finished(&mut h);
     assert_eq!(
         h.requests(2)[1].history,
-        vec![TurnItem::User {
-            text: GENERATE.to_string()
-        }]
+        vec![TurnItem::user(GENERATE.to_string())]
     );
     assert_eq!(h.rig.backend.started().len(), 2);
     h.stop();
@@ -1060,9 +1048,7 @@ fn a_planner_that_cannot_start_early_leaves_the_panels_to_the_project_agent() {
     finished(&mut h);
     assert_eq!(
         h.requests(2)[1].history,
-        vec![TurnItem::User {
-            text: GENERATE.to_string()
-        }]
+        vec![TurnItem::user(GENERATE.to_string())]
     );
     assert_eq!(h.rig.backend.started().len(), 1, "only the scaffolder");
     h.stop();

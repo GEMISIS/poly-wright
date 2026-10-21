@@ -62,15 +62,11 @@ fn a_message_sent_during_a_turn_waits_for_it() {
     assert_eq!(
         history,
         &vec![
-            TurnItem::User {
-                text: "one".to_string()
-            },
+            TurnItem::user("one".to_string()),
             TurnItem::Agent {
                 text: "First.".to_string()
             },
-            TurnItem::User {
-                text: "two".to_string()
-            },
+            TurnItem::user("two".to_string()),
         ]
     );
     // Every turn that started finished.
@@ -120,9 +116,9 @@ fn a_message_sent_while_a_task_runs_is_answered_before_it_ends() {
     let answering = &h.requests(3)[2];
     assert_eq!(
         answering.history.last(),
-        Some(&TurnItem::User {
-            text: "Make a panel that lets me deploy to an AWS account".to_string()
-        })
+        Some(&TurnItem::user(
+            "Make a panel that lets me deploy to an AWS account".to_string()
+        ))
     );
     assert_eq!(
         result_of(answering, "d"),
@@ -230,9 +226,7 @@ fn a_message_sent_while_a_question_waits_answers_it() {
     });
     assert_eq!(
         last_item(&h.requests(3)[2]),
-        TurnItem::User {
-            text: "About your earlier question \"Which colour?\": Blue".to_string()
-        }
+        TurnItem::user("About your earlier question \"Which colour?\": Blue".to_string())
     );
     h.stop();
 }
@@ -288,9 +282,7 @@ fn a_message_from_another_panel_is_its_own_and_the_question_stays_open() {
     );
     assert_eq!(
         last_item(second),
-        TurnItem::User {
-            text: "[from panel build] add a run button".to_string()
-        }
+        TurnItem::user("[from panel build] add a run button".to_string())
     );
     // The question is still there to answer, and its answer comes as a
     // message of its own.
@@ -307,9 +299,7 @@ fn a_message_from_another_panel_is_its_own_and_the_question_stays_open() {
     });
     assert_eq!(
         last_item(&h.requests(3)[2]),
-        TurnItem::User {
-            text: "About your earlier question \"Live or mock?\": Red".to_string()
-        }
+        TurnItem::user("About your earlier question \"Live or mock?\": Red".to_string())
     );
     h.stop();
 }
@@ -379,12 +369,7 @@ fn a_turn_stops_after_the_step_cap() {
     let handed = format!("src/\nindex.html{HAND_OFF_NOW}");
     assert_eq!(result_of(last, "c7").0, handed);
     assert_eq!(result_of(last, "c23").0, handed);
-    assert_eq!(
-        last_item(last),
-        TurnItem::User {
-            text: "continue".to_string()
-        }
-    );
+    assert_eq!(last_item(last), TurnItem::user("continue".to_string()));
     h.stop();
 }
 

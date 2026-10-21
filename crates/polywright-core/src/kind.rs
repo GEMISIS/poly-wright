@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use leviath_core::mime::registry::RegistryError;
-use leviath_core::mime::{MimeRegistry, MimeType};
+use leviath_core::mime::{MimeRegistry, MimeType, parse_pattern};
 use pipeui_core::path::{ProjectPath, is_node_id};
 use pipeui_core::schema;
 use pipeui_core::wellknown::FieldError;
@@ -492,20 +492,6 @@ fn link(name: &str, kind: Option<&str>, many: bool, description: &str) -> RefDef
     }
 }
 
-/// Why `pattern` is not a mime pattern Leviath matches: an exact
-/// `type/subtype`, a `type/*` family or `*/*`. `None` when it is one.
-pub fn mime_pattern_error(pattern: &str) -> Option<String> {
-    let valid = match pattern.split_once('/') {
-        Some(("*", "*")) => true,
-        Some((family, "*")) => {
-            !family.contains('*') && MimeType::parse(&format!("{family}/x")).is_ok()
-        }
-        _ => !pattern.contains('*') && MimeType::parse(pattern).is_ok(),
-    };
-    (!valid || pattern.trim() != pattern)
-        .then(|| format!("{pattern:?} is not a mime pattern: use type/subtype, type/* or */*"))
-}
-
 /// Whether every type `narrow` matches is one `wide` matches too. Both are
 /// valid patterns.
 fn pattern_within(narrow: &str, wide: &str) -> bool {
@@ -539,8 +525,16 @@ impl PartSlot {
         if self.accepts.is_empty() {
             return Err(format!("its part {:?} accepts no mime types", self.name));
         }
-        match self.accepts.iter().find_map(|p| mime_pattern_error(p)) {
-            Some(why) => Err(format!("its part {:?}: {why}", self.name)),
+        let bad = self
+            .accepts
+            .iter()
+            .find_map(|pattern| parse_pattern(pattern).err().map(|why| (pattern, why)));
+        match bad {
+            Some((pattern, why)) => Err(format!(
+                "its part {:?}: {pattern:?} is not a mime pattern ({why}): use type/subtype, \
+                 type/* or */*",
+                self.name
+            )),
             None => Ok(()),
         }
     }

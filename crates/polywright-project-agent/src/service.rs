@@ -182,6 +182,9 @@ pub(crate) struct Service {
     /// How long a Project Agent turn may work inline before it is told to
     /// hand the rest to a task, in milliseconds.
     pub(crate) inline_ms: AtomicU64,
+    /// The input types of the Project Agent's model, by model id, once the
+    /// backend's catalog has said ([`crate::selector`]).
+    pub(crate) model_inputs: Mutex<BTreeMap<String, Vec<String>>>,
     settings_warned: AtomicBool,
     state: Mutex<State>,
 }
@@ -237,6 +240,7 @@ impl Service {
             versioning: Mutex::new(()),
             step_clock: Mutex::new(HashMap::new()),
             inline_ms: AtomicU64::new(INLINE_MS),
+            model_inputs: Mutex::new(BTreeMap::new()),
             settings_warned: AtomicBool::new(false),
             state: Mutex::new(State::default()),
         })

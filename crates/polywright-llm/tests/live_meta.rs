@@ -36,6 +36,8 @@ fn turn(history: Vec<TurnItem>) -> TurnRequest {
             parameters: serde_json::json!({ "type": "object", "properties": {} }),
         }],
         model: DEFAULT_MODEL.to_string(),
+        input_types: Vec::new(),
+        blobs: polywright_backend::BlobSource::default(),
         effort: Some("low".to_string()),
         max_output_tokens: Some(2048),
         cancel: CancelToken::new(),
@@ -62,9 +64,9 @@ async fn a_real_tool_turn_and_its_replay() {
     let seen = Arc::clone(&events);
     let sink: TurnSink = Arc::new(move |event| seen.lock().unwrap().push(event));
 
-    let mut history = vec![TurnItem::User {
-        text: "Call the get_time tool once. Do not answer until you have its result.".to_string(),
-    }];
+    let mut history = vec![TurnItem::user(
+        "Call the get_time tool once. Do not answer until you have its result.",
+    )];
     let first = reasoner
         .turn(turn(history.clone()), Arc::clone(&sink))
         .await
