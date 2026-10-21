@@ -448,6 +448,8 @@ fn the_edit_list_model_stays_whole() {
     assert_eq!(snap(1.04, &[1.0, 2.0], 0.1), 1.0);
     assert_eq!(snap(1.5, &[1.0, 2.0], 0.1), 1.5);
     assert_eq!(clock(83.25), "1:23.3");
+    assert_eq!(crate::editor::timeline::tick_label(1.25, 0.5), "0:01.3");
+    assert_eq!(crate::editor::timeline::tick_label(61.0, 5.0), "1:01");
     let mut edits = list.clone();
     edits.move_clip("nobody", 0, 1.0);
     edits.trim_in("nobody", 1.0);

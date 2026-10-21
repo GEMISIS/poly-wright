@@ -342,6 +342,11 @@ fn toolbar(ui: &mut Ui, cx: &Cx<'_>, state: &PixelState, sheet: &Sheet) -> Vec<A
         if button(ui, cx, GRID, "", state.grid.unwrap_or(true), true) {
             acts.push(Act::Grid);
         }
+        // One frame: a picture, until a frame is added.
+        let animated = sheet.frames.len() > 1 || state.playing.is_some();
+        if !animated && button(ui, cx, ADD_FRAME, "", false, true) {
+            acts.push(Act::AddFrame);
+        }
     });
     if sheet.frames.len() > 1 || state.playing.is_some() {
         ui.horizontal_wrapped(|ui| {
@@ -367,8 +372,6 @@ fn toolbar(ui: &mut Ui, cx: &Cx<'_>, state: &PixelState, sheet: &Sheet) -> Vec<A
                 }
             }
         });
-    } else if button(ui, cx, ADD_FRAME, "", false, true) {
-        acts.push(Act::AddFrame);
     }
     acts
 }

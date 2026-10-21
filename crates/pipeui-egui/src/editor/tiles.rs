@@ -733,7 +733,7 @@ fn paint(
         painter.circle(
             at,
             radius,
-            theme.series(object.kind.len()),
+            theme.series(object.kind.bytes().map(usize::from).sum()),
             Stroke::new(1.5, theme.text),
         );
         if state.picked == Some(index) {

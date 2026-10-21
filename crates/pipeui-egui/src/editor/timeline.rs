@@ -302,6 +302,16 @@ pub fn clock(seconds: f64) -> String {
     format!("{}:{:02}.{}", tenths / 600, tenths / 10 % 60, tenths % 10)
 }
 
+/// What the ruler says at `time` with ticks `step` seconds apart: whole
+/// seconds once ticks are a second or more apart.
+pub fn tick_label(time: f64, step: f64) -> String {
+    let text = clock(time);
+    match step >= 1.0 {
+        true => text.split('.').next().unwrap_or_default().to_owned(),
+        false => text,
+    }
+}
+
 /// The clip a split cuts: the picked one, else the first under the
 /// playhead.
 fn split_target(state: &TimelineState, list: &EditList) -> Option<String> {
@@ -623,7 +633,14 @@ fn tracks(
     id: egui::Id,
 ) {
     let count = list.tracks.len();
-    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), RULER + count as f32 * LANE));
+    // As tall as its tracks, or as the rest of the editing area when that is
+    // taller.
+    let preview = match el.bool("preview", true) {
+        true => PREVIEW,
+        false => 0.0,
+    };
+    let tall = (RULER + count as f32 * LANE).max(super::height(el) - preview);
+    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), tall));
     let response = ui.interact(rect, id, Sense::click_and_drag());
     let name = label(el, NAME);
     response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Canvas, true, name.clone()));
@@ -843,7 +860,7 @@ fn paint(
         painter.text(
             pos2(x + 3.0, ruler.center().y),
             Align2::LEFT_CENTER,
-            clock(tick),
+            tick_label(tick, step),
             font.clone(),
             theme.text_tertiary,
         );

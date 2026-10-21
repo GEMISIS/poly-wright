@@ -2,7 +2,8 @@
 //! sprite in `pixel_canvas`, a level in `tile_map` over a made-up tileset,
 //! and a cut in `timeline` with its playhead partway through.
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 
 use eframe::egui::{Color32, ColorImage, Ui};
 use pipeui_egui::pipeui_core::compile::Compiled;
@@ -188,6 +189,32 @@ fn panel(
     values: Vec<(&str, &str, Signal)>,
     pictures: Vec<(&str, ColorImage)>,
 ) {
+    // Kept from frame to frame, as a project window keeps its panels: the
+    // editors' textures live as long as their state.
+    let key = format!("{element} {} {}", ui.visuals().dark_mode, ui.available_width());
+    SHOWN.with(|shown| {
+        let mut shown = shown.borrow_mut();
+        let (view, host) = shown
+            .entry(key)
+            .or_insert_with(|| made(ui, element, values, pictures));
+        view.show(ui, host);
+    });
+}
+
+thread_local! {
+    /// Each panel drawn, with its host, by its element, theme and width.
+    static SHOWN: RefCell<HashMap<String, (PanelView, StandaloneHost)>> =
+        RefCell::new(HashMap::new());
+}
+
+/// A panel of `element` with `values` on its ports, and a host holding
+/// `pictures` decoded.
+fn made(
+    ui: &Ui,
+    element: Value,
+    values: Vec<(&str, &str, Signal)>,
+    pictures: Vec<(&str, ColorImage)>,
+) -> (PanelView, StandaloneHost) {
     let document = json!({"pipeui": 1, "id": "editor", "title": "Editor", "ui": element});
     let compiled = Compiled {
         doc: doc::parse_value(&document).expect("the scene's panel parses"),
@@ -221,7 +248,7 @@ fn panel(
         host.images
             .insert(ui.ctx(), ImageKey::Path(path.to_owned()), picture);
     }
-    view.show(ui, &mut host);
+    (view, host)
 }
 
 fn pixel_canvas(ui: &mut Ui) {
