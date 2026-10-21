@@ -77,8 +77,8 @@ const OPEN_TARGETS: &str = "\
 
 An open sink opens {\"target\": <name>, ...the target's fields} \
 (application/vnd.pipeui.open+json). A file ref, a project path (\"src/main.rs#L12C3\" for \
-line 12, column 3) or an event's href or hit opens a file, so a markdown link or a graph's \
-open pipes straight in. It opens only in answer to the user (an element event, directly or \
+line 12, column 3) or an event's href or hit opens a file, so a markdown link, a graph's \
+open or a tree's open pipes straight in. It opens only in answer to the user (an element event, directly or \
 through transforms); an open caused by a timer, a file change or a command is dropped. The \
 targets this app opens:
 ";

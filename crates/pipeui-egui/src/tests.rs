@@ -22,6 +22,7 @@ mod graph_tests;
 mod layout_tests;
 mod media_tests;
 mod text_tests;
+mod tree_tests;
 
 /// A panel under test, its host, and every event it emitted.
 pub(crate) struct Bench {

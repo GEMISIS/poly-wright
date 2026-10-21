@@ -38,9 +38,12 @@ pub mod schema;
 pub mod table;
 pub mod text;
 pub mod theme;
+mod tree;
 mod view;
 
-pub use controls::{ButtonSpec, ButtonStyle, Controls, FieldSpec, NumberSpec, RawControls};
+pub use controls::{
+    ButtonSpec, ButtonStyle, Controls, FieldSpec, NumberSpec, RawControls, paint_icon,
+};
 pub use elements::ASK_FIX;
 pub use host::{
     Extension, ImageCache, ImageKey, ImageRequest, ImageSource, Picture, RenderHost,

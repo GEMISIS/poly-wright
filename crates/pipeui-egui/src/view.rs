@@ -19,6 +19,7 @@ use crate::form::FormState;
 use crate::graph::GraphState;
 use crate::host::RenderHost;
 use crate::log::LogBuffer;
+use crate::tree::TreeState;
 
 /// The most events and chunks kept for a web surface that is not on
 /// screen; older ones are dropped.
@@ -53,6 +54,8 @@ pub(crate) struct ElemState {
     pub form: Option<FormState>,
     /// A graph's layout, view, selection and edits in progress.
     pub graph: Option<Box<GraphState>>,
+    /// A tree's data, folds, selection and scroll.
+    pub tree: Option<Box<TreeState>>,
 }
 
 /// What a host saves to restore a panel's UI as the user left it: tabs,
@@ -88,6 +91,9 @@ pub struct SavedElement {
     /// A form's draft, secret fields left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub form: Option<Value>,
+    /// A tree's folders the user opened (`true`) or closed, by id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub folders: BTreeMap<String, bool>,
 }
 
 /// An element node's kind and props, for applying updates when it is not
@@ -302,6 +308,11 @@ impl PanelView {
                 number: state.number,
                 sort: state.sort,
                 form: state.form.as_ref().and_then(FormState::saved),
+                folders: state
+                    .tree
+                    .as_ref()
+                    .map(|tree| tree.toggled.clone())
+                    .unwrap_or_default(),
             };
             if element != SavedElement::default() {
                 saved.insert(key.clone(), element);
@@ -322,6 +333,9 @@ impl PanelView {
             state.sort = element.sort;
             if let Some(draft) = element.form {
                 state.form = Some(FormState::restored(draft));
+            }
+            if !element.folders.is_empty() {
+                state.tree.get_or_insert_default().toggled = element.folders;
             }
         }
     }

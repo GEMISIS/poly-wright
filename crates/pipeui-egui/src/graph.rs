@@ -233,7 +233,7 @@ pub(crate) fn graph(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
             };
             scene.show(ui, cx, &mut state);
         }
-        Err(message) => failed(ui, &theme, message),
+        Err(message) => failed(ui, &theme, &format!("{CANT}: {message}")),
     }
     cx.state(el.key).graph = Some(state);
 }
@@ -294,8 +294,8 @@ fn inputs(el: &El<'_>, cx: &mut Cx<'_>, graph: &Graph, state: &mut GraphState) {
     }
 }
 
-/// Data that isn't a graph: a calm note saying why.
-fn failed(ui: &mut Ui, theme: &Theme, message: &str) {
+/// Data that can't be drawn: a calm `note` saying why.
+pub(crate) fn failed(ui: &mut Ui, theme: &Theme, note: &str) {
     egui::Frame::NONE
         .fill(theme.warn.gamma_multiply(0.12))
         .stroke(Stroke::new(1.0, theme.warn))
@@ -303,7 +303,6 @@ fn failed(ui: &mut Ui, theme: &Theme, message: &str) {
         .inner_margin(Margin::same(10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let note = format!("{CANT}: {message}");
             ui.add(egui::Label::new(egui::RichText::new(note).color(theme.text)).wrap());
         });
 }

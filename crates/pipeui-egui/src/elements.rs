@@ -14,7 +14,7 @@ use crate::controls::{ButtonSpec, ButtonStyle};
 use crate::decode;
 use crate::host::{Extension, RenderHost};
 use crate::view::{ElemState, Store};
-use crate::{chart, form, graph, inputs, layout, log, markdown, media, table, text};
+use crate::{chart, form, graph, inputs, layout, log, markdown, media, table, text, tree};
 
 /// What "Ask the agent to fix" says.
 pub const ASK_FIX: &str = "Ask the agent to fix";
@@ -154,6 +154,7 @@ pub(crate) const RENDERERS: &[(&str, Draw, Click)] = &[
     ("table", table::table, Click::Own),
     ("chart", chart::chart, Click::Own),
     ("graph", graph::graph, Click::Own),
+    ("tree", tree::tree, Click::Own),
     ("log", log::log, Click::Wrap),
     ("progress", text::progress, Click::Wrap),
     ("badge", text::badge, Click::Wrap),

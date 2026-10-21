@@ -5,7 +5,7 @@ use eframe::egui::{Id, Key};
 use egui_kittest::kittest::Queryable;
 use pipeui_egui::{ButtonSpec, ButtonStyle, Controls, FieldSpec, NumberSpec};
 
-use super::super::pipe::{CONFIRM, number_text, snap};
+use super::super::pipe::{CONFIRM, icon_named, number_text, snap};
 use super::super::*;
 use super::themed;
 
@@ -324,6 +324,40 @@ fn a_toast_keeps_clear_of_web_views() {
         .expect("a toast");
     assert!(!shown.intersects(view), "{shown:?}");
     assert!(harness.query_by_label("Saved").is_some());
+}
+
+#[test]
+fn icons_are_the_shells_where_it_has_them() {
+    let names = [
+        "chevron-right",
+        "chevron-down",
+        "folder",
+        "folder-open",
+        "file",
+        "file-code",
+        "file-media",
+        "plus",
+        "rocket",
+    ];
+    let shell: Vec<bool> = names
+        .iter()
+        .map(|name| icon_named(name).is_some())
+        .collect();
+    assert_eq!(
+        shell,
+        [true, true, true, true, true, true, true, true, false]
+    );
+    // A name the shell has no icon for is pipeui's own line art.
+    let paint = move |ui: &mut Ui, frames: &mut usize| {
+        let rect =
+            eframe::egui::Rect::from_min_size(ui.min_rect().min, eframe::egui::vec2(16.0, 16.0));
+        for name in names {
+            PipeControls.icon(ui.painter(), rect, name, eframe::egui::Color32::WHITE);
+        }
+        *frames += 1;
+    };
+    let harness = themed(paint, 0);
+    assert!(*harness.state() > 0);
 }
 
 #[test]
