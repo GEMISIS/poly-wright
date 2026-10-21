@@ -93,8 +93,12 @@ fn a_mock_s_change_request_reaches_the_agent_framed_as_one() {
         Mime::parse("text/plain").unwrap(),
         Arc::from(&b"title: Calc"[..]),
     );
-    let mode = crate::pipeui::SinkMode::Change;
-    unit.service.sink_to_agent("talk", "apply", &changes, mode);
+    unit.service.pipe_event(DriverEvent::Agent {
+        panel: "talk".to_owned(),
+        node: "apply".to_owned(),
+        mode: pipeui_core::doc::AgentMode::Change,
+        message: changes,
+    });
     unit.events();
     let requests = unit.rig.reasoner.requests();
     let sent = format!("{:?}", requests[0].history.last());

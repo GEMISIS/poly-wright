@@ -39,6 +39,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
+use pipeui_core::doc::AgentMode;
 use pipeui_core::driver::{Driver, DriverEvent, DriverSink, Ports};
 use pipeui_core::engine::RunId;
 use pipeui_core::host::{ApprovalAnswer, TransformRunner};
@@ -53,7 +54,6 @@ use tokio::runtime::Handle;
 
 use crate::policy::EffectivePreferences;
 use crate::service::{Service, Target};
-pub(crate) use agent_sink::SinkMode;
 use approvals::Approvals;
 use assets::PanelAssets;
 use panels::{Known, Step};
@@ -492,24 +492,23 @@ impl Service {
         if let DriverEvent::Agent {
             panel,
             node,
+            mode,
             message,
-            ..
         } = &event
         {
-            let mode = agent_sink::delivered_mode(&event);
-            self.sink_to_agent(panel, node, message, mode);
+            self.sink_to_agent(panel, node, message, *mode);
         }
         self.emit(Event::Pipe(event));
     }
 
     /// Send the `agent` sink `node`'s `message` from the panel `panel` to
     /// the Project Agent, framed by what it asks (`mode`).
-    pub(crate) fn sink_to_agent(
+    fn sink_to_agent(
         self: &Arc<Self>,
         panel: &str,
         node: &str,
         message: &Payload,
-        mode: SinkMode,
+        mode: AgentMode,
     ) {
         let title = self.pipe_title(panel);
         let body = match message.as_text() {
