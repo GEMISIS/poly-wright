@@ -1,7 +1,7 @@
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
 
 use crossbeam_channel::{Receiver as Rx, Sender as Tx};
@@ -249,11 +249,23 @@ fn a_fake_clock_drives_the_hello_timeout() {
     .open(ViewConfig::new(Size::new(4, 4, 1.0)), Vec::new())
     .unwrap();
     let (mut reader, _writer) = connect(env(&view, ENV_VIEW)).unwrap().split().unwrap();
-    // The connection is in once the session has a hello deadline.
-    std::thread::sleep(Duration::from_millis(20));
-    clock.advance(Duration::from_secs(2));
+    // However late the session sets its hello deadline, time keeps passing
+    // until it has refused.
+    let refused = Arc::new(AtomicBool::new(false));
+    let ticker = {
+        let (clock, refused) = (Arc::clone(&clock), Arc::clone(&refused));
+        std::thread::spawn(move || {
+            while !refused.load(Ordering::SeqCst) {
+                clock.advance(Duration::from_secs(2));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        })
+    };
+    let refusal = read_line(&mut reader);
+    refused.store(true, Ordering::SeqCst);
+    ticker.join().unwrap();
     assert!(matches!(
-        read_line(&mut reader),
+        refusal,
         HostMsg::Refuse {
             code: RefuseCode::BadHello,
             ..
