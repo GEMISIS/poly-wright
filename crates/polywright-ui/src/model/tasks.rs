@@ -148,6 +148,17 @@ pub(crate) struct Tasks {
 }
 
 impl Tasks {
+    /// What the tasks the shell knows cost altogether, in millionths of a
+    /// dollar; `None` until one has said.
+    pub(crate) fn spent(&self) -> Option<u64> {
+        let costs: Vec<u64> = self
+            .records
+            .iter()
+            .filter_map(|record| record.result.as_ref()?.cost_micros)
+            .collect();
+        (!costs.is_empty()).then(|| costs.iter().sum())
+    }
+
     /// The record of `task`, if the shell has it.
     pub(crate) fn get(&self, task: &TaskId) -> Option<&TaskRecord> {
         self.records.iter().find(|record| &record.id == task)

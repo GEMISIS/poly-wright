@@ -22,6 +22,7 @@ mod kind_agents;
 pub(crate) mod kinds;
 pub(crate) mod lander;
 mod landing;
+mod media_routing;
 mod panel_files;
 mod panels;
 mod restart;

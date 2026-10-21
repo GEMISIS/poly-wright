@@ -146,10 +146,6 @@ fn meta_s_own_model_is_named_first_tools_or_not() {
         "{text}"
     );
     h.stop();
-    assert_eq!(
-        crate::capabilities::meta_first(&["openrouter".into(), "meta".into(), "google".into()]),
-        ["meta", "openrouter", "google"]
-    );
 }
 
 #[test]
@@ -352,8 +348,9 @@ fn a_dismissed_request_releases_its_dispatch_with_a_notice() {
         h.next("the notice", &|e| matches!(e, Event::Notice { .. })),
         Event::Notice {
             level: NoticeLevel::Info,
-            text: "mesh-checker name didn't run: it needs a model that can read model/obj (it \
-                   reads the meshes)."
+            // The held stage's own needs: the one that waits for a model.
+            text: "mesh-checker name didn't run: it needs a model that can read model/obj (its \
+                   inspect stage reads it)."
                 .to_string(),
         }
     );

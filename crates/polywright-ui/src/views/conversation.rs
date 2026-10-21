@@ -325,6 +325,7 @@ fn one(ui: &mut Ui, shown: &Shown<'_>, model: &Model, ui_state: &mut UiState, ou
                 task,
                 status,
                 summary,
+                details,
             },
             _,
         ) => {
@@ -333,7 +334,7 @@ fn one(ui: &mut Ui, shown: &Shown<'_>, model: &Model, ui_state: &mut UiState, ou
                 .get(task)
                 .map_or("A task", |record| record.title.as_str());
             messages::agent_message(ui, shown.name, &mut |ui| {
-                finished(ui, title, status, summary);
+                finished(ui, title, status, (summary, details.as_deref()));
             });
         }
         (MessageContent::Notice { text, tone }, _) => messages::notice(ui, text, *tone, ui_state),
@@ -341,8 +342,13 @@ fn one(ui: &mut Ui, shown: &Shown<'_>, model: &Model, ui_state: &mut UiState, ou
 }
 
 /// A task's result, posted when it ends: how it ended and what the
-/// specialist says it did.
-fn finished(ui: &mut Ui, title: &str, status: &TaskStatus, summary: &str) {
+/// specialist says it did, an answer in JSON behind Details.
+fn finished(
+    ui: &mut Ui,
+    title: &str,
+    status: &TaskStatus,
+    (summary, details): (&str, Option<&str>),
+) {
     let p = colors(ui);
     let (_, tone) = task_card::status_word(status);
     ui.horizontal(|ui| {
@@ -355,9 +361,9 @@ fn finished(ui: &mut Ui, title: &str, status: &TaskStatus, summary: &str) {
         icons::show(ui, icon, 14.0, p.tone_dot(tone));
         ui.label(Text::BodyStrong.color(finished_line(status, title), p.text));
     });
-    if !summary.trim().is_empty() {
+    if !summary.trim().is_empty() || details.is_some() {
         ui.add_space(space::S4);
-        messages::markdown(ui, summary);
+        messages::summary(ui, summary, details);
     }
 }
 

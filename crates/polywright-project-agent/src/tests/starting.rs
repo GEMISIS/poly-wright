@@ -34,6 +34,7 @@ fn voice() -> ModelInfo {
         output_types: vec!["audio/wav".to_string()],
         supports_tools: false,
         configured: false,
+        pricing: None,
     }
 }
 
@@ -348,14 +349,18 @@ fn the_story_s_agents_are_saved_under_their_proposed_ids_or_say_why_not() {
         "{notice}"
     );
 
-    // One the user declines, here one whose models can't make its clips,
-    // is left out.
+    // One the user declines is left out, and the conversation says so.
     let renderer = designing(&h, "Renderer");
     h.rig.backend.inner.on_models(Ok(vec![muse(), brush()]));
     answer(&h, &renderer, TaskStatus::Succeeded, &artist_draft("x"));
     let (proposal, id, issues) = proposed(&mut h);
-    assert_eq!((id.as_str(), issues.len()), ("renderer", 1));
+    assert_eq!((id.as_str(), issues.len()), ("renderer", 0));
     h.send(Command::DeclineSpecialist(proposal));
+    let notice = h.notice_message();
+    assert!(
+        notice.starts_with("You declined the Storyboard artist agent, so it wasn't added."),
+        "{notice}"
+    );
     h.sync();
     assert_eq!(h.rig.store.inner.load_specialists().unwrap().len(), 1);
 

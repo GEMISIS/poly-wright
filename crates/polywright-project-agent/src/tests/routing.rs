@@ -38,6 +38,7 @@ pub(crate) fn mesh_model(configured: bool) -> ModelInfo {
         output_types: vec!["text/*".to_string()],
         supports_tools: true,
         configured,
+        pricing: None,
     }
 }
 

@@ -58,6 +58,30 @@ pub struct ModelInfo {
     /// Whether its provider is set up, so a run can use it now.
     #[serde(default)]
     pub configured: bool,
+    /// What it costs, when Leviath's price file knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pricing: Option<ModelPricing>,
+}
+
+/// What a model costs per million tokens, as Leviath's exact decimals.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ModelPricing {
+    /// Input tokens, per million, in US dollars.
+    pub input_per_mtok: String,
+    /// Output tokens, per million, in US dollars.
+    pub output_per_mtok: String,
+}
+
+impl ModelPricing {
+    /// A million input tokens and a million output tokens together, in
+    /// millionths of a dollar, to compare models by; `None` when a price
+    /// does not read as a number.
+    pub fn micros(&self) -> Option<u64> {
+        let dollars = |text: &str| text.trim().parse::<f64>().ok().filter(|v| *v >= 0.0);
+        let total = dollars(&self.input_per_mtok)? + dollars(&self.output_per_mtok)?;
+        // Saturates for an absurd price, which still sorts last.
+        Some((total * 1_000_000.0).round() as u64)
+    }
 }
 
 /// How a provider proves who the user is.
@@ -279,11 +303,11 @@ fn ranked<'a>(
 
 /// How the user would connect `provider`, or `None` when it is not
 /// connected with a key or a sign-in, and so cannot be offered.
-fn connect_how(provider: &ProviderInfo) -> Option<ConnectHow> {
+pub(crate) fn connect_how(provider: &ProviderInfo) -> Option<ConnectHow> {
     match provider.auth {
         ProviderAuth::ApiKey => Some(ConnectHow::ApiKey {
             provider: provider.id.clone(),
-            get_key_url: None,
+            get_key_url: guide(&provider.id).map(|guide| guide.key_url.to_string()),
         }),
         ProviderAuth::SignIn => Some(ConnectHow::SignIn {
             provider: provider.id.clone(),
@@ -342,6 +366,67 @@ pub fn check(
     }
     CapabilityStatus::Unknown
 }
+
+/// Where a user gets an API key for one provider, and what the key is
+/// called there: data, so every prompt and screen says the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProviderGuide {
+    /// The provider's id in Leviath.
+    pub provider: &'static str,
+    /// The page where the user makes a key.
+    pub key_url: &'static str,
+    /// What the provider calls the key.
+    pub key_name: &'static str,
+}
+
+/// The providers PolyWright can say where to get a key for.
+pub const PROVIDER_GUIDES: [ProviderGuide; 7] = [
+    ProviderGuide {
+        provider: "anthropic",
+        key_url: "https://console.anthropic.com/settings/keys",
+        key_name: "API key",
+    },
+    ProviderGuide {
+        provider: "openai",
+        key_url: "https://platform.openai.com/api-keys",
+        key_name: "API key",
+    },
+    ProviderGuide {
+        provider: "google",
+        key_url: "https://aistudio.google.com/apikey",
+        key_name: "Gemini API key",
+    },
+    ProviderGuide {
+        provider: "openrouter",
+        key_url: "https://openrouter.ai/keys",
+        key_name: "API key",
+    },
+    ProviderGuide {
+        provider: "grok",
+        key_url: "https://console.x.ai",
+        key_name: "xAI API key",
+    },
+    ProviderGuide {
+        provider: "meshy",
+        key_url: "https://www.meshy.ai/settings/api",
+        key_name: "API key",
+    },
+    ProviderGuide {
+        provider: "cerebras",
+        key_url: "https://cloud.cerebras.ai",
+        key_name: "API key",
+    },
+];
+
+/// Where to get a key for `provider`, when PolyWright knows.
+pub fn guide(provider: &str) -> Option<&'static ProviderGuide> {
+    PROVIDER_GUIDES
+        .iter()
+        .find(|guide| guide.provider == provider)
+}
+
+pub mod resolve;
+pub mod routing;
 
 #[cfg(test)]
 mod tests;

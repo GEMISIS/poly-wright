@@ -4,6 +4,7 @@
 use serde_json::json;
 
 use super::*;
+use polywright_core::specialist::SPECIALIST_SCHEMA;
 
 fn need(mime: &str, direction: Direction, why: &str) -> ContentNeed {
     ContentNeed {
@@ -107,51 +108,6 @@ fn a_shell_is_never_allowed_without_asking() {
     let mut odd = json!(["not", "a", "graph"]);
     keep_asking(&mut odd);
     assert_eq!(odd, json!(["not", "a", "graph"]));
-}
-
-#[test]
-fn every_stage_runs_on_muse_unless_a_reason_says_otherwise() {
-    let stage = |name: &str, models: serde_json::Value| json!({"name": name, "model": models});
-    let muse = json!({"models": [{"model": MUSE}]});
-    let graph = json!({"stages": [
-        stage("plan", muse.clone()),
-        stage("build", json!({"models": [{"model": MUSE}, {"model": "claude-opus-5-5"}]})),
-        stage("look", json!({"models": [{"provider": "acme", "model": "mesh-1"}]})),
-        stage("odd", json!({"models": [{"provider": 3}]})),
-        stage("muse elsewhere", json!({"models": [{"provider": "openrouter", "model": MUSE}]})),
-        stage("bare", json!({"models": []})),
-        {"name": "unnamed"},
-        {"model": muse},
-    ]});
-    let problems = model_problems(&graph, "");
-    assert_eq!(problems.len(), 6, "{problems:#?}");
-    assert!(problems[0].starts_with(
-        "Its stage \"build\" names claude-opus-5-5, not Meta's Muse Spark (muse-spark-1.3), and \
-         the design gives no reason."
-    ));
-    assert!(problems[1].starts_with("Its stage \"look\" names acme/mesh-1, not"));
-    assert!(problems[2].starts_with("Its stage \"odd\" names {\"provider\":3}, not"));
-    // Muse pinned to one provider is not the user's route to it.
-    assert!(
-        problems[3].starts_with("Its stage \"muse elsewhere\" names openrouter/muse-spark-1.3")
-    );
-    assert_eq!(
-        problems[4],
-        "Its stage \"bare\" names no model; every stage runs on muse-spark-1.3."
-    );
-    assert_eq!(
-        problems[5],
-        "Its stage \"unnamed\" names no model; every stage runs on muse-spark-1.3."
-    );
-    // A stated reason lets another model through, but never no model.
-    let excused = model_problems(&graph, "The user asked for Claude Opus.");
-    assert_eq!(excused.len(), 2, "{excused:#?}");
-    assert!(
-        excused
-            .iter()
-            .all(|problem| problem.contains("names no model"))
-    );
-    assert!(model_problems(&json!({"stages": [stage("plan", muse)]}), "").is_empty());
 }
 
 #[test]

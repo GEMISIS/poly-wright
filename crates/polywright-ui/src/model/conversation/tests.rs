@@ -44,6 +44,7 @@ fn opening_replaces_everything_and_indexes_the_history() {
                     task: task.clone(),
                     status: TaskStatus::Succeeded,
                     summary: "Done".to_string(),
+                    details: None,
                 },
                 30,
             ),

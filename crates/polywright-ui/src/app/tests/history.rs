@@ -202,6 +202,37 @@ fn selecting_a_landed_task_loads_and_tints_its_diff() {
 }
 
 #[test]
+fn a_json_summary_reads_as_a_line_and_the_tasks_cost_adds_up() {
+    let _trace = tracing_guard();
+    let mut record = landed_task("t1", "Design the artist", &["a.toml"]);
+    if let Some(result) = record.result.as_mut() {
+        result.summary = r#"{"name": "Sprite artist", "graph": {}}"#.to_string();
+        result.cost_micros = Some(290_654);
+    }
+    let mut cheap = landed_task("t2", "Name it", &["b.toml"]);
+    if let Some(result) = cheap.result.as_mut() {
+        result.cost_micros = Some(5_000);
+    }
+    let mut rig = history_with(
+        vec![record, cheap],
+        vec![land_record("t1", 30, &["a.toml"])],
+    );
+    assert!(rig.has_label("Spent so far: $0.30"));
+    rig.click("Design the artist");
+    rig.commands();
+    assert!(rig.has_label("Designed the Sprite artist agent."));
+    assert!(!rig.has_label_containing("{\"name\""));
+    rig.reveal_and_click("Details");
+    assert!(rig.has_label_containing("\"name\": \"Sprite artist\""));
+    // Nothing priced, nothing said.
+    let rig = history_with(
+        vec![landed_task("t3", "Free", &["c.toml"])],
+        vec![land_record("t3", 30, &["c.toml"])],
+    );
+    assert!(!rig.has_label_containing("Spent so far"));
+}
+
+#[test]
 fn a_big_diff_lays_out_only_what_is_in_view() {
     let _trace = tracing_guard();
     let mut rig = history_with(vec![landed_task("t1", "Big", &["a"])], Vec::new());

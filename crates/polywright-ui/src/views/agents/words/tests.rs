@@ -118,6 +118,7 @@ fn services_models_and_links_read_by_name() {
         output_types: Vec::new(),
         supports_tools: true,
         configured: false,
+        pricing: None,
     };
     assert_eq!(model_label(&model), "gpt-4o");
     model.display_name = Some("GPT-4o".to_string());

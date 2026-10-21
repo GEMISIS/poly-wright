@@ -25,6 +25,7 @@ fn model(provider: &str, id: &str, inputs: &[&str], outputs: &[&str]) -> ModelIn
         output_types: outputs.iter().map(|s| s.to_string()).collect(),
         supports_tools: true,
         configured: true,
+        pricing: None,
     }
 }
 
@@ -467,4 +468,36 @@ fn the_wire_words_are_snake_case_and_optional_fields_default() {
             get_key_url: None
         }
     );
+}
+
+#[test]
+fn a_price_reads_as_micros_and_nonsense_reads_as_none() {
+    let price = |input: &str, output: &str| ModelPricing {
+        input_per_mtok: input.to_string(),
+        output_per_mtok: output.to_string(),
+    };
+    assert_eq!(price("1.25", " 4.25 ").micros(), Some(5_500_000));
+    assert_eq!(price("free", "1").micros(), None);
+    assert_eq!(price("1", "-1").micros(), None);
+}
+
+#[test]
+fn a_key_page_is_known_for_the_big_providers() {
+    assert_eq!(
+        guide("google").map(|guide| guide.key_url),
+        Some("https://aistudio.google.com/apikey")
+    );
+    assert_eq!(guide("acme"), None);
+    let google = provider("google", ProviderAuth::ApiKey, false);
+    assert_eq!(
+        connect_how(&google),
+        Some(ConnectHow::ApiKey {
+            provider: "google".to_string(),
+            get_key_url: Some("https://aistudio.google.com/apikey".to_string()),
+        })
+    );
+    for guide in PROVIDER_GUIDES {
+        assert!(guide.key_url.starts_with("https://"), "{}", guide.provider);
+        assert!(!guide.key_name.is_empty());
+    }
 }

@@ -14,6 +14,7 @@ use std::time::SystemTime;
 use chrono::{DateTime, Utc};
 use eframe::egui::{self, Align, Align2, Layout, Margin, Rect, Stroke, Ui, pos2, vec2};
 use polywright_core::TaskId;
+use polywright_core::conversation::shown_summary;
 use polywright_core::landing::{self, LandRecord};
 use polywright_core::task::{self as task_types, ChangedFile, TaskRecord};
 use polywright_core::worker::split_details;
@@ -136,6 +137,11 @@ pub(crate) fn landed_line(entry: &Entry<'_>, wall: SystemTime) -> String {
     }
 }
 
+/// What the project's tasks have cost so far: `Spent so far: $1.24`.
+pub(crate) fn spent_line(micros: u64) -> String {
+    format!("Spent so far: {}", crate::format::dollars(micros))
+}
+
 /// Draw the History page.
 pub(crate) fn show(
     ui: &mut Ui,
@@ -169,7 +175,7 @@ pub(crate) fn show(
             top: 0,
             bottom: 0,
         }))
-        .show(ui, |ui| list(ui, &entries, ui_state, out));
+        .show(ui, |ui| list(ui, (&entries, tasks.spent()), ui_state, out));
     let selected = ui_state.selected_task.clone();
     match entries
         .iter()
@@ -183,7 +189,18 @@ pub(crate) fn show(
     }
 }
 
-fn list(ui: &mut Ui, entries: &[Entry<'_>], ui_state: &mut UiState, out: &mut Out<'_>) {
+/// The list of tasks, under what they cost altogether when any said.
+fn list(
+    ui: &mut Ui,
+    (entries, spent): (&[Entry<'_>], Option<u64>),
+    ui_state: &mut UiState,
+    out: &mut Out<'_>,
+) {
+    if let Some(micros) = spent {
+        let total = spent_line(micros);
+        ui.label(Text::Caption.color(total, colors(ui).text_tertiary));
+        ui.add_space(space::S8);
+    }
     egui::ScrollArea::vertical()
         .id_salt("polywright-history-tasks")
         .auto_shrink([false, false])
@@ -305,8 +322,15 @@ fn about(ui: &mut Ui, entry: &Entry<'_>, record: &TaskRecord) {
     let p = colors(ui);
     if let Some(result) = &record.result {
         ui.add_space(space::S12);
-        let summary = Text::Body.color(&result.summary, p.text_secondary);
+        // An agent that answered in JSON reads as a line, its answer behind
+        // Details.
+        let (line, details) = shown_summary(&result.summary);
+        let summary = Text::Body.color(line, p.text_secondary);
         ui.add(egui::Label::new(summary).wrap());
+        if let Some(details) = details {
+            ui.add_space(space::S4);
+            super::messages::json_details(ui, &details);
+        }
         if entry.landed.is_none() {
             for file in &result.changed_files {
                 file_row(ui, changed_letter(file), &file.path);

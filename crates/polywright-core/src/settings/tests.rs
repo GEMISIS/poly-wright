@@ -24,6 +24,17 @@ fn custom() -> UserSettings {
         run_without_asking: true,
         panel_storage: PanelStorage::Local,
         commit_landed: true,
+        routing: MediaRouting {
+            rules: vec![crate::capability::routing::RouteRule {
+                mime: "video/*".to_string(),
+                direction: crate::capability::Direction::Write,
+                scope: crate::capability::resolve::Scope::Agent,
+                models: vec!["google/veo-3.1-fast".to_string()],
+                source: crate::capability::routing::RuleSource::User,
+                reason: String::new(),
+                decided_at: chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap(),
+            }],
+        },
     }
 }
 
@@ -42,6 +53,7 @@ fn the_defaults_are_balanced_leviath_and_the_default_model() {
             run_without_asking: false,
             panel_storage: PanelStorage::Committed,
             commit_landed: false,
+            routing: MediaRouting::default(),
         }
     );
 }

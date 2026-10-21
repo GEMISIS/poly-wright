@@ -19,7 +19,7 @@ use serde_json::json;
 
 use super::routing::*;
 use super::support::*;
-use crate::specialists::{BUILT_IN, CANNOT_RUN, NO_PROPOSAL, NOT_READ_ONLY};
+use crate::specialists::{BUILT_IN, NO_PROPOSAL, NOT_READ_ONLY};
 use crate::turn::STOPPED;
 
 fn guide_me() -> UserSettings {
@@ -102,7 +102,17 @@ fn a_read_only_design_is_saved_as_an_assumption_under_balanced() {
         .iter()
         .map(|(name, _)| name.as_str())
         .collect();
-    assert_eq!(names, ["project", "request", "kinds", "models", "autonomy"]);
+    assert_eq!(
+        names,
+        [
+            "project",
+            "request",
+            "kinds",
+            "models",
+            "resolved_models",
+            "autonomy"
+        ]
+    );
     h.message("the assumption", &|c| {
         matches!(c, MessageContent::Assumption { text, .. } if text == "Save the read-only specialist \"Mesh checker\" for this project")
     });
@@ -114,13 +124,17 @@ fn a_read_only_design_is_saved_as_an_assumption_under_balanced() {
     );
     let (text, is_error) = result(&mut h);
     assert!(!is_error);
-    assert!(text.starts_with("Saved it as an assumption, since it only reads: the specialist \"Mesh checker\" is saved"), "{text}");
+    assert!(text.starts_with("Saved it as an assumption, as the user's autonomy setting allows: the specialist \"Mesh checker\" is saved"), "{text}");
     assert!(
         text.contains("dispatch_specialist and the id \"mesh-checker\""),
         "{text}"
     );
+    // Text alone: every stage on Muse Spark, as PolyWright picked it.
     assert!(
-        text.ends_with("the user's own provider order picks its models."),
+        text.ends_with(
+            "PolyWright chose each stage's model: inspect on muse-spark-1.3, report on \
+             muse-spark-1.3."
+        ),
         "{text}"
     );
     let saved = h.rig.store.inner.load_specialists().unwrap();
@@ -147,7 +161,16 @@ fn a_design_that_changes_files_is_proposed_routed_and_accepted() {
     assert_eq!(issues, Vec::<String>::new());
     assert!(!specialist.read_only);
     assert_eq!(specialist.needs, vec![obj()]);
-    assert_eq!(specialist.route, Some(mesh_route()));
+    // No one route: each stage has its own model, the one that reads meshes
+    // on the stage that reads them.
+    assert_eq!(specialist.route, None);
+    assert!(
+        specialist
+            .model_reason
+            .starts_with("inspect runs on acme/mesh-1: it reads model/obj"),
+        "{}",
+        specialist.model_reason
+    );
     assert_eq!(
         specialist.graph["stages"][0]["model"]["models"][0],
         json!({"provider": "acme", "model": "mesh-1"})
@@ -168,7 +191,10 @@ fn a_design_that_changes_files_is_proposed_routed_and_accepted() {
     assert!(!is_error);
     assert!(text.starts_with("The user accepted it: "), "{text}");
     assert!(
-        text.ends_with("Its stages try acme/mesh-1 first, which handles its content."),
+        text.ends_with(
+            "PolyWright chose each stage's model: inspect on acme/mesh-1, report on \
+             muse-spark-1.3."
+        ),
         "{text}"
     );
     assert_eq!(
@@ -210,33 +236,56 @@ fn guide_me_proposes_even_a_read_only_design_and_a_decline_says_so() {
 }
 
 #[test]
-fn a_design_with_problems_is_shown_but_cannot_be_accepted() {
+fn a_design_with_problems_goes_back_twice_then_fails_plainly() {
     let rig = create(creating(true, vec![]));
     rig.backend
         .inner
         .on_validate_graph(Ok(vec!["stages.0: no usable provider".to_string()]));
-    let mut h = designed(rig, &draft("mesh-checker", false, &["shell"]));
-    let (proposal, _, issues) = proposed(&mut h);
-    assert_eq!(
-        issues,
-        vec![
-            "stages.0: no usable provider".to_string(),
-            NOT_READ_ONLY.to_string()
-        ]
-    );
-    h.send(Command::AcceptSpecialist(proposal.clone()));
-    assert_eq!(
-        h.refused(&Subject::Specialist(proposal.clone())),
-        CANNOT_RUN
-    );
-    h.send(Command::DeclineSpecialist(proposal));
-    let (text, _) = result(&mut h);
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Check my meshes");
+    let answer_text = draft("mesh-checker", false, &["shell"]);
+    let first = h.task_started();
+    answer(&h, &first, TaskStatus::Succeeded, &answer_text);
+    // The user sees why it goes back, and the creator gets the list and its
+    // own answer.
+    let second = h.task_started();
+    let notice = h.notice_message();
     assert!(
-        text.ends_with(&format!(
-            "The task runner found problems with its design: stages.0: no usable provider; {NOT_READ_ONLY}"
+        notice.starts_with(
+            "The agent creator's design had problems, so it is fixing them (try 1 of 2): \
+             stages.0: no usable provider"
+        ),
+        "{notice}"
+    );
+    let fix = h.rig.backend.wait_started(2)[1].clone();
+    assert_eq!(fix.title, "Fix the agent design");
+    assert!(
+        fix.instructions.contains(&format!(
+            "submit the whole corrected definition:\n- stages.0: no usable provider\n- \
+             {NOT_READ_ONLY}"
         )),
+        "{}",
+        fix.instructions
+    );
+    assert!(
+        fix.instructions.ends_with(&answer_text),
+        "{}",
+        fix.instructions
+    );
+    answer(&h, &second, TaskStatus::Succeeded, &answer_text);
+    let third = h.task_started();
+    answer(&h, &third, TaskStatus::Succeeded, &answer_text);
+    let (text, is_error) = result(&mut h);
+    assert!(is_error);
+    assert!(
+        text.starts_with(
+            "The new agent couldn't be set up: its design still had problems after 3 tries \
+             (stages.0: no usable provider;"
+        ),
         "{text}"
     );
+    assert!(h.rig.store.inner.load_specialists().unwrap().is_empty());
     h.stop();
 }
 
@@ -250,40 +299,27 @@ fn on_models(models: serde_json::Value, reason: &str) -> String {
 }
 
 #[test]
-fn a_created_specialist_runs_on_muse_unless_it_says_why_not() {
-    // Another vendor's model, with no reason: shown with the problem, and
-    // it can only be declined.
-    let models = json!([{"model": "muse-spark-1.3"}, {"model": "gpt-5.5"}]);
-    let mut h = designed(create(creating(true, vec![])), &on_models(models, ""));
-    let (proposal, specialist, issues) = proposed(&mut h);
-    assert_eq!(issues.len(), 1, "{issues:?}");
-    assert!(
-        issues[0].starts_with("Its stage \"inspect\" names gpt-5.5, not Meta's Muse Spark"),
-        "{issues:?}"
-    );
-    assert_eq!(specialist.model_reason, "");
-    // Leviath is never asked to put the user's own model behind Muse.
-    for stage in specialist.graph["stages"].as_array().unwrap() {
-        assert_eq!(stage["model"]["allow_user_default"], false);
+fn a_created_specialist_runs_on_the_models_polywright_picks() {
+    // Another vendor's model, with no reason, or with one: a stage that
+    // only handles text runs on Muse Spark all the same, and the saved
+    // reason is PolyWright's (none, for text).
+    for reason in ["", "The user asked for GPT-5.5 for its long context."] {
+        let models = json!([{"model": "muse-spark-1.3"}, {"model": "gpt-5.5"}]);
+        let mut h = designed(create(creating(true, vec![])), &on_models(models, reason));
+        let (text, is_error) = result(&mut h);
+        assert!(!is_error, "{text}");
+        let saved = h.rig.store.inner.load_specialists().unwrap();
+        assert_eq!(saved[0].model_reason, "");
+        for stage in saved[0].graph["stages"].as_array().unwrap() {
+            assert_eq!(
+                stage["model"]["models"],
+                json!([{"model": "muse-spark-1.3"}])
+            );
+            // Leviath is never asked to put the user's own model behind it.
+            assert_eq!(stage["model"]["allow_user_default"], false);
+        }
+        h.stop();
     }
-    h.send(Command::AcceptSpecialist(proposal.clone()));
-    assert_eq!(h.refused(&Subject::Specialist(proposal)), CANNOT_RUN);
-    assert!(h.rig.store.inner.load_specialists().unwrap().is_empty());
-    h.stop();
-
-    // The user asked for it: the reason travels with the saved specialist.
-    let reason = "The user asked for GPT-5.5 for its long context.";
-    let models = json!([{"model": "gpt-5.5"}]);
-    let mut h = designed(create(creating(true, vec![])), &on_models(models, reason));
-    let (text, is_error) = result(&mut h);
-    assert!(!is_error, "{text}");
-    let saved = h.rig.store.inner.load_specialists().unwrap();
-    assert_eq!(saved[0].model_reason, reason);
-    assert_eq!(
-        saved[0].graph["stages"][0]["model"]["allow_user_default"],
-        false
-    );
-    h.stop();
 }
 
 #[test]
@@ -325,12 +361,24 @@ fn routing_says_when_no_model_can_handle_the_content_or_the_catalog_is_unreadabl
         create(creating(true, vec![obj_json()])),
         &draft("mesh-checker", true, &["read_file"]),
     );
+    // Nothing reads meshes: the agent is saved, its stage waits, and the
+    // user is asked whether the scout may look for a model.
+    let event = h.next("the request", &|e| {
+        matches!(e, Event::CapabilityNeeded { .. })
+    });
+    let Event::CapabilityNeeded {
+        for_what, status, ..
+    } = event
+    else {
+        unreachable!("{event:?}")
+    };
+    assert_eq!(for_what, "Mesh checker (inspect stage)");
+    assert_eq!(status, CapabilityStatus::Unknown);
     let (text, _) = result(&mut h);
     assert!(
         text.ends_with(
-            "Nothing PolyWright knows of can read model/obj (it reads the meshes). PolyWright is \
-             asking the user whether its provider scout may search the web for a model that can. \
-             The user is asked to connect one when it is dispatched."
+            "PolyWright chose each stage's model: inspect waits for a model, report on \
+             muse-spark-1.3."
         ),
         "{text}"
     );
@@ -340,17 +388,20 @@ fn routing_says_when_no_model_can_handle_the_content_or_the_catalog_is_unreadabl
         .inner
         .on_models(Err(BackendError::Transport("reset".to_string())));
     let mut h = designed(rig, &draft("mesh-checker", true, &["read_file"]));
-    let (text, _) = result(&mut h);
-    assert!(
-        text.ends_with("Could not read which models the task runner can use (could not reach the backend: reset)."),
-        "{text}"
+    // Not the design's fault: it doesn't go back to the creator.
+    let (text, is_error) = result(&mut h);
+    assert!(is_error);
+    assert_eq!(
+        text,
+        "Could not read which models the task runner can use (could not reach the backend: reset)."
     );
+    assert_eq!(h.rig.backend.started().len(), 1);
     h.stop();
 }
 
 #[test]
 fn a_design_that_cannot_be_used_goes_back_as_an_error() {
-    let ids = ["c1", "c2", "c3", "c4", "c5", "c6"];
+    let ids = ["c1", "c2", "c3"];
     let mut steps: Vec<Step> = ids
         .iter()
         .map(|id| calls(vec![call(id, CREATE_SPECIALIST, creating(true, vec![]))]))
@@ -360,7 +411,10 @@ fn a_design_that_cannot_be_used_goes_back_as_an_error() {
     let conversation = h.open();
     h.say(&conversation, "Check my meshes");
     let long = "m".repeat(41);
-    let answers: [(TaskStatus, String); 5] = [
+    // c1: the run failed, which a new design would not fix.
+    // c2: three answers it can't use, each sent back, then an error.
+    // c3: a built-in's id, sent back; then the check can't be made.
+    let answers: [(TaskStatus, String); 6] = [
         (
             TaskStatus::Failed {
                 message: "out of turns".to_string(),
@@ -374,34 +428,28 @@ fn a_design_that_cannot_be_used_goes_back_as_an_error() {
         (TaskStatus::Succeeded, draft("Mesh Checker!", true, &[])),
         (TaskStatus::Succeeded, draft(&long, true, &[])),
         (TaskStatus::Succeeded, draft("coder", true, &[])),
+        (TaskStatus::Succeeded, draft("mesh-checker", true, &[])),
     ];
-    for (status, text) in answers {
+    for (at, (status, text)) in answers.into_iter().enumerate() {
         let task = h.task_started();
+        if at == 5 {
+            h.rig
+                .backend
+                .inner
+                .on_validate_graph(Err(BackendError::Unavailable("lev".to_string())));
+        }
         answer(&h, &task, status, &text);
     }
-    let task = h.task_started();
-    h.rig
-        .backend
-        .inner
-        .on_validate_graph(Err(BackendError::Unavailable("lev".to_string())));
-    answer(
-        &h,
-        &task,
-        TaskStatus::Succeeded,
-        &draft("mesh-checker", true, &[]),
-    );
     h.message("the reply", &|c| {
         *c == MessageContent::Text {
             text: "Done.".to_string(),
         }
     });
-    let request = &h.requests(7)[6];
+    let request = &h.requests(4)[3];
     let expected = [
         "The agent creator failed: out of turns, so there is no new specialist.",
-        "The agent creator's answer was not a specialist definition (",
-        "The agent creator's design cannot be used: its id \"Mesh Checker!\" is not kebab-case",
-        "The agent creator's design cannot be used: its id \"mmmm",
-        "The agent creator's design cannot be used: its id \"coder\" is a built-in specialist's.",
+        "The new agent couldn't be set up: its design still had problems after 3 tries (The \
+         agent creator's design cannot be used: its id \"mmmm",
         "Could not check the design with the task runner (the backend is unavailable: lev).",
     ];
     for (id, start) in ids.iter().zip(expected) {
@@ -409,6 +457,13 @@ fn a_design_that_cannot_be_used_goes_back_as_an_error() {
         assert!(is_error, "{id}");
         assert!(text.starts_with(start), "{id}: {text}");
     }
+    // The tries before the last say what went wrong in them.
+    let fixes: Vec<String> = h.rig.backend.started()[2..4]
+        .iter()
+        .map(|request| request.instructions.clone())
+        .collect();
+    assert!(fixes[0].contains("- The agent creator's answer was not a specialist definition ("));
+    assert!(fixes[1].contains("its id \"Mesh Checker!\" is not kebab-case"));
     assert!(h.rig.store.inner.load_specialists().unwrap().is_empty());
     h.stop();
 }

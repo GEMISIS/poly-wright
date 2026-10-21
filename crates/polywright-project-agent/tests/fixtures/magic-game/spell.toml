@@ -1,0 +1,38 @@
+id = "spell"
+name = "Spell"
+description = "A magic ability the player can cast."
+
+[fields]
+type = "object"
+
+[fields.properties.behavior]
+description = "How it moves and hits."
+type = "string"
+
+[fields.properties.cooldown]
+description = "Seconds between casts."
+type = "number"
+
+[fields.properties.damage]
+description = "Damage per hit."
+type = "number"
+
+[fields.properties.name]
+description = "Spell name."
+type = "string"
+
+[[parts]]
+name = "effect"
+accepts = ["image/*"]
+many = true
+description = "Effect and icon art."
+
+[[refs]]
+name = "art"
+kind = "sprite"
+many = true
+description = "Art used for its effect."
+
+[layout]
+folder = "data/spells"
+file = "{id}-{slot}.{ext}"

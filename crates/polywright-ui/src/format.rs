@@ -40,9 +40,26 @@ pub(crate) fn bytes(size: u64) -> String {
     }
 }
 
+/// A cost in millionths of a dollar, to the cent: `$0.29`; less than a
+/// cent but more than nothing reads `<$0.01`.
+pub(crate) fn dollars(micros: u64) -> String {
+    match micros {
+        1..10_000 => "<$0.01".to_string(),
+        _ => format!("${:.2}", micros as f64 / 1_000_000.0),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cost_reads_in_dollars_and_cents() {
+        assert_eq!(dollars(0), "$0.00");
+        assert_eq!(dollars(9_999), "<$0.01");
+        assert_eq!(dollars(290_654), "$0.29");
+        assert_eq!(dollars(12_345_678), "$12.35");
+    }
 
     #[test]
     fn sizes_read_in_the_largest_unit_that_fits() {

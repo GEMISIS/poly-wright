@@ -29,11 +29,14 @@
 #
 # A specialist may be a workflow over the project's kinds: it consumes items
 # of some and produces items of others. `kinds` lists the project's kinds,
-# and `models` the models the user can reach, with what each takes and
-# makes, in the user's provider order. A design that makes pictures, video,
-# sound or 3D models puts each on an output stage on a model that makes
-# that type (`mode = "output"`, `output_routing`, declared artifacts), and
-# PolyWright checks that the models it names cover its kinds' types.
+# `models` the models the user can reach, and `resolved_models` the model
+# PolyWright picked for each media type the kinds keep, read and made, with
+# the routing rules in effect. A design that makes pictures, video, sound or
+# 3D models puts each on an output stage (`mode = "output"`,
+# `output_routing`, declared artifacts). PolyWright then sets every stage's
+# model in code from what the stage reads and makes, adds a region for each
+# consumed kind's media, and writes `model_reason`; a design with problems
+# it can't fix comes back with the list.
 #
 # The study stage may ask the user (ask_user_choice, ask_user_text,
 # ask_user_confirm) under the ask policy in its prompt.
@@ -90,6 +93,12 @@ description = "The models the user can reach, with what each takes and makes, an
 binds = [{ region = "models" }]
 
 [[graph.inputs]]
+name = "resolved_models"
+type = { kind = "text", multiline = true }
+description = "The models PolyWright chose for the project's media, read and made, and the routing rules in effect: what each stage that handles media runs on."
+binds = [{ region = "resolved_models" }]
+
+[[graph.inputs]]
 name = "autonomy"
 type = { kind = "text", multiline = true }
 description = "How much the user wants to be consulted: their autonomy level and per-category rules, in words. It says which choices to ask about."
@@ -105,6 +114,7 @@ regions = [
     { name = "request", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "kinds", kind = "pinned", budget = "3%", volatility = "stable" },
     { name = "models", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "resolved_models", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
     # Loaded at spawn from the working copy. Missing files are skipped.
     { name = "architecture", kind = "pinned", budget = "3%", volatility = "stable", seed = { files = ["AGENTS.md", "CLAUDE.md", "ARCHITECTURE.md", "README.md"] } },
@@ -139,7 +149,8 @@ content its model must read or write, and the project's kinds it consumes
 and produces. `project` is the project's manifest, `request` the user's own
 words, `kinds` the project's kinds (each one's slots, the file types they
 take, its links and where its files are kept) and `models` the models the
-user can reach, with what each takes and makes.
+user can reach, with what each takes and makes, and `resolved_models` the
+model PolyWright picked for each media type the project keeps.
 
 Asking the user: `autonomy` says how much they want to be consulted.
 Ask only when the answer is not in the inputs, the project's files or
@@ -218,7 +229,8 @@ object (submit_output). `task` says what it is for, whether it must only
 read, the content its model must handle and the kinds it consumes and
 produces; `findings` holds what the study learned about this project;
 `kinds` lists the project's kinds; `models` lists the models the user can
-reach; `examples` holds PolyWright's built-in investigator as JSON, the
+reach; `resolved_models` says which model PolyWright picked for each media
+type, read and made; `examples` holds PolyWright's built-in investigator as JSON, the
 format written out in full.
 
 # The definition
@@ -234,10 +246,8 @@ format written out in full.
 - needs: the content its model must handle that its kinds do not already
   say, each {"mime": "model/obj", "direction": "read" or "write", "why": "a
   few words"}. Leave it empty when consumes and produces say it.
-- model_reason: empty when every stage runs on muse-spark-1.3 alone.
-  Otherwise one sentence saying why a stage names another model: the user
-  asked for it (quote them), or the content needs it, naming the stage and
-  the type it makes.
+- model_reason: leave it empty. PolyWright writes it from the model it
+  picks for each stage.
 - consumes: the kinds in `kinds` whose items it works from, each
   {"kind": "<id>"}, or {"kind": "<id>", "slot": "<slot>"} when only one
   slot matters. Empty when the work is not about the project's items.
@@ -269,14 +279,12 @@ The JSON form of a Leviath blueprint's [graph] table, shaped like `examples`:
 - "stages": two to five. Each has "name", "description", "model", "tools",
   "max_iterations", "max_revisits", a "tool_routing" that sends reads to
   files, and a "system_prompt".
-- "model": {"models": [{"model": "muse-spark-1.3"}],
-  "allow_user_default": false} on every stage: Meta's Muse Spark only,
-  named bare and never with a provider, and no other model standing in.
-  Name another model only when the user asked for it in `task` or
-  `request`, or the content in `needs` or the kinds it produces calls for
-  one Muse cannot handle, and then say why in model_reason. PolyWright puts the model that handles
-  the content first, and refuses a design that names any other model with
-  no model_reason. No "compaction" anywhere.
+- "model": on every stage, the one `resolved_models` gives for what that
+  stage reads and makes: {"models": [{"model": "<that model>"}],
+  "allow_user_default": false}, and {"model": "muse-spark-1.3"} for a stage
+  that only reads and writes text. Use exactly those; PolyWright sets every
+  stage's model from the same table in code, so a stage's model follows from
+  the regions it sees and what it routes. No "compaction" anywhere.
 - "tools": Leviath's built-in tools only: read_file, read_files, list_dir,
   write_file, edit_file, shell, which_command, system_info, context_write,
   context_append, context_read, and submit_output in the output stage. No
@@ -307,7 +315,8 @@ or a storyboard frame for a shot that keeps its characters looking the
 same. Build it as Leviath runs media:
 - A region per kind it consumes whose files are not text: "pinned", named
   after the kind's id (such as "character"), with "accepts" set to that
-  slot's types from `kinds` (such as ["image/*"]). PolyWright puts the files
+  slot's types from `kinds` (such as ["image/*"]); PolyWright adds any you
+  leave out. PolyWright puts the files
   of the items a task is given in the region named after their kind, so a
   stage that draws sees the references that keep the look consistent: a
   character's sheet, a location's plate, the level it is for. What each item
@@ -336,13 +345,12 @@ same. Build it as Leviath runs media:
   ({"duration": 4}), a resolution such as "720p" or an aspect ratio such
   as "16:9". Never a word such as "lowest", "shortest" or "draft", which a
   provider refuses: leave a setting out to get its default.
-- Its model: one from `models` whose "produces" covers the type, first in
-  the user's provider order among those that fit, preferring Meta's own
-  models (such as muse-image-1.0 for pictures) when one fits. Name it bare,
-  {"models": [{"model": "<its id>"}], "allow_user_default": false}, never
-  with a provider: the user's Leviath provider order picks the route. Every
-  stage that plans, reads or writes text stays on muse-spark-1.3, and
-  model_reason names each stage on another model and the type it makes.
+- Its model: the one `resolved_models` names for making that type, as it
+  is written there. Every stage that plans, reads or writes text stays on
+  muse-spark-1.3. When `resolved_models` says a type needs a provider
+  connected, or that nothing makes it, design the stage anyway: PolyWright
+  offers the user the provider and holds the agent's runs until it is
+  connected.
 - needs stays empty: consumes and produces say what its models handle, and
   PolyWright checks the models the graph names against them.
 

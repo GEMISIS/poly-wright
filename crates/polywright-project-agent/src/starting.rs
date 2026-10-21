@@ -35,7 +35,8 @@ use polywright_backend::tools::{
     StepBy, WorkflowStep,
 };
 use polywright_core::ConversationId;
-use polywright_core::capability::{self, CapabilityStatus, ContentNeed};
+use polywright_core::capability::routing::MediaRouting;
+use polywright_core::capability::{CapabilityStatus, ContentNeed};
 use polywright_core::conversation::{ConversationKind, MessageContent, NoticeTone, Role};
 use polywright_core::kind::{
     DEFAULT_LAYOUT_FILE, KindCatalog, KindDef, KindId, KindRef, Layout, PartSlot, RefDef,
@@ -44,7 +45,7 @@ use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA};
 use polywright_core::store::StoreError;
 use serde_json::{Map, Value, json};
 
-use crate::capabilities::Snapshot;
+use crate::capabilities::{Snapshot, stage_status};
 use crate::service::{Service, State};
 use crate::specialists::{creator_task, describe_kinds, describe_needs};
 use crate::tasks::{After, Caller};
@@ -177,9 +178,10 @@ impl Service {
         let Ok(snapshot) = self.snapshot() else {
             return Vec::new();
         };
+        let (project, user) = self.routing_tables();
         needs
             .into_iter()
-            .filter_map(|(agent, needs)| reach(agent, &needs, &snapshot))
+            .filter_map(|(agent, needs)| reach(agent, &needs, &snapshot, (&project, &user)))
             .collect()
     }
 
@@ -200,15 +202,15 @@ impl Service {
         &self,
         id: &ConversationId,
         needs: Vec<ContentNeed>,
-        (models, providers, order): &Snapshot,
+        snapshot: &Snapshot,
     ) -> String {
         let mut lines = Vec::new();
         let mut unknown = false;
-        let order = crate::capabilities::meta_first(order);
+        let (project, user) = self.routing_tables();
         for need in needs {
             let one = std::slice::from_ref(&need);
             let what = describe_needs(one);
-            let status = capability::check(one, models, providers, &order, false);
+            let status = stage_status(one, snapshot, (&project, &user));
             lines.push(match &status {
                 CapabilityStatus::Available { route } => format!(
                     "- {what}: {}/{}, which the user has set up, can, so an agent can do it.",
@@ -320,6 +322,11 @@ impl Service {
     /// conversation.
     pub(crate) fn answer_design(self: &Arc<Self>, caller: &Caller, output: String, is_error: bool) {
         let After::Starting(agent) = &caller.after else {
+            // The user hears of a design that failed too, not only the
+            // Project Agent.
+            if is_error {
+                self.design_notice(caller, output.trim().to_string(), NoticeTone::Warning);
+            }
             return self.complete(&caller.conversation, &caller.call, output, is_error);
         };
         let mut state = self.state();
@@ -523,7 +530,7 @@ fn fields_schema(fields: &[ProposedField]) -> Result<Option<Value>, String> {
 
 /// The agent creator's task for `agent`: its brief, and the id and name
 /// the project's panels and workflow know it by.
-fn starting_task(agent: &ProposedAgent) -> String {
+pub(crate) fn starting_task(agent: &ProposedAgent) -> String {
     format!(
         "{}\n\nIt is one of the agents a new project starts with. Give it the id \"{}\" and the \
          name \"{}\": the project's panels and workflow name it so.",
@@ -554,13 +561,17 @@ fn probe(agent: &ProposedAgent) -> ProjectSpecialist {
 /// The line saying `agent` can't run yet, when no model the user has set
 /// up handles one of `needs`, and what could; `None` when they all have
 /// one.
-fn reach(agent: &ProposedAgent, needs: &[ContentNeed], snapshot: &Snapshot) -> Option<String> {
-    let (models, providers, order) = snapshot;
+fn reach(
+    agent: &ProposedAgent,
+    needs: &[ContentNeed],
+    snapshot: &Snapshot,
+    tables: (&MediaRouting, &MediaRouting),
+) -> Option<String> {
     let mut missing = Vec::new();
     let mut could = Vec::new();
     for need in needs {
         let need = std::slice::from_ref(need);
-        match capability::check(need, models, providers, order, false) {
+        match stage_status(need, snapshot, tables) {
             CapabilityStatus::Available { .. } => continue,
             CapabilityStatus::NeedsProvider { offer } => could.push(format!(
                 "{} has a model that can, once you connect it",

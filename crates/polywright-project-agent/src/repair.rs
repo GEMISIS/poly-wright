@@ -1,0 +1,377 @@
+//! Repairing an agent creator's design in code, before anything is checked
+//! or shown: what a model writes loosely is made exact here, so a design
+//! never fails on what PolyWright can work out itself.
+//!
+//! - **Region shapes** ([`region_shapes`]): a history or window region
+//!   written flat (`"kind": "compact_history", "source": "files"`) is folded
+//!   into the kind table Leviath reads.
+//! - **Kind regions** ([`kind_regions`]): each kind the agent consumes
+//!   whose slots take media gets a region named after it, taking those
+//!   types, which is where a dispatch puts its items' files
+//!   ([`crate::items::region_for`]).
+//! - **Stage needs** ([`stage_needs`]): what each stage reads (the types
+//!   of the regions it sees) and writes (what its output routes and
+//!   declares), which the resolver picks its model by.
+//! - **Models** ([`apply_picks`]): each stage's model list becomes the
+//!   resolver's pick, with no stand-in.
+
+use leviath_core::mime::MimeRegistry;
+use polywright_core::capability::resolve::{StageNeed, StagePick};
+use polywright_core::capability::{ContentNeed, Direction};
+use polywright_core::kind::{KindCatalog, KindRef};
+use polywright_core::specialist::needs_a_model;
+use serde_json::{Map, Value, json};
+
+/// The fields a region table takes, beside its kind; anything else written
+/// beside a kind word belongs inside the kind.
+const REGION_FIELDS: [&str; 13] = [
+    "name",
+    "kind",
+    "budget",
+    "compact_at",
+    "description",
+    "describe_in_prompt",
+    "required",
+    "required_message",
+    "summarizable",
+    "admission",
+    "volatility",
+    "seed",
+    "accepts",
+];
+
+/// The window settings a sliding window keeps under `eviction`.
+const EVICTION_FIELDS: [&str; 1] = ["bulk"];
+
+/// The budget a kind region added here gets.
+pub(crate) const KIND_REGION_BUDGET: &str = "5%";
+
+/// Fold a region's settings written beside its kind word into the kind
+/// table, as Leviath reads them: `{"kind": "sliding_window", "max_items":
+/// 40, "bulk": 20}` becomes `{"kind": {"kind": "sliding_window",
+/// "max_items": 40, "eviction": {"bulk": 20}}}`.
+pub(crate) fn region_shapes(graph: &mut Value) {
+    shape_layout(graph.get_mut("layout"));
+    let stages = graph.get_mut("stages").and_then(Value::as_array_mut);
+    for stage in stages.into_iter().flatten() {
+        shape_layout(stage.get_mut("layout"));
+    }
+}
+
+/// [`region_shapes`] for one layout.
+fn shape_layout(layout: Option<&mut Value>) {
+    let regions = layout
+        .and_then(|layout| layout.get_mut("regions"))
+        .and_then(Value::as_array_mut);
+    for region in regions
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object_mut)
+    {
+        shape(region);
+    }
+}
+
+/// [`region_shapes`] for one region.
+fn shape(region: &mut Map<String, Value>) {
+    let Some(word) = region
+        .get("kind")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+    else {
+        return;
+    };
+    let loose: Vec<String> = region
+        .keys()
+        .filter(|key| !REGION_FIELDS.contains(&key.as_str()))
+        .cloned()
+        .collect();
+    if loose.is_empty() {
+        return;
+    }
+    let mut kind = Map::new();
+    kind.insert("kind".to_string(), json!(word));
+    let mut eviction = Map::new();
+    for key in loose {
+        let value = region.remove(&key).unwrap_or_default();
+        match EVICTION_FIELDS.contains(&key.as_str()) {
+            true => eviction.insert(key, value),
+            false => kind.insert(key, value),
+        };
+    }
+    if !eviction.is_empty() {
+        kind.insert("eviction".to_string(), Value::Object(eviction));
+    }
+    region.insert("kind".to_string(), Value::Object(kind));
+}
+
+/// The media types of `kind`'s slots in `catalog`: those a model has to
+/// read or write, each once.
+pub(crate) fn media_types(
+    kind: &KindRef,
+    catalog: &KindCatalog,
+    registry: &MimeRegistry,
+) -> Vec<String> {
+    let mut types: Vec<String> = Vec::new();
+    for slot in kind.slots(catalog) {
+        for pattern in &slot.accepts {
+            if needs_a_model(pattern, registry) && !types.contains(pattern) {
+                types.push(pattern.clone());
+            }
+        }
+    }
+    types
+}
+
+/// Give each kind in `consumes` whose slots take media a region named after
+/// it that takes those types, where a dispatch puts its items' files: a
+/// region of that name without `accepts` gets them. Returns what was added
+/// or changed, in words.
+pub(crate) fn kind_regions(
+    graph: &mut Value,
+    consumes: &[KindRef],
+    catalog: &KindCatalog,
+    registry: &MimeRegistry,
+) -> Vec<String> {
+    let mut done = Vec::new();
+    for kind in consumes {
+        let types = media_types(kind, catalog, registry);
+        if types.is_empty() {
+            continue;
+        }
+        let name = kind.kind.as_str();
+        let Some(regions) = graph
+            .get_mut("layout")
+            .and_then(|layout| layout.get_mut("regions"))
+            .and_then(Value::as_array_mut)
+        else {
+            continue;
+        };
+        match regions.iter_mut().find(|region| region["name"] == name) {
+            Some(region) if region.get("accepts").is_some() => {}
+            Some(region) => {
+                region["accepts"] = json!(types);
+                done.push(format!("the {name} region now takes {}", types.join(", ")));
+            }
+            None => {
+                regions.push(json!({
+                    "name": name,
+                    "kind": "pinned",
+                    "budget": KIND_REGION_BUDGET,
+                    "volatility": "stable",
+                    "accepts": types,
+                }));
+                done.push(format!(
+                    "added a {name} region for its {}",
+                    types.join(", ")
+                ));
+            }
+        }
+    }
+    done
+}
+
+/// Give `graph` a text input `name` bound to a region of its own, when it
+/// has neither: a project agent hears what every built-in one does.
+pub(crate) fn text_input(graph: &mut Value, name: &str) {
+    let named = |list: &Value| {
+        list.as_array()
+            .is_some_and(|items| items.iter().any(|item| item["name"] == name))
+    };
+    if named(&graph["inputs"]) || named(&graph["layout"]["regions"]) {
+        return;
+    }
+    let regions = graph
+        .get_mut("layout")
+        .and_then(|layout| layout.get_mut("regions"))
+        .and_then(Value::as_array_mut);
+    let Some(regions) = regions else {
+        return;
+    };
+    regions.push(json!({"name": name, "kind": "pinned", "budget": "2%", "volatility": "stable"}));
+    let input = json!({
+        "name": name,
+        "type": {"kind": "text", "multiline": true},
+        "description": "Which models make and read the project's media, and which agents.",
+        "binds": [{"region": name}],
+    });
+    match graph.get_mut("inputs").and_then(Value::as_array_mut) {
+        Some(inputs) => inputs.push(input),
+        None => graph["inputs"] = json!([input]),
+    }
+}
+
+/// The strings of `value`'s array, or none.
+fn strings(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect()
+}
+
+/// Push `item` onto `list` unless it is there.
+fn push_new(list: &mut Vec<String>, item: String) {
+    if !list.contains(&item) {
+        list.push(item);
+    }
+}
+
+/// What each stage of `graph` needs its model to handle beyond text: the
+/// media types of the regions it sees (its own layout's or the graph's,
+/// less what it hides), and of what it routes and declares as output.
+pub(crate) fn stage_needs(graph: &Value, registry: &MimeRegistry) -> Vec<StageNeed> {
+    let media = |pattern: &str| needs_a_model(pattern, registry);
+    let stages = graph["stages"].as_array().into_iter().flatten();
+    stages
+        .map(|stage| {
+            let layout = match stage["layout"]["regions"].is_array() {
+                true => &stage["layout"],
+                false => &graph["layout"],
+            };
+            let hidden = strings(stage.get("hide"));
+            let mut reads = Vec::new();
+            let seen = layout["regions"].as_array().into_iter().flatten();
+            for region in seen.filter(|region| {
+                region["name"]
+                    .as_str()
+                    .is_none_or(|name| !hidden.iter().any(|hide| hide == name))
+            }) {
+                for pattern in strings(region.get("accepts")) {
+                    if media(&pattern) {
+                        push_new(&mut reads, pattern);
+                    }
+                }
+            }
+            let mut writes = Vec::new();
+            let routed = stage["output_routing"].as_object().into_iter().flatten();
+            for (pattern, _) in routed {
+                if media(pattern) {
+                    push_new(&mut writes, pattern.clone());
+                }
+            }
+            let declared = stage["output"]["artifacts"]
+                .as_array()
+                .into_iter()
+                .flatten();
+            for artifact in declared {
+                let pattern = artifact["mime_type"].as_str().unwrap_or_default();
+                if media(pattern) {
+                    push_new(&mut writes, pattern.to_string());
+                }
+            }
+            let tools = strings(stage.get("tools"))
+                .iter()
+                .any(|tool| tool != "submit_output");
+            StageNeed {
+                stage: stage["name"].as_str().unwrap_or_default().to_string(),
+                reads,
+                writes,
+                tools,
+            }
+        })
+        .collect()
+}
+
+/// [`stage_needs`], with `declared` (what the design or its request said the
+/// agent's models must handle) added where it belongs: what it reads to
+/// every stage that works with tools, what it writes to the output stages.
+pub(crate) fn stage_needs_with(
+    graph: &Value,
+    registry: &MimeRegistry,
+    declared: &[ContentNeed],
+) -> Vec<StageNeed> {
+    let mut needs = stage_needs(graph, registry);
+    let outputs: Vec<bool> = graph["stages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|stage| stage["mode"] == "output")
+        .collect();
+    for (need, output) in needs.iter_mut().zip(outputs) {
+        // A type the design names is kept even when its bytes are text (an
+        // OBJ mesh): it said a model must handle it. Text itself is not.
+        let named = declared
+            .iter()
+            .filter(|want| !matches!(want.mime.split_once('/'), Some(("text" | "*", _)) | None));
+        for want in named {
+            match (want.direction, output) {
+                (Direction::Read, false) if need.tools => {
+                    push_new(&mut need.reads, want.mime.clone())
+                }
+                (Direction::Write, true) => push_new(&mut need.writes, want.mime.clone()),
+                _ => {}
+            }
+        }
+    }
+    needs
+}
+
+/// Every need of `stages`, each content type and direction once.
+pub(crate) fn all_content(stages: &[StageNeed]) -> Vec<ContentNeed> {
+    let mut all: Vec<ContentNeed> = Vec::new();
+    for need in stages.iter().flat_map(StageNeed::content) {
+        let known = all
+            .iter()
+            .any(|have| have.mime == need.mime && have.direction == need.direction);
+        if !known {
+            all.push(need);
+        }
+    }
+    all
+}
+
+/// Set each stage's model list to its pick in `picks`, by stage name, with
+/// no stand-in. A pick with no model (nothing known handles the stage's
+/// content) leaves the stage as it was.
+pub(crate) fn apply_picks(graph: &mut Value, picks: &[(String, StagePick)]) {
+    let stages = graph
+        .get_mut("stages")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten();
+    for stage in stages {
+        let name = stage["name"].as_str().unwrap_or_default().to_string();
+        let entry = picks
+            .iter()
+            .find(|(stage, _)| *stage == name)
+            .and_then(|(_, pick)| pick.entry());
+        if let Some(entry) = entry {
+            stage["model"]["models"] = json!([entry]);
+            stage["model"]["allow_user_default"] = json!(false);
+        }
+    }
+}
+
+/// Pin the stage `stage`'s bare model to `pick`'s provider: Leviath routes
+/// the bare name somewhere that doesn't serve it.
+pub(crate) fn pin(graph: &mut Value, stage: &str, pick: &StagePick) {
+    let Some(route) = pick.route() else {
+        return;
+    };
+    let pinned = StagePick::Model {
+        route: route.clone(),
+        bare: false,
+    };
+    apply_picks(graph, &[(stage.to_string(), pinned)]);
+}
+
+/// The stages `issue` (one of Leviath's validation issues) says name a
+/// model no provider it routes to serves, among `stages`.
+pub(crate) fn unserved<'a>(issue: &str, stages: &'a [String]) -> Vec<&'a String> {
+    if !issue.contains("does not serve") {
+        return Vec::new();
+    }
+    stages
+        .iter()
+        .filter(|stage| {
+            issue.contains(&format!("stages.{stage}.model"))
+                || issue.contains(&format!("'{stage}'"))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

@@ -12,8 +12,11 @@
 
 use std::collections::BTreeSet;
 
+use polywright_core::capability::resolve::Scope;
+use polywright_core::capability::routing::RoutingView;
 use polywright_core::capability::{
-    CapabilityStatus, ConnectHow, ContentNeed, ModelRoute, ProviderOffer, ScoutFinding,
+    CapabilityStatus, ConnectHow, ContentNeed, Direction, ModelInfo, ModelRoute, ProviderInfo,
+    ProviderOffer, ScoutFinding,
 };
 use polywright_core::specialist::{AgentSummary, ProjectSpecialist};
 use polywright_core::{CapabilityRequestId, Command, SpecialistProposalId};
@@ -36,6 +39,26 @@ pub(crate) struct Agents {
     pub(crate) requests: Vec<Request>,
     /// Sign-in pages to open in the browser, oldest first.
     urls: Vec<String>,
+    /// The routing tables and what is in effect, once the worker has read
+    /// them.
+    pub(crate) routing: Option<Box<RoutingView>>,
+    /// The models that could handle one content type, as last listed.
+    pub(crate) candidates: Option<RouteCandidates>,
+}
+
+/// The models the worker listed for one content type, direction and use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RouteCandidates {
+    /// The content type.
+    pub(crate) mime: String,
+    /// The direction.
+    pub(crate) direction: Direction,
+    /// The use.
+    pub(crate) scope: Scope,
+    /// The models, set-up ones first.
+    pub(crate) models: Vec<ModelInfo>,
+    /// Their providers.
+    pub(crate) providers: Vec<ProviderInfo>,
 }
 
 /// A specialist the agent creator designed, for the user to accept or

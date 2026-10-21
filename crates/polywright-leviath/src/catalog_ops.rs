@@ -12,11 +12,25 @@ use serde::Deserialize;
 
 use crate::ops::Issue;
 
-/// One page of the model catalog.
+/// One page of the models Leviath can route to now, with their prices.
 pub const MODELS: &str = "query PolywrightModels($after: Cursor) {
   models(first: 200, after: $after) {
     cursor
-    results { modelId providerName displayName supportsTools inputTypes outputTypes }
+    results {
+      modelId providerName displayName supportsTools inputTypes outputTypes
+      pricing { inputPerMtok outputPerMtok }
+    }
+  }
+}";
+
+/// One page of the models this build of Leviath knows on providers this
+/// machine has not set up: what connecting a provider would bring.
+pub const CATALOG: &str = "query PolywrightCatalog($after: Cursor) {
+  catalog(first: 200, after: $after, filter: { isConfigured: { eq: false } }) {
+    cursor
+    results {
+      modelId providerName displayName supportsTools inputTypes outputTypes isConfigured auth
+    }
   }
 }";
 
@@ -111,6 +125,57 @@ pub struct ModelRow {
     pub input_types: Vec<String>,
     /// The mime patterns it produces.
     pub output_types: Vec<String>,
+    /// What it costs, when Leviath's price file knows.
+    #[serde(default)]
+    pub pricing: Option<PricingRow>,
+}
+
+/// A model's price per million tokens, as Leviath's exact decimals.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PricingRow {
+    /// Input tokens, per million.
+    pub input_per_mtok: String,
+    /// Output tokens, per million.
+    pub output_per_mtok: String,
+}
+
+/// One model of the catalog, as [`CATALOG`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogRow {
+    /// The model id, as its provider names it.
+    pub model_id: String,
+    /// The provider's registry name.
+    pub provider_name: String,
+    /// The name to show.
+    pub display_name: Option<String>,
+    /// Whether it takes tools.
+    pub supports_tools: bool,
+    /// The mime patterns it takes.
+    pub input_types: Vec<String>,
+    /// The mime patterns it produces.
+    pub output_types: Vec<String>,
+    /// Whether this machine has its provider set up.
+    pub is_configured: bool,
+    /// What connecting its provider takes.
+    pub auth: AuthKind,
+}
+
+/// One page of the catalog.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CatalogPage {
+    /// Where the next page starts; `None` on the last.
+    pub cursor: Option<String>,
+    /// The models.
+    pub results: Vec<CatalogRow>,
+}
+
+/// `{ catalog }` from [`CATALOG`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CatalogData {
+    /// The page.
+    pub catalog: CatalogPage,
 }
 
 /// One page of models.
