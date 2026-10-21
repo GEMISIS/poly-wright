@@ -9,6 +9,7 @@
 //! | `ready` | none | `pipeui.ready()`: replay the latest value of every accepted port |
 //! | `emit` | `port`, `mime`, `encoding`, `data` | `pipeui.emit(port, value)` |
 //! | `focus`, `blur` | none | the page took or gave up the keyboard |
+//! | `problem` | `kind`, `text` | the page failed: an error, a rejection, a load, or blocked code ([`crate::problems`]) |
 //!
 //! An emit is checked against the instance's declared output ports: the
 //! port must be one, the media type must fit it, and the payload is at
@@ -30,6 +31,7 @@ use serde_json::{Value, json};
 
 use crate::page::Ports;
 use crate::pipe::{INLINE_MAX, PipeStore, Piped};
+use crate::problems::{PageProblem, ProblemKind};
 use crate::{Urls, base64};
 
 /// The most bytes an emitted payload holds, once decoded.
@@ -93,6 +95,8 @@ pub enum PageMessage {
         /// The data.
         data: Value,
     },
+    /// The page reported a problem.
+    Problem(PageProblem),
 }
 
 /// Read a page's message.
@@ -110,7 +114,7 @@ pub fn parse(body: &str) -> Result<PageMessage, String> {
         value
             .get(name)
             .and_then(Value::as_str)
-            .ok_or_else(|| format!("an emit needs a \"{name}\" string"))
+            .ok_or_else(|| format!("a message needs a \"{name}\" string"))
     };
     match value.get("t").and_then(Value::as_str) {
         Some("hello") => Ok(PageMessage::Hello),
@@ -127,8 +131,14 @@ pub fn parse(body: &str) -> Result<PageMessage, String> {
                 data: value.get("data").cloned().unwrap_or(Value::Null),
             })
         }
+        Some("problem") => {
+            let kind = text("kind")?;
+            let kind = ProblemKind::parse(kind)
+                .ok_or_else(|| format!("{kind:?} is not a kind of problem"))?;
+            Ok(PageMessage::Problem(PageProblem::new(kind, text("text")?)))
+        }
         Some(other) => Err(format!(
-            "{other:?} is not a message; they are hello, ready, emit, focus and blur"
+            "{other:?} is not a message; they are hello, ready, emit, focus, blur and problem"
         )),
         None => Err("a message has no \"t\"".to_owned()),
     }

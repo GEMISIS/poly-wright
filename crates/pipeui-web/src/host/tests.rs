@@ -254,6 +254,44 @@ fn emits_are_checked_and_refusals_reach_the_console() {
 }
 
 #[test]
+fn a_burst_of_values_is_coalesced_to_the_latest_but_every_event_passes() {
+    let mut rig = Rig::new();
+    let page = video();
+    rig.sync(std::slice::from_ref(&page));
+    for n in 0..60 {
+        rig.post(
+            &page,
+            json!({"t": "emit", "port": "time", "mime": "application/json", "encoding": "json", "data": n}),
+        );
+        if n % 20 == 0 {
+            rig.post(
+                &page,
+                json!({"t": "emit", "port": "click", "mime": EVENT, "encoding": "json", "data": {"type": "click", "value": n}}),
+            );
+        }
+    }
+    let emitted = rig.host.drain();
+    let seen: Vec<(String, String)> = emitted
+        .iter()
+        .map(|emit| {
+            let payload = emit.signal.payload().expect("a payload");
+            (
+                emit.port.clone(),
+                payload.as_text().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    let want = [
+        ("click", r#"{"type":"click","value":0}"#),
+        ("click", r#"{"type":"click","value":20}"#),
+        ("click", r#"{"type":"click","value":40}"#),
+        ("time", "59"),
+    ]
+    .map(|(port, text)| (port.to_owned(), text.to_owned()));
+    assert_eq!(seen, want);
+}
+
+#[test]
 fn messages_from_elsewhere_or_closed_views_are_dropped() {
     let mut rig = Rig::new();
     rig.sync(&[video()]);
@@ -306,6 +344,65 @@ fn a_replay_that_cant_be_handed_over_is_a_problem() {
     let problems = rig.host.take_problems();
     assert_eq!(problems.len(), 1);
     assert!(problems[0].why.starts_with("src: ../x: "), "{problems:?}");
+}
+
+#[test]
+fn a_pages_problems_are_kept_until_it_reloads_or_closes() {
+    let mut rig = Rig::new();
+    let page = webview();
+    let key = page.key.clone();
+    rig.sync(std::slice::from_ref(&page));
+    rig.post(&page, json!({"t": "hello"}));
+    rig.host.drain();
+    assert!(
+        rig.host.take_page_problems().is_empty(),
+        "a first load changes nothing"
+    );
+    let error = json!({"t": "problem", "kind": "error", "text": "x is not defined"});
+    rig.post(&page, error.clone());
+    rig.post(&page, error);
+    rig.post(
+        &page,
+        json!({"t": "problem", "kind": "csp-inline", "text": "onclick"}),
+    );
+    rig.host.drain();
+    let reported = rig.host.take_page_problems();
+    assert_eq!(reported.len(), 1);
+    assert_eq!(reported[0].key, key);
+    let texts: Vec<&str> = reported[0]
+        .problems
+        .iter()
+        .map(|p| p.text.as_str())
+        .collect();
+    assert_eq!(texts, ["x is not defined", "onclick"]);
+    rig.post(
+        &page,
+        json!({"t": "problem", "kind": "error", "text": "x is not defined"}),
+    );
+    rig.host.drain();
+    assert!(rig.host.take_page_problems().is_empty(), "nothing new");
+    rig.post(&page, json!({"t": "hello"}));
+    rig.host.drain();
+    let reloaded = rig.host.take_page_problems();
+    assert_eq!((reloaded.len(), reloaded[0].problems.len()), (1, 0));
+    rig.post(
+        &page,
+        json!({"t": "problem", "kind": "load", "text": "<img> a.png"}),
+    );
+    rig.host.drain();
+    assert_eq!(rig.host.take_page_problems()[0].problems.len(), 1);
+    rig.sync(&[]);
+    let closed = rig.host.take_page_problems();
+    assert_eq!(
+        (closed[0].key.as_str(), closed[0].problems.len()),
+        (key.as_str(), 0)
+    );
+    rig.sync(&[video()]);
+    rig.sync(&[]);
+    assert!(
+        rig.host.take_page_problems().is_empty(),
+        "no problems, nothing cleared"
+    );
 }
 
 #[test]

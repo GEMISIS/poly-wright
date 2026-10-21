@@ -12,18 +12,21 @@
 //! [`PipeCommand`]s: element events, the panel coming on and off screen,
 //! approvals, cancels, "Ask the agent to fix", pictures to decode, and the
 //! panel's UI state (tabs, drafts) once it has settled for [`SAVE_AFTER`].
+//! What goes wrong in a web surface's page shows as that element's issue
+//! ([`PipeView::page_issue`]), so "Ask the agent to fix" sends it on.
 
 pub(crate) mod host;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use eframe::egui::{self, ColorImage, Context, Ui};
 use pipeui_core::Catalog;
 use pipeui_core::compile::Compiled;
 use pipeui_core::diag::{Diagnostic, Report};
-use pipeui_core::engine::{NodeState, RunId};
+use pipeui_core::engine::{NodeState, RunId, Update};
 use pipeui_egui::{ImageCache, ImageKey, PanelView, Picture, UiState};
+use pipeui_web::PageProblems;
 use polywright_core::Command;
 use polywright_core::panel::PanelStorage;
 use polywright_core::worker::{DecodedImage, ImageSource, PipeCommand, PipePanel};
@@ -64,6 +67,8 @@ pub(crate) struct PipeView {
     seen: UiState,
     /// When the UI state last changed, while that is not saved.
     changed_at: Option<f64>,
+    /// The elements whose issue is their page's problems.
+    paged: BTreeSet<String>,
 }
 
 impl PipeView {
@@ -83,6 +88,33 @@ impl PipeView {
             seen: saved.clone(),
             saved,
             changed_at: None,
+            paged: BTreeSet::new(),
+        }
+    }
+
+    /// Show `problems`, its page's, as the issue of the element `element`
+    /// (its id, or its pointer); once they are gone, clear the issue only
+    /// if they set it.
+    pub(crate) fn page_issue(&mut self, element: &str, problems: &PageProblems) {
+        let mut pointer = element.to_owned();
+        self.compiled.doc.ui.walk("/ui", &mut |at, el| {
+            if el.id.as_deref() == Some(element) {
+                pointer = at.to_owned();
+            }
+        });
+        let issue = problems.diagnostic(&pointer);
+        let change = match &issue {
+            Some(_) => {
+                self.paged.insert(element.to_owned());
+                true
+            }
+            None => self.paged.remove(element),
+        };
+        if change {
+            self.view.apply(vec![Update::Issue {
+                node: element.to_owned(),
+                issue,
+            }]);
         }
     }
 
@@ -194,6 +226,11 @@ impl PipeViews {
         for (panel, updates) in pipes.take_updates() {
             if let Some(view) = self.views.get_mut(&panel) {
                 view.view.apply(updates);
+            }
+        }
+        for (panel, element, problems) in web::take_page_problems(egui) {
+            if let Some(view) = self.views.get_mut(&panel) {
+                view.page_issue(&element, &problems);
             }
         }
         for (panel, key, image) in pipes.take_images() {

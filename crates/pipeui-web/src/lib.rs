@@ -18,7 +18,8 @@
 //! - [`csp`]: the content security policy every response carries.
 //! - [`bridge`] and [`script`]: `window.pipeui` (`on`, `ready`, `emit`,
 //!   `theme`, `onTheme`), each message checked against the instance's
-//!   declared ports ([`registry`]).
+//!   declared ports ([`registry`]); what goes wrong in a page comes back
+//!   as [`problems`], for its element's issue strip.
 //! - [`views`]: the webviews' lifecycle, frame by frame, with the jank
 //!   fixes: a covered view is parked off-window instead of hidden, size
 //!   changes are coalesced, and every change is counted ([`stats`]).
@@ -45,6 +46,7 @@ pub mod libs;
 pub mod occlusion;
 pub mod page;
 pub mod pipe;
+pub mod problems;
 pub mod registry;
 pub mod script;
 pub mod serve;
@@ -59,6 +61,7 @@ pub use inbox::{Incoming, Messenger};
 pub use occlusion::{Layer, LayerKind, place};
 pub use page::{ElementContext, Port, Ports, Source, WebPage};
 pub use pipe::PipeStore;
+pub use problems::{PageProblem, PageProblems, ProblemKind};
 pub use serve::{Response, Server};
 pub use stats::WebStats;
 pub use url::{UrlStyle, Urls};

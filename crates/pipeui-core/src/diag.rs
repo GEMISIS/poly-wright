@@ -104,6 +104,9 @@ pub enum Code {
     Secret,
     /// A runtime failure on a node (shown on its element).
     Runtime,
+    /// Code in a webview's page its content security policy never runs:
+    /// an inline event handler (`onclick=`) or a `javascript:` URL.
+    WebBlocked,
 }
 
 impl Code {
@@ -150,6 +153,7 @@ impl Code {
             Self::Unused => "unused",
             Self::Secret => "secret",
             Self::Runtime => "runtime",
+            Self::WebBlocked => "web-blocked",
         }
     }
 }
@@ -413,6 +417,7 @@ mod tests {
             Code::Unused,
             Code::Secret,
             Code::Runtime,
+            Code::WebBlocked,
         ];
         for code in all {
             let json = serde_json::to_value(code).unwrap();

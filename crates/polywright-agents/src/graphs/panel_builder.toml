@@ -181,7 +181,10 @@ in a panel only when the project is software.
    .polywright/local/panels/<id>/ when `storage` is local): JS transforms in
    transforms/ (each with inline tests in the document), web pages in web/,
    JSON Schema files in schemas/. Prefer a builtin transform to a script,
-   and a native element to a web page.
+   and a native element to a web page. For a preview of an app with no web
+   UI, read the UI source files your brief names and draw a faithful mock
+   of its window (the app-mock recipe): its real layout, widgets, sizes,
+   labels, colours and fonts, never a text summary.
 3. Submit the panel with submit_output, as JSON: {"id", "title",
    "description", "pipeui"}, where pipeui is a panel document in `guide`'s
    format whose sources read the files you wrote, whose commands are the

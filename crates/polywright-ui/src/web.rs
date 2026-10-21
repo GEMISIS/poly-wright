@@ -23,7 +23,9 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Color32, Context, Id, LayerId, Order, Rect, Vec2, emath::TSTransform};
 use pipeui_core::payload::{ContentHash, Payload, Signal};
-use pipeui_web::{Emitted, Frame, Layer, LayerKind, PixelRect, Placement, Theme, WebStats};
+use pipeui_web::{
+    Emitted, Frame, Layer, LayerKind, PageProblems, PixelRect, Placement, Theme, WebStats,
+};
 
 use crate::theme::{palette, radius};
 
@@ -52,6 +54,10 @@ pub trait WebPanels {
     /// What the pipeui pages emitted since the last call, each checked
     /// against its view's declared ports.
     fn drain(&mut self) -> Vec<Emitted>;
+
+    /// Each pipeui view whose page's problems changed since the last call,
+    /// with all of them since it last loaded (none when it reloaded).
+    fn take_page_problems(&mut self) -> Vec<PageProblems>;
 
     /// The project files `paths` changed: live sites serving them reload.
     fn files_changed(&mut self, paths: &[String]);
@@ -124,6 +130,9 @@ pub(crate) struct WebState {
     /// Project files that changed, for the host's live reload after this
     /// frame.
     pub(crate) files_changed: Vec<String>,
+    /// The pages' problems the host reported, for their elements' issue
+    /// strips next frame.
+    pub(crate) page_problems: Vec<PageProblems>,
 }
 
 /// Where [`WebState`] is kept.
@@ -445,6 +454,31 @@ pub(crate) fn frame(ctx: &Context, now: f64) -> Frame {
         pressed_outside,
         now,
     }
+}
+
+/// What went wrong in the host's pipeui pages, for their elements to
+/// show next frame.
+pub(crate) fn page_problems(ctx: &Context, problems: Vec<PageProblems>) {
+    state(ctx, |web| web.page_problems.extend(problems));
+}
+
+/// The pages' problems reported since the last call, each with the panel
+/// and the element (its id, or its pointer) whose view it is; a view no
+/// longer known is left out.
+pub(crate) fn take_page_problems(ctx: &Context) -> Vec<(String, String, PageProblems)> {
+    state(ctx, |web| {
+        let problems = std::mem::take(&mut web.page_problems);
+        let known = &web.known;
+        problems
+            .into_iter()
+            .filter_map(|problems| {
+                let page = known.iter().find(|page| page.key() == problems.key)?;
+                let prefix = format!("{}:", page.panel);
+                let element = problems.key.strip_prefix(&prefix).unwrap_or(&problems.key);
+                Some((page.panel.clone(), element.to_owned(), problems))
+            })
+            .collect()
+    })
 }
 
 /// The views whose webview could not be made, with why.

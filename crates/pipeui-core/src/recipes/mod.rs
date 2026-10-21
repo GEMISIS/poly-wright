@@ -146,6 +146,15 @@ pub const RECIPES: &[Recipe] = &[
         panel: include_str!("file-explorer/panel.json"),
         assets: &[],
     },
+    Recipe {
+        name: "app-mock",
+        summary: "Preview a desktop app with no web UI (here a Qt calculator built in C++): a faithful hand-made mock of its window from its UI code (layout, widgets, sizes, labels, its own colours and fonts) in a webview, its simple behaviour mirrored in JS, with ports both ways (widget and state out, state and appearance in) and a note when the UI code changes so the agent redraws it.",
+        panel: include_str!("app-mock/panel.json"),
+        assets: &[
+            ("web/mock.html", include_str!("app-mock/web/mock.html")),
+            ("web/mock.js", include_str!("app-mock/web/mock.js")),
+        ],
+    },
 ];
 
 /// Every recipe.

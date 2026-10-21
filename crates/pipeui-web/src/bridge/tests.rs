@@ -66,23 +66,45 @@ fn what_is_not_a_message_says_why() {
     assert_eq!(parse("{}"), Err("a message has no \"t\"".to_owned()));
     assert_eq!(
         parse(r#"{"t":"run"}"#),
-        Err("\"run\" is not a message; they are hello, ready, emit, focus and blur".to_owned())
+        Err(
+            "\"run\" is not a message; they are hello, ready, emit, focus, blur and problem"
+                .to_owned()
+        )
     );
     assert_eq!(
         parse(r#"{"t":"emit","port":"p","mime":"text/plain"}"#),
-        Err("an emit needs a \"encoding\" string".to_owned())
+        Err("a message needs a \"encoding\" string".to_owned())
     );
     assert_eq!(
         parse(r#"{"t":"emit","mime":"text/plain","encoding":"utf8"}"#),
-        Err("an emit needs a \"port\" string".to_owned())
+        Err("a message needs a \"port\" string".to_owned())
     );
     assert_eq!(
         parse(r#"{"t":"emit","port":"p","encoding":"utf8"}"#),
-        Err("an emit needs a \"mime\" string".to_owned())
+        Err("a message needs a \"mime\" string".to_owned())
     );
     assert_eq!(
         parse(r#"{"t":"emit","port":"p","mime":"text/plain","encoding":"rot13"}"#),
         Err("\"rot13\" is not an encoding".to_owned())
+    );
+    assert_eq!(
+        parse(r#"{"t":"problem","kind":"error","text":"x is not defined"}"#),
+        Ok(PageMessage::Problem(PageProblem::new(
+            ProblemKind::Error,
+            "x is not defined"
+        )))
+    );
+    assert_eq!(
+        parse(r#"{"t":"problem","kind":"oops","text":"x"}"#),
+        Err("\"oops\" is not a kind of problem".to_owned())
+    );
+    assert_eq!(
+        parse(r#"{"t":"problem","kind":"load"}"#),
+        Err("a message needs a \"text\" string".to_owned())
+    );
+    assert_eq!(
+        parse(r#"{"t":"problem","text":"x"}"#),
+        Err("a message needs a \"kind\" string".to_owned())
     );
 }
 

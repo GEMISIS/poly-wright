@@ -1,12 +1,16 @@
 //! The panel's own assets: every transform script or component and every
 //! webview page must exist in the panel folder, with the right extension
-//! and within its size cap.
+//! and within its size cap. A webview page is warned about for the code
+//! its content security policy never runs ([`crate::html::blocked`]).
 
 use super::graph::{Ctx, at};
-use crate::diag::Code;
+use crate::diag::{Code, Diagnostic};
 use crate::doc::TransformEngine;
 use crate::host::AssetReader;
-use crate::pointer;
+use crate::{html, pointer};
+
+/// How many blocked attributes one warning names.
+const NAMED: usize = 5;
 
 /// The most bytes a script or page may have.
 pub const TEXT_CAP: usize = 1 << 20;
@@ -98,6 +102,9 @@ fn one(ctx: &mut Ctx<'_>, assets: &dyn AssetReader, panel: &str, want: &Want) {
             ),
             None,
         ),
+        Ok(Some(bytes)) if want.extensions.contains(&"html") => {
+            page_code(ctx, want, &String::from_utf8_lossy(&bytes));
+        }
         Ok(Some(_)) => {}
         Ok(None) => ctx.error(
             Code::MissingAsset,
@@ -112,4 +119,38 @@ fn one(ctx: &mut Ctx<'_>, assets: &dyn AssetReader, panel: &str, want: &Want) {
             None,
         ),
     }
+}
+
+/// Warn about the code in the page `html` (`want`'s) that never runs:
+/// inline event handlers and `javascript:` URLs, the first [`NAMED`] of
+/// them by line.
+fn page_code(ctx: &mut Ctx<'_>, want: &Want, html: &str) {
+    let blocked = html::blocked(html);
+    let Some(first) = blocked.first() else {
+        return;
+    };
+    let named: Vec<String> = blocked
+        .iter()
+        .take(NAMED)
+        .map(|found| format!("line {}: <{} {}>", found.line, found.tag, found.attr))
+        .collect();
+    let more = match blocked.len().saturating_sub(NAMED) {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    let what = match first.handler {
+        true => "an inline event handler",
+        false => "a javascript: URL",
+    };
+    let message = format!(
+        "{:?} has code that never runs ({}{more}): {what} is blocked by the page's \
+         security policy",
+        want.path,
+        named.join(", ")
+    );
+    let hint = "attach listeners with addEventListener in a <script> (inline <script> blocks \
+                run) instead of on*= attributes, and use a button with a listener instead of \
+                a javascript: link";
+    ctx.report
+        .warning(Diagnostic::new(Code::WebBlocked, &want.at, message).with_hint(hint));
 }
