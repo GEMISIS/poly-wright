@@ -19,6 +19,14 @@ fn polling() -> Unit {
     unit
 }
 
+/// A unit whose browser never polls while a test runs, so only the
+/// commands it's given list folders.
+fn still() -> Unit {
+    let unit = Rig::new(Vec::new()).unit();
+    *lock(&unit.service.browser.poll) = Some(Duration::from_secs(3600));
+    unit
+}
+
 fn root(unit: &Unit) -> &Path {
     &unit.service.project.root
 }
@@ -205,7 +213,7 @@ fn a_forgotten_folder_is_no_longer_watched() {
 
 #[test]
 fn files_and_folders_are_made_and_their_folder_listed_again() {
-    let unit = polling();
+    let unit = still();
     browse(&unit, list(""));
     let create = |path: &str, folder| BrowseCommand::Create {
         path: path.to_owned(),
@@ -234,7 +242,7 @@ fn files_and_folders_are_made_and_their_folder_listed_again() {
 
 #[test]
 fn a_rename_lists_both_folders_and_forgets_what_moved() {
-    let unit = polling();
+    let unit = still();
     write(root(&unit), "src/ui/app.rs");
     write(root(&unit), "lib/x.rs");
     browse(&unit, list(""));
@@ -267,7 +275,7 @@ fn a_rename_lists_both_folders_and_forgets_what_moved() {
 
 #[test]
 fn a_deletion_forgets_what_went_with_it() {
-    let unit = polling();
+    let unit = still();
     write(root(&unit), "build/out/a.o");
     browse(&unit, list(""));
     browse(&unit, list("build"));
