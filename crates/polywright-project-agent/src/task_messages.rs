@@ -53,9 +53,11 @@ impl Service {
             .map(|live| (live.record.title.clone(), live.activity));
         let (title, delivery) = match live {
             Some((title, activity)) => {
-                let sent = self
-                    .runtime
-                    .block_on(self.backend.send_message(task.clone(), text.to_string()));
+                let sent = self.runtime.block_on(self.backend.send_message(
+                    task.clone(),
+                    text.to_string(),
+                    Vec::new(),
+                ));
                 let delivery = sent
                     .map_err(|error| format!("Could not send the message to “{title}”: {error}"))?;
                 if delivery == MessageDelivery::Delivered {

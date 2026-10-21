@@ -46,7 +46,7 @@ pub const RESULT: &str = "query PolywrightResult($id: ID!) {
   run(id: $id) {
     id status error
     finalOutput { content }
-    artifacts { results { name path } }
+    artifacts { results { name path mimeType sha256 size } }
     cost { costUsd }
   }
 }";
@@ -282,11 +282,21 @@ pub struct FinalOutput {
 
 /// A file a run handed back.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Artifact {
     /// What it called it.
     pub name: String,
     /// Where it wrote it, relative to its working directory.
     pub path: String,
+    /// Its declared mime type; empty from an answer without one.
+    #[serde(default)]
+    pub mime_type: String,
+    /// Its SHA-256, when Leviath computed it.
+    #[serde(default)]
+    pub sha256: Option<String>,
+    /// Its size in bytes, when Leviath knows it.
+    #[serde(default)]
+    pub size: Option<u64>,
 }
 
 /// A page of artifacts.

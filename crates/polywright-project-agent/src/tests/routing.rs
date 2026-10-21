@@ -105,6 +105,8 @@ pub(crate) fn mine(id: &str, needs: Vec<ContentNeed>, read_only: bool) -> Projec
         route: None,
         graph: graph(&["read_file"]),
         created_at: Utc::now(),
+        consumes: Vec::new(),
+        produces: Vec::new(),
     }
 }
 

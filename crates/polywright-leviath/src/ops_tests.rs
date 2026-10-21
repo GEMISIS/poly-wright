@@ -253,11 +253,29 @@ fn probe_find_answer_and_result_shapes_read() {
     let result: ResultData = serde_json::from_value(json!({ "run": {
         "id": "r", "status": "COMPLETE", "error": null,
         "finalOutput": { "content": "done" },
-        "artifacts": { "results": [{ "name": "a", "path": "out/a.md" }] },
+        "artifacts": { "results": [
+            { "name": "a", "path": "out/a.md" },
+            { "name": "frame", "path": "image-1.png", "mimeType": "image/png", "sha256": "ab", "size": 9 },
+        ] },
         "cost": { "costUsd": null },
     } }))
     .expect("result");
     let result = result.run.expect("run");
+    let artifacts = &result.artifacts.results;
+    assert_eq!(
+        (artifacts[0].mime_type.as_str(), artifacts[0].size),
+        ("", None)
+    );
+    assert_eq!(
+        artifacts[1],
+        Artifact {
+            name: "frame".into(),
+            path: "image-1.png".into(),
+            mime_type: "image/png".into(),
+            sha256: Some("ab".into()),
+            size: Some(9),
+        }
+    );
     assert_eq!(result.final_output.expect("output").content, "done");
     assert_eq!(result.cost.cost_usd, None);
 }

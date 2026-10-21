@@ -48,7 +48,7 @@ use crate::policy;
 use crate::record::part_of;
 use crate::resolve::Resolving;
 use crate::service::{Service, Target};
-use crate::specialists::as_definition;
+use crate::specialists::{as_definition, names_kinds};
 use crate::task_tools::started;
 use crate::turn::{STOPPED, conversation};
 
@@ -190,7 +190,8 @@ impl Service {
         call: &str,
         args: DispatchArgs,
     ) -> Result<Option<String>, String> {
-        if let Some(problem) = self.dispatch_problem(&args.specialist) {
+        let problem = self.dispatch_problem(&args.specialist);
+        if let Some(problem) = problem.or_else(|| self.items_problem(&args)) {
             return Err(problem);
         }
         // Checking can take a while (the probe may start Leviath): a stop
@@ -269,7 +270,10 @@ impl Service {
                 args.specialist
             )
         })?;
-        if specialist.needs.is_empty() {
+        if let Some(problem) = self.coverage_problem(&specialist) {
+            return Err(problem);
+        }
+        if specialist.needs.is_empty() || names_kinds(&specialist) {
             let definition = as_definition(&specialist, None);
             return self.begin_call(id, call, args, after, definition).map(Some);
         }
@@ -337,6 +341,7 @@ impl Service {
     /// reason, which is returned.
     pub(crate) fn launch_task(self: &Arc<Self>, mut launch: Launch) -> Result<TaskId, String> {
         self.designer_inputs(&mut launch);
+        self.creator_inputs(&mut launch);
         // Every specialist hears how much the user wants to be consulted, so
         // it asks about what they would want a say in, and decides the rest.
         let autonomy = policy::for_specialists(&self.preferences());
@@ -367,11 +372,13 @@ impl Service {
             conversation: owner,
             caller,
             scout,
-            context,
+            mut context,
             allow,
             filing,
             resolving,
         } = launch;
+        let handed = self.hand_items(&args, &definition.graph)?;
+        context.extend(handed.context.clone());
         let task = TaskId::generate();
         let workspace = self
             .lander
@@ -398,7 +405,7 @@ impl Service {
             disposition: TaskDisposition::Pending,
             sub_agents: 0,
             auto_approved: Vec::new(),
-            landing: None,
+            landing: handed.landing(),
             resolves: resolving.map(|resolving| resolving.task),
         };
         if let Err(error) = self.store.save_task(&record) {
@@ -468,6 +475,7 @@ impl Service {
             unattended: !definition.read_only,
             run_without_asking: self.user_settings().run_without_asking,
             allow,
+            attachments: handed.attachments,
         };
         self.spawn_watcher(task.clone(), Begin::Start(Box::new(request)));
         Ok(task)
@@ -815,12 +823,14 @@ impl Service {
         // The panel designer's panels are in its workspace already, and it
         // is fenced.
         let panels = self.gather_panels(&record, result.as_ref());
+        let mut result = result.unwrap_or_default();
+        // What its run handed back joins the workspace's changes as items.
+        self.keep_outputs(&record, &status, &mut result);
         let changed = self
             .lander
             .find(&record.id)
             .map(|workspace| self.lander.changes(&workspace))
             .unwrap_or_else(|| Ok(Vec::new()));
-        let mut result = result.unwrap_or_default();
         if let Some(panels) = &panels {
             panels.report(&mut result);
             panels.hold(&mut record);

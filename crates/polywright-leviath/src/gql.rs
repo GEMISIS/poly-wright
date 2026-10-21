@@ -191,6 +191,42 @@ impl Client {
             }),
         }
     }
+
+    /// The bytes the sidecar serves at `path`, such as a run's artifact,
+    /// waiting at most `timeout`. Anything but a 200 is an
+    /// [`GqlError::Http`] with the body it said instead.
+    pub async fn get_bytes(&self, path: &str, timeout: Duration) -> Result<Vec<u8>, GqlError> {
+        let response = self
+            .http
+            .get(format!("{}{path}", self.endpoint.url))
+            .bearer_auth(self.endpoint.token.expose())
+            .timeout(timeout)
+            .send()
+            .await
+            .map_err(transport)?;
+        let status = response.status().as_u16();
+        let body = response.bytes().await.map_err(transport)?;
+        match status {
+            200 => Ok(body.to_vec()),
+            _ => Err(GqlError::Http {
+                status,
+                body: String::from_utf8_lossy(&body).trim().to_string(),
+            }),
+        }
+    }
+}
+
+/// `text` as one segment of a URL's path: every byte but ASCII letters,
+/// digits, `-`, `.`, `_` and `~` percent-encoded.
+pub fn segment(text: &str) -> String {
+    text.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                char::from(byte).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
 }
 
 /// A request that got no answer.

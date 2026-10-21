@@ -110,10 +110,12 @@ fn a_model_that_is_set_up_needs_nothing_more() {
     let mut h = started(rig);
     let (text, is_error) = result(&mut h, "Checked.", "k");
     assert!(!is_error);
-    assert_eq!(
-        text,
-        "A model the user has set up can read model/obj (it reads the meshes): acme/mesh-1. \
-         Nothing needs connecting."
+    assert!(
+        text.ends_with(
+            ". A model the user has set up can read model/obj (it reads the meshes): \
+             acme/mesh-1. Nothing needs connecting."
+        ),
+        "{text}"
     );
     assert_eq!(h.count(&|e| matches!(e, Event::CapabilityNeeded { .. })), 0);
     h.stop();
@@ -140,7 +142,7 @@ fn nothing_known_asks_the_user_and_says_so() {
     );
     let (text, _) = result(&mut h, "Checked.", "k");
     assert!(
-        text.starts_with("Nothing PolyWright knows of can read model/obj"),
+        text.contains(". Nothing PolyWright knows of can read model/obj"),
         "{text}"
     );
     h.stop();

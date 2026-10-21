@@ -6,7 +6,7 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use polywright_backend::Backend;
+use polywright_backend::{Backend, RunFile};
 use serde_json::{Value, json};
 
 use super::*;
@@ -155,6 +155,14 @@ async fn reads_go_to_the_window_s_own_sidecar() {
         (times[0].wall_ms, times[0].model_ms, times[0].calls),
         (Some(39_000), 30_000, 1)
     );
+    rig.mock
+        .on_get("/api/runs/run_s/artifacts/frame", 200, b"\x89PNG");
+    assert_eq!(
+        backend
+            .run_file("run_s".into(), RunFile::Artifact("frame".into()))
+            .await,
+        Ok(b"\x89PNG".to_vec())
+    );
     let detail = backend.agent_detail("run_w".into()).await.expect("detail");
     assert_eq!(detail.log, "checking\n");
     assert_eq!(serve_args(&rig).len(), 1, "no settings server for reads");
@@ -190,6 +198,12 @@ async fn nothing_is_asked_of_a_leviath_that_is_not_ready() {
             .map(drop),
     );
     unavailable(backend.stage_times("run_1".into()).await.map(drop));
+    unavailable(
+        backend
+            .run_file("run_1".into(), RunFile::Blob("ab".into()))
+            .await
+            .map(drop),
+    );
     unavailable(backend.agent_detail("run_1".into()).await.map(drop));
     unavailable(backend.connect(api_key(), Some(key())).await.map(drop));
     unavailable(backend.install_web_tools(None).await);

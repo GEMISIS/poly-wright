@@ -42,6 +42,32 @@ pub struct ItemKey {
     pub id: ItemId,
 }
 
+impl ItemKey {
+    /// The item `text` names as `kind/id`, such as `shot/opening`; the
+    /// message says why it names none.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let named = text.trim().split_once('/').and_then(|(kind, id)| {
+            let kind = KindId::new(kind).ok()?;
+            crate::store::is_record_id(id).then(|| Self {
+                kind,
+                id: ItemId(id.to_owned()),
+            })
+        });
+        named.ok_or_else(|| {
+            format!(
+                "{text:?} doesn't name an item: write its kind and id as kind/id, such as \
+                 \"shot/opening\""
+            )
+        })
+    }
+}
+
+impl std::fmt::Display for ItemKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.kind, self.id.0)
+    }
+}
+
 /// One item, as its record holds it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ItemRecord {

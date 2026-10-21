@@ -102,7 +102,7 @@ fn a_read_only_design_is_saved_as_an_assumption_under_balanced() {
         .iter()
         .map(|(name, _)| name.as_str())
         .collect();
-    assert_eq!(names, ["project", "request", "autonomy"]);
+    assert_eq!(names, ["project", "request", "kinds", "models", "autonomy"]);
     h.message("the assumption", &|c| {
         matches!(c, MessageContent::Assumption { text, .. } if text == "Save the read-only specialist \"Mesh checker\" for this project")
     });

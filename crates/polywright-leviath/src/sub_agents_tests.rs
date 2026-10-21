@@ -2,7 +2,7 @@
 //! sub-agents, against the mock sidecar: spawned children and grandchildren,
 //! their ends, the task's own end, and reconnects that missed frames.
 
-use polywright_core::task::TaskResult;
+use polywright_core::task::{RunOutput, TaskResult};
 
 use super::*;
 use crate::mock_tests::{Reply, Rig, data, fast, recorded, result_reply, run, sink as recorder};
@@ -44,6 +44,13 @@ fn finished_ok() -> TaskEvent {
             notes: Vec::new(),
             artifacts: vec!["notes.md".into()],
             cost_micros: Some(250_000),
+            outputs: vec![RunOutput {
+                name: "notes".into(),
+                path: "notes.md".into(),
+                mime: "text/markdown".into(),
+                sha256: None,
+                size: None,
+            }],
         }),
     }
 }

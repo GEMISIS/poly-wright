@@ -21,8 +21,9 @@ pub mod tools;
 
 pub use agent::{AgentCatalog, AgentDefinition, SpecialistDefinition};
 pub use backend::{
-    Backend, BackendError, Interaction, InteractionAnswer, InteractionKind, McpServer, Providers,
-    StageTime, TaskEvent, TaskRequest, TaskSink, WorkerOutput, github_server,
+    AttachmentContent, Backend, BackendError, Interaction, InteractionAnswer, InteractionKind,
+    McpServer, Providers, RunFile, StageTime, TaskAttachment, TaskEvent, TaskRequest, TaskSink,
+    WorkerOutput, github_server,
 };
 pub use credentials::{CredentialError, CredentialProvider};
 pub use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin};

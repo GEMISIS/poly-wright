@@ -112,6 +112,8 @@ pub fn agent_item(specialist: &ProjectSpecialist, registry: &MimeRegistry) -> It
             "read_only": specialist.read_only,
             "model_reason": specialist.model_reason,
             "needs": specialist.needs,
+            "consumes": specialist.consumes,
+            "produces": specialist.produces,
         }),
     );
     record.created = Some(specialist.created_at);

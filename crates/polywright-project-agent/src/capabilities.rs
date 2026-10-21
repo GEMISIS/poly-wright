@@ -40,10 +40,11 @@ use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{CapabilityRequestId, ConversationId, Secret};
+use serde_json::Value;
 
 use crate::conversation::Outstanding;
 use crate::service::Service;
-use crate::specialists::{as_definition, describe_needs, user_decision};
+use crate::specialists::{MUSE, as_definition, describe_needs, names_kinds, user_decision};
 use crate::task_tools::started;
 use crate::tasks::{After, Launch};
 use crate::turn::conversation;
@@ -161,8 +162,10 @@ impl Service {
         Ok(capability::check(needs, &models, &providers, &order, true))
     }
 
-    /// check_capability: the status in words. When no model the user set up
-    /// handles the needs, the user is asked to connect one.
+    /// check_capability: the status in words, led by whether Meta's Muse
+    /// Spark, which the Project Agent runs on, handles the needs, and if
+    /// not, which project specialists do. When no model the user set up
+    /// handles them, the user is asked to connect one.
     pub(crate) fn check_capability(
         &self,
         id: &ConversationId,
@@ -171,14 +174,95 @@ impl Service {
         if args.needs.is_empty() {
             return Err(NO_NEEDS.to_string());
         }
-        let status = self.capability_status(&args.needs)?;
-        let words = status_words(&args.needs, &status);
+        let (models, providers, order) = self.snapshot()?;
+        let status = capability::check(&args.needs, &models, &providers, &order, true);
+        let muse = self.muse_words(&args.needs, &models);
+        let words = format!("{muse} {}", status_words(&args.needs, &status));
         if let CapabilityStatus::Available { .. } = status {
             return Ok(words);
         }
         let for_what = "The Project Agent".to_string();
         self.raise(id, for_what, args.needs, status, None);
         Ok(words)
+    }
+
+    /// Whether Meta's Muse Spark, as the backend's catalog describes it,
+    /// handles `needs`, in words for the Project Agent, which runs on it:
+    /// what it can't handle is never the Project Agent's to do, so the
+    /// words name the project specialists whose models can, or say to
+    /// propose one.
+    fn muse_words(&self, needs: &[ContentNeed], models: &[ModelInfo]) -> String {
+        let muse: Vec<&ModelInfo> = models.iter().filter(|model| model.model == MUSE).collect();
+        let unhandled: Vec<ContentNeed> = needs
+            .iter()
+            .filter(|need| {
+                !muse
+                    .iter()
+                    .any(|model| capability::handles(model, std::slice::from_ref(need)))
+            })
+            .cloned()
+            .collect();
+        if unhandled.is_empty() {
+            return format!(
+                "Meta's Muse Spark, which you run on, can {}.",
+                describe_needs(needs)
+            );
+        }
+        let able: Vec<String> = self
+            .project_specialists()
+            .into_iter()
+            .filter(|specialist| uncovered(&specialist.graph, &unhandled, models).is_empty())
+            .map(|specialist| format!("{} (\"{}\")", specialist.name, specialist.id))
+            .collect();
+        let next = match able.is_empty() {
+            true => NO_SPECIALIST_CAN.to_string(),
+            false => format!(
+                "Dispatch a project specialist that can: {}.",
+                able.join(", ")
+            ),
+        };
+        format!(
+            "Meta's Muse Spark, which you run on, can't {}, so never do that step yourself or \
+             hand it to a specialist that runs on Muse alone. {next}",
+            describe_needs(&unhandled)
+        )
+    }
+
+    /// Why `specialist`, which names the project's kinds, can't run: the
+    /// models its graph names can't read or write a type it needs
+    /// ([`ProjectSpecialist::content_needs`]), in words that say which, and
+    /// what can; `None` when they can, or it names no kinds. A specialist
+    /// over kinds names a model per stage rather than being routed to one.
+    pub(crate) fn coverage_problem(&self, specialist: &ProjectSpecialist) -> Option<String> {
+        if !names_kinds(specialist) {
+            return None;
+        }
+        let (catalog, registry) = match self.kinds() {
+            Ok(kinds) => kinds,
+            Err(problem) => return Some(problem),
+        };
+        let needs = specialist.content_needs(&catalog, &registry);
+        if needs.is_empty() {
+            return None;
+        }
+        let (models, providers, order) = match self.snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(problem) => return Some(problem),
+        };
+        let missing = uncovered(&specialist.graph, &needs, &models);
+        if missing.is_empty() {
+            return None;
+        }
+        let status = capability::check(&missing, &models, &providers, &order, false);
+        Some(format!(
+            "The {} specialist can't run as it is: the models it names ({}) can't {}. {} \
+             Have it redesigned with create_specialist, naming the kinds it consumes and \
+             produces, so a stage runs on a model that can.",
+            specialist.name,
+            listed(&named_models(&specialist.graph)),
+            describe_needs(&missing),
+            what_can(&status)
+        ))
     }
 
     /// Hold the dispatch of `specialist` for `call` until a model handles
@@ -541,6 +625,8 @@ impl Service {
                 constraints: Vec::new(),
                 acceptance: Vec::new(),
                 live_view: false,
+                items: Vec::new(),
+                target: None,
                 new_panels: Vec::new(),
             },
             definition: scout,
@@ -717,6 +803,75 @@ pub(crate) fn status_words(needs: &[ContentNeed], status: &CapabilityStatus) -> 
             "Nothing PolyWright knows of can {needs}. PolyWright is asking the user whether its \
              provider scout may search the web for a model that can."
         ),
+    }
+}
+
+/// What the Project Agent is told to do when no project specialist handles
+/// what Muse can't.
+pub(crate) const NO_SPECIALIST_CAN: &str = "No project specialist in your list can: propose one \
+    with create_specialist, naming the kinds it consumes and produces, after asking the user \
+    with ask_user (door \"one_way\"), since it may run on another provider's model.";
+
+/// Every model `graph`'s stages name, as `provider/model` or the bare
+/// model, each once, in the order they are named.
+pub(crate) fn named_models(graph: &Value) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    let stages = graph["stages"].as_array().into_iter().flatten();
+    let entries =
+        stages.flat_map(|stage| stage["model"]["models"].as_array().into_iter().flatten());
+    for entry in entries {
+        let Some(model) = entry["model"].as_str() else {
+            continue;
+        };
+        let name = match entry["provider"].as_str() {
+            Some(provider) => format!("{provider}/{model}"),
+            None => model.to_string(),
+        };
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// Each of `needs` that no model `graph` names handles, as `models`
+/// describes them: a model named bare is any provider's model of that id.
+pub(crate) fn uncovered(
+    graph: &Value,
+    needs: &[ContentNeed],
+    models: &[ModelInfo],
+) -> Vec<ContentNeed> {
+    let named = named_models(graph);
+    let known: Vec<&ModelInfo> = models
+        .iter()
+        .filter(|model| {
+            let full = format!("{}/{}", model.provider, model.model);
+            named.contains(&full) || named.contains(&model.model)
+        })
+        .collect();
+    needs
+        .iter()
+        .filter(|need| {
+            !known
+                .iter()
+                .any(|model| capability::handles(model, std::slice::from_ref(need)))
+        })
+        .cloned()
+        .collect()
+}
+
+/// What can handle what `status` was checked for, in a sentence.
+fn what_can(status: &CapabilityStatus) -> String {
+    match status {
+        CapabilityStatus::Available { route } => format!(
+            "{}/{}, which the user has set up, can.",
+            route.provider, route.model
+        ),
+        CapabilityStatus::NeedsProvider { offer } => format!(
+            "{} has a model that can, but the user hasn't set it up.",
+            offer.provider.name
+        ),
+        CapabilityStatus::Unknown => "Nothing PolyWright knows of can.".to_string(),
     }
 }
 

@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use polywright_backend::{
     Backend, BackendError, BackendStatus, BoxFuture, InteractionAnswer, McpServer, Providers,
-    StageTime, TaskEvent, TaskRequest, TaskSink, WorkerOutput,
+    RunFile, StageTime, TaskAttachment, TaskEvent, TaskRequest, TaskSink, WorkerOutput,
 };
 use polywright_core::agents::AgentDetail;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
@@ -632,12 +632,13 @@ impl Backend for LeviathBackend {
         &self,
         task: TaskId,
         text: String,
+        attachments: Vec<TaskAttachment>,
     ) -> BoxFuture<'_, Result<MessageDelivery, BackendError>> {
         Box::pin(async move {
             let run_id = self.run_id(&task)?;
             let live = self.live().await?;
             let timeout = self.sidecar.timings().request;
-            messages::send(&live.client, &run_id, &text, timeout).await
+            messages::send(&live.client, &run_id, &text, &attachments, timeout).await
         })
     }
 
@@ -770,6 +771,19 @@ impl Backend for LeviathBackend {
             let live = self.live().await?;
             let timeout = self.sidecar.timings().request;
             inspect::stage_times(&live.client, &run_id, timeout).await
+        })
+    }
+
+    fn run_file(
+        &self,
+        run_id: String,
+        file: RunFile,
+    ) -> BoxFuture<'_, Result<Vec<u8>, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            // A file can be large: it gets a spawn's patience, not a query's.
+            let timeout = self.sidecar.timings().spawn;
+            inspect::run_file(&live.client, &run_id, &file, timeout).await
         })
     }
 

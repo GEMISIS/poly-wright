@@ -149,6 +149,52 @@ async fn stage_times_stop_at_the_page_cap() {
 }
 
 #[tokio::test]
+async fn a_run_s_files_are_fetched_from_its_byte_routes() {
+    let (mock, client) = mock().await;
+    mock.on_get("/api/runs/run_1/artifacts/hero%20frame", 200, b"\x89PNG")
+        .on_get(
+            &format!("/api/runs/run_1/blobs/{}", "ab".repeat(32)),
+            200,
+            b"RIFF",
+        )
+        .on_get("/api/runs/run_1/artifacts/broken", 500, b"the store failed");
+    let artifact = RunFile::Artifact("hero frame".into());
+    assert_eq!(
+        run_file(&client, "run_1", &artifact, T).await,
+        Ok(b"\x89PNG".to_vec())
+    );
+    let blob = RunFile::Blob("ab".repeat(32));
+    assert_eq!(
+        run_file(&client, "run_1", &blob, T).await,
+        Ok(b"RIFF".to_vec())
+    );
+    let fetched = mock.requests("/api/runs/run_1/artifacts/hero%20frame");
+    assert_eq!(fetched[0].auth.as_deref(), Some("Bearer token"));
+    let missing = RunFile::Artifact("gone".into());
+    assert_eq!(
+        run_file(&client, "run_1", &missing, T).await,
+        Err(BackendError::NotFound(
+            "no file at /api/runs/run_1/artifacts/gone".into()
+        ))
+    );
+    let broken = RunFile::Artifact("broken".into());
+    assert_eq!(
+        run_file(&client, "run_1", &broken, T).await,
+        Err(BackendError::Unavailable(
+            "HTTP 500: the store failed".into()
+        ))
+    );
+    let nowhere = Client::new(Endpoint {
+        url: "http://127.0.0.1:1".into(),
+        token: Secret::new("token".into()),
+        subscriptions: false,
+    });
+    let lost = run_file(&nowhere, "run_1", &artifact, T).await;
+    assert!(matches!(lost, Err(BackendError::Transport(_))), "{lost:?}");
+    assert_eq!(segment("a/b c~é"), "a%2Fb%20c~%C3%A9");
+}
+
+#[tokio::test]
 async fn stage_times_of_a_run_that_is_not_there_or_a_failed_read_say_so() {
     let (mock, client) = mock().await;
     mock.on("PolywrightStageTimes", data(json!({ "run": null })));

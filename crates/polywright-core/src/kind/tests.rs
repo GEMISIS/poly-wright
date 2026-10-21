@@ -518,3 +518,52 @@ extensions = ["level"]
     let bad: toml::Table = toml::from_str("[png]\nfamily = \"image\"\n").unwrap();
     assert!(project_registry(&MimeRegistry::builtin(), &bad).is_err());
 }
+
+#[test]
+fn a_kind_ref_names_its_kind_s_slots_and_the_one_a_file_fills() {
+    let shot = kind(
+        r#"
+id = "shot"
+name = "Shot"
+
+[[parts]]
+name = "frame"
+accepts = ["image/*"]
+
+[[parts]]
+name = "clip"
+accepts = ["video/*"]
+"#,
+    );
+    let (catalog, problems) = build(vec![shot]);
+    assert_eq!(problems, Vec::<String>::new());
+    let whole = KindRef {
+        kind: id("shot"),
+        slot: None,
+    };
+    let names =
+        |r: &KindRef| -> Vec<String> { r.slots(&catalog).iter().map(|s| s.name.clone()).collect() };
+    assert_eq!(names(&whole), vec!["frame", "clip"]);
+    let png = MimeType::parse("image/png").unwrap();
+    let mp4 = MimeType::parse("video/mp4").unwrap();
+    let wav = MimeType::parse("audio/wav").unwrap();
+    assert_eq!(whole.slot_for(&catalog, &mp4).unwrap().name, "clip");
+    assert_eq!(whole.slot_for(&catalog, &wav), None);
+    let frame = KindRef {
+        kind: id("shot"),
+        slot: Some("frame".to_owned()),
+    };
+    assert_eq!(names(&frame), vec!["frame"]);
+    assert_eq!(frame.slot_for(&catalog, &png).unwrap().name, "frame");
+    assert_eq!(frame.slot_for(&catalog, &mp4), None);
+    let unknown = KindRef {
+        kind: id("nope"),
+        slot: None,
+    };
+    assert_eq!(names(&unknown), Vec::<String>::new());
+    assert_eq!(whole.to_string(), "shot");
+    assert_eq!(frame.to_string(), "shot.frame");
+    let text = toml::to_string(&frame).unwrap();
+    assert_eq!(toml::from_str::<KindRef>(&text).unwrap(), frame);
+    assert!(!toml::to_string(&whole).unwrap().contains("slot"));
+}

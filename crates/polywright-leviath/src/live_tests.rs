@@ -148,6 +148,7 @@ async fn live_sidecar_probe_validate_and_subscribe() {
         unattended: true,
         run_without_asking: false,
         allow: Vec::new(),
+        attachments: Vec::new(),
     };
     let variables = json!({ "request": spawn_request(&request, "live") });
     // An unattended task may write files and nothing more: no `unattended`.

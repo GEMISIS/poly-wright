@@ -129,6 +129,8 @@ fn the_projects_own_specialists_follow_the_built_in_ones() {
         route: None,
         graph: json!({}),
         created_at: Utc::now(),
+        consumes: Vec::new(),
+        produces: Vec::new(),
     };
     let obj = ContentNeed {
         mime: "model/obj".to_string(),

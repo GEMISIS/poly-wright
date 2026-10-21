@@ -27,6 +27,14 @@
 # one; the design then says why in `model_reason`, and PolyWright refuses a
 # design that names another model without one.
 #
+# A specialist may be a workflow over the project's kinds: it consumes items
+# of some and produces items of others. `kinds` lists the project's kinds,
+# and `models` the models the user can reach, with what each takes and
+# makes, in the user's provider order. A design that makes pictures, video,
+# sound or 3D models puts each on an output stage on a model that makes
+# that type (`mode = "output"`, `output_routing`, declared artifacts), and
+# PolyWright checks that the models it names cover its kinds' types.
+#
 # The study stage may ask the user (ask_user_choice, ask_user_text,
 # ask_user_confirm) under the ask policy in its prompt.
 
@@ -70,6 +78,18 @@ description = "The user's latest messages, for intent. The task says what to des
 binds = [{ region = "request" }]
 
 [[graph.inputs]]
+name = "kinds"
+type = { kind = "text", multiline = true }
+description = "The project's kinds: each one's slots and the file types they take, its links to other kinds, and where its files are kept."
+binds = [{ region = "kinds" }]
+
+[[graph.inputs]]
+name = "models"
+type = { kind = "text", multiline = true }
+description = "The models the user can reach, with what each takes and makes, and the user's provider order."
+binds = [{ region = "models" }]
+
+[[graph.inputs]]
 name = "autonomy"
 type = { kind = "text", multiline = true }
 description = "How much the user wants to be consulted: their autonomy level and per-category rules, in words. It says which choices to ask about."
@@ -83,6 +103,8 @@ regions = [
     { name = "acceptance", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "project", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "request", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "kinds", kind = "pinned", budget = "3%", volatility = "stable" },
+    { name = "models", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
     # Loaded at spawn from the working copy. Missing files are skipped.
     { name = "architecture", kind = "pinned", budget = "3%", volatility = "stable", seed = { files = ["AGENTS.md", "CLAUDE.md", "ARCHITECTURE.md", "README.md"] } },
@@ -112,9 +134,12 @@ tool_routing = { default_region = "conversation", tool_regions = { read_file = "
 system_prompt = """
 You are PolyWright's agent creator. PolyWright's Project Agent needs a
 specialist for work none of the built-in ones (coder, investigator,
-scaffolder) fits: `task` says what it is for, whether it must only read, and
-the content its model must read or write. `project` is the project's
-manifest and `request` the user's own words.
+scaffolder) fits: `task` says what it is for, whether it must only read, the
+content its model must read or write, and the project's kinds it consumes
+and produces. `project` is the project's manifest, `request` the user's own
+words, `kinds` the project's kinds (each one's slots, the file types they
+take, its links and where its files are kept) and `models` the models the
+user can reach, with what each takes and makes.
 
 Asking the user: `autonomy` says how much they want to be consulted.
 Ask only when the answer is not in the inputs, the project's files or
@@ -142,6 +167,10 @@ project:
    its layout and its workflow (for software, how it is built and tested).
 2. Find the files of the kind the task is about (for a mesh checker: where
    the .obj files live, how big they are, what makes them) and read a few.
+   When it consumes or produces the project's kinds, read a few of their
+   item records in .polywright/items/<kind>/ and what they point at: the
+   project's style, the references that keep its look consistent, and how
+   its items link to each other.
 3. Record each fact as you confirm it (context_append to `findings`), with
    its path: where the work lives, the file types, the conventions to obey,
    and the command that verifies the work, if there is one.
@@ -182,13 +211,15 @@ tools = ["submit_output"]
 max_iterations = 8
 allow_complete = true
 require_output = true
-output = { format = "json", instructions = "One JSON object: id, name, description, read_only, needs, model_reason and graph, as the system prompt describes. The graph is the JSON form of a Leviath [graph] table, in the format `examples` shows." }
+output = { format = "json", instructions = "One JSON object: id, name, description, read_only, needs, model_reason, consumes, produces and graph, as the system prompt describes. The graph is the JSON form of a Leviath [graph] table, in the format `examples` shows." }
 system_prompt = """
 Design one specialist for this project and submit its definition as one JSON
 object (submit_output). `task` says what it is for, whether it must only
-read, and the content its model must handle; `findings` holds what the study
-learned about this project; `examples` holds PolyWright's built-in
-investigator as JSON, the format written out in full.
+read, the content its model must handle and the kinds it consumes and
+produces; `findings` holds what the study learned about this project;
+`kinds` lists the project's kinds; `models` lists the models the user can
+reach; `examples` holds PolyWright's built-in investigator as JSON, the
+format written out in full.
 
 # The definition
 - id: kebab-case (lowercase ASCII letters, digits and '-'), at most 40
@@ -200,11 +231,19 @@ investigator as JSON, the format written out in full.
   If it has a shell, say that each command it runs waits for the user.
 - read_only: true when it only reads. It must match the graph: a read-only
   specialist has no write_file, edit_file or shell in any stage.
-- needs: the content its model must handle, as `task` gives it, each
-  {"mime": "model/obj", "direction": "read" or "write", "why": "a few words"}.
+- needs: the content its model must handle that its kinds do not already
+  say, each {"mime": "model/obj", "direction": "read" or "write", "why": "a
+  few words"}. Leave it empty when consumes and produces say it.
 - model_reason: empty when every stage runs on muse-spark-1.3 alone.
   Otherwise one sentence saying why a stage names another model: the user
-  asked for it (quote them), or the content needs it.
+  asked for it (quote them), or the content needs it, naming the stage and
+  the type it makes.
+- consumes: the kinds in `kinds` whose items it works from, each
+  {"kind": "<id>"}, or {"kind": "<id>", "slot": "<slot>"} when only one
+  slot matters. Empty when the work is not about the project's items.
+- produces: the kinds in `kinds` it makes, the same way. Each file its run
+  hands back becomes an item of one of these, by its type, kept where the
+  kind keeps its files. Empty when it only changes files.
 - graph: its run graph, as below.
 
 # The graph
@@ -234,8 +273,8 @@ The JSON form of a Leviath blueprint's [graph] table, shaped like `examples`:
   "allow_user_default": false} on every stage: Meta's Muse Spark only,
   named bare and never with a provider, and no other model standing in.
   Name another model only when the user asked for it in `task` or
-  `request`, or the content in `needs` calls for one Muse cannot handle,
-  and then say why in model_reason. PolyWright puts the model that handles
+  `request`, or the content in `needs` or the kinds it produces calls for
+  one Muse cannot handle, and then say why in model_reason. PolyWright puts the model that handles
   the content first, and refuses a design that names any other model with
   no model_reason. No "compaction" anywhere.
 - "tools": Leviath's built-in tools only: read_file, read_files, list_dir,
@@ -253,9 +292,54 @@ The JSON form of a Leviath blueprint's [graph] table, shaped like `examples`:
 - Exactly one stage ends the run, and it reports: "mode": "output",
   "tools": ["submit_output"], "allow_complete": true, "require_output": true,
   and "output": {"format": "markdown", "instructions": "<its sections, in
-  order, and at most about 300 words>"}. It has no other tools.
+  order, and at most about 300 words>"}. It has no other tools. A
+  specialist that makes files ends instead in the output stage that makes
+  them, as below.
 - Nothing names a file of code or a script: an inline graph has no
   directory. Plain ASCII only.
+
+# Making files: pictures, video, sound, 3D models
+A specialist that produces kinds whose slots take pictures, video, sound
+or 3D models is a workflow for this project, not a generic generator: it
+makes an item of one kind from items of others the way this project wants
+it, such as a new enemy for a given level in the game's established style,
+or a storyboard frame for a shot that keeps its characters looking the
+same. Build it as Leviath runs media:
+- A region per kind it consumes whose files are not text: "pinned", named
+  after the kind's id (such as "character"), with "accepts" set to that
+  slot's types from `kinds` (such as ["image/*"]). PolyWright puts the files
+  of the items a task is given in the region named after their kind, so a
+  stage that draws sees the references that keep the look consistent: a
+  character's sheet, a location's plate, the level it is for. What each item
+  says (its fields and links) arrives in `task`.
+- A planning stage on muse-spark-1.3 first: it reads `task`, the
+  references and `findings`, and writes the prompt for the file to a
+  "pinned" region such as "brief" (context_write), naming what must stay
+  consistent. Its edge on gates with {"require_region_updated": "brief"}.
+- Then the output stage that makes the file, which ends the run:
+  "mode": "output", "tools": ["submit_output"] (Leviath offers a model that
+  makes files no tool, but an output stage must grant it), "max_iterations": 3,
+  "output_routing": {"image/*": "<region>"} sending what it makes to a
+  region the layout declares with matching "accepts", "output":
+  {"artifacts": [{"name": "<the produced kind's slot>", "mime_type": "<the
+  exact type it makes, such as image/png>", "required": true,
+  "description": "..."}]}, "allow_complete": true and "require_output":
+  true. When every required artifact matches what the model made, the run
+  hands the files back with no submit_output call. "hide" every region it
+  must not see beyond the brief and the references, and "reset":
+  ["conversation"], so its prompt is just what to make. Give a video or 3D
+  stage "request_timeout_secs": 900 in its "model", and the model's own
+  settings in "params": {"extra": {...}} when `models` or the task names
+  them (a size, a length).
+- Its model: one from `models` whose "produces" covers the type, first in
+  the user's provider order among those that fit, preferring Meta's own
+  models (such as muse-image-1.0 for pictures) when one fits. Name it bare,
+  {"models": [{"model": "<its id>"}], "allow_user_default": false}, never
+  with a provider: the user's Leviath provider order picks the route. Every
+  stage that plans, reads or writes text stays on muse-spark-1.3, and
+  model_reason names each stage on another model and the type it makes.
+- needs stays empty: consumes and produces say what its models handle, and
+  PolyWright checks the models the graph names against them.
 
 # Permissions
 PolyWright's unattended launch allows write_file and edit_file inside the

@@ -34,6 +34,9 @@ pub struct TaskRequest {
     pub graph: serde_json::Value,
     /// Named context PolyWright assembled for it, such as `("project", "...")`.
     pub context: Vec<(String, String)>,
+    /// Files handed to it with the request, such as the pictures of the
+    /// items it works from, for its agents to see.
+    pub attachments: Vec<TaskAttachment>,
     /// Tags for the backend's run, such as `polywright.project`.
     pub metadata: BTreeMap<String, String>,
     /// Whether it may create and edit files inside `workdir` without asking.
@@ -50,6 +53,43 @@ pub struct TaskRequest {
     /// allows: only for a call the user already confirmed exactly, such as
     /// the bug filer's issue on GitHub.
     pub allow: Vec<String>,
+}
+
+/// One file handed to a task, for its agents to see.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskAttachment {
+    /// The name its agents know it by, such as `mira-sheet.png`.
+    pub name: String,
+    /// Where its bytes come from.
+    pub content: AttachmentContent,
+    /// Its mime type, such as `image/png`.
+    pub mime: String,
+    /// Its SHA-256 in lowercase hex, when PolyWright knows it.
+    pub sha256: Option<String>,
+    /// The context region of the task's graph it goes in; `None` leaves
+    /// that to the backend.
+    pub region: Option<String>,
+    /// Text placed beside it, such as which item it belongs to.
+    pub caption: Option<String>,
+}
+
+/// Where an attachment's bytes come from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AttachmentContent {
+    /// A file in the task's workspace, by its path relative to it. A
+    /// project file is at the same path there.
+    Path(String),
+    /// The bytes themselves, for a file the workspace does not have.
+    Bytes(Vec<u8>),
+}
+
+/// Which of a run's files to fetch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunFile {
+    /// A file it handed back, by the name it gave it.
+    Artifact(String),
+    /// A part its context holds, by its SHA-256.
+    Blob(String),
 }
 
 /// Something that happened to a running task.
@@ -324,13 +364,15 @@ pub trait Backend: Send + Sync {
         interaction: String,
         answer: InteractionAnswer,
     ) -> BoxFuture<'_, Result<(), BackendError>>;
-    /// Tell a running task `text`, for its agents to read on their next
-    /// turn. Answers whether it got there: a step that does not take
-    /// messages, or a task that has finished, is an answer, not an error.
+    /// Tell a running task `text`, with `attachments` beside it, for its
+    /// agents to read on their next turn. Answers whether it got there: a
+    /// step that does not take messages, or a task that has finished, is an
+    /// answer, not an error.
     fn send_message(
         &self,
         task: TaskId,
         text: String,
+        attachments: Vec<TaskAttachment>,
     ) -> BoxFuture<'_, Result<MessageDelivery, BackendError>>;
     /// What a running task's current step wrote lately, the end of its
     /// output, for saying how it is going; empty when it has written
@@ -420,6 +462,13 @@ pub trait Backend: Send + Sync {
     /// How long each stage of the run `run_id` took, and how much of that
     /// was its model calls, in the order the run entered them.
     fn stage_times(&self, run_id: String) -> BoxFuture<'_, Result<Vec<StageTime>, BackendError>>;
+    /// The bytes of `file`, one of the run `run_id`'s: a file it handed
+    /// back, or a part its context holds.
+    fn run_file(
+        &self,
+        run_id: String,
+        file: RunFile,
+    ) -> BoxFuture<'_, Result<Vec<u8>, BackendError>>;
 }
 
 #[cfg(test)]
