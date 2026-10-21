@@ -1,11 +1,12 @@
 //! The panel format, as every panel author is told it: the pipeui catalog's
 //! guide (PolyWright's catalog: the baseline, opening PolyWright's files,
-//! panels, tasks, pages and settings), then what PolyWright adds: where panels and their assets are kept, how commands
+//! panels, tasks, pages and settings, and reading and changing the
+//! project's items), then what PolyWright adds: where panels and their assets are kept, how commands
 //! are approved, that controls never route through chat, when a live view
-//! fits and what its client costs, the web surfaces' guide, and the
-//! recipes to start from.
+//! fits and what its client costs, how a panel edits the project's items,
+//! the web surfaces' guide, and the recipes to start from.
 
-use polywright_core::pipe_catalog;
+use polywright_core::{pipe_catalog, pipe_recipes};
 
 /// What PolyWright adds after the catalog's guide.
 const APPENDIX: &str = r#"# Panels in PolyWright
@@ -30,6 +31,14 @@ Buttons and other controls run declared commands or transforms, or write declare
 - The program needs a client: a little code in its own language, written from PolyWright's live view protocol, that does nothing unless `PIPEUI_VIEW` is set, so normal runs are unchanged. PolyWright ships no library, plugin or adapter for it. Adding it changes the user's project: you may propose a live view, but ask the user before the client is added, every time. A panel author never writes it: a coder task does, and checks it with `polywright surface-test`.
 - Start from the live-preview recipe (Run and Stop, the view and a log) or level-editor (the program's data ports wired to a tree and a form). The command that runs it is category run, with on_busy restart.
 
+## Panels that edit the project's items
+A project keeps typed items, each of a kind with fields, parts (files) and refs (links to other items), and a panel is an editor of kinds. The core kinds are file, collection, panel, agent, task, decision, conversation and attachment; a project's own are `.polywright/kinds/<id>.toml`.
+- Say which kinds it edits in the document's `edits`, by kind id, such as `"edits": ["shot"]`. Every kind it names there, and the `of` of each `items` source and item sink, must be one of the project's kinds, or the panel is refused.
+- Read them with an `items` source (`{"kind": "items", "of": "<kind>"}`, optionally with a `query` of field values). Its `value` is application/vnd.polywright.items+json: `{"kind", "items": [{"key": "<kind>/<id>", "id", "fields", "parts", "refs", "provenance"}]}`, by id, sent again whenever a record or a part's file changes. Each part is a file ref with its `slot`, `mime`, `size`, `sha256` and `status` (present, changed or missing), so pipe one straight to an image, video, audio or model3d element's `src`.
+- Change them with sinks, never by writing their records as files: `item_update` (`{"key", "fields", "refs"}`; fields merge, null removes one), `item_create` (`{"id"?, "fields", "refs"}` for its `of` kind) and `item_delete` (`{"key"}`; a one-way door that always asks). Each change is checked against the kind; one that doesn't fit is refused with why, on the sink.
+- Have the project's agents make or remake items with a `dispatch` sink (`{"kind": "dispatch", "agent": "<agent id>", "title", "prompt"}`): send it `{"items": ["<kind>/<id>", ...]}` (an items value or one item fits too) or a click for none. It starts the agent as a task, asking first as the user's autonomy says, and what the agent makes lands as items the panel's `items` source then shows. Name only agents the project has.
+- Start from the item-board (a kind's items with previews and generate or regenerate), item-editor (one item's fields and files) or timeline (an ordered sequence of clips that plays through) recipe, and set its kind, agent and fields schema.
+
 ## Opening things
 An `open` sink takes the user to what a panel shows: a file at a line, another panel, a task in the drawer, a History entry, a decision, the Agents page, a Settings section or the project's start page (the open targets above). Pipe a markdown `link`, a table's `select`, a graph's or a tree's `open` or a button's `click` (through a transform that builds the request) to it. It opens only when the user clicked, and never asks for approval.
 "#;
@@ -41,6 +50,6 @@ pub(crate) fn panel_guide() -> String {
         "{}\n\n{APPENDIX}\n{}\n\n# Recipes\nComplete, checked panels to start from and adapt:\n{}",
         pipe_catalog::catalog().guide().trim_end(),
         pipeui_web::WEBVIEW_GUIDE.trim_end(),
-        pipeui_core::recipes::recipe_brief().trim_end(),
+        pipe_recipes::recipe_brief().trim_end(),
     )
 }

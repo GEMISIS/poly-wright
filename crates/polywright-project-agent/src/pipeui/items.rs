@@ -1,0 +1,308 @@
+//! The project's items in panels ([`polywright_core::pipe_items`]): the
+//! `items` source, read from the items' records and kept current as they
+//! or their parts' files change, and the `item_update`, `item_create`,
+//! `item_delete` and `dispatch` sinks, each change checked against the
+//! project's kinds. The driver has already asked about a sink that asks
+//! first (`item_delete` always, `dispatch` as the autonomy setting says)
+//! by the time a value reaches it here.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use chrono::Utc;
+use pipeui_core::host::{
+    ChangeKind, ChangeSink, FileChange, HostCall, HostNodes, HostOutput, Named, PortError,
+    PortErrorKind, Subscription,
+};
+use pipeui_core::mime::Mime;
+use pipeui_core::payload::Payload;
+use polywright_core::item::{ItemRecord, PartRef, PartStatus};
+use polywright_core::kind::KindCatalog;
+use polywright_core::pipe_items::{self, Dispatch, ITEM, ITEMS, ItemNew, ItemPatch, ItemView};
+use polywright_core::store::{ITEMS_DIR, ItemStore};
+use polywright_core::{MARKER_DIR, TaskId};
+use serde_json::{Map, Value, json};
+use tokio::runtime::Handle;
+
+use super::watch::HubWatcher;
+
+/// A panel's `dispatch`, once allowed: the agent, what the sink says about
+/// it, and what reached it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PanelDispatch {
+    /// The agent, by id.
+    pub(crate) agent: String,
+    /// What the task is called, when the sink says.
+    pub(crate) title: Option<String>,
+    /// What the sink asks the agent, besides the items.
+    pub(crate) prompt: Option<String>,
+    /// The items, and what this value asks.
+    pub(crate) request: Dispatch,
+}
+
+/// What the item sinks need from the service.
+pub(crate) trait ItemHost: Send + Sync {
+    /// Start `dispatch` from the panel `panel` as a task: its id and title,
+    /// or why it can't start.
+    fn dispatch(&self, panel: &str, dispatch: PanelDispatch) -> Result<(TaskId, String), String>;
+}
+
+/// The project's items as pipeui's host sources and sinks.
+pub(crate) struct PolyItems {
+    /// The project root.
+    pub(crate) root: PathBuf,
+    /// The items' records and the project's kinds.
+    pub(crate) store: Arc<dyn ItemStore>,
+    /// The project's watch.
+    pub(crate) watcher: HubWatcher,
+    /// Where a source's first read runs.
+    pub(crate) runtime: Handle,
+    /// The service, for `dispatch`.
+    pub(crate) host: Arc<dyn ItemHost>,
+}
+
+/// How a part's file compares with its record, by its size alone, so no
+/// file is read whole each time the items are: gone, a different size, or
+/// as recorded.
+pub(crate) fn part_status(root: &Path, part: &PartRef) -> PartStatus {
+    match root.join(part.path.as_str()).metadata() {
+        Err(_) => PartStatus::Missing,
+        Ok(meta) if meta.len() != part.blob.size => PartStatus::Changed {
+            sha256: String::new(),
+        },
+        Ok(_) => PartStatus::Present,
+    }
+}
+
+/// A refusal of what reached a sink, or of a node's fields.
+fn invalid(message: impl Into<String>) -> PortError {
+    PortError::new(PortErrorKind::Invalid, message)
+}
+
+/// The text field `field` of `call`'s node, when it has one.
+fn text<'a>(call: &'a HostCall, field: &str) -> Option<&'a str> {
+    call.config.get(field).and_then(Value::as_str)
+}
+
+/// The text field `field` `call`'s node needs.
+fn needed<'a>(call: &'a HostCall, field: &str) -> Result<&'a str, PortError> {
+    text(call, field).ok_or_else(|| invalid(format!("{} needs {field:?}", call.node)))
+}
+
+/// What reached a sink, as JSON: its JSON, or its text as a string.
+fn json_of(payload: &Payload) -> Result<Value, PortError> {
+    let read = match payload.mime.is_json() {
+        true => payload.as_json().map_err(|e| e.to_string()),
+        false => payload
+            .as_text()
+            .map(|text| Value::String(text.to_owned()))
+            .map_err(|e| e.to_string()),
+    };
+    read.map_err(invalid)
+}
+
+/// `value` as a payload of the well-known `mime`.
+fn typed(mime: &str, value: &Value) -> Payload {
+    Payload::json_as(Mime::parse(mime).expect("PolyWright's types parse"), value)
+}
+
+impl PolyItems {
+    /// The project's kinds; those that can't be used are left out.
+    fn kinds(&self) -> Result<KindCatalog, PortError> {
+        let kinds = self
+            .store
+            .load_kinds()
+            .map_err(|e| invalid(e.to_string()))?;
+        Ok(KindCatalog::with_project(kinds).0)
+    }
+
+    /// `record` on the port `port`, as the item it now is.
+    fn item(&self, port: &str, record: &ItemRecord) -> Named {
+        let view = ItemView::of(record, &|part| part_status(&self.root, part));
+        let value = serde_json::to_value(view).unwrap_or_default();
+        Named {
+            port: port.to_owned(),
+            payload: typed(ITEM, &value),
+        }
+    }
+
+    /// Act on `value` for the item sink `call`.
+    fn act(&self, call: &HostCall, value: Value) -> Result<Vec<Named>, PortError> {
+        let of = text(call, "of");
+        let store = self.store.as_ref();
+        match call.kind.as_str() {
+            "item_update" => {
+                let patch: ItemPatch =
+                    serde_json::from_value(value).map_err(|e| invalid(e.to_string()))?;
+                let saved = pipe_items::update(store, &self.kinds()?, &patch, of, Utc::now())
+                    .map_err(invalid)?;
+                Ok(vec![self.item("updated", &saved)])
+            }
+            "item_create" => {
+                let new: ItemNew =
+                    serde_json::from_value(value).map_err(|e| invalid(e.to_string()))?;
+                let kind = needed(call, "of")?;
+                let made = pipe_items::create(store, &self.kinds()?, kind, &new, Utc::now())
+                    .map_err(invalid)?;
+                Ok(vec![self.item("created", &made)])
+            }
+            "item_delete" => {
+                let key = pipe_items::delete_key(&value).map_err(invalid)?;
+                let gone = pipe_items::delete(store, &key, of).map_err(invalid)?;
+                Ok(vec![self.item("deleted", &gone)])
+            }
+            "dispatch" => self.dispatch(call, &value),
+            other => Err(PortError::new(
+                PortErrorKind::Unsupported,
+                format!("PolyWright has no {other} sink"),
+            )),
+        }
+    }
+
+    /// Start the `dispatch` sink `call`'s agent on what `value` names.
+    fn dispatch(&self, call: &HostCall, value: &Value) -> Result<Vec<Named>, PortError> {
+        let dispatch = PanelDispatch {
+            agent: needed(call, "agent")?.to_owned(),
+            title: text(call, "title").map(str::to_owned),
+            prompt: text(call, "prompt").map(str::to_owned),
+            request: pipe_items::dispatch(value).map_err(invalid)?,
+        };
+        let (task, title) = self
+            .host
+            .dispatch(&call.panel, dispatch)
+            .map_err(|why| PortError::new(PortErrorKind::Denied, why))?;
+        Ok(vec![Named {
+            port: "started".to_owned(),
+            payload: Payload::json(&json!({"task": task.0, "title": title})),
+        }])
+    }
+}
+
+/// One `items` source: what it reads, and where it delivers.
+struct Reader {
+    /// The project root.
+    root: PathBuf,
+    /// The items' records.
+    store: Arc<dyn ItemStore>,
+    /// The kind it lists.
+    kind: String,
+    /// What it keeps.
+    query: Option<Map<String, Value>>,
+    /// Where its values go.
+    output: HostOutput,
+    /// Its items' records' folder, `.polywright/items/<kind>/`.
+    records: String,
+    /// Its items' parts' files, as last read.
+    parts: Mutex<BTreeSet<String>>,
+    /// Held across a read and its delivery, so the last delivery is of
+    /// the last read.
+    reading: Mutex<()>,
+    /// Cleared when the subscription ends.
+    live: AtomicBool,
+}
+
+impl Reader {
+    /// Read the items and deliver them.
+    fn read(&self) {
+        let _reading = self.reading.lock().unwrap_or_else(PoisonError::into_inner);
+        if !self.live.load(Ordering::SeqCst) {
+            return;
+        }
+        let status = |part: &PartRef| part_status(&self.root, part);
+        let read = pipe_items::read(
+            self.store.as_ref(),
+            &self.kind,
+            self.query.as_ref(),
+            &status,
+        );
+        match read {
+            Ok(items) => {
+                *self.parts.lock().unwrap_or_else(PoisonError::into_inner) = items
+                    .items
+                    .iter()
+                    .flat_map(|item| item.parts.iter().map(|part| part.path.clone()))
+                    .collect();
+                let value = serde_json::to_value(items).unwrap_or_default();
+                (self.output)(Ok(vec![Named {
+                    port: "value".to_owned(),
+                    payload: typed(ITEMS, &value),
+                }]));
+            }
+            Err(why) => (self.output)(Err(PortError::new(PortErrorKind::Io, why))),
+        }
+    }
+
+    /// Whether `changes` touch the items: one of their records, or one of
+    /// their parts' files (where it is, or where it was).
+    fn touched(&self, changes: &[FileChange]) -> bool {
+        let parts = self.parts.lock().unwrap_or_else(PoisonError::into_inner);
+        let ours = |path: &str| path.starts_with(&self.records) || parts.contains(path);
+        changes.iter().any(|change| {
+            ours(change.path.as_str())
+                || matches!(&change.kind, ChangeKind::Renamed { from } if ours(from.as_str()))
+        })
+    }
+}
+
+/// A live `items` source.
+struct Items {
+    /// Its watch of the project.
+    watch: Box<dyn Subscription>,
+    /// What it reads.
+    reader: Arc<Reader>,
+}
+
+impl Subscription for Items {
+    fn cancel(&self) {
+        self.reader.live.store(false, Ordering::SeqCst);
+        self.watch.cancel();
+    }
+}
+
+impl HostNodes for PolyItems {
+    fn subscribe(
+        &self,
+        call: &HostCall,
+        output: HostOutput,
+    ) -> Result<Box<dyn Subscription>, PortError> {
+        let kind = needed(call, "of")?.to_owned();
+        let query = match call.config.get("query") {
+            None => None,
+            Some(Value::Object(query)) => Some(query.clone()),
+            Some(_) => return Err(invalid(format!("{}'s query is an object", call.node))),
+        };
+        let records = format!("{MARKER_DIR}/{ITEMS_DIR}/{kind}/");
+        let globs = vec![format!("{records}*.toml"), "**".to_owned()];
+        let reader = Arc::new(Reader {
+            root: self.root.clone(),
+            store: Arc::clone(&self.store),
+            kind,
+            query,
+            output,
+            records,
+            parts: Mutex::default(),
+            reading: Mutex::new(()),
+            live: AtomicBool::new(true),
+        });
+        let watching = Arc::clone(&reader);
+        let sink: ChangeSink = Arc::new(move |changes| {
+            if watching.touched(&changes) {
+                watching.read();
+            }
+        });
+        let watch = self.watcher.watch_owned(&globs, sink);
+        let first = Arc::clone(&reader);
+        self.runtime.spawn_blocking(move || first.read());
+        Ok(Box::new(Items { watch, reader }))
+    }
+
+    fn send(&self, call: &HostCall, input: &Named) -> Result<Vec<Named>, PortError> {
+        let value = json_of(&input.payload)?;
+        self.act(call, value)
+    }
+}
+
+#[cfg(test)]
+mod tests;

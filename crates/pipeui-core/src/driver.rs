@@ -38,8 +38,8 @@ use crate::diag::Report;
 use crate::doc::AgentMode;
 use crate::engine::{ElementEvent, EngineMode, RunId, Update};
 use crate::host::{
-    ApprovalAnswer, ApprovalRequest, AssetReader, Clock, CommandRunner, FileSystem, Spawner,
-    StateStore, SurfaceHost, TransformRunner, Watcher,
+    ApprovalAnswer, ApprovalRequest, AssetReader, Clock, CommandRunner, FileSystem, HostNodes,
+    Spawner, StateStore, SurfaceHost, TransformRunner, Watcher,
 };
 use crate::open::OpenRequest;
 use crate::payload::Payload;
@@ -77,6 +77,9 @@ pub struct Ports {
     pub assets: Arc<dyn AssetReader>,
     /// Live app views.
     pub surfaces: Arc<dyn SurfaceHost>,
+    /// The sources and sinks the host adds ([`crate::host::NoHostNodes`]
+    /// for a host that adds none).
+    pub host: Arc<dyn HostNodes>,
 }
 
 /// What a driver reports to the UI.
@@ -89,8 +92,9 @@ pub enum DriverEvent {
         /// The changes, in order.
         updates: Vec<Update>,
     },
-    /// A command needs the user's approval: draw the inline strip (Run once,
-    /// Always allow when [`ApprovalRequest::can_remember`], Deny).
+    /// A command, or a host sink that asks first, needs the user's
+    /// approval: draw the inline strip (Run once, Always allow when
+    /// [`ApprovalRequest::can_remember`], Deny).
     Approval {
         /// The panel.
         panel: String,

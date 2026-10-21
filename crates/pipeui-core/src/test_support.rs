@@ -1,6 +1,7 @@
 //! In-memory fakes of every host port (`test-support` feature), for this
 //! crate's tests and for hosts' tests: a map-backed `FileSystem` with
-//! scriptable conflicts, a manual `Watcher`, a `CommandRunner` that replays
+//! scriptable conflicts, a manual `Watcher`, manual `HostNodes`, a
+//! `CommandRunner` that replays
 //! recorded transcripts, a recording `SurfaceHost`, a map `StateStore`, a
 //! hand-advanced `Clock`, an inline `Spawner`, scripted transforms, and a
 //! map `AssetReader`. No timing, no threads.
@@ -17,10 +18,11 @@ use serde_json::Value;
 use crate::engine::RunId;
 use crate::host::{
     Approval, ApprovalRequest, AssetReader, Base, CancelToken, ChangeSink, Clock, CommandRunner,
-    FileChange, FileSystem, Named, OutStream, PortError, PortErrorKind, ResolvedCommand, RunHandle,
-    Spawner, StateKey, StateStore, StreamEvent, StreamSink, Subscription, SurfaceEvent,
-    SurfaceHost, SurfaceRequest, SurfaceSink, Transform, TransformCall, TransformError,
-    TransformErrorKind, TransformRunner, TransformSpec, Watcher, WriteError,
+    FileChange, FileSystem, HostCall, HostNodes, HostOutput, Named, OutStream, PortError,
+    PortErrorKind, ResolvedCommand, RunHandle, Spawner, StateKey, StateStore, StreamEvent,
+    StreamSink, Subscription, SurfaceEvent, SurfaceHost, SurfaceRequest, SurfaceSink, Transform,
+    TransformCall, TransformError, TransformErrorKind, TransformRunner, TransformSpec, Watcher,
+    WriteError,
 };
 use crate::mime::Mime;
 use crate::path::{ProjectPath, glob_matches};
@@ -247,6 +249,104 @@ impl Watcher for FakeWatcher {
         let live = Arc::new(AtomicBool::new(true));
         inner.0.push((globs.to_vec(), sink, live.clone()));
         Ok(Box::new(Live(live)))
+    }
+}
+
+// ── Host sources and sinks ───────────────────────────────────────────────────
+
+/// One live host subscription: its call, where it delivers, and whether it
+/// is live.
+type HostSub = (HostCall, HostOutput, Arc<AtomicBool>);
+
+/// Host nodes the test drives by hand: sources emit with
+/// [`FakeHost::emit`], and sinks answer with what
+/// [`FakeHost::answer`] scripted (nothing, by default).
+#[derive(Default)]
+pub struct FakeHost {
+    /// Everything it holds.
+    inner: Mutex<HostInner>,
+}
+
+/// [`FakeHost`]'s state.
+#[derive(Default)]
+struct HostInner {
+    /// Every subscription made.
+    subs: Vec<HostSub>,
+    /// The next subscription fails with this.
+    fail_subscribe: Option<PortError>,
+    /// What the next sends answer, in order.
+    answers: Vec<Result<Vec<Named>, PortError>>,
+    /// Every value sent.
+    sent: Vec<(HostCall, Named)>,
+}
+
+impl FakeHost {
+    /// No subscriptions.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Fail the next subscription.
+    pub fn fail_subscribe(&self, error: PortError) {
+        lock(&self.inner).fail_subscribe = Some(error);
+    }
+
+    /// Answer the next send with `result`.
+    pub fn answer(&self, result: Result<Vec<Named>, PortError>) {
+        lock(&self.inner).answers.push(result);
+    }
+
+    /// The calls of the live subscriptions.
+    pub fn subscribed(&self) -> Vec<HostCall> {
+        lock(&self.inner)
+            .subs
+            .iter()
+            .filter(|sub| sub.2.load(Ordering::SeqCst))
+            .map(|sub| sub.0.clone())
+            .collect()
+    }
+
+    /// Deliver `result` to every live subscription of the node `node`.
+    pub fn emit(&self, node: &str, result: Result<Vec<Named>, PortError>) {
+        let outputs: Vec<HostOutput> = lock(&self.inner)
+            .subs
+            .iter()
+            .filter(|sub| sub.0.node == node && sub.2.load(Ordering::SeqCst))
+            .map(|sub| sub.1.clone())
+            .collect();
+        for output in outputs {
+            output(result.clone());
+        }
+    }
+
+    /// Every value sent, with its call.
+    pub fn sent(&self) -> Vec<(HostCall, Named)> {
+        lock(&self.inner).sent.clone()
+    }
+}
+
+impl HostNodes for FakeHost {
+    fn subscribe(
+        &self,
+        call: &HostCall,
+        output: HostOutput,
+    ) -> Result<Box<dyn Subscription>, PortError> {
+        let mut inner = lock(&self.inner);
+        if let Some(error) = inner.fail_subscribe.take() {
+            return Err(error);
+        }
+        let live = Arc::new(AtomicBool::new(true));
+        inner.subs.push((call.clone(), output, live.clone()));
+        Ok(Box::new(Live(live)))
+    }
+
+    fn send(&self, call: &HostCall, input: &Named) -> Result<Vec<Named>, PortError> {
+        let mut inner = lock(&self.inner);
+        inner.sent.push((call.clone(), input.clone()));
+        match inner.answers.is_empty() {
+            true => Ok(Vec::new()),
+            false => inner.answers.remove(0),
+        }
     }
 }
 

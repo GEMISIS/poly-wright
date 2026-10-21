@@ -1,10 +1,16 @@
-//! PolyWright's pipeui catalog: the baseline elements, and what an `open`
-//! sink can open in PolyWright besides a file. The one catalog the agents'
+//! PolyWright's pipeui catalog: the baseline elements, what an `open` sink
+//! can open in PolyWright besides a file, and the project's items as
+//! sources and sinks ([`crate::pipe_items`]). The one catalog the agents'
 //! guide and schema, the panel checker and the renderer all use.
 
 use pipeui_core::Catalog;
-use pipeui_core::catalog::shape::{Ty, opt, req};
+use pipeui_core::catalog::shape::{Field, Ty, opt, req};
+use pipeui_core::catalog::{HostKind, PortSpec};
+use pipeui_core::host::CommandCategory;
 use pipeui_core::open::{FILE, OpenTarget};
+use pipeui_core::payload::PortMode;
+
+use crate::pipe_items;
 
 /// The Settings sections an `open` request can name, in the order the
 /// dialog lists them.
@@ -77,10 +83,164 @@ pub const OPEN_TARGETS: [OpenTarget; 8] = [
     FILE, PANEL, TASK, HISTORY, DECISION, AGENTS, SETTINGS, START,
 ];
 
-/// The baseline catalog, opening [`OPEN_TARGETS`].
+/// A port of a host source or sink.
+const fn port(
+    name: &'static str,
+    mimes: &'static [&'static str],
+    mode: PortMode,
+    doc: &'static str,
+) -> PortSpec {
+    PortSpec {
+        name,
+        mimes,
+        mode,
+        doc,
+    }
+}
+
+/// What the item sinks take.
+const JSON: &[&str] = &["application/json"];
+
+/// What the item sinks emit.
+const ONE_ITEM: &[&str] = &[pipe_items::ITEM];
+
+/// A sink held to one kind, when it names it.
+const OF: Field = opt(
+    "of",
+    Ty::Text,
+    "Only items of this kind, by its id; any kind when absent.",
+);
+
+/// What an approval strip calls a sink that asks first.
+const TITLE: Field = opt(
+    "title",
+    Ty::Text,
+    "What the approval asks to do, such as \"Delete the shot\".",
+);
+
+/// The project's items of one kind.
+pub const ITEMS_SOURCE: HostKind = HostKind {
+    kind: "items",
+    summary: "The project's items of one kind (see the kinds input), kept current as their records or part files change.",
+    fields: &[
+        req("of", Ty::Text, "The kind, by its id."),
+        opt(
+            "query",
+            Ty::Json,
+            "Only the items whose fields equal these values: {\"field\": value, ...}; \"id\" matches the item's id.",
+        ),
+    ],
+    accepts: &[],
+    emits: &[port(
+        "value",
+        &[pipe_items::ITEMS],
+        PortMode::Value,
+        "{\"kind\", \"items\": [{\"key\": \"kind/id\", \"id\", \"fields\", \"parts\": [file refs with slot, sha256 and status], \"refs\": [{\"name\", \"key\"}], \"provenance\"}]}, by id.",
+    )],
+    category: None,
+};
+
+/// Changes an item's fields and refs.
+pub const ITEM_UPDATE: HostKind = HostKind {
+    kind: "item_update",
+    summary: "Changes an item's fields and links, checked against its kind.",
+    fields: &[OF],
+    accepts: &[port(
+        "update",
+        JSON,
+        PortMode::Event,
+        "{\"key\": \"kind/id\", \"fields\": {...}, \"refs\": [{\"name\", \"key\"}]}: fields are merged (null removes one); refs, when given, replace its links.",
+    )],
+    emits: &[port(
+        "updated",
+        ONE_ITEM,
+        PortMode::Event,
+        "The item as saved.",
+    )],
+    category: None,
+};
+
+/// Makes a new item.
+pub const ITEM_CREATE: HostKind = HostKind {
+    kind: "item_create",
+    summary: "Makes a new item of one kind, checked against it.",
+    fields: &[req("of", Ty::Text, "The kind of the items it makes.")],
+    accepts: &[port(
+        "create",
+        JSON,
+        PortMode::Event,
+        "{\"id\", \"fields\": {...}, \"refs\": [{\"name\", \"key\"}]}: an id is made when none is given.",
+    )],
+    emits: &[port(
+        "created",
+        ONE_ITEM,
+        PortMode::Event,
+        "The item as saved.",
+    )],
+    category: None,
+};
+
+/// Deletes an item's record.
+pub const ITEM_DELETE: HostKind = HostKind {
+    kind: "item_delete",
+    summary: "Deletes an item's record (its files stay): a one-way door, so it always asks first.",
+    fields: &[OF, TITLE],
+    accepts: &[port(
+        "delete",
+        &["application/json", "text/plain"],
+        PortMode::Event,
+        "{\"key\": \"kind/id\"}, or the key as text.",
+    )],
+    emits: &[port(
+        "deleted",
+        ONE_ITEM,
+        PortMode::Event,
+        "The item as it was.",
+    )],
+    category: Some(CommandCategory::Destructive),
+};
+
+/// Starts one of the project's agents on items.
+pub const DISPATCH: HostKind = HostKind {
+    kind: "dispatch",
+    summary: "Starts one of the project's agents on items, as a task (asking first as the autonomy setting says); what it makes lands as new or changed items.",
+    fields: &[
+        req("agent", Ty::Text, "The agent, by its id."),
+        TITLE,
+        opt(
+            "prompt",
+            Ty::Text,
+            "What to ask the agent, besides the items.",
+        ),
+    ],
+    accepts: &[port(
+        "dispatch",
+        JSON,
+        PortMode::Event,
+        "{\"items\": [\"kind/id\", ...], \"prompt\"}: an items value or one item fits too; anything else (a click) starts it on no items.",
+    )],
+    emits: &[port(
+        "started",
+        JSON,
+        PortMode::Event,
+        "{\"task\": id, \"title\"}: the task it started.",
+    )],
+    category: Some(CommandCategory::Edit),
+};
+
+/// The sources PolyWright adds.
+pub const HOST_SOURCES: [HostKind; 1] = [ITEMS_SOURCE];
+
+/// The sinks PolyWright adds.
+pub const HOST_SINKS: [HostKind; 4] = [ITEM_UPDATE, ITEM_CREATE, ITEM_DELETE, DISPATCH];
+
+/// The baseline catalog, opening [`OPEN_TARGETS`], with the project's
+/// items as sources and sinks.
 pub fn catalog() -> Catalog {
     let mut catalog = Catalog::baseline();
     catalog.add_open_targets(&OPEN_TARGETS);
+    catalog.add_host_sources(&HOST_SOURCES);
+    catalog.add_host_sinks(&HOST_SINKS);
     catalog
 }
 
@@ -102,6 +262,27 @@ mod tests {
         for target in OPEN_TARGETS {
             assert!(guide.contains(target.summary), "{}", target.name);
         }
+    }
+
+    #[test]
+    fn the_catalog_adds_the_project_s_items_as_sources_and_sinks() {
+        let catalog = catalog();
+        assert_eq!(catalog.host_sources(), HOST_SOURCES);
+        assert_eq!(catalog.host_sinks(), HOST_SINKS);
+        assert_eq!(ITEM_DELETE.category, Some(CommandCategory::Destructive));
+        assert!(DISPATCH.category.is_some_and(|c| !c.is_one_way()));
+        let guide = catalog.guide();
+        for kind in HOST_SOURCES.iter().chain(&HOST_SINKS) {
+            assert!(
+                guide.contains(&format!("\n## {}\n", kind.kind)),
+                "{}",
+                kind.kind
+            );
+        }
+        assert!(guide.contains(pipe_items::ITEMS));
+        // The table helper builds what it says, at run time too.
+        let built = port("updated", ONE_ITEM, PortMode::Event, "The item as saved.");
+        assert_eq!(built, ITEM_UPDATE.emits[0]);
     }
 
     #[test]

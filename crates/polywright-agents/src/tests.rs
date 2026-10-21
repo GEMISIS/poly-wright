@@ -419,6 +419,21 @@ fn propose_panel_takes_the_panel_its_instructions_describe() {
     let instructions = &catalog().project_agent.instructions;
     assert!(instructions.contains(&crate::guide::panel_guide()));
     assert!(instructions.contains("## graph"), "names the graph");
+    // A panel edits the project's items through PolyWright's own nodes,
+    // and starts from the item recipes.
+    for phrase in [
+        "## Panels that edit the project's items",
+        "\"edits\": [\"shot\"]",
+        "## items\n",
+        "## item_update\n",
+        "## item_delete\n",
+        "## dispatch\n",
+        "application/vnd.polywright.items+json",
+        "- item-board: ",
+        "- timeline: ",
+    ] {
+        assert!(instructions.contains(phrase), "says {phrase:?}");
+    }
     for target in polywright_core::pipe_catalog::OPEN_TARGETS {
         assert!(
             instructions.contains(target.summary),

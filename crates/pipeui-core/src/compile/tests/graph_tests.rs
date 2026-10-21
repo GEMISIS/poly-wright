@@ -1079,3 +1079,49 @@ fn schemas_are_compared_only_when_both_are_known() {
         "two possible types are checked at run time: {found:#?}"
     );
 }
+
+#[test]
+fn host_nodes_are_held_to_their_kinds_and_get_their_ports() {
+    use crate::engine::tests::hosted::{NoAssets, host_catalog, hosted_doc};
+    let compiled = compile(&hosted_doc(), &host_catalog(), &NoAssets).unwrap();
+    assert_eq!(compiled.doc.edits, vec!["shot".to_owned()]);
+    let category = |id: &str| match &compiled.nodes[id].kind {
+        NodeKind::Sink(crate::doc::Sink::Host(host)) => host.category,
+        other => unreachable!("{other:?}"),
+    };
+    assert_eq!(category("keep"), None);
+    assert_eq!(
+        category("drop"),
+        Some(crate::host::CommandCategory::Destructive)
+    );
+    assert!(matches!(
+        &compiled.doc.sinks["drop"],
+        crate::doc::Sink::Host(host) if host.category.is_some()
+    ));
+    assert_eq!(port(&compiled, "rows", "value", true).mimes.len(), 1);
+    assert_eq!(
+        port(&compiled, "keep", "save", false).mode,
+        crate::payload::PortMode::Event
+    );
+    let mut wrong = hosted_doc();
+    wrong["sources"]["rows"] = json!({"kind": "records", "off": "shot"});
+    wrong["sinks"]["keep"] = json!({"kind": "sav"});
+    wrong["edits"] = json!([""]);
+    let found = match compile(&wrong, &host_catalog(), &NoAssets) {
+        Ok(_) => unreachable!(),
+        Err(report) => report.errors,
+    };
+    expect_in(
+        &found,
+        Code::UnknownKey,
+        "/sources/rows/off",
+        "takes of, query",
+    );
+    expect_in(&found, Code::MissingKey, "/sources/rows", "needs \"of\"");
+    let kind = expect_in(&found, Code::BadValue, "/sinks/keep/kind", "file, state");
+    assert_eq!(kind.hint.as_deref(), Some("did you mean \"save\"?"));
+    expect_in(&found, Code::BadValue, "/edits/0", "is empty");
+    // Without the host's catalog, its nodes are unknown.
+    let found = errors(&hosted_doc());
+    expect_in(&found, Code::BadValue, "/sources/rows/kind", "file, files");
+}

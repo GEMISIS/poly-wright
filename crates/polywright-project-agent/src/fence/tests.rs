@@ -364,7 +364,7 @@ fn a_new_panel_named_that_exists_already_is_one_to_change() {
 #[test]
 fn the_recipes_name_every_starting_recipe() {
     let brief = recipe_brief();
-    for recipe in pipeui_core::recipes::recipes() {
+    for recipe in polywright_core::pipe_recipes::recipes() {
         assert!(
             brief.contains(&format!("- {}: ", recipe.name)),
             "{}",
@@ -372,6 +372,7 @@ fn the_recipes_name_every_starting_recipe() {
         );
     }
     assert!(brief.contains("- check-runner: "));
+    assert!(brief.contains("- item-board: "));
 }
 
 #[test]

@@ -317,7 +317,8 @@ impl Service {
                 dir: folder.clone(),
             },
         };
-        let report = (self.validate_panel)(&document, &assets);
+        let mut report = (self.validate_panel)(&document, &assets);
+        self.check_kinds(&document, &mut report);
         if !report.is_ok() {
             return Err(format!("{NOT_CHECKED}{report}"));
         }

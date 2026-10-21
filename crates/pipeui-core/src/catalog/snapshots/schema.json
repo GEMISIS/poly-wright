@@ -1356,6 +1356,247 @@
       ],
       "description": "A port: a media type, or {\"mime\", \"mode\", \"optional\"}."
     },
+    "sink": {
+      "description": "Where values go: a sink, by kind.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Writes a project file (accepts write): validated, conflict-checked, JSON pretty-printed. Emits written, conflict, error.",
+          "properties": {
+            "create": {
+              "description": "Whether it may create the file when it doesn't exist.",
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "file"
+            },
+            "mime": {
+              "description": "Its type; from the extension when absent. A schema is validated on every write.",
+              "type": "string"
+            },
+            "path": {
+              "description": "The file.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Stores a JSON value (accepts set) for the state source with the same key.",
+          "properties": {
+            "attach": {
+              "description": "The project file the value belongs to: it follows renames and is kept (orphaned) on delete.",
+              "type": "string"
+            },
+            "key": {
+              "description": "The state key; the node id when absent. A state sink with the same key writes it.",
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            "kind": {
+              "const": "state"
+            },
+            "storage": {
+              "description": "local (default, this machine only) or shared (in the project).",
+              "enum": [
+                "local",
+                "shared"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Sends a message to the project's agent (accepts send): the one explicit escape hatch to chat.",
+          "properties": {
+            "kind": {
+              "const": "agent"
+            },
+            "label": {
+              "description": "What the message is labelled with in chat.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "mode": {
+              "description": "ask (default): a message for chat; change: a change to make to the project, such as a mock's edits as JSON saying what should differ.",
+              "enum": [
+                "ask",
+                "change"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Shows a desktop notification (accepts send).",
+          "properties": {
+            "kind": {
+              "const": "notify"
+            },
+            "title": {
+              "description": "The notification's title; the panel's when absent.",
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Opens a file or another part of the app (accepts open) when the user asks for it; see Open targets.",
+          "properties": {
+            "kind": {
+              "const": "open"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "source": {
+      "description": "Where values come from: a source, by kind.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "One project file, re-read when it changes. Emits value, exists, changed.",
+          "properties": {
+            "default": {
+              "description": "What value carries while the file doesn't exist."
+            },
+            "kind": {
+              "const": "file"
+            },
+            "mime": {
+              "description": "Its type; from the extension when absent. May name a schema.",
+              "type": "string"
+            },
+            "path": {
+              "description": "The file.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A listing of project files matching globs. Emits value (files+json), changed.",
+          "properties": {
+            "globs": {
+              "description": "Paths or globs.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "files"
+            }
+          },
+          "required": [
+            "kind",
+            "globs"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A persisted JSON value, written by a state sink with the same key. Emits value.",
+          "properties": {
+            "attach": {
+              "description": "The project file the value belongs to: it follows renames and is kept (orphaned) on delete.",
+              "type": "string"
+            },
+            "initial": {
+              "description": "The value before anything is stored."
+            },
+            "key": {
+              "description": "The state key; the node id when absent. A state sink with the same key writes it.",
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            "kind": {
+              "const": "state"
+            },
+            "schema": {
+              "description": "A schema in schemas the value follows.",
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            "storage": {
+              "description": "local (default, this machine only) or shared (in the project).",
+              "enum": [
+                "local",
+                "shared"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A periodic tick. Emits tick.",
+          "properties": {
+            "every_ms": {
+              "description": "The period, at least 100 ms.",
+              "maximum": 86400000,
+              "minimum": 100,
+              "type": "integer"
+            },
+            "immediate": {
+              "description": "Also tick once when the panel opens.",
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "timer"
+            }
+          },
+          "required": [
+            "kind",
+            "every_ms"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The panel itself. Emits open (when its engine starts) and visible.",
+          "properties": {
+            "kind": {
+              "const": "panel"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "test-value": {
       "description": "A test literal.",
       "oneOf": [
@@ -1616,6 +1857,14 @@
       "description": "What the panel is for.",
       "type": "string"
     },
+    "edits": {
+      "description": "The kinds of the app's records the panel edits, by name, so agents know what it is for.",
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array"
+    },
     "id": {
       "description": "The panel id; the file is .polywright/panels/<id>.json.",
       "pattern": "^[a-z0-9-]{1,64}$",
@@ -1688,119 +1937,7 @@
     },
     "sinks": {
       "additionalProperties": {
-        "oneOf": [
-          {
-            "additionalProperties": false,
-            "description": "Writes a project file (accepts write): validated, conflict-checked, JSON pretty-printed. Emits written, conflict, error.",
-            "properties": {
-              "create": {
-                "description": "Whether it may create the file when it doesn't exist.",
-                "type": "boolean"
-              },
-              "kind": {
-                "const": "file"
-              },
-              "mime": {
-                "description": "Its type; from the extension when absent. A schema is validated on every write.",
-                "type": "string"
-              },
-              "path": {
-                "description": "The file.",
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind",
-              "path"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Stores a JSON value (accepts set) for the state source with the same key.",
-            "properties": {
-              "attach": {
-                "description": "The project file the value belongs to: it follows renames and is kept (orphaned) on delete.",
-                "type": "string"
-              },
-              "key": {
-                "description": "The state key; the node id when absent. A state sink with the same key writes it.",
-                "pattern": "^[a-z][a-z0-9_-]{0,63}$",
-                "type": "string"
-              },
-              "kind": {
-                "const": "state"
-              },
-              "storage": {
-                "description": "local (default, this machine only) or shared (in the project).",
-                "enum": [
-                  "local",
-                  "shared"
-                ]
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Sends a message to the project's agent (accepts send): the one explicit escape hatch to chat.",
-            "properties": {
-              "kind": {
-                "const": "agent"
-              },
-              "label": {
-                "description": "What the message is labelled with in chat.",
-                "minLength": 1,
-                "type": "string"
-              },
-              "mode": {
-                "description": "ask (default): a message for chat; change: a change to make to the project, such as a mock's edits as JSON saying what should differ.",
-                "enum": [
-                  "ask",
-                  "change"
-                ]
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Shows a desktop notification (accepts send).",
-            "properties": {
-              "kind": {
-                "const": "notify"
-              },
-              "title": {
-                "description": "The notification's title; the panel's when absent.",
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Opens a file or another part of the app (accepts open) when the user asks for it; see Open targets.",
-            "properties": {
-              "kind": {
-                "const": "open"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
-          }
-        ]
+        "$ref": "#/$defs/sink"
       },
       "description": "Where values go, by node id.",
       "propertyNames": {
@@ -1810,128 +1947,7 @@
     },
     "sources": {
       "additionalProperties": {
-        "oneOf": [
-          {
-            "additionalProperties": false,
-            "description": "One project file, re-read when it changes. Emits value, exists, changed.",
-            "properties": {
-              "default": {
-                "description": "What value carries while the file doesn't exist."
-              },
-              "kind": {
-                "const": "file"
-              },
-              "mime": {
-                "description": "Its type; from the extension when absent. May name a schema.",
-                "type": "string"
-              },
-              "path": {
-                "description": "The file.",
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind",
-              "path"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "A listing of project files matching globs. Emits value (files+json), changed.",
-            "properties": {
-              "globs": {
-                "description": "Paths or globs.",
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              "kind": {
-                "const": "files"
-              }
-            },
-            "required": [
-              "kind",
-              "globs"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "A persisted JSON value, written by a state sink with the same key. Emits value.",
-            "properties": {
-              "attach": {
-                "description": "The project file the value belongs to: it follows renames and is kept (orphaned) on delete.",
-                "type": "string"
-              },
-              "initial": {
-                "description": "The value before anything is stored."
-              },
-              "key": {
-                "description": "The state key; the node id when absent. A state sink with the same key writes it.",
-                "pattern": "^[a-z][a-z0-9_-]{0,63}$",
-                "type": "string"
-              },
-              "kind": {
-                "const": "state"
-              },
-              "schema": {
-                "description": "A schema in schemas the value follows.",
-                "pattern": "^[a-z][a-z0-9_-]{0,63}$",
-                "type": "string"
-              },
-              "storage": {
-                "description": "local (default, this machine only) or shared (in the project).",
-                "enum": [
-                  "local",
-                  "shared"
-                ]
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "A periodic tick. Emits tick.",
-            "properties": {
-              "every_ms": {
-                "description": "The period, at least 100 ms.",
-                "maximum": 86400000,
-                "minimum": 100,
-                "type": "integer"
-              },
-              "immediate": {
-                "description": "Also tick once when the panel opens.",
-                "type": "boolean"
-              },
-              "kind": {
-                "const": "timer"
-              }
-            },
-            "required": [
-              "kind",
-              "every_ms"
-            ],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "The panel itself. Emits open (when its engine starts) and visible.",
-            "properties": {
-              "kind": {
-                "const": "panel"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
-          }
-        ]
+        "$ref": "#/$defs/source"
       },
       "description": "Where values come from, by node id.",
       "propertyNames": {

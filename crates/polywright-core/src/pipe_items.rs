@@ -1,0 +1,444 @@
+//! The project's items as panels see them: what an `items` source emits
+//! ([`ITEMS`]), and what the `item_update`, `item_create`, `item_delete`
+//! and `dispatch` sinks take, read and applied against an
+//! [`ItemStore`] with every change checked against the project's kinds
+//! ([`ItemRecord::problems`]).
+//!
+//! An item is named in a panel by its key, `kind/id` (`shot/opening`). Its
+//! parts read as file refs (`application/vnd.pipeui.file-ref+json`): a
+//! part's `path`, `mime` and `size`, with its `slot`, `sha256`, what a
+//! probe read of it, and whether its file is still as recorded, so an
+//! `image` or `video` element takes one as its `src`.
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::ItemId;
+use crate::item::{ItemKey, ItemRecord, ItemRef, PartRef, PartStatus, Provenance};
+use crate::kind::{KindCatalog, KindId};
+use crate::store::ItemStore;
+
+/// What an `items` source emits: one kind's items ([`Items`]).
+pub const ITEMS: &str = "application/vnd.polywright.items+json";
+
+/// One item ([`ItemView`]): what `item_update`, `item_create` and
+/// `item_delete` emit.
+pub const ITEM: &str = "application/vnd.polywright.item+json";
+
+/// One kind's items, by id.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Items {
+    /// The kind.
+    pub kind: String,
+    /// Its items that the query kept, by id.
+    pub items: Vec<ItemView>,
+}
+
+/// One item as a panel reads it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ItemView {
+    /// `kind/id`: what the sinks name it by.
+    pub key: String,
+    /// Its kind.
+    pub kind: String,
+    /// Its id.
+    pub id: String,
+    /// Its field values.
+    pub fields: Map<String, Value>,
+    /// Its files, as file refs.
+    pub parts: Vec<PartView>,
+    /// Its links to other items.
+    pub refs: Vec<RefView>,
+    /// What made it, when an agent or a task did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<ProvenanceView>,
+    /// When it last changed (or was made), when that is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated: Option<DateTime<Utc>>,
+}
+
+/// One part: a file ref (`path`, `mime`, `size`) with what the record
+/// knows of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartView {
+    /// The file, relative to the project root.
+    pub path: String,
+    /// Its mime type, as recorded.
+    pub mime: String,
+    /// Its size in bytes, as recorded.
+    pub size: u64,
+    /// The kind's slot it fills.
+    pub slot: String,
+    /// Its SHA-256, as recorded.
+    pub sha256: String,
+    /// Whether its file is as recorded.
+    pub status: PartState,
+    /// Its pixel width, when a probe read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    /// Its pixel height, when a probe read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    /// Its duration in milliseconds, when a probe read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+}
+
+/// How a part's file compares with its record ([`PartStatus`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PartState {
+    /// The file is there, as recorded.
+    Present,
+    /// The file is there, changed since it was recorded.
+    Changed,
+    /// The file is gone: the part is orphaned until it comes back.
+    Missing,
+}
+
+impl From<&PartStatus> for PartState {
+    fn from(status: &PartStatus) -> Self {
+        match status {
+            PartStatus::Present => Self::Present,
+            PartStatus::Changed { .. } => Self::Changed,
+            PartStatus::Missing => Self::Missing,
+        }
+    }
+}
+
+/// One link to another item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefView {
+    /// The kind's ref it is made through.
+    pub name: String,
+    /// The linked item's key, `kind/id`.
+    pub key: String,
+}
+
+/// What made an item, in brief.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProvenanceView {
+    /// The agent that made it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// The task it was made in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    /// The keys of the items it was made from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub from: Vec<String>,
+    /// What it was asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+}
+
+/// `kind/id`.
+pub fn key_text(key: &ItemKey) -> String {
+    format!("{}/{}", key.kind, key.id.0)
+}
+
+/// The item `text` names, `kind/id`; the message says why it names none.
+pub fn parse_key(text: &str) -> Result<ItemKey, String> {
+    let (kind, id) = text
+        .split_once('/')
+        .ok_or_else(|| format!("{text:?} is not an item key; write \"kind/id\""))?;
+    let kind = KindId::new(kind)?;
+    let valid = !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    match valid {
+        true => Ok(ItemKey {
+            kind,
+            id: ItemId(id.to_owned()),
+        }),
+        false => Err(format!(
+            "{id:?} is not an item id: use ASCII letters, digits, \"-\" and \"_\""
+        )),
+    }
+}
+
+impl ItemView {
+    /// `record` as a panel reads it, each part's file compared by `status`.
+    pub fn of(record: &ItemRecord, status: &dyn Fn(&PartRef) -> PartStatus) -> Self {
+        let parts = record
+            .parts
+            .iter()
+            .map(|part| PartView {
+                path: part.path.to_string(),
+                mime: part.blob.mime_type.to_string(),
+                size: part.blob.size,
+                slot: part.slot.clone(),
+                sha256: part.blob.sha256.clone(),
+                status: PartState::from(&status(part)),
+                width: part.blob.width,
+                height: part.blob.height,
+                duration_ms: part.blob.duration_ms,
+            })
+            .collect();
+        let refs = record
+            .refs
+            .iter()
+            .map(|link| RefView {
+                name: link.name.clone(),
+                key: key_text(&link.key()),
+            })
+            .collect();
+        Self {
+            key: key_text(&record.key()),
+            kind: record.kind.to_string(),
+            id: record.id.0.clone(),
+            fields: record.fields.clone(),
+            parts,
+            refs,
+            provenance: record.provenance.as_ref().map(provenance),
+            updated: record.updated.or(record.created),
+        }
+    }
+}
+
+/// `made` in brief.
+fn provenance(made: &Provenance) -> ProvenanceView {
+    ProvenanceView {
+        agent: made.agent.clone(),
+        task: made.task.as_ref().map(|task| task.0.clone()),
+        from: made.from.iter().map(key_text).collect(),
+        prompt: made.prompt.clone(),
+    }
+}
+
+/// Whether `record` passes `query`: every field it names equals the value
+/// it gives (`id` is the item's id). No query keeps every item.
+pub fn matches(record: &ItemRecord, query: Option<&Map<String, Value>>) -> bool {
+    query.is_none_or(|query| {
+        query.iter().all(|(field, want)| match field.as_str() {
+            "id" => want.as_str() == Some(record.id.0.as_str()),
+            _ => record.fields.get(field) == Some(want),
+        })
+    })
+}
+
+/// The items of `kind` in `store` that pass `query`, by id, each part's
+/// file compared by `status`.
+pub fn read(
+    store: &dyn ItemStore,
+    kind: &str,
+    query: Option<&Map<String, Value>>,
+    status: &dyn Fn(&PartRef) -> PartStatus,
+) -> Result<Items, String> {
+    let id = KindId::new(kind)?;
+    let mut records = store.load_items(&id).map_err(|e| e.to_string())?;
+    records.sort_by(|a, b| a.id.cmp(&b.id));
+    let items = records
+        .iter()
+        .filter(|record| matches(record, query))
+        .map(|record| ItemView::of(record, status))
+        .collect();
+    Ok(Items {
+        kind: kind.to_owned(),
+        items,
+    })
+}
+
+/// A link a panel sends: through the ref `name`, to the item `key`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefInput {
+    /// The kind's ref.
+    pub name: String,
+    /// The linked item, `kind/id`.
+    pub key: String,
+}
+
+/// What `item_update` takes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemPatch {
+    /// The item, `kind/id`.
+    pub key: String,
+    /// Fields to set; a `null` removes one.
+    #[serde(default)]
+    pub fields: Map<String, Value>,
+    /// Its links, replacing them all, when given.
+    #[serde(default)]
+    pub refs: Option<Vec<RefInput>>,
+}
+
+/// What `item_create` takes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemNew {
+    /// Its id; one is made when absent.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// Its field values.
+    #[serde(default)]
+    pub fields: Map<String, Value>,
+    /// Its links.
+    #[serde(default)]
+    pub refs: Vec<RefInput>,
+}
+
+/// `inputs` as links.
+fn links(inputs: &[RefInput]) -> Result<Vec<ItemRef>, String> {
+    inputs
+        .iter()
+        .map(|input| {
+            let key = parse_key(&input.key)?;
+            Ok(ItemRef {
+                name: input.name.clone(),
+                kind: key.kind,
+                id: key.id,
+            })
+        })
+        .collect()
+}
+
+/// Refuse `key` when the sink is held to the kind `of` and it is another.
+fn held_to(key: &ItemKey, of: Option<&str>) -> Result<(), String> {
+    match of {
+        Some(of) if key.kind.as_str() != of => Err(format!(
+            "this sink changes only {of} items, not {}",
+            key_text(key)
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// `record` when it fits its kind in `catalog`; why not otherwise.
+fn fits(record: ItemRecord, catalog: &KindCatalog) -> Result<ItemRecord, String> {
+    let problems = record.problems(catalog);
+    match problems.is_empty() {
+        true => Ok(record),
+        false => Err(format!(
+            "{} doesn't fit its kind, so nothing was saved: {}",
+            key_text(&record.key()),
+            problems.join("; ")
+        )),
+    }
+}
+
+/// Save `record` in `store`.
+fn save(store: &dyn ItemStore, record: ItemRecord) -> Result<ItemRecord, String> {
+    store.save_item(&record).map_err(|e| e.to_string())?;
+    Ok(record)
+}
+
+/// Apply `patch` to its item in `store`, checked against `catalog`, at
+/// `now`; the item as saved. A sink held to the kind `of` changes no other.
+pub fn update(
+    store: &dyn ItemStore,
+    catalog: &KindCatalog,
+    patch: &ItemPatch,
+    of: Option<&str>,
+    now: DateTime<Utc>,
+) -> Result<ItemRecord, String> {
+    let key = parse_key(&patch.key)?;
+    held_to(&key, of)?;
+    let mut record = store
+        .load_item(&key)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("there is no item {}", patch.key))?;
+    for (field, value) in &patch.fields {
+        match value {
+            Value::Null => record.fields.remove(field),
+            value => record.fields.insert(field.clone(), value.clone()),
+        };
+    }
+    if let Some(refs) = &patch.refs {
+        record.refs = links(refs)?;
+    }
+    record.updated = Some(now);
+    save(store, fits(record, catalog)?)
+}
+
+/// Make `new`, an item of `kind`, in `store`, checked against `catalog`,
+/// at `now`; the item as saved. An item that is already there is refused.
+pub fn create(
+    store: &dyn ItemStore,
+    catalog: &KindCatalog,
+    kind: &str,
+    new: &ItemNew,
+    now: DateTime<Utc>,
+) -> Result<ItemRecord, String> {
+    let id = new.id.clone().map_or_else(ItemId::generate, ItemId);
+    let key = parse_key(&format!("{kind}/{}", id.0))?;
+    if store.load_item(&key).map_err(|e| e.to_string())?.is_some() {
+        return Err(format!("there is already an item {}", key_text(&key)));
+    }
+    let mut record = ItemRecord::new(key.kind, key.id);
+    record.fields = new.fields.clone();
+    record.refs = links(&new.refs)?;
+    record.created = Some(now);
+    save(store, fits(record, catalog)?)
+}
+
+/// The item `delete` names: `{"key": "kind/id"}`, or the key alone.
+pub fn delete_key(delete: &Value) -> Result<String, String> {
+    match delete {
+        Value::String(key) => Ok(key.trim().to_owned()),
+        Value::Object(fields) => fields
+            .get("key")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| "say which item to delete: {\"key\": \"kind/id\"}".to_owned()),
+        _ => Err("say which item to delete: {\"key\": \"kind/id\"}".to_owned()),
+    }
+}
+
+/// Remove the record of the item `key` from `store` (its files stay); the
+/// item as it was. A sink held to the kind `of` removes no other.
+pub fn delete(store: &dyn ItemStore, key: &str, of: Option<&str>) -> Result<ItemRecord, String> {
+    let parsed = parse_key(key)?;
+    held_to(&parsed, of)?;
+    let record = store
+        .load_item(&parsed)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("there is no item {key}"))?;
+    store.remove_item(&parsed).map_err(|e| e.to_string())?;
+    Ok(record)
+}
+
+/// What a `dispatch` sink was sent: the items to start its agent on, and
+/// what to ask besides the sink's own prompt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dispatch {
+    /// The items, in order, each once.
+    pub items: Vec<ItemKey>,
+    /// What to ask the agent this time.
+    pub prompt: Option<String>,
+}
+
+/// The dispatch `value` asks for: `{"items": [...], "prompt": "..."}`,
+/// where each item is a key or an item with one (so an items value fits);
+/// one item alone; or anything else (a click) for none, so the agent makes
+/// new items from the prompt.
+pub fn dispatch(value: &Value) -> Result<Dispatch, String> {
+    let picked = match value.get("items") {
+        Some(Value::Array(items)) => items.clone(),
+        Some(_) => return Err("items is a list of item keys".to_owned()),
+        None if value.is_string() || value.get("key").is_some() => vec![value.clone()],
+        None => Vec::new(),
+    };
+    let mut items: Vec<ItemKey> = Vec::new();
+    for pick in &picked {
+        let key = match pick {
+            Value::String(key) => key.as_str(),
+            other => other.get("key").and_then(Value::as_str).ok_or_else(|| {
+                "say which items to work on: {\"items\": [\"kind/id\", ...]}".to_owned()
+            })?,
+        };
+        let key = parse_key(key)?;
+        if !items.contains(&key) {
+            items.push(key);
+        }
+    }
+    let prompt = value
+        .get("prompt")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    Ok(Dispatch { items, prompt })
+}
+
+#[cfg(test)]
+mod tests;

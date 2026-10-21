@@ -1,0 +1,418 @@
+//! The project's items as pipeui's host nodes, over a real project folder
+//! and a polling watch.
+
+use std::time::Duration;
+
+use std::sync::mpsc::{self, Receiver};
+
+use pipeui_core::path::ProjectPath;
+use polywright_core::ItemId;
+use polywright_core::item::ItemKey;
+use polywright_core::kind::{KindDef, KindId};
+use polywright_core::store::FsStateStore;
+use polywright_testkit::{TempProject, tracing_guard};
+
+use super::*;
+use crate::pipeui::watch::Hub;
+
+/// The service, as the sinks see it: it starts every agent but `nobody`.
+#[derive(Default)]
+struct Host(Mutex<Vec<(String, PanelDispatch)>>);
+
+impl ItemHost for Host {
+    fn dispatch(&self, panel: &str, dispatch: PanelDispatch) -> Result<(TaskId, String), String> {
+        let refused = dispatch.agent == "nobody";
+        self.0.lock().unwrap().push((panel.to_owned(), dispatch));
+        match refused {
+            true => Err("There is no agent called \"nobody\".".to_owned()),
+            false => Ok((TaskId("t1".to_owned()), "Made".to_owned())),
+        }
+    }
+}
+
+/// Items over a project with cards, a polling watch and a runtime.
+struct Setup {
+    temp: TempProject,
+    items: PolyItems,
+    host: Arc<Host>,
+    hub: Arc<Hub>,
+    _runtime: tokio::runtime::Runtime,
+}
+
+impl Drop for Setup {
+    fn drop(&mut self) {
+        self.hub.stop();
+    }
+}
+
+fn setup() -> Setup {
+    let temp = TempProject::named("p")
+        .with_marker()
+        .with_file("art/a.png", "png");
+    let store = Arc::new(FsStateStore::new(temp.path()));
+    let card: KindDef = toml::from_str(
+        r#"
+id = "card"
+name = "Card"
+fields = { type = "object", properties = { title = { type = "string" } }, required = ["title"] }
+[[parts]]
+name = "picture"
+accepts = ["image/*"]
+"#,
+    )
+    .unwrap();
+    store.save_kind(&card).unwrap();
+    let mut a = record("a", "First");
+    a.parts = vec![picture("art/a.png")];
+    store.save_item(&a).unwrap();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let hub = Hub::start(
+        temp.path(),
+        Arc::new(|_| {}),
+        Some(Duration::from_millis(20)),
+    );
+    let host = Arc::new(Host::default());
+    let items = PolyItems {
+        root: temp.path().to_path_buf(),
+        store,
+        watcher: hub.watcher(),
+        runtime: runtime.handle().clone(),
+        host: host.clone(),
+    };
+    Setup {
+        temp,
+        items,
+        host,
+        hub,
+        _runtime: runtime,
+    }
+}
+
+/// A three-byte PNG picture at `file`, as a part records it.
+fn picture(file: &str) -> PartRef {
+    serde_json::from_value(json!({
+        "slot": "picture", "path": file, "sha256": "0".repeat(64),
+        "mime_type": "image/png", "size": 3
+    }))
+    .unwrap()
+}
+
+fn record(id: &str, title: &str) -> ItemRecord {
+    let mut record = ItemRecord::new(KindId::new("card").unwrap(), ItemId(id.to_owned()));
+    record.fields = json!({"title": title}).as_object().cloned().unwrap();
+    record
+}
+
+fn call(kind: &str, config: Value) -> HostCall {
+    HostCall {
+        panel: "board".to_owned(),
+        node: "n".to_owned(),
+        kind: kind.to_owned(),
+        config: config.as_object().cloned().unwrap(),
+    }
+}
+
+/// A subscription's output, as a channel.
+fn output() -> (HostOutput, Receiver<Result<Vec<Named>, PortError>>) {
+    let (tx, rx) = mpsc::channel();
+    let output: HostOutput = Arc::new(move |result| {
+        let _ = tx.send(result);
+    });
+    (output, rx)
+}
+
+/// The next items value delivered.
+fn next(rx: &Receiver<Result<Vec<Named>, PortError>>) -> Value {
+    let delivered = rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+    assert_eq!(delivered[0].port, "value");
+    assert_eq!(delivered[0].payload.mime.essence(), ITEMS);
+    delivered[0].payload.as_json().unwrap()
+}
+
+/// `value` as JSON reaching a sink.
+fn input(value: Value) -> Named {
+    Named {
+        port: "in".to_owned(),
+        payload: Payload::json(&value),
+    }
+}
+
+#[test]
+fn an_items_source_reads_its_kind_and_follows_its_records_and_files() {
+    let _trace = tracing_guard();
+    let setup = setup();
+    let (out, rx) = output();
+    let source = setup
+        .items
+        .subscribe(&call("items", json!({"of": "card"})), out)
+        .unwrap();
+    let first = next(&rx);
+    assert_eq!(first["kind"], json!("card"));
+    assert_eq!(first["items"][0]["key"], json!("card/a"));
+    assert_eq!(first["items"][0]["parts"][0]["status"], json!("present"));
+    // A new record shows.
+    setup.items.store.save_item(&record("b", "Second")).unwrap();
+    let mut seen = next(&rx);
+    while seen["items"].as_array().unwrap().len() < 2 {
+        seen = next(&rx);
+    }
+    // Another file changing reads nothing again.
+    std::fs::write(setup.temp.path().join("notes.md"), "notes").unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    // A part's file that changes shows as changed.
+    std::fs::write(setup.temp.path().join("art/a.png"), "a bigger png").unwrap();
+    while seen["items"][0]["parts"][0]["status"] != json!("changed") {
+        seen = next(&rx);
+    }
+    source.cancel();
+    std::thread::sleep(Duration::from_millis(100));
+    while rx.try_recv().is_ok() {}
+    setup.items.store.save_item(&record("c", "Third")).unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(rx.try_recv().is_err(), "nothing after the source ends");
+}
+
+#[test]
+fn a_query_keeps_some_items_and_bad_sources_are_refused() {
+    let setup = setup();
+    let (out, rx) = output();
+    let only = call("items", json!({"of": "card", "query": {"title": "Nope"}}));
+    let _source = setup.items.subscribe(&only, out.clone()).unwrap();
+    assert_eq!(next(&rx)["items"], json!([]));
+    let no_kind = setup
+        .items
+        .subscribe(&call("items", json!({})), out.clone());
+    assert_eq!(no_kind.err().unwrap().message, "n needs \"of\"");
+    let bad_query = call("items", json!({"of": "card", "query": []}));
+    assert!(setup.items.subscribe(&bad_query, out.clone()).is_err());
+    // A kind that can't be read fails on the source.
+    let (out, rx) = output();
+    let _bad = setup
+        .items
+        .subscribe(&call("items", json!({"of": "Card"})), out)
+        .unwrap();
+    let failed = rx
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(failed.kind, PortErrorKind::Io);
+}
+
+#[test]
+fn a_source_wakes_for_its_records_and_parts_only() {
+    let setup = setup();
+    let (out, rx) = output();
+    let reader = Reader {
+        root: setup.temp.path().to_path_buf(),
+        store: Arc::clone(&setup.items.store),
+        kind: "card".to_owned(),
+        query: None,
+        output: out,
+        records: ".polywright/items/card/".to_owned(),
+        parts: Mutex::new(BTreeSet::from(["art/a.png".to_owned()])),
+        reading: Mutex::new(()),
+        live: AtomicBool::new(true),
+    };
+    let change = |path: &str, kind: ChangeKind| FileChange {
+        path: ProjectPath::new(path).unwrap(),
+        kind,
+    };
+    assert!(reader.touched(&[change(".polywright/items/card/x.toml", ChangeKind::Created)]));
+    assert!(reader.touched(&[change("art/a.png", ChangeKind::Modified)]));
+    let moved = ChangeKind::Renamed {
+        from: ProjectPath::new("art/a.png").unwrap(),
+    };
+    assert!(reader.touched(&[change("art/b.png", moved)]));
+    assert!(!reader.touched(&[change("src/main.rs", ChangeKind::Modified)]));
+    // An ended source reads nothing more.
+    reader.live.store(false, Ordering::SeqCst);
+    reader.read();
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn parts_compare_by_size() {
+    let temp = TempProject::new().with_file("a.png", "png");
+    assert_eq!(
+        part_status(temp.path(), &picture("a.png")),
+        PartStatus::Present
+    );
+    assert_eq!(
+        part_status(temp.path(), &picture("b.png")),
+        PartStatus::Missing
+    );
+    std::fs::write(temp.path().join("a.png"), "longer").unwrap();
+    assert!(matches!(
+        part_status(temp.path(), &picture("a.png")),
+        PartStatus::Changed { .. }
+    ));
+}
+
+#[test]
+fn item_sinks_change_records_checked_against_their_kinds() {
+    let setup = setup();
+    let items = &setup.items;
+    let updated = items
+        .send(
+            &call("item_update", json!({"of": "card"})),
+            &input(json!({"key": "card/a", "fields": {"title": "Renamed"}})),
+        )
+        .unwrap();
+    assert_eq!(updated[0].port, "updated");
+    assert_eq!(updated[0].payload.mime.essence(), ITEM);
+    assert_eq!(
+        updated[0].payload.as_json().unwrap()["fields"]["title"],
+        json!("Renamed")
+    );
+    let unfit = items.send(
+        &call("item_update", json!({})),
+        &input(json!({"key": "card/a", "fields": {"title": null}})),
+    );
+    assert_eq!(unfit.unwrap_err().kind, PortErrorKind::Invalid);
+    assert!(
+        items
+            .send(&call("item_update", json!({})), &input(json!({"x": 1})))
+            .is_err()
+    );
+    let created = items
+        .send(
+            &call("item_create", json!({"of": "card"})),
+            &input(json!({"id": "c", "fields": {"title": "Third"}})),
+        )
+        .unwrap();
+    assert_eq!(
+        created[0].payload.as_json().unwrap()["key"],
+        json!("card/c")
+    );
+    let nowhere = items.send(&call("item_create", json!({})), &input(json!({})));
+    assert_eq!(nowhere.unwrap_err().message, "n needs \"of\"");
+    let untitled = items.send(
+        &call("item_create", json!({"of": "card"})),
+        &input(json!({})),
+    );
+    assert!(untitled.is_err());
+    assert!(
+        items
+            .send(
+                &call("item_create", json!({"of": "card"})),
+                &input(json!(1))
+            )
+            .is_err()
+    );
+    // A delete takes the key as text too.
+    let text = Named {
+        port: "delete".to_owned(),
+        payload: Payload::text("card/c"),
+    };
+    let deleted = items.send(&call("item_delete", json!({})), &text).unwrap();
+    assert_eq!(deleted[0].port, "deleted");
+    assert!(items.send(&call("item_delete", json!({})), &text).is_err());
+    assert!(
+        items
+            .send(&call("item_delete", json!({})), &input(json!(1)))
+            .is_err()
+    );
+    let unknown = items.send(&call("item_move", json!({})), &input(json!({})));
+    assert_eq!(unknown.unwrap_err().kind, PortErrorKind::Unsupported);
+}
+
+#[test]
+fn what_reaches_a_sink_must_read_as_json_or_text() {
+    let setup = setup();
+    let broken = Named {
+        port: "in".to_owned(),
+        payload: Payload::new(
+            Mime::parse("application/json").unwrap(),
+            Arc::from(&b"{"[..]),
+        ),
+    };
+    assert!(
+        setup
+            .items
+            .send(&call("item_update", json!({})), &broken)
+            .is_err()
+    );
+    let bytes = Named {
+        port: "in".to_owned(),
+        payload: Payload::new(
+            Mime::parse("text/plain").unwrap(),
+            Arc::from(&[0xff_u8][..]),
+        ),
+    };
+    assert!(
+        setup
+            .items
+            .send(&call("item_delete", json!({})), &bytes)
+            .is_err()
+    );
+}
+
+#[test]
+fn kinds_that_cant_be_read_refuse_every_change() {
+    let setup = setup();
+    let kinds = setup.temp.path().join(".polywright/kinds");
+    std::fs::remove_dir_all(&kinds).unwrap();
+    std::fs::write(&kinds, "not a folder").unwrap();
+    let refused = setup.items.send(
+        &call("item_update", json!({})),
+        &input(json!({"key": "card/a"})),
+    );
+    assert_eq!(refused.unwrap_err().kind, PortErrorKind::Invalid);
+    let unmade = setup.items.send(
+        &call("item_create", json!({"of": "card"})),
+        &input(json!({"fields": {"title": "x"}})),
+    );
+    assert_eq!(unmade.unwrap_err().kind, PortErrorKind::Invalid);
+}
+
+#[test]
+fn a_dispatch_sink_starts_its_agent_on_the_items_it_is_sent() {
+    let setup = setup();
+    let sink = call(
+        "dispatch",
+        json!({"agent": "painter", "title": "Paint it", "prompt": "Paint."}),
+    );
+    let started = setup
+        .items
+        .send(
+            &sink,
+            &input(json!({"items": ["card/a"], "prompt": "Brighter."})),
+        )
+        .unwrap();
+    assert_eq!(
+        started[0].payload.as_json().unwrap(),
+        json!({"task": "t1", "title": "Made"})
+    );
+    let asked = setup.host.0.lock().unwrap()[0].clone();
+    assert_eq!(asked.0, "board");
+    let key = ItemKey {
+        kind: KindId::new("card").unwrap(),
+        id: ItemId("a".to_owned()),
+    };
+    assert_eq!(
+        asked.1,
+        PanelDispatch {
+            agent: "painter".to_owned(),
+            title: Some("Paint it".to_owned()),
+            prompt: Some("Paint.".to_owned()),
+            request: Dispatch {
+                items: vec![key],
+                prompt: Some("Brighter.".to_owned()),
+            },
+        }
+    );
+    let refused = setup.items.send(
+        &call("dispatch", json!({"agent": "nobody"})),
+        &input(json!({"type": "click"})),
+    );
+    assert_eq!(refused.unwrap_err().kind, PortErrorKind::Denied);
+    let no_agent = setup
+        .items
+        .send(&call("dispatch", json!({})), &input(json!({})));
+    assert!(no_agent.is_err());
+    let bad = setup.items.send(&sink, &input(json!({"items": 1})));
+    assert!(bad.is_err());
+}

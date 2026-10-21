@@ -59,6 +59,11 @@ pub enum Ty {
     Shape(&'static [Field]),
     /// An object whose `kind` picks one of these field lists.
     Tagged(&'static [Variant]),
+    /// A source: an object whose `kind` is one of [`SOURCES`] or a source
+    /// the host adds ([`super::Catalog::source_variants`]).
+    Source,
+    /// A sink: one of [`SINKS`] or a sink the host adds, likewise.
+    Sink,
     /// A port declaration: a media type, or `{mime, mode, optional}`.
     PortDecl,
     /// A test literal: `{"json": ...}`, `{"text": "..."}` or
@@ -147,6 +152,11 @@ pub const DOCUMENT: &[Field] = &[
     req("title", Ty::Text, "The panel's title."),
     opt("description", Ty::Str, "What the panel is for."),
     opt(
+        "edits",
+        Ty::List(&Ty::Text),
+        "The kinds of the app's records the panel edits, by name, so agents know what it is for.",
+    ),
+    opt(
         "schemas",
         Ty::Map(Key::Id, &Ty::Schema),
         "Named JSON Schemas, used as application/json; schema=<name> and by forms.",
@@ -154,7 +164,7 @@ pub const DOCUMENT: &[Field] = &[
     req("ui", Ty::Element, "The element tree."),
     opt(
         "sources",
-        Ty::Map(Key::Id, &Ty::Tagged(SOURCES)),
+        Ty::Map(Key::Id, &Ty::Source),
         "Where values come from, by node id.",
     ),
     opt(
@@ -169,7 +179,7 @@ pub const DOCUMENT: &[Field] = &[
     ),
     opt(
         "sinks",
-        Ty::Map(Key::Id, &Ty::Tagged(SINKS)),
+        Ty::Map(Key::Id, &Ty::Sink),
         "Where values go, by node id.",
     ),
     opt(

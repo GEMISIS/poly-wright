@@ -15,6 +15,13 @@ use crate::test_support::{
 
 /// A loop (not running) over fakes, its watcher, and what it reported.
 fn looped() -> (Loop, Arc<FakeWatcher>, Arc<Mutex<Vec<DriverEvent>>>) {
+    looped_with(Arc::new(crate::host::NoHostNodes))
+}
+
+/// [`looped`], with `host`'s sources and sinks.
+fn looped_with(
+    host: Arc<dyn crate::host::HostNodes>,
+) -> (Loop, Arc<FakeWatcher>, Arc<Mutex<Vec<DriverEvent>>>) {
     let watcher = Arc::new(FakeWatcher::new());
     let ports = Ports {
         fs: Arc::new(FakeFs::new()),
@@ -26,6 +33,7 @@ fn looped() -> (Loop, Arc<FakeWatcher>, Arc<Mutex<Vec<DriverEvent>>>) {
         spawner: Arc::new(InlineSpawner::new()),
         assets: Arc::new(FakeAssets::new()),
         surfaces: Arc::new(FakeSurfaces::new()),
+        host,
     };
     let seen = Arc::new(Mutex::new(Vec::new()));
     let sink_seen = seen.clone();
@@ -44,6 +52,21 @@ fn a_second_watch_for_a_node_replaces_the_first() {
     worker.effect("p", watch());
     worker.effect("p", watch());
     assert_eq!(watcher.active(), 1);
+}
+
+#[test]
+fn a_second_subscription_for_a_node_replaces_the_first() {
+    let host = Arc::new(crate::test_support::FakeHost::new());
+    let (mut worker, _, _) = looped_with(host.clone());
+    let call = crate::host::HostCall {
+        panel: "p".to_owned(),
+        node: "n".to_owned(),
+        kind: "records".to_owned(),
+        config: serde_json::Map::new(),
+    };
+    worker.effect("p", Effect::Subscribe(call.clone()));
+    worker.effect("p", Effect::Subscribe(call));
+    assert_eq!(host.subscribed().len(), 1);
 }
 
 #[test]

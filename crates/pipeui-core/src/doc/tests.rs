@@ -231,6 +231,33 @@ fn the_deploy_design_reads_as_typed() {
 }
 
 #[test]
+fn host_sources_and_sinks_read_and_write_as_written() {
+    let written = json!({"kind": "records", "of": "shot", "query": {"done": false}});
+    let source: Source = serde_json::from_value(written.clone()).unwrap();
+    let Source::Host(node) = &source else {
+        unreachable!("{source:?}")
+    };
+    assert_eq!(node.kind, "records");
+    assert_eq!(node.config["of"], json!("shot"));
+    assert_eq!(serde_json::to_value(&source).unwrap(), written);
+    let sink: Sink = serde_json::from_value(json!({"kind": "dispatch", "agent": "a"})).unwrap();
+    assert!(matches!(&sink, Sink::Host(node) if node.kind == "dispatch"));
+    assert_eq!(
+        serde_json::to_value(&sink).unwrap(),
+        json!({"kind": "dispatch", "agent": "a"})
+    );
+    // A core kind is never the host's, and one with no kind is an error.
+    let core: Sink = serde_json::from_value(json!({"kind": "notify"})).unwrap();
+    assert_eq!(
+        serde_json::to_value(&core).unwrap(),
+        json!({"kind": "notify"})
+    );
+    assert!(serde_json::from_value::<Sink>(json!({"kind": "state", "storage": 1})).is_err());
+    assert!(serde_json::from_value::<Source>(json!({"of": "shot"})).is_err());
+    assert!(serde_json::from_value::<Source>(json!(1)).is_err());
+}
+
+#[test]
 fn coarse_parse_errors() {
     let not_json = parse("{").unwrap_err();
     assert_eq!(not_json.errors[0].code, Code::Json);

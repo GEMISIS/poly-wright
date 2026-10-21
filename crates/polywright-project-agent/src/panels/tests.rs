@@ -119,6 +119,53 @@ fn a_document_sent_as_a_string_that_is_not_json_says_where() {
 }
 
 #[test]
+fn a_panel_names_only_kinds_the_project_has() {
+    let document = json!({
+        "edits": ["file", "fil", 3],
+        "sources": {"cards": {"kind": "items", "of": "card"}, "f": {"kind": "file", "path": "a"}},
+        "sinks": {"save": {"kind": "item_update", "of": "panel"}, "n": {"kind": "notify"}}
+    });
+    let problems = kind_problems(&document, &KindCatalog::core());
+    let found: Vec<(&str, Option<&str>)> = problems
+        .iter()
+        .map(|problem| (problem.pointer.as_str(), problem.hint.as_deref()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("/edits/1", Some("did you mean \"file\"?")),
+            ("/sources/cards/of", None)
+        ]
+    );
+    assert!(
+        problems[1]
+            .message
+            .starts_with("the project has no kind \"card\"; its kinds are")
+    );
+    assert!(kind_problems(&json!({}), &KindCatalog::core()).is_empty());
+}
+
+#[test]
+fn the_service_holds_panels_to_the_project_s_kinds() {
+    let unit = Rig::new(Vec::new()).unit();
+    let service = &unit.service;
+    assert!(service.kinds().get("file").is_some());
+    let panel = |edits: Value| PanelFile {
+        id: "board".to_owned(),
+        title: "Board".to_owned(),
+        description: String::new(),
+        doc: json!({"edits": edits}),
+    };
+    assert!(service.kinds_fit(panel(json!(["file"]))).is_ok());
+    let (id, why) = service.kinds_fit(panel(json!(["card"]))).unwrap_err();
+    assert_eq!(id, "board");
+    assert!(why.starts_with("its panel doesn't check:"), "{why}");
+    let mut report = pipeui_core::Report::new();
+    service.check_kinds(&json!({"edits": ["card"]}), &mut report);
+    assert!(!report.is_ok());
+}
+
+#[test]
 fn a_panel_is_checked_against_its_assets_and_says_why_it_cannot_be_used() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

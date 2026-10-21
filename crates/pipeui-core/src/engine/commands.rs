@@ -261,6 +261,9 @@ impl Engine {
 
     /// The runner or the user decided on `run`.
     pub(super) fn approval(&mut self, run: RunId, approval: Approval) {
+        if self.host_approval(run, &approval) {
+            return;
+        }
         let Some(node) = self.command_of(run) else {
             return;
         };

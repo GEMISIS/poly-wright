@@ -691,6 +691,7 @@ impl Service {
                 checked(&self.validate_panel, &output.content, at, |id| {
                     LandingAssets::new(root, project, storage, id, assets.as_ref())
                 })
+                .and_then(|panel| self.kinds_fit(panel))
                 .and_then(|panel| write(root, building.storage, panel))
                 .map_err(|(id, why)| (id, why, false))
             }
@@ -1124,10 +1125,10 @@ pub(crate) fn briefs_input(
     serde_json::to_string_pretty(&items).expect("JSON values always serialize")
 }
 
-/// The pipeui recipe `id`, whole, for one builder: what it is for, its
-/// panel document and its assets; empty when there is no such recipe.
+/// The recipe `id`, whole, for one builder: what it is for, its panel
+/// document and its assets; empty when there is no such recipe.
 pub(crate) fn recipe_guide(id: &str) -> String {
-    pipeui_core::recipes::get(id)
+    polywright_core::pipe_recipes::get(id)
         .map(|recipe| {
             let assets: String = recipe
                 .assets

@@ -1,0 +1,125 @@
+{
+  "pipeui": 1,
+  "id": "item-board",
+  "title": "Board",
+  "description": "Every item of one kind with its pictures and clips: pick one to preview it, ask the project's agent for a new one, or for the picked one again.",
+  "edits": ["entry"],
+  "ui": {"kind": "column", "gap": 8, "children": [
+    {"kind": "row", "gap": 8, "children": [
+      {"kind": "text", "text": "Entries", "style": "heading"},
+      {"kind": "button", "id": "make", "label": "New"},
+      {"kind": "button", "id": "remake", "label": "Make again"},
+      {"kind": "text", "id": "status", "style": "caption"}
+    ]},
+    {"kind": "split", "ratio": 0.5, "children": [
+      {"kind": "table", "id": "board", "empty": "No entries yet", "sortable": true},
+      {"kind": "column", "gap": 8, "children": [
+        {"kind": "image", "id": "picture", "alt": "The picked entry's picture", "fit": "contain", "height": 240},
+        {"kind": "video", "id": "clip", "height": 240},
+        {"kind": "markdown", "id": "details", "text": "Pick an entry to see it."}
+      ]}
+    ]}
+  ]},
+  "sources": {
+    "entries": {"kind": "items", "of": "entry"}
+  },
+  "transforms": {
+    "rows": {
+      "kind": "js",
+      "src": "transforms/rows.js",
+      "in": {"items": "application/vnd.polywright.items+json"},
+      "out": {"table": "application/vnd.pipeui.table+json"},
+      "tests": [
+        {"name": "one row per item, named by its first text field",
+         "inputs": {"items": {"json": {"kind": "entry", "items": [
+           {"key": "entry/a", "kind": "entry", "id": "a", "fields": {"name": "First", "n": 1},
+            "parts": [{"path": "art/a.png", "mime": "image/png", "size": 3, "slot": "picture", "sha256": "x", "status": "present"}],
+            "refs": []}
+         ]}}},
+         "expect": {"table": {"json": {
+           "columns": [{"key": "id", "label": "Id"}, {"key": "name", "label": "Name"}, {"key": "files", "label": "Files"}],
+           "rows": [{"id": "a", "name": "First", "files": "picture"}]}}}}
+      ]
+    },
+    "picked": {
+      "kind": "js",
+      "src": "transforms/picked.js",
+      "in": {
+        "select": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
+        "items": {"mime": "application/vnd.polywright.items+json", "optional": true}
+      },
+      "out": {
+        "item": "application/vnd.polywright.item+json",
+        "picture": "application/vnd.pipeui.file-ref+json",
+        "clip": "application/vnd.pipeui.file-ref+json",
+        "details": "text/markdown"
+      },
+      "fire": ["select"],
+      "tests": [
+        {"name": "the picked row's item, with its first picture and clip",
+         "inputs": {
+           "select": {"json": {"type": "select", "hit": {"row": 0}}},
+           "items": {"json": {"kind": "entry", "items": [
+             {"key": "entry/a", "kind": "entry", "id": "a", "fields": {"name": "First"},
+              "parts": [
+                {"path": "art/a.png", "mime": "image/png", "size": 3, "slot": "picture", "sha256": "x", "status": "present"},
+                {"path": "clips/a.mp4", "mime": "video/mp4", "size": 9, "slot": "clip", "sha256": "y", "status": "present"}
+              ],
+              "refs": [], "provenance": {"agent": "entry-maker"}}
+           ]}}},
+         "expect": {
+           "picture": {"json": {"path": "art/a.png", "mime": "image/png", "size": 3, "slot": "picture", "sha256": "x", "status": "present"}},
+           "clip": {"json": {"path": "clips/a.mp4", "mime": "video/mp4", "size": 9, "slot": "clip", "sha256": "y", "status": "present"}},
+           "details": {"text": "**entry/a**\n\n- name: First\n\nMade by entry-maker"}}},
+        {"name": "a row past the end picks nothing",
+         "inputs": {"select": {"json": {"type": "select", "hit": {"row": 4}}}},
+         "expect": {}}
+      ]
+    },
+    "again": {
+      "kind": "js",
+      "src": "transforms/again.js",
+      "in": {
+        "click": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
+        "item": {"mime": "application/json", "optional": true}
+      },
+      "out": {"request": {"mime": "application/json", "mode": "event"}},
+      "fire": ["click"],
+      "tests": [
+        {"name": "asks for the picked item again",
+         "inputs": {"click": {"json": {"type": "click"}}, "item": {"json": {"key": "entry/a"}}},
+         "expect": {"request": {"json": {"items": ["entry/a"]}}}}
+      ]
+    },
+    "started-note": {
+      "kind": "builtin",
+      "name": "template",
+      "in": {"in": "application/json"},
+      "out": {"out": "text/plain"},
+      "config": {"template": "Started {{title}}"},
+      "tests": [
+        {"inputs": {"in": {"json": {"task": "t1", "title": "Make a new entry"}}},
+         "expect": {"out": {"text": "Started Make a new entry"}}}
+      ]
+    }
+  },
+  "sinks": {
+    "make-new": {"kind": "dispatch", "agent": "entry-maker", "title": "Make a new entry", "prompt": "Make one new entry."},
+    "make-again": {"kind": "dispatch", "agent": "entry-maker", "title": "Make the entry again", "prompt": "Make this entry again, keeping what it is and what it links to."}
+  },
+  "pipes": [
+    {"from": "entries.value", "to": "rows.items"},
+    {"from": "rows.table", "to": "board.value"},
+    {"from": "board.select", "to": "picked.select"},
+    {"from": "entries.value", "to": "picked.items"},
+    {"from": "picked.picture", "to": "picture.src"},
+    {"from": "picked.clip", "to": "clip.src"},
+    {"from": "picked.details", "to": "details.value"},
+    {"from": "make.click", "to": "make-new.dispatch"},
+    {"from": "remake.click", "to": "again.click"},
+    {"from": "picked.item", "to": "again.item"},
+    {"from": "again.request", "to": "make-again.dispatch"},
+    {"from": "make-new.started", "to": "status.value", "via": ["started-note"]},
+    {"from": "make-again.started", "to": "status.value", "via": ["started-note"]}
+  ]
+}

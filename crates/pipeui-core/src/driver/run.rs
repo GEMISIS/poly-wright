@@ -15,9 +15,9 @@ use crate::diag::{Code, Diagnostic, Report};
 use crate::doc::TransformEngine;
 use crate::engine::{Effect, Engine, EngineMode, Input, RunId, RunIds};
 use crate::host::{
-    Approval, ApprovalAnswer, ApprovalRequest, CancelToken, ChangeSink, Named, PortError,
-    ResolvedCommand, RunHandle, StreamEvent, StreamSink, Subscription, SurfaceEvent,
-    SurfaceRequest, SurfaceSink, Transform, TransformError, TransformErrorKind,
+    Approval, ApprovalAnswer, ApprovalRequest, CancelToken, ChangeSink, HostCall, HostOutput,
+    Named, PortError, ResolvedCommand, RunHandle, StreamEvent, StreamSink, Subscription,
+    SurfaceEvent, SurfaceRequest, SurfaceSink, Transform, TransformError, TransformErrorKind,
 };
 
 /// How many data entries one turn of the loop handles before it looks at
@@ -50,6 +50,15 @@ pub(super) enum Data {
 
 /// A job for the spawner: what it sends back, if anything.
 type Job = Box<dyn FnOnce() -> Option<Data> + Send>;
+
+/// What an approved request does.
+#[derive(Debug, Clone)]
+enum Approved {
+    /// Spawn the command, opening its live view first when it has one.
+    Spawn(Option<SurfaceRequest>),
+    /// Hand the value to the host sink.
+    Host(HostCall, Named),
+}
 
 /// One open panel.
 struct Panel {
@@ -87,9 +96,10 @@ pub(super) struct Loop {
     cancelled: BTreeSet<RunId>,
     /// Runs that ended before their process was known to have started.
     exited: BTreeSet<RunId>,
-    /// Runs waiting for the user, with their panel and live view.
-    approvals: BTreeMap<RunId, (String, ApprovalRequest, Option<SurfaceRequest>)>,
-    /// Live watches, by panel and node.
+    /// Runs waiting for the user, with their panel and what an approval
+    /// does.
+    approvals: BTreeMap<RunId, (String, ApprovalRequest, Approved)>,
+    /// Live watches and host sources' subscriptions, by panel and node.
     watches: BTreeMap<(String, String), Box<dyn Subscription>>,
     /// Prepared transforms by panel and node; `None` while one runs.
     slots: BTreeMap<(String, String), Option<Box<dyn Transform>>>,
@@ -293,7 +303,7 @@ impl Loop {
         if entry.get().0 != panel {
             return;
         }
-        let (panel, request, surface) = entry.remove();
+        let (panel, request, approved) = entry.remove();
         let closed = DriverEvent::ApprovalClosed {
             panel: panel.clone(),
             run,
@@ -322,7 +332,30 @@ impl Loop {
                 approval: Approval::Allow,
             },
         );
-        self.spawn(&panel, run, request.command, surface);
+        self.proceed(&panel, run, request.command, approved);
+    }
+
+    /// Do what an allowed request asked: spawn its command, or hand its
+    /// value to its host sink.
+    fn proceed(&self, panel: &str, run: RunId, command: ResolvedCommand, approved: Approved) {
+        match approved {
+            Approved::Spawn(surface) => self.spawn(panel, run, command, surface),
+            Approved::Host(call, input) => self.host_send(panel, run, call, input),
+        }
+    }
+
+    /// Hand `input` to the host sink `call` in a job; what it returns
+    /// comes back as [`Input::HostDone`].
+    fn host_send(&self, panel: &str, run: RunId, call: HostCall, input: Named) {
+        let host = self.ports.host.clone();
+        let panel = panel.to_owned();
+        self.job(
+            "pipeui host",
+            Box::new(move || {
+                let result = host.send(&call, &input);
+                Some(Data::Input(panel, Input::HostDone { run, result }))
+            }),
+        );
     }
 
     /// Something came back on the data inbox.
@@ -497,6 +530,34 @@ impl Loop {
                     Err(error) => self.problem(panel, error.message),
                 }
             }
+            Effect::Subscribe(call) => {
+                let tx = self.tx.clone();
+                let (to, node) = (owner.clone(), call.node.clone());
+                let output: HostOutput = Arc::new(move |result| {
+                    let input = Input::Host {
+                        node: node.clone(),
+                        result,
+                    };
+                    let _ = tx.send(Data::Input(to.clone(), input));
+                });
+                match self.ports.host.subscribe(&call, output) {
+                    Ok(subscription) => {
+                        if let Some(old) = self.watches.insert((owner, call.node), subscription) {
+                            old.cancel();
+                        }
+                    }
+                    Err(error) => {
+                        let node = call.node;
+                        self.feed(
+                            panel,
+                            Input::Host {
+                                node,
+                                result: Err(error),
+                            },
+                        );
+                    }
+                }
+            }
             Effect::Unwatch { node } => {
                 if let Some(watch) = self.watches.remove(&(owner, node)) {
                     watch.cancel();
@@ -555,7 +616,28 @@ impl Loop {
                 command,
                 surface,
                 approved,
-            } => self.request(panel, run, command, surface, approved),
+            } => match approved {
+                true => {
+                    self.feed(
+                        panel,
+                        Input::Approval {
+                            run,
+                            approval: Approval::Allow,
+                        },
+                    );
+                    self.spawn(panel, run, command, surface);
+                }
+                false => self.request(panel, run, command, Approved::Spawn(surface)),
+            },
+            Effect::HostSend {
+                run,
+                call,
+                input,
+                approval,
+            } => match approval {
+                Some(command) => self.request(panel, run, command, Approved::Host(call, input)),
+                None => self.host_send(panel, run, call, input),
+            },
             Effect::CancelRun { run } => self.cancel(run),
             Effect::SurfaceSend { run, port, payload } => {
                 self.ports.surfaces.send(run, &port, &payload);
@@ -643,24 +725,14 @@ impl Loop {
         }
     }
 
-    /// Ask the runner about `run`: start it, surface the request, or tell
-    /// the engine it was denied. An `approved` run (a crash restart) starts
-    /// without asking.
-    fn request(
-        &mut self,
-        panel: &str,
-        run: RunId,
-        command: ResolvedCommand,
-        surface: Option<SurfaceRequest>,
-        approved: bool,
-    ) {
+    /// Ask the runner about `run`: do what it asks at once, surface the
+    /// request, or tell the engine it was denied. (A crash restart, already
+    /// approved, never comes here.)
+    fn request(&mut self, panel: &str, run: RunId, command: ResolvedCommand, then: Approved) {
         let request = ApprovalRequest { run, command };
-        let approval = match approved {
-            true => Approval::Allow,
-            false => self.ports.runner.approve(&request),
-        };
+        let approval = self.ports.runner.approve(&request);
         if approval == Approval::Ask {
-            let pending = (panel.to_owned(), request.clone(), surface.clone());
+            let pending = (panel.to_owned(), request.clone(), then.clone());
             self.approvals.insert(run, pending);
             (self.sink)(DriverEvent::Approval {
                 panel: panel.to_owned(),
@@ -670,7 +742,7 @@ impl Loop {
         let allowed = approval == Approval::Allow;
         self.feed(panel, Input::Approval { run, approval });
         if allowed {
-            self.spawn(panel, run, request.command, surface);
+            self.proceed(panel, run, request.command, then);
         }
     }
 

@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::doc::{DeclaredPorts, SurfaceOptions, Transform as TransformDef};
 use crate::engine::RunId;
@@ -508,6 +508,73 @@ pub trait SurfaceHost: Send + Sync {
     /// End `run`'s session: tell the app, then forget it. Never blocks;
     /// idempotent, and a run with no session is ignored.
     fn close(&self, run: RunId);
+}
+
+// ── Host sources and sinks ───────────────────────────────────────────────────
+
+/// One host source or sink, as a document declares it
+/// ([`crate::catalog::HostKind`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct HostCall {
+    /// The panel it belongs to.
+    pub panel: String,
+    /// Its node id.
+    pub node: String,
+    /// The host's kind.
+    pub kind: String,
+    /// Its other fields, as written (checked against the kind's).
+    pub config: Map<String, Value>,
+}
+
+/// Where a host source delivers what it emits, or why it failed. It may be
+/// called from any thread, and may block briefly (the driver's bounded
+/// data channel).
+pub type HostOutput = Arc<dyn Fn(Result<Vec<Named>, PortError>) + Send + Sync>;
+
+/// The sources and sinks a host adds to the core's: records only it keeps,
+/// read and changed through its own rules.
+pub trait HostNodes: Send + Sync {
+    /// Start the host source `call`, delivering what it emits to `output`
+    /// until the returned subscription is cancelled: its first values, then
+    /// new ones whenever what it reads changes. Called on the driver's
+    /// thread, so it must not block: a first value that takes reading
+    /// comes from a thread of its own.
+    fn subscribe(
+        &self,
+        call: &HostCall,
+        output: HostOutput,
+    ) -> Result<Box<dyn Subscription>, PortError>;
+
+    /// Act on `input`, which reached the host sink `call` (after the user
+    /// allowed it, for a sink that asks first), returning what the sink
+    /// emits. Called in a spawned job; it may block.
+    fn send(&self, call: &HostCall, input: &Named) -> Result<Vec<Named>, PortError>;
+}
+
+/// The host nodes of a host that adds none: every call is refused.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoHostNodes;
+
+impl HostNodes for NoHostNodes {
+    fn subscribe(
+        &self,
+        call: &HostCall,
+        _output: HostOutput,
+    ) -> Result<Box<dyn Subscription>, PortError> {
+        Err(unsupported(call))
+    }
+
+    fn send(&self, call: &HostCall, _input: &Named) -> Result<Vec<Named>, PortError> {
+        Err(unsupported(call))
+    }
+}
+
+/// This host has no `call.kind`.
+fn unsupported(call: &HostCall) -> PortError {
+    PortError::new(
+        PortErrorKind::Unsupported,
+        format!("this app has no {} node", call.kind),
+    )
 }
 
 // ── State ────────────────────────────────────────────────────────────────────

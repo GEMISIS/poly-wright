@@ -341,6 +341,56 @@ fn a_host_adds_open_targets_and_the_generated_outputs_list_them() {
 }
 
 #[test]
+fn a_host_adds_sources_and_sinks_and_the_generated_outputs_list_them() {
+    use crate::engine::tests::hosted::{RECORDS, REMOVE, SAVE, host_catalog, hosted_doc};
+    let mut catalog = Catalog::baseline();
+    assert!(catalog.host_sources().is_empty() && catalog.host_sinks().is_empty());
+    let taken = HostKind {
+        kind: "file",
+        ..RECORDS
+    };
+    let renamed = HostKind {
+        summary: "The host's records, renamed.",
+        ..RECORDS
+    };
+    catalog.add_host_sources(&[RECORDS, taken, renamed]);
+    catalog.add_host_sinks(&[SAVE, REMOVE]);
+    assert_eq!(catalog.host_sources(), [renamed]);
+    assert_eq!(catalog.host_sinks(), [SAVE, REMOVE]);
+    let kinds: Vec<&str> = catalog.source_variants().iter().map(|v| v.kind).collect();
+    assert_eq!(
+        kinds,
+        ["file", "files", "state", "timer", "panel", "records"]
+    );
+    assert_eq!(catalog.sink_variants().last(), Some(&REMOVE.variant()));
+    let guide = host_catalog().guide();
+    assert!(guide.contains(
+        "\n## records\nThe host's records of one kind.\nports: value (value: \
+         application/vnd.test.records+json), changed (event: \
+         application/vnd.pipeui.event+json), log (stream: text/plain)\n- of* (non-empty \
+         string): Which kind.\n"
+    ));
+    assert!(guide.contains(
+        "\n## remove\nRemoves a record.\nports: accepts remove (event: */*); a destructive \
+         action, so it asks first as a destructive command does\n"
+    ));
+    assert!(guide.contains("ports: accepts save (event: application/json); emits saved"));
+    let markdown = host_catalog().markdown();
+    assert!(markdown.contains("| sources | `records` | The host's records of one kind. |"));
+    assert!(markdown.contains("| sinks | `remove` | Removes a record. |"));
+    let schema = host_catalog().json_schema();
+    let sinks = schema["$defs"]["sink"]["oneOf"].as_array().unwrap();
+    assert_eq!(
+        sinks.last().unwrap()["properties"]["kind"],
+        serde_json::json!({"const": "remove"})
+    );
+    assert_eq!(crate::schema::validate(&schema, &hosted_doc()), vec![]);
+    let mut unknown = hosted_doc();
+    unknown["sources"]["rows"]["kind"] = serde_json::json!("nope");
+    assert!(!crate::schema::validate(&schema, &unknown).is_empty());
+}
+
+#[test]
 fn every_example_and_a_full_graph_fit_the_generated_schemas() {
     use serde_json::json;
     let schema = Catalog::baseline().json_schema();

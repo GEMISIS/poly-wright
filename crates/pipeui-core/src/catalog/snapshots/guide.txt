@@ -13,6 +13,7 @@ Top-level keys:
 - id* (panel id): The panel id; the file is .polywright/panels/<id>.json.
 - title* (non-empty string): The panel's title.
 - description (string): What the panel is for.
+- edits (list of non-empty string): The kinds of the app's records the panel edits, by name, so agents know what it is for.
 - schemas (id -> JSON Schema): Named JSON Schemas, used as application/json; schema=<name> and by forms.
 - ui* (element): The element tree.
 - sources (id -> object by kind): Where values come from, by node id.

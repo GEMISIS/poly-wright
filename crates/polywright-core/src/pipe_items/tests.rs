@@ -1,0 +1,330 @@
+use chrono::TimeZone;
+use leviath_core::mime::{Blob, MimeRegistry, MimeType};
+use pipeui_core::path::ProjectPath;
+use serde_json::json;
+
+use super::*;
+use crate::TaskId;
+use crate::kind::KindDef;
+use crate::store::{MemoryStateStore, StoreError};
+
+/// Cards with a required title, one picture, and links to other cards.
+fn catalog() -> KindCatalog {
+    let card: KindDef = toml::from_str(
+        r#"
+id = "card"
+name = "Card"
+fields = { type = "object", properties = { title = { type = "string" }, n = { type = "integer" } }, required = ["title"] }
+[[parts]]
+name = "picture"
+accepts = ["image/*"]
+[[refs]]
+name = "next"
+kind = "card"
+"#,
+    )
+    .unwrap();
+    let (catalog, problems) = KindCatalog::with_project(vec![card]);
+    assert_eq!(problems, vec![]);
+    catalog
+}
+
+fn now() -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 10, 20, 12, 0, 0).unwrap()
+}
+
+fn card(id: &str, title: &str) -> ItemRecord {
+    let mut record = ItemRecord::new(KindId::new("card").unwrap(), ItemId(id.to_owned()));
+    record.fields = json!({"title": title}).as_object().cloned().unwrap();
+    record
+}
+
+fn picture(file: &str) -> PartRef {
+    let blob = Blob::new(MimeType::parse("image/png").unwrap(), b"png".to_vec()).named(file);
+    PartRef::describe(
+        "picture",
+        ProjectPath::new(file).unwrap(),
+        &blob,
+        &MimeRegistry::builtin(),
+    )
+}
+
+fn store() -> MemoryStateStore {
+    let store = MemoryStateStore::default();
+    let mut b = card("b", "Second");
+    b.parts = vec![picture("art/b.png")];
+    b.refs = vec![ItemRef {
+        name: "next".to_owned(),
+        kind: KindId::new("card").unwrap(),
+        id: ItemId("a".to_owned()),
+    }];
+    b.provenance = Some(Provenance {
+        agent: Some("painter".to_owned()),
+        task: Some(TaskId("t1".to_owned())),
+        from: vec![card("a", "").key()],
+        prompt: Some("paint it".to_owned()),
+    });
+    b.created = Some(now());
+    store.save_item(&b).unwrap();
+    store.save_item(&card("a", "First")).unwrap();
+    store
+}
+
+fn present(_: &PartRef) -> PartStatus {
+    PartStatus::Present
+}
+
+/// [`store`], failing the one operation it names.
+struct Failing(MemoryStateStore, &'static str);
+
+impl Failing {
+    fn check(&self, op: &str) -> Result<(), StoreError> {
+        match self.1 == op {
+            true => Err(StoreError::NotInitialized),
+            false => Ok(()),
+        }
+    }
+}
+
+impl ItemStore for Failing {
+    fn load_kinds(&self) -> Result<Vec<KindDef>, StoreError> {
+        self.0.load_kinds()
+    }
+    fn save_kind(&self, kind: &KindDef) -> Result<(), StoreError> {
+        self.0.save_kind(kind)
+    }
+    fn remove_kind(&self, id: &KindId) -> Result<(), StoreError> {
+        self.0.remove_kind(id)
+    }
+    fn load_item(&self, key: &ItemKey) -> Result<Option<ItemRecord>, StoreError> {
+        self.check("load_item")?;
+        self.0.load_item(key)
+    }
+    fn load_items(&self, kind: &KindId) -> Result<Vec<ItemRecord>, StoreError> {
+        self.check("load_items")?;
+        self.0.load_items(kind)
+    }
+    fn load_all_items(&self) -> Result<Vec<ItemRecord>, StoreError> {
+        self.0.load_all_items()
+    }
+    fn save_item(&self, item: &ItemRecord) -> Result<(), StoreError> {
+        self.check("save_item")?;
+        self.0.save_item(item)
+    }
+    fn remove_item(&self, key: &ItemKey) -> Result<(), StoreError> {
+        self.check("remove_item")?;
+        self.0.remove_item(key)
+    }
+    fn put_blob(&self, sha256: &str, bytes: &[u8]) -> Result<ProjectPath, StoreError> {
+        self.0.put_blob(sha256, bytes)
+    }
+    fn load_blob(&self, sha256: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        self.0.load_blob(sha256)
+    }
+    fn load_mime_rows(&self) -> Result<toml::Table, StoreError> {
+        self.0.load_mime_rows()
+    }
+    fn save_mime_rows(&self, rows: &toml::Table) -> Result<(), StoreError> {
+        self.0.save_mime_rows(rows)
+    }
+}
+
+#[test]
+fn a_store_that_fails_fails_the_change_saying_why() {
+    let catalog = catalog();
+    let failing = |op| Failing(store(), op);
+    let patch: ItemPatch = serde_json::from_value(json!({"key": "card/a"})).unwrap();
+    let new: ItemNew = serde_json::from_value(json!({"fields": {"title": "x"}})).unwrap();
+    assert!(read(&failing("load_items"), "card", None, &present).is_err());
+    assert!(update(&failing("load_item"), &catalog, &patch, None, now()).is_err());
+    assert!(update(&failing("save_item"), &catalog, &patch, None, now()).is_err());
+    assert!(create(&failing("load_item"), &catalog, "card", &new, now()).is_err());
+    assert!(delete(&failing("load_item"), "card/a", None).is_err());
+    assert!(delete(&failing("remove_item"), "card/a", None).is_err());
+    let unkeyed: ItemPatch = serde_json::from_value(json!({"key": "bad"})).unwrap();
+    assert!(update(&store(), &catalog, &unkeyed, None, now()).is_err());
+    // The fakes that don't fail pass through.
+    let passing = failing("none");
+    passing
+        .save_kind(&catalog.get("card").unwrap().clone())
+        .unwrap();
+    assert_eq!(passing.load_kinds().unwrap().len(), 1);
+    passing.remove_kind(&KindId::new("card").unwrap()).unwrap();
+    assert_eq!(passing.load_all_items().unwrap().len(), 2);
+    let sha = leviath_core::mime::sha256_hex(b"x");
+    passing.put_blob(&sha, b"x").unwrap();
+    assert!(passing.load_blob(&sha).unwrap().is_some());
+    passing.save_mime_rows(&toml::Table::new()).unwrap();
+    assert!(passing.load_mime_rows().unwrap().is_empty());
+}
+
+#[test]
+fn keys_name_items_by_kind_and_id() {
+    let key = parse_key("card/opening-1").unwrap();
+    assert_eq!(key_text(&key), "card/opening-1");
+    assert!(parse_key("card").unwrap_err().contains("kind/id"));
+    assert!(
+        parse_key("Card/a")
+            .unwrap_err()
+            .contains("can't name a kind")
+    );
+    assert!(parse_key("card/").unwrap_err().contains("not an item id"));
+    assert!(parse_key("card/a b").is_err());
+}
+
+#[test]
+fn items_read_as_panels_see_them() {
+    let store = store();
+    let items = read(&store, "card", None, &present).unwrap();
+    assert_eq!(items.kind, "card");
+    let ids: Vec<&str> = items.items.iter().map(|item| item.id.as_str()).collect();
+    assert_eq!(ids, ["a", "b"]);
+    let b = serde_json::to_value(&items.items[1]).unwrap();
+    assert_eq!(b["key"], json!("card/b"));
+    assert_eq!(b["refs"], json!([{"name": "next", "key": "card/a"}]));
+    assert_eq!(
+        b["provenance"],
+        json!({"agent": "painter", "task": "t1", "from": ["card/a"], "prompt": "paint it"})
+    );
+    assert_eq!(b["updated"], json!("2026-10-20T12:00:00Z"));
+    let part = &b["parts"][0];
+    assert_eq!(part["path"], json!("art/b.png"));
+    assert_eq!(part["mime"], json!("image/png"));
+    assert_eq!(part["size"], json!(3));
+    assert_eq!(part["slot"], json!("picture"));
+    assert_eq!(part["status"], json!("present"));
+    // The query keeps the items whose fields (or id) match.
+    let query = json!({"title": "First"}).as_object().cloned();
+    let only = read(&store, "card", query.as_ref(), &present).unwrap();
+    assert_eq!(only.items.len(), 1);
+    let by_id = json!({"id": "b"}).as_object().cloned();
+    assert_eq!(
+        read(&store, "card", by_id.as_ref(), &present)
+            .unwrap()
+            .items[0]
+            .id,
+        "b"
+    );
+    assert!(read(&store, "Card", None, &present).is_err());
+    // How a part's file compares shows.
+    let changed = |_: &PartRef| PartStatus::Changed {
+        sha256: "x".to_owned(),
+    };
+    let view = ItemView::of(
+        &store.load_items(&KindId::new("card").unwrap()).unwrap()[1],
+        &changed,
+    );
+    assert_eq!(view.parts[0].status, PartState::Changed);
+    assert_eq!(PartState::from(&PartStatus::Missing), PartState::Missing);
+}
+
+#[test]
+fn updates_merge_fields_replace_refs_and_are_checked() {
+    let store = store();
+    let catalog = catalog();
+    let patch: ItemPatch = serde_json::from_value(json!({
+        "key": "card/a", "fields": {"n": 3}, "refs": [{"name": "next", "key": "card/b"}]
+    }))
+    .unwrap();
+    let saved = update(&store, &catalog, &patch, Some("card"), now()).unwrap();
+    assert_eq!(saved.fields["n"], json!(3));
+    assert_eq!(saved.fields["title"], json!("First"));
+    assert_eq!(saved.refs[0].id.0, "b");
+    assert_eq!(saved.updated, Some(now()));
+    assert_eq!(store.load_item(&saved.key()).unwrap(), Some(saved));
+    // A null removes a field; the kind still needs its title.
+    let remove: ItemPatch =
+        serde_json::from_value(json!({"key": "card/a", "fields": {"title": null}})).unwrap();
+    let refused = update(&store, &catalog, &remove, None, now()).unwrap_err();
+    assert!(
+        refused.starts_with("card/a doesn't fit its kind"),
+        "{refused}"
+    );
+    let gone: ItemPatch = serde_json::from_value(json!({"key": "card/zzz"})).unwrap();
+    assert_eq!(
+        update(&store, &catalog, &gone, None, now()).unwrap_err(),
+        "there is no item card/zzz"
+    );
+    let elsewhere: ItemPatch = serde_json::from_value(json!({"key": "note/a"})).unwrap();
+    assert!(
+        update(&store, &catalog, &elsewhere, Some("card"), now())
+            .unwrap_err()
+            .contains("only card items")
+    );
+    let bad_ref: ItemPatch = serde_json::from_value(json!({
+        "key": "card/a", "refs": [{"name": "next", "key": "nope"}]
+    }))
+    .unwrap();
+    assert!(update(&store, &catalog, &bad_ref, None, now()).is_err());
+    assert!(serde_json::from_value::<ItemPatch>(json!({"key": "card/a", "x": 1})).is_err());
+}
+
+#[test]
+fn creates_make_checked_items_with_an_id() {
+    let store = store();
+    let catalog = catalog();
+    let new: ItemNew =
+        serde_json::from_value(json!({"id": "c", "fields": {"title": "Third"}})).unwrap();
+    let made = create(&store, &catalog, "card", &new, now()).unwrap();
+    assert_eq!((made.id.0.as_str(), made.created), ("c", Some(now())));
+    assert_eq!(
+        create(&store, &catalog, "card", &new, now()).unwrap_err(),
+        "there is already an item card/c"
+    );
+    let unnamed: ItemNew = serde_json::from_value(json!({"fields": {"title": "Fourth"}})).unwrap();
+    let made = create(&store, &catalog, "card", &unnamed, now()).unwrap();
+    assert!(made.id.0.starts_with("item_"));
+    let untitled: ItemNew = serde_json::from_value(json!({})).unwrap();
+    assert!(create(&store, &catalog, "card", &untitled, now()).is_err());
+    let linked: ItemNew = serde_json::from_value(json!({
+        "fields": {"title": "x"}, "refs": [{"name": "next", "key": "bad"}]
+    }))
+    .unwrap();
+    assert!(create(&store, &catalog, "card", &linked, now()).is_err());
+    assert!(create(&store, &catalog, "Card", &unnamed, now()).is_err());
+}
+
+#[test]
+fn deletes_remove_the_record_and_say_what_it_was() {
+    let store = store();
+    assert_eq!(delete_key(&json!({"key": "card/a"})).unwrap(), "card/a");
+    assert_eq!(delete_key(&json!(" card/a ")).unwrap(), "card/a");
+    assert!(delete_key(&json!({})).is_err());
+    assert!(delete_key(&json!(1)).is_err());
+    let gone = delete(&store, "card/a", Some("card")).unwrap();
+    assert_eq!(gone.fields["title"], json!("First"));
+    assert_eq!(store.load_item(&gone.key()).unwrap(), None);
+    assert_eq!(
+        delete(&store, "card/a", None).unwrap_err(),
+        "there is no item card/a"
+    );
+    assert!(delete(&store, "card/b", Some("note")).is_err());
+    assert!(delete(&store, "x", None).is_err());
+}
+
+#[test]
+fn dispatches_name_items_by_key_or_by_item() {
+    let both = dispatch(&json!({
+        "items": ["card/a", {"key": "card/b"}, "card/a"], "prompt": "again"
+    }))
+    .unwrap();
+    let keys: Vec<String> = both.items.iter().map(key_text).collect();
+    assert_eq!(keys, ["card/a", "card/b"]);
+    assert_eq!(both.prompt.as_deref(), Some("again"));
+    let items =
+        dispatch(&json!({"kind": "card", "items": [{"key": "card/a", "id": "a"}]})).unwrap();
+    assert_eq!(items.items.len(), 1);
+    assert_eq!(dispatch(&json!("card/a")).unwrap().items.len(), 1);
+    assert_eq!(dispatch(&json!({"key": "card/b"})).unwrap().items.len(), 1);
+    let click = dispatch(&json!({"type": "click"})).unwrap();
+    assert_eq!(
+        click,
+        Dispatch {
+            items: Vec::new(),
+            prompt: None
+        }
+    );
+    assert!(dispatch(&json!({"items": "card/a"})).is_err());
+    assert!(dispatch(&json!({"items": [1]})).is_err());
+    assert!(dispatch(&json!({"items": ["nope"]})).is_err());
+}

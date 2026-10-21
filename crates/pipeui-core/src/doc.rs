@@ -52,7 +52,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::diag::{Code, Diagnostic, Report};
-use crate::host::{CategoryName, Storage};
+use crate::host::{CategoryName, CommandCategory, Storage};
 use crate::mime::Mime;
 use crate::path::{ProjectPath, is_node_id};
 use crate::payload::{ContentHash, PortMode};
@@ -80,6 +80,11 @@ pub struct Document {
     /// What the panel is for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// The kinds of the host's records the panel edits, by the names the
+    /// host gives them: what agents choosing a panel read. The core only
+    /// keeps them; the host checks the names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edits: Vec<String>,
     /// Named JSON Schema 2020-12 definitions, referenced by
     /// `application/json; schema=<name>` and by forms.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -343,9 +348,10 @@ impl From<PortRef> for String {
 
 // ── Sources ──────────────────────────────────────────────────────────────────
 
-/// Where values come from. Ports: [`crate::catalog::nodes::source_emits`].
+/// Where values come from. Ports: [`crate::catalog::nodes::source_emits`],
+/// or a host source's catalog's.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(remote = "Self", tag = "kind", rename_all = "snake_case")]
 pub enum Source {
     /// One project file, re-read when it changes. Emits `value` (its
     /// content), `exists` and `changed`.
@@ -396,6 +402,68 @@ pub enum Source {
     /// The panel itself. Emits `open` (once, when its engine starts or
     /// reloads) and `visible` (whether it is on screen).
     Panel {},
+    /// A source the host adds ([`crate::catalog::HostKind`]), with the
+    /// fields and ports the host's catalog declares for its kind.
+    #[serde(skip)]
+    Host(HostNode),
+}
+
+impl Serialize for Source {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Host(node) => node.serialize(serializer),
+            core => Self::serialize(core, serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Source {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Raw::deserialize(deserializer).and_then(|raw| {
+            let core = crate::catalog::shape::SOURCES;
+            tagged_node(raw.0, core, Self::deserialize, Self::Host)
+                .map_err(serde::de::Error::custom)
+        })
+    }
+}
+
+/// A source or sink as written, before its kind says how to read it.
+#[derive(Deserialize)]
+#[serde(transparent)]
+struct Raw(Value);
+
+/// A source or sink of a kind the host adds: its `kind` and the rest of its
+/// fields as written, which the checker holds to the host's declaration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HostNode {
+    /// The host's kind.
+    pub kind: String,
+    /// Every other field.
+    #[serde(flatten)]
+    pub config: Map<String, Value>,
+    /// For a sink, what acting on a value does, from the catalog's
+    /// declaration of its kind ([`crate::catalog::HostKind::category`]):
+    /// never written, filled in by the compiler.
+    #[serde(skip)]
+    pub category: Option<CommandCategory>,
+}
+
+/// Read a source or sink: a core kind (one of `core`) as `core_node`
+/// reads it, so a core node that doesn't fit stays an error saying why;
+/// any other kind as the host's, through `host`.
+fn tagged_node<T>(
+    value: Value,
+    core: &[crate::catalog::shape::Variant],
+    core_node: fn(Value) -> Result<T, serde_json::Error>,
+    host: fn(HostNode) -> T,
+) -> Result<T, serde_json::Error> {
+    let kind = value.get("kind").and_then(Value::as_str);
+    match kind {
+        Some(kind) if !core.iter().any(|variant| variant.kind == kind) => {
+            HostNode::deserialize(value).map(host)
+        }
+        _ => core_node(value),
+    }
 }
 
 impl Source {
@@ -837,9 +905,9 @@ fn scan<'a>(template: &'a str, emit: &mut dyn FnMut(Piece<'a>)) -> Result<(), St
 // ── Sinks ────────────────────────────────────────────────────────────────────
 
 /// Where values go. Ports: [`crate::catalog::nodes::sink_accepts`] and
-/// [`crate::catalog::nodes::sink_emits`].
+/// [`crate::catalog::nodes::sink_emits`], or a host sink's catalog's.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(remote = "Self", tag = "kind", rename_all = "snake_case")]
 pub enum Sink {
     /// Writes a project file (accepts `write`): schema-validated, with
     /// conflict detection; JSON is pretty-printed, and binary content
@@ -890,6 +958,29 @@ pub enum Sink {
     /// in answer to the user: an element event, directly or through
     /// transforms.
     Open {},
+    /// A sink the host adds ([`crate::catalog::HostKind`]), with the
+    /// fields and ports the host's catalog declares for its kind.
+    #[serde(skip)]
+    Host(HostNode),
+}
+
+impl Serialize for Sink {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Host(node) => node.serialize(serializer),
+            core => Self::serialize(core, serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Sink {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Raw::deserialize(deserializer).and_then(|raw| {
+            let core = crate::catalog::shape::SINKS;
+            tagged_node(raw.0, core, Self::deserialize, Self::Host)
+                .map_err(serde::de::Error::custom)
+        })
+    }
 }
 
 /// What an `agent` sink's message asks of the agent.
