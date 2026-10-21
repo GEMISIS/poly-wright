@@ -45,6 +45,12 @@ pub struct CapabilityRequestId(pub String);
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct SpecialistProposalId(pub String);
 
+/// Identifies one item among the items of its kind. It names the item's
+/// record file, so it is ASCII letters, digits, `-` and `_`: a generated
+/// one, or a readable one such as `opening-scene`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ItemId(pub String);
+
 impl ConversationId {
     /// A new conversation id.
     pub fn generate() -> Self {
@@ -101,6 +107,13 @@ impl SpecialistProposalId {
     }
 }
 
+impl ItemId {
+    /// A new item id.
+    pub fn generate() -> Self {
+        Self(new_id("item"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -128,6 +141,7 @@ mod tests {
         assert_prefixed(&TurnId::generate().0, "turn_");
         assert_prefixed(&CapabilityRequestId::generate().0, "cap_");
         assert_prefixed(&SpecialistProposalId::generate().0, "prop_");
+        assert_prefixed(&ItemId::generate().0, "item_");
     }
 
     #[test]

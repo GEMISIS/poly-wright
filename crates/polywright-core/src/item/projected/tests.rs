@@ -1,0 +1,442 @@
+use std::path::PathBuf;
+
+use chrono::DateTime;
+use leviath_core::mime::sha256_hex;
+use polywright_testkit::TempProject;
+
+use super::*;
+use crate::capability::{ContentNeed, Direction};
+use crate::conversation::{CreatorMode, Message, MessageContent, Role};
+use crate::creation::CreationRecord;
+use crate::decision::{DecidedBy, DecisionCategory, DecisionStatus, Door, Impact};
+use crate::item::PartStatus;
+use crate::kind::KindCatalog;
+use crate::manifest::ProjectManifest;
+use crate::pipeline::PanelPlan;
+use crate::specialist::SPECIALIST_SCHEMA;
+use crate::store::{FsStateStore, MemoryStateStore};
+use crate::task::{TaskDisposition, TaskStatus};
+use crate::workspace::WorkspaceManifest;
+use crate::{DecisionId, MessageId, TaskId};
+
+fn at(seconds: i64) -> DateTime<Utc> {
+    DateTime::from_timestamp(1_700_000_000 + seconds, 0).unwrap()
+}
+
+fn view(id: &str, storage: PanelStorage) -> ViewSpec {
+    ViewSpec {
+        id: id.to_string(),
+        title: "Open todos".to_string(),
+        description: "What is left".to_string(),
+        doc: json!({"pipeui": 1, "id": id, "ui": {"kind": "text", "text": "Hi"}}),
+        accepted: true,
+        storage,
+        error: None,
+    }
+}
+
+fn specialist() -> ProjectSpecialist {
+    ProjectSpecialist {
+        schema: SPECIALIST_SCHEMA,
+        id: "mesh-checker".to_string(),
+        name: "Mesh checker".to_string(),
+        description: "Checks 3D models for holes".to_string(),
+        read_only: true,
+        needs: vec![ContentNeed {
+            mime: "model/obj".to_string(),
+            direction: Direction::Read,
+            why: "it reads the meshes".to_string(),
+        }],
+        route: None,
+        model_reason: "its content needs one".to_string(),
+        graph: json!({"entry": "check"}),
+        created_at: at(5),
+    }
+}
+
+fn task(id: &str) -> TaskRecord {
+    TaskRecord {
+        id: TaskId(id.to_string()),
+        conversation: None,
+        specialist: "coder".to_string(),
+        title: format!("Task {id}"),
+        instructions: "Add a button".to_string(),
+        constraints: vec![],
+        workdir: PathBuf::from("/work"),
+        branch: None,
+        base: None,
+        created_at: at(10),
+        status: TaskStatus::Running { stage: None },
+        run_id: None,
+        result: None,
+        disposition: TaskDisposition::Pending,
+        sub_agents: 0,
+        auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
+    }
+}
+
+fn decision(id: &str, summary: &str) -> DecisionRecord {
+    DecisionRecord {
+        id: DecisionId(id.to_string()),
+        at: at(20),
+        conversation: None,
+        task: None,
+        summary: summary.to_string(),
+        choice: "local storage".to_string(),
+        rationale: "no server needed".to_string(),
+        door: Door::TwoWay,
+        category: DecisionCategory::Data,
+        impact: Impact::Low,
+        decided_by: DecidedBy::Agent,
+        status: DecisionStatus::Accepted,
+        revert: None,
+    }
+}
+
+fn message(seconds: i64) -> TranscriptRecord {
+    TranscriptRecord::Message {
+        message: Message {
+            id: MessageId(format!("msg_{seconds}")),
+            role: Role::User,
+            author: None,
+            panel: None,
+            file: None,
+            at: at(seconds),
+            content: MessageContent::Text {
+                text: "hello".to_string(),
+            },
+        },
+    }
+}
+
+fn link_ids(item: &ItemRecord) -> Vec<(&str, &str, &str)> {
+    item.refs
+        .iter()
+        .map(|r| (r.name.as_str(), r.kind.as_str(), r.id.0.as_str()))
+        .collect()
+}
+
+/// Every projected item fits its core kind.
+fn fits(item: &ItemRecord) {
+    assert_eq!(
+        item.problems(&KindCatalog::core()),
+        Vec::<String>::new(),
+        "{item:?}"
+    );
+}
+
+#[test]
+fn a_panel_reads_as_a_panel_item_whose_doc_is_its_file() {
+    let registry = MimeRegistry::builtin();
+    let committed = view("open-todos", PanelStorage::Committed);
+    let item = panel_item(&committed, &registry);
+    fits(&item);
+    assert_eq!(item.kind.as_str(), kind::PANEL);
+    assert_eq!(item.id.0, "open-todos");
+    assert_eq!(
+        Value::Object(item.fields.clone()),
+        json!({"title": "Open todos", "description": "What is left", "accepted": true,
+               "storage": "committed"})
+    );
+    let doc = &item.parts[0];
+    assert_eq!(doc.slot, "doc");
+    assert_eq!(doc.path.as_str(), ".polywright/panels/open-todos.json");
+    assert_eq!(doc.blob.mime_type.as_str(), PIPEUI_MIME);
+    let text = panel::to_json(&committed.panel_file());
+    assert_eq!(doc.blob.sha256, sha256_hex(text.as_bytes()));
+
+    let temp = TempProject::new();
+    panel::write_panel(
+        temp.path(),
+        PanelStorage::Committed,
+        &committed.panel_file(),
+    )
+    .unwrap();
+    assert_eq!(doc.status(temp.path()), PartStatus::Present);
+
+    let local = panel_item(&view("drafts", PanelStorage::Local), &registry);
+    fits(&local);
+    assert_eq!(local.fields["storage"], "local");
+    assert_eq!(
+        local.parts[0].path.as_str(),
+        ".polywright/local/panels/drafts.json"
+    );
+}
+
+#[test]
+fn a_broken_panel_has_no_doc_and_says_why() {
+    let registry = MimeRegistry::builtin();
+    let mut broken = view("broken", PanelStorage::Committed);
+    broken.error = Some("not a panel file".to_string());
+    let item = panel_item(&broken, &registry);
+    fits(&item);
+    assert_eq!(item.parts, vec![]);
+    assert_eq!(item.fields["error"], "not a panel file");
+    let odd = panel_item(&view("../odd", PanelStorage::Committed), &registry);
+    assert_eq!(odd.parts, vec![]);
+}
+
+#[test]
+fn a_project_specialist_reads_as_an_agent_item() {
+    let specialist = specialist();
+    let item = agent_item(&specialist, &MimeRegistry::builtin());
+    fits(&item);
+    assert_eq!(item.kind.as_str(), kind::AGENT);
+    assert_eq!(item.created, Some(at(5)));
+    assert_eq!(item.fields["read_only"], true);
+    assert_eq!(item.fields["needs"][0]["mime"], "model/obj");
+    let definition = &item.parts[0];
+    assert_eq!(
+        definition.path.as_str(),
+        ".polywright/agents/mesh-checker.toml"
+    );
+    assert_eq!(definition.blob.mime_type.as_str(), TOML_MIME);
+
+    let temp = TempProject::new();
+    let store = FsStateStore::new(temp.path());
+    store.init(&ProjectManifest::named("x")).unwrap();
+    store.save_specialist(&specialist).unwrap();
+    assert_eq!(definition.status(temp.path()), PartStatus::Present);
+}
+
+#[test]
+fn a_task_reads_as_a_task_item_linked_to_its_agent() {
+    let plain = task_item(&task("task_1"));
+    fits(&plain);
+    assert_eq!(plain.created, Some(at(10)));
+    assert_eq!(plain.fields["status"], json!({"state": "running"}));
+    assert_eq!(plain.fields["disposition"], "pending");
+    assert_eq!(link_ids(&plain), [("agent", "agent", "coder")]);
+
+    let mut resolver = task("task_2");
+    resolver.conversation = Some(ConversationId("conv_1".to_string()));
+    resolver.resolves = Some(TaskId("task_1".to_string()));
+    let item = task_item(&resolver);
+    fits(&item);
+    assert_eq!(
+        link_ids(&item),
+        [
+            ("agent", "agent", "coder"),
+            ("conversation", "conversation", "conv_1"),
+            ("resolves", "task", "task_1"),
+        ]
+    );
+}
+
+#[test]
+fn a_decision_reads_as_a_decision_item() {
+    let plain = decision_item(&decision("dec_1", "Keep todos locally"));
+    fits(&plain);
+    assert_eq!(plain.created, Some(at(20)));
+    assert_eq!(plain.fields["door"], "two_way");
+    assert_eq!(plain.fields.get("revert"), None);
+    assert_eq!(plain.refs, vec![]);
+
+    let mut full = decision("dec_2", "Use a database");
+    full.revert = Some("switch the store".to_string());
+    full.conversation = Some(ConversationId("conv_1".to_string()));
+    full.task = Some(TaskId("task_1".to_string()));
+    let item = decision_item(&full);
+    fits(&item);
+    assert_eq!(item.fields["revert"], "switch the store");
+    assert_eq!(
+        link_ids(&item),
+        [
+            ("conversation", "conversation", "conv_1"),
+            ("task", "task", "task_1")
+        ]
+    );
+}
+
+#[test]
+fn a_conversation_reads_as_a_conversation_item() {
+    let id = ConversationId("conv_1".to_string());
+    let records = [
+        TranscriptRecord::opened(ConversationKind::ProjectAgent),
+        message(30),
+        TranscriptRecord::ModelItems { items: vec![] },
+        message(40),
+    ];
+    let item = conversation_item(&id, &records);
+    fits(&item);
+    assert_eq!(
+        Value::Object(item.fields.clone()),
+        json!({"kind": "project_agent", "messages": 2})
+    );
+    assert_eq!((item.created, item.updated), (Some(at(30)), Some(at(40))));
+
+    let creator = [TranscriptRecord::opened(ConversationKind::Creator(
+        CreatorMode::ExistingProject,
+    ))];
+    let item = conversation_item(&id, &creator);
+    fits(&item);
+    assert_eq!(item.fields["kind"], "creator");
+    assert_eq!(item.fields["mode"], "existing_project");
+    assert_eq!((item.created, item.updated), (None, None));
+
+    let unknown = conversation_item(&id, &[]);
+    assert_eq!(Value::Object(unknown.fields), json!({"messages": 0}));
+}
+
+#[test]
+fn everything_a_store_keeps_reads_as_items() {
+    let store = MemoryStateStore::default();
+    store
+        .save_workspace(&WorkspaceManifest {
+            views: vec![view("open-todos", PanelStorage::Committed)],
+        })
+        .unwrap();
+    store.save_specialist(&specialist()).unwrap();
+    store.save_task(&task("task_1")).unwrap();
+    store.append_decision(&decision("dec_1", "First")).unwrap();
+    store.append_decision(&decision("dec_2", "Other")).unwrap();
+    store
+        .append_decision(&decision("dec_1", "Revised"))
+        .unwrap();
+    let conversation = ConversationId("conv_1".to_string());
+    store
+        .append_transcript(&conversation, &message(30))
+        .unwrap();
+    let items = all(&store, &MimeRegistry::builtin()).unwrap();
+    let keys: Vec<(&str, &str)> = items
+        .iter()
+        .map(|item| (item.kind.as_str(), item.id.0.as_str()))
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            ("panel", "open-todos"),
+            ("agent", "mesh-checker"),
+            ("task", "task_1"),
+            ("decision", "dec_1"),
+            ("decision", "dec_2"),
+            ("conversation", "conv_1"),
+        ]
+    );
+    assert_eq!(items[3].fields["summary"], "Revised");
+    items.iter().for_each(fits);
+}
+
+/// A state store whose one operation `fails` fails.
+struct Failing {
+    inner: MemoryStateStore,
+    fails: &'static str,
+}
+
+impl Failing {
+    fn check(&self, op: &str) -> Result<(), StoreError> {
+        match op == self.fails {
+            true => Err(StoreError::NotInitialized),
+            false => Ok(()),
+        }
+    }
+}
+
+impl StateStore for Failing {
+    fn exists(&self) -> bool {
+        self.inner.exists()
+    }
+    fn init(&self, manifest: &ProjectManifest) -> Result<(), StoreError> {
+        self.inner.init(manifest)
+    }
+    fn load_manifest(&self) -> Result<Option<ProjectManifest>, StoreError> {
+        self.inner.load_manifest()
+    }
+    fn save_manifest(&self, manifest: &ProjectManifest) -> Result<(), StoreError> {
+        self.inner.save_manifest(manifest)
+    }
+    fn append_decision(&self, record: &DecisionRecord) -> Result<(), StoreError> {
+        self.inner.append_decision(record)
+    }
+    fn load_decisions(&self) -> Result<Vec<DecisionRecord>, StoreError> {
+        self.check("decisions")?;
+        self.inner.load_decisions()
+    }
+    fn append_transcript(
+        &self,
+        conversation: &ConversationId,
+        record: &TranscriptRecord,
+    ) -> Result<(), StoreError> {
+        self.inner.append_transcript(conversation, record)
+    }
+    fn load_transcript(
+        &self,
+        conversation: &ConversationId,
+    ) -> Result<Vec<TranscriptRecord>, StoreError> {
+        self.check("transcript")?;
+        self.inner.load_transcript(conversation)
+    }
+    fn latest_conversation(&self) -> Result<Option<ConversationId>, StoreError> {
+        self.inner.latest_conversation()
+    }
+    fn list_conversations(&self) -> Result<Vec<ConversationId>, StoreError> {
+        self.check("conversations")?;
+        self.inner.list_conversations()
+    }
+    fn save_task(&self, record: &TaskRecord) -> Result<(), StoreError> {
+        self.inner.save_task(record)
+    }
+    fn load_tasks(&self) -> Result<Vec<TaskRecord>, StoreError> {
+        self.check("tasks")?;
+        self.inner.load_tasks()
+    }
+    fn load_workspace(&self) -> Result<WorkspaceManifest, StoreError> {
+        self.check("workspace")?;
+        self.inner.load_workspace()
+    }
+    fn save_workspace(&self, workspace: &WorkspaceManifest) -> Result<(), StoreError> {
+        self.inner.save_workspace(workspace)
+    }
+    fn load_specialists(&self) -> Result<Vec<ProjectSpecialist>, StoreError> {
+        self.check("specialists")?;
+        self.inner.load_specialists()
+    }
+    fn save_specialist(&self, specialist: &ProjectSpecialist) -> Result<(), StoreError> {
+        self.inner.save_specialist(specialist)
+    }
+    fn remove_specialist(&self, id: &str) -> Result<(), StoreError> {
+        self.inner.remove_specialist(id)
+    }
+    fn load_creation(&self) -> Result<Option<CreationRecord>, StoreError> {
+        self.inner.load_creation()
+    }
+    fn save_creation(&self, record: &CreationRecord) -> Result<(), StoreError> {
+        self.inner.save_creation(record)
+    }
+    fn load_panel_plans(&self) -> Result<Vec<PanelPlan>, StoreError> {
+        self.inner.load_panel_plans()
+    }
+    fn save_panel_plan(&self, plan: &PanelPlan) -> Result<(), StoreError> {
+        self.inner.save_panel_plan(plan)
+    }
+    fn remove_panel_plan(&self, task: &TaskId) -> Result<(), StoreError> {
+        self.inner.remove_panel_plan(task)
+    }
+}
+
+#[test]
+fn reading_everything_as_items_stops_at_what_could_not_be_read() {
+    for fails in [
+        "workspace",
+        "specialists",
+        "tasks",
+        "decisions",
+        "conversations",
+        "transcript",
+    ] {
+        let store = Failing {
+            inner: MemoryStateStore::default(),
+            fails,
+        };
+        let conversation = ConversationId("conv_1".to_string());
+        store.append_transcript(&conversation, &message(1)).unwrap();
+        let error = all(&store, &MimeRegistry::builtin()).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            StoreError::NotInitialized.to_string(),
+            "{fails}"
+        );
+    }
+}

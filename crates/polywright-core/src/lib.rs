@@ -16,6 +16,8 @@ pub mod diagnostics;
 pub mod evidence;
 pub mod files;
 pub mod ids;
+pub mod item;
+pub mod kind;
 pub mod landing;
 pub mod launcher;
 pub mod manifest;
@@ -42,8 +44,8 @@ pub mod workspace;
 
 pub use activity::{ActivityId, ActivityIds, ActivityKind, ActivityOutcome};
 pub use ids::{
-    CapabilityRequestId, ConversationId, DecisionId, MessageId, QuestionId, SpecialistProposalId,
-    TaskId, TurnId, new_id,
+    CapabilityRequestId, ConversationId, DecisionId, ItemId, MessageId, QuestionId,
+    SpecialistProposalId, TaskId, TurnId, new_id,
 };
 pub use launcher::{
     CardStatus, LauncherCommand, LauncherEmitter, LauncherEndpoint, LauncherEvent, LauncherLink,

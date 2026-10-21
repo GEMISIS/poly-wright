@@ -22,6 +22,8 @@ tracing = { workspace = true }
 pipeui-core = { workspace = true }
 # The live app views' registry the worker shares with the window.
 pipeui-surface = { workspace = true }
+# Mime types, parts and the layered mime registry that kinds and items use.
+leviath-core = { workspace = true }
 
 [dev-dependencies]
 polywright-testkit = { workspace = true }

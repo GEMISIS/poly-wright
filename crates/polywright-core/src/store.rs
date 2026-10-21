@@ -7,13 +7,22 @@
 //!   panels/               one JSON file per panel (commit it)
 //!   decisions.jsonl       the decision ledger, append-only (commit it)
 //!   agents/               one TOML file per project specialist (commit it)
+//!   kinds/                one TOML file per project kind (commit it)
+//!   items/<kind>/         one TOML record per item of that kind (commit it)
+//!   mime_types.toml       the project's own mime rows, `[mime_types]` (commit it)
 //!   .gitignore            ignores the entries below, and worktrees/
 //!   conversations/        transcripts, append-only JSONL (may hold sensitive text)
 //!   tasks/                one JSON record per task
 //!   local/panels/         panels kept on this machine only
+//!   local/blobs/<sha256>  bytes not yet kept as a project file, such as
+//!                         what was dropped into a conversation
 //!   local/creation.json   setting the project up, while it runs
 //!   local/panel-versions/ the last versions of each panel (crate::panel_versions)
 //! ```
+//!
+//! [`StateStore`] keeps what PolyWright itself runs on; [`ItemStore`] keeps
+//! the project's kinds and items (see [`crate::kind`] and [`crate::item`])
+//! and the blob cache.
 //!
 //! Tasks work in workspaces outside the project
 //! (`polywright_landing::FsLander`). Older versions kept git worktrees in
@@ -34,14 +43,20 @@ use crate::conversation::{ConversationKind, CreatorMode, Message};
 use crate::creation::{CREATION_FILE, CreationRecord};
 use crate::decision::DecisionRecord;
 use crate::files;
+use crate::item::{ItemKey, ItemRecord};
+use crate::kind::{KindDef, KindId};
 use crate::manifest::ProjectManifest;
 use crate::pipeline::{PIPELINES_DIR, PanelPlan};
 use crate::specialist::ProjectSpecialist;
 use crate::task::TaskRecord;
 use crate::workspace::{WorkspaceFile, WorkspaceManifest};
 use crate::{ConversationId, MARKER_DIR, TaskId};
+use pipeui_core::path::ProjectPath;
 
+mod items;
 mod panels;
+
+pub use items::blob_path;
 
 /// One line of a conversation transcript.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -187,6 +202,46 @@ pub trait StateStore: Send + Sync {
     fn remove_panel_plan(&self, task: &TaskId) -> Result<(), StoreError>;
 }
 
+/// Reads and writes a project's kinds, items, blob cache and mime rows.
+pub trait ItemStore: Send + Sync {
+    /// The project's own kinds, by id; none before any is saved. A file
+    /// that does not parse, or holds a kind other than the one it is named
+    /// after, is skipped with a warning. They are not checked against each
+    /// other here: [`crate::kind::KindCatalog::with_project`] does that.
+    fn load_kinds(&self) -> Result<Vec<KindDef>, StoreError>;
+    /// Write or replace a project kind, keyed by its id.
+    fn save_kind(&self, kind: &KindDef) -> Result<(), StoreError>;
+    /// Remove the project kind `id`; its items stay. Removing one that is
+    /// not there is not an error.
+    fn remove_kind(&self, id: &KindId) -> Result<(), StoreError>;
+    /// The item `key`, or `None` when it has no record.
+    fn load_item(&self, key: &ItemKey) -> Result<Option<ItemRecord>, StoreError>;
+    /// Every item of `kind`, by id. A record that does not parse, or is
+    /// not the item its file is named after, is skipped with a warning.
+    fn load_items(&self, kind: &KindId) -> Result<Vec<ItemRecord>, StoreError>;
+    /// Every item of every kind, by kind and then id.
+    fn load_all_items(&self) -> Result<Vec<ItemRecord>, StoreError>;
+    /// Write or replace an item's record, keyed by its kind and id. The
+    /// record is not checked against its kind here.
+    fn save_item(&self, item: &ItemRecord) -> Result<(), StoreError>;
+    /// Remove the item `key`'s record; its parts' files stay. Removing one
+    /// that is not there is not an error.
+    fn remove_item(&self, key: &ItemKey) -> Result<(), StoreError>;
+    /// Keep `bytes` in the blob cache under `sha256`, which must be their
+    /// SHA-256 in lowercase hex, and say where they are. Keeping bytes the
+    /// cache has already is not an error, and does not write them again.
+    fn put_blob(&self, sha256: &str, bytes: &[u8]) -> Result<ProjectPath, StoreError>;
+    /// The bytes the blob cache keeps under `sha256`, or `None` when it
+    /// has none. Bytes that no longer hash to `sha256` are refused.
+    fn load_blob(&self, sha256: &str) -> Result<Option<Vec<u8>>, StoreError>;
+    /// The project's own mime rows: the `[mime_types]` table of
+    /// [`MIME_TYPES_FILE`], laid out as in a Leviath config or blueprint.
+    /// Empty when there is none.
+    fn load_mime_rows(&self) -> Result<toml::Table, StoreError>;
+    /// Replace the project's own mime rows.
+    fn save_mime_rows(&self, rows: &toml::Table) -> Result<(), StoreError>;
+}
+
 /// The manifest's file name in `.polywright/`.
 pub const MANIFEST_FILE: &str = "project.toml";
 /// The generated workspace's file name in `.polywright/`.
@@ -202,6 +257,16 @@ pub const TASKS_DIR: &str = "tasks";
 /// The project specialists' directory in `.polywright/`, committed with the
 /// project's code.
 pub const AGENTS_DIR: &str = "agents";
+/// The project kinds' directory in `.polywright/`, committed with the
+/// project.
+pub const KINDS_DIR: &str = "kinds";
+/// The item records' directory in `.polywright/`, one folder per kind,
+/// committed with the project.
+pub const ITEMS_DIR: &str = "items";
+/// The blob cache's directory in `.polywright/`, on this machine only.
+pub const BLOBS_DIR: &str = "local/blobs";
+/// The project's own mime rows' file name in `.polywright/`.
+pub const MIME_TYPES_FILE: &str = "mime_types.toml";
 /// What [`GITIGNORE_FILE`] holds: transcripts may carry sensitive text, and
 /// task records and local panels belong to this machine, as do the git
 /// worktrees older versions left in `worktrees/`.
@@ -594,6 +659,10 @@ struct Memory {
     specialists: BTreeMap<String, ProjectSpecialist>,
     creation: Option<CreationRecord>,
     plans: BTreeMap<TaskId, PanelPlan>,
+    kinds: BTreeMap<KindId, KindDef>,
+    items: BTreeMap<ItemKey, ItemRecord>,
+    blobs: BTreeMap<String, Vec<u8>>,
+    mime_rows: toml::Table,
 }
 
 /// State held in memory: for tests, and for a session the user chose not to
