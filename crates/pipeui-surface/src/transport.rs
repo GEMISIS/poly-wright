@@ -11,6 +11,8 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::time::Duration;
 
+use crate::frames::Handle;
+
 /// How long a write to the app may block before the app counts as not
 /// reading.
 pub const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -26,6 +28,16 @@ pub trait Writer: Write + Send {
     /// Close the connection both ways, waking a blocked reader where the
     /// platform can.
     fn shutdown(&mut self);
+
+    /// Write `bytes` with `handles` attached to the first of them. Only the
+    /// Unix socket can (`SCM_RIGHTS`); elsewhere it is an error.
+    fn write_with_handles(&mut self, bytes: &[u8], handles: Vec<Handle>) -> io::Result<()> {
+        drop((bytes, handles));
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this connection can't carry handles",
+        ))
+    }
 }
 
 /// An accepted or opened connection.

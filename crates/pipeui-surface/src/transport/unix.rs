@@ -1,11 +1,16 @@
 //! Unix domain sockets: one socket file, `s`, in the view's `0700` folder.
 
-use std::io::{self, Write};
+use std::io::{self, IoSlice, Write};
+use std::mem::MaybeUninit;
 use std::net::Shutdown;
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 
+use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
+
 use super::{Conn, Listener, MAX_SOCKET_PATH, Reader, WRITE_TIMEOUT, Writer};
+use crate::frames::Handle;
 
 /// A listening socket.
 #[derive(Debug)]
@@ -86,5 +91,20 @@ impl Write for Socket {
 impl Writer for Socket {
     fn shutdown(&mut self) {
         let _ = self.0.shutdown(Shutdown::Both);
+    }
+
+    fn write_with_handles(&mut self, bytes: &[u8], handles: Vec<Handle>) -> io::Result<()> {
+        let fds: Vec<BorrowedFd<'_>> = handles.iter().map(AsFd::as_fd).collect();
+        let mut space = vec![MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(fds.len()))];
+        let mut control = SendAncillaryBuffer::new(&mut space);
+        // The buffer is sized for exactly these fds, so they fit.
+        control.push(SendAncillaryMessage::ScmRights(&fds));
+        let sent = sendmsg(
+            &self.0,
+            &[IoSlice::new(bytes)],
+            &mut control,
+            SendFlags::empty(),
+        )?;
+        self.0.write_all(bytes.get(sent..).unwrap_or_default())
     }
 }

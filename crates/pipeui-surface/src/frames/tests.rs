@@ -4,6 +4,36 @@ use super::*;
 use crate::model::Size;
 use crate::seams::OsRng;
 
+/// A backend with nothing but the required methods.
+struct Bare;
+
+impl Backend for Bare {
+    fn profile(&self) -> &str {
+        "bare"
+    }
+
+    fn create(&mut self, _: u64, _: &Layout) -> Result<Map<String, Value>, String> {
+        Ok(Map::new())
+    }
+
+    fn frame(&mut self, _: u32, _: Option<&[Rect]>) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_backend_sends_no_handles_by_default() {
+    let mut bare = Bare;
+    assert_eq!(bare.profile(), "bare");
+    assert!(
+        bare.create(1, &layout(Format::Bgra8, 1, 1))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(bare.frame(0, None).is_ok());
+    assert!(bare.take_handles().is_empty());
+}
+
 fn layout(format: Format, width: u32, height: u32) -> Layout {
     Layout::new("file", format, Size::new(width, height, 1.0), 2)
 }

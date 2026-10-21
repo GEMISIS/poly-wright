@@ -10,6 +10,7 @@ use super::*;
 use crate::codec::{decode, encode};
 use crate::event::{EndReason, ErrorCode, Status};
 use crate::fake::{FakeApp, FakeClock, FakeRng, Script, decode_seq, expected_pixel};
+use crate::frames::Handle;
 use crate::model::PortKind;
 use crate::proto::{AppMsg, Hello, HostMsg, RefuseCode, VERSION};
 use crate::seams::Job;
@@ -551,4 +552,68 @@ fn an_old_connections_late_end_is_ignored() {
             .iter()
             .all(|e| !matches!(e, Event::Ended(_)))
     );
+}
+
+/// Records writes as text, failing the `fail_at`th call (from 1).
+struct Recorder {
+    out: Vec<String>,
+    fail_at: usize,
+}
+
+impl Recorder {
+    fn call(&mut self, entry: String) -> io::Result<()> {
+        self.out.push(entry);
+        if self.out.len() == self.fail_at {
+            return Err(io::Error::other("the recorder was told to fail"));
+        }
+        Ok(())
+    }
+}
+
+impl Write for Recorder {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.call(String::from_utf8_lossy(buf).into_owned())
+            .map(|()| buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Writer for Recorder {
+    fn shutdown(&mut self) {}
+
+    fn write_with_handles(&mut self, bytes: &[u8], handles: Vec<Handle>) -> io::Result<()> {
+        let text = String::from_utf8_lossy(bytes);
+        self.call(format!("{}+{text}", handles.len()))
+    }
+}
+
+fn handle() -> Handle {
+    Handle::from(std::fs::File::open(std::env::current_exe().unwrap()).unwrap())
+}
+
+#[test]
+fn handles_go_with_the_first_byte_of_their_line() {
+    let mut recorder = Recorder {
+        out: Vec::new(),
+        fail_at: 0,
+    };
+    driver::write_out(&mut recorder, b"ab\ncd\n", vec![(3, vec![handle()])]).unwrap();
+    assert_eq!(recorder.out, vec!["ab\n", "1+c", "d\n"]);
+    for fail_at in 1..=3 {
+        let mut recorder = Recorder {
+            out: Vec::new(),
+            fail_at,
+        };
+        let result = driver::write_out(&mut recorder, b"ab\ncd\n", vec![(3, vec![handle()])]);
+        assert!(result.is_err(), "call {fail_at}");
+    }
+    // A writer that can't carry handles says so.
+    let (tx, _rx) = crossbeam_channel::unbounded();
+    let error = ChanWriter(tx, false)
+        .write_with_handles(b"x", vec![handle()])
+        .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::Unsupported);
 }

@@ -1,0 +1,55 @@
+[package]
+name = "pipeui-sys"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+description = "The app view's GPU profiles: the workspace's one audited crate allowed unsafe code"
+
+[features]
+# Producers that act like an app: they fetch a view's GPU surfaces the way
+# the protocol text says and draw into them, for real round trips.
+test-support = ["pipeui-surface/test-support"]
+
+[dependencies]
+pipeui-surface = { workspace = true }
+serde_json = { workspace = true }
+wgpu = { workspace = true }
+pollster = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["mm"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { workspace = true }
+objc2-core-foundation = { workspace = true }
+objc2-io-surface = { workspace = true }
+objc2-metal = { workspace = true }
+mach2 = { workspace = true }
+libc = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ash = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true }
+
+[dev-dependencies]
+pipeui-surface = { workspace = true, features = ["test-support"] }
+tempfile = { workspace = true }
+
+# The workspace's lints minus `unsafe_code`: this is the one crate allowed
+# unsafe (root Cargo.toml). `cargo xtask structure` checks every other
+# workspace lint is restated here at its level. `undocumented_unsafe_blocks`
+# is extra: every unsafe block says why it is sound in a `// SAFETY:` comment.
+[lints.rust]
+missing_docs = "warn"
+
+[lints.clippy]
+string_slice = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+undocumented_unsafe_blocks = "deny"

@@ -41,7 +41,7 @@ pub mod session;
 pub mod transport;
 
 pub use event::{Descriptor, EndReason, ErrorCode, Event, FrameReady, Problem, Status};
-pub use frames::{Backend, Canvas, FileStore, FrameBoard, FrameStore, FramesDir};
+pub use frames::{Backend, Canvas, FileStore, FrameBoard, FrameStore, FramesDir, Handle};
 pub use hub::{Hub, HubConfig, Seams, View, ViewConfig};
 pub use model::{
     Hidden, InPort, Layout, MAX_SIDE, MimeClass, OutPort, PortData, PortKind, Ports, Size, Timing,

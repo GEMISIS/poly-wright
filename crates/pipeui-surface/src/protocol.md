@@ -138,27 +138,113 @@ sequenceDiagram
 
 ## 4. Optional GPU profiles
 
-Offer a profile in `hello` only if you implement it. If the host can't use it, `welcome` picks `file`. If a GPU frame later fails to import, the host sends `resize` with `"profile":"file"` and a new `generation`, and the app continues on the core path.
+Offer a profile in `hello` only if you implement it. **The host creates every GPU surface and hands it to the app; the app never creates one.** If the host can't use the profile, `welcome` picks `file`. If a GPU frame later fails on the host, the host sends `resize` with `"profile":"file"` and a new `generation`, and the app continues on the core path.
 
-| Profile | Platform | What the app does |
-|---|---|---|
-| `iosurface` | macOS | **The host creates the IOSurfaces** (BGRA8, `width × height`, `slots` of them). `welcome` (and each `resize`) carries `"mach":"<service name>"`. The app fetches them over Mach, as described below, then renders into each with Metal (`newTextureWithDescriptor:iosurface:plane:0`) or OpenGL (`CGLTexImageIOSurface2D`). The `frame` message is unchanged. Send it only after the GPU work that wrote the slot has completed (`waitUntilCompleted`), or, for CPU writes, after `IOSurfaceUnlock`. |
-| `dxgi` | Windows | **The host creates the textures** (D3D11, BGRA8, shared NT handle + keyed mutex) and names them. `welcome` (and each `resize`) carries `"names":["…", …]`, one per slot. The app opens each with `ID3D11Device1::OpenSharedResourceByName(name, DXGI_SHARED_RESOURCE_READ \| DXGI_SHARED_RESOURCE_WRITE, …)`, acquires its keyed mutex with key 0, renders, releases with key 1, then sends `frame`. *(Phase 2: finalised and tested when the Windows host lands.)* |
-| `dmabuf` | Linux | **The host allocates** single-plane DMA-BUFs and sends their fds over the socket with `SCM_RIGHTS` on the `welcome` (or `resize`) line, along with `"fourcc"`, `"modifier"`, `"strides"` and `"offsets"`. The app imports them into Vulkan (`VK_EXT_external_memory_dma_buf`) or EGL (`EGL_LINUX_DMA_BUF_EXT`). *(Phase 2: finalised and tested when the Linux host lands.)* |
+Everything in §2.2 still holds: slot ownership, `frame`, `release`, `shown`, `seq`, damage and generations. In every profile a slot is `width × height` pixels of **BGRA8** (bytes B, G, R, A; sRGB; straight alpha), whatever `formats` said. `welcome` and `resize` still carry `stride` and `slot_bytes`; ignore them and use the profile's own fields. A `resize` that keeps the profile carries no `profile` field, and all its fields come again for the new generation. **Send `frame` only once your writes to that slot have finished:** after the GPU work completed (`waitUntilCompleted`, a fence wait, `glFinish`), or for CPU writes after the unlock or sync step.
 
-### 4.1 Fetching the host's IOSurfaces (macOS)
+| Profile | Platform | `welcome` and `resize` carry | Host |
+|---|---|---|---|
+| `iosurface` | macOS | `"mach"`: a bootstrap service name (§4.1) | On. |
+| `dmabuf` | Linux | `"fourcc"`, `"modifier"`, `"strides"`, `"offsets"`, and one fd per slot with the line (§4.2) | On where the host's Vulkan driver can export DMA-BUFs; `file` otherwise. |
+| `dxgi` | Windows | `"names"`: one shared texture name per slot (§4.3) | **Off.** Untested on real Windows, so a host offers it only once a setting turns it on. |
 
-There are no deprecated APIs here: no global IOSurfaces and no `bootstrap_register`.
+### 4.1 `iosurface` (macOS)
 
-1. `bootstrap_look_up(bootstrap_port, welcome.mach, &service)`, done once per `welcome` or `resize`.
+The host creates `slots` IOSurfaces per generation (`'BGRA'`, 4 bytes per element, `width × height`) and checks in a Mach service under a random bootstrap name, the same for the whole session. `welcome` and each `resize` carry it as `"mach":"dev.polywright.view.…"`. There are no deprecated APIs here: no global IOSurfaces and no `bootstrap_register`.
+
+The host answers only the process it launched and that process's descendants, by the pid in the request's audit trailer.
+
+1. `bootstrap_look_up(bootstrap_port, welcome.mach, &service)`, once per `welcome` or `resize`.
 2. Allocate a reply port: `mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply)`.
-3. Send the request and wait for the reply in one call: `mach_msg(&msg.header, MACH_SEND_MSG | MACH_RCV_MSG, sizeof(request), sizeof(reply_buf), reply, 5000 /*ms*/ with MACH_RCV_TIMEOUT, MACH_PORT_NULL)`.
-   - The request header: `msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE)`, `msgh_remote_port = service`, `msgh_local_port = reply`, `msgh_id = 0x70770001`.
-   - Its body is `{uint32 generation}`.
-4. The reply is a complex message (`msgh_id = 0x70770002`): `mach_msg_body_t` with `descriptor_count = slots`, then `slots` × `mach_msg_port_descriptor_t` (slot order), then `{uint32 generation, uint32 status}`. `status` is 0 for OK. Otherwise there are no descriptors: re-read the socket, because a newer `resize` may have arrived.
+3. Send the request and wait for the reply in one `mach_msg` with `MACH_SEND_MSG | MACH_RCV_MSG | MACH_RCV_TIMEOUT`, 5000 ms.
+   - The request header: `msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE)`, `msgh_size = 28`, `msgh_remote_port = service`, `msgh_local_port = reply`, `msgh_id = 0x70770001`.
+   - Its body is `{uint32 generation}`, from the `welcome` or `resize`.
+4. The reply is a complex message with `msgh_id = 0x70770002`: `mach_msg_body_t` with `descriptor_count` (`slots`, or 0), then that many `mach_msg_port_descriptor_t` in slot order, each moving a send right, then `{uint32 generation, uint32 status}` right after the last descriptor.
+   - `status` 0 is OK.
+   - `status` 1 means the generation isn't current, and there are no descriptors: re-read the socket, because a newer `resize` has arrived or is on its way.
+   - A message with any other `msgh_id` (a send-once notification) means the host refused you: only the launched process and its descendants are answered.
 5. For each port, `IOSurfaceLookupFromMachPort(port)`, then `mach_port_deallocate(mach_task_self(), port)`. Keep the `IOSurfaceRef`s until the next generation, then `CFRelease` them.
+6. Render into slot `i`:
+   - **Metal:** `newTextureWithDescriptor:iosurface:plane:0` with `MTLPixelFormatBGRA8Unorm`, `width × height`, usage `MTLTextureUsageRenderTarget`, then commit and `waitUntilCompleted` before `frame`.
+   - **OpenGL:** `CGLTexImageIOSurface2D` onto a `GL_TEXTURE_RECTANGLE`, then `glFinish` before `frame`.
+   - **CPU:** `IOSurfaceLock(s, 0, NULL)`, write rows of `IOSurfaceGetBytesPerRow(s)` bytes from `IOSurfaceGetBaseAddress(s)`, then `IOSurfaceUnlock(s, 0, NULL)` before `frame`.
 
-The host answers only requests from the process it launched or one of its descendants, checked by the audit trailer's pid. Objective-C apps should be built with `xcrun clang`.
+Steps 1 to 5 in C (build Objective-C apps with `xcrun clang`; Homebrew's clang breaks linking):
+
+```c
+#include <IOSurface/IOSurface.h>
+#include <mach/mach.h>
+#include <servers/bootstrap.h>
+
+/* Fetch generation `gen`'s surfaces from `name` into out[0..*count). 0 on success. */
+int pipeui_fetch(const char *name, uint32_t gen, IOSurfaceRef out[3], uint32_t *count) {
+  mach_port_t service, reply;
+  if (bootstrap_look_up(bootstrap_port, name, &service) != KERN_SUCCESS) return -1;
+  mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply);
+  union { struct { mach_msg_header_t h; uint32_t gen; } req; uint32_t w[64]; } m = {0};
+  m.req.h.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+  m.req.h.msgh_size = sizeof m.req; /* 28 */
+  m.req.h.msgh_remote_port = service;
+  m.req.h.msgh_local_port = reply;
+  m.req.h.msgh_id = 0x70770001;
+  m.req.gen = gen;
+  kern_return_t kr = mach_msg(&m.req.h, MACH_SEND_MSG | MACH_RCV_MSG | MACH_RCV_TIMEOUT,
+                              sizeof m.req, sizeof m, reply, 5000, MACH_PORT_NULL);
+  mach_port_deallocate(mach_task_self(), service);
+  mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE, -1);
+  if (kr != MACH_MSG_SUCCESS || m.req.h.msgh_id != 0x70770002) return -1; /* refused */
+  uint32_t n = m.w[6] > 3 ? 3 : m.w[6];         /* mach_msg_body_t */
+  mach_msg_port_descriptor_t *d = (mach_msg_port_descriptor_t *)&m.w[7];
+  uint32_t status = m.w[7 + 3 * n + 1];          /* after {generation} */
+  for (uint32_t i = 0; i < n; i++) {
+    if (status == 0) out[i] = IOSurfaceLookupFromMachPort(d[i].name);
+    mach_port_deallocate(mach_task_self(), d[i].name);
+  }
+  *count = n;
+  return (int)status; /* 1: stale generation, read the socket */
+}
+```
+
+### 4.2 `dmabuf` (Linux)
+
+The host's Vulkan device allocates `slots` linear `B8G8R8A8_UNORM` images per generation, with dedicated memory exported as DMA-BUFs. **The fds travel over the socket with `SCM_RIGHTS`, attached to the first byte of the `welcome` or `resize` line that announces them**, one per slot in slot order. The line carries:
+
+- `"fourcc": 875713089`: `DRM_FORMAT_ARGB8888` (`'AR24'`), bytes B, G, R, A.
+- `"modifier": 0`: `DRM_FORMAT_MOD_LINEAR`.
+- `"strides": [s0, s1, …]`: bytes per row, per slot.
+- `"offsets": [o0, o1, …]`: where each slot's pixels start in its buffer.
+
+1. **Read the socket with `recvmsg`, always with room for fds, and queue every fd you receive, in order.** Plain `read` or `recv` silently drops them. In C:
+
+   ```c
+   char data[65536];
+   union { struct cmsghdr h; char buf[CMSG_SPACE(8 * sizeof(int))]; } ctl;
+   struct iovec iov = { data, sizeof data };
+   struct msghdr msg = { .msg_iov = &iov, .msg_iovlen = 1,
+                         .msg_control = ctl.buf, .msg_controllen = sizeof ctl.buf };
+   ssize_t n = recvmsg(sock, &msg, MSG_CMSG_CLOEXEC);
+   for (struct cmsghdr *c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c))
+     if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS)
+       queue_push(fds, (int *)CMSG_DATA(c), (c->cmsg_len - CMSG_LEN(0)) / sizeof(int));
+   /* then add data[0..n) to the line buffer as usual */
+   ```
+
+2. On a `welcome` or `resize` for `dmabuf`, take `slots` fds from the front of the queue. They arrive no later than the line's first byte, so they are queued by the time you parse it. Close the previous generation's fds.
+3. Import slot `i` (`fd`, `strides[i]`, `offsets[i]`, `width × height`):
+   - **Vulkan** (`VK_KHR_external_memory_fd`, `VK_EXT_external_memory_dma_buf`, `VK_EXT_image_drm_format_modifier`): create a `VK_FORMAT_B8G8R8A8_UNORM` image with `VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT`, chaining `VkExternalMemoryImageCreateInfo{ .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT }` and `VkImageDrmFormatModifierExplicitCreateInfoEXT{ .drmFormatModifier = modifier, .drmFormatModifierPlaneCount = 1, .pPlaneLayouts = &(VkSubresourceLayout){ .offset = offsets[i], .rowPitch = strides[i] } }`. Allocate its memory with `VkImportMemoryFdInfoKHR{ .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, .fd = dup(fd) }` (Vulkan owns that fd once the allocation succeeds) and `VkMemoryDedicatedAllocateInfo`, with a memory type from `vkGetMemoryFdPropertiesKHR` and the image's requirements, then `vkBindImageMemory`. Render, wait on the fence, then send `frame`.
+   - **EGL** (`EGL_EXT_image_dma_buf_import`): `eglCreateImageKHR(dpy, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, attrs)` with `EGL_WIDTH`, `EGL_HEIGHT`, `EGL_LINUX_DRM_FOURCC_EXT = fourcc`, `EGL_DMA_BUF_PLANE0_FD_EXT = fd`, `EGL_DMA_BUF_PLANE0_OFFSET_EXT = offsets[i]`, `EGL_DMA_BUF_PLANE0_PITCH_EXT = strides[i]`, `EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT = 0` and `EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT = 0`; bind it to a texture with `glEGLImageTargetTexture2DOES`, render into it through a framebuffer, then `glFinish` before `frame`.
+   - **CPU:** `p = mmap(NULL, offsets[i] + strides[i] * height, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)`. Around each write, `ioctl(fd, DMA_BUF_IOCTL_SYNC, &(struct dma_buf_sync){ DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE })` and the same with `DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE`. Row `y` starts at `p + offsets[i] + y * strides[i]`.
+
+### 4.3 `dxgi` (Windows)
+
+*Untested on real Windows: compile-checked and tested through fakes. A host leaves it out of its profiles until a setting turns it on.*
+
+The host creates `slots` D3D11 textures per generation: `DXGI_FORMAT_B8G8R8A8_UNORM`, `width × height`, bound as render target and shader resource, with `D3D11_RESOURCE_MISC_SHARED_NTHANDLE | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX`. It names each with `IDXGIResource1::CreateSharedHandle` under a random name, and `welcome` and `resize` carry them as `"names":["pipeui-…-0", "pipeui-…-1", …]` in slot order. At the start each keyed mutex is released with key 0: the app's.
+
+1. Create a D3D11 device (`D3D11CreateDevice`, `D3D11_CREATE_DEVICE_BGRA_SUPPORT`) and query `ID3D11Device1`.
+2. For each name: `device1->OpenSharedResourceByName(name, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, IID_PPV_ARGS(&texture))`, then query the texture's `IDXGIKeyedMutex`.
+3. To draw slot `i`: `mutex->AcquireSync(0, INFINITE)`, render into the texture (or `UpdateSubresource` it), `mutex->ReleaseSync(1)`, then send `frame`. The host acquires key 1, copies the slot, releases key 0, then sends `release`.
+4. On the next generation, release the old textures and open the new names.
 
 ## 5. Checking a client
 
