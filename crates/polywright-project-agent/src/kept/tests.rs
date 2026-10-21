@@ -85,13 +85,12 @@ fn a_planned_task_builds_from_its_kept_briefs_without_planning_again() {
     unit.service.resume_tasks();
     let builder = unit.rig.backend.wait_started(1)[0].clone();
     assert_eq!(builder.task, task);
-    let briefs = &builder
-        .context
-        .iter()
-        .find(|(name, _)| name == "briefs")
-        .unwrap()
-        .1;
-    assert!(briefs.contains("The tests panel.") && briefs.contains("The roadmap panel."));
+    let brief = |id: &str| {
+        let path = format!("{}/{id}.md", crate::builder_briefs::BUILDER_BRIEFS_DIR);
+        std::fs::read_to_string(builder.workdir.join(path)).unwrap()
+    };
+    assert!(brief("tests").contains("The tests panel."));
+    assert!(brief("roadmap").contains("The roadmap panel."));
     // The planner's run is not followed again.
     assert!(unit.rig.backend.followed().is_empty());
     let plan = kept(&unit, &task).unwrap();

@@ -331,7 +331,7 @@ fn a_text_file_is_sent_as_its_text_and_an_inline_part_as_itself() {
     let notes = stored("text/markdown", b"# Notes", "notes.md");
     let blobs = source(&[(&notes, b"# Notes")]);
     let inline = Part::text("a caption");
-    let request = asking_with(vec![inline, notes], &[], blobs);
+    let request = asking_with(vec![inline, notes.clone()], &[], blobs.clone());
     let content = last_content(&body(&request));
     assert_eq!(
         content[1],
@@ -341,6 +341,15 @@ fn a_text_file_is_sent_as_its_text_and_an_inline_part_as_itself() {
         content[3],
         json!({ "type": "input_text", "text": "# Notes" })
     );
+    // Muse takes text/*, and still gets the text: Meta refuses a Markdown
+    // file sent as an input_file.
+    let request = asking_with(vec![notes], &["text/*", "image/*"], blobs);
+    let content = last_content(&body(&request));
+    assert_eq!(
+        content[2],
+        json!({ "type": "input_text", "text": "# Notes" })
+    );
+    assert_eq!(content.as_array().unwrap().len(), 3);
 }
 
 #[test]

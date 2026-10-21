@@ -12,9 +12,9 @@ use polywright_backend::tools::{
     PanelIdArgs, PanelsDesigned, PanelsPlanned, ProposePanelArgs, ProposeProjectArgs,
     ProposeVersionControlArgs, ProposedAgent, ProposedField, ProposedKind, ProposedRef,
     ProposedSlot, READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL,
-    ReadFileArgs, RecordAssumptionArgs, ReportBugArgs, RestorePanelArgs, SEARCH_FILES, STOP_TASK,
-    ScoutReport, SearchFilesArgs, SpecialistDraft, StepBy, StopTaskArgs, TASK_STATUS,
-    TaskStatusArgs, WorkflowStep,
+    ReadFileArgs, RecordAssumptionArgs, ReportBugArgs, RestorePanelArgs, SAVE_ITEM, SEARCH_FILES,
+    STOP_TASK, SaveItemArgs, ScoutReport, SearchFilesArgs, SpecialistDraft, StepBy, StopTaskArgs,
+    TASK_STATUS, TaskStatusArgs, WorkflowStep,
 };
 use polywright_backend::{AgentCatalog, SpecialistDefinition, ToolSpec};
 use polywright_core::capability::{ConnectHow, ContentNeed, Direction};
@@ -330,6 +330,17 @@ fn every_project_agent_tool_matches_its_argument_type() {
         &tools,
         KEEP_ATTACHMENT,
         json!({"attachment": "attachment/drop", "kind": "character", "item": "mira", "slot": "sheet"}),
+    );
+    holds::<SaveItemArgs>(
+        &tools,
+        SAVE_ITEM,
+        json!({
+            "kind": "episode",
+            "item": "pilot",
+            "fields": {"title": "Pilot", "draft": null},
+            "links": [{"name": "cast", "items": ["character/mira"]}],
+            "text": {"slot": "script", "content": "# Pilot"}
+        }),
     );
     holds::<ProposePanelArgs>(
         &tools,
@@ -767,6 +778,7 @@ fn the_agents_have_the_contracted_tools_in_order() {
             CREATE_SPECIALIST,
             CHECK_CAPABILITY,
             KEEP_ATTACHMENT,
+            SAVE_ITEM,
             PROPOSE_PANEL,
             READ_PANEL,
             PANEL_VERSIONS,
@@ -963,6 +975,7 @@ fn the_project_agent_keeps_talking_while_tasks_run() {
         "use follow_up_task",
         // No turn of its own when a task ends.
         "You get no turn of your own when a task ends",
+        "never promise to report back, or to start the next step, once a task lands",
         // Questions about tasks are answered from their status.
         "Answer questions about tasks",
         "from their status in the `tasks` context",
@@ -2627,7 +2640,10 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     let split = fan_out["split_prompt"].as_str().expect("a split prompt");
     let split = split.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
-        split.contains("exactly as `briefs` lists them") && split.contains("Copy them as they are"),
+        split.contains("exactly as `briefs` lists them")
+            && split.contains("Copy them as they are")
+            && split.contains("as a JSON array of objects (never a string)")
+            && split.contains("each task names the file that holds its panel's whole brief"),
         "{split}"
     );
 
@@ -2646,7 +2662,8 @@ fn the_panel_builder_fans_out_to_its_own_builders_as_leviath_documents() {
     assert!(!edges.iter().any(|e| e["to"] == PANEL_BUILDER_STAGE));
     let words = prompt_words(worker);
     for phrase in [
-        "`recipes` holds the guide of the recipe",
+        "When `task` names the file that holds your brief, read that file first",
+        "`project` holds the facts and `recipes` the recipe's guide",
         "Write nothing outside docs/, your panel's file and your panel's folder",
         "Write the panel document to the panel's file, .polywright/panels/<id>.json",
         "never the document, which PolyWright reads from the panel's file",

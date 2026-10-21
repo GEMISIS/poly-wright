@@ -333,3 +333,73 @@ fn a_title_becomes_an_item_id() {
     assert_eq!(slug(&"x".repeat(60)), "item");
     assert_eq!(ItemId(slug("a")).0, "a");
 }
+
+/// A two-pixel picture, as `format`.
+fn picture(format: image::ImageFormat) -> Vec<u8> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(2, 1)
+        .write_to(&mut out, format)
+        .unwrap();
+    out.into_inner()
+}
+
+/// The story with a `still` kind whose one slot keeps only `accepts`.
+fn still_rig(accepts: &str) -> (Unit, PathBuf) {
+    let (unit, dir) = rig();
+    let text = format!(
+        "id = \"still\"\nname = \"Still\"\n[[parts]]\nname = \"frame\"\naccepts = [\"{accepts}\"]\n"
+    );
+    unit.rig
+        .store
+        .inner
+        .save_kind(&toml::from_str(&text).unwrap())
+        .unwrap();
+    (unit, dir)
+}
+
+#[test]
+fn a_picture_in_a_format_its_slot_does_not_keep_is_redrawn_in_one_it_does() {
+    for (accepts, ext, format) in [
+        ("image/png", "png", image::ImageFormat::Png),
+        ("image/jpeg", "jpg", image::ImageFormat::Jpeg),
+    ] {
+        let (unit, dir) = still_rig(accepts);
+        // Meta's image model answers WebP.
+        let webp = picture(image::ImageFormat::WebP);
+        unit.rig.backend.inner.on_run_file(Ok(webp));
+        let record = record(plan(&[("still", None)], None));
+        let made = vec![output("frame", "image-1.webp", "image/webp")];
+        assert_eq!(keep(&unit, &record, made), Vec::<String>::new());
+        let item = saved(&dir, "still/draw-the-opening").unwrap();
+        assert_eq!(item.parts[0].blob.mime_type.as_str(), accepts);
+        let path = item.parts[0].path.as_str().to_string();
+        assert!(path.ends_with(&format!(".{ext}")), "{path}");
+        let bytes = std::fs::read(dir.join(&path)).unwrap();
+        assert_eq!(image::guess_format(&bytes).unwrap(), format);
+    }
+}
+
+#[test]
+fn a_picture_that_cannot_be_read_is_not_kept_and_other_types_are_not_redrawn() {
+    let (unit, dir) = still_rig("image/png");
+    unit.rig
+        .backend
+        .inner
+        .on_run_file(Ok(b"not a picture".to_vec()));
+    let record = record(plan(&[("still", None)], None));
+    let notes = keep(
+        &unit,
+        &record,
+        vec![output("frame", "f.webp", "image/webp")],
+    );
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].starts_with("\"frame\" wasn't kept: PolyWright couldn't make it image/png: "),
+        "{notes:?}"
+    );
+    // A clip has no other format to be redrawn in.
+    let clip = vec![output("frame", "c.webm", "video/webm")];
+    assert_eq!(keep(&unit, &record, clip), Vec::<String>::new());
+    let item = saved(&dir, "still/draw-the-opening").unwrap();
+    assert!(item.parts.is_empty(), "{item:?}");
+}

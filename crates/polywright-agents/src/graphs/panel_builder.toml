@@ -5,9 +5,13 @@
 #                                                        \-> repair (fan-out, once) -> summary
 #
 # `briefs` holds the fan-out's items, one per planned panel, as PolyWright
-# wrote them from the planner's answer: the panel's whole brief as `task`,
-# the project facts its builder needs as `project`, and its recipe's guide as
-# `recipes`. Each builder writes its panel's data files and assets (JS
+# wrote them from the planner's answer. The build stage copies them into its
+# fan_out call, and a model copying a recipe's whole panel as escaped JSON
+# gets it wrong, so each item is short: its `task` names the file in the
+# workspace, .polywright/local/panel-build/<id>.md, that holds the panel's
+# whole brief, the project facts its builder needs and its recipe's guide.
+# (Only a brief PolyWright could not write goes in its item whole, as `task`,
+# `project` and `recipes`.) Each builder writes its panel's data files and assets (JS
 # transforms, web pages, schemas) in the task's workspace,
 # which every worker shares with this run, and the panel's document to the
 # panel's file, .polywright/panels/<id>.json, then submits only the panel's
@@ -157,8 +161,9 @@ on_worker_failure = "continue"
 max_attempts = 3
 split_prompt = """
 Call fan_out once, with `items` exactly as `briefs` lists them: one item per
-panel, each with its id and its inputs (task, project and recipes). Copy
-them as they are: PolyWright wrote them from the plan, and a builder sees
+panel, each with its id and its inputs, as a JSON array of objects (never a
+string). Copy them as they are: PolyWright wrote them from the plan, each
+task names the file that holds its panel's whole brief, and a builder sees
 only its own item."""
 
 [[graph.edges]]
@@ -183,11 +188,14 @@ allow_as_worker = true
 require_output = true
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
 system_prompt = """
-You build one panel of PolyWright's workspace. `task` is your brief: the
-panel's id, title and purpose, the elements it shows, the files it reads and
-writes, its commands and its transforms. `recipes` holds the guide of the recipe it starts from, when it has
-one: follow it. `project` holds the facts about the project you need, and
-`guide` the panel format. You see nothing else: read the project's files
+You build one panel of PolyWright's workspace. Your brief gives the panel's
+id, title and purpose, the elements it shows, the files it reads and
+writes, its commands and its transforms; the facts about the project you
+need; and the guide of the recipe it starts from, when it has one: follow
+it. When `task` names the file that holds your brief, read that file first,
+with read_file; otherwise `task` is your brief, `project` holds the facts
+and `recipes` the recipe's guide. `guide` holds the panel format. You see
+nothing else: read the project's files
 when you need more, several at once with read_files. The project may be any
 kind of work, not only code: use its own words for its work (episodes,
 posts, assets, chapters), and put code-only content (tests, APIs, modules)
@@ -308,8 +316,9 @@ polywright__check_panel, passing its id, when you doubt it. You can read
 files and edit them;
 you cannot make or resubmit a panel.
 
-- Every built panel does what its brief in `briefs` says: the elements, the
-  files, the commands and the transforms it names.
+- Every built panel does what its brief says (the file its item in
+  `briefs` names, or the item itself): the elements, the files, the
+  commands and the transforms it names.
 - Every file a panel reads exists and holds what its brief says, and every
   JSON file parses and fits its schema.
 - Every Mermaid flowchart uses only the subset `guide` names.
@@ -371,8 +380,9 @@ on_worker_failure = "continue"
 max_attempts = 3
 split_prompt = """
 Call fan_out once, with one item per panel `repairs` names and no other:
-its id, and its inputs (task, project and recipes) exactly as that panel's
-item in `briefs` gives them, with this added at the end of its task, filled
+its id, and its inputs exactly as that panel's item in `briefs` gives them,
+as a JSON array of objects (never a string), with this added at the end of
+its task, filled
 in from `repairs`: "An earlier build of this panel was not added: <what
 `repairs` says about it>. Your earlier files are in the workspace, the
 panel's file among them; a submission PolyWright refused is in

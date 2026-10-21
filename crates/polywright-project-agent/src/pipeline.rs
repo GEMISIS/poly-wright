@@ -42,8 +42,8 @@ use polywright_core::pipeline::PlanPhase;
 use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
 use polywright_core::worker::{CreationStep, Event, StepState};
 use polywright_core::{ActivityId, ConversationId, TaskId};
-use serde_json::{Value, json};
 
+use crate::builder_briefs::briefs_input;
 use crate::fence::{Fenced, PANEL_DIRS, Scope, fenced_in};
 use crate::generate::{CHECKING, countdown, planned_label, storage_word};
 use crate::panel_assets::{FolderAssets, panel_folder};
@@ -51,7 +51,6 @@ use crate::panel_check::{CheckSite, own_program, with_check_tool, write_briefs};
 use crate::panels::{Gathered, PANEL_DESIGNER, PanelAt, answer_id, bound_files, checked, write};
 use crate::service::{Service, State};
 use crate::tasks::{Begin, failed};
-use crate::version_tools::panel_body;
 use crate::{context, kept};
 
 /// How often a panel builder's workers are read, in milliseconds.
@@ -60,16 +59,6 @@ pub(crate) const BUILDERS_EVERY_MS: u64 = 2_500;
 /// How long a builder whose panel was accepted may keep going before it is
 /// stopped.
 pub(crate) const ACCEPTED_GRACE: Duration = Duration::from_secs(60);
-
-/// What a builder rebuilding a panel the project has is told, before the
-/// panel as it is now.
-pub(crate) const BUILD_ON: &str = "This panel exists already: build on it as it is now, below. \
-    Keep everything your brief doesn't ask you to change (its elements and their ids, its \
-    sources, pipes, commands, transforms and their files), and change what it asks for. Never \
-    start it over from memory or from the recipe.";
-
-/// The most bytes of a panel's assets a builder rebuilding it is shown.
-pub(crate) const CURRENT_BYTES: usize = 24 * 1024;
 
 /// What the panel builder is asked to do.
 pub(crate) const BUILD_TASK: &str =
@@ -448,7 +437,10 @@ impl Service {
                 ("project".to_string(), project),
                 ("storage".to_string(), storage_word(storage).to_string()),
                 ("scope".to_string(), scope.words()),
-                ("briefs".to_string(), briefs_input(&briefs, &current)),
+                (
+                    "briefs".to_string(),
+                    briefs_input(&record.workdir, &briefs, &current),
+                ),
             ],
             metadata: BTreeMap::from([
                 ("polywright.project".to_string(), self.project.name.clone()),
@@ -1095,53 +1087,6 @@ pub(crate) fn panel_file(storage: PanelStorage, id: &str) -> String {
         .map(|part| part.as_os_str().to_string_lossy())
         .collect::<Vec<_>>()
         .join("/")
-}
-
-/// The builder's `briefs` input: its fan-out's items, one per planned
-/// panel, each with the brief, the facts and its recipe's guide as the
-/// builder's own inputs. A brief for a panel the project has, in
-/// `current`, carries that panel as it is now, to build on.
-pub(crate) fn briefs_input(
-    briefs: &[PanelBrief],
-    current: &BTreeMap<String, PanelState>,
-) -> String {
-    let items: Vec<Value> = briefs
-        .iter()
-        .map(|brief| {
-            let mut task = format!("{} ({})\n\n{}", brief.title, brief.id, brief.brief);
-            if let Some(state) = current.get(&brief.id) {
-                let now = panel_body(&brief.id, state, CURRENT_BYTES);
-                task.push_str(&format!("\n\n{BUILD_ON}\n\n{now}"));
-            }
-            json!({
-                "id": brief.id,
-                "inputs": {
-                    "task": task,
-                    "project": brief.facts,
-                    "recipes": recipe_guide(&brief.recipe),
-                }
-            })
-        })
-        .collect();
-    serde_json::to_string_pretty(&items).expect("JSON values always serialize")
-}
-
-/// The recipe `id`, whole, for one builder: what it is for, its panel
-/// document and its assets; empty when there is no such recipe.
-pub(crate) fn recipe_guide(id: &str) -> String {
-    polywright_core::pipe_recipes::get(id)
-        .map(|recipe| {
-            let assets: String = recipe
-                .assets
-                .iter()
-                .map(|(path, text)| format!("\n\nIts asset {path}:\n{text}"))
-                .collect();
-            format!(
-                "{}: {}\n\nA complete panel in this recipe:\n{}{assets}",
-                recipe.name, recipe.summary, recipe.panel
-            )
-        })
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

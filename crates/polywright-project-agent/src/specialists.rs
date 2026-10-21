@@ -192,6 +192,7 @@ impl Service {
         let mut graph = draft.graph;
         keep_asking(&mut graph);
         no_stand_in(&mut graph);
+        family_artifacts(&mut graph);
         let model_reason = draft.model_reason.trim().to_string();
         let model_issues = model_problems(&graph, &model_reason);
         let needs = merged(&args.needs, &draft.needs);
@@ -775,6 +776,74 @@ pub(crate) fn model_problems(graph: &Value, reason: &str) -> Vec<String> {
     problems
 }
 
+/// The media families whose exact format a model that makes files picks
+/// for itself.
+const MEDIA_FAMILIES: [&str; 4] = ["image", "video", "audio", "model"];
+
+/// Declare what each stage that makes files (one that routes what its model
+/// produces, with `output_routing`) hands back by family, `image/*` rather
+/// than `image/png`, and let the regions it routes them to take the family
+/// too: the provider picks the exact format (Meta's image model answers
+/// WebP), and Leviath keeps a made file only in a region that takes its
+/// type and matches it against the declared type, so a stage naming
+/// another subtype never finishes. PolyWright fits the file to its kind's
+/// slot when it lands it ([`crate::outputs`]).
+pub(crate) fn family_artifacts(graph: &mut Value) {
+    let mut targets: Vec<String> = Vec::new();
+    for stage in stages_mut(graph) {
+        let routes: Vec<String> = stage
+            .get("output_routing")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(|routes| routes.values())
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
+        if routes.is_empty() {
+            continue;
+        }
+        targets.extend(routes);
+        let artifacts = stage
+            .get_mut("output")
+            .and_then(|output| output.get_mut("artifacts"))
+            .and_then(Value::as_array_mut);
+        for artifact in artifacts.into_iter().flatten() {
+            if let Some(family) = artifact.get("mime_type").and_then(media_family) {
+                artifact["mime_type"] = json!(family);
+            }
+        }
+    }
+    let regions = graph
+        .get_mut("layout")
+        .and_then(|layout| layout.get_mut("regions"))
+        .and_then(Value::as_array_mut);
+    let routed = regions
+        .into_iter()
+        .flatten()
+        .filter(|region| targets.iter().any(|name| region["name"] == name.as_str()));
+    for region in routed {
+        let Some(accepts) = region.get_mut("accepts").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        let mut widened: Vec<Value> = Vec::new();
+        for pattern in accepts.iter() {
+            let pattern = media_family(pattern).map_or_else(|| pattern.clone(), Value::from);
+            if !widened.contains(&pattern) {
+                widened.push(pattern);
+            }
+        }
+        *accepts = widened;
+    }
+}
+
+/// The family wildcard of `mime`, such as `image/*` for `image/png`, when
+/// it names one subtype of a media family.
+fn media_family(mime: &Value) -> Option<String> {
+    let mime = mime.as_str()?;
+    let family = mime.split('/').next().unwrap_or_default();
+    (MEDIA_FAMILIES.contains(&family) && !mime.ends_with("/*")).then(|| format!("{family}/*"))
+}
+
 /// Every stage of `graph` that is an object, to change.
 fn stages_mut(graph: &mut Value) -> impl Iterator<Item = &mut serde_json::Map<String, Value>> {
     graph
@@ -808,10 +877,12 @@ pub(crate) fn as_definition(
     specialist: &ProjectSpecialist,
     route: Option<&ModelRoute>,
 ) -> SpecialistDefinition {
-    let graph = match route {
+    let mut graph = match route {
         Some(route) => routed(specialist.graph.clone(), route),
         None => specialist.graph.clone(),
     };
+    // A specialist saved before its design was held to this.
+    family_artifacts(&mut graph);
     SpecialistDefinition {
         id: specialist.id.clone(),
         name: specialist.name.clone(),

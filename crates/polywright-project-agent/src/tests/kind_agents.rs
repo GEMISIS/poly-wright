@@ -148,6 +148,63 @@ fn a_dispatch_hands_its_items_and_its_run_s_frame_lands_as_the_shot_s() {
 }
 
 #[test]
+fn a_follow_up_by_the_same_agent_works_on_the_same_items() {
+    let rig = drawing();
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Draw the opening shot");
+    let task = h.task_started();
+    h.rig.backend.wait_started(1);
+    super::task_tools::finish(
+        &h,
+        &task,
+        TaskStatus::Failed {
+            message: "no frame".into(),
+        },
+        "No frame.",
+    );
+    h.until("the task fails", &|seen| {
+        seen.iter().any(|e| {
+            matches!(e, Event::TaskUpdated(record)
+            if record.id == task && record.status.is_terminal())
+        })
+    });
+    let again = |id: &str, specialist: Option<&str>| {
+        let mut args = json!({"from": task.0, "title": id, "task": "Try again"});
+        if let Some(specialist) = specialist {
+            args["specialist"] = json!(specialist);
+        }
+        call(id, polywright_backend::tools::FOLLOW_UP_TASK, args)
+    };
+    h.rig.reasoner.push(calls(vec![
+        again("redraw", None),
+        again("ask", Some("investigator")),
+    ]));
+    h.rig.reasoner.push(reply("Again."));
+    h.say(&conversation, "Try again");
+    let started = h.rig.backend.wait_started(3);
+    let plan_of = |title: &str| {
+        let request = started.iter().find(|r| r.title == title).unwrap();
+        let saved = h.rig.store.inner.load_tasks().unwrap();
+        let record = saved.into_iter().find(|r| r.id == request.task).unwrap();
+        (
+            request.clone(),
+            record.landing.and_then(|landing| landing.items),
+        )
+    };
+    let (redraw, plan) = plan_of("redraw");
+    let plan = plan.expect("the same agent's plan");
+    assert_eq!(plan.target.unwrap().to_string(), "shot/opening");
+    assert_eq!(plan.from[0].to_string(), "character/mira");
+    assert_eq!(redraw.attachments.len(), 1, "Mira's sheet again");
+    // Another agent starts from nothing.
+    let (asked, plan) = plan_of("ask");
+    assert_eq!(plan, None);
+    assert!(asked.attachments.is_empty());
+    h.stop();
+}
+
+#[test]
 fn a_dispatch_whose_models_can_t_make_its_kinds_is_refused() {
     let rig = drawing_with();
     rig.backend.inner.on_models(Ok(vec![muse()]));

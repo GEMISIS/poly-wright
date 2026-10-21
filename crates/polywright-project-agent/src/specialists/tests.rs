@@ -170,6 +170,89 @@ fn no_stage_lets_the_users_default_stand_in() {
 }
 
 #[test]
+fn a_stage_that_makes_files_declares_them_by_family() {
+    let artifacts = |mimes: &[&str]| -> Value {
+        mimes
+            .iter()
+            .map(|mime| json!({"name": "it", "mime_type": mime, "required": true}))
+            .collect()
+    };
+    let mut graph = json!({"stages": [
+        {"name": "draw", "mode": "output", "output_routing": {"image/*": "frames"},
+         "output": {"artifacts": artifacts(&[
+             "image/png", "video/mp4", "audio/*", "model/gltf-binary", "text/markdown"
+         ])}},
+        {"name": "odd", "output_routing": {"image/*": "frames"},
+         "output": {"artifacts": [{"name": "untyped"}, {"name": "numbered", "mime_type": 7}]}},
+        {"name": "nothing routed", "output_routing": {},
+         "output": {"artifacts": artifacts(&["image/png"])}},
+        {"name": "writes a chart", "output": {"artifacts": artifacts(&["image/png"])}},
+        {"name": "no output", "output_routing": {"video/*": "clips", "audio/*": "loose"}},
+    ], "layout": {"regions": [
+        {"name": "frames", "accepts": ["image/png", "image/jpeg"]},
+        {"name": "clips", "accepts": ["video/mp4", "text/plain", "video/*"]},
+        {"name": "loose"},
+        {"name": "references", "accepts": ["image/png"]},
+    ]}});
+    family_artifacts(&mut graph);
+    // The regions what they make goes to take the family, and no other.
+    assert_eq!(
+        graph["layout"]["regions"],
+        json!([
+            {"name": "frames", "accepts": ["image/*"]},
+            {"name": "clips", "accepts": ["video/*", "text/plain"]},
+            {"name": "loose"},
+            {"name": "references", "accepts": ["image/png"]},
+        ])
+    );
+    let mimes = |stage: usize| -> Vec<Value> {
+        graph["stages"][stage]["output"]["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|artifact| artifact["mime_type"].clone())
+            .collect()
+    };
+    assert_eq!(
+        mimes(0),
+        ["image/*", "video/*", "audio/*", "model/*", "text/markdown"]
+    );
+    assert_eq!(mimes(1), [Value::Null, json!(7)]);
+    // A stage whose files no model makes declares them as it likes.
+    assert_eq!(mimes(2), ["image/png"]);
+    assert_eq!(mimes(3), ["image/png"]);
+    // A specialist saved before runs held to it.
+    let mut specialist = specialist_for(json!({"stages": [
+        {"name": "draw", "output_routing": {"image/*": "frames"},
+         "output": {"artifacts": artifacts(&["image/png"])}}
+    ]}));
+    specialist.route = None;
+    let ran = as_definition(&specialist, None);
+    assert_eq!(
+        ran.graph["stages"][0]["output"]["artifacts"][0]["mime_type"],
+        "image/*"
+    );
+}
+
+/// A read-only project specialist with `graph`.
+fn specialist_for(graph: Value) -> ProjectSpecialist {
+    ProjectSpecialist {
+        schema: SPECIALIST_SCHEMA,
+        id: "mesh-checker".to_string(),
+        name: "Mesh checker".to_string(),
+        description: "Checks meshes".to_string(),
+        read_only: true,
+        needs: Vec::new(),
+        model_reason: String::new(),
+        route: None,
+        graph,
+        created_at: Utc::now(),
+        consumes: Vec::new(),
+        produces: Vec::new(),
+    }
+}
+
+#[test]
 fn a_route_goes_first_in_every_stage_once() {
     let entry = json!({"provider": "acme", "model": "mesh-1"});
     let graph = json!({
@@ -197,20 +280,7 @@ fn a_route_goes_first_in_every_stage_once() {
 
 #[test]
 fn a_project_specialist_runs_as_a_definition_routed_when_asked() {
-    let specialist = ProjectSpecialist {
-        schema: SPECIALIST_SCHEMA,
-        id: "mesh-checker".to_string(),
-        name: "Mesh checker".to_string(),
-        description: "Checks meshes".to_string(),
-        read_only: true,
-        needs: Vec::new(),
-        model_reason: String::new(),
-        route: None,
-        graph: json!({"stages": [{"name": "a"}]}),
-        created_at: Utc::now(),
-        consumes: Vec::new(),
-        produces: Vec::new(),
-    };
+    let specialist = specialist_for(json!({"stages": [{"name": "a"}]}));
     let plain = as_definition(&specialist, None);
     assert_eq!(
         (plain.id.as_str(), plain.name.as_str(), plain.read_only),

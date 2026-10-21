@@ -2,7 +2,9 @@
 //! ([`crate::policy::panel_command`]), each run started through
 //! [`polywright_core::process`] in a process group of its own (never a
 //! shell; stdin closed; the environment inherited plus the command's own
-//! variables), shown as a cancellable activity, and stopped group-wide.
+//! variables), shown as a cancellable activity, and stopped group-wide. A
+//! `#!` script the command names by its path runs through the interpreter
+//! it names ([`through_interpreter`]), executable or not.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -186,14 +188,15 @@ fn start(
     command: &ResolvedCommand,
     runtime: &Handle,
 ) -> Result<tokio::process::Child, PortError> {
-    let Some((program, args)) = command.argv.split_first() else {
-        let message = format!("the command {:?} names no program", command.node);
-        return Err(PortError::new(PortErrorKind::Invalid, message));
-    };
     let cwd = match &command.cwd {
         Some(cwd) => project_file::contained(root, cwd.as_str())
             .map_err(|why| PortError::new(PortErrorKind::Denied, why))?,
         None => root.to_path_buf(),
+    };
+    let argv = through_interpreter(&cwd, &command.argv);
+    let Some((program, args)) = argv.split_first() else {
+        let message = format!("the command {:?} names no program", command.node);
+        return Err(PortError::new(PortErrorKind::Invalid, message));
     };
     let mut std_command = process::command(OsStr::new(program));
     std_command
@@ -211,6 +214,33 @@ fn start(
             port.message = format!("{program} couldn't start: {}", port.message);
             port
         })
+}
+
+/// `argv` as it runs in `cwd`: a script named by its path (it has a `/`)
+/// that starts with `#!` runs through the interpreter that line names, as
+/// the system would run it if it were marked executable. An agent writes a
+/// script with no way to mark it so, and a command that names one would
+/// otherwise fail with "permission denied". Anything else runs as it is.
+pub(crate) fn through_interpreter(cwd: &Path, argv: &[String]) -> Vec<String> {
+    let Some(program) = argv.first().filter(|program| program.contains('/')) else {
+        return argv.to_vec();
+    };
+    let mut head = [0; 256];
+    let read = std::fs::File::open(cwd.join(program))
+        .and_then(|mut file| std::io::Read::read(&mut file, &mut head))
+        .unwrap_or(0);
+    let line = String::from_utf8_lossy(&head[..read]);
+    let Some(shebang) = line.lines().next().and_then(|line| line.strip_prefix("#!")) else {
+        return argv.to_vec();
+    };
+    let interpreter: Vec<String> = shebang.split_whitespace().map(str::to_owned).collect();
+    match interpreter.is_empty() {
+        true => argv.to_vec(),
+        false => interpreter
+            .into_iter()
+            .chain(argv.iter().cloned())
+            .collect(),
+    }
 }
 
 /// Send everything `reader` gives to `sink` as `stream`'s output, until it

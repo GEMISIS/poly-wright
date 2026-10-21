@@ -204,10 +204,11 @@ impl Service {
     ) -> String {
         let mut lines = Vec::new();
         let mut unknown = false;
+        let order = crate::capabilities::meta_first(order);
         for need in needs {
             let one = std::slice::from_ref(&need);
             let what = describe_needs(one);
-            let status = capability::check(one, models, providers, order, false);
+            let status = capability::check(one, models, providers, &order, false);
             lines.push(match &status {
                 CapabilityStatus::Available { route } => format!(
                     "- {what}: {}/{}, which the user has set up, can, so an agent can do it.",

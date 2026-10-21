@@ -283,6 +283,48 @@ fn a_run_a_signal_ends_says_so() {
 }
 
 #[test]
+fn a_script_named_by_its_path_runs_through_its_interpreter() {
+    let temp = TempProject::named("s")
+        .with_file("scripts/stitch.sh", "#!/bin/sh -e\necho stitched\n")
+        .with_file("scripts/env.sh", "#!/usr/bin/env bash\n")
+        .with_file("scripts/blank.sh", "#!\n")
+        .with_file("scripts/plain.txt", "no shebang\n");
+    let argv = |args: &[&str]| -> Vec<String> { args.iter().map(|a| (*a).to_owned()).collect() };
+    let run = |args: &[&str]| through_interpreter(temp.path(), &argv(args));
+    assert_eq!(
+        run(&["scripts/stitch.sh", "list.txt", "out.mp4"]),
+        argv(&["/bin/sh", "-e", "scripts/stitch.sh", "list.txt", "out.mp4"])
+    );
+    assert_eq!(
+        run(&["scripts/env.sh"]),
+        argv(&["/usr/bin/env", "bash", "scripts/env.sh"])
+    );
+    // Anything else runs as it is.
+    for unchanged in [
+        &["sh", "-c", "true"][..],
+        &["scripts/blank.sh"],
+        &["scripts/plain.txt"],
+        &["scripts/missing.sh"],
+        &[],
+    ] {
+        assert_eq!(run(unchanged), argv(unchanged));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_script_an_agent_wrote_runs_though_it_is_not_executable() {
+    let rig = rig(AutonomyLevel::Autonomous, true);
+    let script = rig.temp.path().join("say.sh");
+    std::fs::write(&script, "#!/bin/sh\necho \"said $1\"\n").unwrap();
+    let (sink, events) = sink();
+    let command = command(&["./say.sh", "hi"], CommandCategory::Make);
+    rig.runner.spawn(RunId(1), &command, sink).unwrap();
+    assert!(exit_of(&events).success);
+    assert_eq!(output(&events, OutStream::Stdout), "said hi\n");
+}
+
+#[test]
 fn a_run_that_cant_start_says_why() {
     let rig = rig(AutonomyLevel::Autonomous, true);
     let (sink, _) = sink();

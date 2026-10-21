@@ -17,7 +17,7 @@ use polywright_backend::tools::{
     KeepAttachmentArgs, LIST_DIR, MESSAGE_TASK, PANEL_VERSIONS, PROPOSE_PANEL, PROPOSE_PROJECT,
     PROPOSE_VERSION_CONTROL, PanelIdArgs, ProposePanelArgs, READ_FILE, READ_PANEL,
     RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL, RecordAssumptionArgs, RestorePanelArgs,
-    SEARCH_FILES, STOP_TASK, TASK_STATUS,
+    SAVE_ITEM, SEARCH_FILES, STOP_TASK, SaveItemArgs, TASK_STATUS,
 };
 use polywright_backend::{AgentDefinition, TurnItem};
 use polywright_core::conversation::{
@@ -151,6 +151,9 @@ impl Service {
                 .map(Some),
             KEEP_ATTACHMENT => tools::parse(name, args, schema)
                 .and_then(|args: KeepAttachmentArgs| self.keep_attachment(&args))
+                .map(Some),
+            SAVE_ITEM => tools::parse(name, args, schema)
+                .and_then(|args: SaveItemArgs| self.save_item(&args))
                 .map(Some),
             // A replace built on an old version is refused before it counts
             // as a rejected panel: reading it first is the fix, not another try.

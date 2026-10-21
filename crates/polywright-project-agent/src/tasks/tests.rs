@@ -28,8 +28,12 @@ fn a_task_that_cannot_reach_muse_says_to_check_the_meta_key_or_connection() {
     }
     assert!(CHECK_META.contains("Meta API key"));
     assert!(CHECK_META.contains("no fallback to another model"));
-    // Other failures, and other statuses, are left as they are.
+    // Other failures, and other statuses, are left as they are: a provider
+    // that refused a setting was reached, key and all.
     assert_eq!(hinted("the tests failed"), "the tests failed");
+    let refused = "API error: [bad-request] HTTP 400: `lowest` for `resolution` is invalid - \
+                   the provider rejected the request itself";
+    assert_eq!(hinted(refused), refused);
     assert_eq!(
         with_model_hint(TaskStatus::Succeeded),
         TaskStatus::Succeeded
