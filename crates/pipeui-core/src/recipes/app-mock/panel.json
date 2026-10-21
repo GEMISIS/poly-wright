@@ -1,0 +1,66 @@
+{
+  "pipeui": 1,
+  "id": "app-preview",
+  "title": "App preview",
+  "description": "A faithful mock of the calculator's window, drawn by hand from its UI code (src/CalculatorWindow.cpp): the same layout, labels, sizes, colours and behaviour. web/mock.html draws it and web/mock.js runs it. Its state is kept, a toggle drives its appearance, and the last button pressed shows below. When the UI code changes the mock says so, and the agent redraws it.",
+  "ui": {"kind": "column", "children": [
+    {"kind": "webview", "id": "mock", "src": "web/mock.html", "height": 420,
+     "note": "A mock of a desktop app's window (Qt widgets built in C++, no web UI): no catalog element draws another app's interface.",
+     "ports": {
+       "in": {
+         "display": "application/json",
+         "dark": "application/json",
+         "changed": {"mime": "application/vnd.pipeui.file-ref+json", "mode": "event"}
+       },
+       "out": {
+         "widget": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
+         "state": "application/json"
+       }
+     }},
+    {"kind": "row", "children": [
+      {"kind": "toggle", "id": "dark", "label": "Dark appearance"},
+      {"kind": "text", "id": "last", "text": "Nothing pressed yet", "style": "mono"},
+      {"kind": "button", "id": "redraw", "label": "Ask the agent to redraw the mock", "style": "secondary"}
+    ]}
+  ]},
+  "sources": {
+    "ui-code": {"kind": "file", "path": "src/CalculatorWindow.cpp", "mime": "text/plain", "default": ""},
+    "saved": {"kind": "state", "key": "calculator", "initial": {"display": "0"}}
+  },
+  "transforms": {
+    "describe": {
+      "kind": "builtin",
+      "name": "template",
+      "in": {"in": "application/vnd.pipeui.event+json"},
+      "out": {"out": "text/plain"},
+      "config": {"template": "Pressed {{hit.widget}}: the display shows {{hit.display}}"},
+      "tests": [
+        {"inputs": {"in": {"json": {"type": "click", "hit": {"widget": "7", "display": "17"}}}},
+         "expect": {"out": {"text": "Pressed 7: the display shows 17"}}}
+      ]
+    },
+    "redraw-request": {
+      "kind": "builtin",
+      "name": "template",
+      "in": {"in": "application/vnd.pipeui.event+json"},
+      "out": {"out": {"mime": "text/plain", "mode": "event"}},
+      "config": {"template": "Redraw the app preview mock from src/CalculatorWindow.cpp: read its layouts, widgets, sizes, labels and styles again and update web/mock.html and web/mock.js to match."},
+      "tests": [
+        {"inputs": {"in": {"json": {"type": "click"}}},
+         "expect": {"out": {"text": "Redraw the app preview mock from src/CalculatorWindow.cpp: read its layouts, widgets, sizes, labels and styles again and update web/mock.html and web/mock.js to match."}}}
+      ]
+    }
+  },
+  "sinks": {
+    "keep": {"kind": "state", "key": "calculator"},
+    "agent": {"kind": "agent", "label": "App preview"}
+  },
+  "pipes": [
+    {"from": "saved.value", "to": "mock.display"},
+    {"from": "mock.state", "to": "keep.set"},
+    {"from": "dark.value", "to": "mock.dark"},
+    {"from": "ui-code.changed", "to": "mock.changed"},
+    {"from": "mock.widget", "to": "last.value", "via": ["describe"]},
+    {"from": "redraw.click", "to": "agent.send", "via": ["redraw-request"]}
+  ]
+}

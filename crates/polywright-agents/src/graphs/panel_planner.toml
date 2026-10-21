@@ -280,6 +280,9 @@ nothing native can show what a panel needs (a map, a custom canvas), plan a
 webview: a page in the panel's own folder, web/, with the ports it takes and
 emits. A panel with a webview always gets a note saying why nothing native
 fit: that note is a request for an element PolyWright does not have yet.
+To preview an app with no web UI (a desktop app whose UI is built in code),
+plan a faithful mock from the app-mock recipe: name the UI source files to
+read (layouts, widgets, sizes, labels, styles), never a text summary.
 
 Write the plan to `plan` (context_write, key "plan"), one short section per
 panel. The next stage turns each into its builder's whole brief."""
@@ -323,7 +326,9 @@ guide, never this run, so each brief must stand alone:
   writes, with its exact path, what it holds and, for JSON, its schema;
   every command, with its exact argv and its category; every transform,
   with its input and output media types; any webview and why nothing native
-  fits; and where it is kept (`storage`);
+  fits; for a preview of an app with no web UI, the UI source files to read
+  and a request for a faithful mock of its window; and where it is kept
+  (`storage`);
 - facts: what its builder needs to know about the project: what it is in a
   sentence, and whether it is software; its workflow, its files and how
   they are kept; its commands, if it has any;

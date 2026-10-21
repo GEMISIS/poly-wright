@@ -763,6 +763,41 @@ fn assets_must_exist() {
 }
 
 #[test]
+fn a_pages_blocked_code_is_warned_about() {
+    let page = doc(json!({
+        "ui": {"kind": "webview", "src": "web/page.html", "note": "a custom view", "fill": true}
+    }));
+    let blocked = |html: &str| -> Vec<Diagnostic> {
+        let assets = Assets::with(&[("web/page.html", html)]);
+        let compiled = compile(&page, &Catalog::baseline(), &assets)
+            .unwrap_or_else(|report| unreachable!("{report}"));
+        let warnings = compiled.warnings.warnings.into_iter();
+        warnings.filter(|d| d.code == Code::WebBlocked).collect()
+    };
+    let clean = "<script>document.querySelector('b').addEventListener('click', go)</script>";
+    assert!(blocked(clean).is_empty());
+    let handlers = "<b onclick=a()>\n<b onclick=b()><b onclick=c()><b onclick=d()>\
+        <b onclick=e()><a href='javascript:f()'>";
+    let found = blocked(handlers);
+    let d = expect_in(
+        &found,
+        Code::WebBlocked,
+        "/ui/src",
+        "\"web/page.html\" has code that never runs (line 1: <b onclick>, line 2: <b onclick>, \
+         line 2: <b onclick>, line 2: <b onclick>, line 2: <b onclick> and 1 more): an inline \
+         event handler is blocked",
+    );
+    assert!(d.hint.is_some_and(|hint| hint.contains("addEventListener")));
+    let urls = blocked("<a href=\"javascript:void(0)\">");
+    expect_in(
+        &urls,
+        Code::WebBlocked,
+        "/ui/src",
+        "(line 1: <a href>): a javascript: URL is blocked",
+    );
+}
+
+#[test]
 fn unused_nodes_are_warned_about() {
     let found = warnings(&doc(json!({
         "ui": column(json!([{"kind": "text", "id": "lonely"}, {"kind": "button", "id": "go", "label": "Go"}])),

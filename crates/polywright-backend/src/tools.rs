@@ -235,9 +235,28 @@ pub struct ProposePanelArgs {
     /// The panel as a pipeui document (`{"pipeui": 1, ...}`).
     pub pipeui: serde_json::Value,
     /// Its assets by path in the panel's folder, such as
-    /// `transforms/summarize.js`, as text.
-    #[serde(default)]
+    /// `transforms/summarize.js`, as text. An asset sent as JSON rather than
+    /// text, such as a schema, is kept as that JSON's text.
+    #[serde(default, deserialize_with = "text_assets")]
     pub assets: std::collections::BTreeMap<String, String>,
+}
+
+/// A [`ProposePanelArgs`]' assets, each as text: a string as it is, any
+/// other JSON value as its pretty-printed text.
+fn text_assets<'de, D>(
+    deserializer: D,
+) -> Result<std::collections::BTreeMap<String, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = std::collections::BTreeMap::<String, serde_json::Value>::deserialize(deserializer)?;
+    Ok(raw
+        .into_iter()
+        .map(|(path, value)| match value {
+            serde_json::Value::String(text) => (path, text),
+            other => (path, format!("{other:#}")),
+        })
+        .collect())
 }
 
 /// Arguments of [`PROPOSE_PROJECT`].
@@ -774,6 +793,26 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(local.storage, Some(PanelStorage::Local));
+        // An asset sent as JSON is kept as its text.
+        let json_asset: ProposePanelArgs = serde_json::from_value(json!({
+            "id": "notes",
+            "title": "Notes",
+            "pipeui": {"pipeui": 1},
+            "assets": {"schemas/a.json": {"type": "object"}, "web/a.txt": "hi"},
+        }))
+        .unwrap();
+        assert_eq!(
+            json_asset.assets["schemas/a.json"],
+            "{\n  \"type\": \"object\"\n}"
+        );
+        assert_eq!(json_asset.assets["web/a.txt"], "hi");
+        let listed = serde_json::from_value::<ProposePanelArgs>(json!({
+            "id": "notes",
+            "title": "Notes",
+            "pipeui": {"pipeui": 1},
+            "assets": ["web/a.txt"],
+        }));
+        assert!(listed.is_err(), "assets are a map");
     }
 
     #[test]

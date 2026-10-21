@@ -27,6 +27,7 @@ use polywright_core::{
     ActivityKind, ActivityOutcome, ConversationId, DecisionId, QuestionId, TurnId,
 };
 
+use crate::budget::{self, Budget};
 use crate::calls::Call;
 use crate::context;
 use crate::conversation::{Asked, Purpose, Turn, new_message, tool_result};
@@ -97,7 +98,10 @@ pub(crate) enum End {
 impl Service {
     /// SendMessage: show the user's message, marked with the panel they wrote
     /// it from if any, or the part of a file it is about (AskAboutFile),
-    /// and queue it for the loop.
+    /// and queue it for the loop. What the model sees starts with
+    /// [`context::from_panel`]'s marker, so its history keeps where each
+    /// message was asked from; the transcript shows the panel's title
+    /// instead.
     pub(crate) fn send_message(
         self: &Arc<Self>,
         id: &ConversationId,
@@ -112,6 +116,7 @@ impl Service {
                 return self.refuse_with(NoticeLevel::Warning, subject, NOT_OPEN.to_string());
             };
             let asked = crate::editor::with_file(&text, file.as_ref());
+            let asked = context::from_panel(panel.as_deref(), asked);
             let message = Message {
                 panel,
                 file: file.map(Box::new),
@@ -386,6 +391,7 @@ impl Service {
         };
         targets.insert(turn.activity, Target::Turn(id.clone()));
         conversation.running = Some(turn.clone());
+        conversation.budget = Budget::default();
         let name = &self.agent(conversation.kind).name;
         self.emit(Event::ActivityStarted {
             id: turn.activity,
@@ -456,6 +462,7 @@ impl Service {
             }
             let mut results = Vec::new();
             let mut waiting = false;
+            let mut handed_off = false;
             for call in &calls {
                 // A stop during the round closes the calls not yet run: none
                 // of them asks, dispatches or reads anything.
@@ -464,11 +471,14 @@ impl Service {
                     continue;
                 }
                 self.actions.add(1);
-                match self.call_tool(id, kind, call) {
+                let result = self.call_tool(id, kind, call);
+                handed_off |= budget::hands_off(&call.name, result.as_ref());
+                match result {
                     Some(result) => results.push(result),
                     None => waiting = true,
                 }
             }
+            self.spend(id, kind, handed_off, &mut results);
             self.add_items(id, &results, 1);
             // Stopped with calls still waiting: the next pass ends it as
             // cancelled, and the waiting calls stay open for their answers.

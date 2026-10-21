@@ -166,10 +166,14 @@ fn scripted(
 #[test]
 fn propose_panel_checks_its_assets_then_writes_them_into_the_panel_folder() {
     let script = json!({"transforms/t.js": "export function run() {}"});
+    // Two turns: a third rejected call in one turn would be refused.
     let rig = Rig::new(vec![
         calls(vec![
             scripted("bad", "tests", json!({"transforms/t.exe": "x"}), ""),
             scripted("missing", "tests", json!({}), ""),
+        ]),
+        reply("Not yet."),
+        calls(vec![
             scripted("blocked", "blocked", script.clone(), ""),
             scripted("good", "tests", script, "warn"),
         ]),
@@ -183,7 +187,10 @@ fn propose_panel_checks_its_assets_then_writes_them_into_the_panel_folder() {
     let conversation = h.open();
     h.say(&conversation, "Make a test panel");
     h.turn_finished();
-    let request = &h.requests(2)[1];
+    h.say(&conversation, "Try again");
+    h.turn_finished();
+    let requests = h.requests(4);
+    let request = &requests[1];
     let (bad, error) = result_of(request, "bad");
     assert!(error && bad.contains("must be one of"), "{bad}");
     assert!(
@@ -195,6 +202,7 @@ fn propose_panel_checks_its_assets_then_writes_them_into_the_panel_folder() {
         error && missing.contains("error[bad-asset] /transforms/t/src: no transforms/t.js"),
         "{missing}"
     );
+    let request = &requests[3];
     let (blocked, error) = result_of(request, "blocked");
     assert!(
         error && blocked.starts_with("Could not write the panel's assets: "),

@@ -20,6 +20,7 @@ use polywright_core::store::TranscriptRecord;
 use polywright_core::worker::{Event, Subject};
 use polywright_core::{ActivityId, ConversationId, MessageId, QuestionId, TurnId};
 
+use crate::budget::Budget;
 use crate::context;
 use crate::creator::{Proposal, READ_FIRST};
 use crate::generate::Generation;
@@ -90,6 +91,8 @@ pub(crate) struct Conversation {
     pub(crate) resume: bool,
     /// Tool rounds since the user last wrote.
     pub(crate) rounds: u32,
+    /// What the running turn has spent of its inline budget.
+    pub(crate) budget: Budget,
 }
 
 /// Why StartCreator is refused once the project has state.

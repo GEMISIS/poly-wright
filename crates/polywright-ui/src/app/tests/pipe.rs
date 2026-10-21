@@ -734,6 +734,78 @@ fn a_web_surface_asks_before_it_reaches_the_network() {
 }
 
 #[test]
+fn a_page_s_problems_show_on_its_element_until_it_reloads() {
+    let _trace = tracing_guard();
+    let tree = compiled(json!({"kind": "column", "children": [
+        {"kind": "button", "id": "run", "label": "Run"},
+        {"kind": "webview", "id": "tree", "src": "web/index.html",
+         "note": "a file tree", "height": 300}
+    ]}));
+    let mut rig = rig_with(
+        true,
+        vec![panel("files", Some(tree)), panel("broken", None)],
+    );
+    // A view known for a panel that has no view (it doesn't compile).
+    crate::web::state(&rig.harness.ctx, |web| {
+        let mut page = web.known[0].clone();
+        page.panel = "broken".to_owned();
+        page.page.key = "broken:tree".to_owned();
+        web.known.push(page);
+    });
+    let report = |rig: &mut Rig, key: &str, texts: &[&str]| {
+        let mut problems = pipeui_web::PageProblems {
+            key: key.to_owned(),
+            ..Default::default()
+        };
+        for text in texts {
+            problems.add(pipeui_web::PageProblem::new(
+                pipeui_web::ProblemKind::Error,
+                text,
+            ));
+        }
+        rig.web
+            .problems
+            .try_lock()
+            .expect("problems")
+            .push(problems);
+        rig.harness.run();
+    };
+    let shown = "The page reported an uncaught error: x is not defined";
+    report(&mut rig, "files:tree", &["x is not defined"]);
+    report(&mut rig, "files:gone", &["not a known view"]);
+    report(&mut rig, "broken:tree", &["a panel with no view"]);
+    assert!(rig.has_label(shown));
+    pipe_commands(&rig);
+    rig.click(pipeui_egui::ASK_FIX);
+    let asked = pipe_commands(&rig)
+        .into_iter()
+        .find_map(|command| match command {
+            PipeCommand::AskFix {
+                node, diagnostic, ..
+            } => Some((node, diagnostic)),
+            _ => None,
+        });
+    let (node, diagnostic) = asked.expect("asked the agent");
+    assert_eq!(
+        (node.as_str(), diagnostic.pointer.as_str()),
+        ("tree", "/ui/children/1")
+    );
+    // A reload clears it; an issue the driver set on another element stays.
+    rig.emit(Event::Pipe(DriverEvent::Updates {
+        panel: "files".to_owned(),
+        updates: vec![Update::Issue {
+            node: "run".to_owned(),
+            issue: Some(problem("/ui/children/0", "run is lonely")),
+        }],
+    }));
+    rig.harness.run();
+    report(&mut rig, "files:tree", &[]);
+    assert!(!rig.has_label(shown));
+    report(&mut rig, "files:tree", &[]);
+    assert!(rig.has_label("run is lonely"));
+}
+
+#[test]
 fn a_window_on_the_start_page_forgets_the_project_s_views() {
     let _trace = tracing_guard();
     let mut rig = Setup {

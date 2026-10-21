@@ -808,6 +808,36 @@ fn the_project_agent_keeps_talking_while_tasks_run() {
 }
 
 #[test]
+fn the_project_agent_hands_anything_slow_to_a_task() {
+    let catalog = catalog();
+    let text = &catalog.project_agent.instructions;
+    for phrase in [
+        // The rule, and what counts as slow.
+        "anything that will take you more than a few seconds goes to a task",
+        "more than a few reads, any change to code or files, and any panel beyond a tiny one",
+        "the specialist in the list that fits it best",
+        // A one-off job may get its own specialist, when none fits.
+        "Prefer an existing specialist whenever it fits",
+        "whether the job recurs or is a one-off",
+        "Never do such work yourself in the conversation because no specialist fits",
+        // A tiny panel, and the caps PolyWright holds it to.
+        "a few elements, no web view, no transforms beyond the built-in ones, and at most one \
+         short asset",
+        "your tool results tell you to hand the rest to a task",
+        "After two rejected propose_panel calls in one turn",
+        // Where each message was asked from.
+        "A message starting `[from panel <id>]`",
+        "A change request in it that names no panel is about that one",
+    ] {
+        assert!(text.contains(phrase), "says {phrase:?}");
+    }
+    assert!(!text.contains("recurring in this project"));
+    assert!(!text.contains("For a small panel you can write yourself"));
+    let propose = &tool(&catalog.project_agent.tools, PROPOSE_PANEL).description;
+    assert!(propose.contains("dispatch the panel_designer"), "{propose}");
+}
+
+#[test]
 fn the_project_agent_never_assumes_a_project_is_software() {
     let catalog = catalog();
     let text = &catalog.project_agent.instructions;

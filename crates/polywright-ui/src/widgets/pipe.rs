@@ -3,7 +3,7 @@
 //! like the rest of the shell; and [`dropdown`], the one control pipeui
 //! needs that the shell had no widget for.
 
-use eframe::egui::{Id, Popup, Response, Sense, Ui};
+use eframe::egui::{Color32, Id, Painter, Popup, Rect, Response, Sense, Ui};
 use pipeui_egui::{ButtonSpec, ButtonStyle, Controls, FieldSpec, NumberSpec};
 
 use super::button::{Button, icon_button, link};
@@ -11,19 +11,25 @@ use super::choice::{segmented, slider, toggle};
 use super::field::{TextArea, secret_field, text_field};
 use super::menu::{Confirm, confirm_popover};
 use super::{Size, menu_item};
-use crate::icons::Icon;
+use crate::icons::{self, Icon};
 use crate::theme::{Text, colors, space};
 
 /// What a pipeui confirm popover's button says.
 pub const CONFIRM: &str = "Confirm";
 
 /// The shell's icon for a pipeui control's icon name, such as a graph's
-/// zoom buttons' `plus`, `minus` and `fit`.
+/// zoom buttons' `plus`, `minus` and `fit`, and a tree's chevrons, folders
+/// and files (every `file-*` kind is the shell's file, tinted by pipeui).
 pub(crate) fn icon_named(name: &str) -> Option<Icon> {
     match name {
         "plus" => Some(Icon::Plus),
         "minus" => Some(Icon::Minus),
         "fit" => Some(Icon::Fit),
+        "chevron-right" => Some(Icon::ChevronRight),
+        "chevron-down" => Some(Icon::ChevronDown),
+        "folder" | "folder-open" => Some(Icon::Folder),
+        "file" => Some(Icon::File),
+        _ if name.starts_with("file-") => Some(Icon::File),
         _ => None,
     }
 }
@@ -147,6 +153,13 @@ impl Controls for PipeControls {
             destructive: false,
         };
         confirm_popover(anchor, open, confirm)
+    }
+
+    fn icon(&self, painter: &Painter, rect: Rect, name: &str, color: Color32) {
+        match icon_named(name) {
+            Some(icon) => icons::paint(painter, rect, icon, color),
+            None => pipeui_egui::paint_icon(painter, rect, name, color),
+        }
     }
 }
 

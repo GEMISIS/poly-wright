@@ -77,8 +77,8 @@ const OPEN_TARGETS: &str = "\
 
 An open sink opens {\"target\": <name>, ...the target's fields} \
 (application/vnd.pipeui.open+json). A file ref, a project path (\"src/main.rs#L12C3\" for \
-line 12, column 3) or an event's href or hit opens a file, so a markdown link or a graph's \
-open pipes straight in. It opens only in answer to the user (an element event, directly or \
+line 12, column 3) or an event's href or hit opens a file, so a markdown link, a graph's \
+open or a tree's open pipes straight in. It opens only in answer to the user (an element event, directly or \
 through transforms); an open caused by a timer, a file change or a command is dropped. The \
 targets this app opens:
 ";
@@ -93,6 +93,10 @@ true}.
 - For a custom renderer, put the page in the panel folder's web/, declare its \"ports\", call \
 pipeui.on(port, callback) then pipeui.ready(), and send results with pipeui.emit(port, value).
 - Style with the --pw-* variables.
+- Inline <script> blocks run; inline on*= handlers and javascript: URLs are blocked (use \
+addEventListener). The page's errors are reported back on the element.
+- To preview an app with no web UI, draw a faithful mock of its UI code with the app-mock \
+recipe, with ports for its interactive parts; never reduce it to a text summary.
 - Use bundled libraries by name; there's no network unless declared in \"capabilities\" and \
 the user allows it.
 - Give it a \"height\" or \"fill\"; a web surface never sits inside a scroll.

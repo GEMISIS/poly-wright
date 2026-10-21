@@ -659,3 +659,46 @@ fn a_piped_file_is_read_from_the_project_with_a_gltfs_neighbours() {
     assert_eq!(get("polywright://pipe/m%3Aarm/src/3").status, 403);
     assert_eq!(get("polywright://pipe/m%3Aarm/src/4").status, 404);
 }
+
+#[test]
+fn a_pages_own_inline_scripts_are_allowed_where_it_is_served() {
+    let temp = project();
+    let root = temp.path();
+    let html = "<!doctype html><head></head><script>go()</script>";
+    for path in [
+        ".polywright/panels/model/inline.html",
+        "site/inline.html",
+        "docs/inline.html",
+    ] {
+        std::fs::write(root.join(path), html).expect("write");
+    }
+    let allows = |response: &Response| {
+        let policy = response
+            .header("Content-Security-Policy")
+            .unwrap_or_default();
+        policy.contains(&format!("'{}'", csp::hash("go()")))
+    };
+    let panel = panel_page(root, &["docs/*.html"], &[]);
+    let served = get(&panel, "polywright://panel/model/inline.html");
+    assert!(allows(&served), "{served:?}");
+    let head = server().serve(&panel, "HEAD", "polywright://panel/model/inline.html", None);
+    assert!(head.body.is_empty() && allows(&head));
+    let project_file = get(&panel, "polywright://project/docs/inline.html");
+    assert_eq!(project_file.status, 200);
+    assert!(
+        !allows(&project_file),
+        "a project file is not the panel's page"
+    );
+    assert!(!allows(&get(
+        &panel,
+        "polywright://panel/model/missing.html"
+    )));
+    let site = site_page(root, "site", false);
+    let site_html = get(&site, "polywright://site/site%3Apreview/inline.html");
+    assert!(allows(&site_html), "{site_html:?}");
+    let script = get(&panel, "polywright://panel/model/main.js");
+    assert_eq!(
+        script.header("Content-Security-Policy"),
+        Some(csp::policy(&panel, URLS).as_str())
+    );
+}

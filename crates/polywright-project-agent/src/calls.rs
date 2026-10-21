@@ -35,7 +35,7 @@ use crate::conversation::{Asked, Outstanding, Purpose, tool_result};
 use crate::panel_assets::{
     FolderAssets, ProposedAssets, assets_problem, panel_folder, write_assets,
 };
-use crate::panels::panel_document;
+use crate::panels::{document_of, panel_document};
 use crate::policy::{self, Verdict};
 use crate::service::Service;
 use crate::tools::{self, LIMITS};
@@ -49,6 +49,11 @@ pub(crate) const NO_STATE: &str = "PolyWright has no project state here yet. Ask
 /// What the Project Agent is told about a panel id that cannot name a file.
 pub(crate) const BAD_VIEW_ID: &str = "A panel's id names its file: use 1 to 64 lowercase \
     letters, digits and dashes, such as \"open-todos\".";
+
+/// What a propose_panel call whose document doesn't check is told, before
+/// the report.
+pub(crate) const NOT_CHECKED: &str = "The panel doesn't check. Fix every error and call \
+    propose_panel again with the whole panel:\n";
 
 /// How an assumption is undone when the agent does not say.
 pub(crate) const DEFAULT_REVERT: &str = "Tell the Project Agent to change it.";
@@ -137,8 +142,10 @@ impl Service {
             CHECK_CAPABILITY => tools::parse(name, args, schema)
                 .and_then(|args| self.check_capability(id, args))
                 .map(Some),
-            PROPOSE_PANEL => tools::parse(name, args, schema)
-                .and_then(|args| self.propose_panel(id, args))
+            PROPOSE_PANEL => self
+                .capped_panel(id, || {
+                    tools::parse(name, args, schema).and_then(|args| self.propose_panel(id, args))
+                })
                 .map(Some),
             PROPOSE_PROJECT => tools::parse(name, args, schema)
                 .and_then(|args| self.propose_project(id, &call.id, args)),
@@ -243,8 +250,9 @@ impl Service {
         self.record_decision(&mut state, record);
     }
 
-    /// propose_panel: check the panel's pipeui document with its assets
-    /// (the call's, then its folder's), running its inline transform tests,
+    /// propose_panel: check the panel's pipeui document (an object, or a
+    /// string holding one) with its assets (the call's, then its
+    /// folder's), running its inline transform tests,
     /// then write the call's assets into its folder and save its panel
     /// file, kept where the call says, else where the panel it replaces is,
     /// else where the project keeps panels. A document that doesn't check
@@ -277,7 +285,8 @@ impl Service {
             .storage
             .or_else(|| known.map(|at| workspace.views[at].storage))
             .unwrap_or_else(|| self.panel_storage());
-        let document = panel_document(args.pipeui, &args.id, &args.title, &args.description);
+        let document = document_of(args.pipeui)?;
+        let document = panel_document(document, &args.id, &args.title, &args.description);
         let folder = panel_folder(&self.project.root, storage, &args.id);
         let assets = ProposedAssets {
             assets: args.assets,
@@ -287,10 +296,7 @@ impl Service {
         };
         let report = (self.validate_panel)(&document, &assets);
         if !report.is_ok() {
-            return Err(format!(
-                "The panel doesn't check. Fix every error and call propose_panel again with \
-                 the whole panel:\n{report}"
-            ));
+            return Err(format!("{NOT_CHECKED}{report}"));
         }
         write_assets(&folder, &assets.assets)
             .map_err(|error| format!("Could not write the panel's assets: {error}"))?;

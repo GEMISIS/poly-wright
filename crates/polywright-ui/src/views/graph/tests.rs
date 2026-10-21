@@ -58,6 +58,18 @@ fn the_gallery_s_preview_draws_a_graph() {
 }
 
 #[test]
+fn the_gallery_s_preview_draws_a_tree() {
+    let tree = json!({"kind": "tree", "root": "app", "source": {"files": [
+        {"path": "src/main.rs"}, {"path": "README.md"}
+    ]}});
+    let mut harness = crate::tests::themed(move |ui, _: &mut ()| element_preview(ui, &tree), ());
+    harness.run();
+    for label in ["app", "src", "README.md"] {
+        assert!(harness.query_by_label(label).is_some(), "{label}");
+    }
+}
+
+#[test]
 fn a_graph_already_being_drawn_waits_a_frame() {
     let key = Id::unique("polywright-graph-busy");
     let mut harness = crate::tests::themed(

@@ -4,7 +4,9 @@
 
 use super::{Children, ElementSpec, PortSpec, PropSpec, PropType, Surface};
 use crate::payload::PortMode::{self, Event, Stream, Value};
-use crate::wellknown::{ERROR, EVENT, FILE_REF, GRAPH, OPEN, PROGRESS, RUN, SERIES, STATUS, TABLE};
+use crate::wellknown::{
+    ERROR, EVENT, FILE_REF, FILES, GRAPH, OPEN, PROGRESS, RUN, SERIES, STATUS, TABLE, TREE,
+};
 
 /// A port.
 pub(super) const fn port(
@@ -675,6 +677,71 @@ pub(crate) const SPECS: &[ElementSpec] = &[
         surface: Surface::Native,
         children: Children::None,
         example: r#"{"kind": "graph", "id": "arch", "source": "flowchart LR\n  ui --> core", "edit": {"move": true}, "height": 320}"#,
+    },
+    ElementSpec {
+        kind: "tree",
+        summary: "Collapsible rows of folders and items: a file explorer, an outline, a table of contents, any hierarchy. Use it, not a webview, for these.",
+        accepts: &[
+            port(
+                "value",
+                &[TREE, FILES],
+                Value,
+                "The items, or a files source's list (its folders come from the paths: folders first, then by name).",
+            ),
+            port(
+                "select",
+                &["text/plain", "application/json"],
+                Value,
+                "Select the item with this id (a path, for files) and show it, opening its folders.",
+            ),
+        ],
+        emits: &[
+            port(
+                "select",
+                EVENTS,
+                Event,
+                "An item was picked (a click, or the arrow keys); hit is its id, value is {\"id\", \"label\", \"folder\"}.",
+            ),
+            port(
+                "open",
+                &[OPEN],
+                Event,
+                "Double-click or Enter on an item that opens: a file, or an item with an open; pipe it to an open sink.",
+            ),
+            port(
+                "toggle",
+                JSON,
+                Event,
+                "A folder was opened or closed: {\"id\": id, \"expanded\": true}.",
+            ),
+            port(
+                "click",
+                EVENTS,
+                Event,
+                "Any click on a row, the same one again too; hit is its id.",
+            ),
+        ],
+        props: &[
+            prop(
+                "source",
+                PropType::Json,
+                "Items as in vnd.pipeui.tree+json (or a files list), shown until value delivers some.",
+            ),
+            prop(
+                "expand",
+                PropType::Integer { min: 1, max: 32 },
+                "How many levels show at first: 1 (default) the top level, its folders closed; 2 opens those, and so on.",
+            ),
+            prop(
+                "root",
+                PropType::String,
+                "A row above everything, such as the project's name, that folds the whole tree.",
+            ),
+            HEIGHT,
+        ],
+        surface: Surface::Native,
+        children: Children::None,
+        example: r#"{"kind": "tree", "id": "files", "root": "my-app", "height": 360}"#,
     },
     ElementSpec {
         kind: "log",

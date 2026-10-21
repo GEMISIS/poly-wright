@@ -43,6 +43,7 @@ use polywright_core::{
 use tokio::runtime::Handle;
 
 use crate::actions::{Actions, REPORT_EVERY};
+use crate::budget::INLINE_MS;
 use crate::capabilities::{Request, SIGN_IN_EVERY_MS, SIGN_IN_TRIES};
 use crate::conversation::Conversation;
 use crate::editor::Editor;
@@ -167,6 +168,9 @@ pub(crate) struct Service {
     pub(crate) popping: Mutex<()>,
     /// When each step of setting the project up started, for the logs.
     pub(crate) step_clock: Mutex<HashMap<CreationStep, Instant>>,
+    /// How long a Project Agent turn may work inline before it is told to
+    /// hand the rest to a task, in milliseconds.
+    pub(crate) inline_ms: AtomicU64,
     settings_warned: AtomicBool,
     state: Mutex<State>,
 }
@@ -217,6 +221,7 @@ impl Service {
             builders_poll_ms: AtomicU64::new(BUILDERS_EVERY_MS),
             popping: Mutex::new(()),
             step_clock: Mutex::new(HashMap::new()),
+            inline_ms: AtomicU64::new(INLINE_MS),
             settings_warned: AtomicBool::new(false),
             state: Mutex::new(State::default()),
         })

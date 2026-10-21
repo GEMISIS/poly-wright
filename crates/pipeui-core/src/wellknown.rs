@@ -34,10 +34,25 @@ pub const ERROR: &str = "application/vnd.pipeui.error+json";
 pub const OPEN: &str = "application/vnd.pipeui.open+json";
 /// Nodes, edges and groups, for `graph`.
 pub const GRAPH: &str = "application/vnd.pipeui.graph+json";
+/// Items nested in folders, for `tree`.
+pub const TREE: &str = "application/vnd.pipeui.tree+json";
 
 /// Every well-known type, in a stable order.
-pub const ALL: [&str; 12] = [
-    TABLE, SERIES, STATUS, PROGRESS, RUN, EXIT, EVENT, FILES, FILE_REF, ERROR, OPEN, GRAPH,
+pub const ALL: [&str; 13] = [
+    TABLE, SERIES, STATUS, PROGRESS, RUN, EXIT, EVENT, FILES, FILE_REF, ERROR, OPEN, GRAPH, TREE,
+];
+
+/// The icons a [`TreeItem`] may name; a host draws its own where it has
+/// one.
+pub const TREE_ICONS: [&str; 8] = [
+    "folder",
+    "file",
+    "file-code",
+    "file-text",
+    "file-data",
+    "file-config",
+    "file-image",
+    "file-media",
 ];
 
 /// The JSON Schema of a well-known type, by its media type (essence only).
@@ -55,6 +70,7 @@ pub fn schema(mime: &str) -> Option<Value> {
         ERROR => error_schema(),
         OPEN => titled(OPEN, open_schema()),
         GRAPH => graph_schema(),
+        TREE => tree_schema(),
         _ => return None,
     };
     Some(schema)
@@ -326,6 +342,34 @@ fn graph_schema() -> Value {
     )
 }
 
+/// The schema of [`TREE`]. Items nest through `$defs/item`, as deep as
+/// validation follows a reference (64 levels).
+fn tree_schema() -> Value {
+    let item = json!({
+        "type": "object",
+        "required": ["id", "label"],
+        "properties": {
+            "id": {"type": "string", "minLength": 1},
+            "label": {"type": "string"},
+            "icon": {"enum": TREE_ICONS},
+            "detail": {"type": "string"},
+            "badge": {"type": "string"},
+            "open": open_schema(),
+            "expanded": {"type": "boolean"},
+            "children": {"type": "array", "items": {"$ref": "#/$defs/item"}}
+        }
+    });
+    titled(
+        TREE,
+        json!({
+            "type": "object",
+            "required": ["items"],
+            "properties": {"items": {"type": "array", "items": {"$ref": "#/$defs/item"}}},
+            "$defs": {"item": item}
+        }),
+    )
+}
+
 /// A column of a [`Table`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Column {
@@ -583,6 +627,40 @@ pub struct Files {
     pub files: Vec<FileRef>,
 }
 
+/// One item of a [`Tree`]: a leaf, or a folder when it has `children`.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct TreeItem {
+    /// What selects it and keeps its fold; unique in the tree.
+    pub id: String,
+    /// What its row says.
+    pub label: String,
+    /// One of [`TREE_ICONS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// Quieter text after the label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// A short tag at the row's end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
+    /// What it opens ([`OPEN`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<Value>,
+    /// Whether it starts open, for a folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expanded: Option<bool>,
+    /// Its items, which make it a folder (an empty list too).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub children: Option<Vec<TreeItem>>,
+}
+
+/// [`TREE`].
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Tree {
+    /// The top level, in order.
+    pub items: Vec<TreeItem>,
+}
+
 /// One field's problem in an [`ErrorInfo`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FieldError {
@@ -666,6 +744,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(error.errors.len(), 1);
+        let tree: Tree = serde_json::from_value(json!({"items": [
+            {"id": "src", "label": "src", "children": [{"id": "src/a.rs", "label": "a.rs"}]}
+        ]}))
+        .unwrap();
+        assert_eq!(tree.items[0].children.as_ref().map(Vec::len), Some(1));
         assert_eq!(Progress::default().value, None);
         assert_eq!(Exit::default().code, None);
     }

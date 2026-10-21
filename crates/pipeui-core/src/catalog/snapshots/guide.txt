@@ -303,6 +303,23 @@ props (* required):
   height (integer 40-2000): Height in points.
 example: {"kind": "graph", "id": "arch", "source": "flowchart LR\n  ui --> core", "edit": {"move": true}, "height": 320}
 
+## tree
+Collapsible rows of folders and items: a file explorer, an outline, a table of contents, any hierarchy. Use it, not a webview, for these.
+accepts:
+  value (value: application/vnd.pipeui.tree+json, application/vnd.pipeui.files+json): The items, or a files source's list (its folders come from the paths: folders first, then by name).
+  select (value: text/plain, application/json): Select the item with this id (a path, for files) and show it, opening its folders.
+emits:
+  select (event: application/vnd.pipeui.event+json): An item was picked (a click, or the arrow keys); hit is its id, value is {"id", "label", "folder"}.
+  open (event: application/vnd.pipeui.open+json): Double-click or Enter on an item that opens: a file, or an item with an open; pipe it to an open sink.
+  toggle (event: application/json): A folder was opened or closed: {"id": id, "expanded": true}.
+  click (event: application/vnd.pipeui.event+json): Any click on a row, the same one again too; hit is its id.
+props (* required):
+  source (json): Items as in vnd.pipeui.tree+json (or a files list), shown until value delivers some.
+  expand (integer 1-32): How many levels show at first: 1 (default) the top level, its folders closed; 2 opens those, and so on.
+  root (string): A row above everything, such as the project's name, that folds the whole tree.
+  height (integer 40-2000): Height in points.
+example: {"kind": "tree", "id": "files", "root": "my-app", "height": 360}
+
 ## log
 Streaming text output, ANSI colors kept, following the end.
 accepts:
@@ -592,7 +609,7 @@ ports: accepts open (event: application/vnd.pipeui.open+json, application/vnd.pi
 
 # Open targets
 
-An open sink opens {"target": <name>, ...the target's fields} (application/vnd.pipeui.open+json). A file ref, a project path ("src/main.rs#L12C3" for line 12, column 3) or an event's href or hit opens a file, so a markdown link or a graph's open pipes straight in. It opens only in answer to the user (an element event, directly or through transforms); an open caused by a timer, a file change or a command is dropped. The targets this app opens:
+An open sink opens {"target": <name>, ...the target's fields} (application/vnd.pipeui.open+json). A file ref, a project path ("src/main.rs#L12C3" for line 12, column 3) or an event's href or hit opens a file, so a markdown link, a graph's open or a tree's open pipes straight in. It opens only in answer to the user (an element event, directly or through transforms); an open caused by a timer, a file change or a command is dropped. The targets this app opens:
 
 ## file
 A project file, scrolled to a line and column when given.
@@ -631,6 +648,7 @@ A project file, scrolled to a line and column when given.
 - application/vnd.pipeui.error+json: {"properties":{"code":{"type":"string"},"errors":{"items":{"properties":{"message":{"type":"string"},"pointer":{"type":"string"}},"required":["pointer","message"],"type":"object"},"type":"array"},"hint":{"type":"string"},"message":{"type":"string"},"node":{"type":"string"},"pointer":{"type":"string"},"port":{"type":"string"}},"required":["message"],"type":"object"}
 - application/vnd.pipeui.open+json: {"properties":{"column":{"minimum":1,"type":"integer"},"id":{"type":"string"},"line":{"minimum":1,"type":"integer"},"path":{"type":"string"},"target":{"type":"string"}},"required":["target"],"type":"object"}
 - application/vnd.pipeui.graph+json: {"properties":{"direction":{"enum":["LR","TD","RL","BT"]},"edges":{"items":{"properties":{"data":{},"deletable":{"type":"boolean"},"from":{"minLength":1,"type":"string"},"id":{"type":"string"},"label":{"type":"string"},"style":{"properties":{"arrows":{"enum":["none","end","start","both"]},"line":{"enum":["solid","dashed","dotted","thick"]}},"type":"object"},"to":{"minLength":1,"type":"string"}},"required":["from","to"],"type":"object"},"type":"array"},"groups":{"items":{"properties":{"id":{"minLength":1,"type":"string"},"label":{"type":"string"},"parent":{"type":"string"}},"required":["id"],"type":"object"},"type":"array"},"nodes":{"items":{"properties":{"actions":{"items":{"properties":{"id":{"type":"string"},"label":{"type":"string"}},"required":["id","label"],"type":"object"},"type":"array"},"data":{},"deletable":{"type":"boolean"},"group":{"type":"string"},"id":{"minLength":1,"type":"string"},"label":{"type":"string"},"locked":{"type":"boolean"},"open":{"properties":{"column":{"minimum":1,"type":"integer"},"id":{"type":"string"},"line":{"minimum":1,"type":"integer"},"path":{"type":"string"},"target":{"type":"string"}},"required":["target"],"type":"object"},"position":{"properties":{"x":{"type":"number"},"y":{"type":"number"}},"required":["x","y"],"type":"object"},"shape":{"enum":["rect","round","stadium","circle","diamond","hexagon","cylinder","subroutine"]},"style":{"properties":{"fill":{"type":"string"},"stroke":{"type":"string"}},"type":"object"},"text":{"type":"string"}},"required":["id","label"],"type":"object"},"type":"array"}},"required":["nodes"],"type":"object"}
+- application/vnd.pipeui.tree+json: {"$defs":{"item":{"properties":{"badge":{"type":"string"},"children":{"items":{"$ref":"#/$defs/item"},"type":"array"},"detail":{"type":"string"},"expanded":{"type":"boolean"},"icon":{"enum":["folder","file","file-code","file-text","file-data","file-config","file-image","file-media"]},"id":{"minLength":1,"type":"string"},"label":{"type":"string"},"open":{"properties":{"column":{"minimum":1,"type":"integer"},"id":{"type":"string"},"line":{"minimum":1,"type":"integer"},"path":{"type":"string"},"target":{"type":"string"}},"required":["target"],"type":"object"}},"required":["id","label"],"type":"object"}},"properties":{"items":{"items":{"$ref":"#/$defs/item"},"type":"array"}},"required":["items"],"type":"object"}
 
 # Webviews
 
@@ -638,5 +656,7 @@ A project file, scrolled to a line and column when given.
 - To preview a site, use "serve": {"dir": "site", "page": "index.html", "live": true}.
 - For a custom renderer, put the page in the panel folder's web/, declare its "ports", call pipeui.on(port, callback) then pipeui.ready(), and send results with pipeui.emit(port, value).
 - Style with the --pw-* variables.
+- Inline <script> blocks run; inline on*= handlers and javascript: URLs are blocked (use addEventListener). The page's errors are reported back on the element.
+- To preview an app with no web UI, draw a faithful mock of its UI code with the app-mock recipe, with ports for its interactive parts; never reduce it to a text summary.
 - Use bundled libraries by name; there's no network unless declared in "capabilities" and the user allows it.
 - Give it a "height" or "fill"; a web surface never sits inside a scroll.

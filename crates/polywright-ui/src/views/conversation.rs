@@ -20,7 +20,7 @@ use polywright_core::{Command, ConversationId, QuestionId, TaskId, TaskStatus};
 
 use super::messages::{self, AssumptionChip, QuestionCard, UserMeta};
 use super::task_card::{self, TaskCard};
-use super::{Out, UiState, Unsent, agents, banners};
+use super::{Out, Page, UiState, Unsent, agents, banners};
 use crate::icons::{self, Icon};
 use crate::model::Model;
 use crate::model::conversation::{Conversation, Turn};
@@ -454,16 +454,17 @@ fn pending(ui: &mut Ui, model: &Model, ui_state: &UiState) {
 }
 
 /// Send `text` in the open conversation, about the part of a file
-/// attached to it if one is, or keep it until a conversation opens.
+/// attached to it if one is, else from the panel the page shows if it
+/// shows one, or keep it until a conversation opens.
 pub(crate) fn send(model: &Model, ui_state: &mut UiState, out: &mut Out<'_>, text: String) {
     let file = ui_state.attached.take();
+    let panel = match &ui_state.page {
+        Page::Panel(id) => Some(id.clone()),
+        _ => None,
+    };
     match &model.conversation.id {
-        Some(id) => out.outbox.push(message(id, text, None, file)),
-        None => ui_state.unsent.push(Unsent {
-            text,
-            panel: None,
-            file,
-        }),
+        Some(id) => out.outbox.push(message(id, text, panel, file)),
+        None => ui_state.unsent.push(Unsent { text, panel, file }),
     }
 }
 

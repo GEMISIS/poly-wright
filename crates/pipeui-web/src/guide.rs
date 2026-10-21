@@ -31,6 +31,22 @@ graph"). Prefer native elements: they are faster, accessible, and themed.
   JSON arrives parsed, text as a string, bytes as a `Uint8Array`, and large
   payloads or files as an address (`info.encoding === "url"`);
   `pipeui.objectUrl(value, info)` gives an address for any of them.
+- Scripts: inline `<script>` blocks (classic or `type="module"`) and files
+  in `web/` run. Inline `on*=` handler attributes (`onclick="go()"`),
+  `javascript:` URLs and `eval` are blocked and never run: attach listeners
+  with `addEventListener` in a script. Canvas 2D, WebGL and WASM work, and
+  `blob:` workers, images and media.
+- What goes wrong in the page (an uncaught error, an unhandled rejection, a
+  file that didn't load, blocked code) is reported back: it shows on the
+  element and reaches you when the user asks you to fix it.
+- To preview an app with no web UI, read its UI code (layouts, widgets,
+  sizes, labels, styles) and draw a faithful mock with the app-mock recipe;
+  never reduce it to a text summary. Use the app's own colours and fonts
+  for the mocked window, not `--pw-` variables, and mirror its simple
+  behaviour in JS. A custom-rendered mock declares ports for its
+  interactive parts (`out`: the widget used and the mock's state; `in`: a
+  state to show) so pipes, transforms, sinks and commands can drive it and
+  react to it like any element.
 - Style with the theme's CSS variables (`var(--pw-base)`, `var(--pw-text)`,
   `var(--pw-accent)`, `var(--pw-font)`, ...); `pipeui.theme()` and
   `pipeui.onTheme(cb)` give the values and their changes.
@@ -60,6 +76,11 @@ mod tests {
             "\"three\"",
             "height",
             "fill",
+            "addEventListener",
+            "javascript:",
+            "reported back",
+            "app-mock",
+            "never reduce it to a text summary",
         ] {
             assert!(WEBVIEW_GUIDE.contains(rule), "{rule}");
         }

@@ -504,6 +504,7 @@ fn propose_panel() -> ToolSpec {
         "Propose a panel for this project's workspace: a pipeui document in the format your \
          instructions describe, with its assets. It is checked first, its transforms' inline \
          tests included, and an error report says what to fix and where: fix it and call again. \
+         After two rejected calls in one turn it refuses more: dispatch the panel_designer. \
          Unless the user chose Autonomous, it waits for them to accept it.",
         parameters,
     )
