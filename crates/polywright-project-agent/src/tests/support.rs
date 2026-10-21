@@ -1037,6 +1037,8 @@ pub(crate) struct Rig {
     pub(crate) transforms: Arc<dyn pipeui_core::host::TransformRunner>,
     /// The window's GPU, for live views' GPU profiles.
     pub(crate) live_gpu: Option<crate::LiveGpu>,
+    /// Draws built panels for their visual check.
+    pub(crate) camera: Option<Arc<dyn crate::PanelCamera>>,
 }
 
 impl Rig {
@@ -1112,6 +1114,7 @@ impl Rig {
             world: tempfile::tempdir().unwrap(),
             transforms: Arc::new(pipeui_core::test_support::FakeTransforms::new()),
             live_gpu: None,
+            camera: None,
         }
     }
 
@@ -1163,6 +1166,7 @@ impl Rig {
             surroundings: self.surroundings(),
             transforms: Arc::clone(&self.transforms),
             live_gpu: self.live_gpu.clone(),
+            panel_camera: self.camera.clone(),
         }
     }
 

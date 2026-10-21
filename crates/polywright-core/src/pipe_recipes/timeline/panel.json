@@ -4,17 +4,25 @@
   "title": "Timeline",
   "description": "A kind's items in order (by their order field, else by id) with their clips and sounds: play one, play through to the next, and move one earlier or later (the kind's fields need a numeric order).",
   "edits": ["entry"],
-  "ui": {"kind": "column", "gap": 8, "children": [
+  "ui": {"kind": "column", "gap": 12, "children": [
     {"kind": "row", "gap": 8, "children": [
+      {"kind": "text", "text": "Timeline", "style": "heading"},
+      {"kind": "button", "id": "add", "label": "Add entry", "style": "primary"},
       {"kind": "button", "id": "play", "label": "Play"},
       {"kind": "button", "id": "pause", "label": "Pause"},
       {"kind": "button", "id": "earlier", "label": "Earlier"},
-      {"kind": "button", "id": "later", "label": "Later"},
-      {"kind": "text", "id": "now", "style": "caption"}
+      {"kind": "button", "id": "later", "label": "Later"}
     ]},
-    {"kind": "video", "id": "player", "height": 320, "autoplay": true},
-    {"kind": "audio", "id": "sound", "height": 120, "autoplay": true},
-    {"kind": "table", "id": "rows", "empty": "Nothing on the timeline yet"}
+    {"kind": "text", "id": "now", "style": "caption", "text": "Pick an entry to play it; Play goes on to the next when it ends."},
+    {"kind": "split", "ratio": 0.4, "children": [
+      {"kind": "card", "title": "Sequence", "children": [
+        {"kind": "table", "id": "rows", "empty": "Nothing on the timeline yet: press Add entry, or have the project's agent make entries."}
+      ]},
+      {"kind": "card", "title": "Player", "children": [
+        {"kind": "video", "id": "player", "height": 320, "autoplay": true},
+        {"kind": "audio", "id": "sound", "height": 120, "autoplay": true}
+      ]}
+    ]}
   ]},
   "sources": {
     "entries": {"kind": "items", "of": "entry"},
@@ -109,6 +117,25 @@
          "expect": {"at": {"json": "entry/b"}}}
       ]
     },
+    "append": {
+      "kind": "js",
+      "src": "transforms/append.js",
+      "in": {
+        "click": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
+        "order": {"mime": "application/json", "optional": true}
+      },
+      "out": {"create": {"mime": "application/json", "mode": "event"}},
+      "fire": ["click"],
+      "tests": [
+        {"name": "a new entry goes at the end",
+         "inputs": {"click": {"json": {"type": "click"}},
+                    "order": {"json": [{"key": "entry/c"}, {"key": "entry/b"}]}},
+         "expect": {"create": {"json": {"fields": {"order": 2}}}}},
+        {"name": "the first entry goes first",
+         "inputs": {"click": {"json": {"type": "click"}}},
+         "expect": {"create": {"json": {"fields": {"order": 0}}}}}
+      ]
+    },
     "move-earlier": {
       "kind": "js",
       "src": "transforms/move.js",
@@ -155,6 +182,7 @@
   },
   "sinks": {
     "at-set": {"kind": "state", "key": "at"},
+    "add-one": {"kind": "item_create", "of": "entry"},
     "move-a": {"kind": "item_update", "of": "entry"},
     "move-b": {"kind": "item_update", "of": "entry"}
   },
@@ -184,6 +212,9 @@
     {"from": "move-earlier.a", "to": "move-a.update"},
     {"from": "move-later.a", "to": "move-a.update"},
     {"from": "move-earlier.b", "to": "move-b.update"},
-    {"from": "move-later.b", "to": "move-b.update"}
+    {"from": "move-later.b", "to": "move-b.update"},
+    {"from": "add.click", "to": "append.click"},
+    {"from": "sequence.order", "to": "append.order"},
+    {"from": "append.create", "to": "add-one.create"}
   ]
 }

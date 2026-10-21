@@ -49,6 +49,10 @@ pipeui-wasm = { workspace = true }
 # profiles it and the window's live views use.
 pipeui-surface = { workspace = true }
 pipeui-sys = { workspace = true }
+# Built panels drawn off screen for their visual check: pipeui's egui
+# renderer, rendered by eframe's wgpu, read back as PNG.
+pipeui-egui = { workspace = true }
+image = { workspace = true }
 eframe = { workspace = true }
 rodio = { workspace = true }
 rfd = { workspace = true }

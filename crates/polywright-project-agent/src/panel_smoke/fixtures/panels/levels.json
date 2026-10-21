@@ -1,0 +1,450 @@
+{
+  "description": "Build playable levels and tune them after playtest: table, map JSON, tune form, and build requests.",
+  "edits": [
+    "level"
+  ],
+  "id": "levels",
+  "pipes": [
+    {
+      "from": "levels-items.value",
+      "to": "rows.in"
+    },
+    {
+      "from": "levels-items.value",
+      "to": "picked.in"
+    },
+    {
+      "from": "demo-map.value",
+      "to": "map-json.in"
+    },
+    {
+      "from": "levels-items.value",
+      "to": "refs.in"
+    },
+    {
+      "from": "map-json.out",
+      "to": "map-view.value"
+    },
+    {
+      "from": "picked.out",
+      "to": "level-form.value"
+    },
+    {
+      "from": "refs.out",
+      "to": "refs-note.in"
+    },
+    {
+      "from": "refs-note.out",
+      "to": "refs-line.value"
+    },
+    {
+      "from": "rows.out",
+      "to": "board.value"
+    },
+    {
+      "from": "board.select",
+      "to": "open-req.in"
+    },
+    {
+      "from": "map-view.click",
+      "to": "open-req.in"
+    },
+    {
+      "from": "new-level.click",
+      "to": "levels-new.dispatch"
+    },
+    {
+      "from": "new-level.click",
+      "to": "level-create.create"
+    },
+    {
+      "from": "rebuild.click",
+      "to": "levels-rebuild.dispatch"
+    },
+    {
+      "from": "level-form.submit",
+      "to": "level-update.update"
+    },
+    {
+      "from": "open-req.out",
+      "to": "opener.open"
+    }
+  ],
+  "pipeui": 1,
+  "schemas": {
+    "level-fields": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "notes": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "sinks": {
+    "level-create": {
+      "kind": "item_create",
+      "of": "level"
+    },
+    "level-update": {
+      "kind": "item_update",
+      "of": "level"
+    },
+    "levels-new": {
+      "agent": "gameplay-builder",
+      "kind": "dispatch",
+      "prompt": "C++/SDL2 loop, physics, combat from spell defs, level loading with sprite art",
+      "title": "Implement level and gameplay"
+    },
+    "levels-rebuild": {
+      "agent": "gameplay-builder",
+      "kind": "dispatch",
+      "prompt": "C++/SDL2 loop, physics, combat from spell defs, level loading with sprite art",
+      "title": "Implement level and gameplay"
+    },
+    "opener": {
+      "kind": "open"
+    }
+  },
+  "sources": {
+    "demo-map": {
+      "default": {
+        "enemies": [
+          {
+            "type": "melee",
+            "x": 500,
+            "y": 500
+          },
+          {
+            "type": "ranged",
+            "x": 650,
+            "y": 500
+          }
+        ],
+        "exit": {
+          "x": 750,
+          "y": 500
+        },
+        "height": 600,
+        "name": "demo",
+        "platforms": [
+          {
+            "h": 50,
+            "w": 800,
+            "x": 0,
+            "y": 550
+          }
+        ],
+        "player_spawn": {
+          "x": 100,
+          "y": 450
+        },
+        "width": 800
+      },
+      "kind": "file",
+      "mime": "application/json",
+      "path": "levels/demo.json"
+    },
+    "levels-items": {
+      "kind": "items",
+      "of": "level"
+    }
+  },
+  "title": "Levels",
+  "transforms": {
+    "map-json": {
+      "config": {
+        "default": {},
+        "pointer": ""
+      },
+      "kind": "builtin",
+      "name": "pick",
+      "tests": [
+        {
+          "expect": {
+            "out": {
+              "json": {
+                "exit": {
+                  "x": 750,
+                  "y": 500
+                },
+                "height": 600,
+                "name": "demo",
+                "width": 800
+              }
+            }
+          },
+          "inputs": {
+            "in": {
+              "json": {
+                "exit": {
+                  "x": 750,
+                  "y": 500
+                },
+                "height": 600,
+                "name": "demo",
+                "width": 800
+              }
+            }
+          },
+          "name": "whole map passes through"
+        }
+      ]
+    },
+    "open-req": {
+      "in": {
+        "in": {
+          "mime": "application/json",
+          "mode": "event"
+        }
+      },
+      "kind": "builtin",
+      "name": "to-open",
+      "out": {
+        "out": {
+          "mime": "application/vnd.pipeui.open+json",
+          "mode": "event"
+        }
+      },
+      "tests": [
+        {
+          "expect": {
+            "out": {
+              "json": {
+                "path": "levels/demo.json",
+                "target": "file"
+              }
+            }
+          },
+          "inputs": {
+            "in": {
+              "json": {
+                "path": "levels/demo.json"
+              }
+            }
+          },
+          "name": "map path opens the file"
+        }
+      ]
+    },
+    "picked": {
+      "config": {
+        "default": {},
+        "pointer": "/items/0/fields"
+      },
+      "kind": "builtin",
+      "name": "pick",
+      "tests": [
+        {
+          "expect": {
+            "out": {
+              "json": {
+                "name": "demo",
+                "notes": "flat arena"
+              }
+            }
+          },
+          "inputs": {
+            "in": {
+              "json": {
+                "items": [
+                  {
+                    "fields": {
+                      "name": "demo",
+                      "notes": "flat arena"
+                    },
+                    "id": "demo",
+                    "key": "level/demo"
+                  }
+                ],
+                "kind": "level"
+              }
+            }
+          },
+          "name": "first level fields for the form"
+        }
+      ]
+    },
+    "refs": {
+      "config": {
+        "default": {},
+        "pointer": "/items/0"
+      },
+      "kind": "builtin",
+      "name": "pick",
+      "tests": [
+        {
+          "expect": {
+            "out": {
+              "json": {
+                "id": "demo",
+                "key": "level/demo"
+              }
+            }
+          },
+          "inputs": {
+            "in": {
+              "json": {
+                "items": [
+                  {
+                    "id": "demo",
+                    "key": "level/demo"
+                  }
+                ],
+                "kind": "level"
+              }
+            }
+          },
+          "name": "first level for refs"
+        }
+      ]
+    },
+    "refs-note": {
+      "config": {
+        "template": "Refs: {{#refs}}{{slot}}={{key}} {{/refs}}{{^refs}}none{{/refs}}"
+      },
+      "kind": "builtin",
+      "name": "template",
+      "out": {
+        "out": "text/plain"
+      },
+      "tests": [
+        {
+          "expect": {
+            "out": {
+              "text": "Refs: art=sprite/slime spells=spell/firebolt "
+            }
+          },
+          "inputs": {
+            "in": {
+              "json": {
+                "id": "demo",
+                "refs": [
+                  {
+                    "key": "sprite/slime",
+                    "slot": "art"
+                  },
+                  {
+                    "key": "spell/firebolt",
+                    "slot": "spells"
+                  }
+                ]
+              }
+            }
+          },
+          "name": "lists linked art and spells"
+        }
+      ]
+    },
+    "rows": {
+      "config": {
+        "default": [],
+        "pointer": "/items"
+      },
+      "kind": "builtin",
+      "name": "pick",
+      "tests": [
+        {
+          "expect": {
+            "out": {
+              "json": [
+                {
+                  "id": "demo",
+                  "key": "level/demo"
+                }
+              ]
+            }
+          },
+          "inputs": {
+            "in": {
+              "json": {
+                "items": [
+                  {
+                    "id": "demo",
+                    "key": "level/demo"
+                  }
+                ],
+                "kind": "level"
+              }
+            }
+          },
+          "name": "items become table rows"
+        }
+      ]
+    }
+  },
+  "ui": {
+    "children": [
+      {
+        "children": [
+          {
+            "kind": "text",
+            "style": "heading",
+            "text": "Levels"
+          },
+          {
+            "id": "new-level",
+            "kind": "button",
+            "label": "New level",
+            "style": "primary"
+          },
+          {
+            "id": "rebuild",
+            "kind": "button",
+            "label": "Build again",
+            "style": "secondary"
+          },
+          {
+            "kind": "badge",
+            "level": "pending",
+            "text": "Being set up"
+          }
+        ],
+        "gap": 8,
+        "kind": "row"
+      },
+      {
+        "children": [
+          {
+            "empty": "No levels yet",
+            "id": "board",
+            "kind": "table",
+            "sortable": true
+          },
+          {
+            "children": [
+              {
+                "height": 240,
+                "id": "map-view",
+                "kind": "code",
+                "language": "json",
+                "text": "Pick a level to see its map JSON"
+              },
+              {
+                "id": "level-form",
+                "kind": "form",
+                "schema": "level-fields",
+                "submit_label": "Save"
+              },
+              {
+                "id": "refs-line",
+                "kind": "text",
+                "style": "caption",
+                "text": "No linked art or spells yet"
+              }
+            ],
+            "gap": 8,
+            "kind": "column"
+          }
+        ],
+        "kind": "split",
+        "ratio": 0.5
+      }
+    ],
+    "gap": 8,
+    "kind": "column"
+  }
+}

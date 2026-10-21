@@ -63,6 +63,7 @@ use crate::service::{Service, Target};
 use approvals::Approvals;
 use assets::PanelAssets;
 pub(crate) use items::PanelDispatch;
+pub(crate) use items::part_status;
 use items::{ItemHost, PolyItems};
 use panels::{Known, Step};
 use polywright_core::pipe_status::AgentStatus;
@@ -70,7 +71,7 @@ use polywright_core::store::ItemStore;
 use ports::{BlockingSpawner, Fence, PolyFs};
 use runner::{PolyRunner, RunHost, RunNodes};
 use state::{Debounced, PolyState};
-pub(crate) use status::Dispatched;
+pub(crate) use status::{Dispatched, status_outputs};
 use status::{Going, StatusHub};
 use surfaces::gpu::GpuBackends;
 pub use surfaces::gpu::{LiveGpu, Textures};
@@ -96,7 +97,7 @@ struct Dirty {
 /// The project's pipeui driver and everything its ports share.
 pub(crate) struct Pipeui {
     /// Third-party transforms (JS and wasm).
-    transforms: Arc<dyn TransformRunner>,
+    pub(crate) transforms: Arc<dyn TransformRunner>,
     /// What the running panels may read and write.
     fence: Arc<Fence>,
     /// The panels' assets.

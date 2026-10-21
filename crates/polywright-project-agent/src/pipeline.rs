@@ -409,6 +409,7 @@ impl Service {
             .collect();
         self.fresh_workspace(&mut record)?;
         write_briefs(&record.workdir, &briefs);
+        crate::panel_smoke::write_agents(&record.workdir, &self.known_agents());
         let storage = self.panel_storage();
         let project = context::project_block(self.manifest().as_ref(), &self.project.name);
         let conversation = record
@@ -677,20 +678,28 @@ impl Service {
         let refusal = match building.scope.refuses(&id, &mut owned) {
             Some(why) => Err((id, why, true)),
             None => {
+                // A file that isn't JSON is mended first, not dropped.
+                self.mend_panel(&at, &id);
                 assets = workspace
                     .and_then(|(lander, workspace)| landing_assets(lander, workspace, &id, &owned));
                 let storage = building.storage;
                 let project = &self.project.root;
-                checked(&self.validate_panel, &output.content, at, |id| {
-                    LandingAssets::new(root, project, storage, id, assets.as_ref())
-                })
-                .and_then(|panel| self.kinds_fit(panel))
-                .and_then(|panel| write(root, building.storage, panel))
-                .map_err(|(id, why)| (id, why, false))
+                let landing =
+                    |id: &str| LandingAssets::new(root, project, storage, id, assets.as_ref());
+                checked(&self.validate_panel, &output.content, at, landing)
+                    .and_then(|panel| self.kinds_fit(panel))
+                    .and_then(|panel| {
+                        let smoke = self.smoke_fit(&panel, &landing(&panel.id), root)?;
+                        Ok((panel, smoke))
+                    })
+                    .and_then(|(panel, smoke)| {
+                        write(root, building.storage, panel).map(|panel| (panel, smoke))
+                    })
+                    .map_err(|(id, why)| (id, why, false))
             }
         };
-        let panel = match refusal {
-            Ok(panel) => panel,
+        let (panel, smoke) = match refusal {
+            Ok(built) => built,
             Err((id, why, outside)) => {
                 let task = &record.id.0;
                 tracing::warn!(%task, panel = %id, outside, ended, %why, "a builder's panel was refused");
@@ -736,6 +745,7 @@ impl Service {
         if again {
             building.repaired.insert(panel.id.clone());
         }
+        self.inspect_panel(root, &panel, smoke, again);
         let secs = building.started.elapsed().as_secs_f64();
         let task = &record.id.0;
         tracing::info!(%task, panel = %panel.id, landed, again, secs, "a panel was built");

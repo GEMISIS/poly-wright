@@ -10,7 +10,7 @@ use pipeui_core::recipes::{self, Recipe};
 pub const ITEM_RECIPES: &[Recipe] = &[
     Recipe {
         name: "item-board",
-        summary: "Every item of one kind in a table beside a preview of the picked one's first picture and clip; New and Make again start the project's agent (dispatch) on nothing or on the picked item.",
+        summary: "Every item of one kind in a table beside a preview of the picked one's first picture and clip; New and Make again start the project's agent (dispatch) on nothing or on the picked item, with the agent's live state (agent_status) on a badge and the buttons busy while it works.",
         panel: include_str!("pipe_recipes/item-board/panel.json"),
         assets: &[
             (
@@ -29,7 +29,7 @@ pub const ITEM_RECIPES: &[Recipe] = &[
     },
     Recipe {
         name: "item-editor",
-        summary: "One item at a time, chosen from a dropdown: its fields in a form saved back to its record (item_update), its first picture, clip and sound beside a table of its files, and a Delete that always asks (item_delete).",
+        summary: "One item at a time, chosen from a dropdown: its fields in a form saved back to its record (item_update), its first picture, clip and sound beside a table of its files, a New that makes an empty one to fill in (item_create), and a Delete that always asks (item_delete).",
         panel: include_str!("pipe_recipes/item-editor/panel.json"),
         assets: &[
             (
@@ -48,11 +48,15 @@ pub const ITEM_RECIPES: &[Recipe] = &[
                 "transforms/forget.js",
                 include_str!("pipe_recipes/item-editor/transforms/forget.js"),
             ),
+            (
+                "transforms/blank.js",
+                include_str!("pipe_recipes/item-editor/transforms/blank.js"),
+            ),
         ],
     },
     Recipe {
         name: "timeline",
-        summary: "A kind's items in order with their clips and sounds: play the current one, play through to the next when it ends, pick one from the list, and move one earlier or later (its order field, through item_update).",
+        summary: "A kind's items in order with their clips and sounds: play the current one, play through to the next when it ends, pick one from the list, move one earlier or later (its order field, through item_update), and add one at the end (item_create).",
         panel: include_str!("pipe_recipes/timeline/panel.json"),
         assets: &[
             (
@@ -74,6 +78,10 @@ pub const ITEM_RECIPES: &[Recipe] = &[
             (
                 "transforms/move.js",
                 include_str!("pipe_recipes/timeline/transforms/move.js"),
+            ),
+            (
+                "transforms/append.js",
+                include_str!("pipe_recipes/timeline/transforms/append.js"),
             ),
         ],
     },

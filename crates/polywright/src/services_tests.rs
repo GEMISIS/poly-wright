@@ -134,6 +134,7 @@ fn the_project_agent_shuts_its_backend_down_before_join_returns() {
         transforms: Arc::new(pipeui_wasm::WasmRunner::new(Default::default())),
         surroundings: Default::default(),
         live_gpu: None,
+        panel_camera: None,
         project,
     };
     let threads = ServiceThreads::default();

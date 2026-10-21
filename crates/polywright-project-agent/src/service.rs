@@ -139,6 +139,8 @@ pub(crate) struct Service {
     pub(crate) credentials: Arc<dyn CredentialProvider>,
     pub(crate) backend: Arc<dyn Backend>,
     pub(crate) reasoner: Arc<dyn Reasoner>,
+    /// Draws built panels off screen, for their visual check.
+    pub(crate) camera: Option<Arc<dyn crate::PanelCamera>>,
     pub(crate) catalog: AgentCatalog,
     pub(crate) validate_panel: PanelValidator,
     pub(crate) runtime: Handle,
@@ -223,6 +225,7 @@ impl Service {
             credentials: parts.credentials,
             backend: parts.backend,
             reasoner: parts.reasoner,
+            camera: parts.panel_camera,
             catalog: parts.catalog,
             validate_panel: parts.validate_panel,
             runtime,
