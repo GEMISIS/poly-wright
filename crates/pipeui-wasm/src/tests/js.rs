@@ -512,3 +512,21 @@ fn the_jest_summarize_example_works() {
         json!([{"at": 1760000000000u64, "passed": 2, "failed": 1}])
     );
 }
+
+#[test]
+fn every_recipes_inline_tests_pass_in_the_bundled_engine() {
+    let catalog = pipeui_core::Catalog::baseline();
+    for recipe in pipeui_core::recipes::recipes() {
+        let report = pipeui_core::check(
+            &recipe.document(),
+            &catalog,
+            &recipe.reader(),
+            Some(runner()),
+        );
+        assert!(
+            report.is_ok() && report.warnings.is_empty(),
+            "{}:\n{report}",
+            recipe.name
+        );
+    }
+}

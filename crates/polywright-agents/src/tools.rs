@@ -46,7 +46,7 @@ pub(crate) const RESOLUTIONS: [&str; 4] = ["merged", "ours", "theirs", "unresolv
 
 /// What `live_view` on a dispatch means.
 const LIVE_VIEW_HELP: &str = "True when the task adds or fixes the client the user's app uses to \
-    render live into a panel's app_view: the specialist is then given the app view protocol to \
+    render live into a panel's live_view: the specialist is then given the live view protocol to \
     write the client from, and checks it with `polywright surface-test`. False otherwise.";
 
 const CATEGORY_HELP: &str = "What the decision is about. product: behaviour and scope. design: \

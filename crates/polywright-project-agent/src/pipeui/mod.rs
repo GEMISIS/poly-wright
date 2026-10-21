@@ -493,6 +493,7 @@ impl Service {
             panel,
             node,
             message,
+            ..
         } = &event
         {
             let mode = agent_sink::delivered_mode(&event);

@@ -173,18 +173,22 @@ pub trait Watcher: Send + Sync {
 
 // ── Commands ─────────────────────────────────────────────────────────────────
 
-/// What a command does, which decides whether it may run without asking.
+/// What a command does, which decides whether it may run without asking:
+/// `check`, `make`, `edit` and `run` are two-way doors, `external`,
+/// `spending` and `destructive` one-way. A document may still spell a
+/// two-way one by its old name ([`OldCategory`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CommandCategory {
-    /// Runs tests.
-    Testing,
-    /// Builds.
-    Build,
-    /// Generates or formats code in the project.
-    Code,
-    /// Lints or type-checks.
-    Lint,
+    /// Verifies or tests anything: a test suite, a linter, a spelling,
+    /// link or schema check.
+    Check,
+    /// Builds, renders, exports or converts, locally.
+    Make,
+    /// Changes the project's files: generates, formats, rewrites.
+    Edit,
+    /// Runs something locally: an app, a game, a simulation, a server.
+    Run,
     /// Reaches outside the machine (deploys, publishes, calls services).
     External,
     /// Costs money.
@@ -196,10 +200,10 @@ pub enum CommandCategory {
 impl CommandCategory {
     /// Every category, in a stable order.
     pub const ALL: [CommandCategory; 7] = [
-        Self::Testing,
-        Self::Build,
-        Self::Code,
-        Self::Lint,
+        Self::Check,
+        Self::Make,
+        Self::Edit,
+        Self::Run,
         Self::External,
         Self::Spending,
         Self::Destructive,
@@ -214,14 +218,81 @@ impl CommandCategory {
     /// The lowercase name the document uses.
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Testing => "testing",
-            Self::Build => "build",
-            Self::Code => "code",
-            Self::Lint => "lint",
+            Self::Check => "check",
+            Self::Make => "make",
+            Self::Edit => "edit",
+            Self::Run => "run",
             Self::External => "external",
             Self::Spending => "spending",
             Self::Destructive => "destructive",
         }
+    }
+}
+
+/// An old name for a two-way [`CommandCategory`], still read: `testing`
+/// and `lint` are `check`, `build` is `make` and `code` is `edit`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OldCategory {
+    /// Now [`CommandCategory::Check`].
+    Testing,
+    /// Now [`CommandCategory::Make`].
+    Build,
+    /// Now [`CommandCategory::Edit`].
+    Code,
+    /// Now [`CommandCategory::Check`].
+    Lint,
+}
+
+impl OldCategory {
+    /// Every old name, in a stable order.
+    pub const ALL: [OldCategory; 4] = [Self::Testing, Self::Build, Self::Code, Self::Lint];
+
+    /// The lowercase name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Testing => "testing",
+            Self::Build => "build",
+            Self::Code => "code",
+            Self::Lint => "lint",
+        }
+    }
+
+    /// The category it names now.
+    pub fn now(self) -> CommandCategory {
+        match self {
+            Self::Testing | Self::Lint => CommandCategory::Check,
+            Self::Build => CommandCategory::Make,
+            Self::Code => CommandCategory::Edit,
+        }
+    }
+}
+
+/// A command's `category` as its document spells it: today's name, or an
+/// old one kept as written, so the command's template hash, and every
+/// "always allow" pinned to it, doesn't change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum CategoryName {
+    /// Today's name.
+    Current(CommandCategory),
+    /// An old name.
+    Old(OldCategory),
+}
+
+impl CategoryName {
+    /// The category it names.
+    pub fn category(self) -> CommandCategory {
+        match self {
+            Self::Current(category) => category,
+            Self::Old(old) => old.now(),
+        }
+    }
+}
+
+impl From<CommandCategory> for CategoryName {
+    fn from(category: CommandCategory) -> Self {
+        Self::Current(category)
     }
 }
 
@@ -414,7 +485,7 @@ pub enum SurfaceEvent {
 pub type SurfaceSink = Arc<dyn Fn(SurfaceEvent) + Send + Sync>;
 
 /// Live app views: the sessions, sockets and frames between a command's
-/// running app and the `app_view`s showing it. The engine never sees a
+/// running app and the `live_view`s showing it. The engine never sees a
 /// frame; it sees descriptors, data and the app's emits.
 pub trait SurfaceHost: Send + Sync {
     /// Prepare `request`'s session before its process starts, delivering

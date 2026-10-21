@@ -23,7 +23,7 @@
 //! blueprint's `[graph]` table, embedded from `src/graphs/*.toml`. Every
 //! graph declares the same text inputs, [`SPECIALIST_INPUTS`] (the coder and
 //! the scaffolder also [`MAINTAINED_INPUT`], and the coder
-//! [`APP_VIEW_PROTOCOL_INPUT`]), then [`AUTONOMY_INPUT`], and
+//! [`LIVE_VIEW_PROTOCOL_INPUT`]), then [`AUTONOMY_INPUT`], and
 //! ends in an output stage that submits a Markdown summary. Every stage runs
 //! on [`MUSE_MODEL`] alone and never names a provider, so it runs on
 //! whichever route to Muse the user prefers in Leviath, and never on another
@@ -130,10 +130,10 @@ pub const MUSE_MODEL: &str = "muse-spark-1.3";
 /// describes updates too.
 pub const MAINTAINED_INPUT: &str = "maintained";
 
-/// One more input of the coder: the app view protocol (and how to run its
+/// One more input of the coder: the live view protocol (and how to run its
 /// check), given only to a task that adds or fixes the client an app uses
-/// to render live into a panel's `app_view`.
-pub const APP_VIEW_PROTOCOL_INPUT: &str = "app_view_protocol";
+/// to render live into a panel's `live_view`.
+pub const LIVE_VIEW_PROTOCOL_INPUT: &str = "live_view_protocol";
 
 /// Every built-in agent.
 pub fn catalog() -> AgentCatalog {

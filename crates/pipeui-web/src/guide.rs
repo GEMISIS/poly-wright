@@ -39,14 +39,16 @@ graph"). Prefer native elements: they are faster, accessible, and themed.
 - What goes wrong in the page (an uncaught error, an unhandled rejection, a
   file that didn't load, blocked code) is reported back: it shows on the
   element and reaches you when the user asks you to fix it.
-- To preview an app with no web UI, read its UI code (layouts, widgets,
-  sizes, labels, styles) and draw a faithful mock with the app-mock recipe;
-  never reduce it to a text summary. Use the app's own colours and fonts
-  for the mocked window, not `--pw-` variables, and mirror its simple
+- To preview something with a visual interface and no web UI (a desktop
+  app, a device screen, a plugin's window), read its source (layouts,
+  widgets, sizes, labels, styles) and draw a faithful mock with the
+  app-mock recipe; never reduce it to a text summary. Use its own colours
+  and fonts for the mock, not `--pw-` variables, and mirror its simple
   behaviour in JS. A custom-rendered mock declares ports for its
   interactive parts (`out`: the widget used and the mock's state; `in`: a
   state to show) so pipes, transforms, sinks and commands can drive it and
-  react to it like any element.
+  react to it like any element. Its edits reach the real thing through an
+  "Apply to project" button and an `agent` sink with `mode: change`.
 - Style with the theme's CSS variables (`var(--pw-base)`, `var(--pw-text)`,
   `var(--pw-accent)`, `var(--pw-font)`, ...); `pipeui.theme()` and
   `pipeui.onTheme(cb)` give the values and their changes.

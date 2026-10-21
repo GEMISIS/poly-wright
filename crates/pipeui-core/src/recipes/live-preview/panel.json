@@ -1,0 +1,28 @@
+{
+  "pipeui": 1,
+  "id": "live-preview",
+  "title": "Live preview",
+  "description": "Runs what the project draws (a game, a simulation, a renderer, a visualiser) and shows it live in the panel, answering mouse and keyboard, with its log below. ./run-preview stands for the project's own command that starts it. The program includes a live view client that does nothing unless PolyWright launches it; adding one is a change to the project, so ask first.",
+  "ui": {"kind": "column", "gap": 8, "children": [
+    {"kind": "row", "gap": 8, "children": [
+      {"kind": "button", "id": "run", "label": "Run", "style": "primary", "icon": "play"},
+      {"kind": "button", "id": "stop", "label": "Stop", "style": "secondary"}
+    ]},
+    {"kind": "live_view", "id": "view", "src": "preview", "height": 480, "placeholder": "Press Run to start the preview"},
+    {"kind": "log", "id": "log", "height": 160}
+  ]},
+  "commands": {
+    "preview": {
+      "argv": ["./run-preview"],
+      "category": "run",
+      "on_busy": "restart",
+      "surface": {"profiles": ["gpu", "file"], "hidden": "throttle"}
+    }
+  },
+  "pipes": [
+    {"from": "run.click", "to": "preview.run"},
+    {"from": "stop.click", "to": "preview.cancel"},
+    {"from": "preview.state", "to": "run.busy"},
+    {"from": "preview.output", "to": "log.append"}
+  ]
+}

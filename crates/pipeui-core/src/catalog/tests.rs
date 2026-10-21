@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use crate::doc::{Sink, Source};
+use crate::doc::{AgentMode, Sink, Source};
 use crate::host::Storage;
 use crate::mime::{Mime, MimePattern};
 use crate::path::{ProjectPath, is_node_id};
@@ -39,7 +39,7 @@ const PLAN_KINDS: [&str; 30] = [
     "select",
     "form",
     "webview",
-    "app_view",
+    "live_view",
 ];
 
 #[test]
@@ -169,9 +169,9 @@ fn web_surfaces_and_containers() {
 }
 
 #[test]
-fn app_view_is_a_native_input_sized_like_a_web_surface() {
+fn live_view_is_a_native_input_sized_like_a_web_surface() {
     let catalog = Catalog::baseline();
-    let view = catalog.get("app_view").unwrap();
+    let view = catalog.get("live_view").unwrap();
     assert_eq!(view.surface, Surface::Native);
     assert!(INPUT_KINDS.contains(&view.kind) && view.emit("click").is_none());
     assert!(view.prop("height").is_some() && view.prop("fill").is_some());
@@ -285,8 +285,8 @@ fn generated_outputs_name_every_kind() {
         "Style with the --pw-* variables.",
         "a file explorer, an outline, a table of contents, any hierarchy. Use it, not a webview, for these.",
         "ask the user before adding it",
-        "app view protocol spec",
-        "Start from the game-preview or level-editor recipe.",
+        "live view protocol spec",
+        "Start from the live-preview recipe, or level-editor for a view wired to the panel's data.",
         "A live surface: give it height or fill; never inside a scroll.",
     ] {
         assert!(guide.contains(line), "{line}");
@@ -459,7 +459,14 @@ fn node_ports_follow_their_kind() {
             "set",
             0,
         ),
-        (Sink::Agent { label: None }, "send", 0),
+        (
+            Sink::Agent {
+                label: None,
+                mode: AgentMode::Ask,
+            },
+            "send",
+            0,
+        ),
         (Sink::Notify { title: None }, "send", 0),
         (Sink::Open {}, "open", 0),
     ];
@@ -485,4 +492,30 @@ fn the_table_helpers_build_what_they_say() {
     assert_eq!(nodes::port("q", &[], PortMode::Event, "d").name, "q");
     assert!(!shape::opt("o", shape::Ty::Str, "d").required);
     assert!(shape::req("r", shape::Ty::Str, "d").required);
+}
+
+#[test]
+fn the_category_field_lists_every_category_and_reads_the_old_names() {
+    let field = shape::COMMAND
+        .iter()
+        .find(|field| field.name == "category")
+        .unwrap();
+    let shape::Ty::Renamed(current, old) = field.ty else {
+        unreachable!("category is renamed")
+    };
+    let names: Vec<_> = crate::host::CommandCategory::ALL
+        .iter()
+        .map(|category| category.as_str())
+        .collect();
+    assert_eq!(current, names.as_slice());
+    let old_names: Vec<_> = crate::host::OldCategory::ALL
+        .iter()
+        .map(|category| category.as_str())
+        .collect();
+    assert_eq!(old, old_names.as_slice());
+    let schema = Catalog::baseline().json_schema().to_string();
+    assert!(
+        !schema.contains("\"testing\""),
+        "the schema teaches only today's names"
+    );
 }

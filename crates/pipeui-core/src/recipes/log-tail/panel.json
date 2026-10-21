@@ -1,7 +1,7 @@
 {
   "pipeui": 1,
   "id": "log-tail",
-  "title": "App log",
+  "title": "Log",
   "description": "Shows the end of logs/app.log as it grows, filtered as you type, with a count of errors.",
   "ui": {"kind": "column", "gap": 8, "children": [
     {"kind": "row", "gap": 8, "children": [

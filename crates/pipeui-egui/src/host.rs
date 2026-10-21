@@ -210,7 +210,7 @@ pub trait RenderHost {
     /// emitted, as `(port, payload)`.
     fn extension(&mut self, ui: &mut Ui, extension: Extension<'_>) -> Vec<(String, Payload)>;
     /// Where live app views get their frames and send input first; `None`
-    /// (the default) for a host with no live views, whose `app_view`s show
+    /// (the default) for a host with no live views, whose `live_view`s show
     /// their status and send input on their `input` port.
     fn frames(&mut self) -> Option<&mut dyn FrameHost> {
         None

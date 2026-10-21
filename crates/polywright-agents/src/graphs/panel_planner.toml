@@ -253,7 +253,7 @@ For each panel decide, in a few lines:
   file;
 - every command it runs: its exact argv (argv[0] a program, never a shell
   line), what runs it (a button, a file change, a timer) and its category
-  (testing, build, code, lint, external, spending or destructive; deploying
+  (check, make, edit, run, external, spending or destructive; deploying
   or publishing is external, and always asks the user);
 - every transform: what it does, and its input and output media types (a
   builtin when one fits, else a small JS file in transforms/);
@@ -280,21 +280,23 @@ nothing native can show what a panel needs (a map, a custom canvas), plan a
 webview: a page in the panel's own folder, web/, with the ports it takes and
 emits. A panel with a webview always gets a note saying why nothing native
 fit: that note is a request for an element PolyWright does not have yet.
-To preview an app with no web UI (a desktop app whose UI is built in code),
-plan a faithful mock from the app-mock recipe: name the UI source files to
-read (layouts, widgets, sizes, labels, styles), never a text summary.
+To preview an interface with no web UI (a desktop app, a device screen, a
+plugin's window, built in code), plan a faithful mock from the app-mock
+recipe: name the source files to read (layouts, widgets, sizes, labels,
+styles), never a text summary.
 
-A live view of the app itself (an app_view) only when "Live app views" in
-`guide` says it fits, with the evidence in `survey`: an app the project
-builds that renders itself, which the user wants to see or drive live. You
-may propose one when it fits; never plan one for a project without such an
-app. The app needs a client, which changes the user's project and which no
-builder writes. If its code has none (no `PIPEUI_VIEW` in it), ask the user
-with ask_user_confirm before planning the view, whatever `autonomy` says:
-the client is a little code in the app's own language that does nothing
-unless PolyWright launches the app. If they decline, or no answer comes,
+A live view (a live_view) only when "Live views" in `guide` says it fits,
+with the evidence in `survey`: something the project runs that draws its
+own picture (a game, a simulation, a renderer, a visualiser), which the
+user wants to watch or drive live. You may propose one when it fits; never
+plan one for a project that runs nothing that draws. The program needs a
+client, which changes the user's project and which no builder writes. If
+its code has none (no `PIPEUI_VIEW` in it), ask the user with
+ask_user_confirm before planning the view, whatever `autonomy` says: the
+client is a little code in the program's own language that does nothing
+unless PolyWright launches it. If they decline, or no answer comes,
 plan no live view and say so in notes. If they agree, plan the panel from
-game-preview or level-editor, with the command's exact argv, and say in
+live-preview or level-editor, with the command's exact argv, and say in
 notes that the client must be added by a coder task (live_view) before the
 view shows anything.
 

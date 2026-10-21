@@ -44,7 +44,7 @@ fn the_protocol_says_how_to_run_its_check() {
 
 #[test]
 fn only_a_live_view_task_gets_the_protocol() {
-    let coder = definition(json!({"inputs": [{"name": "task"}, {"name": APP_VIEW_PROTOCOL}]}));
+    let coder = definition(json!({"inputs": [{"name": "task"}, {"name": LIVE_VIEW_PROTOCOL}]}));
     let mut plain = args(false);
     assert_eq!(give(&mut plain, &coder, None), None);
     assert_eq!(plain, args(false));
@@ -52,7 +52,7 @@ fn only_a_live_view_task_gets_the_protocol() {
     let mut live = args(true);
     assert_eq!(
         give(&mut live, &coder, None),
-        Some((APP_VIEW_PROTOCOL.to_string(), protocol(None)))
+        Some((LIVE_VIEW_PROTOCOL.to_string(), protocol(None)))
     );
     assert_eq!(live, args(true), "the task itself is unchanged");
 }
@@ -65,7 +65,7 @@ fn a_graph_without_the_input_gets_it_in_its_task() {
         assert_eq!(
             live.task,
             format!(
-                "Add the client.\n\n# The app view protocol\n\n{}",
+                "Add the client.\n\n# The live view protocol\n\n{}",
                 protocol(None)
             )
         );

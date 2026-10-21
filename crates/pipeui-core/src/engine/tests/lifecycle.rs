@@ -18,7 +18,7 @@ fn everything() -> Compiled {
             "t",
             json!({"kind": "js", "src": "t.js", "in": {"x": "application/json"}, "out": {}}),
         )
-        .command("cmd", json!({"argv": ["make"], "category": "build"}))
+        .command("cmd", json!({"argv": ["make"], "category": "make"}))
         .sink("write", json!({"kind": "file", "path": "cfg.json"}))
         .sink("save", json!({"kind": "state", "attach": "cfg.json"}))
         .sink("plain", json!({"kind": "state"}))
@@ -102,7 +102,7 @@ fn closing_stops_runs_watches_and_transforms() {
             "button",
             &[("click", PortMode::Event), ("v", PortMode::Value)],
         )
-        .command("cmd", json!({"argv": ["make"], "category": "build"}))
+        .command("cmd", json!({"argv": ["make"], "category": "make"}))
         .transform(
             "t",
             json!({"kind": "js", "src": "t.js", "in": {"x": "application/json"}, "out": {}}),
@@ -175,7 +175,7 @@ fn preview_engines_read_but_never_write_or_run() {
             "input",
             &[("value", PortMode::Value), ("click", PortMode::Event)],
         )
-        .command("cmd", json!({"argv": ["make"], "category": "build"}))
+        .command("cmd", json!({"argv": ["make"], "category": "make"}))
         .sink("write", json!({"kind": "file", "path": "a.txt"}))
         .sink("chat", json!({"kind": "agent"}))
         .edge("input.click", "cmd.run")
@@ -208,7 +208,7 @@ fn before() -> Compiled {
         .source("panel", json!({"kind": "panel"}))
         .source("gone", json!({"kind": "file", "path": "gone.txt"}))
         .source("tick", json!({"kind": "timer", "every_ms": 1000}))
-        .command("cmd", json!({"argv": ["old"], "category": "build"}))
+        .command("cmd", json!({"argv": ["old"], "category": "make"}))
         .edge("input.value", "out.value")
         .edge_with("input.value", "out.held", |e| e.debounce_ms = Some(500))
         .edge("input.click", "cmd.run")
@@ -230,7 +230,7 @@ fn reloads_keep_values_and_replay_them_to_new_edges() {
         .source("panel", json!({"kind": "panel"}))
         .source("fresh", json!({"kind": "panel"}))
         .source("tick", json!({"kind": "timer", "every_ms": 1000}))
-        .command("cmd", json!({"argv": ["new"], "category": "build"}))
+        .command("cmd", json!({"argv": ["new"], "category": "make"}))
         .edge("input.value", "out.value")
         .edge("input.value", "more.value")
         .edge("input.click", "more.click")

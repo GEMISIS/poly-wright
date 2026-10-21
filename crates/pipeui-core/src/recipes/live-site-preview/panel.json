@@ -1,7 +1,7 @@
 {
   "pipeui": 1,
-  "id": "app-preview",
-  "title": "App preview",
+  "id": "site-preview",
+  "title": "Site preview",
   "description": "Serves the project's site/ folder and reloads it as files change; CSS-only changes re-link without a flash.",
   "ui": {
     "kind": "webview",

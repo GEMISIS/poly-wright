@@ -1,0 +1,98 @@
+{
+  "pipeui": 1,
+  "id": "media",
+  "title": "Media",
+  "description": "The project's pictures and clips under media/, kept current: a table of every file and the picked one shown beside it, a picture in the picture tab and a clip in the video tab. Open shows the picked file in the project.",
+  "ui": {"kind": "column", "gap": 8, "children": [
+    {"kind": "row", "gap": 8, "children": [
+      {"kind": "text", "id": "picked", "text": "Pick a file", "style": "caption"},
+      {"kind": "button", "id": "open", "label": "Open", "style": "secondary"}
+    ]},
+    {"kind": "split", "ratio": 0.35, "children": [
+      {"kind": "table", "id": "files", "sortable": true, "empty": "No pictures or clips under media/", "height": 420,
+       "columns": [{"key": "path", "label": "File"}, {"key": "size", "label": "Bytes", "type": "number"}]},
+      {"kind": "tabs", "id": "viewer", "labels": ["Picture", "Video"], "children": [
+        {"kind": "image", "id": "picture", "alt": "The picked picture", "fit": "contain", "height": 400},
+        {"kind": "video", "id": "clip", "height": 400, "fit": "contain"}
+      ]}
+    ]}
+  ]},
+  "sources": {
+    "media-files": {"kind": "files", "globs": [
+      "media/**/*.png", "media/**/*.jpg", "media/**/*.jpeg", "media/**/*.gif", "media/**/*.webp",
+      "media/**/*.mp4", "media/**/*.webm", "media/**/*.mov"
+    ]}
+  },
+  "transforms": {
+    "listing": {
+      "kind": "builtin",
+      "name": "pick",
+      "in": {"in": "application/vnd.pipeui.files+json"},
+      "out": {"out": "application/json"},
+      "config": {"pointer": "/files", "default": []}
+    },
+    "show": {
+      "kind": "js",
+      "src": "transforms/show.js",
+      "in": {
+        "select": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
+        "files": "application/vnd.pipeui.files+json"
+      },
+      "out": {
+        "picture": "application/vnd.pipeui.file-ref+json",
+        "clip": "application/vnd.pipeui.file-ref+json",
+        "tab": "application/json",
+        "name": "text/plain",
+        "picked": "application/json"
+      },
+      "fire": ["select"],
+      "tests": [
+        {"name": "a picture shows in the picture tab",
+         "inputs": {"select": {"json": {"type": "select", "hit": {"row": 0}}},
+                    "files": {"json": {"files": [{"path": "media/cover.png"}]}}},
+         "expect": {"picture": {"json": {"path": "media/cover.png"}}, "tab": {"json": 0},
+                    "name": {"text": "media/cover.png"}, "picked": {"json": {"path": "media/cover.png"}}}},
+        {"name": "a clip shows in the video tab",
+         "inputs": {"select": {"json": {"type": "select", "hit": {"row": 1}}},
+                    "files": {"json": {"files": [{"path": "media/cover.png"}, {"path": "media/trailer.MP4"}]}}},
+         "expect": {"clip": {"json": {"path": "media/trailer.MP4"}}, "tab": {"json": 1}}}
+      ]
+    },
+    "open-picked": {
+      "kind": "js",
+      "src": "transforms/show.js",
+      "in": {
+        "click": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
+        "picked": {"mime": "application/json", "optional": true}
+      },
+      "out": {"open": {"mime": "application/json", "mode": "event"}},
+      "fire": ["click"],
+      "config": {"action": "open"},
+      "tests": [
+        {"inputs": {"click": {"json": {"type": "click"}}, "picked": {"json": {"path": "media/cover.png"}}},
+         "expect": {"open": {"json": {"path": "media/cover.png"}}}}
+      ]
+    },
+    "to-open": {
+      "kind": "builtin",
+      "name": "to-open",
+      "in": {"in": {"mime": "application/json", "mode": "event"}},
+      "out": {"out": {"mime": "application/vnd.pipeui.open+json", "mode": "event"}}
+    }
+  },
+  "sinks": {
+    "open-file": {"kind": "open"}
+  },
+  "pipes": [
+    {"from": "media-files.value", "to": "files.value", "via": ["listing"]},
+    {"from": "files.select", "to": "show.select"},
+    {"from": "media-files.value", "to": "show.files"},
+    {"from": "show.picture", "to": "picture.src"},
+    {"from": "show.clip", "to": "clip.src"},
+    {"from": "show.tab", "to": "viewer.selected"},
+    {"from": "show.name", "to": "picked.value"},
+    {"from": "open.click", "to": "open-picked.click"},
+    {"from": "show.picked", "to": "open-picked.picked"},
+    {"from": "open-picked.open", "to": "open-file.open", "via": ["to-open"]}
+  ]
+}

@@ -26,6 +26,9 @@ error with a pointer to it.
 Only elements that a pipe or param names need an \"id\". Ids are 1-64 lowercase letters, \
 digits, \"-\" and \"_\", starting with a letter, and are shared by elements, sources, \
 transforms, commands and sinks.
+
+A panel lays out to its width, which may be a phone's: rows wrap and tables cut long cells \
+short, so never rely on fixed widths.
 ";
 
 /// The rules for pipes, after the generated sections.
@@ -40,6 +43,11 @@ is an error. A collected text stream may feed a JSON port: it is parsed as JSON.
 - Types: an accepted application/json also takes every +json type; text/* takes any text \
 type; */* takes anything. A file source's value has the type of its \"mime\" (or its \
 extension).
+- A command's state (vnd.pipeui.run+json) pipes straight into a badge (running, succeeded, or \
+failed with its exit status), a progress or a button's busy. An open sink takes an open \
+request, a file ref, a path or an element event: pipe other JSON that names a file \
+({\"path\": ...} or {\"href\": ...}) through the to-open builtin. When types don't fit, the \
+check's hint names a builtin that converts them, when there is one.
 - \"application/json; schema=<name>\" names a schema in \"schemas\". When both ends name a \
 schema (or the producer is a well-known type), the producer's must be at least as strict as \
 the consumer's. Otherwise values are checked when they arrive; file sinks always validate.
@@ -48,7 +56,10 @@ output. \"debounce_ms\" waits for quiet before passing a value on.
 - Cycles are allowed only through storage: a state or file sink and the source that reads it \
 back. Anything else that feeds itself is an error.
 - Buttons do things by piping click to a command's run; never route actions through chat. \
-The agent sink is the one explicit way to message the agent.
+The agent sink is the one explicit way to message the agent. Its mode says what the message \
+is: ask (the default), a message for chat; change, a change for the agent to make to the \
+project, such as an \"Apply to project\" button sending a mock's edits as JSON saying what \
+should differ.
 ";
 
 /// The rules for commands.
@@ -61,39 +72,41 @@ a shell.
 env names are literal. Every placeholder needs a param: {\"from\": \"node.port\", \
 \"pointer\": \"/field\", \"pattern\": \"[a-z0-9-]+\"} or {..., \"enum\": [\"a\", \"b\"]}. A \
 value that doesn't fully match is refused, and the command doesn't run.
-- category decides approval: testing, build, code and lint follow the project's autonomy \
-(the user may \"always allow\" them); external, spending and destructive always ask.
+- category decides approval. check (verify or test anything), make (build, render, export \
+or convert locally), edit (change the project's files) and run (run something locally) follow \
+the project's autonomy (the user may \"always allow\" them); external (anything that leaves \
+the machine: publish, upload, deploy, send), spending and destructive always ask.
 - Anything can run a command: a click, a trigger (a file change, a timer, another command's \
 exit). Triggers from anything but an element wait min_interval_ms (default 1000) between \
 runs, so a command that rewrites the files that trigger it can't loop. on_busy says what a \
 run signal does while it runs: ignore (default), restart, or queue one more.
 - Ports: run and cancel in; stdout, stderr, output (text streams), exit and state out. Pipe \
 state to a button's busy or a progress element.
-- With \"surface\" (see Live app views) it also emits surface, title and cursor, accepts \
+- With \"surface\" (see Live views) it also emits surface, title and cursor, accepts \
 input and size, and takes its app's own \"ports\": {\"in\": {...}, \"out\": {...}}, declared \
 like a webview's. ports without surface is an error.
 ";
 
-/// When and how to show a running app live.
+/// When and how to show something running live.
 const LIVE_VIEWS: &str = "\
-# Live app views
+# Live views
 
-- Use an app_view only for an app the project builds that renders itself (a game engine, a \
-GPU or immediate-mode canvas, a native UI toolkit), when the user wants to see or drive it \
-live: a game preview, a level or scene editor, a simulation viewport, a live render. For \
-pictures use image, for models model3d, for clips video, for data table, chart, graph or \
-tree, and for a web app a webview with serve.
-- Declare \"surface\": {} on the command that runs the app (category build, on_busy restart, \
-a panel.open trigger to start it with the panel), and show it with {\"kind\": \"app_view\", \
+- A live_view is a live view of something the project runs that draws its own picture: a \
+game, a simulation, a renderer, a visualiser, a plotter, an editor viewport. Use it when the \
+user wants to watch or drive that picture as it changes. For a still picture use image, for \
+a model model3d, for a clip video, for data table, chart, graph or tree, and for a web page a \
+webview with serve.
+- Declare \"surface\": {} on the command that runs it (category run, on_busy restart, a \
+panel.open trigger to start it with the panel), and show it with {\"kind\": \"live_view\", \
 \"id\": \"view\", \"src\": \"<command>\", \"fill\": true}: src pipes the command's surface to \
-the view and the view's input and size back. Declare the app's data ports in the command's \
-\"ports\" and pipe tree, form or select values in and its emits out like any port. Pipe the \
-command's output to a log.
-- The app needs a small client, written in its own language from the PolyWright app view \
+the view and the view's input and size back. Declare the program's data ports in the \
+command's \"ports\" and pipe tree, form or select values in and its emits out like any port. \
+Pipe the command's output to a log.
+- The program needs a small client, written in its own language from the PolyWright live view \
 protocol spec you are given, that does nothing unless PolyWright launches it. It is a change \
 to the user's project: ask the user before adding it, and never offer a live view to a \
-project with no such app.
-- Start from the game-preview or level-editor recipe.
+project that runs nothing that draws its own picture.
+- Start from the live-preview recipe, or level-editor for a view wired to the panel's data.
 ";
 
 /// The open targets section, before the generated targets.
@@ -120,8 +133,11 @@ pipeui.on(port, callback) then pipeui.ready(), and send results with pipeui.emit
 - Style with the --pw-* variables.
 - Inline <script> blocks run; inline on*= handlers and javascript: URLs are blocked (use \
 addEventListener). The page's errors are reported back on the element.
-- To preview an app with no web UI, draw a faithful mock of its UI code with the app-mock \
-recipe, with ports for its interactive parts; never reduce it to a text summary.
+- To preview something with a visual interface and no web UI (a desktop app, a device \
+screen, a plugin's window), draw a faithful mock of it from its source with the app-mock \
+recipe, with ports for its interactive parts; never reduce it to a text summary. To apply the \
+mock's edits to the real thing, pipe them to an agent sink with mode change: the agent \
+changes the source, and the mock is redrawn from it.
 - Use bundled libraries by name; there's no network unless declared in \"capabilities\" and \
 the user allows it.
 - Give it a \"height\" or \"fill\"; a web surface never sits inside a scroll.
@@ -211,7 +227,7 @@ fn element(out: &mut String, spec: &ElementSpec) {
     let _ = writeln!(out, "\n## {}\n{}", spec.kind, spec.summary);
     if let Surface::Web(_) = spec.surface {
         out.push_str("A web surface: give it height or fill; never inside a scroll.\n");
-    } else if spec.kind == "app_view" {
+    } else if spec.kind == "live_view" {
         out.push_str("A live surface: give it height or fill; never inside a scroll.\n");
     }
     for (side, ports) in [("accepts", spec.accepts), ("emits", spec.emits)] {
@@ -319,7 +335,7 @@ fn ty_name(ty: Ty) -> String {
         Ty::Pattern => "regex".to_owned(),
         Ty::Schema => "JSON Schema".to_owned(),
         Ty::Json => "json".to_owned(),
-        Ty::Enum(allowed) => allowed.join(" | "),
+        Ty::Enum(allowed) | Ty::Renamed(allowed, _) => allowed.join(" | "),
         Ty::List(item) => format!("list of {}", ty_name(*item)),
         Ty::Map(Key::Id, item) => format!("id -> {}", ty_name(*item)),
         Ty::Map(Key::Env, item) => format!("NAME -> {}", ty_name(*item)),

@@ -13,12 +13,12 @@ use pipeui_core::payload::Signal;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::app_view::{self, AppState};
 use crate::decode::prop_bool;
 use crate::elements::{self, Cx};
 use crate::form::FormState;
 use crate::graph::GraphState;
 use crate::host::RenderHost;
+use crate::live_view::{self, AppState};
 use crate::log::LogBuffer;
 use crate::tree::TreeState;
 
@@ -292,7 +292,7 @@ impl PanelView {
             events: Vec::new(),
         };
         elements::element(ui, &self.root, "/ui", &mut cx);
-        app_view::sweep(&mut cx, Some(ui.ctx().cumulative_pass_nr()));
+        live_view::sweep(&mut cx, Some(ui.ctx().cumulative_pass_nr()));
         cx.events
     }
 
@@ -309,7 +309,7 @@ impl PanelView {
             piped: &self.piped,
             events: Vec::new(),
         };
-        app_view::sweep(&mut cx, None);
+        live_view::sweep(&mut cx, None);
         cx.events
     }
 

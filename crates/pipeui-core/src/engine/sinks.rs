@@ -87,10 +87,15 @@ impl Engine {
                     self.save_state(node, key, &last);
                 }
             }
-            Sink::Agent { .. } => {
+            Sink::Agent { mode, .. } => {
                 for message in payloads {
                     let node = node.to_owned();
-                    self.out.push(Effect::Agent { node, message });
+                    let mode = *mode;
+                    self.out.push(Effect::Agent {
+                        node,
+                        mode,
+                        message,
+                    });
                 }
             }
             Sink::Notify { title } => {

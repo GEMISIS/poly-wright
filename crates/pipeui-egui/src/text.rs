@@ -110,7 +110,7 @@ pub(crate) fn progress(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
     let prop = el.str("label").map(str::to_owned);
     match shown {
         Shown::Busy(label) => {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.add(egui::Spinner::new());
                 let label = prop.or(label).unwrap_or_default();
                 ui.label(egui::RichText::new(label).color(theme.text_secondary));

@@ -162,8 +162,10 @@ fn toggles_flip() {
 fn selects_pick_options() {
     let mut harness = harness(json!({"kind": "column", "children": [
         {"kind": "select", "id": "r", "label": "Region", "options": ["us", {"value": 2, "label": "Two"}, {"value": "eu"}]},
-        {"kind": "select", "id": "p", "label": "Port"}
+        {"kind": "select", "id": "p", "label": "Port"},
+        {"kind": "select", "id": "unlabelled", "options": ["x"]}
     ]}));
+    harness.get_by_label(crate::controls::CHOICE);
     harness.get_by_label("Region").click();
     harness.run_ok();
     harness.get_by_label("Two").click();

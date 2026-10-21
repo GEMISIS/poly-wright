@@ -1,4 +1,4 @@
-//! pipeui's `app_view` element as a panel shows it: a game's live frame
+//! pipeui's `live_view` element as a panel shows it: a game's live frame
 //! (a deterministic picture standing in for the app's), a view whose app
 //! hasn't connected yet, and a real fake app's frame, through a hub view
 //! and the window's own frame host.
@@ -13,26 +13,26 @@ use pipeui_surface::fake::{FakeApp, Script};
 use pipeui_surface::{
     Event, Hub, HubConfig, LiveView, Seams, Size, SurfaceRegistry, View, ViewConfig,
 };
-use polywright_ui::{LiveFrames, app_view_preview};
+use polywright_ui::{LiveFrames, live_view_preview};
 use polywright_ui::theme::{Tone, space};
 use polywright_ui::widgets::{Header, page_header, tag};
 use serde_json::{Value, json};
 
 use super::{Kind, Scene};
 
-/// The app view scenes.
+/// The live view scenes.
 pub fn scenes() -> Vec<Scene> {
     vec![
         Scene {
-            name: "app-view-live",
+            name: "live-view-live",
             kind: Kind::Ui(live),
         },
         Scene {
-            name: "app-view-waiting",
+            name: "live-view-waiting",
             kind: Kind::Ui(waiting),
         },
         Scene {
-            name: "app-view-fakeapp",
+            name: "live-view-fakeapp",
             kind: Kind::Ui(fake_app),
         },
     ]
@@ -108,14 +108,14 @@ fn descriptor(status: &str) -> Value {
 /// The page around the view.
 fn page(ui: &mut Ui, subtitle: &str, src: &Value, frames: &mut dyn FrameHost) {
     let element = json!({
-        "kind": "app_view", "height": 460,
+        "kind": "live_view", "height": 460,
         "placeholder": "Press Run to start the game"
     });
     egui::Frame::NONE
         .inner_margin(Margin::symmetric(space::S8 as i8, 0))
         .show(ui, |ui| {
             let mut actions = |ui: &mut Ui| {
-                tag(ui, "app_view", Tone::Neutral);
+                tag(ui, "live_view", Tone::Neutral);
             };
             page_header(
                 ui,
@@ -127,7 +127,7 @@ fn page(ui: &mut Ui, subtitle: &str, src: &Value, frames: &mut dyn FrameHost) {
                 },
             );
             ui.add_space(space::S20);
-            app_view_preview(ui, &element, src, frames);
+            live_view_preview(ui, &element, src, frames);
         });
 }
 

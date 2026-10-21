@@ -226,7 +226,7 @@ fn wrong_types() {
             "in is an object",
         ),
         (
-            json!({"commands": {"c": {"argv": "x", "category": "build"}}}),
+            json!({"commands": {"c": {"argv": "x", "category": "make"}}}),
             "/commands/c/argv",
             "argv is an array",
         ),
@@ -258,7 +258,7 @@ fn bad_values() {
         (
             json!({"commands": {"c": {"argv": ["x"], "category": "buld"}}}),
             "/commands/c/category",
-            "category is \"buld\"; it must be one of testing",
+            "category is \"buld\"; it must be one of check",
         ),
         (
             json!({"sources": {"s": {"kind": "timer", "every_ms": 5}}}),
@@ -271,17 +271,17 @@ fn bad_values() {
             "\"s\" has the kind \"fiel\"; it must be one of file",
         ),
         (
-            json!({"commands": {"c": {"argv": ["x"], "category": "build", "env": {"1X": "a"}}}}),
+            json!({"commands": {"c": {"argv": ["x"], "category": "make", "env": {"1X": "a"}}}}),
             "/commands/c/env/1X",
             "not an environment variable name",
         ),
         (
-            json!({"commands": {"c": {"argv": ["x"], "category": "build", "params": {"p": {"from": "a.b", "pointer": "x", "enum": ["a"]}}}}}),
+            json!({"commands": {"c": {"argv": ["x"], "category": "make", "params": {"p": {"from": "a.b", "pointer": "x", "enum": ["a"]}}}}}),
             "/commands/c/params/p/pointer",
             "\"x\" is not a JSON Pointer: it is \"\" or starts with \"/\"",
         ),
         (
-            json!({"commands": {"c": {"argv": ["x"], "category": "build", "params": {"p": {"from": "a.b", "pointer": "/~2", "enum": ["a"]}}}}}),
+            json!({"commands": {"c": {"argv": ["x"], "category": "make", "params": {"p": {"from": "a.b", "pointer": "/~2", "enum": ["a"]}}}}}),
             "/commands/c/params/p/pointer",
             "\"/~2\" is not a JSON Pointer: every \"~\"",
         ),
@@ -546,7 +546,7 @@ fn bad_paths_globs_mimes_refs_patterns_and_schemas() {
     );
     expect(
         &doc(
-            json!({"commands": {"c": {"argv": ["x"], "category": "build", "params": {"p": {"from": "a.b", "pattern": "("}}}}}),
+            json!({"commands": {"c": {"argv": ["x"], "category": "make", "params": {"p": {"from": "a.b", "pattern": "("}}}}}),
         ),
         Code::BadPattern,
         "/commands/c/params/p/pattern",
@@ -571,13 +571,13 @@ fn limits_over_their_caps() {
         "time_ms is 60000; it must be from 1 to 30000",
     );
     expect(
-        &doc(json!({"commands": {"c": {"argv": ["x"], "category": "build", "timeout_s": 100000}}})),
+        &doc(json!({"commands": {"c": {"argv": ["x"], "category": "make", "timeout_s": 100000}}})),
         Code::Limit,
         "/commands/c/timeout_s",
         "timeout_s is 100000",
     );
     expect(
-        &doc(json!({"commands": {"c": {"argv": ["x"], "category": "build", "timeout_s": 0}}})),
+        &doc(json!({"commands": {"c": {"argv": ["x"], "category": "make", "timeout_s": 0}}})),
         Code::BadValue,
         "/commands/c/timeout_s",
         "timeout_s is 0",

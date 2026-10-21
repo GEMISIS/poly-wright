@@ -1,4 +1,4 @@
-//! The user's input as the app view protocol's messages: pointer and wheel
+//! The user's input as the live view protocol's messages: pointer and wheel
 //! over the frame, mapped into frame pixels, and keys and text while the
 //! view has focus, swallowed so nothing else acts on them.
 

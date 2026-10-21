@@ -163,8 +163,8 @@ pub struct DispatchArgs {
     #[serde(default)]
     pub acceptance: Vec<String>,
     /// Whether the task concerns a live app view (adding or fixing the
-    /// client an app uses to render into an `app_view`): the specialist is
-    /// then given the app view protocol to write it from.
+    /// client an app uses to render into a `live_view`): the specialist is
+    /// then given the live view protocol to write it from.
     #[serde(default)]
     pub live_view: bool,
 }

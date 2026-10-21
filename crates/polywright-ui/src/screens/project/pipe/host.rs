@@ -153,7 +153,7 @@ fn ask_network(ui: &mut Ui, panel: &str, origin: &str) {
                                this later by asking the Project Agent.";
                     ui.add(egui::Label::new(Text::Callout.color(why, p.text_secondary)).wrap());
                     ui.add_space(space::S4);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         let allow = Button::primary(ALLOW).size(Size::Small).show(ui).clicked();
                         let deny = Button::secondary(DONT_ALLOW)
                             .size(Size::Small)
@@ -333,7 +333,7 @@ fn approval(
             };
             ui.label(Text::Caption.color(why, p.text_tertiary));
             ui.add_space(space::S4);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let name = |label: &str| format!("{label}: {} in {panel}", command.title);
                 let run = Button::primary(RUN_ONCE)
                     .size(Size::Small)

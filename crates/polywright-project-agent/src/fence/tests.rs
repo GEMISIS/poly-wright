@@ -321,7 +321,7 @@ fn the_recipes_name_every_starting_recipe() {
             recipe.name
         );
     }
-    assert!(brief.contains("- test-runner: "));
+    assert!(brief.contains("- check-runner: "));
 }
 
 #[test]

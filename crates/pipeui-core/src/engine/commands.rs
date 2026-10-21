@@ -191,7 +191,7 @@ impl Engine {
             argv,
             cwd: def.cwd.clone(),
             env,
-            category: def.category,
+            category: def.category.category(),
             timeout_ms: def.timeout_s.map(|s| s.saturating_mul(1000)),
             template: def.template_hash(),
         })

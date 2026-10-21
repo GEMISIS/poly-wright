@@ -204,7 +204,7 @@ fn a_command_asks_inline_and_the_answer_goes_back() {
             request: request(run, category),
         })
     };
-    rig.emit(ask(1, CommandCategory::Testing));
+    rig.emit(ask(1, CommandCategory::Check));
     rig.harness.run();
     assert!(rig.has_label("Run \u{201c}Tests\u{201d}?"));
     assert!(rig.has_label("npm test"));
@@ -235,7 +235,7 @@ fn a_command_asks_inline_and_the_answer_goes_back() {
         panel: "tests".to_owned(),
         run: RunId(2),
     }));
-    rig.emit(ask(3, CommandCategory::Build));
+    rig.emit(ask(3, CommandCategory::Make));
     rig.harness.run();
     rig.click(&name(RUN_ONCE));
     let sent = pipe_commands(&rig);

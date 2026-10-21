@@ -16,7 +16,7 @@ use crate::host::{AssetReader, PortError};
 /// One recipe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Recipe {
-    /// Its name: `test-runner`.
+    /// Its name: `check-runner`.
     pub name: &'static str,
     /// What it is for, one sentence.
     pub summary: &'static str,
@@ -60,40 +60,76 @@ impl AssetReader for RecipeAssets {
 /// Every recipe, in brief order.
 pub const RECIPES: &[Recipe] = &[
     Recipe {
-        name: "test-runner",
-        summary: "Run the test suite (Jest JSON) from a button or on save: status badge, failures table, pass/fail trend from persisted history, streaming log.",
-        panel: include_str!("test-runner/panel.json"),
+        name: "check-runner",
+        summary: "Run the project's own check (tests, a linter, a spelling, link or schema check) from a button or on save: a status badge, a problems table from its JSON status, table or list, a trend from persisted history, streaming log.",
+        panel: include_str!("check-runner/panel.json"),
         assets: &[
             (
                 "transforms/summarize.js",
-                include_str!("test-runner/transforms/summarize.js"),
+                include_str!("check-runner/transforms/summarize.js"),
             ),
             (
                 "transforms/when-watching.js",
-                include_str!("test-runner/transforms/when-watching.js"),
+                include_str!("check-runner/transforms/when-watching.js"),
             ),
         ],
     },
     Recipe {
         name: "config-editor",
-        summary: "A schema-validated form bound to a JSON config file: outside edits re-render it, saves never overwrite a newer file, the file is created on first save.",
+        summary: "A schema-validated form bound to a JSON settings file: outside edits re-render it, saves never overwrite a newer file, the file is created on first save.",
         panel: include_str!("config-editor/panel.json"),
         assets: &[],
     },
     Recipe {
-        name: "deploy-runner",
-        summary: "Deploy with the CDK: a form bound to deploy.config.json, bootstrap/deploy/describe commands (external, so they always ask) with params read from the config, a progress bar, outputs table, health badge, and the last description kept with the config file.",
-        panel: include_str!("deploy-runner/panel.json"),
-        assets: &[
-            (
-                "transforms/cfn-progress.js",
-                include_str!("deploy-runner/transforms/cfn-progress.js"),
-            ),
-            (
-                "transforms/stack-view.js",
-                include_str!("deploy-runner/transforms/stack-view.js"),
-            ),
-        ],
+        name: "publish-runner",
+        summary: "Publish something off the machine (a site, a release, a newsletter, a submission): a form bound to publish.config.json, a local preview (check) and a publish command (external, so it always asks) with params read from the config, its run state on a badge, step progress and a log.",
+        panel: include_str!("publish-runner/panel.json"),
+        assets: &[(
+            "transforms/steps.js",
+            include_str!("publish-runner/transforms/steps.js"),
+        )],
+    },
+    Recipe {
+        name: "content-pipeline",
+        summary: "Items moving through stages (articles, episodes, chapters, artwork) from a JSON file: a count per stage, a table in stage order, a form that edits the picked item or adds one, saved back through a file sink.",
+        panel: include_str!("content-pipeline/panel.json"),
+        assets: &[(
+            "transforms/pipeline.js",
+            include_str!("content-pipeline/transforms/pipeline.js"),
+        )],
+    },
+    Recipe {
+        name: "checklist",
+        summary: "A checklist kept in shared state: add an item, pick a row to tick it, clear the done ones, and a badge counting what is done.",
+        panel: include_str!("checklist/panel.json"),
+        assets: &[(
+            "transforms/checklist.js",
+            include_str!("checklist/transforms/checklist.js"),
+        )],
+    },
+    Recipe {
+        name: "reading-list",
+        summary: "Sources and references from a JSON file: a Markdown list whose links open each one's notes, and a sortable table whose picked row opens its file (through the to-open builtin).",
+        panel: include_str!("reading-list/panel.json"),
+        assets: &[(
+            "transforms/picked-row.js",
+            include_str!("reading-list/transforms/picked-row.js"),
+        )],
+    },
+    Recipe {
+        name: "metrics",
+        summary: "A series from a CSV file (csv then to-series builtins, no script) as a line chart over its rows, redrawn when the file changes.",
+        panel: include_str!("metrics/panel.json"),
+        assets: &[],
+    },
+    Recipe {
+        name: "media-gallery",
+        summary: "The project's pictures and clips from a files source: a table of every file, the picked one shown as an image or a video, and Open (to-open builtin into an open sink).",
+        panel: include_str!("media-gallery/panel.json"),
+        assets: &[(
+            "transforms/show.js",
+            include_str!("media-gallery/transforms/show.js"),
+        )],
     },
     Recipe {
         name: "live-site-preview",
@@ -148,22 +184,26 @@ pub const RECIPES: &[Recipe] = &[
     },
     Recipe {
         name: "app-mock",
-        summary: "Preview a desktop app with no web UI (here a Qt calculator built in C++): a faithful hand-made mock of its window from its UI code (layout, widgets, sizes, labels, its own colours and fonts) in a webview, its simple behaviour mirrored in JS, with ports both ways (widget and state out, state and appearance in) and a note when the UI code changes so the agent redraws it.",
+        summary: "A faithful hand-made mock of something with a visual interface and no web UI, drawn from its source in a webview (worked example: a Qt calculator's window, its layout, widgets, sizes, labels, colours and behaviour), with ports both ways, an edits form, Apply to project (an agent sink with mode change: the agent changes the source and the mock is redrawn from it) and a note when the source changes.",
         panel: include_str!("app-mock/panel.json"),
         assets: &[
             ("web/mock.html", include_str!("app-mock/web/mock.html")),
             ("web/mock.js", include_str!("app-mock/web/mock.js")),
+            (
+                "transforms/change-request.js",
+                include_str!("app-mock/transforms/change-request.js"),
+            ),
         ],
     },
     Recipe {
-        name: "game-preview",
-        summary: "Run a game the project builds and play it live in the panel (app_view on a command with surface), with Run and Stop buttons and its log; the game needs an app view client, so ask before adding one.",
-        panel: include_str!("game-preview/panel.json"),
+        name: "live-preview",
+        summary: "Run something the project draws (a game, a simulation, a renderer, a visualiser) and watch or drive it live (a live_view on a command with surface, category run), with Run and Stop buttons and its log; it needs a live view client, so ask before adding one.",
+        panel: include_str!("live-preview/panel.json"),
         assets: &[],
     },
     Recipe {
         name: "level-editor",
-        summary: "A level editor running live beside a tree of levels/*.json and an entity form: the picked level goes to the app's level port, its selection fills the form, and a save goes to its patch port and a file sink; it restarts when its code changes.",
+        summary: "A live view wired to the panel's data, here a level editor beside a tree of levels/*.json and an entity form: the picked level goes to the program's level port, its selection fills the form, and a save goes to its patch port and a file sink; it restarts when its code changes.",
         panel: include_str!("level-editor/panel.json"),
         assets: &[],
     },

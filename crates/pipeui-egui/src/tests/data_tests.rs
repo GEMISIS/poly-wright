@@ -127,6 +127,11 @@ fn table_arithmetic() {
     let crowded = share(&[20.0, 300.0, 300.0], 200.0);
     assert_eq!(crowded[0], 20.0);
     assert_eq!(crowded[1], 90.0);
+    // A wide column whose share would be thinner than the narrowest keeps
+    // that; the rest is shared by the others.
+    let pinned = share(&[200.0, 2000.0], 300.0);
+    assert_eq!(pinned[0], 56.0);
+    assert!((pinned[1] - 244.0).abs() < 0.01, "{pinned:?}");
     let grid = Grid {
         columns: Vec::new(),
         rows: vec![

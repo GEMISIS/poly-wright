@@ -1,6 +1,7 @@
 //! The table element: a raised card with a header row, soft stripes and a
 //! hover tint, cells cut with an ellipsis that show in full on hover, and
-//! number columns on the right. Sortable by a header click; a row click
+//! number columns on the right. Its columns fit its width; only when even
+//! cut short they cannot does the table scroll sideways, inside itself. Sortable by a header click; a row click
 //! emits `select` and `click` with `{"row": n}` (the row's index in the
 //! data, whatever the sort). Long tables draw only the rows in view.
 
@@ -23,8 +24,13 @@ pub const HEADER: f32 = 30.0;
 pub const MAX_ROWS_HEIGHT: f32 = 400.0;
 /// The space either side of a cell's text.
 const PAD: f32 = 10.0;
-/// The narrowest a crowded column gets.
-const MIN_COLUMN: f32 = 56.0;
+/// The narrowest a crowded column gets while there is room for it.
+pub const MIN_COLUMN: f32 = 56.0;
+/// The narrowest a column is cut to (room for a few letters and the
+/// ellipsis) before the table scrolls sideways instead.
+pub const TIGHTEST: f32 = 2.0 * PAD + 24.0;
+/// The widest a column gets while the table scrolls sideways.
+pub const SCROLLED_COLUMN: f32 = 240.0;
 /// How many rows are measured to size the columns.
 const MEASURED: usize = 200;
 /// What an empty table says when it names nothing.
@@ -67,7 +73,9 @@ pub(crate) fn table(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-            let widths = widths(ui, &theme, &grid, ui.available_width());
+            let room = ui.available_width();
+            let widths = widths(ui, &theme, &grid, room);
+            let across: f32 = widths.iter().sum();
             let view = View {
                 id,
                 theme: &theme,
@@ -76,36 +84,37 @@ pub(crate) fn table(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
                 numeric: &numeric,
                 picked,
             };
-            out.header = header(ui, &view, sort, sortable);
-            if grid.rows.is_empty() {
-                let empty = el.str("empty").unwrap_or(NO_ROWS);
-                let (rect, response) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-                ui.painter().text(
-                    pos2(rect.left() + PAD, rect.center().y),
-                    Align2::LEFT_CENTER,
-                    empty,
-                    theme.font(theme.body_size),
-                    theme.text_tertiary,
-                );
-                let name = empty.to_owned();
-                response.widget_info(move || {
-                    egui::WidgetInfo::labeled(egui::Role::Label, true, name.clone())
-                });
-                out.empty = response.clicked();
-                return;
-            }
-            egui::ScrollArea::vertical()
-                .id_salt(id.with("rows"))
-                .max_height(max_height)
-                .auto_shrink([false, true])
-                .show_rows(ui, ROW, order.len(), |ui, shown| {
-                    for at in shown {
-                        if row(ui, &view, at, order[at]) {
-                            out.row = Some(order[at]);
+            let mut body = |ui: &mut Ui| {
+                out.header = header(ui, &view, sort, sortable);
+                if grid.rows.is_empty() {
+                    out.empty = empty(ui, &theme, el.str("empty").unwrap_or(NO_ROWS));
+                    return;
+                }
+                egui::ScrollArea::vertical()
+                    .id_salt(id.with("rows"))
+                    .max_height(max_height)
+                    .auto_shrink([false, true])
+                    .show_rows(ui, ROW, order.len(), |ui, shown| {
+                        for at in shown {
+                            if row(ui, &view, at, order[at]) {
+                                out.row = Some(order[at]);
+                            }
                         }
-                    }
-                });
+                    });
+            };
+            if across > room + 0.5 {
+                // Too many columns to fit even cut short: they scroll
+                // sideways, inside the table.
+                egui::ScrollArea::horizontal()
+                    .id_salt(id.with("across"))
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.set_width(across);
+                        body(ui);
+                    });
+            } else {
+                body(ui);
+            }
         });
     if let Some(column) = out.header {
         let descending = sort.is_some_and(|(have, down)| have == column && !down);
@@ -120,6 +129,21 @@ pub(crate) fn table(ui: &mut Ui, el: &El<'_>, cx: &mut Cx<'_>) {
         cx.pointer(ui, el.node, "select", Some(hit.clone()));
         cx.pointer(ui, el.node, "click", Some(hit));
     }
+}
+
+/// What an empty table says, `empty`; whether it was clicked.
+fn empty(ui: &mut Ui, theme: &Theme, empty: &str) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+    ui.painter().text(
+        pos2(rect.left() + PAD, rect.center().y),
+        Align2::LEFT_CENTER,
+        empty,
+        theme.font(theme.body_size),
+        theme.text_tertiary,
+    );
+    let name = empty.to_owned();
+    response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Label, true, name.clone()));
+    response.clicked()
 }
 
 /// A table with no rows.
@@ -312,9 +336,7 @@ impl Cell<'_> {
     }
 }
 
-/// Each column's width in `room`: as wide as its widest text when they all
-/// fit, sharing what is left over; when they do not, the narrow columns
-/// keep their width and the wide ones share the rest.
+/// Each column's width in `room`: see [`columns`].
 fn widths(ui: &Ui, theme: &Theme, grid: &Grid, room: f32) -> Vec<f32> {
     let natural: Vec<f32> = grid
         .columns
@@ -333,26 +355,60 @@ fn widths(ui: &Ui, theme: &Theme, grid: &Grid, room: f32) -> Vec<f32> {
                 + 2.0 * PAD
         })
         .collect();
-    share(&natural, room)
+    columns(&natural, room)
 }
 
-/// How columns of `natural` widths share `room`: as they are, scaled up
-/// when they all fit; otherwise the narrow ones keep theirs and the wide
-/// ones share the rest.
+/// The widths of columns of `natural` widths in `room`: [`share`]d so they
+/// fit, cut short down to [`TIGHTEST`]; when even that is too wide, each
+/// as wide as its text up to [`SCROLLED_COLUMN`], and the table scrolls
+/// sideways.
+pub fn columns(natural: &[f32], room: f32) -> Vec<f32> {
+    match room / natural.len().max(1) as f32 >= TIGHTEST {
+        true => share(natural, room),
+        false => natural
+            .iter()
+            .map(|width| width.min(SCROLLED_COLUMN))
+            .collect(),
+    }
+}
+
+/// How columns of `natural` widths share `room`, never more than `room`
+/// in all: scaled up when they all fit; otherwise the narrow ones keep
+/// theirs and the wide ones share the rest in proportion, none narrower
+/// than [`MIN_COLUMN`] (or an equal share of `room`, when that is less).
 pub fn share(natural: &[f32], room: f32) -> Vec<f32> {
     let total: f32 = natural.iter().sum();
     if total <= room {
         return natural.iter().map(|width| width * room / total).collect();
     }
     let fair = room / natural.len() as f32;
-    let narrow: f32 = natural.iter().filter(|width| **width <= fair).sum();
-    let wide: f32 = natural.iter().filter(|width| **width > fair).sum();
-    let left = (room - narrow).max(0.0);
-    natural
+    let least = MIN_COLUMN.min(fair);
+    let mut pinned: Vec<Option<f32>> = natural
         .iter()
-        .map(|width| match *width <= fair {
-            true => *width,
-            false => (width * left / wide).max(MIN_COLUMN),
-        })
-        .collect()
+        .map(|width| (*width <= fair).then_some(*width))
+        .collect();
+    loop {
+        let kept: f32 = pinned.iter().flatten().sum();
+        let free: f32 = natural
+            .iter()
+            .zip(&pinned)
+            .filter(|(_, pin)| pin.is_none())
+            .map(|(width, _)| width)
+            .sum();
+        let scale = (room - kept).max(0.0) / free;
+        let mut more = false;
+        for (width, pin) in natural.iter().zip(&mut pinned) {
+            if pin.is_none() && width * scale < least {
+                *pin = Some(least);
+                more = true;
+            }
+        }
+        if !more {
+            return natural
+                .iter()
+                .zip(&pinned)
+                .map(|(width, pin)| pin.unwrap_or_else(|| width * scale))
+                .collect();
+        }
+    }
 }

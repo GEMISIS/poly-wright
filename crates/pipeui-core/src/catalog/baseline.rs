@@ -80,12 +80,12 @@ const WEB_HEIGHT: PropSpec = prop(
         min: 120,
         max: 2000,
     },
-    "Height in points; a web surface or app_view needs this or fill.",
+    "Height in points; a web surface or live_view needs this or fill.",
 );
 const FILL: PropSpec = prop(
     "fill",
     PropType::Bool,
-    "Take the rest of the panel's height; a web surface or app_view needs this or height.",
+    "Take the rest of the panel's height; a web surface or live_view needs this or height.",
 );
 const TEXT: PropSpec = prop(
     "text",
@@ -180,7 +180,11 @@ pub(crate) const SPECS: &[ElementSpec] = &[
         &[
             GAP,
             ALIGN,
-            prop("wrap", PropType::Bool, "Wrap onto more lines when narrow."),
+            prop(
+                "wrap",
+                PropType::Bool,
+                "Wrap onto more lines when narrow (default true); false keeps one line, which scrolls sideways inside the row.",
+            ),
         ],
         r#"{"kind": "row", "children": [{"kind": "button", "id": "run", "label": "Run"}]}"#,
     ),
@@ -799,9 +803,9 @@ pub(crate) const SPECS: &[ElementSpec] = &[
         summary: "A short colored status label.",
         accepts: &[port(
             "value",
-            &[STATUS, "text/plain"],
+            &[STATUS, RUN, "text/plain"],
             Value,
-            "A status, or plain text.",
+            "A status, a command's run state (running, succeeded, or failed with its exit status), or plain text.",
         )],
         emits: CLICK_ONLY,
         props: &[
@@ -1062,8 +1066,8 @@ pub(crate) const SPECS: &[ElementSpec] = &[
         example: r#"{"kind": "webview", "serve": {"dir": "site", "page": "index.html", "live": true}, "fill": true}"#,
     },
     ElementSpec {
-        kind: "app_view",
-        summary: "A live view of an app the panel runs (a game, an editor viewport, a live render) that the user can drive; only for a running app, never for pictures, charts or pages.",
+        kind: "live_view",
+        summary: "A live view of something the panel runs that draws its own picture (a game, a simulation, a renderer, a visualiser, an editor viewport), to watch or drive; never for still pictures, charts or pages.",
         accepts: &[
             port(
                 "src",
@@ -1137,6 +1141,6 @@ pub(crate) const SPECS: &[ElementSpec] = &[
         ],
         surface: Surface::Native,
         children: Children::None,
-        example: r#"{"kind": "app_view", "id": "view", "src": "game", "fill": true}"#,
+        example: r#"{"kind": "live_view", "id": "view", "src": "preview", "fill": true}"#,
     },
 ];

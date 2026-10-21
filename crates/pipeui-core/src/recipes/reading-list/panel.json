@@ -1,0 +1,96 @@
+{
+  "pipeui": 1,
+  "id": "reading",
+  "title": "Reading list",
+  "description": "Sources and references from reading.json: a list whose titles link to each one's notes or copy in the project, and a sortable table where picking a row opens its file. Outside edits to reading.json show at once.",
+  "schemas": {
+    "reading": {
+      "type": "object",
+      "required": ["items"],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["title", "path"],
+            "properties": {
+              "title": {"type": "string"},
+              "author": {"type": "string"},
+              "status": {"enum": ["to read", "reading", "read"]},
+              "path": {"type": "string"}
+            }
+          }
+        }
+      }
+    }
+  },
+  "ui": {"kind": "tabs", "labels": ["List", "Table"], "children": [
+    {"kind": "scroll", "children": [{"kind": "markdown", "id": "list", "text": "Nothing to read yet."}]},
+    {"kind": "table", "id": "table", "sortable": true, "empty": "reading.json has no items",
+     "columns": [{"key": "title", "label": "Title"}, {"key": "author", "label": "Author"}, {"key": "status", "label": "Status"}]}
+  ]},
+  "sources": {
+    "reading-file": {
+      "kind": "file",
+      "path": "reading.json",
+      "mime": "application/json; schema=reading",
+      "default": {"items": []}
+    }
+  },
+  "transforms": {
+    "as-list": {
+      "kind": "builtin",
+      "name": "template",
+      "in": {"in": "application/json; schema=reading"},
+      "out": {"out": "text/markdown"},
+      "config": {"template": "{{#items}}- [{{title}}]({{path}}){{#author}}, {{author}}{{/author}}{{#status}} ({{status}}){{/status}}\n{{/items}}{{^items}}Nothing to read yet.{{/items}}"},
+      "tests": [
+        {"inputs": {"in": {"json": {"items": [{"title": "On Writing", "author": "S. King", "path": "notes/on-writing.md", "status": "read"}]}}},
+         "expect": {"out": {"text": "- [On Writing](notes/on-writing.md), S. King (read)\n"}}}
+      ]
+    },
+    "items": {
+      "kind": "builtin",
+      "name": "pick",
+      "in": {"in": "application/json; schema=reading"},
+      "out": {"out": "application/json"},
+      "config": {"pointer": "/items", "default": []}
+    },
+    "picked-row": {
+      "kind": "js",
+      "src": "transforms/picked-row.js",
+      "in": {
+        "select": {"mime": "application/vnd.pipeui.event+json", "mode": "event"},
+        "doc": "application/json; schema=reading"
+      },
+      "out": {"row": {"mime": "application/json", "mode": "event"}},
+      "fire": ["select"],
+      "tests": [
+        {"inputs": {"select": {"json": {"type": "select", "hit": {"row": 0}}},
+                    "doc": {"json": {"items": [{"title": "On Writing", "path": "notes/on-writing.md"}]}}},
+         "expect": {"row": {"json": {"title": "On Writing", "path": "notes/on-writing.md"}}}}
+      ]
+    },
+    "to-open": {
+      "kind": "builtin",
+      "name": "to-open",
+      "in": {"in": {"mime": "application/json", "mode": "event"}},
+      "out": {"out": {"mime": "application/vnd.pipeui.open+json", "mode": "event"}},
+      "tests": [
+        {"inputs": {"in": {"json": {"title": "On Writing", "path": "notes/on-writing.md"}}},
+         "expect": {"out": {"json": {"target": "file", "path": "notes/on-writing.md"}}}}
+      ]
+    }
+  },
+  "sinks": {
+    "open-file": {"kind": "open"}
+  },
+  "pipes": [
+    {"from": "reading-file.value", "to": "list.value", "via": ["as-list"]},
+    {"from": "reading-file.value", "to": "table.value", "via": ["items"]},
+    {"from": "list.link", "to": "open-file.open"},
+    {"from": "table.select", "to": "picked-row.select"},
+    {"from": "reading-file.value", "to": "picked-row.doc"},
+    {"from": "picked-row.row", "to": "open-file.open", "via": ["to-open"]}
+  ]
+}

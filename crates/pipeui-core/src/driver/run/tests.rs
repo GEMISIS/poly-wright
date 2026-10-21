@@ -99,7 +99,7 @@ fn late_results_for_closed_panels_and_cancels_of_unknown_runs_are_harmless() {
         argv: vec!["x".to_owned()],
         cwd: None,
         env: Default::default(),
-        category: crate::host::CommandCategory::Build,
+        category: crate::host::CommandCategory::Make,
         timeout_ms: None,
         template: crate::payload::ContentHash(0),
     };

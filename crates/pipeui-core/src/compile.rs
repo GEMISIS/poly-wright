@@ -36,11 +36,11 @@
 //!   300) as `debounce_ms` unless the pipe sets one.
 //! - A command with `surface` has the live-view ports
 //!   ([`crate::catalog::nodes::SURFACE_ACCEPTS`] and `SURFACE_EMITS`) and
-//!   its declared `ports` after its fixed ones. An `app_view` whose `src`
+//!   its declared `ports` after its fixed ones. A `live_view` whose `src`
 //!   prop names such a command gains the edges `<command>.surface ->
 //!   <view>.src` and, unless `interactive` is false, `<view>.input ->
 //!   <command>.input` and `<view>.size -> <command>.size`, each unless a
-//!   pipe already makes it. A direct `app_view.input -> command.input` edge
+//!   pipe already makes it. A direct `live_view.input -> command.input` edge
 //!   is marked [`Edge::fast`].
 //! - A collected stream whose type the consumer doesn't take is labelled
 //!   with [`Compiled::collect_label`] (a command's `text/plain` stdout
@@ -117,7 +117,7 @@ impl Compiled {
         types::collect_label(&produced, consumer)
     }
 
-    /// Whether the `app_view` `view`'s input may go on a host's fast path:
+    /// Whether the `live_view` `view`'s input may go on a host's fast path:
     /// its `input` goes nowhere but a fast edge into one command's `input`,
     /// and its `src` comes from nowhere but that command's `surface`. Then
     /// the app showing in the view is the one the engine would reach, and
@@ -199,7 +199,7 @@ pub struct Edge {
     pub min_interval_ms: Option<u64>,
     /// A JSON Pointer to the pipe or trigger it came from.
     pub pointer: String,
-    /// An `app_view`'s `input` straight into its command's `input`. A
+    /// A `live_view`'s `input` straight into its command's `input`. A
     /// host may deliver the view's input to the app itself, beside the
     /// engine, only where [`Compiled::fast_input`] holds, and then sends it
     /// as no element event. The engine still routes this edge for what the
