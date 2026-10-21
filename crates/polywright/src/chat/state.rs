@@ -326,6 +326,7 @@ impl ChatState {
             | Event::PanelFiles { .. }
             | Event::PanelPending { .. }
             | Event::PanelsBuilding { .. }
+            | Event::Browse(_)
             | Event::Pipe(_)
             | Event::PipePanels(_)
             | Event::PipeImage { .. }

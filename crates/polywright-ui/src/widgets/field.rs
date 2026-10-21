@@ -49,12 +49,18 @@ fn paint_frame(ui: &Ui, slot: egui::layers::ShapeIdx, rect: Rect, response: &Res
     focus_ring(ui, response, rect, corner);
 }
 
-/// A one-line field: `edit` laid out in a 34-point frame, `lead` points of
-/// it kept for an icon on the left.
-fn one_line(ui: &mut Ui, edit: TextEdit<'_>, name: &str, placeholder: &str, lead: f32) -> Response {
+/// A one-line field: `edit` laid out in a frame `height` points tall,
+/// `lead` points of it kept for an icon on the left.
+fn one_line(
+    ui: &mut Ui,
+    edit: TextEdit<'_>,
+    (name, placeholder): (&str, &str),
+    lead: f32,
+    height: f32,
+) -> Response {
     let p = colors(ui);
     let width = ui.available_width();
-    let size = vec2(width, Size::Regular.height());
+    let size = vec2(width, height);
     let slot = ui.painter().add(Shape::Noop);
     let edit = edit
         .frame(Frame::NONE.inner_margin(Margin {
@@ -77,7 +83,31 @@ fn one_line(ui: &mut Ui, edit: TextEdit<'_>, name: &str, placeholder: &str, lead
 /// A one-line text field. `name` is what screen readers and tests call it;
 /// `placeholder` shows while it is empty.
 pub fn text_field(ui: &mut Ui, text: &mut String, name: &str, placeholder: &str) -> Response {
-    one_line(ui, TextEdit::singleline(text), name, placeholder, 0.0)
+    let regular = Size::Regular.height();
+    one_line(
+        ui,
+        TextEdit::singleline(text),
+        (name, placeholder),
+        0.0,
+        regular,
+    )
+}
+
+/// A [`text_field`] `height` points tall, for a dense row such as a file
+/// being renamed in a tree.
+pub fn compact_field(
+    ui: &mut Ui,
+    text: &mut String,
+    (name, placeholder): (&str, &str),
+    height: f32,
+) -> Response {
+    one_line(
+        ui,
+        TextEdit::singleline(text),
+        (name, placeholder),
+        0.0,
+        height,
+    )
 }
 
 /// A one-line field whose contents are masked, for a secret such as an API
@@ -86,15 +116,20 @@ pub fn secret_field(ui: &mut Ui, text: &mut String, name: &str, placeholder: &st
     one_line(
         ui,
         TextEdit::singleline(text).password(true),
-        name,
-        placeholder,
+        (name, placeholder),
         0.0,
+        Size::Regular.height(),
     )
 }
 
 /// A one-line search field with a magnifier, named and hinted `name`.
 pub fn search_field(ui: &mut Ui, text: &mut String, name: &str) -> Response {
-    let response = one_line(ui, TextEdit::singleline(text), name, name, 22.0);
+    search_field_sized(ui, text, name, Size::Regular.height())
+}
+
+/// A [`search_field`] `height` points tall, for a sidebar's filter.
+pub fn search_field_sized(ui: &mut Ui, text: &mut String, name: &str, height: f32) -> Response {
+    let response = one_line(ui, TextEdit::singleline(text), (name, name), 22.0, height);
     let icon = Rect::from_center_size(
         pos2(response.rect.left() + 12.0 + 7.0, response.rect.center().y),
         Vec2::splat(14.0),

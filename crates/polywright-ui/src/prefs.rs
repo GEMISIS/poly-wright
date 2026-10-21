@@ -47,6 +47,25 @@ impl Default for ProjectPrefs {
     }
 }
 
+/// How the sidebar's file browser was left.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct FilesPrefs {
+    /// How much of the sidebar's height it takes, from 0 to 1.
+    pub(crate) share: f32,
+    /// Whether it is folded down to its header.
+    pub(crate) folded: bool,
+}
+
+impl Default for FilesPrefs {
+    fn default() -> Self {
+        Self {
+            share: shell::FILES_SHARE,
+            folded: false,
+        }
+    }
+}
+
 /// The preferences that survive a restart.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -62,6 +81,8 @@ pub(crate) struct Prefs {
     pub(crate) debug_window: bool,
     /// The nav's width, in points.
     pub(crate) nav_width: f32,
+    /// How the nav's file browser was left.
+    pub(crate) files: FilesPrefs,
     /// Each project's window, by the project's path.
     pub(crate) projects: BTreeMap<String, ProjectPrefs>,
     /// How much the window shows at once, from the desk the user picked.
@@ -85,6 +106,7 @@ impl Default for Prefs {
             volume: DEFAULT_VOLUME,
             debug_window: false,
             nav_width: shell::NAV_WIDTH,
+            files: FilesPrefs::default(),
             projects: BTreeMap::new(),
             detail: DetailLevel::default(),
             agents: AgentView::default(),
@@ -139,6 +161,12 @@ impl Prefs {
             shell::NAV_MIN,
             shell::NAV_MAX,
             shell::NAV_WIDTH,
+        );
+        self.files.share = clamp_or(
+            self.files.share,
+            shell::FILES_SHARE_MIN,
+            shell::FILES_SHARE_MAX,
+            shell::FILES_SHARE,
         );
         for project in self.projects.values_mut() {
             project.drawer_width = clamp_or(

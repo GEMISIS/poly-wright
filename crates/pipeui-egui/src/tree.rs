@@ -313,7 +313,7 @@ impl Scene<'_> {
             focused,
             icons: self.forest.icons,
         };
-        let cut = row::paint(ui, controls, self.theme, rect, item, look);
+        let cut = row::paint(ui, controls, self.theme, rect, &item.row(), look);
         response.widget_info(|| WidgetInfo::selected(Role::TreeItem, true, selected, &item.label));
         ui.ctx().accesskit_node_builder(response.id, |node| {
             node.set_level(item.depth + 1);

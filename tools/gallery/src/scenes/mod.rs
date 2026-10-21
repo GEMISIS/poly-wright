@@ -24,6 +24,7 @@
 //! | `live_view.rs` | a live view's frame, one waiting to connect, and a fake app's real frame | live views |
 //! | `narrow.rs` | a panel built to run off the side, kept to a narrow width | panel bounds |
 //! | `task_agents.rs` | a task's Agents tree: its runs, their sub-agents, one open | agent trees |
+//! | `files.rs` | the sidebar's file browser, open and filtered | file browser |
 
 mod about;
 mod agents;
@@ -32,6 +33,7 @@ mod components;
 mod creator;
 mod drawer;
 mod editor;
+mod files;
 mod graph;
 mod landing;
 mod live_view;
@@ -149,5 +151,6 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(live_view::scenes());
     scenes.extend(narrow::scenes());
     scenes.extend(task_agents::scenes());
+    scenes.extend(files::scenes());
     scenes
 }

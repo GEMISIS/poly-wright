@@ -44,6 +44,7 @@ use polywright_core::{
 use tokio::runtime::Handle;
 
 use crate::actions::{Actions, REPORT_EVERY};
+use crate::browse::Browser;
 use crate::budget::INLINE_MS;
 use crate::capabilities::{Request, SIGN_IN_EVERY_MS, SIGN_IN_TRIES};
 use crate::conversation::Conversation;
@@ -165,6 +166,8 @@ pub(crate) struct Service {
     pub(crate) record: Mutex<Option<CreationRecord>>,
     /// The files open in the editor.
     pub(crate) editor: Editor,
+    /// The file browser's open folders.
+    pub(crate) browser: Browser,
     /// How often a panel builder's workers are read, in milliseconds.
     pub(crate) builders_poll_ms: AtomicU64,
     /// Held while a panel builder's workers are read, so two reads never
@@ -190,6 +193,7 @@ impl Service {
             runtime.clone(),
         );
         pipeui.live_gpu = parts.live_gpu;
+        let browser = Browser::new(&parts.project.root, events.clone());
         let actions = Actions::new(
             events.clone(),
             runtime.clone(),
@@ -223,6 +227,7 @@ impl Service {
             pipeui,
             record: Mutex::new(None),
             editor: Editor::default(),
+            browser,
             builders_poll_ms: AtomicU64::new(BUILDERS_EVERY_MS),
             popping: Mutex::new(()),
             step_clock: Mutex::new(HashMap::new()),
@@ -436,6 +441,7 @@ impl Service {
                 file,
             } => self.send_message(&conversation, text, None, Some(file)),
             Command::Pipe(command) => self.pipe(command),
+            Command::Browse(command) => self.browse(command),
         }
     }
 
