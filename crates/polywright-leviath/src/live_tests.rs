@@ -223,7 +223,7 @@ async fn live_sidecar_probe_validate_and_subscribe() {
         subscriptions: true,
         ..endpoint
     };
-    let opened = crate::watch::open(&endpoint, &task, None, Duration::from_secs(10)).await;
+    let opened = crate::watch::open(&endpoint, &task, None, None, Duration::from_secs(10)).await;
     println!("subscription: {:?}", opened.as_ref().map(drop));
     assert!(opened.is_ok());
 

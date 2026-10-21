@@ -81,7 +81,7 @@ async fn open_waits_for_the_opening_frame() {
         conn.hold().await;
     });
     assert!(
-        open(&endpoint, &task(), None, Duration::from_secs(5))
+        open(&endpoint, &task(), None, None, Duration::from_secs(5))
             .await
             .is_ok()
     );
@@ -100,7 +100,7 @@ async fn open_fails_when_the_subscription_does_not_open() {
             .await;
         conn.hold().await;
     });
-    let error = open(&endpoint, &task(), None, t)
+    let error = open(&endpoint, &task(), None, None, t)
         .await
         .err()
         .expect("refused");
@@ -111,7 +111,7 @@ async fn open_fails_when_the_subscription_does_not_open() {
         conn.send(json!({ "type": "complete", "id": "1" })).await;
         conn.hold().await;
     });
-    let error = open(&endpoint, &task(), None, t)
+    let error = open(&endpoint, &task(), None, None, t)
         .await
         .err()
         .expect("closed");
@@ -120,13 +120,13 @@ async fn open_fails_when_the_subscription_does_not_open() {
         conn.ack().await;
         conn.hold().await;
     });
-    let error = open(&endpoint, &task(), None, Duration::from_millis(200))
+    let error = open(&endpoint, &task(), None, None, Duration::from_millis(200))
         .await
         .err()
         .expect("timed out");
     assert_eq!(error, "the subscription did not open in time");
     rig.mock.ws(WsPlan::Refuse(401));
-    assert!(open(&endpoint, &task(), None, t).await.is_err());
+    assert!(open(&endpoint, &task(), None, None, t).await.is_err());
 }
 
 #[test]
@@ -167,6 +167,7 @@ async fn a_run_is_followed_over_its_subscription_to_the_end() {
     let socket = open(
         &endpoint_of(&sidecar),
         &task(),
+        None,
         None,
         Duration::from_secs(5),
     )

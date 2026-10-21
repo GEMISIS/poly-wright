@@ -11,7 +11,7 @@ use polywright_backend::{AttachmentContent, InteractionAnswer, TaskAttachment, T
 use polywright_core::TaskId;
 use serde_json::{Map, Value, json};
 
-use crate::ops::EVENT_TYPES;
+use crate::ops::{EVENT_TYPES, Resume};
 
 /// The metadata key every run PolyWright starts carries its task id under.
 pub const TASK_KEY: &str = "polywright.task";
@@ -227,12 +227,26 @@ const TERMINAL: [&str; 4] = ["COMPLETE", "COMPLETE_INTERACTIVE", "ERROR", "CANCE
 /// which runs it covers when it opens, and a run spawned before then carries
 /// none of the task's metadata. So once the run is known, the filter names
 /// the runs below it too, and a reconnect still hears its sub-agents end.
-pub fn events_variables(task: &TaskId, run: Option<&str>) -> Value {
+///
+/// `resume`, where an earlier subscription got to, asks for the frames the
+/// server kept since; left out, the stream starts at the present.
+pub fn events_variables(task: &TaskId, run: Option<&str>, resume: Option<&Resume>) -> Value {
     let filter = match run {
         Some(run) => json!({ "or": [task_filter(task), below(run)] }),
         None => task_filter(task),
     };
-    json!({ "filter": filter, "types": EVENT_TYPES })
+    let mut variables = json!({ "filter": filter, "types": EVENT_TYPES });
+    if let Some(resume) = resume {
+        variables["since"] = json!(resume.seq);
+        variables["serverInstance"] = json!(resume.server_instance);
+    }
+    variables
+}
+
+/// The filter that names the runs in `ids`.
+pub fn ids_filter<'a>(ids: impl IntoIterator<Item = &'a String>) -> Value {
+    let ids: Vec<&String> = ids.into_iter().collect();
+    json!({ "id": { "in": ids } })
 }
 
 /// The `answer` of `answerInteraction`. A choice is sent as its zero-based

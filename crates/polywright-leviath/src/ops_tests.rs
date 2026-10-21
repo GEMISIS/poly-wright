@@ -41,6 +41,8 @@ fn every_document_is_valid_against_leviath_s_schema() {
         ("progress", crate::messages::PROGRESS),
         ("tree", crate::agents::TREE),
         ("agent detail", crate::agents::DETAIL),
+        ("placements", crate::agent_reads::PLACEMENTS),
+        ("last tools", crate::agent_reads::LAST_TOOLS),
     ] {
         if let Err(errors) = ExecutableDocument::parse_and_validate(&schema, document, name) {
             panic!("{name} does not match Leviath's schema:\n{errors}");
@@ -181,18 +183,29 @@ fn frames_read_by_their_typename() {
     };
     assert_eq!(
         read(json!({ "__typename": "SubscriptionOpenedEvent", "seq": 3, "serverInstance": "s" })),
-        Frame::SubscriptionOpenedEvent {}
+        Frame::SubscriptionOpenedEvent {
+            seq: 3,
+            server_instance: "s".into(),
+        }
     );
     assert_eq!(
         read(json!({
             "__typename": "RunSpawnedEvent", "runId": "r2", "parentId": "r1",
             "blueprintName": "coder", "at": 1_700_000_000u64,
+            "run": { "spec": { "placement": { "workItem": "docs" } } },
         })),
         Frame::RunSpawnedEvent {
             run_id: "r2".into(),
             parent_id: Some("r1".into()),
             blueprint_name: "coder".into(),
             at: Some(1_700_000_000),
+            run: Some(Specced {
+                spec: Some(Spec {
+                    placement: Placement {
+                        work_item: Some("docs".into()),
+                    },
+                }),
+            }),
         }
     );
     assert_eq!(
@@ -202,6 +215,7 @@ fn frames_read_by_their_typename() {
             parent_id: None,
             blueprint_name: String::new(),
             at: None,
+            run: None,
         }
     );
     assert_eq!(
@@ -229,6 +243,38 @@ fn frames_read_by_their_typename() {
     assert_eq!(
         read(json!({ "__typename": "LogLineWrittenEvent", "runId": "r", "line": "x" })),
         Frame::Other
+    );
+}
+
+#[test]
+fn a_spec_says_the_work_item_a_worker_runs_and_a_frame_its_number() {
+    let read = |v: serde_json::Value| serde_json::from_value::<Specced>(v).expect("spec");
+    let worker = read(json!({ "spec": { "placement": { "workItem": "build" } } }));
+    assert_eq!(worker.work_item(), Some("build"));
+    for other in [
+        json!({ "spec": { "placement": { "workItem": "" } } }),
+        json!({ "spec": { "placement": {} } }),
+        json!({ "spec": null }),
+        json!({}),
+    ] {
+        assert_eq!(read(other.clone()).work_item(), None, "{other}");
+    }
+    assert_eq!(
+        frame_seq(&json!({ "runEvents": { "__typename": "X", "seq": 9 } })),
+        Some(9)
+    );
+    assert_eq!(
+        frame_seq(&json!({ "runEvents": { "__typename": "X" } })),
+        None
+    );
+    assert_eq!(frame_seq(&json!({})), None);
+    let cost: Cost = serde_json::from_value(json!({
+        "costUsd": null, "costPricedUsd": "0.5", "unpricedCalls": 2,
+    }))
+    .expect("cost");
+    assert_eq!(
+        (cost.cost_priced_usd.as_deref(), cost.unpriced_calls),
+        (Some("0.5"), 2)
     );
 }
 

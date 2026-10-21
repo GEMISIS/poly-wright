@@ -103,9 +103,21 @@ pub struct AgentNode {
     #[serde(default)]
     pub tokens: u64,
     /// What it cost, in millionths of a US dollar; `None` when the backend
-    /// could not price it.
+    /// could not price it, or has not said yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_micros: Option<u64>,
+    /// What the calls the backend priced cost, in millionths of a US
+    /// dollar, kept while `cost_micros` is `None` because some were not.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub priced_micros: u64,
+    /// Whether some call went unpriced, so what it cost is not known.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unpriced: bool,
+}
+
+/// Whether `n` is zero, for leaving it out of what is written.
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl AgentNode {
@@ -136,6 +148,46 @@ impl AgentNode {
             .map_or(0, |since| now.saturating_sub(since));
         self.working_secs.saturating_add(live)
     }
+
+    /// What it spent, as far as the backend has said.
+    pub fn spend(&self) -> Spend {
+        Spend {
+            priced_micros: self.cost_micros.unwrap_or(self.priced_micros),
+            unpriced: self.unpriced,
+            read: self.cost_micros.is_some() || self.unpriced || self.priced_micros > 0,
+        }
+    }
+}
+
+/// What some agents cost between them, by the backend's rule: unknown, never
+/// free, once any of them made a call nobody priced, the priced part still
+/// summed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Spend {
+    /// What the priced calls cost, in millionths of a US dollar.
+    pub priced_micros: u64,
+    /// Whether some call went unpriced, so the whole is at least
+    /// `priced_micros` and not known past that.
+    pub unpriced: bool,
+    /// Whether the backend has said what any of them cost.
+    pub read: bool,
+}
+
+impl Spend {
+    /// The whole cost, in millionths of a US dollar; `None` when some call
+    /// went unpriced, or nothing was read.
+    pub fn micros(&self) -> Option<u64> {
+        (self.read && !self.unpriced).then_some(self.priced_micros)
+    }
+
+    /// This and `other` together.
+    pub fn and(self, other: Spend) -> Spend {
+        Spend {
+            priced_micros: self.priced_micros.saturating_add(other.priced_micros),
+            unpriced: self.unpriced || other.unpriced,
+            read: self.read || other.read,
+        }
+    }
 }
 
 /// What a subtree adds up to: an agent and every agent below it.
@@ -149,9 +201,8 @@ pub struct Rollup {
     pub working_secs: u64,
     /// The tokens they used between them.
     pub tokens: u64,
-    /// What they cost between them, in millionths of a US dollar, over the
-    /// agents the backend priced; `None` when it priced none.
-    pub cost_micros: Option<u64>,
+    /// What they cost between them.
+    pub cost: Spend,
 }
 
 /// A task's agents: every run it is made of and every run below them.
@@ -215,7 +266,9 @@ impl AgentTree {
     }
 
     /// What `run` and every agent below it add up to, by `now` (unix
-    /// seconds).
+    /// seconds), over the agents the tree holds. Leviath#1019 adds the same
+    /// sums to a run's `treeStatus` (`cost`, `workingSecs`); a task's header
+    /// totals can read those then, free of the paged tree's cap.
     pub fn rollup(&self, run: &str, now: u64) -> Rollup {
         let mut rollup = Rollup::default();
         for node in self.subtree(run) {
@@ -223,10 +276,7 @@ impl AgentTree {
             rollup.running += u32::from(!node.state.is_terminal());
             rollup.working_secs = rollup.working_secs.saturating_add(node.working(now));
             rollup.tokens = rollup.tokens.saturating_add(node.tokens);
-            rollup.cost_micros = match (rollup.cost_micros, node.cost_micros) {
-                (Some(sum), Some(cost)) => Some(sum.saturating_add(cost)),
-                (sum, cost) => sum.or(cost),
-            };
+            rollup.cost = rollup.cost.and(node.spend());
         }
         rollup
     }
@@ -397,6 +447,11 @@ mod tests {
     #[test]
     fn a_subtree_rolls_up_its_time_tokens_and_cost() {
         let tree = tree();
+        let priced = |micros| Spend {
+            priced_micros: micros,
+            unpriced: false,
+            read: true,
+        };
         assert_eq!(
             tree.rollup("b", 200),
             Rollup {
@@ -404,7 +459,7 @@ mod tests {
                 running: 4,
                 working_secs: 5 + 20,
                 tokens: 350,
-                cost_micros: Some(5_001),
+                cost: priced(5_001),
             }
         );
         assert_eq!(
@@ -414,12 +469,52 @@ mod tests {
                 running: 0,
                 working_secs: 60,
                 tokens: 1_000,
-                cost_micros: Some(20_000),
+                cost: priced(20_000),
             }
         );
-        let unpriced = tree.rollup("w2", 200);
-        assert_eq!((unpriced.agents, unpriced.cost_micros), (1, None));
+        assert_eq!(tree.rollup("p", 200).cost.micros(), Some(20_000));
+        let unread = tree.rollup("w2", 200);
+        assert_eq!((unread.agents, unread.cost.read), (1, false));
+        assert_eq!(unread.cost.micros(), None, "nothing said is not free");
         assert_eq!(tree.rollup("missing", 200), Rollup::default());
+    }
+
+    #[test]
+    fn one_unpriced_call_makes_a_subtree_s_cost_unknown_but_keeps_the_priced_part() {
+        let mut tree = tree();
+        let docs = tree.nodes.iter_mut().find(|node| node.run == "w2").unwrap();
+        docs.priced_micros = 3_000;
+        docs.unpriced = true;
+        let builder = tree.rollup("b", 200).cost;
+        assert_eq!(
+            builder,
+            Spend {
+                priced_micros: 5_001 + 3_000,
+                unpriced: true,
+                read: true,
+            }
+        );
+        assert_eq!(builder.micros(), None, "unknown, never free");
+        // A subtree the unpriced agent is not in still has a whole cost.
+        assert_eq!(tree.rollup("w1", 200).cost.micros(), Some(5_001));
+        // Unpriced with nothing priced: unknown, and nothing to add up.
+        let mut bare = node("x", None, AgentState::Running);
+        bare.unpriced = true;
+        assert_eq!(
+            bare.spend(),
+            Spend {
+                priced_micros: 0,
+                unpriced: true,
+                read: true,
+            }
+        );
+        // A whole cost wins over a priced part, which it includes.
+        bare.cost_micros = Some(9);
+        bare.priced_micros = 4;
+        bare.unpriced = false;
+        assert_eq!(bare.spend().micros(), Some(9));
+        let json = serde_json::to_string(&tree).unwrap();
+        assert_eq!(serde_json::from_str::<AgentTree>(&json).unwrap(), tree);
     }
 
     #[test]

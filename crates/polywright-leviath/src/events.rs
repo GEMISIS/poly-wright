@@ -26,7 +26,9 @@ use polywright_core::progress::{sentence, tool_phrase};
 use polywright_core::task::{RunOutput, TaskResult, TaskStatus};
 use serde_json::Value;
 
+use crate::agent_reads::LastTool;
 use crate::agents::{AgentBook, Fetched};
+
 use crate::ops::{Ask, AskKind, Below, Frame, RunResult, RunState, RunStatus, WaitReason};
 
 /// The arguments a tool approval is summarised by, in order of preference.
@@ -282,6 +284,22 @@ impl Tracker {
         &mut self.book
     }
 
+    /// Take in the tools the task's runs called last, as their journals
+    /// said after frames were lost. One the task's own run is in still is
+    /// what the task is doing, and is reported as its tool.
+    pub fn last_tools(&mut self, found: &[LastTool], out: &mut Vec<TaskEvent>) {
+        let unknown = self.book.toolless();
+        for last in found {
+            self.book.last_tool(&last.run, &last.tool);
+            if unknown.contains(&last.run) && last.running && last.run == self.run_id {
+                out.push(TaskEvent::Tool {
+                    task: self.task.clone(),
+                    tool: last.tool.clone(),
+                });
+            }
+        }
+    }
+
     /// Take in the task's tree as [`crate::agents::fetch`] read it.
     pub fn fetched(&mut self, fetched: &Fetched, out: &mut Vec<TaskEvent>) {
         self.book.fetched(fetched);
@@ -309,9 +327,11 @@ impl Tracker {
                 parent_id: Some(parent),
                 blueprint_name,
                 at,
+                run: spec,
                 ..
             } if self.book.contains(parent) => {
-                self.book.spawned(run, parent, blueprint_name, *at);
+                self.book
+                    .spawned(run, parent, blueprint_name, *at, spec.as_ref());
                 self.count(out);
                 self.acted(1, out);
             }
@@ -423,9 +443,9 @@ impl Tracker {
             | Frame::EventsDroppedEvent { .. } => Next::Reread,
             Frame::RunCompletedEvent { .. } => Next::Complete,
             // The task's own spawn says nothing its status frames do not.
-            Frame::RunSpawnedEvent { .. } | Frame::SubscriptionOpenedEvent {} | Frame::Other => {
-                Next::Continue
-            }
+            Frame::RunSpawnedEvent { .. }
+            | Frame::SubscriptionOpenedEvent { .. }
+            | Frame::Other => Next::Continue,
         }
     }
 
