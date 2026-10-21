@@ -39,8 +39,13 @@ use crate::panels::{Gathered, PANEL_DESIGNER};
 use crate::service::Service;
 use crate::tasks::{Launch, changed_file};
 
-/// The most panels a new project starts with.
-pub(crate) const STARTING_PANELS: usize = 4;
+/// The most panels a new project starts with. A project's panels are
+/// editors of its workflow's stages, one per stage that edits a kind, and a
+/// workflow that makes things takes several (writing, then drawing, then
+/// drafting, then finishing, then putting the pieces together): five is
+/// common. Six is as many as the builder fans out to at once
+/// ([`MAX_NEW_PANELS`]), so every starting panel is built in one round.
+pub(crate) const STARTING_PANELS: usize = MAX_NEW_PANELS;
 
 /// The panels a run may create later when its task names none to create,
 /// beside the existing ones it names.
@@ -306,8 +311,9 @@ impl Service {
         }
     }
 
-    /// Give a panel designer `launch` its scope, the recipes, and where its
-    /// panels are kept.
+    /// Give a panel designer `launch` its scope, the recipes, where its
+    /// panels are kept, and the project's kinds, agents and workflow, which
+    /// its panels edit and start.
     pub(crate) fn designer_inputs(&self, launch: &mut Launch) {
         if launch.args.specialist != PANEL_DESIGNER {
             return;
@@ -327,6 +333,8 @@ impl Service {
                 "storage".to_string(),
                 storage_word(self.panel_storage()).to_string(),
             ),
+            ("kinds".to_string(), self.kinds_input()),
+            ("workflow".to_string(), self.workflow_input()),
         ]);
     }
 }

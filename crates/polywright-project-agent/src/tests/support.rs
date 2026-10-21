@@ -106,6 +106,7 @@ impl ItemStore for TestStore {
         self.inner.load_kinds()
     }
     fn save_kind(&self, kind: &KindDef) -> Result<(), StoreError> {
+        self.check("save_kind")?;
         self.inner.save_kind(kind)
     }
     fn remove_kind(&self, id: &KindId) -> Result<(), StoreError> {
@@ -932,6 +933,7 @@ pub(crate) fn catalog() -> AgentCatalog {
                 READ_FILE,
                 LIST_DIR,
                 CHECK_ENVIRONMENT,
+                CHECK_CAPABILITY,
                 PROPOSE_VERSION_CONTROL,
             ]
             .into_iter()
@@ -949,6 +951,7 @@ pub(crate) fn catalog() -> AgentCatalog {
                 ASK_USER,
                 PROPOSE_PROJECT,
                 CHECK_ENVIRONMENT,
+                CHECK_CAPABILITY,
                 PROPOSE_VERSION_CONTROL,
             ]
             .into_iter()

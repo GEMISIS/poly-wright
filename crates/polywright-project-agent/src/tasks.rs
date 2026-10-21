@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 use chrono::Utc;
-use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs};
+use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs, ProposedAgent};
 use polywright_backend::{
     BackendStatus, Interaction, InteractionKind, SpecialistDefinition, TaskEvent, TaskRequest,
     TaskSink,
@@ -115,9 +115,11 @@ pub(crate) struct Caller {
 impl Caller {
     /// Whether the call waits for the task's result: the scaffolder's and
     /// the agent creator's do. The Project Agent's dispatch was told the
-    /// task started, and the conversation went on without it.
+    /// task started, and the conversation went on without it, and the
+    /// proposal's call that sets a new project's agents up was answered
+    /// when setting up began.
     pub(crate) fn waits(&self) -> bool {
-        !matches!(self.after, After::Report)
+        !matches!(self.after, After::Report | After::Starting(_))
     }
 }
 
@@ -133,6 +135,22 @@ pub(crate) enum After {
     /// The agent creator's design, for this request: it is checked, routed
     /// and proposed to the user, and the call waits for their answer.
     Design(Box<CreateSpecialistArgs>),
+    /// The agent creator's design of an agent the accepted proposal sets up
+    /// ([`crate::starting`]): checked, routed and proposed like
+    /// [`After::Design`], under the proposal's id, with no call waiting.
+    Starting(Box<ProposedAgent>),
+}
+
+impl After {
+    /// For the agent creator's task, what it was asked to design, and the
+    /// id the design must have when one was proposed for it.
+    pub(crate) fn design_request(&self) -> Option<(CreateSpecialistArgs, Option<&str>)> {
+        match self {
+            Self::Design(args) => Some(((**args).clone(), None)),
+            Self::Starting(agent) => Some((agent.create_args(), Some(agent.id.as_str()))),
+            Self::Report | Self::Scaffold(_) => None,
+        }
+    }
 }
 
 /// Everything a task needs to start.
@@ -767,16 +785,17 @@ impl Service {
             return;
         };
         let id = &caller.conversation;
-        if let After::Design(args) = &caller.after {
+        if let Some((args, asked)) = caller.after.design_request() {
             {
                 let mut state = self.state();
+                let id = &self.design_home(&state, &caller);
                 self.post(id, conversation(&mut state, id), Role::System, finished);
             }
             self.emit(Event::ActivityFinished {
                 id: live.activity,
                 outcome,
             });
-            return self.designed(&caller, args, &record, &result);
+            return self.designed(&caller, (&args, asked), &record, &result);
         }
         let landed = match &caller.after {
             After::Scaffold(_) if record.status == TaskStatus::Succeeded => {
@@ -802,7 +821,7 @@ impl Service {
                 After::Scaffold(name) => {
                     self.scaffolded(&mut state, id, name, &record.status, landed)
                 }
-                After::Report | After::Design(_) => id.clone(),
+                _ => id.clone(),
             };
             let next = self.decide(&mut state, &open);
             (open, next)

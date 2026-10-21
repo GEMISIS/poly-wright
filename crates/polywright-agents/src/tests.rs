@@ -6,13 +6,15 @@ use std::collections::BTreeSet;
 use polywright_backend::tools::{
     ASK_USER, AskUserArgs, BUG_FILER_STAGE, BugFiled, CHECK_CAPABILITY, CHECK_ENVIRONMENT,
     CREATE_SPECIALIST, CheckCapabilityArgs, CheckEnvironmentArgs, CreateSpecialistArgs,
-    DISPATCH_SPECIALIST, DispatchArgs, FOLLOW_UP_TASK, FollowUpTaskArgs, KEEP_ATTACHMENT,
-    KeepAttachmentArgs, LIST_DIR, ListDirArgs, MESSAGE_TASK, MessageTaskArgs, PANEL_BUILDER_STAGE,
-    PANEL_VERSIONS, PROPOSE_PANEL, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL, PanelIdArgs,
-    PanelsDesigned, PanelsPlanned, ProposePanelArgs, ProposeProjectArgs, ProposeVersionControlArgs,
-    READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL, ReadFileArgs,
-    RecordAssumptionArgs, ReportBugArgs, RestorePanelArgs, SEARCH_FILES, STOP_TASK, ScoutReport,
-    SearchFilesArgs, SpecialistDraft, StopTaskArgs, TASK_STATUS, TaskStatusArgs,
+    DISPATCH_SPECIALIST, DispatchArgs, FOLLOW_UP_TASK, FieldType, FollowUpTaskArgs,
+    KEEP_ATTACHMENT, KeepAttachmentArgs, LIST_DIR, ListDirArgs, MESSAGE_TASK, MessageTaskArgs,
+    PANEL_BUILDER_STAGE, PANEL_VERSIONS, PROPOSE_PANEL, PROPOSE_PROJECT, PROPOSE_VERSION_CONTROL,
+    PanelIdArgs, PanelsDesigned, PanelsPlanned, ProposePanelArgs, ProposeProjectArgs,
+    ProposeVersionControlArgs, ProposedAgent, ProposedField, ProposedKind, ProposedRef,
+    ProposedSlot, READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL,
+    ReadFileArgs, RecordAssumptionArgs, ReportBugArgs, RestorePanelArgs, SEARCH_FILES, STOP_TASK,
+    ScoutReport, SearchFilesArgs, SpecialistDraft, StepBy, StopTaskArgs, TASK_STATUS,
+    TaskStatusArgs, WorkflowStep,
 };
 use polywright_backend::{AgentCatalog, SpecialistDefinition, ToolSpec};
 use polywright_core::capability::{ConnectHow, ContentNeed, Direction};
@@ -401,7 +403,14 @@ fn nesting(schema: &Value) -> usize {
 fn every_tool_schema_is_one_a_model_api_takes() {
     // Model APIs refuse a schema that refers back to itself (Anthropic's,
     // Meta's) or nests past ten levels (Meta's).
-    for spec in catalog().project_agent.tools {
+    let catalog = catalog();
+    let tools = catalog
+        .project_agent
+        .tools
+        .into_iter()
+        .chain(catalog.project_creator.tools)
+        .chain(catalog.existing_project_creator.tools);
+    for spec in tools {
         let schema = spec.parameters.to_string();
         assert!(
             !schema.contains("\"$ref\""),
@@ -493,8 +502,42 @@ fn every_project_creator_tool_matches_its_argument_type() {
             "tools": ["html", "javascript", "node:test"],
             "rationale": "Plain files, a headless test runner, nothing to install.",
             "autonomy": "balanced",
-            "starting_setup": "index.html, app.js, test/app.test.js, README.md; test with node --test."
+            "starting_setup": "index.html, app.js, test/app.test.js, README.md; test with node --test.",
+            "kinds": [proposed_kind()],
+            "workflow": [workflow_step()],
+            "agents": [proposed_agent()]
         }),
+    );
+    holds::<CheckCapabilityArgs>(&tools, CHECK_CAPABILITY, capability_args());
+    let propose = &tool(&tools, PROPOSE_PROJECT).parameters["properties"];
+    holds_item::<ProposedKind>(&propose["kinds"]["items"], proposed_kind());
+    holds_item::<WorkflowStep>(&propose["workflow"]["items"], workflow_step());
+    holds_item::<ProposedAgent>(&propose["agents"]["items"], proposed_agent());
+    let kind = &propose["kinds"]["items"]["properties"];
+    let field = json!({"name": "title", "type": "string", "description": "Its title."});
+    holds_item::<ProposedField>(&kind["fields"]["items"], field);
+    let slot = json!({"name": "sheet", "accepts": "image/*", "many": false, "description": "d"});
+    holds_item::<ProposedSlot>(&kind["parts"]["items"], slot);
+    let link = json!({"name": "cast", "kind": "character", "many": true, "description": "d"});
+    holds_item::<ProposedRef>(&kind["refs"]["items"], link);
+    assert_eq!(
+        kind["fields"]["items"]["properties"]["type"]["enum"],
+        json!(names(&[
+            FieldType::String,
+            FieldType::Number,
+            FieldType::Integer,
+            FieldType::Boolean,
+            FieldType::List
+        ]))
+    );
+    assert_eq!(
+        propose["workflow"]["items"]["properties"]["by"]["enum"],
+        json!(names(&[
+            StepBy::Agent,
+            StepBy::ProjectAgent,
+            StepBy::Command,
+            StepBy::User
+        ]))
     );
     holds::<CheckEnvironmentArgs>(&tools, CHECK_ENVIRONMENT, json!({}));
     holds::<ProposeVersionControlArgs>(
@@ -529,15 +572,72 @@ fn every_existing_project_creator_tool_matches_its_argument_type() {
             "tools": ["html", "javascript", "node:test"],
             "rationale": "Plain files and a headless test runner already.",
             "autonomy": "balanced",
-            "starting_setup": ""
+            "starting_setup": "",
+            "kinds": [proposed_kind()],
+            "workflow": [workflow_step()],
+            "agents": [proposed_agent()]
         }),
     );
+    holds::<CheckCapabilityArgs>(&tools, CHECK_CAPABILITY, capability_args());
     holds::<CheckEnvironmentArgs>(&tools, CHECK_ENVIRONMENT, json!({}));
     holds::<ProposeVersionControlArgs>(
         &tools,
         PROPOSE_VERSION_CONTROL,
         json!({"reason": "The code is here, and your other projects use git."}),
     );
+}
+
+/// A kind a proposal defines, with every field set.
+fn proposed_kind() -> Value {
+    json!({
+        "id": "sprite",
+        "name": "Sprite",
+        "description": "A character's animation frames.",
+        "extends": "file",
+        "fields": [{"name": "frames", "type": "integer", "description": "How many."}],
+        "parts": [{"name": "sheet", "accepts": "image/png", "many": false, "description": "d"}],
+        "refs": [{"name": "palette", "kind": "palette", "many": false, "description": "d"}],
+        "folder": "art/sprites"
+    })
+}
+
+/// A workflow step, with every field set.
+fn workflow_step() -> Value {
+    json!({
+        "step": "Draw the sprites",
+        "from": ["palette"],
+        "to": ["sprite"],
+        "by": "agent",
+        "who": "pixel-artist"
+    })
+}
+
+/// An agent a proposal sets up, with every field set.
+fn proposed_agent() -> Value {
+    json!({
+        "id": "pixel-artist",
+        "name": "Pixel artist",
+        "purpose": "Draws sprites in the game's palette.",
+        "consumes": [{"kind": "palette"}],
+        "produces": [{"kind": "sprite", "slot": "sheet"}],
+        "read_only": false,
+        "why": "Meta's models can't make pictures."
+    })
+}
+
+/// check_capability's arguments.
+fn capability_args() -> Value {
+    json!({"needs": [{"mime": "image/png", "direction": "write", "why": "it draws"}]})
+}
+
+/// [`holds`] for `schema`, an item schema nested in a tool's.
+fn holds_item<T: DeserializeOwned + Serialize>(schema: &Value, full: Value) {
+    let tools = [ToolSpec {
+        name: "item".to_string(),
+        description: String::new(),
+        parameters: schema.clone(),
+    }];
+    holds::<T>(&tools, "item", full);
 }
 
 /// Every value of an enum, as serde writes them.
@@ -682,6 +782,7 @@ fn the_agents_have_the_contracted_tools_in_order() {
             READ_FILE,
             LIST_DIR,
             CHECK_ENVIRONMENT,
+            CHECK_CAPABILITY,
             PROPOSE_VERSION_CONTROL
         ]
     );
@@ -694,6 +795,7 @@ fn the_agents_have_the_contracted_tools_in_order() {
             ASK_USER,
             PROPOSE_PROJECT,
             CHECK_ENVIRONMENT,
+            CHECK_CAPABILITY,
             PROPOSE_VERSION_CONTROL
         ]
     );
@@ -991,7 +1093,18 @@ fn the_project_creator_covers_the_interview_and_names_its_tools() {
         "When the project is software, push back",
         "starting_setup",
         "the smallest useful starting setup for this kind of project",
-        "templates, checklists, scripts or configuration",
+        "checklists, scripts or configuration",
+        // What the work makes: kinds, a workflow and agents, made here.
+        "What the work makes and works from",
+        "make the thing itself here",
+        "# Kinds, workflow and agents",
+        "Never conclude that nothing can be made here",
+        "name one only when check_environment shows it installed",
+        "call check_capability with the types its kinds' parts take",
+        "(category \"environment\", door \"one_way\")",
+        "propose the rest",
+        "Never a template, a \"bible\" or a list standing in for one of your kinds",
+        "never rule it out in the proposal",
         "Never a test command for a project that isn't software with tests",
         "\"a weekly YouTube channel\"",
         "tools: the apps, services and languages",
@@ -1078,6 +1191,40 @@ fn no_agent_recommends_out_of_habit() {
     assert!(scaffolder.contains("only when the instructions ask for one"));
     assert!(scaffolder.contains("never a"));
     assert!(!scaffolder.contains("prefer the standard library"));
+}
+
+#[test]
+fn both_creators_propose_kinds_a_workflow_and_agents_in_any_project_s_words() {
+    let catalog = catalog();
+    let planner = serde_json::to_string(&specialist(&catalog, PANEL_DESIGNER_ID).graph).unwrap();
+    for text in [
+        &catalog.project_creator.instructions,
+        &catalog.existing_project_creator.instructions,
+        &planner,
+    ] {
+        assert!(!text.contains("{KINDS_AND_AGENTS}"));
+        // No one kind of project is the default: no film words anywhere.
+        let lower = text.to_lowercase();
+        for word in ["storyboard", "movie", "film"] {
+            assert!(!lower.contains(word), "{word}");
+        }
+    }
+    for text in [
+        &catalog.project_creator.instructions,
+        &catalog.existing_project_creator.instructions,
+    ] {
+        assert!(text.contains("# Kinds, workflow and agents"));
+        assert!(text.contains("check_capability"));
+    }
+    let existing = &catalog.existing_project_creator.instructions;
+    for phrase in [
+        "the folders and file types that hold them",
+        "the kinds come from what is there",
+        "Setting up moves and renames nothing",
+        "its kinds included, has each agent designed",
+    ] {
+        assert!(existing.contains(phrase), "says {phrase:?}");
+    }
 }
 
 #[test]
@@ -1294,7 +1441,7 @@ fn every_graph_is_a_well_formed_inline_graph() {
             expected.push(LIVE_VIEW_PROTOCOL_INPUT);
         }
         if id == PANEL_DESIGNER_ID {
-            expected.extend(["storage", "scope", "recipes"]);
+            expected.extend(["storage", "scope", "recipes", "kinds", "workflow"]);
         }
         expected.push(AUTONOMY_INPUT);
         assert_eq!(input_names, expected, "{id}: inputs");
@@ -2323,7 +2470,16 @@ fn the_panel_designer_plans_by_reading_and_hands_back_a_brief_per_panel() {
     assert_eq!(guide, &guide::panel_guide());
     let plan = prompt_words(designer_stage(graph, "plan"));
     for phrase in [
-        "2-4 for a new project",
+        "one per workflow stage the user works in",
+        "2-4 when the project keeps no kinds of its own",
+        "No two panels show the same thing",
+        "none merely mirrors the file tree",
+        "its panels are editors of those kinds",
+        "an `items` source",
+        "a `dispatch` sink naming that agent's id from `kinds`",
+        "an agent still being set up is named the same way",
+        "Start it from the item-board recipe",
+        "never write \"Commands: none\"",
         "Plan one panel per distinct tool or editor the task asks for",
         "never one tabbed panel",
         "When `constraints` names the new panels the task asks for, plan each of them",

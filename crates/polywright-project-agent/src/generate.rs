@@ -34,7 +34,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use polywright_backend::tools::{DispatchArgs, ProposeProjectArgs};
+use polywright_backend::tools::{DispatchArgs, ProposeProjectArgs, ProposedAgent};
 use polywright_backend::{ReasonerError, TaskEvent};
 use polywright_core::conversation::{MessageContent, NoticeTone, Role};
 use polywright_core::panel::PanelStorage;
@@ -66,9 +66,18 @@ pub(crate) const GENERATE: &str = "PolyWright has just set this project up with 
 /// The panel designer's task at creation.
 pub(crate) const DESIGN_TASK: &str = "Design and build the starting panels for this new \
     project: the panels the user will reach for while doing its work, chosen by what the project \
-    is (where its work items stand, what is scheduled, the files it keeps, how it fits \
-    together), each reading the docs and data files you write for it, with buttons that run \
-    the project's own declared commands.";
+    is. Each workflow stage that makes or changes one of its kinds gets an editor of those \
+    items, which starts the agent that makes them; the rest show where its work stands, what is \
+    scheduled, the files it keeps or how it fits together, from the docs and data files you \
+    write for them. Buttons run the project's own declared commands.";
+
+/// What follows [`GENERATE`] for a project that keeps kinds of its own,
+/// before its kinds, agents and workflow.
+pub(crate) const GENERATE_KINDS: &str = "This project keeps kinds of items of its own, listed \
+    below with its agents and its workflow. Make its panels editors of those kinds, one per \
+    workflow stage that makes or changes one, starting from the item-board, item-editor or \
+    timeline recipe, each with an items source of its kind and a dispatch sink to the agent \
+    that makes them, rather than viewers of files about them.";
 
 /// The panel designer task's title at creation.
 pub(crate) const DESIGN_TITLE: &str = "Design the starting panels";
@@ -175,14 +184,26 @@ impl Service {
     /// The instruction for `conversation`'s next turn when that turn is its
     /// workspace generation, which is now running; `None` otherwise, and
     /// always while the panel designer makes the panels.
-    pub(crate) fn start_generation(&self, conversation: &mut Conversation) -> Option<String> {
+    pub(crate) fn start_generation(
+        &self,
+        conversation: &mut Conversation,
+        starting: &BTreeMap<String, ProposedAgent>,
+    ) -> Option<String> {
         let generation = conversation
             .generation
             .as_mut()
             .filter(|generation| !generation.running && !generation.designing())?;
         generation.running = true;
         self.progress(CreationStep::Panels, StepState::Running, None);
-        Some(GENERATE.to_string())
+        let own = self.store.load_kinds().unwrap_or_default();
+        Some(match own.is_empty() {
+            true => GENERATE.to_string(),
+            false => format!(
+                "{GENERATE}\n\n{GENERATE_KINDS}\n\nKinds:\n{}\n\nWorkflow:\n{}",
+                self.kinds_input_with(starting),
+                self.workflow_input()
+            ),
+        })
     }
 
     /// Whether the conversation `id` is running its workspace generation.

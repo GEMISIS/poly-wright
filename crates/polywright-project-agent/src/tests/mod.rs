@@ -29,6 +29,7 @@ mod resume;
 pub(crate) mod routing;
 mod setup;
 mod specialists;
+mod starting;
 pub(crate) mod support;
 mod task_messages;
 pub(crate) mod task_tools;

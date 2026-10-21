@@ -282,7 +282,7 @@ fn a_new_project_plans_its_panels_while_scaffolding_and_each_lands_as_it_is_buil
     // Boxed in: new panels only, from the recipes.
     assert!(
         context(&request, "scope").starts_with(
-            "Existing panels you may change: none.\nNew panels you may create: at most 4."
+            "Existing panels you may change: none.\nNew panels you may create: at most 6."
         ),
         "{}",
         context(&request, "scope")

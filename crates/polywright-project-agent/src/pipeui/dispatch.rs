@@ -98,8 +98,12 @@ impl Service {
             return Ok(definition.clone());
         }
         let Some(specialist) = self.project_specialist(agent) else {
-            // It says which agents there are.
-            return Err(self.dispatch_problem(agent).unwrap_or_default());
+            // One the project is setting up says so; otherwise it says
+            // which agents there are.
+            let problem = self
+                .not_ready(agent)
+                .or_else(|| self.dispatch_problem(agent));
+            return Err(problem.unwrap_or_default());
         };
         if let Some(problem) = self.coverage_problem(&specialist) {
             return Err(problem);

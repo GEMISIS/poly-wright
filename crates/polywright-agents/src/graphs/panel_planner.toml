@@ -93,6 +93,18 @@ description = "The recipes panels start from."
 binds = [{ region = "recipes" }]
 
 [[graph.inputs]]
+name = "kinds"
+type = { kind = "text", multiline = true }
+description = "The project's kinds of items (its own, then the core ones), each with its fields, parts and the types they take, and refs; then its agents, with the kinds each consumes and produces, including those still being set up."
+binds = [{ region = "kinds" }]
+
+[[graph.inputs]]
+name = "workflow"
+type = { kind = "text", multiline = true }
+description = "How the project's work flows, one step a line: the kinds it works from and makes, and who does it (an agent, the Project Agent, a command or the user)."
+binds = [{ region = "workflow" }]
+
+[[graph.inputs]]
 name = "autonomy"
 type = { kind = "text", multiline = true }
 description = "How much the user wants to be consulted: their autonomy level and per-category rules, in words. It says which choices to ask about."
@@ -109,6 +121,8 @@ regions = [
     { name = "storage", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "scope", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "recipes", kind = "pinned", budget = "4%", volatility = "stable" },
+    { name = "kinds", kind = "pinned", budget = "3%", volatility = "stable" },
+    { name = "workflow", kind = "pinned", budget = "2%", volatility = "stable" },
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
     # The panel format, from the pipeui catalog: PolyWright fills it in.
     { name = "guide", kind = "pinned", budget = "10%", volatility = "stable", seed = { literal = "" } },
@@ -118,8 +132,8 @@ regions = [
     { name = "survey", kind = "pinned", budget = "5%", volatility = "grows" },
     { name = "plan", kind = "pinned", budget = "5%" },
     { name = "error_report", kind = "pinned", budget = "1%" },
-    { name = "reading", kind = "clearable", budget = "21%" },
-    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "29%" },
+    { name = "reading", kind = "clearable", budget = "19%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = "26%" },
 ]
 
 # ─── Stage 1: Survey ─────────────────────────────────────────────────────────
@@ -141,7 +155,10 @@ wants.
 holds the proposal the user accepted and the scaffolder's plan, since the
 scaffolder may still be building while you plan. `project` is the manifest.
 `scope` says which existing panels may change and how many new ones may be
-made: every other panel is read-only context. `autonomy` says how much the
+made: every other panel is read-only context. `kinds` lists the kinds of
+items the project keeps (its own and the core ones: fields, parts with the
+types they take, refs) and its agents, with what each consumes and produces;
+`workflow` says how its work flows, step by step, and who does each step. `autonomy` says how much the
 user wants to be consulted: the plan stage asks them what only they can
 say; this stage reads. You only read: builders make the panels from your
 briefs.
@@ -155,7 +172,8 @@ batched reads (read_files takes several paths at once):
 2. The tree (`tree`) and what is written about the project already
    (`docs`): its folders, its files (footage, drafts, images, data, code)
    and how they are kept.
-3. Its workflow: the stages its work moves through, what is scheduled, the
+3. Its workflow (`workflow`, and `kinds` for what each stage works on): the
+   stages its work moves through, what is scheduled, the
    files it keeps, the numbers it watches, the steps it repeats. Only for
    software: the manifests (package.json, Cargo.toml, pyproject.toml, go.mod
    and the like), the main parts and the files that implement each, and the
@@ -169,9 +187,9 @@ is planned, and you need not look for files that are not there yet.
 
 Write what you found to `survey` (context_write, key "survey"): what the
 project is in two sentences and whether it is software, its workflow's
-stages, its tools, its files and how they are kept (planned or there), its
-commands if it has any, what is planned but not there yet, and the panels
-that exist."""
+stages, its kinds and agents, its tools, its files and how they are kept
+(planned or there), its commands if it has any, what is planned but not
+there yet, and the panels that exist."""
 
 [[graph.edges]]
 name = "plan"
@@ -225,8 +243,28 @@ one-way door, take the choice that changes nothing outside this task, and
 say so.
 
 Prefer a few excellent panels to many thin
-ones: 2-4 for a new project, and one when `task` asks for one panel. Each
-should be a view the user will reach for while doing this project's work.
+ones: for a new project, one per workflow stage the user works in, up to
+what `scope` allows (2-4 when the project keeps no kinds of its own), and
+one when `task` asks for one panel. Each should be a view the user will
+reach for while doing this project's work. No two panels show the same
+thing, and none merely mirrors the file tree.
+
+When the project keeps kinds of its own, its panels are editors of those
+kinds, not viewers of files about them: plan one for each workflow stage
+that makes or changes a kind, named for that stage. Each reads its kinds
+with an `items` source, changes them with `item_update` and `item_create`,
+declares them in `edits`, and has the agent that makes them make or remake
+items through a `dispatch` sink naming that agent's id from `kinds`, with
+the items it works from; an agent still being set up is named the same way,
+and its panel says so until it is ready. Start it from the item-board
+recipe (a kind's items with previews, generate and regenerate), item-editor
+(one item's fields and files) or timeline (an ordered sequence of clips
+that plays through), whichever fits the stage. A workflow step done by a
+command is a button that runs it, with its exact argv and category (make,
+for a program that writes the project's files). Never plan a panel of
+Markdown templates standing in for a kind, and never write "Commands: none"
+or that a panel must not start an agent: making things runs through the
+agents, asking first as `autonomy` says.
 Plan one panel per distinct tool or editor the task asks for: a level
 editor and a sprite editor are two panels, never one tabbed panel. When
 `constraints` names the new panels the task asks for, plan each of them,
@@ -362,7 +400,10 @@ guide, never this run, so each brief must stand alone:
   is kept (`storage`);
 - facts: what its builder needs to know about the project: what it is in a
   sentence, and whether it is software; its workflow, its files and how
-  they are kept; its commands, if it has any;
+  they are kept; its commands, if it has any; for a panel that edits kinds,
+  each kind it edits or reads exactly as `kinds` gives it (fields, parts
+  with their types, refs) and the id of each agent it dispatches, with
+  what that agent consumes and produces;
 - recipe: the id of the recipe it starts from, or "" when none fits.
 notes: a sentence or two the user should know, such as a panel you left out
 and why, or a live view whose app still needs its client; empty when there

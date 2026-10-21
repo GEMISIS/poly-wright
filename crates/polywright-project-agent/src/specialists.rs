@@ -43,10 +43,9 @@ use crate::turn::{REVERT_BY_ASKING, STOPPED};
 /// A design waiting for the user to accept or decline it.
 #[derive(Debug, Clone)]
 pub(crate) struct Proposed {
-    /// The conversation whose call waits.
-    pub(crate) conversation: ConversationId,
-    /// The create_specialist call.
-    pub(crate) call: String,
+    /// The create_specialist call that waits, or the proposal that set the
+    /// agent up.
+    pub(crate) caller: Caller,
     /// What accepting it saves.
     pub(crate) specialist: ProjectSpecialist,
     /// What the backend's check found; empty when it can run.
@@ -148,21 +147,23 @@ impl Service {
     pub(crate) fn designed(
         self: &Arc<Self>,
         caller: &Caller,
-        args: &CreateSpecialistArgs,
+        (args, id): (&CreateSpecialistArgs, Option<&str>),
         record: &TaskRecord,
         result: &TaskResult,
     ) {
-        match self.design(args, record, result) {
+        match self.design(args, id, record, result) {
             Ok((specialist, issues, routing)) => self.propose(caller, specialist, issues, routing),
-            Err(problem) => self.complete(&caller.conversation, &caller.call, problem, true),
+            Err(problem) => self.answer_design(caller, problem, true),
         }
     }
 
-    /// The specialist the creator designed, what the backend found wrong
-    /// with it, and its routing in words.
+    /// The specialist the creator designed, under the id `id` when one was
+    /// asked for, what the backend found wrong with it, and its routing in
+    /// words.
     fn design(
         &self,
         args: &CreateSpecialistArgs,
+        id: Option<&str>,
         record: &TaskRecord,
         result: &TaskResult,
     ) -> Result<(ProjectSpecialist, Vec<String>, String), String> {
@@ -172,12 +173,17 @@ impl Service {
                 "The agent creator {status}, so there is no new specialist. {RETRY}"
             ));
         }
-        let draft: SpecialistDraft =
+        let mut draft: SpecialistDraft =
             serde_json::from_str(result.summary.trim()).map_err(|error| {
                 format!(
                     "The agent creator's answer was not a specialist definition ({error}). {RETRY}"
                 )
             })?;
+        // The project's panels and workflow name it by the id it was
+        // proposed under.
+        if let Some(id) = id {
+            draft.id = id.to_string();
+        }
         if let Some(problem) = self.id_problem(&draft.id) {
             return Err(format!(
                 "The agent creator's design cannot be used: {problem} {RETRY}"
@@ -259,7 +265,7 @@ impl Service {
     }
 
     /// Why `id` cannot name a new project specialist, if it cannot.
-    fn id_problem(&self, id: &str) -> Option<String> {
+    pub(crate) fn id_problem(&self, id: &str) -> Option<String> {
         let shaped = !id.is_empty()
             && id.chars().count() <= MAX_ID_CHARS
             && id
@@ -315,12 +321,12 @@ impl Service {
         issues: Vec<String>,
         routing: String,
     ) {
-        let (id, call) = (&caller.conversation, &caller.call);
+        let id = &self.design_home(&self.state(), caller);
         let changes = !specialist.read_only;
         if issues.is_empty() && policy::accept_specialist(&self.preferences(), changes) {
             if let Err(error) = self.store.save_specialist(&specialist) {
                 let problem = format!("Could not save the new specialist: {error}");
-                return self.complete(id, call, problem, true);
+                return self.answer_design(caller, problem, true);
             }
             let name = &specialist.name;
             self.note_assumption(
@@ -342,12 +348,11 @@ impl Service {
                 &routing,
                 "Saved it as an assumption, since it only reads",
             );
-            return self.complete(id, call, output, false);
+            return self.answer_design(caller, output, false);
         }
         let proposal = SpecialistProposalId::generate();
         let proposed = Proposed {
-            conversation: id.clone(),
-            call: call.clone(),
+            caller: caller.clone(),
             specialist: specialist.clone(),
             issues: issues.clone(),
             routing,
@@ -379,11 +384,11 @@ impl Service {
             return self.refuse_with(NoticeLevel::Error, subject, message);
         }
         self.state().proposals.remove(proposal);
-        let id = &proposed.conversation;
+        let id = &self.design_home(&self.state(), &proposed.caller);
         self.answered_proposal(id, &specialist, DecisionStatus::Accepted);
         self.emit(Event::Agents(self.agent_summaries()));
         let output = saved(&specialist, &proposed.routing, "The user accepted it");
-        self.complete(id, &proposed.call, output, false);
+        self.answer_design(&proposed.caller, output, false);
     }
 
     /// DeclineSpecialist: drop the proposal and tell the Project Agent.
@@ -392,7 +397,7 @@ impl Service {
             let subject = Subject::Specialist(proposal.clone());
             return self.refuse_with(NoticeLevel::Warning, subject, NO_PROPOSAL.to_string());
         };
-        let id = &proposed.conversation;
+        let id = &self.design_home(&self.state(), &proposed.caller);
         let specialist = &proposed.specialist;
         self.answered_proposal(id, specialist, DecisionStatus::Rejected);
         let mut output = format!(
@@ -406,7 +411,7 @@ impl Service {
                 proposed.issues.join("; ")
             ));
         }
-        self.complete(id, &proposed.call, output, false);
+        self.answer_design(&proposed.caller, output, false);
     }
 
     /// Record the user's answer to a proposed specialist.

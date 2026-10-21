@@ -103,6 +103,9 @@ pub(crate) struct State {
     /// A new project's panel designer task, once its planner started while
     /// the scaffolder builds, until the Project Agent's conversation opens.
     pub(crate) starting_task: Option<TaskId>,
+    /// The agents the accepted proposal sets up, by id, while they are
+    /// designed or wait for the user ([`crate::starting`]).
+    pub(crate) starting_agents: BTreeMap<String, polywright_backend::tools::ProposedAgent>,
     /// Each panel designer task's plan and panels, by task.
     pub(crate) panel_tasks: BTreeMap<TaskId, PanelTask>,
     /// Each panel designer task's plan as it is kept across a restart, by

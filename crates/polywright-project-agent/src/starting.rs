@@ -1,0 +1,665 @@
+//! What a project starts with beyond its configuration: the kinds of things
+//! it keeps and makes, how its work flows, and the agents that make them,
+//! from the Project Creator's `propose_project` to what accepting it sets
+//! up.
+//!
+//! - **Checked before the user is asked.** The proposal's kinds are
+//!   project kinds as the model writes them ([`kind_defs`]), checked as the
+//!   catalog checks kinds; its agents and workflow must name kinds it has.
+//!   A proposal that fails says why, for the creator to fix, and asks the
+//!   user nothing ([`Service::proposal_problems`]).
+//! - **What can't run yet is said.** The question lists the kinds, the
+//!   workflow and the agents, and each agent that needs a type no model
+//!   the user can reach handles, as the backend's catalog says
+//!   ([`Service::proposal_lines`]).
+//! - **Kinds first.** Accepting saves each kind in `.polywright/kinds/`
+//!   with the configuration, and for a new project makes its folder; the
+//!   panels and the agents name them ([`Service::save_kinds`]).
+//! - **Then the agents and the panels, side by side.** Each agent is
+//!   designed by the agent creator, on its own task, under the id it was
+//!   proposed with ([`Service::start_agents`]); its design is checked,
+//!   routed and saved or proposed as the user's preferences say, with no
+//!   call waiting for it. The panel designer meanwhile plans from the
+//!   kinds and the workflow ([`Service::kinds_input`],
+//!   [`Service::workflow_input`]); a panel that starts an agent still being
+//!   set up says so ([`Service::not_ready`]).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::sync::Arc;
+
+use chrono::Utc;
+use leviath_core::mime::MimeRegistry;
+use polywright_backend::tools::{
+    DispatchArgs, FieldType, ProposeProjectArgs, ProposedAgent, ProposedField, ProposedKind,
+    StepBy, WorkflowStep,
+};
+use polywright_core::ConversationId;
+use polywright_core::capability::{self, CapabilityStatus, ContentNeed};
+use polywright_core::conversation::{ConversationKind, MessageContent, NoticeTone, Role};
+use polywright_core::kind::{
+    DEFAULT_LAYOUT_FILE, KindCatalog, KindDef, KindId, KindRef, Layout, PartSlot, RefDef,
+};
+use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA};
+use polywright_core::store::StoreError;
+use serde_json::{Map, Value, json};
+
+use crate::capabilities::Snapshot;
+use crate::service::{Service, State};
+use crate::specialists::{creator_task, describe_kinds, describe_needs};
+use crate::tasks::{After, Caller};
+
+/// What the creator is told when its proposal can't be set up as it is.
+pub(crate) const FIX_PROPOSAL: &str =
+    "PolyWright can't set this proposal up as it is. Fix these, then call propose_project again:";
+
+/// How the panel designer's `kinds` input lists the agents.
+pub(crate) const AGENTS_HEADING: &str = "Agents:";
+
+/// What the designer's `kinds` input says of an agent still being set up.
+pub(crate) const BEING_SET_UP: &str = "being set up";
+
+/// What the Project Creator is told when nothing known handles some
+/// content.
+pub(crate) const NOTHING_CAN: &str = "Tell the user which kind and step that affects, and ask \
+    with ask_user (category \"environment\", door \"one_way\") whether to set the project up \
+    without that agent for now, keeping the kind for files they add, or to connect a provider \
+    first. Propose the rest either way.";
+
+/// The designer's `workflow` input for a project with no workflow of its
+/// own and no agents.
+pub(crate) const NO_WORKFLOW: &str = "No workflow was set out for this project.";
+
+impl Service {
+    /// What is wrong with `args`' kinds, workflow and agents, a sentence
+    /// each; empty when they can be set up.
+    pub(crate) fn proposal_problems(&self, args: &ProposeProjectArgs) -> Vec<String> {
+        let (defs, mut problems) = kind_defs(&args.kinds);
+        let (catalog, invalid) = KindCatalog::with_project(defs);
+        problems.extend(invalid.iter().map(ToString::to_string));
+        let mut agents: BTreeSet<&str> = BTreeSet::new();
+        for agent in &args.agents {
+            if let Some(problem) = self.id_problem(&agent.id) {
+                problems.push(format!("The agent {:?}: {problem}", agent.id));
+            }
+            if !agents.insert(agent.id.as_str()) {
+                problems.push(format!("Two agents are called {:?}.", agent.id));
+            }
+            for named in agent.consumes.iter().chain(&agent.produces) {
+                let kind = named.kind.as_str();
+                let slot = named.slot.as_deref();
+                if catalog.get(kind).is_none()
+                    || slot.is_some_and(|s| catalog.slot(kind, s).is_none())
+                {
+                    problems.push(format!(
+                        "The agent {:?} names {named}, which none of the kinds has.",
+                        agent.id
+                    ));
+                }
+            }
+        }
+        let known: BTreeSet<String> = self
+            .project_specialists()
+            .into_iter()
+            .map(|known| known.id)
+            .collect();
+        for step in &args.workflow {
+            for kind in step.from.iter().chain(&step.to) {
+                if catalog.get(kind).is_none() {
+                    problems.push(format!(
+                        "The step {:?} names the kind {kind:?}, which isn't one of the kinds.",
+                        step.step
+                    ));
+                }
+            }
+            let who = step.who.trim();
+            let missing = match step.by {
+                StepBy::Agent => !agents.contains(who) && !known.contains(who),
+                StepBy::Command => who.is_empty(),
+                StepBy::ProjectAgent | StepBy::User => false,
+            };
+            if missing {
+                problems.push(format!(
+                    "The step {:?} needs `who`: the id of one of the agents, or the program a \
+                     command runs.",
+                    step.step
+                ));
+            }
+        }
+        problems
+    }
+
+    /// The question's lines about `args`' kinds, workflow and agents, and
+    /// each agent that can't run yet; empty when it has none.
+    pub(crate) fn proposal_lines(&self, args: &ProposeProjectArgs) -> String {
+        let mut text = String::new();
+        if !args.kinds.is_empty() {
+            let kinds: Vec<String> = args.kinds.iter().map(kind_words).collect();
+            let _ = write!(text, "\n\nWhat it keeps:\n{}", kinds.join("\n"));
+        }
+        if !args.workflow.is_empty() {
+            let _ = write!(
+                text,
+                "\n\nHow the work flows:\n{}",
+                steps_words(&args.workflow)
+            );
+        }
+        if !args.agents.is_empty() {
+            let agents: Vec<String> = args
+                .agents
+                .iter()
+                .map(|agent| format!("- {}: {}", agent.name, agent.purpose.trim()))
+                .collect();
+            let _ = write!(text, "\n\nIts agents:\n{}", agents.join("\n"));
+        }
+        let unreached = self.unreached(args);
+        if !unreached.is_empty() {
+            let _ = write!(text, "\n\nCan't run yet:\n{}", unreached.join("\n"));
+        }
+        text
+    }
+
+    /// A line for each of `args`' agents that needs a type no model the
+    /// user has set up handles, saying what could; none when the backend's
+    /// catalog can't be read.
+    fn unreached(&self, args: &ProposeProjectArgs) -> Vec<String> {
+        let (catalog, _) = KindCatalog::with_project(kind_defs(&args.kinds).0);
+        let registry = MimeRegistry::builtin();
+        let needs: Vec<(&ProposedAgent, Vec<ContentNeed>)> = args
+            .agents
+            .iter()
+            .map(|agent| (agent, probe(agent).content_needs(&catalog, &registry)))
+            .filter(|(_, needs)| !needs.is_empty())
+            .collect();
+        if needs.is_empty() {
+            return Vec::new();
+        }
+        let Ok(snapshot) = self.snapshot() else {
+            return Vec::new();
+        };
+        needs
+            .into_iter()
+            .filter_map(|(agent, needs)| reach(agent, &needs, &snapshot))
+            .collect()
+    }
+
+    /// Whether `id` is a Project Creator's interview.
+    pub(crate) fn creating(&self, id: &ConversationId) -> bool {
+        let state = self.state();
+        let kind = state.conversations.get(id).map(|known| known.kind);
+        matches!(kind, Some(ConversationKind::Creator(_)))
+    }
+
+    /// check_capability for the Project Creator, as `snapshot` says: for
+    /// each of `needs` alone, whether a model the user can reach handles it,
+    /// so an agent can do that step. A provider that would is offered to
+    /// the user at once; for content nothing known handles, the creator is
+    /// told to ask the user, since the web can't be searched for a model
+    /// before the project exists.
+    pub(crate) fn setup_capability(
+        &self,
+        id: &ConversationId,
+        needs: Vec<ContentNeed>,
+        (models, providers, order): &Snapshot,
+    ) -> String {
+        let mut lines = Vec::new();
+        let mut unknown = false;
+        for need in needs {
+            let one = std::slice::from_ref(&need);
+            let what = describe_needs(one);
+            let status = capability::check(one, models, providers, order, false);
+            lines.push(match &status {
+                CapabilityStatus::Available { route } => format!(
+                    "- {what}: {}/{}, which the user has set up, can, so an agent can do it.",
+                    route.provider, route.model
+                ),
+                CapabilityStatus::NeedsProvider { offer } => format!(
+                    "- {what}: no model the user has set up can, but {} has one. PolyWright \
+                     is offering to connect it; carry on.",
+                    offer.provider.name
+                ),
+                CapabilityStatus::Unknown => {
+                    unknown = true;
+                    format!("- {what}: nothing PolyWright knows of can.")
+                }
+            });
+            if let CapabilityStatus::NeedsProvider { .. } = status {
+                let for_what = "The new project's agents".to_string();
+                self.raise(id, for_what, vec![need], status, None);
+            }
+        }
+        lines.extend(unknown.then(|| NOTHING_CAN.to_string()));
+        lines.join("\n")
+    }
+
+    /// Save `kinds` as the project's own, and for a new project (`folders`)
+    /// make each one's folder. A folder that can't be made is only warned
+    /// about: its agents make it when they hand files back.
+    pub(crate) fn save_kinds(
+        &self,
+        kinds: &[ProposedKind],
+        folders: bool,
+    ) -> Result<(), StoreError> {
+        let defs = kind_defs(kinds).0;
+        for kind in &defs {
+            self.store.save_kind(kind)?;
+        }
+        let made = defs
+            .iter()
+            .filter(|_| folders)
+            .filter_map(|kind| kind.layout.as_ref());
+        for layout in made {
+            if let Err(error) = std::fs::create_dir_all(self.project.root.join(&layout.folder)) {
+                self.warn(format!(
+                    "Couldn't make the folder {}: {error}",
+                    layout.folder
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Have the agent creator design each of `agents` on its own task, for
+    /// the proposal `call` in the conversation `id`. One that can't start
+    /// is warned about, and the rest go on.
+    pub(crate) fn start_agents(
+        self: &Arc<Self>,
+        id: &ConversationId,
+        call: &str,
+        agents: &[ProposedAgent],
+    ) {
+        let creator = self.catalog.agent_creator.clone();
+        for agent in agents {
+            let args = DispatchArgs {
+                specialist: creator.id.clone(),
+                title: format!("Design the {} agent", agent.name),
+                task: starting_task(agent),
+                constraints: Vec::new(),
+                acceptance: Vec::new(),
+                live_view: false,
+                items: Vec::new(),
+                target: None,
+                new_panels: Vec::new(),
+            };
+            self.state()
+                .starting_agents
+                .insert(agent.id.clone(), agent.clone());
+            let after = After::Starting(Box::new(agent.clone()));
+            let started = match self.run_problem() {
+                Some(problem) => Err(problem),
+                None => self.begin_call(id, call, args, after, creator.clone()),
+            };
+            if let Err(problem) = started {
+                self.state().starting_agents.remove(&agent.id);
+                self.warn(format!(
+                    "The {} agent couldn't be designed: {problem} Ask the Project Agent to \
+                     design it when you're ready.",
+                    agent.name
+                ));
+            }
+        }
+    }
+
+    /// Where a design's news goes: the conversation that asked for it, or,
+    /// for an agent a new project starts with, the Project Agent's
+    /// conversation once the interview has handed over to it.
+    pub(crate) fn design_home(&self, state: &State, caller: &Caller) -> ConversationId {
+        let agent = match caller.after {
+            After::Starting(_) => self.creation_record().and_then(|record| record.agent),
+            _ => None,
+        };
+        agent
+            .filter(|agent| state.conversations.contains_key(agent))
+            .unwrap_or_else(|| caller.conversation.clone())
+    }
+
+    /// Give a design's outcome, `output`, to what waits for it: the
+    /// create_specialist call; for an agent the project starts with,
+    /// nothing waits, and one that could not be set up says so in its
+    /// conversation.
+    pub(crate) fn answer_design(self: &Arc<Self>, caller: &Caller, output: String, is_error: bool) {
+        let After::Starting(agent) = &caller.after else {
+            return self.complete(&caller.conversation, &caller.call, output, is_error);
+        };
+        let mut state = self.state();
+        state.starting_agents.remove(&agent.id);
+        if is_error {
+            let id = self.design_home(&state, caller);
+            let text = format!(
+                "The {} agent couldn't be set up: {}",
+                agent.name,
+                output.trim()
+            );
+            let notice = MessageContent::Notice {
+                text,
+                tone: NoticeTone::Warning,
+            };
+            let conversation = crate::turn::conversation(&mut state, &id);
+            self.post(&id, conversation, Role::System, notice);
+        }
+    }
+
+    /// Why the agent `agent` can't start yet, when it is one the project is
+    /// still setting up.
+    pub(crate) fn not_ready(&self, agent: &str) -> Option<String> {
+        let state = self.state();
+        let starting = state.starting_agents.get(agent)?;
+        Some(format!(
+            "The {} agent is still being set up: it is being designed, or waits for you to \
+             accept it. Try again once it's added.",
+            starting.name
+        ))
+    }
+
+    /// The panel designer's `kinds` input: the project's kinds, each
+    /// own kind's fields, then its agents with what each consumes and
+    /// produces, those still being set up included.
+    pub(crate) fn kinds_input(&self) -> String {
+        let starting = self.state().starting_agents.clone();
+        self.kinds_input_with(&starting)
+    }
+
+    /// [`Service::kinds_input`], with `starting` the agents still being
+    /// set up, for a caller that holds the state.
+    pub(crate) fn kinds_input_with(&self, starting: &BTreeMap<String, ProposedAgent>) -> String {
+        let mut text = self.kinds_text();
+        let own = self.store.load_kinds().unwrap_or_default();
+        for kind in own.iter().filter(|kind| kind.fields.is_some()) {
+            let fields = kind
+                .fields
+                .as_ref()
+                .map(Value::to_string)
+                .unwrap_or_default();
+            let _ = write!(text, "\n- {} fields: {fields}", kind.id);
+        }
+        let mut agents: Vec<String> = self
+            .project_specialists()
+            .iter()
+            .filter(|known| !known.consumes.is_empty() || !known.produces.is_empty())
+            .map(|known| agent_line(&known.id, &known.name, &known.consumes, &known.produces, ""))
+            .collect();
+        agents.extend(starting.values().map(|agent| {
+            let note = format!(" ({BEING_SET_UP})");
+            agent_line(
+                &agent.id,
+                &agent.name,
+                &agent.consumes,
+                &agent.produces,
+                &note,
+            )
+        }));
+        if !agents.is_empty() {
+            let _ = write!(text, "\n\n{AGENTS_HEADING}\n{}", agents.join("\n"));
+        }
+        text
+    }
+
+    /// The panel designer's `workflow` input: the workflow the user
+    /// accepted while the project is being set up, otherwise what its
+    /// agents make from what.
+    pub(crate) fn workflow_input(&self) -> String {
+        let record = self.creation_record().filter(|record| !record.finished);
+        if let Some(workflow) = record.and_then(|record| record.workflow) {
+            return workflow;
+        }
+        let steps: Vec<String> = self
+            .project_specialists()
+            .iter()
+            .filter(|known| !known.produces.is_empty())
+            .map(|known| {
+                format!(
+                    "- {}: {} -> {}, by the agent {}",
+                    known.name,
+                    describe_kinds(&known.consumes),
+                    describe_kinds(&known.produces),
+                    known.id
+                )
+            })
+            .collect();
+        match steps.is_empty() {
+            true => NO_WORKFLOW.to_string(),
+            false => steps.join("\n"),
+        }
+    }
+}
+
+/// The proposal's kinds as project kinds, and why any could not be read.
+pub(crate) fn kind_defs(kinds: &[ProposedKind]) -> (Vec<KindDef>, Vec<String>) {
+    let mut defs = Vec::new();
+    let mut problems = Vec::new();
+    for kind in kinds {
+        match kind_def(kind) {
+            Ok(def) => defs.push(def),
+            Err(message) => problems.push(format!("The kind {:?}: {message}", kind.id)),
+        }
+    }
+    (defs, problems)
+}
+
+/// `kind` as a project kind; the message says why it can't be one.
+fn kind_def(kind: &ProposedKind) -> Result<KindDef, String> {
+    let extends = kind
+        .extends
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    let refs = kind
+        .refs
+        .iter()
+        .map(|link| {
+            Ok(RefDef {
+                name: link.name.clone(),
+                kind: Some(KindId::new(link.kind.trim())?),
+                many: link.many,
+                description: link.description.clone(),
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let parts = kind
+        .parts
+        .iter()
+        .map(|slot| PartSlot {
+            name: slot.name.clone(),
+            accepts: slot
+                .accepts
+                .split(',')
+                .map(str::trim)
+                .filter(|pattern| !pattern.is_empty())
+                .map(str::to_string)
+                .collect(),
+            many: slot.many,
+            description: slot.description.clone(),
+        })
+        .collect();
+    let folder = kind
+        .folder
+        .as_deref()
+        .map(|folder| folder.trim().trim_matches('/'));
+    Ok(KindDef {
+        id: KindId::new(kind.id.trim())?,
+        name: kind.name.clone(),
+        description: kind.description.clone(),
+        extends: extends.map(KindId::new).transpose()?,
+        fields: fields_schema(&kind.fields)?,
+        parts,
+        refs,
+        layout: folder
+            .filter(|folder| !folder.is_empty())
+            .map(|folder| Layout {
+                folder: folder.to_string(),
+                file: DEFAULT_LAYOUT_FILE.to_string(),
+            }),
+    })
+}
+
+/// `fields` as a kind's fields schema; `None` for none.
+fn fields_schema(fields: &[ProposedField]) -> Result<Option<Value>, String> {
+    if fields.is_empty() {
+        return Ok(None);
+    }
+    let mut properties = Map::new();
+    for field in fields {
+        let name = field.name.trim();
+        if name.is_empty() {
+            return Err("one of its fields has no name".to_string());
+        }
+        let mut schema = match field.value {
+            FieldType::String => json!({"type": "string"}),
+            FieldType::Number => json!({"type": "number"}),
+            FieldType::Integer => json!({"type": "integer"}),
+            FieldType::Boolean => json!({"type": "boolean"}),
+            FieldType::List => json!({"type": "array", "items": {"type": "string"}}),
+        };
+        if !field.description.trim().is_empty() {
+            schema["description"] = json!(field.description.trim());
+        }
+        if properties.insert(name.to_string(), schema).is_some() {
+            return Err(format!("it has two fields named {name:?}"));
+        }
+    }
+    Ok(Some(json!({"type": "object", "properties": properties})))
+}
+
+/// The agent creator's task for `agent`: its brief, and the id and name
+/// the project's panels and workflow know it by.
+fn starting_task(agent: &ProposedAgent) -> String {
+    format!(
+        "{}\n\nIt is one of the agents a new project starts with. Give it the id \"{}\" and the \
+         name \"{}\": the project's panels and workflow name it so.",
+        creator_task(&agent.create_args()),
+        agent.id,
+        agent.name
+    )
+}
+
+/// `agent` as a project specialist, enough to say what its kinds need.
+fn probe(agent: &ProposedAgent) -> ProjectSpecialist {
+    ProjectSpecialist {
+        schema: SPECIALIST_SCHEMA,
+        id: agent.id.clone(),
+        name: agent.name.clone(),
+        description: agent.purpose.clone(),
+        read_only: agent.read_only,
+        needs: Vec::new(),
+        route: None,
+        model_reason: String::new(),
+        graph: Value::Null,
+        created_at: Utc::now(),
+        consumes: agent.consumes.clone(),
+        produces: agent.produces.clone(),
+    }
+}
+
+/// The line saying `agent` can't run yet, when no model the user has set
+/// up handles one of `needs`, and what could; `None` when they all have
+/// one.
+fn reach(agent: &ProposedAgent, needs: &[ContentNeed], snapshot: &Snapshot) -> Option<String> {
+    let (models, providers, order) = snapshot;
+    let mut missing = Vec::new();
+    let mut could = Vec::new();
+    for need in needs {
+        let need = std::slice::from_ref(need);
+        match capability::check(need, models, providers, order, false) {
+            CapabilityStatus::Available { .. } => continue,
+            CapabilityStatus::NeedsProvider { offer } => could.push(format!(
+                "{} has a model that can, once you connect it",
+                offer.provider.name
+            )),
+            CapabilityStatus::Unknown => could.push("nothing PolyWright knows of can yet".into()),
+        }
+        missing.extend_from_slice(need);
+    }
+    if missing.is_empty() {
+        return None;
+    }
+    could.dedup();
+    Some(format!(
+        "- {}: no model you've set up can {}; {}.",
+        agent.name,
+        describe_needs(&missing),
+        could.join("; ")
+    ))
+}
+
+/// A kind in a line of the question: "Shot: frame (image/*); links
+/// characters".
+fn kind_words(kind: &ProposedKind) -> String {
+    let mut words = format!("- {}", kind.name);
+    let parts: Vec<String> = kind
+        .parts
+        .iter()
+        .map(|slot| format!("{} ({})", slot.name, slot.accepts.trim()))
+        .collect();
+    if !parts.is_empty() {
+        let _ = write!(words, ": {}", parts.join(", "));
+    }
+    if !kind.refs.is_empty() {
+        let refs: Vec<&str> = kind.refs.iter().map(|link| link.name.as_str()).collect();
+        let _ = write!(words, "; links {}", refs.join(", "));
+    }
+    words
+}
+
+/// `steps` in words, one a line: "- draw each frame: character -> shot, by
+/// the agent frame-artist".
+pub(crate) fn steps_words(steps: &[WorkflowStep]) -> String {
+    let lines: Vec<String> = steps
+        .iter()
+        .map(|step| {
+            let who = step.who.trim();
+            let by = match step.by {
+                StepBy::Agent => format!("by the agent {who}"),
+                StepBy::ProjectAgent => "by the Project Agent".to_string(),
+                StepBy::Command => format!("by a command: {who}"),
+                StepBy::User => "by the user".to_string(),
+            };
+            let from = step.from.join(", ");
+            let to = step.to.join(", ");
+            format!("- {}: {from} -> {to}, {by}", step.step.trim())
+        })
+        .collect();
+    lines.join("\n")
+}
+
+/// The workflow the user accepted, with the agents it sets up, as the
+/// panel designer's `workflow` input; `None` when it has neither.
+pub(crate) fn workflow_words(args: &ProposeProjectArgs) -> Option<String> {
+    if args.workflow.is_empty() && args.agents.is_empty() {
+        return None;
+    }
+    let mut text = String::new();
+    if !args.workflow.is_empty() {
+        text.push_str(&steps_words(&args.workflow));
+    }
+    for agent in &args.agents {
+        let note = format!(" ({BEING_SET_UP}): {}", agent.purpose.trim());
+        let line = agent_line(
+            &agent.id,
+            &agent.name,
+            &agent.consumes,
+            &agent.produces,
+            &note,
+        );
+        let _ = write!(text, "\n{line}");
+    }
+    Some(text.trim_start().to_string())
+}
+
+/// An agent in a line: "- frame-artist (Frame artist): consumes
+/// character; produces shot (its frame)", then `note`.
+fn agent_line(
+    id: &str,
+    name: &str,
+    consumes: &[KindRef],
+    produces: &[KindRef],
+    note: &str,
+) -> String {
+    format!(
+        "- {id} ({name}): consumes {}; produces {}{note}",
+        describe_kinds(consumes),
+        describe_kinds(produces)
+    )
+}
+
+#[cfg(test)]
+mod tests;
