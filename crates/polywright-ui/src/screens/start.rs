@@ -22,6 +22,7 @@ pub(crate) mod recent;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{Key, KeyboardShortcut, Modifiers, Ui};
 use polywright_core::launcher::{LauncherCommand, LauncherEvent, PickPurpose, ProjectCard};
@@ -94,16 +95,28 @@ pub(crate) struct StartScreen {
     /// The projects being set up in this window's background, by folder,
     /// as their cards show them; the shell refreshes it every frame.
     pub(crate) busy: BTreeMap<PathBuf, Busy>,
+    /// Which example brief the New project page shows in this window.
+    pub(crate) example: usize,
 }
 
 impl StartScreen {
-    /// A fresh start page, asking for the recent projects; on the New
-    /// project page when `new_project` asks for it.
-    pub(crate) fn new(new_project: bool) -> Self {
-        let mut screen = Self {
+    /// A fresh start page, asking for the recent projects, with the first
+    /// example brief.
+    pub(crate) fn new() -> Self {
+        Self {
             outbox: vec![LauncherCommand::LoadRecents],
             ..Self::default()
-        };
+        }
+    }
+
+    /// A fresh start page for a window that just opened, as [`Self::new`],
+    /// its example brief picked by the wall clock so windows vary; on the
+    /// New project page when `new_project` asks for it.
+    pub(crate) fn opened(new_project: bool) -> Self {
+        let since = SystemTime::now().duration_since(UNIX_EPOCH);
+        let example = since.map_or(0, |since| since.as_secs() as usize);
+        let mut screen = Self::new();
+        screen.example = example;
         if new_project {
             screen.new_project();
         }
@@ -121,7 +134,10 @@ impl StartScreen {
     /// Show the New project page, keeping what it holds if it is open.
     pub(crate) fn new_project(&mut self) {
         if self.page == StartPage::Home {
-            self.page = StartPage::NewProject(Box::default());
+            self.page = StartPage::NewProject(Box::new(NewProjectDraft {
+                example: self.example,
+                ..NewProjectDraft::default()
+            }));
         }
     }
 

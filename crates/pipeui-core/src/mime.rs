@@ -200,6 +200,44 @@ impl Mime {
         self.ty == "text" || self.is_json()
     }
 
+    /// Whether the bytes are binary media no text tool reads: images (but
+    /// SVG), audio, video, fonts, binary models, and opaque application
+    /// data such as `application/octet-stream`.
+    pub fn is_binary(&self) -> bool {
+        if self.is_text() || self.suffix() == Some("xml") {
+            return false;
+        }
+        match self.ty.as_str() {
+            "image" | "audio" | "video" | "font" => true,
+            "model" => self.subtype != "obj",
+            "application" => matches!(
+                self.subtype.as_str(),
+                "octet-stream" | "wasm" | "pdf" | "zip" | "gzip"
+            ),
+            _ => false,
+        }
+    }
+
+    /// Whether `bytes` start as this type's files do, for the binary types
+    /// with a well-known signature (PNG, JPEG, GIF, WebP, WAV, FLAC, Ogg,
+    /// glTF binary, PDF, WASM); any bytes fit any other type.
+    pub fn signature_fits(&self, bytes: &[u8]) -> bool {
+        let riff = |kind: &[u8]| bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(kind);
+        match self.essence().as_str() {
+            "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+            "image/jpeg" => bytes.starts_with(b"\xff\xd8\xff"),
+            "image/gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+            "image/webp" => riff(b"WEBP"),
+            "audio/wav" => riff(b"WAVE"),
+            "audio/flac" => bytes.starts_with(b"fLaC"),
+            "audio/ogg" => bytes.starts_with(b"OggS"),
+            "model/gltf-binary" => bytes.starts_with(b"glTF"),
+            "application/pdf" => bytes.starts_with(b"%PDF-"),
+            "application/wasm" => bytes.starts_with(b"\0asm"),
+            _ => true,
+        }
+    }
+
     /// The type a file's extension implies, `application/octet-stream` for
     /// an unknown one. Lowercases the extension.
     pub fn for_path(path: &str) -> Self {

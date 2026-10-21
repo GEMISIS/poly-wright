@@ -351,7 +351,11 @@ fn web(
             at,
             "a webview with its own page needs a note saying why no catalog element fits"
                 .to_owned(),
-            Some("use a webview only when no element fits, and say why in \"note\"".to_owned()),
+            Some(
+                "say why in \"note\", such as \"a sprite editor's canvas\"; use a webview only \
+                 when no element fits"
+                    .to_owned(),
+            ),
         ),
         _ => {}
     }

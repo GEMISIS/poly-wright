@@ -25,7 +25,7 @@ Each message is **one line of UTF-8 JSON** ending in `\n`, at most 64 KiB, with 
 The app sends `hello` first:
 
 ```json
-{"t":"hello","v":1,"token":"<PIPEUI_VIEW_TOKEN>","name":"my-game","formats":["bgra8","rgba8"],"profiles":["iosurface"]}
+{"t":"hello","v":1,"token":"<PIPEUI_VIEW_TOKEN>","name":"my-sketch","formats":["bgra8","rgba8"],"profiles":["iosurface"]}
 ```
 
 - `v` is the protocol major version (1).

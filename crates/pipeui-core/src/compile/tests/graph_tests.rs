@@ -45,6 +45,8 @@ fn nodes_get_their_ports() {
         "sinks": {
             "save": {"kind": "file", "path": "c.json", "mime": "application/json; schema=cfg"},
             "raw": {"kind": "file", "path": "notes.md"},
+            "sheet": {"kind": "file", "path": "art/sheet.png"},
+            "blob": {"kind": "file", "path": "art/level.bin"},
             "set": {"kind": "state", "key": "st"},
             "other": {"kind": "state"},
             "ask": {"kind": "agent"},
@@ -94,6 +96,15 @@ fn nodes_get_their_ports() {
     );
     assert_eq!(
         port(&compiled, "raw", "write", false).mimes,
+        [MimePattern::Any]
+    );
+    // A binary file takes only its own type; raw bytes take anything.
+    assert_eq!(
+        port(&compiled, "sheet", "write", false).mimes,
+        [MimePattern::parse("image/png").unwrap()]
+    );
+    assert_eq!(
+        port(&compiled, "blob", "write", false).mimes,
         [MimePattern::Any]
     );
     assert_eq!(

@@ -1,5 +1,5 @@
 //! The New project page: the Project Creator's first step, "Describe the
-//! product", before the project exists. It asks for a name, shows where the
+//! project", before the project exists. It asks for a name, shows where the
 //! project goes (the projects folder by default, or a folder the user
 //! picks), and takes a brief. Continue creates the folder through the
 //! launcher; once the project opens, the brief starts the interview.
@@ -22,9 +22,21 @@ use crate::screens::creator::{NEW_NOTE, NEW_STEPS, NEW_TITLE};
 use crate::theme::{Text, Tone, colors, space};
 use crate::widgets::{Button, CardOpts, Size, TextArea, card, divider, text_field};
 
-/// What the brief's field says while it is empty.
-pub(crate) const BRIEF_HINT: &str =
-    "A local-first planning app for small product teams, with a roadmap they can edit offline…";
+/// What the brief's field says while it is empty: one of these, a
+/// different kind of project for each window (see [`brief_hint`]).
+pub(crate) const BRIEF_HINTS: [&str; 6] = [
+    "A weekly podcast about urban gardening, with show notes and a clip for each episode…",
+    "A mystery novel set in 1920s Lisbon, drafted chapter by chapter with a cast list…",
+    "A study of sleep and screen time in teenagers, from survey data to a written report…",
+    "A small pixel-art puzzle game for the web, with hand-made levels and sprites…",
+    "A ten-track instrumental album, from demos to mixed and mastered songs…",
+    "A local-first planning app for small product teams, with a roadmap they can edit offline…",
+];
+
+/// The brief's example for `example`, which the window picks when it opens.
+pub(crate) fn brief_hint(example: usize) -> &'static str {
+    BRIEF_HINTS[example % BRIEF_HINTS.len()]
+}
 
 /// The line under the brief.
 pub(crate) const BRIEF_HELP: &str =
@@ -48,8 +60,10 @@ const FORBIDDEN: &str = "/\\:*?\"<>|";
 pub(crate) struct NewProjectDraft {
     /// The project's name.
     pub(crate) name: String,
-    /// What the product is, in the user's words.
+    /// What the project is, in the user's words.
     pub(crate) brief: String,
+    /// Which of [`BRIEF_HINTS`] the empty brief shows.
+    pub(crate) example: usize,
     /// The folder the user picked to hold the project, instead of the
     /// projects folder.
     pub(crate) parent: Option<PathBuf>,
@@ -194,7 +208,7 @@ fn form(ui: &mut Ui, screen: &mut StartScreen, draft: &mut NewProjectDraft) {
         frame::field_label(ui, "Project brief");
         let p = colors(ui);
         TextArea::new(&mut draft.brief, "Project brief")
-            .placeholder(BRIEF_HINT)
+            .placeholder(brief_hint(draft.example))
             .rows(4, 8)
             .show(ui);
         ui.add_space(space::S8);

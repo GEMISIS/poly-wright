@@ -232,9 +232,9 @@ pub(crate) fn all() -> Vec<SpecialistDefinition> {
         specialist(
             INVESTIGATOR_ID,
             "Investigator",
-            "Answers one question about the codebase by reading its files, with no shell and no \
+            "Answers one question about the project by reading its files, with no shell and no \
              edits, and reports its findings with path:line references. Use it before asking the \
-             user whenever the answer is in the code but takes more than a few reads to find.",
+             user whenever the answer is in the files but takes more than a few reads to find.",
             true,
             INVESTIGATOR,
         ),

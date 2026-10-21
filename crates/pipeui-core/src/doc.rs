@@ -842,8 +842,10 @@ fn scan<'a>(template: &'a str, emit: &mut dyn FnMut(Piece<'a>)) -> Result<(), St
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Sink {
     /// Writes a project file (accepts `write`): schema-validated, with
-    /// conflict detection; JSON is pretty-printed. Emits `written`,
-    /// `conflict`, `error`.
+    /// conflict detection; JSON is pretty-printed, and binary content
+    /// (a PNG sprite sheet) is written byte for byte when it is the
+    /// file's own type, at most [`crate::engine::MAX_WRITE`] bytes. Emits
+    /// `written`, `conflict`, `error`.
     File {
         /// The file.
         path: ProjectPath,

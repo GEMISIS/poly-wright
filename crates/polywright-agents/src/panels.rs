@@ -76,8 +76,8 @@ pub(crate) fn panels_planned() -> Value {
                             "description": "1-64 lowercase letters, digits and dashes; it names the panel's file."
                         },
                         "title": text("The panel's title, in a word or two."),
-                        "brief": text("Everything its builder needs, standing alone: the purpose; the elements it shows; every file it reads and writes, with its exact path and the JSON Schema (or shape) of each JSON file; every command, with its exact argv and its category; every transform, with its input and output media types; any webview and why nothing native fits; and where it is kept."),
-                        "facts": text("The project facts its builder needs: the product, the parts and their files, the commands."),
+                        "brief": text("Everything its builder needs, standing alone: the purpose; the elements it shows; every file it reads and writes, with its exact path and the JSON Schema (or shape) of each JSON file; every command, with its exact argv and its category; every transform, with its input and output media types; any webview and why nothing native fits (a visual editor is always a webview); and where it is kept."),
+                        "facts": text("The project facts its builder needs: what the project is, its workflow, its files and how they are kept, and its commands if it has any."),
                         "recipe": text("The id of the recipe it starts from, or empty when none fits.")
                     },
                     "required": ["id", "title", "brief"],

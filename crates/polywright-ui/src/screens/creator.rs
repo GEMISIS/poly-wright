@@ -432,7 +432,7 @@ fn starting(ui: &mut Ui, flow: &CreatorFlow, ctx: &Ctx<'_>) {
         ),
         FlowKind::ExistingFolder => (
             format!("Reading {}…", ctx.project.name),
-            "It looks through the code first, so it only asks what it can’t tell.",
+            "It looks through your files first, so it only asks what it can’t tell.",
         ),
     };
     let opts = CardOpts {
