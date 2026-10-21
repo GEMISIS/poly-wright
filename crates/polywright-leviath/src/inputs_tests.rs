@@ -397,6 +397,14 @@ fn attachments() -> Vec<TaskAttachment> {
             region: None,
             caption: None,
         },
+        TaskAttachment {
+            name: "pilot-script.md".into(),
+            content: AttachmentContent::Path("scenes/pilot-script.md".into()),
+            mime: "text/markdown".into(),
+            sha256: None,
+            region: None,
+            caption: None,
+        },
     ]
 }
 
@@ -415,6 +423,11 @@ fn a_spawn_carries_its_attachments_by_path_or_as_bytes() {
                 "caption": "character/mira: sheet",
             },
             { "name": "dropped.webp", "content": { "base64": "UklGRg==" }, "mimeType": "image/webp" },
+            // A text file goes as its text.
+            {
+                "name": "pilot-script.md", "content": { "path": "scenes/pilot-script.md" },
+                "mimeType": "text/markdown", "deliver": "TEXT",
+            },
         ])
     );
     let variables = json!({ "request": spawn });
@@ -423,7 +436,10 @@ fn a_spawn_carries_its_attachments_by_path_or_as_bytes() {
 
 #[test]
 fn a_message_s_attachments_match_leviath_s_schema() {
-    let files = message_attachments(&attachments()[..1]).unwrap();
+    let mut sent = attachments();
+    sent.remove(1);
+    let files = message_attachments(&sent).unwrap();
+    assert_eq!(files[1]["deliver"], "TEXT");
     let variables = json!({ "request": { "runId": "r1", "text": "see", "attachments": files } });
     assert_eq!(
         check_variables(crate::messages::SEND, &variables),

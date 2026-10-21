@@ -128,6 +128,12 @@ fn placed(attachment: &TaskAttachment) -> Map<String, Value> {
     if let Some(caption) = &attachment.caption {
         write.insert("caption".into(), json!(caption));
     }
+    // A text file (a script, notes) reaches the model as its text: sent as
+    // a file to a model that takes text/*, Meta refuses it ("Invalid upload
+    // request").
+    if attachment.mime.starts_with("text/") {
+        write.insert("deliver".into(), json!("TEXT"));
+    }
     write
 }
 

@@ -35,7 +35,7 @@ use leviath_core::context::{PartBlock, SystemBlock, assemble_system, labelled};
 use leviath_core::mime::hydrate::{
     Family, Hydration, MimeSlot, Outcome, data_uri, family_of, hydrate,
 };
-use leviath_core::mime::{BlobRef, MimeRegistry, Part};
+use leviath_core::mime::{BlobRef, Delivery, MimeRegistry, Part};
 use leviath_core::region::Region;
 use polywright_backend::{BlobSource, ToolSpec, TurnItem, TurnRequest, region_text};
 use serde_json::{Map, Value, json};
@@ -155,19 +155,26 @@ fn plain_blocks(region: &Region, blocks: &mut Vec<SystemBlock>) {
 }
 
 /// What each of `parts` becomes, in order: Leviath decides from the model's
-/// `input` types, and the bytes come from `blobs`.
+/// `input` types, and the bytes come from `blobs`. A text file (Markdown, a
+/// script) goes as its text: Muse takes `text/*`, so Leviath would send it
+/// as an `input_file`, which Meta refuses ("Invalid upload request").
 fn hydrated(parts: &[&Part], input: &[String], blobs: &BlobSource) -> Vec<Outcome> {
+    let registry = MimeRegistry::builtin();
     let slots: Vec<MimeSlot<'_>> = parts
         .iter()
         .filter_map(|part| {
             part.blob().map(|blob| MimeSlot {
                 part: blob,
-                deliver: part.deliver,
+                deliver: part.deliver.or_else(|| {
+                    registry
+                        .info(&blob.mime_type)
+                        .text
+                        .then_some(Delivery::Text)
+                }),
                 remote: false,
             })
         })
         .collect();
-    let registry = MimeRegistry::builtin();
     let fetch = |blob: &BlobRef| blobs.fetch(blob);
     let hydration = Hydration {
         input,
