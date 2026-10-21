@@ -12,9 +12,9 @@ use polywright_backend::tools::{
     PanelIdArgs, PanelsDesigned, PanelsPlanned, ProposePanelArgs, ProposeProjectArgs,
     ProposeVersionControlArgs, ProposedAgent, ProposedField, ProposedKind, ProposedRef,
     ProposedSlot, READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL,
-    ReadFileArgs, RecordAssumptionArgs, ReportBugArgs, RestorePanelArgs, SEARCH_FILES, STOP_TASK,
-    ScoutReport, SearchFilesArgs, SpecialistDraft, StepBy, StopTaskArgs, TASK_STATUS,
-    TaskStatusArgs, WorkflowStep,
+    ReadFileArgs, RecordAssumptionArgs, ReportBugArgs, RestorePanelArgs, SAVE_ITEM, SEARCH_FILES,
+    STOP_TASK, SaveItemArgs, ScoutReport, SearchFilesArgs, SpecialistDraft, StepBy, StopTaskArgs,
+    TASK_STATUS, TaskStatusArgs, WorkflowStep,
 };
 use polywright_backend::{AgentCatalog, SpecialistDefinition, ToolSpec};
 use polywright_core::capability::{ConnectHow, ContentNeed, Direction};
@@ -330,6 +330,17 @@ fn every_project_agent_tool_matches_its_argument_type() {
         &tools,
         KEEP_ATTACHMENT,
         json!({"attachment": "attachment/drop", "kind": "character", "item": "mira", "slot": "sheet"}),
+    );
+    holds::<SaveItemArgs>(
+        &tools,
+        SAVE_ITEM,
+        json!({
+            "kind": "episode",
+            "item": "pilot",
+            "fields": {"title": "Pilot", "draft": null},
+            "links": [{"name": "cast", "items": ["character/mira"]}],
+            "text": {"slot": "script", "content": "# Pilot"}
+        }),
     );
     holds::<ProposePanelArgs>(
         &tools,
@@ -767,6 +778,7 @@ fn the_agents_have_the_contracted_tools_in_order() {
             CREATE_SPECIALIST,
             CHECK_CAPABILITY,
             KEEP_ATTACHMENT,
+            SAVE_ITEM,
             PROPOSE_PANEL,
             READ_PANEL,
             PANEL_VERSIONS,

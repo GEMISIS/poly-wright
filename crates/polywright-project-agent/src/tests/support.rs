@@ -912,6 +912,7 @@ pub(crate) fn catalog() -> AgentCatalog {
                 CREATE_SPECIALIST,
                 CHECK_CAPABILITY,
                 KEEP_ATTACHMENT,
+                SAVE_ITEM,
                 PROPOSE_PANEL,
                 READ_PANEL,
                 PANEL_VERSIONS,

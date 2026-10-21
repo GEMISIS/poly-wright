@@ -11,7 +11,7 @@ use polywright_backend::tools::{
     FOLLOW_UP_TASK, KEEP_ATTACHMENT, LIST_DIR, MESSAGE_TASK, PANEL_ASSET_CAP,
     PANEL_ASSET_EXTENSIONS, PANEL_ASSETS_CAP, PANEL_VERSIONS, PROPOSE_PANEL, PROPOSE_PROJECT,
     PROPOSE_VERSION_CONTROL, READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL,
-    SEARCH_FILES, STOP_TASK, TASK_STATUS,
+    SAVE_ITEM, SEARCH_FILES, STOP_TASK, TASK_STATUS,
 };
 use serde_json::{Value, json};
 
@@ -90,6 +90,7 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         create_specialist(),
         check_capability(),
         keep_attachment(),
+        save_item(),
         propose_panel(),
         read_panel(),
         panel_versions(),
@@ -957,6 +958,59 @@ fn keep_attachment() -> ToolSpec {
                 "slot": text("The kind's part it fills, such as \"sheet\". Leave it out to use the first part that takes its type.")
             },
             "required": ["attachment", "kind", "item"],
+            "additionalProperties": false
+        }),
+    )
+}
+
+fn save_item() -> ToolSpec {
+    let text = |description: &str| json!({"type": "string", "description": description});
+    spec(
+        SAVE_ITEM,
+        "Make or change an item of one of the project's kinds yourself: set its fields, its \
+         links to other items, and a text part you write, such as an episode's script, whose \
+         file goes where the kind keeps its items' files. An existing item is changed and a new \
+         id makes one; nothing is saved when the item wouldn't fit its kind. Pictures, clips \
+         and other files come from agents and attachments, never from here. A two-way door: \
+         follow the user's autonomy setting. The result says what was saved, or why not.",
+        json!({
+            "type": "object",
+            "properties": {
+                "kind": text("The project kind, such as \"episode\"."),
+                "item": text("The item's id, such as \"biscuit-and-the-box\": an existing item of the kind is changed, and a new id makes one."),
+                "fields": {
+                    "type": "object",
+                    "description": "Fields to set, by name, as the kind's fields say; null removes one. Fields left out keep their values."
+                },
+                "links": {
+                    "type": "array",
+                    "description": "Links to set, by the kind's ref: each replaces that ref's links.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": text("The kind's ref, such as \"cast\"."),
+                            "items": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "The items it links to, as kind/id, such as \"character/biscuit\"; they must exist. Empty clears it."
+                            }
+                        },
+                        "required": ["name", "items"],
+                        "additionalProperties": false
+                    }
+                },
+                "text": {
+                    "type": "object",
+                    "description": "A text part to write whole, replacing the one it had.",
+                    "properties": {
+                        "slot": text("The kind's part it fills, such as \"script\"."),
+                        "content": text("The whole text, such as the script in Markdown.")
+                    },
+                    "required": ["slot", "content"],
+                    "additionalProperties": false
+                }
+            },
+            "required": ["kind", "item"],
             "additionalProperties": false
         }),
     )

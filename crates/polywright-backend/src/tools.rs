@@ -555,6 +555,51 @@ pub struct KeepAttachmentArgs {
     pub slot: Option<String>,
 }
 
+/// Make or change an item of one of the project's kinds: its fields, its
+/// links, and a text part the Project Agent writes itself, such as an
+/// episode's script. Pictures, clips and other files come from agents and
+/// attachments.
+pub const SAVE_ITEM: &str = "save_item";
+
+/// Arguments of [`SAVE_ITEM`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaveItemArgs {
+    /// The project kind, such as `episode`.
+    pub kind: String,
+    /// The item's id: an existing item of the kind is changed, and a new id
+    /// makes one.
+    pub item: String,
+    /// Fields to set, by name; a null removes one. Fields it leaves out
+    /// keep their values.
+    #[serde(default)]
+    pub fields: serde_json::Map<String, serde_json::Value>,
+    /// The links to set, by the kind's ref: each replaces that ref's links.
+    #[serde(default)]
+    pub links: Vec<ItemLinks>,
+    /// A text part to write: its file goes where the kind keeps its items'
+    /// files.
+    #[serde(default)]
+    pub text: Option<ItemText>,
+}
+
+/// One ref's links, in [`SaveItemArgs`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemLinks {
+    /// The kind's ref, such as `cast`.
+    pub name: String,
+    /// The items it links to, as `kind/id`; empty clears it.
+    pub items: Vec<String>,
+}
+
+/// A text part, in [`SaveItemArgs`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemText {
+    /// The kind's part it fills, such as `script`.
+    pub slot: String,
+    /// The whole text.
+    pub content: String,
+}
+
 /// Arguments of [`CHECK_CAPABILITY`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckCapabilityArgs {

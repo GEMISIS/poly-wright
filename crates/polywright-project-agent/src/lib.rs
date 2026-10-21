@@ -55,6 +55,7 @@ mod editor;
 mod evidence;
 mod fence;
 mod generate;
+mod item_tools;
 mod items;
 mod json_error;
 mod kept;
