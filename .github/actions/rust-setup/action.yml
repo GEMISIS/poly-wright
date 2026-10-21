@@ -39,10 +39,11 @@ runs:
     #
     # pipeui-sys's tests render through wgpu, so they also need a Vulkan
     # driver: Mesa's lavapipe, in software. lavapipe exports DMA-BUFs through
-    # /dev/udmabuf, so the module is loaded where the kernel has it, and the
-    # `dmabuf` profile's export path runs too; where it can't load, that path
-    # reports why and the tests accept it (`cargo xtask linux-test` is the
-    # same, in a container).
+    # /dev/udmabuf (root:kvm by default), and the `dmabuf` profile's tests
+    # need a real export, so the driver is loaded and opened to the runner.
+    # A kernel without it only warns here, since most jobs never touch it;
+    # those tests then fail saying lavapipe needs /dev/udmabuf (`cargo xtask
+    # linux-test` is the same, in a Lima VM).
     - name: Install the Linux build dependencies
       if: runner.os == 'Linux'
       shell: bash
@@ -50,7 +51,11 @@ runs:
         set -euo pipefail
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config mesa-vulkan-drivers libvulkan1
-        if sudo modprobe udmabuf; then sudo chmod 666 /dev/udmabuf; fi
+        if sudo modprobe udmabuf && [ -c /dev/udmabuf ]; then
+          sudo chmod 666 /dev/udmabuf
+        else
+          echo "::warning::this runner's kernel has no udmabuf driver, so pipeui-sys's dmabuf tests will fail"
+        fi
     - name: Install the pinned toolchain
       shell: bash
       env:

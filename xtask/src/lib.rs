@@ -14,7 +14,7 @@
 //! | `package [--target T] [--out DIR] [--no-build]` | Build this platform's installer ([`package`]) |
 //! | `install [--dest DIR]` | Build and install where the installer would ([`install`]) |
 //! | `js-engine [--check]` | Rebuild, or check, the JS engine component pipeui-wasm embeds ([`js_engine`]) |
-//! | `linux-test [--no-coverage]` | Test and gate the app view crates on Linux, in Docker ([`linux_test`]) |
+//! | `linux-test [--no-coverage]` | Test and gate the app view crates on Linux, in Docker in a Lima VM ([`linux_test`]) |
 //!
 //! Every command parses its own arguments (`<Mode>::parse`), and
 //! [`dispatch_with`] takes the handlers as parameters, so routing is testable
@@ -87,9 +87,9 @@ Commands:
                             wasm-opt and wasm-tools); --check verifies the committed one
                             matches its .sha256 and its sources
   linux-test [--no-coverage]
-                            Test pipeui-surface and pipeui-sys on Linux in Docker
-                            (tools/linux-test: Mesa lavapipe, no GPU), then gate each at
-                            100% there
+                            Test pipeui-surface and pipeui-sys on Linux in Docker in a
+                            Lima VM with /dev/udmabuf (tools/linux-test: Mesa lavapipe,
+                            no GPU; `brew install lima`), then gate each at 100% there
   help                      Show this message
 ";
 

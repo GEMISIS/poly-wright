@@ -1,0 +1,33 @@
+# `cargo xtask linux-test`'s VM: Lima's rootful-Docker Ubuntu, plus the
+# kernel's `udmabuf` driver. Mesa's lavapipe exports DMA-BUFs through
+# /dev/udmabuf, and Docker Desktop's LinuxKit kernel is built without it
+# (CONFIG_UDMABUF is not set), so the `dmabuf` profile's export path can
+# only run on a full distribution kernel like this one. The xtask mounts the
+# workspace writable at the same path and passes /dev/udmabuf to the
+# container, which is built from the Dockerfile beside this file. vz needs
+# no root on the Mac; the VM's disk is sparse.
+minimumLimaVersion: 2.0.0
+
+base:
+- template:docker-rootful
+
+vmType: vz
+cpus: 8
+memory: 8GiB
+disk: 60GiB
+
+provision:
+- mode: system
+  script: |
+    #!/bin/bash
+    set -eux -o pipefail
+    modprobe udmabuf
+    echo udmabuf > /etc/modules-load.d/udmabuf.conf
+
+probes:
+- description: the udmabuf driver
+  script: |
+    #!/bin/bash
+    set -eux -o pipefail
+    timeout 120s bash -c "until test -c /dev/udmabuf; do sleep 3; done"
+  hint: See "/var/log/cloud-init-output.log" in the guest

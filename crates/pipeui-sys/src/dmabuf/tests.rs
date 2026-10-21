@@ -1,11 +1,17 @@
+use std::os::fd::AsRawFd;
+
 use pipeui_surface::model::Size;
 use pipeui_surface::proto::Format;
 use pipeui_surface::{Hub, HubConfig, Seams, ViewConfig};
+use rustix::io::fcntl_dupfd_cloexec;
+use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 
 use super::*;
-use crate::gpu::slot_texture;
-use crate::producer::linux::{MemfdAllocator, run};
+use crate::producer::linux::run;
 use crate::tests::{CHILD, WAIT, assert_pattern, first_frame, gpu, launch, sink};
+
+/// What a failed export says first.
+const CANT: &str = "the Vulkan driver can't export a 16x8 linear B8G8R8A8 image as a DMA-BUF";
 
 fn layout(width: u32, height: u32) -> Layout {
     Layout::new(PROFILE, Format::Bgra8, Size::new(width, height, 1.0), 3)
@@ -20,11 +26,10 @@ fn child_app() {
 }
 
 #[test]
-fn a_launched_app_draws_into_the_hosts_buffers_and_its_frame_arrives_pixel_for_pixel() {
+fn a_launched_app_draws_into_the_hosts_dmabufs_and_its_frame_arrives_pixel_for_pixel() {
     let gpu = gpu();
     let (sink, shown) = sink();
-    let backend =
-        DmabufBackend::with_allocator(gpu.clone(), sink, Box::new(MemfdAllocator::default()));
+    let backend = DmabufBackend::new(gpu.clone(), sink);
     let base = tempfile::tempdir().unwrap();
     let hub = Hub::new(
         HubConfig {
@@ -39,6 +44,8 @@ fn a_launched_app_draws_into_the_hosts_buffers_and_its_frame_arrives_pixel_for_p
             vec![Box::new(backend)],
         )
         .unwrap();
+    // The app maps the fd and brackets its writes with DMA_BUF_IOCTL_SYNC,
+    // which only a real DMA-BUF accepts.
     let mut child = launch("dmabuf::tests::child_app", view.env());
     first_frame(&view);
     let (texture, damage) = shown.recv_timeout(WAIT).unwrap();
@@ -49,15 +56,36 @@ fn a_launched_app_draws_into_the_hosts_buffers_and_its_frame_arrives_pixel_for_p
 }
 
 #[test]
+fn the_driver_exports_a_linear_bgra_image_and_reports_its_layout() {
+    let gpu = gpu();
+    let slot = export_dmabuf(&gpu.device, 16, 8)
+        .expect("the Vulkan driver exports a DMA-BUF (lavapipe needs /dev/udmabuf)");
+    assert!(slot.stride >= 16 * 4, "{slot:?}");
+    assert_eq!(slot.offset, 0);
+    assert_eq!(slot.modifier, MODIFIER_LINEAR);
+    assert_eq!(
+        (slot.texture.width(), slot.texture.height()),
+        (16, 8),
+        "{slot:?}"
+    );
+    assert_eq!(slot.texture.format(), SLOT_FORMAT);
+}
+
+#[test]
 fn each_generation_announces_its_layout_and_hands_over_its_fds_once() {
     let (sink, _shown) = sink();
-    let mut backend =
-        DmabufBackend::with_allocator(gpu(), sink, Box::new(MemfdAllocator::default()));
+    let mut backend = DmabufBackend::new(gpu(), sink);
     assert_eq!(backend.profile(), PROFILE);
     let extra = backend.create(1, &layout(10, 4)).unwrap();
     assert_eq!(extra["fourcc"], FOURCC_ARGB8888);
     assert_eq!(extra["modifier"], MODIFIER_LINEAR);
-    assert_eq!(extra["strides"], serde_json::json!([40, 40, 40]));
+    let strides = extra["strides"].as_array().unwrap();
+    assert_eq!(strides.len(), 3);
+    assert!(
+        strides.iter().all(|stride| stride == &strides[0]),
+        "{extra:?}"
+    );
+    assert!(strides[0].as_u64().unwrap() >= 40, "{extra:?}");
     assert_eq!(extra["offsets"], serde_json::json!([0, 0, 0]));
     assert!(format!("{backend:?}").contains("DmabufBackend"));
     assert_eq!(backend.take_handles().len(), 3);
@@ -66,43 +94,42 @@ fn each_generation_announces_its_layout_and_hands_over_its_fds_once() {
     assert!(backend.frame(3, None).is_err());
 }
 
-/// Slots from a memfd allocator, without its CPU upload.
-struct NoUpload(MemfdAllocator);
-
-impl Allocator for NoUpload {
-    fn allocate(&mut self, gpu: &Gpu, width: u32, height: u32) -> Result<Dmabuf, String> {
-        self.0.allocate(gpu, width, height)
+/// Export, and a backend's slots, with every fd number taken: any driver
+/// needs a new fd to hand out a DMA-BUF, so both fail and say why. Run in
+/// a launched child, since the limit is the whole process's.
+#[test]
+fn child_without_fds() {
+    if std::env::var_os(CHILD).is_some() {
+        let gpu = gpu();
+        let (sink, _shown) = sink();
+        let mut backend = DmabufBackend::new(gpu.clone(), sink);
+        let limit = getrlimit(Resource::Nofile);
+        // Every fd below the lowest free one is open, so a soft limit there
+        // leaves none.
+        let free = fcntl_dupfd_cloexec(std::io::stdin(), 0).unwrap();
+        let none = Rlimit {
+            current: u64::try_from(free.as_raw_fd()).ok(),
+            maximum: limit.maximum,
+        };
+        drop(free);
+        setrlimit(Resource::Nofile, none).unwrap();
+        let exported = export_dmabuf(&gpu.device, 16, 8);
+        let created = backend.create(1, &layout(16, 8));
+        // Restored before anything else opens a file, coverage's included.
+        setrlimit(Resource::Nofile, limit).unwrap();
+        let error = exported.unwrap_err();
+        assert!(error.starts_with(CANT), "{error}");
+        assert!(
+            error.contains("external DMA-BUF memory enabled: true"),
+            "{error}"
+        );
+        assert!(created.unwrap_err().contains("can't export"));
+        assert!(backend.take_handles().is_empty());
     }
 }
 
 #[test]
-fn an_allocator_needs_nothing_before_a_frame_by_default() {
-    let gpu = gpu();
-    let foreign = slot_texture(&gpu.device, 2, 2);
-    let mut plain = NoUpload(MemfdAllocator::default());
-    assert!(plain.before_frame(&gpu, &foreign).is_ok());
-    // A texture the memfd allocator didn't make is left alone.
-    let mut memfd = MemfdAllocator::default();
-    memfd.allocate(&gpu, 2, 2).unwrap();
-    assert!(memfd.before_frame(&gpu, &foreign).is_ok());
-}
-
-#[test]
-fn vulkan_export_either_exports_or_says_why() {
-    let gpu = gpu();
-    match export_dmabuf(&gpu.device, 16, 8) {
-        Ok(slot) => {
-            assert!(slot.stride >= 64, "{slot:?}");
-            assert_eq!(slot.modifier, MODIFIER_LINEAR);
-        }
-        Err(error) => assert!(error.contains("can't export"), "{error}"),
-    }
-    // The backend's own allocator is the same export, so on a driver that
-    // can't, the session falls back to `file`.
-    let (sink, _shown) = sink();
-    let mut backend = DmabufBackend::new(gpu, sink);
-    match backend.create(1, &layout(16, 8)) {
-        Ok(extra) => assert_eq!(extra["strides"].as_array().map(Vec::len), Some(3)),
-        Err(error) => assert!(error.contains("can't export"), "{error}"),
-    }
+fn without_a_free_fd_export_fails_and_says_why() {
+    let mut child = launch("dmabuf::tests::child_without_fds", &[]);
+    assert!(child.wait().unwrap().success());
 }
