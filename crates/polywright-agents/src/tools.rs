@@ -44,6 +44,10 @@ pub(crate) const DIRECTIONS: [&str; 2] = ["read", "write"];
 pub(crate) const CONNECT_KINDS: [&str; 4] = ["api_key", "sign_in", "endpoint", "script"];
 /// `Resolution`, as serde writes it.
 pub(crate) const RESOLUTIONS: [&str; 4] = ["merged", "ours", "theirs", "unresolved"];
+/// `FieldType`, as serde writes it.
+pub(crate) const FIELD_TYPES: [&str; 5] = ["string", "number", "integer", "boolean", "list"];
+/// `StepBy`, as serde writes it.
+pub(crate) const STEP_BY: [&str; 4] = ["agent", "project_agent", "command", "user"];
 
 /// What `live_view` on a dispatch means.
 const LIVE_VIEW_HELP: &str = "True when the task adds or fixes the client the user's app uses to \
@@ -101,6 +105,7 @@ pub(crate) fn project_creator() -> Vec<ToolSpec> {
         read_file(),
         list_dir(),
         check_environment(),
+        check_capability(),
         propose_version_control(),
     ]
 }
@@ -115,6 +120,7 @@ pub(crate) fn existing_project_creator() -> Vec<ToolSpec> {
         ask_user(),
         propose_project(),
         check_environment(),
+        check_capability(),
         propose_version_control(),
     ]
 }
@@ -623,8 +629,10 @@ fn propose_project() -> ToolSpec {
     spec(
         PROPOSE_PROJECT,
         "Propose the project, whatever kind it is: software, a video channel, a shop's social \
-         media, research. The user confirms first: accepting creates .polywright/ and starts the \
-         project setup specialist with `starting_setup` unless it is empty. It sets up no version \
+         media, research. The user confirms first: accepting creates .polywright/ with its \
+         `kinds`, has each of its `agents` designed, plans its panels from its kinds and \
+         `workflow`, and starts the project setup specialist with `starting_setup` unless it is \
+         empty. It sets up no version \
          control: settle that first with propose_version_control, and only when the evidence \
          says this project needs it. If they want changes, ask what, then propose again.",
         json!({
@@ -658,13 +666,131 @@ fn propose_project() -> ToolSpec {
                 },
                 "starting_setup": {
                     "type": "string",
-                    "description": "Precise instructions for the project setup specialist: the smallest useful starting setup for this kind of project, such as folders, templates, checklists, scripts or configuration, what each holds, and a README when it helps. For software with tests, the test runner and exact test command; never a test command otherwise. A .gitignore only if the project uses git. Leave it empty for a project that already exists: empty means nothing is set up."
+                    "description": "Precise instructions for the project setup specialist: the smallest useful starting setup for this kind of project, such as folders, templates, checklists, scripts or configuration, what each holds, and a README when it helps. Never a template or a list standing in for a kind in `kinds`: PolyWright keeps those itself. For software with tests, the test runner and exact test command; never a test command otherwise. A .gitignore only if the project uses git. Leave it empty for a project that already exists: empty means nothing is set up."
+                },
+                "kinds": {
+                    "type": "array",
+                    "items": proposed_kind(),
+                    "description": "The kinds of things the project keeps and makes, one each, such as a character with its picture, a level with its tile map, a recipe with its photo, or a chapter with its text. Each becomes .polywright/kinds/<id>.toml: what the panels edit and the agents take in and hand back. Leave it out for work that is only files the user keeps as they are."
+                },
+                "workflow": {
+                    "type": "array",
+                    "items": workflow_step(),
+                    "description": "How the work flows, one step each, in order: the kinds a step works from and the kinds it makes, and who does it. The panels are planned from it, one per stage that edits a kind."
+                },
+                "agents": {
+                    "type": "array",
+                    "items": proposed_agent(),
+                    "description": "The agents the project starts with: one for each workflow step `by` agent. Each is designed for this project once the user accepts, and makes its kinds under the user's autonomy setting."
                 }
             },
             "required": ["name", "description", "kind", "rationale"],
             "additionalProperties": false
         }),
     )
+}
+
+/// A `ProposedKind`, as the model writes it.
+fn proposed_kind() -> Value {
+    let text = |description: &str| json!({"type": "string", "description": description});
+    let many =
+        json!({"type": "boolean", "description": "true when it holds any number rather than one."});
+    json!({
+        "type": "object",
+        "properties": {
+            "id": text("Lowercase letters, digits, - and _, starting with a letter, such as \"recipe\" or \"level\"."),
+            "name": text("The name people see, such as \"Recipe\"."),
+            "description": text("What it is, in a sentence."),
+            "extends": text("A core kind it narrows, such as \"file\"; leave it out otherwise."),
+            "fields": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": text("Lowercase, such as \"title\" or \"duration\"."),
+                        "type": {"type": "string", "enum": FIELD_TYPES, "description": "list: a list of texts."},
+                        "description": text("What it holds.")
+                    },
+                    "required": ["name", "type"],
+                    "additionalProperties": false
+                },
+                "description": "Its typed values."
+            },
+            "parts": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": text("Lowercase, such as \"photo\", \"tiles\" or \"audio\"."),
+                        "accepts": text("The mime patterns its files may have, comma-separated: type/subtype, type/* or */*, such as \"image/*\", \"video/mp4\", \"audio/*\", \"model/gltf-binary\" or \"text/markdown\"."),
+                        "many": many,
+                        "description": text("What goes in it.")
+                    },
+                    "required": ["name", "accepts"],
+                    "additionalProperties": false
+                },
+                "description": "The named slots its files go in."
+            },
+            "refs": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": text("Lowercase, such as \"ingredients\"."),
+                        "kind": text("The kind it links to, by id, from kinds or the core kinds."),
+                        "many": many,
+                        "description": text("What it links to.")
+                    },
+                    "required": ["name", "kind"],
+                    "additionalProperties": false
+                },
+                "description": "Its links to items of other kinds, which keep work consistent: a picture made from an item is made with the items it links to."
+            },
+            "folder": text("The project folder its items' files go in, such as \"art/levels\".")
+        },
+        "required": ["id", "name"],
+        "additionalProperties": false
+    })
+}
+
+/// A `WorkflowStep`, as the model writes it.
+fn workflow_step() -> Value {
+    let kinds = |description: &str| json!({"type": "array", "items": {"type": "string"}, "description": description});
+    json!({
+        "type": "object",
+        "properties": {
+            "step": {"type": "string", "description": "What it does, in a few words."},
+            "from": kinds("The kinds it works from, by id."),
+            "to": kinds("The kinds it makes or changes, by id."),
+            "by": {
+                "type": "string",
+                "enum": STEP_BY,
+                "description": "agent: one of `agents`, for what Meta's models can't make (pictures, video, audio, 3D) or long work. project_agent: text the Project Agent writes in the conversation. command: a program on the user's machine that does it the same way every time, such as joining clips; only one the evidence shows is installed. user: the user, by hand."
+            },
+            "who": {"type": "string", "description": "For agent, its id in `agents`; for command, the program, such as \"ffmpeg\"; empty otherwise."}
+        },
+        "required": ["step", "by"],
+        "additionalProperties": false
+    })
+}
+
+/// A `ProposedAgent`, as the model writes it.
+fn proposed_agent() -> Value {
+    let text = |description: &str| json!({"type": "string", "description": description});
+    json!({
+        "type": "object",
+        "properties": {
+            "id": text("kebab-case, at most 40 characters, such as \"sprite-artist\"."),
+            "name": text("Two or three words."),
+            "purpose": text("What it does, what it works from and what it hands back, for the agent creator that designs it."),
+            "consumes": kind_refs("The kinds it works from, by id, such as the items that keep its pictures consistent."),
+            "produces": kind_refs("The kinds it makes: what its run hands back becomes items of these."),
+            "read_only": {"type": "boolean", "description": "true when it only reads and reports."},
+            "why": text("Why it needs an agent of its own, such as a type Meta's models can't make (check_capability says which).")
+        },
+        "required": ["id", "name", "purpose", "why"],
+        "additionalProperties": false
+    })
 }
 
 fn check_environment() -> ToolSpec {

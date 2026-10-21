@@ -47,6 +47,10 @@ pub struct CreationRecord {
     pub tasks: BTreeMap<String, TaskId>,
     /// What the panel designer is asked for, until it starts.
     pub panels_request: Option<String>,
+    /// How the accepted proposal said the project's work flows, with the
+    /// agents it sets up, in words: the panel designer plans from it while
+    /// setting up runs.
+    pub workflow: Option<String>,
     /// The panels' briefs, as their planner wrote them.
     pub briefs: Vec<serde_json::Value>,
     /// The panels that have landed in the project, by id.

@@ -36,7 +36,7 @@ fn a_scope_says_what_may_change_and_what_is_context() {
     };
     assert_eq!(
         starting.words(),
-        "Existing panels you may change: none.\nNew panels you may create: at most 4.\nNo \
+        "Existing panels you may change: none.\nNew panels you may create: at most 6.\nNo \
          other panel exists."
     );
 }
@@ -308,10 +308,21 @@ fn a_designer_is_given_its_scope_the_recipes_and_its_storage() {
         .iter()
         .map(|(name, _)| name.as_str())
         .collect();
-    assert_eq!(names, ["project", "scope", "recipes", "storage"]);
+    assert_eq!(
+        names,
+        [
+            "project", "scope", "recipes", "storage", "kinds", "workflow"
+        ]
+    );
     assert!(designer.context[1].1.contains("at most 1"));
     assert_eq!(designer.context[2].1, recipe_brief());
     assert_eq!(designer.context[3].1, "committed");
+    assert!(
+        designer.context[4]
+            .1
+            .starts_with("This project has no kinds of its own yet.")
+    );
+    assert_eq!(designer.context[5].1, crate::starting::NO_WORKFLOW);
 }
 
 #[test]

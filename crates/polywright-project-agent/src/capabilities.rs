@@ -174,7 +174,11 @@ impl Service {
         if args.needs.is_empty() {
             return Err(NO_NEEDS.to_string());
         }
-        let (models, providers, order) = self.snapshot()?;
+        let snapshot = self.snapshot()?;
+        if self.creating(id) {
+            return Ok(self.setup_capability(id, args.needs, &snapshot));
+        }
+        let (models, providers, order) = snapshot;
         let status = capability::check(&args.needs, &models, &providers, &order, true);
         let muse = self.muse_words(&args.needs, &models);
         let words = format!("{muse} {}", status_words(&args.needs, &status));
@@ -297,7 +301,7 @@ impl Service {
     }
 
     /// Open a request and show it.
-    fn raise(
+    pub(crate) fn raise(
         &self,
         conversation: &ConversationId,
         for_what: String,

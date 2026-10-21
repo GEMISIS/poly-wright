@@ -356,6 +356,7 @@ impl Service {
             ids,
             targets,
             conversations,
+            starting_agents,
             ..
         } = state;
         let conversation = conversations
@@ -390,7 +391,7 @@ impl Service {
             // turn never keeps them waiting.
             let text = match conversation.queue.pop_front() {
                 Some(text) => text,
-                None => self.start_generation(conversation)?,
+                None => self.start_generation(conversation, starting_agents)?,
             };
             let history = context::history(&conversation.records);
             let mut items: Vec<TurnItem> = context::dangling_calls(&history)
