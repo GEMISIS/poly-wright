@@ -320,7 +320,8 @@ same. Build it as Leviath runs media:
   "mode": "output", "tools": ["submit_output"] (Leviath offers a model that
   makes files no tool, but an output stage must grant it), "max_iterations": 3,
   "output_routing": {"image/*": "<region>"} sending what it makes to a
-  region the layout declares with matching "accepts", "output":
+  region the layout declares whose "accepts" is that family (["image/*"]),
+  "output":
   {"artifacts": [{"name": "<the produced kind's slot>", "mime_type": "<the
   family it makes, such as image/* or video/*: the provider picks the exact
   format, and Meta's image model answers WebP>", "required": true,

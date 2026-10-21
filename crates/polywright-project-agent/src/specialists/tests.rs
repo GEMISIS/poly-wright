@@ -183,13 +183,28 @@ fn a_stage_that_makes_files_declares_them_by_family() {
              "image/png", "video/mp4", "audio/*", "model/gltf-binary", "text/markdown"
          ])}},
         {"name": "odd", "output_routing": {"image/*": "frames"},
-         "output": {"artifacts": [{"name": "untyped"}]}},
+         "output": {"artifacts": [{"name": "untyped"}, {"name": "numbered", "mime_type": 7}]}},
         {"name": "nothing routed", "output_routing": {},
          "output": {"artifacts": artifacts(&["image/png"])}},
         {"name": "writes a chart", "output": {"artifacts": artifacts(&["image/png"])}},
-        {"name": "no output", "output_routing": {"video/*": "clips"}},
-    ]});
+        {"name": "no output", "output_routing": {"video/*": "clips", "audio/*": "loose"}},
+    ], "layout": {"regions": [
+        {"name": "frames", "accepts": ["image/png", "image/jpeg"]},
+        {"name": "clips", "accepts": ["video/mp4", "text/plain", "video/*"]},
+        {"name": "loose"},
+        {"name": "references", "accepts": ["image/png"]},
+    ]}});
     family_artifacts(&mut graph);
+    // The regions what they make goes to take the family, and no other.
+    assert_eq!(
+        graph["layout"]["regions"],
+        json!([
+            {"name": "frames", "accepts": ["image/*"]},
+            {"name": "clips", "accepts": ["video/*", "text/plain"]},
+            {"name": "loose"},
+            {"name": "references", "accepts": ["image/png"]},
+        ])
+    );
     let mimes = |stage: usize| -> Vec<Value> {
         graph["stages"][stage]["output"]["artifacts"]
             .as_array()
@@ -202,7 +217,7 @@ fn a_stage_that_makes_files_declares_them_by_family() {
         mimes(0),
         ["image/*", "video/*", "audio/*", "model/*", "text/markdown"]
     );
-    assert_eq!(mimes(1), [Value::Null]);
+    assert_eq!(mimes(1), [Value::Null, json!(7)]);
     // A stage whose files no model makes declares them as it likes.
     assert_eq!(mimes(2), ["image/png"]);
     assert_eq!(mimes(3), ["image/png"]);

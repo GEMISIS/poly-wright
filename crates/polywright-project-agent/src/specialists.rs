@@ -782,33 +782,66 @@ const MEDIA_FAMILIES: [&str; 4] = ["image", "video", "audio", "model"];
 
 /// Declare what each stage that makes files (one that routes what its model
 /// produces, with `output_routing`) hands back by family, `image/*` rather
-/// than `image/png`: the provider picks the exact format (Meta's image model
-/// answers WebP), and Leviath matches a made file against the declared type,
-/// so a stage declaring another subtype never finishes. PolyWright fits the
-/// file to its kind's slot when it lands it ([`crate::outputs`]).
+/// than `image/png`, and let the regions it routes them to take the family
+/// too: the provider picks the exact format (Meta's image model answers
+/// WebP), and Leviath keeps a made file only in a region that takes its
+/// type and matches it against the declared type, so a stage naming
+/// another subtype never finishes. PolyWright fits the file to its kind's
+/// slot when it lands it ([`crate::outputs`]).
 pub(crate) fn family_artifacts(graph: &mut Value) {
+    let mut targets: Vec<String> = Vec::new();
     for stage in stages_mut(graph) {
-        let routes = stage
+        let routes: Vec<String> = stage
             .get("output_routing")
             .and_then(Value::as_object)
-            .is_some_and(|routes| !routes.is_empty());
-        if !routes {
+            .into_iter()
+            .flat_map(|routes| routes.values())
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
+        if routes.is_empty() {
             continue;
         }
+        targets.extend(routes);
         let artifacts = stage
             .get_mut("output")
             .and_then(|output| output.get_mut("artifacts"))
             .and_then(Value::as_array_mut);
         for artifact in artifacts.into_iter().flatten() {
-            let Some(mime) = artifact.get("mime_type").and_then(Value::as_str) else {
-                continue;
-            };
-            let family = mime.split('/').next().unwrap_or_default();
-            if MEDIA_FAMILIES.contains(&family) && !mime.ends_with("/*") {
-                artifact["mime_type"] = json!(format!("{family}/*"));
+            if let Some(family) = artifact.get("mime_type").and_then(media_family) {
+                artifact["mime_type"] = json!(family);
             }
         }
     }
+    let regions = graph
+        .get_mut("layout")
+        .and_then(|layout| layout.get_mut("regions"))
+        .and_then(Value::as_array_mut);
+    let routed = regions
+        .into_iter()
+        .flatten()
+        .filter(|region| targets.iter().any(|name| region["name"] == name.as_str()));
+    for region in routed {
+        let Some(accepts) = region.get_mut("accepts").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        let mut widened: Vec<Value> = Vec::new();
+        for pattern in accepts.iter() {
+            let pattern = media_family(pattern).map_or_else(|| pattern.clone(), Value::from);
+            if !widened.contains(&pattern) {
+                widened.push(pattern);
+            }
+        }
+        *accepts = widened;
+    }
+}
+
+/// The family wildcard of `mime`, such as `image/*` for `image/png`, when
+/// it names one subtype of a media family.
+fn media_family(mime: &Value) -> Option<String> {
+    let mime = mime.as_str()?;
+    let family = mime.split('/').next().unwrap_or_default();
+    (MEDIA_FAMILIES.contains(&family) && !mime.ends_with("/*")).then(|| format!("{family}/*"))
 }
 
 /// Every stage of `graph` that is an object, to change.
