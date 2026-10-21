@@ -61,6 +61,11 @@ pub(super) struct CommandState {
     /// Whether the current run's live view has reported its first
     /// descriptor, so values for the app go to it.
     pub(super) live: bool,
+    /// When a crashed live app starts again (`restart: on_crash`).
+    pub(super) restart_at: Option<u64>,
+    /// When its recent crash restarts started, for the backoff and the
+    /// cap.
+    pub(super) restarts: Vec<u64>,
 }
 
 impl From<Command> for CommandState {
@@ -72,6 +77,8 @@ impl From<Command> for CommandState {
             queued: false,
             last_end: None,
             live: false,
+            restart_at: None,
+            restarts: Vec::new(),
         }
     }
 }
@@ -109,6 +116,7 @@ impl Engine {
             return;
         }
         let state = self.command(node);
+        state.restart_at = None;
         if let Some(run) = state.run {
             match state.def.on_busy {
                 OnBusy::Ignore => return,
@@ -125,11 +133,12 @@ impl Engine {
                 }
             }
         }
-        self.start(node);
+        self.start(node, false);
     }
 
-    /// Sample the params and ask to run, or refuse with an issue.
-    fn start(&mut self, node: &str) {
+    /// Sample the params and ask to run, or refuse with an issue;
+    /// `approved` for a restart under an earlier run's approval.
+    pub(super) fn start(&mut self, node: &str, approved: bool) {
         let def = self.command(node).def.clone();
         match self.resolve(node, &def) {
             Ok(command) => {
@@ -142,6 +151,7 @@ impl Engine {
                     run,
                     command,
                     surface,
+                    approved,
                 });
             }
             Err(message) => {
@@ -344,6 +354,8 @@ impl Engine {
                 NodeState::Failed(format!("exit code {code}")),
             )
         };
+        // A timeout is the panel's own limit, not a crash.
+        let crashed = !exit.cancelled && !exit.success && !exit.timed_out;
         self.end_streams(&node, exit.cancelled.then_some("cancelled"));
         let value = serde_json::to_value(&exit).unwrap_or_default();
         let payload = Payload::json_as(typed(wellknown::EXIT), &value);
@@ -355,6 +367,9 @@ impl Engine {
             ..Run::default()
         };
         self.end_run(&node, run, node_state);
+        if crashed {
+            self.crashed(&node);
+        }
     }
 
     /// A run never started.
@@ -379,6 +394,7 @@ impl Engine {
     pub(super) fn cancel_command(&mut self, node: &str) {
         let command = self.command(node);
         command.queued = false;
+        command.restart_at = None;
         let Some(run) = command.run else {
             return;
         };

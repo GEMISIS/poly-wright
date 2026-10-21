@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::catalog::Catalog;
+use crate::compile::NodeKind;
 use crate::host::SurfaceEvent;
 use crate::wellknown::{SurfaceDescriptor, SurfaceStatus};
 
@@ -100,5 +101,40 @@ fn a_view_that_cant_open_is_reported_and_the_run_still_starts() {
     );
     eventually(&rig, || rig.runner.spawned().len() == 1);
     assert!(rig.surfaces.opened().is_empty());
+    rig.driver.shutdown().join().unwrap();
+}
+
+#[test]
+fn a_crashed_app_restarts_without_asking_again() {
+    let rig = rig(FakeFs::new(), FakeTransforms::new());
+    rig.runner.approve_with(Approval::Ask);
+    rig.runner.hold(&["game"], vec![]);
+    let mut compiled = panel();
+    let NodeKind::Command(def) = &mut compiled.nodes.get_mut("game").unwrap().kind else {
+        unreachable!()
+    };
+    def.surface.as_mut().unwrap().restart = crate::doc::Restart::OnCrash;
+    rig.driver.open("p", compiled, EngineMode::Live);
+    rig.driver.element("p", event("go", "click", json!({})));
+    let events = rig.until(|e| matches!(e, DriverEvent::Approval { .. }));
+    let Some(DriverEvent::Approval { request, .. }) = events.last() else {
+        unreachable!()
+    };
+    rig.driver
+        .approve("p", request.run, ApprovalAnswer::RunOnce);
+    eventually(&rig, || rig.runner.running().len() == 1);
+    let first = rig.runner.running()[0];
+    rig.runner.send(first, exited(1));
+    let mut asked = 0;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while rig.runner.spawned().len() < 2 {
+        assert!(Instant::now() < deadline, "timed out");
+        let approval = rig
+            .pump()
+            .is_some_and(|e| matches!(e, DriverEvent::Approval { .. }));
+        asked += usize::from(approval);
+    }
+    assert_eq!(asked, 0, "the restart reuses the approval");
+    assert_ne!(rig.runner.running(), [first]);
     rig.driver.shutdown().join().unwrap();
 }
