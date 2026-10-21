@@ -151,7 +151,10 @@ Plan before you create anything:
 3. Write the plan to `plan` (context_write, key "plan"):
    - every folder and file to create, one line each on what it holds: the
      templates, checklists, scripts or configuration the instructions name
-     for this kind of project
+     for this kind of project. PolyWright keeps the project's kinds of items
+     (`.polywright/kinds/`) and their folders itself: never write a record,
+     template or list standing in for one, and never anything under
+     .polywright/
    - the README's sections, when a README helps: what the project is and how
      its workflow runs, and for software how to run it and how to test it
    - the check command, only when there is one: for software with tests, the

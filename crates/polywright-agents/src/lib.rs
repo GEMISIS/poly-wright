@@ -30,7 +30,8 @@
 //! vendor's model.
 //!
 //! The panel designer is the one specialist with more: it also takes
-//! `storage`, where its panels are kept, its `scope` and the `recipes`, and
+//! `storage`, where its panels are kept, its `scope`, the `recipes`, the
+//! project's `kinds` and agents, and its `workflow`, and
 //! ends in JSON. It is two graphs. The one the Project Agent dispatches is
 //! the panel planner, which only reads and answers with a brief per panel
 //! ([`polywright_backend::tools::PanelsPlanned`]). Its task then runs the
